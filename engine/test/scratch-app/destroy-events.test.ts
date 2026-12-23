@@ -405,7 +405,7 @@ test.each(["plan", "orphan", "inventory"] as const)(
         expect(pruned.reaped).toEqual([]);
         expect(pruned.errors).toEqual([]);
         expect(pruned.skipped).toEqual([
-          { appId: f.id, resource: "data", reason: "volume changed after enumeration" },
+          { appId: f.id, kind: "volume", resource: "data", reason: "volume changed after enumeration" },
         ]);
         const after = await gc(false);
         expect(after.candidates).toContain(f.id);

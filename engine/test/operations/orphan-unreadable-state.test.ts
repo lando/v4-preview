@@ -67,6 +67,9 @@ test.each(Object.keys(protectingErrors) as Array<keyof typeof protectingErrors>)
     );
     expect(removed).toEqual([b]);
     expect(result.services).toEqual(["web"]);
+    expect(result.skipped).toMatchObject([
+      { appId: a, kind: "container", resource: "web", errorTag: protecting._tag },
+    ]);
     const warnings = harness.events.filter((event) => event._tag === "message.warn");
     expect(warnings).toMatchObject([
       {

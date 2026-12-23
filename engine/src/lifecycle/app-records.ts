@@ -4,7 +4,7 @@ import { makeLandoPaths, privateMountsOwnerDir, privateMountsProviderDir } from 
 import { orDieWithRole } from "@lando/sdk/command-result";
 import { errnoCode } from "@lando/sdk/errno";
 import { commandWarningEvent } from "@lando/sdk/events";
-import type { ProviderId } from "@lando/sdk/schema";
+import type { OwnedResourcesCleanupResult, ProviderId } from "@lando/sdk/schema";
 import { EventService, PathsService } from "@lando/sdk/services";
 import { DateTime, Effect, Option } from "effect";
 import { forgetCredentialConvergenceFailures } from "./credential-convergence-failures.ts";
@@ -73,6 +73,10 @@ const removePrivateMounts = Effect.fn("PrivateMounts.remove")(function* (
     )
     .pipe(orDieWithRole("cleanup"));
 });
+
+/** A container left in place still binds the app's certificates and private copies. */
+export const leavesContainers = (skipped: OwnedResourcesCleanupResult["skipped"]): boolean =>
+  skipped?.some(({ kind }) => kind === "container") === true;
 
 /**
  * Retire every host-side record keyed by an app owner after teardown succeeded.

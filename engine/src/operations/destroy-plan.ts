@@ -39,8 +39,8 @@ export type TeardownPlan = {
   readonly groups: ReadonlyArray<AppliedOrphanGroup>;
   readonly inventory: ReadonlyArray<ResourceOwnership>;
   readonly workers: ReadonlyArray<WorkerRootRecord>;
-  /** Set for a provider-scoped teardown: the root's workers that serve another provider and must keep running. */
-  readonly otherProviderWorkers?: ReadonlyArray<WorkerRootRecord>;
+  /** The root's workers that serve a provider this scoped teardown leaves alone. */
+  readonly otherProviderWorkers: ReadonlyArray<WorkerRootRecord>;
   readonly snapshots: ReadonlyArray<SnapshotInfo>;
   /** Roots whose uncataloged snapshot archives a purge deletes too. */
   readonly leftoverRoots: ReadonlyArray<AbsolutePath>;
@@ -234,13 +234,12 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
     groups,
     inventory,
     workers,
-    ...(scopedProvider === undefined
-      ? {}
-      : {
-          otherProviderWorkers: recordedWorkers.filter(
+    otherProviderWorkers:
+      scopedProvider === undefined
+        ? []
+        : recordedWorkers.filter(
             (worker) => worker.providerId !== undefined && worker.providerId !== scopedProvider,
           ),
-        }),
     snapshots,
     leftoverRoots,
     followUpOrphans: request.missingRoot === true && applied !== undefined,

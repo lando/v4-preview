@@ -175,7 +175,14 @@ test("global destroy keeps the records a container it left in place still uses",
         kind: "removed",
         containers: [],
         volumesRemoved: { data: 0, cache: 0 },
-        skipped: [{ appId: plan.id, resource: "global-ssh-agent-1", reason: "unreadable applied state" }],
+        skipped: [
+          {
+            appId: plan.id,
+            kind: "container",
+            resource: "global-ssh-agent-1",
+            reason: "unreadable applied state",
+          },
+        ],
       },
     });
     await Effect.runPromise(globalDestroy().pipe(Effect.provide(harness.layer)));

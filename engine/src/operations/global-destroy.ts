@@ -7,7 +7,7 @@ import { executeGlobalTeardown, resolveGlobalTeardown } from "@lando/engine/oper
 import { TeardownProvider } from "@lando/engine/providers/app-placement";
 import { DestroyAppOutcome, DestroyAppResult, ProviderId } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
-import { retireAppRecords } from "../lifecycle/app-records.ts";
+import { leavesContainers, retireAppRecords } from "../lifecycle/app-records.ts";
 import { routeOwnerFromGlobalTeardown } from "../lifecycle/route-owner.ts";
 import { type RouteWithdrawal, withdrawOwnerRoutes } from "../lifecycle/route-withdrawal.ts";
 import { BuildOwner } from "../services/build-owner.ts";
@@ -105,8 +105,7 @@ export const globalDestroy = Effect.fn("GlobalDestroy.destroy")(function* (
       // Cleanup proof covers routes, so a skipped withdrawal leaves every obligation pending.
       if (options.providerId === undefined && receipt.routes === "withdrawn")
         yield* recordGlobalResourceCleanup();
-      // A container left in place may still use them.
-      if (!("skipped" in receipt) || receipt.skipped.length === 0) yield* retireRecords;
+      if (!("skipped" in receipt && leavesContainers(receipt.skipped))) yield* retireRecords;
 
       return withShutdownObservations(
         {

@@ -33,6 +33,7 @@ import type { PrivateFileAccessService } from "@lando/state-store/private-file-a
 import { DateTime, Effect, Option } from "effect";
 
 import { removeExactVolumes, volumeInUseFailure } from "../lifecycle/volume-removal.ts";
+import { TeardownProvider } from "../providers/app-placement.ts";
 import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
 import { cleanupAppWorkers } from "./destroy-provider.ts";
 import { ownedCleanupChanged, prepareOwnedResourceCleanup } from "./owned-resource-teardown.ts";
@@ -155,6 +156,8 @@ export const tearDownOrphans = Effect.fnUntraced(function* (input: {
     { id: input.groups[0]?.appId ?? input.root, root: input.root },
     Effect.gen(function* () {
       const registry = yield* RuntimeProviderRegistry;
+      // The app's workers may serve another provider, so a scoped destroy retires them by record.
+      const scopedProvider = yield* TeardownProvider;
       const cleanup = input.ownedCleanup ?? (yield* prepareOwnedResourceCleanup(input.root, input.options));
       const removeVolumes = input.options.volumes || input.options.purgeCaches;
       const volumeClasses = teardownVolumeClasses(input.options);
@@ -202,6 +205,7 @@ export const tearDownOrphans = Effect.fnUntraced(function* (input: {
                   return Effect.sync(() => {
                     skipped.push({
                       appId: group.appId,
+                      kind: "volume",
                       resource: candidate.identity.nativeName,
                       reason: "volume changed after enumeration",
                     });
@@ -219,13 +223,30 @@ export const tearDownOrphans = Effect.fnUntraced(function* (input: {
               }),
             ),
             Effect.ensuring(
-              Effect.suspend(() => (protectedState ? Effect.void : cleanupAppWorkers(ref, "retire"))),
+              Effect.suspend(() =>
+                protectedState || scopedProvider !== undefined
+                  ? Effect.void
+                  : cleanupAppWorkers(ref, "retire"),
+              ),
             ),
           ),
         ).pipe(
-          Effect.catchIf(isProtectedAppliedState, (error) =>
-            publishProtectedOrphanWarning(group, error, removeVolumes),
-          ),
+          Effect.catchIf(isProtectedAppliedState, (error) => {
+            const removed = new Set(
+              containers.flatMap(({ action, containerId }) => (action === "removed" ? [containerId] : [])),
+            );
+            for (const { containerId, nativeName, service } of group.services)
+              if (containerId === undefined || !removed.has(containerId))
+                skipped.push({
+                  appId: group.appId,
+                  kind: "container",
+                  resource: nativeName ?? containerId ?? String(service),
+                  reason: error.message,
+                  errorTag: error._tag,
+                  remediation: error.remediation,
+                });
+            return publishProtectedOrphanWarning(group, error, removeVolumes);
+          }),
         );
       }
       const owned = yield* cleanup;

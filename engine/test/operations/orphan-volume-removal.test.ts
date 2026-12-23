@@ -71,7 +71,7 @@ test("orphan volume removal skips a volume changed after enumeration and keeps i
 
   expect(result.volumesRemoved).toEqual({ data: 0, cache: 0 });
   expect(result.skipped).toEqual([
-    { appId, resource: identity.nativeName, reason: "volume changed after enumeration" },
+    { appId, kind: "volume", resource: identity.nativeName, reason: "volume changed after enumeration" },
   ]);
   expect((await receipt(state))?.identity.generation).toBe(identity.generation);
 });

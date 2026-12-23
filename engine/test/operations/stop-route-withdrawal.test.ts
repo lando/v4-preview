@@ -273,6 +273,7 @@ describe("destroy route withdrawal without an applied plan", () => {
       inventory: [],
       snapshots: [],
       workers: [],
+      otherProviderWorkers: [],
       leftoverRoots: [],
       followUpOrphans: false,
       options: {},

@@ -162,6 +162,7 @@ test.each([undefined, "inventory", "orphans"] as const)(
       inventory: evidence === "inventory" ? [hints] : [],
       snapshots: [],
       workers: [],
+      otherProviderWorkers: [],
       leftoverRoots: [],
       followUpOrphans: false,
       options: { volumes: true },
@@ -221,7 +222,16 @@ test.each([
             networksRemoved: 0,
             volumesRemoved: { data: 0, cache: 0 },
             ...(skipped
-              ? { skipped: [{ appId: plan.id, resource: "db", reason: "unreadable" as const }] }
+              ? {
+                  skipped: [
+                    {
+                      appId: plan.id,
+                      kind: "volume" as const,
+                      resource: "db",
+                      reason: "unreadable" as const,
+                    },
+                  ],
+                }
               : {}),
           }),
       },

@@ -13,7 +13,7 @@ import {
 } from "@lando/sdk/schema";
 import { EventService, FileSystem, RouterService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { DateTime, Effect } from "effect";
-import { retireAppRecords } from "../lifecycle/app-records.ts";
+import { leavesContainers, retireAppRecords } from "../lifecycle/app-records.ts";
 import { runAllAndMergeFailures } from "../lifecycle/failure-compensation.ts";
 import { routeOwnerFromPlan } from "../lifecycle/route-owner.ts";
 import { TeardownProvider } from "../providers/app-placement.ts";
@@ -347,9 +347,8 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
         hasProvider && targetWorkers.length > 0 ? undefined : tree,
       );
       changed ||= workersRetired;
-      // A failed teardown never gets here, and one that left a resource in place keeps the records
-      // its container may still use.
-      if (skipped.length === 0)
+      // A failed teardown never gets here.
+      if (!leavesContainers(skipped))
         yield* retireAppRecords(
           target === undefined
             ? appIdentityKey("owner", plan.root)

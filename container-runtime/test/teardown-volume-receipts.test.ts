@@ -197,7 +197,7 @@ test("a volume changed after enumeration is skipped without settling its receipt
 
   expect(result.volumesRemoved).toEqual({ data: 0, cache: 0 });
   expect(result.skipped).toEqual([
-    { appId, resource: data.name, reason: "volume changed after enumeration" },
+    { appId, kind: "volume", resource: data.name, reason: "volume changed after enumeration" },
   ]);
   expect(receipts.settledGone).toEqual([]);
 });

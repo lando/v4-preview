@@ -303,7 +303,16 @@ const makeDestroyLayer = (
           containers: [],
           volumesRemoved: removed,
           ...(options.sharedCacheInUse && destroyOptions.purgeCaches
-            ? { skipped: [{ appId: plannedApp.id, resource: "lando-cache-npm", reason: "in use" }] }
+            ? {
+                skipped: [
+                  {
+                    appId: plannedApp.id,
+                    kind: "volume" as const,
+                    resource: "lando-cache-npm",
+                    reason: "in use",
+                  },
+                ],
+              }
             : {}),
         })),
       ),
@@ -1125,7 +1134,7 @@ describe("lando destroy", () => {
         servicesDestroyed: ["database", "web"],
         dataVolumesRemoved: true,
         cacheVolumesRemoved: false,
-        skipped: [{ appId: plan.id, resource: "lando-cache-npm", reason: "in use" }],
+        skipped: [{ appId: plan.id, kind: "volume", resource: "lando-cache-npm", reason: "in use" }],
       },
     });
   });

@@ -96,7 +96,7 @@ test.each([
   expect(result).toMatchObject({
     networksRemoved: 1,
     volumesRemoved: { data: 1, cache: 0 },
-    skipped: [{ appId, resource: "shared", reason }],
+    skipped: [{ appId, kind: "volume", resource: "shared", reason }],
   });
   expect([...volumes.keys()]).toEqual(["shared"]);
   expect(networkPresent).toBe(false);

@@ -95,13 +95,16 @@ describe("private-mount cleanup on destroy and stop", () => {
     expect(existsSync(privateMountsOwnerDir(harness.userDataRoot, ownerKey))).toBe(false);
   });
 
-  test("destroy keeps the private mounts while a container was left in place", async () => {
+  test.each([
+    { kind: "container", kept: true },
+    { kind: "volume", kept: false },
+  ] as const)("a $kind left in place keeps the private mounts: $kept", async ({ kind, kept }) => {
     const harness = makeHarness({
       bringDownOutcome: {
         kind: "removed",
         containers: [],
         volumesRemoved: { data: 0, cache: 0 },
-        skipped: [{ appId: plan.id, resource: "test-destroy-web-1", reason: "unreadable applied state" }],
+        skipped: [{ appId: plan.id, kind, resource: "test-destroy-left", reason: "left in place" }],
       },
     });
     folders.push(harness.userDataRoot);
@@ -113,7 +116,7 @@ describe("private-mount cleanup on destroy and stop", () => {
       destroyApp({ yes: true }, target).pipe(Effect.provide(harness.layer)),
     );
     expect(result.skipped).toHaveLength(1);
-    expect(existsSync(copy)).toBe(true);
+    expect(existsSync(copy)).toBe(kept);
   });
 
   test("a removal failure warns with LANDO_PRIVATE_MOUNTS_NOT_REMOVED and destroy still succeeds", async () => {
