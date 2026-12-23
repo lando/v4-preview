@@ -94,13 +94,23 @@ export const setCandidates = (
     );
   }
   if (Result.isFailure(value)) return Result.fail(value.failure);
-  const yamlValue = (value: unknown) =>
-    input.policy === LANDOFILE_YAML_POLICY ? projectYamlPermissionModes(input.raw, value, input.path) : value;
-  const values = [input.type === "yaml" ? yamlValue(value.success) : value.success];
+  const modeValue = (value: unknown) =>
+    input.policy === LANDOFILE_YAML_POLICY
+      ? projectYamlPermissionModes(input.raw, value, {
+          tree: input.tree,
+          project: (marked) => {
+            const intent = writeIntent(document, input, { operation: "set", value: marked });
+            return Result.isSuccess(intent) ? intent.success.next : undefined;
+          },
+        })
+      : value;
+  const values = [
+    input.type === "yaml" || input.type === "number" ? modeValue(value.success) : value.success,
+  ];
   if (input.checkedValue === undefined && input.type === undefined && inferred === undefined) {
     const parsed = parseTypedValue(input.raw, "yaml");
     if (Result.isSuccess(parsed) && typeof parsed.success !== "string")
-      values.push(yamlValue(parsed.success));
+      values.push(modeValue(parsed.success));
   }
   const candidates = [];
   let refusal: LandofileWriteValidationError | undefined;
