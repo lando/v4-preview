@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { decodeAppCommandIndex, encodeAppCommandIndex } from "@lando/engine/cache/command-index";
@@ -7,6 +7,7 @@ import { writeAppCommandCacheStrict } from "@lando/engine/cache/command-index-wr
 import { appCommandCachePath, appToolingCompilationCachePath } from "@lando/engine/cache/paths";
 import { CommandResultEnvelope } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
+import { removeFixtureRoot } from "../../../scripts/test-fixture-cleanup.ts";
 import { ensureCompiledCli } from "../_support/compiled-cli";
 
 const sourceCli = resolve(import.meta.dirname, "../../bin/lando.ts");
@@ -111,7 +112,7 @@ for (const execution of ["source", "compiled"] as const)
             await output;
           }
         } finally {
-          await rm(root, { recursive: true, force: true });
+          await removeFixtureRoot(root);
         }
       },
       120_000,

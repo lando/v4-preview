@@ -113,6 +113,8 @@ lando app:config --source merged --format=json
 
 The four `x-typed` values come back as a boolean, `null`, and two numbers. Everything under `x-text` and `x-quoted` comes back as a string, spelled as you wrote it. `yes`, `no`, `on`, and `off` are text in YAML 1.2 too, so they need no quotes. A leading zero does not make a number text. `007` is the number 7, so quote a value like `"007"` when the digits are an identifier. Quote a version such as `"8.3"` for the same reason.
 
+Compose permission modes are the exception to decimal number parsing. In a [Compose service](../config/compose-service-block.mdx), `mode: 0440` uses octal.
+
 YAML has more spellings for booleans, null, and numbers than the ones Lando types: `True`, `FALSE`, `~`, `Null`, `1e3`, `0x1F`, `0o17`, `+1`, `.5`, `1.`, `.inf`, and `.nan`. Your editor, `yq`, and other YAML tools read those as typed values, so Lando refuses them instead of reading them differently. Write the spelling Lando types (`true`, `false`, `null`, or a plain decimal such as `1000` for `1e3`), or quote the value to keep it as text, like `capital: "True"` above. This Landofile sets a boolean field with a capital `T`:
 
 ```yaml nolint
@@ -480,7 +482,7 @@ Run `lando app:config:lint` to check directive placement before you start the ap
 
 ## Set, unset, and edit from the CLI
 
-`lando app:config set`, `unset`, and `edit` change `.lando.yml`, the canonical layer. They don't touch the merged result, and they don't rewrite a local, TypeScript, or templated layer. On Linux and macOS the file keeps its permissions, so a Landofile only you can read stays that way. Reach for them when you want one key changed and validated from a script or a shell, without opening the file.
+`lando app:config set`, `unset`, and `edit` change `.lando.yml`, the canonical layer. They don't touch the merged result, and they don't rewrite a local, TypeScript, or templated layer. The file keeps its permissions, so a Landofile only you can read stays that way. Reach for them when you want one key changed and validated from a script or a shell, without opening the file.
 
 ```sh
 lando app:config set services.web.port 4000
@@ -693,6 +695,8 @@ lando app:config get services.web.readiness --format=json
 ```
 
 `--type yaml` parses one YAML 1.2 document. Without `--type`, Lando tries text first except for [existing recipe options](#set-unset-and-edit-from-the-cli). The first command without `--type` would store the string `[:node-install-run, dev]`, not a list. [Write a structured value in any shell](../config/global-config.mdx#write-a-structured-value-in-any-shell) covers the quoting rules and the values Lando refuses.
+
+When `set` reads an argument as YAML, Compose permission modes follow the same octal rule as the Landofile, even inside a grant or a list. For example, `mode: 0644` sets the same permissions as decimal `420`.
 
 Before saving, Lando validates the candidate file on its own and the effective stack with the candidate in place of `.lando.yml`. A problem the file already had elsewhere doesn't stop you from repairing one key; a write is rejected if it introduces a problem or leaves the written key, or anything under it, invalid. Lando still has to read every layer, so an unreadable file or malformed YAML in another layer stops the command. `edit` opens the file in `$VISUAL` or `$EDITOR`, or the one you pass with `--editor`; it can repair malformed YAML and saves your buffer byte for byte, template directives included.
 

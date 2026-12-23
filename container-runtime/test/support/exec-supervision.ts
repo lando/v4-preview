@@ -1,5 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { sha256Hex } from "@lando/sdk/digest";
 import {
@@ -10,6 +9,7 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import { Effect, Result, Schema, Stream } from "effect";
+import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
 import { engineInfoArchitecture, hostProxyContainerTargets } from "../../src/capabilities.ts";
 import { resolveContainerHelper } from "../../src/container-helper/assets.ts";
 import {
@@ -24,11 +24,10 @@ import type { ResolveContainerHelper } from "../../src/log-source-binding.ts";
 import { commonContainerLabels } from "../../src/plan.ts";
 import { SERVICE_ENVIRONMENT_SNAPSHOT_TARGET } from "../../src/service-environment-snapshot.ts";
 
-const root = mkdtempSync(join(tmpdir(), "lando-supervised-exec-fixture-"));
+const root = makeProcessTestDir("lando-supervised-exec-fixture-");
 const path = join(root, "lando-container-helper");
 const bytes = new TextEncoder().encode("supervised-exec-protocol-fixture");
 writeFileSync(path, bytes);
-process.once("exit", () => rmSync(root, { recursive: true, force: true }));
 const artifact = {
   target: { os: "linux", arch: "x64" } as const,
   path: AbsolutePath.make(path),

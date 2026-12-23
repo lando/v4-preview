@@ -230,15 +230,15 @@ export const recipesValidate = Effect.fn("Recipes.validate")(function* (
   let lint: RecipesValidateResult["lint"] = { status: "not-checked" };
   const variants: (typeof VariantLint.Type)[] = [];
   if (prepared || answers.length > 0) {
-    const { hostPlugins, lintRecipeCandidate } = yield* Effect.promise(
+    const { hostPlugins, lintRecipeCandidate, prepareRecipeAttribution } = yield* Effect.promise(
       () => import("../../recipes/candidate-lint"),
     );
     const plugins = yield* hostPlugins;
+    const attribution = prepareRecipeAttribution(resolution);
     const check = Effect.fnUntraced(function* (candidate: PreparedRecipeInit) {
       const result = yield* lintRecipeCandidate({
         prepared: candidate,
-        compiled: request.compiled,
-        resolution,
+        attribution,
         plugins,
       });
       return {

@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { removeFixtureRoot } from "../../../scripts/test-fixture-cleanup.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
 const fixtureEntry = resolve(import.meta.dirname, "fixtures/jq-ts-compile-entry.ts");
@@ -42,7 +43,7 @@ describe("jq-ts compiled binary embedding", () => {
       expect(runCode, `compiled fixture failed:\n${runStdout}\n${runStderr}`).toBe(0);
       expect(runStdout.trim()).toBe("1");
     } finally {
-      await rm(workDir, { recursive: true, force: true });
+      await removeFixtureRoot(workDir);
     }
   }, 180_000);
 });

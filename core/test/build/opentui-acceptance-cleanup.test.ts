@@ -2,13 +2,13 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { removeAcceptanceRoot, withAcceptanceCleanup } from "./fixtures/opentui-acceptance-cleanup.ts";
+import { removeFixtureRoot, withFixtureCleanup } from "../../../scripts/test-fixture-cleanup.ts";
 
 for (const code of ["EACCES", "EBUSY", "ENOTEMPTY", "EPERM"]) {
   test(`Windows acceptance cleanup retries transient ${code} and requires removal`, async () => {
     let attempts = 0;
     const waits: number[] = [];
-    await removeAcceptanceRoot("owned-root", {
+    await removeFixtureRoot("owned-root", {
       platform: "win32",
       remove: async () => {
         if (attempts++ < 2) throw Object.assign(new Error(code), { code });
@@ -27,7 +27,7 @@ test("Windows acceptance cleanup rejects a persistent lock after its bounded att
   let attempts = 0;
   let waits = 0;
   await expect(
-    removeAcceptanceRoot("owned-root", {
+    removeFixtureRoot("owned-root", {
       platform: "win32",
       remove: async () => {
         attempts++;
@@ -50,7 +50,7 @@ for (const [platform, code] of [
     const failure = Object.assign(new Error(code), { code });
     let attempts = 0;
     await expect(
-      removeAcceptanceRoot("owned-root", {
+      removeFixtureRoot("owned-root", {
         platform,
         remove: async () => {
           attempts++;
@@ -69,7 +69,7 @@ test("acceptance cleanup preserves the assertion failure and both cleanup errors
   const assertion = new Error("renderer assertion");
   const cleanup = new Error("cleanup locked");
   const roots: string[] = [];
-  const result = await withAcceptanceCleanup(
+  const result = await withFixtureCleanup(
     ["app-root", "binary-root"],
     async () => {
       throw assertion;
@@ -90,7 +90,7 @@ test("acceptance cleanup preserves the assertion failure and both cleanup errors
 test("successful acceptance still rejects a cleanup failure", async () => {
   const failure = new Error("cleanup failure");
   await expect(
-    withAcceptanceCleanup(
+    withFixtureCleanup(
       ["owned-root"],
       async () => "passed",
       async () => {
@@ -104,7 +104,7 @@ test("synchronous cleanup throws preserve the assertion and still attempt both r
   const assertion = new Error("renderer assertion");
   const cleanup = new Error("synchronous cleanup failure");
   const roots: string[] = [];
-  const result = await withAcceptanceCleanup(
+  const result = await withFixtureCleanup(
     ["app-root", "binary-root"],
     async () => {
       throw assertion;
@@ -125,7 +125,7 @@ test("synchronous cleanup throws preserve the assertion and still attempt both r
 test("successful cleanup preserves the original assertion failure", async () => {
   const failure = new Error("renderer assertion");
   await expect(
-    withAcceptanceCleanup(
+    withFixtureCleanup(
       ["owned-root"],
       async () => {
         throw failure;
@@ -140,8 +140,8 @@ const withOwnedCwdLock = async (
   settled: string[],
 ) => {
   const root = await mkdtemp(join(tmpdir(), "lando-opentui-owned-lock-"));
-  let cleanup = () => removeAcceptanceRoot(root);
-  await withAcceptanceCleanup(
+  let cleanup = () => removeFixtureRoot(root);
+  await withFixtureCleanup(
     [root],
     async () => {
       const child = Bun.spawn(
@@ -180,7 +180,7 @@ const withOwnedCwdLock = async (
         const streamResults = [...(await pending.stdout), ...(await stderr)];
         const releaseResults = pending.release === undefined ? [] : await pending.release;
         const readerResults = await Promise.allSettled([Promise.resolve().then(() => reader.releaseLock())]);
-        const removalResults = await Promise.allSettled([removeAcceptanceRoot(root)]);
+        const removalResults = await Promise.allSettled([removeFixtureRoot(root)]);
         const errors = [
           ...processResults,
           ...streamResults,
@@ -222,7 +222,7 @@ test.skipIf(process.platform !== "win32")(
   async () => {
     const settled: string[] = [];
     await withOwnedCwdLock(async (root, release) => {
-      await removeAcceptanceRoot(root);
+      await removeFixtureRoot(root);
       expect(await release).toEqual([{ status: "fulfilled", value: 0 }]);
       await expect(stat(root)).rejects.toMatchObject({ code: "ENOENT" });
     }, settled);

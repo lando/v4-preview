@@ -40,7 +40,7 @@ export const compileConfigMounts = (
         context,
         [[...path, "mode"]],
         "Compose config mode must be an integer permission mode or an octal string between 0000 and 7777.",
-        "Use a numeric permission mode or an octal string such as 0444.",
+        'Use a leading-zero octal mode such as 0444 in YAML, a quoted octal string such as "0444", or a decimal integer such as 292.',
       );
     mounts.push({
       path,

@@ -22,6 +22,7 @@ import { packAuthoringKit } from "../core/src/plugins/authoring-kit/pack.ts";
 import { loadWorkspaceAuthoringKit } from "../core/src/plugins/authoring-kit/plan-source.ts";
 import { CI_PLATFORMS, type CiPlatform, isWindowsCiPlatform } from "./ci-platforms.ts";
 import { compiledBinaryBundleConfig } from "./compiled-binary-bundle.ts";
+import { buildWithCompiledBinarySourceReceipt } from "./compiled-binary-source-receipt.ts";
 import { CompiledBinaryVersionError, resolveCompiledBinaryVersion } from "./compiled-binary-version.ts";
 import { WINDOWS_BRANDING, windowsPeVersion } from "./windows-branding.ts";
 
@@ -309,7 +310,16 @@ if (import.meta.main) {
     process.exit(1);
   }
   try {
-    await buildCompiledBinary(parseCompiledBinaryArgs(Bun.argv.slice(2)));
+    const options = parseCompiledBinaryArgs(Bun.argv.slice(2));
+    const windows = isWindowsCiPlatform(platformFor(options.target ?? hostTarget()));
+    const extension = windows ? ".exe" : "";
+    const binary = resolve(
+      windows && !options.outfile.endsWith(extension) ? `${options.outfile}${extension}` : options.outfile,
+    );
+    // Distribution jobs may publish the entire output directory.
+    if (binary === `${DEFAULT_OUTFILE}${extension}`) {
+      await buildWithCompiledBinarySourceReceipt(REPO_ROOT, binary, () => buildCompiledBinary(options));
+    } else await buildCompiledBinary(options);
   } catch (error) {
     if (
       !(

@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { TEMP_ROOT_DIRECTORY_MARKER, TEST_ROOT_ENV_KEYS } from "@lando/engine/testing/temp-root-retirement";
 import { resolveLandoRoots } from "@lando/paths";
-import { MissingLiveTestBinaryError, runWithLiveTestRoots } from "./live-test-roots.ts";
+import { LiveTestBinaryError } from "./live-test-binary.ts";
+import { runWithLiveTestRoots } from "./live-test-roots.ts";
 
 const socketEnv = {
   LANDO_TEST_PODMAN_SOCKET: "/unused-fake.sock",
@@ -247,7 +248,8 @@ test.each([
   const base = await mkdtemp(join(tmpdir(), "lando-live-binary-"));
   try {
     const override = await binary(base);
-    const path = override ?? resolve(base, "core/dist/lando");
+    const path =
+      override ?? resolve(base, process.platform === "win32" ? "core/dist/lando.exe" : "core/dist/lando");
     const { LANDO_SCENARIO_E2E_BINARY: _binary, ...env } = socketEnv;
     const error = await runWithLiveTestRoots(
       {
@@ -259,7 +261,7 @@ test.each([
       mustNotRun("retire"),
       mustNotRun("prepare"),
     ).catch((cause: unknown) => cause);
-    expect(error).toBeInstanceOf(MissingLiveTestBinaryError);
+    expect(error).toBeInstanceOf(LiveTestBinaryError);
     // The message names the checked path and marks when the override chose it.
     const source = override === undefined ? "" : " (LANDO_SCENARIO_E2E_BINARY)";
     expect(error).toMatchObject({ reason, path, message: expect.stringContaining(`${path}${source} `) });

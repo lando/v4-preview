@@ -1516,7 +1516,8 @@ const oversizedWriteThenContinue = (
         connectionClosed: socket.closed,
       });
     };
-    const socket = createConnection({ path: socketPath });
+    // Half-open: the client writes once more after the server has answered and closed.
+    const socket = createConnection({ path: socketPath, allowHalfOpen: true });
     const headerLines = Object.entries(headers).map(([name, value]) => `${name}: ${value}`);
     const payloadAfterLimit = JSON.stringify({ _tag: "runLando", argv: ["open"], cwd: "/app", tty: false });
     const requestHead = [
@@ -1534,21 +1535,19 @@ const oversizedWriteThenContinue = (
       resolveOnce();
     });
     socket.on("connect", () => {
-      socket.write(requestHead);
-      socket.write("x".repeat(1024 * 1024 + 1));
-      setTimeout(() => {
-        if (!socket.destroyed) socket.write(payloadAfterLimit);
-      }, 5);
-      setTimeout(() => {
-        if (!socket.destroyed) socket.write("more-bytes-after-limit");
-      }, 10);
+      // One write: a separate one can fail with EPIPE first, and Bun then drops the unread response.
+      socket.write(`${requestHead}${"x".repeat(1024 * 1024 + 1)}${payloadAfterLimit}`);
     });
     socket.on("data", (chunk) => {
       raw += chunk;
     });
+    let ended = false;
+    socket.on("end", () => {
+      ended = true;
+      socket.end("more-bytes-after-limit");
+    });
     socket.on("error", (cause) => {
-      if (raw.length > 0) resolveOnce();
-      else reject(cause);
+      if (!ended) reject(cause);
     });
     socket.on("close", resolveOnce);
   });

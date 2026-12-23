@@ -6,6 +6,7 @@ import { BUNDLED_RECIPES } from "@lando/scaffold/bundled-recipes";
 import { CI_PLATFORMS, releaseBinaryFileName } from "../../../scripts/ci-platforms.ts";
 import { discoverBundledPackageRoots } from "../../../scripts/compiled-binary-licenses.ts";
 import { generateReleaseSboms } from "../../../scripts/release-sbom.ts";
+import { removeFixtureRoot } from "../../../scripts/test-fixture-cleanup.ts";
 import { buildConfig } from "../../build.config.ts";
 import { hostReleaseTarget, typescriptPlatformPackage } from "../../src/plugins/authoring-kit/catalog.ts";
 import { compileCliTo } from "../_support/compiled-cli.ts";
@@ -118,7 +119,7 @@ describe("release SBOM", () => {
           );
         }
       } finally {
-        await rm(root, { recursive: true, force: true });
+        await removeFixtureRoot(root);
       }
     },
     120_000,

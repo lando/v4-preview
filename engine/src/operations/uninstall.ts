@@ -392,7 +392,7 @@ const defaultRemove = (path: string): Promise<void> => rm(path, { recursive: tru
 const defaultReadText = (path: string): string => readFileSync(path, "utf8");
 
 const defaultWriteText = (path: string, content: string): void => {
-  writeFileSync(path, content, "utf8");
+  writeFileSync(path, content, { mode: 0o644 });
 };
 
 const canonicalRoot = (root: string): string => {
