@@ -1977,3 +1977,21 @@ test.each([
     expect(off).not.toHaveProperty(["proxy", "appserver-nginx"]);
   },
 );
+
+test.each([
+  ["drupal11", "apache:2.4", "apache"],
+  ["drupal11", "nginx:1.29", "nginx"],
+])("a %s app with via: %s runs %s and says the version changes", async (recipe, via, server) => {
+  const { diagnostics, outputs } = await convertRecipe(recipe, `config: {via: '${via}'}\n`);
+  expect(outputs[0]?.fragment).toHaveProperty("recipe.options.webserver", server);
+  expect(diagnostics.filter(({ keyPath }) => keyPath.join(".") === "config.via")).toEqual([
+    expect.objectContaining({
+      kind: "needs-review",
+      message: expect.stringContaining(`${via} became ${server}`),
+    }),
+  ]);
+});
+
+test("a web server Lando 4 doesn't have is still refused", async () => {
+  await expect(convertRecipe("drupal11", "config: {via: 'caddy:2'}\n")).rejects.toThrow();
+});

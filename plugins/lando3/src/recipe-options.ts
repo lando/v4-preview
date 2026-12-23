@@ -181,13 +181,25 @@ export const mapConfigOptions = (
       const option = configOption(recipeId, legacyKey, optionTypes);
       const spec = option === undefined ? undefined : optionTypes[option];
       if (option === undefined || spec === undefined) continue;
-      const accepted = coerceOption(mergedToPlain(value), spec);
+      const authored = mergedToPlain(value);
+      const server =
+        option === "webserver" && typeof authored === "string" ? authored.split(":")[0] : undefined;
+      const accepted = coerceOption(authored, spec) ?? coerceOption(server, spec);
+      const winner = occurrences.at(-1);
+      if (accepted !== undefined && accepted === server && accepted !== authored && winner !== undefined)
+        diagnostics.push({
+          sourceId: winner.sourceId,
+          keyPath: winner.keyPath,
+          ...spanOf(winner),
+          kind: "needs-review",
+          message: `Lando 4 picks the ${server} version itself, so ${authored} became ${server}.`,
+          remediation: `Check the app on that version. recipe.options.${option} takes no version.`,
+        });
       if (accepted === undefined) {
         invalid.push({ legacyKey, occurrences, option, spec });
       } else {
         options[option] = accepted;
-        const occurrence = occurrences.at(-1);
-        if (occurrence !== undefined) optionOccurrences.set(option, occurrence);
+        if (winner !== undefined) optionOccurrences.set(option, winner);
       }
     }
   }
