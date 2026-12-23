@@ -457,6 +457,8 @@ A recipe option your file changes becomes a `recipe.options` entry in that file.
 
 Lando writes nothing when a Lando 4 file sits between two Lando 3 files, or loads after one and already names the recipe. The error names the files and tells you what to move by hand.
 
+Conversion never runs a TypeScript Landofile. If `.lando.local.ts` loads after the converted files, Lando prints a note asking you to check the app with `lando app:config:lint`.
+
 A small file can be valid in both versions, such as one that only sets a service's `type`. Beside a Lando 4 file, Lando leaves it alone and prints the `--file` command that converts it anyway:
 
 ```sh
