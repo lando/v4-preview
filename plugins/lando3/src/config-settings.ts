@@ -11,6 +11,7 @@ import type { Lando3TranslatorPorts, LegacyOccurrence, MergedLegacyValue } from 
 import { recipeSetting } from "./diagnostics.ts";
 import type { LegacyPrefixView } from "./effective-views.ts";
 import { mergeValue, mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
+import { mapping } from "./lowering-contract.ts";
 import { classifyRecipe, configOption } from "./recipe-options.ts";
 
 interface Setting {
@@ -194,6 +195,18 @@ const settingsOf = (
   return settings;
 };
 
+/** Whether the app's environment sets `PORT`, which conversion turns into the service's port. */
+const setsPort = (merged: MergedLegacyValue | undefined): boolean => {
+  const names = (environment: unknown): boolean =>
+    Array.isArray(environment)
+      ? environment.some((entry: unknown) =>
+          typeof entry === "string" ? /^PORT(?:=|$)/u.test(entry) : names(entry),
+        )
+      : Object.hasOwn(mapping(environment), "PORT");
+  const { environment, overrides } = mapping(mapping(mapping(mergedToPlain(merged)).services).appserver);
+  return names(environment) || names(mapping(overrides).environment);
+};
+
 /**
  * Lando 3's MEAN defaults that the Lando 4 recipe does not share. An app that kept them listens on port
  * 80, since Lando 3 never set `PORT`, and expects `npm install` to run before its own command. The Lando 4
@@ -212,7 +225,7 @@ const withMeanDefaults = (
     merged = mergeValue(nested(["services", "appserver", path], value), merged);
     diagnostics.push(recipeSetting({ kind: "generated", message, remediation, occurrence }));
   };
-  if (!has(merged, "services", "appserver", "port"))
+  if (!has(merged, "services", "appserver", "port") && !setsPort(merged))
     add(
       "port",
       scalarAt(80, occurrence),

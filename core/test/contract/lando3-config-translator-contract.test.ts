@@ -1606,6 +1606,44 @@ test("a later MEAN file adds no Lando 3 defaults to an app already converted", a
   }
 });
 
+test.each([
+  ["environment", '{PORT: "8080"}', "PORT"],
+  ["environment", '["PORT=8080"]', 0],
+])("a MEAN app that sets PORT in %s: %s keeps that port", async (_key, environment, at) => {
+  const app = `services: {appserver: {overrides: {environment: ${environment}}}}\n`;
+  const { diagnostics, outputs } = await convertRecipe("mean", app);
+  expect(loadedSettings(outputs[0]?.fragment)).toHaveProperty("services.api.port", 8080);
+  expect(
+    diagnostics.filter(({ message }) => /port/iu.test(message)).map(({ kind, keyPath }) => [kind, keyPath]),
+  ).toEqual([["needs-review", ["services", "appserver", "overrides", "environment", at]]]);
+});
+
+test("a MEAN port an earlier file sets through PORT is kept", async () => {
+  const translator = await loadBundledTranslator();
+  const { outputs } = await Effect.runPromise(
+    translator.translate(
+      Schema.decodeUnknownSync(ConfigTranslateInput)({
+        ...translateInput,
+        documents: [
+          {
+            ...document(
+              "app:.lando.dist.yml",
+              ".lando.dist.yml",
+              'services: {appserver: {overrides: {environment: {PORT: "8080"}}}}\n',
+            ),
+            layerId: "dist",
+          },
+          document("app:.lando.yml", ".lando.yml", "name: legacy-app\nrecipe: mean\n"),
+        ],
+        selectedSourceIds: ["app:.lando.dist.yml", "app:.lando.yml"],
+        writableLayerIds: ["dist", "canonical"],
+      }),
+    ),
+  );
+  const native = outputs.map(({ fragment }) => decodeLandofileSourceValue(fragment)).filter(isPlainRecord);
+  expect(Result.getOrThrow(mergeRecipeLayers(native))).toHaveProperty("services.api.port", 8080);
+});
+
 test("only build hooks the author wrote ask for a review", async () => {
   const reviews = async (config: string) =>
     (await convertRecipe("mean", `config: ${config}\n`)).diagnostics
