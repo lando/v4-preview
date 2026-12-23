@@ -293,6 +293,13 @@
       }
     },
     {
+      "fixture": "docs/guides/config-explain/fixtures/lando-3",
+      "invalid": {
+        "status": "invalid",
+        "tag": "Lando3LandofileDetected"
+      }
+    },
+    {
       "fixture": "docs/guides/config-lint/fixtures/broken-service-ports",
       "digest": "50cfaef061d6c024852a68862d5b81f427f16da90b7f48427c537df1e103268c"
     },

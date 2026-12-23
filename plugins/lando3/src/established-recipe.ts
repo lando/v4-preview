@@ -4,7 +4,11 @@ import {
   parseLandofileValueEither,
 } from "@lando/sdk/expressions";
 import { isMergeDirective, isPlainRecord, mergeLandofiles } from "@lando/sdk/landofile";
-import { type ConfigTranslateDiagnostic, LandofileRecipeProvenance } from "@lando/sdk/schema";
+import {
+  type ConfigTranslateDiagnostic,
+  LandofileRecipeProvenance,
+  formatValidationIssuePath,
+} from "@lando/sdk/schema";
 import { Schema } from "effect";
 import {
   isAppserverComposerTask,
@@ -86,7 +90,7 @@ const guardDelta = (input: {
       });
       return children.length === 0 ? undefined : Object.fromEntries(children);
     }
-    skipped.push(path.join("."));
+    skipped.push(formatValidationIssuePath(path));
     return undefined;
   };
   const fragment = guard(fragmentDelta(input.before, input.after), []);
@@ -102,7 +106,10 @@ const recipeReaders = (fragment: V4Wire, options: ReadonlySet<string>, shadowedB
       if (parsed._tag === "Failure") return;
       for (const option of expressionScopeMembers(parsed.success, "recipe").members) {
         if (options.has(option))
-          readers.set(option, new Map([...(readers.get(option) ?? []), [path.join("."), value]]));
+          readers.set(
+            option,
+            new Map([...(readers.get(option) ?? []), [formatValidationIssuePath(path), value]]),
+          );
       }
     } else if (Array.isArray(value)) {
       for (const [index, child] of value.entries()) visit(child, [...path, index]);

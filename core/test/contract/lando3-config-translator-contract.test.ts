@@ -325,7 +325,7 @@ test.each([
     expect.objectContaining({
       kind: "needs-review",
       keyPath: ["recipe"],
-      message: expect.stringMatching(/recipe\.options\.testing.*variants\.0\./),
+      message: expect.stringMatching(/recipe\.options\.testing.*variants\[0\]\./),
     }),
   );
 });
@@ -886,7 +886,7 @@ test("switches recipes without resetting edits or options used by surviving valu
   ).toEqual([
     expect.objectContaining({
       keyPath: ["recipe"],
-      message: expect.stringMatching(/services\.extra\.environment\.WEBROOT.*tooling\.mine\.cmd\.1/),
+      message: expect.stringMatching(/services\.extra\.environment\.WEBROOT.*tooling\.mine\.cmd\[1\]/),
     }),
   ]);
 });
