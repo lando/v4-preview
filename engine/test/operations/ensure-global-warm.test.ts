@@ -691,20 +691,22 @@ test("bundled Mailpit and Traefik sources can take the verified warm path", asyn
 });
 
 test("new recorded router ports invalidate a warm Traefik record", async () => {
-  const recorded = join(
-    makeLandoPaths().globalAppRoot,
-    "proxy-traefik",
-    "dynamic",
-    ".lando-port-acquisition.json",
-  );
   await withFixture(async (f) => {
-    const modules = bundledPluginModules().filter((plugin) => plugin.name === "@lando/proxy-traefik");
-    f.setCatalog(modules.map((plugin) => plugin.manifest));
-    await writeFile(f.paths.userLandofile, "# User overrides for the global Lando app.\n");
-    f.setCapabilities({ ...TestRuntimeProvider.capabilities, sharedCrossAppNetwork: true });
-    await f.ensure(["traefik"]);
-    await mkdir(dirname(recorded), { recursive: true });
+    const previousDataRoot = process.env.LANDO_USER_DATA_ROOT;
+    process.env.LANDO_USER_DATA_ROOT = join(f.root, "..", "data");
     try {
+      const modules = bundledPluginModules().filter((plugin) => plugin.name === "@lando/proxy-traefik");
+      f.setCatalog(modules.map((plugin) => plugin.manifest));
+      await writeFile(f.paths.userLandofile, "# User overrides for the global Lando app.\n");
+      f.setCapabilities({ ...TestRuntimeProvider.capabilities, sharedCrossAppNetwork: true });
+      await f.ensure(["traefik"]);
+      const recorded = join(
+        makeLandoPaths().globalAppRoot,
+        "proxy-traefik",
+        "dynamic",
+        ".lando-port-acquisition.json",
+      );
+      await mkdir(dirname(recorded), { recursive: true });
       await writeFile(
         recorded,
         JSON.stringify({
@@ -716,7 +718,8 @@ test("new recorded router ports invalidate a warm Traefik record", async () => {
       );
       await f.ensure(["traefik"]);
     } finally {
-      await rm(recorded, { force: true });
+      if (previousDataRoot === undefined) Reflect.deleteProperty(process.env, "LANDO_USER_DATA_ROOT");
+      else process.env.LANDO_USER_DATA_ROOT = previousDataRoot;
     }
     expect(f.calls).toMatchObject({ generation: 2, planning: 2, build: 2, apply: 2 });
   });
