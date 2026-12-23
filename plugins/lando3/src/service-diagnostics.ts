@@ -22,7 +22,7 @@ export const spanOf = (occurrence: LegacyOccurrence | undefined): Pick<ConfigTra
         },
       };
 
-const serviceDiagnostic = (
+export const serviceDiagnostic = (
   kind: ConfigTranslateDiagnostic["kind"],
   args: ServiceDiagnosticInput,
 ): ConfigTranslateDiagnostic => {

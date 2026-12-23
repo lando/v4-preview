@@ -72,6 +72,7 @@ test("a layered recipe removal emits native tags without relocation diagnostics"
     const load = makeConfigTranslators({
       serviceFacts: serviceTypeFacts(),
       decomposers: new Map([["wordpress", wordpressDecomposer]]),
+      recipeOptions: BUILTIN_RECIPE_SNAPSHOTS,
       redactor: createRedactor("secrets"),
     }).get("lando3");
     if (load === undefined) throw new Error("Expected the Lando 3 translator.");
@@ -164,3 +165,4 @@ test.each([
 );
 
 import { serviceTypeFacts } from "@lando/service-lando";
+import { BUILTIN_RECIPE_SNAPSHOTS } from "../../src/recipes/builtin/snapshots.ts";

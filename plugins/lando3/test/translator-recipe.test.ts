@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mergeLandofiles } from "@lando/sdk/landofile";
+import { isPlainRecord, mergeLandofiles } from "@lando/sdk/landofile";
 import { LandofileAuthoringFragment, LandofileAuthoringFragmentNative } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import { Effect, Schema } from "effect";
@@ -165,20 +165,16 @@ test("emits deterministic outputs and diagnostics", async () => {
   expect(second.diagnostics).toEqual(first.diagnostics);
 });
 
-test("a later option change still emits a complete recipe object", async () => {
+test("a later option change preserves complete provenance in the merged recipe", async () => {
   const { translator } = setup();
   const result = await Effect.runPromise(translator.translate(documentSet(redisDocuments())));
   const local = result.outputs.find(({ targetLayer }) => targetLayer === "local");
-  expect(local?.fragment).toMatchObject({
-    recipe: {
-      _tag: "LandofileOverride",
-      value: {
-        id: "wordpress",
-        version: "1.0.0",
-        producer: { recipeId: "wordpress", sourceKind: "bundled" },
-        options: { php: "8.4", redis: false },
-      },
-    },
+  expect(local?.fragment).toHaveProperty("recipe", { options: { redis: false } });
+  expect(mergeLandofiles(result.outputs.map(({ fragment }) => asRecord(fragment))).recipe).toMatchObject({
+    id: "wordpress",
+    version: "1.0.0",
+    producer: { recipeId: "wordpress", sourceKind: "bundled" },
+    options: { php: "8.4", redis: false },
   });
 });
 
@@ -338,3 +334,55 @@ test("single-layer conversion merges established deltas before applying a later 
     ...asRecord(final?.fragment),
   });
 });
+
+test.each([false, true])(
+  "keeps an edited generated scalar and names it for review regardless of producer digest: stale=%s",
+  async (stale) => {
+    const { translator } = setup();
+    const base = document(".lando.yml", "name: app\nrecipe: drupal\n");
+    const first = await Effect.runPromise(translator.translate(documentSet([base])));
+    const fragment = asRecord(first.outputs[0]?.fragment);
+    const recipe = fragment.recipe;
+    if (!isPlainRecord(recipe) || !isPlainRecord(recipe.producer))
+      throw new Error("Expected recipe provenance.");
+    const established = {
+      ...fragment,
+      recipe: {
+        ...recipe,
+        producer: stale ? { ...recipe.producer, contentDigest: `sha256:${"0".repeat(64)}` } : recipe.producer,
+      },
+      services: { database: { image: "mysql:8.4" } },
+    };
+    const local = document(".lando.local.yml", 'config: {database: "postgres:16"}\n');
+    const result = await Effect.runPromise(
+      translator.translate({
+        ...documentSet([base, local]),
+        mode: "single-layer",
+        selectedSourceIds: [local.sourceId],
+        writableLayerIds: ["local"],
+        currentLowerV4Fragments: [
+          {
+            layerId: "canonical",
+            fragment: Schema.encodeSync(LandofileAuthoringFragment)(
+              Schema.decodeUnknownSync(LandofileAuthoringFragmentNative)(established),
+            ),
+          },
+        ],
+      }),
+    );
+    const merged = mergeLandofiles([
+      established,
+      ...result.outputs.map(({ fragment }) => asRecord(fragment)),
+    ]);
+    expect(merged).toHaveProperty("recipe.options.database", "postgres:16");
+    expect(merged).toHaveProperty("services.database.image", "mysql:8.4");
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({
+        kind: "needs-review",
+        sourceId: local.sourceId,
+        keyPath: ["config", "database"],
+        message: expect.stringContaining("services.database.image"),
+      }),
+    );
+  },
+);

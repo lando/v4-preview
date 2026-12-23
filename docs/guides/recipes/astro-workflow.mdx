@@ -76,7 +76,7 @@ Init writes only `.lando.yml`; it does not create the Astro application. Follow 
 
 | Piece | What you get |
 | --- | --- |
-| `web` | `node:lts` (or `node:22` when you pass `--answer=node=22`), port `4321`, `ASTRO_TELEMETRY_DISABLED=1` |
+| `web` | `node:lts` by default, or the version selected by the `node` answer; port `4321`, `ASTRO_TELEMETRY_DISABLED=1` |
 | `database` | omitted by default; `postgres` with `--answer=database=postgres`; `mariadb` with `--answer=database=mariadb` |
 | Tooling | `lando astro` on `web`, which runs your project's installed `astro` binary. The `web` service adds `lando npm` and `lando npx` |
 
