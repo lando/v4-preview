@@ -18,6 +18,7 @@ export interface ExistingProjectFile {
 
 export type ExistingFileReader = (
   relativePath: string,
+  options?: { readonly secret: boolean },
 ) => Effect.Effect<ExistingProjectFile | undefined, TemplatePolicyError | TemplateConflictError>;
 
 export interface ObservedReadCondition {
@@ -35,10 +36,15 @@ export const emptyExistingFileReader: ExistingFileReader = () => Effect.succeed(
 export const createTrackedExistingFiles = (root: string): TrackedExistingFiles => {
   const base = createExistingFileReader(root);
   const observed = new Map<string, ObservedReadCondition["expectedBefore"]>();
-  const read: ExistingFileReader = (relativePath) =>
+  const read: ExistingFileReader = (relativePath, options) =>
     base(relativePath).pipe(
       Effect.tap((file) =>
         Effect.sync(() => {
+          // Read conditions reach the recovery journal, which never holds a secret file's digest.
+          if (options?.secret) {
+            observed.delete(relativePath);
+            return;
+          }
           if (observed.has(relativePath)) return;
           if (file !== undefined) {
             observed.set(relativePath, { present: true, digest: file.digest });

@@ -527,10 +527,12 @@
       "contributes": {
         "commands": [
           {
+            "destructive": "when-needed",
             "id": "db:import",
             "summary": "Import a database dump into a service."
           },
           {
+            "destructive": "when-needed",
             "id": "db:export",
             "summary": "Export a database dump from a service."
           },
@@ -544,18 +546,24 @@
             "summary": "List database snapshots and recovery points."
           },
           {
+            "destructive": "when-needed",
             "id": "db:snapshots:prune",
             "summary": "Preview or apply database snapshot retention."
           },
           {
+            "destructive": "when-needed",
             "id": "db:restore",
             "summary": "Restore a database service from a snapshot."
           },
           {
+            "destructive": "when-needed",
             "id": "db:reset",
             "summary": "Reset a database service to an empty state."
           },
           {
+            "destructive": {
+              "acknowledgeWith": "yes"
+            },
             "id": "db:creds:apply",
             "summary": "Preview or repair credentials for a running database service."
           },

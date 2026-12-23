@@ -6,13 +6,11 @@ import { render } from "./recovery-hint.ts";
 
 export const spec = {
   id: "db:import",
-  destructive: true,
   namespace: "db",
   bootstrap: "app",
   streamingMode: "live",
   flags: {
     service: { type: "string", description: "Target database service." },
-    yes: { type: "boolean", default: false, description: "Skip confirmation prompts." },
   },
   args: {
     file: { type: "string", required: true, description: "Dump file to import.", stdio: "stdin" },

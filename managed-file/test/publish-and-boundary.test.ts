@@ -1,5 +1,18 @@
-import { expect, test } from "bun:test";
-import { link, lstat, mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
+import { expect, spyOn, test } from "bun:test";
+import {
+  chmod,
+  chown,
+  link,
+  lstat,
+  mkdir,
+  open,
+  readFile,
+  readdir,
+  rename,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { sha256Hex } from "@lando/sdk/digest";
 import { AbsolutePath, PortablePath } from "@lando/sdk/schema";
@@ -36,6 +49,82 @@ test("publishSingleFile updates one file with a verified backup and leaves no jo
   expect(await readFile(join(appRoot, result.backup ?? ""), "utf8")).toBe(before);
   expect(await Effect.runPromise(boundary.pending(appRoot))).toBeNull();
 });
+
+const otherGroup = process.getgroups?.().find((gid) => gid !== process.getgid?.());
+
+test.skipIf(otherGroup === undefined).each(["single file", "batch"] as const)(
+  "%s publication keeps the replaced file's group and mode",
+  async (route) => {
+    const { appRoot, dataRoot, batches } = await fixture();
+    const target = join(appRoot, ".lando.yml");
+    await writeFile(target, "name: v1\n");
+    await chown(target, process.getuid?.() ?? 0, otherGroup ?? 0);
+    await chmod(target, 0o660);
+    const write = { path: ".lando.yml", content: "name: v2\n" };
+    if (route === "batch") await scoped(batches.run({ appRoot, operations: [{ kind: "write", ...write }] }));
+    else
+      await Effect.runPromise(
+        publishSingleFile({
+          appRoot,
+          ...write,
+          expectedBefore: { present: true, digest: sha256Hex("name: v1\n") },
+          journalRoot: () => dataRoot,
+          privateFileAccess: ownerOnlyFileAccess,
+        }),
+      );
+    const info = await stat(target);
+    expect(await readFile(target, "utf8")).toBe("name: v2\n");
+    expect({ gid: info.gid, mode: info.mode & 0o777 }).toEqual({ gid: otherGroup ?? 0, mode: 0o660 });
+  },
+);
+
+test.skipIf(otherGroup === undefined).each([
+  { crash: "before the mode is applied", refused: false, before: 0o640, after: 0o640 },
+  { crash: "before the mode is applied", refused: false, before: 0o660, after: 0o660 },
+  { crash: "before the mode is applied", refused: true, before: 0o660, after: 0o600 },
+  { crash: "before the mode is applied", refused: true, before: 0o664, after: 0o644 },
+  { crash: "after the write", refused: true, before: 0o660, after: 0o600 },
+  { crash: "after the write", refused: true, before: 0o664, after: 0o644 },
+] as const)(
+  "recovery never gives another group the replaced file's access: %o",
+  async ({ crash, refused, before, after }) => {
+    const stop = crash === "after the write" ? "after-mutation" : "committing";
+    const { appRoot, batches } = await fixture((point) =>
+      point === stop ? Effect.fail(new Error("stop")) : Effect.void,
+    );
+    const target = join(appRoot, ".lando.yml");
+    await writeFile(target, "name: v1\n");
+    await chown(target, process.getuid?.() ?? 0, otherGroup ?? 0);
+    await chmod(target, before);
+    const probe = await open(target, "r");
+    const handles: { chown: typeof probe.chown } = Object.getPrototypeOf(probe);
+    await probe.close();
+    const refusal = refused
+      ? spyOn(handles, "chown").mockRejectedValue(Object.assign(new Error("refused"), { code: "EPERM" }))
+      : undefined;
+    try {
+      await failure(
+        batches.run({ appRoot, operations: [{ kind: "write", path: ".lando.yml", content: "name: v2\n" }] }),
+      );
+      if (refusal !== undefined) expect(refusal).toHaveBeenCalled();
+      if (stop === "committing") {
+        const journal = await scoped(batches.readJournal(appRoot));
+        const stageFile = journal?.entries[0]?.stageFile;
+        if (journal === null || stageFile === undefined) throw new Error("Expected a staged entry");
+        await rename(join(journal.stagingDir, stageFile), target);
+      }
+      expect(await scoped(batches.recover(appRoot))).toMatchObject({ action: "recovered" });
+    } finally {
+      refusal?.mockRestore();
+    }
+    const info = await stat(target);
+    expect(await readFile(target, "utf8")).toBe("name: v2\n");
+    expect({ inGroup: info.gid === otherGroup, mode: info.mode & 0o777 }).toEqual({
+      inGroup: !refused,
+      mode: after,
+    });
+  },
+);
 
 test("transaction-only backups protect an interrupted generated-file commit without adding output files", async () => {
   const { appRoot } = await fixture();
@@ -232,6 +321,32 @@ test("rejects escaping paths, symlinked targets, and dangling symlinks on create
   expect((await lstat(join(appRoot, "dangling.yml"))).isSymbolicLink()).toBe(true);
 });
 
+test("secret create commit and recovery leave an occupant that appears before publication untouched", async () => {
+  let root = "";
+  const { appRoot, batches } = await fixture((point) =>
+    point === "committing"
+      ? Effect.promise(() => writeFile(join(root, ".secret"), "user bytes", { mode: 0o600 }))
+      : Effect.void,
+  );
+  root = appRoot;
+  const target = join(appRoot, ".secret");
+  const error = await failure(
+    batches.run({
+      appRoot,
+      operations: [{ kind: "create", path: ".secret", content: "new secret", secret: true }],
+    }),
+  );
+  expect(error).toMatchObject({ reason: "conflict", phase: "commit", path: ".secret" });
+  expect(await readFile(target, "utf8")).toBe("user bytes");
+
+  expect(await failure(batches.recover(appRoot))).toMatchObject({
+    reason: "conflict",
+    phase: "recover",
+    conflicting: [".secret"],
+  });
+  expect(await readFile(target, "utf8")).toBe("user bytes");
+});
+
 test("newer-version and legacy v1/v2 journals fail closed without mutating files", async () => {
   const { appRoot, dataRoot } = await fixture();
   const boundary = makeBoundary(dataRoot);
@@ -260,7 +375,10 @@ test("newer-version and legacy v1/v2 journals fail closed without mutating files
   });
 });
 
-test("recovery finishes a create interrupted right after hardlink (nlink=2) and applies final mode", async () => {
+test.each([
+  { secret: false, mode: 0o644 },
+  { secret: true, mode: 0o700 },
+])("recovery finishes a linked create with secret=$secret", async ({ secret, mode }) => {
   const { appRoot, batches } = await fixture((point) =>
     point === "committing" ? Effect.fail(new Error("stop-before-publish")) : Effect.void,
   );
@@ -268,7 +386,7 @@ test("recovery finishes a create interrupted right after hardlink (nlink=2) and 
   await failure(
     batches.run({
       appRoot,
-      operations: [{ kind: "create", path: ".lando.yml", content, mode: 0o644 }],
+      operations: [{ kind: "create", path: ".lando.yml", content, mode, secret }],
     }),
   );
   const journal = await scoped(batches.readJournal(appRoot));
@@ -276,7 +394,7 @@ test("recovery finishes a create interrupted right after hardlink (nlink=2) and 
   const stageFile = journal.entries[0]?.stageFile;
   if (stageFile === undefined) throw new Error("Expected stageFile");
 
-  // Simulate a kill immediately after link(stage, target) before unlink(stage) and chmod(0o644).
+  // Simulate a kill immediately after link(stage, target), before unlink and chmod.
   await link(join(journal.stagingDir, stageFile), join(appRoot, ".lando.yml"));
   expect((await lstat(join(appRoot, ".lando.yml"))).nlink).toBe(2);
 
@@ -284,34 +402,68 @@ test("recovery finishes a create interrupted right after hardlink (nlink=2) and 
   expect(outcome).toEqual({ id: journal.id, action: "recovered" });
   const targetStats = await lstat(join(appRoot, ".lando.yml"));
   expect(targetStats.nlink).toBe(1);
-  if (process.platform !== "win32") expect(targetStats.mode & 0o777).toBe(0o644);
+  if (process.platform !== "win32") expect(targetStats.mode & 0o777).toBe(mode);
   expect(await readFile(join(appRoot, ".lando.yml"), "utf8")).toBe(content);
 });
 
-test("recovery finishes a cross-fs publish interrupted before unlinking the leftover stage file", async () => {
+test.each([
+  { secret: false, mode: 0o644 },
+  { secret: true, mode: 0o600 },
+  { secret: true, mode: 0o700 },
+])(
+  "recovery accepts a cross-fs copy with secret=$secret mode=$mode and a stage",
+  async ({ secret, mode }) => {
+    const { appRoot, batches } = await fixture((point) =>
+      point === "committing" ? Effect.fail(new Error("stop-before-publish")) : Effect.void,
+    );
+    const content = "name: cross-fs\n";
+    await failure(
+      batches.run({
+        appRoot,
+        operations: [{ kind: "create", path: ".lando.yml", content, mode, secret }],
+      }),
+    );
+    const journal = await scoped(batches.readJournal(appRoot));
+    if (journal === null) throw new Error("Expected committing journal");
+    const stageFile = journal.entries[0]?.stageFile;
+    if (stageFile === undefined) throw new Error("Expected stageFile");
+
+    // Simulate a cross-fs copy landing on target (distinct inode, nlink=1) while stage remains in stagingDir.
+    // A secret copy lands as 0600 and gets its final mode only after the stage is gone.
+    await writeFile(join(appRoot, ".lando.yml"), content, { mode: secret ? 0o600 : mode });
+    expect((await lstat(join(journal.stagingDir, stageFile))).isFile()).toBe(true);
+
+    const outcome = await scoped(batches.recover(appRoot));
+    expect(outcome).toEqual({ id: journal.id, action: "recovered" });
+    expect(await readFile(join(appRoot, ".lando.yml"), "utf8")).toBe(content);
+    if (process.platform !== "win32")
+      expect((await lstat(join(appRoot, ".lando.yml"))).mode & 0o777).toBe(mode);
+    await expect(lstat(journal.stagingDir)).rejects.toMatchObject({ code: "ENOENT" });
+  },
+);
+
+test("secret create recovery applies the requested mode after stage removal without losing user edits", async () => {
   const { appRoot, batches } = await fixture((point) =>
-    point === "committing" ? Effect.fail(new Error("stop-before-publish")) : Effect.void,
+    point === "committing" ? Effect.fail("stop before publish") : Effect.void,
   );
-  const content = "name: cross-fs\n";
   await failure(
     batches.run({
       appRoot,
-      operations: [{ kind: "create", path: ".lando.yml", content, mode: 0o644 }],
+      operations: [{ kind: "create", path: ".secret", content: "original", mode: 0o700, secret: true }],
     }),
   );
   const journal = await scoped(batches.readJournal(appRoot));
-  if (journal === null) throw new Error("Expected committing journal");
-  const stageFile = journal.entries[0]?.stageFile;
-  if (stageFile === undefined) throw new Error("Expected stageFile");
+  const stage = journal?.entries[0]?.stageFile;
+  if (journal === null || stage === undefined) throw new Error("Expected a committing stage");
+  // Simulate publication interrupted after removing the stage, before chmod.
+  const target = join(appRoot, ".secret");
+  await rename(join(journal.stagingDir, stage), target);
+  await writeFile(target, "user edit");
 
-  // Simulate a cross-fs copy landing on target (distinct inode, nlink=1) while stage remains in stagingDir.
-  await writeFile(join(appRoot, ".lando.yml"), content, { mode: 0o644 });
-  expect((await lstat(join(journal.stagingDir, stageFile))).isFile()).toBe(true);
+  expect(await scoped(batches.recover(appRoot))).toEqual({ id: journal.id, action: "recovered" });
 
-  const outcome = await scoped(batches.recover(appRoot));
-  expect(outcome).toEqual({ id: journal.id, action: "recovered" });
-  expect(await readFile(join(appRoot, ".lando.yml"), "utf8")).toBe(content);
-  await expect(lstat(journal.stagingDir)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await readFile(target, "utf8")).toBe("user edit");
+  if (process.platform !== "win32") expect((await lstat(target)).mode & 0o777).toBe(0o700);
 });
 
 test("snapshot boundary rejects a symlinked app-key state directory on the fast path", async () => {
@@ -549,7 +701,6 @@ test("recovery skips readConditions for applied-needs-mode targets", async () =>
   if (stageFile === undefined) throw new Error("Expected stageFile");
 
   // Simulate rename succeeded (target has after bytes at stage mode 0o600, stage gone) before chmod(0o644).
-  const { rename } = await import("node:fs/promises");
   await rename(join(journal.stagingDir, stageFile), join(appRoot, ".lando.yml"));
 
   const outcome = await scoped(batches.recover(appRoot));

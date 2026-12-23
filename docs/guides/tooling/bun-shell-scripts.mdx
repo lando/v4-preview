@@ -44,6 +44,7 @@ Every script opens with a front-matter block. It sits on the first lines of the 
 | `arguments` | Set `false` to reject positional arguments; do not combine it with declared `args` |
 | `env` | Environment values for the script process: literal text, or a public service route fact such as `{{ services.web.url }}` |
 | `disabled` | `true` hides the command and refuses execution; omitted or `false` keeps it enabled |
+| `destructive` | `true` makes Lando ask before the script runs; `--yes` answers |
 
 Use indented YAML mappings for `flags` and `args`, as in the next example. Front matter uses the same restricted YAML parser as a Landofile, not a separate shell-comment syntax. Quote strings containing YAML punctuation; inside a single-quoted value, double an apostrophe, as in `# desc: 'Print the team''s greeting'`.
 
@@ -55,7 +56,7 @@ Here is an app with a healthy `build.bun.sh` and a `bad.bun.sh` that has no fron
 
 ```console
 $ lando app:cache:refresh
-⚠ .bun.sh script at /tmp/myapp/.lando/scripts/bad.bun.sh is missing the front-matter block. Run lando app:config:lint to see every finding. Wrap the front-matter in `# ---` markers, prefix every line with `# `, and use only service, desc, description, summary, flags, args, arguments, env, disabled.
+⚠ .bun.sh script at /tmp/myapp/.lando/scripts/bad.bun.sh is missing the front-matter block. Run lando app:config:lint to see every finding. Wrap the front-matter in `# ---` markers, prefix every line with `# `, and use only service, desc, description, summary, flags, args, arguments, env, disabled, destructive.
 refreshed: myapp (2 commands)
 ```
 
@@ -83,7 +84,7 @@ Calling the broken script fails with its own error and exits 1. The report start
 ```console
 $ lando bad
 .bun.sh script at /tmp/myapp/.lando/scripts/bad.bun.sh is missing the front-matter block.
-  ↳ Wrap the front-matter in `# ---` markers, prefix every line with `# `, and use only service, desc, description, summary, flags, args, arguments, env, disabled.
+  ↳ Wrap the front-matter in `# ---` markers, prefix every line with `# `, and use only service, desc, description, summary, flags, args, arguments, env, disabled, destructive.
 code: BunShellScriptFrontMatterError
 ```
 
@@ -206,6 +207,22 @@ lando show-note --note=guide-canary-note --format=json
 Check that the collected output contains `[redacted]`, not the fake value. Lando protects supplied sensitive values in its output, errors, events, and traces, including invalid, stale, or disabled calls. Names recognized by Lando's existing secret-name rules are sensitive too; there is no `sensitive: false` opt-out. Remove any `default` or `choices` from a sensitive declaration if metadata validation refuses it.
 
 This protection covers Lando's observable output, not arbitrary files or external logs your script writes. The script still receives the literal value. Do not write it to a file or pass it to an external logger and expect Lando to redact that destination.
+
+## Ask before a script deletes something
+
+Add `# destructive: true` to the front matter of a script that deletes or overwrites something you would miss. Save this as `.lando/scripts/drop-cache.bun.sh`:
+
+```sh fixture="declared-inputs/.lando/scripts/drop-cache.bun.sh"
+# ---
+# desc: Delete the build cache
+# destructive: true
+# ---
+echo "dropped $1"
+```
+
+`lando drop-cache` now asks before the body runs, and `lando drop-cache --yes` answers ahead of time. Without a terminal, or with `--format=json`, a run without `--yes` fails with `CommandConfirmationError` and the body never starts. Lando takes `--yes` and `-y` for itself, so the script doesn't see them; put them after `--` to pass them through. A script can't declare its own `yes` flag or argument next to `destructive: true`.
+
+Scripts follow the same rules as Landofile tasks, including how event steps and MCP clients approve a run. See [Ask before a task deletes something](./flags-and-args.mdx#ask-before-a-task-deletes-something).
 
 ## Disable a script without deleting it
 
@@ -818,6 +835,22 @@ lando stamp abc1234
     </Step>
   </Scenario>
 
+  <Scenario id="ask-before-a-destructive-script" render={false} reason="A script marked destructive refuses an unapproved run before its body, runs with --yes, and receives a --yes passed after the separator">
+    <Step name="prepare-destructive-script">
+      <UseFixture name="declared-inputs" />
+      <Run command="lando app:trust" />
+    </Step>
+    <Step name="refuse-then-approve">
+      <Verify command="lando drop-cache --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"CommandConfirmationError\"[\\s\\S]*\"reason\":\\s*\"non-interactive\",\\s*\"commandId\":\\s*\"app:drop-cache\",\\s*\"flag\":\\s*\"yes\"", not: { regex: "dropped" } } }} />
+      <Verify command="lando drop-cache --yes --format=json" expect={{ stdout: { regex: "\"stdout\":\\s*\"dropped \\\\n\"" } }} />
+      <Verify command="lando drop-cache -y --format=json -- --yes" expect={{ stdout: { regex: "\"stdout\":\\s*\"dropped --yes\\\\n\"" } }} />
+      <Verify command="lando drop-cache --format=json -- --yes" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"CommandConfirmationError\"" } }} />
+      <Verify command="lando help drop-cache --format=json" expect={{ stdout: { regex: "\"destructive\":\\s*true[\\s\\S]*\"asks\":\\s*\"always\"" } }} />
+    </Step>
+    <Step name="cleanup-destructive-script">
+      <Cleanup />
+    </Step>
+  </Scenario>
   <Scenario id="hide-and-refuse-disabled-script" render={false} reason="Disabled script is absent from help and refuses direct calls without body execution">
     <Step name="prepare-disabled-script">
       <UseFixture name="declared-inputs" />

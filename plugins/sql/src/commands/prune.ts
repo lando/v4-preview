@@ -36,7 +36,6 @@ const buildDbSnapshotPruneDocument = (result: DbCommandResult): UiDocument => {
 
 export const spec = {
   id: "db:snapshots:prune",
-  destructive: true,
   namespace: "db",
   bootstrap: "app",
   flags: {
@@ -63,7 +62,6 @@ export const spec = {
         "Select recovery snapshots, including upgrade restore points, instead of manual snapshots.",
     },
     preview: { type: "boolean", default: false, description: "Show deletions without removing snapshots." },
-    yes: { type: "boolean", default: false, description: "Confirm snapshot deletion." },
   },
   resultSchema: DbCommandResultSchema,
   redactionTokens: dbCommandRedactionTokens,

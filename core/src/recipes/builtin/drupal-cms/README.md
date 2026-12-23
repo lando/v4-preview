@@ -75,4 +75,6 @@ the Composer project (`drupal/cms`) and its bundled install profile / recipes.
   it with `mglaman/phpstan-drupal` and writes `phpstan.neon.dist` (level 1, same
   directories). The task passes the nearest PHPStan config to `analyse`, because
   PHPStan only looks in its working directory.
-- `lando drupal-cms-install`: Install Drupal CMS 2 using the drupal_cms_starter recipe with wired database credentials.
+- `lando drupal-cms-install`: Install Drupal CMS 2 with the
+  drupal_cms_starter recipe and wired database credentials, replacing any existing
+  site database. Lando asks first; pass `--yes` to skip the question.

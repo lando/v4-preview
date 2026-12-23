@@ -15,7 +15,9 @@ import {
   invalidManifest,
   parseTemplateSource,
   qualifyTemplateName,
+  refuseSecretAnswers,
   requiredTemplateStepId,
+  secretQuestionNames,
   templateStepId,
   validateStepIds,
   validateTemplateApplication,
@@ -342,13 +344,18 @@ const loadTemplateSource = Effect.fn("Template.loadSource")(function* (
   const composed = compileLocalTemplateChild(declaration, parentSource, hasDefaultFiles);
   if (Result.isFailure(composed)) return yield* composed.failure;
   const { source, parentStepIndices, ruleUpdates } = composed.success;
+  const secrets = secretQuestionNames(source.questions);
   const inheritedAssets = new Map<number, InheritedAssets>();
   for (const [index, parentIndex] of parentStepIndices) {
     const inherited = parent.kind === "local" ? parent.inheritedAssets?.get(parentIndex) : undefined;
-    inheritedAssets.set(index, {
-      source: inherited?.source ?? parent,
-      rules: applyInheritedRuleUpdates(inherited?.rules ?? parent.source.rules, ruleUpdates),
-    });
+    const rules = applyInheritedRuleUpdates(inherited?.rules ?? parent.source.rules, ruleUpdates);
+    // Inherited rules run in this template's scope, whose question can now be secret.
+    for (const { when } of rules) {
+      if (when === undefined) continue;
+      const allowed = refuseSecretAnswers(when, secrets);
+      if (Result.isFailure(allowed)) return yield* allowed.failure;
+    }
+    inheritedAssets.set(index, { source: inherited?.source ?? parent, rules });
   }
   const compiledRecipe = !replacesLandoPart && "recipe" in parent ? parent.recipe : recipe;
   const compiledRecipeQuestions = replacesLandoPart
@@ -546,6 +553,8 @@ export interface Output {
   readonly action: "copy" | "render" | "merge";
   readonly replaced?: boolean;
   readonly mode?: number;
+  /** The bytes can hold secret answers: publish them owner-only and never report a digest or size. */
+  readonly secret?: true;
   readonly landoOrigin?: "minimal" | "recipe" | "fragment";
   readonly expectedBeforeDigest?: string;
   /** The existing file at the path of a planned create. The plan settles it before publication. */
@@ -600,7 +609,7 @@ export const templateBatchRequest = (
 ): BatchRequest => ({
   appRoot,
   ...(readConditions === undefined || readConditions.length === 0 ? {} : { readConditions }),
-  operations: outputs.map(({ path, content, mode, expectedBeforeDigest }) =>
+  operations: outputs.map(({ path, content, mode, expectedBeforeDigest, secret }) =>
     expectedBeforeDigest !== undefined
       ? {
           kind: "write" as const,
@@ -614,6 +623,7 @@ export const templateBatchRequest = (
           path,
           content,
           ...(mode === undefined ? {} : { mode }),
+          ...(secret === undefined ? {} : { secret }),
         },
   ),
 });
@@ -657,14 +667,14 @@ export const publishInPlace = Effect.fn("Template.publishInPlace")(function* (
     }),
   ).pipe(
     // The inner scope has cleaned its stages before this runs. Under the app
-    // mutation lock, only discard our own empty leaf on a pre-commit failure;
+    // mutation lock, only discard our own empty leaf when no file landed;
     // retain any recovery journal, adopted root or independently added contents.
     // A failed restart may remove its own empty leaf without touching the older journal.
     Effect.onExit((exit) =>
-      Exit.isFailure(exit) && !prepared && created?.isDirectory() && created.ino !== 0n
+      Exit.isFailure(exit) && created?.isDirectory() && created.ino !== 0n
         ? Effect.gen(function* () {
             if ((yield* canonicalMissingAppRoot(root)) !== root) return;
-            if (restart === undefined && (yield* batches.readJournal(root)) !== null) return;
+            if ((restart === undefined || prepared) && (yield* batches.readJournal(root)) !== null) return;
             yield* Effect.tryPromise({
               try: async () => {
                 const current = await lstat(root, { bigint: true });

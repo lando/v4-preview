@@ -202,6 +202,13 @@ test.each([
     (plan: Plan) => ({ ...plan, outputs: plan.outputs.map((output) => ({ ...output, mode: 0o755 })) }),
   ],
   [
+    "a secret file",
+    (plan: Plan) => ({
+      ...plan,
+      outputs: plan.outputs.map((output) => ({ ...output, secret: true as const })),
+    }),
+  ],
+  [
     "a merged file",
     (plan: Plan) => ({
       ...plan,

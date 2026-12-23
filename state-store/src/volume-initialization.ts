@@ -28,14 +28,25 @@ const edges = {
 
 export const transitions = defineTransitions<VolumeInitializationPhase | "absent">()(edges);
 
+/**
+ * `deferred` is stored as an `initialized` root plus `sharedRoot`, so every reader that does not
+ * know it, older releases included, sees a settled root and never re-owns the volume.
+ */
+type VolumeRootPhase = VolumeRootInitializationPhase | "deferred";
+
 const rootEdges = {
   "begin-root": { from: ["pending", "in-progress", "failed"], to: "in-progress" },
   "finish-root": { from: ["in-progress"], to: "initialized", settledIn: ["initialized"] },
   "fail-root": { from: ["in-progress"], to: "failed" },
-  "skip-root": { from: ["pending", "in-progress", "failed"], to: "initialized", settledIn: ["initialized"] },
-} as const satisfies Record<string, TransitionEdge<VolumeRootInitializationPhase>>;
+  "skip-root": {
+    from: ["pending", "in-progress", "failed", "deferred"],
+    to: "initialized",
+    settledIn: ["initialized"],
+  },
+  "defer-root": { from: ["pending", "in-progress", "failed"], to: "deferred", settledIn: ["deferred"] },
+} as const satisfies Record<string, TransitionEdge<VolumeRootPhase>>;
 
-export const rootTransitions = defineTransitions<VolumeRootInitializationPhase>()(rootEdges);
+export const rootTransitions = defineTransitions<VolumeRootPhase>()(rootEdges);
 
 export type VolumeInitializationWrite =
   | { readonly operation: "record-creation"; readonly baseline: VolumeInitializationRecord | null }
@@ -43,7 +54,7 @@ export type VolumeInitializationWrite =
   | { readonly operation: "retire" };
 
 export type VolumeRootInitializationWrite = {
-  readonly operation: "begin-root" | "finish-root" | "fail-root" | "skip-root";
+  readonly operation: "begin-root" | "finish-root" | "fail-root" | "skip-root" | "defer-root";
 };
 
 const matchesIdentity = (current: VolumeInitializationRecord | null, identity: VolumeIdentity) =>
@@ -70,6 +81,12 @@ export const volumeNeedsRootInitialization = (
   record !== null &&
   record.root !== undefined &&
   record.root !== "initialized";
+
+/** True when only a settle that keeps the current owner may still run for this volume generation. */
+export const volumeRootSettleDeferred = (
+  record: VolumeInitializationRecord | null,
+  identity: VolumeIdentity,
+): boolean => matchesIdentity(record, identity) && record?.sharedRoot === "undecided";
 
 type Write = StateWrite<VolumeInitializationRecord | null, boolean>;
 const refused: Write = { _tag: "Keep", result: false };
@@ -152,6 +169,7 @@ export const planVolumeInitializationWrite = (
             identity,
             state: { _tag: to, operationId: write.operationId },
             ...(current?.root === undefined ? {} : { root: current.root }),
+            ...(current?.sharedRoot === undefined ? {} : { sharedRoot: current.sharedRoot }),
           };
         default:
           return absurd(to);
@@ -184,11 +202,18 @@ export const planVolumeRootInitializationWrite = (
   if (identity.origin !== "created" || !matchesIdentity(current, identity) || current === null) {
     return refused;
   }
-  const rootPhase: VolumeRootInitializationPhase = current.root ?? "initialized";
-  const plan = planTransition(rootTransitions, write.operation, rootPhase, (to) => ({
-    ...current,
-    root: to,
-  }));
+  const { sharedRoot, ...record } = current;
+  const rootPhase: VolumeRootPhase =
+    sharedRoot === "undecided" ? "deferred" : (current.root ?? "initialized");
+  const plan = planTransition(
+    rootTransitions,
+    write.operation,
+    rootPhase,
+    (to): VolumeInitializationRecord =>
+      to === "deferred"
+        ? { ...record, root: "initialized", sharedRoot: "undecided" }
+        : { ...record, root: to },
+  );
   switch (plan._tag) {
     case "Illegal":
       return refused;
@@ -270,6 +295,9 @@ export const volumeInitialization = Effect.fn("StateStore.volumeInitialization")
     ),
     skipRoot: bucket.mutate((current) =>
       Effect.succeed(planVolumeRootInitializationWrite(current, identity, { operation: "skip-root" })),
+    ),
+    deferRoot: bucket.mutate((current) =>
+      Effect.succeed(planVolumeRootInitializationWrite(current, identity, { operation: "defer-root" })),
     ),
     retire: bucket.mutate((current) =>
       Effect.succeed(planVolumeInitializationWrite(current, identity, { operation: "retire" })),

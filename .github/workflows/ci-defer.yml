@@ -194,7 +194,7 @@ jobs:
       - name: Teardown guide e2e provider
         if: always()
         run: |
-          dist/lando poweroff || true
+          dist/lando poweroff --yes || true
           LANDO_LAUNCH_STATE="$LANDO_USER_DATA_ROOT/runtime/run/podman.pid.launch.json"
           if test -f "$LANDO_LAUNCH_STATE"; then
             LANDO_XDG_FROM_LAUNCH="$(jq -r '.env.XDG_RUNTIME_DIR // empty' "$LANDO_LAUNCH_STATE" 2>/dev/null || true)"

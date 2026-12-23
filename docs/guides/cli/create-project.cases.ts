@@ -2705,6 +2705,158 @@ questions:
       }),
   },
   {
+    id: "secret-file-private-and-ignored",
+    reason: "Prove a secret file is owner-only and refused unless the template's own .gitignore ignores it",
+    tags: ["docs", "cli", "template"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const files = join(context.testDir, "shop-starter", "files");
+        yield* Effect.promise(async () => {
+          await mkdir(files, { recursive: true });
+          await writeFile(
+            join(files, "..", "template.yml"),
+            `id: shop-starter
+title: Shop starter
+description: Prepare a shop with a private payment key.
+version: 1.0.0
+questions:
+  - name: api_key
+    type: secret
+    message: Stripe API key
+rules:
+  - match: .env.local.tmpl
+    secret: true
+`,
+          );
+          await writeFile(join(files, ".env.local.tmpl"), "STRIPE_KEY={{ answers.api_key }}\n");
+          await writeFile(join(files, ".gitignore"), ".env.local\n");
+          // A rule outside the template must not stand in for the template's own.
+          await writeFile(join(context.testDir, ".gitignore"), ".env.local\n");
+        });
+        const create = (destination: string, ...flags: readonly string[]) =>
+          context.runCli(
+            [
+              "lando",
+              "create",
+              "./shop-starter",
+              destination,
+              "--answer",
+              "api_key=${secret:STRIPE_KEY}",
+              ...flags,
+            ],
+            { env: { LANDO_SECRET_STRIPE_KEY: "sk_test_example-key" } },
+          );
+
+        const created = yield* create("shop");
+        expect(created.exitCode, created.stdout + created.stderr).toBe(0);
+        if (process.platform !== "win32") {
+          const file = yield* Effect.promise(() => stat(join(context.testDir, "shop", ".env.local")));
+          expect(file.mode & 0o777).toBe(0o600);
+        }
+
+        yield* Effect.promise(() => rm(join(files, ".gitignore")));
+        for (const flags of [["--dry-run"], []] as const) {
+          const refused = yield* create("unignored", ...flags);
+          expect(refused.exitCode, refused.stdout).toBe(1);
+          expect(refused.stderr).toContain("TemplatePolicyError");
+          expect(refused.stderr).toContain(
+            "Refused to write secret file .env.local because the template's .gitignore files do not ignore it.",
+          );
+        }
+        yield* expectMissing(join(context.testDir, "unignored"));
+      }),
+  },
+  {
+    id: "add-mode-secret-file",
+    reason: "Cover adding a secret file to a project, repeating the run, and keeping an existing secret",
+    tags: ["template", "add"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const root = join(context.testDir, "project");
+        const files = join(context.testDir, "payments", "files");
+        yield* Effect.promise(async () => {
+          await mkdir(root);
+          await mkdir(files, { recursive: true });
+          await writeFile(join(root, ".lando.yml"), "name: secret-add\nruntime: 4\n");
+          await writeFile(join(root, ".gitignore"), "node_modules/\n");
+          await writeFile(
+            join(files, "..", "template.yml"),
+            `id: payments
+title: Payments
+description: Add a private payment key.
+version: 1.0.0
+target: either
+questions:
+  - name: api_key
+    type: secret
+    message: Stripe API key
+rules:
+  - match: .env.local.tmpl
+    secret: true
+merges:
+  - path: .gitignore
+    format: text
+    block: .env.local
+`,
+          );
+          await writeFile(join(files, ".env.local.tmpl"), "STRIPE_KEY={{ answers.api_key }}\n");
+        });
+        const add = Effect.fnUntraced(function* (exit: number, value: string, ...flags: readonly string[]) {
+          const run = yield* context.runCli(
+            [
+              "--format=json",
+              "create",
+              "../payments",
+              "--add",
+              "--answer=api_key=${secret:STRIPE_KEY}",
+              ...flags,
+            ],
+            { cwd: root, env: { LANDO_SECRET_STRIPE_KEY: value } },
+          );
+          expect(run.exitCode, `${run.stdout}\n${run.stderr}`).toBe(exit);
+          expect(run.stdout + run.stderr).not.toContain("sk_test_");
+          return JSON.parse(run.stdout);
+        });
+        const secretEntry = {
+          path: ".env.local",
+          action: "render",
+          mode: "0600",
+          replaced: false,
+          existed: false,
+          secret: true,
+        };
+
+        const preview = yield* add(0, "sk_test_first", "--dry-run");
+        expect(preview.result.files).toContainEqual(secretEntry);
+        yield* expectMissing(join(root, ".env.local"));
+
+        const created = yield* add(0, "sk_test_first");
+        expect(created.result.files).toContainEqual(secretEntry);
+        const secret = join(root, ".env.local");
+        expect(yield* Effect.promise(() => readFile(secret, "utf8"))).toBe("STRIPE_KEY=sk_test_first\n");
+        if (process.platform !== "win32")
+          expect((yield* Effect.promise(() => stat(secret))).mode & 0o777).toBe(0o600);
+        const ignored = yield* Effect.promise(() => readFile(join(root, ".gitignore"), "utf8"));
+        expect(ignored).toStartWith("node_modules/\n");
+        expect(ignored).toContain("\n.env.local\n");
+
+        const repeated = yield* add(0, "sk_test_first");
+        expect(repeated.result.files).toEqual([]);
+        expect(repeated.result.unchanged).toContain(".env.local");
+        const repeatedPreview = yield* add(0, "sk_test_first", "--dry-run");
+        expect(repeatedPreview.result.files).toEqual([]);
+        expect(repeatedPreview.result.messages).toContainEqual(
+          expect.stringContaining(".env.local already exists"),
+        );
+
+        const rotated = yield* add(1, "sk_test_second");
+        expect(rotated.error).toMatchObject({ _tag: "TemplateConflictError", path: ".env.local" });
+        expect(yield* Effect.promise(() => readFile(secret, "utf8"))).toBe("STRIPE_KEY=sk_test_first\n");
+      }),
+  },
+  {
     id: "add-mode-fragments-and-merges",
     reason:
       "Covers --add fragment projection, JSON merges, no-op merges, mode preservation, conflict refusals, and reserved/loaded config path guards.",

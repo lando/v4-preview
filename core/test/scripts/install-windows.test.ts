@@ -9,13 +9,13 @@ import {
   readFile,
   readdir,
   readlink,
-  rm,
   symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { removeFixtureRoot } from "../../../scripts/test-fixture-cleanup.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
 const installerPath = resolve(repoRoot, "scripts/install.ps1");
@@ -23,7 +23,7 @@ const powershellTestTimeoutMs = 60_000;
 const powershell = Bun.which("pwsh");
 const roots: string[] = [];
 afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+  await Promise.all(roots.splice(0).map((root) => removeFixtureRoot(root)));
 });
 
 const powershellTest = (name: string, fn: () => void | Promise<void>): void => {

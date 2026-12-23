@@ -26,6 +26,7 @@ import {
   consentRequired,
   consentRequirement,
 } from "./consent";
+import { unadmitted } from "./consent-evidence";
 import {
   type DestinationTarget,
   type OccupiedDestinationPolicy,
@@ -51,11 +52,12 @@ import {
 import { TEMPLATE_LANDOFILE } from "./lando-part";
 import { observeTemplateAcquire, observeTemplatePublication } from "./lifecycle";
 import { planFiles } from "./plan";
-import { templatePlanDigest } from "./plan-digest";
+import { type PlanDigestFile, templatePlanDigest } from "./plan-digest";
 import { planPluginFiles, publishPluginFiles } from "./plugin";
 import { type TemplateProjectView, templateProjectContext } from "./project";
 import {
   type TemplateCommandId,
+  checkSecretAnswer,
   describeTemplateQuestions,
   ownedInstances,
   resolveTemplatePrompts,
@@ -357,7 +359,7 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
     return yield* modeTargetError("add", id, templateRef(acquired.location));
   if (caller === "mcp") yield* requireMcpDestination(input.destination, cwd, sessionCwd);
   const { questions, mapped } = acquired.questions;
-  for (const answer of Object.keys(input.answers)) {
+  for (const [answer, value] of Object.entries(input.answers)) {
     const step = mapped.get(answer);
     if (step !== undefined)
       return yield* templateUsageError(
@@ -365,8 +367,10 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
         `Question ${answer} is mapped by template step ${step} and cannot be overridden.`,
         `Supply the parent questions used by the mapping, or change the answers mapping on step ${step}.`,
       );
-    if (!questions.some((question) => question.address === answer))
-      return yield* templateUsageError(commandId, `Unknown question ${answer}.`);
+    const question = questions.find(({ address }) => address === answer);
+    if (question === undefined) return yield* templateUsageError(commandId, `Unknown question ${answer}.`);
+    // Refuse a literal secret before any prompt or destination work.
+    if (question.type === "secret") yield* checkSecretAnswer(answer, value);
   }
   const dryRun = input.dryRun;
   const publicationIntent: PublicationIntent =
@@ -486,6 +490,7 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
       explicit: input.answers,
       mode: input.interaction.mode,
       yes: input.interaction.yes,
+      preview: dryRun,
       ...(input.interaction.editorCwd === undefined ? {} : { editorCwd: input.interaction.editorCwd }),
     },
     {
@@ -502,6 +507,7 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
     existingFiles: addProject?.trackedFiles.read ?? emptyExistingFileReader,
     existingLayers: addProject?.layers ?? [],
     ...(addProject === undefined ? {} : { loadedConfigPaths: addProject.loadedConfigPaths }),
+    preview: dryRun,
   });
   const publication: PublicationPlan =
     publicationIntent.kind === "plugin-authoring-kit"
@@ -588,15 +594,20 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
     destination,
     instance,
     answers,
-    files: outputs.map(({ path, content, action, replaced, expectedBeforeDigest, mode: fileModeBits }) => ({
-      path,
-      action,
-      digest: sha256Hex(content),
-      byteLength: content.byteLength,
-      mode: fileMode(fileModeBits),
-      replaced: replaced ?? false,
-      existed: expectedBeforeDigest !== undefined,
-    })),
+    files: outputs.map(
+      ({ path, content, action, replaced, secret, expectedBeforeDigest, mode: fileModeBits }) => {
+        const entry = {
+          path,
+          action,
+          mode: fileMode(fileModeBits),
+          replaced: replaced ?? false,
+          existed: expectedBeforeDigest !== undefined,
+        };
+        return secret
+          ? { ...entry, secret }
+          : { ...entry, digest: sha256Hex(content), byteLength: content.byteLength };
+      },
+    ),
     unchanged: ordinary.unchanged,
     ...(landoRoot === undefined
       ? {}
@@ -608,16 +619,21 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
           },
         }),
   };
-  const planDigest =
-    template.kind === "remote" && requirement.kind === "required" && approval.requirement === "consent"
-      ? templatePlanDigest({
-          provenance: template.provenance.kind,
-          source: requirement.scope.source,
-          target: requirement.scope.target,
-          actions: requirement.scope.actions,
-          files: planResult.files,
-        })
-      : undefined;
+  let planDigest: string | undefined;
+  if (template.kind === "remote" && requirement.kind === "required" && approval.requirement === "consent") {
+    const files: PlanDigestFile[] = [];
+    for (const file of planResult.files) {
+      if (!("digest" in file)) return yield* unadmitted();
+      files.push(file);
+    }
+    planDigest = templatePlanDigest({
+      provenance: template.provenance.kind,
+      source: requirement.scope.source,
+      target: requirement.scope.target,
+      actions: requirement.scope.actions,
+      files,
+    });
+  }
   const stepStatus = <S extends string>(active: S) =>
     steps.map(({ id: stepId, kind, active: isActive }) => ({
       id: stepId,
@@ -637,7 +653,7 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
     ...planResult,
     files: planResult.files.map((file, index) => {
       const added = outputs[index]?.added;
-      return added === undefined ? file : { ...file, added };
+      return added === undefined || "secret" in file ? file : { ...file, added };
     }),
     messages: messages(false),
     steps: stepStatus("planned" as const),

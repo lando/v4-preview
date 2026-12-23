@@ -933,7 +933,7 @@ shows those volumes under `services[].mounts` with `lifetime: retained`.
 `lando logs` succeeds with no lines, and `lando stop -s <service>` reports
 `unchanged`. Run `lando destroy --keep-data` again and both its result and its progress line say `unchanged`.
 
-The next commands affect the whole host, not just this tutorial app. Poweroff also removes scratch apps and their disposable data unless you pass `--keep-scratch`. Run it only when you mean to stop all targeted apps:
+The next commands affect the whole host, not just this tutorial app. Poweroff also deletes scratch apps and their data. It lists them and asks first; pass `--keep-scratch` to keep them. Run it only when you mean to stop all targeted apps:
 
 ```sh
 # List every Lando app known on this host and its status

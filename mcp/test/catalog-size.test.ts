@@ -127,7 +127,7 @@ test("keeps the real default tools/list within discovery budgets and accepts doc
   // set/unset branches carry affectedPaths (about 844 bytes together). meta:recipes:validate's
   // lint union, whose branches show which fields come with which status, and the readiness and
   // valid descriptions add about 1.1 KB; the default meta:templates:validate preview adds about
-  // 7.4 KB (its output schema is 6,152 bytes), while meta:templates:describe measures 9,831
+  // 8.4 KB (its output schema is 7,150 bytes, with the secret and ordinary file entries as a union), while meta:templates:describe measures 9,831
   // bytes and stays explicit-only past the 9,000-byte per-tool pin (measured 115,031 bytes
   // before annotations), and each tool's destructive-hint annotations add about 105 bytes.
   // #2937 tracks the structural fix: stop repeating the shared result envelope in every tool.

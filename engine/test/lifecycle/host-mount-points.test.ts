@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BindMountPlan, MountPlan } from "@lando/sdk/schema";
@@ -350,4 +350,36 @@ test("uses an injected preparation service", async () => {
   );
 
   expect(prepared).toEqual(["prepare"]);
+});
+
+test.skipIf(process.platform === "win32").each([
+  { umask: 0o077, parent: 0o755, created: 0o755 },
+  { umask: 0o077, parent: 0o750, created: 0o750 },
+  { umask: 0o077, parent: 0o777, created: 0o755 },
+  { umask: 0o077, parent: 0o2755, created: 0o2755 },
+  { umask: 0o022, parent: 0o700, created: 0o755 },
+])("a created directory is as readable as its parent: %p", async ({ umask, parent, created }) => {
+  await withRoot(async (root) => {
+    await chmod(root, parent);
+    const plan = {
+      services: {
+        app: service({ workingDirectory: "/app/web/deep", mounts: [appBind({ source: root })] }),
+      },
+    };
+    const previous = process.umask(umask);
+    try {
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const hostMountPoints = yield* HostMountPoints;
+          yield* hostMountPoints.prepare(plan);
+        }).pipe(Effect.provide(HostMountPoints.layer)),
+      );
+    } finally {
+      process.umask(previous);
+    }
+    for (const directory of ["web", "web/deep"]) {
+      expect((await stat(join(root, directory))).mode & 0o7777).toBe(created);
+    }
+    expect((await stat(root)).mode & 0o7777).toBe(parent);
+  });
 });

@@ -6,6 +6,7 @@
  * MUST NOT import Effect, @lando/sdk runtime modules, @lando/engine runtime
  * modules, or command handlers (cold-start boundary).
  */
+import type { DestructivePolicy } from "./destructive-policy";
 import type { BundledSetupFlagContribution } from "./generated/setup-plugin-flags";
 import { BUNDLED_SETUP_FLAG_CONTRIBUTIONS } from "./generated/setup-plugin-flags";
 import { nonPromptingYesFlag, yesFlag } from "./spec/confirmation-flag";
@@ -63,8 +64,8 @@ export interface BuiltInCommandMeta {
   readonly bootstrap: LandoBootstrapLevel;
   readonly deprecated?: LandoDeprecationNotice;
   readonly mcpAllowed?: boolean;
-  /** Destroys or overwrites durable state; see `ExecutableCommandSpec.destructive` in `@lando/sdk/plugins`. */
-  readonly destructive?: true;
+  /** The command can destroy or overwrite durable state, and this is how it gets consent. */
+  readonly destructive?: DestructivePolicy;
   readonly hostProxyAllowed?: boolean;
   readonly onlineAcquisition?: true;
   readonly appIndependent?: true;
@@ -217,7 +218,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "app:agent:skills:remove",
-    destructive: true,
+    destructive: "mcp-only",
     namespace: "app",
     summary: "Delete Lando-owned agent skill files in this app. Adopted or user files stay.",
     bootstrap: "minimal",
@@ -337,7 +338,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "app:config:migrate",
-    destructive: true,
+    destructive: "when-needed",
     namespace: "app",
     summary: "Migrate managed recipe configuration through satisfied recipe history.",
     bootstrap: "minimal",
@@ -427,7 +428,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "app:destroy",
-    destructive: true,
+    destructive: "always",
     namespace: "app",
     summary: "Destroy the current Lando app and its data volumes, including databases.",
     bootstrap: "app",
@@ -614,7 +615,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "app:pull",
-    destructive: true,
+    destructive: "always",
     namespace: "app",
     summary:
       "Pull remote datasets into the current app. Omit the environment only for a sole choice or unique default.",
@@ -641,7 +642,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "app:push",
-    destructive: true,
+    destructive: "always",
     namespace: "app",
     summary: "Push local datasets to an explicitly selected remote environment.",
     bootstrap: "app",
@@ -667,7 +668,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "app:rebuild",
-    destructive: true,
+    destructive: "always",
     namespace: "app",
     summary: "Rebuild artifacts and restart the current app.",
     bootstrap: "app",
@@ -718,7 +719,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "app:remote:remove",
-    destructive: true,
+    destructive: "mcp-only",
     namespace: "app",
     summary: "Remove a remote from the current app Landofile.",
     bootstrap: "app",
@@ -801,7 +802,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "app:share:stop",
-    destructive: true,
+    destructive: "mcp-only",
     namespace: "app",
     summary: "Stop a public tunnel session.",
     bootstrap: "app",
@@ -918,7 +919,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "app:storage:prune",
-    destructive: true,
+    destructive: "when-needed",
     namespace: "app",
     summary: "Delete this app's volumes that no service in the Landofile mounts.",
     bootstrap: "app",
@@ -934,7 +935,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "app:storage:reset",
-    destructive: true,
+    destructive: "always",
     namespace: "app",
     summary: "Replace selected services' data volumes and start on fresh storage.",
     bootstrap: "app",
@@ -958,7 +959,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "apps:gc",
-    destructive: true,
+    destructive: "when-needed",
     namespace: "apps",
     summary:
       "Report or clean up apps whose folders no longer exist and leftovers of deleted Lando data roots.",
@@ -1137,7 +1138,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "apps:poweroff",
-    destructive: true,
+    destructive: "when-needed",
     namespace: "apps",
     summary: "Stop every Lando-managed service across apps.",
     bootstrap: "scratch",
@@ -1146,12 +1147,12 @@ const RAW_BUILT_IN_COMMAND_META = [
     flags: {
       "keep-global": Flags.boolean({ description: "Do not stop the global app.", default: false }),
       "keep-scratch": Flags.boolean({ description: "Do not stop scratch apps.", default: false }),
-      yes: yesFlag("Skip confirmation prompts."),
+      yes: yesFlag("Skip the confirmation prompt for deleting scratch apps."),
     },
   },
   {
     id: "apps:scratch:destroy",
-    destructive: true,
+    destructive: "mcp-only",
     namespace: "apps",
     summary: "Destroy a scratch Lando app.",
     bootstrap: "scratch",
@@ -1167,7 +1168,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "apps:scratch:gc",
-    destructive: true,
+    destructive: "mcp-only",
     namespace: "apps",
     summary: "Inspect scratch Lando app orphans.",
     bootstrap: "scratch",
@@ -1337,7 +1338,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "apps:scratch:stop",
-    destructive: true,
+    destructive: "mcp-only",
     namespace: "apps",
     summary: "Stop and destroy a scratch Lando app.",
     description:
@@ -1576,7 +1577,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "meta:global:destroy",
-    destructive: true,
+    destructive: "always",
     namespace: "meta",
     summary: "Destroy the host-level global Lando app provider resources.",
     description: "Destroy the host-level global Lando app provider resources.",
@@ -1598,7 +1599,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "meta:global:disable",
-    destructive: true,
+    destructive: { acknowledgeWith: "allow-disruption" },
     namespace: "meta",
     summary: "Disable selected global contributions or a plugin's current and future contributions.",
     description:
@@ -1705,19 +1706,19 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "meta:global:rebuild",
-    destructive: true,
+    destructive: "when-needed",
     namespace: "meta",
     summary: "Rebuild the host-level global Lando app.",
     description: "Rebuild the host-level global Lando app.",
     bootstrap: "global",
     topLevelAlias: "global:rebuild",
     flags: {
-      yes: nonPromptingYesFlag,
+      yes: yesFlag("Skip the confirmation prompt."),
     },
   },
   {
     id: "meta:global:reconcile",
-    destructive: true,
+    destructive: { acknowledgeWith: "allow-disruption" },
     namespace: "meta",
     summary: "Reconcile saved global policy and retry pending cleanup without starting services.",
     description:
@@ -1874,7 +1875,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "meta:plugin:remove",
-    destructive: true,
+    destructive: "when-needed",
     namespace: "meta",
     summary: "Remove an installed Lando plugin.",
     bootstrap: "minimal",
@@ -1887,7 +1888,7 @@ const RAW_BUILT_IN_COMMAND_META = [
         description: "Also revoke any saved trust grant for this plugin.",
         default: false,
       }),
-      yes: nonPromptingYesFlag,
+      yes: yesFlag("Skip the confirmation prompt."),
     },
   },
   {
@@ -1923,7 +1924,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "meta:plugin:unlink",
-    destructive: true,
+    destructive: "mcp-only",
     namespace: "meta",
     summary: "Remove a previously linked plugin (authoring command).",
     bootstrap: "minimal",
@@ -2078,14 +2079,14 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "meta:snapshots:gc",
-    destructive: true,
+    destructive: "when-needed",
     namespace: "meta",
     summary: "Inspect orphaned native volume snapshots.",
     bootstrap: "provider",
     topLevelAlias: "snapshots:gc",
     aliases: ["snapshots:gc"],
     flags: {
-      yes: nonPromptingYesFlag,
+      yes: yesFlag("With --prune, skip the confirmation prompt."),
       prune: Flags.boolean({
         description: "Remove orphaned snapshot images after rechecking the snapshot index.",
         default: false,
@@ -2094,7 +2095,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "meta:sources:gc",
-    destructive: true,
+    destructive: "mcp-only",
     namespace: "meta",
     summary: "Inspect unused entries in the remote source cache.",
     bootstrap: "minimal",
@@ -2115,7 +2116,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "meta:uninstall",
-    destructive: true,
+    destructive: { acknowledgeWith: "yes" },
     namespace: "meta",
     summary: "Remove Lando-owned installed files after confirmation.",
     description: "Remove Lando-owned installed files after confirmation.",

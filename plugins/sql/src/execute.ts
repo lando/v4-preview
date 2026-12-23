@@ -28,6 +28,12 @@ import { parseCount, resolveDumpStdio, secretTokens, validateExportCompression }
 import { bindDbCommandPaths } from "./command-paths.ts";
 import type { DbCommandInput, SqlCommandDeps } from "./command-types.ts";
 import { snapshotArchiveFormat } from "./compression.ts";
+import {
+  importQuestion,
+  overwriteQuestion,
+  resetQuestion,
+  restoreQuestion,
+} from "./confirmation-questions.ts";
 import { type SqlCreds, currentAppliedDatabaseConnection, resolveSqlCreds } from "./creds.ts";
 import { ensureDumpFile, prepareServiceDump } from "./dump-file.ts";
 import { readDumpTarget, warnAboutDump } from "./dump-target.ts";
@@ -38,7 +44,8 @@ import {
 } from "./environment.ts";
 import { ensureExportDestination } from "./export-destination.ts";
 import { type SqlFamily, countCommand, dumpAdjuster, dumpCompleteness } from "./families.ts";
-import { confirmOrFail, confirmationFailure, publishTree } from "./progress.ts";
+import { publishTree } from "./progress.ts";
+import { pruneQuestion } from "./prune-question.ts";
 import { waitForSqlDatabase } from "./readiness.ts";
 import { runPhysicalOperation, withPhysicalVolumeLock } from "./recovery.ts";
 import {
@@ -263,26 +270,12 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
     },
   ];
 
-  // Stdin carries the dump, so a stdin import cannot prompt. Refuse before reading stdin.
-  if (action === "import" && dump?.stdio?._tag === "stdin" && !input.yes) {
-    return yield* Effect.fail(
-      confirmationFailure(
-        "non-interactive",
-        `Import from stdin into ${target.name} requires --yes.`,
-        steps,
-        "Pass --yes. Stdin carries the dump, so Lando cannot prompt for confirmation.",
-      ),
-    );
-  }
+  // Stdin carries the dump, so nothing can prompt: ask before anything reads it.
+  const readsStdin = dump?.stdio?._tag === "stdin";
+  if (action === "import" && readsStdin) yield* rawDeps.confirm(importQuestion(target, input.dump));
   if (action === "export" && input.dump.stdio === undefined) {
     const overwrites = yield* ensureExportDestination(input.dump.path);
-    if (overwrites)
-      yield* confirmOrFail(
-        input,
-        rawDeps.confirm,
-        steps,
-        `Export will overwrite the existing file ${input.dump.path}.`,
-      );
+    if (overwrites) yield* rawDeps.confirm(overwriteQuestion(input.dump.path));
   }
 
   const store = action === "export" ? undefined : yield* requireVolume(rawDeps.plan, service, target.name);
@@ -290,7 +283,7 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
   // Missing or unreadable files fail before the count probe and confirmation prompt.
   if (readsDump && dump.stdio === undefined) yield* ensureDumpFile(dump.path, rawDeps.plan.root);
 
-  const countTables = Effect.suspend(() =>
+  const probeCount = Effect.suspend(() =>
     requireClientRuntime.pipe(
       Effect.flatMap((client) => {
         const command = countCommand(target.family, client.creds);
@@ -300,7 +293,7 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
           env: client.env,
           secrets: client.protectedEnvironment.secrets,
         }).pipe(
-          Effect.map((counted) => parseCount(counted.stdout)),
+          Effect.map((counted) => counted.stdout),
           Effect.provideService(SqlEnvironmentSession, client.session),
         );
       }),
@@ -312,28 +305,19 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
       plan: rawDeps.plan,
       service,
       serviceName: target.name,
-      count: countTables,
+      count: probeCount.pipe(Effect.map(parseCount)),
       failedSeedResetTarget: (store) =>
         rawDeps.failedSeedResetTarget?.(target.name, store) ?? Effect.succeed(undefined),
     });
 
-  if (action === "import") {
-    const count = yield* countTables;
-    yield* confirmOrFail(
-      input,
-      rawDeps.confirm,
-      steps,
-      count === undefined || count > 0
-        ? `Import will replace data in ${target.name}.`
-        : `Import will initialize ${target.name}.`,
-    );
+  if (action === "import" && !readsStdin) {
+    const count = yield* probeCount;
+    // No tables means no data to lose. A view or routine the count misses is in the recovery
+    // snapshot every import takes first. Any other output than a plain 0 asks.
+    if (count.trim() !== "0") yield* rawDeps.confirm(importQuestion(target, input.dump));
   }
-  if (action === "reset") {
-    yield* confirmOrFail(input, rawDeps.confirm, steps, `Reset will destroy data in ${target.name}.`);
-  }
-  if (action === "restore") {
-    yield* confirmOrFail(input, rawDeps.confirm, steps, `Restore will replace data in ${target.name}.`);
-  }
+  if (action === "reset") yield* rawDeps.confirm(resetQuestion(target));
+  if (action === "restore") yield* rawDeps.confirm(restoreQuestion(target, input.snapshotId));
   if (action === "restore" || (action === "seed" && input.snapshotId !== undefined)) {
     const scope = yield* resolveSnapshotSource({
       plan: rawDeps.plan,
@@ -373,12 +357,14 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
       .filter((snapshot) => snapshotInPruneBucket(snapshot, recovery, recovery))
       .sort((left, right) => DateTime.toEpochMillis(right.createdAt) - DateTime.toEpochMillis(left.createdAt))
       .slice(keepLatest);
-    if (input.preview !== true) {
-      yield* confirmOrFail(
-        input,
-        rawDeps.confirm,
-        steps,
-        `Retention will delete ${pruneCandidates.length} ${recovery ? "recovery" : "manual"} snapshot(s) for ${target.name}, keeping ${keepLatest}.`,
+    if (input.preview !== true && pruneCandidates.length > 0) {
+      yield* rawDeps.confirm(
+        pruneQuestion({
+          count: pruneCandidates.length,
+          kind: recovery ? "recovery" : "manual",
+          scope: target.name,
+          keepLatest,
+        }),
       );
     }
   }

@@ -161,6 +161,9 @@
       "setup:(options:CaSetupOptions) => Effect.Effect<CaSetupReport,CaError|HostChangeApplyError>",
       "trustStores:Effect.Effect<ReadonlyArray<TrustStoreStatus>,CaError>"
     ],
+    "CommandConfirmation": [
+      "require:(request:{ message:string;steps?:ReadonlyArray<string>;}) => Effect.Effect<void,CommandConfirmationError>"
+    ],
     "CommandFramework": ["id:string"],
     "CommandRegistry": ["list:Effect.Effect<ReadonlyArray<RegisteredCommand>,never>"],
     "ConfigService": [
@@ -263,7 +266,7 @@
       "remove:(path:string) => Effect.Effect<void,FileSystemError>",
       "stat:(path:string) => Effect.Effect<FileStat,FileSystemError>",
       "write:(path:string,content:string|Uint8Array) => Effect.Effect<void,FileSystemError>",
-      "writeAtomic:(path:string,content:string|Uint8Array) => Effect.Effect<void,FileSystemError>",
+      "writeAtomic:(path:string,content:string|Uint8Array,options?:{ readonly mode?:0o644|0o755 }) => Effect.Effect<void,FileSystemError>",
       "writeFile:(path:string,content:string) => Effect.Effect<void,FileSystemError>"
     ],
     "GlobalAppService": [
@@ -1735,6 +1738,7 @@
       "DesktopServiceConfig",
       "DestroyAppOutcome",
       "DestroyAppResult",
+      "DestructivePolicy",
       "DoctorAppIdentity",
       "DoctorExecutableLocation",
       "DoctorResourceInspection",
@@ -2562,6 +2566,7 @@
       "BuildOrchestrator",
       "CacheService",
       "CertificateAuthority",
+      "CommandConfirmation",
       "CommandFramework",
       "CommandRegistry",
       "CommandStop",

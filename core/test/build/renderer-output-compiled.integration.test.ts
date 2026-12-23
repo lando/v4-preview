@@ -5,9 +5,9 @@ import { join, resolve } from "node:path";
 import { stripAnsi } from "@lando/renderer/console-layout";
 import { StreamFrame } from "@lando/sdk/schema";
 import * as Schema from "effect/Schema";
+import { removeFixtureRoot } from "../../../scripts/test-fixture-cleanup.ts";
 import { withFifoChild } from "../cli/stdio-file-status-support.ts";
 import { runCaptured } from "./fixtures/host-execution-process.ts";
-import { removeAcceptanceRoot } from "./fixtures/opentui-acceptance-cleanup.ts";
 
 const suppliedBinary = process.env.LANDO_TEST_COMPILED_CLI;
 const windows = process.platform === "win32";
@@ -95,7 +95,7 @@ describe.skipIf(suppliedBinary === undefined)("supplied compiled renderer output
   }, 40_000);
 
   afterAll(async () => {
-    if (root !== "") await removeAcceptanceRoot(root);
+    if (root !== "") await removeFixtureRoot(root);
   });
 
   test.skipIf(windows)(

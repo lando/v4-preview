@@ -236,7 +236,7 @@ test.skipIf(!liveEnabled)(
       expect(foreign, `Refusing host-wide poweroff with foreign apps: ${JSON.stringify(foreign)}`).toEqual(
         [],
       );
-      return lando(root, ["poweroff", "--keep-global"]);
+      return lando(root, ["poweroff", "--keep-global", "--yes"]);
     };
 
     try {

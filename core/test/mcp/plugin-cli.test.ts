@@ -21,7 +21,7 @@ beforeAll(async () => {
       commands: [
         { id: "db:snapshots", summary: "External replacement", mcpAllowed: true },
         { id: "fixture:inspect", summary: "External inspect", mcpAllowed: true },
-        { id: "fixture:mutate", summary: "External mutation", mcpAllowed: true },
+        { id: "fixture:mutate", summary: "External mutation", mcpAllowed: true, destructive: true },
       ],
     },
   };
@@ -37,7 +37,6 @@ beforeAll(async () => {
     `import { Effect, Schema } from "effect";
 export const commands = new Map(${JSON.stringify(manifest.contributes.commands)}.map(({ id }) => [id, async () => ({
   id, namespace: id.split(":")[0], bootstrap: "app", resultSchema: Schema.String,
-  ...(id === "fixture:mutate" ? { destructive: true, flags: { yes: { type: "boolean" } } } : {}),
   run: () => Effect.succeed("fixture"),
 })]));`,
   );

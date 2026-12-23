@@ -2014,6 +2014,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
   }
   yield* initializeFreshVolumeRoots({
     plan,
+    ...(options.completionPlan === undefined ? {} : { fullPlan: options.completionPlan }),
     stores: plan.stores,
     api,
     ctx: options.ctx,

@@ -87,7 +87,8 @@ export const writeAtomicFile = async (
   path: string,
   content: string | Uint8Array,
   replace: AtomicReplace = rename,
-): Promise<void> => writeFileAtomic(path, content, { renameFile: replace });
+  options: { readonly mode?: 0o644 | 0o755 } = {},
+): Promise<void> => writeFileAtomic(path, content, { ...options, renameFile: replace });
 
 const stat = async (path: string): Promise<FileStat> => {
   // Bun.file(path).exists() returns false for directories, so stat directly.
@@ -184,10 +185,10 @@ const fileSystemService: Context.Service.Shape<typeof FileSystem> = FileSystem.o
       try: () => appendFile(path, content),
       catch: mapFileError(path, `Failed to append to ${path}`),
     }),
-  writeAtomic: (path, content) =>
+  writeAtomic: (path, content, options) =>
     Effect.uninterruptible(
       Effect.tryPromise({
-        try: () => writeAtomicFile(path, content),
+        try: () => writeAtomicFile(path, content, rename, options),
         catch: mapFileError(path, `Failed to write ${path}`),
       }),
     ),

@@ -8,10 +8,16 @@
 import { resolve } from "node:path";
 import { commandDescriptorAliases } from "@lando/engine/commands/plugin-command-claims";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
+import type { CommandContribution } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { BUILT_IN_COMMAND_META, resolveTopLevelAliases } from "../core/src/cli/built-in-command-meta.ts";
 import { buildCommandCatalog } from "../core/src/cli/command-catalog.ts";
 import { argStdioDescription } from "../core/src/cli/command-input.ts";
+import {
+  type DestructivePolicy,
+  destructiveNotice,
+  destructivePolicyOf,
+} from "../core/src/cli/destructive-policy.ts";
 import { loadPluginSpec } from "../core/src/cli/event-command-target.ts";
 import { BUNDLED_COMMAND_DESCRIPTORS } from "../core/src/cli/generated/bundled-command-descriptors.ts";
 import { pluginFlagDefinitions } from "../core/src/cli/plugin-flag-definitions.ts";
@@ -46,6 +52,7 @@ interface ManifestCommand {
     readonly id: string;
     readonly summary?: string;
     readonly examples?: readonly string[];
+    readonly destructive?: DestructivePolicy;
   };
 }
 
@@ -64,15 +71,10 @@ export const bundledPluginCommands = async (
 ): Promise<ReadonlyArray<ManifestCommand>> =>
   Promise.all(
     modules.flatMap((plugin) =>
-      [...(plugin.commands ?? [])].map(async ([id, load]) => {
-        const spec = await Effect.runPromise(
-          loadPluginSpec(
-            id,
-            plugin.name,
-            load,
-            plugin.manifest.contributes?.commands?.find((entry) => entry.id === id),
-          ),
-        );
+      (plugin.manifest.contributes?.commands ?? []).map(async (descriptor) => {
+        const load = plugin.commands?.get(descriptor.id);
+        if (load === undefined) throw new Error(`Missing bundled loader ${descriptor.id}`);
+        const spec = await Effect.runPromise(loadPluginSpec(descriptor.id, plugin.name, load, descriptor));
         return {
           spec,
           plugin: plugin.name,
@@ -156,6 +158,7 @@ const renderCommand = (command: ManifestCommand): string => {
   const lines: Array<string> = [`## \`lando ${command.spec.id}\``, ""];
   const summary = summaryOf(command);
   if (summary.length > 0) lines.push(summary, "");
+  if (command.spec.destructive !== undefined) lines.push(destructiveNotice(command.spec.destructive), "");
   if (command.plugin !== undefined) lines.push(`Provided by \`${command.plugin}\`.`);
   const aliases = (command.aliases ?? []).filter((alias) => alias.length > 0);
   if (aliases.length > 0) {
@@ -227,9 +230,14 @@ const renderPage = (plugins: ReadonlyArray<ManifestCommand> = []): string => {
     "",
     "## Confirmation",
     "",
-    "Commands that ask for confirmation or destroy state accept `--yes`/`-y`. A",
-    "destructive command that never prompts accepts it and ignores it, so scripts",
-    "and agents can pass it to every destructive command.",
+    "A command that can delete or overwrite something says so below, and says when it",
+    "asks. Pass `--yes` (`-y`) to answer in advance. Lando cannot ask when there is no",
+    "terminal, in CI, or with `--format=json`, so there the command fails with",
+    "`CommandConfirmationError` and changes nothing until you add `--yes`. The error",
+    "names the command and the flag to add.",
+    "",
+    "Some commands remove only what you can easily recreate and run without asking.",
+    "They accept `--yes` too. An MCP client is asked before every one of them.",
     "",
     "## Default service",
     "",
@@ -245,6 +253,11 @@ const renderPage = (plugins: ReadonlyArray<ManifestCommand> = []): string => {
   return `${header}\n${commands.map(renderCommand).join("\n")}`;
 };
 
+const policyField = (descriptor: Pick<CommandContribution, "destructive">) => {
+  const destructive = destructivePolicyOf(descriptor.destructive);
+  return destructive === undefined ? {} : { destructive };
+};
+
 const main = async (): Promise<void> => {
   const catalog = buildCommandCatalog(
     BUNDLED_COMMAND_DESCRIPTORS.map((descriptor) => ({
@@ -258,7 +271,7 @@ const main = async (): Promise<void> => {
   const plugins = BUNDLED_COMMAND_DESCRIPTORS.filter(
     (descriptor) => catalog.resolve(descriptor.id)?.source === "plugin",
   ).map((descriptor) => ({
-    spec: { id: descriptor.id, summary: descriptor.summary },
+    spec: { id: descriptor.id, summary: descriptor.summary, ...policyField(descriptor) },
     plugin: descriptor.pluginName,
     hidden: descriptor.hidden === true,
     aliases: commandDescriptorAliases(descriptor),

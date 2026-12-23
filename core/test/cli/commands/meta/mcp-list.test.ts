@@ -107,7 +107,7 @@ describe("buildMcpListResult", () => {
     const result = buildMcpListResult({
       builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
       defaultAllowlist: [],
-      commandEntries: [{ spec: { id: "app:share:stop", summary: "Stop a tunnel", destructive: true } }],
+      commandEntries: [{ spec: { id: "app:share:stop", summary: "Stop a tunnel", destructive: "mcp-only" } }],
       allow: ["app:share:stop"],
     });
     expect(result.tools).toEqual([

@@ -132,6 +132,15 @@ test("accepts readsRouteFacts only on a Ready bun-script entry", () => {
   expect(decodeAppCommandIndex(currentAbiBytes("LCAC", { ...app, entries: [tooling] }))).toBeNull();
 });
 
+test("carries the destructive mark only on a Ready entry and only as true", () => {
+  const entries = (row: object) =>
+    decodeAppCommandIndex(currentAbiBytes("LCAC", { ...app, entries: [row] }))?.entries;
+  expect(entries({ ...entry, destructive: true })).toMatchObject([{ destructive: true }]);
+  expect(entries({ ...entry, destructive: false })).toBeUndefined();
+  expect(entries({ ...disabled, destructive: true })).toBeUndefined();
+  expect(entries({ ...unavailable, destructive: true })).toBeUndefined();
+});
+
 test("rejects cyclic unallowlisted diagnostic content without throwing", () => {
   const cause: { cause?: object } = {};
   cause.cause = cause;

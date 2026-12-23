@@ -52,7 +52,7 @@ export const pluginDiagnostics = (
   policy: McpAllowPolicy,
 ): readonly McpDiagnostic[] =>
   [...generation.commands.values()].flatMap((command) => {
-    const owner = command._tag === "Failed" ? command.owner : command.entry;
+    const owner = command._tag === "Eligible" ? command.entry : command.owner;
     if (owner === undefined || !isMcpEntryAuthorized(policy, owner)) return [];
     const diagnostics =
       command._tag === "Failed"

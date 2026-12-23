@@ -15,26 +15,29 @@ const createdOn = (createdAt: DateTime.Utc | undefined, timeZone: DateTime.TimeZ
     ? "creation date unknown"
     : `created ${DateTime.formatIsoDate(DateTime.setZone(createdAt, timeZone))}`;
 
-/** One redacted, terminal-safe disclosure shared by the terminal prompt and MCP elicitation. */
-export const storagePruneConfirmation = (
+/** One redacted, terminal-safe disclosure shared by the terminal prompt, MCP elicitation, and refusal. */
+export const storagePruneQuestion = (
   preview: Pick<Preview, "app" | "volumes">,
   redactor: Redactor,
   timeZone: DateTime.TimeZone,
-): string => {
-  const count = preview.volumes.filter(({ approval }) => approval !== undefined).length;
+) => {
+  const disclosed = (line: string) => escapeDiagnosticText(redactor.redactString(line));
+  const removed = preview.volumes.filter(({ approval }) => approval !== undefined);
+  const count = removed.length;
   const noun = count === 1 ? "volume" : "volumes";
-  const containers = new Set(
-    preview.volumes.flatMap(({ approval, usage }) =>
-      approval !== undefined && usage.kind === "removed-service"
-        ? usage.containers.map(({ container }) => container)
+  const leftoverById = new Map(
+    removed.flatMap(({ usage }) =>
+      usage.kind === "removed-service"
+        ? usage.containers.map((leftover) => [leftover.container, leftover] as const)
         : [],
     ),
-  ).size;
+  );
+  const containers = leftoverById.size;
   const leftovers =
     containers === 0
       ? ""
       : ` and remove ${containers} leftover ${containers === 1 ? "container" : "containers"} of removed services`;
-  return [
+  const message = [
     `Delete ${count} unused ${noun} of ${preview.app}${leftovers}? No service in the Landofile mounts ${count === 1 ? "it" : "them"}. Lando takes no snapshot.`,
     ...preview.volumes.map(({ store, createdAt, usage, approval }) => {
       if (approval !== undefined && usage.kind === "removed-service")
@@ -59,8 +62,17 @@ export const storagePruneConfirmation = (
       }
     }),
   ]
-    .map((line) => escapeDiagnosticText(redactor.redactString(line)))
+    .map(disclosed)
     .join("\n");
+  return {
+    message,
+    steps: [
+      ...[...leftoverById.values()].map((leftover) => `Remove ${leftoverContainers([leftover])}.`),
+      ...removed.map(({ store }) => `Delete volume ${store}.`),
+    ].map(disclosed),
+    alternative:
+      "or list the volumes with `lando storage:list` and pass --approve with the tokens of the ones to delete",
+  };
 };
 
 export const renderStoragePruneResult = (

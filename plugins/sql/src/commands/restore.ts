@@ -6,7 +6,6 @@ import { render } from "./recovery-hint.ts";
 
 export const spec = {
   id: "db:restore",
-  destructive: true,
   namespace: "db",
   bootstrap: "app",
   flags: {
@@ -17,7 +16,6 @@ export const spec = {
       description:
         "Allow an unverified or different database series. Ownership and volume checks still apply.",
     },
-    yes: { type: "boolean", default: false, description: "Skip confirmation prompts." },
   },
   args: {
     snapshot: { type: "string", required: true, description: "Snapshot id or label to restore." },

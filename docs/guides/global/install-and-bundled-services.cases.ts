@@ -80,7 +80,7 @@ export const cases: readonly GuideCase[] = [
         expect(yield* status()).toMatchObject({ kept: "running", removed: "running" });
 
         yield* lando("global:config unset services.removed");
-        yield* lando("global:rebuild");
+        yield* lando("global:rebuild --yes");
         const rebuilt = yield* status();
         expect(rebuilt.kept).toBe("running");
         // An unconfigured service keeps a status row for as long as its container exists.

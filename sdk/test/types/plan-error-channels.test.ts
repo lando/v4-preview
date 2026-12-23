@@ -336,6 +336,7 @@ type LegacyToolingError =
   | import("@lando/sdk/errors").AppDataIdentityError
   | FileSyncSelectionError
   | CommandAliasConflictError
+  | import("@lando/sdk/errors").CommandConfirmationError
   | RouteProviderMismatchError
   | Lando3LandofileDetected
   | LandofileDialectMixError

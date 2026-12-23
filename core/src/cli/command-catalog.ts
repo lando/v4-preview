@@ -12,6 +12,7 @@ import type { CommandContribution } from "@lando/sdk/schema";
 import { BUILT_IN_COMMAND_FACTS } from "./built-in-command-facts";
 import { BUILT_IN_COMMAND_META_BY_ID, type BuiltInUnavailablePlan } from "./built-in-command-meta";
 import { commandNames } from "./cold-help";
+import { destructivePolicyOf } from "./destructive-policy";
 import type { PluginCommandRow } from "./plugin-command-catalog";
 import type { CliAppCommandCacheReadResult } from "./tooling-cache-status";
 import { type ToolingAvailability, toolingAvailability } from "./tooling-route";
@@ -25,6 +26,7 @@ interface CommandCatalogIdentity {
   readonly extras: readonly string[];
   readonly plugin?: PluginCommandRow;
   readonly mcpAllowed?: boolean;
+  readonly destructive?: true;
   readonly unavailable?: BuiltInUnavailablePlan;
 }
 export type CommandCatalogEntry = CommandCatalogIdentity &
@@ -153,6 +155,7 @@ export const buildCommandCatalog = (
           source: "built-in",
           hidden: entry.hidden === true,
           ...(entry.mcpAllowed === undefined ? {} : { mcpAllowed: entry.mcpAllowed }),
+          ...(entry.destructive === undefined ? {} : { destructive: true }),
           ...(entry.unavailable === undefined ? {} : { unavailable: entry.unavailable }),
         };
       }
@@ -165,6 +168,7 @@ export const buildCommandCatalog = (
           source: "tooling",
           availability: toolingAvailability(entry),
           hidden: entry.visibility === "internal",
+          ...(entry.destructive === undefined ? {} : { destructive: true }),
         };
       }
       case "plugin": {
@@ -176,6 +180,7 @@ export const buildCommandCatalog = (
           source: "plugin",
           hidden: row.descriptor.hidden === true,
           plugin: row,
+          ...(destructivePolicyOf(row.descriptor.destructive) === undefined ? {} : { destructive: true }),
           ...(row.descriptor.mcpAllowed === undefined ? {} : { mcpAllowed: row.descriptor.mcpAllowed }),
         };
       }

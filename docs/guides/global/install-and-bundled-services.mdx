@@ -142,7 +142,7 @@ lando global:start
 
 `lando global:config --format=json` prints the effective merged Landofile under `result.landofile`; before configuration has been generated it reports `materialized: false` with an empty Landofile. Check your new value there before you run `lando global:start` to apply it. Disabled, blocked, or unverified contributions are excluded even if an authored layer overrides their ids. Don't edit `.lando.dist.yml`, because Lando regenerates it. The global root takes the same layers an app root does, in YAML or TypeScript form, with `includes:` resolved per layer; a canonical `.lando.ts` is read by `global:config` but not written by `set`, `unset`, or `edit`. See [Read and write global config](../config/global-config.mdx#read-the-effective-global-config) for the full layer order.
 
-If you delete one of your own services from the global Landofile, run `lando global:rebuild`. It removes that service's container and recreates the services that remain. Named volumes and their data stay.
+If you delete one of your own services from the global Landofile, run `lando global:rebuild`. It removes that service's container and recreates the services that remain. When containers already exist, rebuild names the ones it will replace and asks first, because files and logs kept only inside a container are lost and apps lose those services until they are back. Pass `--yes` to answer ahead of time. Named volumes and their data stay.
 
 ## Recover a failed global service
 

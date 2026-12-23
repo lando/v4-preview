@@ -159,7 +159,7 @@ export const makeAppHandle = (
         ),
         provide,
       ),
-    tooling: (id: string, options?: ToolingOptions) =>
+    tooling: (id: string, options: ToolingOptions = {}) =>
       ops.runTooling({ name: id, cwd: root, ...options }, target).pipe(
         Effect.map(({ tool, service, exitCode, stdout, stderr, started, parked }) => ({
           tool,
