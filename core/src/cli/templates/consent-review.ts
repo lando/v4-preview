@@ -98,6 +98,7 @@ export const renderTemplateConsentReview = (input: {
 
 const selectConsent = Effect.fnUntraced(function* (
   interaction: Context.Service.Shape<typeof InteractionService>,
+  allowRemember: boolean,
 ): Effect.fn.Return<TemplateConsentPromptResult> {
   if (!(yield* interaction.isInteractive)) return "unavailable" as const;
   return yield* interaction
@@ -108,7 +109,7 @@ const selectConsent = Effect.fnUntraced(function* (
       choices: [
         { value: "cancel", label: "Cancel" },
         { value: "once", label: "Approve once" },
-        { value: "trust", label: "Approve and trust this revision" },
+        ...(allowRemember ? [{ value: "trust" as const, label: "Approve and trust this revision" }] : []),
       ],
     })
     .pipe(
@@ -150,5 +151,5 @@ export const promptTemplateConsent = Effect.fnUntraced(function* (input: {
       redact: redactor.redactString,
     }),
   );
-  return yield* selectConsent(interaction);
+  return yield* selectConsent(interaction, input.review.trustReasons.length === 0);
 });

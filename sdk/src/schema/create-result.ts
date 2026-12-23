@@ -162,15 +162,18 @@ export const TemplateDescription = Schema.Union([
 export type TemplateDescription = typeof TemplateDescription.Type;
 
 const TemplateFileEntry = Schema.Struct({
-  path: Schema.String.annotate({ description: "Destination-relative output path." }),
+  path: Schema.String.annotate({ description: "Project-relative output path." }),
   action: Schema.Literals(["copy", "render", "merge"]).annotate({
-    description: "Whether the file is copied, rendered, or merged into an earlier output.",
+    description: "Whether the file is copied, rendered, or merged into an existing or earlier output.",
   }),
   digest: Schema.String.annotate({ description: "SHA-256 hex digest of the planned bytes." }),
   byteLength: Schema.Number.annotate({ description: "Size of the planned bytes." }),
   mode: Schema.String.annotate({ description: "Effective file mode as four octal digits, such as 0644." }),
   replaced: Schema.Boolean.annotate({
     description: "Whether it replaced an earlier output of the same run.",
+  }),
+  existed: Schema.Boolean.annotate({
+    description: "Whether the file existed before the run and this plan adds to it.",
   }),
 }).annotate({ description: "One planned output file." });
 
@@ -184,7 +187,13 @@ const stepEntry = <const S extends readonly [string, ...string[]]>(statuses: S) 
 const planFields = {
   template: TemplateIdentity,
   source: TemplateProvenance,
-  mode: Schema.Literal("new").annotate({ description: "The run creates a new project." }),
+  mode: Schema.Literals(["new", "add"]).annotate({
+    description: "Whether the run creates a new project or adds to an existing one.",
+  }),
+  project: Schema.String.annotate({
+    description:
+      "Canonical absolute project root path. Output paths in files and lando are relative to this directory.",
+  }),
   destination: Schema.String.annotate({ description: "Canonical absolute destination path." }),
   instance: Schema.String.annotate({ description: "Project instance name." }),
   answers: Schema.Record(Schema.String, PromptAnswer).annotate({
@@ -194,11 +203,16 @@ const planFields = {
   messages: Schema.Array(Schema.String).annotate({ description: "Notes from message steps." }),
   lando: Schema.optionalKey(
     Schema.Struct({
-      app: Schema.String.annotate({ description: "App name written to the root Landofile." }),
-      root: Schema.String.annotate({ description: "Destination-relative root Landofile path." }),
+      app: Schema.optionalKey(
+        Schema.String.annotate({
+          description:
+            "App name of the project. Omitted when the existing root Landofile's name cannot be read without evaluating it.",
+        }),
+      ),
+      root: Schema.String.annotate({ description: "Project-relative root Landofile path." }),
       fragments: Schema.Array(
         Schema.Struct({
-          path: Schema.String.annotate({ description: "Destination-relative fragment path." }),
+          path: Schema.String.annotate({ description: "Project-relative fragment path." }),
           included: Schema.Boolean.annotate({
             description: "Whether the root Landofile includes the fragment.",
           }),

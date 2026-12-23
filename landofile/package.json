@@ -46,6 +46,7 @@
     "./include-lockfile": "./src/include-lockfile.ts",
     "./include-source": "./src/include-source.ts",
     "./layers": "./src/layers.ts",
+    "./legacy-load-failure": "./src/legacy-load-failure.ts",
     "./lint": "./src/lint.ts",
     "./load-expression": "./src/load-expression.ts",
     "./load-expression-decoders": "./src/load-expression-decoders.ts",

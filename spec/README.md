@@ -352,10 +352,11 @@ If you are looking for a public surface or policy:
 | Suffix rendering, never-overwrite rule, and declared merges | 21 | §23.6 |
 | Step kinds, the `command` step allowlist, and step environments | 21 | §23.7 + §23.8 |
 | Template Lando part: wrapped recipe, fragments, and include edits | 21 | §23.9 |
+| Applying a template to an existing project (`--add`): project root, destination, instance, publication, and approval | 21 | §23.2 + §23.9 + §23.10 + §23.11 + §23.12 |
 | Template inheritance, nested templates, answer mappings, effective step IDs, requirements, and instances | 21 | §23.10 |
 | Template consent, runnable digest, trust reasons, and `template-consents.json` receipts | 08 + 11 + 12 + 21 | §8.2 + §10.9 + §10.14 + §12.4 + §23.11 + §23.15 |
 | Run lifecycle, snapshots, resume, and rollback | 21 | §23.12 |
-| Template results, lifecycle events, MCP tools, and completion telemetry | 03 + 11 + 21 | §3.5 + §10.14 + §23.13 |
+| Template results (`CreateResult`, project-relative paths), lifecycle events, MCP tools, and completion telemetry | 03 + 11 + 21 | §3.5 + §10.14 + §23.13 |
 | Template plugin contributions and persistence | 12 + 21 | §12.4 + §23.14 + §23.15 |
 | Template tagged errors and non-goals | 21 | §23.16 + §23.17 |
 | Service profiles (`profiles`, `--profile`, `LANDO_PROFILES`) and dependency-closure rules | 06 + 22 | §6.2.4 + §24.2 |

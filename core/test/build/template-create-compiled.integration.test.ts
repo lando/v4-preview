@@ -718,7 +718,8 @@ test("explicit local create reports a pending file update and preserves the inte
     _tag: "TemplateTargetError",
     destination,
     message: "The template destination must be a missing or empty directory, without symlinks.",
-    remediation: "Choose a new writable project directory and retry.",
+    remediation:
+      "Choose a new or empty directory, or run lando create with --add to apply a template to an existing project.",
   });
   const described = await site.run(0, "create", "site-news", "--describe");
   expect(described.result).toMatchObject({ template: { id: "starter", title: "Starter" } });
@@ -1329,26 +1330,27 @@ questions:
     );
     await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
     await mkdir(site.destination);
-    expect((await site.run(1, "create", "site-news", "--add", "--yes")).error._tag).toBe(
-      "TemplateTargetError",
-    );
     const file = join(site.destination, "package.json");
     const original = '{"externalId":9007199254740993}';
     await writeFile(file, original);
-    for (const flags of [[], ["--dry-run"]]) {
-      const denied = await site.run(1, "create", "site-news", "--add", "--yes", ...flags);
-      expect(denied.error._tag).toBe("TemplateTargetError");
-    }
     for (const command of ["templates:validate", "create"]) {
       expect((await site.run(1, command, "site-news", "--yes")).error._tag).toBe("TemplateTargetError");
     }
     await site.manifest(`target: new
+questions:
+  - name: required
+    type: text
+    message: Required?
 merges:
   - path: package.json
     format: json
     set:
       enabled: true
 `);
+    for (const flags of [[], ["--dry-run"]]) {
+      const denied = await site.run(1, "create", "site-news", "--add", "--yes", ...flags);
+      expect(denied.error._tag).toBe("TemplateTargetError");
+    }
     expect((await site.run(1, "create", "site-news", "--yes")).error._tag).toBe("TemplateTargetError");
     expect(await readdir(site.destination)).toEqual(["package.json"]);
     expect(await readFile(file, "utf8")).toBe(original);
@@ -1680,6 +1682,7 @@ describe.skipIf(suppliedBinary === undefined)("Hugo template in the compiled CLI
         byteLength: expect.any(Number),
         mode: "0644",
         replaced: false,
+        existed: false,
       })),
     );
     await expect(readdir(destination)).rejects.toMatchObject({ code: "ENOENT" });

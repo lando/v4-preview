@@ -290,6 +290,7 @@ export interface TemplatePromptInput {
 interface PromptSource {
   readonly source: CompiledTemplateSource;
   readonly defaults: "expression" | "literal";
+  readonly skippedNames?: ReadonlySet<string>;
 }
 
 interface PendingPrompt {
@@ -300,7 +301,7 @@ interface PendingPrompt {
 }
 
 const resolvePrompts = Effect.fnUntraced(function* (
-  { source, defaults }: PromptSource,
+  { source, defaults, skippedNames }: PromptSource,
   base: Omit<TemplateScopes, "answers" | "values">,
   input: TemplatePromptInput,
   prefix?: string,
@@ -367,6 +368,10 @@ const resolvePrompts = Effect.fnUntraced(function* (
     if (declaration === undefined) break;
     const { when, choicesFrom, default: initial, flag: _, ...question } = declaration;
     const address = qualifyTemplateName(question.name, prefix);
+    if (skippedNames?.has(question.name)) {
+      if (Object.hasOwn(input.explicit, address)) yield* ignoredAnswer(address);
+      continue;
+    }
     const mapping =
       mapped && Object.hasOwn(mapped.answers, question.name) ? mapped.answers[question.name] : undefined;
     const explicit = Object.hasOwn(input.explicit, address) ? input.explicit[address] : undefined;
@@ -505,19 +510,41 @@ export interface ResolvedTemplateApplication {
   readonly scopes: TemplateScopes | undefined;
 }
 
+const skippedRecipeQuestions = (
+  template: LoadedTemplate,
+  skipRecipeQuestions: boolean,
+): ReadonlySet<string> | undefined => {
+  if (!skipRecipeQuestions || !("recipeQuestionNames" in template) || !template.recipeQuestionNames?.length) {
+    return undefined;
+  }
+  return new Set(template.recipeQuestionNames);
+};
+
 export const resolveTemplatePrompts = Effect.fnUntraced(function* (
   template: LoadedTemplate,
   base: Omit<TemplateScopes, "answers" | "values">,
   input: TemplatePromptInput,
+  options?: { readonly rootOutputPrefix?: string; readonly skipRecipeQuestions?: boolean },
 ) {
+  const skipRecipe = options?.skipRecipeQuestions === true;
+  const skipped = skippedRecipeQuestions(template, skipRecipe);
   const scopes = yield* resolvePrompts(
-    { source: template.source, defaults: TEMPLATE_CAPABILITIES[template.kind].defaults },
+    {
+      source: template.source,
+      defaults: TEMPLATE_CAPABILITIES[template.kind].defaults,
+      ...(skipped === undefined ? {} : { skippedNames: skipped }),
+    },
     base,
     input,
   );
   const answers = { ...scopes.answers };
   const children = new Map<string, ResolvedTemplateApplication>();
-  const pending: ResolvedTemplateApplication[] = [{ template, scopes }];
+  const root = {
+    template,
+    scopes,
+    ...(options?.rootOutputPrefix === undefined ? {} : { outputPrefix: options.rootOutputPrefix }),
+  };
+  const pending: ResolvedTemplateApplication[] = [root];
   for (const parent of pending) {
     if (parent.template.kind !== "local") continue;
     for (const [id, child] of parent.template.children) {
@@ -584,8 +611,13 @@ export const resolveTemplatePrompts = Effect.fnUntraced(function* (
           : suggested);
       if (typeof instance !== "string")
         return yield* invalidManifest(`Step ${address}: expected a template instance name.`);
+      const childSkipped = skippedRecipeQuestions(child.template, skipRecipe);
       const local = yield* resolvePrompts(
-        { source, defaults: TEMPLATE_CAPABILITIES[child.template.kind].defaults },
+        {
+          source,
+          defaults: TEMPLATE_CAPABILITIES[child.template.kind].defaults,
+          ...(childSkipped === undefined ? {} : { skippedNames: childSkipped }),
+        },
         {
           ...base,
           instance,
@@ -633,5 +665,5 @@ export const resolveTemplatePrompts = Effect.fnUntraced(function* (
         );
     }
   }
-  return { root: { template, scopes }, children, answers };
+  return { root, children, answers };
 });

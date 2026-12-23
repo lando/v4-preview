@@ -198,7 +198,7 @@ export const renderCreateResult = (result: TemplateRunResult) => {
   ];
   const plain = () =>
     [
-      `${heading} at ${result.destination}`,
+      `${heading} at ${result.project}`,
       ...kv.map(({ label, value }) => `${label[0]?.toUpperCase()}${label.slice(1)}: ${value}`),
       ...result.files.map((f) => `${f.action}  ${f.path}`),
       ...result.messages,
@@ -212,7 +212,7 @@ export const renderCreateResult = (result: TemplateRunResult) => {
     uiDocument({
       title: escapeDiagnosticText(heading),
       tone: planned ? "info" : "ok",
-      subtitle: escapeDiagnosticText(result.destination),
+      subtitle: escapeDiagnosticText(result.project),
       blocks: [
         ...(planned
           ? [uiCallout("Dry run — no files were written.", { tone: "warn", title: "Preview" })]
@@ -223,7 +223,7 @@ export const renderCreateResult = (result: TemplateRunResult) => {
         uiSection("Files", [
           uiDiff(
             result.files.map((f) => ({
-              kind: "add" as const,
+              kind: f.existed ? ("change" as const) : ("add" as const),
               path: escapeDiagnosticText(f.path),
               after: escapeDiagnosticText(f.action),
             })),

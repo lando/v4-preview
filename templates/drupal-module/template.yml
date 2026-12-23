@@ -2,6 +2,7 @@ id: drupal-module
 title: Drupal module
 description: Create a Drupal module with a single .info.yml file.
 version: 0.1.0
+target: either
 questions:
   - name: project
     type: text

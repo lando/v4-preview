@@ -49,18 +49,27 @@ const unadmitted = () =>
     remediation: "Use a Git template whose manifest declares only questions and one files step.",
   });
 
+export interface RemoteConsentTarget {
+  readonly canonicalDestination: string;
+  readonly mode: "new" | "add";
+  readonly occupancy: "missing-or-empty" | "populated";
+  readonly outputPrefix?: string;
+}
+
 /** Bind consent to the planned files. Fails closed unless the plan is exactly the admitted file list. */
 export const remoteConsentScope = (
   template: RemoteTemplate,
-  canonicalDestination: string,
+  target: RemoteConsentTarget,
   plan: RemotePlannedRun,
 ): Effect.Effect<
-  { readonly scope: TemplateConsentScope; readonly evidence: TemplateConsentEvidence },
+  { readonly scope: TemplateConsentScope; readonly evidence: TemplateConsentEvidence | undefined },
   TemplatePolicyError
 > => {
   const [step, ...otherSteps] = template.source.steps;
   const [planned, ...otherPlanned] = plan.steps;
-  const admitted = template.files.map(({ path, rendered }) => [path, rendered ? "render" : "copy"]);
+  const prefixed = (path: string) =>
+    target.outputPrefix === undefined ? path : `${target.outputPrefix}/${path}`;
+  const admitted = template.files.map(({ path, rendered }) => [prefixed(path), rendered ? "render" : "copy"]);
   if (
     plan.children.size > 0 ||
     step === undefined ||
@@ -86,7 +95,7 @@ export const remoteConsentScope = (
   )
     return Effect.fail(unadmitted());
 
-  const rawByPath = new Map(plan.sourceFiles.map((file) => [file.path, file]));
+  const rawByPath = new Map(plan.sourceFiles.map((file) => [prefixed(file.path), file]));
   if (plan.sourceFiles.length !== plan.outputs.length || rawByPath.size !== plan.outputs.length)
     return Effect.fail(unadmitted());
   const sourceFiles: TemplateSourceFileDigest[] = [];
@@ -105,7 +114,11 @@ export const remoteConsentScope = (
       revision: commit,
       runnableDigest: template.runnableDigest,
     },
-    target: { canonicalDestination, mode: "new", occupancy: "missing-or-empty" },
+    target: {
+      canonicalDestination: target.canonicalDestination,
+      mode: target.mode,
+      occupancy: target.occupancy,
+    },
     actions: { steps: [{ kind: "files" }], environments: [], hostExposures: [] },
     authority: {
       kind: "resolved",
@@ -119,6 +132,9 @@ export const remoteConsentScope = (
       ),
     },
   };
+  if (target.mode === "add") {
+    return Effect.succeed({ scope, evidence: undefined });
+  }
   const evidence: TemplateConsentEvidence = {
     kind: "files-only-source",
     provenance: template.provenance.kind,

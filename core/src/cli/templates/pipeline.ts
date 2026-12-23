@@ -1,4 +1,4 @@
-import { basename } from "node:path";
+import { basename, relative, sep } from "node:path";
 import { assertNoTemplateRun, withTemplateRunJournal } from "@lando/engine/template-run/journal";
 import { CORE_VERSION } from "@lando/engine/version";
 import { satisfiesRange } from "@lando/landofile/version-constraint";
@@ -21,17 +21,22 @@ import {
   consentRequirement,
 } from "./consent";
 import {
+  type DestinationTarget,
   type OccupiedDestinationPolicy,
   requireMcpDestination,
+  resolveAddDestination,
   resolveDestination,
   verifyDestination,
 } from "./destination";
+import { emptyExistingFileReader } from "./existing-file";
+import { type AddProjectContext, resolveAddProjectRoot } from "./existing-project";
 import {
   type LoadedTemplate,
   checkOutputPath,
   conflict,
   observeDestination,
   publish,
+  publishAdd,
   publishInPlace,
   sameDestination,
   templateBatchRequest,
@@ -81,12 +86,17 @@ interface Acquired {
   readonly landoCompatibility: TemplateDescription["landoCompatibility"] | undefined;
 }
 
-export const templateTargetError = () =>
-  new TemplateTargetError({
-    message: "The template does not support this mode or destination.",
-    remediation:
-      "Use a new-project template and a missing or empty destination. This command does not support --add.",
-  });
+const modeTargetError = (mode: "new" | "add", id: string) =>
+  mode === "new"
+    ? new TemplateTargetError({
+        message: `Template ${id} only applies to an existing project.`,
+        remediation: "Rerun with --add inside an existing project.",
+      })
+    : new TemplateTargetError({
+        message: `Template ${id} only creates a new project and does not support --add.`,
+        remediation:
+          "Drop --add to create a new project, or set target: either in template.yml if you author this template.",
+      });
 
 const publicationSource = (template: LoadedTemplate, id: string): TemplatePublicationSource => {
   switch (template.kind) {
@@ -241,6 +251,7 @@ interface TemplatePlanInteraction {
 }
 
 export interface TemplatePlanInput {
+  readonly mode: "new" | "add";
   readonly destination: string | undefined;
   readonly name: string | undefined;
   readonly picked: boolean;
@@ -289,11 +300,12 @@ const occupiedPolicy = (intent: PublicationIntent, dryRun: boolean): OccupiedDes
 
 export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, input: TemplatePlanInput) {
   const { operation, commandId, caller, cwd, sessionCwd, template } = acquired;
-  const mode = "new" as const;
+  const mode = input.mode;
   const { source } = template;
   const { id, title, description, version, target, values } = source;
   const capabilities = TEMPLATE_CAPABILITIES[template.kind];
-  if (target === "existing") return yield* templateTargetError();
+  if (mode === "new" && target === "existing") return yield* modeTargetError("new", id);
+  if (mode === "add" && target === "new") return yield* modeTargetError("add", id);
   if (caller === "mcp") yield* requireMcpDestination(input.destination, cwd, sessionCwd);
   const { questions, mapped } = acquired.questions;
   for (const answer of Object.keys(input.answers)) {
@@ -318,6 +330,8 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
       : template.kind === "bundled" && id === "plugin"
         ? { kind: "plugin-authoring-kit" }
         : { kind: "files" };
+  if (mode === "add" && publicationIntent.kind === "plugin-authoring-kit")
+    return yield* modeTargetError("add", id);
   if (
     publicationIntent.kind === "export-checkpoint" &&
     (template.kind !== "local" ||
@@ -336,19 +350,41 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
       "Export checkpoint approval requires an existing destination.",
       "Name the existing project directory, for example . for the working directory.",
     );
-  const { target: destinationTarget, recovering } = yield* resolveDestination(
-    cwd,
-    input.destination ?? input.name,
-    {
+
+  let addProject: AddProjectContext | undefined;
+  let projectTarget: DestinationTarget;
+  let destinationTarget: DestinationTarget;
+  let recovering = false;
+  if (mode === "add") {
+    addProject = yield* resolveAddProjectRoot({ cwd, policy: capabilities.destination, dryRun });
+    projectTarget = addProject.projectTarget;
+    destinationTarget = yield* resolveAddDestination({
+      cwd,
+      supplied: input.destination,
+      picking: input.picked,
+      projectTarget,
+    });
+  } else {
+    const resolved = yield* resolveDestination(cwd, input.destination ?? input.name, {
       fallback: id,
       picking: input.picked,
       policy: capabilities.destination,
       onOccupied: occupiedPolicy(publicationIntent, dryRun),
-    },
-  );
+    });
+    destinationTarget = resolved.target;
+    projectTarget = resolved.target;
+    recovering = resolved.recovering;
+    yield* assertNoTemplateRun(destinationTarget.root);
+  }
+
+  const projectRoot = projectTarget.root;
   const destination = destinationTarget.root;
   const destinationIdentity = destinationTarget.identity;
-  const instance = input.name ?? basename(destination);
+  const outputPrefix =
+    mode === "add" && destination !== projectRoot
+      ? relative(projectRoot, destination).split(sep).join("/")
+      : undefined;
+  const instance = input.name ?? (mode === "add" && destination === projectRoot ? id : basename(destination));
   if (!instance || /[\r\n]/u.test(instance))
     return yield* Effect.fail(
       new TemplateTargetError({
@@ -356,7 +392,7 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
         remediation: "Choose a destination with a single-line name or pass --name.",
       }),
     );
-  yield* assertNoTemplateRun(destination);
+  const appName = mode === "add" ? basename(projectRoot) : instance;
   if (publicationIntent.kind === "export-checkpoint" && destinationIdentity === undefined)
     return yield* templateUsageError(
       commandId,
@@ -366,7 +402,7 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
   const scopePath = capabilities.scopes === "full" ? destination : destinationTarget.requested;
   const project =
     capabilities.scopes === "full"
-      ? yield* templateProjectContext(destination, destinationIdentity)
+      ? yield* templateProjectContext(projectRoot, projectTarget.identity)
       : { project: {} };
   const { root, children, answers } = yield* resolveTemplatePrompts(
     template,
@@ -384,9 +420,20 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
       yes: input.interaction.yes,
       ...(input.interaction.editorCwd === undefined ? {} : { editorCwd: input.interaction.editorCwd }),
     },
+    {
+      ...(outputPrefix === undefined ? {} : { rootOutputPrefix: outputPrefix }),
+      skipRecipeQuestions: (addProject?.layers.length ?? 0) > 0,
+    },
   );
   const verifyOutput = recovering ? checkOutputPath : undefined;
-  const ordinary = yield* planFiles(root, children, verifyOutput);
+  const ordinary = yield* planFiles(root, children, {
+    projectRoot,
+    appName,
+    ...(verifyOutput === undefined ? {} : { verifyOutput }),
+    existingFiles: addProject?.trackedFiles.read ?? emptyExistingFileReader,
+    existingLayers: addProject?.layers ?? [],
+    ...(addProject === undefined ? {} : { loadedConfigPaths: addProject.loadedConfigPaths }),
+  });
   const publication: PublicationPlan =
     publicationIntent.kind === "plugin-authoring-kit"
       ? {
@@ -437,33 +484,53 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
   }
   const [firstMissing] = missing;
   if (dryRun && firstMissing !== undefined) return yield* missingPlugin(firstMissing);
-  const requirement: ConsentRequirement = yield* consentRequirement(template, destination, {
-    ...ordinary,
-    children,
-  });
+  const requirement: ConsentRequirement = yield* consentRequirement(
+    template,
+    {
+      canonicalDestination: destination,
+      mode,
+      occupancy:
+        destinationTarget.occupancy === "occupied" || projectTarget.occupancy === "occupied"
+          ? "populated"
+          : "missing-or-empty",
+      ...(outputPrefix === undefined ? {} : { outputPrefix }),
+    },
+    {
+      ...ordinary,
+      children,
+    },
+  );
   const approval = approvalSummary(template, requirement.kind === "required" ? requirement.scope : undefined);
   const landofile = outputs.find(({ path }) => path === TEMPLATE_LANDOFILE);
   const landoRoot = fragments[0]?.root ?? (landofile?.landoOrigin === undefined ? undefined : landofile.path);
+  const landoApp =
+    mode === "new"
+      ? (root.scopes?.instance ?? instance)
+      : addProject !== undefined && addProject.layers.length === 0
+        ? appName
+        : addProject?.existingAppName;
   const planResult = {
     template: { id, version, title, description },
     source: templateProvenance(template),
     mode,
+    project: projectRoot,
     destination,
     instance,
     answers,
-    files: outputs.map(({ path, content, action, replaced, mode: fileModeBits }) => ({
+    files: outputs.map(({ path, content, action, replaced, expectedBeforeDigest, mode: fileModeBits }) => ({
       path,
       action,
       digest: sha256Hex(content),
       byteLength: content.byteLength,
       mode: fileMode(fileModeBits),
       replaced: replaced ?? false,
+      existed: expectedBeforeDigest !== undefined,
     })),
     ...(landoRoot === undefined
       ? {}
       : {
           lando: {
-            app: root.scopes?.instance ?? instance,
+            ...(landoApp === undefined ? {} : { app: landoApp }),
             root: landoRoot,
             fragments: fragments.map(({ path, included }) => ({ path, included })),
           },
@@ -502,12 +569,27 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
   };
   const publishAll = Effect.gen(function* () {
     switch (publication.kind) {
-      case "files":
-        yield* publish(destination, outputs, verifyDestination(destinationTarget));
+      case "files": {
+        if (addProject !== undefined) {
+          const writtenPaths = new Set(outputs.map(({ path }) => path));
+          const readConditions = addProject.trackedFiles.readConditions(writtenPaths);
+          const verifyTarget =
+            destinationTarget === projectTarget
+              ? verifyDestination(projectTarget)
+              : verifyDestination(projectTarget).pipe(Effect.andThen(verifyDestination(destinationTarget)));
+          yield* publishAdd(projectRoot, outputs, verifyTarget, readConditions);
+        } else {
+          yield* publish(destination, outputs, verifyDestination(destinationTarget));
+        }
         return [
           ...(ordinary.hasFileOutputs ? (["files"] as const) : []),
-          ...(outputs.some(({ landoOrigin }) => landoOrigin !== undefined) ? (["lando"] as const) : []),
+          ...(outputs.some(
+            ({ landoOrigin, path }) => landoOrigin !== undefined || path === TEMPLATE_LANDOFILE,
+          )
+            ? (["lando"] as const)
+            : []),
         ] satisfies readonly TemplatePublicationStepKind[];
+      }
       case "plugin-authoring-kit": {
         const { recovered } = yield* publishPluginFiles(destination, publication.plan);
         return recovered ? ([] as const) : (["files"] as const);

@@ -115,23 +115,14 @@ Pass a test path with this task. Without one, PHPUnit discovers the full configu
 
 ## Test your own module in a browser
 
-Create the test directories on your host, then save the three files below:
+Drupal needs a module's info file to discover its test namespace. From the app directory on your host, [create the module](../../../templates/drupal-module/README.mdx#add-a-module-to-a-drupal-project) and its test directories:
 
 ```sh
+lando create drupal-module web/modules/custom/hello --add --yes
 mkdir -p web/modules/custom/hello/tests/src/Functional web/modules/custom/hello/tests/src/FunctionalJavascript
 ```
 
-The command should finish without a permission error. Drupal needs the module's info file to discover its test namespace; you don't need to enable the module.
-
-Save this as `web/modules/custom/hello/hello.info.yml`:
-
-```yaml nolint
-name: Hello
-type: module
-description: Example module for running tests.
-core_version_requirement: ^11
-package: Custom
-```
+The first command writes `web/modules/custom/hello/hello.info.yml` and leaves the rest of the site alone. Both should finish without a permission error. You don't need to enable the module.
 
 Save this as `web/modules/custom/hello/tests/src/Functional/LoginPageTest.php`:
 
@@ -261,6 +252,8 @@ These checks validate the example Landofile and inspect its resolved Chrome serv
       <Verify command="lando phpunit --version" expect={{ stdout: { regex: "PHPUnit" } }} />
       <Run command="lando exec appserver -- mkdir -p web/modules/custom" />
       <Run command="lando exec appserver -- mv hello web/modules/custom/hello" />
+      <Run command="lando create drupal-module web/modules/custom/hello --add --yes" />
+      <Verify file="browser-module/web/modules/custom/hello/hello.info.yml" expect={{ regex: "core_version_requirement" }} />
       <Verify command="lando phpunit web/modules/custom/hello/tests/src/FunctionalJavascript/LoginPageJsTest.php" expect={{ stdout: { regex: "(?:OK \\(1 test|Tests:\\s*1, Assertions:)" } }} />
     </Step>
     <Step name="cleanup">

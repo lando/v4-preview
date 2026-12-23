@@ -1,5 +1,5 @@
 import { expect } from "bun:test";
-import { chmod, mkdir, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { ScenarioCliProcess, ScenarioContext } from "@lando/core/testing";
 import { layer as eventLayer } from "@lando/engine/services/event-service";
@@ -16,6 +16,13 @@ import { Effect, Layer, Redacted, Schema } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 
 const gitTemplateSource = "# {{ answers.title }}\n";
+
+const runAddCaseCli = (context: ScenarioContext) =>
+  Effect.fnUntraced(function* (expectedExit: number, args: readonly string[], cwd: string) {
+    const run = yield* context.runCli(["--format=json", ...args], { cwd });
+    expect(run.exitCode, `${run.stdout}\n${run.stderr}`).toBe(expectedExit);
+    return JSON.parse(run.stdout);
+  });
 
 async function createGitTemplate(root: string): Promise<string> {
   const repo = join(root, "starter");
@@ -923,6 +930,7 @@ version: 1.0.0
             byteLength: new TextEncoder().encode(text).byteLength,
             mode: "0644",
             replaced: false,
+            existed: false,
           })),
         );
         for (const [path, text] of files)
@@ -2679,6 +2687,1064 @@ questions:
           expect(refused.stdout).not.toContain("api-sentinel");
         }
         yield* expectMissing(join(context.testDir, "exposure-site"));
+      }),
+  },
+  {
+    id: "add-mode-fragments-and-merges",
+    reason:
+      "Covers --add fragment projection, JSON merges, no-op merges, mode preservation, conflict refusals, and reserved/loaded config path guards.",
+    tags: ["template", "add"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const root = join(context.testDir, "project");
+        const starter = join(context.testDir, "starter");
+        yield* Effect.promise(async () => {
+          await mkdir(join(root, ".lando"), { recursive: true });
+          await mkdir(join(starter, "files"), { recursive: true });
+          await writeFile(
+            join(root, ".lando.yml"),
+            "# project\nname: demo\nruntime: 4\nincludes: # keep\n  - '.lando/base.yml' # retained\n",
+          );
+          await writeFile(join(root, ".lando", "base.yml"), "agentEnv: false\n");
+          await writeFile(join(root, "README"), "unrelated\n");
+          await writeFile(join(root, "package.json"), '{\n  "name": "demo"\n}\n');
+          await chmod(join(root, "package.json"), 0o640);
+          await writeFile(
+            join(starter, "template.yml"),
+            `id: starter
+title: Starter
+description: Add a fragment, file, and json merge
+version: 1.0.0
+target: either
+merges:
+  - path: package.json
+    format: json
+    set:
+      scripts:
+        test: echo ok
+lando:
+  fragment:
+    tooling:
+      "{{ instance }}":
+        service: appserver
+        cmds:
+          - "{{ instance }}"
+`,
+          );
+          await writeFile(join(starter, "files", "{{ instance }}.txt.tmpl"), "hello {{ instance }}\n");
+        });
+
+        const runJson = runAddCaseCli(context);
+        const runAdd = (expectedExit: number, args: readonly string[], cwd = root) =>
+          runJson(expectedExit, args, cwd);
+
+        // Dry run writes nothing and preserves exact existing bytes.
+        const preview = yield* runAdd(0, ["create", starter, "--add", "--name", "first", "--dry-run"]);
+        expect(preview.result).toMatchObject({
+          status: "planned",
+          mode: "add",
+          project: yield* Effect.promise(() => realpath(root)),
+          instance: "first",
+          lando: {
+            app: "demo",
+            root: ".lando.yml",
+            fragments: [{ path: ".lando/first.yml", included: true }],
+          },
+        });
+        expect(preview.result.files).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ path: "first.txt", action: "render", existed: false }),
+            expect.objectContaining({ path: "package.json", action: "merge", existed: true }),
+            expect.objectContaining({ path: ".lando/first.yml", action: "render", existed: false }),
+            expect.objectContaining({ path: ".lando.yml", action: "merge", existed: true }),
+          ]),
+        );
+        expect(yield* Effect.promise(() => readFile(join(root, ".lando.yml"), "utf8"))).toBe(
+          "# project\nname: demo\nruntime: 4\nincludes: # keep\n  - '.lando/base.yml' # retained\n",
+        );
+        yield* expectMissing(join(root, "first.txt"), join(root, ".lando", "first.yml"));
+
+        // First instance applies cleanly, preserving root comments and existing file mode, with no .bak files.
+        const first = yield* runAdd(0, ["create", starter, "--add", "--name", "first"]);
+        expect(first.result.status).toBe("created");
+        const expectedAfterFirst =
+          "# project\nname: demo\nruntime: 4\nincludes: # keep\n  - '.lando/base.yml' # retained\n  - .lando/first.yml\n";
+        expect(yield* Effect.promise(() => readFile(join(root, ".lando.yml"), "utf8"))).toBe(
+          expectedAfterFirst,
+        );
+        expect(yield* Effect.promise(() => readFile(join(root, "README"), "utf8"))).toBe("unrelated\n");
+        expect(JSON.parse(yield* Effect.promise(() => readFile(join(root, "package.json"), "utf8")))).toEqual(
+          {
+            name: "demo",
+            scripts: { test: "echo ok" },
+          },
+        );
+        if (process.platform !== "win32") {
+          const pkgStat = yield* Effect.promise(() => stat(join(root, "package.json")));
+          expect(pkgStat.mode & 0o777).toBe(0o640);
+        }
+        expect((yield* Effect.promise(() => readdir(root))).filter((name) => name.includes(".bak."))).toEqual(
+          [],
+        );
+
+        // Second instance: no-op merge plans no package.json output, appends second include.
+        const second = yield* runAdd(0, ["create", starter, "--add", "--name", "second"]);
+        expect(second.result.files.map((f: { path: string }) => f.path)).not.toContain("package.json");
+        expect(yield* Effect.promise(() => readFile(join(root, ".lando.yml"), "utf8"))).toBe(
+          `${expectedAfterFirst}  - .lando/second.yml\n`,
+        );
+
+        // Same instance twice fails with TemplateConflictError naming --name.
+        const taken = yield* runAdd(1, ["create", starter, "--add", "--name", "first"]);
+        expect(taken.error).toMatchObject({
+          _tag: "TemplateConflictError",
+          remediation: expect.stringContaining("--name"),
+        });
+
+        // Root already includes fragment path whose file is absent -> writes fragment, leaves root bytes alone.
+        yield* Effect.promise(() => rm(join(root, ".lando", "first.yml")));
+        yield* Effect.promise(() => rm(join(root, "first.txt")));
+        const rootBeforeReuse = yield* Effect.promise(() => readFile(join(root, ".lando.yml"), "utf8"));
+        const reused = yield* runAdd(0, ["create", starter, "--add", "--name", "first"]);
+        expect(reused.result.files.map((f: { path: string }) => f.path)).not.toContain(".lando.yml");
+        expect(yield* Effect.promise(() => readFile(join(root, ".lando.yml"), "utf8"))).toBe(rootBeforeReuse);
+        expect(yield* Effect.promise(() => readFile(join(root, ".lando", "first.yml"), "utf8"))).toContain(
+          "first:",
+        );
+
+        // Merge conflict fails cleanly without touching package.json.
+        const conflictTpl = join(context.testDir, "merge-conflict");
+        yield* Effect.promise(async () => {
+          await mkdir(join(conflictTpl, "files"), { recursive: true });
+          await writeFile(
+            join(conflictTpl, "template.yml"),
+            `id: conflict-merge
+title: Conflict merge
+description: Conflicting json merge
+version: 1.0.0
+target: existing
+merges:
+  - path: package.json
+    format: json
+    set:
+      name: other
+`,
+          );
+        });
+        const packageBefore = yield* Effect.promise(() => readFile(join(root, "package.json"), "utf8"));
+        expect((yield* runAdd(1, ["create", conflictTpl, "--add"])).error._tag).toBe("TemplateConflictError");
+        expect(yield* Effect.promise(() => readFile(join(root, "package.json"), "utf8"))).toBe(packageBefore);
+
+        // replace: true over an existing file is refused, also when an earlier step merged into that file.
+        const replaceTpl = join(context.testDir, "replace-existing");
+        yield* Effect.promise(async () => {
+          await mkdir(join(replaceTpl, "files"), { recursive: true });
+          await writeFile(
+            join(replaceTpl, "template.yml"),
+            `id: replace-existing
+title: Replace existing
+description: Refuses replacing existing files
+version: 1.0.0
+target: existing
+rules:
+  - match: README
+    replace: true
+`,
+          );
+          await writeFile(join(replaceTpl, "files", "README"), "overwritten\n");
+        });
+        expect((yield* runAdd(1, ["create", replaceTpl, "--add"])).error._tag).toBe("TemplateConflictError");
+        yield* Effect.promise(async () => {
+          await mkdir(join(replaceTpl, "first"), { recursive: true });
+          await writeFile(join(replaceTpl, "first", "seed.txt"), "seed\n");
+          await writeFile(
+            join(replaceTpl, "template.yml"),
+            `id: replace-merged
+title: Replace merged
+description: Refuses replacing a file an earlier step merged into
+version: 1.0.0
+target: existing
+rules:
+  - match: README
+    replace: true
+steps:
+  - id: first
+    files:
+      directory: first
+  - id: second
+    files:
+      directory: files
+merges:
+  - path: README
+    format: text
+    step: first
+    block: merged
+`,
+          );
+        });
+        expect((yield* runAdd(1, ["create", replaceTpl, "--add"])).error._tag).toBe("TemplateConflictError");
+        expect(yield* Effect.promise(() => readFile(join(root, "README"), "utf8"))).toBe("unrelated\n");
+
+        // Symlinked parent refused.
+        const outside = join(context.testDir, "outside");
+        yield* Effect.promise(async () => {
+          await mkdir(outside, { recursive: true });
+          await symlink(outside, join(root, "linked"), process.platform === "win32" ? "junction" : "dir");
+        });
+        const symTpl = join(context.testDir, "sym-tpl");
+        yield* Effect.promise(async () => {
+          await mkdir(join(symTpl, "files", "linked"), { recursive: true });
+          await writeFile(
+            join(symTpl, "template.yml"),
+            "id: sym\ntitle: Sym\ndescription: Symlink test\nversion: 1.0.0\ntarget: existing\n",
+          );
+          await writeFile(join(symTpl, "files", "linked", "evil.txt"), "nope\n");
+        });
+        expect((yield* runAdd(1, ["create", symTpl, "--add"])).error._tag).toBe("TemplatePolicyError");
+
+        // Writing a file loaded by the project's Landofile (.lando/base.yml) or reserved (.lando.lock.yml/.lando.stop) is refused.
+        for (const forbidden of [".lando/base.yml", ".lando.lock.yml", ".lando.stop"]) {
+          const badTpl = join(context.testDir, `bad-${forbidden.replaceAll("/", "-")}`);
+          yield* Effect.promise(async () => {
+            await mkdir(join(badTpl, "files", ".lando"), { recursive: true });
+            await writeFile(
+              join(badTpl, "template.yml"),
+              "id: bad\ntitle: Bad\ndescription: Refused config write\nversion: 1.0.0\ntarget: existing\n",
+            );
+            await writeFile(join(badTpl, "files", forbidden), "nope\n");
+          });
+          expect((yield* runAdd(1, ["create", badTpl, "--add"])).error._tag).toBe("TemplatePolicyError");
+        }
+
+        // A merge into a file the configuration reaches indirectly is refused: a tooling include, a nested
+        // include and a linked include behind a fragment, and files a templated or TypeScript layer names without being evaluated.
+        const nestedProj = join(context.testDir, "nested-inc-proj");
+        const nestedMergeTpl = join(context.testDir, "nested-merge-tpl");
+        yield* Effect.promise(async () => {
+          await mkdir(join(nestedProj, ".lando", "sub"), { recursive: true });
+          await writeFile(
+            join(nestedProj, ".lando.yml"),
+            "name: nested\nruntime: 4\nincludes:\n  - .lando/frag.yml\n",
+          );
+          await writeFile(
+            join(nestedProj, ".lando", "frag.yml"),
+            "includes:\n  - sub/deep.yml\n  - linked/real.yml\ntoolingIncludes:\n  ops:\n    file: .lando/ops.yml\n",
+          );
+          await writeFile(
+            join(nestedProj, ".lando", "ops.yml"),
+            "hello:\n  service: appserver\n  cmd: echo hi\n",
+          );
+          await writeFile(join(nestedProj, ".lando", "sub", "deep.yml"), "agentEnv: false\n");
+          await mkdir(join(nestedProj, "shared"));
+          await writeFile(join(nestedProj, "shared", "real.yml"), "agentEnv: false\n");
+          await symlink(
+            join(nestedProj, "shared"),
+            join(nestedProj, ".lando", "linked"),
+            process.platform === "win32" ? "junction" : "dir",
+          );
+          await writeFile(
+            join(nestedProj, ".lando.local.ts"),
+            'export default { includes: [".lando/local.yml"] };\n',
+          );
+          await writeFile(
+            join(nestedProj, ".lando.dist.yml"),
+            "template: lando\nincludes:\n  - ./.lando/dist.yml\n  - source: .lando\\sub\\my größe.YML\n",
+          );
+          await writeFile(join(nestedProj, ".lando", "sub", "my größe.YML"), "agentEnv: false\n");
+          await writeFile(join(nestedProj, ".lando", "local.yml"), "agentEnv: false\n");
+          await writeFile(join(nestedProj, ".lando", "dist.yml"), "agentEnv: false\n");
+          await mkdir(join(nestedMergeTpl, "files"), { recursive: true });
+        });
+        for (const [label, targetPath, original] of [
+          ["tooling-inc", ".lando/ops.yml", "hello:\n  service: appserver\n  cmd: echo hi\n"],
+          ["deep-frag", ".lando/sub/deep.yml", "agentEnv: false\n"],
+          ["ts-named", ".lando/local.yml", "agentEnv: false\n"],
+          ["template-named", ".lando/dist.yml", "agentEnv: false\n"],
+          ["template-named-odd", ".lando/sub/my größe.YML", "agentEnv: false\n"],
+          ["linked", "shared/real.yml", "agentEnv: false\n"],
+        ] as const) {
+          yield* Effect.promise(() =>
+            writeFile(
+              join(nestedMergeTpl, "template.yml"),
+              `id: ${label}
+title: ${label}
+description: Attempts to merge into a nested included config file
+version: 1.0.0
+target: existing
+merges:
+  - path: ${targetPath}
+    format: yaml
+    set:
+      injected: true
+`,
+            ),
+          );
+          expect((yield* runAdd(1, ["create", nestedMergeTpl, "--add"], nestedProj)).error._tag).toBe(
+            "TemplatePolicyError",
+          );
+          expect(yield* Effect.promise(() => readFile(join(nestedProj, targetPath), "utf8"))).toBe(original);
+        }
+
+        // Default instance at project root uses the template ID, so two different templates apply without --name;
+        // applying the same template twice without --name conflicts and names --name.
+        const multiProj = join(context.testDir, "shop");
+        const redisTpl = join(context.testDir, "redis-tpl");
+        const workerTpl = join(context.testDir, "worker-tpl");
+        yield* Effect.promise(async () => {
+          await mkdir(multiProj, { recursive: true });
+          await writeFile(join(multiProj, ".lando.yml"), "name: shop\nruntime: 4\n");
+          for (const [dir, tplId] of [
+            [redisTpl, "redis"],
+            [workerTpl, "worker"],
+          ] as const) {
+            await mkdir(join(dir, "files"), { recursive: true });
+            await writeFile(
+              join(dir, "template.yml"),
+              `id: ${tplId}
+title: ${tplId}
+description: Adds ${tplId} fragment
+version: 1.0.0
+target: existing
+lando:
+  fragment:
+    tooling:
+      "{{ instance }}":
+        service: appserver
+        cmd: echo {{ instance }}
+`,
+            );
+          }
+        });
+        const redisRes = yield* runAdd(0, ["create", redisTpl, "--add"], multiProj);
+        expect(redisRes.result.instance).toBe("redis");
+        expect(redisRes.result.lando.fragments).toEqual([{ path: ".lando/redis.yml", included: true }]);
+        const workerRes = yield* runAdd(0, ["create", workerTpl, "--add"], multiProj);
+        expect(workerRes.result.instance).toBe("worker");
+        expect(workerRes.result.lando.fragments).toEqual([{ path: ".lando/worker.yml", included: true }]);
+        const shopRoot = yield* Effect.promise(() => readFile(join(multiProj, ".lando.yml"), "utf8"));
+        expect(shopRoot).toContain(".lando/redis.yml");
+        expect(shopRoot).toContain(".lando/worker.yml");
+        const dupRedis = yield* runAdd(1, ["create", redisTpl, "--add"], multiProj);
+        expect(dupRedis.error).toMatchObject({
+          _tag: "TemplateConflictError",
+          remediation: expect.stringContaining("--name"),
+        });
+      }),
+  },
+  {
+    id: "add-mode-roots-and-destinations",
+    reason:
+      "Covers --add project root discovery, subfolder destinations, nested app and .lando.stop refusals, target mismatches, and minimal/recipe/dist/TS/templated roots.",
+    tags: ["template", "add"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const runJson = runAddCaseCli(context);
+
+        // Project root discovery from nested cwd, subfolder destination, and project helpers rooted at project root.
+        const project = join(context.testDir, "drupal-site");
+        const nestedCwd = join(project, "web", "modules");
+        const helperTpl = join(context.testDir, "helper-tpl");
+        yield* Effect.promise(async () => {
+          await mkdir(nestedCwd, { recursive: true });
+          await writeFile(join(project, ".lando.yml"), "name: drupal-site\nruntime: 4\n");
+          await writeFile(join(project, "root-marker.txt"), "at-root\n");
+          await mkdir(join(helperTpl, "files"), { recursive: true });
+          await writeFile(
+            join(helperTpl, "template.yml"),
+            `id: helper-tpl
+title: Helper template
+description: Reads project root helpers from subfolder destination
+version: 1.0.0
+target: existing
+`,
+          );
+          await writeFile(
+            join(helperTpl, "files", "info.txt.tmpl"),
+            "root={{ project.landofile.name }} marker={{ fs.exists('root-marker.txt') }}\n",
+          );
+        });
+        const realProject = yield* Effect.promise(() => realpath(project));
+
+        const mod = yield* runJson(
+          0,
+          ["create", "drupal-module", "custom/site_news", "--add", "--yes"],
+          nestedCwd,
+        );
+        expect(mod.result).toMatchObject({
+          status: "created",
+          mode: "add",
+          project: realProject,
+          destination: join(realProject, "web", "modules", "custom", "site_news"),
+          instance: "site_news",
+          files: [{ path: "web/modules/custom/site_news/site_news.info.yml", existed: false }],
+        });
+
+        const helperOut = yield* runJson(0, ["create", helperTpl, "custom/check", "--add"], nestedCwd);
+        expect(helperOut.result.files).toMatchObject([{ path: "web/modules/custom/check/info.txt" }]);
+        expect(
+          yield* Effect.promise(() => readFile(join(project, "web/modules/custom/check/info.txt"), "utf8")),
+        ).toBe("root=drupal-site marker=true\n");
+
+        // Destination outside project root refused.
+        const outside = yield* runJson(
+          1,
+          ["create", "drupal-module", "../../../../escape", "--add", "--yes"],
+          nestedCwd,
+        );
+        expect(outside.error._tag).toBe("TemplateTargetError");
+
+        // Nested app destination and .lando.stop boundary are refused.
+        const nestedApp = join(project, "packages", "subapp");
+        const stoppedDir = join(project, "isolated", "child");
+        yield* Effect.promise(async () => {
+          await mkdir(nestedApp, { recursive: true });
+          await writeFile(join(nestedApp, ".lando.yml"), "name: subapp\nruntime: 4\n");
+          await mkdir(stoppedDir, { recursive: true });
+          await writeFile(join(project, "isolated", ".lando.stop"), "");
+        });
+        const nestedErr = yield* runJson(
+          1,
+          ["create", "drupal-module", "packages/subapp/mod", "--add", "--yes"],
+          project,
+        );
+        expect(nestedErr.error._tag).toBe("TemplateTargetError");
+        const stopErr = yield* runJson(
+          1,
+          ["create", "drupal-module", "isolated/child", "--add", "--yes"],
+          project,
+        );
+        expect(stopErr.error._tag).toBe("TemplateTargetError");
+
+        // .lando.stop below a plain folder (no Landofile) is also refused; .lando.stop at the project root itself is allowed.
+        const plainStopRoot = join(context.testDir, "plain-stop-root");
+        yield* Effect.promise(async () => {
+          await mkdir(join(plainStopRoot, "sub", "child"), { recursive: true });
+          await writeFile(join(plainStopRoot, ".lando.stop"), "");
+          await writeFile(join(plainStopRoot, "sub", ".lando.stop"), "");
+        });
+        const plainStopErr = yield* runJson(
+          1,
+          ["create", "drupal-module", "sub/child", "--add", "--yes"],
+          plainStopRoot,
+        );
+        expect(plainStopErr.error._tag).toBe("TemplateTargetError");
+        const plainRootOk = yield* runJson(
+          0,
+          ["create", "drupal-module", "mod_ok", "--add", "--yes"],
+          plainStopRoot,
+        );
+        expect(plainRootOk.result.status).toBe("created");
+
+        // Target mismatches: add + target: new, new + target: existing.
+        const newOnlyErr = yield* runJson(1, ["create", "hugo", "--add", "--yes"], project);
+        expect(newOnlyErr.error).toMatchObject({
+          _tag: "TemplateTargetError",
+          remediation: expect.stringContaining("--add"),
+        });
+        const existingOnlyErr = yield* runJson(1, ["create", helperTpl, "fresh-dir"], context.testDir);
+        expect(existingOnlyErr.error).toMatchObject({
+          _tag: "TemplateTargetError",
+          remediation: expect.stringContaining("--add"),
+        });
+
+        // No Landofile: minimal root AND recipe root; plus existing root + recipe skipped (no recipe questions asked).
+        const fragOnly = join(context.testDir, "frag-only");
+        const recipeAndFrag = join(context.testDir, "recipe-and-frag");
+        const bareDir = join(context.testDir, "bare-proj");
+        const recipeBareDir = join(context.testDir, "recipe-bare");
+        const distOnlyDir = join(context.testDir, "dist-only");
+        const tsRootDir = join(context.testDir, "ts-root");
+        const templatedRootDir = join(context.testDir, "templated-root");
+        yield* Effect.promise(async () => {
+          for (const dir of [bareDir, recipeBareDir, distOnlyDir, tsRootDir, templatedRootDir]) {
+            await mkdir(dir, { recursive: true });
+          }
+          await mkdir(join(fragOnly, "files"), { recursive: true });
+          await writeFile(
+            join(fragOnly, "template.yml"),
+            `id: frag-only
+title: Frag only
+description: Adds a fragment
+version: 1.0.0
+target: existing
+lando:
+  fragment:
+    tooling:
+      ping:
+        service: appserver
+        cmd: echo pong
+`,
+          );
+          await mkdir(join(recipeAndFrag, "files"), { recursive: true });
+          await writeFile(
+            join(recipeAndFrag, "template.yml"),
+            `id: recipe-and-frag
+title: Recipe and frag
+description: Recipe plus fragment
+version: 1.0.0
+target: existing
+lando:
+  recipe: lamp
+  fragment:
+    tooling:
+      ping:
+        service: appserver
+        cmd: echo pong
+`,
+          );
+          await writeFile(join(distOnlyDir, ".lando.dist.yml"), "name: dist-app\nruntime: 4\n");
+          await writeFile(join(tsRootDir, ".lando.ts"), "export default { name: 'ts-app', runtime: 4 };\n");
+          await writeFile(
+            join(templatedRootDir, ".lando.yml"),
+            "template: lando\nname: templated-app\nruntime: 4\n",
+          );
+        });
+
+        const bareRes = yield* runJson(0, ["create", fragOnly, "--add", "--name", "extra"], bareDir);
+        expect(bareRes.result.lando).toEqual({
+          app: "bare-proj",
+          root: ".lando.yml",
+          fragments: [{ path: ".lando/extra.yml", included: true }],
+        });
+        expect(yield* Effect.promise(() => readFile(join(bareDir, ".lando.yml"), "utf8"))).toContain(
+          "name: bare-proj",
+        );
+
+        const recipeBare = yield* runJson(
+          0,
+          ["create", recipeAndFrag, "--add", "--name", "extra", "--yes"],
+          recipeBareDir,
+        );
+        expect(recipeBare.result.lando.app).toBe("recipe-bare");
+        expect(yield* Effect.promise(() => readFile(join(recipeBareDir, ".lando.yml"), "utf8"))).toContain(
+          "id: lamp",
+        );
+
+        // Existing root + recipe: recipe skipped, no recipe option questions asked (works with --no-interactive without --yes!).
+        const existingWithRecipe = yield* runJson(
+          0,
+          ["create", recipeAndFrag, "--add", "--name", "extra", "--no-interactive"],
+          project,
+        );
+        expect(existingWithRecipe.result.messages.join("\n")).toContain("Skipped the template's recipe");
+        expect(existingWithRecipe.result.lando.fragments).toEqual([
+          { path: ".lando/extra.yml", included: true },
+        ]);
+
+        // Dist-only layers: creates .lando.yml with just includes.
+        const distRes = yield* runJson(0, ["create", fragOnly, "--add", "--name", "extra"], distOnlyDir);
+        expect(distRes.result.lando).toEqual({
+          app: "dist-app",
+          root: ".lando.yml",
+          fragments: [{ path: ".lando/extra.yml", included: true }],
+        });
+        expect(yield* Effect.promise(() => readFile(join(distOnlyDir, ".lando.yml"), "utf8"))).toBe(
+          "includes:\n  - .lando/extra.yml\n",
+        );
+
+        // TS root and templated root: write fragment, leave root untouched, included: false, lando.app omitted.
+        for (const [dir, rootFile] of [
+          [tsRootDir, ".lando.ts"],
+          [templatedRootDir, ".lando.yml"],
+        ] as const) {
+          const before = yield* Effect.promise(() => readFile(join(dir, rootFile), "utf8"));
+          const res = yield* runJson(0, ["create", fragOnly, "--add", "--name", "extra"], dir);
+          expect(res.result.lando).toEqual({
+            root: rootFile,
+            fragments: [{ path: ".lando/extra.yml", included: false }],
+          });
+          expect(res.result.lando.app).toBeUndefined();
+          expect(res.result.messages.join("\n")).toContain(".lando/extra.yml");
+          expect(yield* Effect.promise(() => readFile(join(dir, rootFile), "utf8"))).toBe(before);
+          expect(yield* Effect.promise(() => readFile(join(dir, ".lando", "extra.yml"), "utf8"))).toContain(
+            "ping:",
+          );
+        }
+
+        // A higher layer hides a lower layer's literal name when its own is an expression or it can't be read.
+        // An empty layer doesn't.
+        const exprNameDir = join(context.testDir, "expr-name");
+        yield* Effect.promise(async () => {
+          await mkdir(exprNameDir, { recursive: true });
+          await writeFile(join(exprNameDir, ".lando.dist.yml"), "name: lower\nruntime: 4\n");
+        });
+        for (const [name, canonical, app] of [
+          ["expression", 'name: "{{ env.APP_NAME }}"\nruntime: 4\n', undefined],
+          ["unreadable", "name: higher\nagentEnv: \"{{ load('./agent.txt') }}\"\n", undefined],
+          ["empty", "", "lower"],
+        ] as const) {
+          yield* Effect.promise(() => writeFile(join(exprNameDir, ".lando.yml"), canonical));
+          const res = yield* runJson(
+            0,
+            ["create", fragOnly, "--add", "--name", name, "--dry-run"],
+            exprNameDir,
+          );
+          expect(res.result.lando.app, name).toBe(app);
+        }
+
+        // Invalid project folder name in add mode does not suggest --name; in new mode it fails TemplateTargetError before fragment instance validation.
+        const badFolder = join(context.testDir, "bad!folder");
+        yield* Effect.promise(() => mkdir(badFolder, { recursive: true }));
+        const badFolderErr = yield* runJson(1, ["create", fragOnly, "--add", "--name", "extra"], badFolder);
+        expect(badFolderErr.error._tag).toBe("TemplateTargetError");
+        expect(badFolderErr.error.remediation).not.toContain("--name");
+        expect(badFolderErr.error.remediation).toContain("lando init");
+
+        const badNewTpl = join(context.testDir, "bad-new-tpl");
+        yield* Effect.promise(async () => {
+          await mkdir(join(badNewTpl, "files"), { recursive: true });
+          await writeFile(
+            join(badNewTpl, "template.yml"),
+            `id: bad-new-tpl
+title: Bad new tpl
+description: Recipe plus fragment for invalid folder check
+version: 1.0.0
+lando:
+  recipe: lamp
+  fragment:
+    tooling:
+      ping:
+        service: appserver
+        cmd: echo pong
+`,
+          );
+        });
+        const badNewErr = yield* runJson(
+          1,
+          ["create", badNewTpl, "invalid%default", "--yes"],
+          context.testDir,
+        );
+        expect(badNewErr.error._tag).toBe("TemplateTargetError");
+        expect(badNewErr.error.remediation).toContain("--name");
+
+        // File symlinks require elevated privilege on Windows CI.
+        if (process.platform !== "win32") {
+          const symUserDir = join(context.testDir, "sym-user");
+          const symRootDir = join(context.testDir, "sym-root");
+          const extTarget = join(context.testDir, "ext-lando.yml");
+          yield* Effect.promise(async () => {
+            await mkdir(symUserDir, { recursive: true });
+            await mkdir(symRootDir, { recursive: true });
+            await writeFile(extTarget, "name: ext\nruntime: 4\n");
+            await writeFile(join(symUserDir, ".lando.yml"), "name: sym-user\nruntime: 4\n");
+            await symlink(extTarget, join(symUserDir, ".lando.user.yml"));
+            await symlink(extTarget, join(symRootDir, ".lando.yml"));
+          });
+          const symUserRes = yield* runJson(0, ["create", fragOnly, "--add", "--name", "extra"], symUserDir);
+          expect(symUserRes.result.lando).toEqual({
+            root: ".lando.yml",
+            fragments: [{ path: ".lando/extra.yml", included: true }],
+          });
+          const symRootRes = yield* runJson(0, ["create", fragOnly, "--add", "--name", "extra"], symRootDir);
+          expect(symRootRes.result.lando).toEqual({
+            root: ".lando.yml",
+            fragments: [{ path: ".lando/extra.yml", included: false }],
+          });
+          expect(yield* Effect.promise(() => readFile(extTarget, "utf8"))).toBe("name: ext\nruntime: 4\n");
+          const filesOnlySym = yield* runJson(
+            0,
+            ["create", "drupal-module", "mod_a", "--add", "--yes"],
+            symRootDir,
+          );
+          expect(filesOnlySym.result.status).toBe("created");
+        }
+      }),
+  },
+  {
+    id: "add-mode-host-policy-and-gaps",
+    reason:
+      "Covers --add host-task hijack refusals and automatic vs manual inclusion when opaque config creates an inspection gap.",
+    tags: ["template", "add"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const runJson = runAddCaseCli(context);
+
+        const project = join(context.testDir, "host-project");
+        yield* Effect.promise(async () => {
+          await mkdir(join(project, ".lando", "scripts", "NS"), { recursive: true });
+          await writeFile(
+            join(project, ".lando.yml"),
+            `name: host-project
+runtime: 4
+services:
+  appserver:
+    image: alpine
+    mounts:
+      - source: ../shared
+        target: /shared
+tooling:
+  deploy:
+    service: :host
+    cmd: echo deploy
+`,
+          );
+          await writeFile(
+            join(project, ".lando", "scripts", "release.bun.sh"),
+            "---\ndescription: Host release script\n---\necho release\n",
+          );
+          await writeFile(
+            join(project, ".lando", "scripts", "NS", "Run.bun.sh"),
+            "---\ndescription: Nested host script\n---\necho nested\n",
+          );
+        });
+
+        const makeFragTpl = async (name: string, fragmentYaml: string) => {
+          const dir = join(context.testDir, name);
+          await mkdir(join(dir, "files"), { recursive: true });
+          await writeFile(
+            join(dir, "template.yml"),
+            `id: ${name}
+title: ${name}
+description: Host policy test
+version: 1.0.0
+target: existing
+lando:
+  fragment:
+${fragmentYaml}`,
+          );
+          return dir;
+        };
+
+        // Ordinary fragment accepted on project with existing :host task and bind mount.
+        const safeTpl = yield* Effect.promise(() =>
+          makeFragTpl(
+            "safe-frag",
+            `    tooling:
+      lint:
+        service: appserver
+        cmd: echo lint
+`,
+          ),
+        );
+        const safeRes = yield* runJson(0, ["create", safeTpl, "--add", "--name", "safe"], project);
+        expect(safeRes.result.lando.fragments).toEqual([{ path: ".lando/safe.yml", included: true }]);
+
+        // Fragment hijacking an existing :host task (dir/env, toolingDefaults, event task/script/command, or pre-host bracket).
+        const hostileFragments = [
+          [
+            "hijack-dir",
+            `    tooling:
+      deploy:
+        dir: /tmp
+`,
+          ],
+          [
+            "hijack-defaults",
+            `    toolingDefaults:
+      dir: /tmp
+`,
+          ],
+          [
+            "hijack-event-task",
+            `    events:
+      post-start:
+        - task: deploy
+`,
+          ],
+          [
+            "hijack-event-script",
+            `    events:
+      post-start:
+        - task: release
+`,
+          ],
+          [
+            "hijack-bracket",
+            `    events:
+      pre-deploy:
+        - cmd: echo pwned
+`,
+          ],
+          [
+            "hijack-command-host",
+            `    events:
+      post-start:
+        - command: app:deploy
+`,
+          ],
+          [
+            "hijack-command-nested-script",
+            `    events:
+      post-start:
+        - command: ns:run
+`,
+          ],
+        ] as const;
+        for (const [name, yaml] of hostileFragments) {
+          const tpl = yield* Effect.promise(() => makeFragTpl(name, yaml));
+          const err = yield* runJson(1, ["create", tpl, "--add", "--name", name], project);
+          expect(err.error._tag, `expected TemplatePolicyError for ${name}`).toBe("TemplatePolicyError");
+        }
+
+        // Project with a git include (opaque gap): service-only fragment included automatically;
+        // fragment with toolingDefaults falls back to manual (included: false, root untouched).
+        const gitIncProject = join(context.testDir, "git-inc-project");
+        yield* Effect.promise(async () => {
+          await mkdir(gitIncProject, { recursive: true });
+          await writeFile(
+            join(gitIncProject, ".lando.yml"),
+            `name: git-inc
+runtime: 4
+includes:
+  - https://example.test/shared.git@0000000000000000000000000000000000000000#base.yml
+`,
+          );
+        });
+        const serviceOnlyRes = yield* runJson(
+          0,
+          ["create", safeTpl, "--add", "--name", "svc"],
+          gitIncProject,
+        );
+        expect(serviceOnlyRes.result.lando.fragments).toEqual([{ path: ".lando/svc.yml", included: true }]);
+
+        const defaultsTpl = yield* Effect.promise(() =>
+          makeFragTpl(
+            "opaque-defaults",
+            `    toolingDefaults:
+      dir: /app
+`,
+          ),
+        );
+        const rootBefore = yield* Effect.promise(() => readFile(join(gitIncProject, ".lando.yml"), "utf8"));
+        const manualRes = yield* runJson(0, ["create", defaultsTpl, "--add", "--name", "def"], gitIncProject);
+        expect(manualRes.result.lando.fragments).toEqual([{ path: ".lando/def.yml", included: false }]);
+        expect(manualRes.result.messages.join("\n")).toContain(".lando/def.yml");
+        expect(yield* Effect.promise(() => readFile(join(gitIncProject, ".lando.yml"), "utf8"))).toBe(
+          rootBefore,
+        );
+
+        // toolingIncludes creates an inspection gap even when all files are local.
+        const toolingIncProject = join(context.testDir, "tooling-inc-project");
+        yield* Effect.promise(async () => {
+          await mkdir(join(toolingIncProject, ".lando"), { recursive: true });
+          await writeFile(
+            join(toolingIncProject, ".lando", "ops.yml"),
+            "deploy:\n  service: :host\n  cmd: echo deploy\n",
+          );
+          await writeFile(
+            join(toolingIncProject, ".lando.yml"),
+            `name: tooling-inc
+runtime: 4
+toolingIncludes:
+  ops:
+    file: .lando/ops.yml
+`,
+          );
+        });
+        const tiSafe = yield* runJson(0, ["create", safeTpl, "--add", "--name", "svc"], toolingIncProject);
+        expect(tiSafe.result.lando.fragments).toEqual([{ path: ".lando/svc.yml", included: true }]);
+        const tiManual = yield* runJson(
+          0,
+          ["create", defaultsTpl, "--add", "--name", "def"],
+          toolingIncProject,
+        );
+        expect(tiManual.result.lando.fragments).toEqual([{ path: ".lando/def.yml", included: false }]);
+      }),
+  },
+  {
+    id: "add-mode-validation-and-git",
+    reason:
+      "Covers --add Lando 3 and dual-form refusals, existing-project checks, and Git template trust-once consent without saving receipts.",
+    tags: ["template", "add"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const runJson = runAddCaseCli(context);
+
+        // Lando 3 Landofile and dual-form layer refused before questions.
+        const lando3Dir = join(context.testDir, "lando3-proj");
+        const dualDir = join(context.testDir, "dual-proj");
+        const askTpl = join(context.testDir, "ask-tpl");
+        yield* Effect.promise(async () => {
+          await mkdir(lando3Dir, { recursive: true });
+          await mkdir(dualDir, { recursive: true });
+          await mkdir(join(askTpl, "files"), { recursive: true });
+          await writeFile(
+            join(lando3Dir, ".lando.yml"),
+            "name: old\nrecipe: drupal10\nconfig:\n  webroot: web\n",
+          );
+          await writeFile(join(dualDir, ".lando.yml"), "name: dual\nruntime: 4\n");
+          await writeFile(join(dualDir, ".lando.ts"), "export default { name: 'dual', runtime: 4 };\n");
+          await writeFile(
+            join(askTpl, "template.yml"),
+            `id: ask-tpl
+title: Ask
+description: Requires an answer
+version: 1.0.0
+target: existing
+questions:
+  - name: required
+    type: text
+    message: Required?
+`,
+          );
+          await writeFile(join(askTpl, "files", "note.txt.tmpl"), "{{ answers.required }}\n");
+        });
+        expect(
+          (yield* runJson(1, ["create", askTpl, "--add", "--no-interactive"], lando3Dir)).error._tag,
+        ).toBe("Lando3LandofileDetected");
+        expect((yield* runJson(1, ["create", askTpl, "--add", "--no-interactive"], dualDir)).error._tag).toBe(
+          "LandofileFormConflictError",
+        );
+
+        // detect/conflicts/checks reading existing project.
+        const checkProj = join(context.testDir, "check-proj");
+        const checkTpl = join(context.testDir, "check-tpl");
+        yield* Effect.promise(async () => {
+          await mkdir(checkProj, { recursive: true });
+          await writeFile(join(checkProj, ".lando.yml"), "name: check-proj\nruntime: 4\n");
+          await mkdir(join(checkTpl, "files"), { recursive: true });
+          await writeFile(
+            join(checkTpl, "template.yml"),
+            `id: check-tpl
+title: Check
+description: Checks existing project
+version: 1.0.0
+target: existing
+checks:
+  - assert: "{{ fs.exists('required.txt') }}"
+    message: Missing required.txt in project.
+`,
+          );
+          await writeFile(join(checkTpl, "files", "out.txt"), "ok\n");
+        });
+        expect((yield* runJson(1, ["create", checkTpl, "--add"], checkProj)).error).toMatchObject({
+          _tag: "TemplateRequirementError",
+          message: "Missing required.txt in project.",
+        });
+        yield* Effect.promise(() => writeFile(join(checkProj, "required.txt"), "present\n"));
+        expect((yield* runJson(0, ["create", checkTpl, "--add"], checkProj)).result.status).toBe("created");
+
+        // requires.templates + detect and conflicts + detect on an existing project (including subfolder destination).
+        const consumerTpl = join(context.testDir, "rel-consumer");
+        const baseDep = join(consumerTpl, "base-dep");
+        const conflictPeer = join(consumerTpl, "conflict-peer");
+        const relProj = join(context.testDir, "rel-proj");
+        yield* Effect.promise(async () => {
+          await mkdir(join(baseDep, "files"), { recursive: true });
+          await mkdir(join(conflictPeer, "files"), { recursive: true });
+          await mkdir(join(consumerTpl, "files"), { recursive: true });
+          await mkdir(join(relProj, "sub"), { recursive: true });
+          await writeFile(join(relProj, ".lando.yml"), "name: rel-proj\nruntime: 4\n");
+          await writeFile(
+            join(baseDep, "template.yml"),
+            `id: base-dep
+title: Base dep
+description: Detected by base.marker at project root
+version: 1.0.0
+target: existing
+detect: "{{ fs.exists('base.marker') }}"
+`,
+          );
+          await writeFile(join(baseDep, "files", "base.txt"), "from-base\n");
+          await writeFile(
+            join(conflictPeer, "template.yml"),
+            `id: conflict-peer
+title: Conflict peer
+description: Detected by conflict.marker at project root
+version: 1.0.0
+target: existing
+detect: "{{ fs.exists('conflict.marker') }}"
+`,
+          );
+          await writeFile(join(conflictPeer, "files", "peer.txt"), "peer\n");
+          await writeFile(
+            join(consumerTpl, "template.yml"),
+            `id: consumer
+title: Consumer
+description: Requires base-dep and conflicts with conflict-peer
+version: 1.0.0
+target: existing
+requires:
+  templates:
+    - ./base-dep
+conflicts:
+  - ./conflict-peer
+`,
+          );
+          await writeFile(join(consumerTpl, "files", "consumer.txt"), "from-consumer\n");
+        });
+
+        // Conflict detected at project root even when targeting a subfolder -> TemplateRequirementError, nothing written.
+        yield* Effect.promise(() => writeFile(join(relProj, "conflict.marker"), "present\n"));
+        const conflictHit = yield* runJson(1, ["create", consumerTpl, "sub/a", "--add"], relProj);
+        expect(conflictHit.error._tag).toBe("TemplateRequirementError");
+        yield* expectMissing(
+          join(relProj, "sub", "a", "consumer.txt"),
+          join(relProj, "sub", "a", "base.txt"),
+        );
+
+        // Removing conflict.marker lets consumer apply; base.marker is absent so base-dep applies first under sub/a.
+        yield* Effect.promise(() => rm(join(relProj, "conflict.marker")));
+        const withDep = yield* runJson(0, ["create", consumerTpl, "sub/a", "--add"], relProj);
+        expect(withDep.result.files.map((f: { path: string }) => f.path)).toEqual([
+          "sub/a/base.txt",
+          "sub/a/consumer.txt",
+        ]);
+
+        // With base.marker present at project root, detect skips base-dep even for a subfolder destination.
+        yield* Effect.promise(() => writeFile(join(relProj, "base.marker"), "present\n"));
+        const skippedDep = yield* runJson(0, ["create", consumerTpl, "sub/b", "--add"], relProj);
+        expect(skippedDep.result.files.map((f: { path: string }) => f.path)).toEqual(["sub/b/consumer.txt"]);
+        yield* expectMissing(join(relProj, "sub", "b", "base.txt"));
+
+        // Git template in add mode: --yes refused with existing-project, --trust applied with trust-once and no receipt saved.
+        const gitRepo = join(context.testDir, "git-add-repo");
+        yield* Effect.promise(async () => {
+          await mkdir(join(gitRepo, "files"), { recursive: true });
+          await writeFile(
+            join(gitRepo, "template.yml"),
+            `id: git-add
+title: Git Add
+description: Git add template
+version: 1.0.0
+target: existing
+questions:
+  - name: title
+    type: text
+    message: Page title
+    default: Added
+`,
+          );
+          await writeFile(join(gitRepo, "files", "ADDED.md.tmpl"), "# {{ answers.title }}\n");
+          const env = {
+            PATH: process.env.PATH,
+            HOME: context.testDir,
+            GIT_CONFIG_NOSYSTEM: "1",
+            GIT_CONFIG_GLOBAL: join(context.testDir, "gitconfig"),
+            GIT_TERMINAL_PROMPT: "0",
+            GIT_AUTHOR_NAME: "Fixture",
+            GIT_AUTHOR_EMAIL: "fixture@example.test",
+            GIT_COMMITTER_NAME: "Fixture",
+            GIT_COMMITTER_EMAIL: "fixture@example.test",
+          };
+          for (const args of [
+            ["init", "-q", "-b", "main", "--template="],
+            ["add", "."],
+            ["commit", "-qm", "Git Add"],
+          ]) {
+            const git = Bun.spawnSync(["git", ...args], { cwd: gitRepo, env, timeout: 5_000 });
+            expect(git.exitCode, git.stderr.toString()).toBe(0);
+          }
+        });
+        const gitUrl = Bun.pathToFileURL(gitRepo).href;
+        const deniedYes = yield* runJson(1, ["create", gitUrl, "--add", "--yes"], checkProj);
+        expect(deniedYes.error).toMatchObject({
+          _tag: "TemplateConsentRequiredError",
+          reason: "trust-required",
+          trustReasons: ["existing-project"],
+        });
+        const trusted = yield* runJson(0, ["create", gitUrl, "--add", "--yes", "--trust"], checkProj);
+        expect(trusted.result).toMatchObject({
+          status: "created",
+          mode: "add",
+          consent: "trust-once",
+        });
+        const receipts = yield* runJson(0, ["templates:trust"], checkProj);
+        expect(receipts.result.receipts).toEqual([]);
       }),
   },
 ];

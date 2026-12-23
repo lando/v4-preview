@@ -1,5 +1,8 @@
+import { relative, sep } from "node:path";
 import { landofileRuntimeInputs } from "@lando/engine/composition";
+import type { PresentLandofileLayer } from "@lando/landofile/layers";
 import { buildTemplateEngineRegistry } from "@lando/landofile/template-render";
+import { isPathWithin } from "@lando/paths";
 import {
   type CompiledTemplateSource,
   TemplateProjectReadError,
@@ -11,13 +14,25 @@ import {
 } from "@lando/scaffold/template";
 import { mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
-import type { TemplateManifestError } from "@lando/sdk/errors";
+import { type TemplateManifestError, TemplatePolicyError } from "@lando/sdk/errors";
 import type { TemplateRenderContext } from "@lando/sdk/schema";
 import { type TemplateEngine, landoTemplateEngine } from "@lando/sdk/template";
 import { Effect, Predicate } from "effect";
 import { matchingSuffix } from "../../recipes/support-files";
+import { type ExistingFileReader, emptyExistingFileReader } from "./existing-file";
 import { type Output, checkOutput, checkOutputPath, conflict, policy, templateAssets } from "./files";
-import { TEMPLATE_LANDOFILE, planLandoPart, validateFinalLandoOutputs } from "./lando-part";
+import {
+  type PlannedFragmentInfo,
+  validateAddLandoOutputs,
+  validateFinalLandoOutputs,
+} from "./lando-authority";
+import { composeAddLandoBefore } from "./lando-candidate";
+import {
+  TEMPLATE_LANDOFILE,
+  manualIncludeMessage,
+  planLandoPart,
+  rebuildRootLandoOutput,
+} from "./lando-part";
 import { mergeContent } from "./merges";
 import { type ResolvedTemplateApplication, enabled } from "./questions";
 
@@ -124,21 +139,57 @@ export type TemplateSourceFileDigest = Readonly<
   readonly digest: string;
 };
 
+export interface PlanFilesOptions {
+  readonly projectRoot: string;
+  readonly appName?: string;
+  readonly verifyOutput?: typeof checkOutput;
+  readonly existingFiles?: ExistingFileReader;
+  readonly existingLayers?: readonly PresentLandofileLayer[];
+  readonly loadedConfigPaths?: ReadonlySet<string>;
+}
+
+const loadedConfigPolicyError = (path: string) =>
+  new TemplatePolicyError({
+    message: `Refused template write to ${path}: this file is loaded by the project's Landofile.`,
+    remediation:
+      "Landofile changes belong in the template's Lando part (lando.fragment), not in files or merges.",
+  });
+
 export const planFiles = Effect.fn("Template.planFiles")(function* (
   root: ResolvedTemplateApplication,
   children: ReadonlyMap<string, ResolvedTemplateApplication>,
-  verifyOutput: typeof checkOutput = checkOutput,
+  options: PlanFilesOptions,
 ) {
+  const verifyOutput = options.verifyOutput ?? checkOutput;
+  const existingFiles = options.existingFiles ?? emptyExistingFileReader;
+  const existingLayers = options.existingLayers ?? [];
   const engines = buildTemplateEngineRegistry(landofileRuntimeInputs().templates.modules);
   const outputs = new Map<string, Output>();
   const fileOutputs = new Set<string>();
   const sourceFiles: TemplateSourceFileDigest[] = [];
   const steps: PlannedStep[] = [];
   const messages: string[] = [];
-  const fragments: NonNullable<Effect.Success<ReturnType<typeof planLandoPart>>["fragment"]>[] = [];
-  const projectDestination = root.scopes?.destination;
-  if (projectDestination === undefined) return yield* invalidManifest("Expected an active root template.");
-  const writeRoot = projectDestination.path;
+  const fragments: PlannedFragmentInfo[] = [];
+  if (root.scopes === undefined) return yield* invalidManifest("Expected an active root template.");
+  const writeRoot = options.projectRoot;
+  const mode = root.scopes.mode;
+  const appName = options.appName ?? root.scopes.instance;
+  const failConflict = (path: string) => conflict(path, { mode });
+
+  const loadedConfigPaths = new Set<string>(options.loadedConfigPaths ?? []);
+  if (mode === "add" && existingLayers.length > 0) {
+    const pre = yield* composeAddLandoBefore(writeRoot, existingFiles);
+    if (pre.status === "composed") {
+      for (const included of pre.document.provenance.localIncludePaths) {
+        if (isPathWithin(writeRoot, included)) {
+          loadedConfigPaths.add(relative(writeRoot, included).split(sep).join("/").toLowerCase());
+        }
+      }
+    }
+  }
+  const rejectLoadedConfig = (path: string) =>
+    loadedConfigPaths.has(path.toLowerCase()) ? Effect.fail(loadedConfigPolicyError(path)) : Effect.void;
+
   const planStep = Effect.fnUntraced(function* (
     { scopes, template, prefix, outputPrefix }: ResolvedTemplateApplication,
     step: CompiledTemplateSource["steps"][number],
@@ -172,9 +223,11 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
         part,
         recipe: "recipe" in template ? template.recipe : undefined,
         scopes,
-        projectDestination,
-        appName: root.scopes?.instance ?? scopes.instance,
+        projectRoot: writeRoot,
+        appName,
         planned: outputs,
+        existingFiles,
+        existingLayers,
         verifyOutput,
       });
       for (const [path, output] of lando.outputs) {
@@ -202,8 +255,10 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
         template: scopes.template,
       };
       for (const file of assets.files) {
-        if (outputs.has(file.path)) return yield* conflict(file.path);
-        yield* verifyOutput(writeRoot, file.path);
+        const path = outputPrefix === undefined ? file.path : `${outputPrefix}/${file.path}`;
+        yield* rejectLoadedConfig(path);
+        if (outputs.has(path)) return yield* failConflict(path);
+        yield* verifyOutput(writeRoot, path, mode);
         const bytes = yield* file.read;
         sourceFiles.push({
           path: file.path,
@@ -211,14 +266,14 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
           digest: sha256Hex(bytes),
         });
         const output = yield* planFileOutput(
-          file.path,
+          path,
           { path: file.path, bytes },
           vars,
           file.rendered ? landoTemplateEngine : undefined,
           assets.renderError,
         );
-        fileOutputs.add(file.path);
-        outputs.set(file.path, output);
+        fileOutputs.add(path);
+        outputs.set(path, output);
       }
       return;
     }
@@ -227,7 +282,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
       const when = matches.findLast((rule) => rule.when !== undefined)?.when;
       const replace = matches.findLast((rule) => rule.replace !== undefined)?.replace;
       const render = matches.findLast((rule) => rule.render !== undefined)?.render;
-      const mode = matches.findLast((rule) => rule.mode !== undefined)?.mode;
+      const fileMode = matches.findLast((rule) => rule.mode !== undefined)?.mode;
       if (!(yield* enabled(when, scopes, location))) continue;
       const suffix = render === false ? undefined : matchingSuffix(file, engines);
       const engine = typeof render === "string" ? engines.get(render) : suffix?.engine;
@@ -249,10 +304,14 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
       );
       if (renderedPath === undefined) continue;
       const path = outputPrefix === undefined ? renderedPath : `${outputPrefix}/${renderedPath}`;
+      yield* rejectLoadedConfig(path);
       const previous = outputs.get(path);
-      if (previous && (!replace || previous.landoOrigin !== undefined))
-        return yield* Effect.fail(conflict(path));
-      yield* verifyOutput(writeRoot, path);
+      if (
+        previous &&
+        (previous.expectedBeforeDigest !== undefined || !replace || previous.landoOrigin !== undefined)
+      )
+        return yield* Effect.fail(failConflict(path));
+      yield* verifyOutput(writeRoot, path, mode);
       const bytes = yield* assets.read(file);
       const { project, projectHelpers, ...vars } = scopes;
       const rendersWithProject = engine === landoTemplateEngine;
@@ -268,7 +327,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
       outputs.set(path, {
         ...output,
         replaced: previous !== undefined,
-        ...(mode === undefined ? {} : { mode }),
+        ...(fileMode === undefined ? {} : { mode: fileMode }),
       });
     }
     for (const merge of merges) {
@@ -279,22 +338,41 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
       );
       if (renderedPath === undefined) continue;
       const path = outputPrefix === undefined ? renderedPath : `${outputPrefix}/${renderedPath}`;
+      yield* rejectLoadedConfig(path);
       const previous = outputs.get(path);
-      if (previous?.landoOrigin !== undefined) return yield* conflict(path);
+      if (previous?.landoOrigin !== undefined) return yield* failConflict(path);
       yield* checkOutputPath(writeRoot, path);
-      if (previous === undefined) yield* verifyOutput(writeRoot, path);
-      const text = previous === undefined ? undefined : yield* utf8(previous.content);
+      let text: string | undefined;
+      let base: Pick<Output, "mode" | "expectedBeforeDigest"> = {};
+      if (previous !== undefined) {
+        text = yield* utf8(previous.content);
+        base = {
+          ...(previous.mode === undefined ? {} : { mode: previous.mode }),
+          ...(previous.expectedBeforeDigest === undefined
+            ? {}
+            : { expectedBeforeDigest: previous.expectedBeforeDigest }),
+        };
+      } else {
+        const existing = yield* existingFiles(path);
+        if (existing !== undefined) {
+          text = yield* utf8(existing.content);
+          base = { mode: existing.mode, expectedBeforeDigest: existing.digest };
+        } else {
+          yield* verifyOutput(writeRoot, path, mode);
+        }
+      }
       const result = yield* mergeContent(
         { ...merge, path },
         text,
         `${template.source.id}:${scopes.instance}`,
       );
+      if (result === text) continue;
       fileOutputs.add(path);
       outputs.set(path, {
         path,
         content: new TextEncoder().encode(result),
         action: "merge",
-        ...(previous?.mode === undefined ? {} : { mode: previous.mode }),
+        ...base,
       });
     }
   });
@@ -333,18 +411,51 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
     }
     yield* planStep(application, step, index, rules);
   }
-  const landofile = outputs.get(TEMPLATE_LANDOFILE);
-  if (landofile !== undefined)
-    yield* validateFinalLandoOutputs(
-      writeRoot,
-      outputs,
-      fragments.map(({ path }) => path),
-    );
+
+  if (mode === "add") {
+    const gapReason =
+      "automatic inclusion was skipped because part of the project's Landofile configuration could not be inspected offline";
+    while (fragments.length > 0 || outputs.has(TEMPLATE_LANDOFILE)) {
+      const { downgradeToManual } = yield* validateAddLandoOutputs({
+        root: writeRoot,
+        outputs,
+        fragments,
+        existingFiles,
+      });
+      if (downgradeToManual.size === 0) break;
+      const updated = fragments.map((fragment) => {
+        if (!downgradeToManual.has(fragment.path)) return fragment;
+        messages.push(manualIncludeMessage(fragment.root, fragment.path, gapReason));
+        return { ...fragment, included: false };
+      });
+      fragments.splice(0, fragments.length, ...updated);
+      const remainingIncluded = fragments.filter((f) => f.included).map((f) => f.path);
+      const rebuilt = yield* rebuildRootLandoOutput({
+        projectRoot: writeRoot,
+        appName,
+        existingFiles,
+        existingLayers,
+        currentRootOutput: outputs.get(TEMPLATE_LANDOFILE),
+        includedPaths: remainingIncluded,
+      });
+      if (rebuilt === undefined) outputs.delete(TEMPLATE_LANDOFILE);
+      else outputs.set(TEMPLATE_LANDOFILE, rebuilt);
+    }
+  } else {
+    const landofile = outputs.get(TEMPLATE_LANDOFILE);
+    if (landofile !== undefined)
+      yield* validateFinalLandoOutputs(
+        writeRoot,
+        outputs,
+        fragments.map(({ path }) => path),
+      );
+  }
   yield* checkDistinctOutputs(outputs.keys());
   // Publish the Landofile after the fragment and recipe support files.
-  if (landofile !== undefined) {
+  const finalLandofile = outputs.get(TEMPLATE_LANDOFILE);
+  if (finalLandofile !== undefined) {
     outputs.delete(TEMPLATE_LANDOFILE);
-    outputs.set(TEMPLATE_LANDOFILE, landofile);
+    outputs.set(TEMPLATE_LANDOFILE, finalLandofile);
   }
   return {
     outputs: [...outputs.values()],

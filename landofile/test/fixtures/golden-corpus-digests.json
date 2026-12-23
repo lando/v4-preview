@@ -639,6 +639,10 @@
       "digest": "5abda856ba577d0797d9a84a46a91a9882b78f8b08667615bd89c4ba37165aa0"
     },
     {
+      "fixture": "docs/guides/create-project/fixtures/add-to-project/shop",
+      "digest": "312e497eeb3776d8b18a2ce10e873d7aef1783258e7c7d946e28b4a395ec2c34"
+    },
+    {
       "fixture": "docs/guides/db-creds-apply/fixtures/mariadb",
       "digest": "07df80f3494bc7cfca784ee84f4359bb1cd1fa254915aa8bb99c37f6a16c2651"
     },

@@ -24,7 +24,6 @@ import {
   describe,
   locate,
   plan,
-  templateTargetError,
 } from "../templates/pipeline";
 import { isPlanDigest } from "../templates/plan-digest";
 import {
@@ -81,7 +80,7 @@ const warnIndexUnavailable = (error: Effect.Error<ReturnType<typeof loadReviewed
   ]);
 
 /** Bundled templates, then reviewed ones. Every `id` works in `lando create`. */
-const templateCatalog = Effect.fnUntraced(function* (indexUrl: string | undefined) {
+const templateCatalog = Effect.fnUntraced(function* (indexUrl: string | undefined, addMode = false) {
   const { listBundledTemplates } = yield* Effect.promise(() => import("@lando/scaffold/bundled-templates"));
   // A user who names an index asked for that index, so its failure is the command's failure.
   const requested = indexUrl !== undefined;
@@ -99,8 +98,11 @@ const templateCatalog = Effect.fnUntraced(function* (indexUrl: string | undefine
         : warnIndexUnavailable(error, "bundled templates only").pipe(Effect.as([])),
     ),
   );
+  const bundled = addMode
+    ? listBundledTemplates().filter(({ target }) => target === "existing" || target === "either")
+    : listBundledTemplates();
   return [
-    ...listBundledTemplates(),
+    ...bundled.map(({ id, title }) => ({ id, title })),
     ...reviewed.map(({ name, summary }) => ({ id: `index:${name}`, title: summary })),
   ];
 });
@@ -194,10 +196,10 @@ const missingTemplate = () =>
     remediation: "Run lando templates or pass a local directory such as ./starter.",
   });
 
-const pickTemplate = Effect.fnUntraced(function* (indexUrl: string | undefined) {
+const pickTemplate = Effect.fnUntraced(function* (indexUrl: string | undefined, addMode: boolean) {
   const interaction = yield* InteractionService;
   if (!(yield* interaction.isInteractive)) return yield* missingTemplate();
-  const templates = yield* templateCatalog(indexUrl);
+  const templates = yield* templateCatalog(indexUrl, addMode);
   return yield* interaction.select({
     name: "template",
     message: "Pick a template",
@@ -218,7 +220,7 @@ const prepareCommand = Effect.fnUntraced(function* (input: unknown, operation: T
   const options = request(input);
   const { flags, tokens } = options;
   const commandId = commandIds[operation];
-  if (flags.add === true) return yield* templateTargetError();
+  const addMode = flags.add === true;
   const inline = yield* inlineTemplateAnswers(flags, commandId);
   const name = yield* projectName(flags);
   const caller =
@@ -240,7 +242,7 @@ const prepareCommand = Effect.fnUntraced(function* (input: unknown, operation: T
   )
     return yield* missingTemplate();
   const indexUrl = stringFlag(flags, "index-url");
-  const ref = options.ref ?? (yield* pickTemplate(indexUrl));
+  const ref = options.ref ?? (yield* pickTemplate(indexUrl, addMode));
   const located = yield* locate({
     operation,
     commandId,
@@ -264,6 +266,7 @@ const prepareCommand = Effect.fnUntraced(function* (input: unknown, operation: T
         }
       : undefined;
   const planInput: TemplatePlanInput = {
+    mode: addMode ? "add" : "new",
     destination,
     name,
     picked: picking,
@@ -517,6 +520,7 @@ const runMcpPlan = Effect.fnUntraced(function* (input: McpRunInput, operation: "
   const { acquired, destination, name, answers } = yield* prepareMcpTemplate(input, operation, commandId);
   const approve = flags === undefined ? undefined : stringFlag(flags, "approve");
   const run = yield* plan(acquired, {
+    mode: "new",
     destination,
     name,
     picked: false,

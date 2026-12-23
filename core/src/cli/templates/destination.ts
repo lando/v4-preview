@@ -2,6 +2,7 @@ import { lstat, readdir, realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
 import { canonicalMissingAppRoot } from "@lando/engine/operations/app-mutation-lock";
 import { assertNoTemplateRun } from "@lando/engine/template-run/journal";
+import { discoverForOperation } from "@lando/landofile/operation-discovery";
 import { isPathWithin } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
 import { TemplateConflictError, TemplateTargetError } from "@lando/sdk/errors";
@@ -16,7 +17,7 @@ import {
 } from "./files";
 import { hasPendingPluginPublication } from "./plugin";
 
-/** How an occupied destination is treated. Every policy but `export-checkpoint` checks private state first. */
+/** How an occupied destination is treated. Only `export-checkpoint` skips the private state check. */
 export type OccupiedDestinationPolicy = "refuse" | "resume-bundled-plugin" | "export-checkpoint";
 
 export interface DestinationTarget {
@@ -30,11 +31,13 @@ export interface DestinationTarget {
 
 const reservedDestination = /(?:^|[/\\])(?:\.git|\.lando[/\\]scripts)(?:[/\\]|$)|[\p{Cc}\p{Cf}]/iu;
 
-const targetError = (destination: string) =>
+const targetError = (destination: string, occupied = false) =>
   new TemplateTargetError({
     destination,
     message: "The template destination must be a missing or empty directory, without symlinks.",
-    remediation: "Choose a new writable project directory and retry.",
+    remediation: occupied
+      ? "Choose a new or empty directory, or run lando create with --add to apply a template to an existing project."
+      : "Choose a new writable project directory and retry.",
   });
 
 const sameIdentity = (
@@ -201,7 +204,7 @@ export const resolveDestination = Effect.fnUntraced(function* (
     const batches = yield* templateBatches();
     const journalResult = yield* Effect.result(batches.readJournal(target.root));
     if (journalResult._tag === "Failure")
-      return refused(targetError(requested), { retry: false, occupied: true });
+      return refused(targetError(requested, true), { retry: false, occupied: true });
     const journal = journalResult.success;
     if (journal?.state === "committing" && journal.root === target.root) {
       if (onOccupied === "resume-bundled-plugin" && (yield* hasPendingPluginPublication(target.root)))
@@ -215,7 +218,7 @@ export const resolveDestination = Effect.fnUntraced(function* (
         }),
       );
     }
-    return refused(targetError(requested), { retry: true, occupied: true });
+    return refused(targetError(requested, true), { retry: true, occupied: true });
   });
 
   if (supplied !== undefined || !picking) {
@@ -246,5 +249,90 @@ export const resolveDestination = Effect.fnUntraced(function* (
     message = result.occupied
       ? "That folder is not empty. Enter a new or empty folder."
       : `${result.error.message} Enter a new or empty folder.`;
+  }
+});
+
+export const resolveAddDestination = Effect.fnUntraced(function* (input: {
+  readonly cwd: string;
+  readonly supplied: string | undefined;
+  readonly picking: boolean;
+  readonly projectTarget: DestinationTarget;
+}) {
+  const { cwd, supplied, picking, projectTarget } = input;
+  const projectRoot = projectTarget.root;
+
+  const validate = Effect.fnUntraced(function* (raw: string) {
+    const requested = resolve(cwd, raw);
+    const admitted = yield* Effect.result(admitDestination(requested, projectTarget.policy));
+    if (admitted._tag === "Failure") return { ok: false as const, error: admitted.failure };
+    const target = admitted.success;
+    if (!isPathWithin(projectRoot, target.root)) {
+      return {
+        ok: false as const,
+        error: new TemplateTargetError({
+          destination: target.requested,
+          message: "In --add mode, the destination must be inside the project root.",
+          remediation: `Choose a destination inside ${projectRoot} or omit it to target the project root.`,
+        }),
+      };
+    }
+    const existingDestDir = target.identity !== undefined ? target.root : target.anchor.path;
+    const destDiscovery = yield* discoverForOperation(existingDestDir);
+    if (destDiscovery.kind === "found" && destDiscovery.directory !== projectRoot) {
+      return {
+        ok: false as const,
+        error: new TemplateTargetError({
+          destination: target.requested,
+          message: `Destination ${target.requested} belongs to a different Lando app at ${destDiscovery.directory}.`,
+          remediation: `Run the command from ${destDiscovery.directory} instead.`,
+        }),
+      };
+    }
+    if (
+      destDiscovery.kind === "stopped" &&
+      destDiscovery.reason === "marker" &&
+      destDiscovery.directory !== projectRoot &&
+      isPathWithin(projectRoot, destDiscovery.directory)
+    ) {
+      return {
+        ok: false as const,
+        error: new TemplateTargetError({
+          destination: target.requested,
+          message: `Destination ${target.requested} is separated from the project root by a .lando.stop boundary.`,
+          remediation:
+            "Run the command from inside that directory or choose a destination within this project.",
+        }),
+      };
+    }
+    return { ok: true as const, target };
+  });
+
+  if (supplied !== undefined) {
+    const checked = yield* validate(supplied);
+    if (checked.ok) return checked.target;
+    return yield* Effect.fail(checked.error);
+  }
+  if (!picking) return projectTarget;
+
+  const interaction = yield* InteractionService;
+  let message = "Where in this project should Lando add the files?";
+  while (true) {
+    const answer = yield* interaction.prompt({
+      name: "destination",
+      type: "text",
+      message,
+      default: projectRoot,
+      validate: { pattern: "\\S", message: "Enter a destination directory." },
+    });
+    if (typeof answer !== "string" || !answer.trim())
+      return yield* Effect.fail(
+        new TemplateTargetError({
+          message: "A destination is required.",
+          remediation: `Enter a path inside ${projectRoot}.`,
+        }),
+      );
+    const checked = yield* validate(answer);
+    if (checked.ok) return checked.target;
+    message = `${checked.error.message} Enter a folder inside ${projectRoot}.`;
   }
 });

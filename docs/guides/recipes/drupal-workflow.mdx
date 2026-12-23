@@ -179,7 +179,9 @@ Drupal core marks `dr` as experimental, so its commands and options can still ch
 
 ## Lint PHP
 
-The first start installs Drupal Coder and PHPStan, so `lando phpcs`, `lando phpcbf`, and `lando phpstan` work as soon as start finishes. Write a custom module under `web/modules/custom`, then check and fix it:
+The first start installs Drupal Coder and PHPStan, so `lando phpcs`, `lando phpcbf`, and `lando phpstan` work as soon as start finishes. Write a custom module under `web/modules/custom`, then check and fix it. To start one, `lando create drupal-module web/modules/custom/site_news --add` [writes its info file](../../../templates/drupal-module/README.mdx#add-a-module-to-a-drupal-project).
+
+Run the three tools:
 
 ```sh
 lando phpcs
