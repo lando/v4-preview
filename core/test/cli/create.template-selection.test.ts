@@ -125,7 +125,9 @@ test("picks a bundled template, asks for a destination, and never writes into th
   });
   expect(preview.selections[0]).not.toHaveProperty("default");
   // An add-on can't start a project, so it isn't offered here.
-  expect(preview.selections[0]?.choices.map(({ value }) => value)).not.toContain("redis");
+  expect(preview.selections[0]).toMatchObject({
+    choices: expect.not.arrayContaining([expect.objectContaining({ value: "redis" })]),
+  });
   expect(await site.contents()).toEqual(before);
 
   const explicit = await site.run(["drupal-module", "site-news", "--yes", "--dry-run"]);
