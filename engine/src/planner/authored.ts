@@ -3,6 +3,7 @@ import { LandofileValidationError, ServiceFeatureError } from "@lando/sdk/errors
 import {
   type ServiceConfig,
   canonicalSqlitePath,
+  isValidImageReference,
   sameImageReference,
   serviceAppMount,
   validationIssue,
@@ -93,6 +94,53 @@ export const applyAuthoredSqlite = Effect.fnUntraced(function* (
 });
 
 export { applyAuthoredDependencies } from "../services/authored-dependencies.ts";
+
+const hasDockerfileFrom = (inline: string): boolean => {
+  const text = inline.replace(/^\uFEFF/u, "");
+  const backtickEscape =
+    /^(?:[ \t]*#[ \t]*(?:syntax|check)[ \t]*=[^\r\n]*\r?\n)*[ \t]*#[ \t]*escape[ \t]*=[ \t]*`[ \t]*(?:\r?\n|$)/iu.test(
+      text,
+    );
+  const continuation = backtickEscape ? /(^|[^`\r\n])`[ \t]*\r?\n/gmu : /(^|[^\\\r\n])\\[ \t]*\r?\n/gmu;
+  const instructions = text.replace(/^[ \t]*(?:#[^\r\n]*)?\r?\n/gmu, "").replace(continuation, "$1");
+  // This is an instruction-presence check, not a parser. Ambiguous heredoc lines stay builder-owned.
+  return /^[ \t]*FROM[ \t]+\S/imu.test(instructions);
+};
+
+/** Validate materialized build text before a cached plan can bypass authored checks. */
+export const validateAuthoredInlineDockerfiles = Effect.fnUntraced(function* (
+  services: readonly ResolvedService[],
+  file: string,
+): Effect.fn.Return<void, LandofileValidationError> {
+  for (const { name, service } of services) {
+    const build = service.build;
+    if (build === undefined || !isComposeBuild(build) || build.dockerfileInline === undefined) continue;
+    const inline = build.dockerfileInline;
+    if (hasDockerfileFrom(inline)) continue;
+    const ref = inline.trim();
+    const image = isValidImageReference(ref) ? `image: ${ref}` : undefined;
+    const message =
+      image === undefined
+        ? "The inline Dockerfile has no FROM instruction."
+        : `The inline Dockerfile has no FROM instruction. Use ${image} to run that image directly.`;
+    const remediation =
+      image === undefined
+        ? "Add a base image to build.dockerfile_inline, for example FROM alpine:3.22 before the first build step."
+        : `Set ${image} on the service. Remove its build block, or keep only artifact, prepare, and app steps.`;
+    return yield* new LandofileValidationError({
+      message,
+      file,
+      remediation,
+      issues: [
+        {
+          ...validationIssue(["services", name, "build", "dockerfile_inline"], message, remediation),
+          rule: "landofile.validation",
+          reason: "build.dockerfile-missing-from",
+        },
+      ],
+    });
+  }
+});
 
 export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* (input: {
   readonly landofilePath?: string;
