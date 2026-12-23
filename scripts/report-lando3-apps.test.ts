@@ -178,6 +178,26 @@ test.each([
   expect(report.skipped).toEqual({ "already-lando4": 1 });
 });
 
+test("judges an app by all its files, not one", async () => {
+  const root = await fixture();
+  const lando3 = join(root, "lando3");
+  const lando4 = join(root, "lando4");
+  for (const directory of [lando3, lando4]) await mkdir(directory);
+  await writeFile(join(lando3, ".lando.yml"), "name: example\nrecipe: lamp\nconfig: {php: '8.3'}\n");
+  await writeFile(join(lando3, ".lando.local.yml"), "runtime: 4\n");
+  await writeFile(
+    join(lando4, ".lando.base.yml"),
+    "services:\n  web:\n    type: nginx\n    certs:\n      cert: /a\n      key: /b\n",
+  );
+  await writeFile(
+    join(lando4, ".lando.yml"),
+    "name: example\nruntime: 4\nservices:\n  web:\n    certs:\n      key: /c\nproxy:\n  web:\n    - example.test\n",
+  );
+  const report = JSON.parse(run(root, "--format=json", "--show-paths").stdout.toString());
+  expect(report.apps).toEqual([expect.objectContaining({ path: lando3 })]);
+  expect(report.skipped).toEqual({ "already-lando4": 1 });
+});
+
 test("counts a Lando 3 app that sets runtime: 4", async () => {
   const root = await fixture();
   await writeFile(join(root, ".lando.yml"), `runtime: 4\n${legacy}`);
