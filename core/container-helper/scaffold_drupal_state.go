@@ -177,7 +177,16 @@ func (m *scaffoldManifest) promotionStarted() bool {
 func (s *scaffold) checkDrupalReceipt(intent, recorded drupalSiteIntent) error {
 	if _, err := os.Lstat(filepath.Join(s.appRoot, "vendor")); errors.Is(err, fs.ErrNotExist) &&
 		isRegularFile(filepath.Join(s.appRoot, "composer.json")) {
-		return s.reportDrupalAdoption(intent, recorded.Major)
+		if webroot := s.drupalComposerWebroot(); intent.Webroot != recorded.Webroot && webroot != "" && webroot != filepath.Clean(intent.Webroot) {
+			return fmt.Errorf("%s was scaffolded into %q, and composer.json still installs Drupal into %q. Set recipe.options.webroot to %q in .lando.yml, or finish moving the site to %q and update its Composer paths", s.label, recorded.Webroot, webroot, webroot, intent.Webroot)
+		}
+		if err := s.reportDrupalAdoption(intent, recorded.Major); err != nil {
+			return err
+		}
+		if intent.Major != recorded.Major {
+			return s.reportDrupalMajorUnchanged()
+		}
+		return nil
 	}
 	missing, err := intent.missingOutputs(s.appRoot)
 	if err != nil {
@@ -193,10 +202,14 @@ func (s *scaffold) checkDrupalReceipt(intent, recorded drupalSiteIntent) error {
 		return err
 	}
 	if intent.Major != recorded.Major {
-		_, err := fmt.Fprintln(s.streams.stdout, "Lando does not change an existing site's Drupal major version. To change it, update composer.json and run lando composer update.")
-		return err
+		return s.reportDrupalMajorUnchanged()
 	}
 	_, err = fmt.Fprintln(s.streams.stdout, s.completeMessage)
+	return err
+}
+
+func (s *scaffold) reportDrupalMajorUnchanged() error {
+	_, err := fmt.Fprintln(s.streams.stdout, "Lando does not change an existing site's Drupal major version. To change it, update composer.json and run lando composer update.")
 	return err
 }
 

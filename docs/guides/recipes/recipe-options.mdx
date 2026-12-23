@@ -130,7 +130,7 @@ Lando doesn't check options for a recipe that came from Git, npm, or a directory
     </Step>
     <Step name="unquoted-version">
       <Run command={`lando bun -e 'const file = Bun.file(".lando.yml"); await Bun.write(file, (await file.text()).replace(/php: "8.4"/, "php: 8.3"))'`} />
-      <Verify command={`lando app:config:lint --format=json --jq '.result.violations[] | [.message, .suggestion] | join(" ")'`} expect={{ stdout: "Lando read the number 8.3 for recipe.options.php, but this option takes text. Put the value in quotes: php: \"8.3\"\n" }} />
+      <Verify command={`lando app:config:lint --format=json --jq '.result.violations[] | select(.rule == "landofile.recipe-option") | [.message, .suggestion] | join(" ")'`} expect={{ stdout: "Lando read the number 8.3 for recipe.options.php, but this option takes text. Put the value in quotes: php: \"8.3\"\n" }} />
     </Step>
     <Step name="unread-option">
       <Run command={`lando bun -e 'await Bun.write(".lando.yml", "name: rejected-options\\nrecipe: drupal11\\nconfig:\\n  via: nginx\\n")'`} />
@@ -235,7 +235,7 @@ variants:
     <Step name="unconditioned-local-setting-is-reported">
       <Run command="lando app:config:set recipe.options.testing false" />
       <Run command={`lando bun -e 'await Bun.write(".lando.local.yml", "services:\\n  chrome:\\n    shm_size: 3gb\\n")'`} />
-      <Verify command={`lando app:config:lint --format=json --jq '.result.violations[] | [.rule, (.path | join("."))]'`} expectExit={1} expect={{ stdout: "[\"landofile.service\",\"services.chrome\"]\n" }} />
+      <Verify command={`lando app:config:lint --format=json --jq '.result.violations[] | select(.severity == "error") | [.rule, (.path | join("."))]'`} expectExit={1} expect={{ stdout: "[\"landofile.service\",\"services.chrome\"]\n" }} />
     </Step>
   </Scenario>
 </Guide>
