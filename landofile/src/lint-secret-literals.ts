@@ -1,4 +1,4 @@
-import { eligibleBindingPath, isPlainRecord } from "@lando/sdk/landofile";
+import { eligibleBindingPath, isPlainRecord, landofilePolicyPath } from "@lando/sdk/landofile";
 import { type ConfigLintViolation, LANDO_DOCS_URL, type ValidationIssuePath } from "@lando/sdk/schema";
 import {
   isPublicDefaultCredential,
@@ -138,7 +138,7 @@ export const secretLiteralFiles = (
   return scanned.flatMap((source) => {
     const literals = [...authoredNamedLiterals(source.document, eligibleBindingPath)].flatMap(
       ({ path, name, value }) => {
-        const kind = literalKind(path, name, value, context);
+        const kind = literalKind(landofilePolicyPath(path), name, value, context);
         return kind === undefined ? [] : [{ path, name, kind }];
       },
     );
@@ -153,7 +153,8 @@ const committedSuggestion = ({ path, name, kind }: Literal): string => {
       : Result.isSuccess(parseSecretReference(name))
         ? `Set ${name} to \${secret:${name}}`
         : "Replace the value with a ${secret:...} reference";
-  const elsewhere = path[0] === "services" ? ".lando.local.yml or an env file" : ".lando.local.yml";
+  const elsewhere =
+    landofilePolicyPath(path)[0] === "services" ? ".lando.local.yml or an env file" : ".lando.local.yml";
   return `${reference}, or move the value to ${elsewhere}.${ROTATE} See ${GUIDE}.`;
 };
 

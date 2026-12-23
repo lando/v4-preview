@@ -14,14 +14,25 @@ import { ToolingEnvironment, type ValidationIssuePath } from "@lando/sdk/schema"
 import { Predicate, Result, Schema, SchemaIssue } from "effect";
 import type { LoadFailureRecorder } from "./load-failures.ts";
 import type { PreparedOverlay } from "./pipeline/prepare.ts";
-import type { AuthoredOrigin } from "./provenance.ts";
+import type { AuthoredOrigin, SourceDocument } from "./provenance.ts";
+import { issueCoordinates } from "./source-coordinates.ts";
 import { landofileIssuesFromSchema } from "./validation-suggestions.ts";
 
 const isEnvironmentAssignment = Schema.is(EnvironmentAssignment);
 
-export const normalizeEnvironmentSites = (
-  input: PreparedOverlay & { readonly recorder?: LoadFailureRecorder | undefined },
-): ValueWithOrigins<AuthoredOrigin> => {
+type EnvironmentOverlay = PreparedOverlay & {
+  readonly recorder?: LoadFailureRecorder | undefined;
+  readonly documents?: readonly SourceDocument[];
+};
+
+const assignmentLocation = (input: EnvironmentOverlay, path: ValidationIssuePath) => {
+  const source = valueOriginAt(input.origins, path).source;
+  return input.documents === undefined
+    ? { path, source }
+    : { path: source.path, source, ...issueCoordinates(source, input.documents) };
+};
+
+export const normalizeEnvironmentSites = (input: EnvironmentOverlay): ValueWithOrigins<AuthoredOrigin> => {
   const visit = (
     entry: ValueWithOrigins<AuthoredOrigin>,
     path: ValidationIssuePath,
@@ -73,7 +84,10 @@ export const normalizeEnvironmentSites = (
             file: origin.source.file,
             message: "Environment list entries require a nonreserved KEY=value.",
             issues: [
-              { path: [...path, index], message: "Expected a nonreserved KEY=value.", source: origin.source },
+              {
+                ...assignmentLocation(input, [...path, index]),
+                message: "Expected a nonreserved KEY=value.",
+              },
             ],
             remediation: "Use KEY=value entries or an environment mapping.",
           });
@@ -116,7 +130,7 @@ export const normalizeEnvironmentSites = (
 };
 
 const canonicalEnvironmentError = (
-  input: PreparedOverlay,
+  input: EnvironmentOverlay,
   value: readonly unknown[],
   path: ValidationIssuePath,
   file: string,
@@ -133,7 +147,7 @@ const canonicalEnvironmentError = (
       (issue) => ({
         ...issue,
         rule: "landofile.validation" as const,
-        source: valueOriginAt(input.origins, issue.path).source,
+        ...assignmentLocation(input, issue.path),
       }),
     ),
     remediation: "Use KEY=value entries or an environment mapping.",

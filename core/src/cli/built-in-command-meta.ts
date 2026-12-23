@@ -197,6 +197,11 @@ const TEMPLATE_FLAGS = {
   "no-interactive": Flags.boolean({ description: "Never prompt for missing answers." }),
 };
 
+const REMOTE_SELECTOR_FLAG = Flags.string({
+  description:
+    "With several remotes, name one here or in the selector. With --remote=dev, a bare argument names the environment.",
+});
+
 const WEB_REPORT_FLAG = Flags.boolean({
   description: "Save a local HTML status report and open it in a browser when running in a desktop terminal.",
 });
@@ -610,15 +615,20 @@ const RAW_BUILT_IN_COMMAND_META = [
     id: "app:pull",
     destructive: true,
     namespace: "app",
-    summary: "Pull remote datasets into the current app.",
+    summary:
+      "Pull remote datasets into the current app. Omit the environment only for a sole choice or unique default.",
     bootstrap: "app",
     topLevelAlias: true,
     onlineAcquisition: true,
     args: {
-      env: Args.string({ description: "Remote selector, optionally <remote>@<env>.", required: false }),
+      env: Args.string({
+        description:
+          "Remote name or remote@environment, for example dev@test. With --remote, pass the environment.",
+        required: false,
+      }),
     },
     flags: {
-      remote: Flags.string({ description: "Remote name." }),
+      remote: REMOTE_SELECTOR_FLAG,
       only: Flags.string({ description: "Comma-separated dataset kinds." }),
       "no-snapshot": Flags.boolean({
         description: "Skip the safety snapshot before applying pulled data. Has no effect on push.",
@@ -632,21 +642,25 @@ const RAW_BUILT_IN_COMMAND_META = [
     id: "app:push",
     destructive: true,
     namespace: "app",
-    summary: "Push local datasets to a remote.",
+    summary: "Push local datasets to an explicitly selected remote environment.",
     bootstrap: "app",
     topLevelAlias: true,
     onlineAcquisition: true,
     args: {
-      env: Args.string({ description: "Remote selector, optionally <remote>@<env>.", required: false }),
+      env: Args.string({
+        description:
+          "Specify remote@environment, for example dev@test, or pass test with --remote=dev. Even --yes requires an environment.",
+        required: false,
+      }),
     },
     flags: {
-      remote: Flags.string({ description: "Remote name." }),
+      remote: REMOTE_SELECTOR_FLAG,
       only: Flags.string({ description: "Comma-separated dataset kinds." }),
       "no-snapshot": Flags.boolean({
         description: "Skip the safety snapshot before applying pulled data. Has no effect on push.",
       }),
       force: Flags.boolean({ description: "Confirm protected remote operations." }),
-      yes: yesFlag("Answer yes to confirmation prompts."),
+      yes: yesFlag("Confirm the push. You must still specify the environment."),
       "no-interactive": Flags.boolean({ description: "Disable interactive confirmation prompts." }),
     },
   },
@@ -689,7 +703,7 @@ const RAW_BUILT_IN_COMMAND_META = [
     summary: "List environments for a configured remote.",
     bootstrap: "app",
     flags: {
-      remote: Flags.string({ description: "Remote name." }),
+      remote: Flags.string({ description: "Remote name. Required when several remotes are configured." }),
     },
   },
   {
@@ -725,7 +739,7 @@ const RAW_BUILT_IN_COMMAND_META = [
       env: Args.string({ description: "Remote selector, optionally <remote>@<env>.", required: false }),
     },
     flags: {
-      remote: Flags.string({ description: "Remote name." }),
+      remote: REMOTE_SELECTOR_FLAG,
       force: Flags.boolean({ description: "Force remote setup checks." }),
     },
   },
@@ -738,7 +752,7 @@ const RAW_BUILT_IN_COMMAND_META = [
       env: Args.string({ description: "Remote selector, optionally <remote>@<env>.", required: false }),
     },
     flags: {
-      remote: Flags.string({ description: "Remote name." }),
+      remote: REMOTE_SELECTOR_FLAG,
     },
   },
   {
