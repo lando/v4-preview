@@ -454,7 +454,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
   if (mode === "add") {
     const gapReason =
       "automatic inclusion was skipped because part of the project's Landofile configuration could not be inspected offline";
-    // A fragment the project already loads adds nothing, so its own tasks are not a collision with it.
+    // A fragment the project already loads stays loaded, so it needs no check and is never left out.
     const loaded = (path: string) => {
       const output = outputs.get(path);
       return output !== undefined && isAlreadyApplied(output) && loadedConfigPaths.has(path.toLowerCase());
