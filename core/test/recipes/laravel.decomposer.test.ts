@@ -4,6 +4,7 @@ import { fullRecipeMigratability, renderRecipeSnapshot } from "@lando/sdk/recipe
 import type { RecipeDecomposeInput } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result } from "effect";
+import { mysqlDatabases } from "../../src/recipes/builtin/source-database.ts";
 import { createProjectTool } from "../../src/recipes/builtin/source-php.ts";
 import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
 
@@ -184,7 +185,7 @@ describe("Laravel deterministic decomposition", () => {
     ["php", 83],
     ["php", "9.0"],
     ["database", false],
-    ["database", "mysql:8.0"],
+    ["database", "mysql:5.7"],
     ["composer", 2],
     ["composer", "3"],
     ["composer", "false"],
@@ -230,6 +231,7 @@ describe("Laravel deterministic decomposition", () => {
           "postgres:19",
           "postgres:15",
           "sqlite",
+          ...mysqlDatabases,
         ],
       },
       composer: { kind: "enum", values: ["2", "2.7.7"] },

@@ -1184,7 +1184,7 @@
     },
     {
       "fixture": "docs/guides/laravel-vite/fixtures/laravel-vite",
-      "digest": "e77ee95db5e5e6af50f20c9af62d35b9eaa51c5b2e61adadb1efd4b9f068a959"
+      "digest": "94aa9f4962e6bd41c33aed7fe66f863419aadb9bdaa99a8c9ee49d13730f428b"
     },
     {
       "fixture": "docs/guides/list-and-info/fixtures/scratch-info-web",
@@ -2188,7 +2188,7 @@
     },
     {
       "fixture": "docs/guides/symfony-messenger/fixtures/symfony-messenger",
-      "digest": "49134ea5375fbbfcdf9c7db9211c5fcdc5203323f37775d33adf27a3f1b9cceb"
+      "digest": "89f840cda90b50c7df189fdb38b50f829f38366e97cd339120bb5b796d9bfb9a"
     },
     {
       "fixture": "docs/guides/task-events/fixtures/bracket-starts-target",
