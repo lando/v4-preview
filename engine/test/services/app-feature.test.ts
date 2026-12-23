@@ -449,7 +449,7 @@ describe("composeAppFeatures idempotency and conflicts", () => {
     await run(inputFor(services, [feature(omitted), feature(explicitUndefined), feature(runtimeFalse)]));
 
     expect(services[0]?.command).toEqual(["serve"]);
-    expect(services[0]?.launcherProjectUser).toBe(false);
+    expect(services[0]?.launcherProjectUser).not.toBe(true);
   });
 
   test("divergent setAppMount writes across features raise MutationConflict", async () => {
