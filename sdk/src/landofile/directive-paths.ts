@@ -3,6 +3,7 @@ import { LandofileShape } from "../schema/landofile.ts";
 import { resolveLayerMergeRule } from "./layer-merge-rules.ts";
 import { isLandofileOverride } from "./merge-directives.ts";
 import { isPlainRecord } from "./record.ts";
+import { landofilePolicyPath, variantConfigAt } from "./variant-path.ts";
 
 export type DirectivePath = ReadonlyArray<string | number>;
 
@@ -44,9 +45,12 @@ export const isAuthoredKey = (path: DirectivePath): boolean => {
 };
 
 /** Explain an unsupported directive placement, or return undefined for a stable member path. */
-export const directivePathProblem = (input: unknown, path: DirectivePath): string | undefined => {
+export const directivePathProblem = (input: unknown, authored: DirectivePath): string | undefined => {
+  const path = landofilePolicyPath(authored);
+  if (path.length === 0) return "Directives require a mapping member inside config.";
   if (!isAuthoredKey(path)) return "Unknown authored target key.";
-  let current = input;
+  let current =
+    path !== authored && typeof authored[1] === "number" ? variantConfigAt(input, authored[1]) : input;
   for (let index = 0; index < path.length; index += 1) {
     const segment = path[index];
     if (segment === undefined) return "Missing directive path.";

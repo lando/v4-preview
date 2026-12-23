@@ -97,24 +97,33 @@ export const cleanupAppWorkers = Effect.fn("AppOperation.cleanupAppWorkers")(fun
   yield* cleanupHostProxyRunLandoState(app, roots, intent);
 });
 
+const WORKER_KINDS = ["ssh-agent", "gpg-agent", "host-proxy"] as const satisfies ReadonlyArray<
+  TeardownPlan["workers"][number]["kind"]
+>;
+
 type WorkerCleanup = Pick<AppRef, "id" | "root"> & {
-  readonly kind: "all" | TeardownPlan["workers"][number]["kind"];
+  readonly kind: "all" | (typeof WORKER_KINDS)[number];
 };
 
+/** Every worker of the removed apps, except one that serves the app on a provider this teardown leaves alone. */
 export const destroyWorkerOwners = (teardown: TeardownPlan): readonly WorkerCleanup[] => {
-  if (teardown.recordedWorkersOnly)
-    return teardown.workers.map(({ appId: id, root, kind }) => ({ id, root, kind }));
   const owners = [
     ...(teardown.target === undefined ? [] : [teardown.target.app]),
     ...teardown.groups.map((group) => ({ id: group.appId, root: teardown.root })),
     ...teardown.inventory.flatMap((hint) => hint.appIds.map((id) => ({ id, root: hint.appRoot }))),
     ...teardown.workers.map((worker) => ({ id: worker.appId, root: worker.root })),
   ];
-  return [
-    ...new Map(
-      owners.map((owner) => [`${owner.id}\0${owner.root}`, { ...owner, kind: "all" as const }]),
-    ).values(),
-  ];
+  const unique = new Map(owners.map(({ id, root }) => [`${id}\0${root}`, { id, root }]));
+  return [...unique.values()].flatMap((owner): readonly WorkerCleanup[] => {
+    const kept = teardown.otherProviderWorkers.filter(
+      (worker) => worker.appId === owner.id && worker.root === owner.root,
+    );
+    if (kept.length === 0) return [{ ...owner, kind: "all" }];
+    return WORKER_KINDS.filter((kind) => !kept.some((worker) => worker.kind === kind)).map((kind) => ({
+      ...owner,
+      kind,
+    }));
+  });
 };
 
 export const cleanupDestroyWorkers = Effect.fn("AppOperation.cleanupDestroyWorkers")(function* (

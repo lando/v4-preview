@@ -476,52 +476,6 @@ test("GC completion reports private runtime storage outcomes and incomplete remo
   expect(buildAppsGcDocument(changed).tone).toBe("error");
 });
 
-test("GC reports private file copies in confirmation, text, and completion", () => {
-  const withCopies: AppsGcReport = {
-    ...report,
-    privateCopies: {
-      status: "scanned",
-      copies: 1,
-      staging: 1,
-      totalBytes: 12,
-      referenced: 2,
-      recent: 1,
-      unknown: 0,
-    },
-  };
-  expect(appsGcConfirmation(withCopies, {})).toContain(
-    "Also removes 1 unreferenced private file copy and 1 stale staging entry",
-  );
-  expect(renderAppsGcReport(withCopies)).toContain("Private file copies: 1 unreferenced");
-  const failed: AppsGcReport = {
-    ...report,
-    prune: true,
-    privateCopyOutcome: { removed: 0, kept: 0, failed: 0, reasons: [] },
-    privateCopies: {
-      status: "failed",
-      copies: 0,
-      staging: 0,
-      referenced: 0,
-      recent: 0,
-      unknown: 0,
-      message: "Private file copies were not offered because inventory could not be read.",
-      remediation: "Repair the inventory and run apps:gc again.",
-    },
-  };
-  expect(appsGcSpec.completion?.(failed, undefined)).toEqual({ ok: true, exitCode: 0 });
-  const { privateCopyOutcome: _notRequested, ...approvalOnly } = failed;
-  expect(appsGcSpec.completion?.(approvalOnly, undefined)).toEqual({ ok: true, exitCode: 0 });
-  expect(
-    appsGcSpec.completion?.(
-      {
-        ...failed,
-        privateCopyOutcome: { removed: 0, kept: 1, failed: 0, reasons: ["Reference scan failed."] },
-      },
-      undefined,
-    ),
-  ).toEqual({ ok: false, exitCode: 1 });
-});
-
 test("unreadable root records do not fail an otherwise successful prune", () => {
   const result: AppsGcReport = {
     ...report,

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { makeLandoPaths } from "@lando/paths";
+import { makeLandoPaths, privateMountsContainerDir } from "@lando/paths";
 import { AbsolutePath, ProviderId, ServiceName, appIdentityKey } from "@lando/sdk/schema";
 import { GlobalAppService, StateStore } from "@lando/sdk/services";
 import { Effect } from "effect";
@@ -31,12 +31,13 @@ for (const evidence of ["applied", "absent"] as const) {
             platform: "linux",
           }).certsDir;
           const appRoot = AbsolutePath.make(join(root, "global"));
-          const { certPath } = serviceCertificatePaths(
-            certsDir,
-            appIdentityKey("owner", appRoot),
-            "ssh-agent",
-          );
+          const ownerKey = appIdentityKey("owner", appRoot);
+          const { certPath } = serviceCertificatePaths(certsDir, ownerKey, "ssh-agent");
           await Bun.write(certPath, "certificate\n");
+          const landoCopy = join(privateMountsContainerDir(root, ownerKey, "lando", "ssh-agent"), "copy-a");
+          const dockerCopy = join(privateMountsContainerDir(root, ownerKey, "docker", "ssh-agent"), "copy-b");
+          await Bun.write(landoCopy, "lando-private");
+          await Bun.write(dockerCopy, "docker-private");
           const harness = await globalTeardownHarness(
             root,
             evidence === "applied" ? { plan: globalPlanAt(appRoot) } : {},
@@ -81,6 +82,9 @@ for (const evidence of ["applied", "absent"] as const) {
             expect(harness.calls).not.toContain("ensureReady");
           }
           expect(await Bun.file(certPath).exists()).toBe(scoped);
+          expect(await Bun.file(landoCopy).exists()).toBe(false);
+          // Global destroy visits one provider, so it cannot prove another one is done with its copies.
+          expect(await Bun.file(dockerCopy).exists()).toBe(true);
           const remaining = await Effect.runPromise(readArtifacts.pipe(Effect.provide(harness.layer)));
           expect(
             remaining
@@ -152,6 +156,37 @@ test("global destroy removes evidence at the applied root and preserves the conf
     expect(kept[0]).toEqual({ entries: [], output: false });
     expect(kept[1]?.entries).toHaveLength(1);
     expect(kept[1]?.output).toBe(true);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("global destroy keeps the records a container it left in place still uses", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "global-destroy-skipped-")));
+  try {
+    const appRoot = AbsolutePath.make(join(root, "global"));
+    const ownerKey = appIdentityKey("owner", appRoot);
+    const copy = join(privateMountsContainerDir(root, ownerKey, "lando", "ssh-agent"), "copy-a");
+    await Bun.write(copy, "still-bound");
+    const plan = globalPlanAt(appRoot);
+    const harness = await globalTeardownHarness(root, {
+      plan,
+      destroyOutcome: {
+        kind: "removed",
+        containers: [],
+        volumesRemoved: { data: 0, cache: 0 },
+        skipped: [
+          {
+            appId: plan.id,
+            kind: "container",
+            resource: "global-ssh-agent-1",
+            reason: "unreadable applied state",
+          },
+        ],
+      },
+    });
+    await Effect.runPromise(globalDestroy().pipe(Effect.provide(harness.layer)));
+    expect(await Bun.file(copy).exists()).toBe(true);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

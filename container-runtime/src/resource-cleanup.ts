@@ -91,7 +91,12 @@ export const makeOwnedResourcesCleanup = (input: {
           (error) => error.operation === "applied-state.read",
           (error) =>
             Effect.gen(function* () {
-              skipped.push({ appId: resource.appId, resource: resource.nativeName, ...protectedSkip(error) });
+              skipped.push({
+                appId: resource.appId,
+                kind: resource.kind,
+                resource: resource.nativeName,
+                ...protectedSkip(error),
+              });
               if (Option.isSome(events))
                 yield* events.value
                   .publish(

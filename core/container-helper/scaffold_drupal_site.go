@@ -130,7 +130,9 @@ func (i drupalSiteIntent) options(s *scaffold, generate func(string, *scaffoldMa
 		},
 		afterPromote: func(_ *scaffoldManifest) error {
 			if i.Testing {
-				return s.prepareDrupalTestDirs(i.Webroot)
+				for path, err := range s.drupalTestDirectoryFailures(i, false) {
+					return fmt.Errorf("could not prepare Drupal test directory %q: %w", path, err)
+				}
 			}
 			return nil
 		},

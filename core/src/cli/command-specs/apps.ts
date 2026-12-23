@@ -5,12 +5,7 @@ import { ProviderId } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { builtInMeta } from "../built-in-command-meta";
 import { buildAppsGcDocument, renderPlainAppsGcReport } from "../commands/apps-gc";
-import {
-  formatStorageBytes,
-  privateCopyCounts,
-  privateCopyIncomplete,
-  runtimeOutcomeIncomplete,
-} from "../commands/apps-gc-rows";
+import { formatStorageBytes, runtimeOutcomeIncomplete } from "../commands/apps-gc-rows";
 import {
   APPS_LIST_STATUSES,
   AppsListResultSchema,
@@ -97,15 +92,6 @@ export const appsGcConfirmation = (report: AppsGcReport, options: DestroyAppOpti
       ...(root.runtimeObserved ? [] : ["  Runtime not observed; live holdings are unknown."]),
     ].join("\n");
   });
-  const privateCopyLines: string[] = [];
-  const copies = report.privateCopies;
-  if (copies?.status === "failed") {
-    privateCopyLines.push(copies.message, copies.remediation);
-  } else if (copies !== undefined && copies.copies + copies.staging > 0) {
-    privateCopyLines.push(
-      `Also removes ${privateCopyCounts(copies)}; copies an applied plan or observed container references, and copies published in the last hour, are kept.`,
-    );
-  }
   return [
     `Delete ${deleted.join(", ")} for these missing app roots?${kept.length === 0 ? "" : ` Keep ${kept.join(", ")}.`}`,
     ...candidates,
@@ -116,7 +102,6 @@ export const appsGcConfirmation = (report: AppsGcReport, options: DestroyAppOpti
           `Also removes ${report.orphanedDataRoots.reduce((total, row) => total + row.containers.length, 0)} container(s) and ${report.orphanedDataRoots.reduce((total, row) => total + row.networks.length, 0)} network(s) left by Lando data roots that no longer exist (${report.orphanedDataRoots.map((row) => row.dataRoot).join(", ")}), with those containers' anonymous volumes. Named volumes are kept. Lando cannot tell a deleted data root from one on an unmounted disk or one that belongs to another WSL distro, container, or machine sharing this engine.`,
         ]),
     ...runtimeStorageConfirmationLines(report),
-    ...privateCopyLines,
     `Snapshots are not inventoried here; ${options.purgeSnapshots ? "delete candidate roots' snapshots" : "keep snapshots"}.`,
     ...report.scans
       .filter((scan) => !scan.complete && (scan.recordedState || scan.errorTag !== undefined))
@@ -182,7 +167,6 @@ export const appsGcSpec: LandoCommandSpec<AppsGcReport> = {
       report.unreadableJournals.length > 0 ||
       report.orphans.some((orphan) => orphan.outcome === "failed" || orphan.outcome === "retained") ||
       report.runtimeStorageOutcomes.some(runtimeOutcomeIncomplete) ||
-      privateCopyIncomplete(report) ||
       report.roots.some(
         (root) => root.confirmed && (root.outcome === "failed" || root.outcome === "retained"),
       ))

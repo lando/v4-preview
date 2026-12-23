@@ -39,7 +39,8 @@ export type TeardownPlan = {
   readonly groups: ReadonlyArray<AppliedOrphanGroup>;
   readonly inventory: ReadonlyArray<ResourceOwnership>;
   readonly workers: ReadonlyArray<WorkerRootRecord>;
-  readonly recordedWorkersOnly: boolean;
+  /** The root's workers that serve a provider this scoped teardown leaves alone. */
+  readonly otherProviderWorkers: ReadonlyArray<WorkerRootRecord>;
   readonly snapshots: ReadonlyArray<SnapshotInfo>;
   /** Roots whose uncataloged snapshot archives a purge deletes too. */
   readonly leftoverRoots: ReadonlyArray<AbsolutePath>;
@@ -100,10 +101,14 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
   const snapshots = yield* ownedSnapshots(snapshotPurgeRoots);
   const leftoverRoots = yield* snapshotLeftoverRoots(snapshotPurgeRoots);
   const scopedProvider = yield* TeardownProvider;
-  // With nothing else recorded, a worker here is one an earlier teardown could not stop.
+  // With nothing else recorded, a worker here is one an earlier teardown could not stop. A scoped
+  // teardown always looks, because the root's workers may serve the app on another provider.
   const findWorkers =
-    request.missingRoot === true || (applied === undefined && groups.length === 0 && inventory.length === 0);
-  const workers = (findWorkers ? yield* workerRecordsForRoot(root) : []).filter(
+    scopedProvider !== undefined ||
+    request.missingRoot === true ||
+    (applied === undefined && groups.length === 0 && inventory.length === 0);
+  const recordedWorkers = findWorkers ? yield* workerRecordsForRoot(root) : [];
+  const workers = recordedWorkers.filter(
     (worker) => scopedProvider === undefined || worker.providerId === scopedProvider,
   );
   const workerRefs = workers.map((worker): AppRef => ({ kind: "user", id: worker.appId, root }));
@@ -229,7 +234,12 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
     groups,
     inventory,
     workers,
-    recordedWorkersOnly: findWorkers && scopedProvider !== undefined,
+    otherProviderWorkers:
+      scopedProvider === undefined
+        ? []
+        : recordedWorkers.filter(
+            (worker) => worker.providerId !== undefined && worker.providerId !== scopedProvider,
+          ),
     snapshots,
     leftoverRoots,
     followUpOrphans: request.missingRoot === true && applied !== undefined,

@@ -1,5 +1,5 @@
 import type { AppsGcReport } from "@lando/engine/operations/apps-gc";
-import { uiList, uiRows, uiSection } from "@lando/sdk/ui";
+import { uiRows, uiSection } from "@lando/sdk/ui";
 
 export const counted = (count: number, noun: string): string | undefined =>
   count === 0 ? undefined : `${count} ${noun}${count === 1 ? "" : "s"}`;
@@ -184,57 +184,3 @@ export const runtimeStoragePlainLines = (report: AppsGcReport): readonly string[
     ...(scans.length === 0 ? [] : [`Runtime storage scans: ${scans.map(gcScanLine).join("; ")}`]),
   ];
 };
-
-export const privateCopyCounts = ({
-  copies,
-  staging,
-  totalBytes,
-}: NonNullable<AppsGcReport["privateCopies"]>): string => {
-  const size = totalBytes === undefined ? "" : ` (${formatStorageBytes(totalBytes)})`;
-  return `${copies} unreferenced private file ${copies === 1 ? "copy" : "copies"} and ${staging} stale staging ${staging === 1 ? "entry" : "entries"}${size}`;
-};
-
-const privateCopySummary = (report: AppsGcReport): string | undefined => {
-  const scan = report.privateCopies;
-  if (scan === undefined) return undefined;
-  if (scan.status === "failed") return `${scan.message} ${scan.remediation}`;
-  const eligible = scan.copies + scan.staging;
-  if (eligible === 0 && scan.referenced + scan.recent + scan.unknown === 0) return undefined;
-  const kept = [
-    ...(scan.referenced === 0 ? [] : [`${scan.referenced} referenced`]),
-    ...(scan.recent === 0 ? [] : [`${scan.recent} recently published`]),
-    ...(scan.unknown === 0 ? [] : [`${scan.unknown} unknown`]),
-  ];
-  return `${privateCopyCounts(scan)}${kept.length === 0 ? "" : `; kept: ${kept.join(", ")}`}.`;
-};
-
-const privateCopyResultLines = (report: AppsGcReport): readonly string[] => {
-  const outcome = report.privateCopyOutcome;
-  if (outcome === undefined || outcome.removed + outcome.kept + outcome.failed === 0) return [];
-  return [`${outcome.removed} removed, ${outcome.kept} kept, ${outcome.failed} failed.`, ...outcome.reasons];
-};
-
-export const privateCopySections = (report: AppsGcReport) => {
-  const summary = privateCopySummary(report);
-  const outcomes = privateCopyResultLines(report);
-  return [
-    ...(summary === undefined
-      ? []
-      : [uiSection("private file copies", [uiList([summary], { style: "bullet" })])]),
-    ...(outcomes.length === 0
-      ? []
-      : [uiSection("private file copy results", [uiList(outcomes, { style: "bullet" })])]),
-  ];
-};
-
-export const privateCopyPlainLines = (report: AppsGcReport): readonly string[] => {
-  const summary = privateCopySummary(report);
-  return [
-    ...(summary === undefined ? [] : [`Private file copies: ${summary}`]),
-    ...privateCopyResultLines(report).map((line) => `Private file copy results: ${line}`),
-  ];
-};
-
-export const privateCopyIncomplete = (report: AppsGcReport): boolean =>
-  report.privateCopyOutcome !== undefined &&
-  report.privateCopyOutcome.kept + report.privateCopyOutcome.failed > 0;

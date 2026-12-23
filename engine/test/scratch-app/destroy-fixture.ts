@@ -333,6 +333,7 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
                         skipped: [
                           {
                             appId: id,
+                            kind: "volume" as const,
                             resource: "data",
                             reason: "volume changed after enumeration",
                           },

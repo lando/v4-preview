@@ -55,6 +55,7 @@ export const checkCleanupPlacement = (input: {
     });
     return {
       appId: resource.appId,
+      kind: resource.kind,
       resource: resource.nativeName,
       reason: diagnosis.message,
       remediation: diagnosis.remediation,

@@ -43,7 +43,9 @@ test.each(corpusSets)(
       const native = Schema.encodeSync(LandofileAuthoringFragmentNative)(fragment, {
         onExcessProperty: "error",
       });
-      const decoded = await Effect.runPromise(decodeLandofileAuthoringLayer(output.targetLayer, native));
+      const decoded = await Effect.runPromise(
+        decodeLandofileAuthoringLayer(output.targetLayer, native, prefix),
+      );
       prefix = mergeLandofiles([prefix, decoded]);
       await Effect.runPromise(decodeLandofileAuthoringLayer(output.targetLayer, prefix));
     }

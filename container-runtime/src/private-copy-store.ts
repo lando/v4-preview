@@ -1,19 +1,15 @@
 import type { Stats } from "node:fs";
-import { chmod, mkdir, open, readFile, rename, rm, stat, utimes } from "node:fs/promises";
+import { chmod, mkdir, open, readFile, readdir, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { sha256Hex } from "@lando/sdk/digest";
 import { errnoCode } from "@lando/sdk/errno";
-import { AbsolutePath } from "@lando/sdk/schema";
-import { ADVISORY_LOCK_SUFFIX, acquireAdvisoryLockAt } from "@lando/state-store/lock";
-import { resolveStatePath } from "@lando/state-store/paths";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Effect } from "effect";
 import { ContainerPlanError } from "./container-plan-error.ts";
 
-/** The filesystem operations publication uses; tests inject interleavings and host quirks. */
+/** The filesystem operations publication and pruning use; tests inject interleavings and host quirks. */
 export interface PrivateCopyFs {
   readonly stat: (path: string) => Promise<Pick<Stats, "mode" | "isFile">>;
   readonly readFile: (path: string) => Promise<Uint8Array>;
+  readonly readdir: (path: string) => Promise<readonly string[]>;
   /** Create `path` exclusively, write `contents`, fsync, and close. */
   readonly writeSynced: (path: string, contents: Uint8Array) => Promise<void>;
   readonly mkdir: (
@@ -26,12 +22,12 @@ export interface PrivateCopyFs {
     path: string,
     options: { readonly recursive: boolean; readonly force: boolean },
   ) => Promise<void>;
-  readonly utimes: (path: string, time: Date) => Promise<void>;
 }
 
 export const nodePrivateCopyFs: PrivateCopyFs = {
   stat,
   readFile,
+  readdir,
   writeSynced: async (path, contents) => {
     const handle = await open(path, "wx", 0o600);
     try {
@@ -45,7 +41,6 @@ export const nodePrivateCopyFs: PrivateCopyFs = {
   chmod,
   rename,
   rm,
-  utimes: (path, time) => utimes(path, time, time),
 };
 
 const absent = (cause: unknown): boolean => errnoCode(cause) === "ENOENT" || errnoCode(cause) === "ENOTDIR";
@@ -64,38 +59,24 @@ type PublishedCopy =
   | { readonly kind: "missing" }
   | { readonly kind: "present"; readonly digestMatches: boolean; readonly bits: number | undefined };
 
-const inspectCopy = async (
-  fs: PrivateCopyFs,
-  paths: { readonly published: string; readonly source: string },
-  digest: string,
-): Promise<PublishedCopy> => {
+const inspectCopy = async (fs: PrivateCopyFs, source: string, digest: string): Promise<PublishedCopy> => {
   try {
-    await fs.stat(paths.published);
+    const info = await fs.stat(source);
+    if (!info.isFile()) return { kind: "present", digestMatches: false, bits: undefined };
+    return {
+      kind: "present",
+      digestMatches: sha256Hex(await fs.readFile(source)) === digest,
+      bits: permissionBits(info.mode),
+    };
   } catch (cause) {
     if (absent(cause)) return { kind: "missing" };
     throw cause;
   }
-  try {
-    const info = await fs.stat(paths.source);
-    if (!info.isFile()) return { kind: "present", digestMatches: false, bits: undefined };
-    return {
-      kind: "present",
-      digestMatches: sha256Hex(await fs.readFile(paths.source)) === digest,
-      bits: permissionBits(info.mode),
-    };
-  } catch (cause) {
-    if (absent(cause)) return { kind: "present", digestMatches: false, bits: undefined };
-    throw cause;
-  }
 };
 
-/** Best-effort removal of a Lando-owned staging entry; a leftover hidden entry is harmless garbage. */
-const discard = async (fs: PrivateCopyFs, path: string): Promise<void> => {
-  try {
-    await fs.rm(path, { recursive: true, force: true });
-  } catch {
-    // Never let cleanup replace the outcome it follows.
-  }
+/** Best-effort removal of a Lando-owned staging entry; a leftover hidden entry is pruned on next start. */
+const discard = async (fs: Pick<PrivateCopyFs, "rm">, path: string): Promise<void> => {
+  await fs.rm(path, { recursive: true, force: true }).catch(() => undefined);
 };
 
 const stageFile = async (fs: PrivateCopyFs, path: string, contents: Uint8Array, mode: number) => {
@@ -116,124 +97,78 @@ const replaceFile = async (fs: PrivateCopyFs, from: string, to: string, mode: nu
 };
 
 /**
- * Repair the published file in place. A fresh staged file beside it is renamed
- * over it, so the path never disappears: a container that binds the old inode
- * keeps it, later binds see identical bytes, and concurrent repairers converge.
- * When the published bytes are right and a freshly staged file reads back with
- * the same permission bits, the host cannot represent the requested mode any
- * better, so the copy is accepted instead of being repaired on every start.
+ * 128-bit content prefix plus octal mode: keeps copy filenames to <=37 chars so
+ * `<userDataRoot>/private-mounts/<ownerKey>/<providerId>/<container>/<key>` stays
+ * within Windows' legacy MAX_PATH limit while full SHA-256 verification guards content.
  */
-const repairCopy = async (
-  fs: PrivateCopyFs,
-  paths: { readonly published: string; readonly source: string; readonly key: string },
-  found: Extract<PublishedCopy, { readonly kind: "present" }>,
-  wanted: { readonly contents: Uint8Array; readonly mode: number },
-): Promise<void> => {
-  const staging = join(paths.published, `.${paths.key}.${crypto.randomUUID()}`);
-  try {
-    await stageFile(fs, staging, wanted.contents, wanted.mode);
-    const stagedBits = permissionBits((await fs.stat(staging)).mode);
-    if (found.digestMatches && found.bits === stagedBits) {
-      await discard(fs, staging);
-      return;
-    }
-    await replaceFile(fs, staging, paths.source, wanted.mode);
-  } catch (cause) {
-    await discard(fs, staging);
-    throw cause;
-  }
-};
+export const privateCopyKey = (digest: string, mode: number): string =>
+  `${digest.slice(0, 32)}-${mode.toString(8)}`;
 
-/** First publication: a whole staged directory renamed into place; a lost race adopts the winner's copy. */
-const publishDirectory = async (
-  fs: PrivateCopyFs,
-  paths: { readonly directory: string; readonly published: string; readonly key: string },
-  wanted: { readonly contents: Uint8Array; readonly mode: number },
-): Promise<boolean> => {
-  const staging = join(paths.directory, `.${paths.key}.${crypto.randomUUID()}`);
-  try {
-    await fs.mkdir(staging, { mode: 0o700 });
-    await stageFile(fs, join(staging, paths.key), wanted.contents, wanted.mode);
-    await fs.rename(staging, paths.published);
-    return true;
-  } catch (cause) {
-    await discard(fs, staging);
-    if (errnoCode(cause) === "EEXIST" || errnoCode(cause) === "ENOTEMPTY") return false;
-    throw cause;
-  }
-};
-
-const PRIVATE_COPY_DIRECTORY = "file-mode-mounts";
-export const privateCopyDirectory = (root: string): string => join(root, PRIVATE_COPY_DIRECTORY);
-
-export const withPrivateCopyLock = Effect.fnUntraced(function* <A, E, R>(
-  root: string,
-  body: Effect.Effect<A, E, R>,
-) {
-  const { file } = yield* resolveStatePath(
-    { path: AbsolutePath.make(root) },
-    undefined,
-    PRIVATE_COPY_DIRECTORY,
-    "private-copies",
-  );
-  return yield* Effect.scoped(
-    Effect.gen(function* () {
-      const access = yield* PrivateFileAccessService;
-      yield* acquireAdvisoryLockAt(`${file}${ADVISORY_LOCK_SUFFIX}`, "private-copies", {
-        wait: "operation",
-        resource: "private file copies",
-        privateFileAccess: access,
-      });
-      return yield* body;
-    }),
-  ).pipe(Effect.provide(PrivateFileAccessService.layer));
-});
-
-export const privateCopyKey = (digest: string, mode: number): string => `${digest}-${mode.toString(8)}`;
-
-export const isPrivateCopyStagingName = (name: string): boolean =>
-  /^\.[a-f0-9]{64}-[0-7]+\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(name);
-
-export const parsePrivateCopyKey = (
-  name: string,
-): { readonly digest: string; readonly mode: number } | undefined => {
-  const match = /^([a-f0-9]{64})-([0-7]+)$/u.exec(name);
-  return match?.[1] === undefined || match[2] === undefined
-    ? undefined
-    : { digest: match[1], mode: Number.parseInt(match[2], 8) };
-};
+const randomTag = (): string => crypto.randomUUID().replaceAll("-", "").slice(0, 8);
 
 /**
- * Publish `contents` as `<root>/file-mode-mounts/<digest>-<mode>/<digest>-<mode>`.
- * The path is a pure function of content and mode, shared by every app and
- * process. The caller holds the store lock; the stamp protects the copy
- * until the provider records the applied plan.
+ * Publish `contents` as `<directory>/<digest32>-<mode>` without a cross-process lock.
+ *
+ * Each service container owns its own directory, and one-off ephemeral runs use
+ * a separate scoped directory, so concurrent publishers either write to disjoint directories
+ * or converge on identical bytes and mode via atomic rename from a uniquely named temp file.
+ * Repair renames a freshly staged file over the target so the bound path never disappears.
  */
 export const publishPrivateCopy = async (
-  root: string,
+  directory: string,
   wanted: { readonly contents: Uint8Array; readonly mode: number },
   fs: PrivateCopyFs = nodePrivateCopyFs,
-) => {
+): Promise<{ readonly source: string; readonly digest: string; readonly key: string }> => {
   const digest = sha256Hex(wanted.contents);
-  const directory = privateCopyDirectory(root);
   const key = privateCopyKey(digest, wanted.mode);
-  const published = join(directory, key);
-  const source = join(published, key);
-  const paths = { directory, published, source, key };
+  const source = join(directory, key);
   try {
     await fs.mkdir(directory, { recursive: true, mode: 0o700 });
     await fs.chmod(directory, 0o700);
-    const first = await inspectCopy(fs, paths, digest);
-    if (first.kind !== "missing" || !(await publishDirectory(fs, paths, wanted))) {
-      const found = first.kind === "missing" ? await inspectCopy(fs, paths, digest) : first;
-      if (found.kind === "missing") throw new PrivateCopyPublicationError("ENOENT");
-      if (!found.digestMatches || found.bits !== permissionBits(wanted.mode))
-        await repairCopy(fs, paths, found, wanted);
+    const found = await inspectCopy(fs, source, digest);
+    if (found.kind === "present" && found.digestMatches && found.bits === permissionBits(wanted.mode))
+      return { source, digest, key };
+    const staging = join(directory, `.${key}.${randomTag()}`);
+    try {
+      await stageFile(fs, staging, wanted.contents, wanted.mode);
+      if (found.kind === "present" && found.digestMatches) {
+        const stagedBits = permissionBits((await fs.stat(staging)).mode);
+        if (found.bits === stagedBits) {
+          await discard(fs, staging);
+          return { source, digest, key };
+        }
+      }
+      await replaceFile(fs, staging, source, wanted.mode);
+    } catch (cause) {
+      await discard(fs, staging);
+      throw cause;
     }
-    await fs.utimes(published, new Date());
-    return { source, digest };
+    return { source, digest, key };
   } catch (cause) {
     if (cause instanceof PrivateCopyPublicationError) throw cause;
     throw new PrivateCopyPublicationError(errnoCode(cause));
+  }
+};
+
+/**
+ * Best-effort removal of superseded copies and stale staging entries in one container's directory.
+ * Any failure is ignored: leftovers are cleaned up on the next start of that service or at destroy.
+ */
+export const pruneContainerPrivateCopies = async (
+  directory: string,
+  keepKeys: ReadonlySet<string>,
+  fs: Pick<PrivateCopyFs, "readdir" | "chmod" | "rm"> = nodePrivateCopyFs,
+): Promise<void> => {
+  const entries = await fs.readdir(directory).catch(() => undefined);
+  if (entries === undefined) return;
+  for (const name of entries) {
+    if (keepKeys.has(name)) continue;
+    const target = join(directory, name);
+    await fs.rm(target, { recursive: true, force: true }).catch(async (cause) => {
+      if (process.platform !== "win32" || (errnoCode(cause) !== "EPERM" && errnoCode(cause) !== "EACCES"))
+        return;
+      await fs.chmod(target, 0o600).catch(() => undefined);
+      await fs.rm(target, { recursive: true, force: true }).catch(() => undefined);
+    });
   }
 };

@@ -245,6 +245,7 @@ export const bindPortlessRouteDefaults = (
     const recipe = options.external.get(name);
     // Unknown or blocked services keep existing diagnostics; do not guess a port.
     if (authored === undefined && recipe === undefined) continue;
+    if (recipe?.type === null || recipe?.port === null) continue;
     const { services: effective } = mergeLandofiles([
       { services: { [name]: recipe ?? {} } },
       { services: { [name]: authored ?? {} } },

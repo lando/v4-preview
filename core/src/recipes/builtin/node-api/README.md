@@ -10,7 +10,7 @@ scaffold the application through the generated tooling after starting the stack.
 
 ## Generated services
 
-- `api`: `node:lts` or `node:22` (prompt: `node`), with `API_FRAMEWORK` env
+- `api`: `node:lts`, `node:22`, `node:24`, or `node:26` (prompt: `node`), with `API_FRAMEWORK` env
   hint set to the picked framework.
 - `database`: `postgres` (omitted when prompt `database` is `none`).
 

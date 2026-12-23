@@ -16,13 +16,25 @@ const versionChoice = (id: string, supported: readonly string[]): string =>
 export const catalogVersionDiagnostics = (
   resolution: CatalogResolution,
   ctx: ServiceLoweringContext,
-  supported: readonly string[],
+  {
+    supported,
+    inheritedType,
+  }: { readonly supported: readonly string[]; readonly inheritedType: string | undefined },
 ): readonly ConfigTranslateDiagnostic[] => {
   const relative = ["type"];
   switch (resolution._tag) {
     case "unknown-type":
       return [];
     case "unsupported-version":
+      if (inheritedType !== undefined)
+        return [
+          needsReviewServiceKey({
+            ctx,
+            relative: [],
+            message: `The established ${inheritedType} service version is not in the conversion catalog. Kept the inherited type and converted the settings that do not require its version.`,
+            remediation: "Review this overlay against the established service before starting the app.",
+          }),
+        ];
       return [
         resolution.lando3Default === undefined
           ? unsupportedVersion({ ctx, relative, ...resolution, type: resolution.id })

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { getAtPath } from "@lando/engine/config-write/dot-path";
 import { plugin } from "@lando/lando4";
 import { parseLandofile } from "@lando/landofile/parser";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
@@ -31,7 +32,7 @@ test.each([
       worker: true,
       scheduler: true,
     },
-    site: "services.worker.type",
+    site: "variants.0.config.services.worker.type",
   },
   {
     id: "drupal",
@@ -72,11 +73,8 @@ test.each([
         encoder: await encoder(),
       }),
     );
-    const loaded = await Effect.runPromise(
-      parseLandofile({ file, cwd: root, content: preview.text }).pipe(
-        Effect.flatMap((value) => loadAuthoredDocuments([{ file, value }], { appRoot: root, file })),
-      ),
-    );
+    const value = await Effect.runPromise(parseLandofile({ file, cwd: root, content: preview.text }));
+    const loaded = await Effect.runPromise(loadAuthoredDocuments([{ file, value }], { appRoot: root, file }));
     // Then
     expect(compiled.pendingSites.map((pending) => pending.path.join("."))).toContain(site);
     expect(loaded.document.services?.[ServiceName.make("appserver")]?.type).toBe(`php:${options.php}`);
@@ -89,7 +87,11 @@ test.each([
       ]);
       expect(loaded.document.tooling?.["drupal-scaffold"]).toBeUndefined();
     }
-    if (id === "laravel")
+    if (id === "laravel") {
+      expect(getAtPath(value, ["variants", 0, "config", "services", "worker", "type"])).toBe(
+        "php:{{ recipe.php }}",
+      );
+      expect(loaded.document.services?.[ServiceName.make("worker")]?.type).toBe(`php:${options.php}`);
       expect(loaded.document.services?.[ServiceName.make("appserver")]?.schedule).toEqual([
         {
           name: "laravel-scheduler",
@@ -98,6 +100,7 @@ test.each([
           user: "www-data",
         },
       ]);
+    }
     expect(
       loaded.pendingSites.some(
         (pending) => pending.path.join(".") === "services.appserver.routes.0.hostname",

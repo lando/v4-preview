@@ -16,7 +16,7 @@ lando start
 lando info
 ```
 
-`--yes` uses Node lts and no database. Pass `--answer` to change those.
+`--yes` uses Node lts and no database. Pass `--answer` to change those. After init, change an answer under `recipe.options` in `.lando.yml` and run `lando restart`. See [Change recipe options after init](https://lando.github.io/v4-preview/guides/recipes/recipe-options/).
 
 To choose a different stack, use this initialization command instead of the
 default one above. Run it from the parent directory, not inside the app:
@@ -29,7 +29,7 @@ lando init --recipe astro --name=my-astro --yes \
 
 | Option | Values | Default |
 | --- | --- | --- |
-| `node` | `lts`, `22` | `lts` |
+| `node` | `lts`, `22`, `24`, `26` | `lts` |
 | `database` | `none`, `postgres`, `mariadb` | `none` |
 
 The scaffold writes only `.lando.yml`. It declares a `web` service on `node:<node>` with an HTTP endpoint on port 4321 and `ASTRO_TELEMETRY_DISABLED=1` set, to disable Astro telemetry prompts. Pick `postgres` or `mariadb` and the Landofile adds a `database` service of that type that `web` waits on. Keep `none` and there is no `database` service at all.

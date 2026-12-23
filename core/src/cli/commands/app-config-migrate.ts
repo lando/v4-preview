@@ -1,11 +1,7 @@
 import { join } from "node:path";
 import { parseLandofile } from "@lando/landofile/parser";
 import type { ConfigError, LandofileNotFoundError, ManagedFileTransactionError } from "@lando/sdk/errors";
-import {
-  isBareRecipeReference,
-  renderRecipeSnapshot,
-  validateLandofileRecipeProvenance,
-} from "@lando/sdk/recipes";
+import { isBareRecipeReference, validateLandofileRecipeProvenance } from "@lando/sdk/recipes";
 import {
   type RecipeMigration,
   type RecipeMigrationHunk,
@@ -34,6 +30,7 @@ import {
   discoverRecipeAnalysisRoot,
   generatedServiceNames,
   provenanceWithoutServiceMap,
+  renderForDocument,
 } from "./app-config-recipe-analysis.ts";
 
 export type { AppConfigMigrateResult } from "./app-config-migrate-output.ts";
@@ -154,7 +151,7 @@ export const appConfigMigrate = Effect.fn("AppConfigMigrate.migrate")(
       source.migrations.find((edge) => sameRecipeVersion(edge.from, provenance.producer))?.fromSnapshot ??
       (sameRecipeVersion(provenance.producer, source.snapshot.identity) ? source.snapshot : undefined);
     if (oldSnapshot !== undefined && provenance.services !== undefined) {
-      const rendered = renderRecipeSnapshot(oldSnapshot, provenance.options);
+      const rendered = renderForDocument(oldSnapshot, provenance.options, document);
       if (Result.isSuccess(rendered)) {
         const names = generatedServiceNames(rendered.success);
         const mappings = provenance.services;

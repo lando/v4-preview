@@ -117,6 +117,12 @@ export class LandofileExpressionEvalError extends Schema.TaggedError<LandofileEx
     message: Schema.String,
     filePath: Schema.optional(Schema.String),
     expression: Schema.optional(Schema.String),
+    missingValue: Schema.optional(Schema.NullOr(Schema.String)).annotate({
+      description: "The missing expression reference as authored, or null when it cannot be named.",
+    }),
+    missingInput: Schema.optional(Schema.String).annotate({
+      description: "The omitted invocation input, or its scope for a computed key.",
+    }),
     remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
     cause: Schema.optional(Schema.Unknown),
   },

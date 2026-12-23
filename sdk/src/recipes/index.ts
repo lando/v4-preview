@@ -7,12 +7,11 @@ import { recipeMigratability } from "./option-types.ts";
 
 export {
   type CompiledRecipeManifest,
-  RECIPE_SOURCE_VARIANT_BUDGET,
   type RecipeSourceCompileContext,
   RecipeSourceCompileError,
   compileRecipeSource,
 } from "../schema/recipe-source-compiler.ts";
-export { selectedRecipeConfig } from "../schema/recipe-source-layers.ts";
+export { generatedRecipeConfig } from "../schema/recipe-source-layers.ts";
 export * from "./content-digest.ts";
 export {
   canonicalJson,
@@ -24,6 +23,7 @@ export {
 export * from "./option-types.ts";
 export * from "./provenance.ts";
 export * from "./secret-disposition.ts";
+export { selectRecipeVariants } from "./select-variants.ts";
 export * from "./snapshot-template.ts";
 
 /**

@@ -358,6 +358,17 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/recipes/builtin/drupal/source.ts", "core/container-helper/scaffold_drupal.go"],
   },
   {
+    feature: "drupal-testing-existing-sites",
+    guide: "docs/guides/recipes/drupal-testing.mdx",
+    sources: [
+      "core/container-helper/scaffold_drupal_composer.go",
+      "core/container-helper/scaffold_drupal_major.go",
+      "core/container-helper/scaffold_drupal_permissions.go",
+      "core/container-helper/scaffold_drupal_site.go",
+      "core/container-helper/scaffold_drupal_state.go",
+    ],
+  },
+  {
     feature: "ephemeral-event-steps",
     guide: "docs/guides/landofile/events.mdx",
     sources: ["engine/src/operations/event-ephemeral-step.ts"],
@@ -540,6 +551,15 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["landofile/src/template-render.ts"],
   },
   {
+    feature: "landofile-variants",
+    guide: "docs/guides/landofile/your-landofile.mdx",
+    sources: [
+      "landofile/src/variants.ts",
+      "sdk/src/landofile/variant-path.ts",
+      "engine/src/config-write/variant-target.ts",
+    ],
+  },
+  {
     feature: "library-app-handle",
     guide: "docs/guides/library/embedding-runtime.mdx",
     sources: ["engine/src/app/handle.ts"],
@@ -581,6 +601,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "php-baseline",
+    guide: "docs/guides/services/php-customization.mdx",
+    sources: ["plugins/service-lando/src/services/php-baseline.ts"],
+  },
+  {
     feature: "php-composer-cache",
     guide: "docs/guides/tooling/php-composer-workflows.mdx",
     sources: ["plugins/service-lando/src/services/php-composer-cache.ts"],
@@ -600,11 +625,6 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "sdk/src/settings/php-ini.ts",
       "sdk/src/settings/render.ts",
     ],
-  },
-  {
-    feature: "php-upload-limits",
-    guide: "docs/guides/services/php-upload-limits.mdx",
-    sources: ["plugins/service-lando/src/services/php-baseline.ts"],
   },
   {
     feature: "php-xdebug",
@@ -675,6 +695,15 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "private-file-copies",
+    guide: "docs/guides/config/compose-service-block.mdx",
+    sources: [
+      "container-runtime/src/private-copy-store.ts",
+      "container-runtime/src/private-file-mounts.ts",
+      "paths/src/private-mounts.ts",
+    ],
+  },
+  {
     feature: "process-user-identity",
     guide: "docs/guides/services/file-ownership.mdx",
     sources: ["engine/src/planner/process-user.ts"],
@@ -727,6 +756,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "recipe-git-source",
     guide: "docs/guides/recipes/remote-sources.mdx",
     sources: ["core/src/recipes/git-source.ts"],
+  },
+  {
+    feature: "recipe-live-options",
+    guide: "docs/guides/recipes/recipe-options.mdx",
+    sources: ["core/src/recipes/init-pipeline/encoding.ts", "sdk/src/recipes/select-variants.ts"],
   },
   {
     feature: "router-file-watcher-diagnostics",

@@ -50,7 +50,7 @@ export const runInlineMount = async (input: {
         }),
       },
     });
-    const prepared = await Effect.runPromise(preparePrivateFileMounts(plan, ctx, root));
+    const { plan: prepared } = await Effect.runPromise(preparePrivateFileMounts(plan, ctx, root));
     const service = prepared.services[name];
     assert.ok(service);
     const response = await fixture.call({

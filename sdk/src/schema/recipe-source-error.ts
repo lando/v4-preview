@@ -12,7 +12,6 @@ const RECIPE_COMPILE_REASONS = [
   "option-descriptor",
   "secret-invalid",
   "asset-invalid",
-  "variant-budget",
   "template-invalid",
 ] as const;
 

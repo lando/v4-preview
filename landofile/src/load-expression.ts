@@ -13,7 +13,13 @@ import {
   evaluateTemplateEither,
   parseLandofileValueEither,
 } from "@lando/sdk/expressions";
-import { inertLandofilePath, isLandofileOverride, isLandofileReset, override } from "@lando/sdk/landofile";
+import {
+  inertLandofilePath,
+  isLandofileOverride,
+  isLandofileReset,
+  landofilePolicyPath,
+  override,
+} from "@lando/sdk/landofile";
 import { decideAuthoredValue, includeEntryPath } from "@lando/sdk/landofile/execution-sites";
 import type { ParsedPendingSite } from "@lando/sdk/schema";
 import { numberText } from "@lando/sdk/yaml";
@@ -77,7 +83,7 @@ export const resolveLandofileLoadExpressions = (
       const valueContext = {
         filePath: options.source.sourcePath,
         loads: true,
-        ...(options.pathPrefix === undefined ? { document: options.value } : {}),
+        ...(options.pathPrefix === undefined ? { document: options.value } : { document: options.document }),
         ...(options.defaultServiceType === undefined
           ? {}
           : { defaultServiceType: options.defaultServiceType }),
@@ -106,6 +112,7 @@ export const resolveLandofileLoadExpressions = (
         path: ReadonlyArray<string | number>,
         key: string | number | undefined,
       ): unknown => {
+        if (path.length === 1 && path[0] === "variants") return value;
         if (includeEntryPath(path) && Predicate.isObject(value) && Object.hasOwn(value, "when")) return value;
         if (typeof key === "string" && containsExpressionOpener(key)) {
           const parsed = parseLandofileValueEither(key, {
@@ -209,7 +216,7 @@ export const resolveLandofileLoadExpressions = (
               message: `import() is not accepted at ${producedImportRefPath.join(".")}.`,
               sourcePath: options.source.sourcePath,
               configPath: producedImportRefPath.join("."),
-              acceptingPath: `services.${String(path[1] ?? "<name>")}.security.ca`,
+              acceptingPath: `services.${String(landofilePolicyPath(path)[1] ?? "<name>")}.security.ca`,
               remediation: "Use load() for plain values or move import() under service security.ca.",
             });
           }

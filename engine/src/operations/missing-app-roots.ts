@@ -129,7 +129,7 @@ export const scanMissingAppRoots = Effect.fn("AppOperation.scanMissingAppRoots")
       };
     }),
   );
-  return { ...inventory, scans: recordedScans, snapshots };
+  return { ...inventory, scans: recordedScans };
 });
 
 export const findMissingAppRoots = scanMissingAppRoots().pipe(Effect.map(({ candidates }) => candidates));

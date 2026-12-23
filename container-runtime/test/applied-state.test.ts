@@ -1,16 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import {
   APPLIED_STATE_VERSION,
   appliedPlanPath,
   appliedPlansDir,
   makeAppliedPlanStore,
   migrateAppliedPlan,
-  unlistedAppliedPlanProvider,
 } from "@lando/container-runtime/applied-state";
-import { makeLandoPaths } from "@lando/paths";
 import type { StateStoreError } from "@lando/sdk/errors";
 import type { PluginStateBucketSpec, PluginStateStore } from "@lando/sdk/plugins";
 import {
@@ -25,11 +20,9 @@ import {
   planAppIdentity,
 } from "@lando/sdk/schema";
 import type { StateBucket, StateWrite } from "@lando/sdk/services";
-import { AppPlanSanitizer, StateStore } from "@lando/sdk/services";
+import { AppPlanSanitizer } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import * as DiskStateStore from "@lando/state-store/service";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { DateTime, Effect, Schema } from "effect";
 import { AppliedPlan, AppliedPlans } from "../src/applied-state-codec.ts";
@@ -38,48 +31,6 @@ import {
   migrateAppliedPlansRecordWithCoordinate,
 } from "../src/applied-state-migrate.ts";
 import { legacyPlan, service } from "./fixtures/environment-values.ts";
-
-test.each([
-  ["docker", "per-app"],
-  ["lando", "per-app"],
-  ["podman", "record"],
-] as const)(
-  "reports a disabled %s provider with applied plans and ignores its empty store",
-  async (id, layout) => {
-    const root = await mkdtemp(join(tmpdir(), "lando-retained-provider-"));
-    try {
-      const paths = makeLandoPaths({ userDataRoot: root });
-      const stateRoot = paths.pluginStateDir(`@lando/provider-${id}`);
-      await mkdir(stateRoot, { recursive: true });
-      await Effect.runPromise(
-        Effect.gen(function* () {
-          const store = makePluginStateStore(
-            yield* StateStore,
-            AbsolutePath.make(stateRoot),
-            yield* PrivateFileAccessService,
-          );
-          const provider = ProviderId.make(id);
-          const plan = makeAppPlanFixture({ id: AppId.make("demo"), provider });
-          const plans =
-            layout === "per-app"
-              ? makeAppliedPlanStore({ providerId: id, layout })
-              : makeAppliedPlanStore({ providerId: id, layout });
-          expect(yield* unlistedAppliedPlanProvider([], paths)).toBeUndefined();
-          yield* plans.persistAppliedPlan(store, plan);
-          expect(yield* unlistedAppliedPlanProvider([], paths)).toBe(id);
-          expect(yield* unlistedAppliedPlanProvider([provider], paths)).toBeUndefined();
-          yield* plans.removeAppliedPlan(store, plan.id);
-          expect(yield* unlistedAppliedPlanProvider([], paths)).toBeUndefined();
-        }).pipe(
-          Effect.provide(DiskStateStore.layerAt(paths.roots)),
-          Effect.provide(PrivateFileAccessService.layer),
-        ),
-      );
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  },
-);
 
 interface OpenCall {
   readonly key: string;

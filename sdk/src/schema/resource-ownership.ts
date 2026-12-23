@@ -59,6 +59,9 @@ export const OwnedResourcesCleanupResult = Schema.Struct({
     Schema.Array(
       Schema.Struct({
         appId: AppId.annotate({ description: "App whose teardown considered this resource." }),
+        kind: Schema.Literals(["container", "network", "volume"]).annotate({
+          description: "What kind of runtime resource was retained.",
+        }),
         resource: Schema.String.annotate({ description: "Native resource name retained without mutation." }),
         reason: Schema.String.annotate({
           description: "Why cleanup retained this resource, such as in use or unreadable applied state.",

@@ -5,6 +5,7 @@ import {
   type ServiceLoweringContext,
   asStringArray,
   hasPlainObjectPrototype,
+  isInheritedServiceOverlay,
 } from "./lowering-contract.ts";
 import { droppedServiceKey, rewrittenServiceKey, unsupportedServiceKey } from "./service-diagnostics.ts";
 
@@ -162,7 +163,11 @@ export const lowerTypeOptions = (
         );
       }
       if (typeof service.backend === "string") patch.backend = service.backend;
-      if (service.backend === undefined && service.backends === undefined) {
+      if (
+        !isInheritedServiceOverlay(authored, ctx) &&
+        service.backend === undefined &&
+        service.backends === undefined
+      ) {
         patch.backend = "appserver";
         diagnostics.push(
           rewrittenServiceKey({

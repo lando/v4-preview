@@ -192,7 +192,7 @@ test.each([
     expect(result.volumesRemoved.cache).toBe(held ? 0 : 1);
     expect(retained).toBe(held);
     expect(result.skipped).toEqual(
-      held ? [{ appId: consumer.id, resource: store.name, reason: "in use" }] : undefined,
+      held ? [{ appId: consumer.id, kind: "volume", resource: store.name, reason: "in use" }] : undefined,
     );
   },
 );

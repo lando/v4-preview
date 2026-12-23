@@ -5,12 +5,11 @@ import {
 } from "@lando/engine/global-app/reconciliation";
 import { executeGlobalTeardown, resolveGlobalTeardown } from "@lando/engine/operations/global-teardown";
 import { TeardownProvider } from "@lando/engine/providers/app-placement";
-import { DestroyAppOutcome, DestroyAppResult, type ProviderId } from "@lando/sdk/schema";
+import { DestroyAppOutcome, DestroyAppResult, ProviderId } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
-import { forgetCredentialConvergenceFailures } from "../lifecycle/credential-convergence-failures.ts";
+import { leavesContainers, retireAppRecords } from "../lifecycle/app-records.ts";
 import { routeOwnerFromGlobalTeardown } from "../lifecycle/route-owner.ts";
 import { type RouteWithdrawal, withdrawOwnerRoutes } from "../lifecycle/route-withdrawal.ts";
-import { removeServiceCertificates } from "../lifecycle/service-certificate-paths.ts";
 import { BuildOwner } from "../services/build-owner.ts";
 import { removeAppBuildOutput } from "../services/build-transcript-cleanup.ts";
 import { withShutdownObservations } from "./shutdown-observations.ts";
@@ -68,15 +67,20 @@ export const globalDestroy = Effect.fn("GlobalDestroy.destroy")(function* (
       });
       const volumes = options.purge === true || options.volumes === true;
       const routeOwner = routeOwnerFromGlobalTeardown(loaded);
+      const retireRecords = retireAppRecords(
+        routeOwner.ownerKey,
+        options.providerId === undefined
+          ? { kind: "app", copiesOf: ProviderId.make(loaded.provider.id) }
+          : { kind: "provider", providerId: options.providerId },
+      );
       if (loaded.evidence.kind === "absent") {
         if (options.providerId === undefined) {
           const withdrawal = yield* withdrawOwnerRoutes(routeOwner);
           // A skipped withdrawal proves nothing, so route obligations stay pending.
           if (withdrawal.kind === "withdrawn") yield* recordGlobalRouteCleanup();
-          // A start that failed after certificate preparation leaves only host-side leaf material.
-          yield* removeServiceCertificates(routeOwner.ownerKey);
-          yield* forgetCredentialConvergenceFailures(routeOwner.ownerKey);
         }
+        // A start that failed after certificate or private-mount preparation leaves only host-side records.
+        yield* retireRecords;
         const builtImages = yield* removeBuildOutput;
         return {
           app: "global",
@@ -101,11 +105,7 @@ export const globalDestroy = Effect.fn("GlobalDestroy.destroy")(function* (
       // Cleanup proof covers routes, so a skipped withdrawal leaves every obligation pending.
       if (options.providerId === undefined && receipt.routes === "withdrawn")
         yield* recordGlobalResourceCleanup();
-      // A provider-scoped destroy keeps leaf material another provider's realization may mount.
-      if (options.providerId === undefined) {
-        yield* removeServiceCertificates(routeOwner.ownerKey);
-        yield* forgetCredentialConvergenceFailures(routeOwner.ownerKey);
-      }
+      if (!("skipped" in receipt && leavesContainers(receipt.skipped))) yield* retireRecords;
 
       return withShutdownObservations(
         {

@@ -35,7 +35,7 @@ export const source = {
   },
   variants: [
     {
-      when: "{{ ne(options.composer, false) }}",
+      when: "{{ ne(recipe.composer, false) }}",
       config: { tooling: { composer: composerTool, "create-project": createProjectTool } },
     },
   ],

@@ -126,8 +126,7 @@
     "./provider-assembly": "./src/provider-assembly.ts",
     "./container-provider": "./src/container-provider.ts",
     "./project-user-realization": "./src/project-user-realization.ts",
-    "./purge-placement": "./src/purge-placement.ts",
-    "./private-copy-store": "./src/private-copy-store.ts"
+    "./purge-placement": "./src/purge-placement.ts"
   },
   "files": ["./src", "./dist", "!./dist/**/*.tsbuildinfo"],
   "keywords": ["lando", "container-runtime", "provider"],

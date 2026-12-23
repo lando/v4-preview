@@ -118,9 +118,11 @@ export interface ClonedServiceRequest {
 
 /**
  * The app-scoped context handed to an app-feature's `apply`. `selected` is the
- * ordered, name-deduplicated set of service drafts the feature's selectors
- * matched; `forEachSelected` and `select(name)` apply intent mutators to those
- * drafts. The context exposes no provider id, capabilities, or realization
+ * ordered, name-deduplicated set of read-only service views the feature's
+ * selectors matched; `forEachMutable` loops the subset `apply` may write (the
+ * `mutates` set, or the whole selection when absent) in service order;
+ * `select(name)` looks up any selected service and refuses writes outside
+ * `mutates`. The context exposes no provider id, capabilities, or realization
  * decision — app-features emit provider-neutral intent only.
  */
 export interface AppFeatureContext {
@@ -129,7 +131,7 @@ export interface AppFeatureContext {
   readonly appRoot: string;
   readonly config: Readonly<Record<string, unknown>>;
   readonly selected: ReadonlyArray<AppFeatureServiceView>;
-  forEachSelected(mutate: (service: AppFeatureServiceMutators) => void): void;
+  forEachMutable(mutate: (service: AppFeatureServiceMutators) => void): void;
   select(name: string): AppFeatureServiceMutators | undefined;
   /**
    * Queue a companion service cloned from a resolved parent. Intended for
