@@ -89,7 +89,7 @@ describe("projectHostCodeGrants", () => {
     ]);
   });
 
-  test("a database command needs a grant only for data from outside the project", async () => {
+  test("a command needs a grant for a file outside the project or data the app does not own", async () => {
     for (const [step, asks] of [
       ["command: db:import\n      args:\n        file: dumps/shop.sql.gz", false],
       ["command: db:import\n      args:\n        file: ../other/shop.sql", true],
@@ -98,7 +98,16 @@ describe("projectHostCodeGrants", () => {
       ['command: db:import\n      args:\n        file: "{{ env.DUMP }}"', true],
       ["command: db:seed\n      args:\n        file: shop.sql", false],
       ["command: db:seed\n      flags:\n        from-app: other", true],
+      ["command: db:import\n      args:\n        file: D:shop.sql", true],
       ["command: db:export\n      args:\n        file: shop.sql", false],
+      [
+        "command: db:export\n      args:\n        file: /home/me/.profile\n      flags:\n        yes: true",
+        true,
+      ],
+      ["command: app:destroy", false],
+      ["command: app:destroy\n      flags:\n        root: /home/me/old", true],
+      ["command: db:snapshots:prune\n      flags:\n        keep-latest: 3", false],
+      ["command: db:snapshots:prune\n      flags:\n        from-app: other", true],
     ] as const)
       expect((await scopes(base + event(step))).includes("event:post-start:0"), step).toBe(asks);
   });

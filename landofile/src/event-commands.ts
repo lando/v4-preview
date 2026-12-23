@@ -3,7 +3,7 @@
  *
  * - run, build, or load code that its input or the project names, outside a container;
  * - grant trust or approval, or publish a host port;
- * - hand a container a file from outside the project, or another app's data;
+ * - read or write a file outside the project, or copy or delete data the app doesn't own, caches aside;
  * - change Lando itself, its plugins, or settings that every app shares.
  *
  * `flags` needs it when one of those flags is set, `outside` when that argument may name a path outside
@@ -36,7 +36,8 @@ export const EVENT_COMMAND_APPROVAL: Readonly<Record<string, CommandApproval>> =
   "app:config:translate": "never",
   "app:config:unset": "never",
   "app:config:validate": "never",
-  "app:destroy": "never",
+  // `--root` cleans up another app.
+  "app:destroy": { flags: ["root"] },
   "app:exec": "never",
   "app:includes:update": "never",
   "app:includes:verify": "never",
@@ -66,7 +67,7 @@ export const EVENT_COMMAND_APPROVAL: Readonly<Record<string, CommandApproval>> =
   "app:storage:prune": "never",
   "app:storage:reset": "never",
   "app:trust": "always",
-  "apps:gc": "never",
+  "apps:gc": { flags: ["prune"] },
   "apps:list": "never",
   "apps:poweroff": "never",
   "apps:scratch:destroy": "never",
@@ -87,9 +88,9 @@ export const EVENT_COMMAND_APPROVAL: Readonly<Record<string, CommandApproval>> =
   "meta:global:config:set": "always",
   "meta:global:config:unset": "always",
   "meta:global:config:validate": "never",
-  "meta:global:destroy": "never",
-  "meta:global:disable": "never",
-  "meta:global:enable": "never",
+  "meta:global:destroy": { flags: ["volumes", "purge"] },
+  "meta:global:disable": "always",
+  "meta:global:enable": "always",
   "meta:global:info": "never",
   "meta:global:list": "never",
   "meta:global:logs": "never",
@@ -112,7 +113,7 @@ export const EVENT_COMMAND_APPROVAL: Readonly<Record<string, CommandApproval>> =
   "meta:recipes:describe": { flags: ["trust"] },
   "meta:recipes:list": "never",
   "meta:recipes:validate": { flags: ["trust"] },
-  "meta:snapshots:gc": "never",
+  "meta:snapshots:gc": { flags: ["prune"] },
   "meta:sources:gc": "never",
   "meta:templates:describe": "never",
   "meta:templates:list": "never",
@@ -122,15 +123,14 @@ export const EVENT_COMMAND_APPROVAL: Readonly<Record<string, CommandApproval>> =
   "meta:x": "always",
   // Lando refuses this one in every event.
   "db:creds:apply": "never",
-  // The dump must land inside the project.
-  "db:export": "never",
+  "db:export": { outside: "file" },
   "db:import": { outside: "file" },
   "db:reset": "never",
   "db:restore": "never",
   "db:seed": { flags: ["from-app", "from-path"], outside: "file" },
   "db:snapshot": "never",
   "db:snapshots": "never",
-  "db:snapshots:prune": "never",
+  "db:snapshots:prune": { flags: ["from-app", "from-path"] },
   "github-actions:list": "never",
   "github-actions:plan": "never",
   "schedule:list": "never",
