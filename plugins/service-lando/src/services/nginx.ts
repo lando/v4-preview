@@ -256,6 +256,10 @@ export const nginxPhpFpmWireFeature: AppFeatureDefinition = {
   id: NGINX_PHP_FPM_WIRE_FEATURE_ID,
   priority: 100,
   activatedBy: { services: { type: "nginx" } },
+  // Selection stays broad: backends are read from any php:* FPM service,
+  // including types that do not carry the PHP feature. Writes land on
+  // nginx only.
+  mutates: { types: ["nginx"] },
   apply: (ctx) => Effect.sync(() => applyNginxPhpFpmWire(ctx)),
 };
 

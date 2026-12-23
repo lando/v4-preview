@@ -184,3 +184,22 @@ test("selector cache unions static env reads with absent values and shell parame
 });
 
 import { compileTestLandofile } from "../compiled-landofile.ts";
+
+test("selector cache includes env reads from a mutates fromConfig clause", () => {
+  // Given: selection is static; only the mutates declaration reads the env.
+  const definition: AppFeatureDefinition = {
+    id: "test.mutates-env",
+    priority: 100,
+    selectors: { types: ["web", "worker"] },
+    mutates: { fromConfig: "{{ [env.TARGET] }}" },
+    apply: () => Effect.void,
+  };
+  // When
+  const snapshot = snapshotAppFeatureEnv([{ id: definition.id, definition }], {
+    TARGET: "web",
+    UNRELATED: "ignored",
+  });
+  // Then
+  expect(snapshot.bindings).toEqual({ TARGET: "web" });
+  expect(snapshot.dependencies).toEqual({ _tag: "Names", names: ["TARGET"] });
+});

@@ -43,6 +43,27 @@ services:
     type: adminer
 ```
 
+## Use Adminer next to nginx and PHP
+
+Adminer works in a full web stack. This app serves PHP through nginx and browses MariaDB in Adminer:
+
+```yaml
+name: adminer-nginx-php
+services:
+  edge:
+    type: nginx
+    backend: appserver
+  appserver:
+    type: "php:8.3"
+    via: fpm
+  db:
+    type: mariadb
+  adminer:
+    type: adminer
+```
+
+Run `lando start`, then open the `edge` URL for your site and the `adminer` URL from `lando info` for the database. Adminer signs you into `db` as before.
+
 ## Choose among several databases
 
 ```yaml
@@ -206,6 +227,12 @@ lando start
   <Scenario id="postgres-plan" render={false} reason="Plan the Postgres example without a container runtime">
     <Step name="scaffold"><UseFixture name="adminer-demo" /></Step>
     <Step name="plan"><Run command="lando app:cache:refresh --format=json" /></Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
+  <Scenario id="nginx-php-plan" render={false} reason="Plan the nginx, PHP-FPM, MariaDB, and Adminer example without a container runtime">
+    <Step name="scaffold"><UseFixture name="adminer-nginx-php" /></Step>
+    <Step name="plan"><Run command="lando app:cache:refresh --format=json" /></Step>
+    <Step name="info"><Verify command="lando info --format=json" expect={{ stdout: { regex: "\"host\":\"adminer[.]adminer-nginx-php[.]lndo[.]site\"" } }} /></Step>
     <Step name="cleanup"><Cleanup /></Step>
   </Scenario>
   <Scenario id="mariadb-plan" render={false} reason="Plan the MariaDB example without a container runtime">

@@ -15,6 +15,7 @@ test.each([
   ["selectors", "{ types: 42 }"],
   ["selectors", "{ hasFeature: [42] }"],
   ["activatedBy", "{ services: { type: 42 } }"],
+  ["mutates", "{ types: 42 }"],
 ])("reports malformed nested %s %s when no other plugin provides the feature", async (field, value) => {
   const id = "test.app-feature";
   const pluginName = "@example/app-features";
@@ -25,7 +26,7 @@ test.each([
           name: pluginName,
           contributes: { appFeatures: [id] },
           body: `export const appFeatures = new Map([["${id}", {
-        id: "${id}", priority: 10, apply: () => Effect.void, ${field}: ${value},
+        id: "${id}", priority: 10, apply: () => Effect.void, activatedBy: {}, ${field}: ${value},
       }]]);`,
         },
       ]),

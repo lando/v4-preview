@@ -213,5 +213,6 @@ export const phpDbClientFeature: AppFeatureDefinition = {
       "postgres",
     ],
   },
+  mutates: { hasFeature: [PHP_FEATURE_ID] },
   apply: applyPhpDbClient,
 };

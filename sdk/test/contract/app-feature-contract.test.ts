@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { appFeatureUndeclaredMutationError } from "@lando/sdk/app-features";
 import { PortablePath } from "@lando/sdk/schema";
 import type { AppFeatureDefinition, ClonedServiceRequest } from "@lando/sdk/services";
 import { type AppFeatureContractHarness, ContractFailure, runAppFeatureContract } from "@lando/sdk/test";
@@ -722,5 +723,93 @@ describe("runAppFeatureContract shared mutation ledger", () => {
       },
       'rejected case "bad user" attributes its failure to an authored service or field',
     );
+  });
+});
+
+describe("runAppFeatureContract mutates declaration", () => {
+  test("passes for a broad-read feature that writes only its declared mutates set", async () => {
+    const feature: AppFeatureDefinition = {
+      id: "broad-read",
+      priority: 100,
+      activatedBy: { services: { type: "php" } },
+      mutates: { types: ["php"] },
+      apply: (ctx) =>
+        Effect.sync(() => {
+          ctx.forEachSelected((service) => {
+            if (service.service.serviceType === "php") service.addEnv("SEEN", String(ctx.selected.length));
+          });
+        }),
+    };
+
+    await expect(Effect.runPromise(runAppFeatureContract({ feature, services }))).resolves.toBeUndefined();
+  });
+
+  test("fails when apply writes a selected service outside its mutates declaration", async () => {
+    const feature: AppFeatureDefinition = {
+      id: "undeclared-write",
+      priority: 100,
+      activatedBy: { services: { type: "php" } },
+      mutates: { types: ["php"] },
+      apply: (ctx) =>
+        Effect.sync(() => {
+          ctx.select("node")?.addEnv("NOPE", "1");
+        }),
+    };
+
+    await expectAppFeatureFailure(
+      { feature, services },
+      "app feature writes only services its mutates declaration covers",
+    );
+  });
+
+  test("fails when apply swallows an undeclared-mutation refusal and returns success", async () => {
+    const feature: AppFeatureDefinition = {
+      id: "swallowed-write",
+      priority: 100,
+      activatedBy: { services: { type: "php" } },
+      mutates: { types: ["php"] },
+      apply: (ctx) =>
+        Effect.sync(() => {
+          try {
+            ctx.select("node")?.addEnv("NOPE", "1");
+          } catch {
+            // Swallowed: the contract must still refuse.
+          }
+          ctx.select("php")?.addEnv("OK", "1");
+        }),
+    };
+
+    await expectAppFeatureFailure(
+      { feature, services },
+      "app feature writes only services its mutates declaration covers",
+    );
+  });
+
+  test("fails when apply returns an undeclared-mutation refusal as a typed failure", async () => {
+    const feature: AppFeatureDefinition = {
+      id: "typed-write",
+      priority: 100,
+      activatedBy: { services: { type: "php" } },
+      mutates: { types: ["php"] },
+      // The refusal arrives as a typed failure, not a mutator defect.
+      apply: () => Effect.fail(appFeatureUndeclaredMutationError("typed-write", "node")),
+    };
+
+    await expectAppFeatureFailure(
+      { feature, services },
+      "app feature writes only services its mutates declaration covers",
+    );
+  });
+
+  test("fails when mutates matches a service the selectors did not select", async () => {
+    const feature: AppFeatureDefinition = {
+      id: "mutates-unselected",
+      priority: 100,
+      selectors: { types: ["php"] },
+      mutates: { types: ["php", "node"] },
+      apply: () => Effect.void,
+    };
+
+    await expectAppFeatureFailure({ feature, services }, "app feature mutates only selected services");
   });
 });

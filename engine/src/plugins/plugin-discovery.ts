@@ -85,6 +85,11 @@ const requirements: Readonly<Record<ContributionKind, readonly Requirement[]>> =
       "a selector object with string arrays and a string fromConfig",
     ],
     [
+      "mutates",
+      optional(Schema.is(AppFeatureSelectors)),
+      "a selector object with string arrays and a string fromConfig",
+    ],
+    [
       "requires",
       optional(
         (value) =>

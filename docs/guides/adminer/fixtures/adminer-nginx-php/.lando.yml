@@ -1,0 +1,12 @@
+name: adminer-nginx-php
+services:
+  edge:
+    type: nginx
+    backend: appserver
+  appserver:
+    type: "php:8.3"
+    via: fpm
+  db:
+    type: mariadb
+  adminer:
+    type: adminer

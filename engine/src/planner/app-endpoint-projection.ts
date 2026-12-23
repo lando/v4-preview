@@ -91,7 +91,9 @@ export const declareAppEndpoints = Effect.fnUntraced(function* (input: {
   const result = yield* prepareAppFeatures(selectionInput);
   for (const failure of result.errors) {
     const reasons = record(failure.error);
-    const names = failure.feature.definition.selectors?.fromConfig === undefined ? [] : allNames;
+    const dynamic =
+      failure.feature.definition.selectors?.fromConfig ?? failure.feature.definition.mutates?.fromConfig;
+    const names = dynamic === undefined ? [] : allNames;
     blockContributions(input.rows, names, reasons);
   }
   const activations: PreparedAppFeature[] = [];

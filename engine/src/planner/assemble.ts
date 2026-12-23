@@ -382,6 +382,7 @@ function* assemblePlan(
             ? {}
             : { activatedBy: entry.definition.activatedBy }),
           ...(entry.definition.selectors === undefined ? {} : { selectors: entry.definition.selectors }),
+          ...(entry.definition.mutates === undefined ? {} : { mutates: entry.definition.mutates }),
           ...(entry.definition.requires === undefined ? {} : { requires: entry.definition.requires }),
           ...(entry.config === undefined ? {} : { config: entry.config }),
         })),
