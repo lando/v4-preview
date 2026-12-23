@@ -113,7 +113,7 @@ A few names don't resolve this way:
 
 Starting and stopping apps doesn't change the names. They change when an app's routes change or an app is destroyed. Then the router updates the names it carries on each app network. Container engines can't change those names in place, so the router leaves and rejoins each app network, one at a time. For that moment, which is usually well under a second, public names don't resolve on that network: a lookup falls through to public DNS, which answers `*.lndo.site` with `127.0.0.1`, so the request reaches the calling container itself and is usually refused. Connections from that app to the router may stall or be reset. The router usually gets a new address on each network it rejoins, so a caller that cached the router's address, such as a connection pool or a server that resolved the name once at startup, may need to resolve the name again after another app's routes change or another app is destroyed. Retry such a call, or restart that service. On rootless Podman, which the default `lando` provider uses on Linux, a long-lived browser connection such as a live-reload socket may also drop for that moment.
 
-If `lando setup`, `lando doctor --fix`, or removing the port helper recreates the router container, the router stays off app networks, so public names don't resolve from services until the next app start, stop, or destroy. Running `lando restart` on any routed app, or `lando global:restart`, brings them back.
+When `lando setup`, `lando doctor --fix`, or a port helper change recreates the router container, the new container rejoins every app's network before the command returns, so public names keep resolving from your services.
 
 ## Open `*.lndo.site` on this machine
 

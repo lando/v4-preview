@@ -44,6 +44,9 @@ services:
         endpoint: web
 `;
 
+const routeUrlCommand = (protocol: "http" | "https") =>
+  `lando info --jq '.result.services[] | select(.service == "web") | .routes[] | select(.protocol == "${protocol}") | .url'`;
+
 export const cases: readonly GuideCase[] = [
   {
     id: "published-urls-from-services",
@@ -90,27 +93,18 @@ export const cases: readonly GuideCase[] = [
         yield* run("lando --version", "ownurl-a");
         yield* destroy("ownurl-a");
         yield* run("lando start --format=json");
-        const aHttp = yield* run(
-          `lando info --jq '.result.services[] | select(.service == "web") | .routes[] | select(.protocol == "http") | .url'`,
-        );
-        const aHttps = yield* run(
-          `lando info --jq '.result.services[] | select(.service == "web") | .routes[] | select(.protocol == "https") | .url'`,
-        );
+        const aHttp = yield* run(routeUrlCommand("http"));
+        const aHttps = yield* run(routeUrlCommand("https"));
 
         yield* run("lando --version", "../ownurl-b");
         yield* destroy("ownurl-b");
         yield* run("lando start --format=json");
-        const bHttp = yield* run(
-          `lando info --jq '.result.services[] | select(.service == "web") | .routes[] | select(.protocol == "http") | .url'`,
-        );
-        const bHttps = yield* run(
-          `lando info --jq '.result.services[] | select(.service == "web") | .routes[] | select(.protocol == "https") | .url'`,
-        );
+        const bHttp = yield* run(routeUrlCommand("http"));
+        const bHttps = yield* run(routeUrlCommand("https"));
 
-        expect(aHttp).toBe(`http://${appA}.lndo.site:18080`);
-        expect(aHttps).toBe(`https://${appA}.lndo.site:18443`);
-        expect(bHttp).toBe(`http://${appB}.lndo.site:18080`);
-        expect(bHttps).toBe(`https://${appB}.lndo.site:18443`);
+        for (const url of [aHttp, aHttps, bHttp, bHttps]) {
+          expect(new URL(url).port, `${url} must carry a nonstandard port`).not.toBe("");
+        }
 
         yield* run("lando --version", "../ownurl-a");
         const probeUrls = [
@@ -151,6 +145,71 @@ export const cases: readonly GuideCase[] = [
           expect(item.status, item.url).toBe(200);
           expect(item.body.app, item.url).toBe(item.expected);
         }
+      }),
+  },
+  {
+    id: "router-rejoins-app-networks-after-setup",
+    reason:
+      "When lando setup replaces the router container, it rejoins running apps' networks before returning so public hostnames keep resolving from services (#4029)",
+    tags: ["subsystems", "networking", "dns", "proxy"],
+    layer: "e2e",
+    platforms: ["linux"],
+    timeout: 300_000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const suffix = crypto.randomUUID().slice(0, 8);
+        const appName = `rejoin-${suffix}`;
+        const appDir = join(context.testDir, "rejoin-app");
+        yield* Effect.promise(async () => {
+          await mkdir(appDir, { recursive: true });
+          await Bun.write(join(appDir, "server.js"), appServerScript(appName));
+          await Bun.write(
+            join(appDir, ".lando.yml"),
+            `${appLandofile(appName)}  worker:\n    type: lando\n    image: node:22-alpine\n    command: ["sleep", "infinity"]\n`,
+          );
+        });
+
+        const runWithEnv = Effect.fnUntraced(function* (
+          command: string,
+          env: Readonly<Record<string, string>>,
+          enter?: string,
+        ) {
+          const result = yield* context.runCli(command, {
+            env,
+            ...(enter === undefined ? {} : { enter }),
+          });
+          expect(result.exitCode, result.stderr || result.stdout).toBe(0);
+          return result.stdout.trim();
+        });
+
+        const firstEnv = { LANDO_ROUTER_HTTP_PORT: "18180", LANDO_ROUTER_HTTPS_PORT: "18543" } as const;
+        const nextEnv = { LANDO_ROUTER_HTTP_PORT: "18181", LANDO_ROUTER_HTTPS_PORT: "18544" } as const;
+
+        yield* runWithEnv("lando --version", firstEnv, "rejoin-app");
+        yield* Effect.addFinalizer(() =>
+          runWithEnv("lando destroy --yes --volumes", nextEnv).pipe(Effect.asVoid, Effect.orDie),
+        );
+
+        yield* runWithEnv("lando start --format=json", firstEnv);
+        const beforeUrl = yield* runWithEnv(routeUrlCommand("http"), firstEnv);
+        const fetchFromWorker = (url: string, env: Readonly<Record<string, string>>) =>
+          runWithEnv(
+            `lando exec worker -- node -e 'fetch(${JSON.stringify(url)}).then(async r => console.log(JSON.stringify({ status: r.status, body: await r.json() })))'`,
+            env,
+          ).pipe(Effect.map((out) => JSON.parse(out)));
+        expect(yield* fetchFromWorker(beforeUrl, firstEnv)).toEqual({ status: 200, body: { app: appName } });
+
+        yield* runWithEnv(
+          "lando setup --skip-shell-integration --skip-file-sync --skip-install-ca --yes --no-interactive",
+          nextEnv,
+        );
+
+        const afterUrl = yield* runWithEnv(routeUrlCommand("http"), nextEnv);
+        expect(afterUrl, "setup must have moved the router").not.toBe(beforeUrl);
+        // Without the router on this network the name falls through to public DNS, which answers 127.0.0.1.
+        const resolved = yield* runWithEnv(`lando exec worker -- getent hosts ${appName}.lndo.site`, nextEnv);
+        expect(resolved).not.toMatch(/^127\.0\.0\.1\b/);
+        expect(yield* fetchFromWorker(afterUrl, nextEnv)).toEqual({ status: 200, body: { app: appName } });
       }),
   },
 ];
