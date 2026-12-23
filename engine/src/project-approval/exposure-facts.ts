@@ -146,7 +146,11 @@ export const effectiveComposeSecurity = (plan: AppPlanBase, file: string): reado
   );
 };
 
-export const projectInventory = (input: ExposureInput, file: string) => {
+export const projectInventory = (
+  input: ExposureInput,
+  file: string,
+  scripts: readonly { readonly path: string }[] = [],
+) => {
   const document = input.landofile.document;
   const provenance =
     provenanceOf(input.landofile) ??
@@ -164,7 +168,7 @@ export const projectInventory = (input: ExposureInput, file: string) => {
     identity,
     document: { value: document, provenance },
     layers: [],
-    scripts: [],
+    scripts,
     unavailable: [],
     evidence: {
       identity,

@@ -1053,12 +1053,10 @@ const runtime = yield* LandoCore.openLandoRuntime({
 });
 const { LandofileService } = yield* Effect.promise(() => import("@lando/core/services"));
 const { withDiscoveryCwd } = yield* Effect.promise(() => import("@lando/landofile/operation-discovery"));
-const { admitProjectEvents } = yield* Effect.promise(() => import("@lando/engine/project-approval/events"));
-const { admitProjectTooling } = yield* Effect.promise(() => import("@lando/engine/project-approval/tooling"));
+const { admitProjectHostCode } = yield* Effect.promise(() => import("@lando/engine/project-approval/host-code"));
 const approveFixture = runtime.run(withDiscoveryCwd(root, Effect.gen(function* () {
   const loaded = yield* (yield* LandofileService).discover;
-  yield* admitProjectEvents(loaded);
-  yield* admitProjectTooling(loaded);
+  yield* admitProjectHostCode(loaded);
 })));
 yield* approveFixture;
 const started = yield* (yield* runtime.app()).start();
@@ -1182,12 +1180,10 @@ const runtime = yield* LandoCore.openLandoRuntime({
 });
 const { LandofileService } = yield* Effect.promise(() => import("@lando/core/services"));
 const { withDiscoveryCwd } = yield* Effect.promise(() => import("@lando/landofile/operation-discovery"));
-const { admitProjectEvents } = yield* Effect.promise(() => import("@lando/engine/project-approval/events"));
-const { admitProjectTooling } = yield* Effect.promise(() => import("@lando/engine/project-approval/tooling"));
+const { admitProjectHostCode } = yield* Effect.promise(() => import("@lando/engine/project-approval/host-code"));
 const approveFixtureEvents = runtime.run(withDiscoveryCwd(root, Effect.gen(function* () {
   const loaded = yield* (yield* LandofileService).discover;
-  yield* admitProjectEvents(loaded);
-  yield* admitProjectTooling(loaded);
+  yield* admitProjectHostCode(loaded);
 })));
 yield* approveFixtureEvents;
 yield* (yield* runtime.app()).start();

@@ -87,6 +87,110 @@ describe("project host inventory", () => {
     expect(JSON.stringify(items)).not.toContain(sentinel);
   });
 
+  describe("event steps", () => {
+    const declared = {
+      toolingDefaults: { service: "web" },
+      tooling: {
+        contained: "fixture-data",
+        host: { service: ":host", cmd: "fixture-data" },
+        mixed: { cmds: ["fixture-data", { cmd: "fixture-data", service: ":host" }] },
+        computed: { cmd: "fixture-data", vars: { value: { sh: "fixture-data", service: ":host" } } },
+        disabled: { service: ":host", cmd: "fixture-data", disabled: true },
+        hooked: "fixture-data",
+        relayed: "fixture-data",
+        looped: "fixture-data",
+        selected: { service: "{{ flags.target }}", cmd: "fixture-data" },
+        prefixed: { service: "web-{{ flags.id }}", cmd: "fixture-data" },
+      },
+      events: {
+        "pre-hooked": [{ cmd: "fixture-data", service: ":host" }],
+        "post-relayed": [{ command: "app:hooked" }],
+        "pre-looped": [{ command: "app:looped" }],
+        "pre-from-a-service-type": [{ cmd: "fixture-data", service: ":host" }],
+        "post-contained": [{ cmd: "fixture-data", service: ":host", if: false }],
+      },
+    };
+    const step = (entry: unknown) =>
+      inspect({
+        document: authored({
+          ...declared,
+          events: { ...declared.events, "post-start": [entry] },
+        }),
+        scripts: [{ path: "/fixture/project/.lando/scripts/db/reset.bun.sh" }],
+      })
+        .filter(({ path }) => path[1] === "post-start")
+        .map(({ kind, status, path }) => [kind, status, path.at(-1)]);
+
+    test.each([
+      [{ cmd: "fixture-data", service: ":host" }, "effective", "cmd"],
+      [{ task: "host" }, "effective", "task"],
+      [{ task: "mixed" }, "effective", "task"],
+      [{ task: "computed" }, "effective", "task"],
+      [{ task: "db:reset" }, "effective", "task"],
+      [{ task: "app:db:reset" }, "effective", "task"],
+      [{ task: "host", defer: true }, "effective", "task"],
+      [{ task: "host", for: ["a"] }, "effective", "task"],
+      [{ task: "host", if: "{{ event.ready }}" }, "effective", "task"],
+      [{ task: "host", if: false }, "declared", "task"],
+      [{ task: "host", for: [] }, "declared", "task"],
+      [{ command: "app:host" }, "effective", "command"],
+      [{ command: "app:db:reset" }, "effective", "command"],
+      [{ command: "app:hooked" }, "effective", "command"],
+      [{ command: "app:relayed" }, "effective", "command"],
+      [{ command: "meta:bun", raw: ["fixture-data"] }, "effective", "command"],
+      [{ command: "meta:x", args: { spec: "fixture-data" } }, "effective", "command"],
+      [{ command: "app:trust" }, "effective", "command"],
+      [{ command: "app:from-a-service-type" }, "effective", "command"],
+      [{ command: "meta:plugin:test" }, "effective", "command"],
+      [{ command: "meta:plugin:link", args: { path: "/fixture" } }, "effective", "command"],
+      [{ command: "meta:plugin:trust-authoring-root", args: { path: "/fixture" } }, "effective", "command"],
+      [{ command: "app:config:edit", flags: { editor: "./fixture" } }, "effective", "command"],
+      [{ command: "app:config", args: { subcommand: "edit" } }, "effective", "command"],
+      [{ command: "app:config", raw: ["edit"] }, "effective", "command"],
+      [{ command: "meta:config", args: { subcommand: "set" } }, "effective", "command"],
+      [{ command: "app:share", flags: { target: "http://127.0.0.1:9000" } }, "effective", "command"],
+      [{ command: "apps:scratch:run", flags: { trust: true } }, "effective", "command"],
+      [{ command: "meta:doctor", flags: { fix: "{{ event.fix }}" } }, "effective", "command"],
+      [{ command: "third-party:deploy" }, "effective", "command"],
+    ] as const)("%j reaches the host", (entry, status, field) => {
+      expect(step(entry)).toEqual([["event-command", status, field]]);
+    });
+
+    test.each([
+      "fixture-data",
+      { cmd: "fixture-data", service: "web" },
+      { task: "contained" },
+      { task: "disabled" },
+      { task: "prefixed" },
+      { task: "hooked" },
+      { task: "app:host" },
+      { task: "from-a-service-type" },
+      { command: "app:another-service-type-task" },
+      { command: "app:exec", raw: ["fixture-data"] },
+      { command: "app:rebuild" },
+      { command: "app:share" },
+      { command: "apps:scratch:run", flags: { trust: false } },
+      { command: "meta:config", args: { subcommand: "get" } },
+      { command: "db:snapshot" },
+      { command: "not-a-command" },
+      { command: "app:contained" },
+      { command: "app:disabled" },
+      { command: "app:looped" },
+      { command: "app:config" },
+    ])("%j stays off the host", (entry) => {
+      expect(step(entry)).toEqual([]);
+    });
+
+    test.each([
+      [{ task: "selected" }, "task"],
+      [{ task: "{{ event.name }}" }, "task"],
+      [{ command: "app:{{ event.name }}" }, "command"],
+      [{ cmd: "fixture-data", service: "{{ event.name }}" }, "service"],
+    ])("%j is unresolved", (entry, field) => {
+      expect(step(entry)).toEqual([["unavailable-authority", "unresolved", field]]);
+    });
+  });
+
   test("keeps both sources when an overlay supplies the host selector for a retained command", () => {
     const base = authored(
       { tooling: { task: { cmd: "fixture-data" }, removed: { cmds: ["fixture-data"], service: ":host" } } },

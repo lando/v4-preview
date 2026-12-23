@@ -12,7 +12,7 @@ import {
   RuntimeProviderRegistry,
 } from "@lando/core/services";
 import { TestRuntimeProvider } from "@lando/core/testing";
-import { admitProjectEvents } from "@lando/engine/project-approval/events";
+import { admitProjectHostCode } from "@lando/engine/project-approval/host-code";
 import { TestRouterService, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 
@@ -62,7 +62,7 @@ events:
           Effect.tap((runtime) =>
             runtime.run(
               Effect.flatMap(LandofileService, (service) => service.discover).pipe(
-                Effect.flatMap(admitProjectEvents),
+                Effect.flatMap(admitProjectHostCode),
               ),
             ),
           ),
@@ -167,7 +167,7 @@ events:
           Effect.tap((runtime) =>
             runtime.run(
               Effect.flatMap(LandofileService, (service) => service.discover).pipe(
-                Effect.flatMap(admitProjectEvents),
+                Effect.flatMap(admitProjectHostCode),
               ),
             ),
           ),

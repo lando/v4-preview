@@ -1,7 +1,7 @@
 import { expect, onTestFinished, test } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { authoredInvocationSites } from "@lando/landofile/compiled-sites";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
@@ -22,6 +22,7 @@ import {
   ConfigService,
   EnvironmentValueResolver,
   type ExecTarget,
+  InteractionService,
   LandofileService,
   RuntimeProviderRegistry,
   ShellRunner,
@@ -36,6 +37,7 @@ import {
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { makeTestStateStore } from "@lando/state-store/testing";
 import { Cause, Effect, Exit, Layer, Option, Redacted, Schema, Stream } from "effect";
 import { runEventToolingCommand } from "../../src/operations/event-tooling-command.ts";
 import { runTooling } from "../../src/operations/tooling.ts";
@@ -47,6 +49,13 @@ import {
   resolveEffectiveTooling,
 } from "../../src/planner/effective-tooling.ts";
 import { attachInvocationAuthority } from "../../src/planner/invocation-authority.ts";
+import {
+  type DecideProjectApproval,
+  ReserveProjectApprovalPrompt,
+} from "../../src/project-approval/authorize.ts";
+import { projectEventApprovalLayer } from "../../src/project-approval/events.ts";
+import { projectScriptApprovalLayer } from "../../src/project-approval/scripts.ts";
+import { projectToolingApprovalLayer } from "../../src/project-approval/tooling.ts";
 import { EventCommandExecutor } from "../../src/services/event-command-executor.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
@@ -68,6 +77,38 @@ const service = makeServicePlanFixture({
 const executedLabel = (command: ReadonlyArray<string>, fallback: string): string =>
   command[2]?.replace(/ "[$]@"$/u, "") ?? fallback;
 
+/** Real approval over an empty store: a host callback, or a terminal that asks once per invocation. */
+const realApproval = (decide?: DecideProjectApproval) =>
+  Layer.mergeAll(
+    projectToolingApprovalLayer(undefined, decide),
+    projectEventApprovalLayer(undefined, decide),
+    projectScriptApprovalLayer(decide),
+  ).pipe(Layer.provide(makeTestStateStore().layer));
+const promptedApproval = (prompts: string[]) => {
+  let asked = false;
+  return Layer.mergeAll(
+    realApproval(),
+    Layer.succeed(ReserveProjectApprovalPrompt, () => {
+      if (asked) return false;
+      asked = true;
+      return true;
+    }),
+    Layer.succeed(InteractionService, {
+      id: "test",
+      isInteractive: Effect.succeed(true),
+      prompt: () => Effect.die("unexpected prompt"),
+      promptAll: () => Effect.die("unexpected prompt"),
+      select: () => Effect.die("unexpected selection"),
+      secret: () => Effect.die("unexpected secret prompt"),
+      confirm: ({ message }) =>
+        Effect.sync(() => {
+          prompts.push(message);
+          return true;
+        }),
+    }),
+  );
+};
+
 const harness = (input: {
   readonly tooling: Readonly<Record<string, ToolingTaskShape>>;
   readonly provenance?: ToolingProvenance;
@@ -77,12 +118,21 @@ const harness = (input: {
   readonly waitForAbort?: string;
   readonly omitEventRuntime?: boolean;
   readonly omitApproval?: boolean;
+  /** Replaces the approved fixture. */
+  readonly approval?: ReturnType<typeof realApproval> | ReturnType<typeof promptedApproval>;
+  /** Files under `.lando/scripts/`. */
+  readonly scripts?: Readonly<Record<string, string>>;
   readonly live?: boolean;
   readonly failureOutput?: ReadonlyArray<string | Uint8Array>;
   readonly appSecrets?: (executed: ReadonlyArray<string>) => ReadonlyArray<string>;
 }) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "lando-tooling-events-")));
   onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  for (const [path, content] of Object.entries(input.scripts ?? {})) {
+    const file = join(root, ".lando/scripts", path);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, content);
+  }
   const executed: string[] = [];
   const shellCalls: Array<{
     readonly source: string;
@@ -143,7 +193,7 @@ const harness = (input: {
     BunProcessRunner.layer,
     resolverLayer,
     eventRuntime,
-    input.omitApproval === true ? Layer.empty : approvedToolingFixture(root),
+    input.approval ?? (input.omitApproval === true ? Layer.empty : approvedToolingFixture(root)),
     Layer.succeed(PrivateFileAccessService, ownerOnlyFileAccess),
     Layer.succeed(
       ToolingEngine,
@@ -230,7 +280,8 @@ const harness = (input: {
               return Effect.sync(() => signal.removeEventListener("abort", abort));
             });
           }),
-        runScript: () => Effect.die("unused script"),
+        runScript: (path) =>
+          Effect.sync(() => ({ exitCode: record(basename(path)), stdout: "", stderr: "" })),
         run: () => Effect.die("unused run"),
         interactive: () => Effect.die("unused interactive"),
       }),
@@ -298,6 +349,79 @@ test("an unapproved canonical host event refuses before the shell or provider", 
   });
   expect(h.executed).toEqual([]);
   expect(h.selections).toEqual([]);
+});
+
+/** `build` runs on its own; its post hook reaches the host in every way a command step can. */
+const reachingBuild = {
+  tooling: {
+    build: { service: "web", cmd: "body" },
+    child: { service: "web", cmd: "child-body" },
+    leaf: { service: ":host", cmd: "leaf-body" },
+  },
+  scripts: { "greet.bun.sh": "# ---\n# desc: Greet\n# ---\necho greet\n" },
+  events: {
+    "post-build": [{ command: "app:child" }],
+    "pre-child": [{ cmd: "pre-host", service: ":host" }, { command: "app:leaf" }],
+    "pre-leaf": [{ cmd: "nested-host", service: ":host" }],
+    "post-child": [{ cmd: "post-container" }, { task: "greet" }, { cmd: "post-host", service: ":host" }],
+  },
+} satisfies Partial<Parameters<typeof harness>[0]>;
+const reachedItems = [
+  "events.post-build.0",
+  "events.pre-child.0",
+  "events.pre-child.1",
+  "tooling.leaf.cmd",
+  "events.pre-leaf.0",
+  "events.post-child.1",
+  "events.post-child.2",
+  ".lando/scripts/greet.bun.sh",
+];
+const reachedOrder = [
+  "body",
+  "pre-host",
+  "nested-host",
+  "leaf-body",
+  "child-body",
+  "post-container",
+  "greet.bun.sh",
+  "post-host",
+];
+
+test("one prompt lists and covers everything a new event step reaches", async () => {
+  const prompts: string[] = [];
+  const h = harness({ ...reachingBuild, approval: promptedApproval(prompts) });
+  const exit = await h.runWithSignal("build", new AbortController().signal);
+  expect(Exit.isSuccess(exit), JSON.stringify(exit)).toBe(true);
+  expect(h.executed).toEqual(reachedOrder);
+  expect(prompts).toHaveLength(1);
+  const [, ...lines] = prompts[0]?.split("\n") ?? [];
+  expect(lines).toEqual(reachedItems.map((item) => expect.stringContaining(item)));
+});
+
+test("a refused event step lists everything it reaches and runs none of it", async () => {
+  const h = harness({ ...reachingBuild, approval: realApproval() });
+  const exit = await h.runWithSignal("build", new AbortController().signal);
+  if (!Exit.isFailure(exit)) throw new Error("Expected the host approval refusal");
+  const refusal = Option.getOrUndefined(Cause.findErrorOption(exit.cause));
+  if (refusal?._tag !== "HostApprovalRequiredError") throw new Error("Expected the host approval refusal");
+  expect(refusal.items.map(({ file, path }) => path.join(".") || file)).toEqual(
+    reachedItems.map((item) => expect.stringContaining(item)),
+  );
+  expect(h.executed).toEqual(["body"]);
+});
+
+test("an embedding host's approval callback decides once for an event step", async () => {
+  let asked = 0;
+  const decide = () =>
+    Effect.sync(() => {
+      asked += 1;
+      return true;
+    });
+  const h = harness({ ...reachingBuild, approval: realApproval(decide) });
+  const exit = await h.runWithSignal("build", new AbortController().signal);
+  expect(Exit.isSuccess(exit), JSON.stringify(exit)).toBe(true);
+  expect(h.executed).toEqual(reachedOrder);
+  expect(asked).toBe(1);
 });
 
 test.each(["nested-var", "nested-body"] as const)(
