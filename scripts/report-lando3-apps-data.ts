@@ -84,9 +84,9 @@ async function inspect(app: AppFiles, context: Inspection) {
     const recipeFiles = [...parsed.values()]
       .filter(({ value }) => typeof valueAt(value, ["recipe"]) === "string")
       .map(({ file }) => file);
-    const isLegacy =
-      recipeFiles.length > 0 ||
-      (await Effect.runPromise(detectConfigTranslators([context.translator], { documents }))).length > 0;
+    const matches = await Effect.runPromise(detectConfigTranslators([context.translator], { documents }));
+    // A `possible` match also fits a Lando 4 file, so it isn't evidence of a Lando 3 app.
+    const isLegacy = recipeFiles.length > 0 || matches.some(({ confidence }) => confidence !== "possible");
     if (!isLegacy) return { kind: "no-legacy-match" } as const;
     if (context.seen.has(identity)) return { kind: "copy" } as const;
     context.seen.add(identity);

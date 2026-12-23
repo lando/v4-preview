@@ -3,6 +3,7 @@ import { chmod, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeConfigTranslators } from "@lando/lando3";
+import type { ConfigTranslatorShape } from "@lando/sdk/services";
 import { serviceTypeFacts } from "@lando/service-lando";
 import { Effect } from "effect";
 import { loadLando3TranslatorPorts } from "../core/src/recipes/lando3-ports.ts";
@@ -130,6 +131,34 @@ test("counts a partial Landofile set once without translating or linting it", as
     "oversized-layer": 1,
     ...(process.platform === "win32" ? {} : { "unsafe-layer": 1 }),
   });
+});
+
+test("leaves out apps a translator only finds possible", async () => {
+  const root = await fixture();
+  await writeFile(join(root, ".lando.yml"), "name: example\nservices: {web: {type: nginx}}\n");
+  const translator: ConfigTranslatorShape = {
+    id: "lando3",
+    summary: "",
+    inputKinds: [],
+    detect: ({ documents }) =>
+      Effect.succeed([
+        {
+          translator: "lando3",
+          sourceIds: documents.map(({ sourceId }) => sourceId),
+          confidence: "possible",
+          summary: "",
+        },
+      ]),
+    translate: () => Effect.die("not a Lando 3 app"),
+  };
+  const { report } = await scanLando3Apps(translator, {
+    roots: [root],
+    exclude: new Set(),
+    lint: false,
+    showPaths: false,
+  });
+  expect(report.appsFound).toBe(0);
+  expect(report.skipped).toEqual({ "no-legacy-match": 1 });
 });
 
 test("translates string recipes without a co-located config but skips native recipe mappings", async () => {
