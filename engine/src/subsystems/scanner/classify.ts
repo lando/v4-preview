@@ -21,11 +21,14 @@ export interface ScanClassification {
   readonly trustKind?: TransportFailure["trustKind"];
 }
 
-const redirect = (
-  status: number,
-  location: string,
-  context: { url: string; redactor: Redactor },
-): ScanClassification => {
+interface ScanContext {
+  readonly url: string;
+  readonly idlePort?: number;
+  readonly publishedOrigins?: readonly string[];
+  readonly redactor: Redactor;
+}
+
+const redirect = (status: number, location: string, context: ScanContext): ScanClassification => {
   if (location.trim() === "") return { verdict: "app-error" };
   const from = URL.parse(context.url);
   if (from === null) return { verdict: "app-error" };
@@ -41,6 +44,13 @@ const redirect = (
   const target = context.redactor.redactString(to.href);
   if (to.hostname !== from.hostname) {
     return { verdict: "app-error", detail: `${status} redirects to another host: ${target}` };
+  }
+  if (
+    from.protocol === "http:" &&
+    to.protocol === "https:" &&
+    context.publishedOrigins?.includes(to.origin)
+  ) {
+    return { verdict: "ready", detail: `${status} → ${target}` };
   }
   const effectivePort = (url: URL) => url.port || (url.protocol === "https:" ? "443" : "80");
   const difference =
@@ -127,7 +137,7 @@ const trustKindOf = (observation: AttemptStatus): TransportFailure["trustKind"] 
 const classifyVerdict = (
   observation: AttemptStatus,
   okCodes: readonly number[],
-  context: { readonly url: string; readonly idlePort?: number; readonly redactor: Redactor },
+  context: ScanContext,
 ): ScanClassification => {
   const { idlePort } = context;
   const expected = (): ScanClassification => ({
@@ -168,7 +178,7 @@ const classifyVerdict = (
 export const classify = (
   observation: AttemptStatus,
   okCodes: readonly number[],
-  context: { readonly url: string; readonly idlePort?: number; readonly redactor: Redactor },
+  context: ScanContext,
 ): ScanClassification => {
   const classified = classifyVerdict(observation, okCodes, context);
   const cause = scanFailureCause(observation, classified.verdict);

@@ -123,17 +123,16 @@ export const makeProviderFactory = (services: ProviderRuntimeContext) => {
                   redactionTokens: values.substring,
                   wholeTokenValues: values.wholeToken,
                 };
-                const redactor =
-                  redaction._tag === "Some"
-                    ? yield* redaction.value
-                        .registerValues(values.substring)
-                        .pipe(
-                          Effect.andThen(
-                            redaction.value.registerValues(values.wholeToken, { match: "whole-token" }),
-                          ),
-                          Effect.andThen(redaction.value.forProfile("secrets", redactorOptions)),
-                        )
-                    : createStandaloneRedactor("secrets", redactorOptions);
+                if (redaction._tag === "Some") {
+                  yield* redaction.value.registerValues(values.substring);
+                  yield* redaction.value.registerValues(values.wholeToken, { match: "whole-token" });
+                }
+                const logRedactorFor = (authoritativeTokens: ReadonlyArray<string>) => {
+                  const profile = { ...redactorOptions, authoritativeTokens };
+                  return redaction._tag === "Some"
+                    ? redaction.value.forProfile("secrets", profile)
+                    : Effect.sync(() => createStandaloneRedactor("secrets", profile));
+                };
                 // A gate may probe a dependency this apply does not name.
                 const probePlan =
                   options.completionPlan === undefined
@@ -171,7 +170,7 @@ export const makeProviderFactory = (services: ProviderRuntimeContext) => {
                         options.signal,
                       ),
                   })
-                  .pipe(Effect.provideService(StartFailureLogRedactor, redactor));
+                  .pipe(Effect.provideService(StartFailureLogRedactor, logRedactorFor));
               }),
             },
             selectErrorRedactor,

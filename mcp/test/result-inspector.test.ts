@@ -6,7 +6,7 @@ import {
 } from "@lando/mcp/result-inspector";
 import { MAX_OUTBOUND_QUEUED_BYTES } from "@lando/mcp/stdio-limits";
 import { buildCommandResultEnvelope, identityRedactor } from "@lando/sdk/command-result";
-import { McpTransportError, SqlConfirmRequiredError } from "@lando/sdk/errors";
+import { CommandConfirmationError, McpTransportError } from "@lando/sdk/errors";
 import { DateTime, Effect, Schema } from "effect";
 
 test("bounds the combined encoded error rather than each failure independently", () => {
@@ -115,12 +115,10 @@ test.each(["error-getter", "error-proxy", "array-getter", "array-proxy"] as cons
   },
 );
 
-test("retains SQL confirmation projection when a failure passes MCP inspection", () => {
-  const steps = [{ id: "reset", label: "Reset", target: "database", destructive: true }];
-  const error = new SqlConfirmRequiredError({
-    message: "Confirm reset",
-    service: "database",
-    steps,
+test("retains confirmation projection when a failure passes MCP inspection", () => {
+  const error = new CommandConfirmationError({
+    reason: "declined",
+    message: "Reset will destroy data in database. Steps: reset database (destructive).",
     remediation: "Use --yes",
   });
   const envelope = Effect.runSync(
@@ -136,11 +134,10 @@ test("retains SQL confirmation projection when a failure passes MCP inspection",
     ),
   );
   expect(envelope.error).toEqual({
-    _tag: "SqlConfirmRequiredError",
-    message: "Confirm reset",
+    _tag: "CommandConfirmationError",
+    reason: "declined",
+    message: "Reset will destroy data in database. Steps: reset database (destructive).",
     remediation: "Use --yes",
-    service: "database",
-    steps,
   });
 });
 

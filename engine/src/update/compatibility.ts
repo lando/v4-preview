@@ -1,5 +1,5 @@
 import { mapFailures } from "@lando/sdk/command-result";
-import { NotImplementedError } from "@lando/sdk/errors";
+import { PluginOperationError } from "@lando/sdk/errors";
 import { Effect, Schema } from "effect";
 import { validatePluginManifest } from "../operations/plugin-install.ts";
 import { inspectInstalledPluginRegistry } from "../plugins/installed-registry.ts";
@@ -59,7 +59,7 @@ export const guardCoreReplacement = <A, E, R>(
     checkCoreReplacement(input).pipe(Effect.andThen(body)),
   ).pipe(
     mapFailures((error) =>
-      error instanceof NotImplementedError
+      error instanceof PluginOperationError
         ? new UpdatePermissionError({ message: error.message, remediation: error.remediation })
         : error,
     ),

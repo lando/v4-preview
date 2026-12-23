@@ -1,0 +1,14 @@
+name: collation-dumps
+services:
+  mysql:
+    type: mysql:8.4
+    creds:
+      database: shop
+  mariadb:
+    type: mariadb:10.11
+    creds:
+      database: shop
+  fresh:
+    type: mariadb:10.11
+    creds:
+      database: shop

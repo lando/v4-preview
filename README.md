@@ -126,6 +126,9 @@ a new one. Include the command, its output, your platform and provider, and
 `lando doctor` results. The [bug report checklist](./docs/alpha-install-and-bug-reports.md#bug-report-checklist)
 lists useful diagnostics. Remove secrets and credentials before sharing logs.
 
+To report a security vulnerability, follow [SECURITY.md](./SECURITY.md) instead
+of opening a public issue.
+
 ## License
 
 The [package metadata](./package.json) declares MIT. Copyright Lando Alliance.

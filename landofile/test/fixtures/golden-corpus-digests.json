@@ -663,8 +663,16 @@
       "digest": "d68f755a2c071a29b065bb988e0771682befd5825eceb4c55c3a2671a98206ae"
     },
     {
+      "fixture": "docs/guides/db-import-export/fixtures/collation-dumps",
+      "digest": "6e804333430d669044aa16369b5afb983d15906c211b83a480887a54d925b0a9"
+    },
+    {
       "fixture": "docs/guides/db-import-export/fixtures/one-db",
       "digest": "5e950dcb15d5873532fb2c02197ca467c762bb6406bf6fe5c4b95e2f6c9101db"
+    },
+    {
+      "fixture": "docs/guides/db-import-export/fixtures/refused-dump",
+      "digest": "d6eba2e5ce47b81059d8593083ab3323dd82149027cf5522c455debb1bcdc80d"
     },
     {
       "fixture": "docs/guides/db-import-export/fixtures/sandbox-dumps",
@@ -1926,7 +1934,7 @@
     },
     {
       "fixture": "docs/guides/router-and-scanner/fixtures/redirects-and-idle-listener",
-      "digest": "2da783eeb2b1d3fa705e0fe6d208f6959afc637fb2cb5674724b08025fa6e5fc"
+      "digest": "a846ea166c474db98ec25e832c9bbca2c558066401bcf06360be052d1dbec3a0"
     },
     {
       "fixture": "docs/guides/router-and-scanner/fixtures/router-and-scanner-disabled",
@@ -2079,6 +2087,10 @@
     {
       "fixture": "docs/guides/service-dns/fixtures/service-dns-demo",
       "digest": "7574562ea800781a5296f60028c9969dd1019e87084feec9eb6df3eab52e534f"
+    },
+    {
+      "fixture": "docs/guides/service-logs/fixtures/added-service-fails",
+      "digest": "c4e2b5f8a2fd4c7c4b0804156b4df9984d4f3480d0a368a0870379ec5bf4c203"
     },
     {
       "fixture": "docs/guides/service-logs/fixtures/declared-source",
@@ -2307,6 +2319,10 @@
       "digest": "e15d891c1699750eda94a57c9f5297346d2c441f9a02d82bfa5c867ec535145d"
     },
     {
+      "fixture": "docs/guides/wait-for-your-app/fixtures/command-exits",
+      "digest": "07547c0c99343ba3bf0b6f67f1f625fde0d50b3badc91b6eb4418f04b6537839"
+    },
+    {
       "fixture": "docs/guides/wait-for-your-app/fixtures/command-form",
       "digest": "ca7c997582afe3aaa2167d678a0180a92416b321273167c8e0ad62b5380f3da4"
     },
@@ -2388,7 +2404,7 @@
     },
     {
       "fixture": "docs/guides/wordpress-multisite/fixtures/wp-network",
-      "digest": "9b28bcec504c195c9e8c25bb79846a817e0c5b8ae5b459fd441bc01976757626"
+      "digest": "5ffe7568c5b20823c448f2894a13d38807d320d2077a96addf379a1af3677f9d"
     },
     {
       "fixture": "docs/guides/wordpress-vite/fixtures/wordpress-vite",

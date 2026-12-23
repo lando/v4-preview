@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 
-import type { PreparedDump } from "./dump-file.ts";
+import type { PreparedDumpFile } from "./dump-file.ts";
 import { isSqliteDatabaseHeader } from "./sqlite-header.ts";
 import {
   type SqliteHelperContext,
@@ -19,7 +19,7 @@ export const prepareSqliteImportPayload = Effect.fn("Sql.prepareSqliteImportPayl
     readonly target: SqlFileTarget;
     readonly helper: SqliteHelperContext;
   },
-  dump: PreparedDump,
+  dump: PreparedDumpFile,
 ) {
   const { sqlite, target, helper } = context;
   const stagedInput = sqliteScratchFile(helper, ".input");

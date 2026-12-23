@@ -25,7 +25,7 @@ const sha256Hex = (data: Uint8Array): string => createHash("sha256").update(data
 const payload = bytes("verified artifact contents");
 const URL_ = "https://artifacts.test/pkg/artifact.bin";
 
-/** Bun 1.4 fetch failures are TypeErrors carrying a socket `code`. */
+/** Bun fetch failures are TypeErrors carrying a socket `code`. */
 const bunError = (code: string, message = `socket failure ${code}`) =>
   Object.assign(new TypeError(message), { code });
 

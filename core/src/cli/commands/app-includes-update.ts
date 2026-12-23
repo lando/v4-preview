@@ -152,7 +152,9 @@ export const renderIncludesUpdateResult = (
 ): string => {
   const counts = { added: 0, updated: 0, unchanged: 0 };
   for (const entry of report.entries) counts[entry.status] += 1;
-  const countParts = [`${counts.added} added`, `${counts.updated} updated`, `${counts.unchanged} unchanged`];
+  const countParts = Object.entries(counts).flatMap(([status, count]) =>
+    count ? [`${count} ${status}`] : [],
+  );
   if (report.removed.length > 0) countParts.push(`${report.removed.length} removed`);
   const diff: UiDiffEntry[] = [
     ...report.entries.map((entry) => ({
@@ -194,7 +196,7 @@ export const renderIncludesUpdateResult = (
         uiDiff(diff, { empty: "No remote includes to lock." }),
       ],
       ...(report.checkMode && report.drift ? { nextSteps: ["lando app:includes:update"] } : {}),
-      footer: countParts.join(", "),
+      ...(countParts.length === 0 ? {} : { footer: countParts.join(", ") }),
     }),
     ctx,
     () => {

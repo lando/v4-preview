@@ -247,6 +247,7 @@ describe("local connection check shape", () => {
         "-u",
         "lando",
         "--skip-ssl-verify-server-cert",
+        "--default-character-set=utf8mb4",
         "--connect-timeout=3",
         "-D",
         "appdb",

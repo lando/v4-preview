@@ -1,6 +1,20 @@
+import type { HostArchitecture, HostPlatform } from "@lando/sdk/schema";
 import type { GuidePlatform } from "../../sdk/src/docs/guide-frontmatter.ts";
 import type { GuideScenarioAst, GuideScenarioNode, GuideVariant } from "./model.ts";
 import { resolveScenario } from "./resolve.ts";
+
+/** The machine scenarios run on. Unlike an authored `GuidePlatform`, it always has an architecture. */
+export interface GuideHost {
+  readonly platform: HostPlatform;
+  readonly arch: HostArchitecture;
+}
+
+const matchingGuidePlatforms = ({ platform, arch }: GuideHost): ReadonlySet<GuidePlatform> =>
+  new Set(
+    (platform === "wsl" ? (["wsl", "linux"] as const) : [platform]).flatMap(
+      (name) => [name, `${name}-${arch}`] as const,
+    ),
+  );
 
 /**
  * The compiler's skip rules for one scenario variant, shared by the generated
@@ -24,20 +38,20 @@ export const scenarioDisposition = (
   guide: GuideScenarioAst,
   scenario: GuideScenarioNode,
   requestedVariant: GuideVariant | undefined,
-  hostPlatform: GuidePlatform,
+  host: GuideHost,
 ): ScenarioDisposition => {
   const resolved = resolveScenario(guide, scenario, requestedVariant);
   const variant = resolved.variant;
   const layer = scenario.layer ?? guide.frontmatter.defaultLayer ?? "scenario";
   const tags = [...new Set([...(variant?.tags ?? guide.frontmatter.tags ?? []), ...(scenario.tags ?? [])])];
   const effectivePlatforms = resolved.platforms;
-  const hostPlatforms = hostPlatform === "wsl" ? ["wsl", "linux"] : [hostPlatform];
+  const hostPlatforms = matchingGuidePlatforms(host);
   const platformMissed =
     effectivePlatforms !== undefined &&
     effectivePlatforms.length > 0 &&
-    !hostPlatforms.some((platform) => effectivePlatforms.some((allowed) => allowed === platform));
+    !effectivePlatforms.some((allowed) => hostPlatforms.has(allowed));
   const platformSkip = platformMissed
-    ? `skipped on ${hostPlatform}: requires platform [${(effectivePlatforms ?? []).join(",")}]`
+    ? `skipped on ${host.platform}-${host.arch}: requires platform [${(effectivePlatforms ?? []).join(",")}]`
     : undefined;
   const skip =
     variant?.skip !== undefined

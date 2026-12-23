@@ -17,8 +17,7 @@ export const spec = {
     compression: {
       type: "string",
       options: ["gzip", "zstd", "none"],
-      default: "gzip",
-      description: "Snapshot compression format.",
+      description: "Store the snapshot as an archive with this compression. Archives use zstd by default.",
     },
   },
   resultSchema: DbCommandResultSchema,

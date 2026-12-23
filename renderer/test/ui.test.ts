@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { displayWidth, stripAnsi } from "@lando/renderer/console-layout";
 import { formatPlainDocument, formatRailDocument } from "@lando/renderer/ui";
 import {
+  type UiTone,
   uiCallout,
   uiCode,
   uiDiff,
@@ -76,7 +77,7 @@ describe("formatRailDocument", () => {
         "├─ mcp",
         "│ ✓ mcp  pass",
         "│",
-        "├─ next",
+        "├─ Next",
         "│ lando restart",
         "╰─ 4 checks · 1 failed · 1 warning",
       ].join("\n"),
@@ -195,7 +196,7 @@ describe("formatRailDocument", () => {
         "│ services:",
         "│   web: {}",
         "│",
-        "├─ next",
+        "├─ Next",
         "│ lando info",
         "╰─ done",
       ].join("\n"),
@@ -425,6 +426,19 @@ describe("formatRailDocument", () => {
     );
     expect(diffCont).not.toContain(AMBER);
     expect(diffCont).toContain(`${ESC}[2m`);
+  });
+
+  test("colors a panel title only when its tone is a verdict", () => {
+    const header = (tone?: UiTone) =>
+      formatRailDocument(uiDocument({ title: "Remotes", ...(tone === undefined ? {} : { tone }) }), {
+        columns: 40,
+      }).split("\n")[0];
+
+    expect(header("info")).toBe(header());
+    expect(header("info")).toBe(`${PINK}╭─${ESC}[0m ${ESC}[1mRemotes${ESC}[0m`);
+    expect(header("ok")).toContain(GREEN);
+    expect(header("warn")).toContain(AMBER);
+    expect(header("error")).toContain(RED);
   });
 
   test("paints opt-in inline code spans across table cells, kv items, and list items", () => {

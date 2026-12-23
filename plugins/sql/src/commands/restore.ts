@@ -6,6 +6,7 @@ import { render } from "./recovery-hint.ts";
 
 export const spec = {
   id: "db:restore",
+  destructive: true,
   namespace: "db",
   bootstrap: "app",
   flags: {

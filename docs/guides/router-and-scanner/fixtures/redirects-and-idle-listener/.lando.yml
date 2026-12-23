@@ -10,3 +10,11 @@ services:
         pathPrefix: /external
   idle:
     type: node:22
+  upgrade:
+    type: node:22
+    command: node redirect.cjs
+    environment:
+      HTTPS_URL: "{{ service.url }}"
+    routes:
+      - hostname: upgrade.scan-verdicts.lndo.site
+        scheme: both

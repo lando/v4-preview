@@ -3,9 +3,12 @@ import { activeRendererMode } from "@lando/engine/runtime/cli-options";
 import { makeSnapshotBoundary } from "@lando/managed-file/snapshot-boundary";
 import { InteractionRequiredError, RecipeMissingAnswerError } from "@lando/sdk/errors";
 import type { PromptBatchOptions, RecipeManifest, RecipePrompt, RecipePromptChoice } from "@lando/sdk/schema";
-import type { ConfigTranslatorShape } from "@lando/sdk/services";
-import { Effect } from "effect";
-import { type InteractionPrompter, makePromiseInteractionPrompter } from "../../interaction/prompter";
+import {
+  type ConfigTranslatorShape,
+  InteractionService,
+  type InteractionServiceShape,
+} from "@lando/sdk/services";
+import { Effect, Option } from "effect";
 import { makeDefaultResolveInteractionDriver, makeInteractionService } from "../../interaction/service";
 import { getInteractionServiceOverride } from "../../interaction/testing-override";
 import { acquireInitRecipe } from "../../recipes/acquire";
@@ -45,32 +48,37 @@ const buildRecipeSelectPrompt = (): RecipePrompt => {
   return { name: RECIPE_SELECT_PROMPT, type: "select", message: "Pick a recipe", choices };
 };
 
-const resolveRecipeSelection = async (
+const resolveRecipeSelection = Effect.fnUntraced(function* (
   options: InitAppOptions,
-  interaction: InteractionPrompter | undefined,
-): Promise<string> => {
+  interaction: InteractionServiceShape | undefined,
+) {
   if (options.recipe !== undefined && options.recipe !== "") return options.recipe;
   if (options.nonInteractive === true || interaction === undefined || options.yes === true) {
     return "empty";
   }
-  const collected = await interaction
-    .promptAll([buildRecipeSelectPrompt()], {
+  const collected = yield* Effect.scoped(
+    interaction.promptAll([buildRecipeSelectPrompt()], {
       cwd: options.cwd,
       mode: "interactive",
-    })
-    .catch((cause: unknown) => {
-      if (!(cause instanceof InteractionRequiredError) || cause.promptName !== RECIPE_SELECT_PROMPT)
-        throw cause;
-      throw new InteractionRequiredError({
-        message: "No recipe was chosen before input ended.",
-        promptName: "recipe",
-        remediation:
-          "Choose a recipe with --recipe <id>. Supply recipe answers via --answer or --answers, or use --yes to accept defaults.",
-      });
-    });
+    }),
+  ).pipe(
+    Effect.catchIf(
+      (cause): cause is InteractionRequiredError =>
+        cause instanceof InteractionRequiredError && cause.promptName === RECIPE_SELECT_PROMPT,
+      () =>
+        Effect.fail(
+          new InteractionRequiredError({
+            message: "No recipe was chosen before input ended.",
+            promptName: "recipe",
+            remediation:
+              "Choose a recipe with --recipe <id>. Supply recipe answers via --answer or --answers, or use --yes to accept defaults.",
+          }),
+        ),
+    ),
+  );
   const picked = collected[RECIPE_SELECT_PROMPT];
   return typeof picked === "string" ? picked : (sortedRecipeCatalog()[0]?.id ?? "empty");
-};
+});
 
 export const stripSecretInitAnswers = (
   prompts: ReadonlyArray<RecipePrompt>,
@@ -82,31 +90,42 @@ export const stripSecretInitAnswers = (
   return Object.fromEntries(Object.entries(answers).filter(([name]) => !secretNames.has(name)));
 };
 
-const composeAnswers = async (
+const composeAnswers = Effect.fnUntraced(function* (
   options: InitAppOptions,
   prompts: readonly RecipePrompt[],
-): Promise<Record<string, string>> => {
+) {
   const fileAnswers =
-    options.answersFile === undefined ? {} : await readAnswersFile(resolve(options.cwd, options.answersFile));
-  validateInitSecretReferences(prompts, fileAnswers);
-  validateInitSecretReferences(prompts, options.answers ?? {});
+    options.answersFile === undefined
+      ? {}
+      : yield* Effect.tryPromise({
+          try: () => readAnswersFile(resolve(options.cwd, options.answersFile!)),
+          catch: (cause) => cause,
+        });
+  yield* Effect.try({
+    try: () => {
+      validateInitSecretReferences(prompts, fileAnswers);
+      validateInitSecretReferences(prompts, options.answers ?? {});
+    },
+    catch: (cause) => cause,
+  });
   const out: Record<string, string> = { ...fileAnswers, ...(options.answers ?? {}) };
   if (options.name !== undefined && options.name.trim() !== "") {
     out[APP_NAME_PROMPT] = options.name.trim();
   }
   return out;
-};
+});
 
-// Standalone callers still route through the single InteractionService chokepoint.
-const defaultInitPrompter = (signal?: AbortSignal): InteractionPrompter =>
-  makePromiseInteractionPrompter(
+const resolveInitInteraction = Effect.fnUntraced(function* () {
+  const ambient = yield* Effect.serviceOption(InteractionService);
+  if (Option.isSome(ambient)) return ambient.value;
+  return (
     getInteractionServiceOverride() ??
-      makeInteractionService({
-        resolveDriver:
-          activeRendererMode() === "lando" ? makeDefaultResolveInteractionDriver() : async () => undefined,
-      }),
-    signal,
+    makeInteractionService({
+      resolveDriver:
+        activeRendererMode() === "lando" ? makeDefaultResolveInteractionDriver() : async () => undefined,
+    })
   );
+});
 
 type InternalPromptBatchOptions = PromptBatchOptions & {
   readonly chrome?: ReturnType<typeof chromeForInitNamePrompt>;
@@ -114,31 +133,35 @@ type InternalPromptBatchOptions = PromptBatchOptions & {
   readonly phpComposerCompat?: boolean;
 };
 
-export const prepareInitApp = async (
-  options: InitAppOptions & { readonly userDataRoot?: string },
-): Promise<{
+export interface PreparedInitApp {
   readonly prepared: PreparedRecipeInit;
   readonly directory: string;
   readonly publicAnswers: PromptAnswers;
   readonly appName: string;
   readonly manifest: RecipeManifest;
-  readonly interaction: InteractionPrompter;
   readonly reviewEligible: boolean;
-}> => {
+}
+
+export const prepareInitApp = Effect.fn("InitApp.prepare")(function* (
+  options: InitAppOptions & { readonly userDataRoot?: string },
+): Effect.fn.Return<PreparedInitApp, unknown> {
   const { cwd } = options;
-  const prompter = options.interaction ?? defaultInitPrompter(options.signal);
-  const interactivePrompter = options.nonInteractive === true ? undefined : prompter;
-  const sourceOptions = parseInitSourceFlags(options);
+  const interaction = yield* resolveInitInteraction();
+  const interactiveInteraction = options.nonInteractive === true ? undefined : interaction;
+  const sourceOptions = yield* Effect.try({
+    try: () => parseInitSourceFlags(options),
+    catch: (cause) => cause,
+  });
   const recipeRef =
     sourceOptions.url ??
     sourceOptions.package ??
     sourceOptions.id ??
-    (await resolveRecipeSelection(options, interactivePrompter));
-  const { resolution, questionnaire: manifest } = await acquireInitRecipe(
+    (yield* resolveRecipeSelection(options, interactiveInteraction));
+  const { resolution, questionnaire: manifest } = yield* acquireInitRecipe(
     options,
     sourceOptions,
     recipeRef,
-    interactivePrompter,
+    interactiveInteraction,
   );
   const directory = resolveInitDestination({
     cwd,
@@ -158,8 +181,16 @@ export const prepareInitApp = async (
     ],
     options.destination ?? cwd,
   );
-  const presetAnswers = await composeAnswers(options, prompts);
-  typedInitAnswers(manifest.snapshot.optionTypes, stripSecretInitAnswers(prompts, presetAnswers), prompts);
+  const presetAnswers = yield* composeAnswers(options, prompts);
+  yield* Effect.try({
+    try: () =>
+      typedInitAnswers(
+        manifest.snapshot.optionTypes,
+        stripSecretInitAnswers(prompts, presetAnswers),
+        prompts,
+      ),
+    catch: (cause) => cause,
+  });
   const reviewEligible =
     options.yes !== true &&
     options.nonInteractive !== true &&
@@ -174,27 +205,32 @@ export const prepareInitApp = async (
     header: manifest.title,
     phpComposerCompat: true,
   } satisfies InternalPromptBatchOptions;
-  const prompted = await prompter.promptAll(prompts, promptOptions);
-  options.signal?.throwIfAborted();
+  const prompted = yield* Effect.scoped(interaction.promptAll(prompts, promptOptions));
   const collected = { ...presetAnswers, ...prompted };
-  validateInitSecretReferences(prompts, collected);
-  const { compileResolvedRecipe } = await import("../../recipes/compiled-source");
-  const compiled = await Effect.runPromise(
-    compileResolvedRecipe(resolution),
-    options.signal === undefined ? undefined : { signal: options.signal },
-  );
-  const encoder = await loadRecipeEncoder();
+  yield* Effect.try({
+    try: () => validateInitSecretReferences(prompts, collected),
+    catch: (cause) => cause,
+  });
+  const { compileResolvedRecipe } = yield* Effect.promise(() => import("../../recipes/compiled-source"));
+  const compiled = yield* compileResolvedRecipe(resolution);
+  const encoder = yield* Effect.promise(() => loadRecipeEncoder());
 
   // Prompt collection validates declared prompts. Preserve additional explicit
   // options for decomposers, which own their recipe-specific option contract.
-  const publicAnswers = typedInitAnswers(
-    compiled.snapshot.optionTypes,
-    stripSecretInitAnswers(prompts, collected),
-    prompts,
-  );
+  const publicAnswers = yield* Effect.try({
+    try: () =>
+      typedInitAnswers(compiled.snapshot.optionTypes, stripSecretInitAnswers(prompts, collected), prompts),
+    catch: (cause) => cause,
+  });
   const appName = collected[APP_NAME_PROMPT];
   if (typeof appName !== "string" || appName === "") {
-    throw new Error(`Recipe "${recipeRef}" requires a text answer for prompt 'name'.`);
+    return yield* Effect.fail(
+      new RecipeMissingAnswerError({
+        promptName: APP_NAME_PROMPT,
+        message: `Recipe "${recipeRef}" requires a text answer for prompt 'name'.`,
+        remediation: "Pass --name <app-name> or answer the 'name' prompt.",
+      }),
+    );
   }
   const secretAnswers = Object.fromEntries(
     prompts
@@ -210,35 +246,31 @@ export const prepareInitApp = async (
       journalRoot: () => userDataRoot,
       privateFileAccess: options.privateFileAccess,
     });
-    await Effect.runPromise(
-      boundary.ensureConsistent(directory),
-      options.signal === undefined ? undefined : { signal: options.signal },
+    yield* boundary.ensureConsistent(directory);
+  }
+  const prepared = yield* prepareRecipeInit({
+    compiled,
+    appRoot: directory,
+    appName,
+    answers: publicAnswers,
+    secretAnswers,
+    encoder,
+  });
+  if (prepared.status === "requires-input") {
+    return yield* Effect.fail(
+      new RecipeMissingAnswerError({
+        promptName: prepared.missing[0] ?? "",
+        message: "Recipe initialization requires additional answers.",
+        remediation: "Supply the missing declared options using --answer name=value.",
+      }),
     );
   }
-  const prepared = await Effect.runPromise(
-    prepareRecipeInit({
-      compiled,
-      appRoot: directory,
-      appName,
-      answers: publicAnswers,
-      secretAnswers,
-      encoder,
-    }),
-    options.signal === undefined ? undefined : { signal: options.signal },
-  );
-  if (prepared.status === "requires-input")
-    throw new RecipeMissingAnswerError({
-      promptName: prepared.missing[0] ?? "",
-      message: "Recipe initialization requires additional answers.",
-      remediation: "Supply the missing declared options using --answer name=value.",
-    });
   return {
     prepared,
     directory,
     publicAnswers: { ...publicAnswers, ...prepared.answers },
     appName,
     manifest: compiled.manifest,
-    interaction: prompter,
     reviewEligible,
   };
-};
+});

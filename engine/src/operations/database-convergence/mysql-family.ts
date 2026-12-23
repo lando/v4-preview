@@ -52,6 +52,7 @@ const clientArgv = (context: MysqlContext, args: readonly string[]): ReadonlyArr
     "--skip-column-names",
     "--connect-timeout=2",
     "--binary-mode",
+    ...DATABASE_FAMILY_LOCAL_CLIENT_ARGS[context.family],
     ...args,
   ]);
 
@@ -68,15 +69,7 @@ const tcpRequest = (
   context: MysqlContext,
   options: { readonly user: string; readonly password: string; readonly host: string; readonly sql: string },
 ): ClientRequest => ({
-  argv: clientArgv(context, [
-    "-h",
-    options.host,
-    "-P",
-    String(context.port),
-    "-u",
-    options.user,
-    ...DATABASE_FAMILY_LOCAL_CLIENT_ARGS[context.family],
-  ]),
+  argv: clientArgv(context, ["-h", options.host, "-P", String(context.port), "-u", options.user]),
   env: { MYSQL_PWD: options.password },
   stdin: withSqlMode(options.sql),
 });

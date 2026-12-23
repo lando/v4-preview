@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { sqliteSnapshotStore } from "@lando/data-mover/snapshot-paths";
 
 import {
   AbsolutePath,
@@ -15,7 +16,6 @@ import {
 import { DateTime, Effect } from "effect";
 
 import type { SqlCommandDeps } from "../src/command-types.ts";
-import { sqliteSnapshotStore } from "../src/sqlite-path.ts";
 import { sqlitePruneSelection } from "../src/sqlite-retention.ts";
 import type { SqliteSnapshotDeps } from "../src/sqlite-snapshot.ts";
 import { cleanupSqlTestDeps, makeSqlTestDeps } from "./support/fakes.ts";

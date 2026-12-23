@@ -274,7 +274,7 @@ test("last removal removes its owner tree and listing never recreates it", () =>
 test("concurrent removals acquire the artifact only once", () =>
   withCatalog(async (f) => {
     // Given one durable snapshot and two simultaneous removers.
-    const handle = await runScoped(f.mover().snapshot(store));
+    const handle = await runScoped(f.mover().snapshot(store, { volumeSnapshot: "native" }));
     // When both remove using the same owner-bound address.
     const results = await run(
       Effect.all(

@@ -1,5 +1,10 @@
 import * as BunProcessRunner from "@lando/engine/services/process-runner";
-import { ProcessRunner, StateStore } from "@lando/sdk/services";
+import {
+  InteractionService,
+  type InteractionServiceShape,
+  ProcessRunner,
+  StateStore,
+} from "@lando/sdk/services";
 import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect } from "effect";
@@ -34,7 +39,10 @@ export const ownerOnlyFileAccess: PrivateFileAccess = PrivateFileAccessService.o
 type TestInitOptions<Omitted extends keyof InitAppOptions = never> = Omit<
   InitAppOptions,
   Omitted | "recipeTsConsent"
-> & { readonly recipeTsConsent?: RecipeTsConsent };
+> & {
+  readonly recipeTsConsent?: RecipeTsConsent;
+  readonly interaction?: InteractionServiceShape;
+};
 
 const withTestConsent = <Options extends { readonly recipeTsConsent?: RecipeTsConsent }>(
   options: Options,
@@ -43,24 +51,37 @@ const withTestConsent = <Options extends { readonly recipeTsConsent?: RecipeTsCo
   recipeTsConsent: options.recipeTsConsent ?? recipeTsConsent.refuse("caller-not-authorized"),
 });
 
+const withOptionalInteraction = <A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+  interaction: InteractionServiceShape | undefined,
+): Effect.Effect<A, E, R> =>
+  interaction === undefined ? effect : effect.pipe(Effect.provideService(InteractionService, interaction));
+
 export const initAppWithOwnerOnlyFileAccess = (
   options: TestInitOptions<"privateFileAccess">,
   runner = Effect.runSync(ProcessRunner.pipe(Effect.provide(BunProcessRunner.layer))),
-): Promise<InitAppResult> =>
-  Effect.runPromise(
-    initApp({ ...withTestConsent(options), privateFileAccess: ownerOnlyFileAccess }).pipe(
+): Promise<InitAppResult> => {
+  const { interaction, ...initOptions } = options;
+  return Effect.runPromise(
+    withOptionalInteraction(
+      initApp({ ...withTestConsent(initOptions), privateFileAccess: ownerOnlyFileAccess }),
+      interaction,
+    ).pipe(
       Effect.provideService(ProcessRunner, runner),
       Effect.provideService(StateStore, makeTestStateStore().service),
     ),
   );
+};
 
-export const initAppWithProcessRunner = (options: TestInitOptions): Promise<InitAppResult> =>
-  Effect.runPromise(
-    initApp(withTestConsent(options)).pipe(
+export const initAppWithProcessRunner = (options: TestInitOptions): Promise<InitAppResult> => {
+  const { interaction, ...initOptions } = options;
+  return Effect.runPromise(
+    withOptionalInteraction(initApp(withTestConsent(initOptions)), interaction).pipe(
       Effect.provide(BunProcessRunner.layer),
       Effect.provideService(StateStore, makeTestStateStore().service),
     ),
   );
+};
 
 export const appConfigMigrateWithOwnerOnlyFileAccess = (options: AppConfigMigrateOptions = {}) =>
   appConfigMigrate({ ...options, privateFileAccess: ownerOnlyFileAccess });

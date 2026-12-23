@@ -6,11 +6,14 @@ import {
   databaseJourneyTimeout,
   databaseTransferFixture,
   mssqlTransferLandofile,
+  mssqlUnsupported,
 } from "./database-transfer-fixture.ts";
 import { liveEnabled } from "./scanner-live-fixture.ts";
 
+if (mssqlUnsupported !== undefined) console.log("MSSQL_TRANSFER_SKIP", mssqlUnsupported);
+
 for (const version of ["2019", "2022"] as const) {
-  test.skipIf(!liveEnabled)(
+  test.skipIf(!liveEnabled || mssqlUnsupported !== undefined)(
     `MSSQL ${version} canonical consumer credentials survive backup restore and warm startup`,
     async () => {
       const fixture = await databaseTransferFixture(`mssql-${version}-roundtrip`);

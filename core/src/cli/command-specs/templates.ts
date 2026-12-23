@@ -13,6 +13,7 @@ import { Effect, Predicate, Schema } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { TEMPLATE_MCP_META, builtInMeta } from "../built-in-command-meta";
 import { renderCreateResult, renderTemplateDescription } from "../commands/create";
+import { countFooter } from "../commands/panel-counts";
 import { isMachineResultFormat } from "../format-flags";
 import type { LandoCommandSpec } from "../spec/command-spec";
 import { commandResultFormat, specArgsOf, specFlagsOf, stringFlag } from "../spec/input-coercion";
@@ -126,7 +127,7 @@ export const listSpec: LandoCommandSpec<typeof List.Type> = {
             { empty: "No templates available." },
           ),
         ],
-        footer: `${templates.length} ${templates.length === 1 ? "template" : "templates"}`,
+        ...countFooter(templates.length, "template"),
       }),
       () => templates.map(({ id, title }) => escapeDiagnosticText(`${id}  ${title}`)).join("\n"),
     ),

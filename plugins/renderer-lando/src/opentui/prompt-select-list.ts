@@ -136,10 +136,12 @@ export const addSelectList = <R extends RendererLike>(
     const issueRows = issueChromeRows(request, panelCols() - SELECT_PREVIEW_LAYOUT.INNER_PAD);
     const outerRows = extraChromeRows();
     const compact =
-      issueRows > 0 && renderer.height < SELECT_PREVIEW_LAYOUT.CHROME_ROWS + issueRows + outerRows + 2;
-    // Three panel children normally have two gap rows. Reclaim them before
-    // sacrificing validation, filter feedback, or the last two choice rows.
-    const budgetedIssueRows = compact ? issueRows - 2 : issueRows;
+      (issueRows > 0 || outerRows > 0) &&
+      renderer.height < SELECT_PREVIEW_LAYOUT.CHROME_ROWS + issueRows + outerRows + 2;
+    // Panel children normally carry gap rows between them. Reclaim those gaps before
+    // sacrificing validation, prompt body, filter feedback, or the last two choice rows.
+    const reclaimedGapRows = compact ? (issueRows > 0 ? 2 : 1) : 0;
+    const budgetedIssueRows = issueRows - reclaimedGapRows;
     panel.gap = compact ? 0 : 1;
     layout = resolveLayout(budgetedIssueRows);
     panel.width = panelCols();

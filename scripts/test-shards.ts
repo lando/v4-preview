@@ -8,10 +8,11 @@
  *
  * The ownership inventory supplies the same unit file set to local and CI runs.
  */
-import { resolve } from "node:path";
+import { mkdtemp, rm } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { withLiveTestAdmission } from "./test-live-environment.ts";
 import { collectTestInventory, isUnitTest } from "./test-ownership.ts";
-import { withRunnerOwnedTestRoots } from "./test-preload-roots.ts";
+import { testTempDirectory, withRunnerOwnedTestRoots } from "./test-preload-roots.ts";
 import { testResultsFlags } from "./test-results.ts";
 import { UNIT_SHARD_COUNT } from "./test-selections.ts";
 import { TEST_TIMINGS_FILE, parseTestTimings, planTimedShards } from "./test-timing-data.ts";
@@ -25,19 +26,6 @@ export const unitShardCommands = (): ReadonlyArray<string> =>
     (_, index) => `bun run test:unit:shard ${index + 1}/${UNIT_SHARD_COUNT}`,
   );
 
-/**
- * `--parallel` implies `--isolate` unless `--no-isolate`. This suite shares
- * bunfig.toml preload and Effect layers. Bun 1.4 `--parallel --no-isolate`
- * was tried on shard 1/3 (2026-08-21) and rejected: compiled-binary tests
- * flake when workers share the same outfile. Attempt 1 failed
- * `bug-report` compiled $bunfs smoke and the compiled Linux x64 version/help
- * fast path. Attempt 2 failed compiled app-command aliases and
- * `apps:list --path` on the compiled binary. Serial shard 1 passed
- * (2828 pass / 0 fail).
- */
-// CI matrix runners can spend more than Bun's default 5s in a subprocess-based test.
-export const SHARD_RUNTIME_FLAGS: ReadonlyArray<string> = ["--timeout=20000"];
-
 export const isShardedUnitTest = isUnitTest;
 
 export const collectShardedTestFiles = async (root: string = REPO_ROOT): Promise<ReadonlyArray<string>> =>
@@ -45,74 +33,72 @@ export const collectShardedTestFiles = async (root: string = REPO_ROOT): Promise
     .filter((entry) => entry.owners.includes("unit"))
     .map((entry) => entry.path);
 
-export const localUnitTestCommand = (
-  files: readonly string[],
-  timingsPath?: string,
-  resultsFlags: readonly string[] = [],
-): readonly string[] => [
-  process.execPath,
-  "--no-orphans",
-  "test",
-  ...SHARD_RUNTIME_FLAGS,
-  ...(timingsPath === undefined ? [] : [`--timings=${timingsPath}`, "--update-timings"]),
-  ...resultsFlags,
-  ...files.map((path) => `./${path}`),
-];
-
-// CreateProcessW accepts at most 32,767 UTF-16 code units. Reserve room
-// for quoting and the executable; the current unit file set already exceeds it.
-// A Windows run splits into batches; each writes its own report, `unit.xml`, `unit.2.xml`, ...
-export const localUnitTestCommands = (
-  files: readonly string[],
-  platform: string = process.platform,
-  resultsOwner?: string,
-): readonly (readonly string[])[] => {
-  if (files.length === 0) throw new Error("local unit selection resolved to zero test files");
-  const batches: string[][] = [];
-  let batch: string[] = [];
-  const cost = (args: readonly string[]): number => args.reduce((size, arg) => size + arg.length * 2 + 3, 1);
-  const limit = 16_000;
-  for (const file of platform === "win32" ? files : []) {
-    if (cost(localUnitTestCommand([...batch, file])) > limit) {
-      if (cost(localUnitTestCommand([file])) > limit)
-        throw new Error(`test path exceeds Windows command budget: ${file}`);
-      batches.push(batch);
-      batch = [];
-    }
-    batch.push(file);
-  }
-  batches.push(platform === "win32" ? batch : [...files]);
-  return batches.map((files, index) =>
-    localUnitTestCommand(
-      files,
-      undefined,
-      resultsOwner === undefined
-        ? []
-        : testResultsFlags(index === 0 ? resultsOwner : `${resultsOwner}.${index + 1}`),
-    ),
-  );
-};
-
-export const runLocalUnitTests = async (
-  files: readonly string[],
-  run: (command: readonly string[]) => Promise<number>,
-  platform: string = process.platform,
-  resultsOwner?: string,
+export const spawnWithSignals = async (
+  command: readonly string[],
+  env: NodeJS.ProcessEnv,
+  cwd: string,
 ): Promise<number> => {
-  let result = 0;
-  for (const command of localUnitTestCommands(files, platform, resultsOwner)) {
-    const code = await run(command);
-    if (result === 0) result = code;
+  const child = Bun.spawn([...command], { cwd, env, stdout: "inherit", stderr: "inherit" });
+  const cancel = (): void => child.kill();
+  process.once("SIGINT", cancel);
+  process.once("SIGTERM", cancel);
+  try {
+    return await child.exited;
+  } finally {
+    process.off("SIGINT", cancel);
+    process.off("SIGTERM", cancel);
   }
-  return result;
 };
 
-/** Each command gets its own runner-owned roots, removed once its child exits. */
-export const runUnitTestCommand = (command: readonly string[], cwd: string = REPO_ROOT): Promise<number> =>
-  withRunnerOwnedTestRoots(
-    { env: withLiveTestAdmission(process.env, false), live: false },
-    (env) => Bun.spawn([...command], { cwd, env, stdout: "inherit", stderr: "inherit" }).exited,
+/** The list and runner-owned roots both live until Bun exits. */
+export const runUnitTestFiles = async (
+  files: readonly string[],
+  {
+    cwd = REPO_ROOT,
+    env = process.env,
+    timingsPath,
+    resultsOwner,
+  }: {
+    readonly cwd?: string;
+    readonly env?: NodeJS.ProcessEnv;
+    readonly timingsPath?: string | undefined;
+    readonly resultsOwner?: string;
+  } = {},
+): Promise<number> => {
+  if (files.length === 0) throw new Error("unit selection resolved to zero test files");
+  const multiline = files.find((path) => /[\r\n]/u.test(path));
+  if (multiline !== undefined)
+    throw new Error(`test path contains a line break: ${JSON.stringify(multiline)}`);
+  // Bun can silently skip a missing path, including one removed after collection.
+  const exists = await Promise.all(files.map((path) => Bun.file(resolve(cwd, path)).exists()));
+  const missing = files[exists.indexOf(false)];
+  if (missing !== undefined) throw new Error(`selected test file is missing: ${missing}`);
+
+  return withRunnerOwnedTestRoots(
+    { env: withLiveTestAdmission(env, false), live: false },
+    async (runnerEnv) => {
+      const directory = await mkdtemp(resolve(testTempDirectory(runnerEnv), "lando-unit-test-files-"));
+      try {
+        const list = join(directory, "files.txt");
+        await Bun.write(list, `${files.map((path) => `./${path}`).join("\n")}\n`);
+        // Stay serial: Bun 1.4 shard trials with --parallel --no-isolate raced on compiled outfiles.
+        const command = [
+          process.execPath,
+          "--no-orphans",
+          "test",
+          // CI matrix runners can spend more than Bun's default 5s in a subprocess-based test.
+          "--timeout=20000",
+          `--files-from=${list}`,
+          ...(timingsPath === undefined ? [] : [`--timings=${timingsPath}`, "--update-timings"]),
+          ...(resultsOwner === undefined ? [] : testResultsFlags(resultsOwner, env)),
+        ];
+        return await spawnWithSignals(command, runnerEnv, cwd);
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
+    },
   );
+};
 
 const parseShardSpec = (spec: string): { readonly index: number; readonly count: number } => {
   const match = /^([1-9]\d*)\/([1-9]\d*)$/.exec(spec);
@@ -150,14 +136,13 @@ const runShard = async (spec: string): Promise<void> => {
   const revision = process.env.GITHUB_SHA;
   if (process.platform === "linux" && path && revision) {
     process.exitCode = await runMeasuredUnitShard(
-      (timingsPath) =>
-        runUnitTestCommand(localUnitTestCommand(selected, timingsPath, testResultsFlags("unit"))),
+      (timingsPath) => runUnitTestFiles(selected, { timingsPath, resultsOwner: "unit" }),
       baseline,
       { path, revision, runner: process.env.RUNNER_NAME ?? "unknown" },
     );
     return;
   }
-  process.exitCode = await runLocalUnitTests(selected, runUnitTestCommand, process.platform, "unit");
+  process.exitCode = await runUnitTestFiles(selected, { resultsOwner: "unit" });
 };
 
 const main = async (): Promise<void> => {
@@ -170,7 +155,7 @@ const main = async (): Promise<void> => {
       for (const file of files) console.log(file);
       return;
     }
-    process.exitCode = await runLocalUnitTests(files, runUnitTestCommand, process.platform, "unit");
+    process.exitCode = await runUnitTestFiles(files, { resultsOwner: "unit" });
     return;
   }
   if (args[0] === "--run") {

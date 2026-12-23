@@ -6,6 +6,7 @@ import { TELEMETRY_EVENTS, type TelemetryEventScope } from "@lando/telemetry/inv
 
 const repoRoot = resolve(import.meta.dirname, "..", "..");
 const docPath = resolve(repoRoot, "docs/telemetry/events.md");
+const retentionDocPath = resolve(repoRoot, "docs/telemetry/retention.md");
 
 interface ParsedField {
   readonly name: string;
@@ -134,5 +135,12 @@ describe("telemetry inventory doc consistency", () => {
   test("states that no always-on runtime health events are recorded", async () => {
     const markdown = await readFile(docPath, "utf8");
     expect(markdown).toMatch(/always-on runtime health/i);
+  });
+
+  test("retention policy lists every inventory event under What is retained", async () => {
+    const markdown = await readFile(retentionDocPath, "utf8");
+    const section = markdown.match(/## What is retained\n([\s\S]*?)(?:\n## |$)/)?.[1];
+    expect(section, "retention.md must contain a 'What is retained' section").toBeDefined();
+    expect([...backtickTokens(section ?? "")].sort()).toEqual(Object.keys(TELEMETRY_EVENTS).sort());
   });
 });

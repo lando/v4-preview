@@ -116,9 +116,23 @@ describe("redactTelemetryData", () => {
     ).toEqual({ sourceKind: "bundled", stepKinds: ["files", "lando"], outcome: "success" });
     expect(
       redactTelemetryData("template-completion", {
+        sourceKind: "bundled",
+        stepKinds: ["files", "lando"],
+        outcome: "success",
+        templateId: "rails",
+      }),
+    ).toEqual({
+      sourceKind: "bundled",
+      stepKinds: ["files", "lando"],
+      outcome: "success",
+      templateId: "rails",
+    });
+    expect(
+      redactTelemetryData("template-completion", {
         sourceKind: "local",
         stepKinds: "files",
         outcome: "success",
+        templateId: "rails",
       }),
     ).toEqual({ sourceKind: "local", outcome: "success" });
   });

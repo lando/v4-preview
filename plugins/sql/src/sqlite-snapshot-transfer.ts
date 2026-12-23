@@ -1,11 +1,11 @@
 import { snapshotArchivePath } from "@lando/data-mover/snapshot-paths";
 import { mapFailures } from "@lando/sdk/command-result";
-import { SqlRecoveryUnavailableError } from "@lando/sdk/errors";
-import type { SnapshotInfo } from "@lando/sdk/schema";
+import { DataTransferError, SqlRecoveryUnavailableError } from "@lando/sdk/errors";
+import type { ArchiveFormat, SnapshotInfo } from "@lando/sdk/schema";
 import { persistVerifiedStream } from "@lando/sdk/verified-stream";
 import { Effect, Stream } from "effect";
 
-import { unpackSqliteTarFile } from "./sqlite-archive.ts";
+import { isSqliteArchiveFormat, unpackSqliteTarFile } from "./sqlite-archive.ts";
 import { type SqliteSnapshotDeps, sqliteSnapshotCatalogFailure } from "./sqlite-snapshot.ts";
 
 export const stageVerifiedSqliteImport = (
@@ -34,36 +34,37 @@ export const stageVerifiedSqliteImport = (
   );
 
 export const extractSqliteSnapshotArchiveToFile = (
-  archivePath: string,
+  archive: { readonly path: string; readonly format: ArchiveFormat },
   destPath: string,
   service: string,
 ): Effect.Effect<void, SqlRecoveryUnavailableError> =>
-  Effect.tryPromise({
-    try: async () => {
-      const ok = await unpackSqliteTarFile(archivePath, destPath);
-      if (!ok) throw new Error("The archive is missing a SQLite payload.");
-    },
-    catch: (cause) =>
-      new SqlRecoveryUnavailableError({
-        message: `Snapshot archive for ${service} is not a SQLite database tar.`,
-        service,
-        reason: String(cause),
-        remediation: "Use a matching SQLite snapshot created by lando db:snapshot.",
-      }),
-  });
+  unpackSqliteTarFile(archive.path, destPath, archive.format).pipe(
+    mapFailures((cause) =>
+      cause instanceof DataTransferError
+        ? sqliteSnapshotCatalogFailure(service, `Cannot extract the SQLite snapshot for ${service}.`, cause)
+        : new SqlRecoveryUnavailableError({
+            message: `Snapshot archive for ${service} is not a complete SQLite database archive.`,
+            service,
+            reason: String(cause),
+            remediation: "Use a matching SQLite snapshot created by lando db:snapshot.",
+          }),
+    ),
+  );
 
+/** Copies the stored archive once its recorded digest and size match, and reports its format. */
 export const copySqliteSnapshotArchive = (
   deps: Pick<SqliteSnapshotDeps, "paths">,
   info: SnapshotInfo,
   destPath: string,
   service: string,
-): Effect.Effect<void, SqlRecoveryUnavailableError> => {
-  if (info.format !== "tar" || !/^[a-zA-Z0-9_-]+$/u.test(info.id)) {
+): Effect.Effect<ArchiveFormat, SqlRecoveryUnavailableError> => {
+  const { format } = info;
+  if (!isSqliteArchiveFormat(format) || !/^[a-zA-Z0-9_-]+$/u.test(info.id)) {
     return Effect.fail(
       sqliteSnapshotCatalogFailure(
         service,
         "Cannot read the SQLite snapshot archive.",
-        "Expected tar format and a snapshot ID without path separators.",
+        "Expected a tar, tar.gz, or tar.zst archive and a snapshot ID without path separators.",
       ),
     );
   }
@@ -80,6 +81,7 @@ export const copySqliteSnapshotArchive = (
         expectedSizeBytes: info.sizeBytes,
         mode: 0o600,
       });
+      return format;
     }).pipe(
       mapFailures((cause) =>
         sqliteSnapshotCatalogFailure(service, "Cannot read a verified SQLite snapshot archive.", cause),

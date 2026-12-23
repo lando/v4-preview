@@ -195,7 +195,10 @@ export const ServiceInfo = Schema.Struct({
   app: Schema.String.annotate({ description: "Application identifier." }),
   service: Schema.String.annotate({ description: "Service name within the application." }),
   api: Schema.Literal(4).annotate({ description: "Lando service API version." }),
-  type: Schema.String.annotate({ description: "Service type identifier." }),
+  type: Schema.String.annotate({
+    description:
+      "Service type identifier, or `unknown` for a container whose service no recorded start or current configuration describes.",
+  }),
   provider: Schema.String.annotate({ description: "Container runtime provider identifier." }),
   primary: Schema.Boolean.annotate({ description: "Whether this service is the app's primary service." }),
   status: ServiceState.annotate({ description: "Latest observed or supervised service state." }),
@@ -269,6 +272,14 @@ export const ServiceInfo = Schema.Struct({
   stop: Schema.optionalKey(ServiceStopObservation).annotate({
     description:
       "Stop signal and grace period the service container was created with, as the runtime reports them. Absent when the service has no container or the runtime reported neither; a Landofile change shows here only after the container is recreated.",
+  }),
+  exitCode: Schema.optionalKey(Schema.Int).annotate({
+    description:
+      "Code the service container's command exited with, from the same container inspection. Present only when that container has exited and the runtime reported a code. It is the raw code: a stop with SIGTERM usually reports 143 and a kill after the grace period 137.",
+  }),
+  oomKilled: Schema.optionalKey(Schema.Literal(true)).annotate({
+    description:
+      "The runtime reported that the exited container ran out of memory, from the same container inspection. Absent otherwise.",
   }),
   restartCount: Schema.optionalKey(
     Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),

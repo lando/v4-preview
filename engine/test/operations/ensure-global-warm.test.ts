@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
-import { GlobalAppError, appliedStateVersionError } from "@lando/sdk/errors";
+import { GlobalAppError, ServiceStartError, appliedStateVersionError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
@@ -107,6 +107,7 @@ test.each(["running", "exited"] as const)(
         health: _health,
         healthCheckedAt: _healthCheckedAt,
         exitCode: _exitCode,
+        oomKilled: _oomKilled,
         parked: _parked,
         ...identity
       } = sibling;
@@ -185,7 +186,7 @@ const makeFixture = async (directory: string) => {
   const runtimes = new Map<string, ServiceRuntimeInfo>();
   const removed: string[] = [];
   let onEvent: ((event: LandoEvent) => Effect.Effect<void>) | undefined;
-  let onApply: ((plan: AppPlan) => Effect.Effect<void>) | undefined;
+  let onApply: ((plan: AppPlan) => Effect.Effect<void, ServiceStartError>) | undefined;
   let applied: AppliedAppPlan | undefined;
   let capabilities = TestRuntimeProvider.capabilities;
   let catalog: ReadonlyArray<PluginManifest> = [];
@@ -928,6 +929,37 @@ test("late environment-session policy changes are verified before global provide
     expect(f.calls.apply).toBe(0);
     if (inspectReservations === undefined) throw new Error("expected captured activation scope");
     expect(await Effect.runPromise(inspectReservations)).toEqual([]);
+  });
+});
+
+test("a global service whose command stops during apply is reported with the global app's own commands", async () => {
+  await withFixture(async (f) => {
+    f.onApply(() =>
+      Effect.fail(
+        new ServiceStartError({
+          providerId: "lando",
+          operation: "bringUp.start",
+          service: "app",
+          message: "container did not reach running state",
+          details: { startFailure: { status: "exited", exitCode: 4 } },
+          remediation: "Check the container.",
+        }),
+      ),
+    );
+    const result = await Effect.runPromise(
+      ensureGlobalServicesRunning({ services: ["app"] }).pipe(Effect.provide(f.layer), Effect.result),
+    );
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        _tag: "ServiceNotReadyError",
+        app: "global",
+        exitCode: 4,
+        message: "Service app stopped: its command exited with code 4.",
+        remediation:
+          "Run `lando global:logs -s app` to diagnose the service and fix it. Then retry `lando global:start`.",
+      },
+    });
   });
 });
 

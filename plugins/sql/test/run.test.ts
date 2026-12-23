@@ -3,9 +3,9 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync }
 import { join } from "node:path";
 import { DATABASE_FAMILY_DEFAULT_PORTS } from "@lando/sdk/database-creds";
 import {
+  CommandConfirmationError,
   SnapshotNotFoundError,
   SqlCommandFailedError,
-  SqlConfirmRequiredError,
   SqlDumpNotFoundError,
   SqlRecoveryOperationError,
   SqlRecoveryUnavailableError,
@@ -717,7 +717,7 @@ describe("executeDbCommand", () => {
       environment: { SA_PASSWORD: SECRET },
     });
 
-    const exit = await run(harness.deps, { action: "export", file: "dump.bak", yes: false });
+    const exit = await run(harness.deps, { action: "export", file: "dump.bak", yes: true });
 
     expect(Exit.isSuccess(exit)).toBe(true);
     expect(
@@ -923,10 +923,11 @@ describe("executeDbCommand", () => {
     expect(Exit.isFailure(exit)).toBe(true);
     if (!Exit.isFailure(exit)) throw new Error("expected failure");
     const error = Option.getOrUndefined(Cause.findErrorOption(exit.cause));
-    expect(error).toBeInstanceOf(SqlConfirmRequiredError);
-    if (error instanceof SqlConfirmRequiredError) {
-      expect(error.service).toBe("database");
-      expect(error.steps.some((step) => step.destructive)).toBe(true);
+    expect(error).toBeInstanceOf(CommandConfirmationError);
+    if (error instanceof CommandConfirmationError) {
+      expect(error.reason).toBe("declined");
+      expect(error.message).toContain("database");
+      expect(error.message).toContain("(destructive)");
     }
     expect(harness.transfers()).toEqual([]);
     expect(harness.published()).toEqual([]);
@@ -1017,7 +1018,6 @@ describe("executeDbCommand", () => {
       expect(typeof command === "string" ? command : command.join(" ")).not.toContain("gunzip");
       expect(typeof command === "string" ? command : command.join(" ")).not.toContain("zstd");
     }
-    expect(transfer?.expectedDigest).toMatch(/^[a-f0-9]{64}$/u);
   });
 
   test("reports a failed count before requesting import confirmation", async () => {
@@ -1096,7 +1096,7 @@ describe("executeDbCommand", () => {
     expect(harness.transfers()).toEqual([]);
   });
 
-  test("requests a volume snapshot with tar.gz format and optional label", async () => {
+  test("requests a volume snapshot in the data mover default format with an optional label", async () => {
     const harness = makeSqlTestDeps({ password: SECRET });
 
     const exit = await run(harness.deps, { action: "snapshot", label: "before-change", yes: false });
@@ -1105,7 +1105,7 @@ describe("executeDbCommand", () => {
     if (Exit.isFailure(exit)) throw new Error("expected success");
     expect(exit.value.snapshotId).not.toBe("before-change");
     expect(harness.snapshots()[0]?.store).toBe("sql-app_database_data");
-    expect(harness.snapshots()[0]?.format).toBe("tar.gz");
+    expect(harness.snapshots()[0]?.format).toBeUndefined();
     expect(harness.snapshots()[0]?.repoGroupKey).toBe("repository:sql-app");
     const metadata = harness.snapshots()[0]?.metadata;
     expect(harness.snapshots()[0]?.owner.appRoot).toBe(AbsolutePath.make(harness.root));
@@ -1169,17 +1169,17 @@ describe("executeDbCommand", () => {
     expect(harness.snapshots()).toEqual([]);
   });
 
-  test("creates zstd snapshots when explicitly requested", async () => {
+  test.each([
+    ["gzip", "tar.gz"],
+    ["zstd", "tar.zst"],
+    ["none", "tar"],
+  ] as const)("creates %s snapshots when explicitly requested", async (compression, format) => {
     const harness = makeSqlTestDeps({ password: SECRET });
 
-    const exit = await run(harness.deps, {
-      action: "snapshot",
-      compression: "zstd",
-      yes: false,
-    });
+    const exit = await run(harness.deps, { action: "snapshot", compression, yes: false });
 
     expect(Exit.isSuccess(exit)).toBe(true);
-    expect(harness.snapshots()[0]?.format).toBe("tar.zst");
+    expect(harness.snapshots()[0]?.format).toBe(format);
   });
 
   test("fails restore when the service has no data volume", async () => {

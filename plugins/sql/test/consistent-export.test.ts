@@ -14,7 +14,7 @@ for (const family of ["mysql", "mariadb"] as const) {
     const harness = makeSqlTestDeps({ password: "secret", type: `${family}:8.0` });
     // When: a logical export is requested.
     await Effect.runPromise(
-      executeDbCommand(harness.deps, { action: "export", file: "dump.sql", yes: false }),
+      executeDbCommand(harness.deps, { action: "export", file: "dump.sql", yes: true }),
     );
     // Then: the service command uses a consistent read without client-side row buffering.
     const source = harness.transfers()[0]?.from;
@@ -43,6 +43,7 @@ test("omits MySQL-only GTID flags when building a MariaDB export", () => {
       "-u",
       "alice",
       "--skip-ssl-verify-server-cert",
+      "--default-character-set=utf8mb4",
       "--single-transaction",
       "--quick",
       "--no-tablespaces",

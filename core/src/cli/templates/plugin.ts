@@ -312,10 +312,11 @@ export const publishPluginFiles = (
         } else {
           yield* verifyPluginDestination(root, journal);
           yield* Effect.scoped(batches.recover(root, { id: journal.id, state: journal.state }));
-          if (journal.state === "committing") return [];
+          if (journal.state === "committing") return { recovered: true as const };
         }
       }
-      return yield* publishInPlace(request, yield* checkDestination(root), batches, status === "missing");
+      yield* publishInPlace(request, yield* checkDestination(root), batches, status === "missing");
+      return { recovered: false as const };
     }),
   ).pipe(
     mapFailures((error) =>

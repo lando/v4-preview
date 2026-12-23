@@ -56,7 +56,10 @@ describe("Canonical guide acceptance path", () => {
     expect(libraryRun.props.code).toContain("LandoCore.FileSystem");
     expect(libraryRun.props.displayCode).toContain('from "@lando/core"');
 
-    const libraryGenerated = renderScenarioTest(guide, libraryScenario, undefined, "linux");
+    const libraryGenerated = renderScenarioTest(guide, libraryScenario, undefined, {
+      platform: "linux",
+      arch: "x64",
+    });
     expect(libraryGenerated).toContain('import * as LandoCore from "@lando/core";');
     expect(libraryGenerated).toContain("LandoTesting.withScenarioContext(");
     expect(libraryGenerated).not.toContain("context.runCli(");
@@ -70,7 +73,10 @@ describe("Canonical guide acceptance path", () => {
         .some((component) => component.kind === "Cleanup"),
     ).toBe(true);
 
-    const smokeGenerated = renderScenarioTest(guide, smokeScenario, undefined, "linux");
+    const smokeGenerated = renderScenarioTest(guide, smokeScenario, undefined, {
+      platform: "linux",
+      arch: "x64",
+    });
     expect(smokeGenerated).toContain("// @tags: docs,recipes,transcripts,@smoke");
     expect(smokeGenerated).toContain("// @layer: e2e");
     expect(smokeGenerated).toContain('LANDO_GUIDE_E2E === "1"');

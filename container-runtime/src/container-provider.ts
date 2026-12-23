@@ -45,7 +45,7 @@ import { listContainerArtifacts } from "./image-list.ts";
 import { pullImage } from "./image-pull.ts";
 import { removeContainerArtifact } from "./image-remove.ts";
 import { type ResolveContainerHelper, makeProviderLogSourceBinding } from "./log-source-binding.ts";
-import { serviceContainerName } from "./plan.ts";
+import { serviceContainerName, withAuthoredNetworksOf } from "./plan.ts";
 import { reconcileAppNetworks } from "./podman/app-network-attachment.ts";
 import {
   type BringUpOptions,
@@ -513,8 +513,8 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
             completionPlan,
           });
           yield* planState.removeOrphanedNetworks(physicalPlan, previousPhysicalPlan);
-          yield* rememberAppliedPlan(appliedPlans, plan, applyOptions);
           if (afterApply !== undefined) yield* afterApply(physicalPlan);
+          yield* rememberAppliedPlan(appliedPlans, plan, applyOptions);
           return result;
         }),
       );
@@ -570,7 +570,10 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
           let recordedPlan: AppPlanBase | undefined;
           if (lifecycle?.resolveBringDownPlan !== undefined) {
             const resolved = yield* lifecycle.resolveBringDownPlan(target, planHelpers);
-            plan = resolved.plan;
+            plan =
+              resolved.plan === undefined || target.plan === undefined
+                ? resolved.plan
+                : withAuthoredNetworksOf(resolved.plan, target.plan);
             recordedPlan = resolved.recordedPlan;
           } else {
             const previous = yield* appliedPlans.resolveMutationPlan(target.app);
@@ -611,8 +614,13 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
     logs: (
       target: Parameters<RuntimeProviderShape["logs"]>[0],
       logOptions: Parameters<RuntimeProviderShape["logs"]>[1],
-    ) =>
-      Stream.unwrap(
+    ) => {
+      if (target.containerId !== undefined && api !== undefined)
+        return containerConsoleLogs(api, ctx, target.containerId, target.service, {
+          ...logOptions,
+          sources: [],
+        });
+      return Stream.unwrap(
         appliedPlans.resolvePlan(target.app).pipe(
           Effect.map((recorded) => target.plan ?? recorded),
           Effect.map((plan) => {
@@ -630,7 +638,8 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
             return fallbackLogs(target, logOptions);
           }),
         ),
-      ),
+      );
+    },
   } satisfies Pick<
     RuntimeProviderShape,
     | Exclude<keyof typeof resolvedOps, "exactVolumeTeardown">
@@ -704,7 +713,8 @@ export const makeAppliedPlanServiceList = (
       return snapshots;
     }
 
-    const discovered = yield* discoverLabeledContainers(options.api, options.ctx);
+    // The engine filters by app far faster than it describes every container on the host.
+    const discovered = yield* discoverLabeledContainers(options.api, options.ctx, filter.app);
     const merged = mergeDiscoveredContainers(snapshots, discovered, filter.includeScratch === true);
     const plannedIds = new Set(snapshots.flatMap((snapshot) => snapshot.containerId ?? []));
     const scoped =

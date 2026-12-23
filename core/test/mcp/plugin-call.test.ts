@@ -106,6 +106,7 @@ test.each([false, true])("plugin confirmation without elicitation refuses unless
   let executions = 0;
   const spec: ExecutableCommandSpec = {
     ...base,
+    destructive: true,
     flags: { yes: { type: "boolean" } },
     run: () => Effect.sync(() => ({ executions: ++executions })),
   };
@@ -185,7 +186,7 @@ test("a live plugin command delivers its output as progress before the final env
 });
 
 test("plugin tools/call accepts elicitation confirmation", async () => {
-  const spec: ExecutableCommandSpec = { ...base, flags: { yes: { type: "boolean" } } };
+  const spec: ExecutableCommandSpec = { ...base, destructive: true, flags: { yes: { type: "boolean" } } };
   const response = await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {

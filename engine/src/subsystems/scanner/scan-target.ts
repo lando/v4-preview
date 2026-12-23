@@ -56,6 +56,7 @@ export interface ScanTarget {
   readonly service: ServiceName;
   readonly url: string;
   readonly idlePort?: number;
+  readonly publishedOrigins?: readonly string[];
 }
 
 export const failedScanEndpoint = ({ service, url }: Pick<ScanEndpoint, "service" | "url">, detail: string) =>

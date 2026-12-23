@@ -6,11 +6,11 @@ import { join } from "node:path";
 import type { DataTransferSpec } from "@lando/sdk/schema";
 import { Cause, Effect, Exit, Stream } from "effect";
 
-import { prepareImportDump } from "../src/dump-file.ts";
 import { executeDbCommand } from "../src/execute.ts";
 import { dumpAdjuster, dumpCompleteness } from "../src/families.ts";
 import type { DumpAdjustment } from "../src/schemas.ts";
 import { cleanupSqlTestDeps, makeSqlTestDeps } from "./support/fakes.ts";
+import { readServiceDump } from "./support/prepared-dump.ts";
 
 const sha256 = (bytes: Uint8Array | string) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
 const encode = (text: string) => new TextEncoder().encode(text);
@@ -34,7 +34,7 @@ const TABLE = "CREATE TABLE t (id int);\nINSERT INTO t VALUES (1);\n";
 
 /** A dump with the sandbox line, a replication statement, and a view owned by another account. */
 const AS_WRITTEN = `${SANDBOX}${HEADER}SET @@SESSION.SQL_LOG_BIN= 0;\n${TABLE}${VIEW_AS_WRITTEN}${TRAILER}`;
-const ADJUSTED = `${HEADER}${TABLE}${VIEW_ADJUSTED}${TRAILER}`;
+const ADJUSTED = `${HEADER};\n${TABLE}${VIEW_ADJUSTED}${TRAILER}`;
 const ADJUSTMENTS: ReadonlyArray<DumpAdjustment> = [
   { kind: "sandbox-line", count: 1 },
   { kind: "definer", count: 1 },
@@ -42,9 +42,7 @@ const ADJUSTMENTS: ReadonlyArray<DumpAdjustment> = [
 ];
 const PLAIN = `${HEADER}${TABLE}${TRAILER}`;
 
-const noPrivateAccess = { enforce: async () => undefined, verify: async () => undefined };
-
-describe("prepareImportDump with a family adjuster", () => {
+describe("prepareServiceDump with a family adjuster", () => {
   let root = "";
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), "lando-sql-adjust-"));
@@ -60,24 +58,12 @@ describe("prepareImportDump with a family adjuster", () => {
   }) => {
     const family = input.family ?? "mysql";
     const exit = await Effect.runPromiseExit(
-      Effect.scoped(
-        prepareImportDump({
-          appRoot: root,
-          stagingDir: join(root, "staging"),
-          privateFileAccess: noPrivateAccess,
-          completeness: dumpCompleteness(family),
-          adjuster: dumpAdjuster(family),
-          file: input.file,
-          ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
-        }).pipe(
-          Effect.flatMap((prepared) =>
-            Effect.promise(async () => ({
-              ...prepared,
-              bytes: Uint8Array.from(await readFile(prepared.path)),
-            })),
-          ),
-        ),
-      ),
+      readServiceDump(join(root, "staging"), {
+        completeness: dumpCompleteness(family),
+        adjuster: dumpAdjuster(family),
+        file: input.file,
+        ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
+      }),
     );
     if (!Exit.isSuccess(exit)) throw new Error(Cause.pretty(exit.cause));
     return exit.value;
@@ -87,28 +73,17 @@ describe("prepareImportDump with a family adjuster", () => {
     const path = join(root, "dump.sql");
     await writeFile(path, AS_WRITTEN);
     const prepared = await prepare({ file: path });
-    expect(prepared.path.startsWith(join(root, "staging"))).toBe(true);
     expect(prepared.bytes).toEqual(encode(ADJUSTED));
     expect(prepared.digest).toBe(sha256(ADJUSTED));
     expect(prepared.adjustments).toEqual(ADJUSTMENTS);
     expect(await readFile(path, "utf8")).toBe(AS_WRITTEN);
   });
 
-  test("reads an uncompressed file that needs nothing in place", async () => {
-    const path = join(root, "plain.sql");
-    await writeFile(path, PLAIN);
-    const prepared = await prepare({ file: path });
-    expect(prepared.path).toBe(path);
-    expect(prepared.digest).toBe(sha256(PLAIN));
-    expect(prepared.adjustments).toEqual([]);
-  });
-
   test("stages a file whose only adjustment is its unterminated last statement", async () => {
     const path = join(root, "tail.sql");
     await writeFile(path, `${TABLE}SET @@SESSION.SQL_LOG_BIN = @MYSQLDUMP_TEMP_LOG_BIN;`);
     const prepared = await prepare({ file: path });
-    expect(prepared.path).not.toBe(path);
-    expect(prepared.bytes).toEqual(encode(TABLE));
+    expect(prepared.bytes).toEqual(encode(`${TABLE};`));
     expect(prepared.adjustments).toEqual([{ kind: "replication", count: 1 }]);
   });
 
@@ -141,7 +116,6 @@ describe("prepareImportDump with a family adjuster", () => {
     const path = join(root, "dump.sql");
     await writeFile(path, AS_WRITTEN);
     const prepared = await prepare({ file: path, family: "postgres" });
-    expect(prepared.path).toBe(path);
     expect(prepared.digest).toBe(sha256(AS_WRITTEN));
     expect(prepared.adjustments).toEqual([]);
   });

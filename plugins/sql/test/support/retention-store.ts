@@ -120,6 +120,7 @@ export const makeRetentionTestDeps = async (
       moverForRoot(root).snapshot(
         { app: AppId.make(scope.app ?? "sql-app"), store },
         {
+          volumeSnapshot: "native",
           metadata: {
             service: ServiceName.make(scope.service ?? "database"),
             volumeInstanceId: `volume-instance:${store}`,

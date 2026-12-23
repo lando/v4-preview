@@ -81,10 +81,11 @@ export const plainRoutePatternRows = (service: ServiceAddresses & { readonly ser
 
 export const addressFields = (service: ServiceAddresses): readonly UiField[] => {
   const patterns = routePatternText(service);
+  const network = appNetworkText(service);
   return [
     { label: "Host", value: hostAddressValue(service) },
     ...(patterns === "" ? [] : [{ label: "Route patterns", value: patterns }]),
-    { label: "App Network", value: appNetworkText(service) || "-" },
+    ...(network === "" ? [] : [{ label: "App Network", value: network }]),
   ];
 };
 

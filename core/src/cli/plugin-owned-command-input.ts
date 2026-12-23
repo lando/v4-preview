@@ -1,5 +1,5 @@
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
-import { type CommandHelpOptions, type CommandHelpSpec, renderCommandHelp } from "./cli-help";
+import { type CommandHelpOptions, type CommandHelpSpec, commandHelpPage } from "./cli-help";
 import { typeableName } from "./cold-help";
 import {
   bindCommandPositionals,
@@ -8,6 +8,7 @@ import {
   validateCommandCliFlags,
 } from "./command-input";
 import { type ResultFormat, advertisedOptInFormats } from "./format-flags";
+import type { HelpPage } from "./help-page";
 import { type CommandTokens, specTailKind } from "./invocation-parse";
 import { pluginFlagDefinitions } from "./plugin-flag-definitions";
 
@@ -52,10 +53,10 @@ export const pluginOwnedCommandInputFromArgv = (
   return { flags, ...bindCommandPositionals(positionals, spec.args) };
 };
 
-export const renderPluginOwnedCommandHelp = (
+export const pluginCommandHelpPage = (
   spec: ExecutableCommandSpec,
-  options?: Pick<CommandHelpOptions, "styled" | "resolution"> & { readonly aliases?: readonly string[] },
-): string => {
+  options?: CommandHelpOptions & { readonly aliases?: readonly string[] },
+): HelpPage => {
   const args: CommandHelpSpec["args"] = Object.fromEntries(
     Object.entries(spec.args ?? {}).map(([name, definition]) => [
       name,
@@ -79,5 +80,5 @@ export const renderPluginOwnedCommandHelp = (
     ...(advertisedFormats.length === 0 ? {} : { advertisedFormats }),
   };
   const names = typeableName({ canonicalId: spec.id, builtInAliases: options?.aliases ?? [] });
-  return renderCommandHelp(helpSpec, names, options);
+  return commandHelpPage(helpSpec, names, options);
 };

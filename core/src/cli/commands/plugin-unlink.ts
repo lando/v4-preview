@@ -1,21 +1,17 @@
 import { invalidateAppToolingCaches } from "@lando/engine/cache/command-index-writer";
 import { isPluginUnlinkNotLinkedCause, revertPluginLink } from "@lando/engine/operations/plugin-link";
-import { type LandoCommandError, NotImplementedError, PluginManifestError } from "@lando/sdk/errors";
+import {
+  type ConfigError,
+  type LandoCommandError,
+  PluginManifestError,
+  PluginOperationError,
+  PluginUnlinkNotLinkedError,
+} from "@lando/sdk/errors";
 import type { ConfigService } from "@lando/sdk/services";
 import { uiVerdict } from "@lando/sdk/ui";
 import { Effect, Schema } from "effect";
 import { type RenderContext, renderUiResult } from "../renderer-boundary";
 import { resolvePluginToolingCacheRoot, resolvePluginsRoot } from "./plugin-roots";
-
-export class PluginUnlinkNotLinkedError extends Schema.TaggedError<PluginUnlinkNotLinkedError>()(
-  "PluginUnlinkNotLinkedError",
-  {
-    message: Schema.String,
-    commandId: Schema.Literal("meta:plugin:unlink"),
-    pluginName: Schema.String,
-    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
-  },
-) {}
 
 export interface PluginUnlinkOptions {
   readonly name: string;
@@ -43,10 +39,10 @@ export const pluginUnlink = Effect.fn("PluginUnlink.unlink")(function* (
   options: PluginUnlinkOptions,
 ): Effect.fn.Return<
   PluginUnlinkResult,
-  LandoCommandError | NotImplementedError | PluginManifestError | PluginUnlinkNotLinkedError,
+  ConfigError | LandoCommandError | PluginManifestError | PluginUnlinkNotLinkedError | PluginOperationError,
   ConfigService
 > {
-  const pluginsRoot = yield* resolvePluginsRoot(options, "meta:plugin:unlink");
+  const pluginsRoot = yield* resolvePluginsRoot(options);
   const pluginName = options.name;
 
   const revertedResult = yield* Effect.tryPromise({
@@ -59,7 +55,13 @@ export const pluginUnlink = Effect.fn("PluginUnlink.unlink")(function* (
       };
     },
     catch: (cause) => {
-      if (cause instanceof PluginUnlinkNotLinkedError || cause instanceof PluginManifestError) return cause;
+      if (
+        cause instanceof PluginOperationError ||
+        cause instanceof PluginUnlinkNotLinkedError ||
+        cause instanceof PluginManifestError
+      ) {
+        return cause;
+      }
       if (isPluginUnlinkNotLinkedCause(cause)) {
         return new PluginUnlinkNotLinkedError({
           message: cause.message,
@@ -68,9 +70,11 @@ export const pluginUnlink = Effect.fn("PluginUnlink.unlink")(function* (
           remediation: notLinkedRemediation,
         });
       }
-      return new NotImplementedError({
+      return new PluginOperationError({
         message: `Plugin unlink failed for ${pluginName}: ${String(cause)}`,
         commandId: "meta:plugin:unlink",
+        pluginName,
+        reason: "io",
         remediation: "Check the linked plugin state under <userDataRoot>/plugins and retry.",
       });
     },

@@ -19,6 +19,8 @@ const main = async () => {
         source: "bundled",
         // Cold surfaces derive the command's advertised formats from this, without the module.
         ...(spec.streamingMode === undefined ? {} : { streamingMode: spec.streamingMode }),
+        // Cold surfaces and the MCP default-allowlist derivation read the declaration without the module.
+        ...(spec.destructive === undefined ? {} : { destructive: spec.destructive }),
         flags: pluginFlagDefinitions(spec),
         args: spec.args ?? {},
       });
@@ -32,7 +34,7 @@ const main = async () => {
       'import type { PluginManifest, CommandContribution, CommandStreamingMode } from "@lando/sdk/schema";',
       'import type { ExecutableCommandArgSpec } from "@lando/sdk/plugins";',
       'import type { CliFlagDefinition } from "../built-in-command-meta";',
-      'export interface BundledCommandDescriptor extends CommandContribution { readonly pluginName: string; readonly source: "bundled"; readonly streamingMode?: CommandStreamingMode; readonly flags: Readonly<Record<string, CliFlagDefinition & { readonly default?: string | number | boolean }>>; readonly args: Readonly<Record<string, ExecutableCommandArgSpec>>; }',
+      'export interface BundledCommandDescriptor extends CommandContribution { readonly pluginName: string; readonly source: "bundled"; readonly streamingMode?: CommandStreamingMode; readonly destructive?: true; readonly flags: Readonly<Record<string, CliFlagDefinition & { readonly default?: string | number | boolean }>>; readonly args: Readonly<Record<string, ExecutableCommandArgSpec>>; }',
       `export const BUNDLED_COMMAND_DESCRIPTORS: readonly BundledCommandDescriptor[] = ${JSON.stringify(commands)};`,
       `export const BUNDLED_PLUGIN_MANIFESTS: readonly (typeof PluginManifest.Encoded)[] = ${JSON.stringify(BUNDLED_PLUGIN_MODULES.map((plugin) => plugin.manifest))};`,
     ].join("\n"),

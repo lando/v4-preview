@@ -124,7 +124,7 @@ describe.skipIf(suppliedBinary === undefined)("supplied compiled renderer output
       }
       expect(full).toContain("image: alpine");
       expect(full).toContain("web29:");
-      expect(full).toContain("--summary or --path services.web");
+      expect(full.replace(/\s+/gu, " ")).toContain("Try --summary or --path services.web");
       expect(summary).toContain("web0, web1, web2 (+27 more)");
       expect(summary).not.toContain("image:");
       expect(summary.split("\n").length).toBeLessThan(12);
@@ -139,6 +139,23 @@ describe.skipIf(suppliedBinary === undefined)("supplied compiled renderer output
       const output = await runPty(["--help"], { TERM: "xterm-256color" });
       // Then
       expect([...output.matchAll(chromaticSgr)].length, output).toBeGreaterThan(0);
+    }, 20_000);
+
+    test("root help outside an app wraps at the terminal width and never in a pipe", async () => {
+      // Given / When: `root` has no Landofile, so this takes the cold path.
+      const terminal = await runPty(["--help"], { TERM: "xterm-256color" }, root, 60);
+      const piped = await runCaptured([binary, "--help"], root, { ...env, FORCE_COLOR: "1", COLUMNS: "60" });
+      // Then
+      const widest = (text: string) =>
+        Math.max(
+          ...stripAnsi(text)
+            .split(/\r?\n/u)
+            .map((line) => Bun.stringWidth(line)),
+        );
+      expect(widest(terminal), terminal).toBeLessThanOrEqual(60);
+      expect(widest(piped.stdout), piped.stdout).toBeGreaterThan(60);
+      const words = (text: string) => stripAnsi(text).trim().replace(/\s+/gu, " ");
+      expect(words(terminal)).toBe(words(piped.stdout));
     }, 20_000);
 
     for (const args of [["--help"], ["host-plain"]]) {

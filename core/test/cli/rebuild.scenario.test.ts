@@ -333,6 +333,7 @@ const makeRebuildLayer = (plannedApp: AppPlan = plan) => {
               ? { kind: "applied" as const, plan: plannedApp }
               : { kind: "absent" as const },
           ),
+        appliedPlansFor: (root) => Effect.succeed(root === plannedApp.root ? [plannedApp] : []),
         list: Effect.succeed([providerId]),
         select: () => Effect.succeed(provider),
       }),

@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { makeLandoRuntime } from "@lando/core";
 import { makeLandoPaths } from "@lando/paths";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { makePlainRenderer } from "@lando/renderer/runtime";
@@ -9,10 +10,16 @@ import { InteractionService, PathsService, Renderer, StateStore } from "@lando/s
 import { layerAt } from "@lando/state-store";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
-import { Effect } from "effect";
+import * as TelemetryLayer from "@lando/telemetry/service";
+import { type TelemetryRecord, TelemetrySinks } from "@lando/telemetry/service";
+import { Effect, Layer } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
+import type { TemplateCaller } from "../../src/cli/templates/capabilities.ts";
 import { acquire, locate, plan } from "../../src/cli/templates/pipeline.ts";
+import { planPluginFiles, publishPluginFiles } from "../../src/cli/templates/plugin.ts";
 import { makeInteractionService } from "../../src/interaction/service.ts";
+import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context.ts";
+import { createSourceKit } from "../plugins/fixtures/authoring-kit-fixture.ts";
 
 const roots: string[] = [];
 
@@ -125,4 +132,171 @@ test("a local template extending a plugin-named parent uses ordinary file public
   expect(run.planned.template.id).toBe("child");
   expect(run.planned.files.map(({ path }) => path)).toContain("readme.md");
   expect(run.planned.messages).toEqual([]);
+});
+
+const applyWithTelemetry = (input: {
+  readonly root: string;
+  readonly ref: string;
+  readonly destination: string;
+  readonly caller: TemplateCaller;
+  readonly answers?: Readonly<Record<string, string>>;
+  readonly pluginAuthoringKit?: ReturnType<typeof createSourceKit>["source"];
+}) => {
+  const records: TelemetryRecord[] = [];
+  const telemetry = TelemetryLayer.layer(true).pipe(
+    Layer.provide(
+      Layer.succeed(TelemetrySinks, [
+        {
+          id: "capture",
+          record: (event, data) =>
+            Effect.sync(() => {
+              records.push({ event, data });
+            }),
+        },
+      ]),
+    ),
+  );
+  const client = HttpClient.make(() =>
+    Effect.die(new Error("Unexpected HTTP request during a local/bundled template apply.")),
+  );
+  const runtime = Layer.mergeAll(
+    makeLandoRuntime({
+      bootstrap: "plugins",
+      cwd: input.root,
+      plugins: { policy: "bundled-only" },
+      telemetry: true,
+    }),
+    telemetry,
+    Layer.succeed(HttpClient.HttpClient, client),
+  );
+  return Effect.runPromise(
+    Effect.gen(function* () {
+      const located = yield* locate({
+        operation: "create",
+        commandId: "apps:create",
+        caller: input.caller,
+        ref: input.ref,
+        indexUrl: undefined,
+        exportCheckpoint: false,
+      });
+      const acquired = yield* acquire(located, { cwd: input.root, home: input.root, describing: false });
+      const run = yield* plan(acquired, {
+        destination: input.destination,
+        name: undefined,
+        picked: false,
+        answers: input.answers ?? {},
+        interaction: { noPrompt: true, mode: "non-interactive", yes: true },
+        approval: { yes: true, trust: false },
+        dryRun: false,
+        ...(input.pluginAuthoringKit === undefined ? {} : { pluginAuthoringKit: input.pluginAuthoringKit }),
+      });
+      const created = yield* run.apply;
+      return { created, records };
+    }).pipe(
+      Effect.provide(runtime),
+      Effect.provideService(CliInvocation, {
+        ...processInvocationContext(),
+        cwd: input.root,
+        env: {
+          PATH: process.env.PATH,
+          LANDO_PROVIDER: "no-such-provider",
+          LANDO_USER_CONF_ROOT: join(input.root, "conf"),
+          LANDO_USER_CACHE_ROOT: join(input.root, "cache"),
+          LANDO_USER_DATA_ROOT: join(input.root, "data"),
+          LANDO_SYSTEM_PLUGIN_ROOT: join(input.root, "system"),
+        },
+      }),
+      Effect.scoped,
+    ),
+  );
+};
+
+test("pipeline records files stepKind for fresh bundled plugin create and empty stepKinds on recovery", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "lando-template-pipeline-")));
+  roots.push(root);
+  const kit = createSourceKit();
+  const answers = {
+    package: "@acme/lando-plugin-telemetry",
+    variant: "bare",
+    cspace: "acme",
+    description: "Telemetry plugin",
+  };
+
+  const fresh = await applyWithTelemetry({
+    root,
+    ref: "plugin",
+    destination: "fresh-plugin",
+    caller: "native-cli",
+    answers,
+    pluginAuthoringKit: kit.source,
+  });
+  expect(fresh.created.status).toBe("created");
+  expect(fresh.records).toEqual([
+    {
+      event: "template-completion",
+      data: { sourceKind: "bundled", stepKinds: ["files"], outcome: "success", templateId: "plugin" },
+    },
+  ]);
+
+  const gitignore = await readFile(join(root, "fresh-plugin", ".gitignore"));
+  const interrupted = join(root, "recovered-plugin");
+  const paths = makeLandoPaths({ userDataRoot: join(root, "data") });
+  const planned = await Effect.runPromise(
+    planPluginFiles(
+      {
+        template: { id: "plugin", version: "0.1.0" },
+        destination: { path: interrupted, name: "recovered-plugin" },
+        host: { os: process.platform, arch: process.arch },
+        instance: "recovered-plugin",
+        mode: "new",
+        project: {},
+        values: {},
+        answers,
+      },
+      [{ path: ".gitignore", content: new Uint8Array(gitignore), action: "copy" }],
+      kit.source,
+    ),
+  );
+  const stopped = await Effect.runPromiseExit(
+    Effect.gen(function* () {
+      const access = yield* PrivateFileAccessService;
+      return yield* publishPluginFiles(interrupted, planned, (point, index) =>
+        point === "after-mutation" && index === planned.outputs.length
+          ? Effect.fail("inert process-stop checkpoint")
+          : Effect.void,
+      ).pipe(
+        Effect.provideService(PathsService, paths),
+        Effect.provideService(StateStore, makeStateStore({ privateFileAccess: access, roots: paths.roots })),
+      );
+    }).pipe(Effect.provide(PrivateFileAccessService.layer)),
+  );
+  expect(stopped._tag).toBe("Failure");
+
+  const recovered = await applyWithTelemetry({
+    root,
+    ref: "plugin",
+    destination: "recovered-plugin",
+    caller: "native-cli",
+    answers,
+    pluginAuthoringKit: kit.source,
+  });
+  expect(recovered.created.status).toBe("created");
+  expect(recovered.records).toEqual([
+    {
+      event: "template-completion",
+      data: { sourceKind: "bundled", stepKinds: [], outcome: "success", templateId: "plugin" },
+    },
+  ]);
+}, 30_000);
+
+test("embedded caller emits no template completion telemetry even when telemetry is enabled", async () => {
+  const { root, starter } = await fixture(manifest("demo"));
+  const result = await applyWithTelemetry({
+    root,
+    ref: starter,
+    destination: "embedded-site",
+    caller: "embedded",
+  });
+  expect(result.created.status).toBe("created");
+  expect(result.records).toEqual([]);
 });

@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { CommandResultEnvelope } from "@lando/sdk/schema";
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 import { InitAppResultSchema } from "../../src/cli/commands/recipe-init-schemas";
 import { initAppWithOwnerOnlyFileAccess } from "../_support/private-file-access";
 
@@ -18,9 +18,10 @@ test("fully supplied init answers never invoke the review consumer", async () =>
       name: "supplied-app",
       nonInteractive: false,
       userDataRoot: join(root, "data"),
-      onPrepared: async () => {
-        reviews++;
-      },
+      onPrepared: () =>
+        Effect.sync(() => {
+          reviews++;
+        }),
     });
     expect(reviews).toBe(0);
     expect(result.receipt.created).toHaveLength(3);

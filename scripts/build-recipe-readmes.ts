@@ -1,10 +1,18 @@
 #!/usr/bin/env bun
 import { lstat, mkdir, readdir, rmdir, unlink } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import type { Nodes, RootContent } from "mdast";
+import type { Definition, Image, Link, Nodes, Root, RootContent } from "mdast";
 import { toMarkdown } from "mdast-util-to-markdown";
+import { DOCS_BASE, DOCS_SITE } from "../docs/src/lib/repository.ts";
+import {
+  type SourceLinkInventory,
+  createSourceLinkInventory,
+  describeSourceLink,
+  resolveSourceLink,
+  sourceLinkNodes,
+} from "../docs/src/lib/source-links.ts";
 import { discoverRecipeSources } from "./guides/discovery.ts";
-import { elementChildren, propsOf } from "./guides/mdx.ts";
+import { elementChildren, lineOf, propsOf } from "./guides/mdx.ts";
 import type { GuideScenarioAst, GuideStepComponent, GuideStepNode, GuideVariant } from "./guides/model.ts";
 import { parseGuideScenarioAst } from "./guides/parser.ts";
 import { resolveScenario } from "./guides/resolve.ts";
@@ -113,27 +121,24 @@ const stripGuide = (
     return child.type === "mdxJsxFlowElement" || child.type === "mdxFlowExpression" ? [] : [child];
   });
 
-export const stripRecipeReadme = (sourcePath: string, content: string): ReadonlyArray<RecipeReadmeOutput> => {
+class ScaffoldLinkError extends Error {}
+
+const scaffoldLinkError = (sourcePath: string, node: Link | Image | Definition): ScaffoldLinkError =>
+  new ScaffoldLinkError(
+    `${sourcePath}:${lineOf(node)}:${node.position?.start.column ?? 1}: ${node.url} cannot be copied into an app. Use an absolute URL, or link to a docs source file by its relative path.`,
+  );
+
+const prepareRecipeReadme = (sourcePath: string, content: string) => {
   const guide = parseGuideScenarioAst(sourcePath, content);
   const guideNode = elementChildren(guide.root).find((child) => child.name === "Guide");
   const verbatim = guideNode !== undefined && propsOf(guideNode, sourcePath).scaffoldStrip === false;
-  if (!verbatim) {
-    // All variants share this tree and live one directory deeper than the source.
-    const pending: Nodes[] = [guide.root];
-    for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
-      if (node.type === "link" || node.type === "definition" || node.type === "image") {
-        if (node.url !== "" && !/^(?:[/?#]|[a-z][a-z\d+.-]*:)/iu.test(node.url)) node.url = `../${node.url}`;
-      }
-      if ("children" in node) pending.push(...node.children);
-    }
-  }
-  return variantsOf(guide).map((variant) => {
+  const outputs = variantsOf(guide).map((variant) => {
     const fileName =
       variant === undefined || variant.pairs.length === 0
         ? "default"
         : variant.pairs.map((pair) => pair.value).join(".");
     const relativePath = `recipes/${guide.frontmatter.id}/.scaffold/${fileName}.md`;
-    if (verbatim) return { fileName, relativePath, markdown: content };
+    if (verbatim) return { fileName, relativePath, body: content };
     const ctx: StripContext = { stepCounter: 0, cleanups: [], guide, variant };
     const children: RootContent[] = [];
     for (const child of guide.root.children) {
@@ -144,8 +149,59 @@ export const stripRecipeReadme = (sourcePath: string, content: string): Readonly
       else if (child.type !== "mdxJsxFlowElement" && child.type !== "mdxJsxTextElement") children.push(child);
     }
     if (ctx.cleanups.length > 0) children.push(headingNode("Cleanup"), ...cleanupCodeNodes(ctx.cleanups));
-    return { fileName, relativePath, markdown: toMarkdown({ type: "root", children }) };
+    return { fileName, relativePath, body: { type: "root", children } satisfies Root };
   });
+  return { sourcePath, root: guide.root, verbatim, outputs };
+};
+
+const portableUrl = /^(?:$|\/\/|[?#]|[a-z][a-z\d+.-]*:)/iu;
+
+/** Links to publish. `lando init` copies scaffolds into apps, so any other repository path fails. */
+const repositoryLinks = ({ sourcePath, root, verbatim }: ReturnType<typeof prepareRecipeReadme>) => {
+  const links = sourceLinkNodes(root).filter(({ url }) => !portableUrl.test(url));
+  if (verbatim && links[0] !== undefined) throw scaffoldLinkError(sourcePath, links[0]);
+  const publishable = new Set<Nodes>(links);
+  const pending: Nodes[] = [root];
+  for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
+    if ((node.type === "image" || node.type === "definition") && !publishable.has(node))
+      if (!portableUrl.test(node.url)) throw scaffoldLinkError(sourcePath, node);
+    if ("children" in node) pending.push(...node.children);
+  }
+  return links;
+};
+
+const renderRecipeReadme = (
+  draft: ReturnType<typeof prepareRecipeReadme>,
+  links: ReturnType<typeof repositoryLinks>,
+  sourceLinks: SourceLinkInventory | undefined,
+): ReadonlyArray<RecipeReadmeOutput> => {
+  for (const link of links) {
+    if (sourceLinks !== undefined) {
+      const source = resolve(sourceLinks.repoRoot, draft.sourcePath);
+      const target = describeSourceLink(link.url, source, sourceLinks);
+      if (target.kind === "page" || target.url !== link.url) {
+        const url =
+          target.kind === "page" ? resolveSourceLink(target.sourceUrl, source, sourceLinks) : target.url;
+        link.url = new URL(url, DOCS_SITE).href;
+        continue;
+      }
+    }
+    throw scaffoldLinkError(draft.sourcePath, link);
+  }
+  return draft.outputs.map(({ fileName, relativePath, body }) => ({
+    fileName,
+    relativePath,
+    markdown: typeof body === "string" ? body : toMarkdown(body),
+  }));
+};
+
+export const stripRecipeReadme = (
+  sourcePath: string,
+  content: string,
+  sourceLinks?: SourceLinkInventory,
+): ReadonlyArray<RecipeReadmeOutput> => {
+  const draft = prepareRecipeReadme(sourcePath, content);
+  return renderRecipeReadme(draft, repositoryLinks(draft), sourceLinks);
 };
 
 export const discoverRecipeReadmeMdxFiles = async (root = REPO_ROOT): Promise<ReadonlyArray<string>> => {
@@ -157,14 +213,17 @@ export const buildRecipeReadmes = async (
   root = REPO_ROOT,
   options: BuildRecipeReadmeOptions = {},
 ): Promise<ReadonlyArray<string>> => {
-  const files = await discoverRecipeReadmeMdxFiles(root);
-  const outputs = (
-    await Promise.all(
-      files
-        .filter((path) => options.onlyRecipe === undefined || path.split("/")[1] === options.onlyRecipe)
-        .map(async (path) => stripRecipeReadme(path, await Bun.file(resolve(root, path)).text())),
-    )
-  ).flat();
+  const files = (await discoverRecipeReadmeMdxFiles(root)).filter(
+    (path) => options.onlyRecipe === undefined || path.split("/")[1] === options.onlyRecipe,
+  );
+  const drafts = await Promise.all(
+    files.map(async (path) => prepareRecipeReadme(path, await Bun.file(resolve(root, path)).text())),
+  );
+  const prepared = drafts.map((draft) => ({ draft, links: repositoryLinks(draft) }));
+  const sourceLinks = prepared.some(({ links }) => links.length > 0)
+    ? await createSourceLinkInventory(root, DOCS_BASE, DOCS_SITE)
+    : undefined;
+  const outputs = prepared.flatMap(({ draft, links }) => renderRecipeReadme(draft, links, sourceLinks));
   for (const dir of new Set(outputs.map((output) => dirname(output.relativePath)))) {
     const scaffold = resolve(root, dir);
     await removeScaffoldTree(scaffold);

@@ -1,9 +1,9 @@
-import { lstat, mkdir, readFile, realpath, rename, rm } from "node:fs/promises";
-import { join, relative, resolve } from "node:path";
+import { lstat, mkdir, readFile, realpath, rename, rm, rmdir } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { isPathWithin } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
-import { NotImplementedError, PluginManifestError, causeMessage, isErrnoCode } from "@lando/sdk/errors";
+import { PluginManifestError, PluginOperationError, causeMessage, isErrnoCode } from "@lando/sdk/errors";
 import {
   PluginManifest,
   type PluginManifest as PluginManifestShape,
@@ -27,8 +27,8 @@ export const PluginAddResultSchema = Schema.Struct({
   trustName: Schema.String,
   pluginsRoot: Schema.String,
   entry: Schema.String,
-  trusted: Schema.Boolean,
-  trustSource: Schema.Literals(["flag", "persistent", "prompt", "session", "untrusted"]),
+  trustSource: Schema.Literals(["flag", "persistent", "prompt"]),
+  trustScope: Schema.Literals(["persistent", "install-only"]),
   gitCommit: Schema.optionalKey(Schema.String),
 });
 export type PluginAddResult = typeof PluginAddResultSchema.Type;
@@ -73,7 +73,7 @@ const verifyContainment = async (manifest: PluginManifestShape, packageDir: stri
   }
   try {
     const realRoot = await realpath(packageDir);
-    const realEntry = await realpath(entryAbs).catch(() => entryAbs);
+    const realEntry = await realpath(entryAbs).catch(() => join(realRoot, rel));
     if (!isPathWithin(realRoot, realEntry)) {
       throw new PluginManifestError({
         message: `Plugin ${manifest.name} entry resolves through symlink outside its package directory.`,
@@ -113,7 +113,8 @@ const defaultIo = { writeFileAtomic };
 export const finalizePluginInstall = Effect.fn("AppOperation.finalizePluginInstall")(function* (
   options: FinalizePluginInstallOptions,
   io: typeof defaultIo = defaultIo,
-): Effect.fn.Return<void, NotImplementedError> {
+): Effect.fn.Return<void, PluginOperationError> {
+  const commandId = options.expectedActivation !== undefined ? "meta:update" : "meta:plugin:add";
   const finalize = (commit: () => Promise<void>) =>
     Effect.gen(function* () {
       const git = options.entry.git;
@@ -122,9 +123,11 @@ export const finalizePluginInstall = Effect.fn("AppOperation.finalizePluginInsta
         (git.commit !== options.approvedGitCommit || options.stagedPath === undefined)
       ) {
         return yield* Effect.fail(
-          new NotImplementedError({
+          new PluginOperationError({
             message: "Git plugin activation requires approval for the staged commit.",
-            commandId: "meta:plugin:add",
+            commandId,
+            pluginName: options.entry.name,
+            reason: "git-approval-required",
             remediation: "Review this commit and approve this installation explicitly.",
           }),
         );
@@ -140,9 +143,11 @@ export const finalizePluginInstall = Effect.fn("AppOperation.finalizePluginInsta
           git?.spec !== expected.git?.spec
         ) {
           return yield* Effect.fail(
-            new NotImplementedError({
+            new PluginOperationError({
               message: `Plugin ${options.entry.name} changed after update planning; refusing an implicit re-plan.`,
               commandId: "meta:update",
+              pluginName: options.entry.name,
+              reason: "update-stale",
               remediation: "Run lando update again against the current installed plugin state.",
             }),
           );
@@ -158,13 +163,72 @@ export const finalizePluginInstall = Effect.fn("AppOperation.finalizePluginInsta
             : false;
         if (!trusted) {
           return yield* Effect.fail(
-            new NotImplementedError({
+            new PluginOperationError({
               message: `Plugin ${options.entry.name} is no longer trusted; refusing activation.`,
               commandId: "meta:update",
+              pluginName: options.entry.name,
+              reason: "trust-revoked",
               remediation: "Review plugin trust and run lando update again.",
             }),
           );
         }
+      }
+      const createdParents: string[] = [];
+      const removeCreatedParents = async () => {
+        for (const dir of [...createdParents].reverse()) {
+          await rmdir(dir).catch(() => undefined);
+        }
+      };
+      // Verify target containment and component-by-component directory safety under the
+      // mutation lock for both newly published staged trees and reactivated existing dirs.
+      const root = resolve(options.pluginsRoot);
+      const target = resolve(options.entry.path);
+      const targetRel = relative(root, target);
+      if (!isPathWithin(root, target) || targetRel === "" || isAbsolute(targetRel)) {
+        return yield* Effect.fail(
+          new PluginOperationError({
+            message: `Could not publish plugin ${options.entry.name}: destination escapes ${root}.`,
+            commandId,
+            pluginName: options.entry.name,
+            reason: "unsafe-destination",
+            remediation:
+              "Keep the existing version directory intact and inspect the installed plugin state before retrying.",
+          }),
+        );
+      }
+      if (options.stagedPath === undefined) {
+        yield* Effect.tryPromise({
+          try: async () => {
+            let current = root;
+            for (const part of targetRel.split(sep)) {
+              current = join(current, part);
+              const stats = await lstat(current).catch((cause: unknown) => {
+                if (isErrnoCode(cause, "ENOENT")) return undefined;
+                throw cause;
+              });
+              if (stats === undefined || !stats.isDirectory()) {
+                throw new PluginOperationError({
+                  message: `Could not activate plugin ${options.entry.name}: unsafe destination ${current}.`,
+                  commandId,
+                  pluginName: options.entry.name,
+                  reason: "unsafe-destination",
+                  remediation: "Remove any symlink or non-directory inside the plugins root and retry.",
+                });
+              }
+            }
+          },
+          catch: (cause) =>
+            cause instanceof PluginOperationError
+              ? cause
+              : new PluginOperationError({
+                  message: `Could not verify plugin ${options.entry.name}: ${causeMessage(cause)}`,
+                  commandId,
+                  pluginName: options.entry.name,
+                  reason: "io",
+                  remediation:
+                    "Keep the existing version directory intact and inspect the installed plugin state before retrying.",
+                }),
+        });
       }
       if (options.expectedManifest !== undefined) {
         yield* Effect.tryPromise({
@@ -180,9 +244,11 @@ export const finalizePluginInstall = Effect.fn("AppOperation.finalizePluginInsta
             }
           },
           catch: (cause) =>
-            new NotImplementedError({
+            new PluginOperationError({
               message: `Plugin manifest revalidation failed: ${String(cause)}`,
-              commandId: "meta:plugin:add",
+              commandId,
+              pluginName: options.entry.name,
+              reason: "manifest-changed",
               remediation: "Inspect the plugin lifecycle scripts and retry with an unchanged manifest.",
             }),
         });
@@ -191,43 +257,88 @@ export const finalizePluginInstall = Effect.fn("AppOperation.finalizePluginInsta
         const stagedPath = options.stagedPath;
         yield* Effect.tryPromise({
           try: async () => {
-            if (git !== undefined) {
-              // Create each component under the mutation lock. Never follow a linked
-              // plugin or a scope symlink into an author's checkout.
-              let parent = options.pluginsRoot;
-              for (const part of options.entry.name.split("/")) {
-                parent = join(parent, part);
-                await mkdir(parent, { mode: 0o755 }).catch((cause: unknown) => {
-                  if (!isErrnoCode(cause, "EEXIST")) throw cause;
-                });
-                if (!(await lstat(parent)).isDirectory()) throw new Error("Unsafe Git plugin destination.");
+            const parentRel = relative(root, dirname(target));
+            try {
+              if (parentRel !== "") {
+                // Create each component under the mutation lock. Never follow a linked
+                // plugin or a scope symlink into an author's checkout.
+                let parent = root;
+                for (const part of parentRel.split(sep)) {
+                  parent = join(parent, part);
+                  let created = false;
+                  await mkdir(parent, { mode: 0o755 }).then(
+                    () => {
+                      created = true;
+                    },
+                    (cause: unknown) => {
+                      if (!isErrnoCode(cause, "EEXIST")) throw cause;
+                    },
+                  );
+                  if (created) createdParents.push(parent);
+                  if (!(await lstat(parent)).isDirectory()) {
+                    throw new PluginOperationError({
+                      message: `Could not publish plugin ${options.entry.name}: unsafe destination ${parent}.`,
+                      commandId,
+                      pluginName: options.entry.name,
+                      reason: "unsafe-destination",
+                      remediation: "Remove any symlink or non-directory inside the plugins root and retry.",
+                    });
+                  }
+                }
               }
+              const exists = await lstat(target).then(
+                () => true,
+                (cause: unknown) => {
+                  if (isErrnoCode(cause, "ENOENT")) return false;
+                  throw cause;
+                },
+              );
+              if (exists) {
+                throw new PluginOperationError({
+                  message: `Could not publish plugin ${options.entry.name}: published plugin version directories are immutable.`,
+                  commandId,
+                  pluginName: options.entry.name,
+                  reason: "version-exists",
+                  remediation:
+                    "Keep the existing version directory intact or remove the plugin before reinstalling.",
+                });
+              }
+              await rename(stagedPath, target);
+            } catch (cause) {
+              await removeCreatedParents();
+              throw cause;
             }
-            const exists = await lstat(options.entry.path).then(
-              () => true,
-              (cause: unknown) => {
-                if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return false;
-                throw cause;
-              },
-            );
-            if (exists) throw new Error("Published plugin version directories are immutable.");
-            await rename(stagedPath, options.entry.path);
           },
           catch: (cause) =>
-            new NotImplementedError({
-              message: `Could not publish plugin ${options.entry.name}: ${String(cause)}`,
-              commandId: "meta:plugin:add",
-              remediation:
-                "Keep the existing version directory intact and inspect the installed plugin state before retrying.",
-            }),
+            cause instanceof PluginOperationError
+              ? cause
+              : new PluginOperationError({
+                  message: `Could not publish plugin ${options.entry.name}: ${String(cause)}`,
+                  commandId,
+                  pluginName: options.entry.name,
+                  reason: "io",
+                  remediation:
+                    "Keep the existing version directory intact and inspect the installed plugin state before retrying.",
+                }),
         });
       }
-      yield* Effect.promise(commit).pipe(
+      yield* Effect.tryPromise({
+        try: commit,
+        catch: (cause) =>
+          new PluginOperationError({
+            message: `Could not record plugin ${options.entry.name}: ${causeMessage(cause)}`,
+            commandId,
+            pluginName: options.entry.name,
+            reason: "io",
+            remediation: "Inspect the plugins directory permissions and registry.json, then retry.",
+          }),
+      }).pipe(
         Effect.onError(() =>
           Effect.promise(async () => {
             if (options.stagedPath !== undefined) {
               try {
                 await rm(options.entry.path, { recursive: true, force: true });
+                await removeCreatedParents();
               } catch (cause) {
                 process.emitWarning(`plugin-install: package rollback failed: ${String(cause)}`);
               }
@@ -243,9 +354,11 @@ export const finalizePluginInstall = Effect.fn("AppOperation.finalizePluginInsta
   ).pipe(
     mapFailures((cause) =>
       isInstalledPluginRegistryRejection(cause)
-        ? new NotImplementedError({
+        ? new PluginOperationError({
             message: `Plugin ${options.entry.name} is linked from a local checkout; installing would replace that link.`,
-            commandId: "meta:plugin:add",
+            commandId,
+            pluginName: options.entry.name,
+            reason: "linked-conflict",
             remediation: `Run \`lando meta:plugin:unlink ${options.entry.name}\`, then retry the install.`,
           })
         : cause,

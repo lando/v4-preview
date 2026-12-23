@@ -7,11 +7,11 @@ import { layerPlainService } from "@lando/renderer/runtime";
 import { ConfigError, InteractionCancelledError } from "@lando/sdk/errors";
 import { ConfigTranslateDiagnostic, GlobalConfig } from "@lando/sdk/schema";
 import { ConfigService, InteractionService } from "@lando/sdk/services";
-import { Effect, Layer, Schema } from "effect";
+import { Cause, Effect, Exit, Layer, Schema } from "effect";
 import { makeInitReview, renderInitReview } from "../../src/cli/commands/init-review";
 import { projectInitReviewRoutes } from "../../src/cli/commands/init-review-routes";
 import type { ResultFormat } from "../../src/cli/format-flags";
-import { makePromiseInteractionPrompter } from "../../src/interaction/prompter";
+import { interruptOnAbort } from "../../src/cli/interrupt-on-abort";
 import { makeInteractionService } from "../../src/interaction/service";
 import { reviewWith } from "./init-review-fixtures";
 
@@ -22,6 +22,7 @@ const setup = async (
     readonly nonInteractive?: boolean;
     readonly tty?: boolean;
     readonly configError?: ConfigError;
+    readonly confirm?: typeof InteractionService.Service.confirm;
   } = {},
 ) => {
   const io = createBufferedRendererIO();
@@ -34,8 +35,11 @@ const setup = async (
     }),
     { isTTY: options.tty ?? true },
   );
-  const service = makeInteractionService({ stdin, stderr });
-  const interaction = makePromiseInteractionPrompter(service);
+  const baseService = makeInteractionService({ stdin, stderr });
+  const service =
+    options.confirm === undefined
+      ? baseService
+      : InteractionService.of({ ...baseService, confirm: options.confirm });
   const snapshot = Schema.decodeUnknownSync(GlobalConfig)({});
   const redaction = makeRedactionService();
   let loads = 0;
@@ -66,25 +70,20 @@ const setup = async (
       ),
     ),
   );
-  return { onPrepared, interaction, stdin, io, loads: () => loads };
+  return { onPrepared, service, stdin, io, loads: () => loads };
 };
 
 describe("prepared init presentation", () => {
   test("renders exact inventory and paths without a clean-path confirmation", async () => {
-    const harness = await setup();
+    const harness = await setup({
+      confirm: () => Effect.die(new TypeError("Unexpected confirmation")),
+    });
     const review = {
       ...reviewWith({ services: { web: { type: "node:22", routes: ["chosen.example"] } } }),
       outputs: [{ destination: "docs/日本語  two spaces.txt", mode: 0o644, digest: "sha256:x", bytes: 4 }],
     };
     if (!harness.onPrepared) throw new TypeError("Expected an interactive review hook");
-    await harness.onPrepared(review, {
-      interaction: {
-        ...harness.interaction,
-        confirm: async () => {
-          throw new TypeError("Unexpected confirmation");
-        },
-      },
-    });
+    await Effect.runPromise(harness.onPrepared(review));
     expect(harness.io.stderr()).toContain(review.appRoot);
     expect(harness.io.stderr()).toContain(review.outputs[0]?.destination ?? "missing");
     expect(harness.io.stderr()).toContain("https://chosen.example");
@@ -118,57 +117,53 @@ describe("prepared init presentation", () => {
   test("defaults reduced scaffolding to decline using the questionnaire's buffered reader", async () => {
     const harness = await setup();
     harness.stdin.end("chosen\n\n");
-    await harness.interaction.promptAll([{ name: "name", type: "text", message: "Name" }], {
-      mode: "interactive",
-    });
+    await Effect.runPromise(
+      Effect.scoped(
+        harness.service.promptAll([{ name: "name", type: "text", message: "Name" }], {
+          mode: "interactive",
+        }),
+      ),
+    );
     const review = { ...reviewWith(), skippedScaffold: ["package.json", "server.js"] };
     if (!harness.onPrepared) throw new TypeError("Expected an interactive review hook");
-    await expect(harness.onPrepared(review, { interaction: harness.interaction })).rejects.toBeInstanceOf(
+    await expect(Effect.runPromise(harness.onPrepared(review))).rejects.toBeInstanceOf(
       InteractionCancelledError,
     );
   });
 
   test("continues a reduced scaffold only after its one affirmative decision", async () => {
-    const harness = await setup();
-    const review = { ...reviewWith(), skippedScaffold: ["package.json"] };
     let decisions = 0;
-    if (!harness.onPrepared) throw new TypeError("Expected an interactive review hook");
-    await harness.onPrepared(review, {
-      interaction: {
-        ...harness.interaction,
-        confirm: async (spec) => {
+    const harness = await setup({
+      confirm: (spec) =>
+        Effect.sync(() => {
           decisions++;
           expect(spec.default).toBe(false);
           return true;
-        },
-      },
+        }),
     });
+    const review = { ...reviewWith(), skippedScaffold: ["package.json"] };
+    if (!harness.onPrepared) throw new TypeError("Expected an interactive review hook");
+    await Effect.runPromise(harness.onPrepared(review));
     expect(decisions).toBe(1);
   });
 
   test("propagates keyboard cancellation rather than falling back to approval", async () => {
-    const harness = await setup();
-    const review = { ...reviewWith(), skippedScaffold: ["package.json"] };
     const cancellation = new InteractionCancelledError({ message: "cancelled", remediation: "retry" });
+    const harness = await setup({
+      confirm: () => Effect.fail(cancellation),
+    });
+    const review = { ...reviewWith(), skippedScaffold: ["package.json"] };
     if (!harness.onPrepared) throw new TypeError("Expected an interactive review hook");
-    await expect(
-      harness.onPrepared(review, {
-        interaction: {
-          ...harness.interaction,
-          confirm: async () => {
-            throw cancellation;
-          },
-        },
-      }),
-    ).rejects.toBe(cancellation);
+    await expect(Effect.runPromise(harness.onPrepared(review))).rejects.toBe(cancellation);
   });
 
   test("checks cancellation before configuration or output", async () => {
     const harness = await setup();
     if (!harness.onPrepared) throw new TypeError("Expected an interactive review hook");
-    await expect(
-      harness.onPrepared(reviewWith(), { interaction: harness.interaction, signal: AbortSignal.abort() }),
-    ).rejects.toBeInstanceOf(InteractionCancelledError);
+    const exit = await Effect.runPromiseExit(
+      interruptOnAbort(harness.onPrepared(reviewWith()), AbortSignal.abort()),
+    );
+    expect(Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)).toBe(true);
     expect(harness.loads()).toBe(0);
     expect(harness.io.stderr()).toBe("");
   });
@@ -178,9 +173,9 @@ describe("prepared init presentation", () => {
       configError: new ConfigError({ message: "broken config", remediation: "repair config" }),
     });
     if (!harness.onPrepared) throw new TypeError("Expected an interactive review hook");
-    await expect(
-      harness.onPrepared(reviewWith(), { interaction: harness.interaction }),
-    ).rejects.toMatchObject({ _tag: "ConfigError" });
+    await expect(Effect.runPromise(harness.onPrepared(reviewWith()))).rejects.toMatchObject({
+      _tag: "ConfigError",
+    });
     expect(harness.io.stderr()).toBe("");
   });
 
@@ -200,7 +195,7 @@ describe("prepared init presentation", () => {
       appRoot: "/tmp/private-token",
     };
     if (!harness.onPrepared) throw new TypeError("Expected an interactive review hook");
-    await harness.onPrepared(review, { interaction: harness.interaction });
+    await Effect.runPromise(harness.onPrepared(review));
     expect(harness.io.stderr()).not.toContain("private-token");
     expect(harness.io.stderr()).not.toContain("private-command");
     expect(harness.io.stderr()).not.toContain("PASSWORD");
@@ -220,7 +215,14 @@ describe("prepared init presentation", () => {
 
   test("renders redacted diagnostic detail and remediation before the decision", async () => {
     // Given diagnostics containing registered secrets and a pending reduced-scaffold decision.
-    const harness = await setup();
+    let decisionOutput = "";
+    const harness = await setup({
+      confirm: () =>
+        Effect.sync(() => {
+          decisionOutput = harness.io.stderr();
+          return false;
+        }),
+    });
     const review = {
       ...reviewWith(),
       skippedScaffold: ["package.json"],
@@ -235,20 +237,11 @@ describe("prepared init presentation", () => {
       ],
     };
     if (!harness.onPrepared) throw new TypeError("Expected an interactive review hook");
-    let decisionOutput = "";
 
     // When preparation reaches confirmation without publishing any files.
-    await expect(
-      harness.onPrepared(review, {
-        interaction: {
-          ...harness.interaction,
-          confirm: async () => {
-            decisionOutput = harness.io.stderr();
-            return false;
-          },
-        },
-      }),
-    ).rejects.toBeInstanceOf(InteractionCancelledError);
+    await expect(Effect.runPromise(harness.onPrepared(review))).rejects.toBeInstanceOf(
+      InteractionCancelledError,
+    );
 
     // Then the decision already has both concrete fields, without the secret.
     expect(decisionOutput).toContain("DIAGNOSTIC_TOKEN");

@@ -5,9 +5,8 @@ import type { Root } from "mdast";
 import { DOCS_BASE, DOCS_SITE } from "../docs/src/lib/repository.ts";
 import { type SourceLinkInventory, createSourceLinkInventory } from "../docs/src/lib/source-links.ts";
 import { decodeGuideFrontmatterEither } from "../sdk/src/docs/components/index.ts";
-import type { GuidePlatform } from "../sdk/src/docs/guide-frontmatter.ts";
 import { formatGeneratedPaths } from "./_codegen-output.ts";
-import { resolveHostGuidePlatform } from "./build-guide-scenarios.ts";
+import { resolveGuideHost } from "./build-guide-scenarios.ts";
 import { orphanCaseErrors, readGuideCases } from "./guides/cases.ts";
 import {
   CONTAINER_COMMAND_BASELINE_PATH,
@@ -17,6 +16,7 @@ import {
 import { lintContainerCommandCoverage } from "./guides/container-command-lint.ts";
 import type { CoverageLintDocument } from "./guides/coverage-lint-input.ts";
 import { discoverGuideSources, walkSources } from "./guides/discovery.ts";
+import type { GuideHost } from "./guides/disposition.ts";
 import { lintE2eDestroyVolumes } from "./guides/e2e-destroy-lint.ts";
 import { lintComponentSyntax, lintEditorial } from "./guides/editorial-lint.ts";
 import {
@@ -124,7 +124,7 @@ export const lintGuideContent = (
     return { diagnostics: [errorDiagnostic(sourcePath, error)] };
   }
 };
-const lintResolvedTranscripts = (guide: GuideScenarioAst, hostPlatform: GuidePlatform): GuideLintResult => {
+const lintResolvedTranscripts = (guide: GuideScenarioAst, host: GuideHost): GuideLintResult => {
   const diagnostics: GuideLintDiagnostic[] = [];
   for (const scenario of guide.scenarios)
     for (const variant of variantsOf(guide)) {
@@ -133,7 +133,7 @@ const lintResolvedTranscripts = (guide: GuideScenarioAst, hostPlatform: GuidePla
         diagnostics.push(...checkTranscriptFrameDiscipline(scenario, transcript.frames, guide.sourcePath));
       diagnostics.push(
         ...checkScenarioSourceMap(
-          renderScenarioTest(guide, scenario, variant, hostPlatform),
+          renderScenarioTest(guide, scenario, variant, host),
           scenario.caseSource?.path ?? guide.sourcePath,
           scenario.line,
         ),
@@ -144,10 +144,10 @@ const lintResolvedTranscripts = (guide: GuideScenarioAst, hostPlatform: GuidePla
 export const lintGuideTranscripts = (
   sourcePath: string,
   content: string,
-  hostPlatform: GuidePlatform = resolveHostGuidePlatform(),
+  host: GuideHost = resolveGuideHost(),
 ): GuideLintResult => {
   try {
-    return lintResolvedTranscripts(parseGuideScenarioAst(sourcePath, content), hostPlatform);
+    return lintResolvedTranscripts(parseGuideScenarioAst(sourcePath, content), host);
   } catch (error) {
     return { diagnostics: [errorDiagnostic(sourcePath, error)] };
   }
@@ -206,7 +206,7 @@ export const lintGuides = async (
     );
     await lintFixtureLandofiles(root, fixtures, diagnostics);
     if (result.guide !== undefined)
-      diagnostics.push(...lintResolvedTranscripts(result.guide, resolveHostGuidePlatform()).diagnostics);
+      diagnostics.push(...lintResolvedTranscripts(result.guide, resolveGuideHost()).diagnostics);
   }
   diagnostics.push(...lintInstallCoverage(documents));
   const baselineFile = Bun.file(resolve(root, CONTAINER_COMMAND_BASELINE_PATH));

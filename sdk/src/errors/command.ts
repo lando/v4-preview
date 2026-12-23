@@ -10,6 +10,22 @@ export class CommandStdioError extends Schema.TaggedError<CommandStdioError>()("
   cause: Schema.optional(Schema.Unknown),
 }) {}
 
+/**
+ * Confirmation for a destructive command was declined, or could not be
+ * presented at all. `reason: "declined"` means the user (or MCP client) was
+ * asked and said no, cancelled, or answered invalidly; `reason:
+ * "non-interactive"` means no prompt could be presented. The message names
+ * what would have happened; nothing was changed.
+ */
+export class CommandConfirmationError extends Schema.TaggedError<CommandConfirmationError>()(
+  "CommandConfirmationError",
+  {
+    message: Schema.String,
+    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
+    reason: Schema.Literals(["declined", "non-interactive"]),
+  },
+) {}
+
 /** The first word of a CLI invocation names no built-in, plugin, or app command. */
 export class UnknownCommandError extends Schema.TaggedError<UnknownCommandError>()("UnknownCommandError", {
   message: Schema.String,

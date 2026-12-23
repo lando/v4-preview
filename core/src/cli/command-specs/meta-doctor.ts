@@ -87,6 +87,7 @@ const renderDoctorReportForInput = (
   const options = inputDoctorOptions(input);
   const renderOptions = {
     all: options.all || options.statuses !== undefined || options.limit !== undefined,
+    allSelectionInputs: options.all === true,
     selection: [
       ...(options.sections ?? []).flatMap((section) => ["--section", section]),
       ...(options.app === true ? ["--app"] : []),

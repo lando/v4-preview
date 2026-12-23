@@ -339,7 +339,7 @@ const makeFakePodmanState = (options: { readonly failVolumeRemove?: () => boolea
       }),
   };
 
-  return { api, calls, existing, running, networks, volumes };
+  return { api, calls, existing, running, networks, networkDetails, volumes };
 };
 
 const withStateDir = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
@@ -606,6 +606,60 @@ describe("provider-lando cross-process state", () => {
 
       expect(fake.volumes.has("crossprocessapp_database_data")).toBe(false);
       expect(await fileExists(appliedPlanPath(stateDir, plan.id))).toBe(false);
+    });
+  });
+
+  test("#2312 teardown after a partial apply removes every network the record and the new plan name", async () => {
+    await withStateDir(async (stateDir) => {
+      const fake = makeFakePodmanState();
+      const provider = await runOnce(
+        RuntimeProvider.pipe(
+          Effect.provide(
+            makeProviderLayer({
+              sanitizeAppliedPlan: stripHostProxyRunLando,
+              podmanApi: fake.api,
+              stateDir,
+              appliedPlanState: appliedPlanState(stateDir),
+              platform: "linux",
+            }),
+          ),
+        ),
+      );
+      const withNetwork = (services: AppPlan["services"], key: string): AppPlan => ({
+        ...plan,
+        services,
+        networking: {
+          perAppBridge: null,
+          authoredNetworks: [
+            {
+              key,
+              name: `lando-crossprocessapp_${key}`,
+              external: false,
+              driver: "bridge",
+              members: { [web.name]: { aliases: [] }, [database.name]: { aliases: [] } },
+            },
+          ],
+        },
+      });
+      const apply = (target: AppPlan) =>
+        runOnce(provider.apply(target, { reconcile: false }).pipe(Effect.scoped));
+      // Only `database` was applied; `web` is a member of the network but was never recorded.
+      await apply(withNetwork({ [database.name]: database }, "old"));
+      fake.networks.add("lando-crossprocessapp_new");
+      fake.networkDetails.set("lando-crossprocessapp_new", {
+        ...fake.networkDetails.get("lando-crossprocessapp_old"),
+        Id: "lando-crossprocessapp_new-id",
+        Name: "lando-crossprocessapp_new",
+      });
+
+      await runOnce(
+        provider.bringDown(
+          { app: plan.id, plan: withNetwork(plan.services, "new") },
+          { containers: "remove", volumes: false, removeState: false },
+        ),
+      );
+
+      expect([...fake.networks].filter((name) => name.includes("_"))).toEqual([]);
     });
   });
 

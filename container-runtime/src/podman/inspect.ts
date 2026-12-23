@@ -29,7 +29,7 @@ import { inspectContainerLabels } from "./bring-up-recreate.ts";
 import { mountObservationFromInspect } from "./inspect-mounts.ts";
 import { stopObservationFromInspect } from "./inspect-stop.ts";
 
-interface ContainerInspect {
+export interface ContainerInspect {
   readonly Id?: string;
   readonly Image?: string;
   readonly State?: EngineContainerState;

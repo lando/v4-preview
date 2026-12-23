@@ -1,6 +1,6 @@
 import { RedactionService } from "@lando/redaction/service";
 import { mapFailures, unscopedFailureReason } from "@lando/sdk/command-result";
-import type { ServiceNotReadyError, ServiceStartError } from "@lando/sdk/errors";
+import type { ServiceNotReadyError } from "@lando/sdk/errors";
 import { MessageInfoEvent } from "@lando/sdk/events";
 import { COMMAND_WARNING_CODES, type LandoCommandWarning, isIdleRunStatus } from "@lando/sdk/schema";
 import {
@@ -109,7 +109,7 @@ export const prepareToolingContainerStep = Effect.fnUntraced(function* (
         undefined,
         { pendingStartPolicy: "same-scope" },
       );
-    const stoppedOnItsCommand = (error: StartAppError): error is ServiceNotReadyError | ServiceStartError =>
+    const stoppedOnItsCommand = (error: StartAppError): error is ServiceNotReadyError =>
       commandStoppedStart(error, service) && parkable(target.plan, service);
     const retryParked = (cause: Cause.Cause<StartAppError>) => {
       const reason = unscopedFailureReason(cause);

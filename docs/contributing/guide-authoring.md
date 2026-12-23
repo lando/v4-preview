@@ -155,14 +155,21 @@ A scenario inherits the guide's timeout, platforms, and skip. Set a prop on
 - Set `platforms={["linux", "darwin"]}` to run only on the hosts you list.
   The accepted values are `darwin`, `linux`, `win32`, and `wsl`. A WSL host
   also matches `linux`. Use `platforms={[]}` to allow every host.
+- To require a CPU architecture, add `-x64` or `-arm64` to a platform. For
+  example, `platforms={["linux-x64"]}` fits a scenario whose image is published
+  only for x86-64. On a Linux arm64 host its test is skipped, and the test name
+  says why. A platform without a suffix matches both architectures. To see what
+  another host would run, set `LANDO_GUIDE_SCENARIO_PLATFORM=linux-arm64` when
+  you generate the guide tests with `bun run codegen:guide-scenarios`.
 - Set `skip={{ reason: "Waiting for a provider fix", until: "Next release" }}`
   to skip the scenario's tests and omit its public transcript. `until` is
   optional. It notes when to revisit the skip and doesn't end it.
 - On a `render={false}` default-layer scenario, `faults` injects an in-memory
-  failure: `router.apply-routes` fails route publication, and
+  failure: `router.apply-routes` fails route publication,
   `provider.idle-when-stopped` makes the scenario provider report `idle` after
   a stop leaves no running container, refuse `list` while idle, and revive on
-  `ensureReady` or a successful `apply`. `layer="e2e"` scenarios reject
+  `ensureReady` or a successful `apply`, and `provider.no-log-files` makes that
+  provider unable to read log files inside containers. `layer="e2e"` scenarios reject
   `faults`.
 - Use `projectUserMapping="userns-keep-id"` with `render={false}` to test
   project-user mapping with the in-memory provider. It pairs `keep-id` with
@@ -206,7 +213,7 @@ the fixture app. Include a cleanup step that destroys the app.
 
 | Field | What it does |
 | --- | --- |
-| `url` | Absolute HTTP(S) URL without credentials, or a URL beginning with `{{route:<service>}}`. The token reads the service's `routes` in `lando info --format=json`: the first assigned HTTPS route with `hostMatch: "exact"`, or the first such HTTP route if there is no HTTPS route. Wildcard pattern routes are skipped because they have no URL. Its URL retains the router's bound port and path prefix. Use an absolute URL to choose a different route. |
+| `url` | Absolute HTTP(S) URL without credentials, or a URL beginning with `{{route:<service>}}`. The token reads the service's `routes` in `lando info --format=json`: the first assigned HTTPS route with `hostMatch: "exact"`, or the first such HTTP route if there is no HTTPS route. Wildcard pattern routes are skipped because they have no URL. Its URL retains the router's bound port and path prefix. To request a host that a wildcard route serves, name it after the service: `{{route:appserver:blog.my-app.lndo.site}}` keeps the same scheme, port, and prefix. Use an absolute URL to choose a different route. |
 | `method` | `GET` by default, or `HEAD`. |
 | `headers` | Optional request header names and string values. The request's `Host` comes from the URL. |
 | `expect.status` | Required final response status, or a nonempty list of accepted statuses. |
@@ -489,7 +496,10 @@ Read the table with these limits in mind:
   says the guide compiled, not that anything ran.
 - Execution evidence is the internal transcript a scenario writes when it
   runs, or the passing generated test. E2e scenarios on a real provider
-  capture real output there.
+  capture real output there. When an e2e scenario fails, its transcript also
+  has a `logs` frame with the last 500 log lines of each service in the app it
+  was working in, taken before cleanup removes the containers. Reading them
+  can take up to 10 seconds on top of the scenario's timeout.
 - A scaffold README exists for every declared legal variant cell, including
   cells whose execution is skipped on the current host. The README shows the
   displayed commands in order, so a command appearing there is not proof it
@@ -498,8 +508,13 @@ Read the table with these limits in mind:
 - The scaffold's cleanup section hoists the ordered fences from the cleanup
   step and merges only adjacent fences of the same language. That is a
   rendering choice; it does not change what executes.
-- Write relative links and image paths from the recipe's `README.mdx`.
-  The generator adjusts them for the extra `.scaffold/` directory.
+- `lando init` copies the scaffold README into an app, where repository paths
+  don't exist. Link from the recipe's `README.mdx` to a docs source file or a
+  docs page, and the generator writes the published URL. It fails, naming the
+  file and line, on a link it can't resolve. With `scaffoldStrip={false}` it
+  copies your text as is, so use absolute URLs there.
+- Use absolute URLs for images, including reference-style images. The generator
+  rejects relative image paths.
 - Generated tests and both transcript kinds are gitignored. Scaffold READMEs are
   committed, so regenerate them in the same change as the recipe README.
 

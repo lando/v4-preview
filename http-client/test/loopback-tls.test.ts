@@ -279,3 +279,46 @@ test("a non-TLS listener (EPROTO) and a dropped handshake (ECONNRESET) stay netw
     drop.stop(true);
   }
 });
+
+test.each(["fetch", "direct"] as const)(
+  "%s trusts no default root when trustHost is false and no certificate is configured",
+  async (transport) => {
+    // Given a client process whose default trust store accepts this server.
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      tls: { cert, key },
+      fetch: () => new Response("default-store-ok"),
+    });
+    const probe = async (trustHost: boolean) => {
+      const child = Bun.spawn(
+        [
+          process.execPath,
+          join(import.meta.dir, "fixtures", "default-store-client.ts"),
+          server.url.origin,
+          transport,
+          String(trustHost),
+        ],
+        {
+          env: { ...process.env, NODE_EXTRA_CA_CERTS: join(directory, "cert.pem") },
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+      const [code, stdout, stderr] = await Promise.all([
+        child.exited,
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+      ]);
+      if (code !== 0) throw new Error(`client process failed: ${stderr}`);
+      return JSON.parse(stdout);
+    };
+    try {
+      // When the same request runs with and without host trust, then only host trust accepts it.
+      expect(await probe(true)).toEqual({ body: "default-store-ok" });
+      expect(await probe(false)).toEqual({ failure: "HttpTrustError", kind: "missing-custom-ca" });
+    } finally {
+      server.stop(true);
+    }
+  },
+);

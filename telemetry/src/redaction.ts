@@ -68,9 +68,16 @@ export const redactTelemetryData = (
       continue;
 
     if (field.type === "string[]") {
-      if (Array.isArray(raw))
-        out[field.name] =
-          data.outcome === "success" ? field.allowedValues?.filter((kind) => raw.includes(kind)) : [];
+      if (!Array.isArray(raw)) continue;
+      if (event === "template-completion" && field.name === "stepKinds" && data.outcome !== "success") {
+        out[field.name] = [];
+      } else if (field.allowedValues !== undefined) {
+        out[field.name] = field.allowedValues.filter((value) => raw.includes(value));
+      } else {
+        out[field.name] = raw
+          .filter((value): value is string => typeof value === "string")
+          .map(scrubTelemetryValue);
+      }
       continue;
     }
 

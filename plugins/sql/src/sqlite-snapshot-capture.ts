@@ -1,4 +1,5 @@
 import { SqlRecoveryUnavailableError } from "@lando/sdk/errors";
+import type { ArchiveFormat } from "@lando/sdk/schema";
 import { Effect } from "effect";
 
 import {
@@ -78,6 +79,7 @@ export const createSqliteSnapshot = Effect.fn("Sql.createSqliteSnapshot")(functi
   options?: {
     readonly label?: string;
     readonly recoveryReason?: SqliteRecoveryReason;
+    readonly format?: ArchiveFormat;
   },
 ) {
   return yield* withSqliteHelper(deps, service, target, (helper) =>

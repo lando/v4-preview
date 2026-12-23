@@ -32,10 +32,18 @@ export const startupFailureLogLines = (chunks: readonly LogChunk[], startedAt: n
 
 export const startupLogsCommand = (plan: AppPlanBase, service: string): string =>
   plan.extensions["@lando/core/scratch"] !== undefined
-    ? `lando scratch logs ${plan.id}`
+    ? `lando scratch:logs ${plan.id} -s ${service}`
     : plan.id === "global"
       ? `lando global:logs -s ${service}`
       : `lando logs -s ${service}`;
+
+/** The command that starts the app again; a scratch app has none. */
+export const startupRetryCommand = (plan: AppPlanBase): string | undefined =>
+  plan.extensions["@lando/core/scratch"] !== undefined
+    ? undefined
+    : plan.id === "global"
+      ? "lando global:start"
+      : "lando start";
 
 /** A reset command needs an exact, unambiguous, whole data volume in a user app. */
 export const resettableDatabaseMount = (

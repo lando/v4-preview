@@ -28,7 +28,7 @@ describe("root typecheck coverage", () => {
   });
 
   test("every tracked TypeScript file outside docs belongs to a project reachable from the root", () => {
-    // Given: tracked TypeScript files and the root tsc -b project-reference graph.
+    // Given: tracked TypeScript files and the project-reference graph `typecheck` and `typecheck:tsc` build.
     const tracked = Bun.spawnSync({
       cmd: ["git", "ls-files", "-z", "--", "*.ts", "*.tsx", "*.mts", "*.cts"],
       cwd: repoRoot,

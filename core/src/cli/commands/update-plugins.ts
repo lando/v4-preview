@@ -13,12 +13,7 @@ import {
   readInstalledPluginRegistry,
 } from "@lando/engine/plugins/installed-registry";
 import { makeLandoPaths } from "@lando/paths";
-import {
-  type ConfigError,
-  type NotImplementedError,
-  ProcessExecError,
-  ProcessTimeoutError,
-} from "@lando/sdk/errors";
+import { type ConfigError, ProcessExecError, ProcessTimeoutError } from "@lando/sdk/errors";
 import type { PluginManifest } from "@lando/sdk/schema";
 import {
   ConfigService,
@@ -129,7 +124,7 @@ export const makePluginUpdateRunner = Effect.fnUntraced(function* (
   options: PluginUpdateAdapterOptions = {},
 ): Effect.fn.Return<
   PluginUpdateRunner,
-  ConfigError | NotImplementedError,
+  ConfigError,
   ConfigService | PluginTrustStore | ProcessRunner | StateStore
 > {
   const config = yield* ConfigService;
@@ -207,7 +202,6 @@ export const makePluginUpdateRunner = Effect.fnUntraced(function* (
           pluginsRoot,
           ...(options.cacheRoot === undefined ? {} : { cacheRoot: options.cacheRoot }),
           sources,
-          trustStore: new Set(),
           expectedManifest: advertised,
           expectedActivation: item.activation,
           expectedRegistry,
@@ -237,7 +231,7 @@ export const makePluginUpdateRunner = Effect.fnUntraced(function* (
             failure._tag === "Some" &&
             (failure.value instanceof ProcessExecError || failure.value instanceof ProcessTimeoutError)
           ) {
-            return yield* Effect.failCause(exit.cause);
+            return yield* Effect.fail(failure.value);
           }
           rows.push({ ...row, status: "failed", reason: "apply-failed" });
         }

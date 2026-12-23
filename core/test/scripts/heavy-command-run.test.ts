@@ -17,7 +17,7 @@ import {
 import type { CgroupState } from "../../../scripts/heavy-command-scope.ts";
 
 const GIB = 1024 ** 3;
-/** A 32 GiB host shares 24 GiB; a default typecheck reserves 10, a unit shard 6. */
+/** A 32 GiB host shares 24 GiB; a local tsc build and a unit shard each reserve 6. */
 const MEM_TOTAL = 32 * GIB;
 const SLICE_CGROUP = "/user.slice/user-1000.slice/user@1000.service/lando.slice/lando-heavy.slice";
 
@@ -415,18 +415,18 @@ const settle = async (until: () => boolean): Promise<void> => {
   expect(until()).toBe(true);
 };
 
-const typecheck = { label: "typecheck", command: ["tsc", "-b"] } as const;
+const tscBuild = { label: "typecheck-tsc", command: ["tsc", "-b", "--builders", "1"] } as const;
 const shard = {
   label: "test-unit-shard",
   command: ["bun", "scripts/test-shards.ts", "--run", "1/4"],
 } as const;
 /** A unit another wrapper owns: pid 41, started at 4100 unless a test says otherwise. */
 const owned = (label: string, start = "4100") => `${scopeUnit(label, { pid: 41, start }, "zzz")}.scope`;
-/** A synthetic holder that fills more than half the pool unless a test says otherwise. */
+/** A synthetic holder that leaves less room than a tsc build needs unless a test says otherwise. */
 const holder = (overrides: Partial<Holder>): Holder => ({
-  reserve: 15 * GIB,
+  reserve: 20 * GIB,
   worktree: "wt-other",
-  label: "typecheck",
+  label: "typecheck-tsc",
   command: "tsc -b",
   startedAt: 0,
   ...overrides,
@@ -435,25 +435,19 @@ const unitOf = (process: FakeProcess | undefined) => process?.env[HEAVY_ENV.held
 
 describe("passing through and running uncapped", () => {
   test.each([
-    ["CI", { CI: "1" }, ["tsc", "-b"]],
-    [
-      "a nested heavy command",
-      { [HEAVY_ENV.held]: "lando-heavy-gate-pr-1-a" },
-      ["tsc", "-b", "--builders", "1"],
-    ],
-  ] as const)(
-    "under %s it runs without systemd and preserves the environment",
-    async (_name, env, command) => {
-      const machine = world();
-      const wrapper = machine.host({ pid: 77, env, behavior: { exit: { kind: "code", code: 3 } } });
-      expect(await runHeavyCommand(typecheck, wrapper.host)).toEqual({ kind: "code", code: 3 });
-      expect(wrapper.spawned.map(({ command, env }) => ({ command, env }))).toEqual([{ command, env }]);
-      expect({ events: machine.events, stderr: wrapper.stderr }).toEqual({
-        events: [`spawn 77 ${command.join(" ")}`, "exit 5000"],
-        stderr: [],
-      });
-    },
-  );
+    ["CI", { CI: "1" }],
+    ["a nested heavy command", { [HEAVY_ENV.held]: "lando-heavy-gate-pr-1-a" }],
+  ] as const)("under %s it runs without systemd and preserves the environment", async (_name, env) => {
+    const { command } = tscBuild;
+    const machine = world();
+    const wrapper = machine.host({ pid: 77, env, behavior: { exit: { kind: "code", code: 3 } } });
+    expect(await runHeavyCommand(tscBuild, wrapper.host)).toEqual({ kind: "code", code: 3 });
+    expect(wrapper.spawned.map(({ command, env }) => ({ command, env }))).toEqual([{ command, env }]);
+    expect({ events: machine.events, stderr: wrapper.stderr }).toEqual({
+      events: [`spawn 77 ${command.join(" ")}`, "exit 5000"],
+      stderr: [],
+    });
+  });
 
   test.each([
     ["passing through", { CI: "1" }],
@@ -461,7 +455,7 @@ describe("passing through and running uncapped", () => {
   ])("a missing command prints a shell-style line and exits 127 when %s", async (_name, env) => {
     const machine = world();
     const wrapper = machine.host({ pid: 77, env, missing: ["tsc"] });
-    expect(await runHeavyCommand(typecheck, wrapper.host)).toEqual({ kind: "code", code: 127 });
+    expect(await runHeavyCommand(tscBuild, wrapper.host)).toEqual({ kind: "code", code: 127 });
     expect({ stderr: wrapper.stderr, events: machine.events }).toEqual({
       stderr: ["heavy-command: tsc: command not found"],
       events: [],
@@ -473,9 +467,9 @@ describe("passing through and running uncapped", () => {
     async (tool) => {
       const machine = world();
       const wrapper = machine.host({ pid: 77, missing: [tool] });
-      await runHeavyCommand(typecheck, wrapper.host);
+      await runHeavyCommand(tscBuild, wrapper.host);
       expect(wrapper.stderr).toEqual([
-        `[heavy] typecheck: ${tool} is not installed, so it runs without the heavy-command pool or a memory cap`,
+        `[heavy] typecheck-tsc: ${tool} is not installed, so it runs without the heavy-command pool or a memory cap`,
       ]);
       expect(wrapper.spawned.map((process) => [process.command, unitOf(process)])).toEqual([
         [["tsc", "-b", "--builders", "1"], "uncapped"],
@@ -488,18 +482,18 @@ describe("a capped run", () => {
   test("runs in a capped scope named for its wrapper, whose Description is its reservation, and leaves nothing loaded", async () => {
     const machine = world();
     const wrapper = machine.host({ pid: 77, behavior: {} });
-    const result = runHeavyCommand(typecheck, wrapper.host);
+    const result = runHeavyCommand(tscBuild, wrapper.host);
     await settle(() => wrapper.spawned.length === 1);
     const [unit] = machine.ledger();
     expect(unit?.owner).toEqual({ pid: 77, start: "7700" });
     expect(unit?.holder).toEqual({
-      reserve: 10 * GIB,
+      reserve: 6 * GIB,
       worktree: "wt-77",
-      label: "typecheck",
+      label: "typecheck-tsc",
       command: "tsc -b --builders 1",
       startedAt: 0,
     });
-    expect(unit?.memoryMax).toBe(14 * GIB);
+    expect(unit?.memoryMax).toBe(Math.ceil(6 * GIB * 1.4));
     wrapper.spawned[0]?.exit({ kind: "code", code: 4 });
     expect(await result).toEqual({ kind: "code", code: 4 });
     const [workload] = wrapper.spawned;
@@ -516,7 +510,7 @@ describe("a capped run", () => {
     const machine = world();
     machine.addUnit({ id: owned("test-unit-shard"), holder: holder({ reserve: 6 * GIB }) });
     machine.host({ pid: 41 });
-    await runHeavyCommand(typecheck, machine.host({ pid: 77 }).host);
+    await runHeavyCommand(tscBuild, machine.host({ pid: 77 }).host);
     const [cap, ...more] = machine.sliceCaps;
     expect(more).toEqual([]);
     const properties = Object.fromEntries(
@@ -537,7 +531,7 @@ describe("a capped run", () => {
     const spawned: (readonly string[])[] = [];
     const wrapper = machine.host({ pid: 77 });
     const spawn = wrapper.host.spawn;
-    await runHeavyCommand(typecheck, {
+    await runHeavyCommand(tscBuild, {
       ...wrapper.host,
       spawn: (command, env) => {
         spawned.push(command);
@@ -550,9 +544,9 @@ describe("a capped run", () => {
   test("without a reachable user manager it says so and runs uncapped, holding nothing", async () => {
     const machine = world({ managerDown: true });
     const wrapper = machine.host({ pid: 77 });
-    expect(await runHeavyCommand(typecheck, wrapper.host)).toEqual({ kind: "code", code: 0 });
+    expect(await runHeavyCommand(tscBuild, wrapper.host)).toEqual({ kind: "code", code: 0 });
     expect(wrapper.stderr).toEqual([
-      "[heavy] typecheck: systemctl --user cannot reach a user manager, so it runs without the heavy-command pool or a memory cap",
+      "[heavy] typecheck-tsc: systemctl --user cannot reach a user manager, so it runs without the heavy-command pool or a memory cap",
     ]);
     expect(wrapper.spawned.map((process) => [process.command, unitOf(process)])).toEqual([
       [["tsc", "-b", "--builders", "1"], "uncapped"],
@@ -562,18 +556,18 @@ describe("a capped run", () => {
   test("when systemd-run cannot start the scope, it exits 125 and never runs the command", async () => {
     const machine = world({ createFails: "exit" });
     const wrapper = machine.host({ pid: 77, behavior: { exit: { kind: "code", code: 6 } } });
-    expect(await runHeavyCommand(typecheck, wrapper.host)).toEqual({ kind: "code", code: 125 });
+    expect(await runHeavyCommand(tscBuild, wrapper.host)).toEqual({ kind: "code", code: 125 });
     expect(machine.events.filter((event) => event.startsWith("spawn"))).toEqual([]);
     expect(wrapper.stderr).toHaveLength(1);
     expect(wrapper.stderr[0]).toMatch(
-      /^\[heavy\] typecheck: could not start scope lando-heavy-typecheck-77-7700-\w+: systemd-run ended \(exit 1\) before the command started\. The command did not run; any error systemd-run printed is above\.$/,
+      /^\[heavy\] typecheck-tsc: could not start scope lando-heavy-typecheck-tsc-77-7700-\w+: systemd-run ended \(exit 1\) before the command started\. The command did not run; any error systemd-run printed is above\.$/,
     );
   });
 
   test("when the slice cannot be capped, it exits 125 without launching anything", async () => {
     const machine = world({ sliceFails: true });
     const wrapper = machine.host({ pid: 77 });
-    expect(await runHeavyCommand(typecheck, wrapper.host)).toEqual({ kind: "code", code: 125 });
+    expect(await runHeavyCommand(tscBuild, wrapper.host)).toEqual({ kind: "code", code: 125 });
     expect(machine.events.filter((event) => event.startsWith("scope") || event.startsWith("spawn"))).toEqual(
       [],
     );
@@ -585,14 +579,14 @@ describe("a capped run", () => {
   test("a launcher that cannot be spawned at all exits 125 and leaves the pool to the next command", async () => {
     const machine = world({ spawnFailsOnce: true });
     const wrapper = machine.host({ pid: 77 });
-    expect(await runHeavyCommand(typecheck, wrapper.host)).toEqual({ kind: "code", code: 125 });
+    expect(await runHeavyCommand(tscBuild, wrapper.host)).toEqual({ kind: "code", code: 125 });
     expect(wrapper.stderr).toEqual([
       expect.stringMatching(
-        /^\[heavy\] typecheck: could not start scope lando-heavy-typecheck-77-7700-\w+: systemd-run could not be spawned: spawn EAGAIN\. The command did not run/,
+        /^\[heavy\] typecheck-tsc: could not start scope lando-heavy-typecheck-tsc-77-7700-\w+: systemd-run could not be spawned: spawn EAGAIN\. The command did not run/,
       ),
     ]);
     expect(machine.events).toEqual([]);
-    expect(await runHeavyCommand(typecheck, machine.host({ pid: 78 }).host)).toEqual({
+    expect(await runHeavyCommand(tscBuild, machine.host({ pid: 78 }).host)).toEqual({
       kind: "code",
       code: 0,
     });
@@ -602,12 +596,12 @@ describe("a capped run", () => {
   test("a user-manager probe that never returns reads as unreachable at its deadline, so it runs uncapped", async () => {
     const machine = world({ hangsOnce: "--property=Version" });
     const wrapper = machine.host({ pid: 77 });
-    const result = runHeavyCommand(typecheck, wrapper.host);
+    const result = runHeavyCommand(tscBuild, wrapper.host);
     await settle(() => machine.events.length === 1);
     machine.elapseHeld();
     expect(await result).toEqual({ kind: "code", code: 0 });
     expect(wrapper.stderr).toEqual([
-      "[heavy] typecheck: systemctl --user cannot reach a user manager, so it runs without the heavy-command pool or a memory cap",
+      "[heavy] typecheck-tsc: systemctl --user cannot reach a user manager, so it runs without the heavy-command pool or a memory cap",
     ]);
     expect(wrapper.spawned.map((process) => [process.command, unitOf(process)])).toEqual([
       [["tsc", "-b", "--builders", "1"], "uncapped"],
@@ -617,9 +611,9 @@ describe("a capped run", () => {
   test("a slice cap that never returns fails the launch at its deadline and only then lets the next command in", async () => {
     const machine = world({ hangsOnce: "set-property" });
     const first = machine.host({ pid: 10 });
-    const firstRun = runHeavyCommand(typecheck, first.host);
+    const firstRun = runHeavyCommand(tscBuild, first.host);
     await settle(() => machine.events.length === 1);
-    // A unit shard fits beside a typecheck, so only the mutex the first holds keeps it out.
+    // A unit shard fits beside a tsc build, so only the mutex the first holds keeps it out.
     const second = machine.host({ pid: 20 });
     const secondRun = runHeavyCommand(shard, second.host);
     for (let turn = 0; turn < 100; turn++) await new Promise((done) => setImmediate(done));
@@ -640,7 +634,7 @@ describe("a capped run", () => {
   test("a launcher that never proves its scope running is killed and gone before the next admission, then it exits 125", async () => {
     const machine = world({ createFails: "hang" });
     const first = machine.host({ pid: 10 });
-    const firstRun = runHeavyCommand(typecheck, first.host);
+    const firstRun = runHeavyCommand(tscBuild, first.host);
     await settle(() => first.spawned.length === 1);
     const second = machine.host({ pid: 20, behavior: {} });
     const secondRun = runHeavyCommand(shard, second.host);
@@ -659,7 +653,7 @@ describe("a capped run", () => {
   test("a launcher that survives SIGKILL is waited on only for a bounded time", async () => {
     const machine = world({ createFails: "stuck" });
     const wrapper = machine.host({ pid: 77 });
-    const result = runHeavyCommand(typecheck, wrapper.host);
+    const result = runHeavyCommand(tscBuild, wrapper.host);
     await settle(() => wrapper.stderr.length === 1);
     machine.elapseHeld();
     expect(await result).toEqual({ kind: "code", code: 125 });
@@ -671,7 +665,7 @@ describe("a capped run", () => {
   test("a signal while the scope is starting ends it without running the command", async () => {
     const machine = world({ createFails: "hang" });
     const wrapper = machine.host({ pid: 77 });
-    const result = runHeavyCommand(typecheck, wrapper.host);
+    const result = runHeavyCommand(tscBuild, wrapper.host);
     await settle(() => wrapper.spawned.length === 1);
     wrapper.signal("SIGINT");
     expect(await result).toEqual({ kind: "signal", signal: "SIGINT" });
@@ -684,13 +678,13 @@ describe("admission by reserved memory", () => {
     const machine = world();
     const env = { [HEAVY_ENV.memoryMax]: "15G" };
     const first = machine.host({ pid: 10, env, behavior: {} });
-    const firstRun = runHeavyCommand(typecheck, first.host);
+    const firstRun = runHeavyCommand(tscBuild, first.host);
     await settle(() => first.spawned.length === 1);
     const second = machine.host({ pid: 20, env });
-    const secondRun = runHeavyCommand(typecheck, second.host);
+    const secondRun = runHeavyCommand(tscBuild, second.host);
     await settle(() => second.stderr.length > 0);
     expect(second.stderr[0]).toBe(
-      "[heavy] typecheck is waiting for 15.0G of 24.0G: 15.0G reserved by typecheck (pid 10 in wt-10: tsc -b --builders 1, 0s)",
+      "[heavy] typecheck-tsc is waiting for 15.0G of 24.0G: 15.0G reserved by typecheck-tsc (pid 10 in wt-10: tsc -b --builders 1, 0s)",
     );
     expect(second.spawned).toEqual([]);
     first.spawned[0]?.exit({ kind: "code", code: 0 });
@@ -705,12 +699,12 @@ describe("admission by reserved memory", () => {
 
   test.each([
     ["a unit shard", shard],
-    ["another default typecheck", typecheck],
-  ] as const)("%s fits beside a default typecheck and runs at the same time", async (_name, beside) => {
+    ["another tsc build", tscBuild],
+  ] as const)("%s fits beside a tsc build and runs at the same time", async (_name, beside) => {
     const machine = world();
     const a = machine.host({ pid: 10, behavior: {} });
     const b = machine.host({ pid: 20, behavior: {} });
-    const runs = [runHeavyCommand(typecheck, a.host), runHeavyCommand(beside, b.host)];
+    const runs = [runHeavyCommand(tscBuild, a.host), runHeavyCommand(beside, b.host)];
     await settle(() => machine.units.size === 2);
     expect([...a.stderr, ...b.stderr]).toEqual([]);
     for (const process of [...a.spawned, ...b.spawned]) process.exit({ kind: "code", code: 0 });
@@ -727,10 +721,10 @@ describe("admission by reserved memory", () => {
       env: { PATH: "/usr/bin", [HEAVY_ENV.memoryMax]: "18.5G" },
       behavior: {},
     });
-    const bigRun = runHeavyCommand(typecheck, big.host);
+    const bigRun = runHeavyCommand(tscBuild, big.host);
     await settle(() => big.stderr.length > 0);
     expect(big.stderr[0]).toStartWith(
-      "[heavy] typecheck is waiting for 18.5G of 24.0G: 6.0G reserved by test-unit-shard",
+      "[heavy] typecheck-tsc is waiting for 18.5G of 24.0G: 6.0G reserved by test-unit-shard",
     );
     running.spawned[0]?.exit({ kind: "code", code: 0 });
     await settle(() => big.spawned.length === 1);
@@ -763,8 +757,8 @@ describe("admission by reserved memory", () => {
   test.each([
     [
       "its MemoryMax when its holder is unreadable",
-      15 * GIB,
-      "15.0G reserved by lando-heavy-odd-1-a.scope (holder unknown)",
+      20 * GIB,
+      "20.0G reserved by lando-heavy-odd-1-a.scope (holder unknown)",
     ],
     [
       "the whole budget when its cap is unreadable too",
@@ -775,9 +769,9 @@ describe("admission by reserved memory", () => {
     const machine = world();
     machine.addUnit({ id: "lando-heavy-odd-1-a.scope", memoryMax });
     const wrapper = machine.host({ pid: 20 });
-    const run = runHeavyCommand(typecheck, wrapper.host);
+    const run = runHeavyCommand(tscBuild, wrapper.host);
     await settle(() => wrapper.stderr.length > 0);
-    expect(wrapper.stderr[0]).toBe(`[heavy] typecheck is waiting for 10.0G of 24.0G: ${reserved}`);
+    expect(wrapper.stderr[0]).toBe(`[heavy] typecheck-tsc is waiting for 6.0G of 24.0G: ${reserved}`);
     machine.units.clear();
     await run;
   });
@@ -787,37 +781,37 @@ describe("admission by reserved memory", () => {
     const orphan = owned("gate-pr");
     machine.addUnit({ id: orphan, holder: holder({ label: "gate-pr" }) });
     const wrapper = machine.host({ pid: 20 });
-    await runHeavyCommand(typecheck, wrapper.host);
+    await runHeavyCommand(tscBuild, wrapper.host);
     expect(machine.events.slice(0, 2)).toEqual([`stop --no-block ${orphan}`, "scope 20 tsc -b --builders 1"]);
     expect(wrapper.stderr).toEqual([
-      `[heavy] typecheck: stopping scope ${orphan} of gate-pr, whose wrapper (pid 41) is gone; its reservation lasts until the scope is gone`,
-      "[heavy] typecheck is waiting for 10.0G of 24.0G: 15.0G reserved by gate-pr (pid 41 in wt-other: tsc -b, 0s)",
+      `[heavy] typecheck-tsc: stopping scope ${orphan} of gate-pr, whose wrapper (pid 41) is gone; its reservation lasts until the scope is gone`,
+      "[heavy] typecheck-tsc is waiting for 6.0G of 24.0G: 20.0G reserved by gate-pr (pid 41 in wt-other: tsc -b, 0s)",
     ]);
   });
 
   test("a reused pid is not mistaken for the wrapper that started a scope", async () => {
     const machine = world();
-    const orphan = owned("typecheck", "999");
+    const orphan = owned("typecheck-tsc", "999");
     machine.addUnit({ id: orphan, holder: holder({}) });
     machine.host({ pid: 41 });
     const wrapper = machine.host({ pid: 20 });
-    await runHeavyCommand(typecheck, wrapper.host);
+    await runHeavyCommand(tscBuild, wrapper.host);
     expect(machine.events[0]).toBe(`stop --no-block ${orphan}`);
   });
 
   test("a failed scope keeps its reservation while its cgroup holds processes, and is reset once it is empty", async () => {
     const machine = world();
-    const failed = owned("typecheck");
+    const failed = owned("typecheck-tsc");
     machine.addUnit({
       id: failed,
       holder: holder({}),
       state: { active: "failed", result: "timeout", cgroup: "populated" },
     });
     const wrapper = machine.host({ pid: 20 });
-    const run = runHeavyCommand(typecheck, wrapper.host);
+    const run = runHeavyCommand(tscBuild, wrapper.host);
     await settle(() => wrapper.stderr.length > 0);
     expect(wrapper.stderr[0]).toContain(
-      "15.0G reserved by typecheck (pid 41 in wt-other: tsc -b, 0s, failed)",
+      "20.0G reserved by typecheck-tsc (pid 41 in wt-other: tsc -b, 0s, failed)",
     );
     expect(machine.events).toEqual([]);
     const unit = machine.units.get(failed);
@@ -828,14 +822,14 @@ describe("admission by reserved memory", () => {
 
   test("a failed scope whose cgroup systemd forgot is found through its slice", async () => {
     const machine = world();
-    const failed = owned("typecheck");
+    const failed = owned("typecheck-tsc");
     machine.addUnit({
       id: failed,
       holder: holder({}),
       state: { active: "failed", result: "oom-kill", controlGroup: "", cgroup: "populated" },
     });
     const wrapper = machine.host({ pid: 20 });
-    const run = runHeavyCommand(typecheck, wrapper.host);
+    const run = runHeavyCommand(tscBuild, wrapper.host);
     await settle(() => wrapper.stderr.length > 0);
     expect(machine.events).toEqual([]);
     const unit = machine.units.get(failed);
@@ -846,7 +840,7 @@ describe("admission by reserved memory", () => {
 
   test("a failed scope whose wrapper is alive is left to that wrapper", async () => {
     const machine = world();
-    const failed = owned("typecheck");
+    const failed = owned("typecheck-tsc");
     machine.addUnit({
       id: failed,
       holder: holder({}),
@@ -854,7 +848,7 @@ describe("admission by reserved memory", () => {
     });
     machine.host({ pid: 41 });
     const wrapper = machine.host({ pid: 20 });
-    const run = runHeavyCommand(typecheck, wrapper.host);
+    const run = runHeavyCommand(tscBuild, wrapper.host);
     await settle(() => wrapper.stderr.length > 0);
     expect(machine.events).toEqual([]);
     machine.units.clear();
@@ -864,23 +858,23 @@ describe("admission by reserved memory", () => {
   test("an unreadable ledger reserves everything until it can be read", async () => {
     const machine = world({ ledgerFails: 2 });
     const wrapper = machine.host({ pid: 20 });
-    await runHeavyCommand(typecheck, wrapper.host);
+    await runHeavyCommand(tscBuild, wrapper.host);
     expect(wrapper.stderr).toEqual([
-      "[heavy] typecheck is waiting: cannot read the lando-heavy scopes (systemctl show exited 1)",
+      "[heavy] typecheck-tsc is waiting: cannot read the lando-heavy scopes (systemctl show exited 1)",
     ]);
   });
 
   test("a busy pool lock is reported, then admission proceeds", async () => {
     const machine = world({ busyRounds: 1 });
     const wrapper = machine.host({ pid: 20 });
-    await runHeavyCommand(typecheck, wrapper.host);
-    expect(wrapper.stderr).toEqual(["[heavy] typecheck is waiting for the heavy-command pool lock"]);
+    await runHeavyCommand(tscBuild, wrapper.host);
+    expect(wrapper.stderr).toEqual(["[heavy] typecheck-tsc is waiting for the heavy-command pool lock"]);
   });
 
   test("ready markers of scopes no longer loaded are swept", async () => {
     const machine = world();
     machine.ready.add("lando-heavy-typecheck-41-zzz");
-    await runHeavyCommand(typecheck, machine.host({ pid: 20 }).host);
+    await runHeavyCommand(tscBuild, machine.host({ pid: 20 }).host);
     expect(machine.ready.size).toBe(0);
   });
 });
@@ -892,7 +886,7 @@ describe("ending a scope", () => {
       pid: 77,
       behavior: { exit: { kind: "code", code: 0 }, afterExit: "daemon" },
     });
-    await runHeavyCommand(typecheck, wrapper.host);
+    await runHeavyCommand(tscBuild, wrapper.host);
     expect(machine.events.filter((event) => event.startsWith("stop"))).toHaveLength(1);
     expect({ units: machine.units.size, stderr: wrapper.stderr }).toEqual({ units: 0, stderr: [] });
   });
@@ -906,10 +900,10 @@ describe("ending a scope", () => {
         afterExit: { result: "oom-kill", cgroup: "empty" },
       },
     });
-    expect(await runHeavyCommand(typecheck, wrapper.host)).toEqual({ kind: "signal", signal: "SIGKILL" });
+    expect(await runHeavyCommand(tscBuild, wrapper.host)).toEqual({ kind: "signal", signal: "SIGKILL" });
     const unit = unitOf(wrapper.spawned[0]);
     expect(wrapper.stderr).toEqual([
-      `[heavy] typecheck: scope ${unit} ended with Result=oom-kill: an OOM killer (its MemoryMax=14.0G with ` +
+      `[heavy] typecheck-tsc: scope ${unit} ended with Result=oom-kill: an OOM killer (its MemoryMax=8.4G with ` +
         "MemorySwapMax=1.0G, lando-heavy.slice's MemoryMax=24.0G shared by every heavy command, the kernel, " +
         "or systemd-oomd) ended it. See journalctl --user -u " +
         `${unit}.scope and journalctl -u systemd-oomd. The host owner can raise one command's cap with ${HEAVY_ENV.memoryMax}.`,
@@ -924,10 +918,10 @@ describe("ending a scope", () => {
       pid: 77,
       behavior: { exit: { kind: "code", code: 1 }, afterExit: { result: "exit-code", cgroup: "populated" } },
     });
-    expect(await runHeavyCommand(typecheck, wrapper.host)).toEqual({ kind: "code", code: 1 });
+    expect(await runHeavyCommand(tscBuild, wrapper.host)).toEqual({ kind: "code", code: 1 });
     expect(machine.events.some((event) => event.startsWith("reset-failed"))).toBe(false);
     expect(wrapper.stderr).toEqual([
-      `[heavy] typecheck: scope ${unitOf(wrapper.spawned[0])} keeps its reservation because it is failed and its ` +
+      `[heavy] typecheck-tsc: scope ${unitOf(wrapper.spawned[0])} keeps its reservation because it is failed and its ` +
         "cgroup is not proven empty; admission releases it once systemd lets it go",
     ]);
     expect(machine.units.size).toBe(1);
@@ -939,7 +933,7 @@ describe("ending a scope", () => {
       pid: 77,
       behavior: { exit: { kind: "code", code: 1 }, afterExit: { result: "exit-code", cgroup: "empty" } },
     });
-    await runHeavyCommand(typecheck, wrapper.host);
+    await runHeavyCommand(tscBuild, wrapper.host);
     expect(wrapper.stderr[0]).toContain("keeps its reservation");
     expect(machine.units.size).toBe(1);
   });
@@ -950,21 +944,21 @@ describe("ending a scope", () => {
       pid: 77,
       behavior: { exit: { kind: "code", code: 2 }, afterExit: "daemon" },
     });
-    expect(await runHeavyCommand(typecheck, wrapper.host)).toEqual({ kind: "code", code: 2 });
+    expect(await runHeavyCommand(tscBuild, wrapper.host)).toEqual({ kind: "code", code: 2 });
     const unit = unitOf(wrapper.spawned[0]);
     expect(machine.events.filter((event) => !event.startsWith("exit") && !event.startsWith("scope"))).toEqual(
       [`stop ${unit}.scope`],
     );
     expect(wrapper.stderr).toEqual([
-      `[heavy] typecheck: could not confirm scope ${unit} ended (systemctl show exited 1); it keeps its reservation while it is loaded`,
+      `[heavy] typecheck-tsc: could not confirm scope ${unit} ended (systemctl show exited 1); it keeps its reservation while it is loaded`,
     ]);
   });
 
   test("a cleanup that throws is reported and never replaces the workload's exit", async () => {
     const machine = world({ unitShowThrows: true });
     const wrapper = machine.host({ pid: 77, behavior: { exit: { kind: "code", code: 5 } } });
-    expect(await runHeavyCommand(typecheck, wrapper.host)).toEqual({ kind: "code", code: 5 });
-    expect(wrapper.stderr).toEqual(["[heavy] typecheck: scope cleanup failed: spawn EACCES"]);
+    expect(await runHeavyCommand(tscBuild, wrapper.host)).toEqual({ kind: "code", code: 5 });
+    expect(wrapper.stderr).toEqual(["[heavy] typecheck-tsc: scope cleanup failed: spawn EACCES"]);
   });
 });
 
@@ -972,7 +966,7 @@ describe("signals", () => {
   test("a forwarded signal the command ignores stops its scope once the grace runs out", async () => {
     const machine = world();
     const wrapper = machine.host({ pid: 77, behavior: { ignoresTerm: true } });
-    const result = runHeavyCommand(typecheck, wrapper.host);
+    const result = runHeavyCommand(tscBuild, wrapper.host);
     await settle(() => wrapper.spawned.length === 1);
     wrapper.signal("SIGTERM");
     machine.elapseHeld();
@@ -993,15 +987,15 @@ describe("signals", () => {
   test("a command that outlives a stop that times out is SIGKILLed directly and its scope keeps its reservation", async () => {
     const machine = world({ stopHangs: true });
     const wrapper = machine.host({ pid: 77, behavior: { ignoresTerm: true } });
-    const result = runHeavyCommand(typecheck, wrapper.host);
+    const result = runHeavyCommand(tscBuild, wrapper.host);
     await settle(() => wrapper.spawned.length === 1);
     wrapper.signal("SIGTERM");
     machine.elapseHeld();
     expect(await result).toEqual({ kind: "signal", signal: "SIGKILL" });
     const unit = unitOf(wrapper.spawned[0]);
     expect(wrapper.stderr).toEqual([
-      `[heavy] typecheck: scope ${unit} keeps its reservation because it is still deactivating; admission releases it once systemd lets it go`,
-      `[heavy] typecheck: pid 5000 outlived the stop of scope ${unit}; sending SIGKILL to pid 5000`,
+      `[heavy] typecheck-tsc: scope ${unit} keeps its reservation because it is still deactivating; admission releases it once systemd lets it go`,
+      `[heavy] typecheck-tsc: pid 5000 outlived the stop of scope ${unit}; sending SIGKILL to pid 5000`,
     ]);
     expect(machine.units.size).toBe(1);
   });
@@ -1009,7 +1003,7 @@ describe("signals", () => {
   test("a command that survives SIGKILL is left after a bounded wait", async () => {
     const machine = world({ stopHangs: true });
     const wrapper = machine.host({ pid: 77, behavior: { ignoresTerm: true, stuck: true } });
-    const result = runHeavyCommand(typecheck, wrapper.host);
+    const result = runHeavyCommand(tscBuild, wrapper.host);
     await settle(() => wrapper.spawned.length === 1);
     wrapper.signal("SIGTERM");
     machine.elapseHeld();
@@ -1017,14 +1011,14 @@ describe("signals", () => {
     machine.elapseHeld();
     expect(await result).toEqual({ kind: "signal", signal: "SIGKILL" });
     expect(wrapper.stderr.at(-1)).toBe(
-      "[heavy] typecheck: pid 5000 did not exit after SIGKILL; leaving it to its scope",
+      "[heavy] typecheck-tsc: pid 5000 did not exit after SIGKILL; leaving it to its scope",
     );
   });
 
   test("a command that exits within the grace is stopped once, by the exit path", async () => {
     const machine = world();
     const wrapper = machine.host({ pid: 77, behavior: { ignoresTerm: true, afterExit: "daemon" } });
-    const result = runHeavyCommand(typecheck, wrapper.host);
+    const result = runHeavyCommand(tscBuild, wrapper.host);
     await settle(() => wrapper.spawned.length === 1);
     wrapper.signal("SIGINT");
     wrapper.signal("SIGINT");

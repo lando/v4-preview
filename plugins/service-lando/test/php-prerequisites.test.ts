@@ -25,6 +25,7 @@ import {
 } from "../src/services/php-prerequisites.ts";
 import { PHP_WP_CLI } from "../src/services/php-wp-cli.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
+import { inlineFileFrom, inlineMountFrom } from "./support/error-pages.ts";
 
 const BuildSteps = Schema.Struct({
   buildSteps: Schema.optionalKey(
@@ -122,6 +123,7 @@ describe("stock PHP prerequisite plan", () => {
       },
     ]);
     expect(plan.environment.WP_CLI_ALLOW_ROOT).toBe("1");
+    expect(plan.environment.PAGER).toBe("cat");
     expect(plan.environment.LANDO_WEBROOT).toBe("/app");
   });
 
@@ -150,6 +152,72 @@ describe("stock PHP prerequisite plan", () => {
       expect(plan.environment.WP_CLI_ALLOW_ROOT).toBeUndefined();
     });
   }
+
+  test("tells WP-CLI that stock Apache has mod_rewrite without changing the image", async () => {
+    const plan = await composePhpPlan({ framework: "wordpress" });
+    const configPath = plan.environment.WP_CLI_CONFIG_PATH;
+
+    expect(configPath).toStartWith("/");
+    expect(Bun.YAML.parse(inlineFileFrom(plan, String(configPath)))).toEqual({
+      apache_modules: ["mod_rewrite"],
+    });
+
+    const { WP_CLI_CONFIG_PATH: _, ...environment } = plan.environment;
+    const without = {
+      ...plan,
+      environment,
+      mounts: plan.mounts.filter((mount) => mount.target !== configPath),
+    };
+    const [withKey, withoutKey] = await Promise.all(
+      [plan, without].map((service) => Effect.runPromise(buildKeyForService(TestRuntimeProvider, service))),
+    );
+    expect(withKey).toBe(withoutKey);
+  });
+
+  for (const overrides of [
+    {},
+    { framework: "none" },
+    { framework: "wordpress", via: "fpm" },
+    { framework: "wordpress", via: "cli" },
+    { framework: "wordpress", image: "custom/php:8.2" },
+    { framework: "wordpress", build: { context: "." } },
+  ]) {
+    test(`supplies no WP-CLI Apache config when config is ${JSON.stringify(overrides)}`, async () => {
+      const plan = await composePhpPlan(overrides);
+
+      expect(plan.environment.WP_CLI_CONFIG_PATH).toBeUndefined();
+      expect(plan.mounts.some(({ target }) => String(target).includes("wp-cli"))).toBe(false);
+    });
+  }
+
+  test("keeps an authored PAGER", async () => {
+    const plan = await composePhpPlan({ framework: "wordpress", environment: { PAGER: "less -R" } });
+
+    expect(plan.environment.PAGER).toBe("less -R");
+  });
+
+  test("keeps an authored WP_CLI_CONFIG_PATH", async () => {
+    const plan = await composePhpPlan({
+      framework: "wordpress",
+      environment: { WP_CLI_CONFIG_PATH: "/app/.wp-cli/config.yml" },
+    });
+
+    expect(plan.environment.WP_CLI_CONFIG_PATH).toBe("/app/.wp-cli/config.yml");
+    expect(plan.mounts.some(({ target }) => String(target).includes("wp-cli"))).toBe(false);
+  });
+
+  test("points WP-CLI at no file when an authored mount covers the generated one", async () => {
+    const generated = String(
+      (await composePhpPlan({ framework: "wordpress" })).environment.WP_CLI_CONFIG_PATH,
+    );
+    const plan = await composePhpPlan({
+      framework: "wordpress",
+      mounts: [{ type: "bind", source: "./wp-cli", target: generated.slice(0, generated.lastIndexOf("/")) }],
+    });
+
+    expect(inlineMountFrom(plan, generated)).toBeUndefined();
+    expect(plan.environment.WP_CLI_CONFIG_PATH).toBeUndefined();
+  });
 
   test("carries exact executable and build-key identities", async () => {
     const plan = await composePhpPlan();

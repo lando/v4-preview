@@ -415,7 +415,7 @@ for (const { label, password } of unusedCredentialCases) {
           { action: "reset", yes: false },
         ).pipe(Effect.result);
         if (result._tag !== "Failure") throw new Error("Expected refused reset");
-        expect(result.failure).toMatchObject({ _tag: "SqlConfirmRequiredError" });
+        expect(result.failure).toMatchObject({ _tag: "CommandConfirmationError", reason: "declined" });
         expect(redactor.redactString("lando db:snapshots private-unused")).toBe(
           "lando db:snapshots private-unused",
         );

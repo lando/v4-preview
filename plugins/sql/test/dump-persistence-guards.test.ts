@@ -6,7 +6,7 @@ import { DataTransferError, FileIoError, safeFileIoError } from "@lando/sdk/erro
 import { VerifiedStreamError } from "@lando/sdk/verified-stream";
 import { Cause, Effect, Exit, Option, Stream } from "effect";
 import { writeDumpTransform } from "../src/compression.ts";
-import { prepareImportDump } from "../src/dump-file.ts";
+import { prepareDumpFile } from "../src/dump-file.ts";
 import { dumpTransferError } from "../src/dump-transfer-error.ts";
 
 let root = "";
@@ -84,12 +84,10 @@ for (const flow of ["compression", "import"] as const) {
           flow === "compression"
             ? writeDumpTransform(source, destination, "gzip", "compress").pipe(Effect.asVoid)
             : Effect.scoped(
-                prepareImportDump({
+                prepareDumpFile({
                   file: "-",
-                  appRoot: root,
                   stagingDir,
                   stdin: Stream.make(new TextEncoder().encode("select 1;")),
-                  completeness: undefined,
                   privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
                 }),
               ).pipe(Effect.asVoid);

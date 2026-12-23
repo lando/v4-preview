@@ -183,6 +183,34 @@ for lint and machine output. Do not encode a path into prose or report an
 internal feature-config field as an authored Landofile field unless they really
 correspond. Validation still runs when the author supplies `endpoints: []`.
 
+For configuration that works but probably isn't what the author meant, return
+`warnings` beside `handledServiceFields`. Give each one a service-relative `path`,
+a `message`, and a `suggestion`, plus a stable `reason` if scripts should tell
+your warnings apart:
+
+```ts
+validateEffective: (ctx) =>
+  Effect.succeed({
+    handledServiceFields: [],
+    warnings:
+      ctx.normalizedConfig.environment?.ACME_DEBUG === "1"
+        ? [
+            {
+              reason: "acme.debug",
+              path: ["environment", "ACME_DEBUG"],
+              message: "ACME_DEBUG=1 turns off the server's response cache.",
+              suggestion: "Remove ACME_DEBUG unless you are debugging the cache.",
+            },
+          ]
+        : [],
+  }),
+```
+
+`lando app:config:lint` and `lando doctor --app` report each one as a warning under
+the [`service.settings`](../../reference/config-lint-rules.mdx#service-settings) rule.
+Warnings leave lint valid, never stop a plan, and don't appear in `lando start`. Use
+`ServiceFeatureError` for anything that must stop the app from starting.
+
 ```ts
 import { Effect } from "effect";
 import type { ServiceFeatureDefinition } from "@lando/sdk/services";
@@ -512,6 +540,15 @@ export const plugin = definePlugin({
   ]),
 });
 ```
+
+If a command can destroy or overwrite durable state, even conditionally (a
+prune mode, an import into a non-empty target, overwriting an existing file),
+declare `destructive: true` on its spec and declare a plain boolean `yes` flag
+for confirmation. That declaration is the only thing that marks the command
+destructive: it keeps the command out of the MCP default tools, makes MCP ask
+for confirmation before running it, and forbids `mcpAllowed` on its manifest
+entry. Lando does not infer destruction from the command id or from a `yes`
+flag, so omitting the declaration exposes the command without that protection.
 
 Once the plugin is installed or linked, its commands appear in `lando help --all`
 next to the built-ins, `lando help <namespace>` (here, `lando help db`) lists

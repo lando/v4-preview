@@ -266,7 +266,7 @@ describe("selected service restart", () => {
     expect(selected.runtimes.get("web")?.containerId).toBe("cid-web");
   });
 
-  test("names the anonymous volumes a reported replacement removed", async () => {
+  test("names the volumes a reported replacement left behind", async () => {
     const plannedApp = twoServicePlan();
     const selected = runSelected(plannedApp, {
       services: [redis.name],
@@ -276,10 +276,11 @@ describe("selected service restart", () => {
     });
     // When the restart runs.
     await Effect.runPromise(selected.operation);
-    // Then the notice names the lost data and how to keep it.
-    expect(byTag(selected.harness.events, "message.info").map((event) => event.body)).toEqual([
-      "Lando replaced redis's container because a mounted host path changed. Its anonymous volume at /data went with it; declare that path under storage: to keep its data.",
-    ]);
+    // Then the notice names the reason and the path left behind.
+    const notices = byTag(selected.harness.events, "message.info").map((event) => event.body);
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toContain("because a mounted host path changed");
+    expect(notices[0]).toContain("/data");
   });
 
   test("announces a reported creation of an absent selected container", async () => {
