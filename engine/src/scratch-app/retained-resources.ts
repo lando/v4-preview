@@ -15,8 +15,9 @@ const keptBecause = (skipped: ReadonlyArray<SkippedScratchResource>): string => 
   ].join(" and ");
 };
 
-const inspect = (skipped: ReadonlyArray<SkippedScratchResource>): string =>
-  `Inspect ${skipped.map(({ kind, resource }) => `${kind} ${resource}`).join(", ")}`;
+/** Names the explicit destroy: only that one forgets what another engine recorded. */
+const retry = (id: string, skipped: ReadonlyArray<SkippedScratchResource>): string =>
+  `Inspect ${skipped.map(({ kind, resource }) => `${kind} ${resource}`).join(", ")}, then run \`lando scratch:destroy ${id}\` again.`;
 
 export const scratchRetainedError = (
   id: string,
@@ -26,7 +27,7 @@ export const scratchRetainedError = (
     operation: "destroy",
     scratchId: id,
     message: `Scratch app ${id} was kept because ${keptBecause(skipped)}.`,
-    remediation: `${inspect(skipped)}, then run the same command again.`,
+    remediation: retry(id, skipped),
   });
 
 export const scratchRetainedWarnings = (
@@ -36,7 +37,7 @@ export const scratchRetainedWarnings = (
   skipped.map((entry) => {
     const text = {
       message: `Scratch app ${id} was kept because ${keptBecause([entry])}.`,
-      remediation: `${inspect([entry])}, then run \`lando scratch:destroy ${id}\` again.`,
+      remediation: retry(id, [entry]),
     };
     return entry.kind === "container"
       ? { ...text, code: "LANDO_SCRATCH_RESOURCES_MAY_REMAIN", context: { scratch: id } }

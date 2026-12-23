@@ -381,7 +381,7 @@ test("explicit destroy fails and keeps the scratch when a volume was replaced", 
     expect(result.failure.message).toContain("data");
     expect(result.failure.message).toMatch(/kept|retained/i);
     expect(result.failure.remediation).toMatch(/inspect/i);
-    expect(result.failure.remediation).toMatch(/same command/i);
+    expect(result.failure.remediation).toContain(`lando scratch:destroy ${f.id}`);
     expect(f.entries.has(f.id)).toBe(true);
     await access(f.instanceRoot);
   });

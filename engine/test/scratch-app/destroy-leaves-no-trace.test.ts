@@ -83,3 +83,20 @@ test.each([
       expect(f.entries.has(f.id)).toBe(true);
     }),
 );
+
+test("poweroff names the command that clears a scratch app whose container it left in place", () =>
+  withDestroyFixture({ appliedPlan: true, skippedInventoryContainer: true }, async (f) => {
+    const error = await Effect.runPromise(
+      ScratchAppService.pipe(
+        Effect.flatMap((scratch) => scratch.destroy(f.id, { reason: "poweroff" })),
+        Effect.flip,
+        Effect.provide(f.layer),
+      ),
+    );
+
+    // Repeating a poweroff would keep it again: only an explicit destroy forgets another engine.
+    expect(error).toMatchObject({
+      _tag: "ScratchAppError",
+      remediation: expect.stringContaining(`lando scratch:destroy ${f.id}`),
+    });
+  }));
