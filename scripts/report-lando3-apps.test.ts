@@ -1,0 +1,151 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { makeConfigTranslators } from "@lando/lando3";
+import { serviceTypeFacts } from "@lando/service-lando";
+import { Effect } from "effect";
+import { loadLando3TranslatorPorts } from "../core/src/recipes/lando3-ports.ts";
+import { scanLando3Apps } from "./report-lando3-apps-data.ts";
+
+const fixtures: string[] = [];
+const fixture = async () => {
+  const root = await mkdtemp(join(tmpdir(), "report-lando3-test-"));
+  fixtures.push(root);
+  return root;
+};
+afterEach(async () => {
+  for (const root of fixtures.splice(0)) await rm(root, { recursive: true, force: true });
+});
+
+const legacy = "name: example-app\nservices: {web: {api: 3, type: nginx}}\n";
+const run = (...args: readonly string[]) =>
+  Bun.spawnSync([process.execPath, "run", join(import.meta.dir, "report-lando3-apps.ts"), ...args]);
+
+test("counts nested legacy apps, ordered layers and recipe declarations without following excluded directories", async () => {
+  const root = await fixture();
+  const outside = await fixture();
+  await writeFile(join(outside, ".lando.yml"), legacy);
+  await writeFile(join(root, ".lando.yml"), legacy);
+  for (const name of ["nested", "vendor", "core4", ".tmp", "v4"]) await mkdir(join(root, name));
+  await writeFile(join(root, "nested", ".lando.yml"), legacy);
+  await writeFile(join(root, "nested", ".lando.local.yml"), "recipe: lamp\nconfig: {}\n");
+  await writeFile(join(root, "nested", ".lando.user.yml"), Buffer.alloc(1_048_577, 32));
+  await writeFile(join(root, "v4", ".lando.yml"), "name: example-v4\nservices: {web: {type: nginx}}\n");
+  for (const name of ["vendor", "core4", ".tmp"]) await writeFile(join(root, name, ".lando.yml"), legacy);
+  if (process.platform !== "win32") {
+    await symlink(outside, join(root, "symlink-app"), "dir");
+    await symlink(join(outside, ".lando.yml"), join(root, ".lando.dist.yml"));
+  }
+  const result = run(root, join(root, "nested"), "--exclude-dir", "core4", "--format=json");
+  expect(result.exitCode).toBe(0);
+  expect(JSON.parse(result.stdout.toString())).toMatchObject({
+    appsFound: 2,
+    fileCombinations: {
+      [process.platform === "win32" ? ".lando.yml" : ".lando.dist.yml+.lando.yml"]: 1,
+      ".lando.yml+.lando.local.yml+.lando.user.yml": 1,
+    },
+    recipeFiles: { "<none>": 1, ".lando.local.yml": 1 },
+    skipped: {
+      "no-legacy-match": 1,
+      "oversized-layer": 1,
+      ...(process.platform === "win32" ? {} : { "unsafe-layer": 1 }),
+    },
+  });
+});
+
+test("default text and JSON omit private identifiers and values, including in converter notes", async () => {
+  const root = await fixture();
+  const directory = join(root, "fixture-private-dir");
+  await mkdir(directory);
+  await writeFile(
+    join(directory, ".lando.yml"),
+    `name: fixture-private-app
+services:
+  fixture-private-service:
+    api: 3
+    type: fixture-private-type
+    environment:
+      FIXTURE_PRIVATE_ENV: fixture-private-value
+tooling:
+  fixture-private-task:
+    cmd: [{fixture-private-target: 'echo fixture-private-command'}]
+`,
+  );
+  await writeFile(
+    join(root, ".lando.yml"),
+    "name: fixture-private-other\nrecipe: fixture-private-recipe\nconfig: {}\n",
+  );
+  for (const args of [[], ["--format=json"]]) {
+    const result = run(root, ...args);
+    const text = `${result.stdout}${result.stderr}`;
+    expect(result.exitCode).toBe(0);
+    expect(text).not.toContain(root);
+    expect(text).not.toMatch(/fixture-private|FIXTURE_PRIVATE/u);
+  }
+  const result = run(root, "--format=json", "--show-paths");
+  expect(JSON.parse(result.stdout.toString()).apps).toEqual([
+    expect.objectContaining({ path: root, outcome: "refused" }),
+    expect.objectContaining({ path: directory, outcome: "blocked" }),
+  ]);
+});
+
+test("planning lint reads neither project code nor accompanying files and never writes to the app", async () => {
+  const root = await fixture();
+  const files = {
+    ".lando.yml": legacy,
+    ".lando.local.yml": "compose: [compose.yml]\n",
+    "compose.yml": "services: {extra: {image: alpine}}\n",
+    ".lando.user.ts": "throw new Error('Project code must not be run');\n",
+  };
+  for (const [name, content] of Object.entries(files)) await writeFile(join(root, name), content);
+  const result = run(root, "--lint", "--format=json");
+  expect(result.exitCode).toBe(0);
+  expect(JSON.parse(result.stdout.toString())).toMatchObject({
+    outcomes: { converted: 1 },
+    lint: { outcomes: { valid: 0, invalid: 1, incomplete: 0, failed: 0 } },
+  });
+  expect((await readdir(root)).sort()).toEqual(Object.keys(files).sort());
+  for (const [name, content] of Object.entries(files))
+    expect(await Bun.file(join(root, name)).text()).toBe(content);
+});
+
+test("returns a crash exit code and still converts another app if one translator call defects", async () => {
+  const root = await fixture();
+  const healthy = join(root, "healthy");
+  await mkdir(healthy);
+  await writeFile(join(root, ".lando.yml"), legacy.replace("example-app", "crash-fixture"));
+  await writeFile(join(healthy, ".lando.yml"), legacy);
+  const loader = makeConfigTranslators(await loadLando3TranslatorPorts(serviceTypeFacts, undefined, {})).get(
+    "lando3",
+  );
+  if (loader === undefined) throw new Error("Missing production translator");
+  const translator = await loader();
+  const { report, exitCode } = await scanLando3Apps(
+    {
+      ...translator,
+      translate: (input) =>
+        input._tag === "landofile-document-set" &&
+        input.documents.some(({ bytes }) => new TextDecoder().decode(bytes).includes("crash-fixture"))
+          ? Effect.die(new TypeError("fixture-private-crash-message"))
+          : translator.translate(input),
+    },
+    { roots: [root], exclude: new Set(), lint: false, showPaths: false },
+  );
+  expect(exitCode).toBe(1);
+  expect(report.outcomes).toEqual({ converted: 1, blocked: 0, refused: 0, crashed: 1 });
+  expect(report.reasons.crashed).toEqual({ "translate: TypeError": 1 });
+  expect(JSON.stringify(report)).not.toContain("fixture-private-crash-message");
+});
+
+test.each(["--format=xml", "--unexpected", "--exclude-dir=has/separators"])(
+  "uses exit code 2 for invalid options: %s",
+  async (arg) => {
+    expect(run(await fixture(), arg).exitCode).toBe(2);
+  },
+);
+
+test("uses exit code 2 without an existing scan directory", async () => {
+  expect(run().exitCode).toBe(2);
+  expect(run(join(await fixture(), "missing-report-fixture")).exitCode).toBe(2);
+});
