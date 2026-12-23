@@ -46,10 +46,15 @@ test("destroying a scratch that ran in an app's own folder keeps that app's hist
     expect([history, plan, log, managedFiles].filter((path) => !existsSync(path))).toEqual([]);
   }));
 
-test.each(["destroy", "gc"] as const)(
-  "scratch %s keeps every record while a container was left in place",
-  (operation) =>
-    withDestroyFixture({ appliedPlan: true, skippedContainer: true }, async (f) => {
+test.each([
+  { operation: "destroy", reportedBy: "skippedContainer" },
+  { operation: "gc", reportedBy: "skippedContainer" },
+  { operation: "destroy", reportedBy: "skippedInventoryContainer" },
+  { operation: "gc", reportedBy: "skippedInventoryContainer" },
+] as const)(
+  "scratch $operation keeps every record while a container was left in place ($reportedBy)",
+  ({ operation, reportedBy }) =>
+    withDestroyFixture({ appliedPlan: true, [reportedBy]: true }, async (f) => {
       const paths = await Effect.runPromise(PathsService.pipe(Effect.provide(f.layer)));
       const records = await Effect.runPromise(
         seedAppRecords(paths, {

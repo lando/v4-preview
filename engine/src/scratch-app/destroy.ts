@@ -202,42 +202,35 @@ export const makeScratchReaper = Effect.gen(function* () {
                 : entry?.layout === "managed"
                   ? [managedOwner]
                   : [routeOwnerFromScratch(input.id), managedOwner];
-          for (const routeOwner of routeOwners) {
+          for (const routeOwner of routeOwners)
             yield* withdrawOwnerRoutes(routeOwner).pipe(
               Effect.provideService(EventService, events),
               Effect.provideService(RouterService, router),
             );
-            yield* retireAppRecords(routeOwner.ownerKey, { kind: "scratch", managedRoot }).pipe(
+          const cleanup = { keepVolumes, explicit: reason === "explicit" };
+          const left = blockingSkips(
+            yield* (
+              plan !== undefined && provider !== undefined
+                ? cleanupScratchOwnedState({ ...cleanup, plan, provider })
+                : cleanupScratchInventory({ ...cleanup, id: input.id, ownership })
+            ).pipe(
+              Effect.provideService(RuntimeProviderRegistry, providers),
+              Effect.provideService(StateStore, stateStore),
+            ),
+          );
+          if (left.length > 0) return { outcome: "unchanged" as const, skipped: left };
+          for (const { ownerKey } of routeOwners)
+            yield* retireAppRecords(ownerKey, { kind: "scratch", managedRoot }).pipe(
               Effect.provideService(EventService, events),
               Effect.provideService(StateStore, stateStore),
               Effect.provideService(PrivateFileAccessService, privateFileAccess),
               Option.isSome(paths) ? Effect.provideService(PathsService, paths.value) : (effect) => effect,
             );
-          }
-          if (plan !== undefined && provider !== undefined) {
-            yield* cleanupScratchOwnedState({
-              plan,
-              provider,
-              keepVolumes,
-              explicit: reason === "explicit",
-            }).pipe(
-              Effect.provideService(RuntimeProviderRegistry, providers),
-              Effect.provideService(StateStore, stateStore),
-            );
-            // Last: a retry after any failure above recovers the plan from this receipt.
+          // Last: a retry after any failure above recovers the plan from this receipt.
+          if (plan !== undefined && provider !== undefined)
             yield* provider.bringDown(
               { app: plan.id, plan },
               { containers: "remove", volumes: false, removeState: true },
-            );
-          } else
-            yield* cleanupScratchInventory({
-              id: input.id,
-              ownership,
-              keepVolumes,
-              explicit: reason === "explicit",
-            }).pipe(
-              Effect.provideService(RuntimeProviderRegistry, providers),
-              Effect.provideService(StateStore, stateStore),
             );
           return {
             outcome: stopped || destroyed || removed > 0 ? ("destroyed" as const) : ("unchanged" as const),
