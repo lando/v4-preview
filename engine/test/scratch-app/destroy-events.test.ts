@@ -330,7 +330,7 @@ test("explicit scratch destroy and scratch gc remove the scratch app's private m
     expect(existsSync(privateMountsOwnerDir(userDataRoot, ownerKey))).toBe(false);
   });
 
-  await withDestroyFixture({ ownerPid: 999_999 }, async (f) => {
+  await withDestroyFixture({}, async (f) => {
     const userDataRoot = makeLandoPaths().roots.userDataRoot;
     const ownerKey = planAppIdentity(f.plan).ownerKey;
     const copy = join(privateMountsServiceDir(userDataRoot, ownerKey, "lando", "web"), "copy-b");

@@ -114,16 +114,14 @@ describe("retireAppRecords", () => {
     // Placing a regular file at `private-mounts` makes rm(<base>/<ownerKey>) fail with ENOTDIR.
     await writeFile(privateMountsBase, "not-a-dir");
     const expectedPath = privateMountsOwnerDir(f.paths.roots.userDataRoot, ownerKey);
-    const warnings: Array<{ readonly code?: string; readonly context?: unknown; readonly body: string }> = [];
+    const warnings: unknown[] = [];
 
     await Effect.runPromise(
       retireAppRecords(ownerKey, { kind: "app" }).pipe(
         Effect.updateService(EventService, (events) => ({
           ...events,
           publish: (event) => {
-            if (event._tag === "message.warn") {
-              warnings.push({ code: event.code, context: event.context, body: event.body });
-            }
+            if (event._tag === "message.warn") warnings.push(event);
             return events.publish(event);
           },
         })),
@@ -136,8 +134,8 @@ describe("retireAppRecords", () => {
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toMatchObject({
       code: "LANDO_PRIVATE_MOUNTS_NOT_REMOVED",
+      body: expect.stringContaining(expectedPath),
       context: { path: expectedPath },
     });
-    expect(warnings[0]?.body).toContain(expectedPath);
   });
 });

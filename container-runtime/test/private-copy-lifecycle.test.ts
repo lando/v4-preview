@@ -132,6 +132,15 @@ const serviceWith = (name: string, mounts: ServicePlan["mounts"]): ServicePlan =
     mounts,
   });
 
+const fileModeBind = (source: string): ServicePlan["mounts"][number] => ({
+  type: "bind",
+  source: AbsolutePath.make(source),
+  target: PortablePath.make("/etc/custom.ini"),
+  readOnly: true,
+  realization: "passthrough",
+  fileMode: 0o444,
+});
+
 const planFor = (id: string, root: string, services: ReadonlyArray<ServicePlan>): AppPlan =>
   makeExecutableAppPlanFixture({
     id: AppId.make(id),
@@ -165,14 +174,7 @@ describe("private copy bringUp and ephemeral lifecycle", () => {
   test("editing a config file then starting again leaves exactly one copy for that service", async () => {
     await using f = await fixture();
     const api = makeFakeApi();
-    const mount: ServicePlan["mounts"][number] = {
-      type: "bind",
-      source: AbsolutePath.make(f.configFile),
-      target: PortablePath.make("/etc/custom.ini"),
-      readOnly: true,
-      realization: "passthrough",
-      fileMode: 0o444,
-    };
+    const mount = fileModeBind(f.configFile);
     const plan = planFor("demo", f.appRoot, [serviceWith("web", [mount])]);
     const serviceDir = privateMountsServiceDir(
       f.userDataRoot,
@@ -195,14 +197,7 @@ describe("private copy bringUp and ephemeral lifecycle", () => {
 
   test("a failed apply keeps the old copy instead of pruning it", async () => {
     await using f = await fixture();
-    const mount: ServicePlan["mounts"][number] = {
-      type: "bind",
-      source: AbsolutePath.make(f.configFile),
-      target: PortablePath.make("/etc/custom.ini"),
-      readOnly: true,
-      realization: "passthrough",
-      fileMode: 0o444,
-    };
+    const mount = fileModeBind(f.configFile);
     const plan = planFor("demo", f.appRoot, [serviceWith("web", [mount])]);
     const serviceDir = privateMountsServiceDir(
       f.userDataRoot,
@@ -212,8 +207,8 @@ describe("private copy bringUp and ephemeral lifecycle", () => {
     );
 
     await Effect.runPromise(bringUp(plan, { api: makeFakeApi(), ctx, userDataRoot: f.userDataRoot }));
-    const [firstKey] = await readdir(serviceDir);
-    expect(firstKey).toBeDefined();
+    const [firstKey = ""] = await readdir(serviceDir);
+    expect(firstKey).not.toBe("");
 
     await writeFile(f.configFile, "v2\n");
     const exit = await Effect.runPromiseExit(
@@ -227,18 +222,7 @@ describe("private copy bringUp and ephemeral lifecycle", () => {
 
   test("an apply cancelled while its service starts keeps the old copy", async () => {
     await using f = await fixture();
-    const plan = planFor("demo", f.appRoot, [
-      serviceWith("web", [
-        {
-          type: "bind",
-          source: AbsolutePath.make(f.configFile),
-          target: PortablePath.make("/etc/custom.ini"),
-          readOnly: true,
-          realization: "passthrough",
-          fileMode: 0o444,
-        },
-      ]),
-    ]);
+    const plan = planFor("demo", f.appRoot, [serviceWith("web", [fileModeBind(f.configFile)])]);
     const serviceDir = privateMountsServiceDir(
       f.userDataRoot,
       planAppIdentity(plan).ownerKey,
@@ -255,8 +239,8 @@ describe("private copy bringUp and ephemeral lifecycle", () => {
     const apply = bringUp(plan, { api, ctx, userDataRoot: f.userDataRoot, signal: cancel.signal });
 
     await Effect.runPromise(apply);
-    const [firstKey] = await readdir(serviceDir);
-    expect(firstKey).toBeDefined();
+    const [firstKey = ""] = await readdir(serviceDir);
+    expect(firstKey).not.toBe("");
 
     await writeFile(f.configFile, "v2\n");
     cancelOnStart = true;
@@ -268,14 +252,7 @@ describe("private copy bringUp and ephemeral lifecycle", () => {
   test("an unselected sibling's older copy survives a selected-service apply", async () => {
     await using f = await fixture();
     const api = makeFakeApi();
-    const mount: ServicePlan["mounts"][number] = {
-      type: "bind",
-      source: AbsolutePath.make(f.configFile),
-      target: PortablePath.make("/etc/custom.ini"),
-      readOnly: true,
-      realization: "passthrough",
-      fileMode: 0o444,
-    };
+    const mount = fileModeBind(f.configFile);
     const web = serviceWith("web", [mount]);
     const worker = serviceWith("worker", [mount]);
     const fullPlan = planFor("demo", f.appRoot, [web, worker]);
@@ -284,7 +261,7 @@ describe("private copy bringUp and ephemeral lifecycle", () => {
     const workerDir = privateMountsServiceDir(f.userDataRoot, ownerKey, "podman", "worker");
 
     await Effect.runPromise(bringUp(fullPlan, { api, ctx, userDataRoot: f.userDataRoot }));
-    const [workerV1] = await readdir(workerDir);
+    const [workerV1 = ""] = await readdir(workerDir);
 
     await writeFile(f.configFile, "v2\n");
     const selectedWebPlan = planFor("demo", f.appRoot, [web]);
@@ -295,7 +272,7 @@ describe("private copy bringUp and ephemeral lifecycle", () => {
     expect(await readdir(webDir)).toHaveLength(1);
     expect(await Bun.file(join(webDir, (await readdir(webDir))[0] ?? "")).text()).toBe("v2\n");
     expect(await readdir(workerDir)).toEqual([workerV1]);
-    expect(await Bun.file(join(workerDir, workerV1 ?? "")).text()).toBe("v1\n");
+    expect(await Bun.file(join(workerDir, workerV1)).text()).toBe("v1\n");
   });
 
   test("two apps with identical content own disjoint directories and do not affect each other", async () => {
