@@ -22,7 +22,7 @@ const featureFor = (fromConfig: string): AppFeatureDefinition => ({
   priority: 100,
   selectors: { fromConfig },
   apply: (context) =>
-    Effect.sync(() => context.forEachSelected((service) => service.addEnv("SELECTED", "true"))),
+    Effect.sync(() => context.forEachMutable((service) => service.addEnv("SELECTED", "true"))),
 });
 
 for (const scenario of [

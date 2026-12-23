@@ -66,7 +66,7 @@ const wire = (siblings: readonly AppFeatureServiceView[]) => {
     appName: "app",
     appRoot: "/srv/myapp",
     selected,
-    forEachSelected: (apply) => apply(mutator),
+    forEachMutable: (apply) => apply(mutator),
     select: (name) => (name === "pma" ? mutator : undefined),
     addClonedService: () => undefined,
   };

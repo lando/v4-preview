@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { unreadableAppliedStateError } from "@lando/container-runtime/applied-state";
 import { FailureRoleAnnotation } from "@lando/sdk/command-result";
 import { EventError, appliedStateVersionError } from "@lando/sdk/errors";
-import { AppId, ServiceName } from "@lando/sdk/schema";
+import { AppId, ServiceName, appIdentityKey } from "@lando/sdk/schema";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Cause, Context, Effect, Exit } from "effect";
 import { executeTeardown } from "../../src/operations/destroy-execute.ts";
@@ -188,7 +188,14 @@ test("destroy names a protected container once when both cleanups leave it in pl
           ],
         },
       ],
-      inventory: [],
+      inventory: [
+        {
+          appRoot: plan.root,
+          ownerKey: appIdentityKey("owner", plan.root),
+          providerId: plan.provider,
+          appIds: [plan.id],
+        },
+      ],
       snapshots: [],
       workers: [],
       otherProviderWorkers: [],

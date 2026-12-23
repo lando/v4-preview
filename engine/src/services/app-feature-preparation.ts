@@ -46,13 +46,17 @@ export const declarePreparedAppFeature = Effect.fnUntraced(function* (
     return { activation, contributions };
   }
   const config = yield* decodeAppFeatureConfig(feature);
-  const raw = yield* declare({
-    featureId: feature.id,
-    appName: input.appName,
-    appRoot: input.appRoot,
-    config,
-    selected: input.services.filter((view) => activation.selectedServices.includes(view.serviceName)),
-  });
+  const raw = yield* declare(
+    Object.freeze({
+      featureId: feature.id,
+      appName: input.appName,
+      appRoot: input.appRoot,
+      config,
+      selected: Object.freeze(
+        input.services.filter((view) => activation.selectedServices.includes(view.serviceName)),
+      ),
+    }),
+  );
   const contributions = yield* decodeAppEndpointDeclarations(raw, {
     feature: feature.id,
     pluginId: feature.pluginId ?? "unregistered",

@@ -114,7 +114,7 @@ test("cache hits prepare declarations but skip apply and application-only decodi
         return true;
       }),
     ),
-    apply: (ctx) => Effect.sync(() => ctx.forEachSelected((service) => service.addEnv("APP_ONLY", "ready"))),
+    apply: (ctx) => Effect.sync(() => ctx.forEachMutable((service) => service.addEnv("APP_ONLY", "ready"))),
   };
   const type: ServiceType = {
     id: "prepared-cache",

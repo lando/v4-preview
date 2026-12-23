@@ -28,19 +28,23 @@ import type {
   AppFeatureSelectors,
   AppFeatureServiceView,
 } from "../services/app-features.ts";
+import { freezeAppFeatureValue } from "./freeze.ts";
 
-/** Project a resolved service onto the read-only facts an app feature may inspect. */
-export const appFeatureServiceView = (service: AppFeatureServiceView): AppFeatureServiceView => ({
-  serviceName: service.serviceName,
-  serviceType: service.serviceType,
-  base: service.base,
-  framework: service.framework,
-  primary: service.primary,
-  featureIds: service.featureIds,
-  normalizedConfig: service.normalizedConfig,
-  resolutionMetadata: service.resolutionMetadata,
-  connection: service.connection,
-});
+export { freezeAppFeatureValue } from "./freeze.ts";
+
+/** Project a resolved service onto a copied, deep-frozen view of the facts an app feature may inspect. */
+export const appFeatureServiceView = (service: AppFeatureServiceView): AppFeatureServiceView =>
+  Object.freeze({
+    serviceName: service.serviceName,
+    serviceType: service.serviceType,
+    base: service.base,
+    framework: service.framework,
+    primary: service.primary,
+    featureIds: freezeAppFeatureValue(service.featureIds),
+    normalizedConfig: freezeAppFeatureValue(service.normalizedConfig),
+    resolutionMetadata: freezeAppFeatureValue(service.resolutionMetadata),
+    connection: freezeAppFeatureValue(service.connection),
+  });
 
 /**
  * Resolved service names whose immutable facts satisfy the feature's activation
@@ -103,7 +107,7 @@ const fromConfigServices = Effect.fnUntraced(function* (
     return yield* input.resolveFromConfig(expression, {
       appName: input.appName,
       appRoot: input.appRoot,
-      services: input.services.map(appFeatureServiceView),
+      services: Object.freeze(input.services.map(appFeatureServiceView)),
     });
   const parsed = parseExpressionEither(expression, { filePath: "<app-feature-selector>" });
   if (Result.isFailure(parsed))

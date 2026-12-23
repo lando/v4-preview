@@ -2813,7 +2813,7 @@ describe("AppPlannerLayer.layer", () => {
         requires: { globalServices: ["mailpit"] },
         apply: (ctx) =>
           Effect.sync(() => {
-            ctx.forEachSelected((service) => service.addEnv("MAIL_HOST", "mailpit.global.internal"));
+            ctx.forEachMutable((service) => service.addEnv("MAIL_HOST", "mailpit.global.internal"));
           }),
       };
       const registry = {
@@ -2872,7 +2872,7 @@ describe("AppPlannerLayer.layer", () => {
         requires: { providerCapabilities: ["sharedCrossAppNetwork"] },
         apply: (ctx) =>
           Effect.sync(() => {
-            ctx.forEachSelected((service) => service.addEnv("NEEDS_SHARED", "1"));
+            ctx.forEachMutable((service) => service.addEnv("NEEDS_SHARED", "1"));
           }),
       };
       const registry = {
@@ -2953,7 +2953,7 @@ describe("AppPlannerLayer.layer", () => {
         selectors: { hasFeature: ["test.service-feature"] },
         apply: (ctx) =>
           Effect.sync(() => {
-            ctx.forEachSelected((service) => service.addEnv("FEATURE_AWARE", "1"));
+            ctx.forEachMutable((service) => service.addEnv("FEATURE_AWARE", "1"));
           }),
       };
       const registry = {
@@ -3051,7 +3051,7 @@ describe("AppPlannerLayer.layer", () => {
         selectors: { types: [buildStepServiceType.id] },
         apply: (ctx) =>
           Effect.sync(() => {
-            ctx.forEachSelected((service) =>
+            ctx.forEachMutable((service) =>
               service.addBuildStep({
                 id: "app-feature-build",
                 phase: "postbuild",
@@ -3147,7 +3147,7 @@ describe("AppPlannerLayer.layer", () => {
         apply: (ctx) =>
           Effect.sync(() => {
             applyCalls += 1;
-            ctx.forEachSelected((service) => service.addEnv("ONCE", "1"));
+            ctx.forEachMutable((service) => service.addEnv("ONCE", "1"));
           }),
       };
       const registry = {
@@ -3210,7 +3210,7 @@ describe("AppPlannerLayer.layer", () => {
         requires: { globalServices: ["mailpit"] },
         apply: (ctx) =>
           Effect.sync(() => {
-            ctx.forEachSelected((service) => service.addEnv("MAIL_HOST", "mailpit.global.internal"));
+            ctx.forEachMutable((service) => service.addEnv("MAIL_HOST", "mailpit.global.internal"));
           }),
       };
       const registry = {
@@ -5151,7 +5151,7 @@ describe("AppPlannerLayer.layer", () => {
         selectors: { types: [serviceType.id] },
         apply: (ctx) =>
           Effect.sync(() => {
-            ctx.forEachSelected((service) => service.addEnv("APP_FEATURE_APPLIED", "1"));
+            ctx.forEachMutable((service) => service.addEnv("APP_FEATURE_APPLIED", "1"));
           }),
       };
       const features = new Map<string, ServiceFeatureDefinition>([
@@ -5369,7 +5369,7 @@ describe("AppPlannerLayer.layer", () => {
         selectors: { hasFeature: [baseOnlyFeatureId] },
         apply: (ctx) =>
           Effect.sync(() => {
-            ctx.forEachSelected((service) => service.addEnv("ACTIVATED_BY_BASE_DEFAULT", "1"));
+            ctx.forEachMutable((service) => service.addEnv("ACTIVATED_BY_BASE_DEFAULT", "1"));
           }),
       };
       const features = new Map<string, ServiceFeatureDefinition>([

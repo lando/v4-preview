@@ -92,13 +92,13 @@ export const appEndpointDeclarations = Effect.fnUntraced(function* (
 > {
   const declare = feature.declareEndpoints;
   if (declare === undefined) return {};
-  const facts = {
+  const facts = Object.freeze({
     featureId: context.featureId,
     appName: context.appName,
     appRoot: context.appRoot,
     config: context.config,
     selected: context.selected,
-  };
+  });
   const declarations = yield* invokeDeclaration(
     () => declare(facts),
     facts,

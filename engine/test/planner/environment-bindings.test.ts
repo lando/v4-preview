@@ -146,7 +146,7 @@ test.each(["${secret:TEST}", "plugin-replacement"])(
         priority: 100,
         apply: (context) =>
           Effect.sync(() => {
-            context.forEachSelected((service) => {
+            context.forEachMutable((service) => {
               service.addEnv("TOKEN", output);
               service.addEnv("INJECTED", "${secret:TEST}");
             });
