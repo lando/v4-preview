@@ -1,5 +1,4 @@
 import { LandofileWriteValidationError } from "@lando/sdk/errors";
-import { landofileValueHooks } from "@lando/sdk/landofile";
 import { type ValidationIssuePath, validationIssue } from "@lando/sdk/schema";
 import { LANDOFILE_YAML_POLICY, type YamlReadPolicy } from "@lando/sdk/yaml";
 import { Result } from "effect";
@@ -7,7 +6,7 @@ import { changedLocations, projectDefinitionEdit } from "./definition-edit";
 import { getAtPath, setAtPath, unsetAtPath } from "./dot-path";
 import type { ConfigSchemaName } from "./key-schema.ts";
 import { type Resolved, selectedEntryRefusal } from "./selected-entry";
-import { parseTypedValue } from "./value-parse";
+import { parseTypedValue, projectYamlPermissionModes } from "./value-parse";
 import { type ValueType, parseConfigValue, writeValidationErrorFromIssues } from "./write-core";
 import type { readEditDocument } from "./yaml-locate";
 import { authoredTreesEqual } from "./yaml-verify";
@@ -95,14 +94,13 @@ export const setCandidates = (
     );
   }
   if (Result.isFailure(value)) return Result.fail(value.failure);
-  const octal =
-    input.type === "yaml" && input.policy === LANDOFILE_YAML_POLICY && typeof value.success === "number"
-      ? landofileValueHooks.plainScalar(input.raw.trim(), input.path)
-      : undefined;
-  const values = [octal ?? value.success];
+  const yamlValue = (value: unknown) =>
+    input.policy === LANDOFILE_YAML_POLICY ? projectYamlPermissionModes(input.raw, value, input.path) : value;
+  const values = [input.type === "yaml" ? yamlValue(value.success) : value.success];
   if (input.checkedValue === undefined && input.type === undefined && inferred === undefined) {
     const parsed = parseTypedValue(input.raw, "yaml");
-    if (Result.isSuccess(parsed) && typeof parsed.success !== "string") values.push(parsed.success);
+    if (Result.isSuccess(parsed) && typeof parsed.success !== "string")
+      values.push(yamlValue(parsed.success));
   }
   const candidates = [];
   let refusal: LandofileWriteValidationError | undefined;

@@ -11,6 +11,8 @@
  */
 
 import { causeMessage } from "@lando/sdk/errors";
+import { isPlainRecord, landofileValueHooks } from "@lando/sdk/landofile";
+import type { ValidationIssuePath } from "@lando/sdk/schema";
 import { Result } from "effect";
 
 export type ValueType = "string" | "number" | "boolean" | "json" | "yaml";
@@ -163,6 +165,45 @@ const parseYamlDocument = (raw: string): Result.Result<unknown, ValueParseFailur
       return fail("yaml", raw, "The value is too deeply nested to store as config data.");
     throw cause;
   }
+};
+
+/** Probe the spelling through the CLI's YAML parser, which also accepts populated flow mappings. */
+export const projectYamlPermissionModes = (
+  raw: string,
+  value: unknown,
+  path: ValidationIssuePath,
+): unknown => {
+  if (!/0[0-7]/u.test(raw)) return value;
+  const marker = tagSentinel(raw, value);
+  const text = raw.replaceAll(/(^|[\s:[{,])(0[0-7]+)(?![0-9]|\s*:)(?=$|[\s,}\]])/gu, `$1${marker}$2`);
+  if (text === raw) return value;
+  let marked: unknown;
+  try {
+    marked = Bun.YAML.parse(text);
+  } catch (cause) {
+    if (cause instanceof SyntaxError || cause instanceof RangeError) return value;
+    throw cause;
+  }
+
+  // Use the ordinary decode for everything except numeric leaves whose marker proves their spelling.
+  const project = (original: unknown, probe: unknown, at: ValidationIssuePath): unknown => {
+    if (typeof original === "number" && typeof probe === "string" && probe.startsWith(marker)) {
+      const spelling = probe.slice(marker.length);
+      if (Number(spelling) === original) return landofileValueHooks.plainScalar(spelling, at) ?? original;
+    }
+    if (Array.isArray(original) && Array.isArray(probe))
+      return original.map((entry, index) => project(entry, probe[index], [...at, index]));
+    if (isPlainRecord(original) && isPlainRecord(probe)) {
+      const fields = new Map(
+        Object.entries(probe).map(([key, entry]) => [key.replaceAll(marker, ""), entry]),
+      );
+      return Object.fromEntries(
+        Object.entries(original).map(([key, entry]) => [key, project(entry, fields.get(key), [...at, key])]),
+      );
+    }
+    return original;
+  };
+  return project(value, marked, path);
 };
 
 export const parseTypedValue = (raw: string, type: ValueType): Result.Result<unknown, ValueParseFailure> => {

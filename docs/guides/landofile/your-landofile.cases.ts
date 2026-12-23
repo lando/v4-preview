@@ -27,18 +27,22 @@ const recipeSwitch = `${recipeOptions}variants:
           image: selenium/standalone-chromium
 `;
 
-export const cases: readonly GuideCase[] = [
-  {
-    id: "set-octal-permission-mode",
-    reason: "An explicit YAML value writes the same config grant mode as a Landofile literal (#4021).",
-    tags: ["landofile"],
-    layer: "scenario",
-    run: (context) =>
-      Effect.gen(function* () {
-        yield* Effect.promise(() =>
-          Bun.write(
-            join(context.testDir, ".lando.yml"),
-            `name: modes
+const checkModeEdit = (
+  context: Parameters<GuideCase["run"]>[0],
+  options: {
+    readonly key: string;
+    readonly yaml: string;
+    readonly field: string;
+    readonly value: unknown;
+    readonly infer?: boolean;
+    readonly lint?: boolean;
+  },
+) =>
+  Effect.gen(function* () {
+    yield* Effect.promise(() =>
+      Bun.write(
+        join(context.testDir, ".lando.yml"),
+        `name: modes
 configs:
   ini:
     file: ./.lando.yml
@@ -48,18 +52,115 @@ services:
     configs:
       - source: ini
         mode: 292
+    volumes:
+      - type: tmpfs
+        target: /scratch
+        tmpfs:
+          mode: 292
 `,
-          ),
-        );
-        const write = yield* context.runCli(
-          "lando app:config set 'services.web.configs[0].mode' 0440 --type yaml --format=json",
-        );
-        expect(write.exitCode, write.stderr || write.stdout).toBe(0);
-        const read = yield* context.runCli(
-          "lando app:config get 'services.web.configs[0].mode' --jq '.result.value'",
-        );
-        expect(read.exitCode, read.stderr || read.stdout).toBe(0);
-        expect(JSON.parse(read.stdout)).toBe(288);
+      ),
+    );
+    const write = yield* context.runCli(
+      `lando app:config set 'services.web${options.key ? `.${options.key}` : ""}' '${options.yaml}'${options.infer ? "" : " --type yaml"} --format=json`,
+    );
+    expect(write.exitCode, write.stderr || write.stdout).toBe(0);
+    const read = yield* context.runCli(
+      `lando app:config get 'services.web${options.field ? `.${options.field}` : ""}' --jq '.result.value'`,
+    );
+    expect(read.exitCode, read.stderr || read.stdout).toBe(0);
+    expect(JSON.parse(read.stdout)).toEqual(options.value);
+    if (options.lint) {
+      const lint = yield* context.runCli(
+        "lando app:config:lint --jq '[.result.violations[] | select(.path[-1] == \"mode\")]'",
+      );
+      expect(JSON.parse(lint.stdout)).toEqual([]);
+    }
+  });
+
+export const cases: readonly GuideCase[] = [
+  {
+    id: "set-octal-mode-comment",
+    reason: "A trailing YAML comment does not change the permission bits written by config set.",
+    tags: ["landofile"],
+    layer: "scenario",
+    run: (context) =>
+      checkModeEdit(context, {
+        key: "configs[0].mode",
+        yaml: "0440 # owner and group",
+        field: "configs[0].mode",
+        value: 288,
+      }),
+  },
+  {
+    id: "set-octal-mode-grant",
+    reason: "A YAML grant object sets its nested mode as octal.",
+    tags: ["landofile"],
+    layer: "scenario",
+    run: (context) =>
+      checkModeEdit(context, {
+        key: "configs[0]",
+        yaml: "{source: ini, mode: 0644}",
+        field: "configs[0].mode",
+        value: 420,
+      }),
+  },
+  {
+    id: "set-octal-mode-list",
+    reason: "A YAML grant list sets its nested mode as octal.",
+    tags: ["landofile"],
+    layer: "scenario",
+    run: (context) =>
+      checkModeEdit(context, {
+        key: "configs",
+        yaml: "[{source: ini, mode: 0777}]",
+        field: "configs[0].mode",
+        value: 511,
+      }),
+  },
+  {
+    id: "set-octal-mode-untyped-tmpfs",
+    reason: "Inferred YAML preserves octal mode and the existing scientific notation for size.",
+    tags: ["landofile"],
+    layer: "scenario",
+    run: (context) =>
+      checkModeEdit(context, {
+        key: "volumes[0].tmpfs",
+        yaml: "{mode: 0500, size: 1e3}",
+        field: "volumes[0].tmpfs",
+        value: { mode: 320, size: 1000 },
+        infer: true,
+      }),
+  },
+  {
+    id: "set-octal-mode-service",
+    reason: "Replacing a whole service honors nested config modes without changing non-mode YAML values.",
+    tags: ["landofile"],
+    layer: "scenario",
+    run: (context) =>
+      checkModeEdit(context, {
+        key: "",
+        yaml: "{type: compose, image: alpine, configs: [{source: ini, mode: 0440}], x-data: [True, 0x1F, 0123]}",
+        field: "",
+        value: {
+          type: "compose",
+          image: "alpine",
+          configs: [{ source: "ini", mode: 288 }],
+          "x-data": [true, 31, 123],
+        },
+      }),
+  },
+  {
+    id: "set-octal-mode-round-trip",
+    reason: "A written mode reads back as the same permissions without a lint warning.",
+    tags: ["landofile"],
+    layer: "scenario",
+    run: (context) =>
+      checkModeEdit(context, {
+        key: "configs[0].mode",
+        yaml: "0644",
+        field: "configs[0].mode",
+        value: 420,
+        lint: true,
       }),
   },
   {

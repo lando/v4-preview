@@ -15,6 +15,9 @@ export const cases: readonly GuideCase[] = [
           Bun.write(
             join(context.testDir, ".lando.yml"),
             `name: decimal-modes
+x-mode: &decimal 440
+x-grant: &grant
+  mode: 644
 configs:
   ini:
     file: ./.lando.yml
@@ -27,7 +30,7 @@ services:
     image: alpine
     configs:
       - source: ini
-        mode: 440
+        mode: *decimal
       - source: ini
         target: /decimal
         mode: 292
@@ -36,12 +39,22 @@ services:
         mode: 0400
     secrets:
       - source: key
-        mode: 644
+        <<: *grant
     volumes:
       - type: tmpfs
         target: /scratch
         tmpfs:
           mode: 755
+variants:
+  - when: false
+    config:
+      services:
+        web:
+          volumes:
+            - type: tmpfs
+              target: /variant-scratch
+              tmpfs:
+                mode: 750
 `,
           ),
         );
@@ -62,9 +75,44 @@ services:
               path: ["services", "web", "volumes", 0, "tmpfs", "mode"],
               suggestion: expect.stringContaining("`0755`"),
             },
+            {
+              path: ["variants", 0, "config", "services", "web", "volumes", 0, "tmpfs", "mode"],
+              suggestion: expect.stringContaining("`0750`"),
+            },
           ]),
         );
-        expect(JSON.parse(lint.stdout)).toHaveLength(3);
+        expect(JSON.parse(lint.stdout)).toHaveLength(4);
+      }),
+  },
+  {
+    id: "ordinary-decimal-bits",
+    reason: "Modes written as ordinary numeric permission bits do not generate octal advice.",
+    tags: ["compose"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const grants = [420, 511, 416, 256, 292, 493]
+          .map((mode) => `      - source: ini\n        target: /mode-${mode}\n        mode: ${mode}\n`)
+          .join("");
+        yield* Effect.promise(() =>
+          Bun.write(
+            join(context.testDir, ".lando.yml"),
+            `name: decimal-bits
+configs:
+  ini:
+    file: ./.lando.yml
+services:
+  web:
+    type: compose
+    image: alpine
+    configs:
+${grants}`,
+          ),
+        );
+        const lint = yield* context.runCli(
+          "lando app:config:lint --jq '[.result.violations[] | select(.path[-1] == \"mode\")]'",
+        );
+        expect(JSON.parse(lint.stdout)).toEqual([]);
       }),
   },
   {

@@ -13,7 +13,6 @@ import { refusesOnlyLoadHelpers } from "./load-expression.ts";
 import { refusedValueError } from "./load-expression-refusal.ts";
 import { acceptsImport, containsContextPath, templateExpression } from "./load-expression-shape.ts";
 import type { SourceDocument } from "./provenance.ts";
-import { sourcePlainScalar } from "./source-coordinates.ts";
 import {
   UNSUPPORTED_REMEDIATION,
   scanToolingForUnsupported,
@@ -178,21 +177,32 @@ const variantExpressions = (source: SourceDocument): ConfigLintViolation[] => {
   return issues;
 };
 
-const decimalModeWarnings = (source: SourceDocument): ConfigLintViolation[] =>
-  analyzeComposeDispositions(source.document).flatMap(({ matrixPath, path }) => {
+const AMBIGUOUS_DECIMAL_MODES: ReadonlySet<number> = new Set([
+  400, 440, 444, 500, 550, 555, 600, 640, 644, 660, 664, 700, 750, 755, 770, 775, 777,
+]);
+
+const decimalModeWarnings = (source: SourceDocument): ConfigLintViolation[] => {
+  const variants = valueAtPath(source.document, ["variants"]);
+  const matches = [...analyzeComposeDispositions(source.document)];
+  if (Array.isArray(variants))
+    for (const index of variants.keys()) {
+      const prefix = ["variants", index, "config"];
+      for (const match of analyzeComposeDispositions(valueAtPath(source.document, prefix)))
+        matches.push({ ...match, path: [...prefix, ...match.path] });
+    }
+  return matches.flatMap(({ matrixPath, path }) => {
     const tmpfs = matrixPath === "volumes.tmpfs.mode";
     if (!tmpfs && matrixPath !== "configs.mode" && matrixPath !== "secrets.mode") return [];
-    const spelling = sourcePlainScalar(source, path);
-    if (spelling === undefined || !/^[1-7][0-7]{2,3}$/u.test(spelling) || Number(spelling) > 0o7777)
-      return [];
-    const octal = tmpfs ? `0${spelling}` : `"0${spelling}"`;
+    const value = valueAtPath(source.document, path);
+    if (typeof value !== "number" || !AMBIGUOUS_DECIMAL_MODES.has(value)) return [];
+    const octal = source.form === "typescript" ? `0o${value}` : tmpfs ? `0${value}` : `"0${value}"`;
     return [
       attributeLintIssue(
         {
           path,
           severity: "warning",
-          message: "This permission mode is decimal, not octal.",
-          suggestion: `If you meant octal, write \`${octal}\`.`,
+          message: `Mode ${value} is octal 0${value.toString(8)}.`,
+          suggestion: `If you meant 0${value}, write \`${octal}\`.`,
           source: { file: source.file, layer: source.layer, path },
         },
         "fragment",
@@ -200,6 +210,7 @@ const decimalModeWarnings = (source: SourceDocument): ConfigLintViolation[] =>
       ),
     ];
   });
+};
 
 export const fragmentIssues = (source: SourceDocument): readonly ConfigLintViolation[] => {
   const rejections = analyzeComposeRejections(source.document);
