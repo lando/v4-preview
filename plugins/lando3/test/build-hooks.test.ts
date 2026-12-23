@@ -69,7 +69,7 @@ describe("lowerBuildHooks", () => {
       ],
     });
     expect(result.diagnostics).toEqual([
-      expect.objectContaining({ kind: "rewritten", keyPath: [...ctx.keyPath, "build"] }),
+      expect.objectContaining({ kind: "rewritten", keyPath: [...ctx.keyPath, "run_as_root"] }),
     ]);
   });
 

@@ -86,7 +86,6 @@ interface MappedConfigEntry {
 }
 interface MappedOptions {
   readonly options: Readonly<Record<string, RecipeOptionValue>>;
-  readonly dropped: ReadonlyArray<MappedConfigEntry>;
   readonly invalid: ReadonlyArray<
     MappedConfigEntry & { readonly option: string; readonly spec: RecipeOptionType }
   >;
@@ -100,6 +99,17 @@ interface MappedOptions {
 /** The Lando 3 `config` key that sets a Lando 4 recipe option. */
 export const legacyConfigKey = (recipeId: string, option: string): string =>
   recipeId === "drupal" && option === "webserver" ? "via" : option;
+
+/** The Lando 4 recipe option a Lando 3 `config` key sets, if the recipe has one. */
+export const configOption = (
+  recipeId: string,
+  legacyKey: string,
+  options: Readonly<Record<string, unknown>>,
+): string | undefined => {
+  if (legacyKey === "composer_version" && Object.hasOwn(options, "php")) return "composer";
+  const option = legacyKey === legacyConfigKey(recipeId, "webserver") ? "webserver" : legacyKey;
+  return Object.hasOwn(options, option) ? option : undefined;
+};
 
 /** Historic provenance can contain answers the shipped recipe no longer accepts. */
 export const replayableOptions = (
@@ -151,7 +161,6 @@ export const mapConfigOptions = (
   const { recipeId, pinned } = recipe;
   const { optionTypes, defaults } = metadata;
   const options = { ...defaults, ...pinned, ...baseOptions };
-  const dropped: MappedConfigEntry[] = [];
   const invalid: Array<MappedOptions["invalid"][number]> = [];
   const diagnostics: ConfigTranslateDiagnostic[] = [];
   const optionOccurrences = new Map<string, LegacyOccurrence>();
@@ -167,12 +176,9 @@ export const mapConfigOptions = (
         if (occurrence !== undefined) legacyComposer = { value: mergedToPlain(value), occurrence };
         continue;
       }
-      const option = legacyKey === legacyConfigKey(recipeId, "webserver") ? "webserver" : legacyKey;
-      const spec = Object.hasOwn(optionTypes, option) ? optionTypes[option] : undefined;
-      if (spec === undefined) {
-        dropped.push({ legacyKey, occurrences });
-        continue;
-      }
+      const option = configOption(recipeId, legacyKey, optionTypes);
+      const spec = option === undefined ? undefined : optionTypes[option];
+      if (option === undefined || spec === undefined) continue;
       const accepted = coerceOption(mergedToPlain(value), spec);
       if (accepted === undefined) {
         invalid.push({ legacyKey, occurrences, option, spec });
@@ -228,7 +234,6 @@ export const mapConfigOptions = (
   if (occurrence !== undefined) optionOccurrences.set("composer", occurrence);
   return {
     options,
-    dropped,
     invalid,
     blocked: config?.kind === "tagged",
     composer,

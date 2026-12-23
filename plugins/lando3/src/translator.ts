@@ -34,6 +34,7 @@ import type { ConfigTranslatorShape } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 
 import { completeLando3CommitSet } from "./commit-set.ts";
+import { withConfigSettings } from "./config-settings.ts";
 import {
   LANDO3_TRANSLATOR_ID,
   type Lando3TranslatorPorts,
@@ -168,7 +169,12 @@ export const makeLando3ConfigTranslator = (ports: Lando3TranslatorPorts): Config
             [targetLayer, recipePrefixFacts(targetLayer, established, lowered, ports.recipeOptions)] as const,
         ),
       );
-      const authored = lowerServiceViews(folded, ports.serviceFacts, (layer) => facts.get(layer));
+      const settled = withConfigSettings(
+        folded,
+        establishedRecipe(lower)?.provenance.id,
+        ports.recipeOptions,
+      );
+      const authored = lowerServiceViews(settled.views, ports.serviceFacts, (layer) => facts.get(layer));
       const decoded = decodeLando3Landofile(mergedToPlain(merged));
 
       const writable = new Set<LandofileLayer>(input.writableLayerIds);
@@ -204,6 +210,7 @@ export const makeLando3ConfigTranslator = (ports: Lando3TranslatorPorts): Config
           ...legacyReferenceDiagnostics(merged, fallback),
           ...(recipePresent ? [] : orphanConfigDiagnostic(merged, fallback)),
           ...planned.diagnostics,
+          ...settled.diagnostics,
           ...authored.diagnostics,
           ...prefixes.flatMap(({ merged }) =>
             unknownKeyDiagnostics(decodeLando3Landofile(mergedToPlain(merged)).unknownKeys, merged, fallback),

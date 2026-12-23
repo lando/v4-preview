@@ -493,7 +493,7 @@ test("does not default portless routes already covered by recipe shorthand HTTP"
 
 test("defaults portless routes to 80 when a recipe service has no HTTP listener", async () => {
   // Given a recipe service without HTTP endpoints and a portless proxy route.
-  const fake = fakeDecomposers(false, false);
+  const fake = fakeDecomposers(false, false, { image: "php:8.3" });
   const result = await Effect.runPromise(
     makeLando3ConfigTranslator({
       decomposers: fake.decomposers,

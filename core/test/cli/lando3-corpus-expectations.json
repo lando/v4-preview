@@ -1157,6 +1157,22 @@
     "reason": "The authored recipe or recipe-option value is outside the supported conversion policy. This is a tagged refusal, not an unhandled crash."
   },
   {
+    "fixture": "lemp/examples/lemp-custom",
+    "outcome": {
+      "stage": "unsupported",
+      "diagnostics": [
+        {
+          "sourceId": "lemp/examples/lemp-custom/.lando.yml",
+          "kind": "unsupported",
+          "keyPath": ["config", "database"],
+          "message": "mysql version 5.7 is not available in Lando 4."
+        }
+      ]
+    },
+    "category": "unsupported-diagnostics",
+    "reason": "config.database set the Lando 3 database service's type, and Lando 4 has no MySQL 5.7."
+  },
+  {
     "fixture": "mailhog/examples/mailhog",
     "outcome": {
       "stage": "unsupported",
@@ -1669,6 +1685,22 @@
     },
     "category": "expected-rejection",
     "reason": "The authored recipe or recipe-option value is outside the supported conversion policy. This is a tagged refusal, not an unhandled crash."
+  },
+  {
+    "fixture": "mean/examples/mean-mysql84",
+    "outcome": {
+      "stage": "unsupported",
+      "diagnostics": [
+        {
+          "sourceId": "mean/examples/mean-mysql84/.lando.yml",
+          "kind": "unsupported",
+          "keyPath": ["config", "database"],
+          "message": "mysql version 8 is not available in Lando 4."
+        }
+      ]
+    },
+    "category": "unsupported-diagnostics",
+    "reason": "config.database set the Lando 3 database service's type, and the Lando 4 catalog lists full MySQL versions, not the major version alone."
   },
   {
     "fixture": "memcached/examples/1.x",
@@ -3888,13 +3920,13 @@
         {
           "sourceId": "wordpress/examples/wordpress-custom/.lando.yml",
           "kind": "unsupported",
-          "keyPath": ["proxy", "appserver_nginx"],
-          "message": "No nginx service fronts appserver in the converted app, so appserver_nginx does not exist."
+          "keyPath": ["config", "database"],
+          "message": "mysql version 5.7 is not available in Lando 4."
         }
       ]
     },
     "category": "unsupported-diagnostics",
-    "reason": "The Lando 4 wordpress recipe serves PHP with Apache only, so the route to Lando 3's nginx companion has no destination."
+    "reason": "config.database set the Lando 3 database service's type, and Lando 4 has no MySQL 5.7."
   },
   {
     "fixture": "wordpress/examples/wordpress-nginx",

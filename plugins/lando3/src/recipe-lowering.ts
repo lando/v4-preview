@@ -9,7 +9,7 @@ import type { ConfigTranslateDiagnostic, ConfigTranslateSourceId, LandofileLayer
 import { Effect } from "effect";
 import { withRecipeServiceComposer, withoutComposerTooling } from "./composer-version.ts";
 import type { Lando3TranslatorPorts } from "./contract.ts";
-import { droppedConfigKey, generatedRecipe, invalidOptionValue, unsupportedRecipe } from "./diagnostics.ts";
+import { generatedRecipe, invalidOptionValue, unsupportedRecipe } from "./diagnostics.ts";
 import { type LegacyPrefixView, requiredOptionViews } from "./effective-views.ts";
 import { establishedRecipe, reconcileEstablishedRecipe } from "./established-recipe.ts";
 import { record, sorted } from "./layer-delta-values.ts";
@@ -184,10 +184,6 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
         }),
       );
     }
-    for (const entry of mapped.dropped)
-      for (const authored of entry.occurrences) {
-        diagnostics.push(droppedConfigKey({ recipeId, legacyKey: entry.legacyKey, occurrence: authored }));
-      }
     diagnostics.push(...mapped.diagnostics);
     const priorGenerated = oldInput === undefined ? undefined : yield* generation.generate(oldInput, view);
     const before =

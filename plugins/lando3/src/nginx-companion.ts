@@ -77,9 +77,31 @@ const serviceUses = (doc: V4Wire): readonly ServiceUse[] => {
   return uses;
 };
 
+export const isNginxVia = (via: unknown): via is string =>
+  typeof via === "string" && /^nginx(?::|$)/u.test(via);
+
 const definesItself = (service: V4Wire): boolean => service.type !== undefined || service.api === 4;
 const hasOwnImage = (service: V4Wire): boolean =>
   mapping(service.overrides).image !== undefined || mapping(service.overrides).build !== undefined;
+
+/**
+ * Lando 3 recipes named the app's service `appserver`. When the Lando 4 recipe has none, its primary
+ * service took that place.
+ */
+export const renamedAppserver = (
+  doc: V4Wire,
+  facts: RecipePrefixFacts | undefined,
+): ReadonlyMap<string, string> => {
+  const services = mapping(doc.services);
+  const primary = facts?.primary;
+  const renames =
+    facts?.hasRecipe === true &&
+    primary !== undefined &&
+    !facts.services.has("appserver") &&
+    services[primary] === undefined &&
+    (facts.recipeServices.has(primary) || !definesItself(mapping(services.appserver)));
+  return new Map(renames ? [["appserver", primary]] : []);
+};
 
 /** Decide each companion once for a file prefix, from the PHP service's own `via` or its known frontends. */
 export const nginxCompanions = (
@@ -98,12 +120,16 @@ export const nginxCompanions = (
     if (base === undefined) continue;
     const own = mapping(services[legacy]);
     if (definesItself(own)) continue;
-    const { via } = mapping(services[base]);
-    if (typeof via === "string" && /^nginx(?::|$)/u.test(via)) {
+    const { via, type } = mapping(services[base]);
+    // `via: nginx` on a service that already has a frontend asks for the one it has.
+    const inherits =
+      via === undefined ||
+      (isNginxVia(via) && (type === undefined || facts?.establishedServices.has(base) === true));
+    const [frontend, ...others] = inherits ? (facts?.nginxFrontends.get(base) ?? []) : [];
+    if (frontend === undefined && isNginxVia(via)) {
       companions.set(legacy, `${base}-nginx`);
       continue;
     }
-    const [frontend, ...others] = via === undefined ? (facts?.nginxFrontends.get(base) ?? []) : [];
     if (frontend === undefined) {
       const known = hasPlainObjectPrototype(services[base]) || facts?.services.has(base) === true;
       if (!known || facts?.services.has(legacy) === true || hasOwnImage(own)) continue;
@@ -141,6 +167,39 @@ export const nginxCompanions = (
     companions.set(legacy, frontend);
   }
   return { companions, missing };
+};
+
+/**
+ * The service without a `via` that its existing nginx frontend already decides. Lando 3 swapped the web
+ * server in place; here nginx is a service of its own, which a setting on the PHP service cannot remove.
+ */
+export const withoutFrontendVia = (
+  path: Lando3Path,
+  service: unknown,
+  frontends: readonly string[],
+  report: Report,
+): unknown => {
+  if (!hasPlainObjectPrototype(service) || typeof service.via !== "string") return service;
+  const { via, ...rest } = service;
+  const names = frontends.join(", ");
+  if (isNginxVia(via)) {
+    if (via !== "nginx")
+      report(
+        "needs-review",
+        [...path, "via"],
+        `${names} already serves this app with nginx, and the version after nginx: was not kept.`,
+        `Set type: nginx:<version> on services.${names} if the app needs a specific nginx version.`,
+      );
+    return rest;
+  }
+  if (!/^apache(?::|$)/u.test(String(via))) return service;
+  report(
+    "dropped",
+    [...path, "via"],
+    `The converted app still serves PHP with nginx, through ${names}, not with Apache. nginx ignores .htaccess files.`,
+    "Move the rewrite and access rules in .htaccess to an nginx config file, or start from a recipe that uses Apache, such as lamp.",
+  );
+  return rest;
 };
 
 /** Lando 3 read only `overrides` from a companion's own entry. */

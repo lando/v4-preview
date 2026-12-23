@@ -23,6 +23,8 @@ export interface RecipePrefixFacts {
   readonly tools: ReadonlySet<string>;
   /** Tasks that already have a command here, so a legacy task can change them without repeating it. */
   readonly runnableTasks: ReadonlySet<string>;
+  /** The tasks the current options select. */
+  readonly tasks: ReadonlyMap<string, V4Wire>;
   /** Every field a definition of the task sets, including definitions other options would select. */
   readonly taskFields: ReadonlyMap<string, ReadonlySet<string>>;
   readonly nginxFrontends: ReadonlyMap<string, readonly string[]>;
@@ -213,6 +215,11 @@ export const recipePrefixFacts = (
     services,
     tools,
     runnableTasks,
+    tasks: new Map(
+      Object.entries(mapping(effective.tooling)).filter((entry): entry is [string, V4Wire] =>
+        isPlainRecord(entry[1]),
+      ),
+    ),
     taskFields,
     nginxFrontends,
     frontendOptions: optionalFrontends(

@@ -97,11 +97,13 @@ export const lowerBuildHooks = (
   }
 
   const hasSteps = steps.artifact.length > 0 || steps.prepare.length > 0 || steps.app.length > 0;
+  const authored = ["build", ...HOOKS.map(([hook]) => hook)].find((hook) => service[hook] !== undefined);
+  const relative = [authored ?? "build"];
   if (preStartHooks) {
     diagnostics.push(
       needsReviewServiceKey({
         ctx,
-        relative: ["build"],
+        relative,
         message:
           "Build hooks were split by phase: build_as_root hooks became build.artifact steps, which run in the image build without the project mounted, and build hooks became build.prepare steps, which run once per build in a job before the service starts and keep only what they write to the project or volumes. Run hooks became build.app steps.",
         remediation:
@@ -112,7 +114,7 @@ export const lowerBuildHooks = (
     diagnostics.push(
       rewrittenServiceKey({
         ctx,
-        relative: ["build"],
+        relative,
         message:
           "Build and run phases collapsed into ordered artifact and app steps: root before user, internal before authored commands.",
         remediation: "Review the ordered steps and their users before building the app.",

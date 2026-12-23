@@ -141,12 +141,37 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
       golden: [output(recipe(`${key}: ${value}`), ["recipe", "options", target], expected)],
     }),
   ),
+  {
+    pattern: ["config", "xdebug"],
+    disposition: "target",
+    owner: "config-settings",
+    golden: [
+      output("recipe: wordpress\nconfig: {xdebug: true}\n", ["services", "appserver", "xdebug"], true),
+    ],
+  },
+  {
+    pattern: ["config", "build"],
+    disposition: "target",
+    owner: "config-settings",
+    golden: [
+      diagnostic("recipe: wordpress\nconfig: {build: [echo ok]}\n", "needs-review", ["config", "build"]),
+    ],
+  },
+  {
+    pattern: ["config", "config"],
+    disposition: "target",
+    owner: "config-settings",
+    golden: [
+      diagnostic("recipe: wordpress\nconfig: {config: {php: php.ini}}\n", "rewritten", [
+        "config",
+        "config",
+        "php",
+      ]),
+    ],
+  },
   ...[
-    "xdebug",
     "ssl",
     "drush",
-    "build",
-    "config",
     "bee",
     "cache",
     "node",
@@ -164,7 +189,7 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
     (key): DispositionEntry => ({
       pattern: ["config", key],
       disposition: "drop",
-      owner: "recipe-options",
+      owner: "config-settings",
       golden: [diagnostic(recipe(`${key}: false`), "dropped", ["config", key])],
     }),
   ),
@@ -531,7 +556,7 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
         diagnostic(
           service(`type: node:22, ${key}: [echo ok]`),
           key.startsWith("build") ? "needs-review" : "rewritten",
-          ["services", "s", "build"],
+          ["services", "s", key],
         ),
       ],
     }),

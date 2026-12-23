@@ -41,7 +41,7 @@ test("removes redis across layers while preserving appserver and final equivalen
   const { fake, translator } = setup();
   const result = await Effect.runPromise(translator.translate(documentSet(redisDocuments())));
   expect(result.outputs.find(({ targetLayer }) => targetLayer === "dist")?.fragment).toMatchObject({
-    services: { appserver: { image: "php:8.3" } },
+    services: { appserver: { type: "php:8.3" } },
   });
   expect(result.outputs.find(({ targetLayer }) => targetLayer === "dist")?.fragment).toHaveProperty(
     "services.redis.image",
@@ -99,14 +99,14 @@ test("deduplicates dropped config and orders diagnostics by source layer", async
     translator.translate(
       documentSet([
         document(".lando.local.yml", "config: {redis: true}\nservices: {}\n"),
-        document(".lando.dist.yml", "recipe: wordpress\nconfig: {xdebug: true}\n"),
+        document(".lando.dist.yml", "recipe: wordpress\nconfig: {drush: 12}\n"),
       ]),
     ),
   );
   const dropped = result.diagnostics.filter(({ kind }) => kind === "dropped");
   expect(dropped).toHaveLength(1);
   expect(dropped[0]).toMatchObject({
-    keyPath: ["config", "xdebug"],
+    keyPath: ["config", "drush"],
     span: { start: { line: 2 } },
     remediation: expect.any(String),
   });

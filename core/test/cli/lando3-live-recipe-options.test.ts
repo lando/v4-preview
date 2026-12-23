@@ -190,6 +190,9 @@ interface Fixture {
   readonly authored: (options: Options) => readonly Mapping[];
 }
 
+const mount = (source: string, target: string) => ({ type: "bind", source, target, readOnly: true });
+const PHP_INI = mount("conf/php.ini", "/usr/local/etc/php/conf.d/zzz-lando-my-custom.ini");
+const VHOST = mount("conf/site.conf", "/etc/nginx/conf.d/default.conf");
 const D11 = 'recipe: drupal11\nconfig: {webroot: web, php: "8.3"}\n';
 const fixtures: readonly Fixture[] = [
   {
@@ -350,9 +353,98 @@ services: {chrome: {overrides: {environment: {FOO: bar}}}}
     },
     authored: () => [
       {
-        services: { appserver: { xdebug: true } },
+        services: { appserver: { xdebug: true, webroot: "web" } },
         tooling: { hi: { service: "appserver", cmd: "echo hi", wrapper: true } },
       },
+    ],
+  },
+  {
+    name: "config keys the lemp recipe has no option for",
+    recipe: "lemp",
+    files: {
+      ".lando.yml": `name: app
+recipe: lemp
+config: {webroot: web, database: "mysql:8.0", xdebug: true, config: {php: conf/php.ini, vhosts: conf/site.conf}}
+`,
+    },
+    authored: () => [
+      {
+        services: {
+          appserver: { webroot: "web", xdebug: true, mounts: [PHP_INI] },
+          web: { webroot: "web", mounts: [VHOST] },
+          database: { type: "mysql:8.0" },
+        },
+      },
+    ],
+  },
+  {
+    name: "config keys the wordpress recipe has no option for, in two files",
+    recipe: "wordpress",
+    files: {
+      ".lando.yml": 'name: app\nrecipe: wordpress\nconfig: {database: "mysql:8.0"}\n',
+      ".lando.local.yml": "config: {xdebug: true, webroot: web}\n",
+    },
+    authored: () => [
+      { services: { appserver: { xdebug: true, webroot: "web" }, database: { type: "mysql:8.0" } } },
+    ],
+  },
+  {
+    name: "a wordpress app moved behind nginx",
+    recipe: "wordpress",
+    files: { ".lando.yml": "name: app\nrecipe: wordpress\nconfig: {via: nginx}\n" },
+    authored: () => {
+      const url = '{{ services["appserver-nginx"].url }}';
+      return [
+        {
+          services: {
+            appserver: {
+              via: "fpm",
+              allowOverride: reset(),
+              port: reset(),
+              routes: reset(),
+              uploadDirs: reset(),
+              environment: { WP_HOME: url },
+            },
+            "appserver-nginx": {
+              type: "nginx",
+              backend: "appserver",
+              uploadDirs: ["wp-content/uploads"],
+              routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+            },
+          },
+          tooling: {
+            "wp-install": { cmd: ["wp", "core", "install", `--url=${url}`] },
+            "wp-replace-url": {
+              cmd: ["wp", "search-replace", "{{ args.from }}", url, "--all-tables", "--skip-columns=guid"],
+            },
+          },
+        },
+      ];
+    },
+  },
+  {
+    name: "config keys the mean recipe has no option for",
+    recipe: "mean",
+    files: {
+      ".lando.yml":
+        'name: app\nrecipe: mean\nconfig: {port: 8080, command: npm run dev, database: "mongo:7"}\n',
+    },
+    authored: () => [
+      { services: { api: { port: 8080, command: "npm run dev" }, database: { type: "mongodb:7" } } },
+    ],
+  },
+  {
+    name: "config keys the drupal recipe has no option for, behind nginx",
+    recipe: "drupal",
+    files: {
+      ".lando.yml": `name: app
+recipe: drupal11
+config: {webroot: web, php: "8.3", via: nginx, xdebug: true, config: {php: conf/php.ini, vhosts: conf/site.conf}}
+`,
+    },
+    authored: ({ webserver }) => [
+      { services: { appserver: { xdebug: true, mounts: [PHP_INI] } } },
+      when(webserver === "nginx", { services: { edge: { mounts: [VHOST] } } }),
     ],
   },
 ];
@@ -528,6 +620,38 @@ services: {chrome: {overrides: {environment: {FOO: bar}}}}
       { services: { appserver: { xdebug: true } } },
       when(redis === true, { services: { cache: { ports: ["16379:6379"] } } }),
     ],
+  },
+  {
+    name: "a file with only config over lemp",
+    recipe: "lemp",
+    files: { ".lando.yml": "name: app\nrecipe: lemp\n" },
+    local: 'config: {webroot: web, database: "mysql:8.0", xdebug: true, config: {vhosts: conf/site.conf}}\n',
+    authored: () => [
+      {
+        services: {
+          appserver: { webroot: "web", xdebug: true },
+          web: { webroot: "web", mounts: [VHOST] },
+          database: { type: "mysql:8.0" },
+        },
+      },
+    ],
+  },
+  {
+    name: "a file with only config over drupal behind nginx",
+    recipe: "drupal",
+    files: { ".lando.yml": NGINX },
+    local: "config: {xdebug: true, config: {php: conf/php.ini, vhosts: conf/site.conf}}\n",
+    authored: ({ webserver }) => [
+      { services: { appserver: { xdebug: true, mounts: [PHP_INI] } } },
+      when(webserver === "nginx", { services: { edge: { mounts: [VHOST] } } }),
+    ],
+  },
+  {
+    name: "a file with only config over mean",
+    recipe: "mean",
+    files: { ".lando.yml": "name: app\nrecipe: mean\n" },
+    local: "config: {port: 8080, command: npm run dev}\n",
+    authored: () => [{ services: { api: { port: 8080, command: "npm run dev" } } }],
   },
 ];
 

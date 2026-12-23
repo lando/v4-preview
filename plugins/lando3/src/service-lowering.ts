@@ -13,6 +13,8 @@ import { lowerComposeFields } from "./compose-fields.ts";
 import type { Lando3TranslatorPorts } from "./contract.ts";
 import { dedupeDiagnostics } from "./diagnostics.ts";
 import type { LegacyPrefixView } from "./effective-views.ts";
+import { moveToFrontend } from "./frontend-move.ts";
+import { equal } from "./layer-delta-values.ts";
 import { mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
 import { lowerApi4Service } from "./lower-api4.ts";
 import { lowerCatalogAppMountMasks } from "./lower-catalog-app-mount-masks.ts";
@@ -29,7 +31,9 @@ import {
   type LoweringPatch,
   type ServiceLoweringContext,
   type V4Wire,
+  definesService,
   hasPlainObjectPrototype,
+  mapping,
   mergePatches,
 } from "./lowering-contract.ts";
 import { type DocumentLoweringContext, makeReport } from "./lowering-report.ts";
@@ -42,7 +46,9 @@ import {
   renameRoutes,
   renameServiceReferences,
   renameTasks,
+  renamedAppserver,
   reportCompanions,
+  withoutFrontendVia,
 } from "./nginx-companion.ts";
 import type { RecipePrefixFacts } from "./recipe-prefix-facts.ts";
 import { unsupportedServiceKey } from "./service-diagnostics.ts";
@@ -135,16 +141,18 @@ export const lowerServiceViews = (
         .map(({ targetLayer }) => factsAt(targetLayer))
         .find((facts) => facts?.hasRecipe === true) ?? inherited;
     const { companions, missing } = nginxCompanions(doc, recipe, report);
+    const appserver = renamedAppserver(doc, recipe);
+    const renames = new Map([...companions, ...appserver]);
     const tooling = lowerTooling(doc.tooling, reporting, recipe?.runnableTasks);
-    const tasks = Object.fromEntries(
-      Object.entries(renameTasks(tooling.tooling, companions)).map(([name, task]) => [
+    const tasks: Record<string, V4Wire | false> = Object.fromEntries(
+      Object.entries(renameTasks(tooling.tooling, renames)).map(([name, task]) => [
         name,
         task === false
           ? task
           : { ...task, ...replacedTaskFields(task, recipe?.taskFields.get(name) ?? new Set()) },
       ]),
     );
-    const routing = renameRoutes(lowerProxy(doc.proxy, reporting).fragment, companions);
+    const routing = renameRoutes(lowerProxy(doc.proxy, reporting).fragment, renames);
     const authored = hasPlainObjectPrototype(doc.services) ? doc.services : {};
     const primaryClaims = legacyPrimaryClaims(authored);
     unbracketed = [];
@@ -160,29 +168,31 @@ export const lowerServiceViews = (
       reporting,
       makeReport(provenance, unbracketed),
     );
-    const events = renameEvents(loweredEvents, companions);
-    reportCompanions(doc, events, companions, report);
+    const events = renameEvents(loweredEvents, renames);
+    reportCompanions(doc, events, renames, report);
     const unknownKeys = decodeLando3Landofile(doc).unknownKeys;
     if (entries.length > 0) diagnostics.push(...sections.residuals([], unknownKeys));
     const appSlug = slugifyAppName(typeof doc.name === "string" ? doc.name : "app");
     const services = new Map<string, V4Wire>();
     const frontendMounts: FrontendMounts[] = [];
+    const webroots = new Map<string, unknown>();
     // A companion's overrides apply to the nginx service the PHP service generates, so they go last.
     const authoredServices = Object.entries(authored).sort(
       ([left], [right]) => Number(companions.has(left)) - Number(companions.has(right)),
     );
-    for (const [serviceName, entry] of authoredServices) {
-      if (entry === false || entry === null || entry === undefined || missing.has(serviceName)) continue;
-      const companion = companions.get(serviceName);
-      const service =
+    for (const [legacyName, entry] of authoredServices) {
+      if (entry === false || entry === null || entry === undefined || missing.has(legacyName)) continue;
+      const serviceName = appserver.get(legacyName) ?? legacyName;
+      const companion = companions.get(legacyName);
+      const authoredService =
         companion !== undefined && hasPlainObjectPrototype(entry) && !isLegacyTagged(entry)
           ? companionOverrides(serviceName, entry, companion, report)
           : entry;
       const inheritedFromRecipe =
         inherited?.establishedServices.has(serviceName) !== true &&
         recipe?.recipeServices.has(serviceName) === true &&
-        hasPlainObjectPrototype(service) &&
-        service.type === undefined;
+        hasPlainObjectPrototype(authoredService) &&
+        authoredService.type === undefined;
       const source = inheritedFromRecipe
         ? recipe
         : inherited?.establishedServices.has(serviceName)
@@ -192,8 +202,13 @@ export const lowerServiceViews = (
         companion === undefined
           ? source?.services.get(serviceName)
           : (recipe?.services.get(companion) ?? { type: "nginx" });
-      const frontends = inheritedService?.via === "fpm" ? source?.nginxFrontends.get(serviceName) : undefined;
-      const frontend = frontends?.length === 1 ? frontends[0] : undefined;
+      const frontends =
+        inheritedService?.via === "fpm" ? (source?.nginxFrontends.get(serviceName) ?? []) : [];
+      const frontend = frontends.length === 1 ? frontends[0] : undefined;
+      const service =
+        frontends.length === 0
+          ? authoredService
+          : withoutFrontendVia(["services", legacyName], authoredService, frontends, report);
       const location: ServiceLoweringContext = {
         serviceFacts,
         serviceName,
@@ -201,9 +216,9 @@ export const lowerServiceViews = (
         ...(inheritedFromRecipe ? { inheritedFromRecipe } : {}),
         ...(frontend === undefined ? {} : { inheritedNginxFrontend: frontend }),
         appSlug,
-        keyPath: ["services", serviceName],
+        keyPath: ["services", legacyName],
         fallbackSourceId,
-        occurrenceAt: (relative) => occurrencesAt(view.merged, ["services", serviceName, ...relative]).at(-1),
+        occurrenceAt: (relative) => occurrencesAt(view.merged, ["services", legacyName, ...relative]).at(-1),
         topLevel: {
           excludes: top.appMountExcludes,
           includes: top.appMountIncludes,
@@ -239,7 +254,7 @@ export const lowerServiceViews = (
       const lowered = withHomeIntent(lowerService(service, ctx), service, ctx);
       diagnostics.push(...lowered.diagnostics);
       const unknownRoots = unknownKeys.flatMap(([section, name, ...rest]) =>
-        section === "services" && name === serviceName ? [rest] : [],
+        section === "services" && name === legacyName ? [rest] : [],
       );
       diagnostics.push(...cursor.residuals(lowered.diagnostics, unknownRoots));
       expectations.delete(serviceName);
@@ -251,9 +266,19 @@ export const lowerServiceViews = (
         companion ?? serviceName,
         renameServiceReferences(
           companion === undefined ? patch : mergeService(services.get(companion), patch),
-          companions,
+          renames,
         ),
       );
+      const known = source ?? recipe;
+      const [webServer, ...others] = known?.nginxFrontends.get(serviceName) ?? [];
+      if (
+        patch.webroot !== undefined &&
+        webServer !== undefined &&
+        others.length === 0 &&
+        !definesService(authored[webServer]) &&
+        equal(known?.services.get(webServer)?.webroot, known?.services.get(serviceName)?.webroot)
+      )
+        webroots.set(webServer, patch.webroot);
       frontendMounts.push(...(lowered.frontendMounts ?? []));
       topLevel = mergeLandofiles([topLevel, lowered.topLevel ?? {}]);
       for (const [name, generated] of Object.entries(lowered.companions ?? {})) {
@@ -267,7 +292,19 @@ export const lowerServiceViews = (
             }),
           );
         } else {
-          services.set(name, mergeService(services.get(name), generated));
+          const moved = moveToFrontend(serviceName, name, known);
+          // A merge would apply the removals here, so they sit beside what the author set.
+          const { environment, ...own } = services.get(serviceName) ?? {};
+          services.set(serviceName, {
+            ...moved.removed,
+            ...own,
+            ...mergeService(moved.service, environment === undefined ? {} : { environment }),
+          });
+          services.set(name, mergeService(mergeService(moved.frontend, services.get(name) ?? {}), generated));
+          for (const [task, settings] of Object.entries(moved.tasks)) {
+            const authoredTask = tasks[task];
+            if (authoredTask !== false) tasks[task] = { ...mapping(settings), ...authoredTask };
+          }
         }
       }
     }
@@ -278,6 +315,7 @@ export const lowerServiceViews = (
         mounts: [...(Array.isArray(patch.mounts) ? patch.mounts : []), ...mounts],
       });
     }
+    for (const [service, webroot] of webroots) services.set(service, { webroot, ...services.get(service) });
     bindPortlessRouteDefaults(routing, services, report, {
       serviceFacts,
       external: inherited?.services ?? new Map(),

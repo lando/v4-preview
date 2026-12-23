@@ -4,17 +4,17 @@ import type { LegacyOccurrence } from "./contract.ts";
 import { spanOf } from "./service-diagnostics.ts";
 import { formatPath } from "./source.ts";
 
-export const droppedConfigKey = (args: {
-  readonly recipeId: string;
-  readonly legacyKey: string;
+export const lostConfigKey = (args: {
+  readonly message: string;
+  readonly remediation: string;
   readonly occurrence: LegacyOccurrence;
 }): ConfigTranslateDiagnostic => ({
   kind: "dropped",
   sourceId: args.occurrence.sourceId,
-  keyPath: ["config", args.legacyKey],
+  keyPath: [...args.occurrence.keyPath],
   ...spanOf(args.occurrence),
-  message: `${formatPath(["config", args.legacyKey])} has no option on the Lando 4 ${args.recipeId} recipe.`,
-  remediation: "Set the equivalent value by hand in the generated Landofile after conversion.",
+  message: args.message,
+  remediation: args.remediation,
 });
 
 type InvalidOptionShape = {

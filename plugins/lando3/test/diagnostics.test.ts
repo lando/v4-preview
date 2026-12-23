@@ -3,9 +3,9 @@ import { type ConfigTranslateDiagnostic, ConfigTranslateSourceId } from "@lando/
 import type { LegacyOccurrence } from "../src/contract.ts";
 import {
   dedupeDiagnostics,
-  droppedConfigKey,
   generatedRecipe,
   invalidOptionValue,
+  lostConfigKey,
   orderDiagnostics,
   unsupportedRecipe,
 } from "../src/diagnostics.ts";
@@ -22,14 +22,14 @@ const occurrence: LegacyOccurrence = {
 };
 describe("recipe diagnostics", () => {
   test("reports a dropped config key", () => {
-    const result = droppedConfigKey({ recipeId: "drupal", legacyKey: "xdebug", occurrence });
+    const result = lostConfigKey({ message: "Gone.", remediation: "Add it.", occurrence });
     expect(result).toEqual({
       kind: "dropped",
       sourceId: ConfigTranslateSourceId.make(".lando.yml"),
-      keyPath: ["config", "xdebug"],
+      keyPath: ["original"],
       span: { start: { line: 4, column: 3 }, end: { line: 4, column: 12 } },
-      message: "config.xdebug has no option on the Lando 4 drupal recipe.",
-      remediation: "Set the equivalent value by hand in the generated Landofile after conversion.",
+      message: "Gone.",
+      remediation: "Add it.",
     });
   });
 
@@ -120,7 +120,7 @@ describe("recipe diagnostics", () => {
   test("every constructor supplies remediation and single-line text without a span", () => {
     const unlocated = { ...occurrence, span: undefined };
     const results = [
-      droppedConfigKey({ recipeId: "drupal", legacyKey: "xdebug", occurrence: unlocated }),
+      lostConfigKey({ message: "Gone.", remediation: "Add it.", occurrence: unlocated }),
       invalidOptionValue({
         recipeId: "drupal",
         legacyKey: "php",

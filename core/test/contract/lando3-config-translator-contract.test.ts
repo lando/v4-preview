@@ -627,10 +627,7 @@ test.each([
 });
 
 test("a route to a companion is refused when the converted recipe serves PHP without nginx", async () => {
-  const result = await convertRecipe(
-    "wordpress",
-    "config: {via: nginx}\nproxy: {appserver_nginx: [a.lndo.site]}\n",
-  );
+  const result = await convertRecipe("wordpress", "proxy: {appserver_nginx: [a.lndo.site]}\n");
   expect(result.diagnostics.filter(({ kind }) => kind === "unsupported")).toMatchObject([
     { keyPath: ["proxy", "appserver_nginx"], span: expect.any(Object) },
   ]);
@@ -1378,4 +1375,165 @@ test("an established service that keeps a companion's old name can still be cust
   );
   expect(diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([]);
   expect(outputs[0]?.fragment).toHaveProperty("services.appserver_nginx.environment", { FOO: "bar" });
+});
+
+const PHP_CONFIG =
+  "xdebug: true, build_root: [apt-get update], build: [composer install], run_root: [date], config: {php: php.ini, server: server.conf, vhosts: vhosts.conf, database: my.cnf}";
+const PHP_SERVICES =
+  "xdebug: true, build_as_root_internal: [apt-get update], build_internal: [composer install], run_as_root_internal: [date], config: {php: php.ini, server: server.conf, vhosts: vhosts.conf}";
+const PHP_DATABASE = "config: {database: my.cnf}";
+const REDIS = "cache: {type: redis, portforward: true, persist: true}";
+const settingCases: readonly (readonly [recipe: string, config: string, services: string])[] = [
+  ...["lamp", "laravel", "symfony", "backdrop", "joomla", "wordpress"].map(
+    (recipe) =>
+      [
+        recipe,
+        `${PHP_CONFIG}, via: "nginx:1.17"`,
+        `appserver: {${PHP_SERVICES}, via: "nginx:1.17"}, database: {${PHP_DATABASE}}`,
+      ] as const,
+  ),
+  ["lamp", "via: apache", "appserver: {via: apache}"],
+  ["drupal11", PHP_CONFIG, `appserver: {${PHP_SERVICES}}, database: {${PHP_DATABASE}}`],
+  [
+    "drupal11",
+    "drush_uri: 'https://a.test'",
+    "appserver: {overrides: {environment: {DRUSH_OPTIONS_URI: 'https://a.test'}}}",
+  ],
+  [
+    "lemp",
+    `${PHP_CONFIG}, via: nginx, webroot: web, database: "mysql:8.0", composer: {phpunit/phpunit: "^11"}`,
+    `appserver: {${PHP_SERVICES}, webroot: web, composer: {phpunit/phpunit: "^11"}}, database: {type: "mysql:8.0", ${PHP_DATABASE}}`,
+  ],
+  [
+    "wordpress",
+    'webroot: web, database: "mysql:8.0"',
+    'appserver: {webroot: web}, database: {type: "mysql:8.0"}',
+  ],
+  ["laravel", "cache: redis", REDIS],
+  ["symfony", "cache: redis", REDIS],
+  ["symfony", "cache: memcached", "cache: {type: memcached, portforward: true}"],
+  [
+    "mean",
+    'port: 8080, command: npm run dev, build: [npm ci], globals: {gulp-cli: latest}, ssl: true, database: "mongo:7.0"',
+    'api: {port: 8080, command: npm run dev, build_internal: [npm ci], globals: {gulp-cli: latest}, ssl: true}, database: {type: "mongo:7.0"}',
+  ],
+  ["lamp", "services: {mail: {type: mailhog}}", "mail: {type: mailhog}"],
+];
+
+test.each(settingCases)(
+  "%s config {%s} converts as the service settings Lando 3 made of it",
+  async (recipe, config, services) => {
+    const fromConfig = await convertRecipe(recipe, `config: {${config}}\n`);
+    const fromServices = await convertRecipe(recipe, `services: {${services}}\n`);
+    expect(fromConfig.outputs[0]?.fragment).toEqual(fromServices.outputs[0]?.fragment);
+    expect(fromConfig.outputs[0]?.fragment).not.toEqual((await convertRecipe(recipe)).outputs[0]?.fragment);
+    // The author wrote only config, so nothing points anywhere else.
+    expect(
+      fromConfig.diagnostics.filter(({ keyPath }) => !["config", "recipe"].includes(String(keyPath[0]))),
+    ).toEqual([]);
+    expect(fromConfig.diagnostics.filter(({ kind }) => kind === "dropped" || kind === "unsupported")).toEqual(
+      [],
+    );
+
+    // The same settings in a later file, over the app already converted, add only themselves.
+    const lower = [
+      { layerId: "canonical", fragment: (await convertRecipe(recipe)).outputs[0]?.fragment },
+    ] as const;
+    const overlay = await convertOverlay(`config: {${config}}\n`, lower);
+    expect(overlay.outputs[0]?.fragment).toEqual(
+      (await convertOverlay(`services: {${services}}\n`, lower)).outputs[0]?.fragment,
+    );
+    expect(overlay.outputs[0]?.fragment).toHaveProperty("services");
+  },
+);
+
+test("settings under services win over the recipe config, key by key", async () => {
+  const config =
+    'config: {xdebug: true, webroot: low, database: "mysql:8.4", build: [one], config: {php: low.ini, vhosts: low.conf}}\n';
+  const services =
+    'services: {appserver: {webroot: high, build: [two], config: {php: high.ini}}, database: {type: "mysql:8.0"}}\n';
+  const { outputs } = await convertRecipe("lemp", `${config}${services}`);
+  expect(outputs[0]?.fragment).toMatchObject({
+    services: {
+      appserver: {
+        xdebug: true,
+        webroot: "high",
+        build: { prepare: [{ run: "one" }, { run: "two" }] },
+        mounts: [{ source: "high.ini" }],
+      },
+      web: { webroot: "high", mounts: [{ source: "low.conf" }] },
+      database: { type: "mysql:8.0" },
+    },
+  });
+});
+
+test("a problem in a config setting is reported where it was written", async () => {
+  const { diagnostics } = await convertRecipe("lemp", 'config: {database: "mysql:5.5"}\n');
+  expect(diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([
+    expect.objectContaining({
+      keyPath: ["config", "database"],
+      span: expect.objectContaining({ start: expect.objectContaining({ line: 3 }) }),
+    }),
+  ]);
+});
+
+test.each([
+  ["lamp", "drush: 8", ["drush"], "did nothing with config.drush"],
+  ["lamp", "ssl: true", ["ssl"], "did nothing with config.ssl"],
+  ["drupal11", "drush: 13", ["drush"], "did nothing with config.drush"],
+  ["mean", "via: nginx", ["via"], "did nothing with config.via"],
+  ["mean", "config: {php: php.ini}", ["config", "php"], "did nothing with config.config.php"],
+  ["laravel", "cache: none", ["cache"], "did nothing with config.cache"],
+  ["backdrop", "bee: 1.x-1.x", ["bee"], "Bee version"],
+  ["wordpress", "version: '7.4'", ["version"], "WP-CLI version"],
+  ["lemp", "webroot: ~", ["webroot"], "config.webroot has no value"],
+  ["lemp", "config: !load files.yml", ["config"], "was not read"],
+  ["lamp", "proxyService: database", ["proxyService"], "default URL"],
+  ["lamp", "defaultFiles: {php: php.ini}", ["defaultFiles"], "default config files"],
+  ["lemp", "via: apache", ["via"], "still serves PHP with nginx, through web"],
+])("%s config {%s} is dropped with what Lando 3 did with it", async (recipe, config, path, message) => {
+  const { diagnostics, outputs } = await convertRecipe(recipe, `config: {${config}}\n`);
+  expect(diagnostics.filter(({ kind }) => kind === "dropped")).toEqual([
+    expect.objectContaining({ keyPath: ["config", ...path], message: expect.stringContaining(message) }),
+  ]);
+  expect(outputs[0]?.fragment).toEqual((await convertRecipe(recipe)).outputs[0]?.fragment);
+});
+
+test("a PHP service moved behind nginx takes the recipe's route and URL with it", async () => {
+  const { outputs } = await convertRecipe(
+    "wordpress",
+    "config: {via: nginx}\nproxy: {appserver_nginx: [mine.lndo.site]}\n",
+  );
+  const app = loadedSettings(outputs[0]?.fragment);
+  const url = '{{ services["appserver-nginx"].url }}';
+  expect(app).toMatchObject({
+    services: {
+      appserver: { via: "fpm", environment: { WP_HOME: url } },
+      "appserver-nginx": {
+        type: "nginx",
+        backend: "appserver",
+        routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+      },
+    },
+    proxy: { "appserver-nginx": [{ hostname: "mine.lndo.site" }] },
+    tooling: { "wp-install": { cmd: ["wp", "core", "install", `--url=${url}`] } },
+  });
+  for (const key of ["routes", "port", "allowOverride"])
+    expect(app).not.toHaveProperty(`services.appserver.${key}`);
+  expect(JSON.stringify(app)).not.toContain("services.appserver.url");
+});
+
+test("the service a MEAN app called appserver is api everywhere the file names it", async () => {
+  const { diagnostics, outputs } = await convertRecipe(
+    "mean",
+    "services: {appserver: {port: 8080}}\nproxy: {appserver: ['a.lndo.site:8080']}\ntooling: {t: {service: appserver, cmd: npm t}}\n",
+  );
+  expect(diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([]);
+  const app = loadedSettings(outputs[0]?.fragment);
+  expect(app).toMatchObject({
+    services: { api: { port: 8080 } },
+    proxy: { api: [{ hostname: "a.lndo.site" }] },
+    tooling: { t: { service: "api" } },
+  });
+  expect(app).not.toHaveProperty("services.appserver");
 });

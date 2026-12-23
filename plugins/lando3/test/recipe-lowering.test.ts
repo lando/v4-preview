@@ -130,14 +130,3 @@ test.each([
       sourceLayer: "dist",
     });
 });
-
-test("reports an unmapped option with its authored span", async () => {
-  const folded = await views([["dist", "recipe: wordpress\nconfig: {xdebug: true}\n"]]);
-  const result = await Effect.runPromise(
-    lowerRecipeViews({ ...fakeDecomposers(), redactor: createRedactor("secrets"), serviceFacts }, folded),
-  );
-  expect(result.diagnostics.find(({ kind }) => kind === "dropped")).toMatchObject({
-    keyPath: ["config", "xdebug"],
-    span: { start: { line: 2 } },
-  });
-});
