@@ -13,7 +13,7 @@ describe("entry validation and repair", () => {
       label: "mismatched id",
       record: JSON.stringify({
         version: 1,
-        format: 1,
+        format: 2,
         kind: "archive",
         id: "0".repeat(64),
         treeDigest: "a".repeat(64),
