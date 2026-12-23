@@ -47,6 +47,7 @@ export interface FileSyncEngineShape {
     readonly drain: (app: AppRef) => Effect.Effect<void, FileSyncStopError>;
     readonly dispose: (app: AppRef) => Effect.Effect<void, FileSyncStopError>;
     readonly completeDisposal: (app: AppRef) => Effect.Effect<void, FileSyncStopError>;
+    readonly forgetDisposal?: (app: AppRef) => Effect.Effect<void, FileSyncStopError>;
     readonly disposalPhase: (app: AppRef) => Effect.Effect<FileSyncDisposalPhase, FileSyncStopError>;
   };
 

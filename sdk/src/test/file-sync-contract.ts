@@ -389,9 +389,9 @@ export const runFileSyncAppLifecycleContract = Effect.fnUntraced(function* (
       : Effect.succeed(verdict._tag === "Advance" ? verdict.to : from);
   };
   const invoke = (
-    operation: Exclude<FileSyncDisposalOperation, "createSession">,
+    operation: Exclude<FileSyncDisposalOperation, "createSession" | "forgetDisposal">,
   ): Effect.Effect<void, FileSyncError> => lifecycle[operation](app);
-  const run = (operation: Exclude<FileSyncDisposalOperation, "createSession">) =>
+  const run = (operation: Exclude<FileSyncDisposalOperation, "createSession" | "forgetDisposal">) =>
     Effect.gen(function* () {
       const before = yield* phase(`before ${operation}`);
       const expected = yield* nextPhase(operation, before);
@@ -461,7 +461,22 @@ export const runFileSyncAppLifecycleContract = Effect.fnUntraced(function* (
   yield* rejected("dispose");
   yield* create;
   yield* requirePhase("active", "once a session replaces the completed receipt");
+  const { forgetDisposal } = lifecycle;
+  if (forgetDisposal !== undefined)
+    yield* requireFileSyncTaggedFailure(
+      forgetDisposal(app),
+      "FileSyncStopError",
+      "forgetDisposal from active fails with FileSyncStopError",
+    );
+  yield* requirePhase("active", "after a rejected forgetDisposal");
   yield* retire;
+  if (forgetDisposal === undefined) return;
+  for (const assertion of ["after forgetDisposal", "after a repeated forgetDisposal"]) {
+    yield* forgetDisposal(app).pipe(
+      mapFailures((details) => fileSyncContractFailure(`forgetDisposal resolves ${assertion}`, details)),
+    );
+    yield* requirePhase("absent", assertion);
+  }
 });
 
 export const makeFileSyncAppLifecycleContractSuite = runFileSyncAppLifecycleContract;

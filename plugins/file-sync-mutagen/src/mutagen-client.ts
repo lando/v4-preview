@@ -64,6 +64,7 @@ export interface MutagenClient {
   readonly drainApp?: (app: AppRef) => Effect.Effect<void, FileSyncStopError>;
   readonly disposeApp?: (app: AppRef) => Effect.Effect<void, FileSyncStopError>;
   readonly completeAppDisposal?: (app: AppRef) => Effect.Effect<void, FileSyncStopError>;
+  readonly forgetAppDisposal?: (app: AppRef) => Effect.Effect<void, FileSyncStopError>;
   readonly disposalPhase?: (app: AppRef) => Effect.Effect<FileSyncDisposalPhase, FileSyncStopError>;
   readonly version: Effect.Effect<string, FileSyncStartError>;
   readonly create: (args: MutagenCreateArgs) => Effect.Effect<void, FileSyncStartError | FileSyncDriftError>;
