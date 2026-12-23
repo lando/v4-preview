@@ -2,9 +2,10 @@ import { expect, test } from "bun:test";
 import type { RoutePlan } from "@lando/sdk/schema";
 import { Clock, Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
+import { httpsUpgradeMiddlewareName, httpsUpgradeRouterName } from "../src/https-upgrade.ts";
 import { acceptsAllRoutes } from "../src/route-acceptance.ts";
 import { matchesLiveRoute } from "../src/route-evidence-match.ts";
-import { renderTraefikDynamicConfig } from "../src/routing.ts";
+import { renderTraefikDynamicConfig, routeNamespace } from "../src/routing.ts";
 import { persistedRuntimeGraph } from "./apply-runtime-fixture.ts";
 import { app, httpsRoutes } from "./proxy-tls-harness.ts";
 import { makeAcceptanceFixture } from "./route-acceptance-fixture.ts";
@@ -174,8 +175,9 @@ test("preserves observer any-index semantics without accepting the wrong applica
 test("requires a matching HTTPS upgrade companion and rejects wrong port, warning, priority, or stale upgrade", () => {
   const httpsRoute: RoutePlan = { ...route, scheme: "https", priority: 65_540 };
   const graph = graphFor([httpsRoute]);
-  const upgradeKey = `${routeObjectName(app, 0)}-upgrade@file`;
-  const mwKey = `${routeObjectName(app, 0).slice(0, -1)}https-upgrade@file`;
+  const namespace = routeNamespace(app);
+  const upgradeKey = `${httpsUpgradeRouterName(namespace, 0)}@file`;
+  const mwKey = `${httpsUpgradeMiddlewareName(namespace)}@file`;
 
   expect(acceptsAllRoutes(graph, app, [httpsRoute], [], 38_443)).toBe(true);
   expect(acceptsAllRoutes(graph, app, [httpsRoute], [], 8443)).toBe(false);
@@ -220,7 +222,7 @@ test("requires a matching HTTPS upgrade companion and rejects wrong port, warnin
     acceptsAllRoutes(
       {
         ...graph,
-        routers: { ...graph.routers, [`${routeObjectName(app, 1)}-upgrade@file`]: upgrade },
+        routers: { ...graph.routers, [`${httpsUpgradeRouterName(namespace, 1)}@file`]: upgrade },
       },
       app,
       [httpsRoute],

@@ -256,7 +256,7 @@ Traefik also answers inside Lando. It joins the network of every app Lando has s
 
 ## Read an unmatched host
 
-If you see Lando's **404** proxy page, run `lando open` from the app directory on your host to open a published URL. If the app is stopped, run `lando start` first. Check `lando info` for the exact scheme, hostname, port, and path. For example, an HTTP request can miss a route that only serves HTTPS.
+If you see Lando's **404** proxy page, run `lando open` from the app directory on your host to open a published URL. If the app is stopped, run `lando start` first. Check `lando info` for the exact scheme, hostname, port, and path. For example, a route with a path prefix doesn't answer requests outside it.
 
 The page means the request reached the proxy but matched no route. It can't tell which app you meant or whether it's running. The proxy doesn't replace errors from your app. On a matched route, the default `static:nginx` web server returns **404** for a missing file and **403** for a directory without an index. See [Read missing paths and directories](../services/static.mdx#read-missing-paths-and-directories).
 

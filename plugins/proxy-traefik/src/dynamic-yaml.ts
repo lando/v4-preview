@@ -6,16 +6,7 @@ type YamlMapping = { readonly [key: string]: YamlValue };
 
 // Go templates run before YAML parsing, even in comments. The Unicode escape
 // hides the opening delimiter from Go, but only double quotes decode it.
-const quoteTemplateText = (value: string): string => {
-  const quoted = quoteYamlScalar(value);
-  const doubleQuoted = quoted.startsWith('"')
-    ? quoted
-    : JSON.stringify(value).replace(
-        /[\u007f-\u009f\u2028\u2029\ufeff\ufffe\uffff]/gu,
-        (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
-      );
-  return doubleQuoted.replaceAll("{{", "{\\u007b");
-};
+const quoteTemplateText = (value: string): string => quoteYamlScalar(value).replaceAll("{{", "{\\u007b");
 
 // The route-file comment is JSON, not YAML.
 export const quoteRouteFileAppId = quoteTemplateText;

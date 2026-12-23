@@ -100,6 +100,20 @@ describe("global config router port pair validation", () => {
     expect(issues[0]?.message).toContain("router.httpsPort");
   });
 
+  test("equal ports blame the environment override, not the file it clashes with", async () => {
+    await writeFile(join(root, "config.yml"), "router:\n  httpsPort: 8443\n");
+    const { result } = await run({ subcommand: "validate" }, { LANDO_ROUTER_HTTP_PORT: "8443" });
+    expect(Result.isFailure(result)).toBe(true);
+    if (Result.isSuccess(result)) return;
+    expect("issues" in result.failure ? result.failure.issues : []).toMatchObject([
+      {
+        path: ["router", "httpPort"],
+        source: { layer: "env", variable: "LANDO_ROUTER_HTTP_PORT" },
+        suggestion: expect.stringContaining("Unset LANDO_ROUTER_HTTP_PORT"),
+      },
+    ]);
+  });
+
   test("config set refuses router.httpPort 443 and leaves config.yml unchanged", async () => {
     const file = join(root, "config.yml");
     const before = "router:\n  httpPort: 8080\n";

@@ -257,6 +257,11 @@ const runLayoutScenario = Effect.fnUntraced(function* (
       req.end();
     });
     (async () => {
+      // Traefik is healthy before it has loaded the route file or the backend listens.
+      for (let attempt = 0; attempt < 60; attempt += 1) {
+        if ((await call("http", "both.test.lndo.site", 80, "/p")).status === 200) break;
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
       const out = {
         portlessHttp: await call("http", "both.test.lndo.site", 80, "/p"),
         portlessHttps: await call("https", "both.test.lndo.site", 443, "/p"),

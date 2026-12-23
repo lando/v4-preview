@@ -134,7 +134,14 @@ export const decodeGlobalConfigSources = (
       ...(options.excessKeys === "error" ? hostEventsShellIssues(decoded.success.hostEvents) : []),
     );
   if (Result.isSuccess(decoded) && decoded.success.router !== undefined) {
-    issues.push(...routerPortPairIssues(decoded.success.router));
+    // Equal ports are the fault of whichever source overrides the other.
+    const precedence = (key: string) => stack.indexOf(merged.originAt(["router", key]).layer);
+    issues.push(
+      ...routerPortPairIssues(
+        decoded.success.router,
+        precedence("httpPort") > precedence("httpsPort") ? "httpPort" : "httpsPort",
+      ),
+    );
   }
   let cause: AgentEnvPatternError | undefined;
   if (Result.isSuccess(decoded) && decoded.success.notify?.enabled && options.commandIds !== undefined) {

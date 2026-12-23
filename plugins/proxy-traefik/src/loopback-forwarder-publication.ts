@@ -56,7 +56,8 @@ export const publishForwarderHops = Effect.fn("LoopbackForwarder.publishHops")(f
       http: refused,
       https: refused,
     });
-    const stage = ("recorded" in candidates && candidates.recorded) || fallback;
+    const recorded = "recorded" in candidates ? candidates.recorded : undefined;
+    const stage = recorded ?? fallback;
     yield* invalidateStaleRoutingMarker(dependencies, stage);
     yield* writeAcquisitionState(dependencies.fileSystem, dependencies.paths, {
       ...stage,

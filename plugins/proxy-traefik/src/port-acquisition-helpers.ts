@@ -359,8 +359,3 @@ export const preferredEacces = (probed: ProbedAcquisition): boolean => {
   const httpsBind = probed.httpsBinds[DESIRED_HTTPS_PORT] ?? probed.https.bind;
   return httpBind.kind === "EACCES" || httpsBind.kind === "EACCES";
 };
-
-export const sameAdvertisedPorts = (
-  previous: { readonly httpPort: number; readonly httpsPort: number } | undefined,
-  next: { readonly httpPort: number; readonly httpsPort: number },
-): boolean => previous?.httpPort === next.httpPort && previous.httpsPort === next.httpsPort;

@@ -20,12 +20,15 @@ export const ROUTER_LAST_RESORT_HTTPS_PORT = 38443;
 
 /**
  * Checks whether an HTTP/HTTPS host-port pair can work together, filling unset
- * ports with their defaults (80 and 443).
+ * ports with their defaults (80 and 443). Equal ports are reported on `equalPortsKey`.
  */
-export const routerPortPairIssues = (pair: {
-  readonly httpPort?: number | undefined;
-  readonly httpsPort?: number | undefined;
-}): ReadonlyArray<ValidationIssue> => {
+export const routerPortPairIssues = (
+  pair: {
+    readonly httpPort?: number | undefined;
+    readonly httpsPort?: number | undefined;
+  },
+  equalPortsKey: "httpPort" | "httpsPort" = "httpsPort",
+): ReadonlyArray<ValidationIssue> => {
   const httpPort = pair.httpPort ?? DEFAULT_ROUTER_HTTP_PORTS[0];
   const httpsPort = pair.httpsPort ?? DEFAULT_ROUTER_HTTPS_PORTS[0];
   const issues: ValidationIssue[] = [];
@@ -50,7 +53,7 @@ export const routerPortPairIssues = (pair: {
   if (httpPort === httpsPort && issues.length === 0) {
     issues.push(
       validationIssue(
-        ["router", "httpsPort"],
+        ["router", equalPortsKey],
         `router.httpPort and router.httpsPort cannot both be ${httpPort}.`,
         "Choose distinct ports for router.httpPort and router.httpsPort.",
       ),

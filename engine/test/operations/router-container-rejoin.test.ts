@@ -293,6 +293,36 @@ const makeFixture = (options: FixtureOptions = {}) => {
 };
 
 describe("router container app-network rejoin", () => {
+  const applyGlobalServices = (
+    f: ReturnType<typeof makeFixture>,
+    services: ReadonlyArray<ServiceName>,
+    failFor?: ServiceName,
+  ) =>
+    Effect.runPromise(
+      withGlobalMutation(
+        Effect.gen(function* () {
+          const prepared = yield* prepareProvider(f.provider);
+          const servicePlans = services.map((name) => {
+            const service = f.globalPlan.services[name];
+            if (service === undefined) throw new Error(`missing service ${name}`);
+            return service;
+          });
+          return yield* applyGlobalServiceGroups(
+            f.globalPlan,
+            {
+              provider: prepared,
+              services: servicePlans,
+              options: { reconcile: false },
+            },
+            (p) =>
+              failFor !== undefined && Object.hasOwn(p.services, failFor)
+                ? Effect.fail(new Error(`${failFor} build failed`))
+                : Effect.succeed({ plan: p, artifacts: new Map() }),
+          );
+        }),
+      ).pipe(Effect.provide(f.layer)),
+    );
+
   test.each([
     { action: "created" as const, service: "traefik", rejoins: true },
     { action: "replaced" as const, service: "traefik", rejoins: true },
@@ -384,24 +414,7 @@ describe("router container app-network rejoin", () => {
     "applyGlobalServiceGroups rejoins=$rejoins when $target is $action",
     async ({ action, target, rejoins }) => {
       const f = makeFixture({ applyAction: action });
-      const targetPlan = f.globalPlan.services[target];
-      if (targetPlan === undefined) throw new Error(`missing service ${target}`);
-      await Effect.runPromise(
-        withGlobalMutation(
-          Effect.gen(function* () {
-            const prepared = yield* prepareProvider(f.provider);
-            return yield* applyGlobalServiceGroups(
-              f.globalPlan,
-              {
-                provider: prepared,
-                services: [targetPlan],
-                options: { reconcile: false },
-              },
-              (p) => Effect.succeed({ plan: p, artifacts: new Map() }),
-            );
-          }),
-        ).pipe(Effect.provide(f.layer)),
-      );
+      await applyGlobalServices(f, [target]);
       const reconciles = f.steps.filter((s) => s.startsWith("reconcile:"));
       expect(reconciles).toEqual(rejoins ? ["reconcile:traefik:shop:shop.lndo.site"] : []);
       if (!rejoins) {
@@ -417,24 +430,7 @@ describe("router container app-network rejoin", () => {
         failed: [{ network: "lando-shop", reason: "connect refused." }],
       }),
     });
-    const traefikPlan = f.globalPlan.services[traefik];
-    if (traefikPlan === undefined) throw new Error("missing traefik");
-    const outcome = await Effect.runPromise(
-      withGlobalMutation(
-        Effect.gen(function* () {
-          const prepared = yield* prepareProvider(f.provider);
-          return yield* applyGlobalServiceGroups(
-            f.globalPlan,
-            {
-              provider: prepared,
-              services: [traefikPlan],
-              options: { reconcile: false },
-            },
-            (p) => Effect.succeed({ plan: p, artifacts: new Map() }),
-          );
-        }),
-      ).pipe(Effect.provide(f.layer)),
-    );
+    const outcome = await applyGlobalServices(f, [traefik]);
     expect(outcome.failures).toEqual([]);
     const warnings = f.events.filter((e) => e._tag === "message.warn");
     expect(warnings).toEqual([
@@ -448,28 +444,7 @@ describe("router container app-network rejoin", () => {
 
   test("applyGlobalServiceGroups still rejoins the router group when a sibling group fails", async () => {
     const f = makeFixture({ applyAction: "replaced" });
-    const traefikPlan = f.globalPlan.services[traefik];
-    const mailpitPlan = f.globalPlan.services[mailpit];
-    if (traefikPlan === undefined || mailpitPlan === undefined) throw new Error("missing services");
-    const outcome = await Effect.runPromise(
-      withGlobalMutation(
-        Effect.gen(function* () {
-          const prepared = yield* prepareProvider(f.provider);
-          return yield* applyGlobalServiceGroups(
-            f.globalPlan,
-            {
-              provider: prepared,
-              services: [traefikPlan, mailpitPlan],
-              options: { reconcile: false },
-            },
-            (p) =>
-              Object.hasOwn(p.services, mailpit)
-                ? Effect.fail(new Error("mailpit build failed"))
-                : Effect.succeed({ plan: p, artifacts: new Map() }),
-          );
-        }),
-      ).pipe(Effect.provide(f.layer)),
-    );
+    const outcome = await applyGlobalServices(f, [traefik, mailpit], mailpit);
     expect(outcome.failures).toHaveLength(1);
     expect(f.steps).toEqual(["apply:traefik", "appliedPlans", "reconcile:traefik:shop:shop.lndo.site"]);
   });
