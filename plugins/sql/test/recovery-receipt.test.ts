@@ -198,13 +198,14 @@ test("interruption after capture stays interruption and retains the saved snapsh
 
 test("capture failure does not manufacture a recovery receipt", async () => {
   const fixture = await makeRetentionTestDeps();
-  const failure = new FakeRestoreError();
-  const deps = { ...fixture.deps, snapshot: () => Effect.fail(failure) };
+  const deps = { ...fixture.deps, snapshot: () => Effect.fail(new FakeRestoreError()) };
 
   const exit = await Effect.runPromiseExit(executeDbCommand(deps, { action: "reset", yes: true }));
 
   if (!Exit.isFailure(exit)) throw new Error("expected capture failure");
-  expect(Option.getOrThrow(Cause.findErrorOption(exit.cause))).toBe(failure);
+  const failure = Option.getOrThrow(Cause.findErrorOption(exit.cause));
+  expect(failure).toBeInstanceOf(FakeRestoreError);
+  expect(failure).not.toHaveProperty("recoverySnapshotId");
   expect(fixture.captured).toEqual([]);
   expect(fixture.removed).toEqual([]);
 });

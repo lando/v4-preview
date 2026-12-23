@@ -380,6 +380,7 @@ describe("executeDbCommand", () => {
       expect(harness.snapshotFilters()).toEqual([
         {
           app: AppId.make("sql-app"),
+          service: ServiceName.make("database"),
           store: "sql-app_database_data",
           ownerKey: appIdentityKey("owner", harness.root),
         },
@@ -562,6 +563,7 @@ describe("executeDbCommand", () => {
       new Set([
         JSON.stringify({
           app: AppId.make("sql-app"),
+          service: ServiceName.make("database"),
           store: "sql-app_database_data",
           ownerKey: appIdentityKey("owner", harness.root),
         }),
@@ -1335,11 +1337,13 @@ describe("executeDbCommand", () => {
         {
           id: "baseline",
           app: AppId.make("sql-app"),
+          service: ServiceName.make("database"),
           store: "sql-app_database_data",
           ownerKey: appIdentityKey("owner", harness.root),
         },
         {
           app: AppId.make("sql-app"),
+          service: ServiceName.make("database"),
           store: "sql-app_database_data",
           ownerKey: appIdentityKey("owner", harness.root),
           label: "baseline",
@@ -1422,8 +1426,8 @@ describe("executeDbCommand", () => {
       const [source] = await Effect.runPromise(harness.deps.listSnapshots({ id: "seed-source" }));
       if (
         source?.metadata === undefined ||
-        source.metadata.capture === "offline-volume" ||
-        source.metadata.volumeInstanceId === undefined
+        source.metadata.volumeInstanceId === undefined ||
+        source.metadata.capture === "offline-volume"
       )
         throw new Error("missing fixture metadata");
       const metadata = source.metadata;

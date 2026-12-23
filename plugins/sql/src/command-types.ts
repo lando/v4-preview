@@ -43,6 +43,7 @@ export type SqlCommandDeps = SqlMover &
   Omit<SqlRecoveryDeps, "exec"> & {
     readonly landofile: SqlLandofile;
     readonly plan: SqlPlan;
+    readonly planSource: "applied" | "desired";
     readonly invocationDirectory: Effect.Effect<AbsolutePath, FileIoError>;
     readonly hostEnvironment: Readonly<Record<string, string | undefined>>;
     readonly exec: (
@@ -53,6 +54,7 @@ export type SqlCommandDeps = SqlMover &
     readonly environmentResolver: EnvironmentValueResolver["Service"];
     readonly providerId: string;
     readonly desiredDataVersion?: (service: string) => Effect.Effect<ServiceDataVersion | undefined>;
+    readonly desiredImageRef?: (service: string) => Effect.Effect<string | undefined>;
     readonly failedSeedResetTarget?: (service: string, store: string) => Effect.Effect<string | undefined>;
     readonly waitForReady: (service: string) => Effect.Effect<void, unknown>;
     readonly findAppliedSource?: (

@@ -1,10 +1,19 @@
 import { Effect } from "effect";
 
-import type { SqlPhysicalContextInput, SqlPhysicalLockTarget } from "./recovery-target.ts";
+import type {
+  SqlIdentifiedLockTarget,
+  SqlLegacyPhysicalTarget,
+  SqlPhysicalContextInput,
+  SqlPhysicalLockTarget,
+  SqlPhysicalTarget,
+} from "./recovery-target.ts";
 import { resolvePhysicalTarget } from "./recovery-target.ts";
 import { recoveryUnavailable, sameRuntime } from "./runtime-observation.ts";
 
-const samePhysicalBinding = (left: SqlPhysicalLockTarget, right: SqlPhysicalLockTarget): boolean =>
+const samePhysicalBinding = (
+  left: SqlPhysicalTarget | SqlLegacyPhysicalTarget,
+  right: SqlPhysicalTarget | SqlLegacyPhysicalTarget,
+): boolean =>
   left.coordinationKey === right.coordinationKey &&
   left.volume.ref.store === right.volume.ref.store &&
   sameRuntime(left.runtime, right.runtime);
@@ -12,9 +21,10 @@ const samePhysicalBinding = (left: SqlPhysicalLockTarget, right: SqlPhysicalLock
 export const resolveLockedPhysicalTarget = Effect.fnUntraced(function* (
   input: SqlPhysicalContextInput,
   initial: SqlPhysicalLockTarget,
-  locked: SqlPhysicalLockTarget,
-) {
-  if (!samePhysicalBinding(initial, locked)) {
+): Effect.fn.Return<SqlIdentifiedLockTarget, unknown> {
+  if (initial._tag === "retained") return initial;
+  const locked = yield* resolvePhysicalTarget(input);
+  if (locked._tag === "retained" || !samePhysicalBinding(initial, locked)) {
     return yield* Effect.fail(
       recoveryUnavailable(
         input.serviceName,

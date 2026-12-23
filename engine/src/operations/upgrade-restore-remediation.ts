@@ -104,8 +104,7 @@ export const refuseDataVersion = Effect.fnUntraced(function* (input: {
       ? `data last opened by ${label} ${from}`
       : `data with recorded ${label} version ${from}`;
   const restore =
-    // `db:restore` needs the database container.
-    finding.direction === "downgrade" && input.containerState !== "absent" && series !== undefined
+    finding.direction === "downgrade" && series !== undefined
       ? yield* upgradeRestoreRemediation({
           plan: lookupPlan,
           service: service.name,

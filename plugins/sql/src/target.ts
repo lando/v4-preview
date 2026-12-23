@@ -33,6 +33,7 @@ export type SqlTargetPlan = {
       {
         readonly name: string;
         readonly type: string;
+        readonly family?: SqlFamily;
         readonly connection?: DatabaseConnection;
         readonly sqlite?: { readonly path: string };
         readonly provenance?: ServicePlan["provenance"];
@@ -49,7 +50,7 @@ export const sqlCandidates = (plan: SqlTargetPlan): ReadonlyArray<SqlTarget> =>
       // A cloned sidecar shares its parent's credentials; it is never a second
       // database a user can choose between.
       if (clonedServiceParent(service) !== undefined) return [];
-      const family = service.connection?.family ?? familyFromServiceType(service.type);
+      const family = service.family ?? service.connection?.family ?? familyFromServiceType(service.type);
       const server: ReadonlyArray<SqlTarget> =
         family === undefined ? [] : [{ kind: "server", name: service.name, type: service.type, family }];
       if (service.sqlite === undefined) return server;
