@@ -261,7 +261,7 @@ describe("docker exec umask mode", () => {
       } finally {
         await Effect.runPromise(
           provider
-            .bringDown({ app: appId }, { containers: "remove", volumes: true })
+            .bringDown({ app: appId, plan }, { containers: "remove", volumes: true })
             .pipe(Effect.provide(makeTestStateStore().layer)),
         );
       }

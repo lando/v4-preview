@@ -80,7 +80,7 @@ describe("docker default log bound", () => {
       } finally {
         await Effect.runPromise(
           provider
-            .bringDown({ app: appId }, { containers: "remove", volumes: true })
+            .bringDown({ app: appId, plan }, { containers: "remove", volumes: true })
             .pipe(Effect.provide(makeTestStateStore().layer)),
         );
       }

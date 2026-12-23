@@ -56,6 +56,9 @@ export interface LiveDataRootOptions {
   readonly onCleanupFailure?: (error: unknown) => void;
 }
 
+// Each container may take its full 10-second stop grace period.
+const ABANDONED_CLEANUP_TIMEOUT_MS = 120_000;
+
 const cleanupContext = (providerId: string): ProviderErrorContext => ({
   providerId,
   env: {},
@@ -70,10 +73,8 @@ const removalOrder = (resource: EngineDataRootResource, sharedNetworkName: strin
       return resource.name === sharedNetworkName ? 2 : 1;
     case "volume":
       return 3;
-    default: {
-      const exhaustive: never = resource;
-      return exhaustive;
-    }
+    default:
+      return resource satisfies never;
   }
 };
 
@@ -170,43 +171,46 @@ const allocateRootDirectories = async (options: LiveDataRootOptions): Promise<Li
 /**
  * Runs `run` with a live data root and, on every exit path, removes what the engine labeled
  * with it plus the temp directory. A cleanup failure fails a passing test, but never hides the
- * error `run` threw. A Bun test timeout abandons `run` without settling it, so cleanup is also
- * registered with the running test.
+ * error `run` threw. A Bun test timeout abandons this call wherever it is, so the running test also
+ * waits for the same cleanup.
  */
 export const withLiveDataRoot = async <A>(
   options: LiveDataRootOptions,
   run: (root: LiveDataRoot) => Promise<A>,
 ): Promise<A> => {
   const root = await allocateRootDirectories(options);
-  const cleanup = async (): Promise<void> => {
-    try {
-      await Effect.runPromise(cleanupLiveDataRoot(options.api, root.dataRoot, options.providerId));
-    } finally {
-      await rm(root.directory, { recursive: true, force: true });
-    }
+  let cleaning: Promise<void> | undefined;
+  const cleanup = (): Promise<void> => {
+    cleaning ??= Effect.runPromise(
+      cleanupLiveDataRoot(options.api, root.dataRoot, options.providerId),
+    ).finally(() => rm(root.directory, { recursive: true, force: true }));
+    return cleaning;
   };
   let settled = false;
   onTestFinished(async () => {
     if (!settled) await cleanup();
-  });
+  }, ABANDONED_CLEANUP_TIMEOUT_MS);
 
-  const outcome = await run(root).then(
-    (value) => ({ ok: true as const, value }),
-    (error: unknown) => ({ ok: false as const, error }),
-  );
-  settled = true;
-  if (outcome.ok) {
-    await cleanup();
-    return outcome.value;
-  }
-  await cleanup().catch((error: unknown) => {
-    if (options.onCleanupFailure === undefined) {
-      process.stderr.write(`[live-data-root] ${error instanceof Error ? error.message : String(error)}\n`);
-    } else {
-      options.onCleanupFailure(error);
+  try {
+    const outcome = await run(root).then(
+      (value) => ({ ok: true as const, value }),
+      (error: unknown) => ({ ok: false as const, error }),
+    );
+    if (outcome.ok) {
+      await cleanup();
+      return outcome.value;
     }
-  });
-  throw outcome.error;
+    await cleanup().catch((error: unknown) => {
+      if (options.onCleanupFailure === undefined) {
+        process.stderr.write(`[live-data-root] ${error instanceof Error ? error.message : String(error)}\n`);
+      } else {
+        options.onCleanupFailure(error);
+      }
+    });
+    throw outcome.error;
+  } finally {
+    settled = true;
+  }
 };
 
 /** Allocates an ephemeral free TCP port on `host` (default `127.0.0.1`). */
