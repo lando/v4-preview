@@ -542,6 +542,10 @@ export interface Output {
   readonly mode?: number;
   readonly landoOrigin?: "minimal" | "recipe" | "fragment";
   readonly expectedBeforeDigest?: string;
+  /** Digest of an existing file at the path of a planned create. The plan settles it before publication. */
+  readonly occupiedDigest?: string;
+  /** Lines this run adds, for a file that existed before the run and for the Landofile and its fragment. */
+  readonly added?: readonly string[];
 }
 
 export const withTemplateMutation = <A, E, R>(

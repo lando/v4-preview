@@ -1143,6 +1143,7 @@ describe("planned create result approval", () => {
         existed: false,
       },
     ],
+    unchanged: [],
     messages: [],
     steps: [{ id: "files", kind: "files", status: "planned" }],
     approval: { requirement: "consent", trustReasons: [], items: [{ kind: "files" }], planDigest: digest },

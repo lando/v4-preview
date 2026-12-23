@@ -534,7 +534,8 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
   }
   const [firstMissing] = missing;
   if (dryRun && firstMissing !== undefined) return yield* missingPlugin(firstMissing);
-  const requirement: ConsentRequirement = yield* consentRequirement(
+  const nothingToWrite = mode === "add" && outputs.length === 0;
+  const planRequirement = yield* consentRequirement(
     template,
     {
       canonicalDestination: destination,
@@ -547,10 +548,14 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
     },
     {
       ...ordinary,
+      outputs: ordinary.plannedOutputs,
       children,
     },
   );
-  const approval = approvalSummary(template, requirement.kind === "required" ? requirement.scope : undefined);
+  const requirement: ConsentRequirement = nothingToWrite ? { kind: "exempt" } : planRequirement;
+  const approval = nothingToWrite
+    ? { requirement: "exempt" as const, trustReasons: [], items: [] }
+    : approvalSummary(template, requirement.kind === "required" ? requirement.scope : undefined);
   const landofile = outputs.find(({ path }) => path === TEMPLATE_LANDOFILE);
   const landoRoot = fragments[0]?.root ?? (landofile?.landoOrigin === undefined ? undefined : landofile.path);
   const landoApp =
@@ -576,6 +581,7 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
       replaced: replaced ?? false,
       existed: expectedBeforeDigest !== undefined,
     })),
+    unchanged: ordinary.unchanged,
     ...(landoRoot === undefined
       ? {}
       : {
@@ -613,6 +619,10 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
   const planned: TemplatePlanResult = {
     status: "planned",
     ...planResult,
+    files: planResult.files.map((file, index) => {
+      const added = outputs[index]?.added;
+      return added === undefined ? file : { ...file, added };
+    }),
     messages: messages(false),
     steps: stepStatus("planned" as const),
     approval: plannedApproval,
@@ -692,21 +702,23 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
         remediation:
           "Run `lando create` from the native CLI to apply this template, or choose a files-only template without a Lando part.",
       });
-    const consent = yield* authorize(
-      requirement,
-      {
-        yes: input.approval.yes,
-        trust: input.approval.trust,
-        noPrompt: input.interaction.noPrompt,
-        caller,
-        ...(input.approval.approve === undefined ? {} : { approve: input.approval.approve }),
-        ...(planDigest === undefined ? {} : { planDigest }),
-      },
-      {
-        template: { id, version, title },
-        files: outputs.map(({ path, action }) => ({ path, action })),
-      },
-    );
+    const consent = nothingToWrite
+      ? ("exempt" as const)
+      : yield* authorize(
+          requirement,
+          {
+            yes: input.approval.yes,
+            trust: input.approval.trust,
+            noPrompt: input.interaction.noPrompt,
+            caller,
+            ...(input.approval.approve === undefined ? {} : { approve: input.approval.approve }),
+            ...(planDigest === undefined ? {} : { planDigest }),
+          },
+          {
+            template: { id, version, title },
+            files: outputs.map(({ path, action }) => ({ path, action })),
+          },
+        );
     const installedPlugins = yield* Effect.gen(function* () {
       const [first] = missing;
       if (first === undefined) return [];

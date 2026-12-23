@@ -70,13 +70,14 @@ const TemplateMergeSchema = Schema.Union([
     ...mergeFields,
     format: Schema.Literals(["json", "yaml", "env"]),
     set: Schema.Record(Schema.String, Schema.Json).annotate({
-      description: "Values to add without replacing existing values.",
+      description:
+        "Values to add without replacing existing values. Keys and strings at any depth accept {{ }} expressions, and a string that is one whole expression keeps the value's type.",
     }),
   }),
   Schema.Struct({
     ...mergeFields,
     format: Schema.Literal("text"),
-    block: text.annotate({ description: "Managed text block." }),
+    block: text.annotate({ description: "Managed text block. Accepts {{ }} expressions." }),
   }),
 ]);
 export type TemplateMerge = typeof TemplateMergeSchema.Type;

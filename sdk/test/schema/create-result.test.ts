@@ -72,6 +72,7 @@ const plan = {
       existed: false,
     },
   ],
+  unchanged: [],
   messages: ["Run lando start."],
   lando: { app: "site", root: ".lando.yml", fragments: [{ path: ".lando/web.yml", included: true }] },
 } as const;
@@ -118,6 +119,7 @@ const addPlan = {
   project: "/projects/site",
   destination: "/projects/site/web/modules/custom/news",
   instance: "news",
+  unchanged: [".lando/news.yml"],
   files: [
     {
       path: "web/modules/custom/news/news.info.yml",
@@ -158,6 +160,7 @@ describe("create result contract", () => {
       {
         status: "planned",
         ...addPlan,
+        files: [addPlan.files[0], { ...addPlan.files[1], added: ['    "news": "vite build"'] }],
         steps: [{ id: "files", kind: "files", status: "planned" }],
         approval: { requirement: "trust", trustReasons: ["existing-project"], items: [{ kind: "files" }] },
       },
@@ -224,6 +227,10 @@ describe("create result contract", () => {
     [
       "a planned trust result with a plan digest",
       { ...plannedTrust, approval: { ...plannedTrust.approval, planDigest: digest } },
+    ],
+    [
+      "a created result with a preview of added lines",
+      { ...created, files: [{ ...plan.files[0], added: ["Welcome"] }] },
     ],
     ["a created result that started the app", { ...created, started: true }],
     ["local provenance with a commit", { ...planned, source: { kind: "local", commit: remote.commit } }],

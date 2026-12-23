@@ -34,6 +34,7 @@ import {
 import { Effect, Result, Schema } from "effect";
 import { normalizeFileMessageDeclarations } from "./file-message-declarations.ts";
 import { describeManifestYamlProblem } from "./manifest-yaml.ts";
+import { mergeExpressions } from "./merge-expressions.ts";
 import { assignMergeSteps } from "./merge-step-assignment.ts";
 
 /** Only the host's contained project reader constructs diagnostics of this type. */
@@ -106,7 +107,7 @@ const projectHelpers = new Set([
 ]);
 
 const parse = (source: string) => {
-  const ast = parseExpressionEither(source, { filePath: "template.yml" });
+  const ast = parseExpressionEither(source, { filePath: "template.yml", bareShellParameters: "preserve" });
   if (
     Result.isFailure(ast) ||
     !expressionTouchesOnlyScopes(
@@ -457,6 +458,13 @@ export const compileTemplateDeclarations = (
       if (Result.isFailure(result))
         return Result.fail(manifestAt(`Merge ${index + 1} path`, result.failure, ["merges", index, "path"]));
     }
+    for (const { at, expression } of mergeExpressions(merge)) {
+      const result = dependencies(expression, false);
+      if (Result.isFailure(result))
+        return Result.fail(
+          manifestAt(`Merge ${index + 1} for ${merge.path}`, result.failure, ["merges", index, ...at]),
+        );
+    }
   }
   for (const [index, step] of steps.entries()) {
     for (const expression of [step.when, "message" in step ? step.message : undefined]) {
@@ -537,6 +545,8 @@ export const validateTemplateChecks = Effect.fn("Template.validateChecks")(funct
 
 /** @public Core's template declarations reference this type through inferred return values. */
 export type { CompiledFileMessageDeclaration } from "./file-message-declarations.ts";
+
+export { mergeExpression } from "./merge-expressions.ts";
 
 export const qualifyTemplateName = (name: string, prefix?: string) =>
   prefix === undefined ? name : `${prefix}.${name}`;

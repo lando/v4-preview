@@ -29,6 +29,10 @@ const cli =
     ? [process.execPath, resolve(import.meta.dir, "../../bin/lando.ts")]
     : [resolve(suppliedBinary)];
 
+/** The files a run reports as created: the previewed ones without their added lines. */
+const withoutAdded = (files: readonly Record<string, unknown>[]) =>
+  files.map(({ added: _, ...file }) => file);
+
 async function fixture(extraEnv: NodeJS.ProcessEnv = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "lando-create-")));
   const starter = join(root, "starter");
@@ -797,7 +801,7 @@ describe.skipIf(suppliedBinary === undefined)("local template creation in the co
     ]);
     await expect(lstat(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
     const applied = await site.run(0, "create", "site-news", "--yes");
-    expect(applied.result.files).toEqual(preview.result.files);
+    expect(applied.result.files).toEqual(withoutAdded(preview.result.files));
     expect(await readFile(join(site.destination, "README.md"), "utf8")).toBe("new:0\n");
   }, 60_000);
 
@@ -834,7 +838,7 @@ describe.skipIf(suppliedBinary === undefined)("local template creation in the co
     const preview = await site.run(0, "create", "site-news", "--yes", "--dry-run");
     await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
     const applied = await site.run(0, "create", "site-news", "--yes");
-    expect(applied.result.files).toEqual(preview.result.files);
+    expect(applied.result.files).toEqual(withoutAdded(preview.result.files));
     const check = join(site.destination, "bin", "check");
     const readme = join(site.destination, "README.md");
     expect(await readFile(check)).toEqual(Buffer.from("fixture for starter\n"));
@@ -865,11 +869,9 @@ merges:
     const preview = await site.run(0, "create", "site-news", "--yes", "--dry-run");
     await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
     const applied = await site.run(0, "create", "site-news", "--yes");
-    expect(applied.result.files).toEqual(preview.result.files);
+    expect(applied.result.files).toEqual(withoutAdded(preview.result.files));
     const target = join(site.destination, "settings.json");
-    expect(await readFile(target, "utf8")).toBe(
-      '{\n  "name": "starter",\n  "enabled": true,\n  "count": 2\n}\n',
-    );
+    expect(await readFile(target, "utf8")).toBe('{"name":"starter","enabled":true,"count":2}\n');
     if (process.platform !== "win32") expect((await stat(target)).mode & 0o7777).toBe(0o400);
   }, 60_000);
 
@@ -934,7 +936,7 @@ steps:
     expect(defaults.result.answers).toEqual({ project: "site_news" });
     expect(defaults.result.files).toEqual(preview.result.files);
     const applied = await site.run(0, "create", "site-news", "--project=site_news", "--yes");
-    expect(applied.result.files).toEqual(preview.result.files);
+    expect(applied.result.files).toEqual(withoutAdded(preview.result.files));
     expect(applied.result.files.map(({ path }: { path: string }) => path)).toEqual([
       "site_news.info.yml",
       "README.md",
@@ -989,7 +991,7 @@ steps:
       ["7", "message"],
     ]);
     expect(order(preview.result)).toEqual(order(applied.result));
-    expect(applied.result.files).toEqual(preview.result.files);
+    expect(applied.result.files).toEqual(withoutAdded(preview.result.files));
     expect(applied.result.files[0]).toMatchObject({ path: "local.txt", action: "render" });
     expect(applied.result.messages.slice(0, 3)).toEqual([
       "Preparing local additions.",
@@ -1231,7 +1233,7 @@ steps:
     const preview = await site.run(0, "create", "site-news", "--yes", "--dry-run");
     await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
     const applied = await site.run(0, "create", "site-news", "--yes");
-    expect(applied.result.files).toEqual(preview.result.files);
+    expect(applied.result.files).toEqual(withoutAdded(preview.result.files));
     expect(await readFile(join(site.destination, "site.yml"), "utf8")).toBe(`${prior}enabled: true\n`);
     expect(await readFile(join(site.destination, "README"), "utf8")).toBe("publish together");
   }, 60_000);
@@ -1301,7 +1303,7 @@ steps:
       const preview = await site.run(0, "create", "site-news", "--yes", "--dry-run");
       await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
       const applied = await site.run(0, "create", "site-news", "--yes");
-      expect(applied.result.files).toEqual(preview.result.files);
+      expect(applied.result.files).toEqual(withoutAdded(preview.result.files));
       expect(await Bun.file(join(site.destination, "package.json")).json()).toEqual({
         ...(prior ? { keep: true } : {}),
         externalId: "9007199254740993",
@@ -1388,7 +1390,7 @@ merges:
     const preview = await site.run(0, "create", "site-news", "--dry-run", "--yes");
     expect(await readdir(site.destination)).toEqual([]);
     const applied = await site.run(0, "create", "site-news", "--yes");
-    expect(applied.result.files).toEqual(preview.result.files);
+    expect(applied.result.files).toEqual(withoutAdded(preview.result.files));
     expect(applied.result.files).toContainEqual(expect.objectContaining({ path: "README", replaced: true }));
     expect((await readdir(site.destination)).sort()).toEqual(["README", "literal.tmpl", "package.json"]);
     expect(await readFile(join(site.destination, "README"), "utf8")).toBe("starter");
@@ -1530,7 +1532,7 @@ questions:
     expect(validated.result.files).toEqual(preview.result.files);
     await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
     const applied = await site.run(0, "create", "site-news", "--yes");
-    expect(applied.result.files).toEqual(preview.result.files);
+    expect(applied.result.files).toEqual(withoutAdded(preview.result.files));
     expect(await readFile(join(site.destination, "README"), "utf8")).toBe("hello");
   }, 60_000);
 
@@ -1576,7 +1578,7 @@ checks:
     expect(valid.result.files).toEqual(matchingPreview.result.files);
     expect(await readdir(site.destination)).toEqual([]);
     const applied = await site.run(0, "create", "site-news", "--yes", "--enabled");
-    expect(applied.result.files).toEqual(valid.result.files);
+    expect(applied.result.files).toEqual(withoutAdded(valid.result.files));
     expect(await readFile(join(site.destination, "README"), "utf8")).toBe("true");
   }, 60_000);
 
@@ -1771,7 +1773,7 @@ describe.skipIf(suppliedBinary === undefined)("bundled template selection in the
         ok: true,
         result: { status: "created", template: { id: "mean" }, source: { kind: "bundled" }, started: false },
       });
-      expect(applied.result.files).toEqual(preview.result.files);
+      expect(applied.result.files).toEqual(withoutAdded(preview.result.files));
       const paths = [".lando.yml", "package.json", "server.js", "welcome.html"];
       expect((await readdir(site.destination)).sort()).toEqual(paths);
       expect(applied.result.files.map(({ path }: { path: string }) => path).sort()).toEqual(paths);
@@ -1848,7 +1850,7 @@ describe.skipIf(suppliedBinary === undefined)("bundled template selection in the
       ok: true,
       result: { status: "created", source: { kind: "bundled" }, consent: "exempt", started: false },
     });
-    expect(applied.result.files).toEqual(planned.result.files);
+    expect(applied.result.files).toEqual(withoutAdded(planned.result.files));
     const landofile = await readFile(join(site.destination, ".lando.yml"), "utf8");
     const gemfile = await readFile(join(site.destination, "Gemfile"));
     expect(applied.result.files).toEqual(
@@ -2123,7 +2125,7 @@ lando:
   expect(planned.result.files).not.toEqual(defaults.result.files);
   await expect(stat(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
   const applied = await site.run(0, "create", site.destination, ...mapped);
-  expect(applied.result.files).toEqual(planned.result.files);
+  expect(applied.result.files).toEqual(withoutAdded(planned.result.files));
   for (const file of applied.result.files) {
     expect(sha256Hex(await readFile(join(site.destination, file.path)))).toBe(file.digest);
   }
@@ -2859,7 +2861,7 @@ lando:
   const preview = await site.run(0, ...args, "--dry-run");
   await expect(lstat(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
   const created = await site.run(0, ...args);
-  expect(created.result.files).toEqual(preview.result.files);
+  expect(created.result.files).toEqual(withoutAdded(preview.result.files));
   expect(created.result.started).toBe(false);
   const root = join(site.destination, ".lando.yml");
   const before = await readFile(root, "utf8");
