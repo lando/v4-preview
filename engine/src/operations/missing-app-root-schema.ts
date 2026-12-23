@@ -28,6 +28,10 @@ export const MissingAppRoot = Schema.Struct({
   workerState: Schema.Boolean.annotate({
     description: "Host-proxy or agent worker state is recorded for this root.",
   }),
+  appCaches: Schema.Boolean.annotate({
+    description:
+      "App caches, shell history, or worker logs may remain for this root; a provider-scoped run keeps and does not report them.",
+  }),
   dataIdentity: Schema.Boolean.annotate({
     description:
       "A data-identity record names this root; it is kept in provider-scoped runs or when data volumes are kept.",

@@ -33,6 +33,8 @@ type DestroyFileSync = {
   readonly quiesceRetained: Effect.Effect<void, FileSyncStopError | ProviderError>;
   readonly dispose: Effect.Effect<FileSyncQuiesceResult, FileSyncError | ProviderError>;
   readonly complete: Effect.Effect<void, FileSyncStopError>;
+  /** Drops the engine's completion receipt; only a retry of an unfinished destroy needs it. */
+  readonly forget: Effect.Effect<void, FileSyncStopError>;
 };
 
 export const prepareDestroyFileSync = Effect.fn("AppOperation.prepareDestroyFileSync")(function* (
@@ -124,6 +126,7 @@ export const prepareDestroyFileSync = Effect.fn("AppOperation.prepareDestroyFile
         quiesceRetained: Effect.void,
         dispose: Effect.succeed({}),
         complete: retained?.clear ?? Effect.void,
+        forget: Effect.void,
       };
     case "accelerated":
       break;
@@ -208,5 +211,6 @@ export const prepareDestroyFileSync = Effect.fn("AppOperation.prepareDestroyFile
     quiesceRetained: quiesceRetainedWriters,
     dispose,
     complete: retained?.clear ?? Effect.void,
+    forget: lifecycle?.forgetDisposal?.(app) ?? Effect.void,
   };
 });

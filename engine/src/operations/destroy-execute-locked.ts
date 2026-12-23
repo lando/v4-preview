@@ -14,12 +14,17 @@ import {
 } from "@lando/sdk/schema";
 import { EventService, FileSystem, RouterService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { DateTime, Effect } from "effect";
-import { leavesContainers, retireAppRecords } from "../lifecycle/app-records.ts";
+import {
+  type AppRecordRetirementScope,
+  leavesContainers,
+  retireAppRecords,
+} from "../lifecycle/app-records.ts";
 import { runAllAndMergeFailures } from "../lifecycle/failure-compensation.ts";
 import { routeOwnerFromPlan } from "../lifecycle/route-owner.ts";
 import { TeardownProvider } from "../providers/app-placement.ts";
 import { BuildOwner } from "../services/build-owner.ts";
 import { removeAppBuildOutput } from "../services/build-transcript-cleanup.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { clearAppDataIdentityWhenComplete } from "./data-identity-clear.ts";
 import { publishDestroyCompletion } from "./destroy-events.ts";
 import { prepareDestroyFileSync } from "./destroy-file-sync.ts";
@@ -67,9 +72,25 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
   const buildProviderId = String(
     plan.target?.plan.provider ?? plan.applied?.plan.provider ?? scopedProvider ?? "lando",
   );
-  const removeBuildOutput = removeAppBuildOutput(owner, buildProviderId, scopedProvider, {
-    images: plan.options.purgeCaches === true ? "remove" : "release",
-  });
+  // Only a missing folder has other spellings, and an app started through one recorded its builds there.
+  const buildOwners = new Map(
+    [owner, ...plan.recordRoots.map((root) => BuildOwner.root(root))].map((entry) => [entry.key, entry]),
+  );
+  const removeBuildOutput = Effect.forEach([...buildOwners.values()], (entry) =>
+    removeAppBuildOutput(entry, buildProviderId, scopedProvider, {
+      images: plan.options.purgeCaches === true ? "remove" : "release",
+    }),
+  ).pipe(
+    Effect.map((cleanups) => ({
+      removed: cleanups.reduce((total, { removed }) => total + removed, 0),
+      released: cleanups.reduce((total, { released }) => total + released, 0),
+      inUse: [...new Map(cleanups.flatMap(({ inUse }) => inUse).map((image) => [image.ref, image])).values()],
+    })),
+  );
+  const recordScope: AppRecordRetirementScope =
+    scopedProvider === undefined
+      ? { kind: "app", roots: plan.recordRoots }
+      : { kind: "provider", providerId: scopedProvider };
   const evidence = plan.evidence;
   const ownsUserData = plan.refs.length === 0 || plan.refs.some((ref) => ref.kind === "user");
   if (evidence === undefined) {
@@ -81,14 +102,11 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
         volumesRequested: plan.options.volumes === true,
       }));
     // A start that failed after certificate or private-mount preparation leaves only host-side records.
-    yield* retireAppRecords(
-      appIdentityKey("owner", plan.root),
-      scopedProvider === undefined ? { kind: "app" } : { kind: "provider", providerId: scopedProvider },
-    );
+    const recordsRemoved = yield* retireAppRecords(appIdentityKey("owner", plan.root), recordScope);
     const builtImages = yield* removeBuildOutput;
     return {
       ...unchanged(plan.name),
-      ...(identityCleared ? { outcome: "destroyed" as const } : {}),
+      ...(identityCleared || recordsRemoved ? { outcome: "destroyed" as const } : {}),
       builtImages,
     };
   }
@@ -360,13 +378,28 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
       changed ||= workersRetired;
       const skipped = [...skippedByResource.values()];
       // A failed teardown never gets here.
-      if (!leavesContainers(skipped))
-        yield* retireAppRecords(
+      if (!leavesContainers(skipped)) {
+        const recordsRemoved = yield* retireAppRecords(
           target === undefined
             ? appIdentityKey("owner", plan.root)
             : routeOwnerFromPlan(target.plan).ownerKey,
-          scopedProvider === undefined ? { kind: "app" } : { kind: "provider", providerId: scopedProvider },
+          recordScope,
         );
+        changed ||= recordsRemoved;
+        if (fileSync !== undefined)
+          yield* fileSync.forget.pipe(
+            Effect.catch(({ message, remediation }) =>
+              publishCommandWarnings([
+                {
+                  code: "LANDO_APP_RECORD_NOT_REMOVED",
+                  message: `Unable to remove the file-sync record of ${plan.root}: ${message}`,
+                  remediation,
+                  context: { path: plan.root },
+                },
+              ]),
+            ),
+          );
+      }
       // The volume receipt counts removals, not proof that no owned volumes remain.
       if (ownsUserData) {
         const identityCleared = yield* clearAppDataIdentityWhenComplete({

@@ -70,7 +70,7 @@ export const globalDestroy = Effect.fn("GlobalDestroy.destroy")(function* (
       const retireRecords = retireAppRecords(
         routeOwner.ownerKey,
         options.providerId === undefined
-          ? { kind: "app", copiesOf: ProviderId.make(loaded.provider.id) }
+          ? { kind: "app", roots: [loaded.paths.root], copiesOf: ProviderId.make(loaded.provider.id) }
           : { kind: "provider", providerId: options.providerId },
       );
       if (loaded.evidence.kind === "absent") {

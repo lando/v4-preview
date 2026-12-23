@@ -16,6 +16,7 @@ import {
 } from "../../src/lifecycle/credential-convergence-failures.ts";
 import { serviceCertificatePaths } from "../../src/lifecycle/service-certificate-paths.ts";
 import { layer as eventLayer } from "../../src/services/event-service.ts";
+import { layer as fileSystemLayer } from "../../src/services/file-system.ts";
 
 const makeFixture = async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-app-records-"));
@@ -57,7 +58,7 @@ describe("retireAppRecords", () => {
       Effect.gen(function* () {
         const store = yield* StateStore;
         yield* recordCredentialConvergence(store, ownerKey, [{ service: db, outcome: "failed" }], [db]);
-        yield* retireAppRecords(ownerKey, { kind: "app" });
+        yield* retireAppRecords(ownerKey, { kind: "app", roots: [] });
         const remembered = yield* readCredentialConvergenceFailures(store, ownerKey);
         expect(failedBefore(remembered, db)).toBe(false);
       }).pipe(
@@ -106,7 +107,7 @@ describe("retireAppRecords", () => {
     expect(existsSync(dockerCopy)).toBe(true);
   });
 
-  test("warns with LANDO_PRIVATE_MOUNTS_NOT_REMOVED and succeeds when private mount removal fails", async () => {
+  test("warns with LANDO_APP_RECORD_NOT_REMOVED and succeeds when private mount removal fails", async () => {
     await using f = await makeFixture();
     const ownerKey = "owner-unremovable";
     const privateMountsBase = join(f.paths.roots.userDataRoot, "private-mounts");
@@ -117,7 +118,7 @@ describe("retireAppRecords", () => {
     const warnings: unknown[] = [];
 
     await Effect.runPromise(
-      retireAppRecords(ownerKey, { kind: "app" }).pipe(
+      retireAppRecords(ownerKey, { kind: "app", roots: [] }).pipe(
         Effect.updateService(EventService, (events) => ({
           ...events,
           publish: (event) => {
@@ -133,9 +134,30 @@ describe("retireAppRecords", () => {
 
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toMatchObject({
-      code: "LANDO_PRIVATE_MOUNTS_NOT_REMOVED",
+      code: "LANDO_APP_RECORD_NOT_REMOVED",
       body: expect.stringContaining(expectedPath),
       context: { path: expectedPath },
     });
+  });
+
+  test("keeps a run directory that still names a worker, and removes the settled one beside it", async () => {
+    await using f = await makeFixture();
+    const root = join(f.root, "gone");
+    const live = f.paths.hostProxyRunDir("blog", root);
+    const settled = f.paths.agentRelayRunDir("ssh", "blog", root);
+    await Bun.write(join(live, "worker.json"), "{}");
+    await Bun.write(join(settled, "socket"), "");
+
+    await Effect.runPromise(
+      retireAppRecords("owner-worker", { kind: "app", roots: [root] }).pipe(
+        Effect.provide(fileSystemLayer),
+        Effect.provide(eventLayer),
+        Effect.provideService(PathsService, f.paths),
+        Effect.provide(DiskStateStore.layerAt(f.paths.roots)),
+      ),
+    );
+
+    expect(existsSync(live)).toBe(true);
+    expect(existsSync(settled)).toBe(false);
   });
 });

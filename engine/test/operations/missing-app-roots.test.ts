@@ -124,6 +124,7 @@ test("groups applied state, services and native data/cache volumes across provid
       journals: [],
       ownershipMembers: [],
       workerState: false,
+      appCaches: false,
       dataIdentity: false,
     },
   ]);

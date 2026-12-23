@@ -42,6 +42,7 @@ const report: AppsGcReport = {
     cacheVolumes: ["app-cache"],
     ownershipMembers: [],
     workerState: false,
+    appCaches: false,
     dataIdentity: false,
     journals: [
       {
@@ -167,6 +168,14 @@ test.each([false, true])(
     expect(message).toContain("live holdings are unknown");
   },
 );
+
+test("the confirmation says when app caches and shell history go with a missing root", () => {
+  const cached = { ...report, candidates: report.candidates.map((root) => ({ ...root, appCaches: true })) };
+  expect(appsGcConfirmation(cached, {})).toContain("shell history");
+  expect(appsGcConfirmation(report, {})).not.toContain("shell history");
+  expect(renderAppsGcReport(cached)).toContain("app caches");
+  expect(renderAppsGcReport(report)).not.toContain("app caches");
+});
 
 test("apps:gc retains its batch result and exits nonzero when a confirmed root did not complete", () => {
   for (const outcome of ["failed", "retained"] as const) {

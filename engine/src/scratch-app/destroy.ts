@@ -202,7 +202,7 @@ export const makeScratchReaper = Effect.gen(function* () {
               Effect.provideService(EventService, events),
               Effect.provideService(RouterService, router),
             );
-            yield* retireAppRecords(routeOwner.ownerKey, { kind: "app" }).pipe(
+            yield* retireAppRecords(routeOwner.ownerKey, { kind: "scratch", managedRoot }).pipe(
               Effect.provideService(EventService, events),
               Effect.provideService(StateStore, stateStore),
               Option.isSome(paths) ? Effect.provideService(PathsService, paths.value) : (effect) => effect,

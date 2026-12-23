@@ -292,6 +292,7 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
               ) ||
               (options.purgeCaches === true && leftovers.cacheVolumes.length > 0) ||
               leftovers.workerState ||
+              leftovers.appCaches ||
               ownershipOther.length > 0 ||
               (options.volumes === true && ownershipVolumes.length > 0);
             const identityUnproven =

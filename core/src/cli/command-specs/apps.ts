@@ -84,6 +84,7 @@ export const appsGcConfirmation = (report: AppsGcReport, options: DestroyAppOpti
         ? []
         : [`  Ownership records: ${root.ownershipMembers.join(", ")}`]),
       ...(root.workerState ? ["  Retire recorded host workers"] : []),
+      ...(root.appCaches ? ["  Delete app caches, shell history, and worker logs"] : []),
       ...(root.dataIdentity
         ? [
             `  Data-identity record: ${options.providerId !== undefined ? "keep (--provider)" : options.volumes ? "delete once no data volumes remain" : "keep with data volumes"}`,
