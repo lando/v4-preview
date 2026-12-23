@@ -5,6 +5,7 @@ import {
   ROUTER_LAST_RESORT_HTTPS_PORT,
   ROUTER_LAST_RESORT_HTTP_PORT,
   RouterPortPair,
+  routerPortPairIssues,
 } from "@lando/sdk/schema";
 import { Schema } from "effect";
 
@@ -34,4 +35,43 @@ test.each([
   const valid = Schema.is(RouterPortPair)(input);
   // Then
   expect(valid).toBe(expected);
+});
+
+test.each([
+  { label: "defaults", pair: {} },
+  { label: "explicit defaults", pair: { httpPort: 80, httpsPort: 443 } },
+  { label: "distinct high ports", pair: { httpPort: 8080, httpsPort: 8443 } },
+  { label: "httpPort only (non-443)", pair: { httpPort: 8080 } },
+  { label: "httpsPort only (non-80)", pair: { httpsPort: 8080 } },
+])("routerPortPairIssues accepts valid pair: $label", ({ pair }) => {
+  expect(routerPortPairIssues(pair)).toEqual([]);
+});
+
+test.each([
+  { label: "httpPort 443 with default httpsPort", pair: { httpPort: 443 }, paths: ["router.httpPort"] },
+  {
+    label: "httpPort 443 with custom httpsPort",
+    pair: { httpPort: 443, httpsPort: 8443 },
+    paths: ["router.httpPort"],
+  },
+  { label: "httpsPort 80 with default httpPort", pair: { httpsPort: 80 }, paths: ["router.httpsPort"] },
+  {
+    label: "httpsPort 80 with custom httpPort",
+    pair: { httpPort: 8080, httpsPort: 80 },
+    paths: ["router.httpsPort"],
+  },
+  {
+    label: "swapped 443/80",
+    pair: { httpPort: 443, httpsPort: 80 },
+    paths: ["router.httpPort", "router.httpsPort"],
+  },
+  { label: "equal high ports", pair: { httpPort: 8080, httpsPort: 8080 }, paths: ["router.httpsPort"] },
+])("routerPortPairIssues refuses $label and names both keys", ({ pair, paths }) => {
+  const issues = routerPortPairIssues(pair);
+  expect(issues.map((issue) => issue.path.join("."))).toEqual([...paths]);
+  for (const issue of issues) {
+    expect(issue.message).toContain("router.httpPort");
+    expect(issue.message).toContain("router.httpsPort");
+    expect(issue.suggestion).toBeDefined();
+  }
 });

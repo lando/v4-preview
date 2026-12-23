@@ -1,27 +1,14 @@
-import { dirname } from "node:path";
+import { hasCapturedLandofile } from "@lando/landofile/app-resolution";
 import { discoveryCwd } from "@lando/landofile/operation-discovery";
-import { parseLandofile } from "@lando/landofile/parser";
-import { findDiscoveredLandofilePath } from "@lando/landofile/service";
-import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
-import type { AppPlanResolutionError, PullAppError, PushAppError, RemoteSyncError } from "@lando/sdk/app";
-import {
-  type LandofileFormConflictError,
-  type LandofileNotFoundError,
-  LandofileParseError,
-  RemoteDatasetUnsupportedError,
-  RemoteError,
-  RemoteProtectedEnvError,
-  RemoteProviderUnavailableError,
-  causeMessage,
-} from "@lando/sdk/errors";
-import { emitLandofileYaml } from "@lando/sdk/landofile";
+import type { PullAppError, RemoteSyncError } from "@lando/sdk/app";
+import { RemoteDatasetUnsupportedError, RemoteProtectedEnvError } from "@lando/sdk/errors";
 import {
   type AppPlanBase,
   AppRemoteEntry,
   type AppRemoteMutationResult,
   type DataEndpoint,
   type DatasetKind,
-  LandofileShape,
+  type LandofileShape,
   type RemoteConfig as RemoteConfigType,
   RemoteEnvironment,
   type RemoteEnvironment as RemoteEnvironmentType,
@@ -30,18 +17,29 @@ import {
   type SyncResult as SyncResultType,
   type VolumeRef,
 } from "@lando/sdk/schema";
-import type { RedactionProfile } from "@lando/sdk/secrets";
 import {
   AppPlanner,
   DataMover,
   Dataset,
   LandofileService,
-  RemoteSource,
-  type RemoteSourceShape,
   type RuntimeProviderRegistry,
 } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
-import { type ResolvedAppTarget, loadUserLandofileAt } from "../landofile/app-resolution.ts";
+import {
+  type ResolvedAppTarget,
+  loadUserLandofileAt,
+  reloadAppliedTargetAsDesired,
+} from "../landofile/app-resolution.ts";
+import { registerResolvedLandofileRedaction } from "../services/app-plan-redaction.ts";
+import {
+  chooseRemote,
+  outputRedactor,
+  redactEnvironments,
+  remoteEntries,
+  resolveRemoteSource,
+  syncEnvironment,
+} from "./remote-selection.ts";
+import { writeRemote } from "./remote-write.ts";
 
 export const RemoteListResultSchema = Schema.Array(AppRemoteEntry);
 export const RemoteEnvListResultSchema = Schema.Array(RemoteEnvironment);
@@ -86,39 +84,8 @@ export interface RemoteSetupOptions extends RemoteTestOptions {
   readonly force?: boolean;
 }
 
-export type RemoteSyncCommandError = RemoteSyncError | AppPlanResolutionError;
-
 type RemoteSyncServices = LandofileService | RuntimeProviderRegistry | AppPlanner;
-
-interface LoadedRemoteLandofile {
-  readonly file: string;
-  readonly root: string;
-  readonly landofile: typeof LandofileShape.Type;
-}
-
-const decodeLandofile = Schema.decodeUnknownResult(LandofileShape);
-
-const unavailable = (requested?: string): RemoteProviderUnavailableError =>
-  new RemoteProviderUnavailableError({
-    message:
-      requested === undefined
-        ? "No RemoteSource is installed."
-        : `No RemoteSource is installed for ${requested}.`,
-    ...(requested === undefined ? {} : { requested }),
-    installOptions: [
-      "lando plugin:add <remote-source-plugin>",
-      "lando setup --provider=<provider-with-remotes>",
-    ],
-    remediation: "Install a RemoteSource plugin for this remote, then rerun the command.",
-  });
-
-const outputRedactor = Effect.fnUntraced(function* (profile: RedactionProfile) {
-  const service = yield* Effect.serviceOption(RedactionService);
-  const options = { sourceEnv: { ...process.env } };
-  return service._tag === "Some"
-    ? yield* service.value.forProfile(profile, options)
-    : createStandaloneRedactor(profile, options);
-});
+export type RemoteSyncCommandError = PullAppError;
 
 const redactConfig = (config: RemoteConfigType) =>
   outputRedactor("secrets").pipe(Effect.map((redactor) => redactor.redactValue(config) as RemoteConfigType));
@@ -132,91 +99,27 @@ const redactMutationResult = (result: AppRemoteMutationResult) =>
 const redactSyncResult = (result: SyncResultType) =>
   outputRedactor("telemetry").pipe(Effect.map((redactor) => redactor.redactValue(result) as SyncResultType));
 
-const loadRemoteLandofile = Effect.fnUntraced(function* (
-  cwd?: string,
-): Effect.fn.Return<
-  LoadedRemoteLandofile,
-  LandofileNotFoundError | LandofileParseError | LandofileFormConflictError
-> {
-  const { filePath: file } = yield* findDiscoveredLandofilePath(cwd);
-  const root = dirname(file);
-  const content = yield* Effect.tryPromise({
-    try: () => Bun.file(file).text(),
-    catch: (cause) =>
-      new LandofileParseError({
-        message: `Could not read ${file}: ${causeMessage(cause)}`,
-        filePath: file,
-        line: undefined,
-        column: undefined,
-        remediation: `Ensure ${file} exists and is readable.`,
-        cause,
-      }),
-  });
-  const parsed = yield* parseLandofile({ file, content, cwd: root });
-  const decoded = decodeLandofile(parsed, { onExcessProperty: "error", errors: "all" });
-  if (decoded._tag === "Failure") {
-    return yield* Effect.fail(
-      new LandofileParseError({
-        message: `Landofile ${file} is not valid: ${String(decoded.failure)}`,
-        filePath: file,
-        line: undefined,
-        column: undefined,
-        remediation: `Correct the schema and field values in ${file} so the Landofile decodes successfully.`,
-        cause: decoded.failure,
-      }),
-    );
-  }
-  return { file, root, landofile: decoded.success };
+const loadRemoteLandofile = Effect.fnUntraced(function* (cwd?: string, target?: ResolvedAppTarget) {
+  const loaded =
+    target && hasCapturedLandofile(target)
+      ? target.landofile
+      : yield* loadUserLandofileAt(yield* LandofileService, target?.root ?? cwd ?? (yield* discoveryCwd()));
+  yield* registerResolvedLandofileRedaction(loaded);
+  return loaded;
 });
 
-const writeLandofile = (file: string, landofile: typeof LandofileShape.Type) =>
-  Effect.tryPromise({
-    try: () => Bun.write(file, emitLandofileYaml(landofile)),
-    catch: (cause) =>
-      new LandofileParseError({
-        message: `Could not write ${file}: ${causeMessage(cause)}`,
-        filePath: file,
-        line: undefined,
-        column: undefined,
-        remediation: `Ensure ${file} is writable and its parent directory exists.`,
-        cause,
-      }),
-  });
-
-const remoteEntries = (landofile: typeof LandofileShape.Type): ReadonlyArray<AppRemoteEntry> =>
-  Object.entries(landofile.remotes ?? {}).map(([name, config]) => ({ name, config }));
-
-const chooseRemote = Effect.fnUntraced(function* (
-  landofile: typeof LandofileShape.Type,
-  requested: string | undefined,
-): Effect.fn.Return<AppRemoteEntry, RemoteProviderUnavailableError> {
-  const entries = remoteEntries(landofile);
-  const match = requested === undefined ? entries[0] : entries.find((entry) => entry.name === requested);
-  if (match !== undefined) return match;
-
-  const sourceOption = yield* Effect.serviceOption(RemoteSource);
-  if (sourceOption._tag === "Some" && (requested === undefined || sourceOption.value.id === requested)) {
-    return { name: sourceOption.value.id, config: { source: sourceOption.value.id } };
-  }
-  return yield* Effect.fail(unavailable(requested));
-});
-
-const resolveRemoteSource = Effect.fnUntraced(function* (entry: AppRemoteEntry) {
-  const sourceOption = yield* Effect.serviceOption(RemoteSource);
-  if (sourceOption._tag === "None") return yield* Effect.fail(unavailable(entry.config.source));
-  const source = sourceOption.value;
-  if (source.id !== entry.config.source) return yield* Effect.fail(unavailable(entry.config.source));
-  return source;
-});
-
-const resolvePlan = Effect.fnUntraced(function* (
-  cwd: string | undefined,
-  target: ResolvedAppTarget | undefined,
-): Effect.fn.Return<AppPlanBase, AppPlanResolutionError, RemoteSyncServices> {
-  if (target !== undefined) return target.plan;
-  const landofileService = yield* LandofileService;
-  const landofile = yield* loadUserLandofileAt(landofileService, cwd ?? (yield* discoveryCwd()));
-  return yield* AppPlanner.use((planner) => planner.plan(landofile, { purpose: "existing" }));
+const syncSnapshot = Effect.fnUntraced(function* (options: RemoteSyncOptions, target?: ResolvedAppTarget) {
+  const desired =
+    target?.phase === "applied"
+      ? yield* reloadAppliedTargetAsDesired(target, { capabilities: "available", purpose: "existing" })
+      : target;
+  const snapshot = yield* loadRemoteLandofile(options.cwd, desired);
+  const entry = yield* chooseRemote(snapshot.document, options.remote);
+  const resolvePlan =
+    desired && hasCapturedLandofile(desired)
+      ? Effect.succeed(desired.plan)
+      : AppPlanner.use((planner) => planner.plan(snapshot, { purpose: "existing" }));
+  return { document: snapshot.document, entry, resolvePlan };
 });
 
 const validDatasetKinds = [
@@ -277,11 +180,6 @@ const missingDataset = (kind?: DatasetKind): RemoteDatasetUnsupportedError =>
     remediation: "Install a Dataset plugin for the requested kind, then rerun the command.",
   });
 
-const defaultRemoteEnv = Effect.fnUntraced(function* (source: RemoteSourceShape, config: RemoteConfigType) {
-  const environments = yield* source.listEnvironments(config);
-  return environments.find((candidate) => candidate.default === true)?.id ?? environments[0]?.id ?? "dev";
-});
-
 const datasetContext = (plan: AppPlanBase, kind: DatasetKind, landofile: typeof LandofileShape.Type) => ({
   app: plan.id,
   plan,
@@ -327,114 +225,84 @@ const snapshotBeforeApply = Effect.fnUntraced(function* (
 
 export const appRemoteList = Effect.fn("AppOperation.remoteList")(function* (
   options: RemoteListOptions = {},
-): Effect.fn.Return<
-  ReadonlyArray<AppRemoteEntry>,
-  LandofileNotFoundError | LandofileParseError | LandofileFormConflictError
-> {
-  return yield* loadRemoteLandofile(options.cwd).pipe(
-    Effect.flatMap(({ landofile }) => {
-      const entries = remoteEntries(landofile);
-      return Effect.forEach(
-        options.remote === undefined ? entries : entries.filter((entry) => entry.name === options.remote),
-        redactEntry,
-      );
-    }),
+  target?: ResolvedAppTarget,
+) {
+  const loaded = yield* loadRemoteLandofile(options.cwd, target);
+  const entries = remoteEntries(loaded.document);
+  return yield* Effect.forEach(
+    options.remote === undefined ? entries : entries.filter((entry) => entry.name === options.remote),
+    redactEntry,
   );
 });
 
-export const appRemoteAdd = Effect.fn("AppOperation.remoteAdd")(function* (
-  options: RemoteAddOptions,
-): Effect.fn.Return<
-  AppRemoteMutationResult,
-  LandofileNotFoundError | LandofileParseError | LandofileFormConflictError
-> {
-  const loaded = yield* loadRemoteLandofile(options.cwd);
-  const remotes = { ...(loaded.landofile.remotes ?? {}), [options.name]: options.config };
-  const next = { ...loaded.landofile, remotes };
-  yield* writeLandofile(loaded.file, next);
-  return yield* redactMutationResult({
-    app: next.name ?? "app",
-    remote: options.name,
-    file: loaded.file,
-    config: options.config,
-  });
+export const appRemoteAdd = Effect.fn("AppOperation.remoteAdd")(function* (options: RemoteAddOptions) {
+  return yield* redactMutationResult(yield* writeRemote({ ...options, verb: "set" }));
 });
 
 export const appRemoteRemove = Effect.fn("AppOperation.remoteRemove")(function* (
   options: RemoteRemoveOptions,
-): Effect.fn.Return<
-  AppRemoteMutationResult,
-  LandofileNotFoundError | LandofileParseError | LandofileFormConflictError | RemoteError
-> {
-  const loaded = yield* loadRemoteLandofile(options.cwd);
-  const existing = loaded.landofile.remotes?.[options.name];
-  if (existing === undefined) {
-    return yield* Effect.fail(
-      new RemoteError({
-        message: `Remote ${options.name} is not configured in this Landofile.`,
-        remote: options.name,
-        remediation: `Add remote ${options.name} under remotes: in the Landofile, then retry.`,
-      }),
-    );
-  }
-  const { [options.name]: _removed, ...remotes } = loaded.landofile.remotes ?? {};
-  const next = { ...loaded.landofile, remotes };
-  yield* writeLandofile(loaded.file, next);
-  return yield* redactMutationResult({
-    app: next.name ?? "app",
-    remote: options.name,
-    file: loaded.file,
-    config: existing,
-  });
+) {
+  return yield* redactMutationResult(yield* writeRemote({ ...options, verb: "unset" }));
 });
 
 export const appRemoteEnvList = Effect.fn("AppOperation.remoteEnvList")(function* (
   options: RemoteEnvListOptions = {},
-): Effect.fn.Return<ReadonlyArray<RemoteEnvironmentType>, RemoteSyncError> {
-  const loaded = yield* loadRemoteLandofile(options.cwd);
-  const entry = yield* chooseRemote(loaded.landofile, options.remote);
+  target?: ResolvedAppTarget,
+): Effect.fn.Return<ReadonlyArray<RemoteEnvironmentType>, RemoteSyncError, LandofileService> {
+  const loaded = yield* loadRemoteLandofile(options.cwd, target);
+  const entry = yield* chooseRemote(loaded.document, options.remote);
   const source = yield* resolveRemoteSource(entry);
-  return yield* source.listEnvironments(entry.config);
+  return yield* redactEnvironments(yield* source.listEnvironments(entry.config));
 });
 
 export const appRemoteTest = Effect.fn("AppOperation.remoteTest")(function* (
   options: RemoteTestOptions = {},
-): Effect.fn.Return<RemoteTestResult, RemoteSyncError> {
-  const loaded = yield* loadRemoteLandofile(options.cwd);
-  const entry = yield* chooseRemote(loaded.landofile, options.remote);
+  target?: ResolvedAppTarget,
+): Effect.fn.Return<RemoteTestResult, RemoteSyncError, LandofileService> {
+  const loaded = yield* loadRemoteLandofile(options.cwd, target);
+  const entry = yield* chooseRemote(loaded.document, options.remote);
   const source = yield* resolveRemoteSource(entry);
-  if (source.test !== undefined) return yield* source.test(entry.config, options.env);
+  const redactor = yield* outputRedactor("secrets");
+  if (source.test !== undefined) {
+    const result = yield* source.test(entry.config, options.env);
+    return {
+      ok: result.ok,
+      ...(result.env === undefined ? {} : { env: redactor.redactString(result.env) }),
+      ...(result.message === undefined ? {} : { message: redactor.redactString(result.message) }),
+      ...(result.remediation === undefined ? {} : { remediation: redactor.redactString(result.remediation) }),
+    };
+  }
   const environments = yield* source.listEnvironments(entry.config);
   const env =
     options.env ?? environments.find((candidate) => candidate.default === true)?.id ?? environments[0]?.id;
   return {
     ok: env !== undefined,
-    ...(env === undefined ? {} : { env }),
+    ...(env === undefined ? {} : { env: redactor.redactString(env) }),
     message: "RemoteSource resolved.",
   };
 });
 
 export const appRemoteSetup = Effect.fn("AppOperation.remoteSetup")(function* (
   options: RemoteSetupOptions = {},
+  target?: ResolvedAppTarget,
 ) {
-  return yield* appRemoteTest(options);
+  return yield* appRemoteTest(options, target);
 });
 
-const appPullWithPlan = Effect.fnUntraced(function* <E, R>(
-  options: RemoteSyncOptions,
-  planEffect: Effect.Effect<AppPlanBase, E, R>,
+export const appPull = Effect.fn("AppOperation.pull")(function* (
+  options: RemoteSyncOptions = {},
+  target?: ResolvedAppTarget,
   confirm?: RemoteSyncConfirmation,
-): Effect.fn.Return<SyncResultType, PullAppError | E, R> {
-  const loaded = yield* loadRemoteLandofile(options.cwd);
-  const entry = yield* chooseRemote(loaded.landofile, options.remote);
+): Effect.fn.Return<SyncResultType, RemoteSyncCommandError, RemoteSyncServices> {
+  const { document, entry, resolvePlan } = yield* syncSnapshot(options, target);
   const source = yield* resolveRemoteSource(entry);
+  const env = options.env?.trim() || (yield* syncEnvironment("pull", entry, source));
   const dataset = yield* Effect.serviceOption(Dataset);
   if (dataset._tag === "None") return yield* Effect.fail(missingDataset());
   const kinds = yield* datasetKinds(source.capabilities.datasets, options.only);
   const missingKind = kinds.find((kind) => kind !== dataset.value.kind);
   if (missingKind !== undefined) return yield* Effect.fail(missingDataset(missingKind));
-  const env = options.env ?? (yield* defaultRemoteEnv(source, entry.config));
-  const plan = yield* planEffect;
+  const plan = yield* resolvePlan;
   const artifacts: DataEndpoint[] = [];
   const snapshots = [];
   let changed = false;
@@ -445,7 +313,7 @@ const appPullWithPlan = Effect.fnUntraced(function* <E, R>(
       source.fetch(locator, options.force === undefined ? {} : { force: options.force }),
     );
     artifacts.push(artifact);
-    const ctx = datasetContext(plan, kind, loaded.landofile);
+    const ctx = datasetContext(plan, kind, document);
     const localStore = yield* dataset.value.localStore(ctx);
     const snapshot = yield* snapshotBeforeApply(localStore, options);
     if (snapshot !== undefined) snapshots.push(snapshot);
@@ -468,38 +336,12 @@ const appPullWithPlan = Effect.fnUntraced(function* <E, R>(
   });
 });
 
-export const appPullForTarget = Effect.fn("AppOperation.pullForTarget")(function* (
-  options: RemoteSyncOptions | undefined,
-  target: ResolvedAppTarget,
-  confirm?: RemoteSyncConfirmation,
-): Effect.fn.Return<SyncResultType, PullAppError> {
-  return yield* appPullWithPlan(
-    { ...(options ?? {}), cwd: options?.cwd ?? target.root },
-    Effect.succeed(target.plan),
-    confirm,
-  );
-});
-
-export const appPull = Effect.fn("AppOperation.pull")(function* (
+export const appPush = Effect.fn("AppOperation.push")(function* (
   options: RemoteSyncOptions = {},
   target?: ResolvedAppTarget,
   confirm?: RemoteSyncConfirmation,
 ): Effect.fn.Return<SyncResultType, RemoteSyncCommandError, RemoteSyncServices> {
-  const cwd = options.cwd ?? target?.root;
-  return yield* appPullWithPlan(
-    cwd === undefined ? options : { ...options, cwd },
-    resolvePlan(options.cwd, target),
-    confirm,
-  );
-});
-
-const appPushWithPlan = Effect.fnUntraced(function* <E, R>(
-  options: RemoteSyncOptions,
-  planEffect: Effect.Effect<AppPlanBase, E, R>,
-  confirm?: RemoteSyncConfirmation,
-): Effect.fn.Return<SyncResultType, PushAppError | E, R> {
-  const loaded = yield* loadRemoteLandofile(options.cwd);
-  const entry = yield* chooseRemote(loaded.landofile, options.remote);
+  const { document, entry, resolvePlan } = yield* syncSnapshot(options, target);
   const source = yield* resolveRemoteSource(entry);
   if (!source.capabilities.push) {
     return yield* Effect.fail(
@@ -510,12 +352,12 @@ const appPushWithPlan = Effect.fnUntraced(function* <E, R>(
       }),
     );
   }
+  const env = options.env?.trim() || (yield* syncEnvironment("push", entry, source));
   const dataset = yield* Effect.serviceOption(Dataset);
   if (dataset._tag === "None") return yield* Effect.fail(missingDataset());
   const kinds = yield* datasetKinds(source.capabilities.datasets, options.only);
   const missingKind = kinds.find((kind) => kind !== dataset.value.kind);
   if (missingKind !== undefined) return yield* Effect.fail(missingDataset(missingKind));
-  const env = options.env ?? (yield* defaultRemoteEnv(source, entry.config));
   if (source.capabilities.protectedByDefault?.includes(env) === true && options.force !== true) {
     return yield* Effect.fail(
       new RemoteProtectedEnvError({
@@ -526,11 +368,11 @@ const appPushWithPlan = Effect.fnUntraced(function* <E, R>(
       }),
     );
   }
-  const plan = yield* planEffect;
+  const plan = yield* resolvePlan;
   const artifacts: DataEndpoint[] = [];
   yield* confirmDestructive(`Push ${kinds.join(", ")} to ${entry.name}@${env}?`, options, confirm);
   for (const kind of kinds) {
-    const ctx = datasetContext(plan, kind, loaded.landofile);
+    const ctx = datasetContext(plan, kind, document);
     const artifact = yield* Effect.scoped(dataset.value.capture(ctx));
     artifacts.push(artifact);
     const locator = yield* source.resolve(entry.config, env, kind);
@@ -549,31 +391,6 @@ const appPushWithPlan = Effect.fnUntraced(function* <E, R>(
     changed: artifacts.length > 0,
     artifacts,
   });
-});
-
-export const appPushForTarget = Effect.fn("AppOperation.pushForTarget")(function* (
-  options: RemoteSyncOptions | undefined,
-  target: ResolvedAppTarget,
-  confirm?: RemoteSyncConfirmation,
-): Effect.fn.Return<SyncResultType, PushAppError> {
-  return yield* appPushWithPlan(
-    { ...(options ?? {}), cwd: options?.cwd ?? target.root },
-    Effect.succeed(target.plan),
-    confirm,
-  );
-});
-
-export const appPush = Effect.fn("AppOperation.push")(function* (
-  options: RemoteSyncOptions = {},
-  target?: ResolvedAppTarget,
-  confirm?: RemoteSyncConfirmation,
-): Effect.fn.Return<SyncResultType, RemoteSyncCommandError, RemoteSyncServices> {
-  const cwd = options.cwd ?? target?.root;
-  return yield* appPushWithPlan(
-    cwd === undefined ? options : { ...options, cwd },
-    resolvePlan(options.cwd, target),
-    confirm,
-  );
 });
 
 export const appRemote = {

@@ -16,7 +16,7 @@ const banner = `2026-01-01 00:00:00.01 Server      ${MSSQL_LOG_BOOT_STARTED} bas
 const ready = `2026-01-01 00:00:01.10 spid9s     ${MSSQL_LOG_READY}. This is an informational message; no user action is required.`;
 const recovery = `2026-01-01 00:00:01.40 spid9s     ${MSSQL_LOG_RECOVERY_COMPLETE}. This is an informational message only. No user action is required.`;
 const logText = (...lines: readonly string[]) => `${lines.join("\n")}\n`;
-/** What SQL Server writes: UTF-16LE, CRLF, with a byte-order mark. */
+/** The same log as UTF-16LE, CRLF, with a byte-order mark. */
 const utf16le = (text: string) =>
   Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text.replaceAll("\n", "\r\n"), "utf16le")]);
 
@@ -73,23 +73,24 @@ test.skipIf(process.platform === "win32")(
   },
 );
 
-test.skipIf(process.platform === "win32")(
-  "a refused login reports a recovered boot from the same log read",
-  async () => {
-    const shell = await run({
-      stdout: "",
-      stderr: diagnostic,
-      exitCode: 1,
-      log: utf16le(logText(banner, ready, recovery)),
-    });
+test.skipIf(process.platform === "win32").each([
+  ["ready line first", logText(banner, ready, recovery)],
+  ["recovery line first", logText(banner, recovery, ready)],
+  ["UTF-16LE", utf16le(logText(banner, ready, recovery))],
+] as const)("a refused login reports a recovered boot from the same log read, %s", async (_case, log) => {
+  const shell = await run({
+    stdout: "",
+    stderr: diagnostic,
+    exitCode: 1,
+    log,
+  });
 
-    expect({ stdout: shell.stdout, stderr: shell.stderr, exitCode: shell.exitCode }).toEqual({
-      stdout: "",
-      stderr: `${diagnostic}\n${shell.nonce}=1\n`,
-      exitCode: 1,
-    });
-  },
-);
+  expect({ stdout: shell.stdout, stderr: shell.stderr, exitCode: shell.exitCode }).toEqual({
+    stdout: "",
+    stderr: `${diagnostic}\n${shell.nonce}=1\n`,
+    exitCode: 1,
+  });
+});
 
 test.skipIf(process.platform === "win32")(
   "a successful client session prints no verdict and needs no log",

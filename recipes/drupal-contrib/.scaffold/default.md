@@ -39,7 +39,7 @@ lando phpunit tests/src/Unit
 `lando phpcs`, `lando phpcbf`, and `lando phpstan` read your extension's
 `phpcs.xml.dist` and `phpstan.neon.dist`. Without them, `lando phpcs` checks the
 extension against Drupal and DrupalPractice, and a bare `lando phpstan` analyses
-it at level 0. See [Lint PHP](../../../docs/guides/recipes/drupal-contrib-workflow.mdx#lint-php).
+it at level 0. See [Lint PHP](https://lando.github.io/v4-preview/guides/recipes/drupal-contrib-workflow/#lint-php).
 
 The site requires your extension's `require` and `require-dev` entries but
 never installs the extension as a Composer package. Every `lando start` brings
@@ -50,7 +50,9 @@ without restarting.
 ## Choose stack options
 
 Pass `--answer` for nginx plus FPM, another PHP, another database, or another
-Drupal version. PHP 8.6 is a valid `--answer=php=8.6`.
+Drupal version. PHP 8.6 is a valid `--answer=php=8.6`. After init, change an
+answer under `recipe.options` in `.lando.yml` and run `lando restart`. See
+[Change recipe options after init](https://lando.github.io/v4-preview/guides/recipes/recipe-options/).
 
 The Drupal version is a major such as `11` or `12`, or a major and minor such
 as `11.4` to stay on one minor release. In `.lando.yml`, quote the version,
@@ -75,10 +77,10 @@ lando init . --recipe drupal-contrib --name=example --yes \
 
 `lando destroy --keep-data` removes containers and networks but keeps named data
 volumes, including the Drupal site at `/app`. See [Keep data across stop,
-restart, and destroy](../../../docs/guides/tutorial/app-lifecycle.mdx#keep-data-across-stop-restart-and-destroy).
+restart, and destroy](https://lando.github.io/v4-preview/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
 
 For dependency changes, switching Drupal core, and fixing a failed sync, see
-[Run the Drupal contrib recipe](../../../docs/guides/recipes/drupal-contrib-workflow.mdx).
+[Run the Drupal contrib recipe](https://lando.github.io/v4-preview/guides/recipes/drupal-contrib-workflow/).
 
 ## 1. scaffold
 

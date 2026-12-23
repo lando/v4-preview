@@ -5,7 +5,7 @@ import { type ValueWithOrigins, isMergeDirective, isPlainRecord, override } from
 import { Effect, Schema } from "effect";
 import { hasIncludeConditions } from "./include-condition-shape.ts";
 import { reserveConditionalSelectors } from "./include-conditional-selectors.ts";
-import { materializeIncludeConditions } from "./include-conditions.ts";
+import { type IncludeMaterializationContext, materializeIncludeConditions } from "./include-conditions.ts";
 import type { ResolveContext, ResolveIncludesError } from "./include-context.ts";
 import { ownVersionConstraintEntries, withoutIncludeArrays } from "./include-fragment.ts";
 import { attributeIncludeError, includeError } from "./include-guard.ts";
@@ -29,6 +29,7 @@ import {
   resolveToolingIncludeSourceRoots,
 } from "./tooling-include-entries.ts";
 import { validationErrorFromCause } from "./validation.ts";
+import { selectVariants } from "./variants.ts";
 import type { VersionConstraintEntry } from "./version-constraint.ts";
 
 /** A resolved include tree: the effective document and the overlays that produced it. */
@@ -66,7 +67,7 @@ export const resolveTree: (
     const file = document.provenance.documents[0]?.file ?? source;
     if (hasIncludeConditions(document.value))
       yield* reserveConditionalSelectors(document, ctx, { file, layer, path: [] });
-    const conditioned = yield* materializeIncludeConditions(document, {
+    const context: IncludeMaterializationContext = {
       source: { sourcePath: file, sourceRoot: ctx.sourceRoot, appRoot: ctx.appRoot, layer },
       policy: ctx.userOwned ? { ...ctx.loadPolicy, allowFileAccess: false } : ctx.loadPolicy,
       scope: {
@@ -76,7 +77,8 @@ export const resolveTree: (
         includeMode: ctx.mode === "pin" ? "conditional" : "all",
       },
       ...(ctx.onRelaxedRead === undefined ? {} : { onRelaxedRead: ctx.onRelaxedRead }),
-    });
+    };
+    const conditioned = yield* materializeIncludeConditions(document, context);
     let sourced: AuthoredDocument = {
       value: resolveToolingIncludeSourceRoots(conditioned.value, ctx.sourceRoot, ctx.appRoot),
       provenance: conditioned.provenance,
@@ -109,17 +111,6 @@ export const resolveTree: (
         }),
       );
     const includes = authoredIncludeEntriesWithPaths(acquisition, sourced.provenance);
-    if (includes.length === 0)
-      return {
-        document: {
-          value: { ...sourced.value },
-          provenance: {
-            ...sourced.provenance,
-            versionConstraints: ownVersionConstraintEntries(sourced, source, layer, order),
-          },
-        },
-        overlays: [asOverlay(sourced)],
-      };
     const fragments: AuthoredDocument[] = [];
     const fragmentRecords: ValueWithOrigins<AuthoredOrigin>[] = [];
     const localIncludePaths: string[] = [...sourced.provenance.localIncludePaths];
@@ -169,6 +160,22 @@ export const resolveTree: (
         }),
       );
     }
+    const selected = yield* selectVariants(sourced, context);
+    sourced = selected.document;
+    if (includes.length === 0) {
+      const overlays = [asOverlay(sourced), ...selected.overlays];
+      return {
+        document: {
+          value: sourced.value,
+          provenance: {
+            ...sourced.provenance,
+            overlays,
+            versionConstraints: ownVersionConstraintEntries(sourced, source, layer, order),
+          },
+        },
+        overlays,
+      };
+    }
     const toolingSources = [...fragmentRecords, asOverlay(sourced)];
     const toolingEntries = composeToolingIncludeEntries(toolingSources);
     const toolingIncludes = toolingEntries.map((entry) => entry.value);
@@ -197,6 +204,7 @@ export const resolveTree: (
       ...fragmentRecords,
       withoutIncludeArrays(sourced),
       ...(replacesTooling || toolingIncludes.length > 0 ? [toolingOverlay] : []),
+      ...selected.overlays,
     ];
     const provenance: LandofileProvenance = {
       ...combineProvenance(

@@ -11,7 +11,6 @@ import { rewriteScenarioSourceMappedOutput } from "../test-reporters/scenario-so
 const REPO_ROOT = resolve(import.meta.dirname, "../..");
 const GENERATOR_PATH = resolve(REPO_ROOT, "scripts/build-guide-scenarios.ts");
 const GENERATED_ROOT = resolveGeneratedGuideTestRoot();
-const TSC_PATH = resolve(REPO_ROOT, "node_modules/.bin/tsc");
 
 interface RunResult {
   readonly exitCode: number;
@@ -159,7 +158,7 @@ const typecheckGuides = async (guideIds: readonly string[]): Promise<RunResult> 
   };
   try {
     await writeFile(configPath, JSON.stringify(config, null, 2));
-    return await run([TSC_PATH, "--noEmit", "-p", configPath]);
+    return await run([process.execPath, "check", "--no-script", "-p", configPath]);
   } finally {
     await rm(configDir, { force: true, recursive: true });
   }

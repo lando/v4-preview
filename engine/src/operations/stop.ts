@@ -52,6 +52,7 @@ import {
   validateResolvedAppTarget,
 } from "./applied-state-target.ts";
 import { landofilePresentAt, prepareLandofileEventPlan } from "./landofile-events.ts";
+import { listLeftovers } from "./owned-containers.ts";
 import { validateRequested } from "./service-selection.ts";
 import { withShutdownObservations } from "./shutdown-observations.ts";
 import {
@@ -171,7 +172,18 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
   yield* requireOwningEngine(owningProvider, target.app.kind, [placement.plan, ...placement.superseded]);
   const selected = requestedStopServices(options);
   if (selected !== undefined) {
-    const services = yield* validateRequested(validatedTarget.plan, selected);
+    // Recorded names are checked without contacting the runtime; only another name may be a leftover.
+    const leftovers =
+      placement.plan === undefined ||
+      selected.every((name) => Object.hasOwn(validatedTarget.plan.services, name)) ||
+      (yield* owningProvider.getStatus).state === "idle"
+        ? []
+        : yield* listLeftovers(validatedTarget.plan, owningProvider);
+    const services = yield* validateRequested(
+      validatedTarget.plan,
+      selected,
+      leftovers.map(({ service }) => String(service)),
+    );
     const refusal = selectedStopRefusal({
       journal: pending !== null && pending.phase !== "completed" ? pending : undefined,
       rootExists: execution.missingRoot !== true,

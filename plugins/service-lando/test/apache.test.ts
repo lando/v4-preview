@@ -309,9 +309,9 @@ describe("apache ServiceType", () => {
 
   test("rejects line breaks in an authored webroot before generating Apache config", async () => {
     // Given / When / Then
-    expect(composeApachePlan({ type: "apache", webroot: "/app/public\nRequire all denied" })).rejects.toThrow(
-      /Apache webroot must be a path relative to the app mount/,
-    );
+    await expect(
+      composeApachePlan({ type: "apache", webroot: "/app/public\nRequire all denied" }),
+    ).rejects.toThrow(/Apache webroot must be a path relative to the app mount/);
   });
 
   test("user environment overrides Apache feature defaults after lando.env applies", async () => {

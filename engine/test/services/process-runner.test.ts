@@ -611,7 +611,7 @@ describe("BunProcessRunner.layer", () => {
   test("timeout fails with ProcessTimeoutError", async () => {
     const exit = await Effect.runPromiseExit(
       Effect.flatMap(ProcessRunner, (processRunner) =>
-        processRunner.run({ cmd: "bun", args: ["-e", "await new Promise(() => {})"], timeoutMs: 50 }),
+        processRunner.run({ cmd: "bun", args: ["-e", "await Bun.sleep(1000)"], timeoutMs: 50 }),
       ).pipe(Effect.provide(BunProcessRunner.layer)),
     );
 
@@ -636,7 +636,7 @@ describe("BunProcessRunner.layer", () => {
         Effect.flatMap(ProcessRunner, (processRunner) =>
           processRunner.run({
             cmd: bunLink,
-            args: ["-e", "await new Promise(() => {})"],
+            args: ["-e", "await Bun.sleep(1000)"],
             cwd,
             timeoutMs: 50,
           }),

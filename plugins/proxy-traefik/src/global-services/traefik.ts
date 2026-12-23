@@ -13,6 +13,8 @@ import { ServiceConfig } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 
 import { TRAEFIK_DIAGNOSTICS_ID } from "../diagnostics.ts";
+import { type RouterEntrypointLayout, listenerAddress, routerEntrypointLayout } from "../entrypoints.ts";
+import { PUBLISHED_HTTPS_PORT_ENV } from "../https-upgrade.ts";
 import { AcquisitionState } from "../port-acquisition-state.ts";
 import { TRAEFIK_HTTPS_PORT, TRAEFIK_HTTP_PORT } from "../ports.ts";
 import { TRAEFIK_DYNAMIC_CONFIG_SOURCE } from "../proxy.ts";
@@ -24,6 +26,7 @@ import {
   resolveEffectiveRouterBindAddress,
   resolvePublishedRouterBindAddress,
 } from "../router-bind-address.ts";
+import type { AuthorityPorts } from "../routing.ts";
 import { TRAEFIK_IMAGE } from "./traefik-image.ts";
 
 export { TRAEFIK_IMAGE };
@@ -31,7 +34,7 @@ export { TRAEFIK_IMAGE };
 /** In-container directory Traefik's file provider watches for dynamic routers. */
 export const TRAEFIK_DYNAMIC_CONFIG_DIR = "/etc/traefik/dynamic";
 
-export const TRAEFIK_STATIC_FLAGS: ReadonlyArray<string> = [
+export const traefikStaticFlags = (layout: RouterEntrypointLayout): ReadonlyArray<string> => [
   "--log.level=INFO",
   // Lando pins and updates the image; Traefik's own check only calls home and logs advice users cannot act on.
   "--global.checkNewVersion=false",
@@ -41,13 +44,17 @@ export const TRAEFIK_STATIC_FLAGS: ReadonlyArray<string> = [
   // Generated web servers rely on that X-Forwarded-Proto to report HTTPS to PHP.
   "--entrypoints.web.address=:80",
   "--entrypoints.websecure.address=:443",
-  "--entrypoints.traefik.address=:8080",
+  `--entrypoints.traefik.address=:${layout.management}`,
+  `--entrypoints.web-published.address=${listenerAddress(layout.published.http)}`,
+  `--entrypoints.websecure-published.address=${listenerAddress(layout.published.https)}`,
   // Forward header names as clients send them, so apps still receive their own headers.
   // Traefik strips underscore forms of its X-Forwarded-* headers, and generated nginx and
   // Apache drop other aliasing names, so none of them can stand in for the router's headers.
   "--entrypoints.web.http.aliasHeadersStrategy=keep",
   "--entrypoints.websecure.http.aliasHeadersStrategy=keep",
   "--entrypoints.traefik.http.aliasHeadersStrategy=keep",
+  "--entrypoints.web-published.http.aliasHeadersStrategy=keep",
+  "--entrypoints.websecure-published.http.aliasHeadersStrategy=keep",
   "--ping=true",
   "--ping.entrypoint=traefik",
   `--providers.file.directory=${TRAEFIK_DYNAMIC_CONFIG_DIR}`,
@@ -55,14 +62,15 @@ export const TRAEFIK_STATIC_FLAGS: ReadonlyArray<string> = [
 ];
 
 /** Start Traefik without overwriting the router-owned dynamic configuration. */
-export const TRAEFIK_START_SCRIPT = [
-  `mkdir -p ${TRAEFIK_DYNAMIC_CONFIG_DIR}`,
-  `exec traefik ${TRAEFIK_STATIC_FLAGS.join(" ")}`,
-].join("\n");
+export const traefikStartScript = (layout: RouterEntrypointLayout): string =>
+  [`mkdir -p ${TRAEFIK_DYNAMIC_CONFIG_DIR}`, `exec traefik ${traefikStaticFlags(layout).join(" ")}`].join(
+    "\n",
+  );
 
 export type TraefikPublishPorts = {
   readonly http: number;
   readonly https: number;
+  readonly advertised: AuthorityPorts;
   readonly bindAddress?: string;
 };
 
@@ -74,7 +82,7 @@ export type TraefikPublishState = {
   readonly bindHttpsPort?: number;
 };
 
-export const resolveTraefikPublishPorts = (state: TraefikPublishState | undefined): TraefikPublishPorts => {
+const publishPortsOf = (state: TraefikPublishState | undefined): AuthorityPorts => {
   if (state === undefined) return { http: TRAEFIK_HTTP_PORT, https: TRAEFIK_HTTPS_PORT };
   if (state.bindHttpPort !== undefined && state.bindHttpsPort !== undefined) {
     return { http: state.bindHttpPort, https: state.bindHttpsPort };
@@ -88,8 +96,20 @@ export const resolveTraefikPublishPorts = (state: TraefikPublishState | undefine
   return { http: TRAEFIK_HTTP_PORT, https: TRAEFIK_HTTPS_PORT };
 };
 
+export const resolveTraefikPublishPorts = (state: TraefikPublishState | undefined): TraefikPublishPorts => {
+  const publish = publishPortsOf(state);
+  return {
+    ...publish,
+    advertised: {
+      http: state?.httpPort ?? publish.http,
+      https: state?.httpsPort ?? publish.https,
+    },
+  };
+};
+
 export const buildTraefikServiceConfig = (ports: TraefikPublishPorts): ServiceConfig => {
   const bindAddress = normalizeRouterBindAddress(ports.bindAddress ?? DEFAULT_ROUTER_BIND_ADDRESS);
+  const layout = routerEntrypointLayout(ports.advertised);
   return Schema.decodeUnknownSync(ServiceConfig)({
     api: 4,
     type: "compose",
@@ -99,10 +119,10 @@ export const buildTraefikServiceConfig = (ports: TraefikPublishPorts): ServiceCo
     depends_on: { [TRAEFIK_DIAGNOSTICS_ID]: { condition: "service_healthy", required: true } },
     // Router infrastructure keeps no per-user state, so there is no home to persist.
     home: false,
-    command: ["sh", "-c", TRAEFIK_START_SCRIPT],
+    command: ["sh", "-c", traefikStartScript(layout)],
     readiness: {
       kind: "command",
-      command: ["traefik", "healthcheck", "--ping"],
+      command: ["traefik", "healthcheck", "--ping", `--entrypoints.traefik.address=:${layout.management}`],
       intervalSeconds: 0.25,
       timeoutSeconds: 1,
       retries: 120,
@@ -131,9 +151,11 @@ export const buildTraefikServiceConfig = (ports: TraefikPublishPorts): ServiceCo
         publication: { bindAddress, hostPort: ports.https },
       },
     ],
-    ports: ["8080"],
+    ports: [String(layout.management)],
     cap_add: ["NET_BIND_SERVICE"],
-    environment: {},
+    environment: {
+      [PUBLISHED_HTTPS_PORT_ENV]: String(ports.advertised.https),
+    },
   });
 };
 

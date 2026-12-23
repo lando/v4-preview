@@ -59,6 +59,14 @@ const typedOption = (descriptor: RecipeOptionType, value: unknown): unknown => {
       return descriptor satisfies never;
   }
 };
+
+export const checkedOption = (descriptor: RecipeOptionType, input: unknown, mode: "answer" | "authored") => {
+  const value = mode === "answer" ? typedOption(descriptor, input) : input;
+  return optionValueMatchesDescriptor(descriptor, value) && Schema.is(PromptAnswer)(value)
+    ? value
+    : undefined;
+};
+
 export const typedInitAnswers = (
   types: Readonly<Record<string, RecipeOptionType>>,
   values: PromptAnswers,
@@ -68,8 +76,8 @@ export const typedInitAnswers = (
     Object.entries(values).map(([name, value]) => {
       const descriptor = types[name];
       if (name === "name" || descriptor === undefined) return [name, value];
-      const typed = typedOption(descriptor, value);
-      if (!optionValueMatchesDescriptor(descriptor, typed) || !Schema.is(PromptAnswer)(typed))
+      const typed = checkedOption(descriptor, value, "answer");
+      if (typed === undefined)
         throw new RecipePromptValidationError({
           promptName: name,
           promptType: descriptor.kind,

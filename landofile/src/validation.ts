@@ -7,13 +7,14 @@ import {
   LandofileShape,
   type ValidationIssue,
   type ValidationIssuePath,
+  routerPortPairIssues,
   schemaIssueLeaves,
   validationIssuesFromCause,
 } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import type { LandofileProvenance, SourceDocument } from "./provenance.ts";
 import { issueCoordinates } from "./source-coordinates.ts";
-import { landofileIssuesFromSchema, valueAtPath } from "./validation-suggestions.ts";
+import { excludedVariantField, landofileIssuesFromSchema, valueAtPath } from "./validation-suggestions.ts";
 import { isValidSemverRange } from "./version-constraint.ts";
 
 export {
@@ -136,7 +137,9 @@ export const validationErrorFromCause = (
   const leaves = (
     Schema.isSchemaError(cause) ? schemaIssueLeaves(cause.issue, [], { input: parsed }) : []
   ).filter((leaf) => keep(leaf.path.map((part) => (typeof part === "number" ? part : String(part)))));
-  const unknown = leaves.filter((issue) => issue._tag === "Unexpected");
+  const unknown = leaves.filter(
+    (issue) => issue._tag === "Unexpected" && excludedVariantField(issue.path) === undefined,
+  );
   const origins = provenance === undefined ? undefined : provenance.origins;
   const issues = (
     Schema.isSchemaError(cause)
@@ -150,7 +153,7 @@ export const validationErrorFromCause = (
       ...issue,
       ...(origins === undefined ? {} : { source: valueOriginAt(origins, issue.path).source }),
     }));
-  const hasValues = leaves.length === 0 || leaves.some((issue) => issue._tag !== "Unexpected");
+  const hasValues = leaves.length === 0 || leaves.length !== unknown.length;
   const compose = unknown.filter(
     (issue) =>
       issue.path[0] === "services" &&
@@ -198,5 +201,22 @@ export const validateLandofile = (
   return Schema.decodeUnknownEffect(LandofileShape)(parsed, {
     onExcessProperty: "error",
     errors: "all",
-  }).pipe(mapFailures((cause) => validationErrorFromCause(file, parsed, cause, { provenance })));
+  }).pipe(
+    mapFailures((cause) => validationErrorFromCause(file, parsed, cause, { provenance })),
+    Effect.flatMap((decoded) => {
+      if (decoded.router === undefined) return Effect.succeed(decoded);
+      const routerIssues = routerPortPairIssues(decoded.router);
+      if (routerIssues.length === 0) return Effect.succeed(decoded);
+      const origins = provenance?.origins;
+      const attributed = routerIssues.map((issue) => ({
+        ...issue,
+        ...(origins === undefined ? {} : { source: valueOriginAt(origins, issue.path).source }),
+      }));
+      return Effect.fail(
+        landofileValidationError(file, attributed, {
+          ...(provenance && { documents: provenance.documents }),
+        }),
+      );
+    }),
+  );
 };

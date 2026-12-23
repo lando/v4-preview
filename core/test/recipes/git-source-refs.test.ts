@@ -88,17 +88,19 @@ describe("recipe git ref propagation", () => {
             }),
           },
           async ({ session }) => {
-            const { resolution } = await acquireInitRecipe(
-              {
-                ...selector,
-                cwd: root,
-                sources: session,
-                privateFileAccess: ownerOnlyFileAccess,
-                recipeTsConsent: recipeTsConsent.refuse("caller-not-authorized"),
-              },
-              parseInitSourceFlags(selector),
-              "recipe" in selector ? selector.recipe : selector.url,
-              undefined,
+            const { resolution } = await Effect.runPromise(
+              acquireInitRecipe(
+                {
+                  ...selector,
+                  cwd: root,
+                  sources: session,
+                  privateFileAccess: ownerOnlyFileAccess,
+                  recipeTsConsent: recipeTsConsent.refuse("caller-not-authorized"),
+                },
+                parseInitSourceFlags(selector),
+                "recipe" in selector ? selector.recipe : selector.url,
+                undefined,
+              ),
             );
             expect(calls[0]).toMatchObject({ url: "https://github.com/owner/repo.git", ref: "release/web" });
             expect(resolution.source.id).toBe("remote");

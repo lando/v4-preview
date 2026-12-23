@@ -67,7 +67,7 @@ lando open --print
 | `database` | `type: mariadb:11.4` |
 | Tooling | `lando drush`, `lando dr`, `lando composer`, `lando phpcs`, `lando phpcbf`, and `lando phpstan` on `appserver`, plus `lando mariadb` from the database service |
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `--answer=webserver=nginx`, `--answer=database=mysql:8.0`, or `--answer=database=postgres:16` to change the default stack.
+Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `--answer=webserver=nginx`, `--answer=database=mysql:8.0`, or `--answer=database=postgres:16` to change the default stack. To change it after init, set the same option under `recipe.options` in `.lando.yml` and restart; see [Change a Drupal stack after init](./drupal-stack-overrides.mdx).
 
 To scaffold Drupal 12 instead of Drupal 11, pass `--answer=drupal=12 --answer=php=8.5`. Drupal 12 needs PHP 8.5 or newer. If you use PostgreSQL, choose `--answer=database=postgres:18`; the MariaDB and MySQL choices work as they are.
 
@@ -163,17 +163,22 @@ lando dr updatedb
 lando dr cache:rebuild
 ```
 
-If you initialized with `--answer=cron=true`, the [`drupal-cron` job](#run-drupal-cron-on-a-schedule) runs `vendor/bin/drush cron`, which stops running commands under Drush 15. Change the job's `run` in `.lando.yml` to use `dr`, which has `cron` since Drupal 11.4, then run `lando restart`. The job calls `dr` directly rather than through `lando dr`, so pass the site URL the recipe sets for it with `--url`:
+With the `cron` option on, the [`drupal-cron` job](#run-drupal-cron-on-a-schedule) runs `vendor/bin/drush cron`, which stops running commands under Drush 15. The job lives in the `variants:` entry with `when: "{{ recipe.cron }}"` in `.lando.yml`. Change its `run` there to use `dr`, which has `cron` since Drupal 11.4, then run `lando restart`. The job calls `dr` directly rather than through `lando dr`, so pass the site URL the recipe sets for it with `--url`:
 
 ```yaml
-services:
-  appserver:
-    schedule:
-      - name: drupal-cron
-        every: "@hourly"
-        run: 'cd /app && exec vendor/bin/dr --url="$DRUSH_OPTIONS_URI" cron'
-        user: www-data
+variants:
+  - when: "{{ recipe.cron }}"
+    config:
+      services:
+        appserver:
+          schedule:
+            - name: drupal-cron
+              every: "@hourly"
+              run: 'cd /app && exec vendor/bin/dr --url="$DRUSH_OPTIONS_URI" cron'
+              user: www-data
 ```
+
+Leave the entry's `environment` key as it is.
 
 Drupal core marks `dr` as experimental, so its commands and options can still change between core releases.
 
@@ -200,13 +205,14 @@ On a project without these files, such as an existing site you set up with `land
 
 ## Run Drupal cron on a schedule
 
-To enable hourly cron when you initialize a new app, add `--answer=cron=true` to the init command:
+To run Drupal cron hourly, turn on the `cron` option and restart:
 
 ```sh
-lando init --recipe drupal --name=drupal-demo --yes --answer=cron=true
+lando app:config:set recipe.options.cron true
+lando restart
 ```
 
-The recipe adds this job to `appserver` in `.lando.yml`:
+For a new app, pass `--answer=cron=true` to `lando init` instead. Set the option back to `false` and restart to remove the job. The option gives `appserver` this job:
 
 ```yaml
 services:
@@ -356,6 +362,15 @@ lando exec appserver -- php -v
     </Step>
   </Scenario>
 
+  <Scenario id="live-options" render={false} reason="Explain inactive variant references and select them through a local override">
+    <Step name="inspect">
+      <Run command="lando init . --recipe drupal --name=drupal-options --yes" />
+      <Verify command={`lando app:config:explain --jq '.result.options[] | select(.name == "testing") | .references[].path'`} expect={{ stdout: { regex: "variants\\[[0-9]+\\]\\.when" } }} />
+      <Verify command={`lando app:config:explain --jq '.result.options[] | select(.name == "webserver") | .references[].path'`} expect={{ stdout: { regex: "variants\\[[0-9]+\\]\\.config\\.services\\.appserver\\.environment\\.SIMPLETEST_BASE_URL" } }} />
+      <Run command={`lando bun -e 'await Bun.write(".lando.local.yml", "recipe:\\n  options:\\n    testing: true\\n    webserver: nginx\\n")'`} />
+      <Verify command={`lando app:config --jq '.result.landofile.services | [has("chrome"), .edge.type, .appserver.via]'`} expect={{ stdout: "[true,\"nginx\",\"fpm\"]\n" }} />
+    </Step>
+  </Scenario>
   <Scenario id="drupal-12-scaffold" layer="e2e" timeout={1200000} render={false} reason="Verify that Drupal 12 scaffolds with Drush 14 and can install to the recipe database">
     <Step name="start">
       <Run command="lando init --recipe drupal --name=drupal-12 --yes --answer=drupal=12 --answer=php=8.5" />
@@ -488,7 +503,7 @@ lando exec appserver -- php -v
 
 ## Run tests
 
-Pass `--answer=testing=true` at init to install PHPUnit during the first start and configure the database, web server, and browser for Drupal's test suites.
+The `testing` option configures the database, web server, and browser for Drupal's test suites. Pass `--answer=testing=true` at init, or turn it on later.
 See [Run Drupal tests with PHPUnit and headless Chrome](./drupal-testing.mdx).
 
 ## Compile theme assets

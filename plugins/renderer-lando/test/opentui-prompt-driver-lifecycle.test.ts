@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import type { CliRenderer } from "@opentui/core";
 
 import { createOpenTuiPromptDriver } from "../src/opentui/prompt-driver.ts";
 import { resetOpenTuiSubstrateAvailabilityForTests } from "../src/opentui/substrate-availability.ts";
@@ -40,7 +41,7 @@ describe("OpenTUI prompt driver lifecycle", () => {
     const controller = new AbortController();
     controller.abort();
     let createAttempts = 0;
-    const driver = createOpenTuiPromptDriver({
+    const driver = createOpenTuiPromptDriver<CliRenderer>({
       loadModule: async () => openTui,
       createRenderer: async () => {
         createAttempts += 1;
@@ -63,7 +64,7 @@ describe("OpenTUI prompt driver lifecycle", () => {
         throw new Error("Cannot find package @opentui/core-linux-x64");
       },
     });
-    const rendererDriver = createOpenTuiPromptDriver({
+    const rendererDriver = createOpenTuiPromptDriver<CliRenderer>({
       loadModule: async () => openTui,
       createRenderer: async () => {
         attempts.init += 1;

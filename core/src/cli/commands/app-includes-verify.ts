@@ -177,6 +177,10 @@ export const renderIncludesVerifyResult = (
 ): string => {
   const counts: Record<IncludeVerifyStatus, number> = { ok: 0, mismatch: 0, missing: 0, stale: 0 };
   for (const entry of report.entries) counts[entry.status] += 1;
+  const countParts = Object.entries(counts).flatMap(([status, count]) => {
+    if (count === 0) return [];
+    return [`${count} ${status === "mismatch" && count !== 1 ? "mismatches" : status}`];
+  });
   const rows: UiRow[] = report.entries.map((entry) => {
     const mismatch =
       entry.condition === "disabled" && entry.status === "missing"
@@ -212,7 +216,7 @@ export const renderIncludesVerifyResult = (
     uiDocument({
       title: report.ok ? "Includes verified" : "Includes lockfile drift",
       tone: report.ok ? "ok" : "error",
-      subtitle: `${counts.ok} ok, ${counts.mismatch} mismatch, ${counts.missing} missing, ${counts.stale} stale`,
+      ...(countParts.length === 0 ? {} : { subtitle: countParts.join(", ") }),
       blocks: [
         uiKv([{ label: "Lockfile", value: report.lockfilePath }]),
         uiRows(rows, { empty: "No remote includes to verify." }),

@@ -3,6 +3,8 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RecipePromptValidationError } from "@lando/sdk/errors";
+import { InteractionService } from "@lando/sdk/services";
+import { Effect } from "effect";
 import { prepareInitApp } from "../../src/cli/commands/init-preparation.ts";
 import { recipeTsConsent } from "../../src/recipes/ts-consent.ts";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
@@ -44,25 +46,31 @@ for (const transport of ["inline", "file"] as const) {
       const answersFile = join(root, "answers.json");
       if (transport === "file") await Bun.write(answersFile, JSON.stringify({ token: value }));
       // When
-      const result = prepareInitApp({
-        recipeTsConsent: recipeTsConsent.refuse("caller-not-authorized"),
-        cwd: root,
-        recipe,
-        name: "secret-example",
-        destination: join(root, "output"),
-        ...(transport === "file" ? { answersFile } : { answers: { token: value } }),
-        privateFileAccess: ownerOnlyFileAccess,
-        interaction: {
-          promptAll: async () => {
-            promptCalls += 1;
-            return { name: "secret-example", token: value };
-          },
-          confirm: async () => true,
-          select: async () => {
-            throw new Error("Unexpected recipe selection");
-          },
-        },
-      });
+      const result = Effect.runPromise(
+        prepareInitApp({
+          recipeTsConsent: recipeTsConsent.refuse("caller-not-authorized"),
+          cwd: root,
+          recipe,
+          name: "secret-example",
+          destination: join(root, "output"),
+          ...(transport === "file" ? { answersFile } : { answers: { token: value } }),
+          privateFileAccess: ownerOnlyFileAccess,
+        }).pipe(
+          Effect.provideService(InteractionService, {
+            id: "test-secret",
+            isInteractive: Effect.succeed(true),
+            prompt: () => Effect.die("Unexpected prompt"),
+            promptAll: () =>
+              Effect.sync(() => {
+                promptCalls += 1;
+                return { name: "secret-example", token: value };
+              }),
+            confirm: () => Effect.succeed(true),
+            select: () => Effect.die(new Error("Unexpected recipe selection")),
+            secret: () => Effect.die("Unexpected secret"),
+          }),
+        ),
+      );
       // Then
       const error = await result.then(
         () => undefined,
@@ -93,30 +101,36 @@ test.each(["inline", "file", "interactive"])(
       const answersFile = join(root, "answers.json");
       if (transport === "file") await Bun.write(answersFile, JSON.stringify({ token: value }));
       // When
-      const result = await prepareInitApp({
-        recipeTsConsent: recipeTsConsent.refuse("caller-not-authorized"),
-        cwd: root,
-        recipe,
-        name: "secret-example",
-        destination: join(root, "output"),
-        ...(transport === "file"
-          ? { answersFile }
-          : transport === "inline"
-            ? { answers: { token: value } }
-            : {}),
-        privateFileAccess: ownerOnlyFileAccess,
-        interaction: {
-          promptAll: async (prompts, options) => {
-            expect(prompts).toContainEqual(expect.objectContaining({ name: "token", type: "secret" }));
-            expect(options?.answers?.token).toBe(transport === "interactive" ? undefined : value);
-            return { name: "secret-example", token: value };
-          },
-          confirm: async () => true,
-          select: async () => {
-            throw new Error("Unexpected recipe selection");
-          },
-        },
-      });
+      const result = await Effect.runPromise(
+        prepareInitApp({
+          recipeTsConsent: recipeTsConsent.refuse("caller-not-authorized"),
+          cwd: root,
+          recipe,
+          name: "secret-example",
+          destination: join(root, "output"),
+          ...(transport === "file"
+            ? { answersFile }
+            : transport === "inline"
+              ? { answers: { token: value } }
+              : {}),
+          privateFileAccess: ownerOnlyFileAccess,
+        }).pipe(
+          Effect.provideService(InteractionService, {
+            id: "test-secret",
+            isInteractive: Effect.succeed(true),
+            prompt: () => Effect.die("Unexpected prompt"),
+            promptAll: (prompts, options) =>
+              Effect.sync(() => {
+                expect(prompts).toContainEqual(expect.objectContaining({ name: "token", type: "secret" }));
+                expect(options?.answers?.token).toBe(transport === "interactive" ? undefined : value);
+                return { name: "secret-example", token: value };
+              }),
+            confirm: () => Effect.succeed(true),
+            select: () => Effect.die(new Error("Unexpected recipe selection")),
+            secret: () => Effect.die("Unexpected secret"),
+          }),
+        ),
+      );
       // Then
       expect(result.prepared.status).toBe("ready");
       expect(result.prepared).not.toHaveProperty("secretAnswers");
@@ -132,21 +146,26 @@ test("rejects raw input returned by an interactive host without exposing it", as
   const root = await mkdtemp(join(tmpdir(), "lando-interactive-secret-"));
   try {
     const recipe = await writeRecipe(root);
-    const error = await prepareInitApp({
-      recipeTsConsent: recipeTsConsent.refuse("caller-not-authorized"),
-      cwd: root,
-      recipe,
-      name: "secret-example",
-      destination: join(root, "output"),
-      privateFileAccess: ownerOnlyFileAccess,
-      interaction: {
-        promptAll: async () => ({ name: "secret-example", token: marker }),
-        confirm: async () => true,
-        select: async () => {
-          throw new Error("Unexpected recipe selection");
-        },
-      },
-    }).then(
+    const error = await Effect.runPromise(
+      prepareInitApp({
+        recipeTsConsent: recipeTsConsent.refuse("caller-not-authorized"),
+        cwd: root,
+        recipe,
+        name: "secret-example",
+        destination: join(root, "output"),
+        privateFileAccess: ownerOnlyFileAccess,
+      }).pipe(
+        Effect.provideService(InteractionService, {
+          id: "test-secret",
+          isInteractive: Effect.succeed(true),
+          prompt: () => Effect.die("Unexpected prompt"),
+          promptAll: () => Effect.succeed({ name: "secret-example", token: marker }),
+          confirm: () => Effect.succeed(true),
+          select: () => Effect.die(new Error("Unexpected recipe selection")),
+          secret: () => Effect.die("Unexpected secret"),
+        }),
+      ),
+    ).then(
       () => undefined,
       (error: unknown) => error,
     );

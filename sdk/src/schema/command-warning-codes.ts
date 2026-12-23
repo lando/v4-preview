@@ -134,6 +134,18 @@ export const COMMAND_WARNING_CODES = {
     context: configLocation,
     owner: "@lando/engine",
   },
+  LANDO_CONFIG_VARIANT_OVERRIDE: {
+    summary: "A Landofile variant overrides the edited key when its condition matches.",
+    remediation: "Edit the variant selector to change the value in that case.",
+    context: { path: "Requested key.", selector: "Overriding variant selector." },
+    owner: "@lando/engine",
+  },
+  LANDO_CONFIG_VARIANT_TARGET: {
+    summary: "The service being edited is defined in one Landofile variant only.",
+    remediation: "Use the reported selector to address that variant explicitly.",
+    context: { path: "Requested key.", selector: "Selected variant key." },
+    owner: "@lando/engine",
+  },
   LANDO_CRUN_EXEC_DENIED: {
     summary:
       "Rootless Podman before 6.2.1 with crun 1.31 or newer cannot exec when its service inherits a raised oom_score_adj.",
@@ -257,6 +269,33 @@ export const COMMAND_WARNING_CODES = {
       file: "App-relative dotenv file the service declares.",
     },
     owner: "@lando/engine",
+  },
+  LANDO_DUMP_ADJUSTMENTS_STOPPED: {
+    summary:
+      "Lando stopped adjusting a MySQL or MariaDB dump at a statement it cannot follow, so that statement and everything after it go to the server as written.",
+    remediation:
+      "Nothing to do if the load succeeds. If it fails on a DEFINER clause, a replication statement, a collation, or a SQL mode after that byte, fix it in the dump. Then restore the snapshot the failure names, if any, and load the dump with lando db:import.",
+    context: {
+      service: "Database service name.",
+      reason:
+        "unknown-statement, session-change, unknown-charset, ambiguous-quote, dollar-quote, client-command, or statement-too-large.",
+      byte: "Position of the statement in the uncompressed dump, counted from 1.",
+    },
+    owner: "@lando/sql",
+  },
+  LANDO_DUMP_COLLATION_REPLACED: {
+    summary:
+      "A MySQL or MariaDB dump names a collation the target server does not have, so Lando loads it with the closest one it knows there. Some text can sort or compare differently.",
+    remediation:
+      "Check sorting and unique keys on text columns if the app depends on them, or import into a database that has the original collation.",
+    context: {
+      service: "Database service name.",
+      from: "Collation named in the dump.",
+      to: "Collation used instead.",
+      basis: "alias when MariaDB maps one name to the other, otherwise approximation.",
+      count: "Number of places changed.",
+    },
+    owner: "@lando/sql",
   },
   LANDO_ENGINE_RECORDS_FORGOTTEN: {
     summary: "Lando forgot an app's records for an engine without removing resources from that engine.",
@@ -389,6 +428,19 @@ export const COMMAND_WARNING_CODES = {
     context: { path: "Configuration path of the host command." },
     owner: "@lando/engine",
   },
+  LANDO_IMAGE_VOLUME_UNMAPPED: {
+    summary:
+      "A service has a volume that lasts only as long as its container, usually because its image declares a VOLUME path that neither your Landofile nor the service type gives storage. Files there can be lost when the container is replaced or removed.",
+    remediation:
+      "If the warning shows a `storage:` entry, add it to your Landofile before you store anything important. Adding it doesn't move existing files. If the data can be recreated, change nothing.",
+    context: {
+      service: "Affected service.",
+      target: "Path inside the container.",
+      action:
+        "What Lando was about to do: created when the service's new container will keep files at the path only for its own lifetime, or replaced when the container being removed had such a volume.",
+    },
+    owner: "@lando/container-runtime",
+  },
   LANDO_LOCAL_CA_UNTRUSTED: {
     summary:
       "The system trust store does not include the local CA; browsers may warn on the app's HTTPS URLs.",
@@ -404,6 +456,17 @@ export const COMMAND_WARNING_CODES = {
       file: "Absolute path to the override.",
       layer: "Override layer: local or user.",
       reason: "Git state: local-file-tracked or local-file-not-ignored.",
+    },
+    owner: "@lando/engine",
+  },
+  LANDO_LOG_SOURCES_SKIPPED: {
+    summary:
+      "The provider cannot read log files inside containers, so a logs command skipped optional file sources.",
+    remediation:
+      "Make the service write the log to stdout or stderr, or run the app on a provider that can read log files inside containers.",
+    context: {
+      provider: "Provider that cannot read the files.",
+      sources: "Comma-separated `service:source` pairs that were skipped.",
     },
     owner: "@lando/engine",
   },
@@ -508,6 +571,18 @@ export const COMMAND_WARNING_CODES = {
       sha256: "SHA-256 digest of the downloaded archive.",
     },
     owner: "@lando/core",
+  },
+  LANDO_RECIPE_OPTION_UNLISTED: {
+    summary: "A Landofile option does not match the current bundled recipe.",
+    remediation: "Check the option against the listed choices or type.",
+    context: { file: "Landofile containing the option.", option: "Recipe option name." },
+    owner: "@lando/engine",
+  },
+  LANDO_RECIPE_OPTION_UNUSED: {
+    summary: "An edited recipe option has no references in the loaded Landofile.",
+    remediation: "Edit the generated configuration directly.",
+    context: { option: "Recipe option name." },
+    owner: "@lando/engine",
   },
   LANDO_RECIPE_SOURCE_STALE: {
     summary:
@@ -861,6 +936,9 @@ type ContextVariants = {
         readonly source?: never;
         readonly index?: never;
       });
+  LANDO_IMAGE_VOLUME_UNMAPPED: ContextFor<"LANDO_IMAGE_VOLUME_UNMAPPED"> & {
+    readonly action: "created" | "replaced";
+  };
   LANDO_RESOURCES_SKIPPED:
     | (Omit<ContextFor<"LANDO_RESOURCES_SKIPPED">, "resources"> & { readonly resources?: never })
     | (Pick<ContextFor<"LANDO_RESOURCES_SKIPPED">, "app" | "provider" | "resources"> & {

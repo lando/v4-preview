@@ -258,7 +258,6 @@ export const buildInspectionDocument = (result: WorkflowInspection): UiDocument 
     return uiDocument({
       title: "GitHub Actions (offline)",
       tone: "info",
-      subtitle: summaryParts.join(", "),
       blocks: [
         uiText(
           "No workflow files found in .github/workflows (.yml or .yaml). Add one there, or pass --root <directory> when this is not the repository root.",

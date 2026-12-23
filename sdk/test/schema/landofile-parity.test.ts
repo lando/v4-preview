@@ -368,6 +368,8 @@ const inputInvalid = [
 ] as const;
 
 const structuralFixtureOverrides = new Map([
+  // Selection consumes variants before either runtime contract sees the document.
+  ["docs/guides/your-landofile/fixtures/conditional-image/.lando.yml", false],
   ["docs/guides/expressions/fixtures/expressions-typed-values/.lando.yml", false],
   ["docs/guides/config-views/fixtures/layered/.lando.yml", true],
   // Structurally valid; load-time public URL admission refuses it.

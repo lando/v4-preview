@@ -13,14 +13,21 @@ import type { DbCommandResult, DumpAdjustment } from "../schemas.ts";
 
 const counted = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
 
-const adjustmentNote = ({ kind, count }: DumpAdjustment): string => {
-  switch (kind) {
+const adjustmentNote = (adjustment: DumpAdjustment): string => {
+  const { count } = adjustment;
+  switch (adjustment.kind) {
     case "sandbox-line":
       return "Removed the MariaDB sandbox line; the client refuses client commands through its own option instead.";
     case "definer":
       return `Removed ${counted(count, "DEFINER clause", "DEFINER clauses")}; the affected objects belong to the database user Lando imports as.`;
     case "replication":
       return `Removed ${counted(count, "replication statement", "replication statements")} (SQL_LOG_BIN, GTID_PURGED) that need administrator rights.`;
+    case "database-name":
+      return `Removed the source database's name from ${counted(count, "ALTER DATABASE statement", "ALTER DATABASE statements")}, which then set the default collation of the database you load into.`;
+    case "collation":
+      return `Changed collation ${adjustment.from} to ${adjustment.to} in ${counted(count, "place", "places")}; some text can sort or compare differently.`;
+    case "sql-mode":
+      return `Removed SQL mode ${adjustment.mode} in ${counted(count, "place", "places")}; this database doesn't have it, and the dump doesn't need it.`;
   }
 };
 

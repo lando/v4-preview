@@ -151,6 +151,26 @@ describe("release orchestrator", () => {
     expect(observed).toEqual(RELEASE_STAGES.map((stage) => stage.id));
   });
 
+  test("the typecheck stage runs tsc, not the everyday bun check", async () => {
+    const commands: ReadonlyArray<string>[] = [];
+    await releaseStage("3-typecheck").run({
+      target: "all",
+      env: {},
+      localRehearsal: false,
+      runner: {
+        spawn: async ({ cmd }) => {
+          commands.push(cmd);
+        },
+        shell: async () => {
+          throw new Error("unexpected shell command");
+        },
+      },
+      logger: () => {},
+      now: () => 0,
+    });
+    expect(commands).toEqual([["bun", "run", "typecheck:tsc"]]);
+  });
+
   test.each([undefined, ""])(
     "builds container helpers when the prebuilt directory is %p",
     async (helperDir) => {

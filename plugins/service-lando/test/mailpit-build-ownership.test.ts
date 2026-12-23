@@ -59,7 +59,7 @@ const applyWire = async (selected: ReadonlyArray<AppFeatureServiceView>) => {
     appRoot: "/srv/apps/php-ownership",
     config: {},
     selected,
-    forEachSelected: (mutate) => {
+    forEachMutable: (mutate) => {
       for (const service of selected) mutate(mutatorsFor(service));
     },
     select: (name) => {

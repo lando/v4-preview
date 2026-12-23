@@ -126,7 +126,7 @@ describe("component prop schemas", () => {
     const input = {
       id: "reader",
       timeout: 900000,
-      platforms: ["darwin", "linux", "win32", "wsl"] as const,
+      platforms: ["darwin", "linux-x64", "win32", "wsl-arm64"] as const,
       skip: { reason: "waiting for CI", until: "next release" },
     };
     expect(expectRight(decodeScenarioPropsEither(input))).toEqual({ ...input, render: true });
@@ -138,6 +138,8 @@ describe("component prop schemas", () => {
     ["timeout", 1.5],
     ["timeout", "60000"],
     ["platforms", ["freebsd"]],
+    ["platforms", ["linux-riscv64"]],
+    ["platforms", ["windows-x64"]],
     ["skip", { until: "next release" }],
     ["skip", { reason: "waiting for CI", until: 1 }],
   ])("rejects invalid scenario %s: %j", (prop, value) => {

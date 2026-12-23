@@ -28,7 +28,7 @@ Lando does not collect per-user, per-host, per-app, or per-project stable identi
 
 ## What is retained
 
-- Categorized product events only, as listed in the [event inventory](./events.md): update outcomes and deprecated-surface use. No always-on heartbeat or liveness event is recorded.
+- Categorized product events only, as listed in the [event inventory](./events.md): update outcomes (`update-outcome`), deprecated-surface use (`deprecation-used`), and template publication attempts (`template-completion`). No always-on heartbeat or liveness event is recorded.
 - Only the redacted, allowlisted fields for each event. No paths, hostnames, user IDs, raw URLs, raw errors, or command arguments are retained.
 
 ## Where it is retained

@@ -52,6 +52,12 @@ export const serviceFacts: Lando3TranslatorPorts["serviceFacts"] = {
     listener: { port: 80 },
     httpPort: 80,
     appMountTarget: "/app",
+    composer: {
+      majors: { "2": "2.10.2" },
+      defaultVersion: "2.10.2",
+      exactVersionsFor: (phpVersion) =>
+        phpVersion === "8.5" || phpVersion === "8.6" ? ["2.10.2"] : ["2.7.7", "2.10.2"],
+    },
   },
   phpmyadmin: { versions: ["5", "latest"], listener: { port: 80, variable: "APACHE_PORT" }, httpPort: 80 },
   postgres: {

@@ -50,6 +50,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["engine/src/planner/primary-service.ts"],
   },
   {
+    feature: "bedrock-recipe",
+    guide: "docs/guides/recipes/wordpress-bedrock.mdx",
+    sources: ["core/src/recipes/builtin/bedrock/source.ts"],
+  },
+  {
     feature: "build-artifact-dispatch",
     guide: "docs/guides/services/build-steps.mdx",
     sources: ["engine/src/services/build-artifact-service.ts"],
@@ -123,6 +128,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/cli/templates/git-source.ts",
       "core/src/cli/templates/capabilities.ts",
       "core/src/cli/templates/source.ts",
+      "core/src/cli/templates/lifecycle.ts",
       "core/src/cli/templates/reviewed-index.ts",
       "core/src/cli/templates/template-suggestions.ts",
       "core/src/cli/templates/pipeline.ts",
@@ -152,7 +158,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "cli-logs",
     guide: "docs/guides/cli/service-logs.mdx",
-    sources: ["core/src/cli/commands/logs.ts"],
+    sources: ["core/src/cli/commands/logs.ts", "engine/src/operations/log-source-availability.ts"],
   },
   {
     feature: "cli-mcp",
@@ -238,9 +244,15 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/sql/src/dump-adjustments.ts",
       "plugins/sql/src/dump-completeness.ts",
       "plugins/sql/src/dump-file.ts",
+      "plugins/sql/src/dump-incompatible.ts",
       "plugins/sql/src/dump-source.ts",
+      "plugins/sql/src/dump-target.ts",
       "plugins/sql/src/execute.ts",
       "plugins/sql/src/families.ts",
+      "plugins/sql/src/mysql-collations.ts",
+      "plugins/sql/src/mysql-sql-modes.ts",
+      "plugins/sql/src/mysql-statement-scanner.ts",
+      "plugins/sql/src/mysql-statement-tokens.ts",
       "plugins/sql/src/seed-source.ts",
       "plugins/sql/src/seed.ts",
       "plugins/sql/src/snapshot-source.ts",
@@ -344,6 +356,17 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "drupal-recipe",
     guide: "docs/guides/recipes/drupal-workflow.mdx",
     sources: ["core/src/recipes/builtin/drupal/source.ts", "core/container-helper/scaffold_drupal.go"],
+  },
+  {
+    feature: "drupal-testing-existing-sites",
+    guide: "docs/guides/recipes/drupal-testing.mdx",
+    sources: [
+      "core/container-helper/scaffold_drupal_composer.go",
+      "core/container-helper/scaffold_drupal_major.go",
+      "core/container-helper/scaffold_drupal_permissions.go",
+      "core/container-helper/scaffold_drupal_site.go",
+      "core/container-helper/scaffold_drupal_state.go",
+    ],
   },
   {
     feature: "ephemeral-event-steps",
@@ -473,6 +496,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "global-rebuild",
+    guide: "docs/guides/global/install-and-bundled-services.mdx",
+    sources: ["engine/src/operations/global-rebuild.ts", "engine/src/operations/global-rebuild-record.ts"],
+  },
+  {
     feature: "healthy-dependency-exit-watch",
     guide: "docs/guides/services/wait-for-your-app.mdx",
     sources: ["container-runtime/src/podman/bring-up.ts"],
@@ -523,6 +551,20 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["landofile/src/template-render.ts"],
   },
   {
+    feature: "landofile-variants",
+    guide: "docs/guides/landofile/your-landofile.mdx",
+    sources: [
+      "landofile/src/variants.ts",
+      "sdk/src/landofile/variant-path.ts",
+      "engine/src/config-write/variant-target.ts",
+    ],
+  },
+  {
+    feature: "library-app-handle",
+    guide: "docs/guides/library/embedding-runtime.mdx",
+    sources: ["engine/src/app/handle.ts"],
+  },
+  {
     feature: "macos-loopback-forwarder-inspection",
     guide: "docs/guides/subsystems/proxy-traefik.mdx",
     sources: [
@@ -559,6 +601,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "php-baseline",
+    guide: "docs/guides/services/php-customization.mdx",
+    sources: ["plugins/service-lando/src/services/php-baseline.ts"],
+  },
+  {
     feature: "php-composer-cache",
     guide: "docs/guides/tooling/php-composer-workflows.mdx",
     sources: ["plugins/service-lando/src/services/php-composer-cache.ts"],
@@ -578,11 +625,6 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "sdk/src/settings/php-ini.ts",
       "sdk/src/settings/render.ts",
     ],
-  },
-  {
-    feature: "php-upload-limits",
-    guide: "docs/guides/services/php-upload-limits.mdx",
-    sources: ["plugins/service-lando/src/services/php-baseline.ts"],
   },
   {
     feature: "php-xdebug",
@@ -707,11 +749,35 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/recipes/git-source.ts"],
   },
   {
+    feature: "recipe-live-options",
+    guide: "docs/guides/recipes/recipe-options.mdx",
+    sources: ["core/src/recipes/init-pipeline/encoding.ts", "sdk/src/recipes/select-variants.ts"],
+  },
+  {
+    feature: "router-dynamic-file-escaping",
+    guide: "docs/guides/proxy/route-shorthand.mdx",
+    sources: ["plugins/proxy-traefik/src/dynamic-yaml.ts"],
+  },
+  {
     feature: "router-file-watcher-diagnostics",
     guide: "docs/guides/global/doctor-walkthrough.mdx",
     sources: [
       "plugins/proxy-traefik/src/doctor-watcher.ts",
       "plugins/proxy-traefik/src/watcher-diagnostics.ts",
+    ],
+  },
+  {
+    feature: "router-https-upgrade",
+    guide: "docs/guides/services/router-and-scanner.mdx",
+    sources: ["plugins/proxy-traefik/src/https-upgrade.ts"],
+  },
+  {
+    feature: "router-inside-app-networks",
+    guide: "docs/guides/subsystems/service-dns.mdx",
+    sources: [
+      "engine/src/global-app/app-networks.ts",
+      "engine/src/lifecycle/router-networks.ts",
+      "plugins/proxy-traefik/src/entrypoints.ts",
     ],
   },
   {
@@ -851,6 +917,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "service-go",
     guide: "docs/guides/services/go.mdx",
     sources: ["plugins/service-lando/src/services/go.ts"],
+  },
+  {
+    feature: "service-image-volumes",
+    guide: "docs/guides/tutorial/app-lifecycle.mdx",
+    sources: ["container-runtime/src/volume-lifetime.ts", "core/src/cli/commands/info-storage-render.ts"],
   },
   {
     feature: "service-localstack",
@@ -1150,5 +1221,10 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/container-helper/scaffold_wordpress_plugin_sync.go",
       "core/container-helper/scaffold_wordpress_plugin_sync_record.go",
     ],
+  },
+  {
+    feature: "wordpress-recipe",
+    guide: "docs/guides/recipes/wordpress-workflow.mdx",
+    sources: ["core/src/recipes/builtin/source-wordpress.ts", "core/src/recipes/builtin/wordpress/source.ts"],
   },
 ];

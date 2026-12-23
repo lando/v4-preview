@@ -73,7 +73,9 @@ export const isMcpToolingAuthorized = (policy: McpAllowPolicy, id: string): bool
   !policy.deny.has(id) && !isMcpNeverAllowed(id);
 
 export type McpCommandOwner = Pick<McpCommandEntry, "plugin"> & {
-  readonly spec: Pick<McpCommandSpec, "id" | "mcpAllowed" | "flags"> & { readonly hidden?: boolean };
+  readonly spec: Pick<McpCommandSpec, "id" | "mcpAllowed" | "destructive"> & {
+    readonly hidden?: boolean;
+  };
 } & ({ readonly kind: "command" } | { readonly kind: "tooling" });
 
 export const isMcpEntryAuthorized = (policy: McpAllowPolicy, entry: McpCommandOwner): boolean => {

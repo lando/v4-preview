@@ -1872,7 +1872,7 @@ describe("AppPlannerLayer.layer", () => {
           Effect.provide(Layer.succeed(PluginRegistry, registryWithServiceType(serviceType))),
         ),
       );
-      // Then the log-source refusal stands, because a plan field depends on it
+      // Then the log-source refusal stands, because planning refuses it for every purpose
       const failure = expectSomeFailure(exit);
       expect(failure).toBeInstanceOf(CapabilityError);
       if (failure instanceof CapabilityError)
@@ -1885,7 +1885,7 @@ describe("AppPlannerLayer.layer", () => {
     });
   });
 
-  test("records unavailable non-required follow log sources without mutating resolved sources", async () => {
+  test("plans an optional follow log source on a provider that cannot read log files", async () => {
     await withTempCwd(async () => {
       const serviceType = followLogSourceServiceType(false);
       const appPlan = await Effect.runPromise(
@@ -1909,16 +1909,6 @@ describe("AppPlannerLayer.layer", () => {
       expect(
         worker?.logSources?.map((source) => ({ id: String(source.id), strategy: source.strategy })),
       ).toEqual([{ id: "worker-file", strategy: "follow" }]);
-      expect(worker?.extensions["@lando/core/log-sources"]).toEqual({
-        unavailableFollow: [
-          {
-            id: "worker-file",
-            path: "/var/log/worker.log",
-            reason:
-              "This provider cannot follow log files. Set `strategy: redirect` on this source to view it with `lando logs`.",
-          },
-        ],
-      });
     });
   });
 
@@ -2819,7 +2809,7 @@ describe("AppPlannerLayer.layer", () => {
         requires: { globalServices: ["mailpit"] },
         apply: (ctx) =>
           Effect.sync(() => {
-            ctx.forEachSelected((service) => service.addEnv("MAIL_HOST", "mailpit.global.internal"));
+            ctx.forEachMutable((service) => service.addEnv("MAIL_HOST", "mailpit.global.internal"));
           }),
       };
       const registry = {
@@ -2878,7 +2868,7 @@ describe("AppPlannerLayer.layer", () => {
         requires: { providerCapabilities: ["sharedCrossAppNetwork"] },
         apply: (ctx) =>
           Effect.sync(() => {
-            ctx.forEachSelected((service) => service.addEnv("NEEDS_SHARED", "1"));
+            ctx.forEachMutable((service) => service.addEnv("NEEDS_SHARED", "1"));
           }),
       };
       const registry = {
@@ -2959,7 +2949,7 @@ describe("AppPlannerLayer.layer", () => {
         selectors: { hasFeature: ["test.service-feature"] },
         apply: (ctx) =>
           Effect.sync(() => {
-            ctx.forEachSelected((service) => service.addEnv("FEATURE_AWARE", "1"));
+            ctx.forEachMutable((service) => service.addEnv("FEATURE_AWARE", "1"));
           }),
       };
       const registry = {
@@ -3057,7 +3047,7 @@ describe("AppPlannerLayer.layer", () => {
         selectors: { types: [buildStepServiceType.id] },
         apply: (ctx) =>
           Effect.sync(() => {
-            ctx.forEachSelected((service) =>
+            ctx.forEachMutable((service) =>
               service.addBuildStep({
                 id: "app-feature-build",
                 phase: "postbuild",
@@ -3153,7 +3143,7 @@ describe("AppPlannerLayer.layer", () => {
         apply: (ctx) =>
           Effect.sync(() => {
             applyCalls += 1;
-            ctx.forEachSelected((service) => service.addEnv("ONCE", "1"));
+            ctx.forEachMutable((service) => service.addEnv("ONCE", "1"));
           }),
       };
       const registry = {
@@ -3216,7 +3206,7 @@ describe("AppPlannerLayer.layer", () => {
         requires: { globalServices: ["mailpit"] },
         apply: (ctx) =>
           Effect.sync(() => {
-            ctx.forEachSelected((service) => service.addEnv("MAIL_HOST", "mailpit.global.internal"));
+            ctx.forEachMutable((service) => service.addEnv("MAIL_HOST", "mailpit.global.internal"));
           }),
       };
       const registry = {
@@ -5157,7 +5147,7 @@ describe("AppPlannerLayer.layer", () => {
         selectors: { types: [serviceType.id] },
         apply: (ctx) =>
           Effect.sync(() => {
-            ctx.forEachSelected((service) => service.addEnv("APP_FEATURE_APPLIED", "1"));
+            ctx.forEachMutable((service) => service.addEnv("APP_FEATURE_APPLIED", "1"));
           }),
       };
       const features = new Map<string, ServiceFeatureDefinition>([
@@ -5375,7 +5365,7 @@ describe("AppPlannerLayer.layer", () => {
         selectors: { hasFeature: [baseOnlyFeatureId] },
         apply: (ctx) =>
           Effect.sync(() => {
-            ctx.forEachSelected((service) => service.addEnv("ACTIVATED_BY_BASE_DEFAULT", "1"));
+            ctx.forEachMutable((service) => service.addEnv("ACTIVATED_BY_BASE_DEFAULT", "1"));
           }),
       };
       const features = new Map<string, ServiceFeatureDefinition>([

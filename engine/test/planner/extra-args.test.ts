@@ -14,7 +14,7 @@ const replaceLauncher: AppFeatureDefinition = {
   id: "test.replace-launcher",
   priority: 100,
   selectors: { names: ["cache"] },
-  apply: (ctx) => Effect.sync(() => ctx.forEachSelected((service) => service.setEntrypoint(["replacement"]))),
+  apply: (ctx) => Effect.sync(() => ctx.forEachMutable((service) => service.setEntrypoint(["replacement"]))),
 };
 
 const plugin = definePlugin({

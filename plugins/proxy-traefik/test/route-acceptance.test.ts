@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
+import type { RoutePlan } from "@lando/sdk/schema";
 import { Clock, Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
+import { httpsUpgradeMiddlewareName, httpsUpgradeRouterName } from "../src/https-upgrade.ts";
 import { acceptsAllRoutes } from "../src/route-acceptance.ts";
 import { matchesLiveRoute } from "../src/route-evidence-match.ts";
-import { renderTraefikDynamicConfig } from "../src/routing.ts";
+import { renderTraefikDynamicConfig, routeNamespace } from "../src/routing.ts";
 import { persistedRuntimeGraph } from "./apply-runtime-fixture.ts";
 import { app, httpsRoutes } from "./proxy-tls-harness.ts";
 import { makeAcceptanceFixture } from "./route-acceptance-fixture.ts";
@@ -12,7 +14,7 @@ import { routeFileBasename, routeObjectName } from "./route-owner-fixture.ts";
 const first = httpsRoutes[0];
 if (first === undefined) throw new Error("route fixture missing");
 const route = { ...first, scheme: "both" as const };
-const graphFor = (routes = [route]) =>
+const graphFor = (routes: readonly RoutePlan[] = [route]) =>
   persistedRuntimeGraph(new Map([[routeFileBasename(app), renderTraefikDynamicConfig(routes, app)]]));
 
 test("waits through empty and partial graphs until every requested scheme is accepted", async () => {
@@ -168,4 +170,64 @@ test("preserves observer any-index semantics without accepting the wrong applica
   const shifted = { ...graph, routers, services: { [`${routeObjectName(app, 7)}@file`]: service } };
   expect(matchesLiveRoute(shifted, app, { route, scheme: "http" })).toBe(true);
   expect(acceptsAllRoutes(shifted, app, [route])).toBe(false);
+});
+
+test("requires a matching HTTPS upgrade companion and rejects wrong port, warning, priority, or stale upgrade", () => {
+  const httpsRoute: RoutePlan = { ...route, scheme: "https", priority: 65_540 };
+  const graph = graphFor([httpsRoute]);
+  const namespace = routeNamespace(app);
+  const upgradeKey = `${httpsUpgradeRouterName(namespace, 0)}@file`;
+  const mwKey = `${httpsUpgradeMiddlewareName(namespace)}@file`;
+
+  expect(acceptsAllRoutes(graph, app, [httpsRoute], [], 38_443)).toBe(true);
+  expect(acceptsAllRoutes(graph, app, [httpsRoute], [], 8443)).toBe(false);
+  expect(acceptsAllRoutes(graph, app, [httpsRoute], [], undefined)).toBe(false);
+
+  const upgrade = graph.routers[upgradeKey];
+  if (upgrade === undefined) throw new Error("upgrade fixture missing");
+  expect(
+    acceptsAllRoutes(
+      { ...graph, routers: { ...graph.routers, [upgradeKey]: { ...upgrade, status: "warning" } } },
+      app,
+      [httpsRoute],
+      [],
+      38_443,
+    ),
+  ).toBe(false);
+  expect(
+    acceptsAllRoutes(
+      { ...graph, routers: { ...graph.routers, [upgradeKey]: { ...upgrade, priority: 65_540 } } },
+      app,
+      [httpsRoute],
+      [],
+      38_443,
+    ),
+  ).toBe(false);
+  expect(
+    acceptsAllRoutes(
+      {
+        ...graph,
+        middlewares: {
+          ...graph.middlewares,
+          [mwKey]: { status: "enabled", redirectScheme: { scheme: "https", port: "" } },
+        },
+      },
+      app,
+      [httpsRoute],
+      [],
+      38_443,
+    ),
+  ).toBe(false);
+  expect(
+    acceptsAllRoutes(
+      {
+        ...graph,
+        routers: { ...graph.routers, [`${httpsUpgradeRouterName(namespace, 1)}@file`]: upgrade },
+      },
+      app,
+      [httpsRoute],
+      [],
+      38_443,
+    ),
+  ).toBe(false);
 });

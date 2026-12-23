@@ -148,19 +148,32 @@ export const resolvePhpComposer = (value: unknown): PhpComposerRelease | false =
   throw new ServiceConfigIssue(path, `Unsupported Composer version "${requested}".`, composerRemediation);
 };
 
+const composerVersionWorksOnPhp = (version: string, phpVersion: string | undefined): boolean => {
+  if (version !== "2.7.7" || phpVersion === undefined) return true;
+  const [, major, minor] = /^(\d+)\.(\d+)$/.exec(phpVersion) ?? [];
+  return (
+    major === undefined ||
+    minor === undefined ||
+    Number(major) < 8 ||
+    (Number(major) === 8 && Number(minor) < 5)
+  );
+};
+
+export const phpComposerFacts = {
+  majors: PHP_COMPOSER_MAJORS,
+  defaultVersion: PHP_COMPOSER.version,
+  exactVersionsFor: (phpVersion: string | undefined): readonly string[] =>
+    Object.keys(PHP_COMPOSER_RELEASES).filter((version) => composerVersionWorksOnPhp(version, phpVersion)),
+} as const;
+
 export const assertPhpComposerCompatible = (phpVersion: string, composerValue: unknown): void => {
-  const match = /^(\d+)\.(\d+)$/.exec(phpVersion);
-  if (match === null) return;
-  if (phpComposerRequestedVersion(composerValue) !== "2.7.7") return;
-  const majorText = match[1];
-  const minorText = match[2];
-  if (majorText === undefined || minorText === undefined) return;
-  const major = Number(majorText);
-  const minor = Number(minorText);
-  if (major > 8 || (major === 8 && minor >= 5)) {
+  const requested = phpComposerRequestedVersion(composerValue);
+  if (typeof requested !== "string") return;
+  const version = isComposerMajor(requested) ? PHP_COMPOSER_MAJORS[requested] : requested;
+  if (!composerVersionWorksOnPhp(version, phpVersion)) {
     throw new ServiceConfigIssue(
       Predicate.isObject(composerValue) ? ["composer", "version"] : ["composer"],
-      `Composer "2.7.7" cannot run on PHP ${phpVersion}.`,
+      `Composer "${version}" cannot run on PHP ${phpVersion}.`,
       'Set composer: "2" (2.10.2) or a newer exact pin.',
     );
   }

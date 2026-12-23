@@ -72,7 +72,7 @@ export const renderShareListResult = (
           { empty: "No active tunnels." },
         ),
       ],
-      footer: `${result.length} active`,
+      ...(result.length === 0 ? {} : { footer: `${result.length} active` }),
     }),
     ctx,
     () => {

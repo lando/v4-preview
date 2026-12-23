@@ -9,8 +9,8 @@ import {
 } from "./compiled-binary-licenses.ts";
 
 export const BUN_LICENSE_PIN = {
-  version: "1.4.5",
-  sha256: "362fe32c954ec829240bd7429c53d705eef08c6bfa45ffc2d02005f857cba4dd",
+  version: "1.5.0",
+  sha256: "16f24303cf09bbea532339982d76693e126fc8baa86238279419fa86926eb1ff",
 } as const;
 
 export const verifyBunLicensePin = (version: string, text: string): void => {

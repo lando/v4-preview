@@ -4,6 +4,7 @@ import type { CheckAppResult, CheckResult } from "@lando/sdk/schema";
 import { type UiDocument, type UiRow, uiList, uiRows, uiSection, worstUiTone } from "@lando/sdk/ui";
 import { type RenderContext, renderUiResult } from "../renderer-boundary";
 import { checkSuffix } from "./check-suffix";
+import { countFooter } from "./panel-counts";
 
 const CHECK_TONES = {
   ready: "ok",
@@ -44,7 +45,7 @@ export const buildCheckSummary = (result: CheckAppResult): UiDocument => {
       result.checks.length === 0
         ? "info"
         : worstUiTone(result.checks.map((check) => CHECK_TONES[check.verdict])),
-    subtitle: result.app,
+    ...(sections.length === 0 ? {} : { subtitle: result.app }),
     sections: [
       ...(sections.length === 0 ? [uiSection("URLs", [uiList([noChecksLine(result.app)])])] : sections),
       ...(down.length === 0
@@ -56,7 +57,7 @@ export const buildCheckSummary = (result: CheckAppResult): UiDocument => {
             ]),
           ]),
     ],
-    footer: `${result.checks.length} ${result.checks.length === 1 ? "URL" : "URLs"} checked`,
+    ...countFooter(result.checks.length, "URL", " checked"),
   };
 };
 

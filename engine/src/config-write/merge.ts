@@ -1,5 +1,3 @@
-import { Effect } from "effect";
-
 export type ConfigTextMerge =
   | { readonly kind: "clean"; readonly text: string }
   | { readonly kind: "conflict" };
@@ -15,16 +13,11 @@ interface Hunk {
 // Each line keeps its own terminator, so joining the lines restores the exact bytes.
 const splitLines = (text: string): string[] => text.match(/[^\n]*\n|[^\n]+$/gu) ?? [];
 
-const hunksOf = (
-  diffArrays: typeof import("diff").diffArrays,
-  side: Hunk["side"],
-  base: string[],
-  next: string[],
-): Hunk[] => {
+const hunksOf = (side: Hunk["side"], base: string[], next: string[]): Hunk[] => {
   const hunks: Hunk[] = [];
   let position = 0;
   let open: { start: number; end: number; lines: string[] } | undefined;
-  for (const change of diffArrays(base, next)) {
+  for (const change of Bun.diff.arrays(base, next)) {
     if (!change.added && !change.removed) {
       if (open !== undefined) hunks.push({ side, ...open });
       open = undefined;
@@ -36,7 +29,7 @@ const hunksOf = (
       position += change.count;
       open.end = position;
     } else {
-      open.lines.push(...change.value);
+      open.lines = open.lines.concat(change.value);
     }
   }
   if (open !== undefined) hunks.push({ side, ...open });
@@ -59,18 +52,17 @@ const applyWithin = (base: string[], start: number, end: number, hunks: readonly
  * and hunks from different sides that overlap or touch (including insertions at the same line)
  * conflict unless both sides produce the same text there.
  */
-export const mergeConfigText = Effect.fnUntraced(function* (input: {
+export const mergeConfigText = (input: {
   readonly base: string;
   readonly ours: string;
   readonly theirs: string;
-}): Effect.fn.Return<ConfigTextMerge> {
+}): ConfigTextMerge => {
   if (input.ours === input.theirs || input.theirs === input.base) return { kind: "clean", text: input.ours };
   if (input.ours === input.base) return { kind: "clean", text: input.theirs };
-  const { diffArrays } = yield* Effect.promise(() => import("diff"));
   const base = splitLines(input.base);
   const hunks = [
-    ...hunksOf(diffArrays, "ours", base, splitLines(input.ours)),
-    ...hunksOf(diffArrays, "theirs", base, splitLines(input.theirs)),
+    ...hunksOf("ours", base, splitLines(input.ours)),
+    ...hunksOf("theirs", base, splitLines(input.theirs)),
   ].sort((left, right) => left.start - right.start || left.end - right.end);
 
   let text = "";
@@ -100,4 +92,4 @@ export const mergeConfigText = Effect.fnUntraced(function* (input: {
     position = end;
   }
   return { kind: "clean", text: text + base.slice(position).join("") };
-});
+};

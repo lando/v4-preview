@@ -13,7 +13,7 @@
   "type": "module",
   "private": true,
   "engines": {
-    "bun": ">=1.4.5"
+    "bun": ">=1.5.0"
   },
   "main": "./src/index.ts",
   "types": "./src/index.ts",
@@ -53,6 +53,6 @@
     "build": "tsc -b",
     "clean": "rm -rf dist .tsbuildinfo",
     "test": "bun --cwd=.. test ./mcp/test",
-    "typecheck": "tsc -b"
+    "typecheck": "bun check --no-script -b -i"
   }
 }

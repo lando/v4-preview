@@ -1,8 +1,9 @@
 import { ConfigExpressionError } from "@lando/sdk/errors";
-import type {
-  ExpressionContext,
-  ExpressionNode,
-  ExpressionTemplate,
+import {
+  type ExpressionContext,
+  type ExpressionNode,
+  type ExpressionTemplate,
+  type PathExpressionNode,
   PathSegment,
 } from "@lando/sdk/expressions";
 import { isPlainRecord } from "@lando/sdk/landofile";
@@ -13,7 +14,7 @@ import {
   staticServicePathName,
 } from "@lando/sdk/landofile/execution-sites";
 import { LandofileSourceValue, type ParsedPendingSite, SecretRef } from "@lando/sdk/schema";
-import { Schema } from "effect";
+import { Result, Schema } from "effect";
 import { templateSource } from "./expression-source.ts";
 
 const STATIC_SCOPES = new Set([
@@ -27,6 +28,21 @@ const STATIC_SCOPES = new Set([
   "global",
   "paths",
 ]);
+
+const decodeCaptureKey = Schema.decodeUnknownResult(
+  Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.Array(PathSegment)])),
+);
+
+export const authoredCapturePath = (path: PathExpressionNode): PathExpressionNode | undefined => {
+  const [capture, key, ...tail] = path.segments;
+  if (path.head !== "services" || capture?.type !== "prop" || capture.name !== "__invocationCaptures")
+    return path;
+  if (key?.type !== "key") return undefined;
+  const decoded = decodeCaptureKey(key.key);
+  if (Result.isFailure(decoded)) return undefined;
+  const [head, prefix] = decoded.success;
+  return STATIC_SCOPES.has(head) ? { kind: "Path", head, segments: [...prefix, ...tail] } : undefined;
+};
 
 /** Capture referenced static paths only. Missing values stay absent, including in lazy branches. */
 export const captureTemplate = (site: ParsedPendingSite, context: ExpressionContext) => {

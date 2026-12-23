@@ -39,11 +39,10 @@ export const observeTemplateAcquire = Effect.fnUntraced(function* <A, E, R>(
 });
 
 // A successful create batch confirms its outputs. On other exits completion is unknown.
-export const observeTemplatePublication = <A, E, R>(
+export const observeTemplatePublication = <E, R>(
   source: TemplatePublicationSource,
-  publish: Effect.Effect<A, E, R>,
-  publishedKinds: readonly TemplatePublicationStepKind[],
-): Effect.Effect<A, E, R> =>
+  publish: Effect.Effect<readonly TemplatePublicationStepKind[], E, R>,
+): Effect.Effect<readonly TemplatePublicationStepKind[], E, R> =>
   publish.pipe(
     Effect.onExit((exit) =>
       Effect.gen(function* () {
@@ -53,7 +52,7 @@ export const observeTemplatePublication = <A, E, R>(
           telemetry.value,
           source,
           settlementOutcome(exit),
-          exit._tag === "Success" ? publishedKinds : [],
+          exit._tag === "Success" ? exit.value : [],
         );
       }).pipe(Effect.catchCause(() => Effect.void)),
     ),

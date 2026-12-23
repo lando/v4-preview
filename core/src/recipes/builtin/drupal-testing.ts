@@ -19,9 +19,6 @@ const chrome = {
 export const drupalDatabaseUrl =
   '{{ startsWith(recipe.database, "postgres") ? "pgsql" : "mysql" }}://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}';
 
-export const drupalSimpletestBaseUrl = (service: "appserver" | "edge") =>
-  service === "appserver" ? "http://appserver:{{ service.port }}" : "http://edge:{{ services.edge.port }}";
-
 export const drupalTestingConfig = (webroot: string) =>
   ({
     services: {
@@ -29,7 +26,8 @@ export const drupalTestingConfig = (webroot: string) =>
       appserver: {
         depends_on: ["database", "chrome"],
         environment: {
-          SIMPLETEST_BASE_URL: drupalSimpletestBaseUrl("appserver"),
+          SIMPLETEST_BASE_URL:
+            '{{ eq(recipe.webserver, "nginx") ? "http://edge" : "http://appserver" }}:{{ eq(recipe.webserver, "nginx") ? services.edge.port : service.port }}',
           SIMPLETEST_DB: drupalDatabaseUrl,
           BROWSERTEST_OUTPUT_DIRECTORY: `${webroot}/sites/simpletest/browser_output`,
           // Drupal 11 and 12 select the old WebDriver protocol unless w3c is true.
@@ -49,22 +47,9 @@ export const drupalTestingConfig = (webroot: string) =>
     },
   }) as const;
 
-export const drupalTestingOverrides = (optIn: boolean) =>
-  [
-    {
-      when: optIn
-        ? '{{ and(options.testing, eq(options.webserver, "nginx")) }}'
-        : '{{ eq(options.webserver, "nginx") }}',
-      config: {
-        services: { appserver: { environment: { SIMPLETEST_BASE_URL: drupalSimpletestBaseUrl("edge") } } },
-      },
-    },
-  ] as const satisfies readonly RecipeConfigLayer[];
-
 export const drupalSiteTestingVariants = [
   {
-    when: "{{ options.testing }}",
+    when: "{{ recipe.testing }}",
     config: drupalTestingConfig('{{ path.resolve("/app", recipe.webroot) }}'),
   },
-  ...drupalTestingOverrides(true),
 ] as const satisfies readonly RecipeConfigLayer[];

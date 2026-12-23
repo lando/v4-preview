@@ -1,5 +1,10 @@
 import type { EnvironmentDependencies } from "@lando/landofile/environment-dependencies";
-import { selectAppFeatureServices, triggeredAppFeatureServices } from "@lando/sdk/app-features";
+import {
+  freezeAppFeatureValue,
+  selectAppFeatureServices,
+  triggeredAppFeatureServices,
+  writableAppFeatureServices,
+} from "@lando/sdk/app-features";
 import { type AppFeatureError, AppFeatureSelectorMatchedNothingError } from "@lando/sdk/errors";
 import { expressionScopeMembers, parseExpressionEither } from "@lando/sdk/expressions";
 import { validationIssuesFromSchemaIssue } from "@lando/sdk/schema";
@@ -32,25 +37,29 @@ export const snapshotAppFeatureEnv = (
   const snapshot = Object.freeze({ ...env });
   const names = new Set<string>();
   for (const feature of features) {
-    const expression = feature.definition.selectors?.fromConfig;
-    if (expression === undefined) continue;
-    const parsed = parseExpressionEither(expression, { filePath: "<app-feature-selector>" });
-    if (Result.isFailure(parsed))
-      return { env: snapshot, bindings: snapshot, dependencies: { _tag: "Complete" } };
-    const dependencies = expressionScopeMembers(parsed.success, "env");
-    if (!dependencies.analyzable)
-      return {
-        env: snapshot,
-        dependencies: { _tag: "Complete" },
-        bindings: Object.fromEntries(
-          Object.keys(snapshot)
-            .sort()
-            .map((name) => [name, snapshot[name] ?? null]),
-        ),
-      };
-    for (const name of dependencies.members) names.add(name);
-    for (const segment of parsed.success.segments)
-      if (segment.kind === "ShellParamSegment") names.add(segment.name);
+    for (const expression of [
+      feature.definition.selectors?.fromConfig,
+      feature.definition.mutates?.fromConfig,
+    ]) {
+      if (expression === undefined) continue;
+      const parsed = parseExpressionEither(expression, { filePath: "<app-feature-selector>" });
+      if (Result.isFailure(parsed))
+        return { env: snapshot, bindings: snapshot, dependencies: { _tag: "Complete" } };
+      const dependencies = expressionScopeMembers(parsed.success, "env");
+      if (!dependencies.analyzable)
+        return {
+          env: snapshot,
+          dependencies: { _tag: "Complete" },
+          bindings: Object.fromEntries(
+            Object.keys(snapshot)
+              .sort()
+              .map((name) => [name, snapshot[name] ?? null]),
+          ),
+        };
+      for (const name of dependencies.members) names.add(name);
+      for (const segment of parsed.success.segments)
+        if (segment.kind === "ShellParamSegment") names.add(segment.name);
+    }
   }
   const sortedNames = [...names].sort();
   return {
@@ -64,16 +73,18 @@ export const decodeAppFeatureConfig = (
   feature: ComposeAppFeature,
 ): Effect.Effect<Readonly<Record<string, unknown>>, AppFeatureError> => {
   const rawConfig = feature.config ?? {};
-  if (feature.definition.schema === undefined) return Effect.succeed(rawConfig);
+  if (feature.definition.schema === undefined) return Effect.succeed(freezeAppFeatureValue(rawConfig));
   const decoded = Schema.decodeUnknownResult(feature.definition.schema)(rawConfig, {
     onExcessProperty: "error",
   });
   if (Result.isSuccess(decoded)) {
     const value = decoded.success;
     return Effect.succeed(
-      typeof value === "object" && value !== null && !Array.isArray(value)
-        ? Object.fromEntries(Object.entries(value))
-        : rawConfig,
+      freezeAppFeatureValue(
+        typeof value === "object" && value !== null && !Array.isArray(value)
+          ? Object.fromEntries(Object.entries(value))
+          : rawConfig,
+      ),
     );
   }
   const details = validationIssuesFromSchemaIssue(decoded.failure.issue)
@@ -94,14 +105,13 @@ export const resolveAppFeatureActivation = Effect.fnUntraced(function* (
 ): Effect.fn.Return<ActivationPlan | undefined, AppFeatureError> {
   const triggeredByServices = triggeredAppFeatureServices(feature.definition.activatedBy, input.services);
   if (triggeredByServices.length === 0) return undefined;
-  const selectedServices = yield* selectAppFeatureServices(
-    {
-      featureId: feature.id,
-      selectors: feature.definition.selectors,
-      config: feature.config,
-    },
-    input,
-  );
+  const subject = {
+    featureId: feature.id,
+    selectors: feature.definition.selectors,
+    mutates: feature.definition.mutates,
+    config: feature.config,
+  };
+  const selectedServices = yield* selectAppFeatureServices(subject, input);
   if (selectedServices.length === 0)
     return yield* Effect.fail(
       new AppFeatureSelectorMatchedNothingError({
@@ -110,5 +120,6 @@ export const resolveAppFeatureActivation = Effect.fnUntraced(function* (
         remediation: "Adjust the feature selectors so they match at least one service draft.",
       }),
     );
-  return { feature, triggeredByServices, selectedServices };
+  const writableServices = yield* writableAppFeatureServices(subject, selectedServices, input);
+  return { feature, triggeredByServices, selectedServices, writableServices };
 });

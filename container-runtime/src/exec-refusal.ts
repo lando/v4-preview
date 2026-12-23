@@ -1,7 +1,9 @@
 import type { ServiceRunObservation } from "@lando/sdk/schema";
 import { Effect, Option, Schema } from "effect";
 import { type EngineHttpApi, isSuccessStatus } from "./engine-api.ts";
+import { stopObservationFromInspect } from "./podman/inspect-stop.ts";
 import { runObservationFromInspectState } from "./run-observation.ts";
+import { exitedByFailure } from "./stop-signal.ts";
 
 /** The container-inspect `State` fields that decide whether a container can run a command. */
 export const InspectState = Schema.Struct({
@@ -9,6 +11,8 @@ export const InspectState = Schema.Struct({
   Running: Schema.optionalKey(Schema.Boolean),
   Paused: Schema.optionalKey(Schema.Boolean),
   Restarting: Schema.optionalKey(Schema.Boolean),
+  ExitCode: Schema.optionalKey(Schema.Number),
+  OOMKilled: Schema.optionalKey(Schema.Boolean),
   StartedAt: Schema.optionalKey(Schema.String),
 });
 
@@ -28,19 +32,36 @@ const decodeInspectedContainer = Schema.decodeUnknownOption(
       Id: Schema.optionalKey(Schema.String),
       State: Schema.optionalKey(InspectState),
       Mounts: Schema.optionalKey(InspectMounts),
+      Config: Schema.optionalKey(Schema.Unknown),
     }),
   ),
 );
 
-/** States in which the container runs nothing until `lando start` starts it. */
-export type NotRunningState = Extract<ServiceRunObservation["status"], "created" | "exited" | "dead">;
+/** A container that runs nothing until its app starts it, with the code its command exited with when known. */
+export interface NotRunningContainer {
+  readonly containerState: "absent" | Extract<ServiceRunObservation["status"], "created" | "exited" | "dead">;
+  readonly exitCode?: number;
+  /** Its command failed, so starting it again without a fix would stop it again. */
+  readonly failed?: true;
+}
 
-export const notRunningState = (status: ServiceRunObservation["status"]): NotRunningState | undefined => {
-  switch (status) {
+export const notRunningContainer = (inspected: {
+  readonly State?: typeof InspectState.Type;
+  readonly Config?: unknown;
+}): NotRunningContainer | undefined => {
+  const run = runObservationFromInspectState(inspected.State);
+  switch (run.status) {
+    case "exited": {
+      const stopSignal = stopObservationFromInspect(inspected)?.signal;
+      return {
+        containerState: run.status,
+        ...(run.exitCode === undefined ? {} : { exitCode: run.exitCode }),
+        ...(exitedByFailure({ ...run, stopSignal }) ? { failed: true } : {}),
+      };
+    }
     case "created":
-    case "exited":
     case "dead":
-      return status;
+      return { containerState: run.status };
     case "absent":
     case "running":
     case "paused":
@@ -49,7 +70,7 @@ export const notRunningState = (status: ServiceRunObservation["status"]): NotRun
     case "unknown":
       return undefined;
     default:
-      return status satisfies never;
+      return run satisfies never;
   }
 };
 
@@ -60,7 +81,7 @@ export const notRunningState = (status: ServiceRunObservation["status"]): NotRun
  * were some.
  */
 export type ExecTargetObservation =
-  | { readonly _tag: "not-running"; readonly containerState: "absent" | NotRunningState }
+  | { readonly _tag: "not-running"; readonly container: NotRunningContainer }
   | {
       readonly _tag: "inconclusive";
       readonly containerId?: string;
@@ -73,12 +94,12 @@ const observationFromInspect = (response: {
   readonly status: number;
   readonly body: string;
 }): ExecTargetObservation => {
-  if (response.status === 404) return { _tag: "not-running", containerState: "absent" };
+  if (response.status === 404) return { _tag: "not-running", container: { containerState: "absent" } };
   if (!isSuccessStatus(response.status)) return INCONCLUSIVE;
   const decoded = decodeInspectedContainer(response.body);
   if (Option.isNone(decoded)) return INCONCLUSIVE;
-  const state = notRunningState(runObservationFromInspectState(decoded.value.State).status);
-  if (state !== undefined) return { _tag: "not-running", containerState: state };
+  const container = notRunningContainer(decoded.value);
+  if (container !== undefined) return { _tag: "not-running", container };
   const { Id: id, Mounts: mounts } = decoded.value;
   return id === undefined || id.length === 0
     ? INCONCLUSIVE

@@ -15,24 +15,24 @@ export const MSSQL_ERROR_LOG_PATH = "/var/opt/mssql/log/errorlog";
  */
 export const MSSQL_ERROR_LOG_ENV = "LANDO_MSSQL_ERRORLOG";
 
-/** One awk rule per marker; a new start banner clears the recovery lines that came before it. */
-const bootRule = (marker: string, body: string) => `index($0, "${marker}") { ${body} }`;
+/** Keeps the last line a marker appears on, so a marker counts only when it follows the last start banner. */
+const lastLine = (marker: string, name: string) => `index($0, "${marker}") { ${name} = NR }`;
 
 const bootAwk = [
-  bootRule(MSSQL_LOG_BOOT_STARTED, "started = NR; ready = 0; recovered = 0"),
-  bootRule(MSSQL_LOG_READY, "ready = NR"),
-  bootRule(MSSQL_LOG_RECOVERY_COMPLETE, "recovered = NR"),
-  "END { exit !(started > 0 && ready > started && recovered > ready) }",
+  lastLine(MSSQL_LOG_BOOT_STARTED, "started"),
+  lastLine(MSSQL_LOG_READY, "ready"),
+  lastLine(MSSQL_LOG_RECOVERY_COMPLETE, "recovered"),
+  "END { exit !(started > 0 && ready > started && recovered > started) }",
 ].join("\n");
 
 /**
  * The one shell fragment that answers whether the current error log belongs to an incarnation that
- * finished boot recovery: it exits 0 only when the last start banner comes first, then a ready
- * line, then `Recovery is complete`, and 1 when the log is missing, unreadable, or did not recover.
- * A later start banner clears the earlier recovery, and an empty log without a banner proves
- * nothing. SQL Server writes that log as UTF-16LE, so a NUL byte follows every ASCII character;
- * dropping the NULs yields the text a UTF-8 log already has, and one search matches both. It
- * prints nothing, so no log text can reach a failure, warning, or event.
+ * finished boot recovery: it exits 0 only when both the ready line and `Recovery is complete`
+ * follow the last start banner, and 1 when the log is missing, unreadable, or did not recover.
+ * Either can come first: recovery usually finishes after the ready line, but a fast boot finishes it
+ * just before. A later start banner clears the earlier recovery, and an empty log without a banner
+ * proves nothing. The catalog images write UTF-8; dropping NUL bytes makes a UTF-16LE log match the
+ * same search. It prints nothing, so no log text can reach a failure, warning, or event.
  */
 export const mssqlBootRecoveredFragment = `log=\${${MSSQL_ERROR_LOG_ENV}:-${MSSQL_ERROR_LOG_PATH}}
 [ -r "$log" ] || exit 1

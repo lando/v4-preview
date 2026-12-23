@@ -23,26 +23,23 @@ Create a LAMP app with `php` set to `8.2`, then take one site over by replacing 
 ```sh
 lando init --recipe lamp --name=explain-demo --yes --answer=php=8.2
 cd explain-demo
-```
-
-In `.lando.yml`, change `webroot: "{{ recipe.webroot }}"` under `services.appserver` to `webroot: .` and save. Then run the report:
-
-```sh
+lando app:config:set services.appserver.webroot .
 lando app:config:explain
 ```
 
-After the `Landofile:` path line it reads:
+A terminal shows this as a panel. In a pipe, or with `--renderer=plain`, it reads as follows after the `Landofile:` path line:
 
 ```text
 Recipe: lamp 0.1.0
 Producer: bundled @lando/recipe-lamp
-Digest: sha256:fcb18bfc51fc6dd6a69150f928e9105050b0795adda33341269df78eb07559a2
+Digest: sha256:85b7b2068d65926b63537a47b9036d42f2ca4e1dae03d3d667ba3c10d3eb6a49
 Comparison: matched against snapshot 0.1.0
 
 composer: "2"
   default: "2"
   status: accepted-by-value
   references: services.appserver.composer = {{ recipe.composer }}
+  references: variants[0].when = {{ ne(recipe.composer, false) }}
 
 database: "mariadb:11.4"
   default: "mariadb:11.4"
@@ -63,7 +60,7 @@ webroot: "."
 
 The `Digest:` line is the content digest `lando init` recorded from the installed recipe, so yours changes whenever the bundled recipe does. The comparison is `matched` because that recorded digest still equals what the installed recipe publishes at `0.1.0`.
 
-Each option gets a `status`, its `references` (the sites that still hold the generated `{{ recipe.<name> }}` expression), and any `taken over` sites.
+Each option gets a `status`, its `references` (the sites that still hold the generated `{{ recipe.<name> }}` expression), and any `taken over` sites. A path that starts with `variants` is in the part of the file that an option turns on or off. Here, `variants[0]` holds the Composer commands, so setting `composer` to `false` removes them.
 
 ### Status is a value comparison, not a mind reader
 
@@ -119,6 +116,7 @@ No defaults, no statuses, just the `{{ recipe.* }}` sites that exist in the file
   <Scenario id="managed" render>
     <Step name="scaffold-managed">
       <Run command="lando init --recipe lamp --name=explain-demo --yes --answer=php=8.2" />
+      <Verify command={`lando app:config:explain --format=json --jq '.result.options[] | select(.name == "composer") | .references[].path'`} expect={{ stdout: "services.appserver.composer\nvariants[0].when\n" }} />
     </Step>
     <Step name="explain-managed">
       <Run command="lando app:config:explain" />
@@ -127,6 +125,10 @@ No defaults, no statuses, just the `{{ recipe.* }}` sites that exist in the file
       <Verify command="lando app:config:explain --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"php\",\\s*\"value\":\\s*\"8\\.2\",\\s*\"default\":\\s*\"8\\.4\",\\s*\"status\":\\s*\"chosen-by-value\"" } }} />
       <Verify command="lando app:config:explain --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"webroot\",\\s*\"value\":\\s*\"[.]\",\\s*\"default\":\\s*\"[.]\",\\s*\"status\":\\s*\"accepted-by-value\"" } }} />
       <Verify command="lando app:config:explain --format=json" expect={{ stdout: { regex: "\"path\":\\s*\"services\\.appserver\\.webroot\",\\s*\"expression\":\\s*\"[^\"]*recipe\\.webroot" } }} />
+    </Step>
+    <Step name="take-webroot-over">
+      <Run command="lando app:config:set services.appserver.webroot ." />
+      <Verify command={`lando app:config:explain --format=json --jq '.result.options[] | select(.name == "webroot") | [.references, .takenOver[0].path]'`} expect={{ stdout: "[[],\"services.appserver.webroot\"]\n" }} />
     </Step>
     <Step name="managed-cleanup">
       <Cleanup />
@@ -140,6 +142,30 @@ No defaults, no statuses, just the `{{ recipe.* }}` sites that exist in the file
       <Verify command="lando app:config:explain --format=json" expect={{ stdout: { regex: "\"bare-provenance\"" } }} />
     </Step>
     <Step name="bare-cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="variant-sites" render={false} reason="A value inside a variant is managed until edited, then reported at its own path">
+    <Step name="edit-inside-a-variant">
+      <Run command="lando init . --recipe drupal --name=explain-variants --yes --answer=webserver=nginx" />
+      <Verify command={`lando app:config:explain --format=json --jq '.result.options[] | select(.name == "webroot") | [([.references[].path] | index("variants[1].config.services.edge.webroot") != null), .takenOver]'`} expect={{ stdout: "[true,[]]\n" }} />
+      <Run command="lando app:config:set services.edge.webroot docroot" />
+      <Verify command={`lando app:config:explain --format=json --jq '.result.options[] | select(.name == "webroot") | .takenOver[] | [.path, .currentValue]'`} expect={{ stdout: "[\"variants[1].config.services.edge.webroot\",\"\\\"docroot\\\"\"]\n" }} />
+    </Step>
+    <Step name="variant-cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="converted-from-lando-3" render={false} reason="A converted Lando 3 app has no variants, and nothing is reported as taken over until it is edited">
+    <Step name="explain-converted">
+      <UseFixture name="lando-3" />
+      <Run command="lando app:config:translate --from lando3 --write" />
+      <Verify command={`lando app:config:explain --format=json --jq '.result | [.comparison.status, ([.options[].takenOver[]?] | length)]'`} expect={{ stdout: "[\"matched\",0]\n" }} />
+      <Run command="lando app:config:set services.edge.webroot docroot" />
+      <Verify command="lando app:config:explain --format=json --jq '.result.options[].takenOver[]?.path'" expect={{ stdout: "services.edge.webroot\n" }} />
+    </Step>
+    <Step name="converted-cleanup">
       <Cleanup />
     </Step>
   </Scenario>

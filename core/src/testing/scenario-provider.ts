@@ -121,6 +121,7 @@ export const makeScenarioProvider = (
     capabilities: {
       ...testProvider.capabilities,
       artifactBuild: true,
+      ...(faults.includes("provider.no-log-files") ? { serviceLogSources: false } : {}),
       ...(projectUserMapping === undefined
         ? {}
         : { projectUserMapping, bindOwnership: "root-is-host-user" as const }),

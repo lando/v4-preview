@@ -6,6 +6,7 @@ import { McpDiagnostic } from "@lando/mcp/service";
 import { type UiDocument, uiList, uiRows, uiSection } from "@lando/sdk/ui";
 import { Schema } from "effect";
 import { type RenderContext, renderUiResult } from "../../renderer-boundary";
+import { countFooter } from "../panel-counts";
 
 export const McpListToolSchema = Schema.Struct({
   id: Schema.String,
@@ -42,7 +43,7 @@ interface McpListEntrySpec {
   readonly id: string;
   readonly summary: string;
   readonly description?: string | undefined;
-  readonly flags?: Readonly<Record<string, unknown>>;
+  readonly destructive?: true;
 }
 
 interface McpListEntry {
@@ -100,9 +101,8 @@ export const buildMcpListResult = (input: BuildMcpListResultInput): McpListResul
         id,
         summary: entry.spec.summary,
         source: sourceFor(id, input, toolingIds),
-        ...(entry.plugin === undefined
-          ? {}
-          : { plugin: entry.plugin, destructive: isMcpDestructiveCommand(entry.spec) }),
+        ...(entry.plugin === undefined ? {} : { plugin: entry.plugin }),
+        destructive: isMcpDestructiveCommand(entry.spec),
       });
     }
   }
@@ -122,32 +122,39 @@ const buildMcpListSummary = (result: McpListResult): UiDocument => {
     tone: "info" as const,
     value: tool.source,
     fieldLayout: "aligned" as const,
-    fields: [{ label: "summary", value: tool.summary }],
+    fields: [
+      { label: "summary", value: tool.summary },
+      ...(tool.destructive === undefined
+        ? []
+        : [{ label: "destructive", value: tool.destructive ? "yes" : "no" }]),
+    ],
   }));
   return {
     title: "MCP tools",
     tone: "info",
-    sections: [
-      uiSection("tools", [uiRows(rows, { empty: "No MCP tools are allowed." })]),
-      ...(result.diagnostics.length === 0
+    blocks: [uiRows(rows, { empty: "No MCP tools are allowed." })],
+    sections:
+      result.diagnostics.length === 0
         ? []
         : [
-            uiSection("diagnostics", [
+            uiSection("Diagnostics", [
               uiList(
                 result.diagnostics.map((diagnostic) => `${diagnostic._tag}: ${diagnostic.message}`),
                 { style: "bullet" },
               ),
             ]),
-          ]),
-    ],
-    footer: `${result.tools.length} tools`,
+          ],
+    ...countFooter(rows.length, "tool"),
   };
 };
 
 export const renderMcpListResult = (result: McpListResult, ctx?: RenderContext): string =>
   renderUiResult(buildMcpListSummary(result), ctx, () => {
-    const rows = result.tools.map((tool) => `${tool.id}\t${tool.source}\t${tool.summary}`);
-    const tools = rows.length === 0 ? ["(no MCP tools)"] : ["tool\tsource\tsummary", ...rows];
+    const rows = result.tools.map(
+      (tool) =>
+        `${tool.id}\t${tool.source}\t${tool.destructive === true ? "destructive" : "-"}\t${tool.summary}`,
+    );
+    const tools = rows.length === 0 ? ["(no MCP tools)"] : ["tool\tsource\tdestructive\tsummary", ...rows];
     return [
       ...tools,
       ...result.diagnostics.map((diagnostic) => `${diagnostic._tag}: ${diagnostic.message}`),

@@ -143,6 +143,9 @@ export const adminerWireFeature: AppFeatureDefinition = {
   id: `${FEATURE_ID}.wire`,
   priority: 100,
   activatedBy: { services: { type: "adminer" } },
+  // Selection stays broad: discovery reads database connection facts and
+  // sqlite.path on arbitrary service types. Writes land on Adminer only.
+  mutates: { types: ["adminer"] },
   apply: Effect.fn("AdminerWireFeature.apply")(function* (ctx) {
     const targets = ctx.selected
       .toSorted((left, right) => left.serviceName.localeCompare(right.serviceName))
@@ -169,8 +172,7 @@ export const adminerWireFeature: AppFeatureDefinition = {
         return [name, { ...target, passwordEnv }];
       }),
     );
-    ctx.forEachSelected((mutator) => {
-      if (mutator.service.serviceType !== "adminer") return;
+    ctx.forEachMutable((mutator) => {
       mutator.addEnv("LANDO_ADMINER_SERVERS", JSON.stringify(servers));
       for (const [name, password] of Object.entries(passwords)) mutator.addEnv(name, password);
       const [first, ...rest] = mounts;

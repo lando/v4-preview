@@ -12,7 +12,6 @@ import {
   type HeavyRequest,
   type Reservation,
   engagement,
-  localCommand,
   reservation,
   sharedBytes,
 } from "./heavy-command-plan.ts";
@@ -364,15 +363,14 @@ export const runHeavyCommand = async (input: HeavyRequest, host: HeavyHost): Pro
     return { kind: "code", code: 127 };
   }
   const mode = engagement({ platform: host.platform, env: host.env, which: host.which });
-  const request = { ...input, command: localCommand(input, mode) };
   switch (mode.kind) {
     case "pass-through":
-      return passThrough(host, request.command, host.env);
+      return passThrough(host, input.command, host.env);
     case "uncapped":
-      host.stderr(uncappedNote(request.label, `${mode.missing} is not installed`));
-      return passThrough(host, request.command, { ...host.env, [HEAVY_ENV.held]: "uncapped" });
+      host.stderr(uncappedNote(input.label, `${mode.missing} is not installed`));
+      return passThrough(host, input.command, { ...host.env, [HEAVY_ENV.held]: "uncapped" });
     case "limited":
-      return runLimited(host, request, mode);
+      return runLimited(host, input, mode);
     default:
       return mode satisfies never;
   }

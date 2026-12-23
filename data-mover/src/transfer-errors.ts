@@ -1,11 +1,14 @@
 import {
   DataChecksumMismatchError,
+  DataEndpointUnsupportedError,
   DataTransferError,
   FileIoError,
   safeFileIoError,
 } from "@lando/sdk/errors";
 import type { DataEndpoint, DataTransferSpec } from "@lando/sdk/schema";
 import type { VerifiedStreamError } from "@lando/sdk/verified-stream";
+import type { PrivateFileAccessError } from "@lando/state-store/private-file-access";
+import { Effect } from "effect";
 
 export const endpointName = (endpoint: DataEndpoint): string => {
   switch (endpoint._tag) {
@@ -66,6 +69,38 @@ export const mapVerifiedError = (error: VerifiedStreamError, spec: DataTransferS
   }
 };
 
+/** Name the host file in the message: people see the message and remediation, not the cause. */
+export const snapshotWriteFailure = (
+  failure: FileIoError,
+  from: DataEndpoint,
+  archivePath: string,
+): DataTransferError =>
+  new DataTransferError({
+    message: failure.message,
+    fromEndpoint: endpointName(from),
+    toEndpoint: `hostArchive:${archivePath}`,
+    operation: "persist",
+    remediation: failure.remediation,
+    cause: failure,
+  });
+
+export const snapshotAccessFailure = (
+  failure: PrivateFileAccessError,
+  from: DataEndpoint,
+  archivePath: string,
+): DataTransferError =>
+  new DataTransferError({
+    message: `Lando could not make the snapshot at ${archivePath} readable only by your user account, so it saved nothing there.`,
+    fromEndpoint: endpointName(from),
+    toEndpoint: `hostArchive:${archivePath}`,
+    operation: "persist",
+    remediation:
+      failure.reason === "timeout"
+        ? "Setting the file's permissions took too long. Retry when the computer is less busy."
+        : "Check that your user account owns that folder and can change its permissions, and that the drive supports file permissions (NTFS on Windows), then retry.",
+    cause: failure,
+  });
+
 export const hostReadError = (path: string, cause: unknown, operation = "read-host"): DataTransferError => {
   const failure = safeFileIoError("read", path, cause);
   return new DataTransferError({
@@ -81,3 +116,15 @@ export const hostReadError = (path: string, cause: unknown, operation = "read-ho
     remediation: failure.remediation,
   });
 };
+
+const unsupported = (from: DataEndpoint, to: DataEndpoint, reason: string): DataEndpointUnsupportedError =>
+  new DataEndpointUnsupportedError({
+    message: `Data transfer from ${from._tag} to ${to._tag} is not supported: ${reason}.`,
+    fromEndpoint: endpointName(from),
+    toEndpoint: endpointName(to),
+    remediation:
+      "Use a provider with the matching data-plane capability or choose a different endpoint pair.",
+  });
+
+export const failUnsupported = (from: DataEndpoint, to: DataEndpoint, reason: string) =>
+  Effect.fail(unsupported(from, to, reason));

@@ -1,13 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { sqliteSnapshotStore } from "@lando/data-mover/snapshot-paths";
 import { makeLandoPaths } from "@lando/paths";
 import { AppId, ServiceName } from "@lando/sdk/schema";
 import { StateStore } from "@lando/sdk/services";
 import * as DiskStateStore from "@lando/state-store/service";
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
-import { sqliteSnapshotStore } from "../src/sqlite-path.ts";
 import { sqliteRetentionSelection } from "../src/sqlite-retention.ts";
 import { persistSqliteSnapshot } from "../src/sqlite-snapshot.ts";
 import { cleanupSqlTestDeps } from "./support/fakes.ts";

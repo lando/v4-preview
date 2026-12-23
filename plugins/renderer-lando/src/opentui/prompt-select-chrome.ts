@@ -19,6 +19,34 @@ export const issueChromeRows = (request: { readonly issue?: string }, width: num
     ? request.issue.split(/\r?\n/).flatMap((line) => wrapWordsToWidth(line, width)).length + 1
     : 0;
 
+export const splitPromptMessage = (
+  message: string,
+): { readonly title: string; readonly body: string | undefined } => {
+  const newline = message.search(/\r?\n/u);
+  if (newline < 0) return { title: message, body: undefined };
+  const title = message.slice(0, newline);
+  const body = message.slice(newline).replace(/^\r?\n/u, "");
+  return { title, body: body.trim().length > 0 ? body : undefined };
+};
+
+export const wrapPromptMessageBody = (body: string, width: number, maxLines?: number): readonly string[] => {
+  const wrapped = body
+    .split(/\r?\n/u)
+    .flatMap((line) => (line === "" ? [""] : wrapWordsToWidth(line, width)));
+  if (maxLines === undefined || wrapped.length <= maxLines) return wrapped;
+  if (maxLines <= 0) return [];
+  const head = wrapped.slice(0, maxLines - 1);
+  const tail = wrapped[maxLines - 1] ?? "";
+  return [...head, truncateToWidth(`${tail}…`, width)];
+};
+
+export const messageBodyChromeRows = (message: string, width: number, maxLines?: number): number => {
+  const { body } = splitPromptMessage(message);
+  if (body === undefined) return 0;
+  const lines = wrapPromptMessageBody(body, width, maxLines);
+  return lines.length === 0 ? 0 : lines.length + 1;
+};
+
 export const printableChar = (key: KeyEventLike): string | undefined => {
   if (key.ctrl === true) return undefined;
   for (const text of [key.sequence, key.name]) {

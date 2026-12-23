@@ -190,7 +190,7 @@ const applyPhpDbClient = Effect.fn("PhpDbClient.apply")(function* (ctx: AppFeatu
       issues: automatic.map((name) => ({ path: ["services", name, "dbClient"], message })),
     });
   }
-  ctx.forEachSelected((mutator) => {
+  ctx.forEachMutable((mutator) => {
     const selection = selections.get(mutator.service.serviceName);
     if (selection === undefined) return;
     for (const step of phpDbClientBuildSteps(installsFor(selection, detected))) {
@@ -213,5 +213,6 @@ export const phpDbClientFeature: AppFeatureDefinition = {
       "postgres",
     ],
   },
+  mutates: { hasFeature: [PHP_FEATURE_ID] },
   apply: applyPhpDbClient,
 };

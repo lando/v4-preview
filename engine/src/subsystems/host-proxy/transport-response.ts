@@ -158,7 +158,13 @@ export const handleControlPlane = (
   if (pathname === "/_lando/host-proxy/configure") {
     void (async () => {
       try {
-        const body = JSON.parse(await bodyText(request, options.bodyReadTimeoutMs, 16 * 1024 * 1024));
+        const read = await bodyText(request, options.bodyReadTimeoutMs, 16 * 1024 * 1024);
+        if (read.outcome === "cancelled") {
+          response.destroy();
+          return;
+        }
+        if (read.outcome === "invalid") throw new TypeError("Invalid host-proxy request.");
+        const body: unknown = JSON.parse(read.text);
         if (options.control.configure === undefined) {
           writeJsonResponse(response, 400, invalidRequestResponse);
           return;

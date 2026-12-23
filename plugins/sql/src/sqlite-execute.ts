@@ -5,6 +5,7 @@ import { Effect, absurd } from "effect";
 
 import type { BoundDbCommandInput } from "./command-paths.ts";
 import type { SqlCommandDeps } from "./command-types.ts";
+import { snapshotArchiveFormat } from "./compression.ts";
 import { removeConfirmedSnapshots } from "./snapshot-retention.ts";
 import { resolveSnapshotSource } from "./snapshot-source.ts";
 import { prepareSqliteCommand } from "./sqlite-command-preparation.ts";
@@ -98,6 +99,7 @@ export const executeSqliteCommand = Effect.fn("Sql.executeSqliteCommand")(functi
       const handle = yield* withSqliteLock(
         createSqliteSnapshot(sqlite, deps.plan, service, target, {
           ...(input.label === undefined ? {} : { label: input.label }),
+          ...(input.compression === undefined ? {} : { format: snapshotArchiveFormat[input.compression] }),
           recoveryReason: "manual",
         }),
       );
@@ -156,10 +158,19 @@ export const executeSqliteCommand = Effect.fn("Sql.executeSqliteCommand")(functi
                   service: target.name,
                   path: target.path,
                 });
-                const archive = sqliteScratchFile(helper, ".tar");
+                const archive = sqliteScratchFile(helper, ".archive");
                 const payload = sqliteScratchFile(helper, ".sqlite");
-                yield* copySqliteSnapshotArchive(sqlite, restoreSource, archive.host, target.name);
-                yield* extractSqliteSnapshotArchiveToFile(archive.host, payload.host, target.name);
+                const format = yield* copySqliteSnapshotArchive(
+                  sqlite,
+                  restoreSource,
+                  archive.host,
+                  target.name,
+                );
+                yield* extractSqliteSnapshotArchiveToFile(
+                  { path: archive.host, format },
+                  payload.host,
+                  target.name,
+                );
                 yield* requireSqliteDatabaseHeader(
                   payload.host,
                   target.name,

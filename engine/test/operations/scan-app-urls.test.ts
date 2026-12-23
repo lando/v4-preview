@@ -17,7 +17,10 @@ import {
 } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Exit, Stream } from "effect";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { scanAppUrls, scanSelectedAppUrls } from "../../src/operations/scan-app-urls.ts";
+import { makeUrlScanner } from "../../src/subsystems/scanner/live.ts";
 import { plan, web } from "./start-progress-topology-support.ts";
 
 const endpoint = { port: 3000, transport: "tcp", names: [], primary: true } as const;
@@ -175,6 +178,43 @@ test("scans only the ids a selection keeps", async () => {
   expect(offered).toEqual([webIds]);
   expect(checks?.map(({ id }) => id)).toEqual(["http:web:https://web.test/"]);
   expect(scanned).toEqual(["https://web.test/"]);
+});
+
+test.each([false, true])("an HTTP upgrade is ready with HTTP-only selection: %s", async (onlyHttp) => {
+  const { provider, events } = harness();
+  const httpRoute = { ...route, protocol: "http", port: 8080, url: "http://web.test:8080" } as const;
+  const scanner = makeUrlScanner({
+    http: HttpClient.make((request, url) =>
+      Effect.succeed(
+        HttpClientResponse.fromWeb(
+          request,
+          new Response(
+            null,
+            url.protocol === "http:"
+              ? { status: 302, headers: { location: "https://web.test:443/admin/" } }
+              : { status: 500 },
+          ),
+        ),
+      ),
+    ),
+  });
+  const httpId = "http:web:http://web.test:8080/";
+
+  const checks = await Effect.runPromise(
+    scanSelectedAppUrls({
+      plan: planned,
+      provider,
+      services: [{ name: "web", state: "running", connections: [], routes: [httpRoute, route] }],
+      ...(onlyHttp ? { select: () => Effect.succeed([httpId]) } : {}),
+    }).pipe(Effect.provideService(UrlScanner, scanner), Effect.provideService(EventService, events)),
+  );
+
+  expect(checks?.map(({ id, statusCode, verdict }) => ({ id, statusCode, verdict }))).toEqual([
+    { id: httpId, statusCode: 302, verdict: "ready" },
+    ...(onlyHttp
+      ? []
+      : [{ id: "http:web:https://web.test/", statusCode: 500, verdict: "app-error" as const }]),
+  ]);
 });
 
 test("a failing selection fails the scan before any probe or listener read", async () => {

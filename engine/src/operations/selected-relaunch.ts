@@ -35,6 +35,7 @@ import { fileSyncBundle } from "./file-sync-bundle.ts";
 import { sameFileSyncSessionSpec } from "./file-sync-paths.ts";
 import { withGlobalConsumerAdmission } from "./global-consumer-admission.ts";
 import { verifyGlobalConsumerAdmission } from "./global-consumer-lease.ts";
+import { actionableContainers } from "./owned-containers.ts";
 import { scanAppUrls } from "./scan-app-urls.ts";
 import { refuseParkedDependencies } from "./selected-relaunch-dependencies.ts";
 import { selectedAppliedRecord } from "./selected-relaunch-record.ts";
@@ -42,7 +43,6 @@ import { refuseRetainedRouteConsumers, retainedRouteReferences } from "./selecte
 import { type StartManagedScope, startFileSyncSessions } from "./start-file-sync.ts";
 import { markStartMutation } from "./start-incomplete-notice.ts";
 import { projectDebuggerOverlay, withAcquiredStartOverlays } from "./start-overlays.ts";
-import { ownedContainers } from "./stop-selection.ts";
 
 export const bringDownSelectedServices = Effect.fnUntraced(function* (input: {
   readonly app: AppRef;
@@ -215,7 +215,11 @@ export const relaunchSelectedServices = Effect.fnUntraced(function* (
               provider,
               events,
               signal,
-              rows: ownedContainers(target.plan, yield* provider.list({ app: target.plan.id })),
+              rows: actionableContainers(
+                target.plan,
+                appliedPlan?.services ?? {},
+                yield* provider.list({ app: target.plan.id, includeUnplanned: true }),
+              ),
               disposition: "stop",
             });
             const launch = yield* applyAndObserveServices({

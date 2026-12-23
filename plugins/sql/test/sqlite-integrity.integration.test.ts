@@ -259,8 +259,10 @@ test.skipIf(socket === undefined)(
       expect(captured).toHaveLength(1);
       const snapshot = captured[0];
       if (snapshot === undefined) throw new Error("Expected captured snapshot");
-      const archive = join(ownerSnapshotsDir(), snapshot.store.store, `${snapshot.id}.tar`);
-      const packed = await packSqliteTarFile(join(root, "source.sqlite"), archive);
+      const archive = join(ownerSnapshotsDir(), snapshot.store.store, `${snapshot.id}.tar.zst`);
+      const packed = await Effect.runPromise(
+        packSqliteTarFile(join(root, "source.sqlite"), archive, "tar.zst"),
+      );
       // Matching archive digest/size must not make physically corrupt SQLite pages valid.
       restoreInfo = { ...snapshot, digest: packed.digest, sizeBytes: packed.sizeBytes };
       const restored = await Effect.runPromiseExit(

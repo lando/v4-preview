@@ -565,8 +565,8 @@ describe("nginx PHP FPM app-feature wire", () => {
       appRoot: APP_ROOT,
       config: {},
       selected: views,
-      forEachSelected: (mutate) => {
-        for (const view of views) mutate(mutatorsFor(view));
+      forEachMutable: (mutate) => {
+        for (const view of views) if (view.serviceType === "nginx") mutate(mutatorsFor(view));
       },
       select: (name) => {
         const view = views.find((candidate) => candidate.serviceName === name);

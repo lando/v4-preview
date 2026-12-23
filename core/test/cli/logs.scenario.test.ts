@@ -319,9 +319,11 @@ describe("lando logs", () => {
   test("bound-target logs preserve the requested follow option", async () => {
     const harness = makeLogsLayer();
     await Effect.runPromise(
-      logsAppForTarget(
-        { follow: true, services: [ServiceName.make("web")] },
-        { plan, root: plan.root, app: { kind: "user", id: plan.id, root: plan.root } },
+      Stream.runDrain(
+        logsAppForTarget(
+          { follow: true, services: [ServiceName.make("web")] },
+          { plan, root: plan.root, app: { kind: "user", id: plan.id, root: plan.root } },
+        ),
       ).pipe(Effect.provide(harness.layer)),
     );
 
@@ -531,10 +533,10 @@ describe("lando logs", () => {
       const failure = Cause.findErrorOption(exit.cause);
       expect(failure._tag).toBe("Some");
       if (failure._tag === "Some") {
-        const error = failure.value as { _tag: string; message: string };
-        expect(error._tag).toBe("ToolingExecError");
+        const error = failure.value as { _tag: string; message: string; capability: string };
+        expect(error._tag).toBe("CapabilityError");
         expect(error.message).toContain("app-file");
-        expect(error.message).toContain("serviceLogSources");
+        expect(error.capability).toBe("serviceLogSources");
       }
     }
   });
@@ -1144,7 +1146,7 @@ describe("lando logs", () => {
     expect(Cause.findErrorOption(exit.cause)).toMatchObject({
       value: {
         _tag: "ToolingExecError",
-        message: "logs: service nope is not in the app plan (available: cache, database, web).",
+        message: "logs: no logs to read for service nope (available: cache, database, web).",
       },
     });
   });

@@ -9,6 +9,7 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { acceptedAdditionalCaPems } from "./additional-ca.ts";
+import { strictDecodingFetch } from "./content-decoding.ts";
 import { type DirectHttpTransport, directHttpRequest } from "./direct-http.ts";
 import { LocalCaTrustSource } from "./local-ca-trust.ts";
 import { requestWithNetworkTrust } from "./network-request.ts";
@@ -72,7 +73,7 @@ export const layerWith = (options: ClientOptions = {}): Layer.Layer<HttpClient.H
         (session) => Effect.sync(() => session.close()),
       );
       const transports = {
-        fetch: options.fetch ?? session.fetch,
+        fetch: options.fetch ?? strictDecodingFetch(session.fetch),
         direct: options.direct ?? directHttpRequest,
         pinDirectRedirects: options.direct !== undefined || options.fetch === undefined,
         ...(options.lookup === undefined ? {} : { lookup: options.lookup }),

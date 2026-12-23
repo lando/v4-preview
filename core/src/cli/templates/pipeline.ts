@@ -10,6 +10,7 @@ import { InteractionService } from "@lando/sdk/services";
 import { parseGitLocator } from "@lando/source-acquisition/locator";
 import type { TemplatePublicationSource, TemplatePublicationStepKind } from "@lando/telemetry/events";
 import { Effect, Option } from "effect";
+import type { AuthoringKitSource } from "../../plugins/authoring-kit";
 import { PluginGraphRefresh } from "../plugin-graph-refresh";
 import { TEMPLATE_CAPABILITIES, type TemplateCaller } from "./capabilities";
 import {
@@ -248,6 +249,7 @@ export interface TemplatePlanInput {
   readonly approval: { readonly yes: boolean; readonly trust: boolean; readonly approve?: string };
   readonly dryRun: boolean;
   readonly exportCheckpoint?: { readonly files: readonly string[]; readonly directories: readonly string[] };
+  readonly pluginAuthoringKit?: AuthoringKitSource;
 }
 
 type PluginPlan = Effect.Success<ReturnType<typeof planPluginFiles>>;
@@ -389,7 +391,7 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
     publicationIntent.kind === "plugin-authoring-kit"
       ? {
           kind: "plugin-authoring-kit",
-          plan: yield* planPluginFiles(root.scopes, ordinary.outputs, undefined, verifyOutput),
+          plan: yield* planPluginFiles(root.scopes, ordinary.outputs, input.pluginAuthoringKit, verifyOutput),
         }
       : publicationIntent;
   const { steps, fragments } = ordinary;
@@ -410,14 +412,6 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
     }
   };
   const outputs = publication.kind === "plugin-authoring-kit" ? publication.plan.outputs : ordinary.outputs;
-  // Recovery and export checkpoints do not attest writes by this invocation.
-  const publishedStepKinds: readonly TemplatePublicationStepKind[] =
-    publication.kind !== "files"
-      ? []
-      : [
-          ...(ordinary.hasFileOutputs ? (["files"] as const) : []),
-          ...(outputs.some(({ landoOrigin }) => landoOrigin === "fragment") ? (["lando"] as const) : []),
-        ];
   const missing = yield* missingTemplatePlugins(
     [root, ...children.values()],
     operation === "validate" || !dryRun,
@@ -510,10 +504,14 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
     switch (publication.kind) {
       case "files":
         yield* publish(destination, outputs, verifyDestination(destinationTarget));
-        break;
-      case "plugin-authoring-kit":
-        yield* publishPluginFiles(destination, publication.plan);
-        break;
+        return [
+          ...(ordinary.hasFileOutputs ? (["files"] as const) : []),
+          ...(outputs.some(({ landoOrigin }) => landoOrigin !== undefined) ? (["lando"] as const) : []),
+        ] satisfies readonly TemplatePublicationStepKind[];
+      case "plugin-authoring-kit": {
+        const { recovered } = yield* publishPluginFiles(destination, publication.plan);
+        return recovered ? ([] as const) : (["files"] as const);
+      }
       case "export-checkpoint": {
         const verifyDestinationTarget = Effect.gen(function* () {
           const observed = yield* observeDestination(destination);
@@ -544,7 +542,7 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
             );
           }),
         );
-        break;
+        return ["files"] as const;
       }
       default:
         return publication satisfies never;
@@ -594,8 +592,8 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
         return yield* missingPlugin(first);
       return yield* installTemplatePlugins(missing, refresh.value);
     });
-    yield* caller === "native-cli"
-      ? observeTemplatePublication(publicationSource(template, id), publishAll, publishedStepKinds)
+    yield* caller !== "embedded"
+      ? observeTemplatePublication(publicationSource(template, id), publishAll)
       : publishAll;
     return {
       status: "created" as const,

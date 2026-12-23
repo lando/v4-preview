@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { AppPlanCacheWriter } from "@lando/engine/cache/service";
 import { CommandWarnings } from "@lando/engine/services/command-warnings";
 import { createBufferedRendererIO, createStdioRendererIO } from "@lando/renderer/io";
-import { prepareImportDump } from "@lando/sql/dump-file";
+import { prepareDumpFile } from "@lando/sql/dump-file";
 import { Deferred, Effect, Layer, Schema } from "effect";
 import { runWithProcessAbortSignal } from "../../../src/cli/compiled-runtime";
 import { runWithProcessSignalReraise } from "../../../src/cli/process-signals";
@@ -78,12 +78,10 @@ try {
             const dump = join(directory, "fixture.sql.gz");
             writeFileSync(dump, Bun.gzipSync("select 1;"));
             return yield* Effect.scoped(
-              prepareImportDump({
+              prepareDumpFile({
                 file: dump,
-                appRoot: directory,
                 stagingDir: join(directory, "staging"),
                 privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
-                completeness: undefined,
               }).pipe(
                 Effect.flatMap((prepared) =>
                   Effect.sync(() =>

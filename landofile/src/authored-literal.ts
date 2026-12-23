@@ -1,4 +1,10 @@
-import { isLandofileOverride, isLandofileReset, isPlainRecord, valueOriginAt } from "@lando/sdk/landofile";
+import {
+  isLandofileOverride,
+  isLandofileReset,
+  isPlainRecord,
+  landofilePolicyPath,
+  valueOriginAt,
+} from "@lando/sdk/landofile";
 import type { ValidationIssuePath } from "@lando/sdk/schema";
 import { collectPublicCredentialValues, isSecretEnvName, isSecretStructuralName } from "@lando/sdk/secrets";
 import { Effect } from "effect";
@@ -84,18 +90,22 @@ export const authoredLiteralAt = (
     : undefined;
 };
 
-const isEnvMap = (path: ValidationIssuePath): boolean =>
-  (path.length === 2 &&
-    path[0] === "serviceDefaults" &&
-    (path[1] === "environment" || path[1] === "labels")) ||
-  (path.length === 2 && path[0] === "toolingDefaults" && path[1] === "env") ||
-  (path.length === 3 && path[0] === "tooling" && path[2] === "env") ||
-  (path.length === 5 && path[0] === "tooling" && path[2] === "cmds" && path[4] === "env") ||
-  (path.length === 4 && (path[0] === "events" || path[0] === "hostEvents") && path[3] === "env") ||
-  (path[0] === "services" &&
-    ((path.length === 3 && (path[2] === "environment" || path[2] === "labels")) ||
-      (path.length === 4 && path[2] === "dotenv" && path[3] === "values") ||
-      (path.length === 5 && path[2] === "extensions" && path[3] === "compose" && path[4] === "labels")));
+const isEnvMap = (authored: ValidationIssuePath): boolean => {
+  const path = landofilePolicyPath(authored);
+  return (
+    (path.length === 2 &&
+      path[0] === "serviceDefaults" &&
+      (path[1] === "environment" || path[1] === "labels")) ||
+    (path.length === 2 && path[0] === "toolingDefaults" && path[1] === "env") ||
+    (path.length === 3 && path[0] === "tooling" && path[2] === "env") ||
+    (path.length === 5 && path[0] === "tooling" && path[2] === "cmds" && path[4] === "env") ||
+    (path.length === 4 && (path[0] === "events" || path[0] === "hostEvents") && path[3] === "env") ||
+    (path[0] === "services" &&
+      ((path.length === 3 && (path[2] === "environment" || path[2] === "labels")) ||
+        (path.length === 4 && path[2] === "dotenv" && path[3] === "values") ||
+        (path.length === 5 && path[2] === "extensions" && path[3] === "compose" && path[4] === "labels")))
+  );
+};
 
 export function* sensitiveLandofileOccurrences(
   document: unknown,
@@ -134,9 +144,10 @@ export const committedSensitiveLiterals = (
 ): ReadonlySet<string> => {
   const values = new Set<string>();
   for (const { path, value } of sensitiveLandofileOccurrences(document)) {
+    const site = landofilePolicyPath(path);
     if (
-      !(isEnvMap(path.slice(0, -1)) && !["serviceDefaults", "hostEvents"].includes(String(path[0]))) &&
-      !(path[0] === "services" && path.length === 4 && path[2] === "creds")
+      !(isEnvMap(site.slice(0, -1)) && !["serviceDefaults", "hostEvents"].includes(String(site[0]))) &&
+      !(site[0] === "services" && site.length === 4 && site[2] === "creds")
     )
       continue;
     const literal = authoredLiteralAt(document, provenance, path);
@@ -156,6 +167,8 @@ export const authoredPublicCredentialValues = (document: unknown): ReadonlySet<s
       return;
     }
     if (Array.isArray(node)) {
+      if (path.length === 1 && path[0] === "variants")
+        for (const [index, entry] of node.entries()) discover(entry, [...path, index]);
       if (path.length !== 3 || path[0] !== "services" || path[2] !== "environment") return;
       const env = Object.fromEntries(
         node.flatMap((entry) => {
@@ -176,7 +189,7 @@ export const authoredPublicCredentialValues = (document: unknown): ReadonlySet<s
     if (path.length === 3 && path[0] === "services" && path[2] === "environment") {
       for (const value of collectPublicCredentialValues(node)) publicValues.add(value);
     }
-    for (const [key, value] of Object.entries(node)) discover(value, [...path, key]);
+    for (const [key, value] of Object.entries(node)) discover(value, landofilePolicyPath([...path, key]));
   };
   discover(document, []);
   return publicValues;

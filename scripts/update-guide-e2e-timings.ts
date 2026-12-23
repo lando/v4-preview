@@ -1,20 +1,24 @@
 #!/usr/bin/env bun
 /**
- * Refresh committed `.guide-e2e-timings.json` from recent CI guide e2e legs.
+ * Refresh committed `.guide-e2e-timings.json` from recent Linux x64 guide e2e legs.
  *
- * `run-guide-scenarios.ts --smoke-e2e --shard=<i>/<n>` balances its legs from this file.
- * Each `guide-e2e-linux-x64-runner` job log carries Bun's per-test durations under a
+ * `run-guide-scenarios.ts` balances its `--smoke-e2e` and `--e2e` shards from this file.
+ * Each job log in GUIDE_E2E_JOBS carries Bun's per-test durations under a
  * `##[group]<file>:` header; every scenario file gets the median of its recorded runs.
  *
  * Usage: bun run scripts/update-guide-e2e-timings.ts [--runs=<n>]
  */
 import { resolve } from "node:path";
 import { Schema } from "effect";
-import { collectSmokeE2eFiles } from "./test-reporters/run-guide-scenarios.ts";
+import { collectE2eFiles } from "./test-reporters/run-guide-scenarios.ts";
 import { GUIDE_E2E_TIMINGS_FILE, parseTestTimings } from "./test-timing-data.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
-const GUIDE_E2E_JOB = "guide-e2e-linux-x64-runner";
+// CI times the @smoke scenarios many times a day; only nightly runs the rest.
+const GUIDE_E2E_JOBS = [
+  { workflow: "ci.yml", namePrefix: "guide-e2e-linux-x64-runner" },
+  { workflow: "nightly.yml", namePrefix: "guide-e2e (linux-x64," },
+] as const;
 const DEFAULT_RUNS = 30;
 
 const LOG_LINE =
@@ -99,12 +103,15 @@ const skipUnavailable = async <A>(fetch: () => Promise<A>, fallback: A): Promise
   }
 };
 
-const collectJobLogs = async (runs: number): Promise<readonly ReadonlyMap<string, number>[]> => {
+const collectJobLogs = async (
+  { workflow, namePrefix }: (typeof GUIDE_E2E_JOBS)[number],
+  runs: number,
+): Promise<readonly ReadonlyMap<string, number>[]> => {
   const listed = await gh([
     "run",
     "list",
     "--workflow",
-    "ci.yml",
+    workflow,
     "--status",
     "completed",
     "--limit",
@@ -122,7 +129,7 @@ const collectJobLogs = async (runs: number): Promise<readonly ReadonlyMap<string
             "--paginate",
             `repos/{owner}/{repo}/actions/runs/${databaseId}/jobs?filter=all&per_page=100`,
             "--jq",
-            `.jobs[] | select(.name | startswith("${GUIDE_E2E_JOB}")) | .id`,
+            `.jobs[] | select(.name | startswith("${namePrefix}")) | .id`,
           ])
         )
           .split("\n")
@@ -150,8 +157,9 @@ if (import.meta.main) {
   const previous = (await Bun.file(path).exists())
     ? parseTestTimings(await Bun.file(path).json(), GUIDE_E2E_TIMINGS_FILE)
     : new Map<string, number>();
-  const jobs = await collectJobLogs(runs);
-  const timings = medianTimings(jobs, await collectSmokeE2eFiles(REPO_ROOT), previous);
+  const jobs: ReadonlyMap<string, number>[] = [];
+  for (const source of GUIDE_E2E_JOBS) jobs.push(...(await collectJobLogs(source, runs)));
+  const timings = medianTimings(jobs, await collectE2eFiles(REPO_ROOT), previous);
   console.error(`[update-guide-e2e-timings] ${jobs.length} job logs -> ${timings.size} scenarios`);
   await Bun.write(path, `${JSON.stringify({ version: 1, files: Object.fromEntries(timings) }, null, 2)}\n`);
 }

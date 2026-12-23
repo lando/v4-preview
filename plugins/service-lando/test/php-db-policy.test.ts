@@ -32,7 +32,7 @@ const apply = (services: readonly PhpDraft[]) =>
     config: {},
     select: () => undefined,
     addClonedService: () => undefined,
-    forEachSelected: (mutate) => {
+    forEachMutable: (mutate) => {
       for (const service of services) {
         const { ctx } = recordFeatureContext({
           serviceType: "test",

@@ -86,6 +86,10 @@ export const intendedRootEnvVariables = (env: TestEnv): readonly string[] => {
   return suppliedRootEnvVariables(intended);
 };
 
+/** The temp directory a test child with this environment uses. */
+export const testTempDirectory = (env: TestEnv): string =>
+  (process.platform === "win32" ? env.TEMP || env.TMP : env.TMPDIR || env.TMP || env.TEMP) || tmpdir();
+
 /**
  * Fills unset or default-located Lando roots and isolates Git config under one
  * `lando-test-roots-*` tree. Ownership is the returned path only; never remove a path read from env.
@@ -96,11 +100,7 @@ const allocateIsolatedTestRoots = (env: Record<string, string | undefined>): str
   const unsetKeys = rootEnvKeys.filter((key) =>
     key === "LANDO_SHELL_PROFILE" ? env[key] === undefined : !supplied.includes(key),
   );
-  const base =
-    process.platform === "win32"
-      ? env.TEMP || env.TMP || tmpdir()
-      : env.TMPDIR || env.TMP || env.TEMP || tmpdir();
-  const lexical = resolve(base);
+  const lexical = resolve(testTempDirectory(env));
   let conflict = inheritedFixtureInput(lexical);
   let root: string | undefined;
   if (!conflict) {

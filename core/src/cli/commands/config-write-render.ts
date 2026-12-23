@@ -42,7 +42,7 @@ export interface ConfigWriteRenderInput {
 }
 
 /**
- * A no-op (`changed: false`) ends with `(no change)` whether or not it was a dry run, since nothing would
+ * A plain no-op (`changed: false`) ends with `(no change)` whether or not it was a dry run, since nothing would
  * be written either way, and never claims validity: a repair-tolerant write can leave pre-existing issues
  * elsewhere in the file.
  */
@@ -84,7 +84,6 @@ export const presentConfigWriteResult = (input: ConfigWriteRenderInput): UiDocum
           title: noChange ? "Config unchanged" : dryRun ? "Config set (dry run)" : "Config updated",
           tone: noChange ? "info" : "ok",
           ...(!dryRun ? { variant: "compact" as const } : {}),
-          ...(noChange ? { subtitle: "no change" } : {}),
           ...(dryRunCallout !== undefined && !noChange ? { callout: dryRunCallout } : {}),
           diff,
           kv: [{ label: "File", value: file }],
@@ -130,7 +129,6 @@ export const presentConfigWriteResult = (input: ConfigWriteRenderInput): UiDocum
           title: noChange ? "No edits made" : dryRun ? "Config edit (dry run)" : "Config saved",
           tone: noChange ? "info" : "ok",
           ...(!dryRun ? { variant: "compact" as const } : {}),
-          ...(noChange ? { subtitle: "no change" } : {}),
           ...(dryRunCallout !== undefined && !noChange ? { callout: dryRunCallout } : {}),
           kv: [
             { label: "File", value: file },

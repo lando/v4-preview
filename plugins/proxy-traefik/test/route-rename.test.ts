@@ -54,14 +54,14 @@ test("#2062 rename waits until old-slug routers under the same owner disappear",
         services: { ...stale.services, ...current.services },
         middlewares: { ...stale.middlewares, ...current.middlewares },
       };
-      expect(acceptsAllRoutes(mixed, newOwner, newRoutes)).toBe(false);
+      expect(acceptsAllRoutes(mixed, newOwner, newRoutes, [], 38_443)).toBe(false);
       fixture.runtime.setGraph(mixed);
       yield* TestClock.adjust(250);
       expect(yield* fixture.service.readAppliedRoutes(newOwner)).toEqual(oldRoutes);
       fixture.runtime.setGraph(current);
       yield* TestClock.adjust(250);
       expect((yield* Fiber.join(fiber)).app).toBe(newOwner.id);
-      expect(acceptsAllRoutes(current, newOwner, newRoutes)).toBe(true);
+      expect(acceptsAllRoutes(current, newOwner, newRoutes, [], 38_443)).toBe(true);
     }).pipe(Effect.provide(TestClock.layer())),
   );
 });

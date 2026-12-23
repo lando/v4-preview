@@ -20,6 +20,15 @@ export const authoredEntries = (value: unknown): readonly [string | number, unkn
 
 type NamedLiteral = { readonly path: ValidationIssuePath; readonly name: string; readonly value: string };
 
+export function* authoredStrings(
+  node: unknown,
+  path: ValidationIssuePath = [],
+): Generator<{ readonly path: ValidationIssuePath; readonly value: string }> {
+  const value = unwrapAuthoredValue(node);
+  if (typeof value === "string") yield { path, value };
+  else for (const [key, child] of authoredEntries(value)) yield* authoredStrings(child, [...path, key]);
+}
+
 export function* authoredNamedLiterals(
   node: unknown,
   matches: (path: ValidationIssuePath) => boolean,

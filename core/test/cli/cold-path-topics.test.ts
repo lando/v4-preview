@@ -1,12 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
-import {
-  isHelpTopic,
-  renderColdAllHelp,
-  renderColdRootHelp,
-  renderColdTopicHelp,
-} from "../../src/cli/cold-help.ts";
+import { allHelpPage, isHelpTopic, rootHelpPage, topicHelpPage } from "../../src/cli/cold-help.ts";
 import { COMMAND_TOPICS } from "../../src/cli/command-topics.ts";
+import { type HelpPage, renderHelpPage } from "../../src/cli/help-page.ts";
+
+const render = (page: HelpPage, styled = false) => renderHelpPage(page, { styled });
+const renderTopic = (topic: string) => {
+  if (!isHelpTopic(topic)) throw new Error(`${topic} is not a help topic`);
+  return render(topicHelpPage(topic));
+};
 
 const coreRoot = resolve(import.meta.dirname, "../..");
 const expectedTopics = {
@@ -59,7 +61,7 @@ describe("cold-path command topics", () => {
 
   test("root help renders MORE pointers instead of a TOPICS dump", () => {
     // Given / When
-    const help = renderColdRootHelp(undefined, { style: false });
+    const help = render(rootHelpPage());
 
     // Then
     expect(help).toContain("MORE");
@@ -101,9 +103,9 @@ describe("cold-path topic and all help", () => {
     expect(isHelpTopic("nope")).toBe(false);
   });
 
-  test("renderColdTopicHelp lists non-common app commands and omits COMMON start", () => {
+  test("topic help lists non-common app commands and omits COMMON start", () => {
     // Given / When
-    const help = renderColdTopicHelp("app", { style: false });
+    const help = renderTopic("app");
 
     // Then
     expect(help).toContain("config");
@@ -111,9 +113,9 @@ describe("cold-path topic and all help", () => {
     expect(help).not.toContain("meta:events:follow");
   });
 
-  test("renderColdTopicHelp puts authoring plugin commands under AUTHORING and omits deferred login", () => {
+  test("topic help puts authoring plugin commands under AUTHORING and omits deferred login", () => {
     // Given / When
-    const help = renderColdTopicHelp("plugin", { style: false });
+    const help = renderTopic("plugin");
 
     // Then
     expect(help).toContain("plugin:add");
@@ -129,7 +131,7 @@ describe("cold-path topic and all help", () => {
   ] as const)("the top-level alias namespace %s is a topic listing its commands", (topic, commands) => {
     // Given a namespace formed only by top-level aliases of built-in commands
     // When its topic help renders
-    const help = renderColdTopicHelp(topic, { style: false });
+    const help = renderTopic(topic);
 
     // Then it is a topic whose rows are exactly those commands
     expect(isHelpTopic(topic)).toBe(true);
@@ -141,17 +143,9 @@ describe("cold-path topic and all help", () => {
     );
   });
 
-  test("renderColdTopicHelp returns empty for an unknown topic", () => {
+  test("all help includes deferred built-ins and omits a TOPICS dump", () => {
     // Given / When
-    const help = renderColdTopicHelp("nope", { style: false });
-
-    // Then
-    expect(help).toBe("");
-  });
-
-  test("renderColdAllHelp includes deferred built-ins and omits a TOPICS dump", () => {
-    // Given / When
-    const help = renderColdAllHelp({ style: false });
+    const help = render(allHelpPage());
 
     // Then
     expect(help).toContain("events:follow");
@@ -161,12 +155,14 @@ describe("cold-path topic and all help", () => {
 
   test("forced style wraps headers in SGR and style false stays plain", () => {
     // Given / When
-    const styled = renderColdRootHelp(undefined, { style: true });
-    const plain = renderColdRootHelp(undefined, { style: false });
+    const styled = render(rootHelpPage(), true);
+    const plain = render(rootHelpPage());
 
     // Then
-    expect(styled).toContain("\x1b[");
-    expect(styled).toContain("COMMON");
+    expect(styled).toContain("\x1b[2mCOMMON\x1b[0m");
+    expect(styled).toContain("\x1b[36mstart");
+    expect(styled).toContain("\x1b[0m    Start the current Lando app. \x1b[2m(app:start)\x1b[0m");
+    expect(Bun.stripANSI(styled)).toBe(plain);
     expect(plain).not.toContain("\x1b[");
     expect(plain).toContain("COMMON");
   });

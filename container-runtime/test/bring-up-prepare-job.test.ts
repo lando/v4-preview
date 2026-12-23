@@ -14,6 +14,7 @@ import {
 import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Option, Schema, Stream } from "effect";
 import type { EngineHttpRequest, PodmanApiClient } from "../src/engine-api.ts";
+import { dependencyGateRemediation } from "../src/podman/bring-up.ts";
 import { ownedNetworkInspection } from "./network-inspection-fixture.ts";
 import { installSupervisedExecFixture } from "./support/exec-supervision.ts";
 import { type BringUpOptions, bringUp, commonContainerLabels } from "./support/service-creation.ts";
@@ -342,4 +343,27 @@ describe("build.prepare job bring-up", () => {
       remediation: expect.stringContaining("lando logs -s web-prepare"),
     });
   });
+});
+
+test.each([
+  { kind: "user", id: "prepare-app", extensions: {}, logs: "lando logs", retry: "run `lando start` again" },
+  {
+    kind: "global",
+    id: "global",
+    extensions: {},
+    logs: "lando global:logs",
+    retry: "run `lando global:start` again",
+  },
+  {
+    kind: "scratch",
+    id: "scratch-demo",
+    extensions: { "@lando/core/scratch": { id: "scratch-demo" } },
+    logs: "lando scratch:logs scratch-demo",
+    retry: "retry the scratch command",
+  },
+])("a failed prepare job names the commands of a $kind app", ({ id, extensions, logs, retry }) => {
+  const plan = { ...preparedApp("exit 7"), id: AppId.make(id), extensions };
+  expect(dependencyGateRemediation(plan, job)).toBe(
+    `Run \`${logs} -s web-prepare\` to see which services.web.build.prepare step failed, fix it, then ${retry}.`,
+  );
 });
