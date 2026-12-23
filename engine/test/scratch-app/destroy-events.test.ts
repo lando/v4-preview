@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { access, lstat, mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { makeLandoPaths, privateMountsOwnerDir, privateMountsServiceDir } from "@lando/paths";
+import { makeLandoPaths, privateMountsContainerDir, privateMountsOwnerDir } from "@lando/paths";
 import {
   AbsolutePath,
   AppId,
@@ -324,7 +324,7 @@ test("explicit scratch destroy and scratch gc remove the scratch app's private m
   await withDestroyFixture({}, async (f) => {
     const userDataRoot = makeLandoPaths().roots.userDataRoot;
     const ownerKey = planAppIdentity(f.plan).ownerKey;
-    const copy = join(privateMountsServiceDir(userDataRoot, ownerKey, "lando", "web"), "copy-a");
+    const copy = join(privateMountsContainerDir(userDataRoot, ownerKey, "lando", "web"), "copy-a");
     await Bun.write(copy, "scratch-secret");
     await runDestroy(f);
     expect(existsSync(privateMountsOwnerDir(userDataRoot, ownerKey))).toBe(false);
@@ -333,7 +333,7 @@ test("explicit scratch destroy and scratch gc remove the scratch app's private m
   await withDestroyFixture({}, async (f) => {
     const userDataRoot = makeLandoPaths().roots.userDataRoot;
     const ownerKey = planAppIdentity(f.plan).ownerKey;
-    const copy = join(privateMountsServiceDir(userDataRoot, ownerKey, "lando", "web"), "copy-b");
+    const copy = join(privateMountsContainerDir(userDataRoot, ownerKey, "lando", "web"), "copy-b");
     await Bun.write(copy, "gc-scratch-secret");
     await Effect.runPromise(
       Effect.flatMap(ScratchAppService, (s) => s.gc({ prune: true })).pipe(Effect.provide(f.layer)),

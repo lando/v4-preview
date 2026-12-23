@@ -62,12 +62,12 @@ export { isPathWithin } from "./containment.ts";
 export { expandHostHomePath, normalizeHostPlatform, resolveHostHome } from "./paths-platform.ts";
 export {
   PRIVATE_MOUNTS_DIR_NAME,
-  privateMountServiceSegment,
+  privateMountContainerSegment,
+  privateMountsContainerDir,
   privateMountsDir,
   privateMountsEphemeralDir,
   privateMountsOwnerDir,
   privateMountsProviderDir,
-  privateMountsServiceDir,
 } from "./private-mounts.ts";
 export { sameRealpath } from "./realpath-equivalence.ts";
 

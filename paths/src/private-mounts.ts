@@ -6,18 +6,18 @@ export const PRIVATE_MOUNTS_DIR_NAME = "private-mounts";
 const sha256Hex = (value: string): string => createHash("sha256").update(value).digest("hex");
 
 /**
- * Case-insensitive-safe, Windows-reserved-name-safe directory segment for one service.
+ * Case-insensitive-safe, Windows-reserved-name-safe directory segment for one service container.
  * Bounded to 33 characters so the full copy path stays within Windows' legacy MAX_PATH limit.
  */
-export const privateMountServiceSegment = (serviceName: string): string => {
-  const readable = serviceName
+export const privateMountContainerSegment = (containerName: string): string => {
+  const readable = containerName
     .toLowerCase()
     .replaceAll(/[^a-z0-9_-]/g, "-")
     .slice(0, 16);
-  return `${readable}-${sha256Hex(serviceName).slice(0, 16)}`;
+  return `${readable}-${sha256Hex(containerName).slice(0, 16)}`;
 };
 
-/** Root directory holding per-app, per-provider, per-service private file-mount copies. */
+/** Root directory holding per-app, per-provider, per-container private file-mount copies. */
 export const privateMountsDir = (userDataRoot: string, platform = normalizeHostPlatform()): string =>
   joinFor(platform)(userDataRoot, PRIVATE_MOUNTS_DIR_NAME);
 
@@ -36,12 +36,12 @@ export const privateMountsProviderDir = (
   platform = normalizeHostPlatform(),
 ): string => joinFor(platform)(userDataRoot, PRIVATE_MOUNTS_DIR_NAME, ownerKey, providerId);
 
-/** One service's private file-mount copies under an owner and provider. */
-export const privateMountsServiceDir = (
+/** The private file-mount copies one service container binds, under an owner and provider. */
+export const privateMountsContainerDir = (
   userDataRoot: string,
   ownerKey: string,
   providerId: string,
-  serviceName: string,
+  containerName: string,
   platform = normalizeHostPlatform(),
 ): string =>
   joinFor(platform)(
@@ -49,10 +49,10 @@ export const privateMountsServiceDir = (
     PRIVATE_MOUNTS_DIR_NAME,
     ownerKey,
     providerId,
-    privateMountServiceSegment(serviceName),
+    privateMountContainerSegment(containerName),
   );
 
-/** Scoped directory for one ephemeral service run under an owner and provider; never collides with service segments. */
+/** Scoped directory for one ephemeral service run under an owner and provider; never collides with container segments. */
 export const privateMountsEphemeralDir = (
   userDataRoot: string,
   ownerKey: string,

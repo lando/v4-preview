@@ -45,8 +45,7 @@ import { identityTarget } from "./data-identity-support.ts";
 import { makeHarness, plan } from "./start-progress-topology-support.ts";
 
 const providerId = ProviderId.make("lando");
-const at = (name: string): AppliedAppPlan => {
-  const root = AbsolutePath.make(`/missing/apps-gc-${name}`);
+const at = (name: string, root = AbsolutePath.make(`/missing/apps-gc-${name}`)): AppliedAppPlan => {
   const recordedBase = appliedPlanRecord(plan);
   return makeAppliedAppPlanFixture({
     ...recordedBase,
@@ -64,7 +63,7 @@ const at = (name: string): AppliedAppPlan => {
 const fixture = (names: readonly string[] = ["one", "two"], retainData = false, foreign = false) => {
   const harness = makeHarness();
   const paths = makeLandoPaths({ userDataRoot: harness.userDataRoot });
-  let plans = names.map(at);
+  let plans = names.map((name) => at(name));
   let listed = [providerId];
   const destroyed: string[] = [];
   const fail = new Set<string>();
@@ -205,8 +204,8 @@ const fixture = (names: readonly string[] = ["one", "two"], retainData = false, 
     interrupt,
     launches: () => launches,
     imageSweeps: () => imageSweeps,
-    add: (name: string) => {
-      plans.push(at(name));
+    add: (name: string, root?: AbsolutePath) => {
+      plans.push(at(name, root));
     },
     changePlan: () => {
       plans = plans.map((plan) => ({ ...plan, name: "changed after confirmation" }));
@@ -791,6 +790,40 @@ test("a provider-scoped prune retires the relay of the applied app it removes", 
   expect(pruned.roots).toMatchObject([{ root, outcome: "destroyed" }]);
   expect(await Bun.file(record).exists()).toBe(false);
 });
+
+test.each(["applied", "owned"] as const)(
+  "a provider-scoped destroy of an %s app keeps the host proxy that serves it on another provider",
+  async (evidence) => {
+    const f = fixture([]);
+    const root = AbsolutePath.make(await mkdtemp(join(f.paths.roots.userDataRoot, "app-")));
+    const id = AppId.make("moved");
+    if (evidence === "applied") f.add(id, root);
+    else
+      f.ownership.push({
+        appRoot: root,
+        ownerKey: appIdentityKey("owner", root),
+        providerId,
+        appIds: [id],
+        members: [{ kind: "container", nativeName: "moved-web", appId: id }],
+      });
+    await writeFile(join(root, ".lando.yml"), "name: moved\n");
+    const relay = f.paths.agentRelayRunDir("ssh", id, root);
+    const host = f.paths.hostProxyRunDir(id, root);
+    for (const [directory, record] of [
+      [relay, relayWorkerRecord(root, id, relay)],
+      [host, { ...hostWorkerRecord(root), appId: id, providerId: "docker" }],
+    ] as const) {
+      await mkdir(directory, { recursive: true, mode: 0o700 });
+      await writeFile(join(directory, "worker.json"), JSON.stringify(record), { mode: 0o600 });
+    }
+    const result = await Effect.runPromise(
+      withResolvedCwd(root, destroyApp({ providerId, yes: true })).pipe(Effect.provide(f.layer)),
+    );
+    expect(result.outcome).toBe("destroyed");
+    expect(await Bun.file(join(relay, "worker.json")).exists()).toBe(false);
+    expect(await Bun.file(join(host, "worker.json")).exists()).toBe(true);
+  },
+);
 
 test("a repeated provider-scoped destroy retires the relay an earlier one left behind", async () => {
   const f = fixture([]);

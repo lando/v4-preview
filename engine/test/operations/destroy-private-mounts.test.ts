@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { privateMountsDir, privateMountsOwnerDir, privateMountsServiceDir } from "@lando/paths";
+import { privateMountsContainerDir, privateMountsDir, privateMountsOwnerDir } from "@lando/paths";
 import { ProviderId, appIdentityKey } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { destroyApp, destroyAppAtRoot } from "../../src/operations/destroy.ts";
@@ -29,9 +29,12 @@ describe("private-mount cleanup on destroy and stop", () => {
     const harness = makeHarness();
     folders.push(harness.userDataRoot);
     const ownerKey = appIdentityKey("owner", plan.root);
-    const landoCopy = join(privateMountsServiceDir(harness.userDataRoot, ownerKey, "lando", "web"), "copy-a");
+    const landoCopy = join(
+      privateMountsContainerDir(harness.userDataRoot, ownerKey, "lando", "web"),
+      "copy-a",
+    );
     const dockerCopy = join(
-      privateMountsServiceDir(harness.userDataRoot, ownerKey, "docker", "web"),
+      privateMountsContainerDir(harness.userDataRoot, ownerKey, "docker", "web"),
       "copy-b",
     );
     await Bun.write(landoCopy, "secret-a");
@@ -48,7 +51,7 @@ describe("private-mount cleanup on destroy and stop", () => {
     const harness = makeHarness();
     folders.push(harness.userDataRoot);
     const ownerKey = appIdentityKey("owner", plan.root);
-    const copy = join(privateMountsServiceDir(harness.userDataRoot, ownerKey, "lando", "web"), "copy-a");
+    const copy = join(privateMountsContainerDir(harness.userDataRoot, ownerKey, "lando", "web"), "copy-a");
     await Bun.write(copy, "kept-on-stop");
 
     await Effect.runPromise(stopAppForTarget({}, target).pipe(Effect.provide(harness.layer)));
@@ -59,9 +62,12 @@ describe("private-mount cleanup on destroy and stop", () => {
     const harness = makeHarness();
     folders.push(harness.userDataRoot);
     const ownerKey = appIdentityKey("owner", plan.root);
-    const landoCopy = join(privateMountsServiceDir(harness.userDataRoot, ownerKey, "lando", "web"), "copy-a");
+    const landoCopy = join(
+      privateMountsContainerDir(harness.userDataRoot, ownerKey, "lando", "web"),
+      "copy-a",
+    );
     const dockerCopy = join(
-      privateMountsServiceDir(harness.userDataRoot, ownerKey, "docker", "web"),
+      privateMountsContainerDir(harness.userDataRoot, ownerKey, "docker", "web"),
       "copy-b",
     );
     await Bun.write(landoCopy, "lando-secret");
@@ -82,11 +88,32 @@ describe("private-mount cleanup on destroy and stop", () => {
     folders.push(harness.userDataRoot, temp);
     const missingRoot = join(temp, "deleted-app");
     const ownerKey = appIdentityKey("owner", missingRoot);
-    const copy = join(privateMountsServiceDir(harness.userDataRoot, ownerKey, "lando", "web"), "copy-a");
+    const copy = join(privateMountsContainerDir(harness.userDataRoot, ownerKey, "lando", "web"), "copy-a");
     await Bun.write(copy, "missing-root-secret");
 
     await Effect.runPromise(destroyAppAtRoot(missingRoot, { yes: true }).pipe(Effect.provide(harness.layer)));
     expect(existsSync(privateMountsOwnerDir(harness.userDataRoot, ownerKey))).toBe(false);
+  });
+
+  test("destroy keeps the private mounts while a container was left in place", async () => {
+    const harness = makeHarness({
+      bringDownOutcome: {
+        kind: "removed",
+        containers: [],
+        volumesRemoved: { data: 0, cache: 0 },
+        skipped: [{ appId: plan.id, resource: "test-destroy-web-1", reason: "unreadable applied state" }],
+      },
+    });
+    folders.push(harness.userDataRoot);
+    const ownerKey = appIdentityKey("owner", plan.root);
+    const copy = join(privateMountsContainerDir(harness.userDataRoot, ownerKey, "lando", "web"), "copy-a");
+    await Bun.write(copy, "still-bound");
+
+    const result = await Effect.runPromise(
+      destroyApp({ yes: true }, target).pipe(Effect.provide(harness.layer)),
+    );
+    expect(result.skipped).toHaveLength(1);
+    expect(existsSync(copy)).toBe(true);
   });
 
   test("a removal failure warns with LANDO_PRIVATE_MOUNTS_NOT_REMOVED and destroy still succeeds", async () => {

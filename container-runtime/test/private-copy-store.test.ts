@@ -3,12 +3,16 @@ import { existsSync } from "node:fs";
 import { chmod, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { privateMountServiceSegment, privateMountsEphemeralDir, privateMountsServiceDir } from "@lando/paths";
+import {
+  privateMountContainerSegment,
+  privateMountsContainerDir,
+  privateMountsEphemeralDir,
+} from "@lando/paths";
 import { appIdentityKey } from "@lando/sdk/schema";
 import {
   type PrivateCopyFs,
   nodePrivateCopyFs,
-  pruneServicePrivateCopies,
+  pruneContainerPrivateCopies,
   publishPrivateCopy,
 } from "../src/private-copy-store.ts";
 
@@ -206,13 +210,13 @@ describe("private copy publication", () => {
       mode: 0o444,
     });
     await writeFile(join(f.dir, ".stale.12345678"), "partial");
-    await pruneServicePrivateCopies(f.dir, new Set([second.key]));
+    await pruneContainerPrivateCopies(f.dir, new Set([second.key]));
     expect(await readdir(f.dir)).toEqual([second.key]);
     expect(existsSync(first.source)).toBe(false);
     expect(existsSync(second.source)).toBe(true);
     // Pruning failure never throws.
     await expect(
-      pruneServicePrivateCopies(f.dir, new Set(), {
+      pruneContainerPrivateCopies(f.dir, new Set(), {
         readdir: async () => {
           throw Object.assign(new Error("denied"), { code: "EACCES" });
         },
@@ -224,12 +228,12 @@ describe("private copy publication", () => {
 
   test("layout separates case-variant services and bounds paths within Windows MAX_PATH", () => {
     const ownerKey = appIdentityKey("owner", "C:\\Users\\developer\\projects\\very-long-app-name");
-    const lower = privateMountServiceSegment("web");
-    const upper = privateMountServiceSegment("WEB");
+    const lower = privateMountContainerSegment("web");
+    const upper = privateMountContainerSegment("WEB");
     expect(lower.toLowerCase()).not.toBe(upper.toLowerCase());
-    expect(privateMountServiceSegment("aux")).not.toBe("aux");
+    expect(privateMountContainerSegment("aux")).not.toBe("aux");
     const winDataRoot = "C:\\Users\\Administrator\\AppData\\Roaming\\lando";
-    const serviceDir = privateMountsServiceDir(
+    const serviceDir = privateMountsContainerDir(
       winDataRoot,
       ownerKey,
       "podman",

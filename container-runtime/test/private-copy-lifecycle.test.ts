@@ -4,10 +4,10 @@ import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  privateMountsContainerDir,
   privateMountsDir,
   privateMountsOwnerDir,
   privateMountsProviderDir,
-  privateMountsServiceDir,
 } from "@lando/paths";
 import {
   AbsolutePath,
@@ -21,6 +21,7 @@ import {
 } from "@lando/sdk/schema";
 import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Exit, Scope } from "effect";
+import { serviceContainerName } from "../src/container-name.ts";
 import type { EngineHttpRequest, EngineHttpResponse, PodmanApiClient } from "../src/engine-api.ts";
 import { prepareEphemeralServiceRun } from "../src/podman/bring-up.ts";
 import { fixtureHelperOptions } from "./support/exec-supervision.ts";
@@ -176,11 +177,11 @@ describe("private copy bringUp and ephemeral lifecycle", () => {
     const api = makeFakeApi();
     const mount = fileModeBind(f.configFile);
     const plan = planFor("demo", f.appRoot, [serviceWith("web", [mount])]);
-    const serviceDir = privateMountsServiceDir(
+    const serviceDir = privateMountsContainerDir(
       f.userDataRoot,
       planAppIdentity(plan).ownerKey,
       "podman",
-      "web",
+      serviceContainerName(plan, "web"),
     );
 
     await Effect.runPromise(bringUp(plan, { api, ctx, userDataRoot: f.userDataRoot }));
@@ -199,11 +200,11 @@ describe("private copy bringUp and ephemeral lifecycle", () => {
     await using f = await fixture();
     const mount = fileModeBind(f.configFile);
     const plan = planFor("demo", f.appRoot, [serviceWith("web", [mount])]);
-    const serviceDir = privateMountsServiceDir(
+    const serviceDir = privateMountsContainerDir(
       f.userDataRoot,
       planAppIdentity(plan).ownerKey,
       "podman",
-      "web",
+      serviceContainerName(plan, "web"),
     );
 
     await Effect.runPromise(bringUp(plan, { api: makeFakeApi(), ctx, userDataRoot: f.userDataRoot }));
@@ -223,11 +224,11 @@ describe("private copy bringUp and ephemeral lifecycle", () => {
   test("an apply cancelled while its service starts keeps the old copy", async () => {
     await using f = await fixture();
     const plan = planFor("demo", f.appRoot, [serviceWith("web", [fileModeBind(f.configFile)])]);
-    const serviceDir = privateMountsServiceDir(
+    const serviceDir = privateMountsContainerDir(
       f.userDataRoot,
       planAppIdentity(plan).ownerKey,
       "podman",
-      "web",
+      serviceContainerName(plan, "web"),
     );
     const cancel = new AbortController();
     let cancelOnStart = false;
@@ -257,8 +258,18 @@ describe("private copy bringUp and ephemeral lifecycle", () => {
     const worker = serviceWith("worker", [mount]);
     const fullPlan = planFor("demo", f.appRoot, [web, worker]);
     const ownerKey = planAppIdentity(fullPlan).ownerKey;
-    const webDir = privateMountsServiceDir(f.userDataRoot, ownerKey, "podman", "web");
-    const workerDir = privateMountsServiceDir(f.userDataRoot, ownerKey, "podman", "worker");
+    const webDir = privateMountsContainerDir(
+      f.userDataRoot,
+      ownerKey,
+      "podman",
+      serviceContainerName(fullPlan, "web"),
+    );
+    const workerDir = privateMountsContainerDir(
+      f.userDataRoot,
+      ownerKey,
+      "podman",
+      serviceContainerName(fullPlan, "worker"),
+    );
 
     await Effect.runPromise(bringUp(fullPlan, { api, ctx, userDataRoot: f.userDataRoot }));
     const [workerV1 = ""] = await readdir(workerDir);
@@ -289,7 +300,12 @@ describe("private copy bringUp and ephemeral lifecycle", () => {
     const planA = planFor("app-a", f.appRoot, [serviceWith("web", [inlineMount])]);
     const planB = planFor("app-b", appBRoot, [serviceWith("web", [inlineMount])]);
     const ownerA = privateMountsOwnerDir(f.userDataRoot, planAppIdentity(planA).ownerKey);
-    const dirB = privateMountsServiceDir(f.userDataRoot, planAppIdentity(planB).ownerKey, "podman", "web");
+    const dirB = privateMountsContainerDir(
+      f.userDataRoot,
+      planAppIdentity(planB).ownerKey,
+      "podman",
+      serviceContainerName(planB, "web"),
+    );
 
     await Effect.runPromise(bringUp(planA, { api: makeFakeApi(), ctx, userDataRoot: f.userDataRoot }));
     await Effect.runPromise(bringUp(planB, { api: makeFakeApi(), ctx, userDataRoot: f.userDataRoot }));
@@ -298,6 +314,29 @@ describe("private copy bringUp and ephemeral lifecycle", () => {
     const entriesB = await readdir(dirB);
     expect(entriesB).toHaveLength(1);
     expect(await Bun.file(join(dirB, entriesB[0] ?? "")).text()).toBe("memory_limit = 512M\n");
+  });
+
+  test("a renamed app keeps the copies its old containers still bind", async () => {
+    await using f = await fixture();
+    const api = makeFakeApi();
+    const web = serviceWith("web", [fileModeBind(f.configFile)]);
+    const before = planFor("demo", f.appRoot, [web]);
+    const directory = (plan: AppPlan) =>
+      privateMountsContainerDir(
+        f.userDataRoot,
+        planAppIdentity(plan).ownerKey,
+        "podman",
+        serviceContainerName(plan, "web"),
+      );
+    await Effect.runPromise(bringUp(before, { api, ctx, userDataRoot: f.userDataRoot }));
+    const bound = await readdir(directory(before));
+    expect(bound).toHaveLength(1);
+
+    await writeFile(f.configFile, "v2\n");
+    const renamed = planFor("renamed", f.appRoot, [web]);
+    await Effect.runPromise(bringUp(renamed, { api, ctx, userDataRoot: f.userDataRoot }));
+    expect(await readdir(directory(before))).toEqual(bound);
+    expect(await readdir(directory(renamed))).toHaveLength(1);
   });
 
   test("a service that drops its only private file loses the copy on its next start", async () => {
@@ -314,16 +353,27 @@ describe("private copy bringUp and ephemeral lifecycle", () => {
         },
       ]),
     ]);
-    const webDir = privateMountsServiceDir(f.userDataRoot, planAppIdentity(plan).ownerKey, "podman", "web");
+    const webDir = privateMountsContainerDir(
+      f.userDataRoot,
+      planAppIdentity(plan).ownerKey,
+      "podman",
+      serviceContainerName(plan, "web"),
+    );
     await Effect.runPromise(bringUp(plan, { api, ctx, userDataRoot: f.userDataRoot }));
     expect(await readdir(webDir)).toHaveLength(1);
 
     const without = planFor("demo", f.appRoot, [serviceWith("web", [])]);
-    await Effect.runPromise(bringUp(without, { api, ctx, userDataRoot: f.userDataRoot }));
+    // The failed attempt already removed the container that used the copy.
+    const failed = await Effect.runPromiseExit(
+      bringUp(without, { api: makeFakeApi({ failCreate: true }), ctx, userDataRoot: f.userDataRoot }),
+    );
+    expect(Exit.isFailure(failed)).toBe(true);
+    expect(await readdir(webDir)).toHaveLength(1);
+    await Effect.runPromise(bringUp(without, { api: makeFakeApi(), ctx, userDataRoot: f.userDataRoot }));
     expect(await readdir(webDir)).toEqual([]);
   });
 
-  test("an app without private copies does no filesystem work in private-mounts", async () => {
+  test("an app without private copies creates no private-mounts directory", async () => {
     await using f = await fixture();
     const plan = planFor("plain", f.appRoot, [serviceWith("web", [])]);
     await Effect.runPromise(bringUp(plan, { api: makeFakeApi(), ctx, userDataRoot: f.userDataRoot }));
@@ -353,8 +403,18 @@ describe("private copy bringUp and ephemeral lifecycle", () => {
     ]);
     const ownerKey = planAppIdentity(plan).ownerKey;
     const providerDir = privateMountsProviderDir(f.userDataRoot, ownerKey, "podman");
-    const webDir = privateMountsServiceDir(f.userDataRoot, ownerKey, "podman", "web");
-    const workerDir = privateMountsServiceDir(f.userDataRoot, ownerKey, "podman", "worker");
+    const webDir = privateMountsContainerDir(
+      f.userDataRoot,
+      ownerKey,
+      "podman",
+      serviceContainerName(plan, "web"),
+    );
+    const workerDir = privateMountsContainerDir(
+      f.userDataRoot,
+      ownerKey,
+      "podman",
+      serviceContainerName(plan, "worker"),
+    );
 
     const scope = await Effect.runPromise(Scope.make());
     await Effect.runPromise(

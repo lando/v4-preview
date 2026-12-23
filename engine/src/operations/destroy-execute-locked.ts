@@ -347,13 +347,15 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
         hasProvider && targetWorkers.length > 0 ? undefined : tree,
       );
       changed ||= workersRetired;
-      // Reached only when every removal step succeeded; a failed teardown keeps host-side records.
-      const ownerKey =
-        target === undefined ? appIdentityKey("owner", plan.root) : routeOwnerFromPlan(target.plan).ownerKey;
-      yield* retireAppRecords(
-        ownerKey,
-        scopedProvider === undefined ? { kind: "app" } : { kind: "provider", providerId: scopedProvider },
-      );
+      // A failed teardown never gets here, and one that left a resource in place keeps the records
+      // its container may still use.
+      if (skipped.length === 0)
+        yield* retireAppRecords(
+          target === undefined
+            ? appIdentityKey("owner", plan.root)
+            : routeOwnerFromPlan(target.plan).ownerKey,
+          scopedProvider === undefined ? { kind: "app" } : { kind: "provider", providerId: scopedProvider },
+        );
       // The volume receipt counts removals, not proof that no owned volumes remain.
       if (ownsUserData) {
         const identityCleared = yield* clearAppDataIdentityWhenComplete({

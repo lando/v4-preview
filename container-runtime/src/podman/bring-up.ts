@@ -374,8 +374,6 @@ interface BringUpDeps {
   readonly remediation: string;
   readonly creationEnvironments: Map<string, Readonly<Record<string, string>>>;
   readonly changes: Map<string, ServiceContainerChange>;
-  /** Host bind sources of the container each service had before this apply. */
-  readonly predecessorBinds: Map<string, readonly string[]>;
   readonly networkIds: Map<string, string>;
   /** The exited or dead incarnation behind a direct start failure, so its log capture can bound to that run. */
   readonly startExits: Map<string, DependencyExit>;
@@ -1306,8 +1304,6 @@ const startService = Effect.fnUntraced(function* (
         },
       )
     : undefined;
-  if (inspected.bindSources !== undefined)
-    deps.predecessorBinds.set(String(service.name), Object.values(inspected.bindSources));
   const needsDataRootLabel = missingDataRootLabel(plan, inspected);
   const published = service.endpoints.flatMap((endpoint) =>
     endpoint.kind === "published" ? [endpoint] : [],
@@ -1950,7 +1946,6 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
     remediation: applyRemediationFor(plan),
     creationEnvironments: new Map(),
     changes: new Map(),
-    predecessorBinds: new Map(),
     networkIds: new Map(),
     startExits: new Map(),
     redactor: redactorFor(options.ctx),
@@ -2565,7 +2560,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
     );
   }
 
-  if (options.signal?.aborted !== true) yield* pruneUnused(deps.predecessorBinds);
+  if (options.signal?.aborted !== true) yield* pruneUnused;
 
   return {
     changed: result.changed || staleNameChanged || createdVolumes.length > 0,
@@ -2615,7 +2610,6 @@ export const prepareEphemeralServiceRun = Effect.fn("RuntimeProvider.prepareEphe
     remediation: applyRemediationFor(plan),
     creationEnvironments: new Map(),
     changes: new Map(),
-    predecessorBinds: new Map(),
     networkIds: new Map(),
     startExits: new Map(),
     redactor: redactorFor(options.ctx),

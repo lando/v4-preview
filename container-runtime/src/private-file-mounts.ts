@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { chmod, mkdir, rm } from "node:fs/promises";
-import { dirname } from "node:path";
-import { privateMountsDir, privateMountsEphemeralDir, privateMountsServiceDir } from "@lando/paths";
+import { privateMountsContainerDir, privateMountsDir, privateMountsEphemeralDir } from "@lando/paths";
 import { sha256Hex } from "@lando/sdk/digest";
 import { ServiceStartError } from "@lando/sdk/errors";
 import {
@@ -15,9 +14,10 @@ import {
 } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
 import { Effect, Option, Result } from "effect";
+import { serviceContainerName } from "./container-name.ts";
 import { ContainerPlanError } from "./container-plan-error.ts";
 import type { ProviderErrorContext } from "./engine-api.ts";
-import { pruneServicePrivateCopies, publishPrivateCopy } from "./private-copy-store.ts";
+import { pruneContainerPrivateCopies, publishPrivateCopy } from "./private-copy-store.ts";
 import { ServiceLoweringError } from "./service-lowering-error.ts";
 
 type FileIdentity = { readonly source: string; readonly digest: string };
@@ -157,7 +157,7 @@ const ensurePrivateMountsRoot = async (root: string): Promise<void> => {
 /** Windows refuses to unlink read-only copies, so pruning clears that attribute on each one first. */
 const removeDirectoryBestEffort = (directory: string): Effect.Effect<void> =>
   Effect.promise(async () => {
-    await pruneServicePrivateCopies(directory, new Set());
+    await pruneContainerPrivateCopies(directory, new Set());
     await rm(directory, { recursive: true, force: true }).catch(() => undefined);
   });
 
@@ -226,9 +226,6 @@ const publishServiceMounts = Effect.fnUntraced(function* (
   return { service: { ...service, mounts }, keys };
 });
 
-/** Host bind sources each service's container had before this apply, by service name. */
-export type PredecessorBinds = ReadonlyMap<string, readonly string[]>;
-
 /**
  * Publish each service's private copies. `pruneUnused` drops the copies this plan no longer uses; run
  * it only after the plan's containers are created or confirmed current. It never fails.
@@ -240,37 +237,33 @@ export const preparePrivateFileMounts = Effect.fn("RuntimeProvider.preparePrivat
 ) {
   const configuredRoot = yield* configuredUserDataRoot(ctx, userDataRoot);
   const ownerKey = planAppIdentity(plan).ownerKey;
-  const serviceDirectory = (root: string, service: ServicePlan) =>
-    privateMountsServiceDir(root, ownerKey, ctx.providerId, service.name);
+  const containerDirectory = (root: string, service: ServicePlan) =>
+    privateMountsContainerDir(root, ownerKey, ctx.providerId, serviceContainerName(plan, service.name));
   const first = firstPrivateCopy(Object.values(plan.services));
   const services: Record<string, ServicePlan> = {};
   const usedKeys = new Map<string, ReadonlySet<string>>();
   if (first !== undefined) {
     const root = yield* requirePrivateMountsRoot(ctx, first.service, first.request, configuredRoot);
     for (const [name, service] of Object.entries(plan.services)) {
-      const published = yield* publishServiceMounts(ctx, service, serviceDirectory(root, service));
+      const published = yield* publishServiceMounts(ctx, service, containerDirectory(root, service));
       services[name] = published.service;
       usedKeys.set(service.name, published.keys);
     }
   }
-  const pruneUnused = (predecessors: PredecessorBinds): Effect.Effect<void> =>
-    Effect.forEach(
-      Object.values(plan.services),
-      (service) => {
-        if (configuredRoot === undefined) return Effect.void;
-        const directory = serviceDirectory(configuredRoot, service);
-        // An app without private copies touches the disk only if a container it replaced had one.
-        const needed =
-          first !== undefined ||
-          predecessors.get(service.name)?.some((source) => dirname(source) === directory) === true;
-        return needed
-          ? Effect.promise(() =>
-              pruneServicePrivateCopies(directory, usedKeys.get(service.name) ?? new Set()),
-            )
-          : Effect.void;
-      },
-      { discard: true },
-    );
+  const pruneUnused =
+    configuredRoot === undefined
+      ? Effect.void
+      : Effect.forEach(
+          Object.values(plan.services),
+          (service) =>
+            Effect.promise(() =>
+              pruneContainerPrivateCopies(
+                containerDirectory(configuredRoot, service),
+                usedKeys.get(service.name) ?? new Set(),
+              ),
+            ),
+          { discard: true },
+        );
   return { plan: first === undefined ? plan : { ...plan, services }, pruneUnused };
 });
 

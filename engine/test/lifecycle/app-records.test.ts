@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { makeLandoPaths, privateMountsOwnerDir, privateMountsServiceDir } from "@lando/paths";
+import { makeLandoPaths, privateMountsContainerDir, privateMountsOwnerDir } from "@lando/paths";
 import { ProviderId, ServiceName } from "@lando/sdk/schema";
 import { EventService, PathsService, StateStore } from "@lando/sdk/services";
 import * as DiskStateStore from "@lando/state-store/service";
@@ -42,11 +42,11 @@ describe("retireAppRecords", () => {
     const ownerKey = "owner-all";
     const { certPath } = serviceCertificatePaths(f.paths.certsDir, ownerKey, "web");
     const landoCopy = join(
-      privateMountsServiceDir(f.paths.roots.userDataRoot, ownerKey, "lando", "web"),
+      privateMountsContainerDir(f.paths.roots.userDataRoot, ownerKey, "lando", "web"),
       "copy-a",
     );
     const dockerCopy = join(
-      privateMountsServiceDir(f.paths.roots.userDataRoot, ownerKey, "docker", "web"),
+      privateMountsContainerDir(f.paths.roots.userDataRoot, ownerKey, "docker", "web"),
       "copy-b",
     );
     await Bun.write(certPath, "cert");
@@ -76,11 +76,11 @@ describe("retireAppRecords", () => {
     const ownerKey = "owner-scoped";
     const { certPath } = serviceCertificatePaths(f.paths.certsDir, ownerKey, "web");
     const landoCopy = join(
-      privateMountsServiceDir(f.paths.roots.userDataRoot, ownerKey, "lando", "web"),
+      privateMountsContainerDir(f.paths.roots.userDataRoot, ownerKey, "lando", "web"),
       "copy-a",
     );
     const dockerCopy = join(
-      privateMountsServiceDir(f.paths.roots.userDataRoot, ownerKey, "docker", "web"),
+      privateMountsContainerDir(f.paths.roots.userDataRoot, ownerKey, "docker", "web"),
       "copy-b",
     );
     await Bun.write(certPath, "cert");

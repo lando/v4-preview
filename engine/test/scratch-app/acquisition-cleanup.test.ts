@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { makeLandoPaths, privateMountsOwnerDir, privateMountsServiceDir } from "@lando/paths";
+import { makeLandoPaths, privateMountsContainerDir, privateMountsOwnerDir } from "@lando/paths";
 import { failureOutcomeFromCause } from "@lando/sdk/command-result";
 import {
   EventError,
@@ -190,7 +190,7 @@ test("failed scratch acquisition removes private mounts published during start",
         Effect.gen(function* () {
           const userDataRoot = makeLandoPaths().roots.userDataRoot;
           ownerKey = planAppIdentity(appliedPlan).ownerKey;
-          const copy = join(privateMountsServiceDir(userDataRoot, ownerKey, "lando", "web"), "copy-c");
+          const copy = join(privateMountsContainerDir(userDataRoot, ownerKey, "lando", "web"), "copy-c");
           yield* Effect.promise(() => Bun.write(copy, "failed-scratch-secret"));
           return yield* Effect.fail(
             new ProviderUnavailableError({

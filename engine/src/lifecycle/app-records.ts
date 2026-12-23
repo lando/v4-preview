@@ -11,7 +11,8 @@ import { forgetCredentialConvergenceFailures } from "./credential-convergence-fa
 import { removeServiceCertificates } from "./service-certificate-paths.ts";
 
 export type AppRecordRetirementScope =
-  | { readonly kind: "app" }
+  /** `copiesOf` names the only provider the teardown visited; another provider's copies stay. */
+  | { readonly kind: "app"; readonly copiesOf?: ProviderId }
   | { readonly kind: "provider"; readonly providerId: ProviderId };
 
 const resolveUserDataRoot = Effect.fnUntraced(function* () {
@@ -86,7 +87,7 @@ export const retireAppRecords = Effect.fn("AppRecords.retire")(function* (
     case "app":
       yield* removeServiceCertificates(ownerKey);
       yield* forgetCredentialConvergenceFailures(ownerKey);
-      yield* removePrivateMounts(ownerKey);
+      yield* removePrivateMounts(ownerKey, scope.copiesOf);
       return;
     case "provider":
       yield* removePrivateMounts(ownerKey, scope.providerId);

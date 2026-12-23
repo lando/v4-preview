@@ -5,7 +5,7 @@ import {
 } from "@lando/engine/global-app/reconciliation";
 import { executeGlobalTeardown, resolveGlobalTeardown } from "@lando/engine/operations/global-teardown";
 import { TeardownProvider } from "@lando/engine/providers/app-placement";
-import { DestroyAppOutcome, DestroyAppResult, type ProviderId } from "@lando/sdk/schema";
+import { DestroyAppOutcome, DestroyAppResult, ProviderId } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { retireAppRecords } from "../lifecycle/app-records.ts";
 import { routeOwnerFromGlobalTeardown } from "../lifecycle/route-owner.ts";
@@ -67,6 +67,12 @@ export const globalDestroy = Effect.fn("GlobalDestroy.destroy")(function* (
       });
       const volumes = options.purge === true || options.volumes === true;
       const routeOwner = routeOwnerFromGlobalTeardown(loaded);
+      const retireRecords = retireAppRecords(
+        routeOwner.ownerKey,
+        options.providerId === undefined
+          ? { kind: "app", copiesOf: ProviderId.make(loaded.provider.id) }
+          : { kind: "provider", providerId: options.providerId },
+      );
       if (loaded.evidence.kind === "absent") {
         if (options.providerId === undefined) {
           const withdrawal = yield* withdrawOwnerRoutes(routeOwner);
@@ -74,12 +80,7 @@ export const globalDestroy = Effect.fn("GlobalDestroy.destroy")(function* (
           if (withdrawal.kind === "withdrawn") yield* recordGlobalRouteCleanup();
         }
         // A start that failed after certificate or private-mount preparation leaves only host-side records.
-        yield* retireAppRecords(
-          routeOwner.ownerKey,
-          options.providerId === undefined
-            ? { kind: "app" }
-            : { kind: "provider", providerId: options.providerId },
-        );
+        yield* retireRecords;
         const builtImages = yield* removeBuildOutput;
         return {
           app: "global",
@@ -104,12 +105,8 @@ export const globalDestroy = Effect.fn("GlobalDestroy.destroy")(function* (
       // Cleanup proof covers routes, so a skipped withdrawal leaves every obligation pending.
       if (options.providerId === undefined && receipt.routes === "withdrawn")
         yield* recordGlobalResourceCleanup();
-      yield* retireAppRecords(
-        routeOwner.ownerKey,
-        options.providerId === undefined
-          ? { kind: "app" }
-          : { kind: "provider", providerId: options.providerId },
-      );
+      // A container left in place may still use them.
+      if (!("skipped" in receipt) || receipt.skipped.length === 0) yield* retireRecords;
 
       return withShutdownObservations(
         {

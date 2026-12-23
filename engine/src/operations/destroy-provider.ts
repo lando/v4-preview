@@ -97,13 +97,36 @@ export const cleanupAppWorkers = Effect.fn("AppOperation.cleanupAppWorkers")(fun
   yield* cleanupHostProxyRunLandoState(app, roots, intent);
 });
 
+const WORKER_KINDS = ["ssh-agent", "gpg-agent", "host-proxy"] as const satisfies ReadonlyArray<
+  TeardownPlan["workers"][number]["kind"]
+>;
+
 type WorkerCleanup = Pick<AppRef, "id" | "root"> & {
-  readonly kind: "all" | TeardownPlan["workers"][number]["kind"];
+  readonly kind: "all" | (typeof WORKER_KINDS)[number];
+};
+
+/** A scoped teardown stops its provider's workers and clears its target's state no other provider's worker uses. */
+const scopedWorkerOwners = (
+  teardown: TeardownPlan,
+  otherProviderWorkers: TeardownPlan["workers"],
+): readonly WorkerCleanup[] => {
+  const app = teardown.target?.app;
+  const ofTarget = (worker: TeardownPlan["workers"][number]) =>
+    worker.appId === app?.id && worker.root === app.root;
+  const keep = new Set(otherProviderWorkers.filter(ofTarget).map(({ kind }) => kind));
+  return [
+    ...(app === undefined
+      ? []
+      : WORKER_KINDS.filter((kind) => !keep.has(kind)).map((kind) => ({ id: app.id, root: app.root, kind }))),
+    ...teardown.workers
+      .filter((worker) => !ofTarget(worker))
+      .map(({ appId: id, root, kind }) => ({ id, root, kind })),
+  ];
 };
 
 export const destroyWorkerOwners = (teardown: TeardownPlan): readonly WorkerCleanup[] => {
-  if (teardown.recordedWorkersOnly)
-    return teardown.workers.map(({ appId: id, root, kind }) => ({ id, root, kind }));
+  if (teardown.otherProviderWorkers !== undefined)
+    return scopedWorkerOwners(teardown, teardown.otherProviderWorkers);
   const owners = [
     ...(teardown.target === undefined ? [] : [teardown.target.app]),
     ...teardown.groups.map((group) => ({ id: group.appId, root: teardown.root })),

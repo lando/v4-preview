@@ -98,7 +98,7 @@ const replaceFile = async (fs: PrivateCopyFs, from: string, to: string, mode: nu
 
 /**
  * 128-bit content prefix plus octal mode: keeps copy filenames to <=37 chars so
- * `<userDataRoot>/private-mounts/<ownerKey>/<providerId>/<service>/<key>` stays
+ * `<userDataRoot>/private-mounts/<ownerKey>/<providerId>/<container>/<key>` stays
  * within Windows' legacy MAX_PATH limit while full SHA-256 verification guards content.
  */
 export const privateCopyKey = (digest: string, mode: number): string =>
@@ -109,7 +109,7 @@ const randomTag = (): string => crypto.randomUUID().replaceAll("-", "").slice(0,
 /**
  * Publish `contents` as `<directory>/<digest32>-<mode>` without a cross-process lock.
  *
- * Each app, provider, and service owns its own directory, and one-off ephemeral runs use
+ * Each service container owns its own directory, and one-off ephemeral runs use
  * a separate scoped directory, so concurrent publishers either write to disjoint directories
  * or converge on identical bytes and mode via atomic rename from a uniquely named temp file.
  * Repair renames a freshly staged file over the target so the bound path never disappears.
@@ -151,10 +151,10 @@ export const publishPrivateCopy = async (
 };
 
 /**
- * Best-effort removal of superseded copies and stale staging entries in one service's directory.
+ * Best-effort removal of superseded copies and stale staging entries in one container's directory.
  * Any failure is ignored: leftovers are cleaned up on the next start of that service or at destroy.
  */
-export const pruneServicePrivateCopies = async (
+export const pruneContainerPrivateCopies = async (
   directory: string,
   keepKeys: ReadonlySet<string>,
   fs: Pick<PrivateCopyFs, "readdir" | "chmod" | "rm"> = nodePrivateCopyFs,
