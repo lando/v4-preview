@@ -100,6 +100,15 @@ test.each([
     message: "Cannot render README.md.tmpl. Question api_key is secret",
   },
   {
+    label: "a nonsecret file that has a fallback",
+    declarations: secretRule,
+    files: {
+      ".env.local.tmpl": envTemplate,
+      "README.md.tmpl": 'Key {{ default(answers.api_key, "none") }}\n',
+    },
+    message: "Cannot render README.md.tmpl. Question api_key is secret",
+  },
+  {
     label: "a Mustache file",
     declarations: secretRule,
     files: { ".env.local.tmpl": envTemplate, "README.md.mustache": "Key {{ answers.api_key }}\n" },

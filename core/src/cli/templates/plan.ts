@@ -384,14 +384,14 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
         secret || engine === undefined
           ? undefined
           : namedSecret(new TextDecoder().decode(bytes), secretNames);
-      const unmarked =
-        name === undefined
-          ? undefined
-          : invalidManifest(
-              `Cannot render ${file}. Question ${name} is secret. Add a rule that matches ${file} with secret: true.`,
-            );
-      // Other engines can render a missing name as empty text instead of failing.
-      if (unmarked !== undefined && !rendersWithProject) return yield* manifestAt(location, unmarked);
+      // Rendering can't catch this: a fallback or another engine turns the missing answer into ordinary text.
+      if (name !== undefined)
+        return yield* manifestAt(
+          location,
+          invalidManifest(
+            `Cannot render ${file}. Question ${name} is secret. Add a rule that matches ${file} with secret: true.`,
+          ),
+        );
       const output = yield* planFileOutput(
         path,
         { path: file, bytes },
@@ -403,7 +403,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
           project: rendersWithProject ? project : {},
         },
         engine,
-        (error) => manifestAt(location, unmarked ?? error),
+        (error) => manifestAt(location, error),
         rendersWithProject ? projectHelpers : undefined,
       );
       fileOutputs.add(path);
