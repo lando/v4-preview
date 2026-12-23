@@ -39,6 +39,8 @@
     "expression",
     "filePath",
     "message",
+    "missingInput",
+    "missingValue",
     "path",
     "remediation",
     "source"
@@ -587,10 +589,13 @@
     "./abortable-promise": ["tryPromiseSettled"],
     "./app": [],
     "./app-features": [
+      "appFeatureMutatorRefusal",
       "appFeatureServiceView",
+      "appFeatureUndeclaredMutationError",
       "makeAppFeatureMutationLedger",
       "selectAppFeatureServices",
-      "triggeredAppFeatureServices"
+      "triggeredAppFeatureServices",
+      "writableAppFeatureServices"
     ],
     "./certificates": [
       "CertificateMaterial",
@@ -766,6 +771,7 @@
       "AppFeatureCycleError",
       "AppFeatureMutationConflictError",
       "AppFeatureSelectorMatchedNothingError",
+      "AppFeatureUndeclaredMutationError",
       "AppIdReservedError",
       "AppLockTimeoutError",
       "AppNotRunningError",

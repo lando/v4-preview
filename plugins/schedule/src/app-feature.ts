@@ -74,6 +74,8 @@ export const scheduleCompileFeature: AppFeatureDefinition = {
   id: SCHEDULE_FEATURE_ID,
   priority: 200,
   activatedBy: { services: {} },
+  // Reads every selected service and clones sidecars from them; writes no draft.
+  mutates: {},
   apply: Effect.fn("ScheduleCompileFeature.apply")(function* (ctx) {
     for (const service of ctx.selected) {
       const jobs = service.normalizedConfig.schedule ?? [];

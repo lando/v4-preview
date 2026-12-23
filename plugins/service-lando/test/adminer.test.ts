@@ -125,3 +125,20 @@ test("fails planning with actionable discovery guidance when no database can be 
     remediation: expect.stringMatching(/postgres.*mysql.*mariadb.*sqlite.path/),
   });
 });
+
+test("plans alongside nginx fronting PHP-FPM and MariaDB", async () => {
+  // Regression: adminer and nginx wire features both read every service;
+  // planning must not report them as a mutation cycle.
+  const plan = await planMysqlApp({
+    [ServiceName.make("edge")]: { type: "nginx", backend: "appserver" },
+    [ServiceName.make("appserver")]: { type: "php:8.3", via: "fpm" },
+    [db]: { type: "mariadb" },
+    [adminer]: { type: "adminer" },
+  });
+
+  const servers = JSON.parse(String(plan.services[adminer]?.environment.LANDO_ADMINER_SERVERS));
+  expect(servers).toMatchObject({ db: { driver: "server", label: "db (MariaDB)", host: "db:3306" } });
+  const edgeCommand = plan.services[ServiceName.make("edge")]?.command;
+  const commandText = Array.isArray(edgeCommand) ? edgeCommand.join(" ") : String(edgeCommand);
+  expect(commandText).toContain("fastcgi_pass appserver:9000");
+});

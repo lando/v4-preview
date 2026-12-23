@@ -1,4 +1,9 @@
-import { appFeatureServiceView, makeAppFeatureMutationLedger } from "../app-features/index.ts";
+import {
+  type AppFeatureMutatorRefusal,
+  appFeatureServiceView,
+  appFeatureUndeclaredMutationError,
+  makeAppFeatureMutationLedger,
+} from "../app-features/index.ts";
 import { canonicalJson } from "../digest/index.ts";
 import type { AppFeatureMutationConflictError } from "../errors/index.ts";
 import type { DatabaseConnection, ServiceConfig } from "../schema/index.ts";
@@ -99,6 +104,7 @@ export const makeRecordingAppFeatureContext = (input: {
   readonly harness: AppFeatureContractHarness;
   readonly services: ReadonlyArray<AppFeatureServiceView>;
   readonly selectedNames: readonly string[];
+  readonly writableNames: readonly string[];
 }) => {
   const ledger = makeAppFeatureMutationLedger();
   const conflicts: Array<AppFeatureMutationConflictError> = [];
@@ -106,12 +112,21 @@ export const makeRecordingAppFeatureContext = (input: {
   const clones: Array<ClonedServiceRequest> = [];
   const forbiddenReads = new Set<string>();
 
+  const writableSet = new Set(input.writableNames);
+  // Recorded before the throw, so an apply that catches and swallows a
+  // refusal still fails the contract, as it fails planning.
+  let firstRefusal: AppFeatureMutatorRefusal | undefined;
   const record = (call: {
     readonly service: AppFeatureServiceView;
     readonly mutator: AppFeatureMutatorName;
     readonly args: ReadonlyArray<unknown>;
     readonly write?: { readonly field: string; readonly key?: string; readonly value: unknown };
   }): void => {
+    if (!writableSet.has(call.service.serviceName)) {
+      const refusal = appFeatureUndeclaredMutationError(input.harness.feature.id, call.service.serviceName);
+      firstRefusal ??= refusal;
+      throw refusal;
+    }
     log.push({
       serviceName: call.service.serviceName,
       mutator: call.mutator,
@@ -127,7 +142,10 @@ export const makeRecordingAppFeatureContext = (input: {
     };
     const conflict = ledger.conflict(write);
     if (conflict === undefined) ledger.record(write);
-    else conflicts.push(conflict);
+    else {
+      firstRefusal ??= conflict;
+      conflicts.push(conflict);
+    }
   };
 
   const makeMutators = (view: AppFeatureServiceView): AppFeatureServiceMutators => ({
@@ -248,5 +266,12 @@ export const makeRecordingAppFeatureContext = (input: {
     },
   });
 
-  return { context: proxiedContext, conflicts, log, clones, forbiddenReads };
+  return {
+    context: proxiedContext,
+    conflicts,
+    log,
+    clones,
+    forbiddenReads,
+    firstRefusal: () => firstRefusal,
+  };
 };
