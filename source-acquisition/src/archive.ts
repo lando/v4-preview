@@ -66,7 +66,13 @@ export const extractArchive = async (
         "Re-publish the archive without entries beneath a symbolic link.",
       );
     if (existing !== undefined) await rm(link);
-    await symlink(target, link);
+    await symlink(target, link).catch((cause: unknown) => {
+      if (!isErrnoCode(cause, "EPERM")) throw cause;
+      throw extractFailure(
+        `This host refused to create a symbolic link from the archive: ${relative(destDir, link)} -> ${target}`,
+        "On Windows, turn on Developer Mode in Windows settings and retry. Elsewhere, keep the Lando cache on a file system that supports symbolic links.",
+      );
+    });
   }
   for (const [link, target] of links) {
     if (!(await linkResolvesWithin(destDir, link)))

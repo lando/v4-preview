@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs/promises";
 import {
   access,
   chmod,
@@ -447,6 +448,29 @@ describe("source-acquisition archive", () => {
       kind: "extract-failed",
       message: expect.stringContaining("other"),
     });
+  });
+
+  test("names the link and the Windows setting when the host refuses to create one", async () => {
+    const archive = makeFakeArchiveTransport();
+    const url = "https://example.test/refused.tar";
+    archive.set(url, makeTar([{ name: "bin/run", typeflag: LINK, link: "run.sh" }]));
+    const refused = spyOn(fs, "symlink").mockRejectedValueOnce(
+      Object.assign(new Error("EPERM: operation not permitted, symlink"), { code: "EPERM" }),
+    );
+    try {
+      await withTestSources({ archive: archive.transport }, ({ session }) =>
+        Effect.gen(function* () {
+          expect(yield* Effect.flip(session.acquireArchive({ url }))).toMatchObject({
+            _tag: "SourceAcquisitionError",
+            kind: "extract-failed",
+            message: expect.stringContaining(`${join("bin", "run")} -> run.sh`),
+            remediation: expect.stringContaining("Developer Mode"),
+          });
+        }),
+      );
+    } finally {
+      refused.mockRestore();
+    }
   });
 
   test("a tree extracted before modes and links were kept is acquired again", async () => {
