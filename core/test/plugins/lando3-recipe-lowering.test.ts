@@ -5,6 +5,7 @@ import {
   ConfigTranslateInput,
   LandofileAuthoringFragment,
   LandofileAuthoringFragmentNative,
+  ServiceName,
 } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 
@@ -64,13 +65,16 @@ describe("bundled lando3 recipe lowering", () => {
       ).document;
 
     const dist = await load(["dist"]);
-    expect(dist.services?.cache?.type).toBe("redis");
-    expect(dist.services?.appserver?.depends_on).toEqual([{ service: "database" }, { service: "cache" }]);
+    expect(dist.services?.[ServiceName.make("cache")]?.type).toBe("redis");
+    expect(dist.services?.[ServiceName.make("appserver")]?.depends_on).toEqual([
+      { service: "database" },
+      { service: "cache" },
+    ]);
 
     const overlaid = await load(["dist", "local"]);
     expect(overlaid.services).not.toHaveProperty("cache");
-    expect(overlaid.services?.appserver?.depends_on).toEqual([{ service: "database" }]);
-    expect(overlaid.services?.database?.type).toBe("mariadb");
+    expect(overlaid.services?.[ServiceName.make("appserver")]?.depends_on).toEqual([{ service: "database" }]);
+    expect(overlaid.services?.[ServiceName.make("database")]?.type).toBe("mariadb");
     expect(overlaid.recipe).toMatchObject({ options: { redis: false, php: "8.4" } });
     expect(result.outputs.find(({ targetLayer }) => targetLayer === "local")?.fragment).toEqual({
       recipe: { options: { redis: false } },
