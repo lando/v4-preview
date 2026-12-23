@@ -282,6 +282,40 @@ Declarations compose in stable feature-priority order, service features before a
 features. Authored `endpoints:` overrides the contributions, including an empty
 list. `ports:` adds publication facets without turning a TCP-only listener into HTTP.
 
+An app feature's `selectors` choose the services it may read. Leave `selectors`
+out to read every service, for example to discover database services by their
+connection facts. When `apply` writes fewer services than it reads, declare the
+written subset as `mutates`, using the same selector clauses:
+
+```ts
+export const dbWire: AppFeatureDefinition = {
+  id: "acme.db-wire",
+  priority: 100,
+  activatedBy: { services: { type: "acme-admin" } },
+  mutates: { types: ["acme-admin"] },
+  apply: (ctx) => Effect.sync(() => {
+    const databases = ctx.selected.filter((service) => service.connection !== undefined);
+    ctx.forEachSelected((service) => {
+      if (service.service.serviceType !== "acme-admin") return;
+      service.addEnv("ACME_DATABASES", databases.map((db) => db.serviceName).join(","));
+    });
+  }),
+};
+```
+
+Planning checks the declaration. A write to a selected service outside `mutates`
+fails with a typed error naming the feature and service, and `mutates` matching
+a service your `selectors` did not select fails as a selector error. Leave
+`mutates` out when `apply` may write every selected service. A feature that
+only reads selected services (and queues clones from them) declares the
+read-only spelling `mutates: {}`. Cycle detection
+follows declared writes, so two features that each read the whole app but write
+only their own service plan together; two features that declare writes to each
+other's trigger services still fail as a mutation cycle. Endpoint declarations
+and `addClonedService` requests are not writes to a selected draft, so `mutates`
+does not bound them. A clone's parent service must be selected, but it does not
+need to be in `mutates`.
+
 `declareEndpoints` returns the same encoded endpoint wire form Landofiles use:
 shorthand strings and `kind: internal` / `kind: published` objects. Core decodes
 the whole callback result once during feature preparation. Plugin declarations

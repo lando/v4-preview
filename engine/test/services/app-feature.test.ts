@@ -485,7 +485,8 @@ describe("composeAppFeatures cycle detection", () => {
       _tag: "CycleDetected",
       cycle: ["feat-a", "feat-b", "feat-c"],
       message: "App features form a mutation cycle: feat-a -> feat-b -> feat-c",
-      remediation: "Break the mutual app-feature mutation so no two features mutate each other's triggers.",
+      remediation:
+        "Declare or narrow each feature's mutates to the services it actually writes, or break the mutual mutation so no two features write each other's trigger services.",
     });
   });
 
@@ -535,6 +536,303 @@ describe("composeAppFeatures cycle detection", () => {
     const exit = await runExit(inputFor(services, [feature(f)]));
 
     expect(Exit.isSuccess(exit)).toBe(true);
+  });
+
+  test("two broad-read, narrow-mutate features do not form a cycle", async () => {
+    // Given: each feature selects (reads) every service but declares writes
+    // only to its own trigger type, the adminer/nginx shape from #3982.
+    const services = [
+      draft({ serviceName: "alpha", serviceType: "alpha" }),
+      draft({ serviceName: "beta", serviceType: "beta" }),
+    ];
+    const wire = (id: string, priority: number, own: string): AppFeatureDefinition => ({
+      id,
+      priority,
+      activatedBy: { services: { type: own } },
+      mutates: { types: [own] },
+      apply: (ctx) =>
+        Effect.sync(() => {
+          // Reads every selected view; writes only its own type.
+          expect(ctx.selected.map((view) => view.serviceName)).toEqual(["alpha", "beta"]);
+          ctx.forEachSelected((service) => {
+            if (service.service.serviceType === own) service.addEnv("WIRED", id);
+          });
+        }),
+    });
+
+    const result = await run(
+      inputFor(services, [feature(wire("feat-a", 100, "alpha")), feature(wire("feat-b", 200, "beta"))]),
+    );
+
+    expect(services[0]?.environment.WIRED).toBe("feat-a");
+    expect(services[1]?.environment.WIRED).toBe("feat-b");
+    expect(result.activatedFeatures.map((f) => f.id)).toEqual(["feat-a", "feat-b"]);
+    expect(result.activatedFeatures.map((f) => f.selectedServices)).toEqual([
+      ["alpha", "beta"],
+      ["alpha", "beta"],
+    ]);
+  });
+
+  test("declared mutual mutation still cycles even when selection is broader", async () => {
+    const services = [
+      draft({ serviceName: "alpha", serviceType: "alpha" }),
+      draft({ serviceName: "beta", serviceType: "beta" }),
+    ];
+    const a: AppFeatureDefinition = {
+      id: "feat-a",
+      priority: 100,
+      activatedBy: { services: { type: "alpha" } },
+      mutates: { types: ["beta"] },
+      apply: () => Effect.void,
+    };
+    const b: AppFeatureDefinition = {
+      id: "feat-b",
+      priority: 200,
+      activatedBy: { services: { type: "beta" } },
+      mutates: { types: ["alpha"] },
+      apply: () => Effect.void,
+    };
+
+    const exit = await runExit(inputFor(services, [feature(a), feature(b)]));
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      expect(Option.getOrThrow(Cause.findErrorOption(exit.cause))._tag).toBe("CycleDetected");
+    }
+  });
+});
+
+describe("composeAppFeatures mutates declaration", () => {
+  test("a write outside the declared mutates set fails with UndeclaredMutation", async () => {
+    const services = [
+      draft({ serviceName: "alpha", serviceType: "alpha" }),
+      draft({ serviceName: "beta", serviceType: "beta" }),
+    ];
+    const f: AppFeatureDefinition = {
+      id: "feat-a",
+      priority: 100,
+      activatedBy: { services: { type: "alpha" } },
+      mutates: { types: ["alpha"] },
+      apply: (ctx) =>
+        Effect.sync(() => {
+          ctx.select("beta")?.addEnv("NOPE", "1");
+        }),
+    };
+
+    const exit = await runExit(inputFor(services, [feature(f)]));
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      const error = Option.getOrThrow(Cause.findErrorOption(exit.cause));
+      expect(error).toMatchObject({
+        _tag: "UndeclaredMutation",
+        feature: "feat-a",
+        service: "beta",
+      });
+      expect(error.remediation).toContain("mutates");
+    }
+    expect(services[1]?.environment.NOPE).toBeUndefined();
+  });
+
+  test("reading a selected-but-unwritable service view is allowed", async () => {
+    const services = [
+      draft({ serviceName: "alpha", serviceType: "alpha" }),
+      draft({ serviceName: "beta", serviceType: "beta" }),
+    ];
+    const seen: string[] = [];
+    const f: AppFeatureDefinition = {
+      id: "feat-a",
+      priority: 100,
+      activatedBy: { services: { type: "alpha" } },
+      mutates: { types: ["alpha"] },
+      apply: (ctx) =>
+        Effect.sync(() => {
+          ctx.forEachSelected((service) => {
+            seen.push(service.service.serviceType);
+            if (service.service.serviceType === "alpha") service.addEnv("OK", "1");
+          });
+        }),
+    };
+
+    const exit = await runExit(inputFor(services, [feature(f)]));
+
+    expect(Exit.isSuccess(exit)).toBe(true);
+    expect(seen).toEqual(["alpha", "beta"]);
+    expect(services[0]?.environment.OK).toBe("1");
+  });
+
+  test("mutates matching an unselected service is a typed selector error", async () => {
+    const services = [
+      draft({ serviceName: "alpha", serviceType: "alpha" }),
+      draft({ serviceName: "beta", serviceType: "beta" }),
+    ];
+    const f: AppFeatureDefinition = {
+      id: "feat-a",
+      priority: 100,
+      activatedBy: { services: { type: "alpha" } },
+      selectors: { types: ["alpha"] },
+      mutates: { types: ["alpha", "beta"] },
+      apply: () => Effect.void,
+    };
+
+    const exit = await runExit(inputFor(services, [feature(f)]));
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      const error = Option.getOrThrow(Cause.findErrorOption(exit.cause));
+      expect(error._tag).toBe("SelectorMatchedNothing");
+      expect(error.message).toContain("beta");
+      expect(error.remediation).toContain("mutates");
+    }
+  });
+
+  test("mutates matching nothing is a read-only pass, not an error", async () => {
+    const services = [draft({ serviceName: "alpha", serviceType: "alpha" })];
+    const seen: string[] = [];
+    const f: AppFeatureDefinition = {
+      id: "reader",
+      priority: 100,
+      activatedBy: { services: { type: "alpha" } },
+      mutates: { types: ["beta"] },
+      apply: (ctx) =>
+        Effect.sync(() => {
+          seen.push(...ctx.selected.map((view) => view.serviceName));
+        }),
+    };
+
+    const result = await run(inputFor(services, [feature(f)]));
+
+    expect(seen).toEqual(["alpha"]);
+    expect(result.activatedFeatures[0]?.selectedServices).toEqual(["alpha"]);
+    expect(services[0]?.environment).toEqual({});
+  });
+
+  test("omitted mutates keeps the whole selection writable", async () => {
+    const services = [
+      draft({ serviceName: "alpha", serviceType: "alpha" }),
+      draft({ serviceName: "beta", serviceType: "beta" }),
+    ];
+    const f: AppFeatureDefinition = {
+      id: "all",
+      priority: 100,
+      apply: (ctx) => Effect.sync(() => ctx.forEachSelected((s) => s.addEnv("ALL", "1"))),
+    };
+
+    const result = await run(inputFor(services, [feature(f)]));
+
+    expect(result.activatedFeatures[0]?.selectedServices).toEqual(["alpha", "beta"]);
+    expect(services.every((s) => s.environment.ALL === "1")).toBe(true);
+  });
+
+  test("a clone parent must be selected but need not be in mutates", async () => {
+    const services = [
+      draft({ serviceName: "alpha", serviceType: "alpha" }),
+      draft({ serviceName: "beta", serviceType: "beta" }),
+    ];
+    const f: AppFeatureDefinition = {
+      id: "cloner",
+      priority: 100,
+      activatedBy: { services: { type: "alpha" } },
+      mutates: { types: ["alpha"] },
+      apply: (ctx) =>
+        Effect.sync(() => {
+          ctx.addClonedService({ from: "beta", name: "beta-sidecar", command: ["run"] });
+        }),
+    };
+
+    const result = await run(inputFor(services, [feature(f)]));
+
+    expect(result.clones).toMatchObject([{ feature: "cloner", from: "beta", name: "beta-sidecar" }]);
+  });
+
+  test("cloning an unselected but existing service fails with a typed clone error", async () => {
+    const services = [
+      draft({ serviceName: "alpha", serviceType: "alpha" }),
+      draft({ serviceName: "beta", serviceType: "beta" }),
+    ];
+    const f: AppFeatureDefinition = {
+      id: "cloner",
+      priority: 100,
+      activatedBy: { services: { type: "alpha" } },
+      selectors: { types: ["alpha"] },
+      apply: (ctx) =>
+        Effect.sync(() => {
+          ctx.addClonedService({ from: "beta", name: "beta-sidecar", command: ["run"] });
+        }),
+    };
+
+    const exit = await runExit(inputFor(services, [feature(f)]));
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      const error = Option.getOrThrow(Cause.findErrorOption(exit.cause));
+      expect(error).toMatchObject({
+        _tag: "CloneError",
+        feature: "cloner",
+        service: "beta-sidecar",
+        from: "beta",
+        reason: "unselected-parent",
+      });
+      expect(error.remediation).toContain("selectors");
+    }
+  });
+
+  test("a swallowed undeclared-mutation refusal still fails planning", async () => {
+    const services = [
+      draft({ serviceName: "alpha", serviceType: "alpha" }),
+      draft({ serviceName: "beta", serviceType: "beta" }),
+    ];
+    const f: AppFeatureDefinition = {
+      id: "feat-a",
+      priority: 100,
+      activatedBy: { services: { type: "alpha" } },
+      mutates: { types: ["alpha"] },
+      apply: (ctx) =>
+        Effect.sync(() => {
+          try {
+            ctx.select("beta")?.addEnv("NOPE", "1");
+          } catch {
+            // Swallowed: planning must still refuse.
+          }
+          ctx.select("alpha")?.addEnv("PARTIAL", "1");
+        }),
+    };
+
+    const exit = await runExit(inputFor(services, [feature(f)]));
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      const error = Option.getOrThrow(Cause.findErrorOption(exit.cause));
+      expect(error).toMatchObject({ _tag: "UndeclaredMutation", feature: "feat-a", service: "beta" });
+    }
+    expect(services[1]?.environment.NOPE).toBeUndefined();
+  });
+
+  test("a swallowed mutation-conflict refusal still fails planning", async () => {
+    const services = [draft({ serviceName: "alpha", serviceType: "alpha" })];
+    const f: AppFeatureDefinition = {
+      id: "feat-a",
+      priority: 100,
+      apply: (ctx) =>
+        Effect.sync(() => {
+          ctx.forEachSelected((service) => {
+            service.setCommand(["one"]);
+            try {
+              service.setCommand(["two"]);
+            } catch {
+              // Swallowed: planning must still refuse.
+            }
+          });
+        }),
+    };
+
+    const exit = await runExit(inputFor(services, [feature(f)]));
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      const error = Option.getOrThrow(Cause.findErrorOption(exit.cause));
+      expect(error).toMatchObject({ _tag: "MutationConflict", feature: "feat-a", service: "alpha" });
+    }
   });
 });
 

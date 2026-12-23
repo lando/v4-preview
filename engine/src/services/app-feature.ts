@@ -1,12 +1,12 @@
-import { makeAppFeatureMutationLedger } from "@lando/sdk/app-features";
 import {
-  AppFeatureCycleError,
-  type AppFeatureError,
-  AppFeatureMutationConflictError,
-} from "@lando/sdk/errors";
+  type AppFeatureMutatorRefusal,
+  appFeatureMutatorRefusal,
+  makeAppFeatureMutationLedger,
+} from "@lando/sdk/app-features";
+import { AppFeatureCycleError, type AppFeatureError } from "@lando/sdk/errors";
 import type { ProviderCapabilities } from "@lando/sdk/schema";
 import type { AppFeatureDefinition } from "@lando/sdk/services";
-import { Cause, Effect, Graph, Option, Result } from "effect";
+import { Effect, Graph, Option } from "effect";
 import { makeAppFeatureContext } from "./app-feature-mutations.ts";
 import {
   type PreparedAppComposition,
@@ -27,16 +27,6 @@ import { invalidAcquisitionError } from "./build-step-acquisitions.ts";
 export { snapshotAppFeatureEnv } from "./app-feature-selection.ts";
 export type * from "./app-feature-types.ts";
 
-const conflictFromCause = (
-  cause: Cause.Cause<AppFeatureError>,
-): AppFeatureMutationConflictError | undefined => {
-  const failure = Cause.findErrorOption(cause);
-  if (failure._tag === "Some" && failure.value instanceof AppFeatureMutationConflictError)
-    return failure.value;
-  const defect = Result.getSuccess(Cause.findDefect(cause));
-  if (defect._tag === "Some" && defect.value instanceof AppFeatureMutationConflictError) return defect.value;
-  return undefined;
-};
 const hasExplicitTrigger = (feature: AppFeatureDefinition): boolean => {
   const services = feature.activatedBy?.services;
   return services?.type !== undefined || services?.hasFeature !== undefined;
@@ -49,7 +39,7 @@ const detectCycle = (plans: readonly ActivationPlan[]): AppFeatureCycleError | u
       if (!indices.has(id)) indices.set(id, Graph.addNode(mutable, id));
     }
     for (const left of plans) {
-      const selected = new Set(left.selectedServices);
+      const writable = new Set(left.writableServices);
       const source = indices.get(left.feature.definition.id);
       if (source === undefined) continue;
       for (const right of plans) {
@@ -58,7 +48,7 @@ const detectCycle = (plans: readonly ActivationPlan[]): AppFeatureCycleError | u
           !hasExplicitTrigger(right.feature.definition)
         )
           continue;
-        if (right.triggeredByServices.some((service) => selected.has(service))) {
+        if (right.triggeredByServices.some((service) => writable.has(service))) {
           const target = indices.get(right.feature.definition.id);
           if (target !== undefined) Graph.addEdge(mutable, source, target, undefined);
         }
@@ -73,7 +63,8 @@ const detectCycle = (plans: readonly ActivationPlan[]): AppFeatureCycleError | u
     return new AppFeatureCycleError({
       message: `App features form a mutation cycle: ${cycle.join(" -> ")}`,
       cycle,
-      remediation: "Break the mutual app-feature mutation so no two features mutate each other's triggers.",
+      remediation:
+        "Declare or narrow each feature's mutates to the services it actually writes, or break the mutual mutation so no two features write each other's trigger services.",
     });
   }
   return undefined;
@@ -94,23 +85,30 @@ export const applyPreparedAppFeatures = Effect.fn("AppPlanner.applyPreparedFeatu
     const config = plan.originalDecodedConfig ?? (yield* decodeAppFeatureConfig(plan.feature));
     const stepCounts = input.services.map((service) => service.buildSteps.length);
     const firstClone = clones.length;
+    let firstRefusal: (() => AppFeatureMutatorRefusal | undefined) | undefined;
     const applyExit = yield* Effect.exit(
-      Effect.suspend(() =>
-        plan.feature.definition.apply(
-          makeAppFeatureContext({
-            feature: plan.feature,
-            composition: input,
-            config,
-            selectedNames: plan.selectedServices,
-            ledger,
-            clones,
-          }),
-        ),
-      ),
+      Effect.suspend(() => {
+        const made = makeAppFeatureContext({
+          feature: plan.feature,
+          composition: input,
+          config,
+          selectedNames: plan.selectedServices,
+          writableNames: plan.writableServices,
+          ledger,
+          clones,
+        });
+        firstRefusal = made.firstRefusal;
+        return plan.feature.definition.apply(made.context);
+      }),
     );
+    // A refusal apply caught and swallowed still fails planning: the write it
+    // refused (or the clone it rejected) must not ride into a successful plan
+    // behind partial writes.
+    const recordedRefusal = firstRefusal?.();
+    if (recordedRefusal !== undefined) return yield* Effect.fail(recordedRefusal);
     if (applyExit._tag === "Failure") {
-      const conflict = conflictFromCause(applyExit.cause);
-      if (conflict !== undefined) return yield* Effect.fail(conflict);
+      const refusal = appFeatureMutatorRefusal(applyExit.cause);
+      if (refusal !== undefined) return yield* Effect.fail(refusal);
       return yield* Effect.failCause(applyExit.cause);
     }
     const invalidSources = invalidAcquisitionError(plan.feature.definition.id, [

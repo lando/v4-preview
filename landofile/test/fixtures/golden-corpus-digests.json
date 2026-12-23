@@ -13,6 +13,10 @@
       "digest": "8dec1b97bbcb410e839441c8bc35a93544fae4d912aa903e0817c256853a8342"
     },
     {
+      "fixture": "docs/guides/adminer/fixtures/adminer-nginx-php",
+      "digest": "55bdb66ede236dcf5440d8fa20c2255fb314d0cab8c1e03f194cd0802ec81259"
+    },
+    {
       "fixture": "docs/guides/adminer/fixtures/adminer-sqlite",
       "digest": "51c4525d373e4d7d1569823aa0c8b96e27923bc8f7474fc5125b916dd9b111d8"
     },
