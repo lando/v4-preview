@@ -54,11 +54,14 @@ const planned = (options: {
         loadAppFeature: (id) =>
           id === "mail"
             ? Effect.succeed({
-                id: "mail",
-                priority: 100,
-                selectors: { names: ["web"] },
-                requires: { globalServices: ["mail-service"] },
-                apply: () => Effect.void,
+                pluginId: "test",
+                definition: {
+                  id: "mail",
+                  priority: 100,
+                  selectors: { names: ["web"] },
+                  requires: { globalServices: ["mail-service"] },
+                  apply: () => Effect.void,
+                },
               })
             : original.loadAppFeature(id),
       }),

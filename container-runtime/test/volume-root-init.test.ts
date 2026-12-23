@@ -886,7 +886,7 @@ describe("initializeFreshVolumeRoots", () => {
             helperTarget,
             onVolumeCreated: recordCreation,
           },
-        ).pipe(Effect.provideService(StateStore, stateStore)),
+        ).pipe(Effect.scoped, Effect.provideService(StateStore, stateStore)),
       );
 
       expect(order).toEqual([

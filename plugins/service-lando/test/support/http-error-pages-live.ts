@@ -2,11 +2,12 @@ import { expect } from "bun:test";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
 import { dispatchesArtifactBuild } from "@lando/engine/services/build-artifact-runner";
 import { buildKeyForService } from "@lando/engine/services/build-key";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
 import { buildArtifactWithSources } from "@lando/engine/testing/build-source-store";
-import { bringDown, bringUp, layer as makeProviderLayer, pullImage } from "@lando/provider-lando";
+import { bringDown, bringUp, layer as makeProviderLayer } from "@lando/provider-lando";
 import {
   AbsolutePath,
   AppId,
@@ -272,9 +273,7 @@ export const startErrorPageStack = async ({
   };
 
   try {
-    for (const service of services) {
-      if (service.artifact?.kind === "ref") await Effect.runPromise(pullImage(api, service.artifact.ref));
-    }
+    await Effect.runPromise(acquirePlanImages(plan, api));
     // The generated pages and Apache's retired default site are image content,
     // so a service with image build steps runs its derived image; one without
     // runs the pulled base image, as Lando does.

@@ -14,7 +14,7 @@ import {
 } from "@lando/sdk/schema";
 import { Effect, Semaphore } from "effect";
 import { inspectProviderEngine, mvpProviderCapabilities, withResourceControl } from "./capabilities.ts";
-import type { CatatonitPackage } from "./catatonit-provision.ts";
+import type { CatatonitPackage } from "./catatonit-pins.ts";
 import type { DelegatedScopeHost } from "./delegated-scope.ts";
 import { ensureRuntime } from "./ensure-runtime.ts";
 import type { RuntimeGenerationStore } from "./linux-runtime-generation.ts";
@@ -57,7 +57,6 @@ export interface ManagedRuntimeLifecycleDeps {
   readonly runtimeGenerationStore?: RuntimeGenerationStore;
   readonly readinessPolicy?: RetryPolicy;
   readonly artifactDownload?: ArtifactDownload;
-  readonly missingArtifactDownload: ArtifactDownload;
   readonly nftCacheDir?: string;
   readonly _catatonitPackage?: CatatonitPackage;
 }
@@ -105,7 +104,6 @@ export const makeManagedRuntimeEnsure = (deps: ManagedRuntimeLifecycleDeps): Man
     runtimeGenerationStore,
     readinessPolicy,
     artifactDownload,
-    missingArtifactDownload,
     nftCacheDir,
     _catatonitPackage,
   } = deps;
@@ -178,8 +176,6 @@ export const makeManagedRuntimeEnsure = (deps: ManagedRuntimeLifecycleDeps): Man
             ? {
                 catatonitProvision: {
                   runtimeBinDir,
-                  download: artifactDownload ?? missingArtifactDownload,
-                  cacheDir: nftCacheDir ?? `${runtimeBinDir}/.init-downloads`,
                   arch,
                   ...(_catatonitPackage === undefined ? {} : { package: _catatonitPackage }),
                 },

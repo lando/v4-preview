@@ -3,6 +3,7 @@ import { FileSyncStopError } from "@lando/sdk/errors";
 import {
   AppId,
   type AppRef,
+  type OwnedResourcesCleanupResult,
   ProviderId,
   type VolumeRemovalCounts,
   noVolumesRemoved,
@@ -116,11 +117,7 @@ export const prepareMissingRootStartDisposal = Effect.fn("AppOperation.prepareMi
       removeTargets: options.volumes
         ? Effect.gen(function* () {
             let data = 0;
-            const skipped: Array<{
-              readonly appId: AppId;
-              readonly resource: string;
-              readonly reason: string;
-            }> = [];
+            const skipped: Array<NonNullable<OwnedResourcesCleanupResult["skipped"]>[number]> = [];
             for (const { target, volume } of targets) {
               const located = yield* provider.locateVolume({
                 app: AppId.make(record.appId),
@@ -148,6 +145,7 @@ export const prepareMissingRootStartDisposal = Effect.fn("AppOperation.prepareMi
                     return Effect.sync(() => {
                       skipped.push({
                         appId: AppId.make(record.appId),
+                        kind: "volume",
                         resource: entry.identity.nativeName,
                         reason: "volume changed after enumeration",
                       });

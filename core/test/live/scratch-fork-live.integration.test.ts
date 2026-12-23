@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { containerHelperTestOptions } from "@lando/container-runtime/testing/exec-supervision";
+import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
 import { resolveLiveProviderSocket } from "@lando/core/testing";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { bringDown, bringUp, makePodmanApiClient } from "@lando/provider-lando";
@@ -164,9 +165,11 @@ describe("scratch fork app resources — live integration", () => {
       );
 
       try {
+        await Effect.runPromise(acquirePlanImages(sourcePlan, api));
         const sourceApplied = await Effect.runPromise(bringUp(sourcePlan, { api, ...helperOptions }));
         expect(sourceApplied.changed).toBe(true);
 
+        await Effect.runPromise(acquirePlanImages(forkPlan, api));
         const forkApplied = await Effect.runPromise(bringUp(forkPlan, { api, ...helperOptions }));
         expect(forkApplied.changed).toBe(true);
 

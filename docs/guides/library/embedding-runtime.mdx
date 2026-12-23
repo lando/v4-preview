@@ -223,11 +223,15 @@ layer build with a `ConfigError` whose `issues[]` carry `path`, `message`,
 and a suggestion naming the option to fix. The error keeps its own tag; it is not
 wrapped in `LandoRuntimeBootstrapError`.
 
-Once built, `ConfigService.load` and `ConfigService.get` never fail. They return
-the snapshot the runtime was built with, and the runtime's `StateStore`, plugin
-trust store, and HTTP egress use that snapshot's roots and environment rather
-than `process.env`. Two runtimes in one process never share a snapshot. To pick
-up a changed `config.yml` or environment, build a new runtime.
+A retained runtime keeps the global configuration it read when you built it.
+To pick up changes to `config.yml` or the configuration environment, open a new
+runtime and resolve your app handles again. Resolving a new handle in the old
+runtime does not reload global settings.
+
+`ConfigService.load` and `ConfigService.get` read that configuration without
+failing. The runtime's `StateStore`, plugin trust store, and HTTP egress use
+the same roots and environment rather than `process.env`. Two runtimes in one
+process never share a snapshot.
 
 ## Running arbitrary effects and command operations
 

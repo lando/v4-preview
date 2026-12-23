@@ -28,7 +28,11 @@ import {
   PendingStart,
   pendingStartTransitions,
 } from "../../engine/src/operations/accelerated-start-record.ts";
-import { AppDataIdentityRecord, appDataIdentityTransitions } from "../../engine/src/planner/data-identity.ts";
+import {
+  APP_DATA_IDENTITY_VERSION,
+  AppDataIdentityRecord,
+  appDataIdentityTransitions,
+} from "../../engine/src/planner/data-identity.ts";
 import {
   HOST_APPROVAL_VERSION,
   HostApprovals,
@@ -187,7 +191,7 @@ export const INTERNAL_PERSISTED_STORES = [
   {
     id: "app-data-identity",
     schema: AppDataIdentityRecord,
-    version: 1,
+    version: APP_DATA_IDENTITY_VERSION,
     source: { file: "engine/src/planner/data-identity.ts", schema: "AppDataIdentityRecord" },
     lifecycle: { presence: appDataIdentityTransitions },
   },

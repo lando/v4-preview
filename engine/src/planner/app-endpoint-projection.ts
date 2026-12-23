@@ -46,7 +46,7 @@ export const declareAppEndpoints = Effect.fnUntraced(function* (input: {
         blockContributions(input.rows, allNames, record(loaded.failure));
         continue;
       }
-      appFeatures.push({ id, definition: loaded.success, pluginId: manifest.name });
+      appFeatures.push({ id, ...loaded.success });
     }
   }
   const services = [...input.rows.values()].flatMap((row) =>

@@ -238,14 +238,26 @@ lando destroy --keep-data --purge-caches
 If a `post-stop` or `post-destroy` step fails after cleanup, `lando destroy` still exits zero. Lando warns with remediation, and `--format=json` reports the failures under [`result.landofileEvents`](../landofile/events.mdx#change-stop-and-destroy-hooks).
 
 If you've deleted or moved app folders before tearing them down, inspect their
-leftovers with `lando apps:gc`. `lando apps:gc --prune` asks once before cleaning
-up all reported roots, and doesn't ask when it found nothing to delete. The prompt lists observed containers and volumes for each
-root, marks which categories are kept or deleted, and includes the completed
-start-journal sweep. Before the prompt, Lando starts any idle runtime that holds
-reported resources, so the prompt lists its containers and volumes; reporting
-without `--prune` never starts a runtime. Snapshots are not inventoried in this
-preview. Lando revalidates roots and ownership before
-deleting anything; changed evidence is retained for another review.
+leftovers with `lando apps:gc`. It reports missing folders even when all that
+remains is an ownership record, a host worker, or a record of the app's data
+identity. A cache that apps share doesn't count as a leftover. Lando reports and
+keeps unreadable worker and data-identity records,
+as well as older records that name no folder. By themselves, these records
+don't make a prune fail. Listing never starts a runtime.
+
+Run `lando apps:gc --prune` to review what Lando will delete or keep. It asks
+once for all reported roots, and doesn't ask when it found nothing to delete.
+Before asking, Lando starts any idle runtime that holds reported resources so it
+can list their containers and volumes. The confirmation also
+includes completed start journals, but doesn't inventory snapshots. If a root
+or its ownership changes after confirmation, Lando keeps it for another review.
+
+Pruning retires recorded host workers. It keeps ownership records for retained
+volumes and keeps the app's data identity unless you request `--volumes` and
+Lando can verify that no owned data volumes remain. With `--provider`, Lando
+keeps data-identity records and does not select roots whose only records are
+data identities or workers that don't name the selected provider.
+
 If the report says Lando cannot remove a provider's file-sync copies of a deleted
 app yet, run `lando apps:gc --prune` without `--volumes`. It removes everything
 else selected by your flags and keeps data volumes, file-sync copies, and their

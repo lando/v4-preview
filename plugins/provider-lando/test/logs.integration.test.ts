@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { EngineHttpRequest, PodmanApiClient } from "@lando/container-runtime/engine-api";
 import { containerHelperTestOptions } from "@lando/container-runtime/testing/exec-supervision";
+import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
 import * as LandoProvider from "@lando/provider-lando";
@@ -223,6 +224,7 @@ describe("provider-lando logs", () => {
       const api = makePodmanApiClient(socketPath ?? "");
 
       const helperOptions = await Effect.runPromise(containerHelperTestOptions(api));
+      await Effect.runPromise(acquirePlanImages(plan, api));
       await Effect.runPromise(bringUp(plan, { api, ...helperOptions }));
       try {
         await new Promise((resolve) => setTimeout(resolve, 1_000));

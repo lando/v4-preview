@@ -11,6 +11,7 @@ import { createBufferedRendererIO } from "@lando/renderer/io";
 import { GlobalConfig, ProviderId, StreamFrame } from "@lando/sdk/schema";
 import { ConfigService, PathsService, PluginRegistry, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Schema } from "effect";
 import { metaDoctorSpec } from "../../src/cli/command-specs/meta-doctor.ts";
 import { resilientDoctorReport } from "../../src/cli/commands/doctor-bootstrap.ts";
@@ -56,6 +57,7 @@ describe("doctor regressions", () => {
         snapshot,
       });
       const runtimeLayer = Layer.mergeAll(
+        PrivateFileAccessService.layer,
         Layer.succeed(
           ConfigService,
           ConfigService.of({

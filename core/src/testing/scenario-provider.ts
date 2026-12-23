@@ -194,9 +194,12 @@ export const makeScenarioProvider = (
       appliedPlans: plans,
       services: services.map((service) => {
         const plan = plans.find((plan) => plan.id === service.app && planAppRoot(plan) === service.appRoot);
-        return plan === undefined
-          ? service
-          : { ...service, labels: { ...service.labels, ...scratchLabelsForPlan(plan) } };
+        return {
+          ...service,
+          // The modeled provider creates no native bind mounts; its applied plans still protect copies.
+          mounts: { status: "present" as const, mounts: [] },
+          ...(plan === undefined ? {} : { labels: { ...service.labels, ...scratchLabelsForPlan(plan) } }),
+        };
       }),
       volumes: [],
     },

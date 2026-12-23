@@ -233,6 +233,8 @@ const surfaces: ReadonlyArray<{
           roots: [],
           completedJournalsRemoved: 0,
           unreadableJournals: [],
+          unreadableRecords: [],
+          unattributableRecords: 0,
           orphanedDataRoots: [],
           orphanScans: [],
           orphans: [],

@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { StorageScope } from "./mounts.ts";
 import { AbsolutePath, AppId, ProviderId, ServiceName } from "./primitives.ts";
 import { VolumeRemovalCounts } from "./volume-removal.ts";
 
@@ -13,6 +14,17 @@ export const ResourceOwnershipMember = Schema.Struct({
   appId: AppId.annotate({ description: "App identity that owns this inventory member." }),
   service: Schema.optionalKey(
     ServiceName.annotate({ description: "Service name for container inventory members." }),
+  ),
+  volumeClass: Schema.optionalKey(
+    Schema.Literals(["data", "cache"]).annotate({
+      description: "Whether a planned volume holds app data or a rebuildable cache; absent on receipts.",
+    }),
+  ),
+  volumeScope: Schema.optionalKey(
+    StorageScope.annotate({
+      description:
+        "Sharing scope of a planned volume; absent on receipts. A global cache is shared by apps, so no single app owns it.",
+    }),
   ),
   dataRoot: Schema.optionalKey(
     AbsolutePath.annotate({
@@ -47,6 +59,9 @@ export const OwnedResourcesCleanupResult = Schema.Struct({
     Schema.Array(
       Schema.Struct({
         appId: AppId.annotate({ description: "App whose teardown considered this resource." }),
+        kind: Schema.Literals(["container", "network", "volume"]).annotate({
+          description: "What kind of runtime resource was retained.",
+        }),
         resource: Schema.String.annotate({ description: "Native resource name retained without mutation." }),
         reason: Schema.String.annotate({
           description: "Why cleanup retained this resource, such as in use or unreadable applied state.",

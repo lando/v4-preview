@@ -8,6 +8,7 @@ interface FileStatusFlags {
 interface Libc {
   readonly flags: FileStatusFlags;
   readonly ignoresSignal: (signal: number) => boolean;
+  readonly setExtendedAttribute: (path: string, name: string, value: Uint8Array) => boolean;
 }
 
 const F_GETFL = 3;
@@ -29,7 +30,11 @@ const loadLibc = (): Libc | undefined => {
     } as const;
     const bindings =
       process.platform === "darwin"
-        ? ({ fcntl: fcntlBinding, sigaction: { args: ["i32", "ptr", "ptr"], returns: "i32" } } as const)
+        ? ({
+            fcntl: fcntlBinding,
+            setxattr: { args: ["ptr", "ptr", "ptr", "u64", "u32", "i32"], returns: "i32" },
+            sigaction: { args: ["i32", "ptr", "ptr"], returns: "i32" },
+          } as const)
         : { fcntl: fcntlBinding };
     const library = ffi.dlopen(
       process.platform === "linux" ? "libc.so.6" : "/usr/lib/libSystem.B.dylib",
@@ -51,6 +56,20 @@ const loadLibc = (): Libc | undefined => {
         const sigaction = library.symbols.sigaction;
         return sigaction !== undefined && sigaction(signal, null, ffi.ptr(action)) === 0 && action[0] === 1n;
       },
+      setExtendedAttribute: (path, name, value) => {
+        const setxattr = library.symbols.setxattr;
+        return (
+          setxattr !== undefined &&
+          setxattr(
+            Buffer.from(`${path}\0`),
+            Buffer.from(`${name}\0`),
+            value,
+            BigInt(value.byteLength),
+            0,
+            0,
+          ) === 0
+        );
+      },
     };
   } catch {
     // Native process facts are best-effort on hosts without these libc bindings (e.g. musl).
@@ -65,3 +84,7 @@ export const darwinIgnoresInterrupt = (): boolean =>
 
 export const darwinIgnoresHangup = (): boolean =>
   process.platform === "darwin" && (loadLibc()?.ignoresSignal(1) ?? false);
+
+/** Best-effort: false off macOS, without libc bindings, or when the filesystem refuses the attribute. */
+export const darwinSetExtendedAttribute = (path: string, name: string, value: Uint8Array): boolean =>
+  process.platform === "darwin" && (loadLibc()?.setExtendedAttribute(path, name, value) ?? false);

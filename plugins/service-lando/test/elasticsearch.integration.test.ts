@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
 import { bringDown, bringUp, makePodmanApiClient } from "@lando/provider-lando";
 import {
@@ -85,6 +86,7 @@ describe("elasticsearch service type — live integration: cluster health endpoi
 
         const api = makePodmanApiClient(socketPath);
         try {
+          await Effect.runPromise(acquirePlanImages(plan, api));
           const applied = await Effect.runPromise(bringUp(plan, { api }));
           expect(applied.changed).toBe(true);
 

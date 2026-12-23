@@ -5,6 +5,7 @@ import type {
   PluginRegistry,
   RuntimeProviderRegistry,
 } from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as StateStore from "@lando/state-store/service";
 import { Context, Effect, Layer, Option } from "effect";
 import { HostDnsResolver } from "../../src/cli/commands/doctor-host-dns";
@@ -25,8 +26,9 @@ export const collectRuntimeDoctor = (options: DoctorOptions = {}, table?: Readon
     >();
     const resolver = yield* Effect.serviceOption(HostDnsResolver);
     const support = yield* Layer.build(
-      Layer.merge(
+      Layer.mergeAll(
         StateStore.layer,
+        PrivateFileAccessService.layer,
         Option.isSome(resolver) ? Layer.succeed(HostDnsResolver, resolver.value) : HostDnsResolver.layer,
       ),
     ).pipe(Effect.provide(runtime));

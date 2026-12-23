@@ -262,6 +262,7 @@ export class ScratchResourceScanner extends Context.Service<
                   return Effect.sync(() => {
                     skipped.push({
                       appId: AppId.make(id),
+                      kind: "volume",
                       resource: volume.identity.nativeName,
                       reason: "volume changed after enumeration",
                     });

@@ -4,6 +4,7 @@ import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
 import { bringDown, bringUp, makePodmanApiClient } from "@lando/provider-lando";
 import {
@@ -124,6 +125,7 @@ describe("memcached service type — live integration: text protocol set/get", (
 
         const api = makePodmanApiClient(socketPath);
         try {
+          await Effect.runPromise(acquirePlanImages(plan, api));
           const applied = await Effect.runPromise(bringUp(plan, { api }));
           expect(applied.changed).toBe(true);
 

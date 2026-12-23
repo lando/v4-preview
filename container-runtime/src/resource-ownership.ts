@@ -327,6 +327,9 @@ export const resourceOwnershipSummary = (
             nativeName: resource.nativeName,
             appId: resource.appId,
             ...(resource.kind === "container" ? { service: resource.service } : {}),
+            ...(resource.kind === "volume"
+              ? { volumeClass: resource.volumeClass, volumeScope: resource.volumeScope }
+              : {}),
           })),
           ...adoptions.flatMap((batch) =>
             batch.receipts.map((receipt) => ({

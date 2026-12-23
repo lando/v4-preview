@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { containerHelperTestOptions } from "@lando/container-runtime/testing/exec-supervision";
+import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
 import { bringDown, bringUp, exec, execStream, makePodmanApiClient } from "@lando/provider-lando";
 import { Effect, Stream } from "effect";
@@ -14,6 +15,7 @@ describe("provider-lando exec", () => {
       const api = makePodmanApiClient(socketPath ?? "");
       const helperOptions = await Effect.runPromise(containerHelperTestOptions(api));
 
+      await Effect.runPromise(acquirePlanImages(plan, api));
       await Effect.runPromise(bringUp(plan, { api, ...helperOptions }));
       try {
         const chunks = await Effect.runPromise(

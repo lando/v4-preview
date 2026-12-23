@@ -67,6 +67,9 @@ export const holdings = (root: AppsGcReport["candidates"][number]): string =>
     counted(root.dataVolumes.length, "data volume"),
     counted(root.cacheVolumes.length, "cache volume"),
     counted(root.journals.length, "unfinished start"),
+    counted(root.ownershipMembers.length, "ownership record"),
+    root.workerState ? "worker state" : undefined,
+    root.dataIdentity ? "data-identity record" : undefined,
   ]
     .filter((part) => part !== undefined)
     .join(", ") || "recorded state only";

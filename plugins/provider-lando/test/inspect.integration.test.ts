@@ -5,6 +5,7 @@ import type {
   PodmanApiClient,
 } from "@lando/container-runtime/engine-api";
 import { containerHelperTestOptions } from "@lando/container-runtime/testing/exec-supervision";
+import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
 import { bringDown, inspect, makePodmanApiClient } from "@lando/provider-lando";
@@ -219,6 +220,7 @@ describe("provider-lando inspect", () => {
       const api = makePodmanApiClient(socketPath ?? "");
 
       const helper = await Effect.runPromise(containerHelperTestOptions(api));
+      await Effect.runPromise(acquirePlanImages(plan, api));
       await Effect.runPromise(bringUp(plan, { api, ...helper }));
       try {
         const snapshot = await Effect.runPromise(inspect(plan, { app: appId, service: node.name }, { api }));

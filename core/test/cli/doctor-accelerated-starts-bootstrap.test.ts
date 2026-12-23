@@ -7,6 +7,7 @@ import { makeLandoPaths } from "@lando/paths";
 import { GlobalConfig, ProviderId } from "@lando/sdk/schema";
 import { ConfigService, FileSystem, PathsService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Schema } from "effect";
 import { resilientDoctorReport } from "../../src/cli/commands/doctor-bootstrap";
 
@@ -47,6 +48,7 @@ test("safe-mode doctor inventories the state store supplied by its provider runt
   ).pipe(Layer.provide(BunFileSystem.layer));
   const config = Schema.decodeUnknownSync(GlobalConfig)({});
   const runtime = Layer.mergeAll(
+    PrivateFileAccessService.layer,
     Layer.succeed(
       ConfigService,
       ConfigService.of({ load: Effect.succeed(config), get: (key) => Effect.succeed(config[key]) }),

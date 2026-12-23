@@ -19,7 +19,12 @@ import { Effect, Schema, Stream } from "effect";
 import { COMMAND_SUPERVISION_EXTENSION_KEY } from "../src/command-supervision.ts";
 import { CONTAINER_HELPER_SERVICE_RUN_EXECUTABLE } from "../src/container-helper.ts";
 import { CREATE_CONFIG_LABEL } from "../src/create-fingerprint.ts";
-import { dockerLifecycleDialect, libpodLifecycleDialect } from "../src/dialect.ts";
+import {
+  dockerLifecycleDialect,
+  dockerPullDialect,
+  libpodLifecycleDialect,
+  libpodPullDialect,
+} from "../src/dialect.ts";
 import { makeDockerApiClient } from "../src/docker/api-client.ts";
 import { buildContainerRemoveRequest } from "../src/engine-api.ts";
 import { serviceContainerName } from "../src/plan.ts";
@@ -28,6 +33,7 @@ import { bringUp } from "../src/podman/bring-up.ts";
 import { describeServiceCreate } from "../src/service-create-description.ts";
 import { parseStopSignal } from "../src/stop-signal.ts";
 import { containerHelperTestOptions } from "./support/exec-supervision.ts";
+import { acquirePlanImages } from "./support/live-images.ts";
 
 const image = "docker.io/library/alpine:3.22";
 const NS_1001_MS = 1_001_000_000;
@@ -452,6 +458,10 @@ for (const target of [
               ),
             );
 
+            yield* acquirePlanImages(created, api, {
+              ctx,
+              dialect: target.kind === "lando" ? libpodPullDialect : dockerPullDialect,
+            });
             const first = yield* bringUp(created, { ...apply, ...helper });
             expect(first.services).toEqual(
               Object.fromEntries(names.map((name) => [name, { action: "created" }])),

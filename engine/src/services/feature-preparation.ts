@@ -19,6 +19,7 @@ export interface PreparedServiceFeature {
   readonly id: string;
   readonly index: number;
   readonly definition: ServiceFeatureDefinition;
+  readonly pluginId?: string;
   readonly originalRawConfig: Readonly<Record<string, unknown>>;
   readonly originalDecodedConfig?: Readonly<Record<string, unknown>>;
   readonly validation?: ServiceFeatureValidationResult;
@@ -72,13 +73,18 @@ export const decodeServiceFeatureConfig = (
 export const prepareServiceComposition = (input: ComposeServiceInput): PreparedServiceComposition => {
   const { features, base, ...facts } = input;
   const { defaultFeatures, ...baseFacts } = base;
-  const ordered = [...defaultFeatures.map((definition) => ({ id: definition.id, definition })), ...features]
+  const defaults = defaultFeatures.map((definition): ComposeServiceInput["features"][number] => ({
+    id: definition.id,
+    definition,
+  }));
+  const ordered = [...defaults, ...features]
     .map(
       (feature, index): PreparedServiceFeature => ({
         id: feature.id,
         definition: feature.definition,
+        ...(feature.pluginId === undefined ? {} : { pluginId: feature.pluginId }),
         index,
-        originalRawConfig: "config" in feature ? (feature.config ?? {}) : {},
+        originalRawConfig: feature.config ?? {},
       }),
     )
     .sort((left, right) => left.definition.priority - right.definition.priority || left.index - right.index);
@@ -147,7 +153,7 @@ export const declarePreparedServiceEndpoints = Effect.fnUntraced(function* (
           ? []
           : yield* decodeServiceEndpointDeclarations(yield* declare(context), {
               feature: feature.id,
-              pluginId: prepared.facts.featureOwners?.get(feature.id) ?? "unregistered",
+              pluginId: feature.pluginId ?? "unregistered",
               service: context.serviceName,
             });
       return {

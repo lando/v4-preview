@@ -60,13 +60,16 @@ test.skipIf(liveSocket === undefined)(
         loadServiceType: () => Effect.succeed(serviceType),
         loadServiceFeature: () =>
           Effect.succeed({
-            id: "probe.image",
-            priority: 100,
-            apply: (ctx) =>
-              Effect.sync(() => {
-                ctx.setArtifact({ kind: "ref", ref: "node:22-alpine" });
-                ctx.setCommand(["node", "-e", "setInterval(() => {}, 1000)"]);
-              }),
+            pluginId: "test",
+            definition: {
+              id: "probe.image",
+              priority: 100,
+              apply: (ctx) =>
+                Effect.sync(() => {
+                  ctx.setArtifact({ kind: "ref", ref: "node:22-alpine" });
+                  ctx.setCommand(["node", "-e", "setInterval(() => {}, 1000)"]);
+                }),
+            },
           }),
         loadAppFeature: unsupported,
       }),

@@ -546,6 +546,12 @@ export const COMMAND_WARNING_CODES = {
     context: { commandId: "Canonical id of the command with no declared policy." },
     owner: "@lando/core",
   },
+  LANDO_PRIVATE_MOUNTS_NOT_REMOVED: {
+    summary: "Lando could not remove an app's private file-mount copies.",
+    remediation: "Remove that directory manually.",
+    context: { path: "Private file-mount copy directory." },
+    owner: "@lando/engine",
+  },
   LANDO_PROCESS_USER_CHANGED: {
     summary:
       "An applied service starts its main process as the realized project user instead of the image's default user.",
@@ -904,6 +910,19 @@ export const COMMAND_WARNING_CODES = {
     remediation: "Fix the reported warnings, then rerun the command to see any that remain.",
     context: { omitted: "Number of additional warnings omitted." },
     owner: "@lando/sdk",
+  },
+  LANDO_WORKER_NOT_STOPPED: {
+    summary:
+      "A host worker that served an app could not be stopped during `lando destroy`, so its record was kept.",
+    remediation:
+      "Run the same command again. If the warning repeats, end the process named in the reported record.",
+    context: {
+      app: "App identifier.",
+      root: "App root.",
+      worker: "Worker kind: host-proxy, ssh-agent, or gpg-agent.",
+      record: "Path of the worker's record.",
+    },
+    owner: "@lando/engine",
   },
 } as const satisfies Readonly<Record<`LANDO_${string}`, CommandWarningDescriptor>>;
 

@@ -41,15 +41,18 @@ const registry = Layer.succeed(
     loadServiceType: () => Effect.succeed(serviceType),
     loadServiceFeature: () =>
       Effect.succeed({
-        id: "probe.image",
-        priority: 100,
-        // The fixture supplies only an image and command. The real planner owns
-        // authored Compose-knob contribution and capability validation.
-        apply: (ctx) =>
-          Effect.sync(() => {
-            ctx.setArtifact({ kind: "ref", ref: "node:22-alpine" });
-            ctx.setCommand(["node", "-e", "setInterval(() => {}, 1000)"]);
-          }),
+        pluginId: "test",
+        definition: {
+          id: "probe.image",
+          priority: 100,
+          // The fixture supplies only an image and command. The real planner owns
+          // authored Compose-knob contribution and capability validation.
+          apply: (ctx) =>
+            Effect.sync(() => {
+              ctx.setArtifact({ kind: "ref", ref: "node:22-alpine" });
+              ctx.setCommand(["node", "-e", "setInterval(() => {}, 1000)"]);
+            }),
+        },
       }),
     loadAppFeature: unsupported,
   }),

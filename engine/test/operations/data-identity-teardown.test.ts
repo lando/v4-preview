@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, ProviderId, type VolumeInfo, appIdentityKey } from "@lando/sdk/schema";
 import { type ProviderRuntimeSnapshot, RuntimeProviderRegistry } from "@lando/sdk/services";
+import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { clearAppDataIdentityWhenComplete } from "../../src/operations/data-identity-clear.ts";
 import { destroyAppForTarget } from "../../src/operations/destroy.ts";
@@ -9,6 +10,7 @@ import { executeTeardown } from "../../src/operations/destroy-execute.ts";
 import type { TeardownPlan } from "../../src/operations/destroy-plan.ts";
 import { readAppDataIdentity, recordAppDataIdentity } from "../../src/planner/data-identity.ts";
 import { TeardownProvider } from "../../src/providers/app-placement.ts";
+import { EngineRecords, makeEngineRecords } from "../../src/providers/engine-records.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { identity, identityPlan, identityRegistry, identityTarget, root } from "./data-identity-support.ts";
 import { makeHarness } from "./start-progress-topology-support.ts";
@@ -50,6 +52,7 @@ test("provider-scoped teardown cannot clear a sibling provider's data identity",
   );
   expect(await Effect.runPromise(readAppDataIdentity(identity).pipe(Effect.provide(store.layer)))).toEqual({
     name: "original",
+    appRoot: root,
   });
 });
 
@@ -79,7 +82,51 @@ test.each([
     ),
   );
   expect(await Effect.runPromise(readAppDataIdentity(identity).pipe(Effect.provide(store.layer)))).toEqual(
-    clear ? null : { name: "original" },
+    clear ? null : { name: "original", appRoot: root },
+  );
+});
+
+test.each([
+  { name: "clears the record when it never held the folder", recorded: false, clear: true },
+  { name: "keeps the record when its inventory still lists the folder", recorded: true, clear: false },
+])("a second provider that is not running $name", async ({ recorded, clear }) => {
+  const store = makeTestStateStore();
+  const docker = ProviderId.make("docker");
+  const snapshots = [snapshot(true, []), snapshot(false, [], docker)];
+  const engine = { providerId: docker, endpoint: "unix:///docker.sock", fingerprint: "docker-engine" };
+  const holding = {
+    appRoot: root,
+    ownerKey: identity.ownerKey,
+    providerId: docker,
+    appIds: [AppId.make("original")],
+  };
+  const records = makeEngineRecords({
+    observeProviders: Effect.succeed(snapshots),
+    providers: Effect.succeed(
+      snapshots.map(({ providerId }) => ({
+        ...TestRuntimeProvider,
+        id: providerId,
+        ownershipGroups: () =>
+          Effect.succeed(
+            recorded && providerId === docker ? [{ engine, resources: [], adoptions: [] }] : undefined,
+          ),
+      })),
+    ),
+  });
+  await Effect.runPromise(recordAppDataIdentity(identity, "original").pipe(Effect.provide(store.layer)));
+  await Effect.runPromise(
+    clearAppDataIdentityWhenComplete({ root, volumesRequested: true }).pipe(
+      Effect.provide(store.layer),
+      Effect.provideService(EngineRecords, records),
+      Effect.provideService(RuntimeProviderRegistry, {
+        ...identityRegistry([], snapshots),
+        resourceOwnership: (providerId) =>
+          Effect.succeed(recorded && providerId === docker ? holding : undefined),
+      }),
+    ),
+  );
+  expect(await Effect.runPromise(readAppDataIdentity(identity).pipe(Effect.provide(store.layer)))).toEqual(
+    clear ? null : { name: "original", appRoot: root },
   );
 });
 
@@ -114,6 +161,8 @@ test.each([undefined, "inventory", "orphans"] as const)(
           : [],
       inventory: evidence === "inventory" ? [hints] : [],
       snapshots: [],
+      workers: [],
+      otherProviderWorkers: [],
       leftoverRoots: [],
       followUpOrphans: false,
       options: { volumes: true },
@@ -173,7 +222,16 @@ test.each([
             networksRemoved: 0,
             volumesRemoved: { data: 0, cache: 0 },
             ...(skipped
-              ? { skipped: [{ appId: plan.id, resource: "db", reason: "unreadable" as const }] }
+              ? {
+                  skipped: [
+                    {
+                      appId: plan.id,
+                      kind: "volume" as const,
+                      resource: "db",
+                      reason: "unreadable" as const,
+                    },
+                  ],
+                }
               : {}),
           }),
       },
@@ -182,7 +240,7 @@ test.each([
       destroyAppForTarget(options, identityTarget(plan)).pipe(Effect.provide(harness.layer)),
     );
     expect(await Effect.runPromise(readAppDataIdentity(identity).pipe(Effect.provide(store.layer)))).toEqual(
-      clear ? null : { name: "original" },
+      clear ? null : { name: "original", appRoot: root },
     );
   },
 );
@@ -225,6 +283,6 @@ test.each([
     ),
   );
   expect(await Effect.runPromise(readAppDataIdentity(identity).pipe(Effect.provide(store.layer)))).toEqual(
-    clear ? null : { name: "original" },
+    clear ? null : { name: "original", appRoot: root },
   );
 });

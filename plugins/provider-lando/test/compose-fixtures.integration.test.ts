@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { podmanVolumeCreationLabels } from "@lando/container-runtime/podman/bring-up";
 import { containerHelperTestOptions } from "@lando/container-runtime/testing/exec-supervision";
+import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import { loadLandofileFile } from "@lando/engine/services/landofile-live";
@@ -219,6 +220,7 @@ const runFixture = async (fixture: FixtureCase): Promise<void> => {
     plan = await Effect.runPromise(
       planWithCapabilities(landofile, capabilities).pipe(Effect.provide(plannerLayer)),
     );
+    await Effect.runPromise(acquirePlanImages(plan, api));
 
     for (const service of Object.values(plan.services)) {
       for (const mount of service.mounts) {

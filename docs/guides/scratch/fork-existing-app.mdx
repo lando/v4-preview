@@ -62,6 +62,8 @@ that would select different plugins, without importing them to check.
 
 By default a fork uses `--isolate=full`: Lando copies your project, loads the Landofile from that copy, and mounts the copy. Edits inside the fork stay in the copy, and edits to your project after startup don't reach the fork. See [Control a full fork copy](./mount-and-share-flags.mdx#control-a-full-fork-copy) for which files Lando copies.
 
+On macOS, Lando marks scratch directories for exclusion from Time Machine when the filesystem supports it.
+
 Lando preserves permissions and modification times on regular files and directories. It skips sockets, named pipes (FIFOs), and device nodes.
 
 See [Fork an app whose Landofile imports packages](#fork-an-app-whose-landofile-imports-packages) for the `node_modules/` exception.
