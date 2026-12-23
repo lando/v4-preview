@@ -415,7 +415,8 @@ test("picks only --add-compatible templates, prompts for folder with project roo
     },
   });
   expect(run.selections).toHaveLength(1);
-  const pickedChoices = run.selections[0]?.choices.map(({ value }) => value) ?? [];
+  const pickedChoices =
+    run.selections[0]?.choices.map((choice) => (typeof choice === "object" ? choice.value : choice)) ?? [];
   expect(pickedChoices).toContain("drupal-module");
   expect(pickedChoices).not.toContain("plugin");
   expect(run.destinationPrompts).toBe(2);

@@ -5,10 +5,17 @@ import { join } from "node:path";
 import { makeManagedFileBatches } from "@lando/managed-file/batch";
 import { makeLandoPaths } from "@lando/paths";
 import { createBufferedRendererIO, makePlainRenderer } from "@lando/renderer";
-import { InteractionService, PathsService, Renderer } from "@lando/sdk/services";
+import {
+  ConfigService,
+  InteractionService,
+  PathsService,
+  ProcessRunner,
+  Renderer,
+} from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect, Layer } from "effect";
+import * as HttpClient from "effect/http/HttpClient";
 import { acquire, locate, plan } from "../../src/cli/templates/pipeline.ts";
 import { makeInteractionService } from "../../src/interaction/service.ts";
 import { CliInvocation } from "../../src/runtime/invocation-context.ts";
@@ -38,7 +45,15 @@ async function setupWorkspace() {
       cwd: project,
       env: {},
       io: createBufferedRendererIO(),
+      setExitCode: () => undefined,
     }),
+    // Only a plugin install or a remote template reaches these.
+    Layer.mock(ConfigService, {}),
+    Layer.mock(ProcessRunner, {}),
+    Layer.succeed(
+      HttpClient.HttpClient,
+      HttpClient.make(() => Effect.die(new Error("Unexpected HTTP request for a local template."))),
+    ),
   );
   return {
     project,

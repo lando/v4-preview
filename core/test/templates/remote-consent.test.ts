@@ -29,9 +29,9 @@ import {
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect, Result, Schema } from "effect";
 import { approvalSummary, authorize } from "../../src/cli/templates/consent.ts";
-import { remoteConsentScope } from "../../src/cli/templates/consent-evidence.ts";
+import { type RemotePlannedRun, remoteConsentScope } from "../../src/cli/templates/consent-evidence.ts";
 import { renderTemplateConsentReview } from "../../src/cli/templates/consent-review.ts";
-import type { LoadedTemplate } from "../../src/cli/templates/files.ts";
+import type { LoadedTemplate, RemoteTemplate } from "../../src/cli/templates/files.ts";
 import type { TemplateSourceFileDigest } from "../../src/cli/templates/plan.ts";
 import { makeInteractionService } from "../../src/interaction/service.ts";
 import { CliInvocation } from "../../src/runtime/invocation-context.ts";
@@ -107,11 +107,18 @@ const runAuthorize = <A>(
   );
 };
 
-const newTarget = (canonicalDestination: string) => ({
-  canonicalDestination,
-  mode: "new" as const,
-  occupancy: "missing-or-empty" as const,
-});
+/** Consent for a new project, which always has source evidence to save. */
+const newProjectConsent = (template: RemoteTemplate, canonicalDestination: string, plan: RemotePlannedRun) =>
+  remoteConsentScope(
+    template,
+    { canonicalDestination, mode: "new", occupancy: "missing-or-empty" },
+    plan,
+  ).pipe(
+    Effect.map(({ scope, evidence }) => {
+      if (evidence === undefined) throw new Error("A new project has no source evidence.");
+      return { scope, evidence };
+    }),
+  );
 
 const contextFor = (plan: Awaited<ReturnType<typeof remote>>["plan"]) => ({
   template: { id: "demo", version: "1.0.0", title: "Demo" },
@@ -124,7 +131,7 @@ afterEach(async () => {
 
 test("binds remote consent to the source, destination and rendered plan, and evidence to raw admitted files", async () => {
   const { template, destination, plan } = await remote("starter");
-  const result = await Effect.runPromise(remoteConsentScope(template, newTarget(destination), plan));
+  const result = await Effect.runPromise(newProjectConsent(template, destination, plan));
   expect(result.scope).toEqual({
     source: {
       provenance: ["remote"],
@@ -153,9 +160,7 @@ test("binds remote consent to the source, destination and rendered plan, and evi
 test("names the template subdirectory in the consent and trust locator", async () => {
   const { template, destination, plan } = await remote("starter");
   const withSubdir = { ...template, provenance: { ...template.provenance, subdir: "starter" } };
-  const { scope, evidence } = await Effect.runPromise(
-    remoteConsentScope(withSubdir, newTarget(destination), plan),
-  );
+  const { scope, evidence } = await Effect.runPromise(newProjectConsent(withSubdir, destination, plan));
   expect(scope.source.locator).toBe("https://example.test/template.git#starter");
   expect(evidence.locator).toBe("https://example.test/template.git#starter");
 });
@@ -213,7 +218,7 @@ test.each([
 ] as const)("refuses consent for a remote plan with %s", async (_label, change) => {
   const { template, destination, plan } = await remote();
   const result = await Effect.runPromise(
-    Effect.result(remoteConsentScope(template, newTarget(destination), change(plan))),
+    Effect.result(newProjectConsent(template, destination, change(plan))),
   );
   expect(Result.getOrThrow(Result.flip(result))).toMatchObject({ _tag: "TemplatePolicyError" });
 });
@@ -235,7 +240,7 @@ test("summarizes approval without reading saved approvals", async () => {
   const { template, destination, plan } = await remote();
   const consent = { requirement: "consent", trustReasons: [], items: [{ kind: "files" }] } as const;
   expect(approvalSummary(template, undefined)).toEqual(consent);
-  const { scope } = await Effect.runPromise(remoteConsentScope(template, newTarget(destination), plan));
+  const { scope } = await Effect.runPromise(newProjectConsent(template, destination, plan));
   expect(approvalSummary(template, scope)).toEqual(consent);
 });
 
@@ -250,9 +255,7 @@ const dyingStateStore = (opened: string[]) =>
 
 test("an exact plan digest approves without opening the receipt store or prompting", async () => {
   const { template, destination, plan } = await remote();
-  const { scope, evidence } = await Effect.runPromise(
-    remoteConsentScope(template, newTarget(destination), plan),
-  );
+  const { scope, evidence } = await Effect.runPromise(newProjectConsent(template, destination, plan));
   const digest = `v1:${"a".repeat(64)}`;
   const opened: string[] = [];
   const result = await runAuthorize(
@@ -269,9 +272,7 @@ test("an exact plan digest approves without opening the receipt store or prompti
 
 test("a mismatched plan digest fails plan-changed even with --yes and a matching receipt", async () => {
   const { template, destination, plan } = await remote();
-  const { scope, evidence } = await Effect.runPromise(
-    remoteConsentScope(template, newTarget(destination), plan),
-  );
+  const { scope, evidence } = await Effect.runPromise(newProjectConsent(template, destination, plan));
   const store = makeTestStateStore();
   await Effect.runPromise(
     grantTemplateConsent(evidence).pipe(Effect.provideService(StateStore, store.service)),
@@ -330,9 +331,7 @@ test("--approve on an exempt plan says no approval is needed instead of pointing
 
 test("an MCP caller requires an exact digest and never reads receipts or honors yes", async () => {
   const { template, destination, plan } = await remote();
-  const { scope, evidence } = await Effect.runPromise(
-    remoteConsentScope(template, newTarget(destination), plan),
-  );
+  const { scope, evidence } = await Effect.runPromise(newProjectConsent(template, destination, plan));
   const opened: string[] = [];
   const approveWith = (options: Parameters<typeof authorize>[1]) =>
     runAuthorize(authorize({ kind: "required", scope, evidence }, options, contextFor(plan)), {
@@ -398,9 +397,7 @@ test("an MCP caller requires an exact digest and never reads receipts or honors 
 
 test("--approve on a trust-required plan reports trust-required with its reasons", async () => {
   const { template, destination, plan } = await remote();
-  const { scope, evidence } = await Effect.runPromise(
-    remoteConsentScope(template, newTarget(destination), plan),
-  );
+  const { scope, evidence } = await Effect.runPromise(newProjectConsent(template, destination, plan));
   const existing = {
     ...scope,
     target: { ...scope.target, mode: "add" as const, occupancy: "populated" as const },
@@ -424,14 +421,14 @@ test("--approve on a trust-required plan reports trust-required with its reasons
 
 test("a saved source receipt covers another destination and changed answers but not source changes", async () => {
   const { template, destination, plan } = await remote();
-  const first = await Effect.runPromise(remoteConsentScope(template, newTarget(destination), plan));
+  const first = await Effect.runPromise(newProjectConsent(template, destination, plan));
   const store = makeTestStateStore();
   await Effect.runPromise(
     grantTemplateConsent(first.evidence).pipe(Effect.provideService(StateStore, store.service)),
   );
   const otherDestination = join(destination, "..", "other-site");
   const otherPlan = await Effect.runPromise(planRemote(template, otherDestination));
-  const other = await Effect.runPromise(remoteConsentScope(template, newTarget(otherDestination), otherPlan));
+  const other = await Effect.runPromise(newProjectConsent(template, otherDestination, otherPlan));
   expect(other.evidence).toEqual(first.evidence);
   expect(other.scope.target.canonicalDestination).not.toBe(first.scope.target.canonicalDestination);
   const stored = await runAuthorize(
@@ -449,7 +446,7 @@ test("a saved source receipt covers another destination and changed answers but 
   const changedTemplate = await Effect.runPromise(admitRemote(changed.directory));
   const changedPlan = await Effect.runPromise(planRemote(changedTemplate, changed.destination));
   const changedConsent = await Effect.runPromise(
-    remoteConsentScope(changedTemplate, newTarget(changed.destination), changedPlan),
+    newProjectConsent(changedTemplate, changed.destination, changedPlan),
   );
   expect(changedConsent.evidence.sourceFilesDigest).not.toBe(first.evidence.sourceFilesDigest);
   expect(changedConsent.scope.authority).toEqual(first.scope.authority);
@@ -469,9 +466,7 @@ test("a saved source receipt covers another destination and changed answers but 
 
 test("an occupied destination does not honor a source receipt even with matching evidence", async () => {
   const { template, destination, plan } = await remote();
-  const { scope, evidence } = await Effect.runPromise(
-    remoteConsentScope(template, newTarget(destination), plan),
-  );
+  const { scope, evidence } = await Effect.runPromise(newProjectConsent(template, destination, plan));
   const store = makeTestStateStore();
   await Effect.runPromise(
     grantTemplateConsent(evidence).pipe(Effect.provideService(StateStore, store.service)),
@@ -494,9 +489,7 @@ test("an occupied destination does not honor a source receipt even with matching
 
 test("revoking a saved source receipt stops reuse", async () => {
   const { template, destination, plan } = await remote();
-  const { scope, evidence } = await Effect.runPromise(
-    remoteConsentScope(template, newTarget(destination), plan),
-  );
+  const { scope, evidence } = await Effect.runPromise(newProjectConsent(template, destination, plan));
   const store = makeTestStateStore();
   await Effect.runPromise(
     grantTemplateConsent(evidence).pipe(Effect.provideService(StateStore, store.service)),
@@ -544,9 +537,7 @@ test.each([
   ],
 ] as const)("a saved source receipt does not cover changed %s", async (_label, change) => {
   const { template, destination, plan } = await remote();
-  const { scope, evidence } = await Effect.runPromise(
-    remoteConsentScope(template, newTarget(destination), plan),
-  );
+  const { scope, evidence } = await Effect.runPromise(newProjectConsent(template, destination, plan));
   const store = makeTestStateStore();
   await Effect.runPromise(
     grantTemplateConsent(evidence).pipe(Effect.provideService(StateStore, store.service)),
@@ -567,9 +558,7 @@ test.each([
 
 test("--yes stays one-time and never reads the receipt store", async () => {
   const { template, destination, plan } = await remote();
-  const { scope, evidence } = await Effect.runPromise(
-    remoteConsentScope(template, newTarget(destination), plan),
-  );
+  const { scope, evidence } = await Effect.runPromise(newProjectConsent(template, destination, plan));
   const opened: string[] = [];
   const result = await runAuthorize(
     authorize(
@@ -588,9 +577,7 @@ test.each([
   ["trust", "trust", true],
 ] as const)("the terminal %s choice reports %s and saves=%s", async (choice, expected, saves) => {
   const { template, destination, plan } = await remote();
-  const { scope, evidence } = await Effect.runPromise(
-    remoteConsentScope(template, newTarget(destination), plan),
-  );
+  const { scope, evidence } = await Effect.runPromise(newProjectConsent(template, destination, plan));
   const store = makeTestStateStore();
   const seen: SelectSpec[] = [];
   const io = createBufferedRendererIO({ terminalColumns: 40 });
@@ -646,9 +633,7 @@ test.each([
   ["unavailable", "unavailable", "unavailable"],
 ] as const)("a %s terminal result never grants or saves", async (kind, reason) => {
   const { template, destination, plan } = await remote();
-  const { scope, evidence } = await Effect.runPromise(
-    remoteConsentScope(template, newTarget(destination), plan),
-  );
+  const { scope, evidence } = await Effect.runPromise(newProjectConsent(template, destination, plan));
   const store = makeTestStateStore();
   const seen: SelectSpec[] = [];
   const failSelect = (
@@ -687,9 +672,7 @@ test.each([
 
 test("a non-interactive run summarizes nothing, never prompts, and grants nothing", async () => {
   const { template, destination, plan } = await remote();
-  const { scope, evidence } = await Effect.runPromise(
-    remoteConsentScope(template, newTarget(destination), plan),
-  );
+  const { scope, evidence } = await Effect.runPromise(newProjectConsent(template, destination, plan));
   const store = makeTestStateStore();
   const io = createBufferedRendererIO();
   const result = await runAuthorize(
@@ -709,7 +692,7 @@ test("a non-interactive run summarizes nothing, never prompts, and grants nothin
 
 test("renders the bounded summary and file cap at 40 columns", async () => {
   const { template, destination, plan } = await remote();
-  const { scope } = await Effect.runPromise(remoteConsentScope(template, newTarget(destination), plan));
+  const { scope } = await Effect.runPromise(newProjectConsent(template, destination, plan));
   const files = Array.from({ length: 12 }, (_, index) => ({
     path: `file-${String(index).padStart(2, "0")}.txt`,
     action: index % 2 === 0 ? "copy" : "render",
