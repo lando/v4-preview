@@ -3,6 +3,7 @@ import { copyFile, mkdir, mkdtemp, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, extname, resolve } from "node:path";
 import { opentuiNativeCatalog } from "../../../scripts/generated/opentui-native/catalog.generated.ts";
+import { removeFixtureRoot, withFixtureCleanup } from "../../../scripts/test-fixture-cleanup.ts";
 import {
   capturedTranscript,
   cleanEnv,
@@ -14,7 +15,6 @@ import {
   rendererInitCases,
   scrubPtyNoise,
 } from "./fixtures/opentui-acceptance.ts";
-import { removeAcceptanceRoot, withAcceptanceCleanup } from "./fixtures/opentui-acceptance-cleanup.ts";
 import { runPrompt } from "./fixtures/opentui-prompt.ts";
 
 const binaryPath = process.env.LANDO_OPENTUI_ACCEPTANCE_BINARY;
@@ -49,7 +49,7 @@ describe.skipIf(!enabled)("compiled OpenTUI release-target acceptance", () => {
     const relocatedBinary = resolve(binaryRoot, process.platform === "win32" ? "lando.exe" : "lando");
     const appRoot = resolve(root, "app");
     const baseEnv = cleanEnv(root);
-    await withAcceptanceCleanup([root, binaryRoot], async () => {
+    await withFixtureCleanup([root, binaryRoot], async () => {
       await copyFile(sourceBinary, relocatedBinary);
       await mkdir(appRoot);
       const bypassTrace = resolve(root, "bypass.jsonl");
@@ -70,7 +70,7 @@ describe.skipIf(!enabled)("compiled OpenTUI release-target acceptance", () => {
         const normal = await runPrompt([relocatedBinary], appRoot, args, probeEnv(baseEnv, tracePath));
         if (renderer === "json") {
           expectMachineInit(normal, appRoot);
-          await removeAcceptanceRoot(appRoot);
+          await removeFixtureRoot(appRoot);
           await mkdir(appRoot);
         }
         const withoutOpenTui = await runPrompt([relocatedBinary], appRoot, args, {

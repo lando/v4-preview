@@ -5,6 +5,7 @@ import { dirname, join, resolve, win32 } from "node:path";
 import { inspectShellenvBlocks, landoShellenvBlock } from "@lando/engine/host/shell-profile";
 import { installRecordOwnsDestination } from "@lando/engine/install/record";
 import { makeLandoPaths } from "@lando/paths";
+import { removeFixtureRoot } from "../../../scripts/test-fixture-cleanup.ts";
 
 import {
   type ShellenvShell,
@@ -89,7 +90,7 @@ describe.skipIf(!["linux", "win32"].includes(process.platform) || process.arch !
           expect(result.stdout).not.toContain(paths.binDir);
           expect(await Bun.file(paths.installRecordFile).exists()).toBe(false);
         } finally {
-          await rm(root, { recursive: true, force: true });
+          await removeFixtureRoot(root);
         }
       }, 120_000);
     }

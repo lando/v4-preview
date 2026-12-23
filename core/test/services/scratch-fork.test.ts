@@ -4,6 +4,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   readlink,
   realpath,
   rename,
@@ -703,6 +704,7 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
     async (excluded) => {
       await withTempProject(forkLandofile, async (dir) => {
         if (excluded) await writeForkIgnore(dir, "private/\n");
+        await chmod(dir, 0o755);
         const locked = join(dir, "private");
         await mkdir(locked);
         await writeFile(join(locked, "marker"), "untouched");
@@ -710,8 +712,19 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
         try {
           const outcome = await Effect.runPromise(
             Effect.flatMap(ScratchAppService, (scratch) =>
-              scratch.acquire({ source: { kind: "fork" }, name: "descent", detached: true }),
+              scratch.acquire({
+                source: { kind: "fork" },
+                name: "descent",
+                detached: true,
+                keepOnFailure: true,
+              }),
             ).pipe(Effect.scoped, Effect.result, Effect.provide(makeScratchForkLayer(dir, []))),
+          );
+          const id = (await readdir(makeLandoPaths().scratchDir)).find((name) => name.startsWith("scratch-"));
+          if (id === undefined) throw new Error("scratch fork left no instance");
+          // The copy stays private until it finishes with its source's mode.
+          expect((await stat(join(makeLandoPaths().scratchDir, id, "root"))).mode & 0o777).toBe(
+            excluded ? 0o755 : 0o700,
           );
           if (excluded) {
             const { app } = Result.getOrThrow(outcome);
@@ -1369,6 +1382,7 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
       await writeFile(join(dir, ".lando.local.yml"), local);
       await writeFile(join(dir, ".lando.local.ts"), conflictingLocal);
       await writeFile(join(dir, ".lando.user.ts"), user);
+      await chmod(dir, 0o700);
       const appliedPlans: AppPlan[] = [];
       const { handle, listing } = await Effect.runPromise(
         Effect.gen(function* () {
@@ -1397,6 +1411,8 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
       expect(String(appliedPlan.root)).toContain(join("scratch", handle.id, "root"));
       expect(handle.id).toMatch(/^scratch-forkme-/u);
       expect(listing.map(({ source }) => source)).toEqual([{ kind: "fork" }]);
+      if (process.platform !== "win32")
+        expect((await stat(String(appliedPlan.root))).mode & 0o777).toBe(0o700);
       expect(await readFile(join(String(appliedPlan.root), "marker.txt"), "utf8")).toBe("source-content");
       expect(await readFile(join(String(appliedPlan.root), ".lando.yml"), "utf8")).toContain("forkme");
       expect(await readFile(join(dir, "marker.txt"), "utf8")).toBe("source-content");

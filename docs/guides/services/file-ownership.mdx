@@ -82,7 +82,7 @@ A container runtime creates a missing mount point itself, as an account that is 
 - Each nested mount point, such as the empty `node_modules` directory that a Node service's volume covers.
 - A file you mount into the app, created empty, along with its parent directories.
 
-That's why a fresh `web/` or `public/` webroot belongs to you, and why the empty `node_modules` directory in your app is yours to keep or delete.
+That's why a fresh `web/` or `public/` webroot belongs to you, and why the empty `node_modules` directory in your app is yours to keep or delete. A directory Lando creates this way is as readable as the one that holds it, even when your shell uses a strict `umask` such as `0077`. A service account that can read your app can read the new directory too.
 
 Lando only fills in what's missing. It never changes the owner or mode of a path that already exists, and it creates nothing outside your app directory.
 

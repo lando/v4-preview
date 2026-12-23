@@ -45,7 +45,7 @@ export const prepareWindowsDockerCli = (
       }
       const original = await readFile(podman);
       const compatibilityDir = join(runtimeBinDir, "docker-compat");
-      await mkdir(compatibilityDir, { recursive: true });
+      await mkdir(compatibilityDir, { recursive: true, mode: 0o755 });
       if (!(await realDirectory(compatibilityDir))) {
         throw new Error("The Docker-compatible CLI directory is redirected.");
       }

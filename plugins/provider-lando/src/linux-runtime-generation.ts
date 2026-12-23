@@ -47,7 +47,7 @@ const liveFilesystem: LinuxRuntimeFilesystem = {
     Effect.tryPromise({
       try: async () => {
         await rm(path, { recursive: true, force: true });
-        await mkdir(path, { recursive: true });
+        await mkdir(path, { recursive: true, mode: 0o700 });
       },
       catch: (cause) => cause,
     }),

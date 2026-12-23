@@ -47,7 +47,7 @@ const descentSample = 4700 * time.Millisecond
 // alive and catching when the descent runs, so only the production rule can save
 // it from being signalled. With faultExe set, the worker's /proc exe link read
 // fails, which is the unreadable-link fallback.
-func sparedWorkerFixture(t *testing.T, faultExe bool) (*serviceRunFixture, string, string, string, time.Time) {
+func sparedWorkerFixture(t *testing.T, faultExe bool) (*serviceRunFixture, string, string, string, string) {
 	t.Helper()
 	dir := t.TempDir()
 	ready, done, records, pidFile, stopped := filepath.Join(dir, "ready"), filepath.Join(dir, "done"),
@@ -57,7 +57,7 @@ func sparedWorkerFixture(t *testing.T, faultExe bool) (*serviceRunFixture, strin
 	manager := serviceScript(t, dir, "manager.sh", fmt.Sprintf(`
 sh -c 'echo $$ > %[4]s; trap "echo child TERM >> %[3]s" TERM; while [ ! -e %[5]s ]; do sleep 0.01; done; sleep 5; echo done > %[2]s' &
 while [ ! -s %[4]s ]; do sleep 0.01; done
-trap 'wait; exit 0' TERM
+trap ': > %[5]s; wait; exit 0' TERM
 echo ready > %[1]s
 while :; do sleep 0.02; done`, ready, done, records, pidFile, stopped))
 	env := []string{}
@@ -66,16 +66,13 @@ while :; do sleep 0.02; done`, ready, done, records, pidFile, stopped))
 	}
 	fixture := serviceRunStart(t, env, "--stop-signal", "15", "--stop-timeout", "6", "--", manager)
 	execTestWaitFile(t, ready)
-	at := serviceRunStop(t, fixture, syscall.SIGTERM)
-	if err := os.WriteFile(stopped, []byte("stopped"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	return fixture, done, records, pidFile, at
+	serviceRunStop(t, fixture, syscall.SIGTERM)
+	return fixture, done, records, pidFile, stopped
 }
 
 // assertSparedWorker proves the worker was alive and unsignalled after the
 // descent and then finished its work before the deadline.
-func assertSparedWorker(t *testing.T, fixture *serviceRunFixture, done, records, pidFile string, at time.Time) {
+func assertSparedWorker(t *testing.T, fixture *serviceRunFixture, done, records, pidFile, stopped string) {
 	t.Helper()
 	pid, err := strconv.Atoi(strings.TrimSpace(serviceRead(t, pidFile)))
 	if err != nil {
@@ -101,22 +98,27 @@ func assertSparedWorker(t *testing.T, fixture *serviceRunFixture, done, records,
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.ModTime().Sub(at) < 4400*time.Millisecond {
-		t.Fatalf("the worker finished %s after the stop, before the descent", info.ModTime().Sub(at))
+	stopInfo, err := os.Stat(stopped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Both timestamps come from the same filesystem, with the same clock granularity.
+	if elapsed := info.ModTime().Sub(stopInfo.ModTime()); elapsed < 4400*time.Millisecond {
+		t.Fatalf("the worker finished %s after the stop, before the descent", elapsed)
 	}
 }
 
 func TestServiceRunSparesPoolWorkersOfADrainingManager(t *testing.T) {
 	// Same-executable worker copies under a parent that handles the signal: the
 	// parent is the server, so its workers are its business.
-	fixture, done, records, pidFile, at := sparedWorkerFixture(t, false)
-	assertSparedWorker(t, fixture, done, records, pidFile, at)
+	fixture, done, records, pidFile, stopped := sparedWorkerFixture(t, false)
+	assertSparedWorker(t, fixture, done, records, pidFile, stopped)
 }
 
 func TestServiceRunSparesWorkersWhenExecutablesAreUnreadable(t *testing.T) {
 	// With the child's /proc/<pid>/exe unreadable the helper cannot prove it is a
 	// different program, so it falls back to sparing a child of a parent that
 	// handles the stop signal.
-	fixture, done, records, pidFile, at := sparedWorkerFixture(t, true)
-	assertSparedWorker(t, fixture, done, records, pidFile, at)
+	fixture, done, records, pidFile, stopped := sparedWorkerFixture(t, true)
+	assertSparedWorker(t, fixture, done, records, pidFile, stopped)
 }

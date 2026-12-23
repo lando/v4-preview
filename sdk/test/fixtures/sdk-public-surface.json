@@ -263,7 +263,7 @@
       "remove:(path:string) => Effect.Effect<void,FileSystemError>",
       "stat:(path:string) => Effect.Effect<FileStat,FileSystemError>",
       "write:(path:string,content:string|Uint8Array) => Effect.Effect<void,FileSystemError>",
-      "writeAtomic:(path:string,content:string|Uint8Array) => Effect.Effect<void,FileSystemError>",
+      "writeAtomic:(path:string,content:string|Uint8Array,options?:{ readonly mode?:0o644|0o755 }) => Effect.Effect<void,FileSystemError>",
       "writeFile:(path:string,content:string) => Effect.Effect<void,FileSystemError>"
     ],
     "GlobalAppService": [

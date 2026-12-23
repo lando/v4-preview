@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AbsolutePath, type AgentSocketBridgeInput, AppId, PortNumber } from "@lando/sdk/schema";
@@ -63,6 +63,7 @@ const fixture = async (
   return {
     calls,
     events,
+    stateDir,
     bridge: makeMachineSshBridge({
       podmanBin: "podman",
       machineName: "test-machine",
@@ -84,6 +85,20 @@ const input = {
 } satisfies AgentSocketBridgeInput;
 const directory = (session: string) =>
   `/home/user/.local/share/lando/agent-socket/${createHash("sha256").update(`my-app/${session}`).digest("hex").slice(0, 32)}`;
+
+test.skipIf(process.platform === "win32")(
+  "agent socket bridge keeps its known-hosts folder private",
+  async () => {
+    const f = await fixture();
+    const umask = process.umask(0o002);
+    try {
+      await Effect.runPromise(Effect.scoped(f.bridge.openAgentSocketBridge(input)));
+    } finally {
+      process.umask(umask);
+    }
+    expect((await stat(join(f.stateDir, "host-proxy"))).mode & 0o777).toBe(0o700);
+  },
+);
 
 test("agent socket bridge reverse-forwards a unix upstream into a session-unique guest directory", async () => {
   // Given: a machine with a host Unix agent and two independent sessions.

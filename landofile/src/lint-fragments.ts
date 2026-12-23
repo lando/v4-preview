@@ -3,7 +3,7 @@ import { isPlainRecord } from "@lando/sdk/landofile";
 import { decideAuthoredValue, includeEntryPath } from "@lando/sdk/landofile/execution-sites";
 import { type ConfigLintViolation, LandofileAuthoringFragmentNative } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
-import { analyzeComposeRejections } from "./compose/rejections.ts";
+import { analyzeComposeDispositions, analyzeComposeRejections } from "./compose/rejections.ts";
 import { authoredStrings } from "./lint-authored-literals.ts";
 import { literalShellParameterWarnings } from "./lint-literal-shell-parameter.ts";
 import { loadIssueFinding } from "./lint-load-findings.ts";
@@ -13,6 +13,7 @@ import { refusesOnlyLoadHelpers } from "./load-expression.ts";
 import { refusedValueError } from "./load-expression-refusal.ts";
 import { acceptsImport, containsContextPath, templateExpression } from "./load-expression-shape.ts";
 import type { SourceDocument } from "./provenance.ts";
+import { isOctalMode } from "./source-coordinates.ts";
 import {
   UNSUPPORTED_REMEDIATION,
   scanToolingForUnsupported,
@@ -177,6 +178,42 @@ const variantExpressions = (source: SourceDocument): ConfigLintViolation[] => {
   return issues;
 };
 
+const AMBIGUOUS_DECIMAL_MODES: ReadonlySet<number> = new Set([
+  400, 440, 444, 500, 550, 555, 600, 640, 644, 660, 664, 700, 750, 755, 770, 775, 777,
+]);
+
+const decimalModeWarnings = (source: SourceDocument): ConfigLintViolation[] => {
+  const variants = valueAtPath(source.document, ["variants"]);
+  const matches = [...analyzeComposeDispositions(source.document)];
+  if (Array.isArray(variants))
+    for (const index of variants.keys()) {
+      const prefix = ["variants", index, "config"];
+      for (const match of analyzeComposeDispositions(valueAtPath(source.document, prefix)))
+        matches.push({ ...match, path: [...prefix, ...match.path] });
+    }
+  return matches.flatMap(({ matrixPath, path }) => {
+    const tmpfs = matrixPath === "volumes.tmpfs.mode";
+    if (!tmpfs && matrixPath !== "configs.mode" && matrixPath !== "secrets.mode") return [];
+    const value = valueAtPath(source.document, path);
+    if (typeof value !== "number" || !AMBIGUOUS_DECIMAL_MODES.has(value)) return [];
+    if (isOctalMode(source, path, value)) return [];
+    const octal = source.form === "typescript" ? `0o${value}` : tmpfs ? `0${value}` : `"0${value}"`;
+    return [
+      attributeLintIssue(
+        {
+          path,
+          severity: "warning",
+          message: `Mode ${value} is octal 0${value.toString(8)}.`,
+          suggestion: `If you meant 0${value}, write \`${octal}\`.`,
+          source: { file: source.file, layer: source.layer, path },
+        },
+        "fragment",
+        [source],
+      ),
+    ];
+  });
+};
+
 export const fragmentIssues = (source: SourceDocument): readonly ConfigLintViolation[] => {
   const rejections = analyzeComposeRejections(source.document);
   const pruned = pruneRejectedKeys(source.document, rejections);
@@ -215,5 +252,6 @@ export const fragmentIssues = (source: SourceDocument): readonly ConfigLintViola
       ),
     ),
     ...literalShellParameterWarnings(source, issues),
+    ...decimalModeWarnings(source),
   ];
 };

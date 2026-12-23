@@ -699,6 +699,11 @@ describe("platform build path selection", () => {
   test.each([
     "engine/src/runtime/libc.ts",
     "state-store/src/native-lock.ts",
+    "state-store/src/private-file-access.ts",
+    "state-store/src/private-file-worker.ts",
+    "state-store/src/private-file-worker-deadline.ts",
+    "state-store/src/replaced-access.ts",
+    "state-store/test/state-store/replaced-access.test.ts",
     "core/test/build/host-execution-compiled.integration.test.ts",
     "core/test/build/opentui-compiled-acceptance.integration.test.ts",
     "core/test/build/renderer-output-compiled.integration.test.ts",
@@ -723,6 +728,7 @@ describe("platform build path selection", () => {
     "scripts/codegen-catalog.ts",
     "scripts/build-sdk-declarations.ts",
     "scripts/build-compiled-binary.ts",
+    "scripts/compiled-binary-source-receipt.ts",
     "scripts/smoke-windows-binary.ts",
     "scripts/check-compiled-binary-notices.ts",
   ])("selects every platform build for %s", (path) => {
