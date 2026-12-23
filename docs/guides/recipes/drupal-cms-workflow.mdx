@@ -97,7 +97,7 @@ lando drush updatedb -y
 lando drush config:export -y
 ```
 
-`user:login` prints a one-time login link for the admin account. By default, links use the current app URL, including a nondefault proxy port. See [Run Drupal core's dr CLI](./drupal-workflow.mdx#run-drupal-cores-dr-cli) and [Set a Drush URI](./drupal-stack-overrides.mdx#set-a-drush-uri-for-an-existing-layout) to use a different URL.
+`user:login` prints a one-time login link for the admin account. By default, links use the current app URL, including a nondefault proxy port. See [Run Drupal core's dr CLI](./drupal-workflow.mdx#run-drupal-cores-dr-cli) and [Set a Drush URI](./drupal-stack-overrides.mdx#set-a-drush-uri) to use a different URL.
 
 `drush` is a wrapper task, so every flag after `lando drush` goes to Drush, including ones Lando also has, such as `--format`, `--debug`, and `--verbose`:
 

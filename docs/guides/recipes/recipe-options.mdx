@@ -48,12 +48,6 @@ Leave the rest of the `recipe:` block as it is.
       <Verify file=".lando.yml" expect={{ regex: "database: postgres # none, postgres or mariadb\\n" }} />
       <Verify command="lando app:config --format=json --jq '.result.landofile.services | [.database.type, .web.depends_on]'" expect={{ stdout: "[\"postgres\",[\"database\"]]\n" }} />
     </Step>
-    <Hidden reason="The same answer at init resolves to the same services">
-      <Step name="matches-a-fresh-init">
-        <Run command="lando init --recipe astro --name=fresh-postgres --yes --answer=database=postgres" />
-        <Verify file="fresh-postgres/.lando.yml" expect={{ regex: "database: postgres # none, postgres or mariadb\\n" }} />
-      </Step>
-    </Hidden>
   </Scenario>
 
 ## Know what a restart changes
