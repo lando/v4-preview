@@ -75,7 +75,7 @@ jobs:
         run: |
           BINARY="$GITHUB_WORKSPACE/dist/lando"
           (cd "${{ runner.temp }}/drupal-app/drupal-journey" && "$BINARY" destroy -y) || true
-          "$BINARY" poweroff || true
+          "$BINARY" poweroff --yes || true
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -113,7 +113,7 @@ jobs:
         run: |
           BINARY="$GITHUB_WORKSPACE/dist/lando"
           (cd "${{ runner.temp }}/drupal-app/drupal-journey" && "$BINARY" destroy -y) || true
-          "$BINARY" poweroff || true
+          "$BINARY" poweroff --yes || true
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
