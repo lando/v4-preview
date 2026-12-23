@@ -40,7 +40,7 @@ test("scratch network proof survives store round trip beside the old four-label 
     // The s-- scratch bridge is a distinct physical network from the old
     // ordinary-named one, so both hints stay: each proves itself at cleanup.
     expect(resources).toHaveLength(2);
-    const scratchResource = resources.find((item) => item.scratchId !== undefined);
+    const scratchResource = resources.find((item) => item.kind === "network" && item.scratchId !== undefined);
     expect(scratchResource).toMatchObject({
       kind: "network",
       scratchId: plan.id,
@@ -56,7 +56,7 @@ test("scratch network proof survives store round trip beside the old four-label 
     const envelope = JSON.parse(raw) as {
       data: { groups: Array<{ resources: Array<Record<string, unknown>> }> };
     };
-    const entry = envelope.data.groups[0]?.resources.find((item) => item.scratchId !== undefined);
+    const entry = envelope.data.groups[0]?.resources.find((item) => item.kind === "network" && item.scratchId !== undefined);
     if (entry === undefined) throw new TypeError("missing scratch network identity");
     entry.scratchId = "foreign";
     const { identityDigest: _digest, ...identity } = entry;
@@ -80,7 +80,7 @@ test("ordinary final plan keeps persisted scratch network proof beside its own h
     // No downgrade: the s-- scratch hint keeps its proof; the ordinary
     // bridge and volume are separate physical resources with their own hints.
     expect(resources).toHaveLength(3);
-    expect(resources.find((item) => item.scratchId !== undefined)).toMatchObject({
+    expect(resources.find((item) => item.kind === "network" && item.scratchId !== undefined)).toMatchObject({
       kind: "network",
       scratchId: plan.id,
       nativeName: `lando-s--${plan.id}`,

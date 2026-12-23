@@ -267,7 +267,10 @@ test("accelerated scratch journal belongs to the captured scratch ref", async ()
         ...entry.session,
         app: scratch,
         // Scratch sessions record the disjoint s-- volume namespace.
-        target: { ...entry.session.target, name: `s--${entry.session.target.name}` },
+        target:
+          entry.session.target._tag === "volume"
+            ? { ...entry.session.target, name: `s--${entry.session.target.name}` }
+            : entry.session.target,
       },
     })),
   };
