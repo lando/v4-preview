@@ -1,4 +1,5 @@
 import { expect } from "bun:test";
+import { chmod, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { Effect } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
@@ -40,6 +41,30 @@ export const cases: readonly GuideCase[] = [
             ok: true,
             result: { key, schema: expect.any(Object) },
           });
+        }
+      }),
+  },
+  {
+    id: "config-write-keeps-permissions",
+    reason: "Setting and unsetting a key never opens an owner-only Landofile to other users.",
+    tags: ["landofile"],
+    layer: "scenario",
+    platforms: ["linux", "darwin"],
+    run: (context) =>
+      Effect.gen(function* () {
+        const file = join(context.testDir, ".lando.yml");
+        yield* Effect.promise(async () => {
+          await Bun.write(file, "name: private\nservices:\n  web:\n    type: nginx\n");
+          await chmod(file, 0o600);
+        });
+        for (const command of [
+          "lando app:config:set services.web.environment.API_KEY example",
+          "lando app:config:unset services.web.environment.API_KEY",
+        ]) {
+          const result = yield* context.runCli(command);
+          expect(result.exitCode, result.stderr).toBe(0);
+          const { mode } = yield* Effect.promise(() => stat(file));
+          expect(mode & 0o777, command).toBe(0o600);
         }
       }),
   },

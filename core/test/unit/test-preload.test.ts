@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { realpath, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -217,6 +217,35 @@ describe("test preload roots", () => {
   test("still isolates roots when the real-root flag is not 1", () => {
     const roots = runPreload({ LANDO_TEST_USE_REAL_ROOTS: "0" });
     expect(roots.every((root) => root.startsWith(join(tmpdir(), "lando-test-roots-")))).toBe(true);
+  });
+});
+
+describe.skipIf(process.platform === "win32")("test preload umask", () => {
+  test.each(["0002", "0077"])("fixtures and CLI children ignore a %s shell umask", (shellUmask) => {
+    const dir = mkdtempSync(join(tmpdir(), "lando-preload-umask-"));
+    tempRoots.add(dir);
+    const smokeTest = join(dir, "smoke.test.ts");
+    writeFileSync(
+      smokeTest,
+      `import { test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+test("smoke", () => {
+  mkdirSync(${JSON.stringify(join(dir, "directory"))});
+  writeFileSync(${JSON.stringify(join(dir, "executable"))}, "", { mode: 0o755 });
+  Bun.spawnSync(["touch", ${JSON.stringify(join(dir, "child"))}]);
+});`,
+    );
+    const child = Bun.spawnSync(
+      ["sh", "-c", `umask ${shellUmask}; exec "$@"`, "sh", process.execPath, "test", smokeTest],
+      { cwd: repoRoot, env: { ...process.env }, stdout: "pipe", stderr: "pipe" },
+    );
+    expect(child.exitCode, child.stderr.toString()).toBe(0);
+    const modeOf = (name: string) => statSync(join(dir, name)).mode & 0o777;
+    expect({
+      directory: modeOf("directory"),
+      executable: modeOf("executable"),
+      child: modeOf("child"),
+    }).toEqual({ directory: 0o755, executable: 0o755, child: 0o644 });
   });
 });
 
