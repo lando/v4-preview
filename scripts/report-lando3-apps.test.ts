@@ -132,6 +132,58 @@ test("counts a partial Landofile set once without translating or linting it", as
   });
 });
 
+test("translates string recipes without a co-located config but skips native recipe mappings", async () => {
+  const root = await fixture();
+  const app = join(root, "recipe-only");
+  const split = join(root, "split-recipe");
+  const unsupported = join(root, "unsupported-recipe");
+  const native = join(root, "native-recipe");
+  for (const directory of [app, split, unsupported, native]) await mkdir(directory);
+  await writeFile(join(app, ".lando.yml"), "name: example\nrecipe: lamp\n");
+  await writeFile(join(split, ".lando.yml"), "name: example\nrecipe: lamp\n");
+  await writeFile(join(split, ".lando.local.yml"), "config: {}\n");
+  await writeFile(join(unsupported, ".lando.yml"), "name: example\nrecipe: pantheon\n");
+  await writeFile(join(native, ".lando.yml"), "name: example\nrecipe: {id: lamp}\n");
+
+  const result = run(root, "--format=json", "--show-paths");
+  expect(result.exitCode).toBe(0);
+  const report = JSON.parse(result.stdout.toString());
+  expect(report.apps).toEqual([
+    expect.objectContaining({ path: app, outcome: "converted" }),
+    expect.objectContaining({ path: split, outcome: "converted" }),
+    expect.objectContaining({ path: unsupported, outcome: "refused" }),
+  ]);
+  expect(report.skipped).toEqual({ "no-legacy-match": 1 });
+});
+
+test.skipIf(process.platform === "win32")(
+  "reports unresolvable links and non-file layers as unreadable, not outside the app root",
+  async () => {
+    const root = await fixture();
+    for (const name of ["dangling", "loop", "directory"]) await mkdir(join(root, name));
+    await symlink("missing.yml", join(root, "dangling", ".lando.yml"));
+    await symlink(".lando.yml", join(root, "loop", ".lando.yml"));
+    await mkdir(join(root, "directory", ".lando.yml"));
+    const canDeny = process.getuid?.() !== 0;
+    const denied = join(root, "denied", "target");
+    if (canDeny) {
+      await mkdir(denied, { recursive: true });
+      await writeFile(join(denied, "file.yml"), legacy);
+      await symlink("target/file.yml", join(root, "denied", ".lando.yml"));
+      await chmod(denied, 0o000);
+    }
+    try {
+      const result = run(root, "--format=json");
+      expect(result.exitCode).toBe(0);
+      expect(JSON.parse(result.stdout.toString()).reasons.unreadable).toEqual({
+        "unreadable-layer": canDeny ? 4 : 3,
+      });
+    } finally {
+      if (canDeny) await chmod(denied, 0o700);
+    }
+  },
+);
+
 test("default text and JSON omit private identifiers and values, including in converter notes", async () => {
   const root = await fixture();
   const directory = join(root, "fixture-private-dir");

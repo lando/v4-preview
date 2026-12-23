@@ -81,15 +81,16 @@ async function inspect(app: AppFiles, context: Inspection) {
     if (captured.kind === "unparseable") return captured;
     const { parsed, identity } = captured;
     stage = "detect";
-    if (!(await Effect.runPromise(detectConfigTranslators([context.translator], { documents }))).length)
-      return { kind: "no-legacy-match" } as const;
+    const recipeFiles = [...parsed.values()]
+      .filter(({ value }) => typeof valueAt(value, ["recipe"]) === "string")
+      .map(({ file }) => file);
+    const isLegacy =
+      recipeFiles.length > 0 ||
+      (await Effect.runPromise(detectConfigTranslators([context.translator], { documents }))).length > 0;
+    if (!isLegacy) return { kind: "no-legacy-match" } as const;
     if (context.seen.has(identity)) return { kind: "copy" } as const;
     context.seen.add(identity);
-    recipe =
-      [...parsed.values()]
-        .filter(({ value }) => typeof valueAt(value, ["recipe"]) === "string")
-        .map(({ file }) => file)
-        .join("+") || "<none>";
+    recipe = recipeFiles.join("+") || "<none>";
     stage = "translate";
     const { outputs, ...result } = await translate(context.translator, documents, parsed);
     const linted = result.status === "converted" ? await context.lint?.(outputs) : undefined;

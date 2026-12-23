@@ -59,14 +59,13 @@ export async function readAppDocuments(app: AppFiles) {
   for (const path of app.paths) {
     const resolved = await Effect.runPromise(resolveContainedSourcePath(app.root, path).pipe(Effect.result));
     if (Result.isFailure(resolved)) {
-      failures.add("unsafe-layer");
+      // The containment resolver attaches a cause only for filesystem failures.
+      failures.add(resolved.failure.cause === undefined ? "unsafe-layer" : "unreadable-layer");
       continue;
     }
     const info = await stat(resolved.success).catch(() => undefined);
     if (!info?.isFile() || info.size > CONFIG_TRANSLATE_MAX_DOCUMENT_BYTES) {
-      failures.add(
-        info === undefined ? "unreadable-layer" : info.isFile() ? "oversized-layer" : "unsafe-layer",
-      );
+      failures.add(info?.isFile() ? "oversized-layer" : "unreadable-layer");
       continue;
     }
     const read = await Effect.runPromise(
@@ -77,7 +76,9 @@ export async function readAppDocuments(app: AppFiles) {
         read.failure.message ===
           `Translation source ${path} exceeds ${CONFIG_TRANSLATE_MAX_DOCUMENT_BYTES} bytes.`
           ? "oversized-layer"
-          : "unreadable-layer",
+          : read.failure.cause === undefined
+            ? "unsafe-layer"
+            : "unreadable-layer",
       );
     } else documents.push(...read.success);
   }
