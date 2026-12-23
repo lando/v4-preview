@@ -34,6 +34,7 @@ export const encodeTranslateOutputs = Effect.fnUntraced(function* (
     ...outputs.map((o) => ({ layer: o.targetLayer, fragment: o.fragment })),
   ].sort((a, b) => layerOrder(a.layer) - layerOrder(b.layer));
   const native: Record<string, unknown>[] = [];
+  const recipeIdsByLayer = new Map<ConfigTranslateOutput["targetLayer"], string | undefined>();
   let merged: Record<string, unknown> = {};
   for (const entry of ordered) {
     if (containsReservedBinding(entry.fragment))
@@ -63,6 +64,8 @@ export const encodeTranslateOutputs = Effect.fnUntraced(function* (
     );
     native.push(layer);
     merged = yield* Effect.fromResult(mergeRecipeLayers(native)).pipe(mapFailures(invalidPrefix));
+    const recipeId = isPlainRecord(merged.recipe) ? merged.recipe.id : undefined;
+    recipeIdsByLayer.set(entry.layer, typeof recipeId === "string" ? recipeId : undefined);
   }
   yield* Schema.decodeUnknownEffect(LandofileAuthoringShape)(merged, { onExcessProperty: "error" }).pipe(
     mapFailures(
@@ -78,9 +81,6 @@ export const encodeTranslateOutputs = Effect.fnUntraced(function* (
   yield* rejectUnsupportedToolingFeatures(location.inputPath, merged);
   const assessmentDiagnostics = yield* assessTranslateExpectations(fragments.expectations, merged);
   const layers = landofileLayerPaths(location.appRoot);
-  const recipeId = isPlainRecord(merged.recipe) ? merged.recipe.id : undefined;
-  const recipeOptionTypes =
-    typeof recipeId === "string" ? lookupRecipeSnapshot(recipeId)?.optionTypes : undefined;
   return yield* Effect.forEach(outputs, (output) =>
     Effect.gen(function* () {
       const layer = layers.find((item) => item.layer === output.targetLayer);
@@ -98,6 +98,9 @@ export const encodeTranslateOutputs = Effect.fnUntraced(function* (
             remediation: `Remove ${layer.typescriptPath} or convert it manually before writing YAML with --to lando4.`,
           }),
         );
+      const recipeId = recipeIdsByLayer.get(output.targetLayer);
+      const recipeOptionTypes =
+        recipeId === undefined ? undefined : lookupRecipeSnapshot(recipeId)?.optionTypes;
       const result = yield* encode({
         context: merged,
         fragment: output.fragment,

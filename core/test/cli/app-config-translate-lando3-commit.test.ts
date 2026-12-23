@@ -95,6 +95,32 @@ test("turning a recipe option off in a later file changes only that option", () 
     ).toEqual([["recipe"]]);
   }));
 
+test("comments each converted layer's options for its own recipe", () =>
+  withFixture(async ({ root, run, translators }) => {
+    await Bun.write(join(root, ".lando.yml"), "name: switched\nrecipe: drupal11\nconfig: {webroot: web}\n");
+    await Bun.write(join(root, ".lando.local.yml"), "recipe: lemp\n");
+    await Bun.write(join(root, ".lando.recipe.yml"), "services: {}\n");
+    const load = makeConfigTranslators({
+      serviceFacts: serviceTypeFacts(),
+      decomposers: new Map([
+        ["drupal", bundledRecipe("drupal").decomposer],
+        ["lemp", bundledRecipe("lemp").decomposer],
+      ]),
+      recipeOptions: BUILTIN_RECIPE_SNAPSHOTS,
+      redactor: createRedactor("secrets"),
+    }).get("lando3");
+    if (load === undefined) throw new Error("Expected the Lando 3 translator.");
+    const lando3 = await load();
+    const result = await Effect.runPromise(
+      run({ translators: [lando3, ...translators.filter(({ id }) => id !== "lando3")] }),
+    );
+    if (result.mode !== "preview") throw new Error("Expected a translation preview.");
+    const canonical = result.targets.find(({ layer }) => layer === "canonical")?.content;
+    expect(canonical).toContain("webserver: apache # apache or nginx");
+    expect(canonical).toContain("testing: false # true or false");
+    expect(result.targets.find(({ layer }) => layer === "local")?.content).toContain("id: lemp");
+  }));
+
 const boundaries: readonly (readonly [BatchCheckpoint, number, "unchanged" | "converted"])[] = [
   ["staging-recorded", -1, "unchanged"],
   ["stage-created", 0, "unchanged"],
