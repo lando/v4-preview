@@ -350,9 +350,7 @@ test("hung inspect in interruption cleanup still times out and the stop is sent"
               api: {
                 request: (input: EngineHttpRequest) => {
                   calls.push(`${input.method} ${input.path}`);
-                  return input.method === "POST"
-                    ? Effect.succeed({ status: 204, body: "" })
-                    : Effect.never;
+                  return input.method === "POST" ? Effect.succeed({ status: 204, body: "" }) : Effect.never;
                 },
               },
             }).pipe(Effect.catchCause(() => Effect.void)),

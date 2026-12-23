@@ -56,7 +56,9 @@ test("scratch network proof survives store round trip beside the old four-label 
     const envelope = JSON.parse(raw) as {
       data: { groups: Array<{ resources: Array<Record<string, unknown>> }> };
     };
-    const entry = envelope.data.groups[0]?.resources.find((item) => item.kind === "network" && item.scratchId !== undefined);
+    const entry = envelope.data.groups[0]?.resources.find(
+      (item) => item.kind === "network" && item.scratchId !== undefined,
+    );
     if (entry === undefined) throw new TypeError("missing scratch network identity");
     entry.scratchId = "foreign";
     const { identityDigest: _digest, ...identity } = entry;
