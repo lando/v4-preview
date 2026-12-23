@@ -22,6 +22,7 @@ import {
   yamlLine,
 } from "@lando/sdk/yaml";
 import type { SourceDocument } from "./provenance.ts";
+import { detectTemplateDirective } from "./template-render.ts";
 
 import { valueAtPath } from "./validation-suggestions.ts";
 
@@ -33,7 +34,10 @@ const locatedSource = (source: SourceText) => {
   const known = documentsBySnapshot.get(source);
   if (known !== undefined) return known;
   let doc: YamlDocument | null = null;
-  if (source.form === "plain-yaml" || (source.form === "yaml" && !/^template:/m.test(source.content))) {
+  if (
+    source.form === "plain-yaml" ||
+    (source.form === "yaml" && detectTemplateDirective(source.content) === undefined)
+  ) {
     try {
       doc = readYamlDocument(
         source.content,
