@@ -8,100 +8,172 @@ import {
 } from "@lando/sdk/errors";
 import { commandWarningEvent } from "@lando/sdk/events";
 import { SnapshotId, type SnapshotMetadata } from "@lando/sdk/schema";
-import { DateTime, Effect, Exit, Option, absurd } from "effect";
+import { DateTime, Effect, Option, absurd } from "effect";
 
 import { normalizeCommandFailure } from "./command-failure.ts";
-import { SqlEnvironmentSession } from "./environment.ts";
 import type { SqlPublisher } from "./progress.ts";
 import { resolveLockedPhysicalTarget } from "./recovery-adoption.ts";
 import {
+  type QuietDatabaseVolume,
   type SqlPhysicalContextInput,
   type SqlRecoveryContext,
   resolvePhysicalContext,
   resolvePhysicalTarget,
 } from "./recovery-target.ts";
 import { DEFAULT_SNAPSHOT_KEEP_LATEST } from "./snapshot-retention.ts";
+import { restartOnFailure } from "./stopped-database.ts";
 
 export type { SqlRecoveryContext, SqlRecoveryDeps } from "./recovery-target.ts";
 
 type SqlPhysicalOperation<A, E> = SqlPhysicalContextInput & {
   readonly reason: Exclude<SnapshotMetadata["recoveryReason"], "seed" | "upgrade">;
   readonly resumeAfterSnapshot: boolean;
+  readonly prepareResume?: Effect.Effect<void, unknown>;
   readonly publish: SqlPublisher;
   /** Snapshots retention must keep besides the one this operation takes, such as a restore source. */
   readonly retainSnapshotIds?: ReadonlyArray<string>;
-  readonly body: (context: SqlRecoveryContext, recoveryId: string) => Effect.Effect<A, E>;
+  readonly body: (
+    context: SqlRecoveryContext,
+    recoveryId: string,
+    quiet: QuietDatabaseVolume,
+  ) => Effect.Effect<A, E>;
 };
 
-export const withPhysicalVolumeLock = Effect.fnUntraced(function* <A, E>(
+export const withPhysicalVolumeLock = <A, E>(
   input: SqlPhysicalContextInput & {
+    readonly publish: SqlPublisher;
     readonly body: (context: SqlRecoveryContext) => Effect.Effect<A, E>;
   },
-) {
-  const session = yield* SqlEnvironmentSession;
-  return yield* resolvePhysicalTarget(input).pipe(
+): Effect.Effect<A, E | unknown> =>
+  resolvePhysicalTarget(input).pipe(
     Effect.flatMap((target) =>
       input.deps.withVolumeLock(
         {
           key: target.coordinationKey,
-          name: target._tag === "identified" ? target.identity.nativeName : target.volume.ref.store,
+          name: target._tag === "legacy" ? target.volume.ref.store : target.identity.nativeName,
         },
-        resolvePhysicalTarget(input)
-          .pipe(
-            Effect.flatMap((lockedTarget) => resolveLockedPhysicalTarget(input, target, lockedTarget)),
-            Effect.flatMap((identifiedTarget) =>
-              resolvePhysicalContext(input, identifiedTarget).pipe(
-                Effect.flatMap((context) => Effect.suspend(() => input.body(context))),
-              ),
-            ),
-          )
-          .pipe(Effect.provideService(SqlEnvironmentSession, session)),
+        Effect.gen(function* () {
+          const context = yield* resolvePhysicalContext(
+            input,
+            yield* resolveLockedPhysicalTarget(input, target),
+          );
+          return yield* input.body(context).pipe(
+            restartOnFailure({
+              service: input.serviceName,
+              context,
+              restore: input.restore,
+              publish: input.publish,
+            }),
+          );
+        }),
       ),
     ),
   );
+
+/** The version the stopped database's own files record, when they can be read. */
+const readVersionOnDisk = Effect.fnUntraced(function* (
+  input: SqlPhysicalContextInput,
+  context: SqlRecoveryContext,
+): Effect.fn.Return<string | undefined> {
+  const contract = input.restore?.kind === "series" ? input.restore.plan.contract : undefined;
+  if (contract === undefined || input.deps.readOfflineSeries === undefined) return undefined;
+  const read = yield* input.deps.readOfflineSeries({
+    service: input.serviceName,
+    store: context.volume.store,
+    target: context.mountTarget,
+    contract,
+  });
+  return read.kind === "verified" ? read.version : undefined;
 });
 
-export const runPhysicalOperation = <A, E>(input: SqlPhysicalOperation<A, E>) =>
+const undoSeries = (
+  input: SqlPhysicalContextInput,
+  context: SqlRecoveryContext,
+  onDisk: string | undefined,
+): SnapshotMetadata["dataVersion"] => {
+  if (input.restore?.kind !== "series") return context.metadata.dataVersion;
+  const { contract, appliedDataVersion } = input.restore.plan;
+  if (onDisk !== undefined) return { label: contract.label, series: onDisk, source: "record" };
+  // The version the running server reported is better evidence than the plan it was started from.
+  return context.metadata.version === undefined ? appliedDataVersion : undefined;
+};
+
+const undoSnapshotMetadata = (input: {
+  readonly context: SqlRecoveryContext;
+  readonly reason: Exclude<SnapshotMetadata["recoveryReason"], "seed" | "upgrade">;
+  readonly undoDataVersion: SnapshotMetadata["dataVersion"];
+}): SnapshotMetadata => {
+  const { context, reason, undoDataVersion } = input;
+  if (context.metadata.capture === "offline-volume") {
+    return {
+      capture: "offline-volume",
+      service: context.metadata.service,
+      volumeInstanceId: context.metadata.volumeInstanceId,
+      family: context.metadata.family,
+      ...(undoDataVersion === undefined ? {} : { dataVersion: undoDataVersion }),
+      recoveryReason: "restore",
+    };
+  }
+  if (context.metadata.imageIdentity !== undefined) {
+    return {
+      service: context.metadata.service,
+      volumeInstanceId: context.metadata.volumeInstanceId,
+      family: context.metadata.family,
+      imageIdentity: context.metadata.imageIdentity,
+      ...(context.metadata.version === undefined ? {} : { version: context.metadata.version }),
+      ...(undoDataVersion === undefined ? {} : { dataVersion: undoDataVersion }),
+      recoveryReason: reason,
+    };
+  }
+  return { ...context.metadata, recoveryReason: reason };
+};
+
+export const runPhysicalOperation = <A, E>(
+  input: SqlPhysicalOperation<A, E>,
+): Effect.Effect<
+  {
+    readonly result: A;
+    readonly recoverySnapshotId: string;
+    readonly undoMetadata: SnapshotMetadata;
+  },
+  unknown
+> =>
   withPhysicalVolumeLock({
     deps: input.deps,
     plan: input.plan,
+    planSource: input.planSource,
+    providerId: input.providerId,
     service: input.service,
     serviceName: input.serviceName,
     family: input.family,
-    creds: input.creds,
-    env: input.env,
+    ...(input.observeVersion === undefined ? {} : { observeVersion: input.observeVersion }),
     ...(input.label === undefined ? {} : { label: input.label }),
     ...(input.format === undefined ? {} : { format: input.format }),
     ...(input.preflight === undefined ? {} : { preflight: input.preflight }),
-    ...(input.offlineDataVersion === undefined ? {} : { offlineDataVersion: input.offlineDataVersion }),
+    ...(input.restore === undefined ? {} : { restore: input.restore }),
     adoptLegacy: true,
+    publish: input.publish,
     body: Effect.fn("Sql.snapshot")(function* (context: SqlRecoveryContext) {
       if (input.preflight !== undefined) yield* input.preflight(context);
-      if (context.running) yield* context.suspend;
-      else if (input.offlineDataVersion !== undefined) yield* context.verifyStopped;
-      yield* context.verifyVolume;
-      const recovery = yield* Effect.uninterruptibleMask((restore) =>
-        Effect.gen(function* () {
-          const captured = yield* restore(
-            input.deps.snapshot(context.volume, {
-              ...(input.format === undefined ? {} : { format: input.format }),
-              ...(input.label === undefined ? {} : { label: input.label }),
-              ...(context.owner.repoGroupKey === undefined
-                ? {}
-                : { repoGroupKey: context.owner.repoGroupKey }),
-              metadata: { ...context.metadata, recoveryReason: input.reason },
-            }),
-          ).pipe(Effect.exit);
-          if (Exit.isFailure(captured)) {
-            if (context.running) yield* context.resume;
-            return yield* Effect.failCause(captured.cause);
-          }
-          return captured.value;
-        }),
-      );
+      if (context.runtime.kind === "container" && context.runtime.running) {
+        if (input.prepareResume !== undefined) yield* input.prepareResume;
+        yield* context.runtime.suspend;
+      }
+      const quiet = yield* context.proveQuiet(input.restore === undefined ? "read" : "replace");
+      const undoDataVersion = undoSeries(input, context, yield* readVersionOnDisk(input, context));
+      yield* quiet.confirm;
+      const metadata = undoSnapshotMetadata({ context, reason: input.reason, undoDataVersion });
+      const recovery = yield* input.deps.snapshot(context.volume, {
+        ...(input.format === undefined ? {} : { format: input.format }),
+        ...(input.label === undefined ? {} : { label: input.label }),
+        ...(context.owner.repoGroupKey === undefined ? {} : { repoGroupKey: context.owner.repoGroupKey }),
+        metadata,
+      });
       const result = yield* Effect.gen(function* () {
-        if (input.resumeAfterSnapshot && context.running) yield* context.resume;
-        return yield* input.body(context, recovery.id);
+        if (input.resumeAfterSnapshot && context.runtime.kind === "container" && context.runtime.running) {
+          yield* context.runtime.resume;
+        }
+        return yield* input.body(context, recovery.id, quiet);
       }).pipe(
         mapFailures((cause) => {
           const normalized = normalizeCommandFailure(cause);
@@ -205,6 +277,6 @@ export const runPhysicalOperation = <A, E>(input: SqlPhysicalOperation<A, E>) =>
             ),
           );
       }
-      return { result, recoverySnapshotId: recovery.id };
+      return { result, recoverySnapshotId: recovery.id, undoMetadata: metadata };
     }),
   });

@@ -428,7 +428,7 @@ test.each([
       _tag: "ServiceDataVersionError",
       dataVersion: { direction: "downgrade", evidence: "record", dataVersion: "11.4", imageVersion: "10.11" },
       message: expect.stringContaining("no container was created or replaced"),
-      remediation: expect.not.stringContaining("lando db:restore"),
+      remediation: expect.stringContaining("lando db:restore matching-point --service web"),
     });
     expect(f.actions).toEqual([]);
     expect(f.counts.volumeHolders).toBe(0);
