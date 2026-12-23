@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { containerHelperTestOptions } from "@lando/container-runtime/testing/exec-supervision";
-import { withLiveDataRoot } from "@lando/container-runtime/testing/live-data-root";
+import { type LiveDataRoot, withLiveDataRoot } from "@lando/container-runtime/testing/live-data-root";
 import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { bringDown, bringUp, makePodmanApiClient } from "@lando/provider-lando";
@@ -51,12 +51,7 @@ const limited: ServicePlan = makeServicePlanFixture({
 });
 
 const makeLivePlan = (
-  root: {
-    readonly appRoot: AppPlan["root"];
-    readonly uniqueName: (prefix: string) => string;
-    readonly identityFor: () => AppPlan["identity"];
-    readonly networkingFor: (slug: string, serviceNames: readonly string[]) => AppPlan["networking"];
-  },
+  root: LiveDataRoot,
   service: ServicePlan,
 ): { readonly plan: AppPlan; readonly containerName: string } => {
   const slug = root.uniqueName("composeknobsapp");
