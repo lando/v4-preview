@@ -409,6 +409,3 @@ export const composeProjectLandofileDocument = Effect.fnUntraced(function* (
   });
   return document;
 }, Effect.scoped);
-
-export const composeProjectLandofile = (...input: Parameters<typeof composeProjectLandofileDocument>) =>
-  composeProjectLandofileDocument(...input).pipe(Effect.map(({ value }) => value));
