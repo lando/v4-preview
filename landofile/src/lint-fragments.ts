@@ -3,7 +3,7 @@ import { isPlainRecord } from "@lando/sdk/landofile";
 import { decideAuthoredValue, includeEntryPath } from "@lando/sdk/landofile/execution-sites";
 import { type ConfigLintViolation, LandofileAuthoringFragmentNative } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
-import { analyzeComposeRejections } from "./compose/rejections.ts";
+import { analyzeComposeDispositions, analyzeComposeRejections } from "./compose/rejections.ts";
 import { authoredStrings } from "./lint-authored-literals.ts";
 import { literalShellParameterWarnings } from "./lint-literal-shell-parameter.ts";
 import { loadIssueFinding } from "./lint-load-findings.ts";
@@ -13,6 +13,7 @@ import { refusesOnlyLoadHelpers } from "./load-expression.ts";
 import { refusedValueError } from "./load-expression-refusal.ts";
 import { acceptsImport, containsContextPath, templateExpression } from "./load-expression-shape.ts";
 import type { SourceDocument } from "./provenance.ts";
+import { sourcePlainScalar } from "./source-coordinates.ts";
 import {
   UNSUPPORTED_REMEDIATION,
   scanToolingForUnsupported,
@@ -177,6 +178,29 @@ const variantExpressions = (source: SourceDocument): ConfigLintViolation[] => {
   return issues;
 };
 
+const decimalModeWarnings = (source: SourceDocument): ConfigLintViolation[] =>
+  analyzeComposeDispositions(source.document).flatMap(({ matrixPath, path }) => {
+    const tmpfs = matrixPath === "volumes.tmpfs.mode";
+    if (!tmpfs && matrixPath !== "configs.mode" && matrixPath !== "secrets.mode") return [];
+    const spelling = sourcePlainScalar(source, path);
+    if (spelling === undefined || !/^[1-7][0-7]{2,3}$/u.test(spelling) || Number(spelling) > 0o7777)
+      return [];
+    const octal = tmpfs ? `0${spelling}` : `"0${spelling}"`;
+    return [
+      attributeLintIssue(
+        {
+          path,
+          severity: "warning",
+          message: "This permission mode is decimal, not octal.",
+          suggestion: `If you meant octal, write \`${octal}\`.`,
+          source: { file: source.file, layer: source.layer, path },
+        },
+        "fragment",
+        [source],
+      ),
+    ];
+  });
+
 export const fragmentIssues = (source: SourceDocument): readonly ConfigLintViolation[] => {
   const rejections = analyzeComposeRejections(source.document);
   const pruned = pruneRejectedKeys(source.document, rejections);
@@ -215,5 +239,6 @@ export const fragmentIssues = (source: SourceDocument): readonly ConfigLintViola
       ),
     ),
     ...literalShellParameterWarnings(source, issues),
+    ...decimalModeWarnings(source),
   ];
 };

@@ -28,6 +28,40 @@ const recipeSwitch = `${recipeOptions}variants:
 
 export const cases: readonly GuideCase[] = [
   {
+    id: "set-octal-permission-mode",
+    reason: "An explicit YAML value writes the same config grant mode as a Landofile literal (#4021).",
+    tags: ["landofile"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() =>
+          Bun.write(
+            join(context.testDir, ".lando.yml"),
+            `name: modes
+configs:
+  ini:
+    file: ./.lando.yml
+services:
+  web:
+    image: alpine
+    configs:
+      - source: ini
+        mode: 292
+`,
+          ),
+        );
+        const write = yield* context.runCli(
+          "lando app:config set 'services.web.configs[0].mode' 0440 --type yaml --format=json",
+        );
+        expect(write.exitCode, write.stderr || write.stdout).toBe(0);
+        const read = yield* context.runCli(
+          "lando app:config get 'services.web.configs[0].mode' --jq '.result.value'",
+        );
+        expect(read.exitCode, read.stderr || read.stdout).toBe(0);
+        expect(JSON.parse(read.stdout)).toBe(288);
+      }),
+  },
+  {
     id: "variant-authoring-schema",
     reason: "Describe exposes the authoring list and its children even without a Landofile.",
     tags: ["landofile"],

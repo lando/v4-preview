@@ -1,6 +1,7 @@
 import { LandofileWriteValidationError } from "@lando/sdk/errors";
+import { landofileValueHooks } from "@lando/sdk/landofile";
 import { type ValidationIssuePath, validationIssue } from "@lando/sdk/schema";
-import type { YamlReadPolicy } from "@lando/sdk/yaml";
+import { LANDOFILE_YAML_POLICY, type YamlReadPolicy } from "@lando/sdk/yaml";
 import { Result } from "effect";
 import { changedLocations, projectDefinitionEdit } from "./definition-edit";
 import { getAtPath, setAtPath, unsetAtPath } from "./dot-path";
@@ -94,7 +95,11 @@ export const setCandidates = (
     );
   }
   if (Result.isFailure(value)) return Result.fail(value.failure);
-  const values = [value.success];
+  const octal =
+    input.type === "yaml" && input.policy === LANDOFILE_YAML_POLICY && typeof value.success === "number"
+      ? landofileValueHooks.plainScalar(input.raw.trim(), input.path)
+      : undefined;
+  const values = [octal ?? value.success];
   if (input.checkedValue === undefined && input.type === undefined && inferred === undefined) {
     const parsed = parseTypedValue(input.raw, "yaml");
     if (Result.isSuccess(parsed) && typeof parsed.success !== "string") values.push(parsed.success);

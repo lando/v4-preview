@@ -52,6 +52,16 @@ export const knownCoordinates = ({
   ...(column === undefined ? {} : { column }),
 });
 
+export const sourcePlainScalar = (source: SourceText, path: ValidationIssuePath): string | undefined => {
+  let node: YamlNode | undefined = locatedSource(source)?.root;
+  for (const segment of path) {
+    if (!node) return undefined;
+    node = yamlChild(node, segment)?.value;
+    while (node?.kind === "tagged" && node.mode === "wrap") node = node.payload;
+  }
+  return node?.kind === "scalar" && node.style === "plain" ? node.spelling : undefined;
+};
+
 export const sourceCoordinates = (
   source: SourceText,
   path: ValidationIssuePath,

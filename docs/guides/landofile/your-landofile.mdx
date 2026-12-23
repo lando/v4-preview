@@ -113,6 +113,8 @@ lando app:config --source merged --format=json
 
 The four `x-typed` values come back as a boolean, `null`, and two numbers. Everything under `x-text` and `x-quoted` comes back as a string, spelled as you wrote it. `yes`, `no`, `on`, and `off` are text in YAML 1.2 too, so they need no quotes. A leading zero does not make a number text. `007` is the number 7, so quote a value like `"007"` when the digits are an identifier. Quote a version such as `"8.3"` for the same reason.
 
+Compose permission modes are the exception to decimal number parsing. In a [Compose service](../config/compose-service-block.mdx), `mode: 0440` uses octal.
+
 YAML has more spellings for booleans, null, and numbers than the ones Lando types: `True`, `FALSE`, `~`, `Null`, `1e3`, `0x1F`, `0o17`, `+1`, `.5`, `1.`, `.inf`, and `.nan`. Your editor, `yq`, and other YAML tools read those as typed values, so Lando refuses them instead of reading them differently. Write the spelling Lando types (`true`, `false`, `null`, or a plain decimal such as `1000` for `1e3`), or quote the value to keep it as text, like `capital: "True"` above. This Landofile sets a boolean field with a capital `T`:
 
 ```yaml nolint
