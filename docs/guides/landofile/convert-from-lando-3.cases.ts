@@ -61,7 +61,46 @@ const convertDatabasePort =
       });
     });
 
+const diagnoseLegacyLayer =
+  (style: "init" | "converted"): GuideCase["run"] =>
+  (context) =>
+    Effect.gen(function* () {
+      const canonical = join(context.testDir, ".lando.yml");
+      if (style === "converted")
+        yield* Effect.promise(() => Bun.write(canonical, "name: mixed\nrecipe: drupal\nconfig: {}\n"));
+      const created = yield* context.runCli(
+        style === "init" ? "lando init . --recipe drupal --name=mixed --yes" : `${preview} --write`,
+      );
+      expect(created.exitCode, created.stdout + created.stderr).toBe(0);
+      const local = join(context.testDir, ".lando.local.yml");
+      yield* Effect.promise(() =>
+        Bun.write(local, "services:\n  appserver:\n    overrides:\n      environment:\n        A: local\n"),
+      );
+      const config = yield* context.runCli("lando app:config --format=json");
+      expect(config.exitCode, config.stdout).toBe(1);
+      expect(JSON.parse(config.stdout).error).toMatchObject({
+        _tag: "LandofileDialectMixError",
+        canonicalFile: canonical,
+        conflictingLayer: local,
+        remediation: "Run `lando app:config:translate --from lando3 --file .lando.local.yml --write`.",
+      });
+    });
+
 export const cases: readonly GuideCase[] = [
+  {
+    id: "diagnose-legacy-layer-with-init-variants",
+    reason: "Live variants from init must not hide the translation remedy for a local layer.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) => diagnoseLegacyLayer("init")(context),
+  },
+  {
+    id: "diagnose-legacy-layer-with-converted-variants",
+    reason: "Live variants from conversion must not hide the translation remedy for a local layer.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) => diagnoseLegacyLayer("converted")(context),
+  },
   {
     id: "convert-live-recipe-option",
     reason: "Changing the webserver selects a live variant without copying its services into the local file.",

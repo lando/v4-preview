@@ -5,8 +5,7 @@ import {
   type LandofileParseError,
   type LandofileValidationError,
 } from "@lando/sdk/errors";
-import { Effect } from "effect";
-import { hasLegacyRawKeys } from "./legacy-keys.ts";
+import { Effect, Option } from "effect";
 
 export interface LegacyFailureSource {
   readonly appRoot: string;
@@ -17,6 +16,25 @@ export interface LegacyFailureSource {
 
 export const isDuplicateKeyFailure = (error: LandofileParseError | LandofileValidationError): boolean =>
   error._tag === "LandofileParseError" && error.duplicateKey !== undefined;
+
+export const inspectLegacyFailure = Effect.fnUntraced(function* (file: string, content: string) {
+  const { parseLegacyLandofile, legacyLandofileSignals } = yield* Effect.promise(
+    () => import("@lando/sdk/landofile"),
+  );
+  const parsed = yield* parseLegacyLandofile({ mode: "legacy", file, content }).pipe(Effect.option);
+  return Option.map(parsed, (document) => legacyLandofileSignals(document, "native-failure"));
+});
+
+export const dialectMixError = (appRoot: string, canonicalFile: string, conflictingLayer: string) => {
+  const layer = relative(appRoot, conflictingLayer);
+  return new LandofileDialectMixError({
+    appRoot,
+    canonicalFile,
+    conflictingLayer,
+    message: `Lando 3 layer ${layer} conflicts with v4 canonical Landofile ${canonicalFile}.`,
+    remediation: `Run \`lando app:config:translate --from lando3 --file ${layer} --write\`.`,
+  });
+};
 
 /** Called only for native parse/schema failures, after transaction recovery. */
 export const legacyLoadFailure = Effect.fnUntraced(function* (
@@ -30,8 +48,10 @@ export const legacyLoadFailure = Effect.fnUntraced(function* (
   if (isDuplicateKeyFailure(original)) return yield* Effect.fail(original);
   const canonical = source.sourceFile === join(source.appRoot, ".lando.yml");
   if (!canonical && source.validCanonicalFile === undefined) return yield* Effect.fail(original);
+  const inspected = yield* inspectLegacyFailure(source.sourceFile, content);
+  if (Option.isNone(inspected)) return yield* Effect.fail(original);
   const legacy =
-    hasLegacyRawKeys(content) ||
+    inspected.value.signals.length > 0 ||
     (canonical &&
       (yield* Effect.tryPromise({
         try: () => Bun.file(join(source.appRoot, ".lando.recipe.yml")).exists(),
@@ -49,14 +69,6 @@ export const legacyLoadFailure = Effect.fnUntraced(function* (
       }),
     );
   if (source.validCanonicalFile !== undefined)
-    return yield* Effect.fail(
-      new LandofileDialectMixError({
-        appRoot: source.appRoot,
-        canonicalFile: source.validCanonicalFile,
-        conflictingLayer: source.sourceFile,
-        message: `Lando 3 layer ${relative(source.appRoot, source.sourceFile)} conflicts with v4 canonical Landofile ${source.validCanonicalFile}.`,
-        remediation: `Run \`lando app:config:translate --from lando3 --file ${relative(source.appRoot, source.sourceFile)} --write\`.`,
-      }),
-    );
+    return yield* Effect.fail(dialectMixError(source.appRoot, source.validCanonicalFile, source.sourceFile));
   return yield* Effect.fail(original);
 });

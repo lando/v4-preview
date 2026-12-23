@@ -530,7 +530,7 @@
       "fixture": "docs/guides/config-translate/fixtures/lando3-compose-arguments",
       "invalid": {
         "status": "invalid",
-        "tag": "LandofileValidationError"
+        "tag": "Lando3LandofileDetected"
       }
     },
     {

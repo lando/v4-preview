@@ -71,6 +71,7 @@ export {
   isLegacyTagged,
   parseLegacyLandofile,
 } from "./legacy/index.ts";
+export { legacyLandofileSignals } from "./legacy/signals.ts";
 export {
   isLandofileOverride,
   isLandofileReset,

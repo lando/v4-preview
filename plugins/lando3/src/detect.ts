@@ -1,4 +1,4 @@
-import { isLegacyTagged, parseLegacyLandofile } from "@lando/sdk/landofile";
+import { legacyLandofileSignals, parseLegacyLandofile } from "@lando/sdk/landofile";
 import type {
   ConfigTranslateDetectInput,
   ConfigTranslateDocument,
@@ -14,24 +14,7 @@ import {
 
 export { LANDO3_TRANSLATOR_ID } from "./contract.ts";
 
-export type Lando3Signal =
-  | "recipe-config"
-  | "service-api-3"
-  | "nested-services"
-  | "service-overrides"
-  | "build-as-root"
-  | "run-as-root"
-  | "build-internal"
-  | "run-internal"
-  | "tooling-options"
-  | "tooling-service-commands"
-  | "service-portforward"
-  | "proxy-string"
-  | "compose"
-  | "plugin-dirs"
-  | "plugins"
-  | "excludes"
-  | "recipe-layer";
+export type Lando3Signal = ReturnType<typeof legacyLandofileSignals>["signals"][number] | "recipe-layer";
 
 const YAML_MEDIA_TYPES: ReadonlySet<string> = new Set([
   "application/yaml",
@@ -64,42 +47,10 @@ export const isAppRootLando3Layer = (document: ConfigTranslateDocument): boolean
   const name = (document.path ?? String(document.sourceId)).replace(/\\/gu, "/");
   return LANDO3_LAYER_FILES.has(name);
 };
-const SERVICE_KEYS = [
-  ["overrides", "service-overrides"],
-  ["build_as_root", "build-as-root"],
-  ["run_as_root", "run-as-root"],
-  ["build_internal", "build-internal"],
-  ["run_internal", "run-internal"],
-  ["portforward", "service-portforward"],
-] as const satisfies ReadonlyArray<readonly [string, Lando3Signal]>;
-const WEAK_KEYS = [
-  ["compose", "compose"],
-  ["pluginDirs", "plugin-dirs"],
-  ["plugins", "plugins"],
-  ["excludes", "excludes"],
-] as const satisfies ReadonlyArray<readonly [string, Lando3Signal]>;
-
 // These four top-level keys can survive hand migration, so alone they are only
 // likely. Every other signal is a legacy structural spelling or recipe-layer
 // filename and is exact; neither catalog versions nor a missing runtime qualify.
-const WEAK_SIGNALS: ReadonlySet<Lando3Signal> = new Set(WEAK_KEYS.map(([, signal]) => signal));
-
-const isMapping = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value) && !isLegacyTagged(value);
-const mappings = (value: unknown): ReadonlyArray<Readonly<Record<string, unknown>>> =>
-  isMapping(value) ? Object.values(value).filter(isMapping) : [];
-const isServiceCommand = (value: unknown): boolean => {
-  if (!isMapping(value)) return false;
-  const values = Object.values(value);
-  const command = values[0];
-  return (
-    values.length === 1 &&
-    (typeof command === "string" ||
-      (isLegacyTagged(command) &&
-        typeof command.value === "string" &&
-        (command.tag === "!load" || command.tag === "!import")))
-  );
-};
+const WEAK_SIGNALS: ReadonlySet<Lando3Signal> = new Set(["compose", "plugin-dirs", "plugins", "excludes"]);
 
 /** Pure snapshot inspection: the synchronous legacy parser retains tags as data. */
 export const lando3Signals = (document: ConfigTranslateDocument): ReadonlyArray<Lando3Signal> => {
@@ -114,45 +65,12 @@ export const lando3Signals = (document: ConfigTranslateDocument): ReadonlyArray<
   );
   if (Result.isFailure(parsed)) return [];
 
-  const signals = new Set<Lando3Signal>();
-  const root = parsed.success.value;
-  if (isMapping(root)) {
-    if (Object.hasOwn(root, "recipe") && Object.hasOwn(root, "config")) signals.add("recipe-config");
-    for (const service of mappings(root.services)) {
-      if (service.api === 3) signals.add("service-api-3");
-      // Omitted api defaults to 3 in legacy raw services; explicit api 4 must
-      // never be reclassified merely because a nested services key exists.
-      if (
-        (service.api === 3 || !Object.hasOwn(service, "api")) &&
-        (service.type === "lando" || service.type === "compose") &&
-        isMapping(service.services)
-      ) {
-        signals.add("nested-services");
-      }
-      for (const [key, signal] of SERVICE_KEYS) if (Object.hasOwn(service, key)) signals.add(signal);
-    }
-    for (const tooling of mappings(root.tooling)) {
-      if (Object.hasOwn(tooling, "options")) signals.add("tooling-options");
-      // Empty arrays and ordinary argv lists are ambiguous, not legacy proof.
-      if (Array.isArray(tooling.cmd) && tooling.cmd.length > 0 && tooling.cmd.every(isServiceCommand)) {
-        signals.add("tooling-service-commands");
-      }
-    }
-    if (
-      isMapping(root.proxy) &&
-      Object.values(root.proxy).some(
-        (routes) => Array.isArray(routes) && routes.some((route: unknown) => typeof route === "string"),
-      )
-    ) {
-      signals.add("proxy-string");
-    }
-    for (const [key, signal] of WEAK_KEYS) if (Object.hasOwn(root, key)) signals.add(signal);
-  }
+  const signals: Lando3Signal[] = [...legacyLandofileSignals(parsed.success, "translation").signals];
   const basename = documentBasename(document);
   if (LANDO3_LAYER_BASENAMES.some(([layer, stem]) => layer === RECIPE_LAYER && basename === `${stem}.yml`)) {
-    signals.add("recipe-layer");
+    signals.push("recipe-layer");
   }
-  return [...signals];
+  return signals;
 };
 
 export const detectLando3 = (

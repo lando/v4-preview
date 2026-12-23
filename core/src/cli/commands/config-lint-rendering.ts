@@ -21,6 +21,9 @@ const formatPath = (path: ConfigLintViolation["path"], text: (component: string)
 const sourceLabel = (source: ValidationIssueSource, text: (component: string) => string): string =>
   source.layer === "recipe" ? `recipe ${text(source.recipe)}` : `${source.layer} layer`;
 
+export const configLintDiagnosticCode = ({ rule, reason }: ConfigLintViolation) =>
+  reason === "LandofileDialectMixError" || reason === "Lando3LandofileDetected" ? reason : rule;
+
 const renderViolation = (
   violation: ConfigLintViolation,
   redact: RedactComponent,
@@ -40,7 +43,9 @@ const renderViolation = (
     violation.displayPath,
   );
   const where = primary === "" ? "(root)" : text(primary);
-  const lines = [`  ${where}: ${violation.severity} [${text(violation.rule)}] ${text(violation.message)}`];
+  const lines = [
+    `  ${where}: ${violation.severity} [${text(configLintDiagnosticCode(violation))}] ${text(violation.message)}`,
+  ];
   const scopeText = violation.scopes?.join(" and ") ?? "";
   if (source !== undefined) {
     const line = violation.line === undefined ? "" : `:${violation.line}`;

@@ -40,6 +40,8 @@ export const loadFailureViolation = (
     errorFile = diagnosticSource.file;
   } else if (error._tag === "LandofileIncludeError" && error.file !== undefined) {
     errorFile = error.file;
+  } else if (error._tag === "LandofileDialectMixError") {
+    errorFile = error.conflictingLayer;
   } else if ("sourceFile" in error) {
     errorFile = error.sourceFile ?? ("filePath" in error ? error.filePath : file);
   } else if ("filePath" in error) {

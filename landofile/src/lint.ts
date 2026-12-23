@@ -1,6 +1,10 @@
 import { dirname } from "node:path";
-import type { LandofileFormConflictError, LandofileNotFoundError } from "@lando/sdk/errors";
-import { LandofileLoadFailure, landofileLoadFailures } from "@lando/sdk/errors";
+import type {
+  LandofileFormConflictError,
+  LandofileLoadFailure,
+  LandofileNotFoundError,
+} from "@lando/sdk/errors";
+import { landofileLoadFailures } from "@lando/sdk/errors";
 import {
   type ConfigLintResult,
   type ConfigLintSkip,
@@ -9,7 +13,7 @@ import {
   ServiceName,
   authoredProbeTargetError,
 } from "@lando/sdk/schema";
-import { Effect, Result, Schema, type Scope } from "effect";
+import { Effect, Result, type Scope } from "effect";
 import { createIncludeResolutionSession } from "./include-session.ts";
 import type { PresentLandofileLayer } from "./layers.ts";
 import { type LandofileLintDiagnostic, overlapsUnavailable } from "./lint-diagnostic.ts";
@@ -41,17 +45,16 @@ export { unavailableEntryPath } from "./validation-path.ts";
 import { attributeLintIssue } from "./lint-source.ts";
 import { type SurvivingServiceType, survivingRootServiceTypes } from "./lint-surviving-types.ts";
 import { appNameOf } from "./lint-violations.ts";
-import { prepareIncludeAcquisition } from "./load-acquisition.ts";
 import type { DeferredLoadRefusal, RecordedLoadFailure } from "./load-failures.ts";
 import { checkLocalOverrideGit } from "./local-override-git.ts";
 import { composePreparedLayers } from "./pipeline/compose.ts";
 import { finalizeLandofile } from "./pipeline/finalize.ts";
+import { classifyLoadFailure } from "./pipeline/legacy.ts";
 import type { LandofileRuntimeInputs, TemplateEngineInputs } from "./ports.ts";
 import type { AuthoredDocument, SourceDocument } from "./provenance.ts";
 import type { LandofileReplacement } from "./replacement.ts";
-import { inspectLandofileCandidate, inspectLandofileRootLayers } from "./root-compile.ts";
+import { inspectLandofileCandidate, inspectLandofileRootLayers, prepareRootSources } from "./root-compile.ts";
 import { findDiscoveredLandofilePath } from "./service.ts";
-import { prepareLandofileValue } from "./source.ts";
 import { pathsOverlap, probeTargetIsBlocked } from "./validation-path.ts";
 
 export { type LoadUnavailableSite, overlapsUnavailable } from "./lint-diagnostic.ts";
@@ -151,59 +154,35 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
     recordedFailures = acquired.runtime.recorder?.failures ?? [];
     refusedReads = acquired.runtime.recorder?.refusedReads ?? new Set();
     deferredRefusals = acquired.runtime.recorder?.deferredRefusals ?? [];
-    documents = acquired.sources.map(({ source, layer }) => ({
-      file: source.file,
-      form: source.form,
-      layer: layer.layer,
-      document: source.value,
-      content: source.content,
-      digest: source.digest,
-    }));
+    const { prepared, rootDocuments } = yield* prepareRootSources(acquired);
+    documents = rootDocuments;
     violations.push(...documents.flatMap(fragmentIssues));
     scope = "effective";
-    const prepared = yield* Effect.forEach(acquired.sources, ({ source, layer }) =>
-      prepareLandofileValue(source).pipe(
-        Effect.map(({ value }) => [
-          {
-            layer,
-            landofile:
-              acquired.runtime.recorder === undefined
-                ? value
-                : prepareIncludeAcquisition(value, {
-                    recorder: acquired.runtime.recorder,
-                    source: { file: layer.filePath, layer: layer.layer, path: [] },
-                  }),
-          },
-        ]),
-        Effect.catch((error) => {
-          if (!Schema.is(LandofileLoadFailure)(error)) return Effect.fail(error);
-          acquired.runtime.recorder?.record(error, { kind: "missing-content" });
-          return Effect.succeed([]);
-        }),
-      ),
-    );
     const session = yield* createIncludeResolutionSession({
       appRoot: dirname(file),
       ...inputs,
       readOnly: candidate !== undefined || inputs?.readOnly === true,
     });
-    const { document: merged, scope: loadScope } = yield* composePreparedLayers(
-      prepared.flat(),
-      acquired.runtime,
-      {
-        session,
-        ...(inputs === undefined ? {} : { inputs }),
-      },
-    );
+    const { document: merged, scope: loadScope } = yield* composePreparedLayers(prepared, acquired.runtime, {
+      session,
+      ...(inputs === undefined ? {} : { inputs }),
+    });
     composed = merged.value;
     const roots = new Set(documents.map((document) => document.file));
     const retained = merged.provenance.documents;
     violations.push(...retained.filter((document) => !roots.has(document.file)).flatMap(fragmentIssues));
     documents = retained;
     knownDocuments = new Set(documents);
+    const dialect = {
+      appRoot: dirname(file),
+      documents: rootDocuments,
+      runtime: acquired.runtime,
+      inputs: layerInputs,
+    };
     const effective = yield* finalizeLandofile(file, merged, {
       scope: loadScope,
       appRoot: dirname(file),
+      dialect,
       recorder: acquired.runtime.recorder,
       pendingSites: acquired.runtime.pendingSites,
       loadPolicy: acquired.runtime.policy,
@@ -218,7 +197,12 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
         blockedLoad = cause;
       },
       ...(templates?.context?.env === undefined ? {} : { env: templates.context.env }),
-    }).pipe(Effect.result);
+    }).pipe(
+      Effect.catchTag(["LandofileParseError", "LandofileValidationError"], (error) =>
+        classifyLoadFailure(error, dialect),
+      ),
+      Effect.result,
+    );
     if (Result.isFailure(effective) && blockedLoad?.kind === "missing-content" && assembled !== undefined)
       survivingServiceTypes = survivingRootServiceTypes(assembled, acquired.layers);
     const finalizedDocuments = merged.provenance.documents;
@@ -346,7 +330,23 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
       attributeLintIssue(deferredRefusalFinding(refusal), "fragment", documents),
     ),
   );
-  const unique = mergeLoadFindings(violations);
+  const failure = Result.isFailure(finalized) ? finalized.failure : undefined;
+  const legacyFile =
+    failure?._tag === "LandofileDialectMixError"
+      ? failure.conflictingLayer
+      : failure?._tag === "Lando3LandofileDetected"
+        ? failure.sourceFile
+        : undefined;
+  const unique = mergeLoadFindings(
+    legacyFile === undefined
+      ? violations
+      : violations.filter(
+          (violation) =>
+            violationSourceFile(violation) !== legacyFile ||
+            violation.reason === failure?._tag ||
+            violation.severity !== "error",
+        ),
+  );
   const app = Result.isSuccess(finalized)
     ? (finalized.success.document.name ?? "")
     : (documents.map((source) => appNameOf(source.document)).find((name) => name !== "") ?? "");

@@ -17,10 +17,11 @@ const finalizeLandofileRootLayers = Effect.fnUntraced(function* (
 ) {
   const { merged, runtime } = evaluated;
   const appRoot = runtime.appRoot;
+  const dialect = { appRoot, runtime, documents: evaluated.rootDocuments, inputs };
   const landofile = yield* finalizeLandofile(canonicalPath, merged, {
     scope: evaluated.scope,
     appRoot,
-    rootDocuments: evaluated.rootDocuments,
+    dialect,
     recorder: runtime.recorder,
     overrides: inputs?.overrides,
     pendingSites: runtime.pendingSites,
@@ -30,7 +31,7 @@ const finalizeLandofileRootLayers = Effect.fnUntraced(function* (
     ...(inputs?.templates.context?.env === undefined ? {} : { env: inputs.templates.context.env }),
   }).pipe(
     Effect.catchTag(["LandofileParseError", "LandofileValidationError"], (error) =>
-      classifyLoadFailure(error, appRoot, merged.provenance.documents),
+      classifyLoadFailure(error, dialect),
     ),
   );
   return landofile;

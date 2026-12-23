@@ -92,7 +92,7 @@ export const loadAuthoredDocuments = Effect.fn("Landofile.loadDocuments")(functi
   );
   const compiled = yield* finalizeLandofile(context.file, document, {
     ...context,
-    rootDocuments,
+    dialect: { appRoot: context.appRoot, documents: rootDocuments, inputs },
     env: compilationContext.env,
     pendingSites,
     recorder,
