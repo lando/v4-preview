@@ -30,7 +30,7 @@ export interface PersistVerifiedStreamParams<E, R = never> {
   readonly expectedSha256?: string | undefined;
   readonly expectedSizeBytes?: number | undefined;
   readonly mode?: number | undefined;
-  /** Prepare the empty temp file before consuming or writing any payload bytes. */
+  /** Prepare the empty temp file before consuming or writing any payload bytes. Runs after `mode` is set. */
   readonly beforeWrite?: ((path: string) => Promise<void>) | undefined;
   /** Override the temp-suffix generator (tests). */
   readonly randomId?: (() => string) | undefined;
@@ -150,6 +150,14 @@ export const persistVerifiedStream = Effect.fn("VerifiedStream.persist")(functio
     (h) => Effect.promise(() => h.close().catch(() => undefined)),
   );
 
+  if (params.mode !== undefined) {
+    const mode = params.mode;
+    yield* Effect.tryPromise({
+      try: () => chmod(tempPath, mode),
+      catch: (cause) => persistenceError("Failed to set file mode.", params.destinationPath, cause),
+    });
+  }
+
   if (params.beforeWrite !== undefined) {
     const beforeWrite = params.beforeWrite;
     // Left running after an interrupt, it could still hold the temp file when the finalizer deletes it.
@@ -198,14 +206,6 @@ export const persistVerifiedStream = Effect.fn("VerifiedStream.persist")(functio
   const mismatch = verify(sha256, sizeBytes, params.expectedSha256, params.expectedSizeBytes);
   if (mismatch !== undefined) {
     return yield* Effect.fail(mismatch);
-  }
-
-  if (params.mode !== undefined) {
-    const mode = params.mode;
-    yield* Effect.tryPromise({
-      try: () => chmod(tempPath, mode),
-      catch: (cause) => persistenceError("Failed to set file mode.", params.destinationPath, cause),
-    });
   }
 
   yield* Effect.uninterruptible(
