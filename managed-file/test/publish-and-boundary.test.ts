@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { chmod, link, lstat, mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { sha256Hex } from "@lando/sdk/digest";
 import { AbsolutePath, PortablePath } from "@lando/sdk/schema";
@@ -491,7 +491,6 @@ test("recovery skips readConditions for applied-needs-mode targets", async () =>
   const before = "name: old\n";
   const after = "name: new\n";
   await writeFile(join(appRoot, ".lando.yml"), before, { mode: 0o644 });
-  if (process.platform !== "win32") await chmod(join(appRoot, ".lando.yml"), 0o644);
   await failure(
     batches.run({
       appRoot,

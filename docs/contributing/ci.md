@@ -410,6 +410,8 @@ Runners that forward `SIGINT` and `SIGTERM` (`test:selection`, `test:affected --
 
 A bare `bun test <path>` has no runner, so the test preload creates the tree, and only a serial run on Linux removes it, after the last file's `afterAll`. `--parallel`, `--isolate`, `--rerun-each`, `--bail`, and hard signals leave it. Other hosts always leave it: Bun hides `--isolate` and `--rerun-each` from `process.argv` there, so the preload cannot tell when removal is safe.
 
+The test preload also sets the umask to `0022`, the CI runners' value, so the file modes a fixture asks for don't depend on your shell. CLI children inherit it. A test about another umask sets it with `process.umask()` and restores it afterwards.
+
 The test preload deletes `LANDO_TEST_PODMAN_SOCKET`, `LANDO_TEST_DOCKER_SOCKET`, `LANDO_TEST_WINDOWS_DOCKER_SOCKET`, `LANDO_GUIDE_E2E`, and `LANDO_SCENARIO_E2E_BINARY` unless `LANDO_TEST_LIVE=1` is set. When it removes one, it also prints one stderr line naming what it ignored and the marker. Repository runners set the marker for selections that declare a live provider and strip it for unit children. A direct `bun test <path>` that needs those live opt-ins must set `LANDO_TEST_LIVE=1`.
 
 `bun scripts/live-test-roots.ts reap --under <dir> [--yes]` removes leftover containers, networks, and named volumes below a disposable test-root directory. It applies the same missing-root and local-engine rules as `lando apps:gc --prune`, plus named volumes, and it needs a `--under` directory the current user owns because a root whose deepest existing ancestor has another owner is treated as unknown.
