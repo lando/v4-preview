@@ -1537,3 +1537,52 @@ test("the service a MEAN app called appserver is api everywhere the file names i
   });
   expect(app).not.toHaveProperty("services.appserver");
 });
+
+test.each([
+  ["", ["port 80"]],
+  ["config: {command: npm run dev}\n", ["port 80", "npm install"]],
+  ["config: {port: 8080, command: npm run dev}\n", ["npm install"]],
+  ["config: {port: 8080, command: yarn dev, build: [yarn]}\n", []],
+  ["config: {port: 8080}\n", []],
+  ["services: {appserver: {port: 8080, command: npm run dev}}\n", ["npm install"]],
+])("a MEAN app keeps the Lando 3 defaults it relied on: %j", async (config, kept) => {
+  const { diagnostics } = await convertRecipe("mean", config);
+  const notes = diagnostics.filter(({ message }) => message.startsWith("Kept "));
+  expect(notes).toEqual(
+    kept.map((text) =>
+      expect.objectContaining({
+        kind: "generated",
+        keyPath: ["recipe"],
+        message: expect.stringContaining(text),
+        span: expect.any(Object),
+      }),
+    ),
+  );
+  // Nobody wrote the defaults, so only a setting in the file counts as naming the appserver.
+  expect(diagnostics.filter(({ kind }) => kind === "rewritten")).toHaveLength(config === "" ? 0 : 1);
+});
+
+test("a later MEAN file adds no Lando 3 defaults to an app already converted", async () => {
+  // As lando init writes it: the app listens on the recipe's own port.
+  const lower = [
+    {
+      layerId: "canonical",
+      fragment: (await convertRecipe("mean", "config: {port: 3000}\n")).outputs[0]?.fragment,
+    },
+  ] as const;
+  for (const recipe of ["", "recipe: mean\n"]) {
+    const { diagnostics, outputs } = await convertOverlay(`${recipe}config: {command: npm run dev}\n`, lower);
+    expect(outputs[0]?.fragment).toHaveProperty("services", { api: { command: "npm run dev" } });
+    expect(diagnostics.filter(({ message }) => message.startsWith("Kept "))).toEqual([]);
+  }
+});
+
+test("a MEAN app's own api service is not merged into the app", async () => {
+  const { diagnostics } = await convertRecipe("mean", 'services: {api: {type: "node:22"}}\n');
+  expect(diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([
+    expect.objectContaining({
+      keyPath: ["services", "api"],
+      message: expect.stringContaining("The recipe's appserver is named api in Lando 4"),
+    }),
+  ]);
+});

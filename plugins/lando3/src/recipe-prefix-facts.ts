@@ -30,6 +30,8 @@ export interface RecipePrefixFacts {
   readonly nginxFrontends: ReadonlyMap<string, readonly string[]>;
   /** The recipe option that would add an nginx service in front of a PHP service without one. */
   readonly frontendOptions: ReadonlyMap<string, FrontendOption>;
+  /** The version that keeps a service with its own Composer packages on the recipe's option. */
+  readonly composerVersion: string;
   readonly establishedServices: ReadonlySet<string>;
   /** Services only the recipe being converted defines; one the Lando 3 files add is not inherited. */
   readonly recipeServices: ReadonlySet<string>;
@@ -105,6 +107,17 @@ const optionalFrontends = (
       }
     }
   return found;
+};
+
+/** Packages need Composer, so an option that can turn it off falls back to the bundled major. */
+const composerVersion = (
+  recipeId: unknown,
+  recipeOptions: Lando3TranslatorPorts["recipeOptions"],
+): string => {
+  const type = recipeOptions.get(String(recipeId))?.optionTypes.composer;
+  return type !== undefined && choices(type).includes(false)
+    ? '{{ eq(recipe.composer, false) ? "2" : recipe.composer }}'
+    : "{{ recipe.composer }}";
 };
 
 export const recipePrefixFacts = (
@@ -227,6 +240,7 @@ export const recipePrefixFacts = (
       layers.map(({ fragment }) => fragment),
       recipeOptions,
     ),
+    composerVersion: composerVersion(mapping(effective.recipe).id, recipeOptions),
     establishedServices,
     recipeServices,
     hasRecipe: establishedRecipe(effective) !== undefined,

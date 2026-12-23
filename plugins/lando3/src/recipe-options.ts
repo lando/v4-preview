@@ -106,6 +106,8 @@ export const configOption = (
   legacyKey: string,
   options: Readonly<Record<string, unknown>>,
 ): string | undefined => {
+  // Lando 3's `composer` listed global packages; `composer_version` chose the release.
+  if (legacyKey === "composer") return undefined;
   if (legacyKey === "composer_version" && Object.hasOwn(options, "php")) return "composer";
   const option = legacyKey === legacyConfigKey(recipeId, "webserver") ? "webserver" : legacyKey;
   return Object.hasOwn(options, option) ? option : undefined;
@@ -230,7 +232,7 @@ export const mapConfigOptions = (
   const occurrence =
     serviceVersion !== undefined
       ? occurrencesAt(view.merged, ["services", "appserver", "composer_version"]).at(-1)
-      : (legacyComposer?.occurrence ?? occurrencesAt(config, ["composer"]).at(-1));
+      : legacyComposer?.occurrence;
   if (occurrence !== undefined) optionOccurrences.set("composer", occurrence);
   return {
     options,

@@ -4,12 +4,13 @@ import type { LegacyOccurrence } from "./contract.ts";
 import { spanOf } from "./service-diagnostics.ts";
 import { formatPath } from "./source.ts";
 
-export const lostConfigKey = (args: {
+export const recipeSetting = (args: {
+  readonly kind: "dropped" | "generated";
   readonly message: string;
   readonly remediation: string;
   readonly occurrence: LegacyOccurrence;
 }): ConfigTranslateDiagnostic => ({
-  kind: "dropped",
+  kind: args.kind,
   sourceId: args.occurrence.sourceId,
   keyPath: [...args.occurrence.keyPath],
   ...spanOf(args.occurrence),
@@ -137,7 +138,10 @@ export const orderDiagnostics = (
     })
     .map(({ diagnostic }) => diagnostic);
 
-/** Collapse diagnostics sharing (kind, sourceId, keyPath), keeping the first. */
+/**
+ * Collapse diagnostics sharing (kind, sourceId, keyPath), keeping the first. One key can generate
+ * several things, so those also need the same message.
+ */
 export const dedupeDiagnostics = (
   diagnostics: ReadonlyArray<ConfigTranslateDiagnostic>,
 ): ReadonlyArray<ConfigTranslateDiagnostic> => {
@@ -155,7 +159,8 @@ export const dedupeDiagnostics = (
   return diagnostics.filter((diagnostic) => {
     const location = JSON.stringify([diagnostic.sourceId, diagnostic.keyPath]);
     if (priority(diagnostic) !== maxPriorities.get(location)) return false;
-    const key = JSON.stringify([diagnostic.kind, diagnostic.sourceId, diagnostic.keyPath]);
+    const { kind, sourceId, keyPath, message } = diagnostic;
+    const key = JSON.stringify([kind, sourceId, keyPath, ...(kind === "generated" ? [message] : [])]);
     if (seen.has(key)) return false;
     seen.add(key);
     return true;

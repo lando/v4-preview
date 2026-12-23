@@ -141,7 +141,7 @@ export const lowerServiceViews = (
         .map(({ targetLayer }) => factsAt(targetLayer))
         .find((facts) => facts?.hasRecipe === true) ?? inherited;
     const { companions, missing } = nginxCompanions(doc, recipe, report);
-    const appserver = renamedAppserver(doc, recipe);
+    const appserver = renamedAppserver(doc, recipe, report);
     const renames = new Map([...companions, ...appserver]);
     const tooling = lowerTooling(doc.tooling, reporting, recipe?.runnableTasks);
     const tasks: Record<string, V4Wire | false> = Object.fromEntries(
@@ -169,7 +169,10 @@ export const lowerServiceViews = (
       makeReport(provenance, unbracketed),
     );
     const events = renameEvents(loweredEvents, renames);
-    reportCompanions(doc, events, renames, report);
+    reportCompanions(doc, events, renames, (kind, path, ...text) => {
+      // A Lando 3 default was never written in the file, so there is no use to report.
+      if (provenance.occurrenceAt(path)?.keyPath[0] !== "recipe") report(kind, path, ...text);
+    });
     const unknownKeys = decodeLando3Landofile(doc).unknownKeys;
     if (entries.length > 0) diagnostics.push(...sections.residuals([], unknownKeys));
     const appSlug = slugifyAppName(typeof doc.name === "string" ? doc.name : "app");
@@ -183,6 +186,7 @@ export const lowerServiceViews = (
     for (const [legacyName, entry] of authoredServices) {
       if (entry === false || entry === null || entry === undefined || missing.has(legacyName)) continue;
       const serviceName = appserver.get(legacyName) ?? legacyName;
+      if (serviceName !== legacyName && Object.hasOwn(authored, serviceName)) continue;
       const companion = companions.get(legacyName);
       const authoredService =
         companion !== undefined && hasPlainObjectPrototype(entry) && !isLegacyTagged(entry)
@@ -260,8 +264,21 @@ export const lowerServiceViews = (
       expectations.delete(serviceName);
       for (const expectation of lowered.expectations ?? []) expectations.set(serviceName, expectation);
       if (lowered.blocked === true) continue;
-      const patch =
+      const known = source ?? recipe;
+      const masked =
         service.api === 4 ? lowered.patch : lowerCatalogAppMountMasks(lowered.patch, top, serviceFacts);
+      // Lando 4 keeps the version and the packages in one setting, so packages alone would replace the version.
+      const version = known?.services.get(serviceName)?.composer;
+      const patch =
+        hasPlainObjectPrototype(masked.composer) && typeof version === "string"
+          ? {
+              ...masked,
+              composer: {
+                version: version === "{{ recipe.composer }}" ? known?.composerVersion : version,
+                ...masked.composer,
+              },
+            }
+          : masked;
       services.set(
         companion ?? serviceName,
         renameServiceReferences(
@@ -269,7 +286,6 @@ export const lowerServiceViews = (
           renames,
         ),
       );
-      const known = source ?? recipe;
       const [webServer, ...others] = known?.nginxFrontends.get(serviceName) ?? [];
       if (
         patch.webroot !== undefined &&

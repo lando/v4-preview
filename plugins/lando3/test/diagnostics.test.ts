@@ -5,8 +5,8 @@ import {
   dedupeDiagnostics,
   generatedRecipe,
   invalidOptionValue,
-  lostConfigKey,
   orderDiagnostics,
+  recipeSetting,
   unsupportedRecipe,
 } from "../src/diagnostics.ts";
 
@@ -22,7 +22,7 @@ const occurrence: LegacyOccurrence = {
 };
 describe("recipe diagnostics", () => {
   test("reports a dropped config key", () => {
-    const result = lostConfigKey({ message: "Gone.", remediation: "Add it.", occurrence });
+    const result = recipeSetting({ kind: "dropped", message: "Gone.", remediation: "Add it.", occurrence });
     expect(result).toEqual({
       kind: "dropped",
       sourceId: ConfigTranslateSourceId.make(".lando.yml"),
@@ -120,7 +120,7 @@ describe("recipe diagnostics", () => {
   test("every constructor supplies remediation and single-line text without a span", () => {
     const unlocated = { ...occurrence, span: undefined };
     const results = [
-      lostConfigKey({ message: "Gone.", remediation: "Add it.", occurrence: unlocated }),
+      recipeSetting({ kind: "dropped", message: "Gone.", remediation: "Add it.", occurrence: unlocated }),
       invalidOptionValue({
         recipeId: "drupal",
         legacyKey: "php",
@@ -196,7 +196,7 @@ describe("canonical diagnostics", () => {
   });
 
   test("deduplicates exact identity tuples while retaining the first and different kinds", () => {
-    const first = generatedRecipe({ recipeId: "drupal", occurrence });
+    const first = recipeSetting({ kind: "dropped", message: "Gone.", remediation: "Add it.", occurrence });
     const { span: _span, ...unlocated } = first;
     const duplicate = { ...unlocated, message: "Later message" };
     const otherKind = { ...first, kind: "unsupported" as const };
@@ -210,5 +210,11 @@ describe("canonical diagnostics", () => {
     );
     expect(result).toEqual([first, otherKind, otherSource, dotted, nested, numeric, string]);
     expect(result[0]).toBe(first);
+  });
+
+  test("keeps each different thing one key generated", () => {
+    const recipe = generatedRecipe({ recipeId: "mean", occurrence });
+    const port = { ...recipe, message: "Kept port 80." };
+    expect(dedupeDiagnostics([recipe, port, { ...recipe }, { ...port }])).toEqual([recipe, port]);
   });
 });

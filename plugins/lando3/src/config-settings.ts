@@ -7,8 +7,8 @@
  * values keep their authored locations, so diagnostics point at `config`.
  */
 import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
-import type { Lando3TranslatorPorts, MergedLegacyValue } from "./contract.ts";
-import { lostConfigKey } from "./diagnostics.ts";
+import type { Lando3TranslatorPorts, LegacyOccurrence, MergedLegacyValue } from "./contract.ts";
+import { recipeSetting } from "./diagnostics.ts";
 import type { LegacyPrefixView } from "./effective-views.ts";
 import { mergeValue, mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
 import { classifyRecipe, configOption } from "./recipe-options.ts";
@@ -36,23 +36,31 @@ const mappingOf = (
   occurrences: locationsOf(source),
 });
 
+const scalarAt = (value: string | number | boolean, winner: LegacyOccurrence): MergedLegacyValue => ({
+  kind: "scalar",
+  value,
+  winner,
+  history: [],
+});
+
+const nested = (path: readonly string[], value: MergedLegacyValue): MergedLegacyValue =>
+  path.reduceRight<MergedLegacyValue>((child, key) => mappingOf({ [key]: child }, value), value);
+
+/** Lando 3 read `composer` as a map of packages and made nothing of any other value. */
+const composerPackages = (value: MergedLegacyValue): MergedLegacyValue | undefined =>
+  value.kind === "mapping" ? value : undefined;
+
 const cacheService = (value: MergedLegacyValue): MergedLegacyValue | undefined => {
   const cache = String(mergedToPlain(value));
   const type = ["redis", "memcached"].find((id) => cache.includes(id));
   const winner = locationsOf(value).at(-1);
   if (type === undefined || winner === undefined) return undefined;
-  const scalar = (plain: string | boolean): MergedLegacyValue => ({
-    kind: "scalar",
-    value: plain,
-    winner,
-    history: [],
-  });
   const version = cache.includes(":") ? `:${cache.split(":").at(-1)}` : "";
   return mappingOf(
     {
-      type: scalar(`${type}${version}`),
-      portforward: scalar(true),
-      ...(type === "redis" ? { persist: scalar(true) } : {}),
+      type: scalarAt(`${type}${version}`, winner),
+      portforward: scalarAt(true, winner),
+      ...(type === "redis" ? { persist: scalarAt(true, winner) } : {}),
     },
     value,
   );
@@ -82,7 +90,7 @@ const PHP: ConfigKeys = {
   build_root: to("services.appserver.build_as_root_internal"),
   build: to("services.appserver.build_internal"),
   run_root: to("services.appserver.run_as_root_internal"),
-  composer: to("services.appserver.composer"),
+  composer: to("services.appserver.composer", composerPackages),
   via: to("services.appserver.via"),
   xdebug: to("services.appserver.xdebug"),
   webroot: to("services.appserver.webroot"),
@@ -159,21 +167,51 @@ const settingsOf = (
     const converted = empty ? undefined : setting?.as === undefined ? value : setting.as(value);
     if (setting === undefined || converted === undefined) {
       const lost = known === undefined || "path" in known ? unused(recipeId, path, value) : known;
-      for (const occurrence of locationsOf(value)) diagnostics.push(lostConfigKey({ ...lost, occurrence }));
+      for (const occurrence of locationsOf(value))
+        diagnostics.push(recipeSetting({ kind: "dropped", ...lost, occurrence }));
       return;
     }
-    settings = mergeValue(
-      settings,
-      setting.path.reduceRight<MergedLegacyValue>(
-        (child, key) => mappingOf({ [key]: child }, value),
-        converted,
-      ),
-    );
+    settings = mergeValue(settings, nested(setting.path, converted));
   };
   if (config.kind === "mapping")
     for (const [key, value] of config.entries)
       if (configOption(recipeId, key, options) === undefined) visit(value, [key]);
   return settings;
+};
+
+/**
+ * Lando 3's MEAN defaults that the Lando 4 recipe does not share. An app that kept them listens on port
+ * 80, since Lando 3 never set `PORT`, and expects `npm install` to run before its own command. The Lando 4
+ * recipe installs packages in its own command, so only an app that replaces that needs the build step.
+ */
+const withMeanDefaults = (
+  view: LegacyPrefixView,
+  diagnostics: ConfigTranslateDiagnostic[],
+): LegacyPrefixView => {
+  const occurrence = occurrencesAt(view.recipe, []).at(-1);
+  if (occurrence === undefined) return view;
+  const has = (value: MergedLegacyValue | undefined, ...path: readonly string[]) =>
+    occurrencesAt(value, path).length > 0;
+  let { merged } = view;
+  const add = (path: string, value: MergedLegacyValue, message: string, remediation: string) => {
+    merged = mergeValue(nested(["services", "appserver", path], value), merged);
+    diagnostics.push(recipeSetting({ kind: "generated", message, remediation, occurrence }));
+  };
+  if (!has(merged, "services", "appserver", "port"))
+    add(
+      "port",
+      scalarAt(80, occurrence),
+      "Kept port 80, where Lando 3 expected a MEAN app to listen when config set no port.",
+      "Lando 4 also passes the port to the app as PORT. Change services.api.port if the app listens elsewhere.",
+    );
+  if (has(merged, "services", "appserver", "command") && !has(view.config, "build"))
+    add(
+      "build_internal",
+      scalarAt("npm install", occurrence),
+      "Kept npm install, which Lando 3 ran before a MEAN app's command when config set no build.",
+      "Change the command under services.api.build if the app uses another package manager.",
+    );
+  return { ...view, merged };
 };
 
 /** Each view with its recipe's `config` settings merged under the sections the author wrote. */
@@ -194,7 +232,11 @@ export const withConfigSettings = (
   const views = folded.map((view) => {
     const settings =
       view.config === undefined ? undefined : settingsOf(view.config, recipeId, options, diagnostics);
-    return settings === undefined ? view : { ...view, merged: mergeValue(settings, view.merged) };
+    const settled = settings === undefined ? view : { ...view, merged: mergeValue(settings, view.merged) };
+    // Over an app already on this recipe, its files hold the port and command, whatever they are.
+    return recipeId === "mean" && recipeId !== establishedId
+      ? withMeanDefaults(settled, diagnostics)
+      : settled;
   });
   return { views, diagnostics };
 };

@@ -91,6 +91,7 @@ const hasOwnImage = (service: V4Wire): boolean =>
 export const renamedAppserver = (
   doc: V4Wire,
   facts: RecipePrefixFacts | undefined,
+  report: Report,
 ): ReadonlyMap<string, string> => {
   const services = mapping(doc.services);
   const primary = facts?.primary;
@@ -98,8 +99,14 @@ export const renamedAppserver = (
     facts?.hasRecipe === true &&
     primary !== undefined &&
     !facts.services.has("appserver") &&
-    services[primary] === undefined &&
     (facts.recipeServices.has(primary) || !definesItself(mapping(services.appserver)));
+  if (renames && services.appserver !== undefined && services[primary] !== undefined)
+    report(
+      "unsupported",
+      ["services", primary],
+      `The recipe's appserver is named ${primary} in Lando 4, so this ${primary} service would replace it.`,
+      "Rename this service and update references to it. If you meant the app itself, move these settings to services.appserver.",
+    );
   return new Map(renames ? [["appserver", primary]] : []);
 };
 

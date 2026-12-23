@@ -194,6 +194,10 @@ const mount = (source: string, target: string) => ({ type: "bind", source, targe
 const PHP_INI = mount("conf/php.ini", "/usr/local/etc/php/conf.d/zzz-lando-my-custom.ini");
 const VHOST = mount("conf/site.conf", "/etc/nginx/conf.d/default.conf");
 const D11 = 'recipe: drupal11\nconfig: {webroot: web, php: "8.3"}\n';
+const NPM_INSTALL = { prepare: [{ run: "npm install" }] };
+const composerPackages = (version: RecipeOptionValue | undefined, packages: Mapping): Mapping => ({
+  services: { appserver: { composer: { version, packages } } },
+});
 const fixtures: readonly Fixture[] = [
   {
     name: "untyped overrides, including a variable the testing variant sets",
@@ -430,8 +434,62 @@ config: {webroot: web, database: "mysql:8.0", xdebug: true, config: {php: conf/p
         'name: app\nrecipe: mean\nconfig: {port: 8080, command: npm run dev, database: "mongo:7"}\n',
     },
     authored: () => [
-      { services: { api: { port: 8080, command: "npm run dev" }, database: { type: "mongodb:7" } } },
+      {
+        services: {
+          api: { port: 8080, command: "npm run dev", build: NPM_INSTALL },
+          database: { type: "mongodb:7" },
+        },
+      },
     ],
+  },
+  {
+    name: "a mean app that kept every Lando 3 default",
+    recipe: "mean",
+    files: { ".lando.yml": "name: app\nrecipe: mean\n" },
+    authored: () => [{ services: { api: { port: 80 } } }],
+  },
+  {
+    name: "a mean app with only its own command",
+    recipe: "mean",
+    files: { ".lando.yml": "name: app\nrecipe: mean\nconfig: {command: npm run dev}\n" },
+    authored: () => [{ services: { api: { port: 80, command: "npm run dev", build: NPM_INSTALL } } }],
+  },
+  {
+    name: "a mean app whose later file sets the command",
+    recipe: "mean",
+    files: {
+      ".lando.yml": "name: app\nrecipe: mean\n",
+      ".lando.local.yml": "config: {command: npm run dev}\n",
+    },
+    authored: () => [{ services: { api: { port: 80, command: "npm run dev", build: NPM_INSTALL } } }],
+  },
+  {
+    name: "a mean app whose later file sets the port and build",
+    recipe: "mean",
+    files: {
+      ".lando.yml": "name: app\nrecipe: mean\nconfig: {command: yarn dev}\n",
+      ".lando.local.yml": "config: {port: 8080, build: [yarn]}\n",
+    },
+    authored: () => [
+      { services: { api: { port: 8080, command: "yarn dev", build: { prepare: [{ run: "yarn" }] } } } },
+    ],
+  },
+  {
+    name: "global Composer packages beside the drupal composer option",
+    recipe: "drupal",
+    files: {
+      ".lando.yml":
+        'name: app\nrecipe: drupal11\nconfig: {webroot: web, php: "8.3", composer_version: "2.7.7", composer: {drush/drush: "^13"}}\n',
+    },
+    authored: ({ composer }) => [composerPackages(composer, { "drush/drush": "^13" })],
+  },
+  {
+    name: "global Composer packages where the composer option can be off",
+    recipe: "lamp",
+    files: {
+      ".lando.yml": 'name: app\nrecipe: lamp\nconfig: {composer: {phpunit/phpunit: "^11"}}\n',
+    },
+    authored: ({ composer }) => [composerPackages(composer || "2", { "phpunit/phpunit": "^11" })],
   },
   {
     name: "config keys the drupal recipe has no option for, behind nginx",
@@ -652,6 +710,13 @@ services: {chrome: {overrides: {environment: {FOO: bar}}}}
     files: { ".lando.yml": "name: app\nrecipe: mean\n" },
     local: "config: {port: 8080, command: npm run dev}\n",
     authored: () => [{ services: { api: { port: 8080, command: "npm run dev" } } }],
+  },
+  {
+    name: "a file with only Composer packages over lamp",
+    recipe: "lamp",
+    files: { ".lando.yml": 'name: app\nrecipe: lamp\nconfig: {composer_version: "2.7.7"}\n' },
+    local: 'config: {composer: {phpunit/phpunit: "^11"}}\n',
+    authored: ({ composer }) => [composerPackages(composer || "2", { "phpunit/phpunit": "^11" })],
   },
 ];
 
