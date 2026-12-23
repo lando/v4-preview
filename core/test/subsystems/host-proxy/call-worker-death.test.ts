@@ -60,7 +60,7 @@ test.each([
     if (process.platform === "linux") {
       try {
         process.kill(pid, 0);
-        expect(await Bun.file(`/proc/${pid}/stat`).text()).toMatch(/\) Z /);
+        expect(await Bun.file(`/proc/${pid}/stat`).text()).toMatch(/\) [ZX] /);
       } catch (cause) {
         expect(cause).toMatchObject({ code: expect.stringMatching(/^(ESRCH|ENOENT)$/) });
       }

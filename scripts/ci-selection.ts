@@ -142,7 +142,6 @@ const platformBuildTestSupport: ReadonlySet<string> = new Set([
   "core/test/_support/git-repository.ts",
   "core/test/_support/temp-cwd.ts",
   "core/test/build/fixtures/host-execution-process.ts",
-  "core/test/build/fixtures/opentui-acceptance-cleanup.ts",
   "core/test/build/fixtures/opentui-acceptance.ts",
   "core/test/build/fixtures/opentui-loader-probe-preload.ts",
   "core/test/build/fixtures/opentui-prompt.ts",
@@ -154,6 +153,7 @@ const platformBuildTestSupport: ReadonlySet<string> = new Set([
   "state-store/test/state/lock-test-access.ts",
   "state-store/test/state/native-lock-support.ts",
   "scripts/generated/opentui-native/catalog.generated.ts",
+  "scripts/test-fixture-cleanup.ts",
 ]);
 
 // Native advisory locking binds libc or kernel32 per OS, so a change must run on every platform.

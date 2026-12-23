@@ -8,6 +8,7 @@ import { Schema } from "effect";
 import { CI_PLATFORMS } from "../../../scripts/ci-platforms.ts";
 import { compiledBinaryBundleConfig } from "../../../scripts/compiled-binary-bundle.ts";
 import { resolveCompiledBinaryVersion } from "../../../scripts/compiled-binary-version.ts";
+import { removeFixtureRoot } from "../../../scripts/test-fixture-cleanup.ts";
 import corePackage from "../../package.json";
 import { compileCliTo } from "../_support/compiled-cli.ts";
 import { withFifoChild } from "../cli/stdio-file-status-support.ts";
@@ -251,7 +252,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("compile
         expect(await terminated.exited).toBe(143);
       } finally {
         terminated.terminal?.close();
-        await rm(relocatedRoot, { recursive: true, force: true });
+        await removeFixtureRoot(relocatedRoot);
       }
     }
   }, 120_000);
