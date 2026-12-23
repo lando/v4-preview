@@ -4,6 +4,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   readlink,
   realpath,
   rename,
@@ -703,6 +704,7 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
     async (excluded) => {
       await withTempProject(forkLandofile, async (dir) => {
         if (excluded) await writeForkIgnore(dir, "private/\n");
+        await chmod(dir, 0o755);
         const locked = join(dir, "private");
         await mkdir(locked);
         await writeFile(join(locked, "marker"), "untouched");
@@ -710,8 +712,19 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
         try {
           const outcome = await Effect.runPromise(
             Effect.flatMap(ScratchAppService, (scratch) =>
-              scratch.acquire({ source: { kind: "fork" }, name: "descent", detached: true }),
+              scratch.acquire({
+                source: { kind: "fork" },
+                name: "descent",
+                detached: true,
+                keepOnFailure: true,
+              }),
             ).pipe(Effect.scoped, Effect.result, Effect.provide(makeScratchForkLayer(dir, []))),
+          );
+          const id = (await readdir(makeLandoPaths().scratchDir)).find((name) => name.startsWith("scratch-"));
+          if (id === undefined) throw new Error("scratch fork left no instance");
+          // The copy stays private until it finishes with its source's mode.
+          expect((await stat(join(makeLandoPaths().scratchDir, id, "root"))).mode & 0o777).toBe(
+            excluded ? 0o755 : 0o700,
           );
           if (excluded) {
             const { app } = Result.getOrThrow(outcome);

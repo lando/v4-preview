@@ -683,14 +683,21 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
         ),
       );
 
-  /** Containers bind this root and their users can differ from the host user, so its mode is exact. */
-  const shareAppRoot = (path: string) =>
+  /**
+   * Containers bind this root and their users can differ from the host user, so its mode is exact. A full
+   * copy ends with its source root's mode, and stays private until then in case the source is private.
+   */
+  const setAppRootMode = ({ rootPath, source, isolate }: ScratchRegistryEntry) =>
     process.platform === "win32"
       ? Effect.void
       : Effect.tryPromise({
-          try: () => chmod(path, 0o755),
+          try: () => chmod(rootPath, source.kind === "fork" && isolate === "full" ? 0o700 : 0o755),
           catch: (cause) =>
-            scratchAppError("materialize", `Unable to share the scratch app directory at ${path}.`, cause),
+            scratchAppError(
+              "materialize",
+              `Unable to set the permissions of the scratch app directory at ${rootPath}.`,
+              cause,
+            ),
         });
 
   const writeCachedPlan = (planCache: AbsolutePath, plan: AppPlan) =>
@@ -849,7 +856,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
         );
         yield* materializeDir(request.instanceRoot);
         yield* materializeDir(AbsolutePath.make(request.entry.rootPath));
-        yield* shareAppRoot(request.entry.rootPath);
+        yield* setAppRootMode(request.entry);
         const startup = yield* prepare;
         const planned = { ...payload, app: { ...payload.app, root: startup.plan.root }, plan: startup.plan };
         yield* publishAcquisitionEvent(

@@ -29,7 +29,7 @@ A scratch app is not a Git worktree, a source-app extension, a persistent projec
 |---|---|
 | `kind` | `scratch` |
 | `id` | A validated, unique `scratch-<base>-<suffix>` identity derived from source or `--name`. New ids are at most 40 characters, with a base of at most 25 and a six-digit hexadecimal suffix. Existing longer ids remain valid. |
-| Root | `<userDataRoot>/scratch/<id>/` with the materialized app under its managed root, which is exactly `0755` when Lando creates it, because container users bind it; a `full` copy carries its source root's mode instead. Its parents follow the umask. |
+| Root | `<userDataRoot>/scratch/<id>/` with the materialized app under its managed root, which is exactly `0755` when Lando creates it, because container users bind it; a `full` copy ends with its source root's mode instead and is `0700` until the copy finishes. Its parents follow the umask. |
 | Provider labels | `dev.lando.scratch=TRUE` and `dev.lando.scratch-id=<id>` on every provisioned container, volume, and network, in addition to §6.5 labels. |
 | Environment | `LANDO_PROJECT=<id>`, `LANDO_APP_NAME=<id>`, `LANDO_APP_KIND=scratch`; `LANDO_APP_KIND` applies to every app kind (§6.9). |
 | DNS | `<service>.<id>.internal` |
