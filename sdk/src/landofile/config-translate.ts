@@ -89,7 +89,8 @@ export const configTranslateOutputServices = (
   const layers = [
     ...established.map(({ layerId, fragment }) => ({
       layer: layerId,
-      fragment: isPlainRecord(fragment) ? { recipe: fragment.recipe } : {},
+      fragment:
+        isPlainRecord(fragment) && Object.hasOwn(fragment, "recipe") ? { recipe: fragment.recipe } : {},
     })),
     ...outputs.map(({ targetLayer, fragment }) => ({ layer: targetLayer, fragment })),
   ].sort((left, right) => landofileLayerRank(left.layer) - landofileLayerRank(right.layer));
