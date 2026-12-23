@@ -56,7 +56,7 @@ const targets = (input: {
                         service: ServiceName.make(service),
                         providerId: plan.provider,
                         containerId: `cid-${service}`,
-                        status: "stopped",
+                        status: "exited",
                         publications: { status: "unknown" },
                         ...(input.labeled === true
                           ? { labels: containerOwnershipLabels(owner, service) }
