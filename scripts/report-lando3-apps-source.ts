@@ -1,7 +1,7 @@
 import type { Dirent } from "node:fs";
 import { readdir, realpath, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { type LegacyDocument, parseLegacyLandofile } from "@lando/sdk/landofile";
+import { type LegacyDocument, parseLandofile, parseLegacyLandofile } from "@lando/sdk/landofile";
 import { type ConfigTranslateDocument, PortablePath } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
 import {
@@ -31,18 +31,15 @@ export interface AppFiles {
 }
 
 export async function* walkApps(roots: readonly string[], exclude: ReadonlySet<string>) {
-  // Only explicit canonical roots can be reached twice: their descendants
-  // are reached through real directory entries, never through symlinks.
-  const explicit = new Set(roots);
   const visited = new Set<string>();
   async function* walk(root: string): AsyncGenerator<AppFiles | "unreadable-directory"> {
     if (visited.has(root)) return;
+    visited.add(root);
     const entries: Dirent[] | undefined = await readdir(root, { withFileTypes: true }).catch(() => undefined);
     if (!entries) {
       yield "unreadable-directory";
       return;
     }
-    if (explicit.has(root)) visited.add(root);
     const paths = entries.filter(({ name }) => layers.has(name)).map(({ name }) => PortablePath.make(name));
     if (paths.length) yield { root, paths: paths.sort((a, b) => sourceRank(a) - sourceRank(b)) };
     for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
@@ -89,21 +86,29 @@ export async function readAppDocuments(app: AppFiles) {
     : { kind: "read" as const, documents };
 }
 
-export function snapshot(documents: readonly ConfigTranslateDocument[]) {
+export function snapshot(documents: readonly ConfigTranslateDocument[], cwd: string) {
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const identity = new Bun.CryptoHasher("sha256");
   const parsed = new Map<string, LegacyDocument>();
+  let unparseable = false;
   for (const document of documents) {
+    const file = document.sourceId;
     let bytesOutsideName = [document.contentDigest];
+    let raw: string | undefined;
     try {
-      const raw = decoder.decode(document.bytes);
-      const bom = raw.startsWith("\uFEFF") ? "\uFEFF" : "";
-      const content = raw.slice(bom.length);
-      const result = Effect.runSync(
-        parseLegacyLandofile({ mode: "legacy", file: document.sourceId, content }).pipe(Effect.result),
-      );
-      if (Result.isSuccess(result)) {
-        parsed.set(document.sourceId, result.success);
+      raw = decoder.decode(document.bytes);
+    } catch (error) {
+      if (!(error instanceof TypeError)) throw error;
+      // Match the parsers' replacement decoding, but only fold these bytes byte-for-byte.
+    }
+    const bom = raw?.startsWith("\uFEFF") ? "\uFEFF" : "";
+    const content = raw?.slice(bom.length) ?? new TextDecoder().decode(document.bytes);
+    const result = Effect.runSync(
+      parseLegacyLandofile({ mode: "legacy", file, content }).pipe(Effect.result),
+    );
+    if (Result.isSuccess(result)) {
+      parsed.set(file, result.success);
+      if (raw !== undefined) {
         const root = result.success.root;
         const name =
           root?.kind === "mapping"
@@ -117,11 +122,15 @@ export function snapshot(documents: readonly ConfigTranslateDocument[]) {
           ];
         }
       }
-    } catch (error) {
-      if (!(error instanceof TypeError)) throw error;
-      // Invalid UTF-8 can only be matched byte-for-byte.
+    } else if (!unparseable) {
+      unparseable = Result.isFailure(
+        Effect.runSync(parseLandofile({ file, content, cwd }).pipe(Effect.result)),
+      );
     }
-    identity.update(JSON.stringify([document.sourceId, ...bytesOutsideName]));
+    identity.update(JSON.stringify([file, ...bytesOutsideName]));
   }
-  return { parsed, identity: identity.digest("hex") };
+  const digest = identity.digest("hex");
+  return unparseable
+    ? ({ kind: "unparseable", identity: digest, reasons: ["unparseable-layer"] } as const)
+    : ({ kind: "parsed", identity: digest, parsed } as const);
 }

@@ -34,18 +34,25 @@ async function translate(
   const checked = Result.isFailure(result) ? result : validateConfigTranslateResult(input, result.success);
   const findings = diagnostics.map((note) => ({ ...diagnosticFinding(note, parsed), kind: note.kind }));
   const residual = diagnostics.filter(isResidualDiagnostic).map(({ keyPath }) => publicKey(keyPath));
+  const summary = { findings, residual };
+  if (Result.isFailure(checked))
+    return {
+      ...summary,
+      status: "refused",
+      outputs: [],
+      reasons: [refusalFinding(checked.failure, parsed)],
+    } as const;
   const blocks = findings.filter(({ kind }) => kind === "unsupported");
-  const refused = Result.isFailure(checked) ? refusalFinding(checked.failure, parsed) : undefined;
-  const outputs = Result.isSuccess(checked) && !blocks.length ? checked.success.outputs : [];
-  const status = refused ? "refused" : blocks.length ? "blocked" : outputs.length ? "converted" : "refused";
-  const reasons = refused
-    ? [refused]
-    : blocks.length
-      ? blocks
-      : outputs.length
-        ? []
-        : [{ group: "no-converted-layers", message: "" }];
-  return { status, outputs, findings, residual, reasons } as const;
+  if (blocks.length) return { ...summary, status: "blocked", outputs: [], reasons: blocks } as const;
+  const { outputs } = checked.success;
+  return outputs.length
+    ? ({ ...summary, status: "converted", outputs, reasons: [] } as const)
+    : ({
+        ...summary,
+        status: "refused",
+        outputs,
+        reasons: [{ group: "no-converted-layers", message: "" }],
+      } as const);
 }
 
 interface Options {
@@ -68,11 +75,14 @@ async function inspect(app: AppFiles, context: Inspection) {
   try {
     const read = await readAppDocuments(app);
     if (read.kind === "unreadable") return read;
-    stage = "detect";
     const { documents } = read;
+    stage = "parse";
+    const captured = snapshot(documents, app.root);
+    if (captured.kind === "unparseable") return captured;
+    const { parsed, identity } = captured;
+    stage = "detect";
     if (!(await Effect.runPromise(detectConfigTranslators([context.translator], { documents }))).length)
       return { kind: "no-legacy-match" } as const;
-    const { parsed, identity } = snapshot(documents);
     if (context.seen.has(identity)) return { kind: "copy" } as const;
     context.seen.add(identity);
     recipe =
@@ -124,7 +134,8 @@ export async function scanLando3Apps(translator: ConfigTranslatorShape, options:
   const context = { translator, ...(lint && { lint }), seen: new Set<string>() };
   const apps = [];
   let copiesFolded = 0;
-  let unreadable = 0;
+  const failedSets = { unreadable: 0, unparseable: 0 };
+  const seenUnparseable = new Set<string>();
   for await (const app of walkApps(options.roots, options.exclude)) {
     if (app === "unreadable-directory") {
       skip(app);
@@ -138,8 +149,13 @@ export async function scanLando3Apps(translator: ConfigTranslatorShape, options:
       case "no-legacy-match":
         skip(result.kind);
         continue;
+      case "unparseable":
       case "unreadable":
-        unreadable++;
+        if (result.kind === "unparseable") {
+          if (seenUnparseable.has(result.identity)) continue;
+          seenUnparseable.add(result.identity);
+        }
+        failedSets[result.kind]++;
         tally(result.kind, result.reasons);
         if (options.showPaths) apps.push({ path: app.root, outcome: result.kind, reasons: result.reasons });
         continue;
@@ -191,7 +207,7 @@ export async function scanLando3Apps(translator: ConfigTranslatorShape, options:
   const report = {
     version: 2,
     copiesFolded,
-    unreadable,
+    ...failedSets,
     appsFound: Object.values(outcomes).reduce((a, b) => a + b),
     fileCombinations: get("files"),
     recipeFiles: get("recipes"),
@@ -201,6 +217,7 @@ export async function scanLando3Apps(translator: ConfigTranslatorShape, options:
       refused: get("refused"),
       blocked: get("blocked"),
       unreadable: get("unreadable"),
+      unparseable: get("unparseable"),
     },
     diagnostics: {
       byKind: get("kind"),

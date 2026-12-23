@@ -148,9 +148,9 @@ export function refusalFinding(error: ConfigTranslateError, parsed: Parsed): Fin
     const { keyPath, reason } = cause;
     const layer = LANDO3_SOURCE_LAYERS.find((id) => id === cause.sourceLayer);
     const document = [...parsed.values()].findLast(
-      ({ file }) =>
+      ({ file, value }) =>
         (layer === undefined || sourceRank(file) <= lando3SourceLayerOrder(layer)) &&
-        valueAt(parsed.get(file)?.value, keyPath) !== undefined,
+        valueAt(value, keyPath) !== undefined,
     );
     const version = publicVersion(document, keyPath);
     return {

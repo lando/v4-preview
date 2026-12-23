@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeConfigTranslators } from "@lando/lando3";
@@ -52,6 +52,55 @@ test("scans explicit pruned roots and counts overlapping roots only once", async
     recipeFiles: { "<none>": 3, ".lando.local.yml": 1 },
     skipped: { "no-legacy-match": 1 },
   });
+});
+
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "counts an unreadable explicit root only once when also reached from its parent",
+  async () => {
+    const root = await fixture();
+    const child = join(root, "locked");
+    await mkdir(child);
+    await chmod(child, 0o111);
+    try {
+      const result = run(root, child, "--format=json");
+      expect(result.exitCode).toBe(0);
+      expect(JSON.parse(result.stdout.toString()).skipped).toEqual({ "unreadable-directory": 1 });
+    } finally {
+      await chmod(child, 0o700);
+    }
+  },
+);
+
+test("counts distinct unparseable sets before translation, even with a detectable layer", async () => {
+  const root = await fixture();
+  for (const [name, layers] of [
+    ["a", { ".lando.yml": "config: [\n" }],
+    ["b", { ".lando.yml": "config: [\n" }],
+    ["c", { ".lando.yml": legacy, ".lando.local.yml": "config: [\n" }],
+    ["d", { ".lando.yml": legacy }],
+    [
+      "e",
+      {
+        ".lando.yml":
+          'name: native-app\nservices:\n  web:\n    type: nginx\n    environment:\n      "": value\n',
+      },
+    ],
+  ] as const) {
+    await mkdir(join(root, name));
+    for (const [file, content] of Object.entries(layers)) await writeFile(join(root, name, file), content);
+  }
+  const result = run(root, "--lint", "--format=json");
+  expect(result.exitCode).toBe(0);
+  const report = JSON.parse(result.stdout.toString());
+  expect(report).toMatchObject({
+    appsFound: 1,
+    copiesFolded: 0,
+    unparseable: 2,
+    reasons: { unparseable: { "unparseable-layer": 2 } },
+    outcomes: { converted: 1, blocked: 0, refused: 0, crashed: 0 },
+    lint: { outcomes: { valid: 1, invalid: 0, incomplete: 0, failed: 0 } },
+  });
+  expect(report.skipped).toEqual({ "no-legacy-match": 1 });
 });
 
 test("counts a partial Landofile set once without translating or linting it", async () => {
