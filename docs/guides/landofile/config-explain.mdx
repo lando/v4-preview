@@ -157,13 +157,13 @@ No defaults, no statuses, just the `{{ recipe.* }}` sites that exist in the file
     </Step>
   </Scenario>
 
-  <Scenario id="converted-from-lando-3" render={false} reason="A converted Lando 3 app has no variants, and nothing is reported as taken over until it is edited">
+  <Scenario id="converted-from-lando-3" render={false} reason="A converted Lando 3 app reports its variants as managed, and nothing is taken over until it is edited">
     <Step name="explain-converted">
       <UseFixture name="lando-3" />
       <Run command="lando app:config:translate --from lando3 --write" />
-      <Verify command={`lando app:config:explain --format=json --jq '.result | [.comparison.status, ([.options[].takenOver[]?] | length)]'`} expect={{ stdout: "[\"matched\",0]\n" }} />
+      <Verify command={`lando app:config:explain --format=json --jq '.result | [.comparison.status, ([.options[].takenOver[]?] | length), (.options[] | select(.name == "webserver") | .references[0].path)]'`} expect={{ stdout: "[\"matched\",0,\"variants[0].when\"]\n" }} />
       <Run command="lando app:config:set services.edge.webroot docroot" />
-      <Verify command="lando app:config:explain --format=json --jq '.result.options[].takenOver[]?.path'" expect={{ stdout: "services.edge.webroot\n" }} />
+      <Verify command="lando app:config:explain --format=json --jq '.result.options[].takenOver[]?.path'" expect={{ stdout: "variants[1].config.services.edge.webroot\n" }} />
     </Step>
     <Step name="converted-cleanup">
       <Cleanup />

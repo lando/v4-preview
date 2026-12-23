@@ -104,26 +104,23 @@ export const cases: readonly GuideCase[] = [
       }),
   },
   {
-    id: "unused-converted-option",
+    id: "unused-option",
     reason: "A change to an unreferenced option warns in previews and writes, but a no-op stays quiet.",
     tags: ["recipes"],
     layer: "scenario",
     run: (context) =>
       Effect.gen(function* () {
-        yield* Effect.promise(() =>
-          writeFile(
-            join(context.testDir, ".lando.yml"),
-            "name: converted\nrecipe: drupal11\nconfig:\n  via: nginx\n",
-          ),
-        );
-        const convert = yield* context.runCli("lando app:config:translate --from lando3 --write");
-        expect(convert.exitCode, convert.stderr).toBe(0);
+        const init = yield* context.runCli("lando init . --recipe drupal --name=unused-option --yes");
+        expect(init.exitCode, init.stderr).toBe(0);
+        const file = join(context.testDir, ".lando.yml");
+        const text = yield* Effect.promise(() => readFile(file, "utf8"));
+        yield* Effect.promise(() => writeFile(file, text.slice(0, text.indexOf("\nvariants:"))));
         for (const [edit, warn] of [
           ["set recipe.options.database postgres:18", false],
-          ["set recipe.options.webserver apache --dry-run", true],
-          ["set recipe.options.webserver apache", true],
-          ["set recipe.options.webserver apache", false],
-          ["set recipe.options.webserver apache --dry-run", false],
+          ["set recipe.options.webserver nginx --dry-run", true],
+          ["set recipe.options.webserver nginx", true],
+          ["set recipe.options.webserver nginx", false],
+          ["set recipe.options.webserver nginx --dry-run", false],
           ["unset recipe.options.webserver --dry-run", true],
           ["unset recipe.options.webserver", true],
           ["unset recipe.options.webserver", false],
