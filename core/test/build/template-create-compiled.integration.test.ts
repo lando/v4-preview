@@ -1559,23 +1559,24 @@ checks:
       const denied = await site.run(1, "create", "site-news", "--add", "--yes", ...flags);
       expect(denied.error._tag).toBe("TemplateTargetError");
     }
-    for (const command of ["templates:validate", "create"]) {
-      const body = await site.run(1, command, "site-news", "--yes");
+    for (const [command, ...flags] of [
+      ["templates:validate"],
+      ["create"],
+      ["create", "--dry-run"],
+    ] as const) {
+      const body = await site.run(1, command, "site-news", "--yes", ...flags);
       expect(body.error).toMatchObject({
         _tag: "TemplateRequirementError",
         message: "Enable {{ answers.enabled }} to continue.",
       });
       await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
     }
-    const preview = await site.run(0, "create", "site-news", "--yes", "--dry-run");
-    expect(preview.result.answers).toEqual({ enabled: false });
-    expect(preview.result.files).toMatchObject([{ path: "README" }]);
-    await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
 
     await mkdir(site.destination);
     const valid = await site.run(0, "templates:validate", "site-news", "--yes", "--enabled");
     const matchingPreview = await site.run(0, "create", "site-news", "--yes", "--enabled", "--dry-run");
     expect(valid.result.files).toEqual(matchingPreview.result.files);
+    expect(matchingPreview.result.answers).toEqual({ enabled: true });
     expect(await readdir(site.destination)).toEqual([]);
     const applied = await site.run(0, "create", "site-news", "--yes", "--enabled");
     expect(applied.result.files).toEqual(withoutAdded(valid.result.files));
