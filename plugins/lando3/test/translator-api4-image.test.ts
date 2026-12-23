@@ -39,6 +39,28 @@ test("copies local context into an image in order with legacy ownership and perm
   });
 });
 
+test("preserves directory destinations for files and directory contents", async () => {
+  const result = await translate(`{
+      imagefile: alpine,
+      context: [
+        {source: first.txt, target: /etc/example/},
+        './second.txt:/etc/example/',
+        './assets/:/var/www/assets/',
+        {source: './templates/'},
+      ],
+    }`);
+  expect(result.outputs[0]?.fragment).toHaveProperty(
+    "services.web.build.dockerfile_inline",
+    [
+      "FROM alpine",
+      'COPY ["first.txt","/etc/example/"]',
+      'COPY ["second.txt","/etc/example/"]',
+      'COPY ["assets","/var/www/assets/"]',
+      'COPY ["templates","/templates/"]',
+    ].join("\n"),
+  );
+});
+
 test("appends a single inline context entry after the existing Dockerfile instructions", async () => {
   const result = await translate(
     `{imagefile: "FROM alpine\\nRUN mkdir -p /etc/example", context: {source: config.txt, target: /etc/example/config.txt}}`,

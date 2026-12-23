@@ -122,8 +122,10 @@ export const lowerApi4ImageContext = (
       );
       continue;
     }
-    const destination = posix.resolve("/", target);
-    renamed ||= posix.resolve("/", relative) !== destination;
+    const normalizedTarget = posix.resolve("/", target);
+    renamed ||= posix.resolve("/", relative) !== normalizedTarget;
+    const destination =
+      target.endsWith("/") && normalizedTarget !== "/" ? `${normalizedTarget}/` : normalizedTarget;
     const options = [
       ...(owner && isScalar(owner) ? [`--chown=${owner}`] : []),
       ...(mode && isScalar(mode) ? [`--chmod=${mode}`] : []),
