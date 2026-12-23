@@ -23,9 +23,12 @@ When the router isn't on ports 80 and 443, `lando info` shows the port it chose,
 
 The first `lando start` downloads Drupal CMS 2, project-local Drush, and the PHP lint tools. Install the site with the starter recipe:
 
+{/* lando-lint: not-e2e Lando asks first here, so the e2e scenario runs it with --yes */}
 ```sh
 lando drupal-cms-install
 ```
+
+Installing replaces any existing site database, so the task is marked destructive and Lando asks before it runs. Answer yes, or pass `--yes` in a script.
 
 `lando drupal-cms-install` runs project-local Drush with the recipe's database credentials. Drush prints the admin username and a generated password when install finishes. [Lando's PHP baseline](../services/php-customization.mdx#see-the-php-baseline) gives Drush and web requests a 512M memory limit, enough for the install. Don't install with `lando dr install`: Drupal core's installer always uses SQLite and ignores the recipe database.
 
@@ -283,7 +286,7 @@ lando exec appserver -- php -v
       <Verify command="lando exec appserver -- test -f docroot/index.php" />
     </Step>
     <Step name="install">
-      <Run command="lando drupal-cms-install" />
+      <Run command="lando drupal-cms-install --yes" />
       <Fetch url="{{route:edge}}/user/login" expect={{ status: 200, body: { regex: "user-login-form" } }} />
     </Step>
     <Step name="cleanup">

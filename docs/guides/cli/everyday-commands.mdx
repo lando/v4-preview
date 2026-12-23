@@ -239,7 +239,7 @@ If a `post-stop` or `post-destroy` step fails after cleanup, `lando destroy` sti
 
 If you've deleted or moved app folders before tearing them down, inspect their
 leftovers with `lando apps:gc`. `lando apps:gc --prune` asks once before cleaning
-up all reported roots. The prompt lists observed containers and volumes for each
+up all reported roots, and doesn't ask when it found nothing to delete. The prompt lists observed containers and volumes for each
 root, marks which categories are kept or deleted, and includes the completed
 start-journal sweep. Before the prompt, Lando starts any idle runtime that holds
 reported resources, so the prompt lists its containers and volumes; reporting
