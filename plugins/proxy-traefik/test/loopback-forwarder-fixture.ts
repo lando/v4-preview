@@ -24,6 +24,7 @@ export const forwarderFixture = (
   const paths = { platform: "darwin" as const, globalAppRoot: `${root}/global`, userDataRoot: root };
   const { probeForward: _, ...base } = fixture.dependencies;
   const published: Array<readonly [number, number]> = [];
+  const advertised: Array<readonly [number, number]> = [];
   const { engine } = options;
   let running: readonly [number, number] | undefined;
   const dependencies: TraefikProxyDependencies = {
@@ -54,6 +55,7 @@ export const forwarderFixture = (
         if (state === undefined) return yield* Effect.die("Expected staged port publication.");
         const pair = [state.bindHttpPort ?? state.httpPort, state.bindHttpsPort ?? state.httpsPort] as const;
         published.push(pair);
+        advertised.push([state.httpPort, state.httpsPort]);
         yield* options.onPublish?.(pair) ?? Effect.void;
         running = pair;
         return [];
@@ -81,5 +83,5 @@ export const forwarderFixture = (
       run: hostChangeStepRunner(step.change, { runner, redact: (text) => text }),
     });
   });
-  return { router, approve, config, plan, uninstall, published, dependencies };
+  return { router, approve, config, plan, uninstall, published, advertised, dependencies };
 };

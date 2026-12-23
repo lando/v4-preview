@@ -11,6 +11,8 @@ interface TestSelectionBase extends TestSelectors {
   /** Run as `bun --no-orphans test`, killing every descendant on exit; live suites keep their daemons. */
   readonly noOrphans?: true;
   readonly usesInheritedLivePodmanRoots?: true;
+  /** The suite can use the worktree CLI without requesting runner-owned Podman roots. */
+  readonly usesDefaultLiveCli?: true;
   readonly unit?: "exclude";
   readonly runner?: "go";
   readonly jobs: readonly { readonly workflow: string; readonly job: string }[];
@@ -94,7 +96,10 @@ const helperJobs = [
 export const TEST_SELECTIONS = [
   {
     id: "windows-private-file-access",
-    paths: ["state-store/test/state-store/private-file-access.test.ts"],
+    paths: [
+      "state-store/test/state-store/private-file-access.test.ts",
+      "state-store/test/state-store/replaced-access.test.ts",
+    ],
     jobs: [{ workflow: "ci.yml", job: "static-checks-platform" }],
   },
   {
@@ -322,6 +327,7 @@ export const TEST_SELECTIONS = [
   },
   {
     id: "services-lando",
+    usesDefaultLiveCli: true,
     paths: ["plugins/service-lando/test/*.integration.test.ts"],
     ignore: [...servicePackageInstalls, ...servicesSecondCell],
     jobs: live,
@@ -388,6 +394,8 @@ export const TEST_SELECTIONS = [
     paths: [
       "plugins/proxy-traefik/test/router-certificate-publication.integration.test.ts",
       "plugins/proxy-traefik/test/backend-tls-live.integration.test.ts",
+      "plugins/proxy-traefik/test/template-literals-live.integration.test.ts",
+      "plugins/proxy-traefik/test/published-listeners-live.integration.test.ts",
     ],
     jobs: live,
     needs: "LANDO_TEST_PODMAN_SOCKET",
@@ -395,6 +403,7 @@ export const TEST_SELECTIONS = [
   },
   {
     id: "router-refused-ports",
+    usesDefaultLiveCli: true,
     paths: [routerEngineRefusal, "container-runtime/test/publish-refusal.integration.test.ts"],
     jobs: live,
     needs:
@@ -498,6 +507,7 @@ export const TEST_SELECTIONS = [
   },
   {
     id: "nightly-provider-e2e",
+    usesDefaultLiveCli: true,
     paths: ["core/test/live/", "plugins/service-lando/test/service-identity.live.integration.test.ts"],
     ignore: separatelySelectedLiveTests,
     jobs: [{ workflow: "nightly.yml", job: "provider-lando-e2e" }],

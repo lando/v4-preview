@@ -4,6 +4,7 @@ import { PluginManifestError } from "@lando/sdk/errors";
 import { uiVerdict } from "@lando/sdk/ui";
 import { DateTime, Effect, Schema } from "effect";
 import { preparePluginAuthoring } from "../../plugins/authoring-kit";
+import { warnAboutUndeclaredDestructiveCommands } from "../../plugins/authoring-kit/command-warnings";
 import { type RenderContext, renderUiResult } from "../ui-render";
 import { bunSelfRun } from "./bun-self-runner";
 import { publishOptionalEvent } from "./optional-event-publish";
@@ -50,6 +51,7 @@ export const pluginTest = Effect.fn("PluginTest.test")(function* (options: Plugi
             remediation: `Check package.json in ${pluginRoot} and correct the reported manifest issues.`,
           }),
   });
+  yield* warnAboutUndeclaredDestructiveCommands(manifest);
   yield* preparePluginAuthoring(pluginRoot);
   const { paths, forwarded } = splitPluginTestArgv(options.argv ?? []);
   const argv = ["test", ...paths, ...forwarded];

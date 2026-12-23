@@ -13,6 +13,7 @@ import { type McpCommandSpec, deriveToolInputSchema, validateToolInput } from "@
 import { McpAllowlistConflictError, McpToolInputError } from "@lando/sdk/errors";
 import { mcpRegistryFromBuiltIns } from "../../src/cli/commands/meta/mcp.ts";
 import { MCP_BUILT_IN_COMMAND_FACTS } from "../../src/cli/commands/meta/mcp-registry";
+import { type DestructivePolicy, destructivePolicyOf } from "../../src/cli/destructive-policy.ts";
 import { BUNDLED_COMMAND_DESCRIPTORS } from "../../src/cli/generated/bundled-command-descriptors.ts";
 import type { LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
 import { loadedBuiltIns } from "../_support/built-in-specs.ts";
@@ -78,7 +79,7 @@ describe("MCP allowlist forbidden-id guard", () => {
       expect(isMcpNeverAllowed(id)).toBe(true);
       expect(MCP_NEVER_ALLOWED_IDS.has(id)).toBe(true);
       expect(MCP_DEFAULT_ALLOWLIST).not.toContain(id);
-      expect(computeMcpDefaultAllowlist([{ id, mcpAllowed: true, destructive: true }])).toEqual([]);
+      expect(computeMcpDefaultAllowlist([{ id, mcpAllowed: true, destructive: "always" }])).toEqual([]);
       const catalog = buildCatalog({
         builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
         commandEntries: [],
@@ -99,10 +100,10 @@ describe("assertMcpAllowlistSafe", () => {
   const makeSpec = (
     id: string,
     mcpAllowed: boolean | undefined,
-    destructive?: true,
+    destructive?: DestructivePolicy,
   ): Pick<LandoCommandSpec, "id"> & {
     readonly mcpAllowed?: boolean;
-    readonly destructive?: true;
+    readonly destructive?: DestructivePolicy;
   } => ({
     id,
     ...(mcpAllowed === undefined ? {} : { mcpAllowed }),
@@ -110,7 +111,7 @@ describe("assertMcpAllowlistSafe", () => {
   });
 
   test("rejects a destructive built-in that self-allows", () => {
-    expect(() => assertMcpAllowlistSafe(makeSpec("app:destroy", true, true))).toThrow(
+    expect(() => assertMcpAllowlistSafe(makeSpec("app:destroy", true, "always"))).toThrow(
       McpAllowlistConflictError,
     );
     // The forbidden-id policy layer refuses self-allowance even without a declaration.
@@ -141,13 +142,18 @@ describe("assertMcpAllowlistSafe", () => {
   });
 
   test("allows a destructive command that does not self-allow", () => {
-    expect(() => assertMcpAllowlistSafe(makeSpec("app:destroy", false, true))).not.toThrow();
-    expect(() => assertMcpAllowlistSafe(makeSpec("app:destroy", undefined, true))).not.toThrow();
+    expect(() => assertMcpAllowlistSafe(makeSpec("app:destroy", false, "always"))).not.toThrow();
+    expect(() => assertMcpAllowlistSafe(makeSpec("app:destroy", undefined, "always"))).not.toThrow();
   });
 
   test("allows a safe command that self-allows", () => {
     expect(() => assertMcpAllowlistSafe(makeSpec("app:info", true))).not.toThrow();
   });
+});
+
+const bundledSpecs = BUNDLED_COMMAND_DESCRIPTORS.map(({ destructive: declared, ...descriptor }) => {
+  const destructive = destructivePolicyOf(declared);
+  return destructive === undefined ? descriptor : { ...descriptor, destructive };
 });
 
 describe("MCP default allowlist derivation", () => {
@@ -192,7 +198,7 @@ describe("MCP default allowlist derivation", () => {
   test("derives exactly the shipped opt-ins, sorted", () => {
     const specs = [
       ...mcpRegistryFromBuiltIns(loadedBuiltIns).commandEntries.map((entry) => entry.spec),
-      ...BUNDLED_COMMAND_DESCRIPTORS,
+      ...bundledSpecs,
     ];
     expect([...computeMcpDefaultAllowlist(specs)]).toEqual([...EXPECTED_DEFAULT_ALLOWLIST]);
   });
@@ -200,7 +206,7 @@ describe("MCP default allowlist derivation", () => {
   test("the generated cache matches the live derivation (no drift)", () => {
     const specs = [
       ...mcpRegistryFromBuiltIns(loadedBuiltIns).commandEntries.map((entry) => entry.spec),
-      ...BUNDLED_COMMAND_DESCRIPTORS,
+      ...bundledSpecs,
     ];
     expect([...MCP_DEFAULT_ALLOWLIST]).toEqual([...computeMcpDefaultAllowlist(specs)]);
   });

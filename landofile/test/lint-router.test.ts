@@ -61,3 +61,40 @@ test("does not warn when the Landofile omits router.bindAddress", async () => {
   expect(result.valid).toBe(true);
   expect(result.violations.filter((issue) => issue.rule === "router.bind-address-global-only")).toEqual([]);
 });
+
+test.each([
+  {
+    label: "equal ports 8080/8080",
+    yaml: "name: bad-ports\nrouter:\n  httpPort: 8080\n  httpsPort: 8080\n",
+    path: ["router", "httpsPort"],
+    line: 4,
+  },
+  {
+    label: "httpPort 443",
+    yaml: "name: bad-ports\nrouter:\n  httpPort: 443\n",
+    path: ["router", "httpPort"],
+    line: 3,
+  },
+  {
+    label: "httpsPort 80",
+    yaml: "name: bad-ports\nrouter:\n  httpsPort: 80\n",
+    path: ["router", "httpsPort"],
+    line: 3,
+  },
+])("refuses invalid Landofile router pair ($label) with line attribution", async ({ yaml, path, line }) => {
+  await write(".lando.yml", yaml);
+  const { result } = await lint();
+  expect(result.valid).toBe(false);
+  expect(result.violations).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        path,
+        line,
+        source: { file: join(root, ".lando.yml"), layer: "canonical", path },
+        message: expect.stringContaining("router.httpPort"),
+      }),
+    ]),
+  );
+  const matching = result.violations.find((issue) => issue.path.join(".") === path.join("."));
+  expect(matching?.message).toContain("router.httpsPort");
+});

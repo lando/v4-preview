@@ -332,7 +332,11 @@ test.skipIf(socket === undefined && process.env.LANDO_GUIDE_E2E !== "1")(
             yield* startApp(scenario, name);
             const read = yield* bindTempRootObservation(workspace.real);
             const before = yield* read;
-            const envelope = yield* accepted(scenario, ["poweroff"], workspace.proxyEnv(proxy.socketPath));
+            const envelope = yield* accepted(
+              scenario,
+              ["poweroff", "--yes"],
+              workspace.proxyEnv(proxy.socketPath),
+            );
             const result = Schema.decodeUnknownSync(
               Schema.Struct({
                 apps: Schema.Array(

@@ -8,7 +8,7 @@ import {
   MCP_BUILT_IN_COMMAND_FACTS,
   mcpRegistryFromBuiltIns,
 } from "../../src/cli/commands/meta/mcp-registry";
-import { canRequestConfirmation, requireConfirmation } from "../../src/cli/require-confirmation";
+import { canConfirmCommand, requireConfirmation } from "../../src/cli/require-confirmation";
 import { nonPromptingYesFlag } from "../../src/cli/spec/confirmation-flag";
 import { serviceLayer } from "../../src/mcp-command-executor";
 
@@ -22,7 +22,7 @@ const fixture = (before: Effect.Effect<void> = Effect.void) => {
     flags: { yes: { type: "boolean" } },
     run: (input: { readonly flags: Record<string, unknown> }) =>
       before.pipe(
-        Effect.andThen(canRequestConfirmation),
+        Effect.andThen(canConfirmCommand(input)),
         Effect.tap((value) =>
           Effect.sync(() => {
             presentable.push(value);
@@ -30,6 +30,7 @@ const fixture = (before: Effect.Effect<void> = Effect.void) => {
         ),
         Effect.andThen(
           requireConfirmation({
+            commandId: "app:rebuild",
             yes: input.flags.yes === true,
             message: "Rebuild fixture-app and replace its services?",
           }),
@@ -395,7 +396,7 @@ const builtInFixture = () => {
       spec: {
         id: "app:share:stop",
         summary: "Stop a public tunnel session.",
-        destructive: true,
+        destructive: "mcp-only",
         flags: { yes: nonPromptingYesFlag },
         resultSchema,
         run: (input) =>
@@ -409,11 +410,12 @@ const builtInFixture = () => {
       spec: {
         id: "app:rebuild",
         summary: "Rebuild artifacts and restart the current app.",
-        destructive: true,
+        destructive: "always",
         flags: { yes: { type: "boolean", description: "Skip the confirmation prompt." } },
         resultSchema,
         run: (input) =>
           requireConfirmation({
+            commandId: "app:rebuild",
             yes: input.flags.yes === true,
             message: "Rebuild fixture-app and replace its services?",
           }).pipe(

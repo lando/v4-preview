@@ -73,25 +73,25 @@ test.each([
     only: true,
     expected: direct,
   },
-  { name: "rootless publication uses the approved forwarder", rootless: true, expected: hops },
+  { name: "rootless publication uses the approved forwarder", rootless: true, expected: [...hops, ...hops] },
   {
     name: "rootless preferred-only publication uses the approved forwarder",
     rootless: true,
     only: true,
-    expected: hops,
+    expected: [...hops, ...hops],
   },
   {
     name: "rootful refusal yields to the approved forwarder",
     rootless: false,
     refused: true,
-    expected: [...direct, ...hops],
+    expected: [...direct, ...hops, ...hops],
   },
   {
     name: "rootful preferred-only refusal yields to the approved forwarder",
     rootless: false,
     only: true,
     refused: true,
-    expected: [...direct, ...hops],
+    expected: [...direct, ...hops, ...hops],
   },
   {
     name: "an engine refusal of a forwarder hop advances that scheme",
@@ -99,7 +99,7 @@ test.each([
     only: true,
     refused: true,
     hopRefused: true,
-    expected: [...direct, ...hops, [48080, 38443]],
+    expected: [...direct, ...hops, [48080, 38443], [48080, 38443]],
   },
 ])("$name", async (row) => {
   await using temp = await launchctlFixture();

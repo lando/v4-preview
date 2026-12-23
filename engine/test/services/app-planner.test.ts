@@ -3889,7 +3889,7 @@ describe("AppPlannerLayer.layer", () => {
         ),
       );
 
-      expect(fileSyncEngineIdReads).toBe(2);
+      expect(fileSyncEngineIdReads).toBe(1);
       expect(appPlan.fileSync).toHaveLength(2);
     });
   });

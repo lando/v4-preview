@@ -1,10 +1,10 @@
 import type { BuiltInCommandFacts } from "@lando/engine/commands/ownership";
-import { isMcpDestructiveCommand } from "@lando/mcp/allowlist";
 import { computeEffectiveAllowlist, selectMcpOwners } from "@lando/mcp/catalog";
 import type { McpCommandEntry } from "@lando/mcp/registry";
 import { McpDiagnostic } from "@lando/mcp/service";
 import { type UiDocument, uiList, uiRows, uiSection } from "@lando/sdk/ui";
 import { Schema } from "effect";
+import type { DestructivePolicy } from "../../destructive-policy";
 import { type RenderContext, renderUiResult } from "../../renderer-boundary";
 import { countFooter } from "../panel-counts";
 
@@ -43,7 +43,7 @@ interface McpListEntrySpec {
   readonly id: string;
   readonly summary: string;
   readonly description?: string | undefined;
-  readonly destructive?: true;
+  readonly destructive?: DestructivePolicy | undefined;
 }
 
 interface McpListEntry {
@@ -102,7 +102,7 @@ export const buildMcpListResult = (input: BuildMcpListResultInput): McpListResul
         summary: entry.spec.summary,
         source: sourceFor(id, input, toolingIds),
         ...(entry.plugin === undefined ? {} : { plugin: entry.plugin }),
-        destructive: isMcpDestructiveCommand(entry.spec),
+        destructive: entry.spec.destructive !== undefined,
       });
     }
   }

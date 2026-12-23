@@ -59,7 +59,7 @@ describe("sveltekit decomposition", () => {
           type: "node:{{ recipe.node }}",
           port: 5173,
           environment: { SVELTEKIT_ADAPTER: "{{ recipe.adapter }}" },
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
         },
       },
       tooling: {

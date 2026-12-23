@@ -538,6 +538,13 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_PLUGIN_COMMAND_DESTRUCTIVE_UNDECLARED: {
+    summary: "A plugin authoring command found an apparently destructive command without a declared policy.",
+    remediation:
+      "Set `destructive` on the command in `package.json#landoPlugin.contributes.commands`, or set it to false if the command is not destructive.",
+    context: { commandId: "Canonical id of the command with no declared policy." },
+    owner: "@lando/core",
+  },
   LANDO_PRIVATE_MOUNTS_NOT_REMOVED: {
     summary: "Lando could not remove an app's private file-mount copies.",
     remediation: "Remove that directory manually.",

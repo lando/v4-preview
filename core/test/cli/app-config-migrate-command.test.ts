@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseLandofile } from "@lando/landofile/parser";
 import { acquireColdConfig } from "@lando/paths";
+import { InteractionCancelledError, InteractionUnavailableError } from "@lando/sdk/errors";
 import { InteractionService } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import { AppConfigMigrateResultSchema } from "../../src/cli/commands/app-config-migrate.ts";
@@ -56,10 +57,70 @@ test("fails closed when selectable hunks lack non-interactive approval", async (
     appConfigMigrate({ ...input, nonInteractive: true }).pipe(Effect.result),
   );
   // Then
+  expect(await Bun.file(join(input.cwd, ".lando.yml")).text()).toBe(input.text);
   expect(result).toMatchObject({
     _tag: "Failure",
-    failure: { _tag: "AppConfigMigrateError", reason: "confirmation-required" },
+    failure: {
+      _tag: "CommandConfirmationError",
+      commandId: "app:config:migrate",
+      reason: "non-interactive",
+      remediation: expect.stringContaining("--dry-run"),
+      steps: expect.arrayContaining([expect.stringMatching(/^Apply \w+ at /u)]),
+    },
   });
+});
+
+test.each([
+  {
+    name: "a cancelled prompt",
+    error: new InteractionCancelledError({ message: "Cancelled.", remediation: "Answer the prompt." }),
+    reason: "declined",
+  },
+  {
+    name: "a prompt that could not be shown",
+    error: new InteractionUnavailableError({ message: "No terminal.", remediation: "Use a terminal." }),
+    reason: "non-interactive",
+  },
+] as const)("$name ends the migration as $reason and changes nothing", async ({ error, reason }) => {
+  const input = await setup();
+  let asked = 0;
+  const interaction = InteractionService.of({
+    ...makeTestInteractionService().service,
+    isInteractive: Effect.succeed(true),
+    // The first change was approved, so stopping at the second must still discard it.
+    confirm: () => Effect.suspend(() => (asked++ === 0 ? Effect.succeed(true) : Effect.fail(error))),
+  });
+  const result = await Effect.runPromise(
+    appConfigMigrate(input).pipe(Effect.provideService(InteractionService, interaction), Effect.result),
+  );
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      _tag: "CommandConfirmationError",
+      commandId: "app:config:migrate",
+      reason,
+      remediation: expect.stringContaining("--dry-run"),
+      steps: expect.arrayContaining([expect.stringMatching(/^Apply \w+ at /u)]),
+    },
+  });
+  expect(asked).toBe(2);
+  expect(await Bun.file(join(input.cwd, ".lando.yml")).text()).toBe(input.text);
+});
+
+test("answering no to one change skips only that change", async () => {
+  const input = await setup();
+  const asked: string[] = [];
+  const interaction = InteractionService.of({
+    ...makeTestInteractionService().service,
+    isInteractive: Effect.succeed(true),
+    confirm: ({ message }) => Effect.sync(() => asked.push(message) !== 1),
+  });
+  const result = await Effect.runPromise(
+    appConfigMigrate(input).pipe(Effect.provideService(InteractionService, interaction), Effect.result),
+  );
+  expect(result._tag).toBe("Success");
+  expect(asked.length).toBeGreaterThan(1);
+  expect(await Bun.file(join(input.cwd, ".lando.yml")).text()).not.toBe(input.text);
 });
 
 test("preserves an edit made while migration approval is pending", async () => {

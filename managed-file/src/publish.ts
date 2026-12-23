@@ -6,6 +6,7 @@ import { sha256Hex } from "@lando/sdk/digest";
 import { errnoCode, isErrnoCode } from "@lando/sdk/errors";
 import { syncDirectory } from "@lando/state-store/atomic";
 import { type PrivateFileAccess, PrivateFileAccessError } from "@lando/state-store/private-file-access";
+import { type FileAccess, applyFileAccess } from "@lando/state-store/replaced-access";
 import {
   HardlinkUnsupportedError,
   PathSafetyError,
@@ -30,6 +31,8 @@ export interface WriteTempInput {
   readonly exactName?: string;
   readonly bytes: Uint8Array;
   readonly mode: number;
+  /** Access of the file this one replaces; its group and ACL come with `mode`. */
+  readonly replaced?: FileAccess | undefined;
   readonly ownerPrivate?: boolean;
   readonly privateFileAccess: PrivateFileAccess;
 }
@@ -75,7 +78,9 @@ export const createCompleteTempFile = async (input: WriteTempInput): Promise<Sta
         }
       }
       await handle.writeFile(input.bytes);
-      if (input.mode !== 0o600) {
+      if (input.replaced !== undefined) {
+        await applyFileAccess(handle, tempPath, { ...input.replaced, mode: input.mode });
+      } else if (input.mode !== 0o600) {
         await handle.chmod(input.mode);
       }
       await handle.sync();

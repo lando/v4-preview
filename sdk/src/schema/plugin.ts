@@ -3,7 +3,7 @@ import { CertificateAuthorityContribution } from "./certificate-authority-contri
 import { CommandContribution } from "./command-contribution.ts";
 import { withDefaultKey } from "./default-key.ts";
 
-export { CommandContribution } from "./command-contribution.ts";
+export { CommandContribution, DestructivePolicy } from "./command-contribution.ts";
 
 import { DeprecationNotice } from "./deprecation.ts";
 import { DownloaderCapabilities } from "./downloader.ts";

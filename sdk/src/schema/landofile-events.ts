@@ -91,6 +91,16 @@ const EventTaskFields = {
   vars: Schema.optionalKey(Schema.Record(Schema.String, ToolingVarLiteral)).annotateKey({
     description: "Literal variable overrides supplied to the tooling task for this step only.",
   }),
+  flags: Schema.optionalKey(
+    Schema.Struct({
+      yes: Schema.optionalKey(Schema.Boolean).annotateKey({
+        description: "Approves a task declared destructive: true for this step.",
+      }),
+    }),
+  ).annotateKey({
+    description:
+      "Set { yes: true } to run a task declared destructive: true. Without it the step fails before the task runs, whatever the outer command was given. Task steps take no other flags; use command: app:<task> to pass the task's own.",
+  }),
 };
 
 export const EventCommandStep = Schema.Struct({

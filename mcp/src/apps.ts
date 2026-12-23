@@ -14,7 +14,10 @@ import type { McpCommandOwner } from "./catalog";
 import type { McpDiagnostic } from "./diagnostics";
 import type { McpCommandEntry } from "./registry";
 
-/** One command id's owner in a generation: projected for MCP, or failed while loading. */
+/**
+ * One command id's owner in a generation: projected for MCP, failed while loading, or never loaded
+ * because the session's policy cannot authorize it. Such an owner still holds its id.
+ */
 export type McpGenerationCommand =
   | {
       readonly _tag: "Eligible";
@@ -27,6 +30,11 @@ export type McpGenerationCommand =
       readonly error: unknown;
       readonly owner?: Extract<McpCommandOwner, { readonly kind: "command" }>;
       readonly diagnostic?: Pick<McpDiagnostic, "_tag" | "message" | "remediation">;
+    }
+  | {
+      readonly _tag: "Unauthorized";
+      readonly owner: Extract<McpCommandOwner, { readonly kind: "command" }>;
+      readonly diagnostics?: readonly Pick<McpDiagnostic, "_tag" | "message" | "remediation">[];
     };
 
 export interface McpAppGeneration {

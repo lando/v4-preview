@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { chmod } from "node:fs/promises";
 import { join } from "node:path";
 import { migrateAppliedPlan } from "@lando/container-runtime/applied-state";
 import type { DesiredAppTarget, UserAppResolution } from "@lando/landofile/app-resolution";
@@ -683,6 +684,16 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
         ),
       );
 
+  /** Containers bind this root and their users can differ from the host user, so its mode is exact. */
+  const shareAppRoot = (path: string) =>
+    process.platform === "win32"
+      ? Effect.void
+      : Effect.tryPromise({
+          try: () => chmod(path, 0o755),
+          catch: (cause) =>
+            scratchAppError("materialize", `Unable to share the scratch app directory at ${path}.`, cause),
+        });
+
   const writeCachedPlan = (planCache: AbsolutePath, plan: AppPlan) =>
     openScratchPlan(planCache).pipe(
       Effect.provideService(StateStore, stateStore),
@@ -840,6 +851,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
         yield* materializeDir(request.instanceRoot);
         yield* Effect.sync(() => excludeFromTimeMachine(request.instanceRoot));
         yield* materializeDir(AbsolutePath.make(request.entry.rootPath));
+        yield* shareAppRoot(request.entry.rootPath);
         const startup = yield* prepare;
         const planned = { ...payload, app: { ...payload.app, root: startup.plan.root }, plan: startup.plan };
         yield* publishAcquisitionEvent(

@@ -1,8 +1,6 @@
 import type { RecipeConfigLayer, RecipeSourceOption } from "@lando/sdk/schema";
 
-export const defaultRoutes = [
-  { hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" },
-] as const;
+export const defaultRoutes = [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }] as const;
 
 export const databaseUrl = (scheme: string) =>
   `${scheme}://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}`;

@@ -1,5 +1,11 @@
 import { renderHttpStatusPage } from "@lando/container-runtime/http-status-page";
 import { ROUTE_PRIORITY_DIAGNOSTIC } from "@lando/sdk/schema";
+import { Effect } from "effect";
+
+import { renderDynamicYaml } from "./dynamic-yaml.ts";
+import { ENTRYPOINTS } from "./entrypoints.ts";
+import { dynamicConfigDir, fallbackConfigFile } from "./proxy-paths.ts";
+import type { TraefikProxyDependencies } from "./proxy-types.ts";
 
 export const TRAEFIK_DIAGNOSTICS_ID = "traefik-diagnostics" as const;
 export const TRAEFIK_DIAGNOSTICS_HOSTNAME = `${TRAEFIK_DIAGNOSTICS_ID}.global.internal` as const;
@@ -55,25 +61,37 @@ export const renderTraefikDiagnosticNginxConfig = (): string =>
     "",
   ].join("\n");
 
-export const renderTraefikFallbackConfig = (): string =>
-  [
-    "http:",
-    "  routers:",
-    "    lando-fallback-http:",
-    `      rule: ${JSON.stringify('PathPrefix("/")')}`,
-    "      entryPoints: [web]",
-    `      priority: ${ROUTE_PRIORITY_DIAGNOSTIC}`,
-    `      service: ${TRAEFIK_DIAGNOSTICS_ID}`,
-    "    lando-fallback-https:",
-    `      rule: ${JSON.stringify('PathPrefix("/")')}`,
-    "      entryPoints: [websecure]",
-    `      priority: ${ROUTE_PRIORITY_DIAGNOSTIC}`,
-    `      service: ${TRAEFIK_DIAGNOSTICS_ID}`,
-    "      tls: {}",
-    "  services:",
-    `    ${TRAEFIK_DIAGNOSTICS_ID}:`,
-    "      loadBalancer:",
-    "        servers:",
-    `          - url: http://${TRAEFIK_DIAGNOSTICS_HOSTNAME}:${TRAEFIK_DIAGNOSTICS_PORT}`,
-    "",
-  ].join("\n");
+export const renderTraefikFallbackConfig = (): string => {
+  const router = {
+    rule: 'PathPrefix("/")',
+    priority: ROUTE_PRIORITY_DIAGNOSTIC,
+    service: TRAEFIK_DIAGNOSTICS_ID,
+  };
+  return renderDynamicYaml({
+    http: {
+      routers: {
+        "lando-fallback-http": { ...router, entryPoints: ENTRYPOINTS.http },
+        "lando-fallback-https": { ...router, entryPoints: ENTRYPOINTS.https, tls: {} },
+      },
+      services: {
+        [TRAEFIK_DIAGNOSTICS_ID]: {
+          loadBalancer: {
+            servers: [{ url: `http://${TRAEFIK_DIAGNOSTICS_HOSTNAME}:${TRAEFIK_DIAGNOSTICS_PORT}` }],
+          },
+        },
+      },
+    },
+  });
+};
+
+export const ensureFallbackFile = Effect.fn("TraefikRouter.ensureFallbackFile")(function* (
+  dependencies: TraefikProxyDependencies,
+) {
+  const file = fallbackConfigFile(dependencies.paths);
+  const content = renderTraefikFallbackConfig();
+  if (yield* dependencies.fileSystem.exists(file)) {
+    if ((yield* dependencies.fileSystem.readText(file)) === content) return;
+  }
+  yield* dependencies.fileSystem.mkdir(dynamicConfigDir(dependencies.paths));
+  yield* dependencies.fileSystem.writeAtomic(file, content);
+});

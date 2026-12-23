@@ -45,6 +45,8 @@ export interface PoweroffFixtureInput {
   readonly appliedPlans?: ReadonlyArray<AppliedAppPlan>;
   readonly orphans?: ReadonlyArray<AppliedOrphanGroup>;
   readonly scratch?: ReadonlyArray<ScratchSummary>;
+  /** What each successive scratch list read returns, for lists that change during the run. */
+  readonly scratchReads?: ReadonlyArray<ReadonlyArray<ScratchSummary> | ScratchAppError>;
   readonly scratchFailure?: boolean;
   readonly destroyFailureRoot?: string;
   readonly runtimeService?: boolean;
@@ -53,6 +55,7 @@ export interface PoweroffFixtureInput {
 export const makePoweroffFixture = async (input: PoweroffFixtureInput) => {
   const teardown = await globalTeardownHarness(input.dataRoot);
   const calls: string[] = [];
+  const scratchReads = [...(input.scratchReads ?? [])];
   const plans = input.appliedPlans ?? [];
   const provider = {
     ...TestRuntimeProvider,
@@ -137,7 +140,11 @@ export const makePoweroffFixture = async (input: PoweroffFixtureInput) => {
       paths: () => Effect.die("unexpected paths"),
       acquire: () => Effect.die("unexpected acquire"),
       resolveById: () => Effect.die("unexpected resolve"),
-      list: () => Effect.succeed(input.scratch ?? []),
+      list: () =>
+        Effect.suspend(() => {
+          const read = scratchReads.shift() ?? input.scratch ?? [];
+          return read instanceof ScratchAppError ? Effect.fail(read) : Effect.succeed(read);
+        }),
       info: () => Effect.die("unexpected info"),
       start: () => Effect.die("unexpected start"),
       stop: () => Effect.die("unexpected stop"),

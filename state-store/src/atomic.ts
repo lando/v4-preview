@@ -5,6 +5,7 @@ import { dirname } from "node:path";
 import { errnoCode, isErrnoCode } from "@lando/sdk/errors";
 import { Effect, type Scope } from "effect";
 import { type OwnerOnlyFileAccess, PrivateFileAccessError } from "./private-file-access.ts";
+import { applyFileAccess, readFileAccess } from "./replaced-access.ts";
 
 export const syncDirectory = async (path: string): Promise<void> => {
   // Windows does not support opening directories for fsync through this adapter.
@@ -55,6 +56,7 @@ export class AtomicCommitAborted extends Error {
 }
 
 export interface WriteFileAtomicOptions {
+  /** Omitted, a replaced file keeps its access and a new one is 0644 narrowed by the umask. */
   readonly mode?: number;
   readonly privateFileAccess?: OwnerOnlyFileAccess;
   /** Strict (default) requires Windows owner-only ACLs; best-effort pins mode only, without ACL enforcement or identity verification. */
@@ -68,8 +70,9 @@ export interface WriteFileAtomicOptions {
   readonly onTempCreated?: (path: string, identity: CreatedFileIdentity) => void;
   /**
    * Runs after the staged bytes are written and fsynced, immediately before the
-   * rename. Throwing `AtomicCommitAborted` abandons the write without touching
-   * the target; any other failure is reported as a write failure.
+   * replaced file's access is copied and the stage renamed. Throwing
+   * `AtomicCommitAborted` abandons the write without touching the target; any
+   * other failure is reported as a write failure.
    */
   readonly beforeCommit?: () => Promise<void>;
 }
@@ -84,7 +87,8 @@ export const writeFileAtomic = async (
   let identity: CreatedFileIdentity | undefined;
   let committed = false;
   try {
-    const handle = await open(tempPath, "wx", options.mode);
+    const replaced = options.mode === undefined ? await readFileAccess(path) : undefined;
+    const handle = await open(tempPath, "wx", options.mode ?? (replaced === undefined ? 0o644 : 0o600));
     try {
       identity = await handle.stat();
       options.onTempCreated?.(tempPath, identity);
@@ -106,12 +110,19 @@ export const writeFileAtomic = async (
           }
         }
       }
+      // Windows ignores the create mode, so the folder's ACL would expose the staged bytes.
+      if (replaced?.dacl !== undefined) await applyFileAccess(handle, tempPath, replaced);
       await handle.writeFile(content);
       await (options.syncFile ?? ((h: FileHandle) => h.sync()))(handle);
+      await options.beforeCommit?.();
+      if (options.mode === undefined) {
+        // Read again: a permission change made during the write is kept.
+        const access = (await readFileAccess(path)) ?? replaced;
+        if (access !== undefined) await applyFileAccess(handle, tempPath, access);
+      }
     } finally {
       await handle.close();
     }
-    await options.beforeCommit?.();
     await (options.renameFile ?? rename)(tempPath, path);
     committed = true;
     await (options.syncDirectory ?? syncDirectory)(dirname(path));

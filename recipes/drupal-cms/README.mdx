@@ -26,21 +26,27 @@ lando start
 lando info
 ```
 
-`lando start` scaffolds Drupal CMS on first start and prints the app URL(s). `lando info` repeats them.
+`lando start` scaffolds Drupal CMS on first start and prints the app's HTTPS URL. `lando info` repeats it. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too.
 
 The scaffold installs Git in `appserver` and pins the upstream SVG Image security patch from [merge request 65](https://git.drupalcode.org/project/svg_image/-/merge_requests/65) at commit `c788b1e2f2be29f62c9812b2b0558472afa61d6d`. This is a `3.x-dev` development build, not a tagged release. It lets Drupal CMS use the fixed `enshrined/svg-sanitize` 1.0 release without ignoring security advisories. The source pin and its package metadata stay in your `composer.json` and `composer.lock`; a mismatch or failed audit stops scaffolding before it touches your app.
 
-After start, install the site. Drush comes from the project's Composer manifest:
+After start, install the site:
 
+{/* lando-lint: not-e2e Lando asks first here, so the e2e scenario runs it with --yes */}
 ```sh
 lando drupal-cms-install
+```
+
+Drush comes from the project's Composer manifest:
+
+```sh
 lando drush --version
 lando drush user:login --no-browser
 ```
 
 The first start also installs Drupal Coder and PHPStan and writes `phpcs.xml.dist` and `phpstan.neon.dist`, so `lando phpcs`, `lando phpcbf`, and `lando phpstan` check your custom modules and themes and skip Drupal CMS's contrib code. See [Lint PHP](https://lando.github.io/v4-preview/guides/recipes/drupal-workflow/#lint-php).
 
-`lando drupal-cms-install` prints the admin username and a generated password when it finishes. Then open the site:
+`lando drupal-cms-install` asks before it runs because installing replaces any existing site database; pass `--yes` in a script. It prints the admin username and a generated password when it finishes. Then open the site:
 
 ```sh
 lando open
@@ -111,7 +117,7 @@ For day-to-day tooling and database hosts, see [Run the Drupal CMS recipe](/guid
       </Step>
     </Hidden>
     <Step name="install-cms">
-      <Run command="lando drupal-cms-install" />
+      <Run command="lando drupal-cms-install --yes" />
       <Verify command="lando exec appserver -- curl --fail --silent --show-error --max-time 30 --output /dev/null --write-out '%{http_code}' http://127.0.0.1/" expect={{ stdout: { regex: "^200$" } }} />
       <Verify command="lando exec appserver -- curl --fail --silent --show-error --max-time 30 --output /dev/null --write-out '%{http_code}' http://127.0.0.1/user/login" expect={{ stdout: { regex: "^200$" } }} />
     </Step>

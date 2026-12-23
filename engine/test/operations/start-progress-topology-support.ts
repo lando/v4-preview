@@ -1,5 +1,5 @@
 import { onTestFinished } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -49,6 +49,7 @@ import {
 } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Layer, Schema, Stream } from "effect";
+import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
 import { startApp } from "../../src/operations/start.ts";
 import { applyTreeId } from "../../src/operations/start-progress.ts";
 import * as EnvironmentValueResolverLayer from "../../src/services/environment-value-resolver.ts";
@@ -95,8 +96,7 @@ export const web: ServicePlan = makeServicePlanFixture({
   ],
 });
 
-const testAppRoot = mkdtempSync(join(tmpdir(), "lando-test-start-"));
-process.once("exit", () => rmSync(testAppRoot, { recursive: true, force: true }));
+const testAppRoot = makeProcessTestDir("lando-test-start-");
 
 export const plan: AppPlan = makeExecutableAppPlanFixture({
   id: AppId.make("test-start"),

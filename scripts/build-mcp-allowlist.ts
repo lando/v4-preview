@@ -29,6 +29,7 @@ import {
   BUILT_IN_COMMAND_META,
   TEMPLATE_MCP_META,
 } from "../core/src/cli/built-in-command-meta.ts";
+import { destructivePolicyOf } from "../core/src/cli/destructive-policy.ts";
 import { BUNDLED_COMMAND_DESCRIPTORS } from "../core/src/cli/generated/bundled-command-descriptors.ts";
 import { writeFormattedOutput } from "./_codegen-output.ts";
 
@@ -61,7 +62,13 @@ const main = async (): Promise<void> => {
     if (meta.id === "meta:templates:validate") return TEMPLATE_MCP_META;
     return [meta];
   });
-  const ids = computeMcpDefaultAllowlist([...builtInSpecs, ...BUNDLED_COMMAND_DESCRIPTORS]);
+  const ids = computeMcpDefaultAllowlist([
+    ...builtInSpecs,
+    ...BUNDLED_COMMAND_DESCRIPTORS.map(({ destructive, ...descriptor }) => {
+      const policy = destructivePolicyOf(destructive);
+      return policy === undefined ? descriptor : { ...descriptor, destructive: policy };
+    }),
+  ]);
   await writeFormattedOutput(OUTPUT, renderModule(ids));
   console.log(`[build-mcp-allowlist] wrote ${OUTPUT} (${ids.length} tools)`);
 };

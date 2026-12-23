@@ -12,10 +12,10 @@ import {
   appliedPlanRecord,
 } from "@lando/sdk/schema";
 import {
+  CommandConfirmation,
   DataMover,
   EnvironmentValueResolver,
   EventService,
-  InteractionService,
   PathsService,
   RuntimeCwd,
   RuntimeProviderRegistry,
@@ -149,15 +149,7 @@ test.each(["readiness", "protected receipt", "foreign engine"] as const)(
       Layer.succeed(RuntimeProviderRegistry, registry),
       Layer.succeed(DataMover, makeTestDataMover().service),
       Layer.succeed(EnvironmentValueResolver, f.deps.environmentResolver),
-      Layer.succeed(InteractionService, {
-        id: "test",
-        isInteractive: Effect.succeed(false),
-        prompt: () => unused,
-        promptAll: () => unused,
-        confirm: () => unused,
-        select: () => unused,
-        secret: () => unused,
-      }),
+      Layer.succeed(CommandConfirmation, { require: () => Effect.void }),
       Layer.succeed(EventService, {
         publish: () => Effect.void,
         subscribe: () => Stream.empty,
@@ -175,7 +167,7 @@ test.each(["readiness", "protected receipt", "foreign engine"] as const)(
 
     if (scenario === "foreign engine") {
       const refused = await Effect.runPromise(
-        runDbCommand({ action: "reset", yes: true }).pipe(
+        runDbCommand({ action: "reset" }).pipe(
           Effect.provide(services),
           Effect.result,
           Effect.timeout("2 seconds"),
@@ -194,7 +186,7 @@ test.each(["readiness", "protected receipt", "foreign engine"] as const)(
     }
     if (scenario === "protected receipt") {
       const result = await Effect.runPromise(
-        runDbCommand({ action: "reset", yes: true }).pipe(
+        runDbCommand({ action: "reset" }).pipe(
           Effect.provide(services),
           Effect.result,
           Effect.timeout("2 seconds"),
@@ -207,7 +199,7 @@ test.each(["readiness", "protected receipt", "foreign engine"] as const)(
       Effect.scoped(
         Effect.gen(function* () {
           const fiber = yield* Effect.forkChild(
-            runDbCommand({ action: "reset", yes: true }).pipe(Effect.result, Effect.provide(services)),
+            runDbCommand({ action: "reset" }).pipe(Effect.result, Effect.provide(services)),
           );
           const selected = yield* Effect.raceFirst(
             Deferred.await(entered),

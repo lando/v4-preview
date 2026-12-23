@@ -1,13 +1,14 @@
-import { chmod, mkdir } from "node:fs/promises";
+import { chmod, mkdir, open } from "node:fs/promises";
 
 import { DataTransferError, type FileIoError, errnoCode, safeFileIoError } from "@lando/sdk/errors";
 import {
-  type VerifiedStreamError,
+  VerifiedStreamError,
   type VerifiedStreamResult,
   mapVerifiedStreamFailures,
   persistVerifiedStream,
 } from "@lando/sdk/verified-stream";
 import { type PrivateFileAccess, PrivateFileAccessError } from "@lando/state-store/private-file-access";
+import { applyFileAccess, readFileAccess } from "@lando/state-store/replaced-access";
 import { Effect, type Scope, type Stream } from "effect";
 import { claimStagePath } from "./stage-claims.ts";
 
@@ -34,6 +35,31 @@ const makePrivate = async (access: PrivateFileAccess, path: string): Promise<voi
 export const ownerOnlyWrite = (access: PrivateFileAccess) => ({
   mode: 0o600,
   beforeWrite: (path: string): Promise<void> => makePrivate(access, path),
+});
+
+/** Write options that give a file the access of the one it replaces before its first payload byte. */
+export const replacedAccessWrite = Effect.fnUntraced(function* (destination: string) {
+  const replaced = yield* Effect.tryPromise({
+    try: () => readFileAccess(destination),
+    catch: (cause) =>
+      new VerifiedStreamError({
+        reason: "persist",
+        message: "Failed to inspect the destination.",
+        cause: safeFileIoError("persist", destination, cause),
+      }),
+  });
+  if (replaced === undefined) return {};
+  return {
+    mode: 0o600,
+    beforeWrite: async (path: string): Promise<void> => {
+      const handle = await open(path, "r+");
+      try {
+        await applyFileAccess(handle, path, replaced);
+      } finally {
+        await handle.close();
+      }
+    },
+  };
 });
 
 const stagingFailure = (location: "directory" | "file", cause: FileIoError, detail = "") =>

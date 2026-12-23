@@ -46,7 +46,7 @@ test("provider receives concrete CommandSpec credentials and the unchanged appli
   await Effect.runPromise(
     executeDbCommand(
       { ...harness.deps, exec: providerSqlExec(provider, applied), environmentResolver: values.resolver },
-      { action: "import", file: "dump.sql", yes: true },
+      { action: "import", file: "dump.sql" },
     ),
   );
   expect(calls.length).toBeGreaterThan(2);

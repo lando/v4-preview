@@ -21,7 +21,7 @@ lando start
 lando info
 ```
 
-`lando start` prints the app URL. `lando info` repeats it.
+`lando start` prints the app's HTTPS URL. `lando info` repeats it. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too.
 
 Confirm project-local Drush after start:
 

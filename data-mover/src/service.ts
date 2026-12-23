@@ -41,7 +41,9 @@ import {
   type DataTransferSpec,
   ProviderId,
   type PrunePolicy,
+  type SnapshotHandle,
   type SnapshotInfo,
+  type SnapshotRestoreOptions,
   type VolumeInfo,
   type VolumeRef,
   type VolumeSnapshotRef,
@@ -127,7 +129,7 @@ import {
 import { snapshotArchivePath, stateFailure } from "./snapshot-paths.ts";
 import { removeCatalogSnapshot } from "./snapshot-removal.ts";
 import { requireSnapshotSeedTarget } from "./snapshot-seed.ts";
-import { ownerOnlyWrite, stageVerifiedStream } from "./staged-stream.ts";
+import { ownerOnlyWrite, replacedAccessWrite, stageVerifiedStream } from "./staged-stream.ts";
 import {
   endpointName,
   failUnsupported,
@@ -822,11 +824,17 @@ const writeStreamToEndpoint = Effect.fnUntraced(function* (
   const target = spec.to;
   switch (target._tag) {
     case "hostPath": {
-      const result = yield* persistVerifiedStream({
-        body,
-        destinationPath: target.path,
-        expectedSha256: spec.expectedDigest,
-      }).pipe(mapVerifiedStreamFailures((error) => mapVerifiedError(error, spec)));
+      const result = yield* replacedAccessWrite(target.path).pipe(
+        Effect.flatMap((access) =>
+          persistVerifiedStream({
+            body,
+            destinationPath: target.path,
+            expectedSha256: spec.expectedDigest,
+            ...access,
+          }),
+        ),
+        mapVerifiedStreamFailures((error) => mapVerifiedError(error, spec)),
+      );
       return { accelerated: false, sizeBytes: result.sizeBytes, digest: result.sha256 };
     }
     case "hostArchive": {
@@ -840,15 +848,21 @@ const writeStreamToEndpoint = Effect.fnUntraced(function* (
           error instanceof VerifiedStreamError ? mapVerifiedError(error, spec) : error,
         ),
       );
-      yield* persistVerifiedStream({
-        body: encodeArchiveStream({
-          body: byteStreamFromHost(staged.path),
-          sizeBytes: staged.verified.sizeBytes,
-          format: target.format,
-          path: target.path,
-        }),
-        destinationPath: target.path,
-      }).pipe(mapVerifiedStreamFailures((error) => mapVerifiedError(error, spec)));
+      yield* replacedAccessWrite(target.path).pipe(
+        Effect.flatMap((access) =>
+          persistVerifiedStream({
+            body: encodeArchiveStream({
+              body: byteStreamFromHost(staged.path),
+              sizeBytes: staged.verified.sizeBytes,
+              format: target.format,
+              path: target.path,
+            }),
+            destinationPath: target.path,
+            ...access,
+          }),
+        ),
+        mapVerifiedStreamFailures((error) => mapVerifiedError(error, spec)),
+      );
       return {
         accelerated: false,
         sizeBytes: staged.verified.sizeBytes,
@@ -1374,7 +1388,23 @@ export const makeDataMoverService = (
       );
       return yield* mapLockFailure(withVolumeTransactionLock(persistence.stateStore, volumeLock, capture));
     }),
-    restore: Effect.fn("DataMover.restore")(function* (handle, store, opts) {
+    restore: Effect.fn("DataMover.restore")(function* <E = never, R = never>(
+      handle: SnapshotHandle,
+      store: VolumeRef,
+      opts?: SnapshotRestoreOptions & { readonly beforeCommit?: Effect.Effect<void, E, R> },
+    ) {
+      type CallerBeforeCommitFailure = {
+        readonly _tag: "CallerBeforeCommitFailure";
+        readonly error: E;
+      };
+      const callerBeforeCommit: Effect.Effect<void, CallerBeforeCommitFailure, R> =
+        opts?.beforeCommit === undefined
+          ? Effect.void
+          : opts.beforeCommit.pipe(
+              mapFailures(
+                (error): CallerBeforeCommitFailure => ({ _tag: "CallerBeforeCommitFailure", error }),
+              ),
+            );
       const provider = yield* selectedProvider;
       const info = yield* findSnapshotInfo(persistence, handle);
       if (info.native !== undefined && info.native.provider !== provider.id) {
@@ -1443,8 +1473,12 @@ export const makeDataMoverService = (
               const archived = tap.stream(byteStreamFromHost(archivePath));
               yield* provider
                 .importVolume<
-                  DataTransferError | ArchiveFormatError | DataChecksumMismatchError | SnapshotOwnershipError,
-                  Scope.Scope
+                  | DataTransferError
+                  | ArchiveFormatError
+                  | DataChecksumMismatchError
+                  | SnapshotOwnershipError
+                  | CallerBeforeCommitFailure,
+                  Scope.Scope | R
                 >({
                   target: store,
                   archive:
@@ -1475,16 +1509,21 @@ export const makeDataMoverService = (
                       store,
                       mode: opts?.mode,
                     });
+                    yield* callerBeforeCommit;
                   }),
                 })
                 .pipe(
                   mapFailures((cause) =>
-                    isProviderError(cause) ? providerFailure("importVolume", cause) : cause,
+                    cause._tag === "CallerBeforeCommitFailure"
+                      ? cause
+                      : isProviderError(cause)
+                        ? providerFailure("importVolume", cause)
+                        : cause,
                   ),
                 );
             }),
           ),
-        );
+        ).pipe(mapFailures((cause) => (cause._tag === "CallerBeforeCommitFailure" ? cause.error : cause)));
         return;
       }
 
@@ -1560,6 +1599,7 @@ export const makeDataMoverService = (
           );
         }
       });
+      const callerContext = yield* Effect.context<R>();
       yield* mapLockFailure(
         withVolumeTransactionLock(
           persistence.stateStore,
@@ -1574,16 +1614,24 @@ export const makeDataMoverService = (
                   expectedTargetGeneration: targetGeneration,
                   overwrite: true,
                 },
-                { beforeCommit: opts?.mode === "seed" ? seedAdmission : targetStillCurrent },
+                {
+                  beforeCommit: (opts?.mode === "seed" ? seedAdmission : targetStillCurrent).pipe(
+                    Effect.andThen(callerBeforeCommit.pipe(Effect.provideContext(callerContext))),
+                  ),
+                },
               )
               .pipe(
                 mapFailures((cause) =>
-                  isProviderError(cause) ? providerFailure("restoreVolume", cause) : cause,
+                  cause._tag === "CallerBeforeCommitFailure"
+                    ? cause
+                    : isProviderError(cause)
+                      ? providerFailure("restoreVolume", cause)
+                      : cause,
                 ),
               );
           }),
         ),
-      );
+      ).pipe(mapFailures((cause) => (cause._tag === "CallerBeforeCommitFailure" ? cause.error : cause)));
     }),
     listSnapshots: Effect.fn("DataMover.listSnapshots")((filter) => listSnapshotInfos(persistence, filter)),
     resolveSnapshot: Effect.fn("DataMover.resolveSnapshot")((reference, scope) =>

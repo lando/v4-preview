@@ -1,0 +1,5 @@
+name: add-redis-demo
+runtime: 4
+services:
+  web:
+    type: node:22

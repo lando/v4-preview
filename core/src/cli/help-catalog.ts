@@ -10,6 +10,7 @@ import {
   type CliInvocationContext,
   processInvocationContext,
 } from "../runtime/invocation-context";
+import { BUILT_IN_COMMAND_META_BY_ID } from "./built-in-command-meta";
 import { HelpCommandDescriptor, HelpCommandTargetDescriptor, toolingHelpFields } from "./cli-help";
 import { type ThisAppHelpRow, commonRows, moreRows } from "./cold-help";
 import { type CommandCatalog, type CommandView, buildCommandCatalog } from "./command-catalog";
@@ -234,6 +235,9 @@ const toCatalogRow = (
   summary: row.summary,
   source,
   ...(row.availability === undefined ? {} : toolingHelpFields(row.availability)),
+  ...(row.availability?._tag === "Ready" && row.availability.destructive === true
+    ? { destructive: true }
+    : {}),
   ...(row.shadowedBy === undefined ? {} : { shadowedBy: row.shadowedBy }),
 });
 
@@ -252,6 +256,7 @@ export const buildHelpCatalog = (
     canonicalId: row.canonicalId,
     summary: row.summary,
     source: "built-in" as const,
+    ...(BUILT_IN_COMMAND_META_BY_ID[row.canonicalId]?.destructive === undefined ? {} : { destructive: true }),
   }));
   const catalog = buildCommandCatalog(plugins?.rows ?? [], view);
   const tooling = toolingRows(catalog).map((row) => toCatalogRow(row, "tooling"));
@@ -277,6 +282,7 @@ export const buildHelpCatalog = (
           typeable: entry.primary,
           extras: entry.extras,
           summary: entry.summary,
+          ...(entry.destructive === undefined ? {} : { destructive: entry.destructive }),
         };
         if (entry.plugin !== undefined) {
           const [typeable, ...extras] = spellingsRoutedWithoutIndex(

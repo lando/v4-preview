@@ -25,30 +25,27 @@ export const configSnapshotsMatch = (expected: ConfigSnapshot, current: ConfigSn
 const publication = Semaphore.makeUnsafe(1);
 
 /**
- * Publish `content` only while `file` still holds `snapshot`, failing with `stale()` otherwise;
- * an absent snapshot publishes through a no-clobber create. A writer that ignores Lando's locks
- * can still replace an existing file between the comparison and the rename.
+ * Publish `content` only while `file` still holds `snapshot`, failing with `stale()` otherwise.
+ * A replaced file keeps its access, even when that changes meanwhile. An absent snapshot publishes
+ * through a no-clobber create. A writer that ignores Lando's locks can still replace an existing file
+ * between the comparison and the rename.
  */
 export const publishIfUnchanged = <EStale, EWrite>(options: {
   readonly file: string;
   readonly content: string;
   readonly snapshot: ConfigSnapshot;
-  /** Permission bits of the published file; the default leaves them to the umask. */
-  readonly mode?: number;
   readonly stale: () => EStale;
   readonly writeFailure: (cause: unknown) => EWrite;
 }): Effect.Effect<void, EStale | EWrite> =>
   publication.withPermit(
-    Effect.scoped(
-      writeFileAtomicScoped(options.file, options.content, {
-        createOnly: options.snapshot === undefined,
-        ...(options.mode === undefined ? {} : { mode: options.mode }),
-        beforeCommit: async () => {
-          if (!configSnapshotsMatch(options.snapshot, await readConfigSnapshotBytes(options.file)))
-            throw new AtomicCommitAborted();
-        },
-      }),
-    ).pipe(
+    writeFileAtomicScoped(options.file, options.content, {
+      createOnly: options.snapshot === undefined,
+      beforeCommit: async () => {
+        if (!configSnapshotsMatch(options.snapshot, await readConfigSnapshotBytes(options.file)))
+          throw new AtomicCommitAborted();
+      },
+    }).pipe(
+      Effect.scoped,
       mapFailures((cause) =>
         cause instanceof AtomicCommitAborted ? options.stale() : options.writeFailure(cause),
       ),

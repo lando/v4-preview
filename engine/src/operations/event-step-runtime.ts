@@ -25,7 +25,7 @@ import { Clock, type Context, Effect, Option, Result } from "effect";
 import { resolveConnectionClientTask } from "../planner/connection-client-task.ts";
 import { effectiveToolingForPlan, toolingSourcePathForPlan } from "../planner/effective-tooling.ts";
 import { invocationAuthorityForPlan, sitesUnder } from "../planner/invocation-authority.ts";
-import { missingProjectApproval } from "../project-approval/authorize.ts";
+import { missingEventApproval } from "../project-approval/events.ts";
 import { inlineScratchInvocation } from "../services/event-command-executor.ts";
 import { type EventRuntimeError, isEventRuntimeError } from "../tooling/event-errors.ts";
 import { checkToolingService } from "../tooling/service-target.ts";
@@ -38,6 +38,7 @@ import type {
   ToolingStepRunners,
 } from "../tooling/step-runner.ts";
 import { runEphemeralEventInvocations } from "./event-ephemeral-step.ts";
+import { type ApproveHostEvent, withHostStepApproval } from "./event-host-admission.ts";
 import { publishEventOutputProgress } from "./event-output-progress.ts";
 import { eventStepFailure, rememberEventStepSource, stepRetryRemediation } from "./event-step-failure.ts";
 import { eventStepLabel } from "./event-step-identity.ts";
@@ -96,7 +97,7 @@ interface EventRuntimeOptions {
   readonly redactor: Redactor;
   /** `env` maps hold env-style names; `input` holds command flags and args, named like config fields. */
   readonly redactorFor: (sources: EventRedactionSources) => Effect.Effect<EventRedactionScope>;
-  readonly approveHostEvent?: (index: number) => Effect.Effect<void, HostApprovalRequiredError>;
+  readonly approveHostEvent?: ApproveHostEvent;
   readonly runCanonical: (
     leaf: ResolvedToolingCommandStepLeaf,
     redactionTokens: ReadonlyArray<string>,
@@ -278,6 +279,17 @@ const runInvocation = Effect.fnUntraced(function* (
     : execution.pipe(Effect.provideService(ShellRunner, options.hostRunner));
 });
 
+const approveHostEvent =
+  (options: EventRuntimeOptions): ApproveHostEvent =>
+  (index, reached) =>
+    options.approveHostEvent?.(index, reached) ??
+    Effect.fail(
+      missingEventApproval(
+        { appRoot: options.plan.root, file: options.plan.metadata.source, event: options.event, index },
+        reached,
+      ),
+    );
+
 const runCmd = Effect.fnUntraced(function* (options: EventRuntimeOptions, leaf: ResolvedToolingCmdStepLeaf) {
   const startedAt = yield* Clock.currentTimeMillis;
   const { redactor, redactionTokens, payloadValues } = yield* options.redactorFor({ env: [leaf.env] });
@@ -305,19 +317,7 @@ const runCmd = Effect.fnUntraced(function* (options: EventRuntimeOptions, leaf: 
   const result = yield* runInvocation(options, `${options.event}`, task, {
     ...(leaf.service === ":host"
       ? {
-          authorizeHost:
-            leaf.source === "host"
-              ? Effect.void
-              : (options.approveHostEvent?.(leaf.authoredIndex) ??
-                Effect.fail(
-                  missingProjectApproval(options.plan.root, [
-                    {
-                      kind: "event-command",
-                      file: options.plan.metadata.source,
-                      path: ["events", options.event, leaf.authoredIndex],
-                    },
-                  ]),
-                )),
+          authorizeHost: leaf.source === "host" ? Effect.void : approveHostEvent(options)(leaf.authoredIndex),
         }
       : {}),
     ...(leaf.user === undefined ? {} : { user: leaf.user }),
@@ -355,6 +355,7 @@ const runTask = Effect.fnUntraced(function* (
     const script = yield* runBunShellTooling(
       {
         name: leaf.task,
+        yes: leaf.flags?.yes,
         cwd: String(options.plan.root),
         plan: options.plan,
         ...(options.signal === undefined ? {} : { signal: options.signal }),
@@ -395,6 +396,7 @@ const runTask = Effect.fnUntraced(function* (
     name: leaf.task,
     lookupKey: leaf.task,
     task: client.task,
+    yes: leaf.flags?.yes,
     source: { path: toolingSourcePathForPlan(options.plan, leaf.task), task: leaf.task },
     ...(scratch === undefined ? {} : { agentEnvAllowlist: scratch.agentEnvAllowlist }),
     ...(options.signal === undefined ? {} : { signal: options.signal }),
@@ -497,7 +499,12 @@ export const makeEventStepRunners = (
                 tool: options.event,
               }),
             )
-          : runTask(options, leaf, context).pipe(Effect.provideService(ProcessRunner, options.processRunner)),
+          : withHostStepApproval(
+              options.plan,
+              leaf,
+              approveHostEvent(options),
+              runTask(options, leaf, context),
+            ).pipe(Effect.provideService(ProcessRunner, options.processRunner)),
       ),
     runCommand: (leaf) =>
       checked(
@@ -506,7 +513,12 @@ export const makeEventStepRunners = (
           Effect.flatMap((startedAt) =>
             options.redactorFor({ input: [leaf.flags, leaf.args], directTokens: leaf.raw }).pipe(
               Effect.flatMap(({ redactor, redactionTokens, payloadValues }) =>
-                options.runCanonical(leaf, redactionTokens).pipe(
+                withHostStepApproval(
+                  options.plan,
+                  leaf,
+                  approveHostEvent(options),
+                  options.runCanonical(leaf, redactionTokens),
+                ).pipe(
                   mapFailures((error) =>
                     isEventRuntimeError(error) ? error : stepFailure({ ...options, redactor }, leaf, error),
                   ),

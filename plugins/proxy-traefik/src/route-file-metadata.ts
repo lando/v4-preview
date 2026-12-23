@@ -1,7 +1,7 @@
 import { AppId } from "@lando/sdk/schema";
-import { doubleQuoteYamlScalar } from "@lando/sdk/yaml";
 import { Option, Schema } from "effect";
 
+import { quoteRouteFileAppId } from "./dynamic-yaml.ts";
 import { ROUTE_FILE_PREFIX, ROUTE_FILE_SUFFIX } from "./proxy-paths.ts";
 
 export const ROUTE_FILE_METADATA_PREFIX = "# lando-route-file: ";
@@ -26,7 +26,7 @@ export const isOwnerRouteFileName = (name: string): boolean => {
 };
 
 export const renderRouteFileMetadata = (app: AppId): string =>
-  `${ROUTE_FILE_METADATA_PREFIX}{"version":1,"app":${doubleQuoteYamlScalar(app)}}`;
+  `${ROUTE_FILE_METADATA_PREFIX}{"version":1,"app":${quoteRouteFileAppId(app)}}`;
 
 export const parseRouteFileMetadata = (content: string): RouteFileMetadata | undefined => {
   const line = content.split("\n", 1)[0] ?? "";

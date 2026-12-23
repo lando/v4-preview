@@ -1063,6 +1063,12 @@ console.log(failure._tag, failure.issues?.[0]?.source, failure.remediation);`}
     </Step>
   </Scenario>
 
+  <Scenario id="attribute-router-port-clash" render={false} reason="Checks that a router port pair broken by an environment variable is reported against that variable">
+    <Step name="validate">
+      <Verify command="lando config validate --format=json" env={{ LANDO_ROUTER_HTTPS_PORT: "80" }} expectExit={1} expect={{ stdout: { regex: "router\\.httpsPort cannot be 80[\\s\\S]*\"variable\":\"LANDO_ROUTER_HTTPS_PORT\"" } }} />
+    </Step>
+  </Scenario>
+
 ## Add host-wide lifecycle steps
 
 Edit `<userConfRoot>/config.yml` to add `hostEvents` for every user app. The shared global app and scratch apps are excluded. Environment overrides cannot set this key, and `lando config set` / `lando config unset` refuse every `hostEvents` path.

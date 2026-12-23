@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { appendFile, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ManagedFile, PortablePath } from "@lando/sdk/schema";
@@ -45,8 +45,9 @@ const withDiskApp = async (
   }
 };
 
-const bindApply = (service: Effect.Success<ReturnType<typeof makeManagedFileService>>) => () =>
-  service.apply([ENTRY]);
+const bindApply =
+  (service: Effect.Success<ReturnType<typeof makeManagedFileService>>) => (perms?: ManagedFile["perms"]) =>
+    service.apply([perms === undefined ? ENTRY : { ...ENTRY, perms }]);
 
 test("an edit landing in the commit window is preserved by a recompute", async () => {
   let checks = 0;
@@ -111,3 +112,18 @@ test("preserves the BOM and existing private mode when updating .env", async () 
     if (process.platform !== "win32") expect((await stat(target)).mode & 0o777).toBe(0o600);
   });
 });
+
+test.skipIf(process.platform === "win32")(
+  "an update keeps shared write access unless the entry sets perms",
+  async () => {
+    await withDiskApp(async ({ target, apply }) => {
+      await writeFile(target, "USER=1\n");
+      await chmod(target, 0o664);
+      await scoped(apply());
+      expect((await stat(target)).mode & 0o777).toBe(0o664);
+      await writeFile(target, "USER=2\n");
+      await scoped(apply("0600"));
+      expect((await stat(target)).mode & 0o777).toBe(0o600);
+    });
+  },
+);

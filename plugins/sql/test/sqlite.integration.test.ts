@@ -387,7 +387,7 @@ test.skipIf(dockerHost === undefined)(
       await Effect.runPromise(
         executeSqliteCommand(
           deps,
-          { action: "import", yes: true, file: join(appDir, "seed.sql") },
+          { action: "import", file: join(appDir, "seed.sql") },
           {
             kind: "file",
             name: "appserver",
@@ -402,7 +402,7 @@ test.skipIf(dockerHost === undefined)(
       await Effect.runPromise(
         executeSqliteCommand(
           deps,
-          { action: "snapshot", yes: true },
+          { action: "snapshot" },
           {
             kind: "file",
             name: "appserver",
@@ -415,7 +415,7 @@ test.skipIf(dockerHost === undefined)(
       await Effect.runPromise(
         executeSqliteCommand(
           deps,
-          { action: "snapshot", yes: true },
+          { action: "snapshot" },
           {
             kind: "file",
             name: "appserver",
@@ -434,7 +434,7 @@ test.skipIf(dockerHost === undefined)(
       await Effect.runPromise(
         executeSqliteCommand(
           deps,
-          { action: "import", yes: true, file: join(appDir, "replace.sql") },
+          { action: "import", file: join(appDir, "replace.sql") },
           {
             kind: "file",
             name: "appserver",
@@ -469,7 +469,7 @@ test.skipIf(dockerHost === undefined)(
 
       const binaryFile = join(appDir, "copy.sqlite");
       const binaryExport = await Effect.runPromise(
-        executeSqliteCommand(deps, { action: "export", file: binaryFile, yes: false }, target),
+        executeSqliteCommand(deps, { action: "export", file: binaryFile }, target),
       );
       expect(binaryExport.format).toBe("sqlite");
       expect(
@@ -477,7 +477,7 @@ test.skipIf(dockerHost === undefined)(
       ).toBe(true);
       expect((await query("UPDATE items SET name='changed-before-binary-import';")).exitCode).toBe(0);
       const binaryImport = await Effect.runPromise(
-        executeSqliteCommand(deps, { action: "import", file: binaryFile, yes: true }, target),
+        executeSqliteCommand(deps, { action: "import", file: binaryFile }, target),
       );
       expect(binaryImport.format).toBe("sqlite");
       const binaryRows = await query(
@@ -499,7 +499,6 @@ test.skipIf(dockerHost === undefined)(
           deps,
           {
             action: "import",
-            yes: true,
             file: rawGzip,
           },
           target,
@@ -525,7 +524,6 @@ test.skipIf(dockerHost === undefined)(
           deps,
           {
             action: "import",
-            yes: true,
             file: destructiveDump,
           },
           target,
@@ -573,9 +571,7 @@ test.skipIf(dockerHost === undefined)(
         expect(objects.exitCode).toBe(0);
         const otherDatabase = join(appDir, "other.sqlite");
         await writeFile(otherDatabase, "another database remains untouched");
-        const reset = await Effect.runPromise(
-          executeSqliteCommand(resetDeps, { action: "reset", yes: true }, target),
-        );
+        const reset = await Effect.runPromise(executeSqliteCommand(resetDeps, { action: "reset" }, target));
         expect(reset.recoverySnapshotId).toBeString();
         expect(competingWrites).toHaveLength(1);
         expect(competingWrites[0]).not.toBe(0);
@@ -610,7 +606,7 @@ test.skipIf(dockerHost === undefined)(
               ...deps,
               resolveSnapshot: () => Effect.succeed(recovery),
             },
-            { action: "restore", yes: true, snapshotId: recoveryId },
+            { action: "restore", snapshotId: recoveryId },
             target,
           ),
         );
@@ -644,7 +640,7 @@ test.skipIf(dockerHost === undefined)(
             ...deps,
             sqlite: { ...sqlite, stateStore: failedCatalogStore },
           },
-          { action: "reset", yes: true },
+          { action: "reset" },
           target,
         ),
       );
@@ -688,7 +684,7 @@ test.skipIf(dockerHost === undefined)(
               },
             },
           },
-          { action: "reset", yes: true },
+          { action: "reset" },
           target,
         ),
       );
@@ -738,11 +734,7 @@ test.skipIf(dockerHost === undefined)(
             await Bun.sleep(10);
           }
           const refused = await Effect.runPromiseExit(
-            executeSqliteCommand(
-              deps,
-              Object.assign({ action: "reset" as const, yes: true }, { force: true }),
-              target,
-            ),
+            executeSqliteCommand(deps, Object.assign({ action: "reset" as const }, { force: true }), target),
           );
           expect(Exit.isFailure(refused)).toBe(true);
           if (!Exit.isFailure(refused)) throw new Error("Reset must refuse an external writer");
@@ -948,14 +940,10 @@ test.skipIf(dockerHost === undefined)(
         family: "sqlite" as const,
         path: "data/selected/site.sqlite",
       };
-      const snapshot = await Effect.runPromise(
-        executeSqliteCommand(deps, { action: "snapshot", yes: true }, target),
-      );
+      const snapshot = await Effect.runPromise(executeSqliteCommand(deps, { action: "snapshot" }, target));
       expect(snapshot.snapshotId).toBeString();
       await rootSentinel();
-      const reset = await Effect.runPromise(
-        executeSqliteCommand(deps, { action: "reset", yes: true }, target),
-      );
+      const reset = await Effect.runPromise(executeSqliteCommand(deps, { action: "reset" }, target));
       expect(reset.recoverySnapshotId).toBeString();
       expect(
         (
@@ -972,7 +960,7 @@ test.skipIf(dockerHost === undefined)(
         "CREATE TABLE marker(value TEXT); INSERT INTO marker VALUES('selected-imported');",
       );
       const imported = await Effect.runPromise(
-        executeSqliteCommand(deps, { action: "import", yes: true, file: importedSql }, target),
+        executeSqliteCommand(deps, { action: "import", file: importedSql }, target),
       );
       expect(imported.recoverySnapshotId).toBeString();
       expect((await query("/volume/selected/site.sqlite", "SELECT value FROM marker;")).stdout.trim()).toBe(
@@ -994,7 +982,6 @@ test.skipIf(dockerHost === undefined)(
           { ...deps, resolveSnapshot: () => Effect.succeed(source) },
           {
             action: "restore",
-            yes: true,
             snapshotId,
           },
           target,
@@ -1017,7 +1004,7 @@ test.skipIf(dockerHost === undefined)(
             ...deps,
             plan: { ...deps.plan, services: { appserver: readOnlyService } },
           },
-          { action: "reset", yes: true },
+          { action: "reset" },
           target,
         ),
       );

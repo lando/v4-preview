@@ -1,10 +1,12 @@
 import { test as bunTest, expect } from "bun:test";
 import { mkdir, readdir, rmdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { ProviderId } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { makeLoopbackForwarderDoctor } from "../src/doctor-loopback-forwarder.ts";
 import { forwarderAgents } from "../src/loopback-forwarder-host.ts";
 import { FORWARDER_PROGRAM } from "../src/loopback-forwarder-plist.ts";
+import { readAcquisitionState, writeAcquisitionState } from "../src/port-acquisition-record.ts";
 import { launchctlFixture as fixture } from "./_support/launchctl-fixture.ts";
 import { forwarderFixture } from "./loopback-forwarder-fixture.ts";
 
@@ -126,14 +128,15 @@ test("reports helper mode only after both schemes forward, and stop keeps the pl
     onPublish: () =>
       Effect.gen(function* () {
         const selection = yield* client.router.portSelection ?? Effect.succeed(undefined);
-        expect(selection?.mode).toBe("fallback");
+        const jobs = yield* Effect.promise(() => temp.jobs());
+        expect(selection?.mode).toBe(jobs.length === 2 ? "helper" : "fallback");
       }),
   });
   const { applier } = await Effect.runPromise(client.approve);
   await Effect.runPromise(
     Effect.scoped(client.router.setup(client.config, { intent: "configure", hostChanges: applier })),
   );
-  expect(client.published).toEqual([[38080, 38443]]);
+  expect(client.advertised.at(-1)).toEqual([80, 443]);
   expect((await Effect.runPromise(client.router.portSelection ?? Effect.succeed(undefined)))?.mode).toBe(
     "helper",
   );
@@ -164,6 +167,56 @@ test("reports helper mode only after both schemes forward, and stop keeps the pl
 
 const preferredOnly = { defaultDomain: "lndo.site", router: { httpFallbacks: [], httpsFallbacks: [] } };
 
+test.each([true, false])(
+  "cold starts an installed forwarder with HTTPS forwarding success=%s",
+  async (works) => {
+    await using temp = await fixture();
+    const engine = { providerId: ProviderId.make("docker"), fingerprint: "same-engine", rootless: true };
+    const installed = forwarderFixture(temp.host, temp.root, {
+      engine,
+      probeForward: () => Effect.succeed({ kind: "success" }),
+    });
+    const { applier } = await Effect.runPromise(installed.approve);
+    await Effect.runPromise(
+      Effect.scoped(installed.router.setup(installed.config, { intent: "configure", hostChanges: applier })),
+    );
+    const { fileSystem, paths } = installed.dependencies;
+    const previous = await Effect.runPromise(readAcquisitionState(fileSystem, paths));
+    if (previous?.mode !== "socket-helper") throw new Error("Expected an installed forwarder record");
+    for (const agent of forwarderAgents(temp.host)) {
+      const result = await Effect.runPromise(
+        temp.host.run(["bootout", `${temp.host.domain}/${agent.label}`]),
+      );
+      expect(result.exitCode).toBe(0);
+    }
+
+    const cold = forwarderFixture(temp.host, temp.root, {
+      engine,
+      probeForward: (_, port) => Effect.succeed({ kind: works || port !== 443 ? "success" : "failure" }),
+    });
+    const { fileSystem: coldFs, paths: coldPaths } = cold.dependencies;
+    await Effect.runPromise(writeAcquisitionState(coldFs, coldPaths, previous));
+    await Effect.runPromise(Effect.scoped(cold.router.setup(cold.config)));
+    const selected = await Effect.runPromise(readAcquisitionState(coldFs, coldPaths));
+
+    if (works) {
+      expect(cold.advertised).toEqual([[80, 443]]);
+      expect(cold.published).toEqual([[38080, 38443]]);
+      expect(selected).toEqual(previous);
+      expect(await temp.jobs()).toHaveLength(2);
+    } else {
+      expect(cold.advertised).toEqual([
+        [80, 443],
+        [8080, 8443],
+      ]);
+      expect(selected).toMatchObject({ mode: "fallback", httpPort: 8080, httpsPort: 8443 });
+      expect(await temp.jobs()).toEqual([]);
+      expect((await readdir(temp.host.directory)).filter((file) => file.endsWith(".plist"))).toHaveLength(2);
+    }
+  },
+  15_000,
+);
+
 test("an approved forwarder serves preferred-only router lists on 80 and 443", async () => {
   await using temp = await fixture();
   const client = forwarderFixture(temp.host, temp.root, {
@@ -183,7 +236,10 @@ test("an approved forwarder serves preferred-only router lists on 80 and 443", a
     http: { port: 80, preferredPort: 80 },
     https: { port: 443, preferredPort: 443 },
   });
-  expect(client.published).toEqual([[38080, 38443]]);
+  expect(client.published).toEqual([
+    [38080, 38443],
+    [38080, 38443],
+  ]);
 });
 
 for (const intent of ["ensure", "configure"] as const) {

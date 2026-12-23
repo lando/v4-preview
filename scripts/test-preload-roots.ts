@@ -181,3 +181,14 @@ export const releaseCreatedTestRoots = (): void => {
   releaseIsolatedTestRoots(created);
   created = undefined;
 };
+
+/** The tree owned by this preload or by the runner that supplied its isolated environment. */
+export const testFixtureRoot = (): string | undefined => {
+  if (created !== undefined) return created;
+  const env = process.env;
+  const gitConfig = env.GIT_CONFIG_GLOBAL;
+  if (gitConfig === undefined || env.LANDO_TEST_USE_REAL_ROOTS === "1") return undefined;
+  const temp = resolve(testTempDirectory(env));
+  const real = realpathSync(temp);
+  return hasIsolatedGitConfig(env, temp, real) ? dirname(gitConfig) : undefined;
+};

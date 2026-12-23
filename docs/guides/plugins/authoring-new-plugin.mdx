@@ -585,7 +585,7 @@ plugin, including a start with only its declared global services available.
 
 Describe each command under `contributes.commands` in the manifest. Every entry
 is an object with an `id` and a `summary`; `hidden`, `aliases`, `topLevelAlias`,
-`mcpAllowed`, and `deprecated` are optional. The bundled `@lando/sql` plugin is
+`mcpAllowed`, `destructive`, and `deprecated` are optional. The bundled `@lando/sql` plugin is
 the shape to copy. This entry also gives `db:export` the shortcut `db:dump`:
 
 ```yaml
@@ -620,15 +620,6 @@ export const plugin = definePlugin({
 });
 ```
 
-If a command can destroy or overwrite durable state, even conditionally (a
-prune mode, an import into a non-empty target, overwriting an existing file),
-declare `destructive: true` on its spec and declare a plain boolean `yes` flag
-for confirmation. That declaration is the only thing that marks the command
-destructive: it keeps the command out of the MCP default tools, makes MCP ask
-for confirmation before running it, and forbids `mcpAllowed` on its manifest
-entry. Lando does not infer destruction from the command id or from a `yes`
-flag, so omitting the declaration exposes the command without that protection.
-
 Once the plugin is installed or linked, its commands appear in `lando help --all`
 next to the built-ins, `lando help <namespace>` (here, `lando help db`) lists
 them under the manifest `description`, and the root `lando --help` adds that
@@ -642,6 +633,95 @@ point, naming the problem.
 flags and positional arguments the module declares. JSON help puts them under
 `result.target.input`, with each input's type, description, choices, and whether
 it's required.
+
+### Ask before a command deletes something
+
+If a command can delete or overwrite data someone would miss, even
+conditionally (a prune mode, an import into a non-empty target, overwriting an
+existing file), say so with `destructive` on its manifest entry. Lando then asks
+for you, on the command line, from an event step, and over MCP. You don't write
+a prompt or declare a `yes` flag: Lando adds `--yes`/`-y` to the command. The
+scaffolded `plugin.yaml` ends with a commented example entry that sets the key.
+
+```json
+{
+  "landoPlugin": {
+    "contributes": {
+      "commands": [
+        { "id": "cache:wipe", "summary": "Delete the whole build cache.", "destructive": true },
+        { "id": "cache:prune", "summary": "Delete stale build cache entries.", "destructive": "when-needed" },
+        { "id": "cache:purge", "summary": "Report or delete every cache.", "destructive": { "acknowledgeWith": "force" } },
+        { "id": "cache:clear", "summary": "Clear the in-memory index.", "destructive": false }
+      ]
+    }
+  }
+}
+```
+
+| Value | What Lando does |
+| --- | --- |
+| `true` | Asks before every run. `run` starts only after a yes or `--yes`. |
+| `"when-needed"` | Starts `run` and gives it the `CommandConfirmation` service. The command asks once it knows what it will delete. |
+| `{ "acknowledgeWith": "<flag>" }` | Never asks. Your command declares that boolean flag and must delete or overwrite nothing without it. |
+| `false` | Nothing. It records that you reviewed the command and it isn't destructive. |
+
+Use `"when-needed"` when a run often has nothing to delete, or when the
+question should name what is lost. Read `CommandConfirmation` from
+`@lando/sdk/services` and call `require` after you find what to delete and
+before you delete it:
+
+```ts
+import { CommandConfirmation } from "@lando/sdk/services";
+import { Effect, Schema } from "effect";
+
+export const spec = {
+  id: "cache:prune",
+  namespace: "cache",
+  bootstrap: "app",
+  resultSchema: Schema.String,
+  flags: { preview: { type: "boolean", description: "List stale entries without deleting them." } },
+  run: Effect.fn("Cache.prune")(function* (input: { flags: { preview?: boolean } }) {
+    const stale = ["a1", "b2"];
+    if (input.flags.preview === true) return `stale: ${stale.join(", ")}`;
+    const confirmation = yield* CommandConfirmation;
+    yield* confirmation.require({
+      message: `Delete ${stale.length} stale cache entries? The next build recreates them.`,
+      steps: stale.map((id) => `Delete cache entry ${id}.`),
+    });
+    return `pruned ${stale.length}`;
+  }),
+};
+```
+
+`require` succeeds only when the change is approved: `--yes` was passed, or the
+person at the terminal or the MCP client said yes. Otherwise it fails with
+`CommandConfirmationError`; let that failure end `run`. `message` is the
+question, so name what is lost. `steps` is optional. It lists what the command
+would do, and the error carries it to a caller who couldn't be asked. Here
+`lando cache:prune --preview` never asks, and `lando cache:prune --format=json`
+fails with those two steps in `error.steps`.
+
+Your command still receives `input.flags.yes` as the caller sent it, but don't
+branch on it: `require` already accounts for it. A command that calls `require`
+without a `destructive` entry in the manifest fails with a message naming the
+line to add.
+
+The manifest is the only place for this key. A command module that sets
+`destructive` fails to load with `PluginDescriptorMismatchError`, and the
+remediation shows the manifest line. Lando doesn't infer anything from the
+command id or from a `yes` flag, so a command without the key runs unasked.
+
+A destructive command stays out of the MCP default tools, and its manifest
+entry can't set `mcpAllowed`. When someone allows a command from your plugin
+explicitly, [MCP asks before every call](../agent-native/mcp.mdx#confirm-changes-to-an-app),
+whatever value you chose, because Lando can't check that an installed plugin
+calls `require`.
+
+`lando meta:plugin:build`, `lando meta:plugin:test`, and `lando meta:plugin:publish` warn when a command's
+id ends in a verb such as `remove`, `prune`, `reset`, or `delete` and its entry
+has no `destructive` key. The warning has code
+`LANDO_PLUGIN_COMMAND_DESTRUCTIVE_UNDECLARED` and never fails the build. Set
+the key to make it go away, `false` included.
 
 ### Use a flag name Lando also has
 
@@ -941,6 +1021,12 @@ before you start replacing the example.
     <Step name="publish-dry-run">
       <Run command="lando meta:plugin:publish --dry-run --format=json" />
     </Step>
+    <Hidden reason="A manifest command with a destructive verb and no destructive key draws a warning that never fails the build">
+      <Step name="warn-about-undeclared-destructive-command">
+        <Run command={`lando bun -e 'const file = Bun.file("package.json"); const pkg = await file.json(); pkg.landoPlugin.contributes = { ...pkg.landoPlugin.contributes, commands: [{ id: "acme:prune", summary: "Prune things." }] }; await Bun.write("package.json", JSON.stringify(pkg, null, 2));'`} />
+        <Verify command="lando meta:plugin:build --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true[\\s\\S]*\"code\":\\s*\"LANDO_PLUGIN_COMMAND_DESTRUCTIVE_UNDECLARED\"[\\s\\S]*\"commandId\":\\s*\"acme:prune\"" } }} />
+      </Step>
+    </Hidden>
   </Scenario>
   <Scenario id="command-stop" render={false} reason="A plugin command that runs until stopped returns its result when an MCP client closes stdin">
     <Step name="stop-on-mcp-eof">
@@ -1015,6 +1101,78 @@ expect(JSON.parse(run.stdout).warnings).toEqual([
   { code: "ACME_QUOTA_LOW", message: "Quota is nearly used.", remediation: "Run \`lando quota:raise\`.", context: { used: "95" } },
   { code: "LANDO_MESSAGE_WARN", message: "Free-form notice." },
 ]);`} />
+    </Step>
+  </Scenario>
+  <Scenario id="command-confirmation" render={false} reason="Each manifest destructive value gets its consent from Lando: a refusal with steps, --yes, a preview that never asks, and an acknowledgement flag">
+    <Step name="declare-destructive-commands">
+      <Run runtime="library" displayCode="" code={`const { mkdir } = yield* Effect.promise(() => import("node:fs/promises"));
+const plugin = join(context.testDir, ".lando", "plugins", "guide");
+const name = "@acme/lando-plugin-cache";
+const write = (path: string, text: string) => Effect.promise(() => Bun.write(path, text));
+yield* Effect.promise(() => mkdir(plugin, { recursive: true }));
+yield* write(join(context.testDir, ".lando.yml"), "name: cache-guide\n");
+yield* write(join(plugin, "..", "registry.json"), JSON.stringify({ [name]: { name, version: "1.0.0", path: plugin } }));
+yield* write(join(plugin, "package.json"), JSON.stringify({ landoPlugin: {
+  name, version: "1.0.0", api: 4, entry: "index.ts",
+  contributes: { commands: [
+    { id: "cache:wipe", summary: "Delete the whole build cache.", destructive: true },
+    { id: "cache:prune", summary: "Delete stale build cache entries.", destructive: "when-needed" },
+    { id: "cache:purge", summary: "Report or delete every cache.", destructive: { acknowledgeWith: "force" } },
+    { id: "cache:clear", summary: "Clear the in-memory index.", destructive: false },
+    { id: "cache:drop", summary: "Drop the cache." },
+  ] },
+} }));
+yield* write(join(plugin, "index.ts"), 'export const commands = new Map(["wipe", "prune", "purge", "clear", "drop"].map((key) => ["cache:" + key, async () => (await import("./commands.ts"))[key]]));');
+yield* write(join(plugin, "commands.ts"), [
+  'import { CommandConfirmation } from "@lando/sdk/services";',
+  'import { Effect, Schema } from "effect";',
+  'const base = { namespace: "cache", bootstrap: "app", resultSchema: Schema.String };',
+  'export const wipe = { ...base, id: "cache:wipe", run: () => Effect.succeed("wiped") };',
+  'export const prune = { ...base, id: "cache:prune",',
+  '  flags: { preview: { type: "boolean", description: "List stale entries without deleting them." } },',
+  '  run: Effect.fn("Cache.prune")(function* (input) {',
+  '    const stale = ["a1", "b2"];',
+  '    if (input.flags.preview === true) return "stale: " + stale.join(", ");',
+  '    const confirmation = yield* CommandConfirmation;',
+  '    yield* confirmation.require({ message: "Delete " + stale.length + " stale cache entries? The next build recreates them.", steps: stale.map((id) => "Delete cache entry " + id + ".") });',
+  '    return "pruned " + stale.length;',
+  '  }) };',
+  'export const purge = { ...base, id: "cache:purge", flags: { force: { type: "boolean", description: "Delete instead of reporting." } },',
+  '  run: (input) => Effect.succeed(input.flags.force === true ? "purged" : "would purge") };',
+  'export const clear = { ...base, id: "cache:clear", run: () => Effect.succeed("cleared") };',
+  'export const drop = { ...base, id: "cache:drop", destructive: true, run: () => Effect.succeed("dropped") };',
+].join("\n"));
+const lando = (args: string) => context.runCli("lando " + args + " --format=json").pipe(Effect.map((run) => ({ exitCode: run.exitCode, body: JSON.parse(run.stdout) })));
+
+const refusedWipe = yield* lando("cache:wipe");
+expect(refusedWipe.exitCode).toBe(1);
+expect(refusedWipe.body.error).toMatchObject({ _tag: "CommandConfirmationError", reason: "non-interactive", commandId: "cache:wipe", flag: "yes" });
+expect((yield* lando("cache:wipe --yes")).body).toMatchObject({ ok: true, result: "wiped" });
+expect((yield* lando("cache:wipe -y")).body).toMatchObject({ ok: true, result: "wiped" });
+
+expect((yield* lando("cache:prune --preview")).body).toMatchObject({ ok: true, result: "stale: a1, b2" });
+const refusedPrune = yield* lando("cache:prune");
+expect(refusedPrune.exitCode).toBe(1);
+expect(refusedPrune.body.error).toMatchObject({ _tag: "CommandConfirmationError", reason: "non-interactive", commandId: "cache:prune", flag: "yes", steps: ["Delete cache entry a1.", "Delete cache entry b2."] });
+expect((yield* lando("cache:prune --yes")).body).toMatchObject({ ok: true, result: "pruned 2" });
+
+expect((yield* lando("cache:purge")).body).toMatchObject({ ok: true, result: "would purge" });
+expect((yield* lando("cache:purge --force")).body).toMatchObject({ ok: true, result: "purged" });
+expect((yield* lando("cache:clear")).body).toMatchObject({ ok: true, result: "cleared" });
+
+const misplaced = yield* lando("cache:drop --yes");
+expect(misplaced.exitCode).toBe(1);
+expect(misplaced.body.error._tag).toBe("PluginDescriptorMismatchError");
+expect(misplaced.body.error.remediation).toContain('"destructive": true');
+
+const target = (id: string) => lando("help " + id).pipe(Effect.map((help) => help.body.result.target));
+expect(yield* target("cache:wipe")).toMatchObject({ destructive: true, confirmation: { asks: "always", flag: "yes" } });
+expect(yield* target("cache:prune")).toMatchObject({ destructive: true, confirmation: { asks: "when-needed", flag: "yes" } });
+expect(yield* target("cache:purge")).toMatchObject({ destructive: true, confirmation: { asks: "never", flag: "force" } });
+expect((yield* target("cache:clear")).destructive).toBe(false);
+expect((yield* target("cache:prune")).input.flags.map((flag: { name: string }) => flag.name)).toEqual(["preview", "yes"]);
+const help = yield* context.runCli("lando cache:prune --help");
+expect(help.stdout).toContain("Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.");`} />
     </Step>
   </Scenario>
   <Scenario id="command-run-output" render={false} reason="Check split secret masking in plain output and machine result envelopes">

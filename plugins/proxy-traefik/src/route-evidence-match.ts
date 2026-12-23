@@ -1,8 +1,14 @@
 import { isDeepStrictEqual } from "node:util";
 
-import type { AppRouteOwner, RoutePlan } from "@lando/sdk/schema";
+import { type AppRouteOwner, ROUTE_PRIORITY_HTTPS_UPGRADE, type RoutePlan } from "@lando/sdk/schema";
 import { Option, Schema } from "effect";
 
+import { ENTRYPOINTS } from "./entrypoints.ts";
+import {
+  HTTPS_UPGRADE_SERVICE,
+  httpsUpgradeMiddlewareName,
+  httpsUpgradeRouterName,
+} from "./https-upgrade.ts";
 import { routeBackendUrl, routeMiddlewareConfig } from "./route-provider-config.ts";
 import { routeNamespace, routeRule } from "./routing.ts";
 
@@ -83,15 +89,15 @@ export const matchesLiveRoute = (
     const router = Option.getOrUndefined(Schema.decodeUnknownOption(Router)(rawRouter));
     if (router === undefined) return undefined;
     const serviceName = `${namespace}${index}`;
-    const entryPoint = scheme === "https" ? "websecure" : "web";
+    const entryPoints = [...ENTRYPOINTS[scheme]];
     if (
       router.status !== "enabled" ||
       (router.error?.length ?? 0) !== 0 ||
       router.rule !== routeRule(route) ||
       router.priority !== route.priority ||
       reference(router.service) !== `${serviceName}@file` ||
-      !isDeepStrictEqual(router.entryPoints, [entryPoint]) ||
-      !isDeepStrictEqual(router.using, [entryPoint]) ||
+      !isDeepStrictEqual(router.entryPoints, entryPoints) ||
+      !isDeepStrictEqual(router.using, entryPoints) ||
       (scheme === "https") !== (router.tls !== undefined && router.tls !== null)
     )
       return false;
@@ -131,4 +137,48 @@ export const matchesLiveRoute = (
     });
   });
   return matches.includes(true) ? true : matches.includes(undefined) ? undefined : false;
+};
+
+export const matchesLiveUpgrade = (
+  snapshot: RouteSnapshot,
+  owner: AppRouteOwner,
+  requested: {
+    readonly route: RoutePlan;
+    readonly index: number;
+    readonly httpsPort: number;
+  },
+): boolean => {
+  const namespace = routeNamespace(owner);
+  const routerName = `${httpsUpgradeRouterName(namespace, requested.index)}@file`;
+  const rawRouter = snapshot.routers[routerName];
+  if (rawRouter === undefined) return false;
+  const router = Option.getOrUndefined(Schema.decodeUnknownOption(Router)(rawRouter));
+  if (router === undefined) return false;
+  const entryPoints = [...ENTRYPOINTS.http];
+  const middlewareName = `${httpsUpgradeMiddlewareName(namespace)}@file`;
+  if (
+    router.status !== "enabled" ||
+    (router.error?.length ?? 0) !== 0 ||
+    router.rule !== routeRule(requested.route) ||
+    router.priority !== ROUTE_PRIORITY_HTTPS_UPGRADE ||
+    router.service !== HTTPS_UPGRADE_SERVICE ||
+    !isDeepStrictEqual(router.entryPoints, entryPoints) ||
+    !isDeepStrictEqual(router.using, entryPoints) ||
+    router.tls !== undefined ||
+    !isDeepStrictEqual((router.middlewares ?? []).map(reference), [middlewareName])
+  ) {
+    return false;
+  }
+  const decoded = Option.getOrUndefined(
+    Schema.decodeUnknownOption(Middleware)(snapshot.middlewares?.[middlewareName]),
+  );
+  if (decoded === undefined) return false;
+  const { status, error, usedBy: _usedBy, ...config } = decoded;
+  return (
+    status === "enabled" &&
+    (error === undefined || isDeepStrictEqual(error, [])) &&
+    isDeepStrictEqual(config, {
+      redirectScheme: { scheme: "https", port: String(requested.httpsPort) },
+    })
+  );
 };

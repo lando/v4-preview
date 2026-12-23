@@ -5,6 +5,27 @@ import { type RenderContext, renderUiResult } from "../renderer-boundary";
 
 export const snapshotBytes = (bytes: number): string => ByteSize.format(ByteSize.bytes(bytes));
 
+/** What snapshots:gc --prune asks before it deletes the orphans in this report. */
+export const snapshotPruneQuestion = (report: SnapshotGcReport) => {
+  const images = (count: number, bytes: number) =>
+    `${count} orphaned snapshot image${count === 1 ? "" : "s"} (${snapshotBytes(bytes)})`;
+  const holding = report.providers.filter(({ orphans }) => orphans.length > 0);
+  const where = new Intl.ListFormat("en").format(holding.map(({ provider }) => provider));
+  return {
+    message: `Delete ${images(report.totalCount, report.totalBytes)} on ${where}? No saved snapshot uses ${
+      report.totalCount === 1 ? "it" : "them"
+    }, and this cannot be undone.`,
+    steps: holding.map(
+      ({ provider, orphans }) =>
+        `Delete ${images(
+          orphans.length,
+          orphans.reduce((sum, { sizeBytes }) => sum + sizeBytes, 0),
+        )} on ${provider}.`,
+    ),
+    alternative: "or drop --prune to list them without deleting",
+  };
+};
+
 const providerNotes = (report: SnapshotGcReport): string => {
   const named = (status: "unavailable" | "failed") =>
     report.providers.filter((provider) => provider.status === status).map((provider) => provider.provider);

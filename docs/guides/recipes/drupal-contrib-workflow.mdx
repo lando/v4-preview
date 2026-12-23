@@ -191,7 +191,7 @@ out core's test framework, so PHPUnit stops with
 | Site tooling | `lando drush`, `lando dr`, `lando composer`, and `lando drupal-contrib-sync`, working directory `/app` |
 | Extension tooling | `lando phpunit`, `lando phpcs`, `lando phpcbf`, and `lando phpstan`, working directory: wherever you run them |
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass
+Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pass
 `--answer=php=8.5`, `--answer=webserver=nginx`, `--answer=database=mysql:8.0`,
 `--answer=database=postgres:16`, or `--answer=database=postgres:18` when you
 want those instead. For Drupal 12, pass `--answer=php=8.5 --answer=drupal=12`,

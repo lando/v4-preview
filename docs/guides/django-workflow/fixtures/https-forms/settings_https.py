@@ -1,0 +1,5 @@
+
+import os
+
+ALLOWED_HOSTS = [os.environ["DJANGO_ALLOWED_HOSTS"]]
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")

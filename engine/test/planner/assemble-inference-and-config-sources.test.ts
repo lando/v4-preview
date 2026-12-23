@@ -8,6 +8,7 @@ import { AppPlanner } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 import * as cache from "../../src/cache/app-plan.ts";
+import * as AppCacheService from "../../src/cache/service.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import * as AppPlannerLayer from "../../src/services/planner.ts";
@@ -46,7 +47,9 @@ const planBoth = () => {
   return Effect.flatMap(AppPlanner, (planner) =>
     planTestLandofile(planner, landofile, TestRuntimeProvider.capabilities),
   ).pipe(
-    Effect.provide(AppPlannerLayer.layer.pipe(Layer.provide(pathsServiceLayer()))),
+    Effect.provide(
+      AppPlannerLayer.layer.pipe(Layer.provide(Layer.mergeAll(AppCacheService.layer, pathsServiceLayer()))),
+    ),
     Effect.provide(PluginRegistryLayer.layer),
     Effect.provide(BunFileSystem.layer),
   );

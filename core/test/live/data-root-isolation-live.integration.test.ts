@@ -298,7 +298,7 @@ describe.serial("two Lando data roots on one host", () => {
         expect(served.stdout).toBe(body);
 
         // And: start after poweroff relaunches the second runtime.
-        await lando(second, app, ["poweroff"], { timeout: 300_000 });
+        await lando(second, app, ["poweroff", "--yes"], { timeout: 300_000 });
         expect(isAlive(secondPause)).toBe(false);
         await lando(second, app, ["start"], { timeout: 300_000 });
 
@@ -364,7 +364,7 @@ describe.serial("two Lando data roots on one host", () => {
         passed = true;
       } finally {
         if (existsSync(second.data)) {
-          await spawnText([binary, "poweroff"], scratch, cliEnv(second), 300_000);
+          await spawnText([binary, "poweroff", "--yes"], scratch, cliEnv(second), 300_000);
           await spawnText([binary, "uninstall", "--yes", "--purge"], scratch, cliEnv(second), 300_000);
         }
         // A failed run can leave storage the purge never reached; keep that run's own error visible.
@@ -415,7 +415,7 @@ describe.serial("two Lando data roots on one host", () => {
           [`name: ${name}`, "services:", "  web:", "    type: nginx", "    webroot: public", ""].join("\n"),
         );
         await lando(relocated, app, ["start"], { timeout: 300_000 });
-        await lando(relocated, app, ["poweroff"], { timeout: 300_000 });
+        await lando(relocated, app, ["poweroff", "--yes"], { timeout: 300_000 });
 
         // When: its storage moves by a same-filesystem rename and is reached through a link,
         // and the app starts again against that relocated storage.
@@ -479,7 +479,7 @@ describe.serial("two Lando data roots on one host", () => {
         ).not.toBe("");
 
         // And: the remediation in the message restores a purgeable layout and purge succeeds.
-        await lando(relocated, scratch, ["poweroff"], { timeout: 300_000 });
+        await lando(relocated, scratch, ["poweroff", "--yes"], { timeout: 300_000 });
         await unlink(runtimeStorage);
         await rename(relocatedStorage, runtimeStorage);
         await lando(relocated, scratch, ["uninstall", "--yes", "--purge"], { timeout: 300_000 });
@@ -487,7 +487,9 @@ describe.serial("two Lando data roots on one host", () => {
         expect(existsSync(runtimeStorage)).toBe(false);
         expect(existsSync(first.data)).toBe(true);
       } finally {
-        await spawnText([binary, "poweroff"], scratch, cliEnv(relocated), 300_000).catch(() => undefined);
+        await spawnText([binary, "poweroff", "--yes"], scratch, cliEnv(relocated), 300_000).catch(
+          () => undefined,
+        );
         // Purge refuses the relocated layout, so restore it first when the test stopped mid-way.
         if (
           existsSync(relocatedStorage) &&

@@ -57,7 +57,7 @@ When Lando serves HTTP on 80 and HTTPS on 443, routed URLs omit the port. Lando 
 - The host or container engine denied permission. Lando tells you which one refused the preferred port. When [the macOS forwarder](#serve-ports-80-and-443-on-macos) can help, Lando warns that setup can install it.
 - Lando could not tell why. It reports only the ports it chose.
 
-Run `lando info` to see the bound URLs, such as `http://app.myapp.lndo.site:8080` and `https://app.myapp.lndo.site:8443`.
+Run `lando info` to see the bound URLs, such as `http://app.myapp.lndo.site:8080` and `https://app.myapp.lndo.site:8443`. The same URLs work from inside services on providers where public names resolve.
 
 If every port on the HTTP or HTTPS try list is unavailable, Lando fails with `RouterPortsExhausted` instead of disabling the router. The error lists the tried ports, per-port failure reasons, and any holder Lando can identify, including router containers belonging to another Lando data root (with that root's path and whether the directory is present, missing, or unknown), another Lando runtime process, a socket proxy unit, or a host service. In `--format=json`, read `error.holders` and `error.portReasons` directly. Stop the other data root's global services (`LANDO_USER_DATA_ROOT=<root> lando global:stop`), review orphaned containers whose data root is missing with `lando apps:gc` and remove them with `lando apps:gc --prune --approve <token>`, stop a conflicting host service, or configure free ports under `router:`.
 
@@ -197,6 +197,8 @@ Lando does not add DNS for your domain. Point `*.lndo.test` at `127.0.0.1` with 
 
 HTTP tries `80`, then `8080`, `8000`, `8888`, `8008`, `18080`, `28080`, `38080`. HTTPS tries `443`, then `8443`, `4443`, `4433`, `4444`, `444`, `18443`, `28443`, `38443`. Lando uses the first port it can serve for each protocol. An empty fallback array means preferred-only.
 
+HTTP and HTTPS must use different ports. HTTP cannot use `443` and HTTPS cannot use `80`, because inside app networks the router always serves plain HTTP on `80` and HTTPS on `443`. Lando refuses such a pair wherever you set it, and never picks one as a fallback.
+
 ```yaml
 name: proxy-host-ports
 primary: app
@@ -250,11 +252,11 @@ Changing the bind does not change route hostnames or DNS. Other devices still ne
 
 ## Reach public URLs from containers
 
-Traefik also answers inside Lando. It joins the network of every app Lando has started on its provider, stopped or running, and carries the exact route hostnames of all those apps there, so a service can call `https://web.myapp.lndo.site`, or another app's URL, and get the same routing and TLS as your browser. A stopped app's name gets Traefik's "route not found" page. Use the URL without the host port: inside the app network Traefik listens on 80 and 443. Wildcard routes, apps on another provider, and the default `lando` provider on Windows are left out. See [Call a public URL from a service](./service-dns.mdx#call-a-public-url-from-a-service) for the details, including the brief gap when an app's routes change or it is destroyed.
+Traefik also answers inside Lando. It joins the network of every app Lando has started on its provider, stopped or running, and carries the exact route hostnames of all those apps there, so a service can call `https://web.myapp.lndo.site`, or another app's URL, and get the same routing and TLS as your browser. A stopped app's name gets Traefik's "route not found" page. The URL works as `lando info` prints it, with or without the port. Wildcard routes, apps on another provider, and the default `lando` provider on Windows are left out. See [Call a public URL from a service](./service-dns.mdx#call-a-public-url-from-a-service) for the details, including the brief gap when an app's routes change or it is destroyed.
 
 ## Read an unmatched host
 
-If you see Lando's **404** proxy page, run `lando open` from the app directory on your host to open a published URL. If the app is stopped, run `lando start` first. Check `lando info` for the exact scheme, hostname, port, and path. For example, an HTTP request can miss a route that only serves HTTPS.
+If you see Lando's **404** proxy page, run `lando open` from the app directory on your host to open a published URL. If the app is stopped, run `lando start` first. Check `lando info` for the exact scheme, hostname, port, and path. For example, a route with a path prefix doesn't answer requests outside it.
 
 The page means the request reached the proxy but matched no route. It can't tell which app you meant or whether it's running. The proxy doesn't replace errors from your app. On a matched route, the default `static:nginx` web server returns **404** for a missing file and **403** for a directory without an index. See [Read missing paths and directories](../services/static.mdx#read-missing-paths-and-directories).
 
@@ -296,6 +298,17 @@ Lando starts the proxy. Do not launch Traefik yourself.
     <Step name="validate-localhost-without-writing">
       <Run command="lando config set proxy.defaultDomain localhost --dry-run --format=json" />
       <Verify command="lando config set proxy.defaultDomain localhost --dry-run --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="reject-invalid-router-port-pairs" render={false} reason="Verify incompatible HTTP and HTTPS router port pairs fail validation naming both keys">
+    <Step name="reject-http-on-443">
+      <Run command="lando config set router.httpPort 443 --dry-run --format=json" expectExit={1} />
+      <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "router\\.httpPort[\\s\\S]*router\\.httpsPort" }} />
+    </Step>
+    <Step name="reject-https-on-80">
+      <Run command="lando config set router.httpsPort 80 --dry-run --format=json" expectExit={1} />
+      <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "router\\.httpsPort[\\s\\S]*router\\.httpPort" }} />
     </Step>
   </Scenario>
 

@@ -12,6 +12,7 @@ import { type ApplyOptions, type BuiltPlan, EnvironmentValueResolver } from "@la
 import { Effect, Result } from "effect";
 import { applyActivation } from "../lifecycle/activation-apply.ts";
 import { settleOrdinaryFailure } from "../lifecycle/failure-compensation.ts";
+import { rejoinAppliedRouterAppNetworks } from "../lifecycle/router-networks.ts";
 import { prepareServiceCertificates } from "../lifecycle/service-certificates.ts";
 import { recheckProjectExposure } from "../project-approval/exposure.ts";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
@@ -165,6 +166,12 @@ export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(
               }),
               [...(apply.exclusive ?? []).filter((id) => names.has(id)), ...removalIds],
             );
+            yield* rejoinAppliedRouterAppNetworks({
+              provider: apply.provider,
+              plan: candidateRecordedPlan,
+              appliedServices: Object.values(builtPlan.services).map((service) => service.name),
+              changes: applied.services,
+            });
             for (const [name, change] of Object.entries(applied.services ?? {})) changes.set(name, change);
             credentials.push(...(applied.credentialChanges ?? []));
             for (const name of applied.credentialUnready ?? []) credentialUnready.add(name);

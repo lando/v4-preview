@@ -12,7 +12,6 @@ export const spec = {
   bootstrap: "app",
   flags: {
     service: { type: "string", description: "Source database service." },
-    yes: { type: "boolean", default: false, description: "Skip confirmation prompts." },
     label: { type: "string", description: "Optional snapshot label." },
     compression: {
       type: "string",

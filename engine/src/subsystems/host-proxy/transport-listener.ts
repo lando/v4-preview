@@ -130,14 +130,9 @@ export const listenHostProxyServer = Effect.fnUntraced(function* (
     HostProxySocketStaleError | HostProxyTransportUnavailableError
   >((resume) => {
     let settled = false;
-    const previousUmask = process.umask(0o177);
-    const restoreUmask = (): void => {
-      process.umask(previousUmask);
-    };
     const fail = (failure: HostProxySocketStaleError | HostProxyTransportUnavailableError): void => {
       if (settled) return;
       settled = true;
-      restoreUmask();
       resume(Effect.fail(failure));
     };
     server.once("error", (cause) => {
@@ -146,7 +141,6 @@ export const listenHostProxyServer = Effect.fnUntraced(function* (
     const completeListen = (): void => {
       if (settled) return;
       settled = true;
-      restoreUmask();
       const listenResult =
         paths.transport === "tcp-host-gateway"
           ? tcpListenResult(server, paths, options)

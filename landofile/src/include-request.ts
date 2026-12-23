@@ -28,12 +28,17 @@ export const acquireIncludeRequest = Effect.fnUntraced(
   ) {
     const entry = normalizeInclude(request.entry);
     const kind = classify(entry.source);
-    if (ctx.projectFiles !== undefined && kind !== "local")
+    if (ctx.projectFiles !== undefined && kind !== "local") {
+      if (ctx.onSkipNonLocalInclude !== undefined) {
+        ctx.onSkipNonLocalInclude();
+        return;
+      }
       return yield* includeError({
         message: "Template project context only reads includes within the destination.",
         source: entry.source,
         kind: "outside-root",
       });
+    }
     if (ctx.lockAvailable === false && (kind === "git" || kind === "npm")) return;
     const authorize = kind === "git" ? yield* AuthorizeProjectGitHostAccess : undefined;
     const approvalContext = yield* Effect.context<never>();

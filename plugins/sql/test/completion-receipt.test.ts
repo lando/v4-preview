@@ -29,7 +29,6 @@ for (const action of ["snapshot", "import", "reset", "restore"] as const) {
       const exit = await Effect.runPromiseExit(
         executeDbCommand(deps, {
           action,
-          yes: true,
           file: "dump.sql",
           ...(source === undefined ? {} : { snapshotId: source.id }),
         }),
@@ -73,7 +72,6 @@ for (const action of ["import", "reset", "restore"] as const) {
     const result = await Effect.runPromise(
       executeDbCommand(fixture.deps, {
         action,
-        yes: true,
         file: "dump.sql",
         ...(source === undefined ? {} : { snapshotId: source.id }),
       }),
@@ -96,7 +94,7 @@ test.each(["task.complete", "task.tree.complete"])(
     };
 
     // When the successful reset reaches completion publication.
-    const exit = await Effect.runPromiseExit(executeDbCommand(deps, { action: "reset", yes: true }));
+    const exit = await Effect.runPromiseExit(executeDbCommand(deps, { action: "reset" }));
 
     // Then cancellation is not converted into a mutation or notification error.
     if (!Exit.isFailure(exit)) throw new Error("expected interruption");
