@@ -1,10 +1,16 @@
 import { compiledValueError } from "@lando/landofile/compiled-sites";
 import type { LandofileProvenance } from "@lando/landofile/provenance";
+import { definesService } from "@lando/landofile/service";
 import { mapFailures } from "@lando/sdk/command-result";
 import { CapabilityError, LandofileValidationError, ServiceTypeCollisionError } from "@lando/sdk/errors";
 import type { ExpressionContext } from "@lando/sdk/expressions";
+import { valueOriginAt } from "@lando/sdk/landofile";
 import type { CompilationContext, LandofileShape, ServiceConfig } from "@lando/sdk/schema";
-import { ServiceConfig as ServiceConfigSchema, validationIssue } from "@lando/sdk/schema";
+import {
+  ServiceConfig as ServiceConfigSchema,
+  formatValidationIssuePath,
+  validationIssue,
+} from "@lando/sdk/schema";
 import type { FileSystem, PluginRegistry, ServiceTypeInput } from "@lando/sdk/services";
 import { type Context, Effect, Result, Schema } from "effect";
 import { isComposeBuild } from "../services/compose-build-artifact.ts";
@@ -54,6 +60,33 @@ export interface ServiceSeedInput {
   readonly mode?: "diagnostic";
 }
 
+const skippedServiceDefinition = (provenance: LandofileProvenance | undefined, name: string) => {
+  const skipped = provenance?.skippedServices?.filter(({ source }) => source.path.at(-1) === name);
+  if (!provenance || !skipped?.length) return undefined;
+  const path = ["services", name];
+  const source = valueOriginAt(provenance.origins, path).source;
+  const message = `Service ${name} has settings but no type, image or build. ${skipped
+    .map(
+      ({ source, when }) =>
+        `${formatValidationIssuePath(source.path.slice(0, 2))}, which defines it, is off (when: ${when}).`,
+    )
+    .join(" ")}`;
+  const remediation =
+    "Define the service unconditionally, or put these settings in a variant with the same condition in this file.";
+  return new LandofileValidationError({
+    file: source.file,
+    message,
+    remediation,
+    issues: [
+      {
+        ...validationIssue(path, message, remediation),
+        source,
+        related: skipped.map(({ source }) => ({ path, source })),
+      },
+    ],
+  });
+};
+
 export const resolveSeed = Effect.fnUntraced(function* (
   input: ServiceSeedInput,
   topLevelEnvFiles: Effect.Success<ReturnType<typeof loadTopLevelEnvFiles>>,
@@ -102,9 +135,13 @@ export const resolveSeed = Effect.fnUntraced(function* (
       if (error instanceof ServiceTypeCollisionError) return serviceTypeCollision(appRoot, name, error);
       // A registered type that fails to load is a plugin problem, not an unknown type.
       const baseId = serviceTypeId.split(":")[0];
-      return registeredServiceTypeIds.some((id) => id === serviceTypeId || id === baseId)
-        ? servicePlanError({ appRoot, serviceName: name, cause: error })
-        : unsupportedServiceType(appRoot, name, serviceTypeId, registeredServiceTypeIds);
+      if (registeredServiceTypeIds.some((id) => id === serviceTypeId || id === baseId))
+        return servicePlanError({ appRoot, serviceName: name, cause: error });
+      if (!definesService(scopedService)) {
+        const skipped = skippedServiceDefinition(input.provenance, name);
+        if (skipped) return skipped;
+      }
+      return unsupportedServiceType(appRoot, name, serviceTypeId, registeredServiceTypeIds);
     }),
   );
   // A version on a type that publishes no matrix names a sibling type that does not exist, so

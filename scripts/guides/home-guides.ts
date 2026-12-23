@@ -540,6 +540,15 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["landofile/src/template-render.ts"],
   },
   {
+    feature: "landofile-variants",
+    guide: "docs/guides/landofile/your-landofile.mdx",
+    sources: [
+      "landofile/src/variants.ts",
+      "sdk/src/landofile/variant-path.ts",
+      "engine/src/config-write/variant-target.ts",
+    ],
+  },
+  {
     feature: "library-app-handle",
     guide: "docs/guides/library/embedding-runtime.mdx",
     sources: ["engine/src/app/handle.ts"],

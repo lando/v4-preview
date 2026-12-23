@@ -41,6 +41,8 @@ export interface LandofileReferencedFile {
 }
 
 export interface LandofileProvenance {
+  /** Definitions unavailable to a partial service, without evaluating the skipped config. */
+  readonly skippedServices?: readonly { readonly source: AuthoredOrigin; readonly when: string | false }[];
   /** Entry path selected by the loader, independently of which layer owns a value. */
   readonly landofilePath?: string;
   readonly origins: ValueOrigins<AuthoredOrigin>;
@@ -126,8 +128,10 @@ export const combineProvenance = (
   origins: ValueOrigins<AuthoredOrigin>,
 ): LandofileProvenance => {
   const appRoot = [...parts].reverse().find((part) => part.appRoot !== undefined)?.appRoot;
+  const skippedServices = parts.flatMap((part) => part.skippedServices ?? []);
   return {
     origins,
+    ...(skippedServices.length === 0 ? {} : { skippedServices }),
     overlays: parts.flatMap((part) => part.overlays),
     documents: parts.flatMap((part) => part.documents),
     appRoot,

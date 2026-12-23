@@ -4,12 +4,14 @@ import { decideAuthoredValue, includeEntryPath } from "@lando/sdk/landofile/exec
 import { type ConfigLintViolation, LandofileAuthoringFragmentNative } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 import { analyzeComposeRejections } from "./compose/rejections.ts";
+import { authoredStrings } from "./lint-authored-literals.ts";
 import { literalShellParameterWarnings } from "./lint-literal-shell-parameter.ts";
 import { loadIssueFinding } from "./lint-load-findings.ts";
 import { attributeLintIssue } from "./lint-source.ts";
 import { pruneRejectedKeys, rejectionViolation, violationsFromSchema } from "./lint-violations.ts";
 import { refusesOnlyLoadHelpers } from "./load-expression.ts";
 import { refusedValueError } from "./load-expression-refusal.ts";
+import { acceptsImport, containsContextPath, templateExpression } from "./load-expression-shape.ts";
 import type { SourceDocument } from "./provenance.ts";
 import {
   UNSUPPORTED_REMEDIATION,
@@ -126,6 +128,55 @@ const expressionFinding = (
   return { ...finding, rule: finding.rule ?? "landofile.validation", severity: "error" };
 };
 
+// Selection can skip a whole subtree. Check admission without executing helpers,
+// even when an unrelated schema error prevented the tree-wide scope check.
+const variantExpressions = (source: SourceDocument): ConfigLintViolation[] => {
+  if (!isPlainRecord(source.document) || !Array.isArray(source.document.variants)) return [];
+  const issues: ConfigLintViolation[] = [];
+  for (const { path, value } of authoredStrings(source.document.variants, ["variants"])) {
+    if (path[2] !== "config" || !containsExpressionOpener(value)) continue;
+    const decision = decideAuthoredValue(value, path, {
+      filePath: source.file,
+      loads: true,
+      document: source.document,
+    });
+    if (decision._tag !== "Refused") continue;
+    const { refusal, parsed } = decision;
+    if (refusal.reason === "expression" && parsed && refusal.causes.every(refusesOnlyLoadHelpers)) {
+      const expression = templateExpression(parsed.template);
+      if (expression && !containsContextPath(expression)) {
+        if (expression.kind === "Call" && expression.callee === "import" && !acceptsImport(path))
+          issues.push({
+            path,
+            rule: "landofile.load",
+            severity: "error",
+            reason: "LandofileImportRefMisuseError",
+            message: "import() is not accepted here.",
+            suggestion: "Use load() for plain values or move import() under service security.ca.",
+          });
+        continue;
+      }
+    }
+    if (refusal.reason === "deferred-scope") {
+      issues.push({
+        path,
+        rule: "landofile.load",
+        reason: "NotImplementedError",
+        severity: "error",
+        message: refusal.message,
+        suggestion: refusal.suggestion,
+      });
+      continue;
+    }
+    const [issue] = refusedValueError({ sourcePath: source.file, layer: source.layer }, path, refusal).issues;
+    if (issue) {
+      const finding = loadIssueFinding(issue);
+      issues.push({ ...finding, rule: finding.rule ?? "landofile.validation", severity: "error" });
+    }
+  }
+  return issues;
+};
+
 export const fragmentIssues = (source: SourceDocument): readonly ConfigLintViolation[] => {
   const rejections = analyzeComposeRejections(source.document);
   const pruned = pruneRejectedKeys(source.document, rejections);
@@ -134,7 +185,9 @@ export const fragmentIssues = (source: SourceDocument): readonly ConfigLintViola
     errors: "all",
   });
   const unsupported = scanToolingForUnsupported(source.document);
+  const expressions = variantExpressions(source);
   const issues = [
+    ...expressions,
     ...rejections.map(rejectionViolation),
     ...(Result.isSuccess(decoded)
       ? []
@@ -142,6 +195,13 @@ export const fragmentIssues = (source: SourceDocument): readonly ConfigLintViola
           .filter(
             (issue) =>
               !unsupported.some(({ path }) => path.every((part, index) => part === issue.path[index])),
+          )
+          .filter(
+            (issue) =>
+              !expressions.some(
+                ({ path }) =>
+                  path.length === issue.path.length && path.every((part, i) => part === issue.path[i]),
+              ),
           )
           .flatMap((issue) => expressionFinding(issue, source) ?? [])),
     ...unsupported.map(refusalViolation),
