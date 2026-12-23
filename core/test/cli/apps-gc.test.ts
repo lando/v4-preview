@@ -170,10 +170,10 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
-  "the confirmation says shell history, app caches, and worker logs go, command cache found: %s",
+  "the confirmation names every folder record that goes, command cache found: %s",
   (appCaches) => {
     const found = { ...report, candidates: report.candidates.map((root) => ({ ...root, appCaches })) };
-    const deletes = /delete.*shell history, app caches, and worker logs/iu;
+    const deletes = /deletes shell history, app caches, worker logs, and any unfinished config update/iu;
     expect(appsGcConfirmation(found, {})).toMatch(deletes);
     expect(appsGcConfirmation(found, { providerId: ProviderId.make("lando") })).not.toMatch(deletes);
     expect(appsGcConfirmation({ ...found, candidates: [] }, {})).not.toMatch(deletes);

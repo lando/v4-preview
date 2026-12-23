@@ -13,7 +13,6 @@ import { errnoCode, isErrnoCode } from "@lando/sdk/errno";
 import { commandWarningEvent } from "@lando/sdk/events";
 import {
   AbsolutePath,
-  type AppRef,
   type OwnedResourcesCleanupResult,
   type ProviderId,
   appIdentityKey,
@@ -35,8 +34,8 @@ export type AppRecordRetirementScope =
       readonly roots: ReadonlyArray<string>;
       /** The only provider the teardown visited; another provider's private copies stay. */
       readonly copiesOf?: ProviderId;
-      /** Apps whose workers the teardown already stopped, or warned that it could not. */
-      readonly handledWorkers?: ReadonlyArray<Pick<AppRef, "id" | "root">>;
+      /** Run directories whose worker the teardown already warned it could not stop. */
+      readonly reportedRunDirectories?: ReadonlyArray<string>;
     }
   /** Lando owns this folder and deletes it right after its records. */
   | { readonly kind: "scratch"; readonly managedRoot: string }
@@ -145,9 +144,8 @@ const retireRunDirectories = Effect.fnUntraced(function* (
   paths: LandoPaths,
   root: string,
   { suffix, label }: (typeof RUN_DIRECTORY_KINDS)[number],
-  handledWorkers: ReadonlyArray<Pick<AppRef, "id" | "root">>,
+  reported: ReadonlyArray<string>,
 ) {
-  const reported = handledWorkers.map((app) => `${paths.hostProxyRunDir(app.id, app.root)}${suffix}`);
   const privateFileAccess = yield* PrivateFileAccessService;
   const entries = yield* matchingEntries(paths.hostProxyRunRoot, (entry) =>
     entry.endsWith(`-${appRootFingerprint(root)}${suffix}`),
@@ -184,7 +182,7 @@ const retireFolderRecords = Effect.fnUntraced(function* (
   paths: LandoPaths,
   root: string,
   ownerRecordsGone: boolean,
-  handledWorkers: ReadonlyArray<Pick<AppRef, "id" | "root">> = [],
+  reportedRunDirectories: ReadonlyArray<string> = [],
 ) {
   const suffix = `-${appRootFingerprint(root)}`;
   const results = [
@@ -195,7 +193,7 @@ const retireFolderRecords = Effect.fnUntraced(function* (
     ...(yield* retireManagedFiles(paths, root)),
   ];
   for (const kind of RUN_DIRECTORY_KINDS)
-    results.push(...(yield* retireRunDirectories(paths, root, kind, handledWorkers)));
+    results.push(...(yield* retireRunDirectories(paths, root, kind, reportedRunDirectories)));
   // Last, and only once nothing else is left: its command cache is how `apps:gc` finds a deleted app.
   if (ownerRecordsGone && !results.includes(false)) {
     const caches = dirname(paths.appCacheDir("app", root));
@@ -279,7 +277,12 @@ export const retireAppRecords = Effect.fn("AppRecords.retire")(function* (
         const rootGone = rootKey === ownerKey || (yield* retireOwnerRecords(paths, rootKey, scope.copiesOf));
         const outputGone = yield* buildOutputGone(paths, root);
         if (
-          yield* retireFolderRecords(paths, root, ownerGone && rootGone && outputGone, scope.handledWorkers)
+          yield* retireFolderRecords(
+            paths,
+            root,
+            ownerGone && rootGone && outputGone,
+            scope.reportedRunDirectories,
+          )
         )
           removed = true;
       }

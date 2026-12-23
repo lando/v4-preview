@@ -98,7 +98,9 @@ export const appsGcConfirmation = (report: AppsGcReport, options: DestroyAppOpti
     ...(candidates.length === 0 ? ["(none)"] : []),
     ...(candidates.length === 0 || options.providerId !== undefined
       ? []
-      : ["Also deletes shell history, app caches, and worker logs for these apps."]),
+      : [
+          "Also deletes shell history, app caches, worker logs, and any unfinished config update for these apps.",
+        ]),
     ...(report.orphanedDataRoots.length === 0
       ? []
       : [

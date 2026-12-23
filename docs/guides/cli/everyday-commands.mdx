@@ -225,9 +225,9 @@ The destroy summary tells you what happened to the built images, with lines like
 
 With `--format=json`, read `result.builtImages`. `removed` counts the images removed and `released` counts the ones kept for reuse. Each `inUse` entry has the image's `ref`, the `containers` that use it, and the runtime's `reason`.
 
-`destroy` keeps the app's `lando shell` history, app caches, and worker logs while its folder exists. Once you've deleted the folder, `lando destroy --root <path>` or `lando apps:gc --prune` removes them. With `--provider`, both commands keep them, because another provider may still run the app.
+`destroy` keeps the app's `lando shell` history, app caches, worker logs, and any unfinished config update while its folder exists. Once you've deleted the folder, `lando destroy --root <path>` or `lando apps:gc --prune` removes them. With `--provider`, both commands keep them, because another provider may still run the app.
 
-If Lando can't remove one of these files, the command still succeeds and prints a `LANDO_APP_RECORD_NOT_REMOVED` warning that names the path. Delete that path yourself.
+If Lando can't remove one of these files, the command still succeeds and prints a `LANDO_APP_RECORD_NOT_REMOVED` warning that names the path and what to do about it.
 
 Snapshots stay with plain `destroy` and `--volumes`. **`--purge` also deletes this folder's catalogued snapshots and their provider-stored data**, even when an earlier destroy left only ownership inventory. Selection uses the volume owner's canonical app root, not the app name, so another worktree's snapshots stay untouched. Native data is removed through the provider that recorded each snapshot; a failed deletion leaves its catalog entry available for retry.
 
@@ -256,13 +256,13 @@ includes completed start journals, but doesn't inventory snapshots. If a root
 or its ownership changes after confirmation, Lando keeps it for another review.
 
 Pruning retires recorded host workers and deletes the app's shell history, app
-caches, and worker logs. It keeps ownership records for retained volumes, and
-keeps the app's data identity unless you request `--volumes` and Lando can verify
-that no owned data volumes remain.
+caches, worker logs, and any unfinished config update. It keeps ownership records
+for retained volumes, and keeps the app's data identity unless you request
+`--volumes` and Lando can verify that no owned data volumes remain.
 
-With `--provider`, Lando keeps the shell history, app caches, worker logs, and
-data-identity records. It also skips roots whose only records are data
-identities, command caches, or workers that don't name the selected provider.
+With `--provider`, Lando keeps those files and the data-identity records. It also
+skips roots whose only records are data identities, command caches, or workers
+that don't name the selected provider.
 
 If the report says Lando cannot remove a provider's file-sync copies of a deleted
 app yet, run `lando apps:gc --prune` without `--volumes`. It removes everything

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { FilePermissionError, StateStoreError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, ProviderId, appIdentityKey, appliedPlanRecord } from "@lando/sdk/schema";
@@ -11,8 +11,12 @@ import {
   makeAppliedAppPlanFixture,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
+import { makeTestSourceStore, withTestSession } from "@lando/source-acquisition/testing";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as DiskStateStore from "@lando/state-store/service";
 import { Effect, Exit, Layer } from "effect";
+import { COMMAND_INDEX_SCHEMA_VERSION } from "../../src/cache/command-index.ts";
+import { appCommandCachePath, appToolingCompilationCachePath } from "../../src/cache/paths.ts";
 import { prepareAppsGc } from "../../src/operations/apps-gc.ts";
 import { destroyApp, destroyAppAtRoot } from "../../src/operations/destroy.ts";
 import { appDataIdentityBucketSpecForKey } from "../../src/planner/data-identity.ts";
@@ -178,6 +182,25 @@ describe("a destroyed app whose folder is gone leaves nothing that names it", ()
     expect(await tracesOf(f.paths, f.root)).toEqual([]);
   });
 
+  test("apps:gc finds a deleted app whose command cache another Lando version wrote", async () => {
+    const f = await fixture();
+    const { userCacheRoot } = f.paths.roots;
+    for (const cache of [
+      appCommandCachePath(userCacheRoot, "blog", f.root),
+      appToolingCompilationCachePath(userCacheRoot, f.root),
+    ]) {
+      const bytes = await Bun.file(cache).bytes();
+      new DataView(bytes.buffer, bytes.byteOffset).setBigUint64(4, COMMAND_INDEX_SCHEMA_VERSION - 1n, true);
+      await Bun.write(cache, bytes);
+    }
+    await rm(f.records.identity);
+    await rm(f.root, { recursive: true });
+
+    const { report } = await Effect.runPromise(prepareAppsGc().pipe(Effect.provide(f.layer)));
+
+    expect(report.candidates).toMatchObject([{ root: f.root, apps: ["blog"], appCaches: true }]);
+  });
+
   test("destroy --root through a symlinked parent removes records kept under either path", async () => {
     const f = await fixture();
     const linked = join(f.base, "link", "blog");
@@ -203,6 +226,22 @@ describe("records a destroy keeps", () => {
     await Effect.runPromise(destroyApp({ yes: true, volumes: true }, f.target).pipe(Effect.provide(f.layer)));
 
     expect(await exists(f.records)).toEqual(["commands", "history", "log", "managedFiles", "plan"]);
+  });
+
+  test("the include root record stays for meta:sources:gc, which checks for running commands first", async () => {
+    const f = await fixture({ applied: true });
+    const lockfile = join(f.root, ".lando.lock.yml");
+    const sources = await makeTestSourceStore({ root: join(f.paths.roots.userCacheRoot, "sources") });
+    await Effect.runPromise(withTestSession(sources.store, (session) => session.registerRoot(lockfile)));
+    await rm(f.root, { recursive: true });
+
+    await Effect.runPromise(
+      destroyAppAtRoot(f.root, { yes: true, volumes: true }).pipe(Effect.provide(f.layer)),
+    );
+
+    const [record, ...others] = await tracesOf(f.paths, f.root);
+    expect(others).toEqual([]);
+    expect(await Bun.file(record ?? "").text()).toContain(lockfile);
   });
 
   test("another app of the same name in a different folder loses nothing", async () => {
@@ -308,6 +347,36 @@ describe("a record that cannot be removed", () => {
       { root: f.root, outcome: "destroyed", reason: expect.stringContaining("kept app caches") },
     ]);
     expect(warnings(f)).toMatchObject([{ code: "LANDO_APP_RECORD_NOT_REMOVED", context: { path: shell } }]);
+  });
+
+  test("names a worker another command started after destroy stopped the app's workers", async () => {
+    const f = await fixture({ applied: true });
+    await rm(f.root, { recursive: true });
+    const directory = f.paths.agentRelayRunDir("ssh", "blog", f.root);
+    const started = join(directory, "worker.json");
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const access = yield* PrivateFileAccessService;
+        return yield* destroyAppAtRoot(f.root, { yes: true }).pipe(
+          Effect.provideService(PrivateFileAccessService, {
+            ...access,
+            verify: async (path, kind) => {
+              // Destroy stops the SSH relay first, then takes this lock to stop the host proxy.
+              if (basename(path).startsWith("host-proxy-worker-") && !(await Bun.file(started).exists()))
+                await Bun.write(started, "{}");
+              await access.verify(path, kind);
+            },
+          }),
+        );
+      }).pipe(Effect.provide(f.layer)),
+    );
+
+    expect(warnings(f)).toMatchObject([
+      { code: "LANDO_APP_RECORD_NOT_REMOVED", context: { path: directory } },
+    ]);
+    expect(await Bun.file(started).exists()).toBe(true);
+    expect(await exists(f.records)).toContain("commands");
   });
 
   test("keeps the app findable when it is a build transcript", async () => {

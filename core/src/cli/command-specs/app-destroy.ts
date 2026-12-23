@@ -58,7 +58,9 @@ const destroyConfirmation = (
   ];
   if (root !== undefined) lines.push("File-sync copies may be the only copy of your project files.");
   if (root !== undefined && provider === undefined)
-    lines.push("Lando also deletes the app's shell history, app caches, and worker logs.");
+    lines.push(
+      "Lando also deletes the app's shell history, app caches, worker logs, and any unfinished config update.",
+    );
   if (deletes.purgeSnapshots && provider !== undefined)
     lines.push("Purge includes this folder's snapshots on other providers.");
   if (deletes.volumes) {

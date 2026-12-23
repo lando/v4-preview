@@ -39,7 +39,7 @@ describe("lifecycle confirmation boundary", () => {
     {
       flags: { root: confirmationRoot },
       target: `the app left by ${confirmationRoot}`,
-      risk: /also deletes.*shell history, app caches, and worker logs/u,
+      risk: /also deletes.*shell history, app caches, worker logs, and any unfinished config update/u,
     },
   ])(
     "destroy confirmation names its target and the data at risk before engine access: $flags",

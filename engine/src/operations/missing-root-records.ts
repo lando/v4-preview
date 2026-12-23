@@ -5,7 +5,7 @@ import { AbsolutePath, AppId, ProviderId, appIdentityKey, normalizeAppSlug } fro
 import { FileSystem, PathsService, StateStore } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Option, Result } from "effect";
-import { decodeAppCommandIndex } from "../cache/command-index.ts";
+import { readAppCommandIndexSource } from "../cache/command-index.ts";
 import { appDataIdentityBucketSpecForKey } from "../planner/data-identity.ts";
 import { isOwnerOnlyRecordFile, readDetachedWorkerRecord } from "../subsystems/detached-worker/state-file.ts";
 import { readWorkerRecordStateAt } from "../subsystems/host-proxy/worker-state-file.ts";
@@ -280,7 +280,7 @@ export const enumerateRootRecords = Effect.fn("MissingRootRecords.enumerate")(fu
 
 /**
  * App roots named by a command cache, which any command run in an app folder writes and a destroy
- * keeps with that folder. A cache is regenerable, so an unreadable one is skipped, not reported.
+ * keeps with that folder. A damaged cache is skipped, not reported.
  */
 export const enumerateCommandCaches = Effect.fnUntraced(function* () {
   const paths = yield* PathsService;
@@ -291,7 +291,7 @@ export const enumerateCommandCaches = Effect.fnUntraced(function* () {
     const payload = yield* Effect.tryPromise(() =>
       Bun.file(join(directory, entry, "commands.bin")).bytes(),
     ).pipe(
-      Effect.map(decodeAppCommandIndex),
+      Effect.map(readAppCommandIndexSource),
       Effect.catch(() => Effect.succeed(null)),
     );
     if (payload === null) continue;

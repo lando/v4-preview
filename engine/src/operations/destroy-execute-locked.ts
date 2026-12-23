@@ -87,9 +87,10 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
       inUse: [...new Map(cleanups.flatMap(({ inUse }) => inUse).map((image) => [image.ref, image])).values()],
     })),
   );
+  const reportedRunDirectories: string[] = [];
   const recordScope: AppRecordRetirementScope =
     scopedProvider === undefined
-      ? { kind: "app", roots: plan.recordRoots, handledWorkers: destroyWorkerOwners(plan) }
+      ? { kind: "app", roots: plan.recordRoots, reportedRunDirectories }
       : { kind: "provider", providerId: scopedProvider };
   const evidence = plan.evidence;
   const ownsUserData = plan.refs.length === 0 || plan.refs.some((ref) => ref.kind === "user");
@@ -337,7 +338,8 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
           retireTarget.pipe(
             Effect.tap((retired) =>
               Effect.sync(() => {
-                changed ||= retired;
+                changed ||= retired.changed;
+                reportedRunDirectories.push(...retired.reportedRunDirectories);
               }),
             ),
             Effect.asVoid,
@@ -380,7 +382,8 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
         hasProvider ? additionalWorkers : workerOwners,
         hasProvider && targetWorkers.length > 0 ? undefined : tree,
       );
-      changed ||= workersRetired;
+      changed ||= workersRetired.changed;
+      reportedRunDirectories.push(...workersRetired.reportedRunDirectories);
       const skipped = [...skippedByResource.values()];
       // The volume receipt counts removals, not proof that no owned volumes remain.
       if (ownsUserData) {
