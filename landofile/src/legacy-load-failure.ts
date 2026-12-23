@@ -18,11 +18,14 @@ export const isDuplicateKeyFailure = (error: LandofileParseError | LandofileVali
   error._tag === "LandofileParseError" && error.duplicateKey !== undefined;
 
 export const inspectLegacyFailure = Effect.fnUntraced(function* (file: string, content: string) {
-  const { parseLegacyLandofile, legacyLandofileSignals } = yield* Effect.promise(
+  const { parseLegacyLandofile, legacyLandofileSignals, isMarkedLando4 } = yield* Effect.promise(
     () => import("@lando/sdk/landofile"),
   );
   const parsed = yield* parseLegacyLandofile({ mode: "legacy", file, content }).pipe(Effect.option);
-  return Option.map(parsed, (document) => legacyLandofileSignals(document, "native-failure"));
+  // A file that says it is Lando 4 has an error in it, and conversion would refuse it.
+  return Option.filter(parsed, (document) => !isMarkedLando4(content, document.value)).pipe(
+    Option.map((document) => legacyLandofileSignals(document, "native-failure")),
+  );
 });
 
 export const dialectMixError = (appRoot: string, canonicalFile: string, conflictingLayer: string) => {
@@ -32,7 +35,7 @@ export const dialectMixError = (appRoot: string, canonicalFile: string, conflict
     canonicalFile,
     conflictingLayer,
     message: `Lando 3 layer ${layer} conflicts with v4 canonical Landofile ${canonicalFile}.`,
-    remediation: `Run \`lando app:config:translate --from lando3 --file ${layer} --write\`.`,
+    remediation: "Run `lando app:config:translate --from lando3 --write`.",
   });
 };
 

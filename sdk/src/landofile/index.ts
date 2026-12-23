@@ -13,7 +13,11 @@ export {
 } from "../schema/landofile-directive-codec.ts";
 export type { LandofileDecodedOverlay, LandofileOverlayInput } from "../schema/landofile-overlay.ts";
 export type { ImportRefValue as ImportRef } from "../schema/landofile-reference.ts";
-export { decodeLandofileAuthoringLayer } from "./authoring-layer-decode.ts";
+export {
+  decodeLandofileAuthoringLayer,
+  isMarkedLando4,
+  readLandofileFragment,
+} from "./authoring-layer-decode.ts";
 export { type SplitCommand, splitComposeCommand } from "./compose-command.ts";
 export {
   type ComposeDisposition,

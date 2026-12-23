@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LandofileParseError, ManagedFileTransactionError } from "@lando/sdk/errors";
+import { LANDOFILE_EDITOR_SCHEMA_URL } from "@lando/sdk/schema";
 import { LandofileService, StateStore } from "@lando/sdk/services";
 import { Cause, Effect, Layer, Result } from "effect";
 import { legacyLoadFailure } from "../src/legacy-load-failure.ts";
@@ -118,7 +119,7 @@ test.each(["base", "dist", "upstream", "local", "user"])(
       appRoot: root,
       canonicalFile,
       conflictingLayer: join(root, filename),
-      remediation: `Run \`lando app:config:translate --from lando3 --file ${filename} --write\`.`,
+      remediation: "Run `lando app:config:translate --from lando3 --write`.",
     });
   },
 );
@@ -194,6 +195,24 @@ test.each([
   const result = await Effect.runPromise(Effect.result(load()));
 
   expect(Result.isFailure(result) && result.failure._tag).toBe(tag);
+});
+
+test.each([
+  [
+    "the header Lando writes",
+    `# yaml-language-server: $schema=${LANDOFILE_EDITOR_SCHEMA_URL}\nname: native\n`,
+  ],
+  ["a recipe id", "name: native\nrecipe:\n  id: lamp\n"],
+])("keeps the native error of a Lando 4 file with %s", async (_name, marked) => {
+  const broken = `${marked}services:\n  web:\n    overrides: {}\n`;
+  await writeFile(join(root, ".lando.yml"), broken);
+  const canonical = await Effect.runPromise(Effect.result(load()));
+  expect(Result.isFailure(canonical) && canonical.failure._tag).toBe("LandofileValidationError");
+
+  await writeFile(join(root, ".lando.yml"), "name: native\n");
+  await writeFile(join(root, ".lando.local.yml"), broken);
+  const local = await Effect.runPromise(Effect.result(load()));
+  expect(Result.isFailure(local) && local.failure._tag).toBe("LandofileValidationError");
 });
 
 test("loads v4 catalog types even when a legacy recipe filename exists", async () => {

@@ -27,7 +27,7 @@ test("round-trips mixed-dialect context through its public schema", () => {
     canonicalFile: "/app/.lando.yml",
     conflictingLayer: "/app/.lando.local.yml",
     message: "mixed",
-    remediation: "Run `lando4 app:config:translate --from lando3 --file .lando.local.yml --write`.",
+    remediation: "Run `lando4 app:config:translate --from lando3 --write`.",
   });
   // When
   const result = Schema.decodeUnknownSync(LandofileDialectMixError)(
