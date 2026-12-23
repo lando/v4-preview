@@ -30,8 +30,7 @@ lando info
 Composer 2. The first `lando start` downloads WordPress and its bundled themes
 into the volume, skipping bundled plugins. It installs your checkout's Composer
 dependencies before activation. This can take a few minutes. `lando info` shows
-the HTTPS site URL. HTTP requests redirect to HTTPS; set `scheme: both` on the
-route to serve plain HTTP too.
+the HTTPS site URL. HTTP requests redirect to HTTPS.
 
 Check that WordPress activated the checkout:
 

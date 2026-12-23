@@ -116,6 +116,24 @@ Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests re
     </Step>
   </Scenario>
 
+  <Scenario id="public-urls" layer="e2e" timeout={600000} render={false} reason="Regression for #4034: FastAPI builds redirects and links from the public HTTPS URL">
+    <Step name="serve">
+      <UseFixture name="public-urls" />
+      <Run command="lando init . --recipe fastapi --name=fastapi-public-urls --yes" />
+      <Run command="lando pip install 'fastapi>=0.115' 'uvicorn>=0.30'" />
+      <Run command="lando start --format=json" />
+      <Run command="lando exec web -- sh -c 'nohup uvicorn app.main:app >/tmp/uvicorn.log 2>&1 &'" />
+    </Step>
+    <Step name="follow-public-urls">
+      <Run command="lando info --service web --format=json" capture={{ name: "siteUrl", json: "services.0.url" }} />
+      <Verify command="lando exec web -- python check_public_urls.py {{capture:siteUrl}}" />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
   <Scenario id="venv-and-env" render={false} reason="Validates bare uvicorn with the recipe environment and credential-scope env snippets">
     <Step name="env-config">
       <UseFixture name="venv-and-env" />
