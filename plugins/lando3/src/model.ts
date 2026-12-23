@@ -140,15 +140,30 @@ const Mount = open({
   instructions: optional(Schema.Union([TextOrList, Schema.Array(Bag)])),
 });
 const Mounts = Schema.Array(Schema.Union([Text, Mount]));
+const ImageContextEntry = open({
+  source: optional(Text),
+  src: optional(Text),
+  target: optional(Text),
+  destination: optional(Text),
+  dest: optional(Text),
+  owner: optional(Port),
+  user: optional(Port),
+  group: optional(Port),
+  permissions: optional(Port),
+  perms: optional(Port),
+  instructions: optional(Schema.Union([TextOrList, Schema.Array(Bag)])),
+});
 export const Lando3Image = open({
   imagefile: optional(Text),
   dockerfile: optional(Text),
   tag: optional(Text),
   buildx: optional(Schema.Boolean),
   buildkit: optional(Schema.Boolean),
-  ssh: optional(Schema.Union([Toggle, Strings])),
-  args: optional(Environment),
-  context: optional(Mounts),
+  ssh: optional(Schema.Union([Toggle, Strings, Bag])),
+  args: optional(Schema.Union([Environment, Text])),
+  context: optional(
+    Schema.Union([Schema.Array(Schema.Union([Text, ImageContextEntry])), Text, ImageContextEntry]),
+  ),
   groups: optional(Schema.Array(Bag)),
   steps: optional(
     Schema.Array(

@@ -59,7 +59,7 @@ describe("API-4 service lowering", () => {
     expect(result.patch.command).toBe(command);
     expect(result.diagnostics).toEqual([]);
   });
-  test.each([true, "agent", ["~/.ssh/deploy_key"]])(
+  test.each([true, { agent: true }, { agent: false, keys: ["~/.ssh/deploy_key"] }])(
     "blocks image ssh %j and names git sources and build.app",
     (ssh) => {
       const result = lowerApi4Service({ image: { ssh } }, ctx);
@@ -70,23 +70,31 @@ describe("API-4 service lowering", () => {
       expect(result.blocked).toBe(true);
     },
   );
-  test("accepts image ssh false without a diagnostic", () => {
-    const result = lowerApi4Service({ image: { ssh: false } }, ctx);
+  test.each([false, { agent: false, keys: [] }])("accepts disabled image SSH %j", (ssh) => {
+    const result = lowerApi4Service({ image: { ssh } }, ctx);
     expect(result.diagnostics).toEqual([]);
     expect(result.blocked).toBeUndefined();
   });
   test.each(["https://example.test/repo", "git@example.test:repo"])(
-    "blocks remote context %s and drops local context once",
+    "blocks remote context %s but can translate the neighboring local COPY",
     (remote) => {
       const result = lowerApi4Service(
-        { image: { context: [{ source: remote }, { src: "./local", destination: "/src" }] } },
+        {
+          image: {
+            imagefile: "alpine",
+            context: [{ source: remote }, { src: "./local", destination: "/src" }],
+          },
+        },
         ctx,
       );
       expect(paths(result, "unsupported")).toEqual([path("image", "context", 0)]);
       expect(result.diagnostics.find(({ kind }) => kind === "unsupported")?.remediation).toMatch(
         /sources:[\s\S]*not a drop-in replacement/u,
       );
-      expect(paths(result, "dropped")).toEqual([path("image", "context", 1)]);
+      expect(result.patch.build).toEqual({
+        context: ".",
+        dockerfile_inline: 'FROM alpine\nCOPY ["local","/src"]',
+      });
       expect(result.blocked).toBe(true);
     },
   );
@@ -95,23 +103,21 @@ describe("API-4 service lowering", () => {
       { image: { tag: "test", buildx: false, buildkit: true, groups: [{}, {}], steps: [{}, {}] } },
       ctx,
     );
-    expect(paths(result, "dropped")).toEqual([
-      path("image", "tag"),
-      path("image", "buildx"),
+    expect(paths(result, "dropped").sort()).toEqual([
       path("image", "buildkit"),
-      path("image", "groups", 0),
-      path("image", "groups", 1),
-      path("image", "steps", 0),
-      path("image", "steps", 1),
+      path("image", "buildx"),
+      path("image", "groups"),
+      path("image", "tag"),
     ]);
-    expect(result.diagnostics).toHaveLength(7);
+    expect(paths(result, "unsupported")).toEqual([path("image", "steps")]);
+    expect(result.diagnostics).toHaveLength(5);
   });
-  test("rewrites inline Dockerfiles when imagefile is supplied", () => {
-    const result = lowerApi4Service({ image: { imagefile: "FROM alpine", args: ["A=x=y"] } }, ctx);
+  test("rewrites inline Dockerfiles and carries Lando 3's parsed build arguments", () => {
+    const result = lowerApi4Service({ image: { imagefile: "FROM alpine", args: [" A = x=y"] } }, ctx);
     expect(result.patch.build).toEqual({
       context: ".",
       dockerfile_inline: "FROM alpine",
-      args: { A: "x=y" },
+      args: { A: "x" },
     });
     expect(paths(result, "rewritten")).toEqual([path("image", "imagefile")]);
     expect(() => Schema.decodeUnknownSync(ServiceConfig)(result.patch)).not.toThrow();
@@ -163,16 +169,20 @@ describe("API-4 service lowering", () => {
           { source: "./src", target: "/dst", contents: "literal", owner: "nginx", permissions: "775" },
         ],
         storage: [{ type: "image", destination: "/run", owner: "mysql", permissions: 777 }],
-        image: { context: [{ source: "./src", destination: "/dst", owner: "nginx", permissions: "775" }] },
+        image: {
+          imagefile: "alpine",
+          context: [{ source: "./src", destination: "/dst", owner: "nginx", permissions: "775" }],
+        },
       },
       ctx,
     );
     expect(result.patch.mounts).toEqual([{ source: "./src", target: "/dst" }]);
     expect(result.patch.storage).toBeUndefined();
+    expect(result.patch.build).toEqual({
+      context: ".",
+      dockerfile_inline: 'FROM alpine\nCOPY --chown=nginx --chmod=775 ["src","/dst"]',
+    });
     expect(paths(result, "dropped")).toEqual([
-      path("image", "context", 0, "owner"),
-      path("image", "context", 0, "permissions"),
-      path("image", "context", 0),
       path("mounts", 0, "owner"),
       path("mounts", 0, "permissions"),
       path("mounts", 0, "contents"),

@@ -1,6 +1,5 @@
-import { encodeExpressionLiteral } from "@lando/sdk/expressions";
 import { isLegacyTagged } from "@lando/sdk/landofile";
-import { type ConfigTranslateDiagnostic, isValidImageReference } from "@lando/sdk/schema";
+import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
 import { serviceCursor } from "./claims.ts";
 import { splitStringArgv } from "./compose-command.ts";
 import { lowerComposeFields } from "./compose-fields.ts";
@@ -8,6 +7,7 @@ import type { Lando3Path } from "./contract.ts";
 import { lowerAssignments } from "./environment.ts";
 import { withoutHostIpVariable } from "./host-reachability.ts";
 import { lowerApi4Certs } from "./lower-api4-certs.ts";
+import { lowerApi4Image } from "./lower-api4-image.ts";
 import { lowerApi4Mounts } from "./lower-api4-mounts.ts";
 import { lowerHealthcheck } from "./lower-healthcheck.ts";
 import { lowerL337 } from "./lower-l337.ts";
@@ -22,19 +22,10 @@ import {
   droppedMoreHttpPorts,
   rejectedComposeKey,
   rewrittenServiceKey,
-  unsupportedBuildSsh,
-  unsupportedRemoteContext,
   unsupportedServiceKey,
 } from "./service-diagnostics.ts";
 
 const entries = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
-
-const looksLikeDockerfilePath = (value: string): boolean =>
-  value.startsWith("./") ||
-  value.startsWith("../") ||
-  value.startsWith("/") ||
-  /(?:^|\/)Dockerfile(?:\.[^/]+)?$/u.test(value) ||
-  (!isValidImageReference(value) && /(?:^|\/)[^/]+\.dockerfile$/iu.test(value));
 
 /** Pure API-4 authoring translation; sibling lowerers own hooks and Compose overrides. */
 export const lowerApi4Service = (
@@ -56,11 +47,6 @@ export const lowerApi4Service = (
         "Review the generated service and configure the equivalent behavior manually.",
       ),
     );
-  };
-  const dropOwned = (item: Record<string, unknown>, relative: Lando3Path): void => {
-    for (const key of ["owner", "permissions", "user", "group", "contents", "content"] as const) {
-      if (item[key] !== undefined) drop([...relative, key]);
-    }
   };
   const rewrite = (relative: Lando3Path): void => {
     diagnostics.push(
@@ -84,66 +70,10 @@ export const lowerApi4Service = (
       }),
     );
   };
-  const remoteContext = (relative: Lando3Path): void => {
-    cursor.acceptNoOp(relative);
-    diagnostics.push(unsupportedRemoteContext({ ctx, relative }));
-    blocked = true;
-  };
-  const image = service.image;
-  cursor.take(["image"]);
-  if (typeof image === "string") {
-    const trimmed = image.trim();
-    if (trimmed.includes("\n") || /^from\s+/iu.test(trimmed)) {
-      patch.build = { context: ".", dockerfile_inline: encodeExpressionLiteral(image) };
-      rewrite(["image"]);
-    } else if (looksLikeDockerfilePath(trimmed)) {
-      patch.build = { context: ".", dockerfile: encodeExpressionLiteral(image) };
-      rewrite(["image"]);
-    } else {
-      patch.image = image;
-    }
-  } else if (hasPlainObjectPrototype(image) && !isLegacyTagged(image)) {
-    const build: Record<string, unknown> = { context: "." };
-    for (const [key, target] of [
-      ["imagefile", "dockerfile_inline"],
-      ["dockerfile", "dockerfile"],
-    ] as const) {
-      if (typeof image[key] === "string") {
-        cursor.take(["image", key]);
-        // Dockerfile text and paths are data: `${NAME}` there is a build argument, kept exactly.
-        build[target] = encodeExpressionLiteral(image[key]);
-        rewrite(["image", key]);
-      }
-    }
-    if (image.args !== undefined) {
-      const args = lowerAssignments(
-        image.args,
-        { ctx: { ...ctx, cursor }, relative: ["image", "args"] },
-        "build-args",
-      );
-      diagnostics.push(...args.diagnostics);
-      build.args = Object.fromEntries(args.entries.map(({ name, value }) => [name, value]));
-    }
-    if (Object.keys(build).length > 1) patch.build = build;
-    cursor.acceptNoOp(["image", "ssh"]);
-    if (image.ssh) {
-      diagnostics.push(unsupportedBuildSsh({ ctx, relative: ["image", "ssh"] }));
-      blocked = true;
-    }
-    for (const key of ["context", "groups", "steps"]) cursor.take(["image", key]);
-    entries(image.context).forEach((item, index) => {
-      if (hasPlainObjectPrototype(item)) dropOwned(item, ["image", "context", index]);
-      const source = hasPlainObjectPrototype(item) ? (item.source ?? item.src) : item;
-      if (typeof source === "string" && (source.includes("://") || source.startsWith("git@")))
-        remoteContext(["image", "context", index]);
-      else drop(["image", "context", index]);
-    });
-    for (const key of ["tag", "buildx", "buildkit"]) if (image[key] !== undefined) drop(["image", key]);
-    for (const key of ["groups", "steps"])
-      entries(image[key]).forEach((_, index) => {
-        drop(["image", key, index]);
-      });
-  }
+  const image = lowerApi4Image(service.image, { ...ctx, cursor });
+  Object.assign(patch, image.patch);
+  diagnostics.push(...image.diagnostics);
+  blocked ||= image.blocked === true;
   for (const key of ["command", "entrypoint"]) {
     const value = service[key];
     cursor.mapTo([key]);

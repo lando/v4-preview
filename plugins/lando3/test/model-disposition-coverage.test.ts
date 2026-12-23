@@ -31,6 +31,15 @@ const fields = (ast: SchemaAST.AST, path: readonly string[] = []): readonly (rea
 test("has an inventory row for every recognized model leaf", () => {
   // Given the complete schema AST, including every service union branch and nested command maps.
   const namedPath = (path: readonly string[]): readonly string[] => {
+    // A single image context object and an item in its list form share one rule.
+    if (
+      path[0] === "services" &&
+      path[2] === "image" &&
+      path[3] === "context" &&
+      path[4] !== undefined &&
+      path[4] !== "*"
+    )
+      return namedPath([...path.slice(0, 4), "*", ...path.slice(4)]);
     const lastNamed = path.findLastIndex((key) => key !== "*");
     // Event step maps have dynamic service keys, whose value may be argv.
     // Keep the step and its target, not each individual argument.

@@ -394,13 +394,19 @@
         {
           "sourceId": "core/examples/healthcheck/.lando.yml",
           "kind": "unsupported",
+          "keyPath": ["services", "nginx2", "image", "steps"],
+          "message": "Lando 3 generated Dockerfile instructions with group weights and users; conversion does not reproduce that order and execution context."
+        },
+        {
+          "sourceId": "core/examples/healthcheck/.lando.yml",
+          "kind": "unsupported",
           "keyPath": ["services", "nginx3", "healthcheck"],
           "message": "Tagged healthchecks cannot be converted; referenced files are never read during conversion."
         }
       ]
     },
     "category": "unsupported-diagnostics",
-    "reason": "The authored tagged healthcheck cannot be converted without reading a referenced file; the service is blocked rather than emitted with empty readiness."
+    "reason": "One service uses legacy image steps that need explicit Dockerfile instructions; another uses a tagged healthcheck that conversion cannot read."
   },
   {
     "fixture": "core/examples/info",
@@ -438,14 +444,50 @@
         {
           "sourceId": "core/examples/l337/.lando.yml",
           "kind": "unsupported",
+          "keyPath": ["services", "context-1", "image", "context", 5, "instructions"],
+          "message": "Custom image context instructions refer to Lando 3's staged file paths and cannot be translated safely."
+        },
+        {
+          "sourceId": "core/examples/l337/.lando.yml",
+          "kind": "unsupported",
+          "keyPath": ["services", "context-1", "image", "context", 6, "instructions"],
+          "message": "Custom image context instructions refer to Lando 3's staged file paths and cannot be translated safely."
+        },
+        {
+          "sourceId": "core/examples/l337/.lando.yml",
+          "kind": "unsupported",
           "keyPath": ["services", "context-1", "image", "context", 11],
-          "message": "The build source cannot be converted safely: Lando 4 does not fetch remote build contexts."
+          "message": "Lando 3 downloaded this image context entry with ADD; conversion does not fetch remote build inputs."
         },
         {
           "sourceId": "core/examples/l337/.lando.yml",
           "kind": "unsupported",
           "keyPath": ["services", "context-1", "image", "context", 12],
-          "message": "The build source cannot be converted safely: Lando 4 does not fetch remote build contexts."
+          "message": "Lando 3 downloaded this image context entry with ADD; conversion does not fetch remote build inputs."
+        },
+        {
+          "sourceId": "core/examples/l337/.lando.yml",
+          "kind": "unsupported",
+          "keyPath": ["services", "groups-1", "image", "context", 5, "instructions"],
+          "message": "Custom image context instructions refer to Lando 3's staged file paths and cannot be translated safely."
+        },
+        {
+          "sourceId": "core/examples/l337/.lando.yml",
+          "kind": "unsupported",
+          "keyPath": ["services", "groups-1", "image", "context", 6, "instructions"],
+          "message": "Custom image context instructions refer to Lando 3's staged file paths and cannot be translated safely."
+        },
+        {
+          "sourceId": "core/examples/l337/.lando.yml",
+          "kind": "unsupported",
+          "keyPath": ["services", "groups-1", "image", "steps"],
+          "message": "Lando 3 generated Dockerfile instructions with group weights and users; conversion does not reproduce that order and execution context."
+        },
+        {
+          "sourceId": "core/examples/l337/.lando.yml",
+          "kind": "unsupported",
+          "keyPath": ["services", "steps-1", "image", "steps"],
+          "message": "Lando 3 generated Dockerfile instructions with group weights and users; conversion does not reproduce that order and execution context."
         }
       ]
     },

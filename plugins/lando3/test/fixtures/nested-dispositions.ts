@@ -8,7 +8,7 @@ const output = (yaml: string, outputPath: readonly string[], value: unknown): Go
 const diagnostic = (
   yaml: string,
   keyPath: readonly (string | number)[],
-  kind: "dropped" | "needs-review" = "dropped",
+  kind: "dropped" | "needs-review" | "unsupported" = "dropped",
 ): Golden => ({
   name: `nested ${kind} ${keyPath.join(".")}`,
   yaml,
@@ -103,7 +103,7 @@ export const nestedDispositions: readonly DispositionEntry[] = [
   ...rows(
     ["services", "*", "image"],
     ["dockerfile"],
-    "lower-api4",
+    "lower-api4-image",
     output(service("image: {dockerfile: Dockerfile}"), ["services", "s", "build"], {
       context: ".",
       dockerfile: "Dockerfile",
@@ -111,23 +111,39 @@ export const nestedDispositions: readonly DispositionEntry[] = [
   ),
   ...rows(
     ["services", "*", "image", "context", "*"],
-    mountFields,
-    "lower-api4",
-    diagnostic(service(`image: {context: [${mount}]}`), ["services", "s", "image", "context", 0]),
-    "drop",
+    ["source", "src", "target", "destination", "dest", "perms", "group"],
+    "lower-api4-image-context",
+    output(
+      service(
+        "image: {imagefile: alpine, context: [{source: ./a, src: ./b, target: /file, destination: /unused, dest: /other, user: guest, group: staff, perms: '755'}]}",
+      ),
+      ["services", "s", "build", "dockerfile_inline"],
+      'FROM alpine\nCOPY --chown=guest:staff --chmod=755 ["a","/file"]',
+    ),
+  ),
+  ...rows(
+    ["services", "*", "image", "context", "*"],
+    ["instructions"],
+    "lower-api4-image-context",
+    diagnostic(
+      service("image: {imagefile: alpine, context: [{source: ./a, target: /file, instructions: RUN true}]}"),
+      ["services", "s", "image", "context", 0, "instructions"],
+      "unsupported",
+    ),
+    "unsupported",
   ),
   ...rows(
     ["services", "*", "image", "steps", "*"],
     ["instructions", "group", "weight", "user"],
-    "lower-api4",
-    diagnostic(service("image: {steps: [{instructions: echo ok, group: build, weight: 1, user: root}]}"), [
-      "services",
-      "s",
-      "image",
-      "steps",
-      0,
-    ]),
-    "drop",
+    "lower-api4-image",
+    diagnostic(
+      service(
+        "image: {imagefile: alpine, steps: [{instructions: RUN echo ok, group: build, weight: 1, user: root}]}",
+      ),
+      ["services", "s", "image", "steps"],
+      "unsupported",
+    ),
+    "unsupported",
   ),
   ...["mounts", "mount", "storage", "persistent-storage", "appMount", "appmount", "app-mount"].flatMap(
     (key) => {

@@ -113,9 +113,10 @@ export const rejectedComposeKey = (
 export const unsupportedRemoteContext = (args: ServiceLocation): ConfigTranslateDiagnostic =>
   unsupportedServiceKey({
     ...args,
-    message: "The build source cannot be converted safely: Lando 4 does not fetch remote build contexts.",
+    message:
+      "Lando 3 downloaded this image context entry with ADD; conversion does not fetch remote build inputs.",
     remediation:
-      "Use a local build source inside the app root, or add an image and configure the build by hand. If the image build needs a git repository, Lando can fetch it on your host and copy its files into the image: add it to the sources: list of a build.artifact step (git: git@github.com:acme/tool.git, path: /opt/tool). That copies a repository to an image directory; it is not a drop-in replacement for a remote Dockerfile build context.",
+      "Save the file inside the project and COPY it from a local path. For a Git repository, build.artifact sources: can acquire it, but that is not a drop-in replacement for a remote ADD.",
   });
 
 export const unsupportedBuildSsh = (args: ServiceLocation): ConfigTranslateDiagnostic =>
