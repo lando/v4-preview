@@ -194,7 +194,7 @@ events:
               };
               const leaf =
                 step.command === undefined
-                  ? { ...base, kind: "task" as const, task: String(step.task) }
+                  ? { ...base, kind: "task" as const, task: String(step.task), vars: {} }
                   : {
                       ...base,
                       kind: "command" as const,
