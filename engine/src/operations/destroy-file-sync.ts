@@ -8,6 +8,7 @@ import {
   planFileSyncDisposal,
 } from "@lando/sdk/schema";
 import {
+  type EventService,
   FileSyncEngine,
   type FileSyncEngineShape,
   type FileSyncError,
@@ -18,6 +19,7 @@ import {
 import { Effect, Option } from "effect";
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
 import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { acceleratedStartStopError, pendingStartDisposal } from "./accelerated-start-disposal.ts";
 import { recordedStartCommand } from "./accelerated-start-record.ts";
 import { recordedSessionInventory } from "./accelerated-start-resume.ts";
@@ -33,8 +35,11 @@ type DestroyFileSync = {
   readonly quiesceRetained: Effect.Effect<void, FileSyncStopError | ProviderError>;
   readonly dispose: Effect.Effect<FileSyncQuiesceResult, FileSyncError | ProviderError>;
   readonly complete: Effect.Effect<void, FileSyncStopError>;
-  /** Drops the engine's completion receipt; only a retry of an unfinished destroy needs it. */
-  readonly forget: Effect.Effect<void, FileSyncStopError>;
+  /**
+   * Drops the engine's completion receipt, which only a retry of an unfinished teardown needs; a
+   * failure is a warning.
+   */
+  readonly forget: Effect.Effect<void, never, EventService>;
 };
 
 export const prepareDestroyFileSync = Effect.fn("AppOperation.prepareDestroyFileSync")(function* (
@@ -211,6 +216,17 @@ export const prepareDestroyFileSync = Effect.fn("AppOperation.prepareDestroyFile
     quiesceRetained: quiesceRetainedWriters,
     dispose,
     complete: retained?.clear ?? Effect.void,
-    forget: lifecycle?.forgetDisposal?.(app) ?? Effect.void,
+    forget: (lifecycle?.forgetDisposal?.(app) ?? Effect.void).pipe(
+      Effect.catch(({ message, remediation }) =>
+        publishCommandWarnings([
+          {
+            code: "LANDO_APP_RECORD_NOT_REMOVED",
+            message: `Unable to remove the file-sync record of ${plan.root}: ${message}`,
+            remediation,
+            context: { path: plan.root },
+          },
+        ]),
+      ),
+    ),
   };
 });

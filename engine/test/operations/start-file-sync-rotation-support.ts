@@ -125,6 +125,8 @@ export const rotationHarness = Effect.fnUntraced(function* (
     readonly missingSession?: boolean;
     readonly fresh?: boolean;
     readonly unknownApplied?: boolean;
+    /** The provider removes the old app but leaves one of its containers in place. */
+    readonly leavesContainer?: boolean;
     /** When set, the injected FileSyncEngine id (defaults to mutagen / applied). */
     readonly injectedEngineId?: string;
     /** Optional second engine used only when desired.engineId differs from applied. */
@@ -211,6 +213,7 @@ export const rotationHarness = Effect.fnUntraced(function* (
           yield* trip("complete");
           yield* disposal.apply("completeDisposal");
         }),
+      forgetDisposal: () => disposal.apply("forgetDisposal"),
     },
     createSession: (spec) =>
       Effect.gen(function* () {
@@ -277,7 +280,18 @@ export const rotationHarness = Effect.fnUntraced(function* (
         yield* trip("retire");
         applied = undefined;
         yield* trip("retire-after");
-        return { kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } };
+        return {
+          kind: "removed" as const,
+          containers: [],
+          volumesRemoved: { data: 0, cache: 0 },
+          ...(options.leavesContainer === true
+            ? {
+                skipped: [
+                  { appId: previous.id, kind: "container" as const, resource: "web", reason: "not owned" },
+                ],
+              }
+            : {}),
+        };
       }),
     prepareFileSyncTargets: (plan: AppPlanBase) =>
       Effect.gen(function* () {

@@ -24,7 +24,6 @@ import { routeOwnerFromPlan } from "../lifecycle/route-owner.ts";
 import { TeardownProvider } from "../providers/app-placement.ts";
 import { BuildOwner } from "../services/build-owner.ts";
 import { removeAppBuildOutput } from "../services/build-transcript-cleanup.ts";
-import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { clearAppDataIdentityWhenComplete } from "./data-identity-clear.ts";
 import { publishDestroyCompletion } from "./destroy-events.ts";
 import { prepareDestroyFileSync } from "./destroy-file-sync.ts";
@@ -404,19 +403,7 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
           recordScope,
         );
         changed ||= recordsRemoved;
-        if (fileSync !== undefined)
-          yield* fileSync.forget.pipe(
-            Effect.catch(({ message, remediation }) =>
-              publishCommandWarnings([
-                {
-                  code: "LANDO_APP_RECORD_NOT_REMOVED",
-                  message: `Unable to remove the file-sync record of ${plan.root}: ${message}`,
-                  remediation,
-                  context: { path: plan.root },
-                },
-              ]),
-            ),
-          );
+        if (fileSync !== undefined) yield* fileSync.forget;
       }
       return withShutdownObservations(
         withContainerReceipts(
