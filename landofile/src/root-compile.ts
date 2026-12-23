@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
-import { LandofileLoadFailure, LandofileParseError } from "@lando/sdk/errors";
+import { LandofileParseError } from "@lando/sdk/errors";
 import { containsExpressionOpener } from "@lando/sdk/expressions";
 import { isLandofileOverride, isPlainRecord } from "@lando/sdk/landofile";
 import {
@@ -10,40 +10,28 @@ import {
   deriveAuthoringAst,
 } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
+import { checkCanonicalLandofile } from "./canonical-check.ts";
 import { captureCompilationContext } from "./compilation.ts";
 import { rejectComposeKeys } from "./compose/rejections.ts";
 import { withoutIncludeConditions } from "./include-condition-shape.ts";
 import type { ProjectIncludeReader } from "./include-context.ts";
 import { type IncludeResolutionSession, createIncludeResolutionSession } from "./include-session.ts";
 import { type PresentLandofileLayer, landofileLayerPaths, presentLandofileLayers } from "./layers.ts";
-import { prepareIncludeAcquisition } from "./load-acquisition.ts";
 import { loadContext, withConsistentRootRead } from "./load-context.ts";
 import { DEFAULT_LANDOFILE_LOAD_POLICY } from "./load-expression-file.ts";
 import { finishLoadStage } from "./load-failures.ts";
 import { composePreparedLayers } from "./pipeline/compose.ts";
-import { finalizeLandofile } from "./pipeline/finalize.ts";
-import { type DialectLoadContext, classifyLoadFailure } from "./pipeline/legacy.ts";
+import { classifyLoadFailure } from "./pipeline/legacy.ts";
 import { materializeLandofileLayer, mergeRecipeLayers } from "./pipeline/materialize.ts";
 import type { LandofileEvaluationInputs, LandofileRuntimeInputs } from "./ports.ts";
-import type { SourceDocument } from "./provenance.ts";
 import type { LandofileReplacement } from "./replacement.ts";
-import { prepareLandofileContent, prepareLandofileSource, prepareLandofileValue } from "./source.ts";
+import { composeRootSources, prepareRootSources, sourceDocument } from "./root-sources.ts";
+import { prepareLandofileContent, prepareLandofileSource } from "./source.ts";
 import { detectTemplateDirective } from "./template-render.ts";
 import { rejectUnsupportedToolingFeatures } from "./tooling-unsupported.ts";
 import { validationErrorFromCause } from "./validation.ts";
 
 export { loadAuthoredDocuments } from "./authored-documents.ts";
-
-const sourceDocument = (
-  source: Effect.Success<ReturnType<typeof prepareLandofileSource>>,
-): SourceDocument => ({
-  file: source.file,
-  form: source.form,
-  content: source.content,
-  digest: source.digest,
-  layer: source.context.layer,
-  document: source.value,
-});
 
 const acquireRootSources = Effect.fn("Landofile.acquireSources")(function* (
   appRoot: string,
@@ -92,6 +80,7 @@ const acquireRootSources = Effect.fn("Landofile.acquireSources")(function* (
           classifyLoadFailure(error, {
             appRoot,
             documents: sources.map(({ source }) => sourceDocument(source)),
+            checkCanonicalLandofile,
             runtime,
             inputs,
           }),
@@ -160,39 +149,6 @@ export const inspectLandofileRootLayers = Effect.fn("Landofile.inspectLayers")(f
     inputs === undefined ? { readOnly: true } : { ...inputs, readOnly: true },
     () => acquireRootSources(appRoot, inputs),
   );
-});
-
-export const prepareRootSources = Effect.fn("Landofile.prepareSources")(function* ({
-  runtime,
-  sources,
-}: Effect.Success<ReturnType<typeof acquireRootSources>>) {
-  const prepared = yield* Effect.forEach(sources, ({ source, layer }) =>
-    prepareLandofileValue(source).pipe(
-      Effect.map(({ value }) => [
-        {
-          layer,
-          landofile:
-            runtime.recorder === undefined
-              ? value
-              : prepareIncludeAcquisition(value, {
-                  recorder: runtime.recorder,
-                  source: { file: layer.filePath, layer: layer.layer, path: [] },
-                }),
-        },
-      ]),
-      Effect.catch((error) => {
-        if (!Schema.is(LandofileLoadFailure)(error)) return Effect.fail(error);
-        runtime.recorder?.record(error, { kind: "missing-content" });
-        return Effect.succeed([]);
-      }),
-    ),
-  );
-  return {
-    runtime,
-    sources,
-    prepared: prepared.flat(),
-    rootDocuments: sources.map(({ source }) => sourceDocument(source)),
-  };
 });
 
 export const prepareLandofileRootLayers = Effect.fn("Landofile.prepareLayers")(function* (
@@ -314,6 +270,7 @@ export const validatePreparedAuthoringLayers = Effect.fnUntraced(function* (
       classifyLoadFailure(error, {
         appRoot: root.runtime.appRoot,
         documents: root.rootDocuments,
+        checkCanonicalLandofile,
         runtime: root.runtime,
       }),
     ),
@@ -335,65 +292,6 @@ export const evaluateLandofileRootLayers = Effect.fn("Landofile.evaluateLayers")
   );
   return yield* composeRootSources(acquired, evaluation);
 });
-
-const composeRootSources = Effect.fnUntraced(function* (
-  acquired: Effect.Success<ReturnType<typeof acquireRootSources>>,
-  evaluation: Parameters<typeof composePreparedLayers>[2],
-) {
-  const prepared = yield* prepareRootSources(acquired);
-  const { document: merged, scope } = yield* composePreparedLayers(
-    prepared.prepared,
-    prepared.runtime,
-    evaluation,
-  );
-  return { ...prepared, merged, scope, session: evaluation.session, documents: merged.provenance.documents };
-});
-
-/** Recompile just the retained canonical source, with fresh diagnostics and no pin publication. */
-export const checkCanonicalLandofile = (context: DialectLoadContext) =>
-  Effect.gen(function* () {
-    const { appRoot, documents, inputs } = context;
-    const position = landofileLayerPaths(appRoot).find(({ layer }) => layer === "canonical");
-    if (position === undefined) return yield* Effect.die("Missing canonical Landofile layer position.");
-    const retained = documents.find(
-      ({ file, include }) =>
-        include === undefined && (file === position.yamlPath || file === position.typescriptPath),
-    );
-    const file = retained?.file ?? position.yamlPath;
-    const fresh = yield* loadContext(
-      appRoot,
-      context.runtime?.compilationContext?.env ?? inputs?.templates?.context?.env,
-    );
-    const runtime = {
-      ...fresh,
-      ...(context.runtime === undefined
-        ? {}
-        : {
-            policy: context.runtime.policy,
-            ...(context.runtime.contained === undefined ? {} : { contained: context.runtime.contained }),
-          }),
-    };
-    const layer = { ...position, filePath: file };
-    const sourceContext = { ...runtime, layer: layer.layer };
-    const source =
-      retained === undefined
-        ? yield* prepareLandofileSource(file, sourceContext)
-        : { ...retained, value: retained.document, context: sourceContext };
-    const session = yield* createIncludeResolutionSession({ appRoot, ...inputs, readOnly: true });
-    const { merged, scope } = yield* composeRootSources(
-      { runtime, sources: [{ source, layer }], layers: [layer] },
-      { session, inputs },
-    );
-    const compiled = yield* finalizeLandofile(file, merged, {
-      appRoot,
-      scope,
-      recorder: runtime.recorder,
-      pendingSites: runtime.pendingSites,
-      loadPolicy: runtime.policy,
-      logger: runtime.logger,
-    });
-    return { file, namesRecipe: compiled.document.recipe !== undefined };
-  }).pipe(Effect.result, Effect.scoped);
 
 /** Inspect ownership before candidate validation, using the exact bytes held by the editor. */
 export const inspectReplacementSources = Effect.fn("Landofile.inspectReplacementSources")(function* (

@@ -14,6 +14,7 @@ import {
   authoredProbeTargetError,
 } from "@lando/sdk/schema";
 import { Effect, Result, type Scope } from "effect";
+import { checkCanonicalLandofile } from "./canonical-check.ts";
 import { createIncludeResolutionSession } from "./include-session.ts";
 import type { PresentLandofileLayer } from "./layers.ts";
 import { type LandofileLintDiagnostic, overlapsUnavailable } from "./lint-diagnostic.ts";
@@ -53,7 +54,8 @@ import { classifyLoadFailure } from "./pipeline/legacy.ts";
 import type { LandofileRuntimeInputs, TemplateEngineInputs } from "./ports.ts";
 import type { AuthoredDocument, SourceDocument } from "./provenance.ts";
 import type { LandofileReplacement } from "./replacement.ts";
-import { inspectLandofileCandidate, inspectLandofileRootLayers, prepareRootSources } from "./root-compile.ts";
+import { inspectLandofileCandidate, inspectLandofileRootLayers } from "./root-compile.ts";
+import { prepareRootSources } from "./root-sources.ts";
 import { findDiscoveredLandofilePath } from "./service.ts";
 import { pathsOverlap, probeTargetIsBlocked } from "./validation-path.ts";
 
@@ -176,6 +178,7 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
     const dialect = {
       appRoot: dirname(file),
       documents: rootDocuments,
+      checkCanonicalLandofile,
       runtime: acquired.runtime,
       inputs: layerInputs,
     };

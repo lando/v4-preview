@@ -1,5 +1,6 @@
 import { dirname } from "node:path";
 import { Effect } from "effect";
+import { checkCanonicalLandofile } from "./canonical-check.ts";
 import { createIncludeResolutionSession, publishIncludeProposals } from "./include-session.ts";
 import { LANDOFILE_LAYER_POSITIONS, type PresentLandofileLayer } from "./layers.ts";
 import { type LandofileLoadContext, withConsistentRootRead } from "./load-context.ts";
@@ -41,6 +42,7 @@ export const compileLandofileFile = Effect.fn("Landofile.loadPreparedFile")(func
   );
   const dialect = {
     appRoot,
+    checkCanonicalLandofile,
     inputs,
     runtime: source.context,
     documents: [

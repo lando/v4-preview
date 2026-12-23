@@ -1,4 +1,5 @@
 import { Effect } from "effect";
+import { checkCanonicalLandofile } from "./canonical-check.ts";
 import { createIncludeResolutionSession, publishIncludeProposals } from "./include-session.ts";
 import { finalizeLandofile } from "./pipeline/finalize.ts";
 import type { LandofileFinalizeOverrides } from "./pipeline/finalize-overrides.ts";
@@ -17,7 +18,7 @@ const finalizeLandofileRootLayers = Effect.fnUntraced(function* (
 ) {
   const { merged, runtime } = evaluated;
   const appRoot = runtime.appRoot;
-  const dialect = { appRoot, runtime, documents: evaluated.rootDocuments, inputs };
+  const dialect = { appRoot, runtime, documents: evaluated.rootDocuments, inputs, checkCanonicalLandofile };
   const landofile = yield* finalizeLandofile(canonicalPath, merged, {
     scope: evaluated.scope,
     appRoot,

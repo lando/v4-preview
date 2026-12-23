@@ -6,6 +6,7 @@ import type {
   LandofileValidationError,
 } from "@lando/sdk/errors";
 import { Effect, Option, Result } from "effect";
+import type { CanonicalCheckInput, checkCanonicalLandofile } from "../canonical-check.ts";
 import { landofileLayerPaths } from "../layers.ts";
 import {
   dialectMixError,
@@ -13,16 +14,10 @@ import {
   isDuplicateKeyFailure,
   legacyLoadFailure,
 } from "../legacy-load-failure.ts";
-import type { LandofileLoadContext } from "../load-context.ts";
-import type { LandofileEvaluationInputs } from "../ports.ts";
-import type { SourceDocument } from "../provenance.ts";
 import { readFileContent } from "../source.ts";
 
-export interface DialectLoadContext {
-  readonly appRoot: string;
-  readonly documents: readonly SourceDocument[];
-  readonly inputs?: Partial<LandofileEvaluationInputs> | undefined;
-  readonly runtime?: Omit<LandofileLoadContext, "layer"> | undefined;
+export interface DialectLoadContext extends CanonicalCheckInput {
+  readonly checkCanonicalLandofile: typeof checkCanonicalLandofile;
 }
 
 export const classifyLoadFailure = Effect.fnUntraced(function* (
@@ -45,8 +40,7 @@ export const classifyLoadFailure = Effect.fnUntraced(function* (
   if (Option.isNone(inspected)) return yield* Effect.fail(error);
   const { signals, hasConfig } = inspected.value;
   if (signals.length === 0 && !hasConfig) return yield* Effect.fail(error);
-  const { checkCanonicalLandofile } = yield* Effect.promise(() => import("../root-compile.ts"));
-  const canonical = yield* checkCanonicalLandofile(context);
+  const canonical = yield* context.checkCanonicalLandofile(context);
   if (Result.isFailure(canonical)) {
     const failure = canonical.failure;
     if (failure._tag === "Lando3LandofileDetected") return yield* Effect.fail(failure);
