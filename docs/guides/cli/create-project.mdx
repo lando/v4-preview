@@ -475,6 +475,20 @@ When `choicesFrom` produces `null`, a `select` question takes any text instead o
 
 In a fragment or a merge's `set`, a key that renders to an empty string drops its whole entry. With the question above, `'{{ answers.service }}':` under `services` adds nothing when the answer is empty.
 
+A service often needs a config file. Put it under the template's `files/` directory and mount it from the project, with a path that starts at the project folder:
+
+```yaml nolint
+lando:
+  fragment:
+    services:
+      cache:
+        image: redis:7
+        mounts:
+          - ./config/redis.conf:/usr/local/etc/redis/redis.conf:ro
+```
+
+A fragment can mount any file or folder inside the project. Lando refuses a source that is outside it, also through a link, or that depends on your environment, such as `{{ env.DATA }}`.
+
 For a complete example, see the bundled `redis` template in [`templates/redis`](../../../templates/redis).
 
 ### Know what Lando changes
@@ -484,7 +498,7 @@ For a complete example, see the bundled `redis` template in [`templates/redis`](
 - **A fragment** is written to `.lando/<name>.yml`, and Lando appends one line under `includes:` in `.lando.yml`.
 - **A recipe** the template names is skipped, with a message, when the project already has a Landofile. In a project without one, the recipe creates it. A template with only a fragment gets a minimal `.lando.yml` with your folder's name.
 
-A template can't change or trigger a task that your project runs on your host, and it can't write a file that your Landofile already loads. Lando refuses those plans.
+A template can't change what your project runs on your host or run anything there itself, whether in a task, in an event step or through a Lando command. It also can't write a file that your Landofile already loads. Lando refuses those plans and names the task or event.
 
 ### When Lando leaves your Landofile alone
 
@@ -492,6 +506,7 @@ Lando edits `.lando.yml` only when it can check the result without running your 
 
 - the root is `.lando.ts`, or uses a `template:` directive
 - part of your configuration can't be read offline, for example a Git include, and the fragment does more than add container services
+- one of your `variants:` doesn't apply right now and sets tasks, tooling defaults or events that could affect the fragment
 
 The command then prints the line to add, such as `Add "- .lando/checks.yml" under includes: in .lando.yml to load this fragment.` In JSON, that fragment has `included: false`.
 
@@ -529,7 +544,7 @@ lando:
 
 From the directory containing the starter, preview the recipe, then create the project. Lando writes the selected recipe files and adds the template fragment to the new Landofile.
 
-If a local template fragment declares host exposure, preview and create stop before writing anything. The terminal shows the relevant configuration locations without their values. Remove the exposure from the template before applying it.
+If the template gives containers access to your host, such as a mount from outside the project, preview and create stop before writing anything. The terminal shows where in the configuration, without the values. Remove those entries from the template before applying it. A fragment can't use `variants:` either: decide what to write with an expression instead.
 
   <Scenario id="recipe-backed-api" render>
     <Step name="preview-recipe">
