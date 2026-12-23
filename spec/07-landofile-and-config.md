@@ -121,7 +121,7 @@ Structured values support `get(value, path, default?)`, which returns the defaul
 
 Paths resolve from the containing Landofile or fragment, recipe, or mount-template directory. They MUST remain under the app root after traversal and symlink resolution. Absolute or escaping paths fail with `LandofileLoadOutsideRootError`; explicit global relaxation is logged on every use. Reads are eager, bounded, and included by content identity in the `app-plan` cache key; limit violations fail with `LandofileLoadLimitError`.
 
-The canonical loader and emitter support native `!override` and `!reset` merge directives; other YAML tags remain unsupported. Source-preserving legacy parsing exists only for explicit translation, is bounded, rejects duplicate keys, and MUST NOT weaken or become reachable from normal canonical loading.
+The canonical loader and emitter support native `!override` and `!reset` merge directives; other YAML tags remain unsupported. Source-preserving legacy parsing exists only for explicit translation, is bounded, rejects duplicate explicit keys while allowing repeated bare `<<` merge keys, and MUST NOT weaken or become reachable from normal canonical loading. It MUST read values as the js-yaml release Lando 3 ships does, including scalar and key typing, except that timestamps keep their authored text. A construct it does not support MUST fail with a source-located `LandofileParseError` rather than be guessed at.
 
 ### 7.3.1 Configuration expressions
 

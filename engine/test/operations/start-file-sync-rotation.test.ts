@@ -6,12 +6,14 @@ import {
   PortablePath,
   ServiceName,
   SnapshotId,
+  type SnapshotInfo,
   appliedPlanRecord,
   planAppIdentity,
+  planDataId,
 } from "@lando/sdk/schema";
 import { DataMover, type FileSyncEngineShape, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { TestFileSyncEngine, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { Cause, Effect, Exit, Layer } from "effect";
+import { Cause, DateTime, Effect, Exit, Layer } from "effect";
 import {
   beginOrResumeAcceleratedStart,
   readJournal,
@@ -30,6 +32,7 @@ import {
   targetFor,
   withEngineId,
 } from "./start-file-sync-rotation-support.ts";
+import { harnessCapabilities } from "./start-progress-topology-support.ts";
 
 const tmpfsTarget = PortablePath.make("/app/tmp");
 
@@ -185,7 +188,10 @@ test("completed disposal with old applied record finishes retirement without res
   expect(harness.calls).toEqual(["retire", "init", "prepare", "create:web", "create:worker", "apply"]);
 });
 
-test("failed removal after committed rotation keeps the database stopped and retains its upgrade snapshot", async () => {
+test.each([
+  ["while removing the database container", "retire"],
+  ["after the database container was removed and before a replacement is recorded", "retire-after"],
+] as const)("a failure %s leaves a listed, verified restore point", async (_when, failAt) => {
   const name = ServiceName.make("web");
   const originalService = oldPlan.services[name];
   const desiredService = changedPlan.services[name];
@@ -202,13 +208,13 @@ test("failed removal after committed rotation keeps the database stopped and ret
   const volume = databaseVolume(previous);
   const original = databaseRuntime(previous, name);
   const id = SnapshotId.make("rotation-backup");
-  const snapshots = new Set<SnapshotId>();
+  const snapshots = new Map<SnapshotId, SnapshotInfo>();
   const runtime: { status: "running" | "exited" } = { status: "running" };
   const harness = await Effect.runPromise(
     rotationHarness({
       previous,
       desired,
-      failAt: "retire",
+      failAt,
       inspect: () => Effect.sync(() => ({ ...original, status: runtime.status })),
       exec: () => Effect.succeed({ exitCode: 0, stdout: "+10.11.19-MariaDB\n\0", stderr: "" }),
       observeBoundVolume: () => Effect.succeed(volume),
@@ -219,7 +225,10 @@ test("failed removal after committed rotation keeps the database stopped and ret
             : { nativeName: ref.store, coordinationKey: ref.store },
         ),
       providerOverrides: {
-        run: () => Effect.succeed({ exitCode: 0, stdout: "+10.11.19-MariaDB\n\0", stderr: "" }),
+        capabilities: { ...harnessCapabilities, artifactPull: true },
+        pullArtifact: ({ ref }) =>
+          Effect.succeed({ ref, providerId: desired.provider, digest: ref.slice(ref.indexOf("@") + 1) }),
+        run: () => Effect.succeed({ exitCode: 0, stdout: "populated\0+10.11.19-MariaDB\n\0", stderr: "" }),
         suspend: () =>
           Effect.sync(() => {
             runtime.status = "exited";
@@ -231,11 +240,19 @@ test("failed removal after committed rotation keeps the database stopped and ret
       },
       dataMoverLayer: Layer.succeed(DataMover, {
         ...emptySnapshots,
-        snapshot: (store, _options, onCommit) =>
+        snapshot: (store, options, onCommit) =>
           Effect.sync(() => {
             if (runtime.status !== "exited") throw new Error("Captured while the database was running");
             const handle = { id, store, ownerKey: planAppIdentity(previous).ownerKey };
-            snapshots.add(id);
+            snapshots.set(id, {
+              id,
+              store,
+              owner: planAppIdentity(previous),
+              digest: "sha256:snapshot",
+              sizeBytes: 10,
+              createdAt: DateTime.makeUnsafe(1),
+              ...(options?.metadata === undefined ? {} : { metadata: options.metadata }),
+            });
             onCommit?.(handle);
             return handle;
           }),
@@ -243,6 +260,7 @@ test("failed removal after committed rotation keeps the database stopped and ret
           Effect.sync(() => {
             snapshots.delete(handle.id);
           }),
+        listSnapshots: () => Effect.sync(() => [...snapshots.values()]),
       }),
     }),
   );
@@ -252,7 +270,28 @@ test("failed removal after committed rotation keeps the database stopped and ret
   expect(Exit.isFailure(failed) && Cause.hasInterrupts(failed.cause)).toBe(true);
   expect(harness.phase()).toBe("completed");
   expect(runtime.status).toBe("exited");
-  expect([...snapshots]).toEqual([id]);
+  if (failAt === "retire-after") expect(harness.applied()).toBeUndefined();
+  const listed = await Effect.runPromise(
+    Effect.flatMap(DataMover, (mover) =>
+      mover.listSnapshots({
+        app: planDataId(previous),
+        ownerKey: planAppIdentity(previous).ownerKey,
+        store: volume.ref.store,
+        service: name,
+      }),
+    ).pipe(Effect.provide(harness.layer)),
+  );
+  expect(listed).toMatchObject([
+    {
+      id,
+      metadata: {
+        service: name,
+        recoveryReason: "upgrade",
+        volumeInstanceId: volume.identity?.generation,
+        dataVersion: { label: "MariaDB", series: "10.11", source: "record" },
+      },
+    },
+  ]);
 });
 
 test("retired state without a replacement journal starts fresh from the drained host", async () => {

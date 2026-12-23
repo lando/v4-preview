@@ -12,6 +12,7 @@ import {
   expressionScopeMembers,
   expressionTouchesOnlyScopes,
   parseExpressionEither,
+  parseLandofileValueEither,
 } from "@lando/sdk/expressions";
 import {
   TemplateQuestion,
@@ -138,6 +139,29 @@ export const evaluate = (
       );
 };
 
+export const secretQuestionNames = (questions: readonly TemplateQuestion[]): ReadonlySet<string> =>
+  new Set(questions.flatMap(({ name, type }) => (type === "secret" ? [name] : [])));
+
+const secretAnswerIssue = (name: string) =>
+  `Question ${name} is secret. Only files marked secret: true in rules can read its answer.`;
+
+/** Refuse a manifest expression that names a secret answer. Unparseable text is left to its own reader. */
+export const refuseSecretAnswers = (expression: string, secrets: ReadonlySet<string>) => {
+  if (secrets.size === 0 || !expression.includes("{{")) return Result.succeed(undefined);
+  const ast = parseLandofileValueEither(expression, { filePath: "template.yml" });
+  if (Result.isFailure(ast)) return Result.succeed(undefined);
+  for (const name of expressionScopeMembers(ast.success, "answers").members)
+    if (secrets.has(name)) return Result.fail(invalidManifest(secretAnswerIssue(name)));
+  return Result.succeed(undefined);
+};
+
+const authoredStrings = (value: unknown): readonly string[] => {
+  if (typeof value === "string") return [value];
+  if (Array.isArray(value)) return value.flatMap(authoredStrings);
+  if (typeof value !== "object" || value === null) return [];
+  return Object.entries(value).flatMap(([key, entry]) => [key, ...authoredStrings(entry)]);
+};
+
 const usesStaticAccess = (node: ExpressionNode): boolean => {
   switch (node.kind) {
     case "Literal":
@@ -163,6 +187,7 @@ const checkIssue = (index: number, message: string, at = checkPath) =>
 const compileChecks = (
   checks: TemplateSource["checks"],
   declared: { readonly answers: ReadonlySet<string>; readonly values: ReadonlySet<string> },
+  secrets: ReadonlySet<string>,
   scopes: readonly string[] = ["answers", "values", "instance", "project"],
   at = checkPath,
 ) => {
@@ -188,6 +213,8 @@ const compileChecks = (
       );
     const answers = expressionScopeMembers(expression, "answers");
     const values = expressionScopeMembers(expression, "values");
+    const secret = [...answers.members].find((name) => secrets.has(name));
+    if (secret !== undefined) return Result.fail(checkIssue(index, secretAnswerIssue(secret), at));
     if (
       !answers.analyzable ||
       !values.analyzable ||
@@ -390,6 +417,7 @@ export const compileTemplateDeclarations = (
   const ids = validateStepIds(steps.map((step, index) => templateStepId(step, index)));
   if (Result.isFailure(ids)) return Result.fail(ids.failure);
   const questions = source.questions ?? [];
+  const secrets = secretQuestionNames(questions);
   const positions = new Map<string, number>();
   for (const [index, question] of questions.entries()) {
     if (positions.has(question.name)) return Result.fail(invalidManifest("Question names must be unique."));
@@ -399,15 +427,17 @@ export const compileTemplateDeclarations = (
     const detection = compileChecks(
       [{ assert: source.detect, message: "Detect the template." }],
       { answers: new Set(), values: new Set() },
+      secrets,
       ["project"],
       () => ["detect"],
     );
     if (Result.isFailure(detection)) return Result.fail(detection.failure);
   }
-  const assertions = compileChecks(source.checks, {
-    answers: new Set(positions.keys()),
-    values: new Set(Object.keys(source.values ?? {})),
-  });
+  const assertions = compileChecks(
+    source.checks,
+    { answers: new Set(positions.keys()), values: new Set(Object.keys(source.values ?? {})) },
+    secrets,
+  );
   if (Result.isFailure(assertions)) return Result.fail(assertions.failure);
   const rules = (source.rules ?? []).map(({ mode, ...rule }) => ({
     ...rule,
@@ -428,6 +458,8 @@ export const compileTemplateDeclarations = (
       if (requireNamedReferences && !references.analyzable)
         return Result.fail(invalidManifest("Reference answers and values by name."));
       for (const member of references.members) {
+        if (scope === "answers" && secrets.has(member))
+          return Result.fail(invalidManifest(secretAnswerIssue(member)));
         const index = available.get(member);
         if (index === undefined)
           return Result.fail(invalidManifest(`Unknown or forward reference to ${scope}.${member}.`));
@@ -480,6 +512,10 @@ export const compileTemplateDeclarations = (
       if (Result.isFailure(result))
         return Result.fail(manifestAt(`Answer ${qualifyTemplateName(name, step.id)}`, result.failure));
     }
+  }
+  for (const text of authoredStrings([source.lando?.options, source.lando?.fragment])) {
+    const result = refuseSecretAnswers(text, secrets);
+    if (Result.isFailure(result)) return Result.fail(manifestAt("Lando part", result.failure, ["lando"]));
   }
   for (const rule of rules) {
     if (rule.when === undefined) continue;
@@ -574,7 +610,14 @@ export const validateTemplateApplication = (
 ) => {
   if (step.id === undefined && child.questions.some(({ name }) => !Object.hasOwn(step.answers ?? {}, name)))
     return Result.fail(invalidManifest("A template step exposing questions must declare an id."));
+  const secrets = secretQuestionNames(child.questions);
   for (const name of Object.keys(step.answers ?? {})) {
+    if (secrets.has(name))
+      return Result.fail(
+        invalidManifest(
+          `Step ${step.id}: question ${qualifyTemplateName(name, step.id)} is secret, so answers cannot map it. Remove the mapping and Lando asks for it.`,
+        ),
+      );
     if (!child.questions.some((question) => question.name === name))
       return Result.fail(
         invalidManifest(

@@ -44,16 +44,23 @@ export const catalogDatabaseDataMount = (service: ServicePlan) => {
   return mount?.type === "volume" ? mount : undefined;
 };
 
+/** The catalog database's own data volume, whether or not other services of the app mount it too. */
+export const databaseVolumeMount = (plan: AppPlanBase, service: ServicePlan) => {
+  const mount = catalogDatabaseDataMount(service);
+  if (mount === undefined || mount.subpath !== undefined) return undefined;
+  if (service.mounts.some((entry) => entry.target.startsWith(`${mount.target}/`))) return undefined;
+  const store = plan.stores.find((entry) => entry.name === mount.store);
+  return store?.kind === "data" && store.scope === "service" ? mount : undefined;
+};
+
+/** A database volume private to its service, which credential changes require. */
 export const catalogMount = (
   plan: AppPlanBase,
   service: ServicePlan,
   retained: readonly ServicePlan[] = [],
 ) => {
-  const mount = catalogDatabaseDataMount(service);
-  if (mount === undefined || mount.subpath !== undefined) return undefined;
-  if (service.mounts.some((entry) => entry.target.startsWith(`${mount.target}/`))) return undefined;
-  const store = plan.stores.find((entry) => entry.name === mount.store);
-  if (store?.kind !== "data" || store.scope !== "service") return undefined;
+  const mount = databaseVolumeMount(plan, service);
+  if (mount === undefined) return undefined;
   const references = [...Object.values(plan.services), ...retained]
     .flatMap((entry) => entry.mounts)
     .filter((entry) => entry.type === "volume" && entry.store === mount.store);

@@ -96,6 +96,10 @@ export const CONFIG_LINT_RULES = {
         id: "build.dockerfile-conflict",
         summary: "The build object sets both `dockerfile` and `dockerfile_inline`.",
       },
+      {
+        id: "build.dockerfile-missing-from",
+        summary: "The resolved inline Dockerfile has no `FROM` instruction.",
+      },
       { id: "build.empty", summary: "The build object has no keys." },
       {
         id: "build.git-locator",

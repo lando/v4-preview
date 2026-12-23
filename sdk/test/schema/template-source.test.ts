@@ -80,6 +80,7 @@ describe("standalone template author source", () => {
     { extends: "drupal-module" },
     { extends: "./other" },
     { requires: {} },
+    { rules: [{ match: ".env", secret: true }] },
     { requires: { lando: "^4", plugins: ["@example/fixture"] } },
     { steps: [{ template: "drupal-module" }] },
     { steps: [{ id: "module", template: "./other" }] },
@@ -122,6 +123,21 @@ describe("standalone template author source", () => {
   });
 
   test.each([
+    ["secret", {}, true],
+    ["secret", { when: "{{ true }}", validate: { minLength: 8, message: "Too short." } }, true],
+    ["secret", { default: "value" }, false],
+    ["secret", { choices: ["one"] }, false],
+    ["secret", { choicesFrom: "{{ [] }}" }, false],
+    ["secret", { flag: "key" }, false],
+    ["text", { default: "value", flag: "key" }, true],
+  ] as const)("a %s question with %j is accepted: %p", (type, fields, accepted) => {
+    const question = { name: "key", type, message: "Key", ...fields };
+    const source = { ...identity, questions: [question] };
+    expect(Result.isSuccess(Schema.decodeUnknownResult(TemplateQuestion)(question, strict))).toBe(accepted);
+    expect(validate(source), JSON.stringify(validate.errors)).toBe(accepted);
+  });
+
+  test.each([
     { typo: true },
     { extends: "git:https://example.invalid/sample" },
     { extends: "https://example.invalid/sample" },
@@ -159,10 +175,10 @@ describe("standalone template author source", () => {
     { steps: [{ files: {}, after: "base" }] },
     { steps: [{ id: "base", drop: true }] },
     { steps: [{ run: "echo hello" }] },
-    { questions: [{ name: "password", type: "secret", message: "Password" }] },
     { questions: [{ name: "path", type: "path", message: "Path", validate: { exists: true } }] },
     { questions: [{ name: "name", type: "text", message: "Name", choicesFrom: { source: "plugin" } }] },
-    { rules: [{ match: "*", secret: true }] },
+    { rules: [{ match: "*", secret: "yes" }] },
+    { merges: [{ path: "x", format: "text", block: "text", secret: true }] },
     { merges: [{ path: "x", format: "text", block: "text", set: {} }] },
   ])("rejects malformed and unsupported declarations: %j", (fields) => {
     const source = { ...identity, ...fields };

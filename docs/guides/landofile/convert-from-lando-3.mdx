@@ -121,7 +121,7 @@ See [Replace or remove a value with `!override` and `!reset`](./your-landofile.m
 | `generated` | Lando 4 produced this from a recipe or a default | No |
 | `rewritten` | Same behavior, new spelling (`portforward` became `ports`) | No |
 | `dropped` | No Lando 4 equivalent; set it by hand if you still need it | No |
-| `needs-review` | Converted, but the behavior differs from Lando 3; read it before you start the app | No |
+| `needs-review` | Converted, but the behavior may differ from Lando 3; read it before you start the app | No |
 | `non-portable` | Previews, but will not write | Yes |
 | `unsupported` | Cannot be expressed; empties the preview | Yes |
 
@@ -137,7 +137,9 @@ Two families of `needs-review` come from your commands rather than your keys. An
 
 Commands that use `lando logs -t` or repeat `-s` can keep those flags. See [Read service logs](../cli/service-logs.mdx) for the output format and supported filters.
 
-A third family covers service homes. Lando 3 kept a home directory for every service it built from its own catalog. Lando 4 keeps one only when the service type knows where the planned user's home is, so the converter checks each converted service against the Lando 4 catalog and adds a `needs-review` note only when that check fails. When Lando 4 won't keep the home, the note says `Lando 3 kept this service's home, but Lando 4 won't keep it automatically: its image comes from the Landofile.` and its remediation is `Set services.<name>.home.path to keep a home.` When the converter can't tell, it says `Lando 3 kept this service's home; Lando 4 can't confirm it will keep it automatically (<reason>).` and points you at the `home` row in `lando info` after the first start. Raw Lando 3 Compose services get no note, because Lando 3 never kept their home. See [Keep a service home across rebuilds](../services/home-and-host.mdx) for what `lando info` reports.
+A home note means Lando 4 either won't keep files in that service's home directory across rebuilds or can't tell at conversion time. Conversion checks the Lando 4 service catalog with the options recorded in the converted Landofile. It doesn't guess values that depend on your environment. Raw Lando 3 Compose services get no home note because Lando 3 didn't keep their homes.
+
+Back up any files you need from a flagged Lando 3 home before switching. If Lando 4 can't infer the path, set `services.<name>.home.path` in the converted Landofile to the service user's absolute home directory. If the note couldn't tell whether Lando 4 will keep the home, check the `home` row in `lando info` after the first start. See [Keep a service home across rebuilds](../services/home-and-host.mdx) for how to read that result.
 
 `lando pull`, `lando push`, and `lando share` are `unsupported`. Lando 4 does not emulate hoster sync. Remove the command, move the workflow to `lando remote:add` and dataset `pull`/`push`, or keep that app on Lando 3.
 

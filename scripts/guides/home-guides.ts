@@ -281,6 +281,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/sql/src/recovery.ts",
       "plugins/sql/src/recovery-target.ts",
       "plugins/sql/src/recovery-adoption.ts",
+      "plugins/sql/src/restore-data-series.ts",
+      "plugins/sql/src/retained-target.ts",
+      "plugins/sql/src/snapshot-compatibility.ts",
+      "plugins/sql/src/stopped-database.ts",
+      "plugins/sql/src/volume-target.ts",
     ],
   },
   {

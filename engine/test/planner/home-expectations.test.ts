@@ -16,10 +16,7 @@ test("reports an unavailable catalog instead of loading bundled plugins when no 
     assessTranslateExpectations([expectation], { services: { web: { type: "node:22" } } }),
   );
   // Then
-  expect(diagnostics.map(({ kind, message }) => [kind, message])).toEqual([
-    [
-      "needs-review",
-      "Lando 3 kept this service's home; Lando 4 can't confirm it will keep it automatically (the service catalog is unavailable).",
-    ],
+  expect(diagnostics).toMatchObject([
+    { kind: "needs-review", sourceId: ".lando.yml", keyPath: ["services", "web"] },
   ]);
 });

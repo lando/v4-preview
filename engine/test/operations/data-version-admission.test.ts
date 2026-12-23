@@ -29,6 +29,7 @@ const setup = (input: {
   const observations: string[] = [];
   const mutations: string[] = [];
   const timeline: ({ readonly kind: "notice"; readonly body: string } | { readonly kind: "apply" })[] = [];
+  const unverified: string[] = [];
   const exec = (t: ExecTarget, cmd: CommandSpec) => {
     if (
       t.expectedContainerId !== "database-original" ||
@@ -85,6 +86,8 @@ const setup = (input: {
     onPublish: (event) =>
       Effect.sync(() => {
         if (event._tag === "message.info") timeline.push({ kind: "notice", body: event.body });
+        if (event._tag === "message.warn" && event.code === "LANDO_DATABASE_VERSION_UNVERIFIED")
+          unverified.push(event.body);
       }),
     onApply: () => {
       mutations.push("apply");
@@ -97,13 +100,14 @@ const setup = (input: {
       mutations.push("destroy");
     },
   });
-  return { ...harness, target: target(desired), observations, mutations, timeline };
+  return { ...harness, target: target(desired), observations, mutations, timeline, unverified };
 };
 
 test("warm start adds no data version provider calls", async () => {
   const fixture = setup({ from: "11.4", to: "11.4", evidence: "record" });
   const result = await Effect.runPromise(startApp({}, fixture.target).pipe(Effect.provide(fixture.layer)));
   expect(fixture.observations).toEqual([]);
+  expect(fixture.unverified).toEqual([]);
   expect(result.dataVersionChanges).toBeUndefined();
 });
 
@@ -151,17 +155,18 @@ test("a healthy running server supplies version evidence when the record is abse
 });
 
 test.each([
-  ["wrong-app", "record", ["inspect"]],
-  ["unowned-container", "record", ["inspect"]],
-  ["wrong-store", "record", ["inspect"]],
-  ["wrong-image", "running-image", ["inspect", "read"]],
-  ["read-failed", "running-image", ["inspect", "read"]],
-] as const)("does not refuse activation with %s evidence", async (proof, evidence, observations) => {
+  ["wrong-app", "record", ["inspect"], "belongs to"],
+  ["unowned-container", "record", ["inspect"], "belongs to"],
+  ["wrong-store", "record", ["inspect"], "database volume"],
+  ["wrong-image", "running-image", ["inspect", "read"], "no version record"],
+  ["read-failed", "running-image", ["inspect", "read"], "could not be read"],
+] as const)("warns and continues with %s evidence", async (proof, evidence, observations, reason) => {
   const fixture = setup({ from: "11.4", to: "10.11", evidence, proof });
   const result = await Effect.runPromise(startApp({}, fixture.target).pipe(Effect.provide(fixture.layer)));
   expect(result.dataVersionChanges).toBeUndefined();
   expect(fixture.mutations).toEqual(["apply"]);
   expect(fixture.observations).toEqual([...observations]);
+  expect(fixture.unverified).toEqual([expect.stringContaining(reason)]);
 });
 
 test("an unsupported upgrade refuses even though the old version is lower", async () => {
@@ -180,15 +185,19 @@ test.each(["stopped", "no-record", "exec-failure", "oversized"] as const)(
     const result = await Effect.runPromise(startApp({}, fixture.target).pipe(Effect.provide(fixture.layer)));
     expect(result.dataVersionChanges).toBeUndefined();
     expect(fixture.mutations).toEqual(["apply"]);
-    expect(fixture.observations).toEqual(evidence === "stopped" ? ["inspect"] : ["inspect", "read"]);
+    expect(fixture.observations).toEqual(
+      evidence === "stopped" ? ["inspect", "inspect"] : ["inspect", "read"],
+    );
+    expect(fixture.unverified).toHaveLength(1);
   },
 );
 
 test.each([
-  ["stopped", "applied-plan", ["inspect"]],
+  ["stopped", "applied-plan", ["inspect", "inspect"]],
   ["no-record", "applied-plan", ["inspect", "read"]],
   ["record", "record", ["inspect", "read"]],
   ["running-image", "running-image", ["inspect", "read"]],
+  ["exec-failure", "applied-plan", ["inspect", "read"]],
 ] as const)("admits an in-place upgrade with %s evidence", async (evidence, source, observations) => {
   const fixture = setup({ from: "10.11", to: "11.4", evidence });
   const upgrades = await Effect.runPromise(
@@ -213,14 +222,6 @@ test("an older applied series alone does not refuse an unsupported upgrade", asy
   const result = await Effect.runPromise(startApp({}, fixture.target).pipe(Effect.provide(fixture.layer)));
   expect(result.dataVersionChanges).toBeUndefined();
   expect(fixture.mutations).toEqual(["apply"]);
-});
-
-test("proceeds without an upgrade finding when the running service's mount cannot be proven", async () => {
-  const fixture = setup({ from: "10.11", to: "11.4", evidence: "no-record", proof: "wrong-store" });
-  const result = await Effect.runPromise(startApp({}, fixture.target).pipe(Effect.provide(fixture.layer)));
-  expect(result.dataVersionChanges).toBeUndefined();
-  expect(fixture.mutations).toEqual(["apply"]);
-  expect(fixture.observations).toEqual(["inspect"]);
 });
 
 test("reports an in-place upgrade before applying", async () => {

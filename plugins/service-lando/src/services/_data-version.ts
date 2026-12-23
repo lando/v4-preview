@@ -41,6 +41,10 @@ const contracts = {
           path: PortablePath.make(`${MYSQL_DATA}/mysql_upgrade_history`),
           pattern: String.raw`"version"\s*:\s*"(\d+\.\d+\.\d+)"`,
         },
+        {
+          path: PortablePath.make(`${MYSQL_DATA}/mysql.ibd`),
+          format: "innodb-dictionary-header",
+        },
       ],
       upgrade: "in-place",
     },

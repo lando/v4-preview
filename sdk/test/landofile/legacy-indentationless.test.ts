@@ -139,13 +139,16 @@ describe("legacy indentationless block sequences", () => {
     });
   });
 
+  test("folds an indented dash into the plain sequence item", () => {
+    expect(parse("volumes:\n- x\n - y\n").value).toEqual({ volumes: ["x - y"] });
+  });
+
   const invalid = [
     ["services:\n  volumes:\n - x\n", 3, 2],
     ["volumes:\n  source: x\n  - y\n", 3, 3],
     ["volumes:\n  source: x\n  - target: y\n", 3, 3],
     ["volumes:\n  - x\n  source: y\n", 3, 3],
     ["volumes:\n  - x\n- y\n", 3, 1],
-    ["volumes:\n- x\n - y\n", 3, 2],
     ["- volumes:\n - x\n", 2, 2],
     ["volumes: x\n- source: y\n", 2, 1],
   ] as const;

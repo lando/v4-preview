@@ -206,6 +206,8 @@ test.each([
   [1, "mariadb"],
   [2, "mariadb"],
   [2, "sqlite"],
+  [3, "mariadb"],
+  [3, "sqlite"],
 ] as const)("reads version %d %s sidecar metadata unchanged", (version, family) =>
   withCatalog(async (f) => {
     const info = f.info();
@@ -238,6 +240,24 @@ test.each([
     expect(infos.map((entry) => entry.metadata)).toEqual([metadata]);
   }),
 );
+
+test("round-trips offline-volume snapshot metadata at the current sidecar version", () =>
+  withCatalog(async (f) => {
+    const metadata = {
+      capture: "offline-volume" as const,
+      service: ServiceName.make("db"),
+      volumeInstanceId: "vol-gen-1",
+      family: "mysql",
+      dataVersion: { label: "MySQL", series: "8.0", source: "record" as const },
+      recoveryReason: "upgrade" as const,
+    };
+    const info = { ...f.info(), metadata };
+    await f.put(info);
+
+    const infos = await run(f.mover().listSnapshots({}));
+
+    expect(infos.map((entry) => entry.metadata)).toEqual([metadata]);
+  }));
 
 test("a sidecar that vanishes after enumeration is absent", () =>
   withCatalog(async (f) => {

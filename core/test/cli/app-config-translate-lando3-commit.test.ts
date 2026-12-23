@@ -87,7 +87,7 @@ test("a layered recipe removal emits native tags without relocation diagnostics"
     expect(local?.content).toContain("!override");
     expect(
       result.diagnostics.filter(({ kind }) => kind === "needs-review").map(({ keyPath }) => keyPath),
-    ).toEqual([["recipe"], ["recipe"]]);
+    ).toEqual([["recipe"]]);
   }));
 
 const boundaries: readonly (readonly [BatchCheckpoint, number, "unchanged" | "converted"])[] = [

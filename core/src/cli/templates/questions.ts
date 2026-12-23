@@ -2,6 +2,7 @@ import { basename, resolve } from "node:path";
 import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
 import { CORE_VERSION } from "@lando/engine/version";
 import { satisfiesRange } from "@lando/landofile/version-constraint";
+import { RedactionService } from "@lando/redaction/service";
 import { validateText } from "@lando/scaffold/prompt-validation";
 import {
   type CompiledTemplateSource,
@@ -24,14 +25,16 @@ import {
 } from "@lando/sdk/errors";
 import { isPlainRecord } from "@lando/sdk/landofile";
 import {
+  ConfigTranslateSecretReference,
   PromptAnswer,
   PromptChoice,
   type PromptMode,
   type PromptSpec,
   type TemplateQuestion,
+  encodeUriComponent,
 } from "@lando/sdk/schema";
-import { InteractionService } from "@lando/sdk/services";
-import { Effect, Schema, Struct } from "effect";
+import { InteractionService, SecretStore } from "@lando/sdk/services";
+import { Effect, Redacted, Schema, Struct } from "effect";
 import { isSafePathSegment } from "../../plugins/authoring-kit/path-segment";
 import { builtInMeta } from "../built-in-command-meta";
 import { InvalidCliInvocationError } from "../command-input";
@@ -65,6 +68,7 @@ const describedKeys = [
   "choicesFrom",
 ] as const;
 const questionFlag = (question: TemplateQuestion) => {
+  if (question.type === "secret") return undefined;
   const key = question.flag ?? question.name;
   return reserved.has(question.name) || reserved.has(key) ? undefined : key;
 };
@@ -220,6 +224,76 @@ export const enabled = Effect.fnUntraced(function* (
   return value;
 });
 
+export const secretAnswerFlag = (address: string) => `--answer '${address}=\${secret:NAME}'`;
+
+const invalidSecretAnswer = (address: string, issue: string) =>
+  new PromptValidationError({
+    message: `Refused the answer to secret question ${address}. ${issue}.`,
+    promptName: address,
+    promptType: "secret",
+    issue,
+    remediation: `Store the value as a Lando secret and pass its reference with ${secretAnswerFlag(address)}, or answer the masked prompt.`,
+  });
+
+/** The secret store ID that a whole `${secret:ID}` reference names. */
+const secretReferenceId = (answer: unknown) =>
+  typeof answer === "string" &&
+  Schema.is(ConfigTranslateSecretReference)({ disposition: "secret-store", reference: answer })
+    ? answer.slice("${secret:".length, -1)
+    : undefined;
+
+const registerSecret = Effect.fnUntraced(function* (value: string) {
+  yield* (yield* RedactionService).registerValues([value, encodeUriComponent(value)]);
+});
+
+/** Supplied secret answers must be references. A refused literal is masked in every later output. */
+export const checkSecretAnswer = Effect.fnUntraced(function* (address: string, answer: PromptAnswer) {
+  if (secretReferenceId(answer) !== undefined) return;
+  for (const literal of Array.isArray(answer) ? answer : [answer])
+    if (typeof literal === "string" && literal !== "") yield* registerSecret(literal);
+  return yield* invalidSecretAnswer(
+    address,
+    "Only a stored-secret reference is accepted, not a literal value",
+  );
+});
+
+const secretIssue = ({ message, minLength, maxLength, pattern }: NonNullable<TemplateQuestion["validate"]>) =>
+  message ??
+  `The value must ${[
+    ...(minLength === undefined ? [] : [`contain at least ${minLength} character(s)`]),
+    ...(maxLength === undefined ? [] : [`contain at most ${maxLength} character(s)`]),
+    ...(pattern === undefined ? [] : [`match ${pattern}`]),
+  ].join(" and ")}`;
+
+/** The masked prompt also accepts a reference, so its check admits one before the author's own rules. */
+const secretPromptValidation = (validate: TemplateQuestion["validate"]): PromptSpec["validate"] => {
+  if (validate === undefined) return undefined;
+  const { minLength, maxLength, pattern, optional } = validate;
+  const omission = optional === undefined ? {} : { optional };
+  if (minLength === undefined && maxLength === undefined && pattern === undefined) return omission;
+  const length = `(?=[\\s\\S]{${Math.max(0, minLength ?? 0)},${maxLength ?? ""}}$)`;
+  return {
+    ...omission,
+    pattern: `^(?:\\$\\{secret:[^}]+\\}$|${length}(?=[\\s\\S]*?(?:${pattern ?? ""})))`,
+    message: secretIssue(validate),
+  };
+};
+
+/** Resolve a typed or supplied secret answer once, and mask it before anything else can read it. */
+const resolveSecretAnswer = Effect.fnUntraced(function* (
+  question: TemplateQuestion,
+  address: string,
+  answer: string,
+) {
+  const id = secretReferenceId(answer);
+  const value = id === undefined ? answer : yield* (yield* SecretStore).get(id);
+  if (value === "") return yield* invalidSecretAnswer(address, "The secret is empty");
+  yield* registerSecret(value);
+  const checked = validateText(question, value);
+  if (!checked.ok) return yield* invalidSecretAnswer(address, secretIssue(question.validate ?? {}));
+  return Redacted.make(value);
+});
+
 function invalidAnswer(
   error: Pick<PromptValidationError, "issue" | "promptType">,
   question: TemplateQuestion,
@@ -228,6 +302,7 @@ function invalidAnswer(
   address: string,
   source: "mapped" | "skipped" | "input",
 ) {
+  if (question.type === "secret") return invalidSecretAnswer(address, error.issue);
   const flag = address === question.name ? questionFlag(question) : undefined;
   const prefix = flag ? `--${flag}=` : `--answer ${address}=`;
   const suggestion = destination.replaceAll("-", "_");
@@ -274,6 +349,7 @@ const mappedValueTypes = {
   confirm: "boolean",
   select: "choice",
   multiselect: "array",
+  secret: "string",
 } as const;
 
 const mappingValidation = (question: TemplateQuestion) => {
@@ -287,8 +363,15 @@ export interface TemplatePromptInput {
   readonly explicit: Readonly<Record<string, PromptAnswer>>;
   readonly mode: PromptMode;
   readonly yes: boolean;
+  /** Stand in for secret answers instead of asking for them or reading the secret store. */
+  readonly preview: boolean;
   readonly editorCwd?: string;
 }
+
+/** Secret answers by question name. They never join the answer scopes; only secret files read them. */
+type TemplateSecrets = Readonly<Record<string, Redacted.Redacted<string>>>;
+
+const previewSecret = Redacted.make("preview");
 
 interface PromptSource {
   readonly source: CompiledTemplateSource;
@@ -319,6 +402,7 @@ const resolvePrompts = Effect.fnUntraced(function* (
   const interaction = yield* InteractionService;
   const answers: Record<string, PromptAnswer> = {};
   const values: Record<string, unknown> = {};
+  const secrets: Record<string, Redacted.Redacted<string>> = {};
   const scopes = { ...base, answers, values };
   const stringExplicit = Object.fromEntries(
     Object.entries(input.explicit).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
@@ -341,16 +425,26 @@ const resolvePrompts = Effect.fnUntraced(function* (
         return new InteractionRequiredError({
           message: `Missing required answer for prompt "${failed.spec.name}".`,
           promptName: failed.spec.name,
-          remediation: `Supply a template answer with --answer ${failed.spec.name}=<value> or run interactively.`,
+          remediation: `Supply a template answer with ${
+            failed.declaration.type === "secret"
+              ? secretAnswerFlag(failed.spec.name)
+              : `--answer ${failed.spec.name}=<value>`
+          } or run interactively.`,
         });
       return error;
     });
-  const record = (pending: readonly PendingPrompt[], result: Readonly<Record<string, PromptAnswer>>) => {
+  const record = Effect.fnUntraced(function* (
+    pending: readonly PendingPrompt[],
+    result: Readonly<Record<string, PromptAnswer>>,
+  ) {
     for (const { spec, declaration } of pending) {
       const answer = Object.hasOwn(result, spec.name) ? result[spec.name] : undefined;
-      if (answer !== undefined) answers[declaration.name] = answer;
+      if (answer === undefined) continue;
+      if (declaration.type === "secret")
+        secrets[declaration.name] = yield* resolveSecretAnswer(declaration, spec.name, String(answer));
+      else answers[declaration.name] = answer;
     }
-  };
+  });
   // Consecutive questions that read no earlier answer share one prompt call, so back navigation spans them.
   let batch: PendingPrompt[] = [];
   const flush = Effect.fnUntraced(function* () {
@@ -363,7 +457,7 @@ const resolvePrompts = Effect.fnUntraced(function* (
         { mode: input.mode, yes: input.yes, answers: stringExplicit, cwd: base.destination.path },
       )
       .pipe(promptFailure(pending));
-    record(pending, result);
+    yield* record(pending, result);
   });
   const evaluateDefault = (initial: TemplateQuestion["default"], address: string) =>
     typeof initial === "string" && defaults === "expression"
@@ -386,6 +480,34 @@ const resolvePrompts = Effect.fnUntraced(function* (
         value = yield* evaluateDefault(initial, address);
       }
       if (Schema.is(PromptAnswer)(value)) answers[question.name] = value;
+      continue;
+    }
+    if (question.type === "secret") {
+      const supplied = Object.hasOwn(input.explicit, address) ? input.explicit[address] : undefined;
+      if (when !== undefined) yield* flush();
+      if (!(yield* enabled(when, scopes, `Question ${address}`))) {
+        if (supplied !== undefined) yield* ignoredAnswer(address);
+        continue;
+      }
+      if (supplied !== undefined) yield* checkSecretAnswer(address, supplied);
+      if (input.preview) secrets[question.name] = previewSecret;
+      else if (typeof supplied === "string")
+        secrets[question.name] = yield* resolveSecretAnswer(declaration, address, supplied);
+      else {
+        const { validate, ...asked } = question;
+        const validation = secretPromptValidation(validate);
+        batch.push({
+          spec: {
+            ...asked,
+            name: address,
+            message: prefix === undefined ? question.message : `${question.message} (${address})`,
+            ...(validation === undefined ? {} : { validate: validation }),
+          },
+          declaration,
+          value: undefined,
+          origin: "input",
+        });
+      }
       continue;
     }
     const mapping =
@@ -515,10 +637,10 @@ const resolvePrompts = Effect.fnUntraced(function* (
         cwd: useEditor ? (input.editorCwd ?? base.destination.path) : base.destination.path,
       })
       .pipe(promptFailure([pending]));
-    record([pending], result);
+    yield* record([pending], result);
   }
   yield* flush();
-  return scopes;
+  return { scopes, secrets };
 });
 
 /** The answers to report. Nobody gave the ones that stand in for skipped recipe questions. */
@@ -533,6 +655,7 @@ export interface ResolvedTemplateApplication {
   readonly prefix?: string;
   readonly outputPrefix?: string;
   readonly scopes: TemplateScopes | undefined;
+  readonly secrets: TemplateSecrets;
 }
 
 const skippedRecipeIn = Effect.fnUntraced(function* (
@@ -588,7 +711,7 @@ export const resolveTemplatePrompts = Effect.fnUntraced(function* (
 ) {
   const skipRecipe = options?.skipRecipeQuestions === true;
   const skipped = skipRecipe ? yield* skippedRecipeIn(template, base) : undefined;
-  const scopes = yield* resolvePrompts(
+  const { scopes, secrets } = yield* resolvePrompts(
     {
       source: template.source,
       defaults: TEMPLATE_CAPABILITIES[template.kind].defaults,
@@ -602,6 +725,7 @@ export const resolveTemplatePrompts = Effect.fnUntraced(function* (
   const root = {
     template,
     scopes,
+    secrets,
     ...(options?.rootOutputPrefix === undefined ? {} : { outputPrefix: options.rootOutputPrefix }),
   };
   const pending: ResolvedTemplateApplication[] = [root];
@@ -639,7 +763,7 @@ export const resolveTemplatePrompts = Effect.fnUntraced(function* (
           const questionAddress = qualifyTemplateName(question.name, address);
           if (Object.hasOwn(input.explicit, questionAddress)) yield* ignoredAnswer(questionAddress);
         }
-        const inactive = { template: child.template, prefix: address, scopes: undefined };
+        const inactive = { template: child.template, prefix: address, scopes: undefined, secrets: {} };
         children.set(address, inactive);
         pending.push(inactive);
         continue;
@@ -701,12 +825,13 @@ export const resolveTemplatePrompts = Effect.fnUntraced(function* (
       const application = {
         template: child.template,
         prefix: address,
-        scopes: local,
+        scopes: local.scopes,
+        secrets: local.secrets,
         ...(outputPrefix === undefined ? {} : { outputPrefix }),
       };
       children.set(address, application);
       pending.push(application);
-      for (const [name, answer] of Object.entries(askedAnswers(local, childSkipped)))
+      for (const [name, answer] of Object.entries(askedAnswers(local.scopes, childSkipped)))
         answers[qualifyTemplateName(name, address)] = answer;
     }
   }

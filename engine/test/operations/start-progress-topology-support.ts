@@ -69,7 +69,7 @@ type AppliedStateOverride<K extends keyof TestRuntimeProviderRegistryOverrides> 
   TestRuntimeProviderRegistryOverrides[K]
 >;
 
-const capabilities: ProviderCapabilities = {
+export const harnessCapabilities: ProviderCapabilities = {
   ...TestRuntimeProvider.capabilities,
   fileSyncTargets: "prepared-volume",
   multiServiceApply: true,
@@ -239,7 +239,7 @@ export const makeHarness = (
       ));
   const userProvider: RuntimeProviderShape = {
     ...TestRuntimeProvider,
-    capabilities,
+    capabilities: harnessCapabilities,
     ...options.providerOverrides,
     id: "lando",
     isAvailable: Effect.succeed(true),
