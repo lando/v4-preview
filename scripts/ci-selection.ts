@@ -174,7 +174,7 @@ const affectsPlatformBuild = (path: string): boolean =>
   /^state-store\/src\/(?:private-file-(?:access|worker|worker-deadline)|replaced-access)\.ts$/.test(path) ||
   platformBuildSelections.some((selection) => selectionMatches(selection, path)) ||
   platformBuildTestSupport.has(path) ||
-  /^scripts\/(?:codegen|codegen-catalog|build-sdk-declarations|build-compiled-binary|smoke-windows-binary|check-compiled-binary-notices)\.ts$/.test(
+  /^scripts\/(?:codegen|codegen-catalog|build-sdk-declarations|build-compiled-binary|compiled-binary-source-receipt|smoke-windows-binary|check-compiled-binary-notices)\.ts$/.test(
     path,
   );
 
