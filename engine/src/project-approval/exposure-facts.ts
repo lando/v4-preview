@@ -1,9 +1,10 @@
 import { lstat, realpath } from "node:fs/promises";
 import { dirname, posix, relative, resolve } from "node:path";
-import { inventoryProjectHostAccess } from "@lando/landofile/project-host-inventory";
+import { type ProjectHostItem, inventoryProjectHostAccess } from "@lando/landofile/project-host-inventory";
 import { emptyProvenance, provenanceOf } from "@lando/landofile/provenance";
 import { isPathWithin } from "@lando/paths";
 import { HostApprovalRequiredError, LandofileValidationError, isErrnoCode } from "@lando/sdk/errors";
+import { containsExpressionOpener } from "@lando/sdk/expressions";
 import { isPlainRecord, withValueOrigins } from "@lando/sdk/landofile";
 import {
   type AppPlanBase,
@@ -12,8 +13,10 @@ import {
   type LoadScopedLandofile,
   type ValidationIssuePath,
   effectiveReadiness,
+  parseShortVolume,
 } from "@lando/sdk/schema";
 import { Effect } from "effect";
+import { bindSource } from "../planner/authored-mount-entry.ts";
 import { compileAuthoredMounts } from "../planner/authored-mounts.ts";
 import { resolveGpgAgentIntent } from "../subsystems/gpg-agent/intent.ts";
 import { gpgAgentEligibleServices } from "../subsystems/gpg-agent/overlay.ts";
@@ -109,6 +112,36 @@ const atPath = (document: unknown, path: ValidationIssuePath): unknown =>
     document,
   );
 
+/** The values behind an item: its own, then each one it refers to, such as the file of a mounted config. */
+export const exposedValues = (document: unknown, { path, related = [] }: ProjectHostItem) =>
+  [path, ...related.map((location) => location.path)].map((at) => atPath(document, at));
+
+/** The source of a bind the inventory reported. An include that reopens a shadowed path has none. */
+const authoredBindSource = (document: unknown, { path, related }: ProjectHostItem): string | undefined => {
+  const at = path[2] === "configs" ? related?.[0]?.path : path.length === 4 ? path : undefined;
+  if (at === undefined) return undefined;
+  const entry = atPath(document, at);
+  const source = typeof entry === "string" && at === path ? parseShortVolume(entry).source : entry;
+  if (typeof source === "string") return source;
+  return isPlainRecord(entry) && typeof entry.source === "string" ? entry.source : undefined;
+};
+
+/**
+ * Whether an authored bind source is inside the project, following links that exist now. A source that
+ * only a run can resolve does not count as inside.
+ */
+export const sourceStaysInProject = (root: string, source: unknown) =>
+  Effect.tryPromise(
+    async () =>
+      typeof source === "string" &&
+      !containsExpressionOpener(source) &&
+      isPathWithin(await physicalBind(root), await physicalBind(bindSource(source, root))),
+  ).pipe(Effect.orElseSucceed(() => false));
+
+/** Whether a bind the inventory reported mounts something inside the project. */
+export const bindStaysInProject = (root: string, document: unknown, item: ProjectHostItem) =>
+  sourceStaysInProject(root, authoredBindSource(document, item));
+
 export const effectiveComposeSecurity = (plan: AppPlanBase, file: string): readonly Exposure[] => {
   const compose = Object.fromEntries(
     Object.entries(plan.services).flatMap(([name, service]) =>
@@ -193,7 +226,7 @@ export const projectInventory = (
 export const collectConfigurationExposures = (input: ExposureInput, file: string): readonly Exposure[] => {
   const { items, document, ssh, gpg } = projectInventory(input, file);
   const authored = items.flatMap((item) => {
-    const { kind, status, path, source, related } = item;
+    const { kind, status, path, source } = item;
     if (input.agent !== undefined && (kind !== "agent-forwarding" || path[0] !== `${input.agent}Agent`))
       return [];
     if (
@@ -222,8 +255,7 @@ export const collectConfigurationExposures = (input: ExposureInput, file: string
         scope: `${kind}:${JSON.stringify(path)}`,
         ...(status === "unresolved" ? { unresolved: true as const } : {}),
         content: [
-          atPath(document, path),
-          ...(related ?? []).map((location) => atPath(document, location.path)),
+          ...exposedValues(document, item),
           ...(kind === "agent-forwarding" ? [path[0] === "sshAgent" ? ssh : gpg] : []),
         ],
       },

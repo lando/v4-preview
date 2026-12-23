@@ -682,14 +682,14 @@ Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `destination` | New or empty output directory. Defaults to a folder named by --name or the template ID. |
+| `destination` | Output directory. Defaults to --name or the template ID for new projects, or the project root with --add. |
 | `template` | Template ID from lando templates, local directory, or Git locator with optional ref and subdirectory. |
 
 Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--add` | Reserved for existing projects. Currently unsupported. |
+| `--add` | Apply the template to an existing project. |
 | `--answer` | Supply a question answer as key=value. |
 | `--answers` | Read string answers from a JSON file. |
 | `--approve` | Apply the exact plan produced by --dry-run or templates:validate, identified by its approval.planDigest. Conflicts with --trust, --describe, --dry-run, and checkpoint flags. |
@@ -705,8 +705,8 @@ Flags:
 | `--interactive` | Prompt for missing answers. |
 | `--name` | Name the project instance. |
 | `--no-interactive` | Never prompt for missing answers. |
-| `--trust` | Approve a Git template without selecting defaults and trust this exact source revision for new projects at any destination. |
-| `--yes, -y` | Use default answers and approve a Git template for this run only. |
+| `--trust` | Approve a Git template without selecting defaults; trusts this source revision for new projects at any destination, or this run only with --add. |
+| `--yes, -y` | Use default answers and approve a Git template for this run only (not enough with --add). |
 
 ## `lando apps:gc`
 
@@ -1730,14 +1730,14 @@ Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `destination` | New or empty output directory. Defaults to a folder named by --name or the template ID. |
+| `destination` | Output directory. Defaults to --name or the template ID for new projects, or the project root with --add. |
 | `template` | Template ID from lando templates, local directory, or Git locator with optional ref and subdirectory. |
 
 Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--add` | Reserved for existing projects. Currently unsupported. |
+| `--add` | Apply the template to an existing project. |
 | `--answer` | Supply a question answer as key=value. |
 | `--answers` | Read string answers from a JSON file. |
 | `--index-url` | Select a reviewed index at a credential-free HTTPS URL. |

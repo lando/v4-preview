@@ -11,7 +11,7 @@ export interface BundledTemplateEntry {
 const catalog = new Map(BUNDLED_TEMPLATES.map((entry) => [entry.source.id, entry]));
 
 export const listBundledTemplates = () =>
-  BUNDLED_TEMPLATES.map(({ source: { id, title } }) => ({ id, title }));
+  BUNDLED_TEMPLATES.map(({ source: { id, title, target } }) => ({ id, title, target }));
 
 export const findBundledTemplate = (id: string) => {
   const entry = catalog.get(id);

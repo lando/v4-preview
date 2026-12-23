@@ -10,22 +10,22 @@ import type { TemplateDescription } from "@lando/sdk/schema";
 import { InteractionService } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { TEMPLATE_CAPABILITIES, type TemplateCaller } from "./capabilities";
-import { type RemotePlannedRun, remoteConsentScope } from "./consent-evidence";
+import { type RemoteConsentTarget, type RemotePlannedRun, remoteConsentScope } from "./consent-evidence";
 import { promptTemplateConsent } from "./consent-review";
 import type { LoadedTemplate } from "./files";
 
-/** Whether a run needs approval. A remote source always carries the scope and source evidence its approval binds. */
+/** Whether a run needs approval. Only new-mode remote runs carry receipt evidence. */
 export type ConsentRequirement =
   | { readonly kind: "exempt" }
   | {
       readonly kind: "required";
       readonly scope: TemplateConsentScope;
-      readonly evidence: TemplateConsentEvidence;
+      readonly evidence: TemplateConsentEvidence | undefined;
     };
 
 export const consentRequirement = (
   template: LoadedTemplate,
-  canonicalDestination: string,
+  target: RemoteConsentTarget,
   plan: RemotePlannedRun,
 ): Effect.Effect<ConsentRequirement, TemplatePolicyError> => {
   switch (template.kind) {
@@ -35,7 +35,7 @@ export const consentRequirement = (
         kind: TEMPLATE_CAPABILITIES[template.kind].consent,
       } satisfies ConsentRequirement);
     case "remote":
-      return remoteConsentScope(template, canonicalDestination, plan).pipe(
+      return remoteConsentScope(template, target, plan).pipe(
         Effect.map(
           ({ scope, evidence }) =>
             ({ kind: TEMPLATE_CAPABILITIES.remote.consent, scope, evidence }) satisfies ConsentRequirement,
@@ -157,8 +157,10 @@ export const authorize = Effect.fnUntraced(function* (
   }
 
   const interaction = yield* InteractionService;
-  const receipts = yield* listTemplateConsents();
-  const hasFilesOnlyReceipt = receipts.some((receipt) => templateConsentMatches(receipt, evidence));
+  const hasFilesOnlyReceipt =
+    evidence !== undefined
+      ? (yield* listTemplateConsents()).some((receipt) => templateConsentMatches(receipt, evidence))
+      : false;
   let request: { readonly kind: "yes" | "trust" } | undefined;
   if (options.trust) request = { kind: "trust" };
   else if (options.yes) request = { kind: "yes" };
@@ -169,7 +171,13 @@ export const authorize = Effect.fnUntraced(function* (
   });
   switch (decision.kind) {
     case "allow":
-      if ("grant" in decision) yield* persistGrant(decision, evidence);
+      if ("grant" in decision) {
+        if (evidence !== undefined && decision.trustReasons.length === 0) {
+          yield* persistGrant(decision, evidence);
+          return decision.via;
+        }
+        return "trust-once" as const;
+      }
       return decision.via;
     case "deny":
       return yield* consentRequired(decision.reason, decision.trustReasons);
@@ -188,12 +196,14 @@ export const authorize = Effect.fnUntraced(function* (
           kind: "review",
           binding: decision.binding,
           accepted: choice !== undefined,
-          remember: choice === "trust",
+          remember: choice === "trust" && evidence !== undefined && decision.trustReasons.length === 0,
         },
       });
       switch (review.kind) {
         case "allow":
-          if ("grant" in review) yield* persistGrant(review, evidence);
+          if ("grant" in review && evidence !== undefined && review.trustReasons.length === 0) {
+            yield* persistGrant(review, evidence);
+          }
           return review.via;
         case "deny":
           return yield* consentRequired(

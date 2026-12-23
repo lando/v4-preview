@@ -53,6 +53,30 @@ test.each(["{{ answers. }}", "{{ answers.missing }}", "{{ values.missing }}", "{
   },
 );
 
+test.each([
+  ["json", "set:\n      tasks:\n        - run: '{{ answers.missing }}'", ["set", "tasks", 0, "run"]],
+  ["yaml", "set:\n      '{{ nope }}': 1", ["set", "{{ nope }}"]],
+  ["env", "set:\n      TOKEN: 'a {{ instance'", ["set", "TOKEN"]],
+  ["text", "block: '{{ env.HOME }}'", ["block"]],
+])("rejects an invalid expression in what a %s merge adds", (format, adds, at) => {
+  const merge = `merges:\n  - path: settings\n    format: ${format}\n    ${adds}\n`;
+  const error = Result.getOrThrow(Result.flip(compileTemplateSource(`${base}\n${merge}`, true)));
+  expect(error.message).toContain("Merge 1 for settings");
+  expect(error.issues.map(({ path }) => path)).toEqual([["merges", 0, ...at]]);
+});
+
+test("accepts shell and CI text around merge expressions", () => {
+  const merge = `merges:
+  - path: settings
+    format: json
+    set:
+      "{{ instance }}": "echo \${HOME} $USER {{ instance }}"
+      ci: "\${{ secrets.TOKEN }}"
+      lone: "a }} b"
+`;
+  expect(Result.isSuccess(compileTemplateSource(`${base}\n${merge}`, true))).toBe(true);
+});
+
 test("a wrapped nested-template issue keeps its own path and names where it came from", () => {
   const child = Result.getOrThrow(
     Result.flip(
@@ -447,6 +471,31 @@ test("invalid template identity uses template diagnostics without echoing the id
   const failure = Result.getOrThrow(Result.flip(compileTemplateSource(manifest, false)));
   expect(failure.message).toContain("id: Template id must be lowercase kebab-case");
   expect(JSON.stringify(failure)).not.toContain("PRIVATE-MANIFEST-VALUE");
+});
+
+test("reports YAML syntax errors with line numbers and construct-specific fixes without echoing values", () => {
+  const flow = Result.getOrThrow(
+    Result.flip(
+      compileTemplateSource(
+        `${base}\nmerges:\n  - path: data.json\n    format: json\n    set: { a: secret-val }\n`,
+        false,
+      ),
+    ),
+  );
+  expect(flow._tag).toBe("TemplateManifestError");
+  expect(flow.message).toContain("line 8");
+  expect(flow.message.toLowerCase()).toContain("inline");
+  expect(flow.message.toLowerCase()).toContain("block");
+  expect(JSON.stringify(flow)).not.toContain("secret-val");
+
+  const dup = Result.getOrThrow(
+    Result.flip(compileTemplateSource(`${base}\ntitle: secret-duplicate\n`, false)),
+  );
+  expect(dup._tag).toBe("TemplateManifestError");
+  expect(dup.message).toContain('"title"');
+  expect(dup.message).toContain("line 5");
+  expect(dup.message).toContain("line 2");
+  expect(JSON.stringify(dup)).not.toContain("secret-duplicate");
 });
 
 const templateWithCheck = (assert: string) =>

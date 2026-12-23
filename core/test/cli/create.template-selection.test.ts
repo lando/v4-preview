@@ -124,6 +124,10 @@ test("picks a bundled template, asks for a destination, and never writes into th
     choices: expect.arrayContaining([{ value: "drupal-module", label: "Drupal module (drupal-module)" }]),
   });
   expect(preview.selections[0]).not.toHaveProperty("default");
+  // An add-on can't start a project, so it isn't offered here.
+  expect(preview.selections[0]).toMatchObject({
+    choices: expect.not.arrayContaining([expect.objectContaining({ value: "redis" })]),
+  });
   expect(await site.contents()).toEqual(before);
 
   const explicit = await site.run(["drupal-module", "site-news", "--yes", "--dry-run"]);
@@ -397,13 +401,29 @@ test.each([
   expect(await site.contents()).toEqual(before);
 });
 
-test("refuses --add before showing the picker", async () => {
+test("picks only --add-compatible templates, prompts for folder with project root default, and re-prompts outside project", async () => {
   await using site = await fixture();
-  const before = await site.contents();
-  const run = await site.run(["--add"], ["drupal-module", "unwanted"]);
-  expect(run.result).toMatchObject({ _tag: "Failure", failure: { _tag: "TemplateTargetError" } });
-  expect(run.selections).toEqual([]);
-  expect(await site.contents()).toEqual(before);
+  const run = await site.run(
+    ["--add"],
+    ["drupal-module", "../outside", "web/modules/custom/site_news", "site_news"],
+  );
+  expect(run.result).toMatchObject({
+    _tag: "Success",
+    success: {
+      status: "created",
+      mode: "add",
+      template: { id: "drupal-module" },
+      project: site.cwd,
+      destination: join(site.cwd, "web", "modules", "custom", "site_news"),
+      files: [{ path: "web/modules/custom/site_news/site_news.info.yml", existed: false }],
+    },
+  });
+  expect(run.selections).toHaveLength(1);
+  const pickedChoices =
+    run.selections[0]?.choices.map((choice) => (typeof choice === "object" ? choice.value : choice)) ?? [];
+  expect(pickedChoices).toContain("drupal-module");
+  expect(pickedChoices).not.toContain("plugin");
+  expect(run.destinationPrompts).toBe(2);
 });
 
 test("picks the bundled plugin and collects its ordinary questions interactively", async () => {

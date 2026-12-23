@@ -1,6 +1,7 @@
 import { constants } from "node:fs";
 import { link, open, rename, unlink } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
+import { isPathWithin } from "@lando/paths";
 import { isErrnoCode } from "@lando/sdk/errors";
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { batchError } from "./batch-error.ts";
@@ -114,8 +115,8 @@ const stageRecoveryBackup = async (input: {
   readonly privateFileAccess: PrivateFileAccess;
 }): Promise<string> => {
   const target = await resolveContainedPath({
-    root: input.root,
-    relativePath: relative(input.root, join(input.stagingDir, `${input.index}.before`)),
+    root: input.stagingDir,
+    relativePath: `${input.index}.before`,
   });
   const temp = await createCompleteTempFile({
     directory: input.stagingDir,
@@ -126,7 +127,9 @@ const stageRecoveryBackup = async (input: {
     privateFileAccess: input.privateFileAccess,
   });
   await rename(temp.path, target.absolutePath);
-  return target.normalizedRelative;
+  return isPathWithin(input.root, target.absolutePath)
+    ? relative(input.root, target.absolutePath)
+    : target.absolutePath;
 };
 
 export const stagePlannedEntry = async (input: {

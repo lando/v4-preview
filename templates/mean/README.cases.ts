@@ -127,7 +127,10 @@ export const cases: readonly GuideCase[] = [
           source: { kind: "bundled" },
           started: false,
         });
-        expect(created.files).toEqual(preview.files);
+        // Only the preview lists the lines of the new Landofile.
+        expect(created.files).toEqual(
+          preview.files.map(({ added: _, ...file }: Record<string, unknown>) => file),
+        );
         yield* Effect.promise(async () => {
           expect((await readdir(starter)).sort()).toEqual([
             ".lando.yml",
