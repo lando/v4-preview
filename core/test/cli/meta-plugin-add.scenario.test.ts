@@ -1,17 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import {
-  chmod,
-  mkdir,
-  mkdtemp,
-  readFile,
-  readdir,
-  readlink,
-  rm,
-  stat,
-  symlink,
-  writeFile,
-} from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { PassThrough, Readable } from "node:stream";
@@ -553,31 +542,52 @@ describe("meta:plugin:add command", () => {
     expect(await Effect.runPromise(persistentStore.isPluginTrusted("@lando/plugin-php"))).toBe(true);
   });
 
-  test.skipIf(process.platform === "win32")(
-    "an installed npm package keeps executable bits and its own relative links",
-    async () => {
-      const bytes = await makeNpmTarball(
-        {
-          "package.json": pluginPackageJson("@lando/plugin-php", "1.2.3"),
-          "index.js": "export {};\n",
-          "bin/run.sh": "#!/bin/sh\n",
-        },
-        async (packageDir) => {
-          await chmod(join(packageDir, "bin/run.sh"), 0o755);
-          await symlink("bin/run.sh", join(packageDir, "run"));
-        },
-      );
-      const { entry } = await Effect.runPromise(
-        pluginAdd({
-          spec: "@lando/plugin-php",
-          trust: true,
-          npmRegistry: clientFor(packumentFor("@lando/plugin-php", bytes), bytes),
-        }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
-      );
-      expect((await stat(join(entry, "bin/run.sh"))).mode & 0o100).toBe(0o100);
-      expect(await readlink(join(entry, "run"))).toBe("bin/run.sh");
-    },
-  );
+  test.skipIf(process.platform === "win32")("an installed npm package keeps executable bits", async () => {
+    const bytes = await makeNpmTarball(
+      {
+        "package.json": pluginPackageJson("@lando/plugin-php", "1.2.3"),
+        "index.js": "export {};\n",
+        "bin/run.sh": "#!/bin/sh\n",
+      },
+      (packageDir) => chmod(join(packageDir, "bin/run.sh"), 0o755),
+    );
+    const { entry } = await Effect.runPromise(
+      pluginAdd({
+        spec: "@lando/plugin-php",
+        trust: true,
+        npmRegistry: clientFor(packumentFor("@lando/plugin-php", bytes), bytes),
+      }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
+    );
+    expect((await stat(join(entry, "bin/run.sh"))).mode & 0o100).toBe(0o100);
+  });
+
+  test.skipIf(process.platform === "win32").each([
+    { label: "leaving the package", target: "../../other" },
+    { label: "staying inside the package", target: "run.sh" },
+  ])("refuses an npm package with a link $label", async ({ target }) => {
+    const bytes = await makeNpmTarball(
+      {
+        "package.json": pluginPackageJson("@lando/plugin-php", "1.2.3"),
+        "index.js": "export {};\n",
+        "bin/run.sh": "#!/bin/sh\n",
+      },
+      (packageDir) => symlink(target, join(packageDir, "bin/alias")),
+    );
+    const error = await Effect.runPromise(
+      pluginAdd({
+        spec: "@lando/plugin-php",
+        trust: true,
+        npmRegistry: clientFor(packumentFor("@lando/plugin-php", bytes), bytes),
+      }).pipe(Effect.provide(pluginAddLayer(userDataRoot)), Effect.flip),
+    );
+    expect(error).toMatchObject({
+      _tag: "PluginPackageOperationError",
+      operation: "extract",
+      detail: expect.stringContaining("bin/alias"),
+      remediation: expect.stringContaining("symbolic links"),
+    });
+    expect(await exists(pluginsRoot)).toBe(false);
+  });
 
   test("invalidates app tooling caches after installing a plugin", async () => {
     const bytes = await makeNpmTarball({
