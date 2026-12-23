@@ -754,22 +754,6 @@
       "digest": "adbe341526645ae5dd9452612ae4a3c4e7d4c3e879d7a9f9b512ce2d1a341d5f"
     },
     {
-      "fixture": "docs/guides/drupal-stack-overrides/fixtures/bind-mounted-config",
-      "digest": "dd76ef4b966a6a0537c10fe9b3d960ecda8a8c26c675af722fb94fcd99f960ba"
-    },
-    {
-      "fixture": "docs/guides/drupal-stack-overrides/fixtures/database-image-pin",
-      "digest": "10059d996e553cdce9b9016a502aa1712a9415b43794c31a97e7fef686121ad7"
-    },
-    {
-      "fixture": "docs/guides/drupal-stack-overrides/fixtures/drush-uri-webroot",
-      "digest": "e26480c531b6561919b088652ff0aed154a7200e360f5f0a259bd97501d214eb"
-    },
-    {
-      "fixture": "docs/guides/drupal-stack-overrides/fixtures/two-database-services",
-      "digest": "da9a16684b8fb79ac379a0763a24603fb1f49819882359a9cc79867a8e3ff739"
-    },
-    {
       "fixture": "docs/guides/e2e-smoke-scenarios/fixtures/router-page",
       "digest": "2ff9cd476a312d6dc5d13b77a218132a3ba0a6520ff92f97a897224f70e443b6"
     },
@@ -1174,22 +1158,6 @@
     {
       "fixture": "docs/guides/keycloak/fixtures/keycloak-demo",
       "digest": "ca0413b1f195d42477428777418e34e7a144f187ae793cb3f9b294841698bb96"
-    },
-    {
-      "fixture": "docs/guides/lamp-stack-variants/fixtures/bind-mounted-config",
-      "digest": "8ed7ee5275061b62f363564cb83168f9266252d653d05817c26c63f50c28a7db"
-    },
-    {
-      "fixture": "docs/guides/lamp-stack-variants/fixtures/multiple-database-services",
-      "digest": "bfd0b048fff65c142c71df659d63cf6c07c01f4c1bca3962c4fa03fec91bdcf4"
-    },
-    {
-      "fixture": "docs/guides/lamp-stack-variants/fixtures/postgres-replacement",
-      "digest": "bbf9d35fa7e1ba9022df9ec2ab26ed0568d00eadf002fc86a6a8f3bdf42d3cc7"
-    },
-    {
-      "fixture": "docs/guides/lamp-stack-variants/fixtures/tooling-aliases",
-      "digest": "71034bdfa7292ffc301cad5d2872c33eb1dcc70fa7708d377e534a72baf9a69e"
     },
     {
       "fixture": "docs/guides/lando3-transition-options/fixtures/scoped-services",

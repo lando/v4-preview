@@ -123,8 +123,8 @@ Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `-
       <Verify command="lando info --format=json" expect={{ stdout: { not: { regex: "\"target\":\\s*\"/app/vendor\"" } } }} />
     </Step>
     <Step name="options-after-init">
-      <Run command="lando app:config:set recipe.options.scheduler true --type boolean" />
-      <Run command="lando app:config:set recipe.options.worker false --type boolean" />
+      <Run command="lando app:config:set recipe.options.scheduler true" />
+      <Run command="lando app:config:set recipe.options.worker false" />
       <Run command="lando app:config:set recipe.options.database postgres:16" />
       <Verify command={`lando app:config --format=json --jq '.result.landofile.services | [.appserver.schedule[0].name, has("worker"), .database.type]'`} expect={{ stdout: "[\"laravel-scheduler\",false,\"postgres:16\"]\n" }} />
     </Step>
@@ -164,7 +164,7 @@ The worker's `restart: unless-stopped` policy brings it back if it crashes later
 To add the worker to an app you already run, turn on the option and restart:
 
 ```sh
-lando app:config:set recipe.options.worker true --type boolean
+lando app:config:set recipe.options.worker true
 lando restart
 ```
 
@@ -175,7 +175,7 @@ If the queue's tables are missing, run your migrations with `lando artisan migra
 The worker handles queued jobs. Laravel's task scheduler is separate: it expects `php artisan schedule:run` once a minute. Turn on the `scheduler` option and restart:
 
 ```sh
-lando app:config:set recipe.options.scheduler true --type boolean
+lando app:config:set recipe.options.scheduler true
 lando restart
 ```
 

@@ -36,11 +36,19 @@ export const cases: readonly GuideCase[] = [
         expect(yield* Effect.promise(() => readFile(counter, "utf8"))).toBe("1");
         const before = yield* context.runCli("lando app:config --format=json");
         expect(JSON.parse(before.stdout).result.landofile.services).not.toHaveProperty("worker");
-        const edit = yield* context.runCli("lando app:config:set recipe.options.worker true --type boolean");
+        const edit = yield* context.runCli("lando app:config:set recipe.options.worker true");
         expect(edit.exitCode, edit.stderr).toBe(0);
         const after = yield* context.runCli("lando app:config --format=json");
         expect(JSON.parse(after.stdout).result.landofile.services.worker.image).toBe("alpine:3.21");
         expect(yield* Effect.promise(() => readFile(counter, "utf8"))).toBe("1");
+        const file = join(context.testDir, ".lando.yml");
+        const text = yield* Effect.promise(() => readFile(file, "utf8"));
+        yield* Effect.promise(() => writeFile(file, text.replace(/^ +worker: true.*\n/m, "")));
+        const untyped = yield* context.runCli("lando app:config:set recipe.options.worker true");
+        expect(untyped.exitCode).toBe(1);
+        expect(untyped.stderr).toContain('recipe.worker is the text "true"');
+        const typed = yield* context.runCli("lando app:config:set recipe.options.worker true --type boolean");
+        expect(typed.exitCode, typed.stderr).toBe(0);
       }),
   },
   {

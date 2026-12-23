@@ -288,14 +288,19 @@ Add `node` next to `appserver`, point `lando npm` at the theme with tooling
     </Step>
     <Hidden reason="The cron option's job runs due WP-Cron events as www-data, and page loads no longer spawn them">
       <Step name="run-cron">
+        <Run command={`lando bun -e 'await Bun.write("cron-check.php", "<?php require __DIR__ . \\"/wp-load.php\\"; echo DISABLE_WP_CRON ? \\"cron:off\\" : \\"cron:on\\";")'`} />
+        <Fetch url="{{route:appserver}}/cron-check.php" expect={{ status: 200, body: { regex: "^cron:off$" } }} />
         <Verify command={`lando wp eval 'echo DISABLE_WP_CRON ? "cron:off" : "cron:on";'`} expect={{ stdout: { regex: "cron:off" } }} />
         <Verify command="lando schedule:run wp-cron" expect={{ stdout: { regex: "Success: Executed a total of" } }} />
-        <Run command="lando app:config:set recipe.options.cron false --type boolean" />
+        <Run command="lando app:config:set recipe.options.cron false" />
         <Run command="lando restart" />
         <Verify command={`lando wp eval 'echo DISABLE_WP_CRON ? "cron:off" : "cron:on";'`} expect={{ stdout: { regex: "cron:on" } }} />
-        <Run command="lando app:config:set recipe.options.cron true --type boolean" />
+        <Fetch url="{{route:appserver}}/cron-check.php" expect={{ status: 200, body: { regex: "^cron:on$" } }} />
+        <Run command="lando app:config:set recipe.options.cron true" />
         <Run command="lando restart" />
         <Verify command={`lando wp eval 'echo DISABLE_WP_CRON ? "cron:off" : "cron:on";'`} expect={{ stdout: { regex: "cron:off" } }} />
+        <Fetch url="{{route:appserver}}/cron-check.php" expect={{ status: 200, body: { regex: "^cron:off$" } }} />
+        <Run command="lando exec appserver -- rm cron-check.php" />
       </Step>
     </Hidden>
     <Hidden reason="A second wp-config keeps the existing file, and wp config create options pass through">

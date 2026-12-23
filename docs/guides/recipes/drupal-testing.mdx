@@ -33,7 +33,7 @@ If the git repository is the module, theme, or profile, use [Run the Drupal cont
 On a site that already runs on the Drupal recipe, set the option, install Drupal's development dependencies, and restart:
 
 ```sh
-lando app:config:set recipe.options.testing true --type boolean
+lando app:config:set recipe.options.testing true
 lando composer require --dev drupal/core-dev -W
 lando restart
 lando phpunit --version
@@ -44,6 +44,8 @@ Check that the last command prints a PHPUnit version, and that `lando info` list
 `drupal/core-dev` supplies PHPUnit, Mink, and Drupal's WebDriver client. Lando doesn't change the Composer files of an existing site, so that step is yours. `-W` allows Composer to update related locked packages; review the changes to `composer.json` and `composer.lock` before you commit them. If you restart before installing it, the start output says `PHPUnit is not installed` and prints the Composer command to run.
 
 On a fresh clone of a project whose `composer.lock` already has `drupal/core-dev`, run `lando composer install` after `lando start` instead.
+
+If your `.lando.yml` has no `variants:` block, the option can't add the browser or the `phpunit` task; see [Check whether your options are live](./recipe-options.mdx#check-whether-your-options-are-live).
 
 To turn testing on for yourself only, or to turn it off again, see [Change recipe options after init](./recipe-options.mdx). Turning it off removes the `chrome` service, the test environment, and the `lando phpunit` task. It leaves `drupal/core-dev` in your Composer files.
 
@@ -157,7 +159,7 @@ lando phpunit web/modules/custom/hello
 
 Check for an `OK` result with two tests. The Functional test loads the login form through the web server. The FunctionalJavascript test loads it in Chromium and runs JavaScript through a WebDriver session.
 
-PHPUnit prints snapshot links under `http://appserver/`, which only resolve on the app network. Open the same files from `web/sites/simpletest/browser_output` in your project instead.
+PHPUnit prints snapshot links under `http://appserver/`, or `http://edge/` with nginx, which only resolve on the app network. Open the same files from `web/sites/simpletest/browser_output` in your project instead.
 
 To run one test method, add PHPUnit's `--filter`:
 
@@ -167,7 +169,7 @@ lando phpunit --filter testLoginPageInChrome web/modules/custom/hello
 
 ## Adjust the test settings
 
-The option's settings live in one entry of the `variants:` list in `.lando.yml`, the one with `when: "{{ recipe.testing }}"`. Lando applies that entry on top of the plain `services:` and `tooling:` keys in the same file, so a `chrome` or `phpunit` key you add outside it loses. To change a setting for everyone, edit it inside that entry. To change it for yourself, put it in `.lando.local.yml`. [Override something an option sets](./recipe-options.mdx#override-something-an-option-sets) shows both.
+The option's settings live in one entry of the `variants:` list in `.lando.yml`, the one with `when: "{{ recipe.testing }}"`. Lando applies that entry on top of the plain `services:` and `tooling:` keys in the same file, so a `chrome` or `phpunit` key you add outside it loses. To change a setting for everyone, use `lando app:config:set`. It edits the `chrome` service inside that entry, and for a key that loses to the entry it prints the selector to set instead. To change it for yourself, put it in `.lando.local.yml`. [Override something an option sets](./recipe-options.mdx#override-something-an-option-sets) shows both.
 
 The entry sets these on `appserver`:
 
@@ -242,16 +244,16 @@ Without `--keep-data`, Lando deletes the app's named data volumes, including the
       <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
-  <Scenario id="turn-on-testing-later" layer="e2e" timeout={1200000} render={false} reason="Turn testing on for a running site generated with testing off, then run a browser test">
+  <Scenario id="turn-on-testing-later" layer="e2e" timeout={1200000} render={false} reason="Turn testing on for a running nginx site generated with testing off, then run a browser test against nginx">
     <Step name="start-without-testing">
       <UseFixture name="browser-module" />
-      <Run command="lando init . --recipe drupal --name=drupal-testing-later --yes" />
+      <Run command="lando init . --recipe drupal --name=drupal-testing-later --yes --answer=webserver=nginx" />
       <Run command="lando start" />
       <Verify command="lando info --format=json" expect={{ stdout: { not: { regex: "\"service\":\\s*\"chrome\"" } } }} />
       <Verify command="lando exec appserver -- test -e vendor/bin/phpunit" expectExit={1} />
     </Step>
     <Step name="turn-on">
-      <Run command="lando app:config:set recipe.options.testing true --type boolean" />
+      <Run command="lando app:config:set recipe.options.testing true" />
       <Run command="lando composer require --dev drupal/core-dev -W" />
       <Run command="lando restart" />
       <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"chrome\"" } }} />
@@ -265,7 +267,7 @@ Without `--keep-data`, Lando deletes the app's named data volumes, including the
       <Verify command="lando phpunit web/modules/custom/hello/tests/src/FunctionalJavascript/LoginPageJsTest.php" expect={{ stdout: { regex: "(?:OK \\(1 test|Tests:\\s*1, Assertions:)" } }} />
     </Step>
     <Step name="turn-off">
-      <Run command="lando app:config:set recipe.options.testing false --type boolean" />
+      <Run command="lando app:config:set recipe.options.testing false" />
       <Run command="lando restart" />
       <Verify command="lando info --format=json" expect={{ stdout: { not: { regex: "\"service\":\\s*\"chrome\"" } } }} />
       <Verify command="lando exec appserver -- test -e vendor/bin/phpunit" />
@@ -282,7 +284,7 @@ Without `--keep-data`, Lando deletes the app's named data volumes, including the
       <Verify command={`lando app:config --format=json --jq '.result.landofile | [(.services | keys), (.tooling | has("phpunit"))]'`} expect={{ stdout: "[[\"appserver\",\"database\"],false]\n" }} />
     </Step>
     <Step name="turn-on-testing">
-      <Run command="lando app:config:set recipe.options.testing true --type boolean" />
+      <Run command="lando app:config:set recipe.options.testing true" />
       <Run command="lando app:config:lint --format=json" />
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
     </Step>
@@ -296,14 +298,10 @@ Without `--keep-data`, Lando deletes the app's named data volumes, including the
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "MINK_DRIVER_ARGS_WEBDRIVER" } }} />
       <Verify command="lando app:config --format=json --jq '.result.landofile | [.tooling.phpunit.user, .services.appserver.depends_on, .services.appserver.build.app[0].run]'" expect={{ stdout: "[\"www-data\",[\"database\",\"chrome\"],\"lando-drupal-scaffold 11 \\\"$LANDO_WEBROOT\\\" --testing=true\"]\n" }} />
     </Step>
-    <Hidden reason="The option follows the web server and works for Drupal CMS">
-      <Step name="follows-nginx">
-        <Run command="lando app:config:set recipe.options.webserver nginx" />
-        <Verify command={`lando app:config --format=json --jq '.result.landofile.services | [.edge.type, (.appserver.environment.SIMPLETEST_BASE_URL | startswith("{{ eq(recipe.webserver"))]'`} expect={{ stdout: "[\"nginx\",true]\n" }} />
-      </Step>
+    <Hidden reason="The option adds the browser and the test task to Drupal CMS too">
       <Step name="drupal-cms">
         <Run command="lando init --recipe drupal-cms --name=cms-testing --yes --answer=testing=true" />
-        <Verify file="cms-testing/.lando.yml" expect={{ regex: "testing: true # true or false\\n" }} />
+        <Verify command={`lando app:config --format=json --jq '.result.landofile | [.name, (.services | has("chrome")), .tooling.phpunit.user]'`} expect={{ stdout: "[\"cms-testing\",true,\"www-data\"]\n" }} />
       </Step>
     </Hidden>
   </Scenario>

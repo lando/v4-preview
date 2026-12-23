@@ -312,12 +312,12 @@ expect(deferred.exitCode, deferred.stdout).toBe(0);
     </Step>
   </Scenario>
 
-  <Scenario id="recipe-list-entry-keys" render={false} reason="A recipe list entry keeps its authored KEY= text through init and reload; only the value is an expression site.">
+  <Scenario id="recipe-list-entry-keys" render={false} reason="A recipe list entry keeps its authored key through init and reload; only the value is an expression site.">
     <Step name="init-and-reload-list-entries">
       <Run runtime="library" displayCode="lando init . --recipe=./list-entries --yes" code={`{
 const fs = yield* Effect.promise(() => import("node:fs/promises"));
 const dir = join(context.testDir, "list-entries");
-const escapedKey = "$" + "$" + "{KEY}={{ app.name }}";
+const key = "$" + "$" + "{KEY}";
 const secret = "TOKEN=$" + "{secret:A}";
 yield* Effect.promise(async () => {
   await fs.mkdir(dir, { recursive: true });
@@ -334,7 +334,7 @@ yield* Effect.promise(async () => {
     "      image: busybox:1.37",
     "      command: sleep infinity",
     "      labels:",
-    "        - " + JSON.stringify(escapedKey),
+    "        - " + JSON.stringify(key + "={{ app.name }}"),
     "        - \"PLAIN={{ app.name }}\"",
     "      environment:",
     "        - " + JSON.stringify(secret),
@@ -344,13 +344,13 @@ yield* Effect.promise(async () => {
 const init = yield* context.runCli("lando init . --recipe=./list-entries --name=list-app --yes --format=json");
 expect(init.exitCode, init.stdout).toBe(0);
 const landofile = yield* Effect.promise(() => Bun.file(join(context.testDir, ".lando.yml")).text());
-expect(landofile).toContain(escapedKey);
-expect(landofile).toContain("PLAIN={{ app.name }}");
-expect(landofile).toContain(secret);
+expect(landofile).toContain(JSON.stringify(key) + ": \"{{ app.name }}\"");
+expect(landofile).toContain("PLAIN: \"{{ app.name }}\"");
+expect(landofile).toContain("TOKEN: \"$" + "{secret:A}\"");
 const config = yield* context.runCli("lando app:config --format=json");
 expect(config.exitCode, config.stdout).toBe(0);
 const web = JSON.parse(config.stdout).result.landofile.services.web;
-expect(web.labels).toEqual({ ["$" + "$" + "{KEY}"]: "{{ app.name }}", PLAIN: "{{ app.name }}" });
+expect(web.labels).toEqual({ [key]: "{{ app.name }}", PLAIN: "{{ app.name }}" });
 expect(web.environment.TOKEN).toEqual({ _tag: "SecretRef", reference: "A" });
 }`} />
     </Step>
@@ -488,6 +488,7 @@ That is why the two kinds of condition read different names:
 A variant `when` is checked when you validate the recipe:
 
 - It is one `{{ }}` expression that returns `true` or `false`. Compare a text option with `eq(...)` or `ne(...)`.
+- `and`, `or`, and `default` return one of the values you give them, so each value must be true or false too. Write `and(recipe.worker, ne(recipe.database, "sqlite"))`, not `and(recipe.worker, recipe.database)`.
 - It reads only `recipe`. `options.<option>` there fails with `A variant condition must use recipe.<option>, not options.<option>.`
 - It can't read a secret option.
 - An `optional` option with no default needs a fallback: `{{ default(recipe.<option>, false) }}`.
