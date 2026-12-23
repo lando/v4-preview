@@ -13,7 +13,7 @@ import {
   effectiveExcludes,
   serviceAppMount,
 } from "@lando/sdk/schema";
-import { quoteYamlScalar } from "@lando/sdk/yaml";
+import { doubleQuoteYamlScalar } from "@lando/sdk/yaml";
 import { Context, Effect, Schema } from "effect";
 import { isDependencyEnvironmentStore } from "../planner/dependency-environments.ts";
 import { serviceFeatureBuildSteps } from "../planner/extensions.ts";
@@ -151,7 +151,7 @@ export const publishVolumeTransitionNotices = Effect.fn("AppOperation.volumeTran
             : `Service ${service.name} will use volume ${next.store} at ${next.target} (previously ${old.store} at ${old.target}).`;
       }
       if (!claimNotice(old.target)) continue;
-      const storage = `storage: [{ store: ${quoteYamlScalar(old.store)}, target: ${quoteYamlScalar(old.target)} }]`;
+      const storage = `storage: [{ store: ${doubleQuoteYamlScalar(old.store)}, target: ${doubleQuoteYamlScalar(old.target)} }]`;
       const sameType =
         previous.serviceTypeId !== undefined &&
         service.serviceTypeId !== undefined &&

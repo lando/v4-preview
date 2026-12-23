@@ -1,3 +1,4 @@
+import { withFreshProviderSelectionScope } from "@lando/engine/providers/selection-cache";
 import * as LandoEventService from "@lando/engine/services/event-service";
 import { RedactionService } from "@lando/redaction/service";
 import {
@@ -194,7 +195,7 @@ export const runCommandLifecycle: <A, E, R>(
     });
     if (options.onInitialized !== undefined) yield* options.onInitialized;
     const outcome = yield* Effect.exit(
-      command.pipe(
+      withFreshProviderSelectionScope(command).pipe(
         Effect.scoped,
         Effect.map((value) =>
           resolveCommandCompletion(options.invocation.commandId, value, options.completion),

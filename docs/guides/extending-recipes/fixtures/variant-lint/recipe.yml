@@ -17,7 +17,7 @@ options:
     prompt:
       message: Docs
 variants:
-  - when: options.docs
+  - when: '{{ recipe.docs }}'
     config:
       services:
         web:

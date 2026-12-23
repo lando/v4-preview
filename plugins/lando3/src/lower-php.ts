@@ -7,6 +7,7 @@ import {
   type ServiceLoweringContext,
   type V4Wire,
   hasPlainObjectPrototype,
+  isInheritedServiceOverlay,
 } from "./lowering-contract.ts";
 import {
   droppedServiceKey,
@@ -25,18 +26,22 @@ export const lowerPhpOptions = (
   cursor.mapTo(["composer"]);
   cursor.take(["xdebug"]);
   const patch: Record<string, unknown> = {};
-  const diagnostics: ConfigTranslateDiagnostic[] = [
-    needsReviewServiceKey({
-      ctx,
-      relative: ["type"],
-      message:
-        "Lando 3 injected Composer environment and drush/wp-cli launchers; stock Lando 4 PHP with framework: wordpress installs WP-CLI and allows root tooling.",
-      remediation:
-        "Add Composer environment variables if scripts depend on them; install Drush as a Composer dependency. Use framework: wordpress for stock WP-CLI.",
-    }),
-  ];
+  const diagnostics: ConfigTranslateDiagnostic[] = [];
+  if (!isInheritedServiceOverlay(service, ctx)) {
+    diagnostics.push(
+      needsReviewServiceKey({
+        ctx,
+        relative: ["type"],
+        message:
+          "Lando 3 injected Composer environment and drush/wp-cli launchers; stock Lando 4 PHP with framework: wordpress installs WP-CLI and allows root tooling.",
+        remediation:
+          "Add Composer environment variables if scripts depend on them; install Drush as a Composer dependency. Use framework: wordpress for stock WP-CLI.",
+      }),
+    );
+  }
   let companions: Readonly<Record<string, V4Wire>> | undefined;
   const via = service.via;
+  const webroot = service.webroot ?? ctx.inherited?.webroot;
 
   if (Object.hasOwn(service, "via")) {
     if (via === "apache" || (typeof via === "string" && via.startsWith("apache:"))) {
@@ -61,7 +66,7 @@ export const lowerPhpOptions = (
         [companionName]: {
           type: "nginx",
           backend: ctx.serviceName,
-          ...(Object.hasOwn(service, "webroot") ? { webroot: service.webroot } : {}),
+          ...(webroot === undefined || webroot === null ? {} : { webroot }),
         },
       };
       diagnostics.push(

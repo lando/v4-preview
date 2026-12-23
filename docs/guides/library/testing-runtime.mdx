@@ -289,7 +289,7 @@ const fromConfig: import("@lando/sdk/services").AppFeatureDefinition = {
   selectors: { fromConfig: "{{ [env.SCHEDULE_TARGET] }}" },
   apply: (ctx) =>
     Effect.sync(() =>
-      ctx.forEachSelected((service) =>
+      ctx.forEachMutable((service) =>
         ctx.addClonedService({
           from: service.service.serviceName,
           name: service.service.serviceName + "-scheduler",
@@ -312,7 +312,7 @@ const divergent: import("@lando/sdk/services").AppFeatureDefinition = {
   selectors: { types: ["php"] },
   apply: (ctx) =>
     Effect.sync(() =>
-      ctx.forEachSelected((service) => {
+      ctx.forEachMutable((service) => {
         service.setCommand(["crond", "-f"]);
         service.setCommand(["sleep", "infinity"]);
       }),
@@ -339,7 +339,7 @@ const fromConfig: AppFeatureDefinition = {
   selectors: { fromConfig: "{{ [env.SCHEDULE_TARGET] }}" },
   apply: (ctx) =>
     Effect.sync(() =>
-      ctx.forEachSelected((service) =>
+      ctx.forEachMutable((service) =>
         ctx.addClonedService({
           from: service.service.serviceName,
           name: service.service.serviceName + "-scheduler",
@@ -369,7 +369,7 @@ test("two different commands for one service are a conflict", async () => {
     selectors: { types: ["php"] },
     apply: (ctx) =>
       Effect.sync(() =>
-        ctx.forEachSelected((service) => {
+        ctx.forEachMutable((service) => {
           service.setCommand(["crond", "-f"]);
           service.setCommand(["sleep", "infinity"]);
         }),

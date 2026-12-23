@@ -5,7 +5,7 @@ import {
   isWildcardHostname,
   routeHostnameMatchSource,
 } from "@lando/sdk/schema";
-import { quoteYamlScalar, yamlMappingKeyText, yamlScalarText } from "@lando/sdk/yaml";
+import { doubleQuoteYamlScalar, quoteYamlScalar, yamlMappingKeyText, yamlScalarText } from "@lando/sdk/yaml";
 
 import type { BackendTransportPlan } from "./backend-transport.ts";
 import { TRAEFIK_HTTPS_PORT, TRAEFIK_HTTP_PORT } from "./ports.ts";
@@ -141,9 +141,9 @@ type MiddlewareValue = string | boolean | readonly string[] | { readonly [key: s
 
 // Preserve the compact flow representation used in persisted route files.
 const middlewareYaml = (value: MiddlewareValue): string => {
-  if (typeof value === "string") return quoteYamlScalar(value);
+  if (typeof value === "string") return doubleQuoteYamlScalar(value);
   if (typeof value === "boolean") return String(value);
-  if (Array.isArray(value)) return `[${value.map(quoteYamlScalar).join(",")}]`;
+  if (Array.isArray(value)) return `[${value.map(doubleQuoteYamlScalar).join(",")}]`;
   return `{${Object.entries(value)
     .map(([key, child]: [string, MiddlewareValue]) => {
       const text = yamlMappingKeyText(key, "", "flow");
@@ -163,7 +163,7 @@ export const renderTraefikDynamicConfig = (
   const routers = routes.flatMap((route, index) =>
     routeSchemes(route).flatMap((scheme) => [
       `    ${yamlMappingKeyText(`${namespace}${index}-${scheme}`, "    ")}:`,
-      `      rule: ${quoteYamlScalar(routeRule(route))}`,
+      `      rule: ${doubleQuoteYamlScalar(routeRule(route))}`,
       `      entryPoints: [${scheme === "https" ? "websecure" : "web"}]`,
       `      priority: ${route.priority}`,
       `      service: ${yamlScalarText(`${namespace}${index}`)}`,

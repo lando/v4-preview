@@ -55,16 +55,16 @@ const buildStepsFor = (plan: ServicePlan) =>
 const baselineIni = renderPhpBaselineIni();
 
 describe("PHP baseline ini", () => {
-  test("renders development-sized defaults, then security settings that cite their advisory", () => {
+  test("renders development upload and OPcache defaults, then advisory-backed security settings", () => {
     // Given / When: the stock baseline is rendered.
-    // Then: uploads up to 100 MB fit in a 128 MB request that a 512 MB memory limit can process,
-    // followed by the advisory-backed security setting.
+    // Then: a 100 MB upload fits the request and memory limits, and OPcache checks for edits on every request.
     const [header, ...lines] = baselineIni.split("\n");
     expect(header).toMatch(/^; /u);
     expect(lines).toEqual([
       "memory_limit = 512M",
       "post_max_size = 128M",
       "upload_max_filesize = 100M",
+      "opcache.revalidate_freq = 0",
       "; Advisory: https://www.php.net/archive/2026.php#2026-10-23-1",
       "session.upload_progress.enabled = 0",
       "",

@@ -5,6 +5,7 @@ import { Effect } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 
 const preview = "lando app:config:translate --from lando3 --format=json";
+const writeLocal = `${preview} --file .lando.local.yml --write`;
 
 const disabledComposerEvent =
   (settings: string, overlay = false): GuideCase["run"] =>
@@ -39,7 +40,129 @@ const layeredComposerOff = disabledComposerEvent(
   true,
 );
 
+const convertDatabasePort =
+  (style: "live" | "static"): GuideCase["run"] =>
+  (context) =>
+    Effect.gen(function* () {
+      if (style === "static")
+        yield* Effect.promise(() =>
+          Bun.write(join(context.testDir, ".lando.yml"), "name: static-port\nrecipe: drupal\n"),
+        );
+      const base = yield* context.runCli(
+        style === "live" ? "lando init . --recipe drupal --name=live-port --yes" : `${preview} --write`,
+      );
+      expect(base.exitCode, base.stdout + base.stderr).toBe(0);
+      const local = Bun.file(join(context.testDir, ".lando.local.yml"));
+      yield* Effect.promise(() => Bun.write(local, "services:\n  database:\n    portforward: 3307\n"));
+      const converted = yield* context.runCli(writeLocal);
+      expect(converted.exitCode, converted.stdout).toBe(0);
+      expect(Bun.YAML.parse(yield* Effect.promise(() => local.text()))).toEqual({
+        services: { database: { ports: ["3307:3306"] } },
+      });
+    });
+
 export const cases: readonly GuideCase[] = [
+  {
+    id: "convert-live-recipe-option",
+    reason: "Changing the webserver selects a live variant without copying its services into the local file.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const init = yield* context.runCli("lando init . --recipe drupal --name=live-convert --yes");
+        expect(init.exitCode, init.stderr).toBe(0);
+        const local = Bun.file(join(context.testDir, ".lando.local.yml"));
+        yield* Effect.promise(() => Bun.write(local, "config:\n  via: nginx\n"));
+        const converted = yield* context.runCli(writeLocal);
+        expect(converted.exitCode, converted.stdout).toBe(0);
+        const text = yield* Effect.promise(() => local.text());
+        expect(Bun.YAML.parse(text)).toEqual({ recipe: { options: { webserver: "nginx" } } });
+        const nginx = yield* context.runCli("lando app:config --format=json");
+        expect(JSON.parse(nginx.stdout).result.landofile.services).toHaveProperty("edge.type", "nginx");
+        yield* Effect.promise(() => Bun.write(local, text.replace("webserver: nginx", "webserver: apache")));
+        const apache = yield* context.runCli("lando app:config --format=json");
+        expect(JSON.parse(apache.stdout).result.landofile.services).not.toHaveProperty("edge");
+      }),
+  },
+  {
+    id: "convert-live-recipe-tooling",
+    reason: "An active live variant supplies tooling to a converted task event.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const init = yield* context.runCli(
+          "lando init . --recipe drupal --name=live-testing --yes --answer=testing=true",
+        );
+        expect(init.exitCode, init.stderr).toBe(0);
+        yield* Effect.promise(() =>
+          Bun.write(join(context.testDir, ".lando.local.yml"), "events:\n  post-phpunit:\n    - echo done\n"),
+        );
+        const converted = yield* context.runCli(writeLocal);
+        expect(converted.exitCode, converted.stdout).toBe(0);
+        const config = yield* context.runCli("lando app:config --format=json");
+        expect(JSON.parse(config.stdout).result.landofile.events).toHaveProperty("post-phpunit");
+      }),
+  },
+  {
+    id: "convert-live-recipe-portforward",
+    reason: "A live recipe database option supplies a catalog port without pinning the type.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) => convertDatabasePort("live")(context),
+  },
+  {
+    id: "convert-static-recipe-portforward",
+    reason: "A static recipe's database type expression still supplies its catalog port.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) => convertDatabasePort("static")(context),
+  },
+  {
+    id: "refuse-live-recipe-switch",
+    reason: "A local conversion cannot replace a live recipe whose lower variants would still run.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const init = yield* context.runCli("lando init . --recipe drupal --name=keep-drupal --yes");
+        expect(init.exitCode, init.stderr).toBe(0);
+        const local = Bun.file(join(context.testDir, ".lando.local.yml"));
+        yield* Effect.promise(() => Bun.write(local, "recipe: wordpress\n"));
+        const converted = yield* context.runCli(writeLocal);
+        expect(converted.exitCode).toBe(1);
+        expect(JSON.parse(converted.stdout).error).toMatchObject({
+          _tag: "ConfigTranslateError",
+          message: expect.stringMatching(/^\.lando\.local\.yml:1: .*from the drupal recipe to wordpress\./),
+          remediation: expect.stringContaining("lando init --recipe wordpress"),
+        });
+        expect(yield* Effect.promise(() => local.text())).toBe("recipe: wordpress\n");
+      }),
+  },
+  {
+    id: "lint-static-recipe-switch",
+    reason: "Reset recipe options in the converted local layer do not produce obsolete lint warnings.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() =>
+          Bun.write(join(context.testDir, ".lando.yml"), "name: old-lamp\nrecipe: lamp\n"),
+        );
+        const base = yield* context.runCli(`${preview} --write`);
+        expect(base.exitCode, base.stdout).toBe(0);
+        yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.local.yml"), "recipe: lemp\n"));
+        const switched = yield* context.runCli(writeLocal);
+        expect(switched.exitCode, switched.stdout).toBe(0);
+        const lint = yield* context.runCli("lando app:config:lint --format=json");
+        expect(lint.exitCode, lint.stdout).toBe(0);
+        expect(
+          JSON.parse(lint.stdout).result.violations.filter(
+            ({ rule }: { readonly rule: string }) => rule === "landofile.recipe-option",
+          ),
+        ).toEqual([]);
+      }),
+  },
   {
     id: "convert-second-file-with-edits",
     reason: "Changing the PHP recipe answer must preserve both established additions.",

@@ -22,7 +22,7 @@ import { DEFAULT_LANDOFILE_LOAD_POLICY } from "./load-expression-file.ts";
 import { finishLoadStage } from "./load-failures.ts";
 import { composePreparedLayers } from "./pipeline/compose.ts";
 import { classifyLoadFailure } from "./pipeline/legacy.ts";
-import { materializeLandofileLayer } from "./pipeline/materialize.ts";
+import { materializeLandofileLayer, mergeRecipeLayers } from "./pipeline/materialize.ts";
 import type { LandofileEvaluationInputs, LandofileRuntimeInputs } from "./ports.ts";
 import type { SourceDocument } from "./provenance.ts";
 import type { LandofileReplacement } from "./replacement.ts";
@@ -108,6 +108,18 @@ const acquireRootSources = Effect.fn("Landofile.acquireSources")(function* (
     }
   }
   return { runtime, sources, layers };
+});
+
+/** Includes cannot declare recipe. Inspect the root layers without resolving any includes or variants. */
+export const inspectReplacementRecipe = Effect.fnUntraced(function* (
+  replacement: LandofileReplacement,
+  inputs: LandofileRuntimeInputs,
+) {
+  const { sources } = yield* acquireRootSources(replacement.appRoot, inputs, {
+    contained: false,
+    replacement,
+  });
+  return mergeRecipeLayers(sources.map(({ source }) => source.value)).recipe;
 });
 
 export const acquireLandofileRootLayers = Effect.fn("Landofile.acquireLayers")(function* (

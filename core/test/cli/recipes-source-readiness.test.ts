@@ -134,7 +134,7 @@ export default defineRecipe(() => ({ id: "small", title: "Small", description: "
 test("a small YAML source and child initialize typed false and inherited binary bytes through the CLI", async () => {
   // Given a handwritten source, with no snapshot, digest, provider or internal author helpers.
   const f = await fixture(
-    "options:\n  enabled:\n    type:\n      kind: boolean\n    default: true\nvariants:\n  - when: options.enabled\n    config:\n      services:\n        cache:\n          type: redis\nfiles:\n  - src: asset.bin\n    dest: assets/copied.bin\n",
+    "options:\n  enabled:\n    type:\n      kind: boolean\n    default: true\nvariants:\n  - when: '{{ recipe.enabled }}'\n    config:\n      services:\n        cache:\n          type: redis\nfiles:\n  - src: asset.bin\n    dest: assets/copied.bin\n",
   );
   const bytes = new Uint8Array([0, 255, 254, 128, 13, 10, 0, 42]);
   await Bun.write(join(f.source, "asset.bin"), bytes);

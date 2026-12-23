@@ -81,7 +81,7 @@ export const source = {
   },
   variants: [
     {
-      when: "{{ options.worker }}",
+      when: "{{ recipe.worker }}",
       config: {
         services: {
           worker: {
@@ -96,7 +96,7 @@ export const source = {
       },
     },
     {
-      when: "{{ options.scheduler }}",
+      when: "{{ recipe.scheduler }}",
       config: {
         services: {
           appserver: {
@@ -113,7 +113,7 @@ export const source = {
       },
     },
     {
-      when: '{{ eq(options.database, "sqlite") }}',
+      when: '{{ eq(recipe.database, "sqlite") }}',
       config: {
         services: {
           appserver: { appMount: { target: "/app" }, sqlite: { path: "database/database.sqlite" } },
@@ -121,7 +121,7 @@ export const source = {
       },
     },
     {
-      when: '{{ ne(options.database, "sqlite") }}',
+      when: '{{ ne(recipe.database, "sqlite") }}',
       config: {
         services: {
           appserver: serverDatabase,
@@ -130,7 +130,7 @@ export const source = {
       },
     },
     {
-      when: '{{ and(options.worker, ne(options.database, "sqlite")) }}',
+      when: '{{ and(recipe.worker, ne(recipe.database, "sqlite")) }}',
       config: { services: { worker: serverDatabase } },
     },
   ],

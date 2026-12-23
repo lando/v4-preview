@@ -316,7 +316,7 @@ lando app:config get services.web.image --format=json
 
 With `TRY_NGINX` unset or set to `0`, `result.value` is `nginx:stable`. Set it to `1` and run the same command again. You should see `nginx:mainline`.
 
-`when` takes `true`, `false`, or one expression that returns a boolean. It can read host environment variables and recorded recipe options. Omit `when` to apply the entry every time.
+`when` takes `true`, `false`, or one expression that returns a boolean. It can read host environment variables and recorded recipe options. `and`, `or`, and `default` return one of the values you give them, so make each value true or false: write `and(recipe.worker, ne(recipe.database, "sqlite"))`, not `and(recipe.worker, recipe.database)`. Omit `when` to apply the entry every time.
 
 ### Add a service with a recipe option
 
@@ -508,7 +508,7 @@ lando app:config describe 'services.web.environment["x.dotted"]'
 
 The first line says what the key takes, for example `` `services.web.port` takes an integer from 1 to 65535. ``, followed by its description and any default. Describing a mapping such as `services.web` also lists its keys. When `set` rejects a value, its remediation names the same accepted type.
 
-Under `recipe.options`, `set` keeps the type of an existing boolean, number, or text value in `.lando.yml`. For example, `lando app:config set recipe.options.testing true` changes `false` to `true`, but it changes `"false"` to `"true"`. Use `--type boolean` to turn text into a boolean or to create a new switch. New options otherwise use the usual text-first rule.
+Under `recipe.options`, `set` takes the type from the option when the recipe ships with Lando. For any other recipe, it keeps the type of the value already in `.lando.yml`: `lando app:config set recipe.options.testing true` changes `false` to `true`, but it changes `"false"` to `"true"`. There, use `--type boolean` to turn text into a boolean or to create a new switch.
 
 ### Check and edit remotes
 
@@ -1629,6 +1629,16 @@ expect(yield* Effect.promise(() => Bun.file(base).text())).toBe(content);
     </Hidden>
     <Step name="cleanup-list-entries">
       <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="recipe-option-edits" render={false} reason="Setting an option preserves its generated choices and those of neighboring options">
+    <Step name="edit-options-with-choices">
+      <Run command="lando init . --recipe drupal --name=edit-options --yes" />
+      <Run command="lando app:config:set recipe.options.testing true" />
+      <Run command="lando app:config:set recipe.options.webserver nginx --type string" />
+      <Verify file=".lando.yml" expect={{ regex: "testing: true # true or false\\n" }} />
+      <Verify file=".lando.yml" expect={{ regex: "webserver: nginx # apache or nginx\\n" }} />
+      <Verify file=".lando.yml" expect={{ regex: "cron: false # true or false\\n" }} />
     </Step>
   </Scenario>
   <Scenario id="flow-list-edits" render={false} reason="Flow list edits preserve unrelated bytes and expand mapping items under the original key">

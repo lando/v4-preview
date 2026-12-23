@@ -1,11 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { getAtPath, setAtPath, unsetAtPath } from "@lando/engine/config-write/dot-path";
-import {
-  classifyHunk,
-  renderRecipeSnapshot,
-  selectMigrationPath,
-  validateMigrationChain,
-} from "@lando/sdk/recipes";
+import { classifyHunk, selectMigrationPath, validateMigrationChain } from "@lando/sdk/recipes";
 import type {
   LandofileRecipeProvenance,
   RecipeMigration,
@@ -16,11 +11,12 @@ import type {
 import { Result } from "effect";
 import type { MigrateHunkBlockReason, MigrateHunkResult } from "./app-config-migrate-output.ts";
 import {
+  mappedExpression,
   matchesGenerated,
   renameAfterStateMatches,
   renameMigrationService,
 } from "./app-config-migrate-rename.ts";
-import { applyServiceMap, collectRecipeSites } from "./app-config-recipe-analysis.ts";
+import { recipePaths, renderForDocument } from "./app-config-recipe-analysis.ts";
 
 export type RecipeMigrationAnalysisInput = {
   readonly document: Record<string, unknown>;
@@ -73,19 +69,20 @@ export const analyzeRecipeMigration = (input: RecipeMigrationAnalysisInput): Rec
     let candidate = structuredClone(document);
     const candidateOptions = { ...options };
     const hunks: MigrateHunkResult[] = [];
-    const renderedOld = blocked ? undefined : renderRecipeSnapshot(edge.fromSnapshot, options);
-    const sites =
-      renderedOld !== undefined && Result.isSuccess(renderedOld)
-        ? new Map(collectRecipeSites(renderedOld.success, ".lando.yml").map((site) => [site.path, site]))
-        : new Map();
+    const renderedOld = blocked ? undefined : renderForDocument(edge.fromSnapshot, options, document);
+    const paths = recipePaths(
+      renderedOld && Result.isSuccess(renderedOld) ? renderedOld.success : undefined,
+      document,
+      serviceMap,
+    );
     for (const hunk of edge.hunks) {
-      const mappedPath = applyServiceMap(hunk.path, serviceMap);
+      const mappedPath = paths.path(hunk.path);
       let analyzed: MigrateHunkResult = {
         id: hunk.id,
         kind: hunk.kind,
         layer: hunk.layer,
         path: hunk.path,
-        mappedPath,
+        mappedPath: mappedPath ?? hunk.path,
         classification: "blocking",
       };
       if (blocked) {
@@ -100,16 +97,26 @@ export const analyzeRecipeMigration = (input: RecipeMigrationAnalysisInput): Rec
         hunks.push(block(analyzed, "layer-not-owned"));
         continue;
       }
+      if (mappedPath === undefined) {
+        hunks.push(block(analyzed, "site-taken-over"));
+        continue;
+      }
       const raw = getAtPath(candidate, mappedPath);
       const generated = getAtPath(renderedOld.success, hunk.path);
       // Snapshot output is authoring data. Normalize intact expression trees to
       // that output before classification, never to an evaluated option literal.
-      const managed = matchesGenerated(raw, generated);
-      const current = managed && sites.has(hunk.path) ? generated : raw;
+      const managed = matchesGenerated(raw, generated, serviceMap);
+      const current = managed ? generated : raw;
       switch (hunk.kind) {
         case "rename": {
-          const oldValue = getAtPath(candidate, applyServiceMap(hunk.old, serviceMap));
-          const newValue = getAtPath(candidate, applyServiceMap(hunk.new, serviceMap));
+          const oldPath = paths.path(hunk.old);
+          const newPath = paths.path(hunk.new);
+          if (oldPath === undefined || newPath === undefined) {
+            analyzed = block(analyzed, "rename-source-missing");
+            break;
+          }
+          const oldValue = getAtPath(candidate, oldPath);
+          const newValue = getAtPath(candidate, newPath);
           if (oldValue === undefined && newValue !== undefined)
             analyzed = { ...analyzed, classification: "already-satisfied" };
           else if (newValue !== undefined) analyzed = block(analyzed, "rename-target-collision");
@@ -142,7 +149,7 @@ export const analyzeRecipeMigration = (input: RecipeMigrationAnalysisInput): Rec
       hunks.push(analyzed);
     }
     if (!blocked && renderedOld !== undefined && Result.isSuccess(renderedOld)) {
-      const renderedNew = renderRecipeSnapshot(edge.toSnapshot, candidateOptions);
+      const renderedNew = renderForDocument(edge.toSnapshot, candidateOptions, document);
       if (Result.isFailure(renderedNew)) {
         for (const [index, hunk] of hunks.entries()) hunks[index] = block(hunk, "render-failed");
       } else {
@@ -153,10 +160,11 @@ export const analyzeRecipeMigration = (input: RecipeMigrationAnalysisInput): Rec
             case "add":
             case "replace": {
               const next = getAtPath(renderedNew.success, hunk.path);
-              if (!isDeepStrictEqual(next, hunk.new))
+              const replacement = mappedExpression(next, serviceMap);
+              if (!isDeepStrictEqual(next, hunk.new) || replacement === undefined)
                 hunks[index] = block(analyzed, "hunk-snapshot-mismatch");
               else if (analyzed.classification === "selected")
-                candidate = setAtPath(candidate, analyzed.mappedPath, next);
+                candidate = setAtPath(candidate, analyzed.mappedPath, replacement);
               break;
             }
             case "remove":
@@ -168,7 +176,8 @@ export const analyzeRecipeMigration = (input: RecipeMigrationAnalysisInput): Rec
             case "rename":
               if (analyzed.classification === "already-satisfied") {
                 const expected = getAtPath(renderedNew.success, hunk.new);
-                const actual = getAtPath(candidate, applyServiceMap(hunk.new, serviceMap));
+                const destination = paths.path(hunk.new);
+                const actual = destination === undefined ? undefined : getAtPath(candidate, destination);
                 const refsMatch = renameAfterStateMatches(hunk, {
                   document: candidate,
                   renderedOld: renderedOld.success,

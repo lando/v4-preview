@@ -182,6 +182,7 @@ export const materializeIncludeConditions = Effect.fnUntraced(function* (
   const includeOrigins = new Map<string | number, ValueOrigins<AuthoredOrigin>>();
   const toolingOrigins = new Map<string | number, ValueOrigins<AuthoredOrigin>>();
   const dependencies = [...source.provenance.referencedFiles];
+  const skipped = new Set<string>();
   for (const target of targets) {
     const node = valueOriginAt(candidates.provenance.origins, [target.key, target.part]);
     const container = materializedValue[target.key];
@@ -191,12 +192,13 @@ export const materializeIncludeConditions = Effect.fnUntraced(function* (
         ? container[String(target.part)]
         : target.value;
     const conditional = isPlainRecord(entry) && Object.hasOwn(entry, "when");
-    if (
-      conditional &&
-      scope.includeMode !== "all" &&
-      (entry.when === false || loadPathBlocked(recorder, node.source))
-    )
-      continue;
+    if (conditional && scope.includeMode !== "all") {
+      if (entry.when === false) {
+        skipped.add(node.source.file);
+        continue;
+      }
+      if (loadPathBlocked(recorder, node.source)) continue;
+    }
     if (conditional && scope.includeMode !== "all" && typeof entry.when !== "boolean") {
       const source = node.children.get("when")?.source ?? {
         ...node.source,
@@ -272,6 +274,9 @@ export const materializeIncludeConditions = Effect.fnUntraced(function* (
     value: result,
     provenance: {
       ...materialized.provenance,
+      documents: materialized.provenance.documents.map((document) =>
+        skipped.has(document.file) ? { ...document, hasSkippedInclude: true as const } : document,
+      ),
       origins: { ...origins, children },
       referencedFiles: normalizeReferencedFiles(dependencies),
     },

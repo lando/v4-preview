@@ -102,7 +102,7 @@ The recipe has one database service, so neither command needs `--service`. A `.g
 
 ## Change PHP, database, or webroot later
 
-Init answers set the first Landofile. After that, edit `.lando.yml` and start. See [Change a LAMP stack after init](./lamp-stack-variants.mdx) for MariaDB to MySQL or PostgreSQL swaps and the export you still need before a database swap.
+Init answers aren't final. Change `php`, `database`, `composer`, or `webroot` under `recipe.options` in `.lando.yml` and run `lando restart`. See [Change a LAMP stack after init](./lamp-stack-variants.mdx) for the options, a PostgreSQL swap, and the export you still need before a database swap.
 
 ## Check the config and tear down
 

@@ -164,8 +164,11 @@ Lando writes `/usr/local/etc/php/conf.d/10-lando-baseline.ini` when building sto
 | `memory_limit` | `512M` | `128M` | The Drupal CMS installer needs more than 128M, and so do Drush, WP-CLI, and resizing large uploaded images |
 | `upload_max_filesize` | `100M` | `2M` | Media libraries and import forms routinely take files larger than 2 MB |
 | `post_max_size` | `128M` | `8M` | It caps the whole request, so it has to sit above `upload_max_filesize` |
+| `opcache.revalidate_freq` | `0` | `2` seconds | PHP checks file modification times on every web request, so a save that changes the timestamp shows up on the next request |
 
 These are local development values, not a recommendation for production. To change one, set it under [`ini:`](./php-settings.mdx), which loads after the baseline. See [Change upload size limits](./php-upload-limits.mdx) to check your limits and test an upload.
+
+Restart long-running workers and services that preload PHP code to pick up edits. If checking every loaded file on a slow shared folder makes requests sluggish, set `opcache.revalidate_freq: 2` under `ini:` on your PHP service and run `lando restart`; web requests may then briefly serve the old code after a save.
 
 ### Security setting
 

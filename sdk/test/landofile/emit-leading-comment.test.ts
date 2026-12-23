@@ -59,6 +59,37 @@ describe("Landofile leading comment blocks", () => {
     expect(plain).toContain("id: drupal");
   });
 
+  test("option hints use declared YAML choices only and omit oversized lists without adding lines", async () => {
+    const options = {
+      mode: "auto",
+      flag: false,
+      text: "free",
+      count: 2,
+      many: 1,
+      long: "x",
+      untyped: true,
+    };
+    const input = { ...value, recipe: { ...value.recipe, options } };
+    const content = landofile.emitLandofileYaml(input, {
+      recipeOptionTypes: {
+        mode: { kind: "enum", values: ["auto", false, "false", 2, "a\nb"] },
+        flag: { kind: "optional", inner: { kind: "boolean" } },
+        text: { kind: "string" },
+        count: { kind: "number" },
+        many: { kind: "enum", values: [1, 2, 3, 4, 5, 6, 7] },
+        long: { kind: "enum", values: ["x", "z".repeat(110)] },
+      },
+    });
+    expect(content.split("\n").filter((line) => line.includes(" # "))).toEqual([
+      '    mode: auto # auto, false, "false", 2 or "a\\nb"',
+      "    flag: false # true or false",
+    ]);
+    expect(content.split("\n")).toHaveLength(landofile.emitLandofileYaml(input).split("\n").length);
+    expect(await Effect.runPromise(parseLandofile({ file: ".lando.yml", content, cwd: "/tmp" }))).toEqual(
+      input,
+    );
+  });
+
   test("the block registry exposes the editor-schema and recipe-provenance blocks", () => {
     expect(Object.keys(landofile.LANDOFILE_LEADING_COMMENT_BLOCKS)).toEqual([
       "editor-schema",

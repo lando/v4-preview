@@ -54,6 +54,7 @@ export const sidebar = [
         label: "Recipe guides",
         collapsed: true,
         items: [
+          { label: "Change recipe options after init", slug: "guides/recipes/recipe-options" },
           { label: "LAMP stack variants", slug: "guides/recipes/lamp-stack-variants" },
           { label: "Run the LAMP recipe", slug: "guides/recipes/lamp-workflow" },
           { label: "Run the LEMP recipe", slug: "guides/recipes/lemp-workflow" },

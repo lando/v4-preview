@@ -1,6 +1,6 @@
 import type { RecipeSource } from "@lando/sdk/schema";
 import { drupalContribPhpunitMessage, drupalVersionMessages } from "../drupal-majors.ts";
-import { drupalTestingConfig, drupalTestingOverrides } from "../drupal-testing.ts";
+import { drupalTestingConfig } from "../drupal-testing.ts";
 import { drupalTool } from "../drupal-tooling.ts";
 import { composerTool, drupalOptions, drupalWebVariantsFor, phpAppserver } from "../source-php.ts";
 import { contribMountTarget, contribSyncArgv } from "./stack.ts";
@@ -99,18 +99,10 @@ export const source = {
       phpstan: drupalTool("phpstan", "Run PHPStan from your current directory."),
     },
   },
-  variants: [
-    ...drupalWebVariantsFor(contribWebroot),
-    ...drupalTestingOverrides(false),
-    {
-      when: '{{ eq(options.webserver, "nginx") }}',
-      config: {
-        services: {
-          edge: { appMount: contribAppMount, mounts: [`${contribSiteVolume}:ro`] },
-        },
-      },
-    },
-  ],
+  variants: drupalWebVariantsFor(contribWebroot, {
+    appMount: contribAppMount,
+    mounts: [`${contribSiteVolume}:ro`],
+  }),
   messages: [
     ...drupalVersionMessages,
     drupalContribPhpunitMessage,

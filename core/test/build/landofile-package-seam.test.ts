@@ -207,6 +207,7 @@ describe("Landofile package seam", () => {
         "mergeLandofiles",
         "mergeValues",
         "mergeValuesWithOrigins",
+        "normalizeEnvironmentSites",
         "override",
         "parseLandofile",
         "parseLegacyLandofile",

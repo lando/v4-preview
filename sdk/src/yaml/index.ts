@@ -26,7 +26,13 @@ export {
   yamlDocumentValue,
   yamlLine,
 } from "./reader.ts";
-export { isYamlPlainSafe, quoteYamlScalar, yamlMappingKeyText, yamlScalarText } from "./scalar.ts";
+export {
+  doubleQuoteYamlScalar,
+  isYamlPlainSafe,
+  quoteYamlScalar,
+  yamlMappingKeyText,
+  yamlScalarText,
+} from "./scalar.ts";
 export {
   type YamlPlainScalarProblem,
   type YamlPlainValue,
