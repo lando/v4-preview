@@ -192,14 +192,14 @@ export const planLandoPart = Effect.fn("Template.planLando")(function* (input: {
           return yield* refuseAuthority("A recipe cannot publish host scripts in a template run.");
         if (planned.has(path) && (path !== rootPath || plannedRoot?.landoOrigin !== "minimal"))
           return yield* failConflict(path);
-        const occupiedDigest = path === rootPath ? undefined : yield* admitOutput(path);
+        const occupied = path === rootPath ? undefined : yield* admitOutput(path);
         outputs.set(path, {
           path,
           content,
           mode: fileMode,
           action: "render",
           ...(path === rootPath ? { landoOrigin: "recipe" as const } : {}),
-          ...(occupiedDigest === undefined ? {} : { occupiedDigest }),
+          ...(occupied === undefined ? {} : { occupied }),
         });
       }
       initialRoot = outputs.get(rootPath);
@@ -223,7 +223,7 @@ export const planLandoPart = Effect.fn("Template.planLando")(function* (input: {
 
   const fragmentPath = templateFragmentPath(instance);
   if (planned.has(fragmentPath) || outputs.has(fragmentPath)) return yield* failConflict(fragmentPath, true);
-  const occupiedDigest = yield* admitOutput(fragmentPath);
+  const occupied = yield* admitOutput(fragmentPath);
 
   const fragment = yield* renderTemplateValue(
     part.fragment,
@@ -246,7 +246,7 @@ export const planLandoPart = Effect.fn("Template.planLando")(function* (input: {
     content: encode.encode(emitYamlDocument(fragment)),
     action: "render",
     landoOrigin: "fragment",
-    ...(occupiedDigest === undefined ? {} : { occupiedDigest }),
+    ...(occupied === undefined ? {} : { occupied }),
   });
 
   let fragmentRoot = rootPath;

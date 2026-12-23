@@ -534,6 +534,12 @@ export const templateAssets = Effect.fnUntraced(function* (
       return owner satisfies never;
   }
 });
+
+export interface OccupiedFile {
+  readonly digest: string;
+  readonly mode: number;
+}
+
 export interface Output {
   readonly path: string;
   readonly content: Uint8Array;
@@ -542,8 +548,8 @@ export interface Output {
   readonly mode?: number;
   readonly landoOrigin?: "minimal" | "recipe" | "fragment";
   readonly expectedBeforeDigest?: string;
-  /** Digest of an existing file at the path of a planned create. The plan settles it before publication. */
-  readonly occupiedDigest?: string;
+  /** The existing file at the path of a planned create. The plan settles it before publication. */
+  readonly occupied?: OccupiedFile;
   /** Lines this run adds, for a file that existed before the run and for the Landofile and its fragment. */
   readonly added?: readonly string[];
 }
@@ -600,6 +606,7 @@ export const templateBatchRequest = (
           kind: "write" as const,
           path,
           content,
+          ...(mode === undefined ? {} : { mode }),
           expectedBefore: { present: true as const, digest: expectedBeforeDigest },
         }
       : {

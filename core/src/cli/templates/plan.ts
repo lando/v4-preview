@@ -273,7 +273,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
         const path = outputPrefix === undefined ? file.path : `${outputPrefix}/${file.path}`;
         yield* rejectLoadedConfig(path);
         if (outputs.has(path)) return yield* failConflict(path);
-        const occupiedDigest = yield* admitOutput(path);
+        const occupied = yield* admitOutput(path);
         const bytes = yield* file.read;
         sourceFiles.push({
           path: file.path,
@@ -288,7 +288,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
           assets.renderError,
         );
         fileOutputs.add(path);
-        outputs.set(path, { ...output, ...(occupiedDigest === undefined ? {} : { occupiedDigest }) });
+        outputs.set(path, { ...output, ...(occupied === undefined ? {} : { occupied }) });
       }
       return;
     }
@@ -326,7 +326,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
         (previous.expectedBeforeDigest !== undefined || !replace || previous.landoOrigin !== undefined)
       )
         return yield* Effect.fail(failConflict(path));
-      const occupiedDigest = yield* admitOutput(path);
+      const occupied = yield* admitOutput(path);
       const bytes = yield* assets.read(file);
       const { project, projectHelpers, ...vars } = scopes;
       const rendersWithProject = engine === landoTemplateEngine;
@@ -343,7 +343,7 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
         ...output,
         replaced: previous !== undefined,
         ...(fileMode === undefined ? {} : { mode: fileMode }),
-        ...(occupiedDigest === undefined ? {} : { occupiedDigest }),
+        ...(occupied === undefined ? {} : { occupied }),
       });
     }
     for (const merge of merges) {
@@ -359,14 +359,14 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
       if (previous?.landoOrigin !== undefined) return yield* failConflict(path);
       yield* checkOutputPath(writeRoot, path);
       let text: string | undefined;
-      let base: Pick<Output, "mode" | "expectedBeforeDigest" | "occupiedDigest" | "added"> = {};
+      let base: Pick<Output, "mode" | "expectedBeforeDigest" | "occupied" | "added"> = {};
       if (previous !== undefined) {
         text = yield* utf8(previous.content);
-        const { mode: previousMode, expectedBeforeDigest, occupiedDigest, added } = previous;
+        const { mode: previousMode, expectedBeforeDigest, occupied, added } = previous;
         base = {
           ...(previousMode === undefined ? {} : { mode: previousMode }),
           ...(expectedBeforeDigest === undefined ? {} : { expectedBeforeDigest }),
-          ...(occupiedDigest === undefined ? {} : { occupiedDigest }),
+          ...(occupied === undefined ? {} : { occupied }),
           ...(added === undefined ? {} : { added }),
         };
       } else {
@@ -501,7 +501,8 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
     outputs.delete(TEMPLATE_LANDOFILE);
     outputs.set(TEMPLATE_LANDOFILE, finalLandofile);
   }
-  const { pending, applied } = yield* settleOutputs(outputs.values());
+  const { pending, applied, messages: notes } = yield* settleOutputs(outputs.values());
+  messages.push(...notes);
   const rootIncludesFragment = fragments.some(
     ({ root: path, included }) => included && path === TEMPLATE_LANDOFILE,
   );

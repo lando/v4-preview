@@ -57,6 +57,7 @@ import { type TemplateProjectView, templateProjectContext } from "./project";
 import {
   type TemplateCommandId,
   describeTemplateQuestions,
+  ownedInstances,
   resolveTemplatePrompts,
   templateUsageError,
 } from "./questions";
@@ -421,7 +422,7 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
             source.addTo,
             name,
             projectTarget.root,
-            project(name),
+            project(...ownedInstances(template, name)),
             templateRef(acquired.location),
           );
     const canAsk =
@@ -479,7 +480,7 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
       instance,
       destination: { path: scopePath, name: basename(scopePath) },
       host: { os: process.platform, arch: process.arch },
-      ...project(instance),
+      ...project(...ownedInstances(template, instance)),
     },
     {
       explicit: input.answers,

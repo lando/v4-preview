@@ -405,7 +405,7 @@ Everything else in those files stays as it was, including comments and formattin
 
 ### Run it again
 
-Running the same command again changes nothing. Lando finds every file, merge and `includes:` line in place and says that the project already has everything. If you deleted some of it, the run puts back only what's missing.
+Running the same command again changes nothing. Lando finds every file, merge and `includes:` line in place and says that the project already has everything. If you deleted some of it, the run puts back only what's missing. A script that lost its execute permission gets it back.
 
 If you edited a file or text block the template wrote, the run stops with `TemplateConflictError` before writing anything. You can:
 
@@ -469,7 +469,7 @@ checks:
 
 `landofileReadable()` is false when the project uses a `.lando.ts` file, a `template:` directive or a Git include, because Lando doesn't run or download configuration to add a template. Test it first: reading `project.landofile` from such a project stops the run.
 
-`project.landofile` leaves out the fragment this template added earlier under the same `--name`. The check above therefore passes when someone repeats the command, and still catches a service that came from anywhere else.
+`project.landofile` leaves out the fragments this template and the templates it applies added earlier under the same names. The check above therefore passes when someone repeats the command, and still catches a service that came from anywhere else. A step's `when` does see that step's own fragment, so `when: '{{ !contains(keys(project.landofile.services), "cache") }}'` leaves alone a `cache` the project already has.
 
 When `choicesFrom` produces `null`, a `select` question takes any text instead of offering a list.
 

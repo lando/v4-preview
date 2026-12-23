@@ -3289,6 +3289,129 @@ ${Array.from({ length: 30 }, (_, index) => `      line ${index + 1}`).join("\n")
       }),
   },
   {
+    id: "add-mode-repeat-composed",
+    reason:
+      "A repeat of a template that applies others, or whose recipe is skipped, plans what the first run planned, and a lost execute permission comes back.",
+    tags: ["template", "add"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const root = join(context.testDir, "shop");
+        const empty = join(context.testDir, "empty");
+        const suite = join(context.testDir, "suite");
+        const child = join(suite, "templates", "store");
+        const stack = join(context.testDir, "stack");
+        const header = (id: string) => `id: ${id}\ntitle: ${id}\ndescription: ${id}\nversion: 1.0.0\n`;
+        const services = `values:
+  services: '{{ landofileReadable() ? keys(default(project.landofile.services, {})) : [] }}'
+`;
+        const list = "{{ join(values.services, ',') }}\n";
+        const steps = (when: string) => `steps:
+  - files: {}
+  - id: cache
+    template: ./templates/store
+    instance: cache
+${when}  - id: queue
+    template: ./templates/store
+    instance: queue
+`;
+        const suiteManifest = (when = "") => `${header("suite")}target: existing
+${services}checks:
+  - assert: '{{ !contains(values.services, "queue") }}'
+    message: This project already has a queue.
+    remediation: Remove it.
+${steps(when)}`;
+        yield* Effect.promise(async () => {
+          for (const path of [root, empty, join(suite, "files"), join(child, "files"), join(stack, "files")])
+            await mkdir(path, { recursive: true });
+          await writeFile(
+            join(root, ".lando.yml"),
+            "name: shop\nruntime: 4\nservices:\n  web:\n    type: node:22\n",
+          );
+          await writeFile(join(suite, "template.yml"), suiteManifest());
+          await writeFile(join(suite, "files", "services.txt.tmpl"), list);
+          await writeFile(
+            join(child, "template.yml"),
+            `${header("store")}target: existing
+${services}questions:
+  - name: size
+    type: text
+    message: Size
+    default: small
+lando:
+  fragment:
+    services:
+      "{{ instance }}":
+        type: node:22
+        environment:
+          SIZE: "{{ answers.size }}"
+`,
+          );
+          await writeFile(join(child, "files", "{{ instance }}.txt.tmpl"), list);
+          await writeFile(
+            join(stack, "template.yml"),
+            `${header("stack")}target: existing
+lando:
+  recipe: lamp
+rules:
+  - match: run.sh
+    mode: "0755"
+`,
+          );
+          await writeFile(join(stack, "files", "php.txt.tmpl"), "{{ answers.php }}\n");
+          await writeFile(join(stack, "files", "run.sh"), "#!/bin/sh\n");
+        });
+        const read = (path: string) => Effect.promise(() => readFile(path, "utf8"));
+        const add = (cwd: string, ...args: string[]) =>
+          runAddCaseCli(context)(0, ["create", ...args, "--add", "--yes"], cwd);
+
+        // The parent and each step read the project without what the other steps added.
+        yield* add(root, suite);
+        for (const file of ["services.txt", "cache.txt", "queue.txt"])
+          expect(yield* read(join(root, file)), file).toBe("web\n");
+        expect((yield* add(root, suite)).result.files).toEqual([]);
+
+        // A step's own condition does see its fragment, so it can leave one the user configured alone.
+        const condition = `    when: '{{ !contains(keys(project.landofile.services), "cache") }}'\n`;
+        yield* Effect.promise(async () => {
+          await writeFile(join(suite, "template.yml"), suiteManifest(condition));
+          await rm(join(root, "cache.txt"));
+          await rm(join(root, ".lando", "cache.yml"));
+          await writeFile(
+            join(root, ".lando.yml"),
+            "name: shop\nruntime: 4\nservices:\n  web:\n    type: node:22\n",
+          );
+        });
+        yield* add(root, child, "--name", "cache", "--answer", "size=large");
+        const beside = yield* add(root, suite);
+        expect(beside.result.files.map(({ path }: { path: string }) => path)).toEqual([".lando.yml"]);
+        expect(yield* read(join(root, ".lando", "cache.yml"))).toContain("large");
+
+        // Files that read a recipe answer keep the project's choice, or the default without one.
+        const first = yield* add(empty, stack, "--answer", "php=8.3");
+        expect(first.result.answers).toMatchObject({ php: "8.3" });
+        const repeated = yield* add(empty, stack);
+        expect(repeated.result).toMatchObject({ answers: {}, files: [] });
+        expect(yield* read(join(empty, "php.txt"))).toBe("8.3\n");
+        yield* add(root, stack);
+        expect(yield* read(join(root, "php.txt"))).toMatch(/^8\.\d\n$/u);
+
+        if (process.platform === "win32") return;
+        const script = join(empty, "run.sh");
+        yield* Effect.promise(() => chmod(script, 0o640));
+        const preview = yield* add(empty, stack, "--dry-run");
+        expect(preview.result.files).toMatchObject([
+          { path: "run.sh", existed: true, mode: "0751", added: [] },
+        ]);
+        expect(preview.result.messages.join("\n")).toContain(
+          "run.sh is already in place but isn't executable",
+        );
+        yield* add(empty, stack);
+        expect((yield* Effect.promise(() => stat(script))).mode & 0o777).toBe(0o751);
+        expect((yield* add(empty, stack)).result.files).toEqual([]);
+      }),
+  },
+  {
     id: "merge-conflict-messages",
     reason:
       "Covers merge refusals that name the entry, line and cause without the user's value, and that blame the template for its own collisions.",
