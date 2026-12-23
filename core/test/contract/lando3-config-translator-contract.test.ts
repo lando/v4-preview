@@ -1542,13 +1542,33 @@ test("a later MEAN file adds no Lando 3 defaults to an app already converted", a
 test.each([
   ["environment", '{PORT: "8080"}', "PORT"],
   ["environment", '["PORT=8080"]', 0],
-])("a MEAN app that sets PORT in %s: %s keeps that port", async (_key, environment, at) => {
-  const app = `services: {appserver: {overrides: {environment: ${environment}}}}\n`;
+])("a MEAN app that routes to its PORT in %s: %s keeps that port", async (_key, environment, at) => {
+  const app = `services: {appserver: {overrides: {environment: ${environment}}}}\nproxy: {appserver: ['a.lndo.site:8080']}\n`;
   const { diagnostics, outputs } = await convertRecipe("mean", app);
   expect(loadedSettings(outputs[0]?.fragment)).toHaveProperty("services.api.port", 8080);
   expect(
     diagnostics.filter(({ message }) => /port/iu.test(message)).map(({ kind, keyPath }) => [kind, keyPath]),
   ).toEqual([["needs-review", ["services", "appserver", "overrides", "environment", at]]]);
+});
+
+// Lando 3 ignored PORT and served a MEAN app on config.port, or on 80.
+test.each([
+  ["", 80],
+  ["config: {port: 4000}\n", 4000],
+  ["proxy: {appserver: [a.lndo.site]}\n", 80],
+])("a MEAN app whose PORT nothing reaches stays on its Lando 3 port: %j", async (more, port) => {
+  const { diagnostics, outputs } = await convertRecipe(
+    "mean",
+    `services: {appserver: {overrides: {environment: {PORT: "3000", KEEP: a}}}}\n${more}`,
+  );
+  const app = loadedSettings(outputs[0]?.fragment);
+  expect(app).toHaveProperty("services.api.port", port);
+  expect(app).toHaveProperty("services.api.environment.KEEP", "a");
+  expect(app).not.toHaveProperty("services.api.environment.PORT");
+  expect(diagnostics.filter(({ message }) => message.includes("PORT 3000"))).toEqual([
+    expect.objectContaining({ kind: "needs-review", message: expect.stringContaining(`on port ${port}`) }),
+  ]);
+  expect(diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([]);
 });
 
 test("a MEAN port an earlier file sets through PORT is kept", async () => {
@@ -1562,7 +1582,7 @@ test("a MEAN port an earlier file sets through PORT is kept", async () => {
             ...document(
               "app:.lando.dist.yml",
               ".lando.dist.yml",
-              'services: {appserver: {overrides: {environment: {PORT: "8080"}}}}\n',
+              'services: {appserver: {overrides: {environment: {PORT: "8080"}}}}\nproxy: {appserver: ["a.lndo.site:8080"]}\n',
             ),
             layerId: "dist",
           },

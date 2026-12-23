@@ -96,7 +96,7 @@ Next: Export the database with Lando 3 before you start this app in Lando 4. To 
 
 A database named without a version, such as `database: mariadb`, follows the same rule. If the recipe has no option for that database, conversion sets the `type` of the `database` service instead. A version you wrote yourself isn't changed: if Lando 4 doesn't have it, conversion stops and says so.
 
-A `mean` app keeps two Lando 3 defaults. If your file sets no port, including `PORT` in the environment, its `api` service listens on port 80, where a new Lando 4 MEAN app uses 3000. If your file sets a `command` but no `build`, `npm install` still runs first. Each gets a `generated` note.
+A `mean` app keeps two Lando 3 defaults. If your file sets no port, its `api` service listens on port 80, where a new Lando 4 MEAN app uses 3000. If your file sets a `command` but no `build`, `npm install` still runs first. Each gets a `generated` note.
 
 Any other value the Lando 4 option doesn't accept, such as a PHP version the recipe no longer ships or a `webroot` with spaces, stops the conversion with a `ConfigTranslateError` that names the accepted values.
 
@@ -387,11 +387,14 @@ services:
 
 | Service type | Variable that becomes `port:` |
 | --- | --- |
+| `node`, `python`, `ruby`, `go` | `PORT`, unless Lando 3 reached the app elsewhere |
 | `mysql`, `mariadb` | `MYSQL_TCP_PORT` |
 | `postgres` | `PGPORT` |
 | `mssql` | `MSSQL_TCP_PORT` |
 | `rabbitmq` | `RABBITMQ_NODE_PORT` |
 | `phpmyadmin` | `APACHE_PORT` |
+
+Lando 3 never read `PORT`. It sent traffic to the service's `port`, or to 80 when you set none. If your app sets `PORT` to something else and a route, `portforward`, or the `mean` recipe reached it on the Lando 3 port, conversion keeps that port and removes `PORT`, with a `needs-review` note. A route or published port that names the `PORT` value moves it to `port:` instead.
 
 The note is `needs-review` because this changes behavior. Lando 3 never read these variables, so its server kept the default port while clients in that container used the variable. If the variable only pointed those clients at another server, remove `port:` after converting and configure that connection instead. A `portforward` publishes the service's `port:`, as it did in Lando 3.
 

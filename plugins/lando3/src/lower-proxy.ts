@@ -43,6 +43,18 @@ const parseRoute = (value: unknown): RouteWire | undefined => {
   };
 };
 
+/** The container ports a service's routes name. `undefined` is a route that names none. */
+export const routedPorts = (
+  legacy: unknown,
+  established: readonly unknown[],
+): ReadonlySet<number | undefined> =>
+  new Set(
+    [
+      ...(Array.isArray(legacy) ? legacy.flatMap((entry: unknown) => parseRoute(entry) ?? []) : []),
+      ...established.flatMap((routes) => (Array.isArray(routes) ? routes : [])),
+    ].map((route: unknown) => numericPort(mapping(route).endpoint)),
+  );
+
 interface Middleware {
   readonly value: unknown;
   readonly path: Lando3Path;

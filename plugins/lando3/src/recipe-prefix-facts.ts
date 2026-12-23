@@ -39,6 +39,8 @@ export interface RecipePrefixFacts {
   readonly establishedEvents: V4Wire;
   /** Services only the recipe being converted defines; one the Lando 3 files add is not inherited. */
   readonly recipeServices: ReadonlySet<string>;
+  /** Routes of the established files and the recipe, by service. */
+  readonly proxy: V4Wire;
   readonly hasRecipe: boolean;
   readonly primary: string | undefined;
 }
@@ -241,6 +243,7 @@ export const recipePrefixFacts = (
     establishedServices,
     establishedEvents: mapping(establishedNow.events),
     recipeServices,
+    proxy: mapping(effective.proxy),
     hasRecipe: establishedRecipe(effective) !== undefined,
     primary: typeof effective.primary === "string" ? effective.primary : undefined,
   };

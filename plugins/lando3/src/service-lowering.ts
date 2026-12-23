@@ -36,6 +36,7 @@ import {
   bindPortlessRouteDefaults,
   declareHttpListeners,
   lowerProxy,
+  routedPorts,
   unroutablePort,
 } from "./lower-proxy.ts";
 import { lowerRawService } from "./lower-raw-service.ts";
@@ -323,6 +324,10 @@ export const lowerServiceViews = (
         ...(inheritedService === undefined ? {} : { inherited: inheritedService }),
         ...(inheritedFromRecipe ? { inheritedFromRecipe } : {}),
         ...(frontend === undefined ? {} : { inheritedNginxFrontend: frontend }),
+        routedPorts: routedPorts(mapping(doc.proxy)[legacyName], [
+          inheritedService?.routes,
+          inherited?.proxy[serviceName],
+        ]),
         appSlug,
         keyPath: ["services", legacyName],
         fallbackSourceId,

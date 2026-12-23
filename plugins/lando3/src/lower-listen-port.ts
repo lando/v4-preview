@@ -20,14 +20,61 @@ export type ListenPortResolution = {
 } & (
   | { readonly kind: "literal"; readonly port: number }
   | { readonly kind: "dynamic" | "malformed" }
+  /** Nothing reached the value, while Lando 3 sent traffic to `keeps`. Only a port to write is `port`. */
+  | { readonly kind: "unused"; readonly keeps: number; readonly port: number | undefined }
   | { readonly kind: "conflict"; readonly port: number; readonly authoredPort: unknown }
 );
+
+/** The container port of a Compose `ports` entry, or of a `moreHttpPorts` one. */
+const targets = (entries: unknown, port: number): boolean =>
+  Array.isArray(entries) &&
+  entries.some((entry: unknown) => {
+    const target = hasPlainObjectPrototype(entry) ? entry.target : entry;
+    const [first, last = first] = (String(target).split("/")[0]?.split(":").at(-1) ?? "")
+      .split("-")
+      .map(Number);
+    return first !== undefined && last !== undefined && first <= port && port <= last;
+  });
+
+/**
+ * Where Lando 3 reached an app that sets `PORT` itself. It ignored `PORT` and used the service's port, or 80, so
+ * adopting another value would move an app that never listened there. A route or published port at the value
+ * shows that the app does, and with nothing at the service's port either, the value is the only evidence.
+ */
+const reachedElsewhere = (
+  service: Readonly<Record<string, unknown>>,
+  value: number,
+  input: {
+    readonly ctx: ServiceLoweringContext;
+    readonly lando3Port: number;
+    readonly catalogPort: number | undefined;
+  },
+): { readonly keeps: number; readonly port: number | undefined } | undefined => {
+  const { ctx, lando3Port, catalogPort } = input;
+  const authored = numericPort(service.port);
+  const established = ctx.inheritedFromRecipe === true ? undefined : ctx.inherited;
+  const keeps =
+    authored ??
+    (established === undefined ? lando3Port : (numericPort(established.port) ?? catalogPort ?? lando3Port));
+  const published = hasPlainObjectPrototype(service.overrides) ? service.overrides.ports : undefined;
+  const reaches = (port: number) =>
+    ctx.routedPorts?.has(port) === true || targets(published, port) || targets(established?.ports, port);
+  if (value === keeps || reaches(value) || targets(service.moreHttpPorts, value)) return undefined;
+  const isReached =
+    authored !== undefined ||
+    ctx.inheritedFromRecipe === true ||
+    ctx.routedPorts?.has(undefined) === true ||
+    (service.portforward !== undefined && service.portforward !== false) ||
+    reaches(keeps);
+  // An established file already holds the port, or leaves it to the service type.
+  return isReached ? { keeps, port: authored ?? (established === undefined ? keeps : undefined) } : undefined;
+};
 
 /** Resolve the same winning assignment that environment normalization will retain. */
 export const resolveListenPort = (
   service: Readonly<Record<string, unknown>>,
   entry: Lando3ServiceFacts | undefined,
-  ctx: ServiceLoweringContext,
+  { ctx, lando3Port }: { readonly ctx: ServiceLoweringContext; readonly lando3Port: number | undefined },
 ): ListenPortResolution | undefined => {
   const variable = entry?.listener?.variable;
   if (variable === undefined) return undefined;
@@ -49,6 +96,11 @@ export const resolveListenPort = (
     if (!Number.isInteger(port) || port < 1 || port > 65_535) {
       return { ...authored, kind: "malformed" };
     }
+    const elsewhere =
+      lando3Port === undefined
+        ? undefined
+        : reachedElsewhere(service, port, { ctx, lando3Port, catalogPort: entry?.listener?.port });
+    if (elsewhere !== undefined) return { ...authored, kind: "unused", ...elsewhere };
     if (service.port !== undefined && Number(service.port) !== port) {
       return { ...authored, kind: "conflict", port, authoredPort: service.port };
     }
@@ -68,7 +120,9 @@ export const lowerPortforward = (
   if (requested === undefined || requested === false) return { patch: {}, diagnostics: [] };
   const published =
     numericPort(service.port) ??
-    (listener.authored?.kind === "literal" ? listener.authored.port : undefined) ??
+    (listener.authored?.kind === "literal" || listener.authored?.kind === "unused"
+      ? listener.authored.port
+      : undefined) ??
     (ctx.inherited?.port === undefined ? listener.catalogPort : numericPort(ctx.inherited.port));
   const hostPort = numericPort(requested);
   if (published === undefined || (requested !== true && hostPort === undefined)) {
@@ -109,7 +163,9 @@ export const lowerListenPort = (
   let message: string;
   let remediation = `Set port: to the TCP port the server should listen on and remove ${variable}.`;
   switch (resolution.kind) {
-    case "literal": {
+    case "literal":
+    case "unused": {
+      const port = resolution.port;
       const { environment, ...patch } = lowered.patch;
       const kept = hasPlainObjectPrototype(environment)
         ? Object.fromEntries(Object.entries(environment).filter(([key]) => key !== variable))
@@ -118,7 +174,7 @@ export const lowerListenPort = (
         ...lowered,
         patch: {
           ...patch,
-          port: patch.port ?? resolution.port,
+          ...(port === undefined ? {} : { port: patch.port ?? port }),
           ...(Object.keys(kept).length === 0 ? {} : { environment: kept }),
         },
         diagnostics: [
@@ -126,8 +182,15 @@ export const lowerListenPort = (
           needsReviewServiceKey({
             ctx,
             relative,
-            message: `Moved ${variable} to port: ${resolution.port}; Lando 4 sets ${variable} from port:.`,
-            remediation: `Lando 3 itself never read ${variable}; if it only pointed clients in this container at another server, remove port: and configure that connection instead.`,
+            ...(resolution.kind === "unused"
+              ? {
+                  message: `Removed ${variable} ${raw}. Lando 3 ignored it and reached this service on port ${resolution.keeps}, and Lando 4 sets ${variable} from port:.`,
+                  remediation: `If the app listens on ${raw}, set port: ${raw} on the converted service.`,
+                }
+              : {
+                  message: `Moved ${variable} to port: ${port}; Lando 4 sets ${variable} from port:.`,
+                  remediation: `Lando 3 itself never read ${variable}; if it only pointed clients in this container at another server, remove port: and configure that connection instead.`,
+                }),
           }),
         ],
       };

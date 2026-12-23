@@ -24,6 +24,8 @@ export interface ServiceLoweringContext {
   /** The recipe being converted defines the inherited service, so no file holds it yet. */
   readonly inheritedFromRecipe?: true;
   readonly inheritedNginxFrontend?: string;
+  /** The ports this service's routes name. `undefined` is a route that names none. */
+  readonly routedPorts?: ReadonlySet<number | undefined>;
   readonly appSlug?: string;
   readonly cursor?: ClaimCursor;
   readonly keyPath: Lando3Path;

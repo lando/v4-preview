@@ -108,7 +108,7 @@ export const lowerCatalogCommon = (
     );
 
   const entry = Object.hasOwn(CATALOG, resolution.id) ? CATALOG[resolution.id] : undefined;
-  const listenPort = resolveListenPort(service, facts, ctx);
+  const listenPort = resolveListenPort(service, facts, { ctx, lando3Port: entry?.lando3Port });
   const portforward = lowerPortforward(
     service,
     {
