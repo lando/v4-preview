@@ -28,6 +28,7 @@ import {
   EnvironmentValueResolver,
   GlobalAppService,
   PathsService,
+  PluginRegistry,
   type RuntimeProviderShape,
   StateStore,
 } from "@lando/sdk/services";
@@ -69,6 +70,16 @@ const leaseLayer = Layer.mergeAll(
       systemPluginRoot: join(directory, "plugins"),
       env: {},
       platform: "linux",
+    }),
+  ),
+  Layer.succeed(
+    PluginRegistry,
+    PluginRegistry.of({
+      list: Effect.succeed([]),
+      load: () => Effect.die("unused"),
+      loadServiceType: () => Effect.die("unused"),
+      loadServiceFeature: () => Effect.die("unused"),
+      loadAppFeature: () => Effect.die("unused"),
     }),
   ),
   Layer.succeed(

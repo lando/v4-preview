@@ -73,7 +73,7 @@ test.each(["  httpPort: *port", "  <<:\n    - httpPort: *port\n    - httpPort: 8
   "reports the effective port supplied by %s and directs repair to its anchor",
   async (member) => {
     const file = join(root, "config.yml");
-    const document = `router:\n  httpsPort: &port nonsense\n${member}\n`;
+    const document = `router:\n  httpFallbacks:\n    - &port nonsense\n${member}\n`;
     await writeFile(file, document);
     const { result } = await run({ subcommand: "validate" });
     expect(result).toMatchObject({
@@ -82,12 +82,12 @@ test.each(["  httpPort: *port", "  <<:\n    - httpPort: *port\n    - httpPort: 8
           expect.objectContaining({
             path: ["router", "httpPort"],
             source: { layer: "config-file", file, path: ["router", "httpPort"] },
-            suggestion: expect.stringContaining("router.httpsPort at line 2"),
+            suggestion: expect.stringContaining("router.httpFallbacks[0] at line 3"),
           }),
         ]),
       },
     });
-    await writeFile(file, document.replace("nonsense", "8443"));
+    await writeFile(file, document.replace("nonsense", "8080"));
     expect(Result.isSuccess((await run({ subcommand: "validate" })).result)).toBe(true);
   },
 );

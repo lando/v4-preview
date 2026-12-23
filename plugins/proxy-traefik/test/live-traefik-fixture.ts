@@ -13,7 +13,9 @@ import { PrivateFileAccessService } from "@lando/state-store/private-file-access
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Layer, Redacted, Schema, Stream } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
-import { TRAEFIK_IMAGE, TRAEFIK_STATIC_FLAGS } from "../src/global-services/traefik.ts";
+import { routerEntrypointLayout } from "../src/entrypoints.ts";
+import { TRAEFIK_IMAGE, traefikStaticFlags } from "../src/global-services/traefik.ts";
+import { PUBLISHED_HTTPS_PORT_ENV } from "../src/https-upgrade.ts";
 import { makeTraefikRouterService } from "../src/proxy.ts";
 import { dynamicConfigDir } from "../src/proxy-paths.ts";
 import type { TraefikProxyDependencies } from "../src/proxy-types.ts";
@@ -35,6 +37,22 @@ const Container = Schema.fromJsonString(
       ),
     }),
   }),
+);
+
+/** Holds two distinct loopback ports until `release`, right before the container binds them. */
+const reserveLoopbackPorts = Effect.acquireRelease(
+  Effect.sync(() => {
+    const listen = () => Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+    const listeners = [listen(), listen()] as const;
+    return {
+      http: PortNumber.make(listeners[0].port),
+      https: PortNumber.make(listeners[1].port),
+      release: () => {
+        for (const listener of listeners) listener.stop(true);
+      },
+    };
+  }),
+  ({ release }) => Effect.sync(release),
 );
 
 export const liveTraefikFixture = Effect.fnUntraced(function* (socket: string) {
@@ -66,6 +84,7 @@ export const liveTraefikFixture = Effect.fnUntraced(function* (socket: string) {
       api.stream({ method: "POST", path: `/images/create?fromImage=${encodeURIComponent(image)}` }),
     );
   } else expect(present.status).toBe(200);
+  const reserved = yield* reserveLoopbackPorts;
   const name = `lando-traefik-certificates-${crypto.randomUUID()}`;
   yield* Effect.acquireRelease(
     checked(
@@ -74,13 +93,16 @@ export const liveTraefikFixture = Effect.fnUntraced(function* (socket: string) {
         path: `/containers/create?name=${name}`,
         body: {
           Image: image,
-          Cmd: [...TRAEFIK_STATIC_FLAGS],
+          Cmd: [
+            ...traefikStaticFlags(routerEntrypointLayout({ http: reserved.http, https: reserved.https })),
+          ],
+          Env: [`${PUBLISHED_HTTPS_PORT_ENV}=${reserved.https}`],
           ExposedPorts: { "80/tcp": {}, "443/tcp": {} },
           HostConfig: {
             Binds: [`${dynamicConfigDir(paths)}:/etc/traefik/dynamic:ro`],
             PortBindings: {
-              "80/tcp": [{ HostIp: "127.0.0.1", HostPort: "0" }],
-              "443/tcp": [{ HostIp: "127.0.0.1", HostPort: "0" }],
+              "80/tcp": [{ HostIp: "127.0.0.1", HostPort: String(reserved.http) }],
+              "443/tcp": [{ HostIp: "127.0.0.1", HostPort: String(reserved.https) }],
             },
           },
         },
@@ -90,6 +112,7 @@ export const liveTraefikFixture = Effect.fnUntraced(function* (socket: string) {
     () =>
       checked({ method: "DELETE", path: `/containers/${name}?force=true&v=true` }, 204).pipe(Effect.orDie),
   );
+  reserved.release();
   yield* checked({ method: "POST", path: `/containers/${name}/start` }, 204);
   const inspect = () =>
     checked({ method: "GET", path: `/containers/${name}/json` }, 200).pipe(

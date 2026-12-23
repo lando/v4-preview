@@ -8,6 +8,7 @@ import {
   readAcquisitionState,
 } from "../src/port-acquisition-state.ts";
 import { acquisitionStateFile } from "../src/proxy-paths.ts";
+import { serveRouterPorts } from "../src/serve-router-ports.ts";
 import { socketProxyPolkitHeader, socketProxyUnitHeader } from "../src/socket-proxy-helper.ts";
 import { POLKIT_RULE_PATH, SOCKET_UNIT_PATHS } from "../src/socket-proxy-units.ts";
 import {
@@ -70,6 +71,7 @@ test.each([
   expect(resolveTraefikPublication(state, "127.0.0.1")).toEqual({
     http: 80,
     https: 443,
+    advertised: { http: 80, https: 443 },
     bindAddress: "127.0.0.1",
   });
 });
@@ -146,6 +148,7 @@ test.each([
   expect(resolveTraefikPublication(state, "127.0.0.1")).toEqual({
     http: expected.httpPort,
     https: expected.httpsPort,
+    advertised: { http: expected.httpPort, https: expected.httpsPort },
     bindAddress: "127.0.0.1",
   });
 });
@@ -194,62 +197,93 @@ test.each([
   },
 );
 
-test("round-trips an already active owned helper without installing or starting it", async () => {
-  const harness = makeHarness();
-  const root = "/lando";
-  const units = new Map<string, string>(
-    SOCKET_UNIT_PATHS.map((path) => [
-      path,
-      `${socketProxyUnitHeader(root)}\nExecStart=/usr/lib/systemd/systemd-socket-proxyd 127.0.0.1:${path.includes("https") ? 38443 : 38080}\n`,
-    ]),
-  );
-  units.set(POLKIT_RULE_PATH, socketProxyPolkitHeader(root));
-  const dependencies = {
-    ...harness.dependencies,
-    socketProxy: {
-      user: "test",
-      userDataRoot: root,
-      hasHostSystemd: () => true,
-      exists: (path: string) => Effect.succeed(units.has(path)),
-      readText: (path: string) => Effect.succeed(units.get(path) ?? ""),
-      processRunner: {
-        run: () => {
-          throw new Error("active helper must not run commands");
+test.each([
+  { previous: fallback, advertised: [[80, 443]] },
+  { previous: activeHelper, advertised: [] },
+])(
+  "reconciles advertised ports when reusing an active helper over $previous.mode",
+  async ({ previous, advertised }) => {
+    const harness = makeHarness();
+    harness.files.set(acquisitionStateFile(harness.dependencies.paths), JSON.stringify(previous));
+    const ensured: Array<readonly [number, number]> = [];
+    const root = "/lando";
+    const units = new Map<string, string>(
+      SOCKET_UNIT_PATHS.map((path) => [
+        path,
+        `${socketProxyUnitHeader(root)}\nExecStart=/usr/lib/systemd/systemd-socket-proxyd 127.0.0.1:${path.includes("https") ? 38443 : 38080}\n`,
+      ]),
+    );
+    units.set(POLKIT_RULE_PATH, socketProxyPolkitHeader(root));
+    const dependencies = {
+      ...harness.dependencies,
+      globalApp: {
+        ...harness.dependencies.globalApp,
+        observePublishPorts: () => Effect.succeed({ owned: [38080, 38443], running: [38080, 38443] }),
+        ensureRunning: () =>
+          Effect.gen(function* () {
+            const state = yield* readAcquisitionState(
+              harness.dependencies.fileSystem,
+              harness.dependencies.paths,
+            );
+            if (state === undefined) throw new Error("Missing staged acquisition");
+            ensured.push([state.httpPort, state.httpsPort]);
+            return [];
+          }),
+      },
+      socketProxy: {
+        user: "test",
+        userDataRoot: root,
+        hasHostSystemd: () => true,
+        exists: (path: string) => Effect.succeed(units.has(path)),
+        readText: (path: string) => Effect.succeed(units.get(path) ?? ""),
+        processRunner: {
+          run: () => {
+            throw new Error("active helper must not run commands");
+          },
+          stream: () => {
+            throw new Error("unused stream");
+          },
+          streamWithExit: () => {
+            throw new Error("unused stream");
+          },
         },
-        stream: () => {
-          throw new Error("unused stream");
-        },
-        streamWithExit: () => {
-          throw new Error("unused stream");
+        privilege: makeTestPrivilegeService({
+          elevate: () => {
+            throw new Error("active helper must not elevate");
+          },
+        }),
+        classifyOverride: {
+          http: {
+            bind: { kind: "EADDRINUSE" as const, code: "EADDRINUSE" as const },
+            forward: { kind: "failure" as const },
+            holderSystemdUnit: "lando-proxy-http.socket",
+          },
+          https: {
+            bind: { kind: "EADDRINUSE" as const, code: "EADDRINUSE" as const },
+            forward: { kind: "failure" as const },
+            holderSystemdUnit: "lando-proxy-https.socket",
+          },
         },
       },
-      privilege: makeTestPrivilegeService({
-        elevate: () => {
-          throw new Error("active helper must not elevate");
-        },
+    };
+
+    await Effect.runPromise(
+      serveRouterPorts(dependencies, {
+        rescan: false,
+        engine: undefined,
+        prepareConfig: Effect.void,
+        helperPolicy: "enabled",
       }),
-      classifyOverride: {
-        http: {
-          bind: { kind: "EADDRINUSE" as const, code: "EADDRINUSE" as const },
-          forward: { kind: "failure" as const },
-          holderSystemdUnit: "lando-proxy-http.socket",
-        },
-        https: {
-          bind: { kind: "EADDRINUSE" as const, code: "EADDRINUSE" as const },
-          forward: { kind: "failure" as const },
-          holderSystemdUnit: "lando-proxy-https.socket",
-        },
-      },
-    },
-  };
+    );
+    const state = await Effect.runPromise(readAcquisitionState(dependencies.fileSystem, dependencies.paths));
 
-  await Effect.runPromise(persistPortAcquisition(dependencies));
-  const state = await Effect.runPromise(readAcquisitionState(dependencies.fileSystem, dependencies.paths));
-
-  expect(state).toEqual(activeHelper);
-  expect(resolveTraefikPublication(state, "127.0.0.1")).toEqual({
-    http: 38080,
-    https: 38443,
-    bindAddress: "127.0.0.1",
-  });
-});
+    expect(state).toEqual(activeHelper);
+    expect<ReadonlyArray<readonly [number, number]>>(ensured).toEqual(advertised);
+    expect(resolveTraefikPublication(state, "127.0.0.1")).toEqual({
+      http: 38080,
+      https: 38443,
+      advertised: { http: 80, https: 443 },
+      bindAddress: "127.0.0.1",
+    });
+  },
+);
