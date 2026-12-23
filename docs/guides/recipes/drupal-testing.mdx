@@ -30,9 +30,9 @@ Editing `recipe.options.testing` after init doesn't change the generated Chrome 
 
 ## Add testing to an existing checkout
 
-Don't expect a later start to add test dependencies on a project that already has a `composer.json` and site files. If you initialized with `testing=true`, skip to [Run a Kernel test](#run-a-kernel-test).
+If your Landofile was generated with `testing=true`, start the app and run `lando phpunit --version`. On a fresh clone, run `lando composer install` after `lando start` to restore the dependencies your team committed to `composer.lock`. Lando prepares the test directories on the first start, even before Drupal core is installed. It doesn't change your Composer files or install anything on an existing checkout. If your project doesn't declare `drupal/core-dev`, add it with `lando composer require --dev drupal/core-dev -W`. Once PHPUnit reports its version, skip to [Run a Kernel test](#run-a-kernel-test).
 
-From the app directory on your host, install the development dependencies. `-W` allows Composer to update related locked packages, so review the changes to `composer.json` and `composer.lock` before committing:
+If your Landofile was generated with testing off, add the dependencies and test settings by hand. From the app directory on your host, install the development dependencies. `-W` allows Composer to update related locked packages, so review the changes to `composer.json` and `composer.lock` before committing:
 
 ```sh
 lando composer require --dev drupal/core-dev -W
@@ -91,17 +91,22 @@ Check that `lando info` lists `chrome` as running next to `appserver` and `datab
 
 ## Give tests a writable sites directory
 
-Browser tests need both `web/sites/simpletest` for temporary sites and snapshots, and `public://simpletest` for test artifacts. On this scaffold, the public-files directory is `web/sites/default/files`. If your site's `$settings['file_public_path']` or multisite directory changes that path, use its `simpletest` subdirectory below instead.
+Browser tests need both `web/sites/simpletest` for temporary sites and snapshots, and `public://simpletest` for test artifacts. On this scaffold, the public-files directory is `web/sites/default/files`. If your site's `$settings['file_public_path']` or multisite directory changes that path, prepare its `simpletest` subdirectory and use that path in the second check below.
 
-The test runner and Apache's PHP workers both use `www-data`. On Linux with the default managed provider, that project user maps to your host user. Create the test directories with the default command identity, then explicitly check that the web account can write both:
+With `--testing=true` in the `services.appserver.build.app` scaffold command, the step prepares the default directories when it runs. If you merged the settings by hand and left that command at `--testing=false`, create the directories yourself:
 
 ```sh
 lando exec appserver -- mkdir -p web/sites/simpletest/browser_output web/sites/default/files/simpletest
+```
+
+For either setup, check that `www-data`, the account that runs the tests, can write to both:
+
+```sh
 lando exec appserver --user=www-data -- test -w web/sites/simpletest/browser_output
 lando exec appserver --user=www-data -- test -w web/sites/default/files/simpletest
 ```
 
-The last two commands exit successfully without output when both directories are writable. If either fails on another platform or provider, see [Who owns your app files](../services/file-ownership.mdx) for the directory-specific fallback.
+Both commands exit successfully without output when the directories are writable. A symlink or a permission error can prevent the scaffold from preparing a directory without failing the start. Fix the path or permissions named in the warning, then run `lando rebuild` to rerun the scaffold step. An unchanged restart can reuse the previous build result. See [Who owns your app files](../services/file-ownership.mdx) for help with permissions.
 
 ## Run a Kernel test
 
@@ -262,6 +267,11 @@ These checks validate the example Landofile and inspect its resolved Chrome serv
       <Run command="lando exec appserver -- mkdir -p web/modules/custom" />
       <Run command="lando exec appserver -- mv hello web/modules/custom/hello" />
       <Verify command="lando phpunit web/modules/custom/hello/tests/src/FunctionalJavascript/LoginPageJsTest.php" expect={{ stdout: { regex: "(?:OK \\(1 test|Tests:\\s*1, Assertions:)" } }} />
+    </Step>
+    <Step name="existing-site">
+      <Run command="lando exec appserver --user=www-data -- mv web/sites/simpletest web/sites/previous-simpletest" />
+      <Run command="lando rebuild --yes" />
+      <Verify command="lando exec appserver --user=www-data -- sh -ec 'test -w web/sites/simpletest/browser_output && test -w web/sites/default/files/simpletest'" />
     </Step>
     <Step name="cleanup">
       <Cleanup />
