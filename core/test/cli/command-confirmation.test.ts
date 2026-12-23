@@ -34,7 +34,12 @@ describe("lifecycle confirmation boundary", () => {
     {
       flags: { root: confirmationRoot, provider: "lando", "keep-data": true, "purge-caches": true },
       target: `${confirmationRoot} on provider lando`,
-      risk: /Delete:.*shared cache volumes.*\nKeep:.*data volumes.*file-sync copies.*\n.*only copy/u,
+      risk: /Delete:.*shared cache volumes.*\nKeep:.*data volumes.*file-sync copies.*\n.*only copy(?![\s\S]*shell history)/u,
+    },
+    {
+      flags: { root: confirmationRoot },
+      target: `the app left by ${confirmationRoot}`,
+      risk: /also deletes.*shell history, app caches, and worker logs/u,
     },
   ])(
     "destroy confirmation names its target and the data at risk before engine access: $flags",

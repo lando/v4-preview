@@ -169,10 +169,19 @@ test.each([false, true])(
   },
 );
 
-test("the confirmation says when app caches and shell history go with a missing root", () => {
+test.each([false, true])(
+  "the confirmation says shell history, app caches, and worker logs go, command cache found: %s",
+  (appCaches) => {
+    const found = { ...report, candidates: report.candidates.map((root) => ({ ...root, appCaches })) };
+    const deletes = /delete.*shell history, app caches, and worker logs/iu;
+    expect(appsGcConfirmation(found, {})).toMatch(deletes);
+    expect(appsGcConfirmation(found, { providerId: ProviderId.make("lando") })).not.toMatch(deletes);
+    expect(appsGcConfirmation({ ...found, candidates: [] }, {})).not.toMatch(deletes);
+  },
+);
+
+test("the report names app caches only for a root that has them", () => {
   const cached = { ...report, candidates: report.candidates.map((root) => ({ ...root, appCaches: true })) };
-  expect(appsGcConfirmation(cached, {})).toContain("shell history");
-  expect(appsGcConfirmation(report, {})).not.toContain("shell history");
   expect(renderAppsGcReport(cached)).toContain("app caches");
   expect(renderAppsGcReport(report)).not.toContain("app caches");
 });

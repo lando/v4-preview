@@ -50,7 +50,7 @@ export const missingAppRootsDoctor = Effect.fnUntraced(function* (redact: (text:
         ],
       }),
     );
-  // Regenerable caches alone need no attention; `apps:gc` still lists and prunes them.
+  // A root found only through its command cache needs no attention; `apps:gc` still lists and prunes it.
   const candidates = inventory.success.candidates.filter(
     (root) => root.providers.length > 0 || root.workerState || root.dataIdentity,
   );

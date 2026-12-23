@@ -84,7 +84,6 @@ export const appsGcConfirmation = (report: AppsGcReport, options: DestroyAppOpti
         ? []
         : [`  Ownership records: ${root.ownershipMembers.join(", ")}`]),
       ...(root.workerState ? ["  Retire recorded host workers"] : []),
-      ...(root.appCaches ? ["  Delete app caches, shell history, and worker logs"] : []),
       ...(root.dataIdentity
         ? [
             `  Data-identity record: ${options.providerId !== undefined ? "keep (--provider)" : options.volumes ? "delete once no data volumes remain" : "keep with data volumes"}`,
@@ -97,6 +96,9 @@ export const appsGcConfirmation = (report: AppsGcReport, options: DestroyAppOpti
     `Delete ${deleted.join(", ")} for these missing app roots?${kept.length === 0 ? "" : ` Keep ${kept.join(", ")}.`}`,
     ...candidates,
     ...(candidates.length === 0 ? ["(none)"] : []),
+    ...(candidates.length === 0 || options.providerId !== undefined
+      ? []
+      : ["Also deletes shell history, app caches, and worker logs for these apps."]),
     ...(report.orphanedDataRoots.length === 0
       ? []
       : [
