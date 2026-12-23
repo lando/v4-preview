@@ -28,6 +28,8 @@ export async function resolveScanRoots(inputs: readonly string[]): Promise<reado
 export interface AppFiles {
   readonly root: string;
   readonly paths: readonly PortablePath[];
+  /** Only Lando 4 reads TypeScript Landofiles. The scan never runs them. */
+  readonly hasTypeScript: boolean;
 }
 
 export async function* walkApps(roots: readonly string[], exclude: ReadonlySet<string>) {
@@ -41,7 +43,11 @@ export async function* walkApps(roots: readonly string[], exclude: ReadonlySet<s
       return;
     }
     const paths = entries.filter(({ name }) => layers.has(name)).map(({ name }) => PortablePath.make(name));
-    if (paths.length) yield { root, paths: paths.sort((a, b) => sourceRank(a) - sourceRank(b)) };
+    const hasTypeScript = entries.some(
+      ({ name }) => layers.has(name.replace(/\.ts$/u, ".yml")) && name.endsWith(".ts"),
+    );
+    if (paths.length)
+      yield { root, paths: paths.sort((a, b) => sourceRank(a) - sourceRank(b)), hasTypeScript };
     for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
       if (entry.isDirectory() && !pruned.has(entry.name) && !exclude.has(entry.name)) {
         yield* walk(join(root, entry.name));

@@ -1,16 +1,21 @@
 import { detectConfigTranslators } from "@lando/landofile/config-translate";
+import { validationErrorFromCause } from "@lando/landofile/validation";
+import { mapFailures } from "@lando/sdk/command-result";
 import {
   LANDOFILE_LAYER_ORDER,
   LANDOFILE_LEADING_COMMENT_BLOCKS,
-  decodeLandofileAuthoringLayer,
+  decodeLandofileLayer,
   isPlainRecord,
-  mergeLandofiles,
   parseLandofile,
   validateConfigTranslateResult,
 } from "@lando/sdk/landofile";
-import type { ConfigTranslateDocument, ConfigTranslateDocumentSetInput } from "@lando/sdk/schema";
+import {
+  type ConfigTranslateDocument,
+  type ConfigTranslateDocumentSetInput,
+  LandofileAuthoringFragmentNative,
+} from "@lando/sdk/schema";
 import type { ConfigTranslatorShape } from "@lando/sdk/services";
-import { Effect, Result } from "effect";
+import { Effect, Result, Schema } from "effect";
 import { isResidualDiagnostic } from "../plugins/lando3/src/claims.ts";
 import {
   type Finding,
@@ -78,35 +83,40 @@ type Inspection = {
 };
 
 /**
- * Whether the whole app is Lando 4: a file says so, and Lando 4 accepts the files together. `runtime: 4`
+ * Whether the whole app is Lando 4: a file says so, and Lando 4 accepts every file it reads. `runtime: 4`
  * alone isn't enough, because files in Lando 3 form can set it too. A recipe block or Lando's own header
- * is, even in a file with errors. A plain recipe name beside `runtime: 4` is a mistake, not a Lando 3 app.
+ * is, even in a file with errors. A plain recipe name in a marked file is a mistake, not a Lando 3 app.
  */
-async function isLando4App(documents: readonly ConfigTranslateDocument[], parsed: Parsed) {
-  let isMarked = false;
-  let lower: Readonly<Record<string, unknown>> = {};
+async function isLando4App(app: AppFiles, documents: readonly ConfigTranslateDocument[], parsed: Parsed) {
+  let isMarked = app.hasTypeScript;
   for (const { sourceId, bytes } of documents) {
+    // Lando 4 never reads this one.
+    if (sourceId === ".lando.recipe.yml") continue;
     const value = parsed.get(sourceId)?.value;
     const content = new TextDecoder().decode(bytes);
     const isWrittenByLando4 =
       isPlainRecord(valueAt(value, ["recipe"])) ||
       content.startsWith(LANDOFILE_LEADING_COMMENT_BLOCKS["editor-schema"][0]);
-    const isRuntime4 = valueAt(value, ["runtime"]) === 4;
-    isMarked ||= isWrittenByLando4 || isRuntime4;
-    const native = await Effect.runPromise(
-      parseLandofile({ file: sourceId, content, cwd: "." }).pipe(
-        Effect.map((authored) =>
-          isRuntime4 && isPlainRecord(authored) && typeof authored.recipe === "string"
-            ? Object.fromEntries(Object.entries(authored).filter(([key]) => key !== "recipe"))
-            : authored,
+    const says4 = isWrittenByLando4 || valueAt(value, ["runtime"]) === 4;
+    const namesRecipe = typeof valueAt(value, ["recipe"]) === "string";
+    if (namesRecipe && !says4) return false;
+    isMarked ||= says4;
+    if (isWrittenByLando4) continue;
+    const native = parseLandofile({ file: sourceId, content, cwd: "." }).pipe(
+      Effect.map((authored) =>
+        namesRecipe && isPlainRecord(authored)
+          ? Object.fromEntries(Object.entries(authored).filter(([key]) => key !== "recipe"))
+          : authored,
+      ),
+      Effect.flatMap((authored) =>
+        decodeLandofileLayer(sourceId, authored, (plain) =>
+          Schema.decodeUnknownEffect(LandofileAuthoringFragmentNative)(plain, {
+            onExcessProperty: "error",
+          }).pipe(mapFailures((cause) => validationErrorFromCause(sourceId, plain, cause))),
         ),
-        Effect.flatMap((authored) => decodeLandofileAuthoringLayer(sourceId, authored, lower)),
-        Effect.result,
       ),
     );
-    if (Result.isSuccess(native)) lower = mergeLandofiles([lower, native.success]);
-    else if (!isWrittenByLando4) return false;
-    if (!isRuntime4 && typeof valueAt(value, ["recipe"]) === "string") return false;
+    if (Result.isFailure(await Effect.runPromise(Effect.result(native)))) return false;
   }
   return isMarked;
 }
@@ -123,7 +133,7 @@ async function inspect(app: AppFiles, context: Inspection) {
     if (captured.kind === "unparseable") return captured;
     const { parsed, identity } = captured;
     stage = "detect";
-    if (await isLando4App(documents, parsed)) return { kind: "already-lando4" } as const;
+    if (await isLando4App(app, documents, parsed)) return { kind: "already-lando4" } as const;
     const recipeFiles = [...parsed.values()]
       .filter(({ value }) => typeof valueAt(value, ["recipe"]) === "string")
       .map(({ file }) => file);

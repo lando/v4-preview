@@ -178,24 +178,45 @@ test.each([
   expect(report.skipped).toEqual({ "already-lando4": 1 });
 });
 
-test("judges an app by all its files, not one", async () => {
+const lando4 = "name: example\nruntime: 4\nproxy:\n  web:\n    - example.test\n";
+test.each<[string, Record<string, string>, boolean]>([
+  [
+    "a Lando 3 file under a Lando 4 one",
+    { ".lando.yml": "name: example\nrecipe: lamp\n", ".lando.local.yml": "runtime: 4\n" },
+    true,
+  ],
+  [
+    "settings split over two Lando 4 files",
+    {
+      ".lando.base.yml": "services:\n  web:\n    certs:\n      cert: /a\n",
+      ".lando.yml": `${lando4}services:\n  web:\n    type: nginx\n    certs:\n      key: /b\n`,
+    },
+    false,
+  ],
+  [
+    "a leftover .lando.recipe.yml beside a Lando 4 file",
+    { ".lando.yml": lando4, ".lando.recipe.yml": "recipe: lamp\nconfig: {}\n" },
+    false,
+  ],
+  [
+    "runtime: 4 only in .lando.recipe.yml",
+    {
+      ".lando.yml": "name: example\nproxy:\n  web:\n    - example.test\n",
+      ".lando.recipe.yml": "runtime: 4\n",
+    },
+    true,
+  ],
+  [
+    "a TypeScript main file",
+    { ".lando.ts": "throw new Error();\n", ".lando.local.yml": "proxy:\n  web:\n    - example.test\n" },
+    false,
+  ],
+])("judges an app by all its files: %s", async (_case, files, isLando3) => {
   const root = await fixture();
-  const lando3 = join(root, "lando3");
-  const lando4 = join(root, "lando4");
-  for (const directory of [lando3, lando4]) await mkdir(directory);
-  await writeFile(join(lando3, ".lando.yml"), "name: example\nrecipe: lamp\nconfig: {php: '8.3'}\n");
-  await writeFile(join(lando3, ".lando.local.yml"), "runtime: 4\n");
-  await writeFile(
-    join(lando4, ".lando.base.yml"),
-    "services:\n  web:\n    type: nginx\n    certs:\n      cert: /a\n      key: /b\n",
-  );
-  await writeFile(
-    join(lando4, ".lando.yml"),
-    "name: example\nruntime: 4\nservices:\n  web:\n    certs:\n      key: /c\nproxy:\n  web:\n    - example.test\n",
-  );
-  const report = JSON.parse(run(root, "--format=json", "--show-paths").stdout.toString());
-  expect(report.apps).toEqual([expect.objectContaining({ path: lando3 })]);
-  expect(report.skipped).toEqual({ "already-lando4": 1 });
+  for (const [name, content] of Object.entries(files)) await writeFile(join(root, name), content);
+  const report = JSON.parse(run(root, "--format=json").stdout.toString());
+  expect(report.appsFound).toBe(isLando3 ? 1 : 0);
+  expect(report.skipped).toEqual(isLando3 ? {} : { "already-lando4": 1 });
 });
 
 test("counts a Lando 3 app that sets runtime: 4", async () => {
