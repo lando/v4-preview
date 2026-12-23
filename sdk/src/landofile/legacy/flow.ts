@@ -110,18 +110,20 @@ export class LegacyInlineParser {
     const s = this.scan;
     if (s.char === "'" || s.char === '"') return parseQuotedScalar(s);
     const start = s.offset;
-    let text = "";
+    const parts: string[] = [];
+    let lineStart = start;
+    let fold = "";
     let end = start;
     while (!s.done) {
       if (s.atBreak) {
         if (!flow || key) break;
-        const line = s.position().line;
-        s.nextLine();
-        s.significant();
+        if (end > lineStart) parts.push(fold, s.content.slice(lineStart, end));
+        s.consumeBreak();
+        const breaks = 1 + s.significant();
         s.structural();
+        lineStart = s.offset;
         if (s.done || /[,[\]{}]/.test(s.char)) break;
-        const breaks = s.position().line - line;
-        text = text.trimEnd() + (breaks === 1 ? " " : "\n".repeat(breaks - 1));
+        fold = breaks === 1 ? " " : "\n".repeat(breaks - 1);
       }
       const char = s.char;
       if (flow && /[,[\]{}]/.test(char)) break;
@@ -141,12 +143,11 @@ export class LegacyInlineParser {
           );
         break;
       }
-      text += char;
       s.offset += 1;
       if (!/\s/.test(char)) end = s.offset;
     }
-    const trimmed = text.trimEnd();
-    return { ...s.scalar(trimmed, "plain", start), span: s.span(start, end) };
+    if (end > lineStart) parts.push(fold, s.content.slice(lineStart, end));
+    return { ...s.scalar(parts.join(""), "plain", start), span: s.span(start, end) };
   }
 
   private collection(depth: number): LegacyNode {
