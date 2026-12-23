@@ -77,7 +77,10 @@ export const lowerCatalogService = (
         needsReviewServiceKey({
           ctx,
           relative: ["type"],
-          message: `Service type ${resolution.id} uses a Compose fallback with its explicit image.`,
+          message:
+            resolution.id === ""
+              ? "This service names no type, so it became a Compose service that runs its image."
+              : `Service type ${resolution.id} uses a Compose fallback with its explicit image.`,
           remediation: "Review the Compose service and its image before starting the app.",
         }),
       );

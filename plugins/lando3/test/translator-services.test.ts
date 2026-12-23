@@ -607,3 +607,10 @@ test("gives raw Compose named volumes and networks without settings their defaul
     Schema.decodeUnknownSync(LandofileAuthoringFragment, { onExcessProperty: "error" })(fragment),
   ).not.toThrow();
 });
+
+test("a service with an image and no type says so instead of naming an empty type", async () => {
+  const { diagnostics } = await translate('services: {web: {overrides: {image: "example/web:1"}}}');
+  expect(diagnostics.map(({ kind, message }) => [kind, message])).toEqual([
+    ["needs-review", expect.stringContaining("names no type")],
+  ]);
+});
