@@ -2058,3 +2058,18 @@ test("the recipe's database option follows the app's own database service", asyn
   );
   expect(outputs[0]?.fragment).toHaveProperty("recipe.options.database", "mysql:8.0");
 });
+
+test.each(["", "config: {via: nginx}\n"])(
+  "a cache on the default address of a WordPress app becomes its URL: %j",
+  async (config) => {
+    const { outputs } = await convertRecipe(
+      "wordpress",
+      `${config}services: {edge: {type: 'varnish:6'}}\nproxy: {edge: [legacy-app.lndo.site]}\n`,
+    );
+    const app = loadedSettings(outputs[0]?.fragment);
+    const url = '{{ services["edge"].url }}';
+    expect(app).toHaveProperty("services.appserver.environment.WP_HOME", url);
+    expect(app).toHaveProperty("tooling.wp-install.cmd", ["wp", "core", "install", `--url=${url}`]);
+    expect(JSON.stringify(app.services)).not.toContain("proxy.defaultDomain");
+  },
+);

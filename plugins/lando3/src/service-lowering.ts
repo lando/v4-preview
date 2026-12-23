@@ -24,7 +24,7 @@ import type { Lando3TranslatorPorts } from "./contract.ts";
 import { dedupeDiagnostics } from "./diagnostics.ts";
 import type { LegacyPrefixView } from "./effective-views.ts";
 import { withoutUnsetSections } from "./empty-sections.ts";
-import { moveToFrontend } from "./frontend-move.ts";
+import { followUrl, moveToFrontend, movedDefaultRoute } from "./frontend-move.ts";
 import { equal } from "./layer-delta-values.ts";
 import { mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
 import { lowerApi4Service } from "./lower-api4.ts";
@@ -260,6 +260,19 @@ export const lowerServiceViews = (
       ]),
     );
     const authored = hasPlainObjectPrototype(doc.services) ? doc.services : {};
+    /** Set what a move changes on inherited tasks, under what the author set. */
+    const underTasks = (moved: V4Wire) => {
+      for (const [task, settings] of Object.entries(moved)) {
+        const authoredTask = tasks[task];
+        const env = { ...mapping(mapping(settings).env), ...mapping(mapping(authoredTask).env) };
+        if (authoredTask !== false)
+          tasks[task] = {
+            ...mapping(settings),
+            ...authoredTask,
+            ...(Object.keys(env).length === 0 ? {} : { env }),
+          };
+      }
+    };
     const primaryClaims = legacyPrimaryClaims(authored);
     unbracketed = [];
     const loweredEvents = lowerEvents(
@@ -441,16 +454,7 @@ export const lowerServiceViews = (
             ...mergeService(moved.service, environment === undefined ? {} : { environment }),
           });
           services.set(name, mergeService(mergeService(moved.frontend, services.get(name) ?? {}), generated));
-          for (const [task, settings] of Object.entries(moved.tasks)) {
-            const authoredTask = tasks[task];
-            const env = { ...mapping(mapping(settings).env), ...mapping(mapping(authoredTask).env) };
-            if (authoredTask !== false)
-              tasks[task] = {
-                ...mapping(settings),
-                ...authoredTask,
-                ...(Object.keys(env).length === 0 ? {} : { env }),
-              };
-          }
+          underTasks(moved.tasks);
         }
       }
     }
@@ -473,6 +477,34 @@ export const lowerServiceViews = (
       renames,
     );
     if (entries.length > 0) diagnostics.push(...sections.residuals([], unknownKeys));
+    const movedRoute = movedDefaultRoute(mapping(routing.proxy), appSlug, recipe, services);
+    if (movedRoute !== undefined) {
+      const { from, to: target } = movedRoute;
+      const { environment, routes: generated, ...own } = services.get(from) ?? {};
+      const merged = { ...movedRoute.environment, ...mapping(environment) };
+      services.set(from, {
+        ...(generated === undefined ? { routes: reset() } : {}),
+        ...own,
+        ...(Object.keys(merged).length === 0 ? {} : { environment: merged }),
+      });
+      underTasks(movedRoute.tasks);
+      if (generated !== undefined) {
+        // What moved to the generated service reads its URL.
+        for (const [name, service] of services) {
+          const followed = followUrl(service.environment, from, target);
+          if (Object.keys(followed).length > 0)
+            services.set(name, { ...service, environment: { ...mapping(service.environment), ...followed } });
+        }
+        for (const [name, task] of Object.entries(tasks))
+          if (task !== false) tasks[name] = { ...task, ...followUrl(task, from, target) };
+      }
+      report(
+        "needs-review",
+        ["proxy", target],
+        `${target} now answers the app's default address. The recipe gave it to ${from} too, and Lando 4 sends an address to one service.`,
+        `To send it to ${from} instead, give ${target} another hostname under proxy.`,
+      );
+    }
     declareHttpListeners(routing, services, report, { external, serviceFacts });
     bindPortlessRouteDefaults(routing, services, report, { serviceFacts, external });
     const primary = lowerPrimary(primaryClaims, services, report);

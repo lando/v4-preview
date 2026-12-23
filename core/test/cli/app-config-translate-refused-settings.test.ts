@@ -103,3 +103,15 @@ test.each([
   expect(violations).toEqual([]);
   expect(converted).toHaveProperty(`services.${service}.xdebug`, false);
 });
+
+test.each([
+  ["", "recipe: lamp\n"],
+  [" behind nginx", "recipe: lamp\nconfig: {via: nginx}\n"],
+])("a cache on the app's default address takes it from the web server%s", async (_name, config) => {
+  const { converted, notes, violations } = await convert(
+    `${config}services: {cache: {type: 'varnish:6'}}\nproxy: {cache: [example.lndo.site]}\n`,
+  );
+  expect(violations).toEqual([]);
+  expect(converted).toHaveProperty("proxy.cache.0.hostname", "example.lndo.site");
+  expect(notes).toContainEqual(["needs-review", "proxy.cache"]);
+});
