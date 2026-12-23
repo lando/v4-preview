@@ -107,6 +107,7 @@ export const renderTemplateDescription = (result: TemplateDescription) => {
   const files = "files" in result ? result.files : [];
   const requiresLando = result.requires?.lando;
   const requiresPlugins = result.requires?.plugins ?? [];
+  const values = Object.entries(result.values);
   const plain = () =>
     [
       `${template.title} (${template.id} ${template.version})`,
@@ -122,6 +123,7 @@ export const renderTemplateDescription = (result: TemplateDescription) => {
         : [`Running Lando: ${compatibilityText(landoCompatibility)}`]),
       `Approval: ${approvalText(approval)}`,
       ...result.questions.map((q) => `${questionInput(q)} (${q.type})  ${questionPrompt(q)}`),
+      ...values.map(([name, expression]) => `Value ${name}: ${expression}`),
       ...steps.map((step, index) => `Step ${templateStepId(step, index)}: ${stepKind(step)}`),
       ...files.map(({ action, path }) => `${action}  ${path}`),
       ...checks.map(({ message }) => `Check: ${message}`),
@@ -165,6 +167,19 @@ export const renderTemplateDescription = (result: TemplateDescription) => {
                 escapeDiagnosticText(questionInput(q)),
                 escapeDiagnosticText(q.type),
                 escapeDiagnosticText(questionPrompt(q)),
+              ]),
+            ),
+          ]),
+        ]),
+    ...(values.length === 0
+      ? []
+      : [
+          uiSection("Values", [
+            uiTable(
+              ["NAME", "EXPRESSION"],
+              values.map(([name, expression]) => [
+                escapeDiagnosticText(name),
+                escapeDiagnosticText(expression),
               ]),
             ),
           ]),
