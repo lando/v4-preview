@@ -214,6 +214,37 @@ const withMeanDefaults = (
   return { ...view, merged };
 };
 
+// Conversion keeps what the recipe defines when one of these keys is empty, so it keeps its settings too.
+const RECIPE_SECTIONS: ReadonlySet<string> = new Set([
+  "services",
+  "services.appserver",
+  "services.cache",
+  "services.database",
+  "tooling",
+]);
+
+/** The author's sections without the empty keys that would erase what `config` sets there. */
+const withoutEmptySections = (
+  authored: MergedLegacyValue | undefined,
+  settings: MergedLegacyValue | undefined,
+  path: readonly string[] = [],
+): MergedLegacyValue | undefined =>
+  authored?.kind !== "mapping" || settings?.kind !== "mapping"
+    ? authored
+    : {
+        ...authored,
+        entries: new Map(
+          [...authored.entries].flatMap(([key, value]) => {
+            const under = settings.entries.get(key);
+            const section = [...path, key];
+            const empty = value.kind === "scalar" && value.value === null;
+            if (empty && under?.kind === "mapping" && RECIPE_SECTIONS.has(section.join("."))) return [];
+            const kept = withoutEmptySections(value, under, section);
+            return kept === undefined ? [] : [[key, kept] as const];
+          }),
+        ),
+      };
+
 /** Each view with its recipe's `config` settings merged under the sections the author wrote. */
 export const withConfigSettings = (
   folded: readonly LegacyPrefixView[],
@@ -232,7 +263,10 @@ export const withConfigSettings = (
   const views = folded.map((view) => {
     const settings =
       view.config === undefined ? undefined : settingsOf(view.config, recipeId, options, diagnostics);
-    const settled = settings === undefined ? view : { ...view, merged: mergeValue(settings, view.merged) };
+    const settled =
+      settings === undefined
+        ? view
+        : { ...view, merged: mergeValue(settings, withoutEmptySections(view.merged, settings)) };
     // Over an app already on this recipe, its files hold the port and command, whatever they are.
     return recipeId === "mean" && recipeId !== establishedId
       ? withMeanDefaults(settled, diagnostics)

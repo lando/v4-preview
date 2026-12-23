@@ -1655,20 +1655,17 @@ test("a service another file defines keeps its own API 4 defaults", async () => 
   });
 });
 
-test("a lower file says which of its settings the recipe file above it replaces", async () => {
+/** Converts only a file that loads before the Lando 4 file naming its recipe. */
+const convertUnderlay = async (config: string) => {
   const translator = await loadBundledTranslator();
   const fragment = (await convertRecipe("drupal11")).outputs[0]?.fragment;
-  const { diagnostics, outputs } = await Effect.runPromise(
+  return Effect.runPromise(
     translator.translate(
       Schema.decodeUnknownSync(ConfigTranslateInput)({
         ...translateInput,
         documents: [
           {
-            ...document(
-              "app:.lando.upstream.yml",
-              ".lando.upstream.yml",
-              'config: {xdebug: true, php: "8.3", composer_version: "2"}\nservices: {appserver: {webroot: other}}\n',
-            ),
+            ...document("app:.lando.upstream.yml", ".lando.upstream.yml", config),
             layerId: "upstream",
           },
           document("app:.lando.yml", ".lando.yml", "name: legacy-app\n"),
@@ -1680,6 +1677,12 @@ test("a lower file says which of its settings the recipe file above it replaces"
       }),
     ),
   );
+};
+
+test("a lower file says which of its settings the recipe file above it replaces", async () => {
+  const { diagnostics, outputs } = await convertUnderlay(
+    'config: {xdebug: true, php: "8.3", composer_version: "2"}\nservices: {appserver: {webroot: other}}\n',
+  );
   expect(outputs.map(({ targetLayer, fragment }) => [targetLayer, fragment])).toEqual([
     ["upstream", { services: { appserver: { xdebug: true, webroot: "other" } } }],
   ]);
@@ -1687,6 +1690,40 @@ test("a lower file says which of its settings the recipe file above it replaces"
     ["dropped", ["config", "php"], expect.stringContaining("recipe.options.php to 8.3")],
     ["needs-review", ["services", "appserver", "webroot"], expect.stringContaining("in the later file")],
   ]);
+});
+
+test.each([
+  ['config: {php: "7.4"}\n', /^config\.php is not a supported value/u],
+  ["config: {via: bogus}\n", /^config\.via is not a supported value/u],
+  ["config: !load recipe.yml\n", /^config is a tagged file reference/u],
+])("a lower file can't lose a setting a full conversion refuses: %s", async (config, message) => {
+  await expect(convertUnderlay(config)).rejects.toMatchObject({
+    _tag: "ConfigTranslateError",
+    message: expect.stringMatching(message),
+  });
+});
+
+test("a lower file reports a Composer version Lando 4 can't run", async () => {
+  const kinds = async (version: string) =>
+    (await convertUnderlay(`config: {composer_version: ${version}}\n`)).diagnostics.map(
+      ({ kind, keyPath }) => [kind, keyPath],
+    );
+  expect(await kinds("1")).toEqual([["unsupported", ["config", "composer_version"]]]);
+  expect(await kinds("2.0.7")).toEqual([["needs-review", ["config", "composer_version"]]]);
+});
+
+test.each([
+  ["lemp", "database: 'mysql:8.0'", "services: {appserver: , database: }"],
+  ["lemp", "database: 'mysql:8.0'", "services:"],
+  ["lemp", "database: 'mysql:8.0'", "tooling:"],
+  ["laravel", "cache: redis", "services: {cache: }"],
+])("%s settings from config: {%s} survive an empty %s", async (recipe, setting, empty) => {
+  const config = `config: {xdebug: true, ${setting}, tooling: {hello: {service: appserver, cmd: echo hi}}}\n`;
+  const settings = async (extra: string) => {
+    const { services, tooling } = await convertWithoutVariants(recipe, `${config}${extra}\n`);
+    return { services, tooling };
+  };
+  expect(await settings(empty)).toEqual(await settings(""));
 });
 
 test.each([
