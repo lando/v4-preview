@@ -45,13 +45,10 @@ const syncVolumeEvidence = (body: string, plan: AppPlanBase): "none" | "accelera
   if (!Array.isArray(volumes)) return "unknown";
   const expected = expectedVolumeNames(plan);
   const appPrefix = `${landoNativeAppSlug({
-      slug: plan.name,
-      kind: plan.fileSync[0]?.session.app.kind,
-      extensions: plan.extensions,
-    })}-`.replace(
-    /[^a-zA-Z0-9_.-]/gu,
-    "-",
-  );
+    slug: plan.name,
+    kind: plan.fileSync[0]?.session.app.kind,
+    extensions: plan.extensions,
+  })}-`.replace(/[^a-zA-Z0-9_.-]/gu, "-");
   const plausiblePreviousSyncName = (name: string): boolean =>
     name.startsWith(appPrefix) && (name.endsWith("-app-mount") || /-mount-[0-9a-f]{8}$/u.test(name));
   for (const item of volumes) {

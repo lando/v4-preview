@@ -3,6 +3,8 @@ import { sha256Hex } from "@lando/sdk/digest";
 import {
   AbsolutePath,
   PHYSICAL_VOLUME_LOCK_TIER,
+  PortablePath,
+  ServiceName,
   defaultRouteHostname,
   landoAppStoreName,
   landoCacheStoreName,
@@ -71,8 +73,12 @@ test("a scratch app and a user app named like its id get disjoint physical names
   expect(networking("scratch").authoredNetworks?.[0]?.name).toBe(`lando-s--${slug}_extra`);
   expect(networking("user").authoredNetworks?.[0]?.name).toBe(`lando-${slug}_extra`);
   // Cross-app aliases and file-sync volumes are disjoint too.
-  expect(networking("user").sharedNetworkMembership?.aliases.web).toEqual([`web.${slug}.internal`]);
-  expect(networking("scratch").sharedNetworkMembership?.aliases.web).toEqual([`web.s--${slug}.internal`]);
+  expect(networking("user").sharedNetworkMembership?.aliases[ServiceName.make("web")]).toEqual([
+    `web.${slug}.internal`,
+  ]);
+  expect(networking("scratch").sharedNetworkMembership?.aliases[ServiceName.make("web")]).toEqual([
+    `web.s--${slug}.internal`,
+  ]);
   const syncVolume = (kind: "user" | "scratch") =>
     plannedFileSyncSessions({
       name: slug,
@@ -84,7 +90,7 @@ test("a scratch app and a user app named like its id get disjoint physical names
               type: "bind",
               origin: "authored",
               source: "/host/app",
-              target: "/app",
+              target: PortablePath.make("/app"),
               readOnly: false,
               createHostPath: false,
               realization: "accelerated",

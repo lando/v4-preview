@@ -128,8 +128,7 @@ export const plannedInfoMounts = (
                 landoNativeAppSlug({
                   slug: plan.name,
                   kind: plan.fileSync.find(
-                    ({ session }) =>
-                      session.service === service.name && session.mountKey === mount.mountKey,
+                    ({ session }) => session.service === service.name && session.mountKey === mount.mountKey,
                   )?.session.app.kind,
                   extensions: plan.extensions,
                 }),

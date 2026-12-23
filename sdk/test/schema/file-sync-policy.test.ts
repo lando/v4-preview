@@ -110,6 +110,7 @@ const coveragePlan = (input: {
     id: appId,
     name: "coverage-app",
     root,
+    extensions: {},
     services: { web: { mounts: baseMounts } },
     fileSync: [
       {

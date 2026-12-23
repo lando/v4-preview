@@ -234,7 +234,18 @@ test("mounts the common git dir for a Windows worktree and translates the gitfil
   // /app/.git with the translated gitfile.
   const windowsService = makeServicePlanFixture({
     ...service,
-    mounts: [{ ...service.mounts[0], source: "C:\\Users\\u\\app" }],
+    mounts: [
+      {
+        type: "bind",
+        role: "app",
+        source: "C:\\Users\\u\\app",
+        target: PortablePath.make("/app"),
+        readOnly: false,
+        excludes: [],
+        includes: [],
+        realization: "passthrough",
+      },
+    ],
   });
   expect(worktreeGitMounts(windowsService, resolved)).toEqual([
     {
