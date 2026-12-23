@@ -23,8 +23,9 @@ import {
   RuntimeProviderRegistry,
   StateStore,
 } from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Option, Result } from "effect";
-import { retireAppRecords } from "../lifecycle/app-records.ts";
+import { leavesContainers, retireAppRecords } from "../lifecycle/app-records.ts";
 import { routeOwnerFromPlan, routeOwnerFromRoot, routeOwnerFromScratch } from "../lifecycle/route-owner.ts";
 import { withdrawOwnerRoutes } from "../lifecycle/route-withdrawal.ts";
 import { canonicalMissingAppRoot } from "../operations/app-mutation-lock.ts";
@@ -38,7 +39,7 @@ import { removeAppBuildOutput } from "../services/build-transcript-cleanup.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { cleanupScratchInventory, cleanupScratchOwnedState } from "./owned-cleanup.ts";
 import { ScratchRegistry } from "./registry.ts";
-import { ScratchResourceScanner, type SkippedScratchVolume } from "./scanner.ts";
+import { ScratchResourceScanner, type SkippedScratchResource } from "./scanner.ts";
 import { resolveScratchTeardown } from "./teardown-evidence.ts";
 
 export interface ScratchReapInput {
@@ -52,11 +53,14 @@ export interface ScratchReapInput {
 
 export interface ScratchReapResult {
   readonly finalized: boolean;
-  readonly skipped: ReadonlyArray<SkippedScratchVolume>;
+  readonly skipped: ReadonlyArray<SkippedScratchResource>;
 }
 
-const changedVolumeSkips = (skipped: ReadonlyArray<SkippedScratchVolume> | undefined) =>
-  (skipped ?? []).filter((entry) => entry.reason === "volume changed after enumeration");
+/** What a provider left in place that keeps the scratch app, so a retry still finds its records. */
+const blockingSkips = (skipped: ReadonlyArray<SkippedScratchResource> | undefined) =>
+  (skipped ?? []).filter(
+    (entry) => leavesContainers([entry]) || entry.reason === "volume changed after enumeration",
+  );
 
 export const makeScratchReaper = Effect.gen(function* () {
   const events = yield* EventService;
@@ -67,6 +71,7 @@ export const makeScratchReaper = Effect.gen(function* () {
   const router = yield* RouterService;
   const paths = yield* Effect.serviceOption(PathsService);
   const stateStore = yield* StateStore;
+  const privateFileAccess = yield* PrivateFileAccessService;
   return Effect.fn("ScratchApp.reap")(
     function* (input: ScratchReapInput) {
       const entry = yield* registry.get(input.id);
@@ -162,7 +167,7 @@ export const makeScratchReaper = Effect.gen(function* () {
         yield* events.publish(PreDestroyEvent.make({ app, evidence, timestamp: DateTime.nowUnsafe() }));
         const destroy = Effect.gen(function* () {
           if (input.materializationOnly)
-            return { outcome: "unchanged" as const, skipped: [] as ReadonlyArray<SkippedScratchVolume> };
+            return { outcome: "unchanged" as const, skipped: [] as ReadonlyArray<SkippedScratchResource> };
           const snapshots =
             keepVolumes || plan === undefined
               ? []
@@ -183,7 +188,7 @@ export const makeScratchReaper = Effect.gen(function* () {
             bringDownOutcome !== undefined
               ? bringDownOutcome.kind === "removed"
               : (orphanOutcome?.removed ?? false);
-          const skipped = changedVolumeSkips(
+          const skipped = blockingSkips(
             bringDownOutcome?.kind === "removed" ? bringDownOutcome.skipped : orphanOutcome?.skipped,
           );
           if (skipped.length > 0) return { outcome: "unchanged" as const, skipped };
@@ -205,6 +210,7 @@ export const makeScratchReaper = Effect.gen(function* () {
             yield* retireAppRecords(routeOwner.ownerKey, { kind: "scratch", managedRoot }).pipe(
               Effect.provideService(EventService, events),
               Effect.provideService(StateStore, stateStore),
+              Effect.provideService(PrivateFileAccessService, privateFileAccess),
               Option.isSome(paths) ? Effect.provideService(PathsService, paths.value) : (effect) => effect,
             );
           }
@@ -235,7 +241,7 @@ export const makeScratchReaper = Effect.gen(function* () {
             );
           return {
             outcome: stopped || destroyed || removed > 0 ? ("destroyed" as const) : ("unchanged" as const),
-            skipped: [] as ReadonlyArray<SkippedScratchVolume>,
+            skipped: [] as ReadonlyArray<SkippedScratchResource>,
           };
         });
         const destroyResult = yield* reason === "gc" || input.materializationOnly
@@ -246,7 +252,7 @@ export const makeScratchReaper = Effect.gen(function* () {
               children: { fileSync: false, snapshots: false, proxy: false, provider: true, hostProxy: false },
               outcome: (result: {
                 readonly outcome: DestroyAppOutcome;
-                readonly skipped: ReadonlyArray<SkippedScratchVolume>;
+                readonly skipped: ReadonlyArray<SkippedScratchResource>;
               }) => result.outcome,
               work: Effect.fnUntraced(function* (tree) {
                 yield* tree.startTask("provider");

@@ -142,7 +142,7 @@ import {
 import { openScratchPlan } from "./plan.ts";
 import { resolveScratchReference, sanitizeScratchBase, scratchAppNotFoundError } from "./reference.ts";
 import { ScratchRegistry, type ScratchRegistryEntry, makeScratchRegistry } from "./registry.ts";
-import { scratchVolumeRetainedError } from "./retained-volumes.ts";
+import { scratchRetainedError } from "./retained-resources.ts";
 import { applyScratchStartup } from "./startup.ts";
 
 export { scratchProjectRoot } from "./identity.ts";
@@ -1289,8 +1289,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
           ...(cachedPlan === undefined ? {} : { plan: cachedPlan }),
         });
         if (!reaped.finalized) {
-          if (reaped.skipped.length > 0)
-            return yield* Effect.fail(scratchVolumeRetainedError(id, reaped.skipped));
+          if (reaped.skipped.length > 0) return yield* Effect.fail(scratchRetainedError(id, reaped.skipped));
           return yield* Effect.fail(
             new ScratchAppError({
               operation: "destroy",

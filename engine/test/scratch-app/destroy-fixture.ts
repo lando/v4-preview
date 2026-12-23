@@ -126,6 +126,8 @@ interface DestroyFixtureOptions {
   readonly foreignInventory?: boolean;
   /** Model a scratch volume whose generation changed before removal; the provider retains it. */
   readonly changedVolume?: boolean;
+  /** The provider leaves a container it cannot prove is this scratch app's in place. */
+  readonly skippedContainer?: boolean;
 }
 
 export const withDestroyFixture = async (
@@ -328,6 +330,13 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
                   kind: "removed" as const,
                   containers: [],
                   volumesRemoved: { data: 0, cache: 0 },
+                  ...(options.skippedContainer === true
+                    ? {
+                        skipped: [
+                          { appId: id, kind: "container" as const, resource: "web", reason: "not owned" },
+                        ],
+                      }
+                    : {}),
                   ...(options.changedVolume === true && request.volumes === true
                     ? {
                         skipped: [

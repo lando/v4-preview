@@ -36,12 +36,45 @@ test("destroying a scratch that ran in an app's own folder keeps that app's hist
   withDestroyFixture({ appliedPlan: true, cwd: true }, async (f) => {
     const paths = await Effect.runPromise(PathsService.pipe(Effect.provide(f.layer)));
     await mkdir(f.plan.root, { recursive: true });
-    const { history, plan, log, managedFiles, include } = await Effect.runPromise(
+    const { history, plan, log, managedFiles } = await Effect.runPromise(
       seedAppRecords(paths, { name: "source-app", root: f.plan.root }).pipe(Effect.provide(f.layer)),
     );
 
     await runDestroy(f);
 
     expect(f.entries.has(f.id)).toBe(false);
-    expect([history, plan, log, managedFiles, include].filter((path) => !existsSync(path))).toEqual([]);
+    expect([history, plan, log, managedFiles].filter((path) => !existsSync(path))).toEqual([]);
   }));
+
+test.each(["destroy", "gc"] as const)(
+  "scratch %s keeps every record while a container was left in place",
+  (operation) =>
+    withDestroyFixture({ appliedPlan: true, skippedContainer: true }, async (f) => {
+      const paths = await Effect.runPromise(PathsService.pipe(Effect.provide(f.layer)));
+      const records = await Effect.runPromise(
+        seedAppRecords(paths, {
+          name: f.id,
+          root: f.plan.root,
+          buildOwner: BuildOwner.scratch(f.plan.id),
+        }).pipe(Effect.provide(f.layer)),
+      );
+
+      const report = await Effect.runPromise(
+        Effect.gen(function* () {
+          const scratch = yield* ScratchAppService;
+          return operation === "destroy"
+            ? yield* scratch.destroy(f.id).pipe(Effect.flip)
+            : yield* scratch.gc({ prune: true });
+        }).pipe(Effect.provide(f.layer)),
+      );
+
+      expect(report).toMatchObject(
+        operation === "destroy"
+          ? { _tag: "ScratchAppError", message: expect.stringContaining("container web was not removed") }
+          : { reaped: [], skipped: [{ kind: "container", resource: "web" }] },
+      );
+      expect(Object.values(records).filter((path) => !existsSync(path))).toEqual([]);
+      expect(f.receipt()).toBeDefined();
+      expect(f.entries.has(f.id)).toBe(true);
+    }),
+);
