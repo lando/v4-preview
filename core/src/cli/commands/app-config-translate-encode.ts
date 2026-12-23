@@ -1,5 +1,6 @@
-import { basename } from "node:path";
+import { basename, resolve } from "node:path";
 import { assessTranslateExpectations } from "@lando/engine/planner/home-expectations";
+import { classify } from "@lando/landofile/include-source";
 import { landofileLayerPaths } from "@lando/landofile/layers";
 import { rejectUnsupportedToolingFeatures } from "@lando/landofile/tooling-unsupported";
 import { mapFailures } from "@lando/sdk/command-result";
@@ -15,6 +16,7 @@ import {
   LandofileAuthoringFragmentNative,
   LandofileAuthoringShape,
   type LandofileLayer,
+  LandofileOverrideWire,
   formatValidationIssuePath,
 } from "@lando/sdk/schema";
 import type { ConfigTranslatorShape } from "@lando/sdk/services";
@@ -22,12 +24,32 @@ import { Effect, Schema } from "effect";
 import { lookupRecipeSnapshot } from "../../recipes/builtin/snapshots.ts";
 import { type UnreadableLayer, layerOrder } from "./app-config-translate-document-set.ts";
 
+const isOverrideWire = Schema.is(LandofileOverrideWire(Schema.Unknown));
+
 /** The first problem, with the setting it is about. */
 const describeFailure = (cause: unknown): string => {
   const [issue] = cause instanceof LandofileValidationError ? (cause.issues ?? []) : [];
   if (issue !== undefined) return `${formatValidationIssuePath(issue.path)}: ${issue.message}`;
   return typeof cause === "string" ? cause : causeMessage(cause);
 };
+
+/** A file this layer always includes from the app that is not there. */
+const missingInclude = Effect.fnUntraced(function* (
+  appRoot: string,
+  { includes }: ConfigTranslateLayerFragment["fragment"],
+) {
+  const authored = isOverrideWire(includes) ? includes.value : includes;
+  const entries = Array.isArray(authored) ? authored : [];
+  for (const entry of entries) {
+    const { source, when, optional } =
+      typeof entry === "string" ? { source: entry, when: undefined, optional: undefined } : entry;
+    if (when !== undefined || optional === true || typeof source !== "string" || source.includes("{{"))
+      continue;
+    if (classify(source) !== "local") continue;
+    if (!(yield* Effect.promise(() => Bun.file(resolve(appRoot, source)).exists()))) return source;
+  }
+  return undefined;
+});
 
 export const encodeTranslateOutputs = Effect.fnUntraced(function* (
   location: { readonly appRoot: string; readonly inputPath: string },
@@ -40,6 +62,8 @@ export const encodeTranslateOutputs = Effect.fnUntraced(function* (
   encode: NonNullable<ConfigTranslatorShape["encode"]>,
 ) {
   const outputs = fragments.outputs.toSorted((a, b) => layerOrder(a.targetLayer) - layerOrder(b.targetLayer));
+  const layers = landofileLayerPaths(location.appRoot);
+  const fileOf = (id: LandofileLayer) => basename(layers.find(({ layer }) => layer === id)?.yamlPath ?? id);
   const isReplaced = (layer: LandofileLayer) => outputs.some(({ targetLayer }) => targetLayer === layer);
   const highest = Math.max(...outputs.map(({ targetLayer }) => layerOrder(targetLayer)));
   const missing = fragments.unreadable.find(({ layer }) => !isReplaced(layer) && layerOrder(layer) < highest);
@@ -50,11 +74,18 @@ export const encodeTranslateOutputs = Effect.fnUntraced(function* (
       remediation: `Make ${missing.file} a valid Lando 4 YAML file of at most 1 MiB, then translate again. Nothing was written.`,
     });
   const kept = fragments.currentLowerV4Fragments.filter(({ layerId }) => !isReplaced(layerId));
+  for (const { layerId, fragment } of kept) {
+    const source = yield* missingInclude(location.appRoot, fragment);
+    if (source !== undefined)
+      return yield* new ConfigTranslateError({
+        message: `${fileOf(layerId)} includes ${source}, which does not exist, so the app would not load.`,
+        remediation: `Add ${source} or remove that include, then translate again. Nothing was written.`,
+      });
+  }
   const ordered = [
     ...kept.map((f) => ({ layer: f.layerId, fragment: f.fragment })),
     ...outputs.map((o) => ({ layer: o.targetLayer, fragment: o.fragment })),
   ].sort((a, b) => layerOrder(a.layer) - layerOrder(b.layer));
-  const layers = landofileLayerPaths(location.appRoot);
   const native: Record<string, unknown>[] = [];
   const recipeIdsByLayer = new Map<ConfigTranslateOutput["targetLayer"], string | undefined>();
   let merged: Record<string, unknown> = {};
@@ -64,7 +95,7 @@ export const encodeTranslateOutputs = Effect.fnUntraced(function* (
         message: `The translation for ${entry.layer} contains a reserved environment binding object.`,
         remediation: "Write an authored expression rather than a runtime environment descriptor.",
       });
-    const file = basename(layers.find(({ layer }) => layer === entry.layer)?.yamlPath ?? entry.layer);
+    const file = fileOf(entry.layer);
     const invalidPrefix = (cause: unknown) =>
       isReplaced(entry.layer)
         ? new ConfigTranslateError({

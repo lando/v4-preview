@@ -13,6 +13,7 @@ import {
   ownServices,
   settingsInForce,
 } from "./conditional-settings.ts";
+import { fragmentDelta } from "./layer-delta.ts";
 import { equal, sorted } from "./layer-delta-values.ts";
 import { type V4Wire, definesService, mapping } from "./lowering-contract.ts";
 import type { EstablishedLayer } from "./recipe-lowering.ts";
@@ -68,12 +69,55 @@ export const settingsNow = (files: readonly V4Wire[], options: V4Wire = optionsO
     ]),
   );
 
+/** Add settings the fragment leaves out. What it already says stays. */
+const withMissing = (fragment: V4Wire, settings: V4Wire): V4Wire => ({
+  ...fragment,
+  ...Object.fromEntries(
+    Object.entries(settings).flatMap(([key, value]) => {
+      const written = fragment[key];
+      if (written === undefined) return [[key, value]];
+      return [written, value].every((side) => isPlainRecord(side) && !isMergeDirective(side))
+        ? [[key, withMissing(mapping(written), mapping(value))]]
+        : [];
+    }),
+  ),
+});
+
+/**
+ * A file's own settings win over the variants below it. The delta leaves out one that only repeats what the
+ * files below say outside their variants, so write it where any variant would change it.
+ */
+const overVariants = (
+  known: readonly V4Wire[],
+  layers: readonly ConvertedLayer[],
+  options: V4Wire,
+): readonly ConvertedLayer[] => {
+  const lower = [...known];
+  return layers.map((layer) => {
+    const { authored = {} } = layer;
+    const now = settingsNow(lower, options);
+    const possible = [
+      now,
+      ...lower
+        .flatMap((file) => layerParts(file).conditional)
+        .map(({ config }) => mergeLandofiles([now, config])),
+    ];
+    const fragment = possible.reduce(
+      (written, below) => withMissing(written, fragmentDelta(below, mergeLandofiles([below, authored]))),
+      layer.fragment,
+    );
+    lower.push(fragment);
+    return { ...layer, fragment };
+  });
+};
+
 export const followEstablishedVariants = (
   established: readonly EstablishedLayer[],
-  layers: readonly ConvertedLayer[],
+  converted: readonly ConvertedLayer[],
 ): readonly ConvertedLayer[] => {
   const known = established.map(({ fragment }) => fragment);
-  const options = optionsOf([...known, ...layers.map(({ fragment }) => fragment)]);
+  const options = optionsOf([...known, ...converted.map(({ fragment }) => fragment)]);
+  const layers = overVariants(known, converted, options);
   const resolve = (files: readonly ConvertedLayer[]) =>
     settingsNow([...known, ...files.map(({ fragment }) => fragment)], options);
   const result = [...layers];

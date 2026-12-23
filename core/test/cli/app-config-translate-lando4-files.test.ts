@@ -190,6 +190,15 @@ test.each([
     MAIN,
   ],
   [
+    "a port the converted file below decides",
+    {
+      [DIST]: "name: a\nservices:\n  web:\n    type: node:24\n    environment:\n      PORT: '4000'\n",
+      [MAIN]: "services: {web: {portforward: true}}\n",
+    },
+    [MAIN],
+    DIST,
+  ],
+  [
     ".lando.dist.yml without .lando.recipe.yml",
     { [DIST]: lando3Recipe, [RECIPE]: lando3Appserver },
     [DIST],
@@ -224,8 +233,99 @@ test("a Lando 4 file with an error is never converted as Lando 3", async () => {
   for (const broken of [`${HEADER}services:\n  web:\n    nope: true\n`, `${lando4Recipe}nope: true\n`]) {
     const { changed, text } = await translate({ [MAIN]: broken }, []);
     expect(changed).toEqual([]);
-    expect(text).toContain("lando app:config:lint");
+    expect(text).toContain("nope");
   }
+});
+
+test("the refusal for a Lando 4 file with an error names the error, so fixing it is enough", async () => {
+  const local = `${HEADER}config:\n  php: '8.2'\n`;
+  const { changed, text } = await translate({ [MAIN]: lando3Recipe, [LOCAL]: local }, []);
+  expect(changed).toEqual([]);
+  expect(text).toContain(LOCAL);
+  expect(text).toMatch(/config: /u);
+  expect(text).toContain(PLAIN);
+  expect(text).not.toContain("8.2");
+  const unparsed = await translate({ [MAIN]: lando3Recipe, [LOCAL]: `${HEADER}name: a\nb: [1\n` }, []);
+  expect(unparsed.text).toMatch(/line 3/iu);
+});
+
+test("a native compose service is Lando 4, because Lando 3 ignored its image", async () => {
+  const native = "# Keep this\nname: a\nservices:\n  web:\n    type: compose\n    image: nginx:alpine\n";
+  const { changed, notes } = await translate({ [MAIN]: native }, []);
+  expect({ changed, notes }).toEqual({ changed: [], notes: [] });
+});
+
+test("a raw service's ignored image doesn't make a file with Lando 3 settings Lando 4", async () => {
+  const main = "name: a\nservices:\n  web:\n    api: 3\n    type: compose\n    image: nginx:alpine\n";
+  expect((await translate({ [MAIN]: main }, [])).changed).toEqual([MAIN]);
+});
+
+test("an API 4 service with the l337 type is Lando 3", async () => {
+  const main = "name: a\nservices:\n  web:\n    api: 4\n    type: l337\n    image: nginx:alpine\n";
+  const { changed } = await translate({ [MAIN]: main, [LOCAL]: HEADER }, []);
+  expect(changed).toEqual([MAIN]);
+});
+
+test("a recipe under !override above the converted files is still found", async () => {
+  const local = "recipe: !override\n  id: lamp\n  options:\n    php: '8.2'\n";
+  const { changed, text } = await translate({ [MAIN]: lando3Recipe, [LOCAL]: local }, []);
+  expect(changed).toEqual([]);
+  expect(text).toMatch(byHand(MAIN, LOCAL));
+});
+
+test.each([
+  ["true", {}],
+  ["'{{ eq(env.COLORFUL, \"yes\") }}'", {}],
+  ["'{{ eq(recipe.php, \"8.2\") }}'", { recipe: "recipe: lamp\n" }],
+])(
+  "a setting that a Lando 4 variant below changes when %s keeps the value the Lando 3 file gave it",
+  async (when, extra) => {
+    const native = (color: string, indent = "") =>
+      `services:\n  web:\n    type: node:24\n    environment:\n      COLOR: ${color}\n      SIZE: big\n`
+        .replace(/^/gmu, indent)
+        .trimEnd();
+    let dist = "name: a\n";
+    if ("recipe" in extra) {
+      const recipe = await translate({ [MAIN]: `name: a\n${extra.recipe}` }, []);
+      dist = (recipe.after[MAIN] ?? "")
+        .replace(/^services:[\s\S]*?(?=^\S)/mu, "")
+        .replace(/^variants:[\s\S]*?(?=^[a-z]|(?![\s\S]))/mu, "");
+    }
+    dist += `${native("base")}\nvariants:\n  - when: ${when}\n    config:\n${native("variant", "      ")}\n`;
+    const main = "services: {web: {overrides: {environment: {COLOR: base}}}}\n";
+    const { changed, after, text } = await translate({ [DIST]: dist, [MAIN]: main }, []);
+    expect(changed, text).toEqual([MAIN]);
+    expect(Bun.YAML.parse(after[MAIN] ?? "")).toEqual({
+      services: { web: { environment: { COLOR: "base" } } },
+    });
+  },
+);
+
+test("a Lando 4 file that includes a missing file stops the conversion", async () => {
+  const missing = "includes:\n  - ./absent.yml\n";
+  const { changed, text } = await translate({ [MAIN]: lando3Recipe, [LOCAL]: missing }, []);
+  expect(changed).toEqual([]);
+  expect(text).toContain(`${LOCAL} includes ./absent.yml, which does not exist`);
+  for (const local of [
+    missing.replace("absent", "present"),
+    "includes:\n  - source: ./absent.yml\n    kind: tooling\n    flatten: true\n    optional: true\n",
+    "includes:\n  - github:lando/absent@v1#lando.yml\n",
+  ]) {
+    const result = await translate(
+      { [MAIN]: lando3Recipe, [LOCAL]: local, "present.yml": "services: {}\n" },
+      [],
+    );
+    expect(result.changed, result.text).toEqual([MAIN]);
+  }
+});
+
+test("a TypeScript file above the converted ones gets a note, because Lando does not run it", async () => {
+  const { changed, notes } = await translate(
+    { [MAIN]: lando3Recipe, ".lando.local.ts": "export default { bogus: true };\n" },
+    [],
+  );
+  expect(changed).toEqual([MAIN]);
+  expect(notes).toContainEqual(expect.stringContaining(".lando.local.ts"));
 });
 
 const detected = async (files: Files) => {

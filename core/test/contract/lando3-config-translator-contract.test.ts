@@ -10,6 +10,7 @@ import { mergeRecipeLayers } from "@lando/sdk/recipes";
 import {
   ConfigTranslateDetectInput,
   ConfigTranslateInput,
+  LANDOFILE_EDITOR_SCHEMA_URL,
   LandofileAuthoringFragment,
   LandofileAuthoringFragmentNative,
   type LandofileLayer,
@@ -236,17 +237,22 @@ test.each([
   expect(diagnostic?.message).toMatch(/already.*Composer 2/);
 });
 
+/** The file a Lando 4 fragment comes from, as Lando writes it. */
+const lando4Text = (fragment: unknown): string =>
+  `# yaml-language-server: $schema=${LANDOFILE_EDITOR_SCHEMA_URL}\n${Result.getOrThrow(emitConverted(fragment))}`;
+
 const convertOverlay = async (
   config: string,
   layers: readonly { readonly layerId: LandofileLayer; readonly fragment: unknown }[],
 ) => {
   const translator = await loadBundledTranslator();
+  const main = layers.find(({ layerId }) => layerId === "canonical")?.fragment ?? { name: "legacy-app" };
   return Effect.runPromise(
     translator.translate(
       Schema.decodeUnknownSync(ConfigTranslateInput)({
         ...translateInput,
         documents: [
-          document("app:.lando.yml", ".lando.yml", "name: legacy-app\n"),
+          document("app:.lando.yml", ".lando.yml", lando4Text(main)),
           {
             ...document("app:.lando.local.yml", ".lando.local.yml", config),
             layerId: "local",
@@ -1245,6 +1251,7 @@ describe("ConfigTranslator contract — bundled lando3", () => {
 
 import { serviceTypeFacts } from "@lando/service-lando";
 import { loadLando3TranslatorPorts } from "../../src/recipes/lando3-ports.ts";
+import { emitConverted } from "../cli/lando3-corpus-fixture.ts";
 
 test("a removal that would also hide a recipe option's setting asks for review at the removing key", async () => {
   const translator = await loadBundledTranslator();
@@ -1700,7 +1707,7 @@ const convertSelected = async (
         Schema.decodeUnknownSync(ConfigTranslateInput)({
           ...translateInput,
           documents: Object.entries(files).map(([name, text]) => ({
-            ...document(name, name, text),
+            ...document(name, name, name in established ? lando4Text(established[name]) : text),
             layerId: layerOf(name),
           })),
           mode: "single-layer",

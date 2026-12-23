@@ -105,18 +105,19 @@ const stuckRecipe = (
 const needsUnselected = (
   convert: readonly AppFile[],
   unselected: readonly AppFile[],
+  convertible: readonly AppFile[],
 ): ConfigTranslateError | undefined => {
   const highest = Math.max(...convert.map(order));
   const below = unselected.find(
     (file) =>
-      file.dialect === "lando3" &&
+      convertible.includes(file) &&
       file.hasSettings &&
       (order(file) < highest || (file.layer === "recipe" && convert.some(({ layer }) => layer === "dist"))),
   );
   const together = `Convert them together: ${PLAIN}`;
   if (below !== undefined)
     return translateError(
-      `${below.name} is still Lando 3, and ${list(convert)} can't convert without it.`,
+      `${below.name} ${below.dialect === "both" ? "converts too" : "is still Lando 3"}, and ${list(convert)} can't convert without it.`,
       together,
     );
   const named = convert.findLast(({ recipe }) => recipe !== undefined)?.recipe?.name;
@@ -139,8 +140,8 @@ export const conversionScope = (
   if (broken !== undefined)
     return Effect.fail(
       translateError(
-        `${broken.name} is already Lando 4, but it has errors.`,
-        `Find them with: lando app:config:lint. Fix them, then run: ${PLAIN}`,
+        `${broken.name} is already Lando 4, but it has an error. ${broken.problem}`,
+        `Fix it, then run: ${PLAIN}`,
       ),
     );
   const other = selectedSourceIds.find((id) => !files.some(({ document }) => document.sourceId === id));
@@ -163,7 +164,7 @@ export const conversionScope = (
   if (convert.length > 0) {
     const refusal =
       stuckRecipe(convert, files) ??
-      (mode === "full" ? undefined : needsUnselected(convert, kept)) ??
+      (mode === "full" ? undefined : needsUnselected(convert, kept, convertible)) ??
       blockedBy(convert, files);
     if (refusal !== undefined) return Effect.fail(refusal);
   }

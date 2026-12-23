@@ -1305,6 +1305,7 @@
       "SECRET_LOWERED_COMMAND_SITES",
       "VARIANT_EXCLUDED_FIELDS",
       "assertLayerMergeCompleteness",
+      "authoredRecipeId",
       "compareKeyPaths",
       "composeDispositionFor",
       "composeServiceDispositions",

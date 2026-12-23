@@ -14,6 +14,7 @@ export {
 export type { LandofileDecodedOverlay, LandofileOverlayInput } from "../schema/landofile-overlay.ts";
 export type { ImportRefValue as ImportRef } from "../schema/landofile-reference.ts";
 export {
+  authoredRecipeId,
   decodeLandofileAuthoringLayer,
   isMarkedLando4,
   readLandofileFragment,

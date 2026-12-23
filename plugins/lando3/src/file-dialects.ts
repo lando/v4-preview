@@ -4,9 +4,13 @@
  *
  * A file is Lando 4 only when it is valid Lando 4 and has something Lando 3 could not have meant.
  */
-import { isMarkedLando4, isPlainRecord, readLandofileFragment } from "@lando/sdk/landofile";
-import type { ConfigTranslateDocument, LandofileLayer } from "@lando/sdk/schema";
-import { Effect, Option } from "effect";
+import { authoredRecipeId, isMarkedLando4, isPlainRecord, readLandofileFragment } from "@lando/sdk/landofile";
+import {
+  type ConfigTranslateDocument,
+  type LandofileLayer,
+  formatValidationIssuePath,
+} from "@lando/sdk/schema";
+import { Effect, Option, Result } from "effect";
 import {
   type Lando3Path,
   type Lando3SourceLayer,
@@ -28,6 +32,8 @@ export interface AppFile {
   readonly target: LandofileLayer;
   /** `both` is valid Lando 4 that Lando 3 reads too. `broken-lando4` says it is Lando 4 but is not valid. */
   readonly dialect: "lando3" | "lando4" | "both" | "broken-lando4";
+  /** Why the file is not valid Lando 4, without quoting it. */
+  readonly problem: string | undefined;
   readonly signals: readonly Lando3Signal[];
   readonly hasSettings: boolean;
   /** The recipe the file names, and how: Lando 3 used a plain string, Lando 4 a mapping with an id. */
@@ -35,6 +41,12 @@ export interface AppFile {
 }
 
 const DIRECTIVES: ReadonlySet<string> = new Set(["!reset", "!override"]);
+
+/** Lando 3 took a raw service's image from its nested `services` and ignored one written beside it. */
+const hasIgnoredImage = (service: V4Wire): boolean =>
+  (service.type === "lando" || service.type === "compose") &&
+  (service.api === undefined || service.api === 3) &&
+  service.image !== undefined;
 
 /** Whether a valid Lando 4 file holds something Lando 3 would have ignored or could not read. */
 const isOnlyLando4 = (value: V4Wire, lower: ReadonlyMap<string, V4Wire>, isLegacy: boolean): boolean => {
@@ -50,16 +62,29 @@ const isOnlyLando4 = (value: V4Wire, lower: ReadonlyMap<string, V4Wire>, isLegac
   const isIgnored = (path: Lando3Path) => path.length > 1 || !hasTopLevelDisposition(String(path[0]));
   return (
     isPlainRecord(value.recipe) ||
+    (!isLegacy && services.some(([, service]) => isPlainRecord(service) && hasIgnoredImage(service))) ||
     (value.runtime === 4 && !isLegacy) ||
     unknownKeys.some(isIgnored) ||
     tags.some(({ tag }) => DIRECTIVES.has(tag))
   );
 };
 
-const recipeOf = ({ recipe }: V4Wire): AppFile["recipe"] => {
-  if (typeof recipe === "string") return { name: recipe, isLando4: false };
-  const { id } = mapping(recipe);
-  return typeof id === "string" ? { name: id, isLando4: true } : undefined;
+const recipeOf = (value: V4Wire): AppFile["recipe"] => {
+  if (typeof value.recipe === "string") return { name: value.recipe, isLando4: false };
+  const id = authoredRecipeId(value);
+  return id === undefined ? undefined : { name: id, isLando4: true };
+};
+
+type ReadFailure = Effect.Error<ReturnType<typeof readLandofileFragment>>;
+
+const problemOf = (failure: ReadFailure): string => {
+  if (failure._tag === "LandofileValidationError") {
+    const [issue] = failure.issues;
+    if (issue !== undefined) return `${formatValidationIssuePath(issue.path)}: ${issue.message}`;
+  }
+  return failure._tag === "LandofileParseError" && failure.line !== undefined
+    ? `Lando can't read line ${failure.line}.`
+    : "Lando can't read it.";
 };
 
 /** The Landofiles in an app's root, in the order Lando 3 loaded them. */
@@ -82,13 +107,11 @@ export const readAppFiles = Effect.fnUntraced(function* (
     const legacy = yield* Effect.option(readSource(document));
     const value = Option.isSome(legacy) ? mapping(mergedToPlain(legacy.value.source.value)) : {};
     const signals = lando3Signals(document);
-    const isValid = Option.isSome(
-      yield* Effect.option(readLandofileFragment({ file: name, content, cwd: "." })),
-    );
+    const native = yield* Effect.result(readLandofileFragment({ file: name, content, cwd: "." }));
     const dialect = (): AppFile["dialect"] => {
       // Lando 4 never reads this file, whatever it holds.
       if (layer === "recipe") return "lando3";
-      if (!isValid) return isMarkedLando4(content, value) ? "broken-lando4" : "lando3";
+      if (Result.isFailure(native)) return isMarkedLando4(content, value) ? "broken-lando4" : "lando3";
       if (isMarkedLando4(content, value) || isOnlyLando4(value, lower, signals.length > 0)) return "lando4";
       return signals.length > 0 ? "lando3" : "both";
     };
@@ -98,6 +121,7 @@ export const readAppFiles = Effect.fnUntraced(function* (
       layer,
       target: lando3TargetLayer(layer),
       dialect: dialect(),
+      problem: Result.isFailure(native) ? problemOf(native.failure) : undefined,
       signals,
       hasSettings: Option.isNone(legacy) || Object.keys(value).length > 0,
       recipe: recipeOf(value),

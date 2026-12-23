@@ -214,15 +214,25 @@ export const appConfigTranslate = Effect.fn("AppConfigTranslate.translate")(func
   const { redactor } = yield* resolveSecretsRedactor({ sourceEnv: (yield* CliInvocation).env });
   const encodingDiagnostics = [...frontendDiagnostics, ...encoded.flatMap((result) => result.diagnostics)];
   const includeDiagnostics = yield* validateTranslatedIncludeTargets(appRoot, outputs);
-  const diagnostics = orderTranslateDiagnostics([...encodingDiagnostics, ...includeDiagnostics], files).map(
-    (diagnostic) => ({
-      ...diagnostic,
-      message: redactor.redactString(diagnostic.message),
-      ...(diagnostic.remediation === undefined
-        ? {}
-        : { remediation: redactor.redactString(diagnostic.remediation) }),
-    }),
-  );
+  // Reading a TypeScript Landofile runs it, which conversion never does. One below the outputs is refused.
+  const unchecked: ConfigTranslateDiagnostic[] = (encoded.length === 0 ? [] : unreadable)
+    .filter(({ file }) => file.endsWith(".ts"))
+    .map(({ file }) => ({
+      kind: "needs-review",
+      sourceId: ConfigTranslateSourceId.make(file),
+      keyPath: [],
+      message: `${file} loads after the converted files, and conversion didn't run it to check them together. Check the app with: lando app:config:lint`,
+    }));
+  const diagnostics = orderTranslateDiagnostics(
+    [...encodingDiagnostics, ...includeDiagnostics, ...unchecked],
+    files,
+  ).map((diagnostic) => ({
+    ...diagnostic,
+    message: redactor.redactString(diagnostic.message),
+    ...(diagnostic.remediation === undefined
+      ? {}
+      : { remediation: redactor.redactString(diagnostic.remediation) }),
+  }));
   const targets = encodingDiagnostics.some((diagnostic) => diagnostic.kind === "unsupported")
     ? []
     : encoded.map((result) => result.target);

@@ -5,6 +5,7 @@ import { LANDOFILE_EDITOR_SCHEMA_URL } from "../schema/editor.ts";
 import { LandofileAuthoringFragmentNative, LandofileAuthoringShape } from "../schema/landofile-authoring.ts";
 import { validationIssuesFromCause } from "../schema/validation-issue.ts";
 import { decodeLandofileLayer } from "./layer-decode.ts";
+import { isLegacyTagged } from "./legacy/contract.ts";
 import { mergeLandofiles } from "./overlay-merge.ts";
 import { type ParseOptions, parseLandofile } from "./parser.ts";
 import { isPlainRecord } from "./record.ts";
@@ -57,7 +58,14 @@ export const readLandofileFragment = (options: ParseOptions) =>
     ),
   );
 
+/** The id of a recipe mapping, also when a merge directive wraps it. Lando 3 named recipes with a string. */
+export const authoredRecipeId = (landofile: unknown): string | undefined => {
+  const authored = isPlainRecord(landofile) ? landofile.recipe : undefined;
+  const recipe = isLegacyTagged(authored) ? authored.value : authored;
+  return isPlainRecord(recipe) && typeof recipe.id === "string" ? recipe.id : undefined;
+};
+
 /** Whether a file says it is Lando 4, valid or not: it has the header Lando writes, or a recipe mapping. */
 export const isMarkedLando4 = (content: string, value: unknown): boolean =>
   content.startsWith(`# yaml-language-server: $schema=${LANDOFILE_EDITOR_SCHEMA_URL}`) ||
-  (isPlainRecord(value) && isPlainRecord(value.recipe) && typeof value.recipe.id === "string");
+  authoredRecipeId(value) !== undefined;
