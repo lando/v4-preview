@@ -12,6 +12,7 @@ import { SchemaNotCredentialAnnotationId } from "./environment-value.ts";
 import { LandofileAuthoringFragmentWire, LandofileAuthoringShapeWire } from "./landofile-authoring.ts";
 import { LandofileLayer } from "./landofile-reference.ts";
 import { PortablePath, ServiceName } from "./primitives.ts";
+import { RecipeOptionType } from "./recipe-option.ts";
 import { SHA256_PREFIXED_DIGEST_PATTERN, patternString } from "./string-forms.ts";
 
 const SECRET_REFERENCE_PATTERN = /^\$\{secret:[^}]+\}$/;
@@ -181,6 +182,11 @@ export const ConfigTranslateResult = Schema.Struct({
 export const ConfigTranslateEncodeInput = Schema.Struct({
   context: authoringContext,
   fragment: Schema.optionalKey(authoringFragment("Exact fragment to emit instead of the complete context.")),
+  recipeOptionTypes: Schema.optionalKey(
+    Schema.Record(Schema.String, RecipeOptionType).annotate({
+      description: "Persistable recipe option declarations for inline choice comments during initialization.",
+    }),
+  ),
 }).annotate(
   metadata("ConfigTranslateEncodeInput", "Complete context and optional exact fragment for text encoding."),
 );

@@ -1,40 +1,47 @@
 import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
 import { serviceCursor } from "./claims.ts";
+import { translateComposerVersion } from "./composer-version.ts";
 import { lowerXdebugObject } from "./lower-xdebug-object.ts";
 import {
   type LoweringPatch,
   type ServiceLoweringContext,
   type V4Wire,
   hasPlainObjectPrototype,
+  isInheritedServiceOverlay,
 } from "./lowering-contract.ts";
 import {
   droppedServiceKey,
   generatedService,
   needsReviewServiceKey,
-  rewrittenServiceKey,
+  serviceDiagnostic,
 } from "./service-diagnostics.ts";
 
 export const lowerPhpOptions = (
   service: Record<string, unknown>,
   ctx: ServiceLoweringContext,
+  phpVersion?: string,
 ): LoweringPatch => {
   const cursor = serviceCursor(service, ctx);
   for (const key of ["via", "composer_version", "db_client"]) cursor.take([key]);
   cursor.mapTo(["composer"]);
   cursor.take(["xdebug"]);
   const patch: Record<string, unknown> = {};
-  const diagnostics: ConfigTranslateDiagnostic[] = [
-    needsReviewServiceKey({
-      ctx,
-      relative: ["type"],
-      message:
-        "Lando 3 injected Composer environment and drush/wp-cli launchers; stock Lando 4 PHP with framework: wordpress installs WP-CLI and allows root tooling.",
-      remediation:
-        "Add Composer environment variables if scripts depend on them; install Drush as a Composer dependency. Use framework: wordpress for stock WP-CLI.",
-    }),
-  ];
+  const diagnostics: ConfigTranslateDiagnostic[] = [];
+  if (!isInheritedServiceOverlay(service, ctx)) {
+    diagnostics.push(
+      needsReviewServiceKey({
+        ctx,
+        relative: ["type"],
+        message:
+          "Lando 3 injected Composer environment and drush/wp-cli launchers; stock Lando 4 PHP with framework: wordpress installs WP-CLI and allows root tooling.",
+        remediation:
+          "Add Composer environment variables if scripts depend on them; install Drush as a Composer dependency. Use framework: wordpress for stock WP-CLI.",
+      }),
+    );
+  }
   let companions: Readonly<Record<string, V4Wire>> | undefined;
   const via = service.via;
+  const webroot = service.webroot ?? ctx.inherited?.webroot;
 
   if (Object.hasOwn(service, "via")) {
     if (via === "apache" || (typeof via === "string" && via.startsWith("apache:"))) {
@@ -59,7 +66,7 @@ export const lowerPhpOptions = (
         [companionName]: {
           type: "nginx",
           backend: ctx.serviceName,
-          ...(Object.hasOwn(service, "webroot") ? { webroot: service.webroot } : {}),
+          ...(webroot === undefined || webroot === null ? {} : { webroot }),
         },
       };
       diagnostics.push(
@@ -95,10 +102,26 @@ export const lowerPhpOptions = (
 
   if (Object.hasOwn(service, "webroot")) patch.webroot = cursor.mapTo(["webroot"]);
 
-  if (service.composer_version === false) {
+  const composer = Object.hasOwn(service, "composer_version")
+    ? translateComposerVersion(service.composer_version, ctx.serviceFacts.php?.composer, {
+        phpVersion,
+        key: `services.${ctx.serviceName}.composer.version`,
+      })
+    : undefined;
+  if (composer?.diagnostic !== undefined) {
+    diagnostics.push(
+      serviceDiagnostic(composer.diagnostic.kind, {
+        ctx,
+        relative: ["composer_version"],
+        message: composer.diagnostic.message,
+        remediation: composer.diagnostic.remediation,
+      }),
+    );
+  }
+  if (composer?.value === false) {
     patch.composer = false;
   } else {
-    const version = typeof service.composer_version === "string" ? service.composer_version : undefined;
+    const version = composer?.value;
     const packages = hasPlainObjectPrototype(service.composer)
       ? Object.fromEntries(
           Object.entries(service.composer).map(([name, constraint]) => [name, String(constraint)]),
@@ -109,16 +132,6 @@ export const lowerPhpOptions = (
         ...(version === undefined ? {} : { version }),
         ...(packages === undefined ? {} : { packages }),
       };
-    }
-    if (version !== undefined) {
-      diagnostics.push(
-        rewrittenServiceKey({
-          ctx,
-          relative: ["composer_version"],
-          message: "composer_version was renamed to composer.version.",
-          remediation: "Manage the Composer version under composer.version in the generated service.",
-        }),
-      );
     }
   }
 

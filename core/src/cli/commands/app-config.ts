@@ -36,6 +36,7 @@ import { configRedactionTokens } from "./config-redaction";
 import { presentConfigWriteResult } from "./config-write-render";
 import { formatConfigValueYaml, formatResolvedLandofileYaml } from "./config-yaml";
 import { hostEventStatusesForPlan, renderHostEventStatuses } from "./host-event-status";
+import { countLabel } from "./panel-counts";
 
 export { type AppConfigResult, AppConfigResultSchema };
 export type AppConfigSubcommand = NonNullable<AppConfigViewOptions["subcommand"]>;
@@ -128,12 +129,15 @@ const servicePreview = (services: readonly string[], field: (text: string) => st
   return shown.join(", ") + (remaining > 0 ? ` (+${remaining} more)` : "");
 };
 
-const viewFooter = (label: string, lines: number) =>
-  lines >= 24 ? `${label} · Try --summary or --path services.web` : label;
+const viewFooter = (label: string, lines = 0) => {
+  const hint = lines >= 24 ? "Try --summary or --path services.web" : "";
+  const footer = [label, hint].filter(Boolean).join(" · ");
+  return footer ? { footer } : {};
+};
 
 const summaryResult = (items: UiKvItem[], subtitle: string, footer: string) =>
   uiDocumentResult(
-    uiDocument({ title: "App config", tone: "info", subtitle, blocks: [uiKv(items)], footer }),
+    uiDocument({ title: "App config", tone: "info", subtitle, blocks: [uiKv(items)], ...viewFooter(footer) }),
     () => items.map(({ label, value }) => `${label.toLowerCase()}\t${value}`).join("\n"),
   );
 
@@ -148,7 +152,7 @@ const presentAppConfigView = (
   if ("layers" in result) {
     const path = "path" in result ? result.path : undefined;
     const count = result.layers.length;
-    const footer = `${count} ${count === 1 ? "layer" : "layers"} · raw`;
+    const footer = count === 0 ? "" : countLabel(count, "layer");
     if (summary) {
       const files = result.layers.map(({ file }) => field(basename(file)));
       return summaryResult([{ label: "Layers", value: files.join(", ") || "(none)" }], "raw layers", footer);
@@ -173,7 +177,7 @@ const presentAppConfigView = (
         ...(sections.length === 0
           ? { blocks: [uiText("No Landofile layers found.", { dim: true })] }
           : { sections }),
-        footer: viewFooter(footer, path === undefined ? lines : 0),
+        ...viewFooter(footer, path === undefined ? lines : 0),
       }),
       plain,
     );
@@ -200,8 +204,8 @@ const presentAppConfigView = (
 
   const sources = "sources" in result ? (result.sources ?? []) : [];
   const hostEvents = "hostEvents" in result ? (result.hostEvents ?? []) : [];
-  const subtitle = app.length > 0 ? `${app} · ${result.source}` : result.source;
-  const footer = `${services.length} ${services.length === 1 ? "service" : "services"} · ${result.source}`;
+  const subtitle = result.source;
+  const footer = services.length === 0 ? "" : countLabel(services.length, "service");
   if (summary) {
     if (sources.length) kv.push({ label: "Includes", value: String(sources.length) });
     if (hostEvents.length) kv.push({ label: "Host events", value: String(hostEvents.length) });
@@ -246,7 +250,7 @@ const presentAppConfigView = (
       subtitle,
       blocks: [uiKv(kv)],
       ...(sections.length === 0 ? {} : { sections }),
-      footer: viewFooter(footer, lines + sources.length + hostEvents.length),
+      ...viewFooter(footer, lines + sources.length + hostEvents.length),
     }),
     plain,
   );

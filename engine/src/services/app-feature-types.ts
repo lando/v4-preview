@@ -55,4 +55,6 @@ export interface ActivationPlan {
   readonly feature: OrderedAppFeature;
   readonly triggeredByServices: readonly string[];
   readonly selectedServices: readonly string[];
+  /** Selected services the feature's `mutates` declaration lets it write. */
+  readonly writableServices: readonly string[];
 }

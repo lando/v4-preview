@@ -117,30 +117,13 @@ const StepRestoration = closedStruct({
 
 const state = <P extends string, F extends Schema.Struct.Fields>(phase: P, fields: F) =>
   closedStruct({ phase: Schema.Literal(phase), ...fields });
-const DeviceNumber = Schema.String.check(Schema.isPattern(/^(?:0|[1-9][0-9]{0,19})$/u));
-const InodeNumber = Schema.String.check(Schema.isPattern(/^[1-9][0-9]{0,19}$/u));
-
-const ProtectedCreateIntent = closedStruct({
-  version: Schema.Literal(1),
-  leaf: ProjectPath.check(Schema.isPattern(/^[^/]+$/u)),
-  rootDevice: DeviceNumber,
-  rootInode: InodeNumber,
-  device: DeviceNumber,
-  inode: InodeNumber,
-});
-export type ProtectedCreateIntent = typeof ProtectedCreateIntent.Type;
-
 const JournalState = Schema.Union([
   state("planned", {}),
   state("captured", {}),
   state("export-running", {}),
   state("export-completed", {}),
   state("ready", {}),
-  state("running", {
-    checkpoint: Checkpoint,
-    keepFailed: Schema.Boolean,
-    protectedCreate: Schema.optionalKey(ProtectedCreateIntent),
-  }),
+  state("running", { checkpoint: Checkpoint, keepFailed: Schema.Boolean }),
   state("failed-kept", { checkpoint: Checkpoint, failure: Failure }),
   state("failed-pending", { checkpoint: Checkpoint, failure: Failure }),
   state("restoring-step", { target: StepRestoration, failure: Failure }),
@@ -186,15 +169,6 @@ const FilePublication = closedStruct({
   ),
 });
 
-const ProtectedRootIntent = closedStruct({
-  version: Schema.Literal(1),
-  stage: Schema.String.check(Schema.isPattern(/^\.lando-empty-root-[a-zA-Z0-9]+$/u)),
-  parentDevice: DeviceNumber,
-  parentInode: InodeNumber,
-  device: DeviceNumber,
-  inode: InodeNumber,
-});
-
 const JournalFields = closedStruct({
   runId: Schema.String.check(Schema.isUUID()),
   revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
@@ -207,9 +181,6 @@ const JournalFields = closedStruct({
   ownedResources: Schema.Array(Resource),
   notRestored: Schema.Array(ProjectPath),
   publication: Schema.optionalKey(FilePublication),
-  protectedStart: Schema.optionalKey(Schema.Literal("files-v1")),
-  protectedRoot: Schema.optionalKey(ProtectedRootIntent),
-  protectedCompletion: Schema.optionalKey(ProtectedCreateIntent),
 });
 const rewindIndex = (steps: readonly PlannedStep[], failedIndex: number): number => {
   const group = steps[failedIndex]?.group;
@@ -229,66 +200,9 @@ const sameCheckpoint = (a: Checkpoint, b: Checkpoint): boolean =>
 const resourceKey = ({ kind, ref }: Resource): string => `${kind}:${ref}`;
 
 const consistentJournal = (run: typeof JournalFields.Type): boolean => {
-  const { state, steps } = run;
-  const revision = run.revision - (run.protectedRoot === undefined ? 0 : 1);
-  if (
-    (run.protectedStart !== undefined || run.protectedRoot !== undefined) &&
-    (run.inputs.mode !== "new" ||
-      steps.length !== 1 ||
-      steps[0]?.id !== "files" ||
-      !["planned", "running", "completed"].includes(state.phase) ||
-      revision < 0)
-  )
-    return false;
+  const { state, steps, revision } = run;
   const cursor = run.completed.length;
   const publication = run.publication;
-  if (
-    run.protectedStart !== undefined &&
-    (cursor !== 0 ||
-      publication !== undefined ||
-      run.ownedResources.length !== 0 ||
-      steps[0]?.group !== undefined ||
-      (state.phase === "completed" && run.protectedCompletion === undefined))
-  )
-    return false;
-  if (run.protectedCompletion !== undefined)
-    return (
-      state.phase === "completed" &&
-      revision === 3 &&
-      run.inputs.mode === "new" &&
-      cursor === 0 &&
-      steps.length === 1 &&
-      steps[0]?.id === "files" &&
-      steps[0].group === undefined &&
-      publication === undefined &&
-      run.initial?.exportScope?.allowed === 0 &&
-      run.initial.exportScope.excluded === 0 &&
-      run.initial.exportScope.protected === 0 &&
-      Object.keys(run.initial.modes).length === 0 &&
-      run.initial.emptyDirectories.length === 0 &&
-      run.ownedResources.length === 0 &&
-      run.notRestored.length === 0
-    );
-  if (state.phase === "running" && state.protectedCreate !== undefined) {
-    return (
-      revision === 2 &&
-      run.inputs.mode === "new" &&
-      cursor === 0 &&
-      steps.length === 1 &&
-      steps[0]?.id === "files" &&
-      steps[0].group === undefined &&
-      publication === undefined &&
-      run.ownedResources.length === 0 &&
-      run.notRestored.length === 0 &&
-      run.initial !== undefined &&
-      sameCheckpoint(run.initial, state.checkpoint) &&
-      state.checkpoint.exportScope?.allowed === 0 &&
-      state.checkpoint.exportScope.excluded === 0 &&
-      state.checkpoint.exportScope.protected === 0 &&
-      Object.keys(state.checkpoint.modes).length === 0 &&
-      state.checkpoint.emptyDirectories.length === 0
-    );
-  }
   if (state.phase === "captured" || state.phase === "export-running" || state.phase === "export-completed")
     return (
       revision === (state.phase === "export-completed" ? 1 : 0) &&
@@ -393,10 +307,7 @@ export const templateRunTransitions = defineTransitions<"absent" | Phase>()({
   "begin-export-run": { from: ["absent"], to: "export-running" },
   "finish-export-run": { from: ["export-running"], to: "export-completed" },
   start: { from: ["absent"], to: "planned" },
-  "record-protected-root": { from: ["planned"], to: "planned" },
   "begin-step": { from: ["planned", "ready", "failed-restored"], to: "running" },
-  "record-protected-create-intent": { from: ["running"], to: "running" },
-  "finish-protected-create": { from: ["running"], to: "completed" },
   "finish-step": { from: ["running"], to: "ready" },
   "keep-failure": { from: ["running"], to: "failed-kept" },
   "record-failure": { from: ["running"], to: "failed-pending" },
@@ -432,13 +343,6 @@ export const heldPublicationError = (destination: AbsolutePath) =>
     destination,
     message: "This template publication is held for safety. No files were restored.",
     remediation: "Keep the destination, staging data and journal together.",
-  });
-
-const heldProtectedRunError = (destination: AbsolutePath) =>
-  new TemplateRunStateError({
-    destination,
-    message: "This protected run is held. The journal alone does not establish the destination outcome.",
-    remediation: "Preserve the destination and journal for inspection.",
   });
 
 export const runError = (destination: AbsolutePath, message: string) =>
@@ -580,19 +484,7 @@ export const planNext = (
     run.state.phase === "export-completed"
   )
     return captureOnlyError(run.destination);
-  if (run.state.phase === "running" && run.state.protectedCreate !== undefined)
-    return new TemplateRunStateError({
-      destination: run.destination,
-      message: "Protected publication is unsettled. The destination was left untouched by recovery.",
-      remediation: "Preserve the destination and journal for inspection.",
-    });
-  if (run.protectedStart !== undefined) return heldProtectedRunError(run.destination);
-  if (
-    run.publication !== undefined ||
-    run.protectedCompletion !== undefined ||
-    run.protectedRoot !== undefined
-  )
-    return heldPublicationError(run.destination);
+  if (run.publication !== undefined) return heldPublicationError(run.destination);
   const current = run.state;
   if (current.phase === "completed" || current.phase === "aborted")
     return { action: { kind: "cleanup", outcome: current.phase } };
@@ -684,19 +576,7 @@ export const planReceipt = (
     run.state.phase === "export-completed"
   )
     return captureOnlyError(run.destination);
-  if (run.state.phase === "running" && run.state.protectedCreate !== undefined)
-    return new TemplateRunStateError({
-      destination: run.destination,
-      message: "Protected publication is unsettled. The destination was left untouched by recovery.",
-      remediation: "Preserve the destination and journal for inspection.",
-    });
-  if (run.protectedStart !== undefined) return heldProtectedRunError(run.destination);
-  if (
-    run.publication !== undefined ||
-    run.protectedCompletion !== undefined ||
-    run.protectedRoot !== undefined
-  )
-    return heldPublicationError(run.destination);
+  if (run.publication !== undefined) return heldPublicationError(run.destination);
   const current = run.state;
   if (current.phase === "running" && (receipt.kind === "step-completed" || receipt.kind === "step-failed")) {
     const reported = receipt.ownedResources ?? [];

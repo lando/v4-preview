@@ -24,7 +24,7 @@ import {
   planAdoptionReceipts,
   sameVolumeLocation,
 } from "../lifecycle/volume-location.ts";
-import { ownedContainers } from "./stop-selection.ts";
+import { ownedContainers } from "./owned-containers.ts";
 import { unexpectedHolder, unprovenVolume } from "./storage-reset-refusals.ts";
 import { type SelectedStore, type StorageResetSelection, rowMayHold } from "./storage-reset-selection.ts";
 

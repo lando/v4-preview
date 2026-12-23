@@ -85,9 +85,7 @@
     "lando db:snapshot",
     "lando django --version",
     "lando django check",
-    "lando django migrate --noinput",
     "lando django runserver 0.0.0.0:8000",
-    "lando exec web -- django-admin startproject config .",
     "lando pip --version",
     "lando pip freeze --local",
     "lando pip install 'Django>=5,<6' 'psycopg[binary]>=3'",
@@ -130,18 +128,6 @@
     "lando drush-site2 site-install standard --db-url=mysql://drupal:drupal@database/site2 -y",
     "lando drush-site2 status"
   ],
-  "docs/guides/recipes/drupal-testing.mdx": [
-    "lando composer require --dev drupal/core-dev -W",
-    "lando exec appserver -- mkdir -p web/sites/simpletest/browser_output web/sites/default/files/simpletest",
-    "lando exec appserver -- vendor/bin/phpunit --version",
-    "lando exec appserver -- vendor/bin/phpunit -c web/core web/core/tests/Drupal/Tests/Component/Utility/HtmlTest.php",
-    "lando exec appserver --user=root -- rm -rf web/sites/simpletest web/sites/default/files/simpletest",
-    "lando exec appserver --user=www-data -- test -w web/sites/default/files/simpletest",
-    "lando exec appserver --user=www-data -- test -w web/sites/simpletest/browser_output",
-    "lando phpunit --filter testLoginPageInChrome web/modules/custom/hello",
-    "lando phpunit web/core/modules/user/tests/src/Kernel/UserEntityLabelTest.php",
-    "lando phpunit web/modules/custom/hello"
-  ],
   "docs/guides/recipes/drupal-workflow.mdx": [
     "lando composer --version",
     "lando db:export dump.sql.gz",
@@ -166,10 +152,7 @@
     "lando eleventy --version",
     "lando npm --version"
   ],
-  "docs/guides/recipes/extending-recipes.mdx": [
-    "lando meta recipes describe ./ --format=json",
-    "lando meta recipes validate ./ --format=json"
-  ],
+  "docs/guides/recipes/extending-recipes.mdx": ["lando meta recipes validate ./ --format=json"],
   "docs/guides/recipes/fastapi-workflow.mdx": [
     "lando db:export dump.sql.gz",
     "lando db:import dump.sql.gz --yes",
@@ -355,17 +338,6 @@
     "lando db:snapshot --label before-update",
     "lando typo3 extension:setup"
   ],
-  "docs/guides/recipes/wordpress-multisite.mdx": [
-    "lando exec appserver -- cat .htaccess",
-    "lando exec appserver -- sh -c 'cat > .htaccess <<'\\''EOF'\\''\nRewriteEngine On\nRewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]\nRewriteBase /\nRewriteRule ^index\\.php$ - [L]\n\n# add a trailing slash to /wp-admin\nRewriteRule ^wp-admin$ wp-admin/ [R=301,L]\n\nRewriteCond %{REQUEST_FILENAME} -f [OR]\nRewriteCond %{REQUEST_FILENAME} -d\nRewriteRule ^ - [L]\nRewriteRule ^(wp-(content|admin|includes).*) $1 [L]\nRewriteRule ^(.*\\.php)$ $1 [L]\nRewriteRule . index.php [L]\nEOF'",
-    "lando wp --url=blog.wp-network.lndo.site option update home https://blog.wp-network.lndo.site",
-    "lando wp --url=blog.wp-network.lndo.site option update siteurl https://blog.wp-network.lndo.site",
-    "lando wp config create --dbname=wp-network --dbuser=lando --dbpass=lando --dbhost=database --skip-check",
-    "lando wp core download",
-    "lando wp core multisite-install --subdomains --url=https://wp-network.lndo.site '--title=WP Network' --admin_user=admin --admin_email=admin@example.com --skip-email",
-    "lando wp site create --slug=blog '--title=Team Blog'",
-    "lando wp site list --fields=blog_id,url"
-  ],
   "docs/guides/recipes/wordpress-vite.mdx": [
     "lando exec node -- node --version",
     "lando npm --prefix wp-content/themes/vite-theme --version",
@@ -382,13 +354,8 @@
     "lando mariadb -e 'SHOW TABLES;'",
     "lando wp --info",
     "lando wp cache flush",
-    "lando wp config create --dbname=wp-demo --dbuser=lando --dbpass=lando --dbhost=database --skip-check",
-    "lando wp config set DB_HOST database",
     "lando wp config set DB_NAME my-site",
-    "lando wp config set DB_PASSWORD lando",
-    "lando wp config set DB_USER lando",
     "lando wp core download",
-    "lando wp core is-installed",
     "lando wp eval 'var_dump( wp_mail( \"you@example.test\", \"Mailpit check\", \"Hello\" ) );'",
     "lando wp option get home",
     "lando xdebug status"

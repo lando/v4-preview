@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { createStandaloneRedactor } from "@lando/redaction/service";
-import { mergeLandofiles } from "@lando/sdk/landofile";
-import { fullRecipeMigratability, renderRecipeSnapshot } from "@lando/sdk/recipes";
+import { fullRecipeMigratability } from "@lando/sdk/recipes";
 import type { RecipeDecomposeInput, RecipeOptionValue } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
-import { Effect, Result, Schema } from "effect";
+import { Effect, Result } from "effect";
 import { RAILS_GEMFILE } from "../../src/recipes/builtin/rails/scaffold.ts";
-import { bundledRecipe, recompiledBundledDigest } from "../_support/bundled-recipe.ts";
+import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
+import { expectResolvedSnapshot, loadWithLocalRecipe } from "../_support/recipe-output.ts";
 
 const {
   decomposer: railsDecomposer,
@@ -26,29 +26,41 @@ const decomposer = railsDecomposer({ redactor: createStandaloneRedactor("secrets
 const decompose = (options: Readonly<Record<string, RecipeOptionValue>>) =>
   Effect.runSync(decomposer.decompose({ producer: railsProducer, options, secrets: {} }));
 
-const authoringOf = (options: Readonly<Record<string, RecipeOptionValue>>) => {
-  const { recipe: _recipe, ...authoring } = Schema.decodeUnknownSync(
-    Schema.Record(Schema.String, Schema.Unknown),
-  )(decompose(options).fragment);
+const authoringOf = (options: Parameters<typeof decompose>[0]) => {
+  const { recipe: _recipe, ...authoring } = selectedFragment(decompose(options).fragment);
   return authoring;
 };
 
 describe("rails decomposition", () => {
-  test("preserves authored settings when a local layer overrides the scaffold", () => {
-    // Given the recipe's materialized defaults and distinct local values.
-    const local = {
+  test("preserves authored settings when a local layer overrides the scaffold", async () => {
+    const merged = await loadWithLocalRecipe(
+      "rails",
+      defaults,
+      `services:
+  web:
+    webroot: static
+    port: 3100
+    environment:
+      RAILS_ENV: test
+      RAILS_LOG_TO_STDOUT: "false"
+      PGHOST: custom-db
+`,
+    );
+    expect(merged).toMatchObject({
       services: {
         web: {
+          framework: "rails",
           webroot: "static",
           port: 3100,
-          environment: { RAILS_ENV: "test", RAILS_LOG_TO_STDOUT: "false" },
+          environment: {
+            RAILS_ENV: "test",
+            RAILS_LOG_TO_STDOUT: "false",
+            PGHOST: "custom-db",
+            PGPORT: "{{ services.database.port }}",
+          },
         },
       },
-    };
-    // When the local Landofile layer is applied.
-    const merged = mergeLandofiles([authoringOf(defaults), local]);
-    // Then the author's values win without losing the framework identity.
-    expect(merged).toMatchObject({ services: { web: { framework: "rails", ...local.services.web } } });
+    });
   });
 
   test("satisfies the provider-free decomposer contract for valid and invalid inputs", async () => {
@@ -95,7 +107,7 @@ describe("rails decomposition", () => {
             ],
           },
           depends_on: ["cache", "database"],
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
         },
         database: { type: "postgres", creds: { database: "app_development" } },
         cache: { type: "redis" },
@@ -121,7 +133,7 @@ describe("rails decomposition", () => {
         },
       },
     });
-    expect<unknown>(result.fragment).toEqual({
+    expect<unknown>(selectedFragment(result.fragment)).toEqual({
       runtime: 4,
       recipe: result.provenance,
       ...authoringOf(defaults),
@@ -177,9 +189,7 @@ describe("rails decomposition", () => {
   });
 
   test.each([defaults, { database: "sqlite" }])(
-    "renders the same authoring data from the snapshot for %j",
-    (options) => {
-      expect(Result.getOrThrow(renderRecipeSnapshot(railsSnapshot, options))).toEqual(authoringOf(options));
-    },
+    "resolves the snapshot and generated app identically for %j",
+    (options) => expectResolvedSnapshot(railsSnapshot, options, decompose(options)),
   );
 });

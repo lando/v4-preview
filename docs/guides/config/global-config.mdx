@@ -938,9 +938,9 @@ expect(saved.exitCode, saved.stdout + saved.stderr).toBe(0);`} />
     </Step>
   </Scenario>
 
-`lando doctor` still runs with a broken config and exits `1`. Its first section, `global-config`, holds one failing `global-config` check with the `ConfigError` and its fix. In `--format=json`, that check's `details` is the `ConfigError`, and the envelope stays `ok: true` because an invalid config is a diagnosis, not a failure of doctor itself. Sections that need the config (`provider`, `certificate-authority`, `network-trust`, `subsystems`, `global-app`, `accelerated-starts`, `lando-roots`, `state-compatibility`, `missing-app-roots`, `orphaned-volume-snapshots`, `legacy-snapshot-catalogs`, and `debugger-host`, plus `app-listeners`, `database-credentials`, `unused-volumes`, and `app-config` when you pass `--app` and `deprecations` when you pass `--deprecations`) show as `SKIPPED` instead of failing one by one. JSON lists each one in `result.skipped` as `{ section, reason }`. `mcp` and `filesystem-watch` don't depend on config and still run, and so does `app-version-constraints` when you pass `--app`. `lando version` doesn't need a valid config either.
+`lando doctor` still runs with a broken config and exits `1`. Its `global-config` section holds one failing `global-config` check with the `ConfigError` and its fix. In `--format=json`, that check's `details` is the `ConfigError`, and the envelope stays `ok: true` because an invalid config is a diagnosis, not a failure of doctor itself. Sections that need the config (`provider`, `certificate-authority`, `network-trust`, `subsystems`, `global-app`, `accelerated-starts`, `lando-roots`, `state-compatibility`, `missing-app-roots`, `orphaned-volume-snapshots`, `legacy-snapshot-catalogs`, and `debugger-host`, plus `app-listeners`, `database-credentials`, `unused-volumes`, and `app-config` when you pass `--app` and `deprecations` when you pass `--deprecations`) appear under **Skipped** instead of failing one by one. JSON lists each one in `result.skipped` as `{ section, reason }`. `mcp` and `filesystem-watch` don't depend on config and still run, and so does `app-version-constraints` when you pass `--app`. `lando version` doesn't need a valid config either.
 
-If config passes but the provider runtime cannot load, doctor reports a `doctor-self` check in the `provider` section with probe `provider-bootstrap` and exits `1`. Because doctor could not finish one of its own checks, the JSON envelope is `ok: false`. Only runtime-dependent sections and checks show as `SKIPPED`, with reasons pointing to that failure; doctor does not suggest `--fix` for subsystems it could not inspect. Host-only checks still run, including host DNS (`host-dns`), network trust, and requested app version constraints. The DNS probe uses the configured `proxy.defaultDomain` independently of the host-proxy worker. It still needs valid global config. See [Read the report](../subsystems/doctor-walkthrough.mdx#read-the-report) for the section list.
+If config passes but the provider runtime cannot load, doctor reports a `doctor-self` check in the `provider` section with probe `provider-bootstrap` and exits `1`. Because doctor could not finish one of its own checks, the JSON envelope is `ok: false`. Only runtime-dependent sections and checks appear under **Skipped**, with reasons pointing to that failure; doctor does not suggest `--fix` for subsystems it could not inspect. Host-only checks still run, including host DNS (`host-dns`), network trust, and requested app version constraints. The DNS probe uses the configured `proxy.defaultDomain` independently of the host-proxy worker. It still needs valid global config. See [Read the report](../subsystems/doctor-walkthrough.mdx#read-the-report) for the section list.
 
   <Scenario id="edit-merges-changed-config" render={false} reason="An edit merges with a separate config.yml change made while the editor was open">
     <Step name="save-beside-an-external-change">
@@ -1060,6 +1060,12 @@ console.log(failure._tag, failure.issues?.[0]?.source, failure.remediation);`}
     <Step name="preview-port">
       <Run command="lando config set router.httpPort 8080 --dry-run --format=json" />
       <Verify command="lando config set router.httpPort 8080 --dry-run --format=json" expect={{ stdout: { regex: "\"value\":\\s*8080\\s*[,}]" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="attribute-router-port-clash" render={false} reason="Checks that a router port pair broken by an environment variable is reported against that variable">
+    <Step name="validate">
+      <Verify command="lando config validate --format=json" env={{ LANDO_ROUTER_HTTPS_PORT: "80" }} expectExit={1} expect={{ stdout: { regex: "router\\.httpsPort cannot be 80[\\s\\S]*\"variable\":\"LANDO_ROUTER_HTTPS_PORT\"" } }} />
     </Step>
   </Scenario>
 

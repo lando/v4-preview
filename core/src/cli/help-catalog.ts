@@ -15,6 +15,7 @@ import { type ThisAppHelpRow, commonRows, moreRows } from "./cold-help";
 import { type CommandCatalog, type CommandView, buildCommandCatalog } from "./command-catalog";
 import { emitResultLine } from "./compiled-runtime";
 import { publishCommandDiagnostic, publishDiagnosticSummary } from "./diagnostic-report";
+import { type HelpPage, redactHelpPage } from "./help-page";
 import type { PluginCommandListing } from "./plugin-command-catalog";
 import { PluginMetadata } from "./plugin-command-diagnostic";
 import { DEFAULT_RENDERER_MODE, type RendererMode } from "./renderer-selection";
@@ -28,17 +29,21 @@ export const helpRedactor = Effect.gen(function* () {
   return yield* service.forProfile("secrets", { sourceEnv: (yield* CliInvocation).env });
 }).pipe(Effect.provide(RedactionService.layer));
 
-export const redactHelpText = (
-  text: string,
+/** Redact a page that carries author text, adding why this app's tooling is missing from it. */
+export const redactedHelpPage = (
+  page: HelpPage,
   context?: CliInvocationContext,
   metadata?: ToolingMetadataStatus,
-): Promise<string> => {
-  const effect = Effect.map(helpRedactor, (redactor) =>
-    [
-      redactor.redactString(text),
-      ...(metadata === undefined ? [] : toolingMetadataNotice(metadata, redactor.redactString)),
-    ].join("\n"),
-  );
+): Promise<HelpPage> => {
+  const effect = Effect.map(helpRedactor, (redactor): HelpPage => {
+    const redacted = redactHelpPage(page, redactor.redactString);
+    // The first line only separates the notice from what precedes it.
+    const [, ...notice] =
+      metadata === undefined ? [] : toolingMetadataNotice(metadata, redactor.redactString);
+    return notice.length === 0
+      ? redacted
+      : { ...redacted, notices: [...(redacted.notices ?? []), notice.join("\n")] };
+  });
   return Effect.runPromise(
     context === undefined ? effect : effect.pipe(Effect.provideService(CliInvocation, context)),
   );

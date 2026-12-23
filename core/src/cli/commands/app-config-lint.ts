@@ -22,6 +22,7 @@ import {
 import type { RedactComponent } from "../diagnostic-report";
 import { type RenderContext, isDecoratedContext, renderUiResult } from "../renderer-boundary";
 import { lintComponent, renderConfigLintViolations } from "./config-lint-rendering";
+import { countFooter } from "./panel-counts";
 
 const distinctViolationFiles = (result: ConfigLintResult): number => {
   const files = new Set<string>();
@@ -140,16 +141,14 @@ export const renderConfigLintResult = (
     const sections: UiSection[] =
       skipped.length === 0 ? [] : [uiSection("Not checked", [uiRows(skipped)], { tone: "warn" })];
     const tone = rows.length === 0 ? "ok" : worstUiTone(rows.map((row) => row.tone ?? "info"));
-    const countLabel =
-      rows.length === 0 ? "0 findings" : `${rows.length} finding${rows.length === 1 ? "" : "s"}${spread}`;
     const { redact: _skipDoubleRedact, ...paintCtx } = ctx ?? {};
     return renderUiResult(
       uiDocument({
         title: rows.length === 0 ? "Config lint passed" : "Config lint findings",
         tone,
-        blocks: [uiKv([{ label: "File", value: file }]), uiRows(rows, { empty: "No config lint findings." })],
+        blocks: [uiKv([{ label: "File", value: file }]), ...(rows.length === 0 ? [] : [uiRows(rows)])],
         ...(sections.length === 0 ? {} : { sections }),
-        footer: countLabel,
+        ...countFooter(rows.length, "finding", spread),
       }),
       ctx === undefined ? undefined : (paintCtx as RenderContext),
     );

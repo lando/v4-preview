@@ -91,7 +91,7 @@ export const renderPluginTestResult = (result: PluginTestResult, ctx?: RenderCon
       title:
         result.exitCode === 0 ? `Tests passed · ${result.pluginName}` : `Tests failed · ${result.pluginName}`,
       tone: result.exitCode === 0 ? "ok" : "error",
-      subtitle: result.exitCode === 0 ? "passed" : `exit ${result.exitCode}`,
+      ...(result.exitCode === 0 ? {} : { subtitle: `exit ${result.exitCode}` }),
       kv: [{ label: "Command", value: `bun ${result.argv.join(" ")}` }],
     }),
     ctx,

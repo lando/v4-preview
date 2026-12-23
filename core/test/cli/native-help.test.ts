@@ -6,8 +6,9 @@ import { writeAppCommandCacheStrict } from "@lando/engine/cache/command-index-wr
 import { Effect } from "effect";
 import { BUILT_IN_COMMAND_META } from "../../src/cli/built-in-command-meta.ts";
 import { suggestCommandForSuffix } from "../../src/cli/built-in-command-registry.ts";
-import { renderColdAllHelp } from "../../src/cli/cold-help.ts";
+import { allHelpPage } from "../../src/cli/cold-help.ts";
 import { metaEventsFollowSpec } from "../../src/cli/command-specs/meta-basic.ts";
+import { renderHelpPage } from "../../src/cli/help-page.ts";
 import { unknownCommandError } from "../../src/cli/unknown-command-error.ts";
 import { type RunResult, runSource } from "./subprocess-support.ts";
 
@@ -102,9 +103,9 @@ describe("native registry help", () => {
   });
 
   // Completeness of every built-in id is dispatched by `help --all` (see help-dispatch.test.ts).
-  test("Given the full catalog renderer, when renderColdAllHelp runs, then deferred built-ins appear", () => {
+  test("Given the full catalog renderer, when the all page is drawn, then deferred built-ins appear", () => {
     // Given / When
-    const help = renderColdAllHelp({ style: false });
+    const help = renderHelpPage(allHelpPage(), { styled: false });
 
     // Then
     expect(help).toContain("events:follow");

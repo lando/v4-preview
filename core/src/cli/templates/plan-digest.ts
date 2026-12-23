@@ -5,7 +5,7 @@ import type { TemplatePlanResult } from "@lando/sdk/schema";
 const planDigestPattern = /^v1:[a-f0-9]{64}$/u;
 
 type PlanDigestFile = Pick<
-  Extract<TemplatePlanResult["files"][number], { readonly digest: string }>,
+  TemplatePlanResult["files"][number],
   "path" | "action" | "mode" | "digest" | "byteLength"
 >;
 

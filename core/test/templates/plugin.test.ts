@@ -162,7 +162,7 @@ describe("bundled plugin files plan", () => {
     });
     const planned = await Effect.runPromise(plan(kit));
     const exit = await runApply(publishPluginFiles(destination, planned));
-    expect(exit._tag).toBe("Success");
+    expect(exit).toMatchObject({ _tag: "Success", value: { recovered: false } });
     expect(payloadReads).toBe(1);
     for (const output of planned.outputs) {
       expect(output.content).toEqual(new Uint8Array(await readFile(join(destination, output.path))));
@@ -381,7 +381,10 @@ describe("interrupted plugin publication", () => {
     const before = await readFile(join(destination, "package.json"));
     const retried = await recoverPlan();
     expect(retried.outputs).toEqual(planned.outputs);
-    expect((await runApply(publishPluginFiles(destination, retried)))._tag).toBe("Success");
+    expect(await runApply(publishPluginFiles(destination, retried))).toMatchObject({
+      _tag: "Success",
+      value: { recovered: true },
+    });
     expect(await readFile(join(destination, "package.json"))).toEqual(before);
     expect(await Bun.file(join(destination, last.path)).exists()).toBe(true);
     expect(await journal()).toMatchObject({ _tag: "Success", value: null });

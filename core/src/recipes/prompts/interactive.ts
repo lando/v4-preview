@@ -216,13 +216,8 @@ export const runInteractivePrompt = async (
   }
   const def = promptDefaultRaw(prompt);
   while (true) {
-    const readPrompt = async () => {
-      await io.write(renderPromptLine(prompt));
-      return io.readLine(prompt.type === "secret" ? { secret: true } : undefined);
-    };
-    const read = await (prompt.type === "secret" && io.withSecretInput
-      ? io.withSecretInput(readPrompt)
-      : readPrompt());
+    await io.write(renderPromptLine(prompt));
+    const read = await io.readLine(prompt.type === "secret" ? { secret: true } : undefined);
     // End of input answers like a blank line; a prompt that would ask again fails instead.
     const raw = read ?? "";
     const retry = async (issue: string): Promise<void> => {

@@ -1,3 +1,4 @@
+import { hasSnapshotLeftovers, removeSnapshotLeftovers } from "@lando/data-mover/snapshot-captures";
 import {
   type AbsolutePath,
   type AppPlanBase,
@@ -6,7 +7,7 @@ import {
   planAppIdentity,
   snapshotHandle,
 } from "@lando/sdk/schema";
-import { DataMover } from "@lando/sdk/services";
+import { DataMover, PathsService, StateStore } from "@lando/sdk/services";
 import { Effect } from "effect";
 
 export const ownedSnapshots = Effect.fn("AppOperation.ownedSnapshots")(function* (
@@ -34,6 +35,30 @@ export const removeSnapshots = Effect.fn("AppOperation.removeSnapshots")(functio
       Effect.catchTag("SnapshotNotFoundError", () => Effect.succeed("absent" as const)),
     );
     if (outcome === "removed") removed += 1;
+  }
+  return removed;
+});
+
+/** The roots that own uncataloged archives, which no other evidence reveals. */
+export const snapshotLeftoverRoots = Effect.fn("AppOperation.snapshotLeftoverRoots")(function* (
+  roots: ReadonlyArray<AbsolutePath>,
+) {
+  const paths = yield* PathsService;
+  return yield* Effect.filter(roots, (root) =>
+    hasSnapshotLeftovers({ paths }, appIdentityKey("owner", root)),
+  );
+});
+
+/** Delete the uncataloged archives of these roots and report whether this purge deleted any. */
+export const purgeSnapshotLeftovers = Effect.fn("AppOperation.purgeSnapshotLeftovers")(function* (
+  roots: ReadonlyArray<AbsolutePath>,
+) {
+  const paths = yield* PathsService;
+  const stateStore = yield* StateStore;
+  let removed = false;
+  for (const root of roots) {
+    const deleted = yield* removeSnapshotLeftovers({ paths, stateStore }, appIdentityKey("owner", root));
+    removed ||= deleted;
   }
   return removed;
 });

@@ -14,6 +14,7 @@ import {
   uiText,
 } from "@lando/sdk/ui";
 import { uiDocumentResult } from "../ui-render";
+import { countFooter } from "./panel-counts";
 
 type TemplateRunResult = Exclude<CreateResult, TemplateDescription>;
 
@@ -110,7 +111,7 @@ export const renderTemplateDescription = (result: TemplateDescription) => {
     ...(result.questions.length === 0
       ? []
       : [
-          uiSection("questions", [
+          uiSection("Questions", [
             uiTable(
               ["INPUT", "TYPE", "PROMPT"],
               result.questions.map((q) => [
@@ -124,7 +125,7 @@ export const renderTemplateDescription = (result: TemplateDescription) => {
     ...(values.length === 0
       ? []
       : [
-          uiSection("values", [
+          uiSection("Values", [
             uiTable(
               ["NAME", "EXPRESSION"],
               values.map(([name, expression]) => [
@@ -137,7 +138,7 @@ export const renderTemplateDescription = (result: TemplateDescription) => {
     ...(steps.length === 0
       ? []
       : [
-          uiSection("steps", [
+          uiSection("Steps", [
             uiTable(
               ["ID", "KIND"],
               steps.map((step, index) => [
@@ -150,7 +151,7 @@ export const renderTemplateDescription = (result: TemplateDescription) => {
     ...(files.length === 0
       ? []
       : [
-          uiSection("files", [
+          uiSection("Files", [
             uiDiff(
               files.map(({ action, path }) => ({
                 kind: "add" as const,
@@ -163,7 +164,7 @@ export const renderTemplateDescription = (result: TemplateDescription) => {
     ...(checks.length === 0
       ? []
       : [
-          uiSection("checks", [
+          uiSection("Checks", [
             uiList(
               checks.map(({ message }) => escapeDiagnosticText(message)),
               { style: "bullet" },
@@ -178,7 +179,7 @@ export const renderTemplateDescription = (result: TemplateDescription) => {
       subtitle: escapeDiagnosticText(`${template.id} ${template.version} · ${template.description}`),
       blocks: [uiKv(kv)],
       ...(sections.length === 0 ? {} : { sections }),
-      footer: `${result.questions.length} ${result.questions.length === 1 ? "question" : "questions"}`,
+      ...countFooter(result.questions.length, "question"),
     }),
     plain,
   );
@@ -219,10 +220,10 @@ export const renderCreateResult = (result: TemplateRunResult) => {
         ...(kv.length === 0 ? [] : [uiKv(kv)]),
       ],
       sections: [
-        uiSection("files", [
+        uiSection("Files", [
           uiDiff(
             result.files.map((f) => ({
-              kind: f.replaced ? ("change" as const) : ("add" as const),
+              kind: "add" as const,
               path: escapeDiagnosticText(f.path),
               after: escapeDiagnosticText(f.action),
             })),
@@ -232,7 +233,7 @@ export const renderCreateResult = (result: TemplateRunResult) => {
         ...(result.messages.length === 0
           ? []
           : [
-              uiSection("notes", [
+              uiSection("Notes", [
                 uiList(
                   result.messages.map((message) => escapeDiagnosticText(message)),
                   { style: "bullet" },
@@ -242,13 +243,13 @@ export const renderCreateResult = (result: TemplateRunResult) => {
         ...(planDigest === undefined
           ? []
           : [
-              uiSection("apply this plan", [
+              uiSection("Apply this plan", [
                 uiCode(`--approve ${planDigest}`),
                 uiText("Rerun the same command with this flag to write these files."),
               ]),
             ]),
       ],
-      footer: `${result.files.length} ${result.files.length === 1 ? "file" : "files"}`,
+      ...countFooter(result.files.length, "file"),
     }),
     plain,
   );

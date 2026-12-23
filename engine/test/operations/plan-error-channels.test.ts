@@ -281,9 +281,16 @@ describe("Engine plan-carrying error channels", () => {
     expect(true).toBe(true);
   });
 
-  test("RemoteSyncCommandError retains its pre-refactor members", () => {
-    assertType<Equal<RemoteSyncCommandError, LegacyRemoteSyncCommandError>>(true);
-    assertType<Equal<RemoteSyncCommandError, RemoteSyncError | AppPlanResolutionError>>(true);
+  test("Remote sync retains its errors and reports applied-target identity mismatches", () => {
+    assertType<
+      Equal<RemoteSyncCommandError, LegacyRemoteSyncCommandError | AppResolveError | StateStoreError>
+    >(true);
+    assertType<
+      Equal<
+        RemoteSyncCommandError,
+        RemoteSyncError | AppPlanResolutionError | AppResolveError | StateStoreError
+      >
+    >(true);
     expect(true).toBe(true);
   });
 

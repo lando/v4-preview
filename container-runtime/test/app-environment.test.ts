@@ -256,3 +256,66 @@ test("a planned read matches containers by the owner root their labels were writ
   // Then that container's requested value is returned.
   expect(values.map((value) => Redacted.value(value))).toEqual(["owned-private"]);
 });
+
+/** One container by id; every other request is a test failure. */
+const oneContainer = (config: unknown, status = 200) => {
+  const requests: string[] = [];
+  const api: EngineHttpApi = {
+    request: (request) =>
+      Effect.sync(() => {
+        requests.push(`${request.method} ${request.path}`);
+        return { status, body: JSON.stringify({ Config: config }) };
+      }),
+  };
+  const read = () => readAppEnvironment({ app, containerId: "cid-left" }, {}, { api, ctx });
+  return { requests, read };
+};
+
+test("a container read returns the secrets that container carries, in one engine request", async () => {
+  const { requests, read } = oneContainer({
+    Labels: { ...labels, "dev.lando.redacted-env": '["LINK","SALUTE","GONE"]' },
+    Env: [
+      "SALUTE=reference-private",
+      "LINK=postgres://app:reference-private@db/app",
+      "API_TOKEN=literal-private",
+      "HTTP_PROXY=http://proxy-user:proxy-private@proxy.test:3128",
+      "LANDO_HOST_PROXY_SESSION=session-private",
+      "NODE_ENV=production",
+    ],
+  });
+
+  const values = await Effect.runPromise(read());
+
+  expect(values.every(Redacted.isRedacted)).toBe(true);
+  expect(values.map(Redacted.value).sort()).toEqual([
+    "literal-private",
+    "postgres://app:reference-private@db/app",
+    "proxy-private",
+    "proxy-user",
+    "reference-private",
+    "session-private",
+  ]);
+  expect(requests).toEqual(["GET /containers/cid-left/json"]);
+});
+
+test("a container read of a removed container, or one with no labels, contributes what is there", async () => {
+  expect(await Effect.runPromise(oneContainer({}, 404).read())).toEqual([]);
+  const unlabelled = await Effect.runPromise(
+    oneContainer({ Labels: null, Env: ["API_TOKEN=literal-private", "NODE_ENV=production"] }).read(),
+  );
+  expect(unlabelled.map(Redacted.value)).toEqual(["literal-private"]);
+});
+
+test.each([
+  { config: { Labels: labels, Env: ["OK=1"] }, status: 500, tag: "ProviderUnavailableError" },
+  { config: { Labels: labels }, status: 200, tag: "ProviderInternalError" },
+  {
+    config: { Labels: { "dev.lando.redacted-env": "SALUTE" }, Env: ["SALUTE=private-canary"] },
+    status: 200,
+    tag: "ProviderInternalError",
+  },
+])("a container read that cannot prove the environment fails (%#)", async ({ config, status, tag }) => {
+  const result = await Effect.runPromise(Effect.result(oneContainer(config, status).read()));
+  expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: tag, operation: "readAppEnvironment" } });
+  expect(JSON.stringify(result)).not.toContain("private-canary");
+});

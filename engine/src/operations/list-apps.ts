@@ -302,11 +302,11 @@ const listAppsInternal = Effect.fnUntraced(function* <E, R>(
         inventoryFailures.push(toInventoryFailure(String(item.providerId), item.error, item.issue));
       }
 
-      const { persisted, running, ownedResources } = projectInventoryEntries(inventory);
+      const { persisted, running, stopped, ownedResources } = projectInventoryEntries(inventory);
       const legacyPersisted = yield* Effect.promise(() => readLegacyAppliedPlans(userDataRoot));
       const confirmedProviderIds = new Set(inventory.confirmedProviderIds.map(String));
       const idleProviderIds = new Set(inventory.idleProviderIds.map(String));
-      const merged = mergeAppsListEntries([...persisted, ...legacyPersisted, ...running]);
+      const merged = mergeAppsListEntries([...persisted, ...legacyPersisted, ...running, ...stopped]);
       const runningIdentities = new Set(running.map(appsListIdentity));
 
       const apps = yield* Effect.promise(() =>

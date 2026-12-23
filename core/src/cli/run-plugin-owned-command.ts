@@ -53,9 +53,9 @@ import { withRunOutput } from "./run-output";
 
 export { pluginFlagDefinitions } from "./plugin-flag-definitions";
 export {
+  pluginCommandHelpPage,
   pluginOwnedCliFlagError,
   pluginOwnedCommandInputFromArgv,
-  renderPluginOwnedCommandHelp,
 } from "./plugin-owned-command-input";
 
 const PLUGIN_OWNED_COMMAND_ID = /^[a-z][a-z0-9-]*(:[a-z][a-z0-9-]*)+$/u;

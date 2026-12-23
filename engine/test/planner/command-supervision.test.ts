@@ -43,7 +43,7 @@ const mutationPlugin = (feature: {
           selectors: { names: [web] },
           apply: (ctx) =>
             Effect.sync(() =>
-              ctx.forEachSelected((selected) =>
+              ctx.forEachMutable((selected) =>
                 feature.app({ setCommand: (command) => selected.setCommand(command) }),
               ),
             ),

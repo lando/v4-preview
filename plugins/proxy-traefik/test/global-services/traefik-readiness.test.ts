@@ -11,7 +11,11 @@ import diagnostics from "../../src/global-services/diagnostics.ts";
 import { buildTraefikServiceConfig } from "../../src/global-services/traefik.ts";
 
 test("the bundled Traefik plan gates startup on ping with subsecond retries", async () => {
-  const config = buildTraefikServiceConfig({ http: 38080, https: 38443 });
+  const config = buildTraefikServiceConfig({
+    http: 38080,
+    https: 38443,
+    advertised: { http: 38080, https: 38443 },
+  });
   const diagnosticConfig = await Effect.runPromise(diagnostics);
   const root = process.cwd();
   const encode = Schema.encodeSync(ServiceConfig);
@@ -44,7 +48,7 @@ test("the bundled Traefik plan gates startup on ping with subsecond retries", as
   if (traefik === undefined) throw new Error("Missing planned Traefik service");
   expect(effectiveReadiness(traefik)).toMatchObject({
     kind: "command",
-    command: ["traefik", "healthcheck", "--ping"],
+    command: ["traefik", "healthcheck", "--ping", "--entrypoints.traefik.address=:8080"],
     intervalSeconds: 0.25,
     timeoutSeconds: 1,
     retries: 120,

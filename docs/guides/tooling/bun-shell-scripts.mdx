@@ -74,8 +74,8 @@ The `THIS APP` section of `lando --help` marks the broken one:
 
 ```text
 THIS APP
-  app:bad        [unavailable] Run lando app:config:lint.
-  app:build      Build dist/ from src/ on the host
+  app:bad    [unavailable] Run lando app:config:lint.
+  app:build  Build dist/ from src/ on the host
 ```
 
 Calling the broken script fails with its own error and exits 1. The report starts like this:
@@ -394,7 +394,7 @@ Every host command uses the same Bun Shell on Linux, macOS, and Windows: `.bun.s
 | `( a; b ) > out.log` | `( a > out.log; b >> out.log )`, so the second command appends instead of truncating |
 | A word broken across lines with `\` | The word on one line |
 
-Lando also rejects `<<<` here-strings, a quote that's never closed, descriptor duplication other than `1>&2` and `2>&1`, such as `3>&1`, and the other builtins Bun Shell lacks, such as `eval`, `exec`, `read`, `trap`, and `shift`. Bun Shell reports those as missing commands and keeps running the rest of the line, so Lando stops first. Text you mean literally still works: `'${NAME}'` and `\${NAME}` aren't flagged.
+Lando also rejects `<<<` here-strings, a quote that's never closed, descriptor duplication other than `1>&2` and `2>&1`, such as `3>&1`, and the other builtins Bun Shell lacks, such as `eval`, `exec`, `read`, `trap`, and `shift`. Bun Shell reports a missing builtin as a missing command and keeps running the rest of the line. It refuses the other forms without saying where the problem is. Lando stops first, with a position. Text you mean literally still works: `'${NAME}'` and `\${NAME}` aren't flagged.
 
 Lando looks for these forms before running anything, so a host command doesn't quietly pass `${NAME}` through as text or stop with Bun Shell's bare `Redirection with no file` error. Each diagnostic names the form, its column, and the fix:
 

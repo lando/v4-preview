@@ -134,7 +134,12 @@ process.on("exit", () => {
           artifacts.push(resolve(workspaceRoot, "dist/.tsbuildinfo"), resolve(workspaceRoot, ".tsbuildinfo"));
         }
       }
+      for (const directory of ["", "scripts", ...packagePaths.map(dirname)])
+        artifacts.push(resolve(fixtureRoot, directory, ".bun-check.tsbuildinfo"));
+      artifacts.push(resolve(fixtureRoot, "tsconfig.test.bun-check.tsbuildinfo"));
       await Promise.all(artifacts.map(writeArtifact));
+      const init = await runCommand(["git", "init", "--quiet"], fixtureRoot);
+      expect({ exitCode: init.exitCode, stderr: init.stderr }).toMatchObject({ exitCode: 0 });
 
       const clean = await runCommand([process.execPath, "run", "clean"], fixtureRoot);
       expect({ exitCode: clean.exitCode, stderr: clean.stderr }).toMatchObject({ exitCode: 0 });

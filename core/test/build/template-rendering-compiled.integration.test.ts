@@ -46,8 +46,10 @@ describe.skipIf(suppliedBinary === undefined)("Landofile templates in the compil
         LANDO_TEMPLATE_CHOICE: "disabled",
       });
       expect(missing.exitCode, missing.stdout + missing.stderr).not.toBe(0);
-      expect(missing.stdout + missing.stderr).toContain("LandofileParseError");
-      expect(missing.stdout + missing.stderr).toContain("missing value");
+      expect(JSON.parse(missing.stdout).error).toMatchObject({
+        _tag: "LandofileParseError",
+        message: expect.stringContaining("vars.unreachable"),
+      });
     } finally {
       await rm(root, { recursive: true, force: true });
     }

@@ -7,7 +7,7 @@ import {
   type ServiceRuntimeInfo,
 } from "@lando/sdk/services";
 import { Effect } from "effect";
-import { ownedContainers } from "./stop-selection.ts";
+import { ownedContainers } from "./owned-containers.ts";
 
 export type StorageOwner = {
   readonly plan: AppPlanBase;

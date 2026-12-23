@@ -8,10 +8,10 @@ test("runners add no reporter flags unless a results directory is set", () => {
   expect(testResultsFlags("unit", {})).toEqual([]);
 });
 
-test("report files name their owner, including a Windows batch's numbered report", () => {
+test("only unnumbered report files name their owner", () => {
   expect(["unit.xml", "unit.2.xml", "provider-contract-lando.xml", "notes.txt"].map(resultsOwner)).toEqual([
     "unit",
-    "unit",
+    undefined,
     "provider-contract-lando",
     undefined,
   ]);

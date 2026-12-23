@@ -6,8 +6,11 @@ import { makeLandoRuntime } from "@lando/core";
 import { makeNestedExecute } from "@lando/mcp/execute";
 import { resolveCommandCompletion } from "@lando/sdk/command-result";
 import { makeMintingCertificateAuthority } from "@lando/sdk/test";
+import * as TelemetryLayer from "@lando/telemetry/service";
+import { type TelemetryRecord, TelemetrySinks } from "@lando/telemetry/service";
 import { Context, Effect, Layer, Predicate, Redacted, Schema } from "effect";
 import { templateMcpSpecs } from "../../src/cli/command-specs/templates";
+import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context";
 import { openStdioSession } from "./stdio-session";
 
 const cli = resolve(import.meta.dir, "../../bin/lando.ts");
@@ -572,3 +575,100 @@ test("applies only the exact plan digest, with explicit allow, and refuses non-f
     await session.finish();
   }
 }, 180_000);
+
+test("MCP template apply records coarse completion telemetry only after approved publication", async () => {
+  const f = await fixture();
+  const records: TelemetryRecord[] = [];
+  const sinks = Layer.succeed(TelemetrySinks, [
+    {
+      id: "capture",
+      record: (event, data) =>
+        Effect.sync(() => {
+          records.push({ event, data });
+        }),
+    },
+  ]);
+  const telemetry = TelemetryLayer.layer(true).pipe(Layer.provide(sinks));
+  const specById = (id: string) => {
+    const spec = templateMcpSpecs.find((candidate) => candidate.id === id);
+    if (spec === undefined) throw new TypeError(`Missing tool ${id}`);
+    return spec;
+  };
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const runtime = Layer.merge(
+        makeLandoRuntime({
+          bootstrap: "plugins",
+          cwd: f.workdir,
+          plugins: { policy: "bundled-only" },
+          telemetry: true,
+        }),
+        telemetry,
+      );
+      const context = yield* Layer.build(runtime).pipe(
+        Effect.provideService(CliInvocation, {
+          ...processInvocationContext(),
+          cwd: f.workdir,
+          env: { ...f.env, PATH: "/no-such-path" },
+        }),
+      );
+      const runTool = (id: string, args: Record<string, unknown>, flags: Record<string, unknown> = {}) => {
+        const spec = specById(id);
+        const execute = makeNestedExecute(
+          Context.makeUnsafe<unknown>(context.mapUnsafe),
+          { sink: { emit: () => Effect.void }, finish: () => Effect.void, sessionCwd: f.workdir },
+          {
+            execute: (command) =>
+              Effect.exit(Effect.map(command, (value) => resolveCommandCompletion(id, value))),
+          },
+        );
+        return execute(
+          { kind: "command", spec },
+          { appPath: f.workdir, args, flags, argv: [], interaction: "non-interactive" },
+        );
+      };
+
+      const described = yield* runTool("meta:templates:describe", { template: "hugo" });
+      expect(described._tag).toBe("success");
+      const validated = yield* runTool(
+        "meta:templates:validate",
+        { template: f.httpsLocator, destination: "mcp-telemetry-site" },
+        { answers: { title: "Welcome" } },
+      );
+      expect(validated._tag, JSON.stringify(validated)).toBe("success");
+      if (validated._tag !== "success") throw new Error("Expected a validated MCP template plan");
+      const digest = Schema.decodeUnknownSync(
+        Schema.Struct({
+          approval: Schema.Struct({ planDigest: Schema.String }),
+        }),
+      )(validated.value).approval.planDigest;
+
+      const consentRefused = yield* runTool(
+        "apps:create",
+        { template: f.httpsLocator, destination: "mcp-telemetry-site" },
+        { answers: { title: "Welcome" } },
+      );
+      expect(consentRefused).toMatchObject({
+        _tag: "failure",
+        error: { _tag: "TemplateConsentRequiredError", reason: "consent-required" },
+      });
+      const policyRefused = yield* runTool("apps:create", { template: "mean", destination: "mean-site" });
+      expect(policyRefused).toMatchObject({ _tag: "failure", error: { _tag: "TemplatePolicyError" } });
+      expect(records).toEqual([]);
+
+      const created = yield* runTool(
+        "apps:create",
+        { template: f.httpsLocator, destination: "mcp-telemetry-site" },
+        { answers: { title: "Welcome" }, approve: digest },
+      );
+      expect(created).toMatchObject({
+        _tag: "success",
+        value: { status: "created", consent: "approved" },
+      });
+    }).pipe(Effect.scoped),
+  );
+  expect(await readFile(join(f.workdir, "mcp-telemetry-site", "README.md"), "utf8")).toBe("# Welcome\n");
+  expect(records).toEqual([
+    { event: "template-completion", data: { sourceKind: "git", stepKinds: ["files"], outcome: "success" } },
+  ]);
+}, 120_000);

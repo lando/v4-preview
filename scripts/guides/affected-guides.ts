@@ -5,11 +5,10 @@ import {
   parseFrontmatter,
   processor,
 } from "../../core/src/docs/guide-compiler/mdx.ts";
-import type { GuidePlatform } from "../../sdk/src/docs/guide-frontmatter.ts";
-import { generatedScenarioPath, resolveHostGuidePlatform } from "../build-guide-scenarios.ts";
+import { generatedScenarioPath, resolveGuideHost } from "../build-guide-scenarios.ts";
 import { readExecutableGuide } from "./cases.ts";
 import { pagePathFor, pathTouchesGuide, sharedGuideFixturesRoot } from "./discovery.ts";
-import { scenarioDisposition } from "./disposition.ts";
+import { type GuideHost, scenarioDisposition } from "./disposition.ts";
 import {
   type HomeGuideEntry,
   type RegistryDiagnostic,
@@ -57,10 +56,13 @@ export interface AffectedGuidesSelection {
 interface SelectAffectedGuidesInput {
   readonly root: string;
   readonly changed: readonly string[];
-  readonly hostPlatform?: GuidePlatform;
+  readonly host?: GuideHost;
   /** Test seam: an injected map instead of the checked-in HOME_GUIDES. */
   readonly entries?: readonly HomeGuideEntry[];
 }
+
+/** Pull request CI runs e2e scenarios on Linux x64 only. */
+const PR_CI_E2E_HOST: GuideHost = { platform: "linux", arch: "x64" };
 
 const normalize = (path: string): string => path.replaceAll("\\", "/");
 
@@ -171,7 +173,7 @@ export const selectAffectedGuides = async (
     if (matched) selectedPaths.add(path);
   }
 
-  const hostPlatform = input.hostPlatform ?? resolveHostGuidePlatform();
+  const host = input.host ?? resolveGuideHost();
   const guides: Array<AffectedGuide> = [];
   const parseDiagnostics: Array<RegistryDiagnostic> = [];
   for (const guidePath of [...reasons.keys()].sort()) {
@@ -188,10 +190,10 @@ export const selectAffectedGuides = async (
     }
     const variants = ast.scenarios.flatMap((scenario) =>
       variantsOf(ast).map((variant) => {
-        const disposition = scenarioDisposition(ast, scenario, variant, hostPlatform);
+        const disposition = scenarioDisposition(ast, scenario, variant, host);
         const prCiSkip =
-          disposition.layer === "e2e" && hostPlatform !== "linux"
-            ? scenarioDisposition(ast, scenario, variant, "linux").skip
+          disposition.layer === "e2e"
+            ? scenarioDisposition(ast, scenario, variant, PR_CI_E2E_HOST).skip
             : disposition.skip;
         return {
           scenarioId: scenario.id,

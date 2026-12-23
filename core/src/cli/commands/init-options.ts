@@ -2,7 +2,7 @@ import type { LandoCommandWarning } from "@lando/sdk/schema";
 import type { ProgressEmitter } from "@lando/sdk/task-progress";
 import type { SourceSession, SourceStore } from "@lando/source-acquisition";
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
-import type { InteractionPrompter } from "../../interaction/prompter";
+import type { Effect } from "effect";
 import type { RecipeInitReview } from "../../recipes/prepared-init-types";
 import type { RecipeRegistryClient } from "../../recipes/registry-source";
 import type { RecipeTsConsent } from "../../recipes/ts-consent";
@@ -28,11 +28,7 @@ export interface InitAppOptions extends ParsedInitSourceFlags {
   readonly answersFile?: string;
   readonly yes?: boolean;
   readonly nonInteractive?: boolean;
-  readonly interaction?: InteractionPrompter;
-  readonly onPrepared?: (
-    review: RecipeInitReview,
-    context: { readonly interaction: InteractionPrompter; readonly signal?: AbortSignal },
-  ) => Promise<void>;
+  readonly onPrepared?: (review: RecipeInitReview) => Effect.Effect<void, unknown>;
   /** Whether a local recipe.ts may run; build it with `recipeTsConsent`. */
   readonly recipeTsConsent: RecipeTsConsent;
   readonly privateFileAccess: PrivateFileAccess;

@@ -202,6 +202,7 @@ with Lando's usual nonzero exit.
 | --- | --- |
 | Child ran and exited nonzero (`bun`, `x`, direct `meta:plugin:test` or `meta:plugin:build`, the final `meta:plugin:publish` child) | `ok: false`, `result.exitCode`, `error._tag: LandoCommandError` |
 | A managed plugin operation failed: `resolve`, `download`, `verify`, `extract`, `postinstall`, or `remove` | `PluginPackageOperationError` with `operation`, the package spec, and `exitCode` only when a child exited nonzero; the CLI exits `1` |
+| A plugin install, update, link, unlink, or remove was refused for safety or state reasons | `PluginOperationError` with `commandId`, optional `pluginName`, and `reason` (`unsafe-destination`, `version-exists`, `manifest-changed`, `linked-conflict`, `update-stale`, `trust-revoked`, `git-approval-required`, `referenced-by-app`, `lock`, or `io`) |
 | Publish's prerequisite rebuild or retest exited nonzero | `PluginPublishValidationError`, before any publish result exists |
 | Working directory or launcher could not be prepared | `FileIoError`, before any child starts |
 | Child never started, I/O failed, or a channel passed 1 MiB | `ProcessExecError`, with no invented exit code |
@@ -238,8 +239,9 @@ A failed managed operation stops later activation, deletion, registry refresh,
 or cache mutation for that plugin. A batch update can continue after ordinary
 package failures, but process execution, timeout, and output-limit failures
 abort the batch. It
-doesn't undo what the Bun child already did on disk. Trust you granted with
-`--trust` or `lando plugin:trust` stays granted.
+doesn't undo what the Bun child already did on disk. A new `--trust` flag isn't
+saved when installation fails; any grant previously saved with
+`lando plugin:trust` stays granted.
 
 <Guide>
   <Scenario id="capture-project-script-output" render>
@@ -790,9 +792,9 @@ When host filesystem I/O causes a transfer to fail, `error._tag` is `DataTransfe
 
 | Field | What to use it for |
 | --- | --- |
-| `operation` | `read` identifies a source read, `stage` identifies staging-directory allocation, and `persist` identifies writing or publishing the transfer's destination file. |
+| `operation` | `read` identifies a source read, `stage` identifies creating a staging path or limiting it to your account, and `persist` identifies writing or publishing the transfer's destination file. |
 | `path` | The file or directory whose operation failed. |
-| `reason` | `permission-denied`, `read-only`, `no-space`, `quota-exceeded`, `not-found`, `invalid-path`, `io`, or `unknown`. |
+| `reason` | `permission-denied`, `read-only`, `no-space`, `quota-exceeded`, `not-found`, `invalid-path`, `not-private`, `io`, or `unknown`. |
 | `remediation` | The next action for that operation and reason. |
 
 Branch on the tags and these fields, rather than matching the human message.

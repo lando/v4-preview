@@ -28,7 +28,6 @@ export interface PromptReadOptions {
 export interface PromptIO {
   /** Read a newline-stripped line, or `undefined` when no input remains. */
   readonly readLine: (options?: PromptReadOptions) => Promise<string | undefined>;
-  readonly withSecretInput?: <A>(read: () => Promise<A>) => Promise<A>;
   /** Write to the user-visible prompt transcript on stderr. */
   readonly write: (chunk: PromptIOWriteChunk) => void | Promise<void>;
   /** Write to the diagnostic surface (stderr-equivalent) — validation messages, banners. */
@@ -236,21 +235,8 @@ export const createStdioPromptIO = (options: StdioPromptIOOptions = {}): PromptI
     return reader.readLine(signal);
   };
 
-  const withSecretInput = async <A>(read: () => Promise<A>): Promise<A> => {
-    if (!isTTY) return read();
-    if (!canSetRawMode(stdin)) throw new Error("This terminal cannot mask input.");
-    const wasRaw = stdin.isRaw;
-    stdin.setRawMode(true);
-    try {
-      return await read();
-    } finally {
-      stdin.setRawMode(wasRaw);
-    }
-  };
-
   return {
     readLine,
-    withSecretInput,
     write: writeChrome,
     writeError: writeChrome,
     isTTY,

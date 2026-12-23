@@ -8,20 +8,18 @@
 import { mkdtemp, readFile, rename, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 
-import { collectShardedTestFiles, localUnitTestCommand, runUnitTestCommand } from "./test-shards.ts";
+import { collectShardedTestFiles, runUnitTestFiles } from "./test-shards.ts";
 import { TEST_TIMINGS_FILE, parseTestTimings } from "./test-timing-data.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 
-export const timingRefreshCommand = (
-  files: readonly string[],
-  timingsFile: string = TEST_TIMINGS_FILE,
-): readonly string[] => localUnitTestCommand(files, timingsFile);
-
 interface RefreshOptions {
   readonly files: ReadonlyArray<string>;
   readonly repoRoot: string;
-  readonly runTests: (cmd: ReadonlyArray<string>, cwd: string) => Promise<number>;
+  readonly runTests?: (
+    files: readonly string[],
+    options: { readonly cwd: string; readonly timingsPath: string },
+  ) => Promise<number>;
 }
 
 const validateCandidate = (contents: string, files: ReadonlyArray<string>): void => {
@@ -38,7 +36,7 @@ const validateCandidate = (contents: string, files: ReadonlyArray<string>): void
 export const refreshTestTimings = async ({
   files,
   repoRoot,
-  runTests: execute,
+  runTests = runUnitTestFiles,
 }: RefreshOptions): Promise<number> => {
   if (files.length === 0) {
     throw new Error("update-test-timings resolved to zero test files");
@@ -47,7 +45,7 @@ export const refreshTestTimings = async ({
   const candidatePath = resolve(candidateRoot, "candidate.json");
   try {
     console.error(`[update-test-timings] measuring ${files.length} files -> ${TEST_TIMINGS_FILE}`);
-    const exitCode = await execute(timingRefreshCommand(files, candidatePath), repoRoot);
+    const exitCode = await runTests(files, { cwd: repoRoot, timingsPath: candidatePath });
     if (exitCode !== 0) return exitCode;
     validateCandidate(await readFile(candidatePath, "utf8"), files);
     await rename(candidatePath, resolve(repoRoot, TEST_TIMINGS_FILE));
@@ -61,6 +59,5 @@ if (import.meta.main) {
   process.exitCode = await refreshTestTimings({
     files: await collectShardedTestFiles(),
     repoRoot: REPO_ROOT,
-    runTests: runUnitTestCommand,
   });
 }

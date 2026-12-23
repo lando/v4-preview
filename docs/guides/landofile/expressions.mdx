@@ -21,9 +21,7 @@ Use the documented `{{ ... }}` expressions rather than shell-style `${VARS}` int
 
 Recipe Landofiles keep values like `php:{{ recipe.php }}`. Lando first composes the authored layers and their fragments, then fills those sites from the merged `recipe.options` before validating the effective Landofile once. It does not look up a recipe plugin or run recipe code.
 
-`{{ default(env.LANDO_NODE_VERSION, 'lts') }}` reads the host environment. A missing variable fails closed unless the expression supplies a `default()`.
-
-A missing recipe option, or an unset env var with no default, is a Landofile validation error that names the YAML path and the layer file that wrote it, so a bad site in `.lando.base.yml` points at `.lando.base.yml`.
+`{{ default(env.LANDO_NODE_VERSION, 'lts') }}` uses `lts` if the host variable is unset. Use `default(value, fallback)`, not `??`. Without a default, Lando names the missing variable or recipe option and reports the YAML path and the layer file that set it.
 
 The `recipe:` block itself is provenance, and everything under it is plain data. A recorded answer such as `site: "{{ docs }}"` or `root: "${HOME}/site"` under `recipe.options` stays exactly that text: Lando never evaluates it, and `lando app:config:lint` and editor validation accept it as written.
 
@@ -157,7 +155,7 @@ services:
 
 Lando resolves `database` first and `web` after it, whatever order the Landofile lists them in, so the values are the ones the database actually uses, including an authored `creds:` block on `database`. That ordering is what lets a service's own `creds:` read another service: a replica can set `creds.password` to `"{{ services.primary.creds.password }}"`. Mixed sites like `"{{ app.name }}:{{ services.database.creds.user }}"` are fine.
 
-Only services whose type publishes credentials have `creds`: `postgres`, `mariadb`, `mysql`, `mongodb`, `mssql`, and `redis` when it sets `creds.password`. On `mssql`, `creds.rootPassword` is the `sa` password. The published default is `Landolando1` unless you author one. Reading `creds` from a service with none, or from a service name that is not in the Landofile, fails the plan with `ConfigExpressionError` and `Expression resolved to a missing value.` Lint names the site, for example `["services", "web", "environment", "DATABASE_URL"]`:
+Only services whose type publishes credentials have `creds`: `postgres`, `mariadb`, `mysql`, `mongodb`, `mssql`, and `redis` when it sets `creds.password`. On `mssql`, `creds.rootPassword` is the `sa` password. The published default is `Landolando1` unless you author one. If a service or its credentials are missing, Lando reports the reference, such as `services.db.creds.user`. Lint shows the YAML path where you used it:
 
 ```sh
 lando app:config:lint --format=json
@@ -442,7 +440,7 @@ Write a number in an expression as plain decimal digits, like `8080`, `-1`, or `
 
 ## Find a bad expression
 
-A plan-time expression that points at nothing, like `{{ app.nope }}`, fails with `ConfigExpressionError` and the message `Expression resolved to a missing value.` The `lando app:cache:refresh` error does not say where. Run lint to get the YAML path:
+If a plan-time expression reads a missing value, Lando names the reference, such as `app.nope`. Run lint to find the YAML path:
 
 ```sh
 lando app:config:lint --format=json
@@ -751,7 +749,7 @@ expect(JSON.parse(run.stdout).result.violations).toEqual([
     </Step>
     <Step name="refresh-missing-value">
       <Run command="lando app:cache:refresh" expectExit={1} />
-      <Verify errorTag="ConfigExpressionError" expect={{ regex: "Expression resolved to a missing value" }} />
+      <Verify errorTag="ConfigExpressionError" expect={{ regex: "app\\.nope" }} />
     </Step>
     <Step name="lint-missing-value">
       <Run command="lando app:config:lint --format=json" expectExit={1} />
@@ -889,6 +887,30 @@ expect(JSON.parse(lint.stdout).result.violations).toEqual([
 const config = yield* context.runCli("lando app:config --format=json");
 expect(config.exitCode).toBe(1);
 expect(config.stdout).toContain("{{ boolean(env.INIT) }}");
+}`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="missing-include-environment" render={false} reason="An include condition reports the missing host variable and its fallback">
+    <Step name="check-missing-include-variable">
+      <Run runtime="library" displayCode="lando app:config --format=json" code={`{
+yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), [
+  "name: missing-include-environment",
+  "includes:",
+  "  - source: ./optional.yml",
+  "    when: >-",
+  "      {{ eq(env.LANDO_EXPRESSIONS_UNSET, '1') }}",
+].join("\n") + "\n"));
+const run = yield* context.runCli("lando app:config --format=json", { env: { LANDO_EXPRESSIONS_UNSET: undefined } });
+expect(run.exitCode, run.stdout).toBe(1);
+const { error } = JSON.parse(run.stdout);
+expect(error).toMatchObject({
+  _tag: "ConfigExpressionError",
+  path: ["includes", 0, "when"],
+  missingValue: "env.LANDO_EXPRESSIONS_UNSET",
+});
+expect(error.message).toContain("env.LANDO_EXPRESSIONS_UNSET");
+expect(error.remediation).toContain("default(env.LANDO_EXPRESSIONS_UNSET, '0')");
 }`} />
     </Step>
   </Scenario>
@@ -1163,7 +1185,7 @@ expect(JSON.parse(run.stdout).result.violations).toEqual([
     </Step>
     <Step name="refresh-missing-creds">
       <Run command="lando app:cache:refresh" expectExit={1} />
-      <Verify errorTag="ConfigExpressionError" expect={{ regex: "Expression resolved to a missing value" }} />
+      <Verify errorTag="ConfigExpressionError" expect={{ regex: "services\\.db\\.creds\\.user" }} />
     </Step>
     <Step name="lint-missing-creds">
       <Run command="lando app:config:lint --format=json" expectExit={1} />

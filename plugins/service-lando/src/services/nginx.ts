@@ -36,7 +36,7 @@ import {
 } from "./nginx-config.ts";
 import { PHP_FPM_PORT, phpListenPort } from "./php-via.ts";
 import { defaultNginxStaticCommand } from "./static.ts";
-import { uploadDirRegex } from "./upload-dirs.ts";
+import { uploadDirRegex, uploadDirWarnings } from "./upload-dirs.ts";
 
 export const NGINX_LISTENER = {
   port: 80,
@@ -210,8 +210,10 @@ export const nginxServiceFeature: ServiceFeatureDefinition = {
   validateEffective: serviceFeatureValidateEffective(NGINX_FEATURE_ID, (ctx) => {
     const service = ctx.normalizedConfig;
     if (!usesGeneratedLauncher(service)) return { handledServiceFields: [] };
-    resolveWebroot("nginx", service.webroot, service.appMount);
-    return { handledServiceFields: service.backend?.trim() ? ["webroot", "uploadDirs"] : ["webroot"] };
+    const webroot = resolveWebroot("nginx", service.webroot, service.appMount);
+    return service.backend?.trim()
+      ? { handledServiceFields: ["webroot", "uploadDirs"], warnings: uploadDirWarnings(service, webroot) }
+      : { handledServiceFields: ["webroot"] };
   }),
   declareEndpoints: (ctx) =>
     Effect.sync(() =>
@@ -233,8 +235,7 @@ const applyNginxPhpFpmWire = (ctx: AppFeatureContext): void => {
     fpmPortByService.set(view.serviceName, phpListenPort("fpm", view.normalizedConfig.port));
   }
 
-  ctx.forEachSelected((mutator) => {
-    if (mutator.service.serviceType !== "nginx") return;
+  ctx.forEachMutable((mutator) => {
     const service = mutator.service.normalizedConfig;
     if (!usesGeneratedLauncher(service)) return;
     const backend = service.backend?.trim() ?? "";
@@ -254,6 +255,10 @@ export const nginxPhpFpmWireFeature: AppFeatureDefinition = {
   id: NGINX_PHP_FPM_WIRE_FEATURE_ID,
   priority: 100,
   activatedBy: { services: { type: "nginx" } },
+  // Selection stays broad: backends are read from any php:* FPM service,
+  // including types that do not carry the PHP feature. Writes land on
+  // nginx only.
+  mutates: { types: ["nginx"] },
   apply: (ctx) => Effect.sync(() => applyNginxPhpFpmWire(ctx)),
 };
 

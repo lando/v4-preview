@@ -4,7 +4,7 @@ import { type UiDocument, type UiTableCell, formatPlainUiDocument, uiDocument, u
 import { ByteSize, Clock, DateTime, Effect } from "effect";
 
 import { dbCommandRedactionTokens, dbInputFromCommand, runDbCommand } from "../run.ts";
-import { type DbCommandResult, DbCommandResult as DbCommandResultSchema } from "../schemas.ts";
+import { type DbSnapshotsResult, DbSnapshotsResult as DbSnapshotsResultSchema } from "../schemas.ts";
 
 const formatSnapshotAge = (createdAtMs: number, nowMs: number): string => {
   const seconds = Math.max(0, Math.floor((nowMs - createdAtMs) / 1000));
@@ -16,7 +16,7 @@ const formatSnapshotAge = (createdAtMs: number, nowMs: number): string => {
   return `${Math.floor(hours / 24)}d`;
 };
 
-export const buildDbSnapshotsDocument = (result: DbCommandResult, nowMs: number): UiDocument => {
+export const buildDbSnapshotsDocument = (result: DbSnapshotsResult, nowMs: number): UiDocument => {
   const snapshots = result.snapshots ?? [];
   const rows: ReadonlyArray<ReadonlyArray<UiTableCell>> = snapshots.map((snapshot) => {
     const metadata = snapshot.metadata;
@@ -61,10 +61,10 @@ export const buildDbSnapshotsDocument = (result: DbCommandResult, nowMs: number)
   });
 };
 
-export const renderDbSnapshots = (result: DbCommandResult, nowMs: number): string =>
+export const renderDbSnapshots = (result: DbSnapshotsResult, nowMs: number): string =>
   formatPlainUiDocument(buildDbSnapshotsDocument(result, nowMs));
 
-const render: NonNullable<ExecutableCommandSpec<DbCommandResult>["render"]> = Effect.fnUntraced(function* ({
+const render: NonNullable<ExecutableCommandSpec<DbSnapshotsResult>["render"]> = Effect.fnUntraced(function* ({
   result,
 }) {
   const renderer = yield* Renderer;
@@ -81,8 +81,8 @@ export const spec = {
     "from-app": { type: "string", description: "Explicit source app id." },
     "from-path": { type: "string", description: "Explicit canonical source app root." },
   },
-  resultSchema: DbCommandResultSchema,
+  resultSchema: DbSnapshotsResultSchema,
   redactionTokens: dbCommandRedactionTokens,
   run: (input) => runDbCommand(dbInputFromCommand("snapshots", input)),
   render,
-} as const satisfies ExecutableCommandSpec<DbCommandResult>;
+} as const satisfies ExecutableCommandSpec<DbSnapshotsResult>;

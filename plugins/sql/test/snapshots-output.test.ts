@@ -69,6 +69,7 @@ describe("recovery hint", () => {
         { kind: "sandbox-line", count: 1 },
         { kind: "definer", count: 2 },
         { kind: "replication", count: 3 },
+        { kind: "collation", from: "from_ci", to: "to_ci", basis: "approximation", count: 4 },
       ],
       steps: [],
     });
@@ -76,6 +77,7 @@ describe("recovery hint", () => {
     expect(adjusted).toContain("sandbox line");
     expect(adjusted).toContain("2 DEFINER clauses");
     expect(adjusted).toContain("3 replication statements");
+    expect(adjusted).toMatch(/from_ci to to_ci in 4 places.*sort or compare differently/su);
     expect(renderRecoveryHint({ service: "database", seedStatus: "seeded", steps: [] })).toBe("");
   });
 

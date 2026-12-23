@@ -6,7 +6,8 @@ import { ConfigTranslateInput, type RecipeDecomposeInput } from "@lando/sdk/sche
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
 import { drupalCmsInstallCommand } from "../../src/recipes/builtin/drupal-cms/commands.ts";
-import { bundledRecipe, recompiledBundledDigest } from "../_support/bundled-recipe.ts";
+import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
+import { expectResolvedSnapshot } from "../_support/recipe-output.ts";
 
 const {
   decomposer: drupalCmsDecomposer,
@@ -35,10 +36,8 @@ const decompose = (options: Readonly<Record<string, unknown>>) =>
     decomposer.decompose({ producer: drupalCmsProducer, options, secrets: {} } as RecipeDecomposeInput),
   );
 
-const authoringOf = (options: Readonly<Record<string, unknown>>) => {
-  const { recipe: _recipe, ...authoring } = Schema.decodeUnknownSync(
-    Schema.Record(Schema.String, Schema.Unknown),
-  )(decompose(options).fragment);
+const authoringOf = (options: Parameters<typeof decompose>[0]) => {
+  const { recipe: _recipe, ...authoring } = selectedFragment(decompose(options).fragment);
   return authoring;
 };
 
@@ -83,9 +82,9 @@ describe("drupal-cms decomposition", () => {
             artifact: [
               { run: "apt-get update && apt-get install -y --no-install-recommends git", user: "root" },
             ],
-            app: [{ run: 'lando-drupal-cms-scaffold "$LANDO_WEBROOT" --testing=false' }],
+            app: [{ run: 'lando-drupal-cms-scaffold "$LANDO_WEBROOT" --testing={{ recipe.testing }}' }],
           },
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
         },
         database: { type: "{{ recipe.database }}" },
       },
@@ -170,7 +169,7 @@ describe("drupal-cms decomposition", () => {
       if (options.webserver === "nginx") {
         expect(authoring.services.appserver.routes).toBeUndefined();
         expect(authoring.services.edge?.routes).toEqual([
-          { hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" },
+          { hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" },
         ]);
       } else {
         expect(authoring.services.appserver.routes).toHaveLength(1);
@@ -242,7 +241,7 @@ describe("drupal-cms decomposition", () => {
       tooling: Record<string, unknown>;
     };
     expect(rendered.services.appserver.build.app).toEqual([
-      { run: 'lando-drupal-cms-scaffold "$LANDO_WEBROOT" --testing=false' },
+      { run: 'lando-drupal-cms-scaffold "$LANDO_WEBROOT" --testing={{ recipe.testing }}' },
     ]);
     expect(rendered.services.appserver.build.app).toHaveLength(1);
     expect(rendered.services.appserver.build.app[0]).not.toHaveProperty("user");
@@ -286,11 +285,7 @@ describe("drupal-cms decomposition", () => {
   });
 
   test.each([defaults, alternatives])(
-    "renders the same authoring data from the snapshot when options are %j",
-    (options) => {
-      expect(Result.getOrThrow(renderRecipeSnapshot(drupalCmsSnapshot, options))).toEqual(
-        authoringOf(options),
-      );
-    },
+    "resolves the snapshot and generated app identically for %j",
+    (options) => expectResolvedSnapshot(drupalCmsSnapshot, options, decompose(options)),
   );
 });

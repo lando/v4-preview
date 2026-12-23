@@ -19,6 +19,7 @@ const RunningServiceRun = Schema.Struct({
       "UTC ISO-8601 time (`YYYY-MM-DDTHH:mm:ss.sssZ`), on the engine's clock, when the engine last finished a native healthcheck in this run.",
   }),
   exitCode: Schema.optionalKey(Schema.Never),
+  oomKilled: Schema.optionalKey(Schema.Never),
   parked: Schema.optionalKey(Schema.Literal(true)).annotate({
     description:
       "The container runs Lando's holding process in place of the service's own, as recorded when it was created.",
@@ -28,6 +29,9 @@ const RunningServiceRun = Schema.Struct({
 const ExitedServiceRun = Schema.Struct({
   status: Schema.Literal("exited"),
   exitCode: Schema.optionalKey(Schema.Number.check(Schema.isInt())),
+  oomKilled: Schema.optionalKey(Schema.Literal(true)).annotate({
+    description: "The engine reported that the container ran out of memory.",
+  }),
   health: Schema.optionalKey(Schema.Never),
   healthCheckedAt: Schema.optionalKey(Schema.Never),
   parked: Schema.optionalKey(Schema.Never),
@@ -38,12 +42,13 @@ const IdleServiceRun = Schema.Struct({
   health: Schema.optionalKey(Schema.Never),
   healthCheckedAt: Schema.optionalKey(Schema.Never),
   exitCode: Schema.optionalKey(Schema.Never),
+  oomKilled: Schema.optionalKey(Schema.Never),
   parked: Schema.optionalKey(Schema.Never),
 });
 
 /**
  * One closed run-state observation, normalized once at the provider boundary. `parked`, `health` and
- * `healthCheckedAt` are only representable while `running` and `exitCode` only once the container has `exited`,
+ * `healthCheckedAt` are only representable while `running`, `exitCode` and `oomKilled` only once the container has `exited`,
  * so a record cannot claim a stopped-but-healthy or running-with-exit-code container.
  *
  * - `absent`: the provider found no container for the service.

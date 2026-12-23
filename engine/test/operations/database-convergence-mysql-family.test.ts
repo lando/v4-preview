@@ -635,7 +635,7 @@ describe("mysqlFamily delta", () => {
     expect(calls.some((call) => JSON.stringify(call.argv).includes(SECRET))).toBe(false);
   });
 
-  test("mariadb TCP probes include skip-ssl-verify-server-cert; mysql does not", async () => {
+  test("every client states UTF-8, and only mariadb skips certificate verification", async () => {
     const mysqlCalls: string[] = [];
     const mariaCalls: string[] = [];
     const mysql = mysqlFamily(
@@ -664,6 +664,9 @@ describe("mysqlFamily delta", () => {
     expect(
       mariaCalls.some((argv) => argv.includes("127.0.0.1") && argv.includes("--skip-ssl-verify-server-cert")),
     ).toBe(true);
+    // A socket client that read names in another character set would manage another account.
+    for (const argv of [...mysqlCalls, ...mariaCalls])
+      expect(argv).toContain("--default-character-set=utf8mb4");
   });
 
   test("fail-closed when app password proof is unverified", async () => {

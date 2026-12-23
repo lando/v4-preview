@@ -21,9 +21,9 @@ The scaffold writes `.lando.yml` and `package.json`, and no templates. Eleventy 
 
 `package.json` lists `@11ty/eleventy` as a dev dependency, with a `start` script that runs `eleventy --serve --port 8080` and a `build` script that runs `eleventy`. When `builder` starts, it installs those dependencies with the project's package manager, then runs `start`. You don't install Eleventy yourself. If the install fails, the server never starts; `lando logs --service builder` shows why.
 
-Open the `builder` URL from `lando info`. It points at the Eleventy `--serve` process, which rebuilds and reloads as you work. The app hostname URL (`web`) serves `_site/` through nginx once a build has written it. `lando eleventy` runs the project's installed Eleventy for a one-off build.
+Open the `builder` URL from `lando info`. It points at the Eleventy `--serve` process, which rebuilds and reloads as you work. The app hostname URL (`web`) serves `_site/` over HTTPS through nginx once a build has written it; HTTP requests redirect to HTTPS (set `scheme: both` on the route to serve plain HTTP too). `lando eleventy` runs the project's installed Eleventy for a one-off build.
 
-For build, browse, and cleanup steps, see [Run the Eleventy recipe](/guides/recipes/eleventy-workflow/).
+For build, browse, and cleanup steps, see [Run the Eleventy recipe](https://lando.github.io/v4-preview/guides/recipes/eleventy-workflow/).
 
 ## 1. scaffold
 

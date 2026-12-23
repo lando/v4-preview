@@ -9,7 +9,7 @@ recipe:
     php: "8.4"
     webroot: public
   producer:
-    contentDigest: sha256:db0e50f1337379fe0a23d0d3bcdc144c9a4d92ff71c5affb17f7996d6053513a
+    contentDigest: sha256:1c8d6bbc6ce46c8b7439ef96557cdf270147d73aebaab7b1cfbc3466df6efedd
     manifestVersion: 0.1.0
     packageName: "@lando/recipe-symfony"
     recipeId: symfony
@@ -24,12 +24,11 @@ services:
       - database
       - cache
     environment:
-      DATABASE_URL: "{{ startsWith(recipe.database, \"postgres:\") ? \"postgresql\" : \"mysql\" }}://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}?serverVersion={{ split(recipe.database, \":\")[1] }}{{ startsWith(recipe.database, \"postgres:\") ? \"&charset=utf8\" : \".0-MariaDB&charset=utf8mb4\" }}"
+      DATABASE_URL: '{{ startsWith(recipe.database, "postgres:") ? "postgresql" : "mysql" }}://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}?serverVersion={{ split(recipe.database, ":")[1] }}{{ startsWith(recipe.database, "postgres:") ? "&charset=utf8" : ".0-MariaDB&charset=utf8mb4" }}'
       REDIS_URL: redis://cache:6379
     port: 80
     routes:
       - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
-        scheme: both
     type: "php:{{ recipe.php }}"
     webroot: "{{ recipe.webroot }}"
   cache:

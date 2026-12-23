@@ -2,7 +2,8 @@ import { posix } from "node:path";
 import { type MountPlan, PortablePath, type ServiceConfig } from "@lando/sdk/schema";
 import type { ServiceMountIntent } from "@lando/sdk/services";
 import { type SettingsIssue, phpIniDialect, renderSettings } from "@lando/sdk/settings";
-import { ServiceConfigIssue, ServiceConfigIssues } from "./_feature-helpers.ts";
+import { ServiceConfigIssue, ServiceConfigIssues, type ServiceConfigWarning } from "./_feature-helpers.ts";
+import { PHP_DEVELOPMENT_DEFAULTS } from "./php-baseline.ts";
 import type { PhpRuntimePolicy } from "./php-runtime-policy.ts";
 import type { PhpXdebug } from "./php-xdebug.ts";
 
@@ -115,6 +116,83 @@ export const validatePhpIni = (input: {
     ...(rendered._tag === "Invalid" ? rendered.issues : []),
     ...managedXdebugIssues(ini, input.xdebug),
   ]);
+};
+
+type PhpSizeKey = "memory_limit" | "post_max_size" | "upload_max_filesize";
+
+/** PHP's compiled-in values, which an official image without Lando's baseline keeps. */
+const PHP_BUILT_IN_SIZES = { memory_limit: "128M", post_max_size: "8M", upload_max_filesize: "2M" } as const;
+
+/** PHP's K/M/G shorthand as bytes, or `undefined` for text PHP does not read as a plain size. */
+const phpSizeBytes = (value: string): number | undefined => {
+  const [, amount, unit = ""] = /^\s*(-?(?:0|[1-9][0-9]*))\s*([kmg]?)\s*$/iu.exec(value) ?? [];
+  return amount === undefined
+    ? undefined
+    : Number(amount) * 1024 ** ["", "k", "m", "g"].indexOf(unit.toLowerCase());
+};
+
+/**
+ * Advice for size limits that work against each other once `ini` is laid over the
+ * image's own values. Each finding points at a limit the author set.
+ */
+export const phpIniWarnings = (
+  ini: ServiceConfig["ini"],
+  policy: PhpRuntimePolicy,
+): ReadonlyArray<ServiceConfigWarning> => {
+  const limit = (key: PhpSizeKey) => {
+    const authored = ini?.[key];
+    const inherited =
+      policy.artifactSource === "stock"
+        ? PHP_DEVELOPMENT_DEFAULTS.find(({ setting }) => setting === key)?.value
+        : PHP_BUILT_IN_SIZES[key];
+    const text = String(authored ?? inherited);
+    return {
+      key,
+      text,
+      bytes: phpSizeBytes(text),
+      authored: authored !== undefined,
+      label: authored === undefined ? `${text} by default` : text,
+    };
+  };
+  const memory = limit("memory_limit");
+  const post = limit("post_max_size");
+  const upload = limit("upload_max_filesize");
+  // PHP reads a post_max_size of 0 or less, and a negative memory_limit, as unlimited.
+  if (post.bytes === undefined || post.bytes <= 0) return [];
+  const warning = (
+    low: typeof post,
+    high: typeof post,
+    reason: string,
+    consequence: string,
+  ): ReadonlyArray<ServiceConfigWarning> =>
+    low.bytes === undefined ||
+    high.bytes === undefined ||
+    low.bytes < 0 ||
+    low.bytes >= high.bytes ||
+    !(low.authored || high.authored)
+      ? []
+      : [
+          {
+            reason,
+            path: ["ini", low.authored ? low.key : high.key],
+            message: `${low.key} is ${low.label}, below ${high.key} at ${high.label}. ${consequence}`,
+            suggestion: `Set ${low.key} above ${high.text} under ini:, or lower ${high.key}.`,
+          },
+        ];
+  return [
+    ...warning(
+      post,
+      upload,
+      "settings.upload-exceeds-post",
+      "PHP discards every file and form field of a request larger than post_max_size, so the largest upload it allows arrives empty.",
+    ),
+    ...warning(
+      memory,
+      post,
+      "settings.post-exceeds-memory",
+      "A script that reads the largest request PHP accepts can run out of memory.",
+    ),
+  ];
 };
 
 const hidesSettingsFile = (target: string): boolean => {

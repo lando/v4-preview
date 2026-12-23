@@ -93,11 +93,11 @@ lando next dev
 
 Next listens on all interfaces by default and reads `PORT`, which Lando derives from `port:` (default `3000`). No hostname or port flags are needed for the stock recipe. Change `port:` to move both the endpoint and listener; an unequal or malformed authored `environment.PORT` fails planning. The command stays in the foreground; `lando start` brings up the services but doesn't launch Next.
 
-`lando info` prints the app URL at `https://<app-name>.lndo.site`. Open it while the development server is running.
+`lando info` prints the app URL at `https://<app-name>.lndo.site`. Open it while the development server is running. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too.
 
 ## Choose stack options
 
-`--yes` uses Node lts, Postgres, and no auth helper. Pass `--answer` to change those.
+`--yes` uses Node lts, Postgres, and no auth helper. Pass `--answer` to change those. After init, change an answer under `recipe.options` in `.lando.yml` and run `lando restart`. See [Change recipe options after init](https://lando.github.io/v4-preview/guides/recipes/recipe-options/).
 
 To choose a different stack, use this initialization command instead of the
 default one above. Run it from the parent directory, not inside the app:
@@ -111,7 +111,7 @@ cd my-nextjs
 
 | Option | Values | Default |
 | --- | --- | --- |
-| `node` | `lts`, `22` | `lts` |
+| `node` | `lts`, `22`, `24`, `26` | `lts` |
 | `database` | `postgres`, `mariadb`, `none` | `postgres` |
 | `auth` | `none`, `nextauth`, `clerk` | `none` |
 

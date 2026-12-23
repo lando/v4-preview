@@ -24,7 +24,7 @@ lando hugo version
 lando info
 ```
 
-Open the `builder` URL from `lando info`. It points at the Hugo `server` process, which rebuilds and reloads as you work. Hugo 0.167.0 writes that output to `public/` on disk, so the app hostname URL (`web`) answers through nginx from the first start and picks up changes as the server rewrites them.
+Open the `builder` URL from `lando info`. It points at the Hugo `server` process, which rebuilds and reloads as you work. Hugo 0.167.0 writes that output to `public/` on disk, so the app hostname URL (`web`) answers over HTTPS through nginx from the first start and picks up changes as the server rewrites them; HTTP requests redirect to HTTPS (set `scheme: both` on the route to serve plain HTTP too).
 
 Edit `content/_index.md` to change the welcome page's title and text.
 The home page layout in `layouts/home.html` links to the pages you publish.
@@ -38,7 +38,7 @@ lando hugo build
 
 The starter archetype sets `draft = false`, so the post publishes right away. Set `draft = true` in its front matter to keep a page out of the build while you work on it. `lando hugo build` writes the same `public/` the running server does, so the two don't produce separate outputs.
 
-For the full day-to-day path, see [Run the Hugo recipe](/guides/recipes/hugo-workflow/).
+For the full day-to-day path, see [Run the Hugo recipe](https://lando.github.io/v4-preview/guides/recipes/hugo-workflow/).
 
 To move the development server, change `port:` on `builder` in `.lando.yml` (default `1313`). The generated command, `hugo server --bind 0.0.0.0 --port {{ service.port }}`, passes that port to Hugo.
 

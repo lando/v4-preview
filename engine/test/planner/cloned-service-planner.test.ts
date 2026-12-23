@@ -21,7 +21,7 @@ import type {
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Cause, Effect, Option, Predicate, Schema } from "effect";
 
-import { LOG_SOURCES_EXTENSION_KEY, SERVICE_FEATURES_EXTENSION_KEY } from "../../src/planner/extensions.ts";
+import { SERVICE_FEATURES_EXTENSION_KEY } from "../../src/planner/extensions.ts";
 import * as Registry from "../../src/plugins/registry.ts";
 import { LANDO_BASE_DEFAULT_FEATURE_IDS } from "../../src/services/base/lando.ts";
 import { compileTestLandofile } from "../compiled-landofile.ts";
@@ -514,7 +514,7 @@ describe("cloned services in a planned app", () => {
         selectors: { names: ["web"] },
         apply: (ctx) =>
           Effect.sync(() => {
-            ctx.forEachSelected((service) => service.addBuildStep(credentialedStep));
+            ctx.forEachMutable((service) => service.addBuildStep(credentialedStep));
           }),
       } satisfies AppFeatureDefinition,
     ],
@@ -566,7 +566,6 @@ describe("cloned services in a planned app", () => {
     expect(buildSteps(parent).some((step) => (step.id ?? "").startsWith("lando-log-redirect"))).toBe(true);
 
     expect(clone.logSources).toBeUndefined();
-    expect(clone.extensions).not.toHaveProperty(LOG_SOURCES_EXTENSION_KEY);
     const inheritedIds = buildSteps(parent)
       .filter((step) => !(step.id ?? "").startsWith("lando-log-redirect"))
       .map((step) => step.id);

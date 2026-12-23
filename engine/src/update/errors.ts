@@ -7,6 +7,7 @@ import type {
   LandoCommandError,
   NotImplementedError,
   PluginManifestError,
+  PluginOperationError,
   PluginPackageOperationError,
   PluginTrustRequiredError,
   ProcessExecError,
@@ -125,6 +126,7 @@ export type UpdateError =
   | InteractionError
   | NotImplementedError
   | PluginManifestError
+  | PluginOperationError
   | PluginPackageOperationError
   | PluginTrustRequiredError
   | ProcessExecError

@@ -13,7 +13,6 @@ export const HEAVY_ENV = {
 type Env = Readonly<Record<string, string | undefined>>;
 
 const GIB = 1024 ** 3;
-const SINGLE_BUILDER = ["--builders", "1"] as const;
 
 /**
  * Memory kept out of the shared budget: agent and editor servers, Podman, page cache, and the
@@ -31,30 +30,23 @@ interface Measured {
   readonly shape?: { readonly text: string; readonly matches: (command: readonly string[]) => boolean };
 }
 
-const isTscBuild = ([name, flag]: readonly string[]): boolean =>
-  name === "tsc" && (flag === "-b" || flag === "--build");
-
-const buildersValue = (command: readonly string[]): string | undefined => {
-  const index = command.lastIndexOf(SINGLE_BUILDER[0]);
-  return index < 0 ? undefined : command[index + 1];
-};
+/** Matches this command line only; `--verbose` adds output, not memory. */
+const exactly = (text: string): NonNullable<Measured["shape"]> => ({
+  text: `(${text})`,
+  matches: (command) => command.filter((arg) => arg !== "--verbose").join(" ") === text,
+});
 
 /**
- * Cold `tsc -b` on a 24-CPU, 31 GiB Linux host (single runs, load ~4): default 15.86 GB / 79 s;
- * `--builders 1` 10.05 GB / 63 s; `--checkers 1` 10.12 GB / 74 s; `--singleThreaded`
- * 8.00 GB / 102 s. `gate:pr` peaks at its nested typecheck; unit shard 1/4 peaked at 4.7 GB,
- * knip at 0.6 GB. Unmeasured labels or command shapes reserve the whole budget.
+ * Cgroup peaks of cold runs on a 24-CPU, 31 GiB Linux host with Bun 1.5.0 and TypeScript 7.1.2,
+ * under other load: `bun check -b -i` 1.9-2.1 GiB / 4-5 s (0.2 GiB / 0.1 s unchanged);
+ * `tsc -b --builders 1` 4.1-5.6 GiB / 25-44 s; `tsc -b` 9.6 GiB / 24 s. `gate:pr` peaks at its
+ * nested tsc build (4.5 GiB). Measured earlier: unit shard 1/4 4.7 GB, knip 0.6 GB. Unmeasured
+ * labels or command shapes reserve the whole budget.
  */
 const MEASURED: readonly Measured[] = [
-  {
-    label: "typecheck",
-    bytes: 10 * GIB,
-    shape: {
-      text: SINGLE_BUILDER.join(" "),
-      matches: (command) => isTscBuild(command) && buildersValue(command) === SINGLE_BUILDER[1],
-    },
-  },
-  { label: "gate-pr", bytes: 10 * GIB },
+  { label: "typecheck", bytes: 3 * GIB, shape: exactly("bun check --no-script -b -i") },
+  { label: "typecheck-tsc", bytes: 6 * GIB, shape: exactly("tsc -b --builders 1") },
+  { label: "gate-pr", bytes: 6 * GIB },
   {
     label: "test-unit-shard",
     bytes: 6 * GIB,
@@ -142,14 +134,6 @@ export interface HeavyRequest {
   readonly label: string;
   readonly command: readonly string[];
 }
-
-/** One builder cuts the measured cold typecheck peak from 15.86 to 10.05 GB. CI runs unchanged. */
-export const localCommand = ({ label, command }: HeavyRequest, mode: Engagement): readonly string[] => {
-  if (mode.kind === "pass-through" && mode.reason === "ci") return command;
-  return label === "typecheck" && isTscBuild(command) && buildersValue(command) === undefined
-    ? [...command, ...SINGLE_BUILDER]
-    : command;
-};
 
 const caps = (measured: number | undefined, memTotal: number, env: Env): Reservation => {
   const shared = sharedBytes(memTotal);

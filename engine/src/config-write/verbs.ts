@@ -17,6 +17,7 @@ import { prepareConfigEdit, replacementSuggestion } from "./prepare-edit";
 import { selectedEntryRefusal } from "./selected-entry.ts";
 import { parseConfigPath, resolveSetPath, resolveWriteTarget } from "./selector.ts";
 import type { UnsupportedEdit } from "./unsupported-edit.ts";
+import { type variantTarget, variantUnsetPath } from "./variant-target.ts";
 import { type ValueType, writeValidationErrorFromIssues } from "./write-core";
 import { setCandidates, writeIntent, writePathRefusal } from "./write-intent";
 import {
@@ -47,8 +48,10 @@ export const runSetVerb = Effect.fnUntraced(function* <
 >(
   input: ConfigDocument<D, ERead, EWrite, EAfter, R, EParse> & {
     readonly key: string;
+    readonly selectTarget?: typeof variantTarget;
     readonly checkPath?: WritePathPolicy;
     readonly raw: string;
+    readonly checkedValue?: unknown;
     readonly type?: ValueType | undefined;
     readonly dryRun: boolean;
   },
@@ -58,8 +61,12 @@ export const runSetVerb = Effect.fnUntraced(function* <
   if (refusal !== undefined) return yield* Effect.fail(refusal);
   const source = yield* input.readText;
   const tree = yield* resolve(input.syntax.parse(source));
-  yield* Effect.fromResult(parsedPath);
-  const target = yield* Effect.fromResult(resolveSetPath(tree, input.key, input.file));
+  const requested = yield* Effect.fromResult(parsedPath);
+  const selection =
+    input.selectTarget &&
+    (yield* input.selectTarget(tree, requested, { key: input.key, file: input.file, source }));
+  const key = selection?.key ?? input.key;
+  const target = yield* Effect.fromResult(resolveSetPath(tree, key, input.file));
   const document = readEditDocument(source, input.syntax.policy);
   const setPath = Effect.fnUntraced(function* (path: ValidationIssuePath, preview: boolean) {
     const denied = input.checkPath?.(path);
@@ -113,9 +120,10 @@ export const runSetVerb = Effect.fnUntraced(function* <
           text,
           shouldWrite: changed && !input.dryRun && !preview,
           ...evaluated,
+          warnings: [...evaluated.warnings, ...(selection?.warnings ?? [])],
         });
         return Result.succeed({
-          key: input.key,
+          key,
           value: candidate.value,
           changed,
           affectedPaths: paths.map(formatValidationIssuePath),
@@ -179,6 +187,7 @@ export const runUnsetVerb = Effect.fnUntraced(function* <
 >(
   input: ConfigDocument<D, ERead, EWrite, EAfter, R, EParse> & {
     readonly key: string;
+    readonly selectTarget?: typeof variantTarget;
     readonly checkPath?: WritePathPolicy;
     readonly dryRun: boolean;
   },
@@ -188,9 +197,18 @@ export const runUnsetVerb = Effect.fnUntraced(function* <
   if (refusal !== undefined) return yield* Effect.fail(refusal);
   const source = yield* input.readText;
   const tree = yield* resolve(input.syntax.parse(source));
-  yield* Effect.fromResult(parsedPath);
-  const target = yield* Effect.fromResult(resolveWriteTarget(tree, input.key, input.file));
-  const path = target._tag === "Resolved" ? target.path : undefined;
+  const requested = yield* Effect.fromResult(parsedPath);
+  const selection =
+    input.selectTarget &&
+    (yield* input.selectTarget(tree, requested, { key: input.key, file: input.file, source }));
+  const key = selection?.key ?? input.key;
+  const target = yield* Effect.fromResult(resolveWriteTarget(tree, key, input.file));
+  const path =
+    target._tag !== "Resolved"
+      ? undefined
+      : key === input.key
+        ? target.path
+        : variantUnsetPath(tree, target.path);
   const document = readEditDocument(source, input.syntax.policy);
   const mutation =
     path === undefined
@@ -198,7 +216,7 @@ export const runUnsetVerb = Effect.fnUntraced(function* <
       : yield* Effect.fromResult(
           writeIntent(
             document,
-            { ...input, tree, path, policy: input.syntax.policy },
+            { ...input, key, tree, path, policy: input.syntax.policy },
             { operation: "unset" },
           ),
         );
@@ -214,6 +232,7 @@ export const runUnsetVerb = Effect.fnUntraced(function* <
     mutation.changed && path !== undefined
       ? yield* prepareConfigEdit({
           ...input,
+          key,
           path,
           source,
           tree,
@@ -234,7 +253,7 @@ export const runUnsetVerb = Effect.fnUntraced(function* <
       writeValidationErrorFromIssues({
         file: input.file,
         issues,
-        path: input.key,
+        path: key,
       }),
     );
   }
@@ -242,9 +261,10 @@ export const runUnsetVerb = Effect.fnUntraced(function* <
     text,
     shouldWrite: !input.dryRun && mutation.changed,
     ...evaluated,
+    warnings: [...evaluated.warnings, ...(selection?.warnings ?? [])],
   });
   return {
-    key: input.key,
+    key,
     changed: mutation.changed,
     affectedPaths: mutation.paths.map(formatValidationIssuePath),
     dryRun: input.dryRun,

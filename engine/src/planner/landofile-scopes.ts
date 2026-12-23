@@ -31,6 +31,13 @@ import {
 import type { PluginRegistry } from "@lando/sdk/services";
 import { type Context, Effect, Result, Schema } from "effect";
 import { readProxyDefaultDomain } from "../config/proxy-default-domain.ts";
+import {
+  dormantEventCandidates,
+  dormantEventNames,
+  isEventSite,
+  withoutDormantEvents,
+} from "./dormant-events.ts";
+import { effectiveToolingForPlan } from "./effective-tooling.ts";
 import { normalizeAppSlug } from "./naming.ts";
 import { ownPortReplacement } from "./self-read-hint.ts";
 import { type ServiceExpressionFacts, serviceExpressionFacts } from "./service-credential-facts.ts";
@@ -40,6 +47,7 @@ export interface MaterializeLandofileScopesInput {
   readonly appRoot: string;
   readonly landofilePath: string;
   readonly globalConfig: Readonly<{ readonly proxy?: GlobalConfig["proxy"] }> | undefined;
+  readonly deferredEvents?: ReadonlyMap<string, string> | undefined;
 }
 
 export type DeferredExpressionSites = readonly ParsedPendingSite[];
@@ -61,10 +69,19 @@ export const materializeLandofileScopes = Effect.fn("Landofile.identityScope")(f
   const compiled = input.landofile;
   const appSlug = normalizeAppSlug(compiled.document.name ?? "app", compiled.context.appRoot);
   const defaultDomain = readProxyDefaultDomain(input.globalConfig ?? {});
+  const { deferredEvents } = input;
+  // Wait for service-contributed task names before evaluating any candidate step in the planner.
+  const deferred =
+    deferredEvents === undefined
+      ? []
+      : compiled.pendingSites.filter((site) => isEventSite(site, deferredEvents));
   const result = yield* Effect.fromResult(
     consumeSites({
       document: compiled.document,
-      pendingSites: compiled.pendingSites,
+      pendingSites:
+        deferredEvents === undefined
+          ? compiled.pendingSites
+          : compiled.pendingSites.filter((site) => !isEventSite(site, deferredEvents)),
       scopes: PLAN_IDENTITY_EXPRESSION_SCOPES,
       renderText: true,
       context: {
@@ -80,6 +97,7 @@ export const materializeLandofileScopes = Effect.fn("Landofile.identityScope")(f
   const carrier = IdentityScopedLandofile.make({
     ...result,
     document,
+    pendingSites: deferred.length === 0 ? result.pendingSites : [...result.pendingSites, ...deferred],
     stage: "identity-scoped",
     context: compiled.context,
     provenance,
@@ -147,7 +165,22 @@ export const materializeLandofileScopesForPlan = Effect.fn("Landofile.planScopes
   input: MaterializeLandofileScopesInput,
   plan: AppPlanBase,
 ) {
-  const identity = yield* materializeLandofileScopes(input);
+  const { landofile } = input;
+  const candidates = dormantEventCandidates(
+    landofile.document.events,
+    provenanceOf(landofile)?.skippedTooling,
+  );
+  const identity = yield* materializeLandofileScopes(
+    candidates === undefined
+      ? input
+      : {
+          ...input,
+          landofile: withoutDormantEvents(
+            landofile,
+            dormantEventNames(candidates, effectiveToolingForPlan(plan) ?? {}),
+          ),
+        },
+  );
   const { services: _services, ...nonServiceDocument } = identity.landofile;
   const result = yield* materializeServiceScopeSites({
     value: nonServiceDocument,

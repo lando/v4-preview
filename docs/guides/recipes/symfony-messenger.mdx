@@ -18,7 +18,7 @@ lando init --recipe symfony --name=symfony-messenger --yes
 cd symfony-messenger
 ```
 
-Init writes the service and tooling definitions, plus a `recipe:` block recording the selected options. Keep that block: `{{ recipe.php }}` reads its PHP option, which defaults to `8.4`.
+Init writes the service and tooling definitions, plus a `recipe:` block recording the selected options. Keep that block: `{{ recipe.php }}` reads its PHP option, which defaults to `8.4`, and you can change the option later ([Change recipe options after init](./recipe-options.mdx)).
 
 Before the first start, add the new `worker` service to `.lando.yml`:
 

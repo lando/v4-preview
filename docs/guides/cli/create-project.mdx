@@ -99,13 +99,13 @@ questions:
     message: What should the README say?
 ```
 
-When creating files in a terminal, Lando asks whether to open your configured editor (`VISUAL`, then `EDITOR`). It defaults to **No**, which lets you type the answer instead. `--yes` doesn't approve opening an editor. You can redirect the create result on stdout and still use the editor as long as stdin and stderr stay connected to your terminal. Preview, validation, and machine output never open one. To supply the answer without a prompt, pass `--answer notes=...` or use an answer file. Git templates still accept only text questions. Keep confidential values out of command-line answers and answer files.
+When creating files in a terminal, Lando asks whether to open your configured editor (`VISUAL`, then `EDITOR`). It defaults to **No**, which lets you type the answer instead. `--yes` doesn't approve opening an editor. You can redirect the create result on stdout and still use the editor as long as stdin and stderr stay connected to your terminal. Preview, validation, and machine output never open one. To supply the answer without a prompt, pass `--answer notes=...` or use an answer file. Git templates still accept only text questions.
 
 ## Check the answers and create the files
 
 The steps below list the questions, preview the files and write them. The last command lists every `lando create` option, including the ones the Git sections use.
 
-When telemetry is enabled, Lando records the source category and outcome of an attempt to write template files. The event can include the ID of a known bundled template, but never the template location, destination, answers, or file contents. Previewing, describing, or validating a template does not record an attempt. See the [telemetry inventory](../../telemetry/events.md#template-completion) for the fields and how to opt out.
+When telemetry is enabled, Lando records the source category, confirmed step categories, and outcome of a CLI or MCP attempt to write template files. The event can include the ID of a known bundled template, but never the template location, destination, answers, or file contents. Previewing, describing, validating, or stopping before writing because of a consent, policy, or requirement refusal does not record an attempt. See the [telemetry inventory](../../telemetry/events.md#template-completion) for the fields and how to opt out.
 
 If `lando create ./starter my-site` reports that Lando recorded a pending file update for the path, the update may have written files. The same check runs with `--dry-run`. Leave the destination and Lando's private state in place and choose another empty directory to continue.
 
@@ -549,7 +549,7 @@ requires:
     - "@acme/lando-plugin-search"
 ```
 
-When you run `lando create` in a terminal and a required plugin is missing, Lando first plans the project's files, so a broken template fails before anything is installed. Then it shows the package name and the version it would install, and asks whether to trust it as host code for this Lando session. The default is No. Saved trust from `lando plugin:trust` doesn't skip this question, because the template chose the package, not you. If the package has a `postinstall` script, the question says so, and Lando runs the script after you approve.
+When you run `lando create` in a terminal and a required plugin is missing, Lando first plans the project's files, so a broken template fails before anything is installed. Then it shows the package name and the version it would install, and asks whether to trust it as host code for this installation. The default is No, and declining leaves both the project destination and your plugins directory unchanged. Saved trust from `lando plugin:trust` doesn't skip this question, because the template chose the package, not you. If the package has a `postinstall` script, the question says so, and Lando runs the script after you approve.
 
 After each install, Lando checks that the new plugin is selected and loads before it offers the next one. Once every required plugin is active, it writes the project and lists each plugin it installed, for example `Installed plugin @acme/lando-plugin-search@1.0.0, which this template requires.`
 

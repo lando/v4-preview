@@ -1,3 +1,4 @@
+import { appFeatureServiceView } from "@lando/sdk/app-features";
 import { ServiceFeatureError } from "@lando/sdk/errors";
 import {
   type EndpointPlan,
@@ -84,12 +85,12 @@ export const prepareServiceComposition = (input: ComposeServiceInput): PreparedS
   return {
     facts: { ...facts, base: baseFacts },
     features: ordered,
-    view: Object.freeze({
+    view: appFeatureServiceView({
       serviceName: String(base.name),
       serviceType: base.type,
       base: input.baseKind,
       primary: base.primary,
-      featureIds: Object.freeze(ordered.map((feature) => feature.id)),
+      featureIds: ordered.map((feature) => feature.id),
       normalizedConfig: input.normalizedConfig,
       resolutionMetadata: input.resolutionMetadata,
       connection: base.connection,
@@ -135,7 +136,7 @@ export const declarePreparedServiceEndpoints = Effect.fnUntraced(function* (
               feature: feature.id,
               message: `Feature ${feature.id} returned an invalid effective validation result.`,
               remediation:
-                "Return ServiceFeatureValidationResult with handledServiceFields; report findings through ServiceFeatureError.issues.",
+                "Return ServiceFeatureValidationResult with handledServiceFields and optional warnings; report errors through ServiceFeatureError.issues.",
             }),
           );
         }

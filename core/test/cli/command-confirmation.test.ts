@@ -21,8 +21,16 @@ describe("lifecycle confirmation boundary", () => {
       target: "this app",
       risk: /Delete:.*databases.*\n.*Keep:.*saved snapshots.*\n.*--keep-data/u,
     },
-    { flags: { volumes: true }, target: "this app", risk: /Delete:.*databases.*\n.*Keep:.*saved snapshots/u },
-    { flags: { purge: true }, target: "this app", risk: /Delete:.*databases.*saved snapshots/u },
+    {
+      flags: { volumes: true },
+      target: "this app",
+      risk: /Delete:.*databases.*\nKeep: (?!.*leftover).*saved snapshots/u,
+    },
+    {
+      flags: { purge: true },
+      target: "this app",
+      risk: /Delete:.*databases.*saved snapshots.*leftover snapshot files.*SQLite recovery files.*\nKeep:/u,
+    },
     {
       flags: { root: confirmationRoot, provider: "lando", "keep-data": true, "purge-caches": true },
       target: `${confirmationRoot} on provider lando`,

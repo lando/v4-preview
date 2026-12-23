@@ -99,6 +99,21 @@ export class AppFeatureMutationConflictError extends Schema.TaggedError<AppFeatu
 ) {}
 
 /**
+ * An app-feature's `apply` wrote to a selected service its `mutates`
+ * declaration does not cover. Reading the service is allowed; the write is
+ * refused so cycle detection can trust the declared write set.
+ */
+export class AppFeatureUndeclaredMutationError extends Schema.TaggedError<AppFeatureUndeclaredMutationError>()(
+  "UndeclaredMutation",
+  {
+    message: Schema.String,
+    feature: Schema.String,
+    service: Schema.String,
+    remediation: Remediation,
+  },
+) {}
+
+/**
  * The activated app-features form a directed mutation cycle (feature A mutates
  * a service that triggers feature B, which mutates a service that triggers
  * feature A).
@@ -143,6 +158,7 @@ export class AppFeatureCloneError extends Schema.TaggedError<AppFeatureCloneErro
   reason: Schema.Literals([
     "name-collision",
     "missing-parent",
+    "unselected-parent",
     "duplicate-clone",
     "unsupported-image",
     "invalid-name",
@@ -155,6 +171,7 @@ export type AppFeatureError =
   | ServiceFeatureError
   | AppFeatureSelectorMatchedNothingError
   | AppFeatureMutationConflictError
+  | AppFeatureUndeclaredMutationError
   | AppFeatureCycleError
   | MailpitMsmtpBaseFamilyError
   | PhpMyAdminHostsCredsError

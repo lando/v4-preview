@@ -3,7 +3,8 @@ import { resolve } from "node:path";
 
 import { BUILT_IN_COMMAND_META_BY_ID } from "../../src/cli/built-in-command-meta.ts";
 import { builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
-import { COMMON_COMMAND_IDS, commonRows, renderColdRootHelp } from "../../src/cli/cold-help.ts";
+import { COMMON_COMMAND_IDS, commonRows, rootHelpPage } from "../../src/cli/cold-help.ts";
+import { renderHelpPage } from "../../src/cli/help-page.ts";
 import { type RunResult, runSource } from "./subprocess-support.ts";
 
 const EXPECTED_COMMON_PRIMARIES = [
@@ -83,7 +84,7 @@ describe("COMMON help rows", () => {
 
   test("Given unstyled root help, when COMMON is rendered, then each everyday command is a row before MORE", () => {
     // Given / When
-    const help = renderColdRootHelp(undefined, { style: false });
+    const help = renderHelpPage(rootHelpPage(), { styled: false });
     const rows = sectionLines(help, "COMMON", ["THIS APP", "MORE"]);
 
     // Then

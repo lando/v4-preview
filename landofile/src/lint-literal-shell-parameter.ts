@@ -1,4 +1,4 @@
-import { EnvironmentAssignment, keyValueEntryPath } from "@lando/sdk/landofile";
+import { EnvironmentAssignment, keyValueEntryPath, landofilePolicyPath } from "@lando/sdk/landofile";
 import type { ConfigLintViolation, ValidationIssue, ValidationIssuePath } from "@lando/sdk/schema";
 import { quoteYamlScalar } from "@lando/sdk/yaml";
 import { Schema } from "effect";
@@ -8,12 +8,7 @@ import {
   hostEnvMember,
   hostValueRewrite,
 } from "./host-env-suggestions.ts";
-import {
-  authoredEntries,
-  authoredNamedLiterals,
-  isLocalAuthoredYaml,
-  unwrapAuthoredValue,
-} from "./lint-authored-literals.ts";
+import { authoredNamedLiterals, authoredStrings, isLocalAuthoredYaml } from "./lint-authored-literals.ts";
 import { attributeLintIssue } from "./lint-source.ts";
 import type { SourceDocument } from "./provenance.ts";
 import { valueAtPath } from "./validation-suggestions.ts";
@@ -25,11 +20,17 @@ const isEnvironmentAssignment = Schema.is(EnvironmentAssignment);
  * $NAME. Service credentials need secret references, while dotenv readers and commands can
  * interpret the text themselves.
  */
-const freeFormValuePath = (path: ValidationIssuePath): boolean =>
-  !(path[0] === "services" && path[2] === "creds") && keyValueEntryPath(path);
+const freeFormValuePath = (authored: ValidationIssuePath): boolean => {
+  const path = landofilePolicyPath(authored);
+  return !(path[0] === "services" && path[2] === "creds") && keyValueEntryPath(path);
+};
 
 /** Compose service fields that hold a name, reference, or host path, where `$` is never meant literally. */
-const serviceTextField = (document: unknown, path: ValidationIssuePath): "text" | "host-path" | undefined => {
+const serviceTextField = (
+  document: unknown,
+  authored: ValidationIssuePath,
+): "text" | "host-path" | undefined => {
+  const path = landofilePolicyPath(authored);
   if (path[0] !== "services" || typeof path[1] !== "string") return undefined;
   const [key, entry, leaf, ...rest] = path.slice(2);
   if (rest.length > 0) return undefined;
@@ -54,23 +55,14 @@ const serviceTextField = (document: unknown, path: ValidationIssuePath): "text" 
       // A short-form entry names a host path only before its `:`; alone it is a container path.
       const hostPath =
         leaf === undefined
-          ? String(valueAtPath(document, path)).includes(":")
-          : valueAtPath(document, [...path.slice(0, -1), "type"]) === "bind";
+          ? String(valueAtPath(document, authored)).includes(":")
+          : valueAtPath(document, [...authored.slice(0, -1), "type"]) === "bind";
       return hostPath ? "host-path" : "text";
     }
     default:
       return undefined;
   }
 };
-
-function* authoredStrings(
-  node: unknown,
-  path: ValidationIssuePath = [],
-): Generator<{ readonly path: ValidationIssuePath; readonly value: string }> {
-  const value = unwrapAuthoredValue(node);
-  if (typeof value === "string") yield { path, value };
-  else for (const [key, child] of authoredEntries(value)) yield* authoredStrings(child, [...path, key]);
-}
 
 const READS = {
   host: "your host's value",

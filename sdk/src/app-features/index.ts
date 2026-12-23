@@ -1,19 +1,22 @@
 /**
  * Shared app-feature decisions: which resolved services activate a feature,
- * which of them its selectors choose, and whether two features wrote
- * conflicting values to one draft field. Planning and `runAppFeatureContract`
- * both call these functions, so a contract pass cannot drift from a real plan.
+ * which of them its selectors choose, which of those its `mutates`
+ * declaration lets it write, and whether two features wrote conflicting
+ * values to one draft field. Planning and `runAppFeatureContract` both call
+ * these functions, so a contract pass cannot drift from a real plan.
  *
  * Everything here is pure. Callers supply the selector environment snapshot and
  * the feature configuration; no function reads the host environment.
  */
-import { Effect, Result } from "effect";
+import { Cause, Effect, Result } from "effect";
 
 import { canonicalJson } from "../digest/index.ts";
 import {
+  AppFeatureCloneError,
   type AppFeatureError,
   AppFeatureMutationConflictError,
   AppFeatureSelectorMatchedNothingError,
+  AppFeatureUndeclaredMutationError,
 } from "../errors/index.ts";
 import {
   type ExpressionContext,
@@ -25,19 +28,23 @@ import type {
   AppFeatureSelectors,
   AppFeatureServiceView,
 } from "../services/app-features.ts";
+import { freezeAppFeatureValue } from "./freeze.ts";
 
-/** Project a resolved service onto the read-only facts an app feature may inspect. */
-export const appFeatureServiceView = (service: AppFeatureServiceView): AppFeatureServiceView => ({
-  serviceName: service.serviceName,
-  serviceType: service.serviceType,
-  base: service.base,
-  framework: service.framework,
-  primary: service.primary,
-  featureIds: service.featureIds,
-  normalizedConfig: service.normalizedConfig,
-  resolutionMetadata: service.resolutionMetadata,
-  connection: service.connection,
-});
+export { freezeAppFeatureValue } from "./freeze.ts";
+
+/** Project a resolved service onto a copied, deep-frozen view of the facts an app feature may inspect. */
+export const appFeatureServiceView = (service: AppFeatureServiceView): AppFeatureServiceView =>
+  Object.freeze({
+    serviceName: service.serviceName,
+    serviceType: service.serviceType,
+    base: service.base,
+    framework: service.framework,
+    primary: service.primary,
+    featureIds: freezeAppFeatureValue(service.featureIds),
+    normalizedConfig: freezeAppFeatureValue(service.normalizedConfig),
+    resolutionMetadata: freezeAppFeatureValue(service.resolutionMetadata),
+    connection: freezeAppFeatureValue(service.connection),
+  });
 
 /**
  * Resolved service names whose immutable facts satisfy the feature's activation
@@ -58,12 +65,15 @@ export const triggeredAppFeatureServices = (
 };
 
 /**
- * The subset of a feature definition selector evaluation reads: its id (for
- * selector failures), its selectors, and its configuration (`vars` scope).
+ * The subset of a feature definition selection reads: its id (for selector
+ * failures), its `selectors` (the services it may read), its `mutates`
+ * declaration (the subset it may write), and its configuration (`vars`
+ * scope for a `fromConfig` clause). One subject feeds both resolvers.
  */
-export interface AppFeatureSelectorSubject {
+export interface AppFeatureSubject {
   readonly featureId: string;
   readonly selectors?: AppFeatureSelectors | undefined;
+  readonly mutates?: AppFeatureSelectors | undefined;
   readonly config?: Readonly<Record<string, unknown>> | undefined;
 }
 
@@ -89,7 +99,7 @@ export interface AppFeatureSelectionInput {
 }
 
 const fromConfigServices = Effect.fnUntraced(function* (
-  subject: AppFeatureSelectorSubject,
+  subject: AppFeatureSubject,
   input: AppFeatureSelectionInput,
   expression: string,
 ): Effect.fn.Return<readonly string[], AppFeatureError> {
@@ -97,7 +107,7 @@ const fromConfigServices = Effect.fnUntraced(function* (
     return yield* input.resolveFromConfig(expression, {
       appName: input.appName,
       appRoot: input.appRoot,
-      services: input.services.map(appFeatureServiceView),
+      services: Object.freeze(input.services.map(appFeatureServiceView)),
     });
   const parsed = parseExpressionEither(expression, { filePath: "<app-feature-selector>" });
   if (Result.isFailure(parsed))
@@ -145,7 +155,7 @@ const fromConfigServices = Effect.fnUntraced(function* (
  * feature configuration; unknown names it yields are ignored.
  */
 export const selectAppFeatureServices = Effect.fnUntraced(function* (
-  subject: AppFeatureSelectorSubject,
+  subject: AppFeatureSubject,
   input: AppFeatureSelectionInput,
 ): Effect.fn.Return<readonly string[], AppFeatureError> {
   const selectors = subject.selectors;
@@ -166,6 +176,80 @@ export const selectAppFeatureServices = Effect.fnUntraced(function* (
   }
   return input.services.map((service) => service.serviceName).filter((name) => matched.has(name));
 });
+
+/**
+ * Resolved service names the feature's `mutates` declaration lets `apply`
+ * write, in service order: the declaration resolved with the same clauses as
+ * `selectors`, required to stay inside the selected set. An absent
+ * declaration covers every selected service; a declaration matching nothing
+ * covers none, so a read-only pass is expressible. Matching a service the
+ * selectors did not select is a typed selector error, as declaring an
+ * endpoint for an unselected service is: the feature could never reach that
+ * draft, so the declaration misstates its write set.
+ */
+export const writableAppFeatureServices = Effect.fnUntraced(function* (
+  subject: AppFeatureSubject,
+  selectedNames: readonly string[],
+  input: AppFeatureSelectionInput,
+): Effect.fn.Return<readonly string[], AppFeatureError> {
+  if (subject.mutates === undefined) return selectedNames;
+  const matched = yield* selectAppFeatureServices(
+    { featureId: subject.featureId, selectors: subject.mutates, config: subject.config },
+    input,
+  );
+  const selected = new Set(selectedNames);
+  const unselected = matched.filter((name) => !selected.has(name));
+  if (unselected.length > 0)
+    return yield* Effect.fail(
+      new AppFeatureSelectorMatchedNothingError({
+        message: `App feature ${subject.featureId} declares mutates matching unselected service(s): ${unselected.join(", ")}`,
+        feature: subject.featureId,
+        remediation:
+          "Widen the feature selectors to select every service its mutates declaration matches, or narrow mutates to the selected services it writes.",
+      }),
+    );
+  return matched;
+});
+
+/** The refusal a write to a selected-but-undeclared service raises, in planning and the contract kit alike. */
+export const appFeatureUndeclaredMutationError = (
+  featureId: string,
+  serviceName: string,
+): AppFeatureUndeclaredMutationError =>
+  new AppFeatureUndeclaredMutationError({
+    message: `App feature ${featureId} wrote to service ${serviceName}, which its mutates declaration does not cover`,
+    feature: featureId,
+    service: serviceName,
+    remediation: `Declare the services ${featureId} writes in its mutates selectors, or stop writing to ${serviceName}.`,
+  });
+
+/** A typed refusal a mutator or clone request raises from inside `apply`. */
+export type AppFeatureMutatorRefusal =
+  | AppFeatureMutationConflictError
+  | AppFeatureUndeclaredMutationError
+  | AppFeatureCloneError;
+
+/**
+ * The mutator refusal an `apply` cause carries, if any. Mutators throw their
+ * refusals synchronously, so they surface as defects; a feature may also
+ * catch one and return it as a typed failure. Planning and the contract kit
+ * both extract through here so neither shape is mistaken for a generic
+ * failure. A refusal `apply` catches and swallows never reaches a cause:
+ * callers record it when it is raised and check after `apply` returns.
+ */
+export const appFeatureMutatorRefusal = (
+  cause: Cause.Cause<AppFeatureError>,
+): AppFeatureMutatorRefusal | undefined => {
+  const isRefusal = (value: unknown): value is AppFeatureMutatorRefusal =>
+    value instanceof AppFeatureMutationConflictError ||
+    value instanceof AppFeatureUndeclaredMutationError ||
+    value instanceof AppFeatureCloneError;
+  const failure = Cause.findErrorOption(cause);
+  if (failure._tag === "Some" && isRefusal(failure.value)) return failure.value;
+  const defect = Result.getSuccess(Cause.findDefect(cause));
+  if (defect._tag === "Some" && isRefusal(defect.value)) return defect.value;
+  return undefined;
+};
 
 /** One feature's write to a draft field, keyed within the write when the field is a map. */
 export interface AppFeatureMutationWrite {

@@ -20,6 +20,8 @@ export const lowerCatalogConfig = (
   const config: { server?: string; dir?: string } = {};
   const mounts: V4Wire[] = [];
   const companionMounts: V4Wire[] = [];
+  const inheritedVia = service.via === undefined ? ctx.inherited?.via : undefined;
+  const inheritedFrontend = inheritedVia === "fpm" ? ctx.inheritedNginxFrontend : undefined;
   const rewrite = (relative: readonly string[], message: string) =>
     diagnostics.push(
       rewrittenServiceKey({
@@ -32,7 +34,26 @@ export const lowerCatalogConfig = (
   cursor.take(["config"]);
   if (hasPlainObjectPrototype(service.config))
     for (const [key, value] of Object.entries(service.config)) {
-      const mounted = serviceConfigMount(catalog, key, service);
+      if (
+        catalog.id === "php" &&
+        (key === "server" || key === "vhosts") &&
+        (inheritedVia === "fpm" || inheritedVia === "cli") &&
+        inheritedFrontend === undefined
+      ) {
+        diagnostics.push(
+          cursor.dropTree(
+            ["config", key],
+            `Conversion cannot determine the inherited PHP service's web frontend for ${key}.`,
+            "Mount the configuration on the service that serves HTTP.",
+          ),
+        );
+        continue;
+      }
+      const mounted = serviceConfigMount(
+        catalog,
+        key,
+        inheritedFrontend === undefined ? service : { via: "nginx" },
+      );
       const slot = catalog.entry?.configKeys?.[key];
       if (typeof value === "string" && mounted !== undefined) {
         cursor.take(["config", key]);
@@ -73,8 +94,10 @@ export const lowerCatalogConfig = (
     patch,
     diagnostics,
     claims: cursor.claims,
-    ...(companionMounts.length > 0
-      ? { companions: { [`${ctx.serviceName}-nginx`]: { type: "nginx", mounts: companionMounts } } }
-      : {}),
+    ...(companionMounts.length === 0
+      ? {}
+      : inheritedFrontend === undefined
+        ? { companions: { [`${ctx.serviceName}-nginx`]: { type: "nginx", mounts: companionMounts } } }
+        : { frontendMounts: [{ service: inheritedFrontend, mounts: companionMounts }] }),
   };
 };

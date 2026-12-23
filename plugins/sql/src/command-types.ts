@@ -1,7 +1,7 @@
 import type { FileIoError, SqlRecoveryUnavailableError } from "@lando/sdk/errors";
 import type { ExecutableCommandStdio } from "@lando/sdk/plugins";
 import type { AbsolutePath, ServiceDataVersion } from "@lando/sdk/schema";
-import type { EnvironmentValueResolver, RuntimeProvider } from "@lando/sdk/services";
+import type { EnvironmentValueResolver, InteractionError, RuntimeProvider } from "@lando/sdk/services";
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import type { Effect } from "effect";
 import type { SqlExec, SqlMover } from "./actions.ts";
@@ -65,7 +65,7 @@ export type SqlCommandDeps = SqlMover &
     readonly canonicalizeSourcePath: (
       path: string,
     ) => Effect.Effect<AbsolutePath, SqlRecoveryUnavailableError>;
-    readonly confirm: (message: string) => Effect.Effect<boolean, unknown>;
+    readonly confirm: (message: string) => Effect.Effect<boolean, InteractionError>;
     readonly publish: SqlPublisher;
     readonly sqlite?: SqliteSnapshotDeps;
     /** Host directory for staging stdin and compressed dumps before import or seed. */

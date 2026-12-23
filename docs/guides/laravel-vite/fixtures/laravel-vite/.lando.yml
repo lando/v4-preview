@@ -11,7 +11,7 @@ recipe:
     webroot: public
     worker: false
   producer:
-    contentDigest: sha256:753f720bf68af4991f2699d71a284110a164e17b85e2c4bd5220508ec65a2e36
+    contentDigest: sha256:e1d5e00700711ba9ed6bf9cba59708aaa66c72504dd07b97f356d7e90e8046fc
     manifestVersion: 0.1.0
     packageName: "@lando/recipe-laravel"
     recipeId: laravel
@@ -28,7 +28,7 @@ services:
     dotenv:
       seed: .env.example
       values:
-        DB_CONNECTION: "{{ startsWith(recipe.database, \"postgres:\") ? \"pgsql\" : \"mysql\" }}"
+        DB_CONNECTION: '{{ startsWith(recipe.database, "postgres:") ? "pgsql" : "mysql" }}'
         DB_DATABASE: "{{ services.database.creds.database }}"
         DB_HOST: database
         DB_PORT: "{{ services.database.port }}"
@@ -39,7 +39,6 @@ services:
     port: 80
     routes:
       - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
-        scheme: both
     type: "php:{{ recipe.php }}"
     uploadDirs:
       - storage
@@ -57,7 +56,6 @@ services:
     port: 5173
     routes:
       - hostname: "vite.{{ app.name }}.{{ proxy.defaultDomain }}"
-        scheme: both
     type: node:22
 tooling:
   artisan:

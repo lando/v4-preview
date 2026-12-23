@@ -113,10 +113,12 @@ The generated client supplies its password for each invocation. Lando scopes the
 
 The generated client, the healthcheck, and the `lando db:*` commands connect to the server from inside its own container, so they turn off server-certificate verification explicitly. TLS stays enabled, so a server that requires secure transport still accepts them.
 
-Import a dump with `lando db:import`. See [Import and export app databases](../tooling/db-import-export.mdx). You can also pipe a plain SQL file directly into the client. This executes the statements in the dump against the database, so back up any data you need first:
+Import a dump with `lando db:import`. See [Import and export app databases](../tooling/db-import-export.mdx). Don't pipe a mariadb-dump file into the client: it removes comments, and with them the code between two comments in a dumped trigger, without an error.
+
+A SQL file you wrote yourself can go straight into the client. This runs its statements against the database, so back up any data you need first:
 
 ```sh
-lando mariadb < dump.sql
+lando mariadb < changes.sql
 ```
 
 ## Add server config

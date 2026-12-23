@@ -69,6 +69,13 @@ jobs:
         if: matrix.platform == 'linux-x64'
         run: bun run typecheck
 
+      # tsc sometimes hangs here (#3849). The timeout fails it long before the job's, and --verbose
+      # prints a line as each project starts, so the log ends at the project it stopped on.
+      - name: Typecheck with tsc
+        if: matrix.platform == 'linux-x64'
+        timeout-minutes: 10
+        run: bun run typecheck:tsc --verbose
+
       - name: Native Windows private-file ACL tests
         if: startsWith(matrix.platform, 'windows-')
         run: bun run test:selection windows-private-file-access
@@ -119,7 +126,7 @@ jobs:
 
       - name: Static scope notice for portable static matrix
         run: |
-          echo "::notice title=static-checks-scope::${{ matrix.platform }} on ${{ matrix.runs-on }} runs portable static gates and applicable host checks. Only the linux-x64 cell runs typecheck; unit-tests-linux-x64-shard runs separately on ubuntu-26.04. Full cross-platform static test portability remains a follow-up portability effort."
+          echo "::notice title=static-checks-scope::${{ matrix.platform }} on ${{ matrix.runs-on }} runs portable static gates and applicable host checks. Only the linux-x64 cell runs typecheck and typecheck:tsc; unit-tests-linux-x64-shard runs separately on ubuntu-26.04. Full cross-platform static test portability remains a follow-up portability effort."
 
       - name: Report job timing
         if: always()
@@ -487,6 +494,12 @@ jobs:
         run: |
           echo "::notice title=ci-timing::guide-scenarios-darwin-arm64 completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"
 
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/upload-test-results
+        with:
+          job-index: ${{ strategy.job-index }}
+
   guide-scenarios-darwin-x64:
     needs: [selection, static-checks-platform, container-helper-arm64]
     if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true') && needs['static-checks-platform'].result == 'success' && needs['container-helper-arm64'].result == 'success' }}
@@ -529,6 +542,12 @@ jobs:
         run: |
           echo "::notice title=ci-timing::guide-scenarios-darwin-x64/shard ${{ matrix.shard }} completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"
 
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/upload-test-results
+        with:
+          job-index: ${{ strategy.job-index }}
+
   guide-scenarios-linux-arm64:
     needs: [selection, static-checks-platform, container-helper-arm64]
     if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || ((needs.selection.outputs.merge_queue == 'true' || needs.selection.outputs.arm64_planning_changes == 'true') && (needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers'))) && needs['static-checks-platform'].result == 'success' && needs['container-helper-arm64'].result == 'success' }}
@@ -566,6 +585,12 @@ jobs:
         if: always()
         run: |
           echo "::notice title=ci-timing::guide-scenarios-linux-arm64 completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"
+
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/upload-test-results
+        with:
+          job-index: ${{ strategy.job-index }}
 
   guide-scenarios-linux-x64-runner:
     needs: [selection, static-checks-platform, container-helper-arm64]
@@ -701,6 +726,12 @@ jobs:
         run: |
           echo "::notice title=ci-timing::guide-e2e-linux-x64/${{ matrix.runs-on }}/shard ${{ matrix.shard }} completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"
 
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/upload-test-results
+        with:
+          job-index: ${{ strategy.job-index }}
+
   guide-scenarios-windows-x64:
     needs: [selection, static-checks-platform, container-helper-arm64]
     if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') && needs['static-checks-platform'].result == 'success' && (needs['container-helper-arm64'].result == 'success' || (needs['container-helper-arm64'].result == 'skipped' && !(needs.selection.outputs.broad == 'true' || ((needs.selection.outputs.merge_queue == 'true' || needs.selection.outputs.arm64_planning_changes == 'true') && (needs.selection.outputs.profile == 'guides' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers'))))) }}
@@ -742,6 +773,12 @@ jobs:
         if: always()
         run: |
           echo "::notice title=ci-timing::guide-scenarios-windows-x64/shard ${{ matrix.shard }} completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"
+
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/upload-test-results
+        with:
+          job-index: ${{ strategy.job-index }}
 
   guide-scenarios-windows-arm64:
     needs: [selection, static-checks-platform, container-helper-arm64]
@@ -785,6 +822,12 @@ jobs:
         if: always()
         run: |
           echo "::notice title=ci-timing::guide-scenarios-windows-arm64/shard ${{ matrix.shard }} completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 30m)"
+
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/upload-test-results
+        with:
+          job-index: ${{ strategy.job-index }}
 
   build-darwin-arm64:
     needs: [selection, static-checks-platform, container-helper-arm64, schema-snapshot, library-and-recipe-tests, container-helper]

@@ -46,6 +46,7 @@ const renderRun = (
     return [
       `    lastRun = yield* context.runCli(${command}, {`,
       `      answers: ${JSON.stringify(props.answers ?? {})},`,
+      ...(props.enter === undefined ? [] : [`      enter: ${quote(props.enter)},`]),
       ...(props.env === undefined ? [] : [`      env: ${JSON.stringify(props.env)},`]),
       "    });",
       "    lastEvents = lastRun.events;",

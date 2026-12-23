@@ -44,7 +44,7 @@ export const source = {
   },
   variants: [
     {
-      when: '{{ ne(options.database, "none") }}',
+      when: '{{ ne(recipe.database, "none") }}',
       config: {
         services: {
           api: { environment: { DATABASE_URL: postgresUrl }, depends_on: ["database"] },

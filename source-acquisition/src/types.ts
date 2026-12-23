@@ -85,7 +85,7 @@ export interface GitAcquisitionOptions extends AcquisitionOptions {
   readonly onStaleFallback?: (commit: string) => void | Promise<void>;
 }
 export interface ArchiveAcquisitionOptions extends AcquisitionOptions {
-  readonly onUnverified?: (sha256: string) => void | Promise<void>;
+  readonly onUnverified?: (sha256: string) => void | Promise<void> | Effect.Effect<void, unknown>;
 }
 
 export interface MaterializeOptions {

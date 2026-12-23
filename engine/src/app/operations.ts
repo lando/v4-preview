@@ -5,8 +5,8 @@ import { infoApp } from "../operations/info.ts";
 import { logsAppForTarget } from "../operations/logs.ts";
 import { rebuildApp } from "../operations/rebuild.ts";
 import {
-  appPullForTarget,
-  appPushForTarget,
+  appPull,
+  appPush,
   appRemoteAdd,
   appRemoteEnvList,
   appRemoteList,
@@ -37,8 +37,8 @@ export const appOperations = {
   runTooling,
   logsApp: logsAppForTarget,
   appConfigLint,
-  appPull: appPullForTarget,
-  appPush: appPushForTarget,
+  appPull,
+  appPush,
   appRemoteList,
   appRemoteAdd,
   appRemoteRemove,

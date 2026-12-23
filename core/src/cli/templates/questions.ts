@@ -62,7 +62,6 @@ const describedKeys = [
   "choicesFrom",
 ] as const;
 const questionFlag = (question: TemplateQuestion) => {
-  if (question.type === "secret") return undefined;
   const key = question.flag ?? question.name;
   return reserved.has(question.name) || reserved.has(key) ? undefined : key;
 };
@@ -268,7 +267,6 @@ interface MappedAnswers {
 const mappedValueTypes = {
   text: "string",
   editor: "string",
-  secret: "string",
   number: "number",
   confirm: "boolean",
   select: "choice",

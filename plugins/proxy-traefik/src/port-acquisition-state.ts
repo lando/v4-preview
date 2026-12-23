@@ -1,4 +1,5 @@
 import { RouterPortsExhausted } from "@lando/sdk/errors";
+import { routerPortPairIssues } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { enrichOccupiedFallbackSelection } from "./occupied-port-peers.ts";
 import {
@@ -39,6 +40,8 @@ import {
 } from "./port-acquisition-record.ts";
 import { withPortFailureReasons } from "./port-acquisition-types.ts";
 import { applyEngineVerdicts, samePublishEngine } from "./port-engine-verdicts.ts";
+import { preferredPortSources } from "./port-pair-selection.ts";
+import { acquisitionStateFile } from "./proxy-paths.ts";
 import type { PublishEngine, TraefikProxyDependencies } from "./proxy-types.ts";
 import { foreignHelperNotice } from "./socket-proxy-helper.ts";
 import {
@@ -50,6 +53,7 @@ import {
 import { SOCKET_HELPER_CHANGE } from "./socket-proxy-plan.ts";
 import { resolveNeedsHelper } from "./socket-proxy-setup.ts";
 import { invalidateStaleRoutingMarker, observeTraefikState } from "./status.ts";
+import { ensureAdvertisedPorts } from "./try-router-publication.ts";
 
 export { AcquisitionState, readAcquisitionState, writeAcquisitionState } from "./port-acquisition-record.ts";
 
@@ -100,6 +104,7 @@ const compatibleOwnedPair = (
   previous: AcquisitionState,
   current: ReturnType<typeof resolveTryLists>,
 ): boolean =>
+  routerPortPairIssues({ httpPort: previous.httpPort, httpsPort: previous.httpsPort }).length === 0 &&
   previous.fingerprint.bindAddress === current.fingerprint.bindAddress &&
   previous.fingerprint.http[0] === current.fingerprint.http[0] &&
   previous.fingerprint.https[0] === current.fingerprint.https[0] &&
@@ -238,6 +243,18 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
         bindHttpPort: targets.httpTarget,
         bindHttpsPort: targets.httpsTarget,
       });
+      if (targets.serving && !engineChanged) {
+        const { fileSystem, paths } = dependencies;
+        yield* ensureAdvertisedPorts(dependencies, previous, decision).pipe(
+          Effect.onExit((exit) =>
+            exit._tag === "Success"
+              ? Effect.void
+              : previous === undefined
+                ? fileSystem.remove(acquisitionStateFile(paths))
+                : writeAcquisitionState(fileSystem, paths, previous),
+          ),
+        );
+      }
       return trial(full)(
         decision,
         [targets.httpTarget, targets.httpsTarget],
@@ -437,6 +454,7 @@ export const persistPortAcquisition = Effect.fn("TraefikRouter.persistPortAcquis
     httpTryList: lists.httpTryList,
     httpsTryList: lists.httpsTryList,
     bindAddress: lists.bindAddress,
+    preferredSources: preferredPortSources(dependencies, { http: preferredHttp, https: preferredHttps }),
   }).pipe(
     Effect.catch((error) =>
       error instanceof RouterPortsExhausted

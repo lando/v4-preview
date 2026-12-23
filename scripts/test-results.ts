@@ -1,9 +1,8 @@
-import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 /**
  * When set, the repository test runners also write one JUnit report per Bun run to this
- * directory, named `<owner>.xml` where the owner is a selection ID or `unit`. CI sets it in
+ * directory, named `<owner>.xml` (a selection ID, `unit`, or `guide-scenarios`). CI sets it in
  * `.github/actions/setup-ci` and uploads it with `.github/actions/upload-test-results`.
  */
 export const TEST_RESULTS_DIR_ENV = "LANDO_TEST_RESULTS_DIR";
@@ -14,15 +13,11 @@ export const testResultsFlags = (
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): readonly string[] => {
   const dir = env[TEST_RESULTS_DIR_ENV];
-  if (!dir) return [];
-  // Bun 1.4 fails the report instead of creating its directory.
-  mkdirSync(dir, { recursive: true });
-  return ["--reporter=junit", `--reporter-outfile=${join(dir, `${owner}.xml`)}`];
+  return dir ? ["--reporter=junit", `--reporter-outfile=${join(dir, `${owner}.xml`)}`] : [];
 };
 
-/** `unit.xml` and a Windows batch's `unit.2.xml` both belong to `unit`. */
 export const resultsOwner = (fileName: string): string | undefined =>
-  /^([a-z0-9][a-z0-9-]*)(?:\.\d+)?\.xml$/.exec(fileName)?.[1];
+  /^([a-z0-9][a-z0-9-]*)\.xml$/.exec(fileName)?.[1];
 
 export type TestOutcome = "pass" | "fail" | "skip" | "todo";
 

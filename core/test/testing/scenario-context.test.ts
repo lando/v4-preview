@@ -823,6 +823,68 @@ describe("ScenarioContextFactory", () => {
     }
   });
 
+  describe("service logs of a failed e2e scenario", () => {
+    const framesOf = (
+      scenarioId: string,
+      body: (context: ScenarioContext) => Effect.Effect<unknown, Error>,
+      stub = 'echo "$1 output"',
+      signal?: AbortSignal,
+    ) =>
+      withTempCwd(async (root) => {
+        const binary = join(root, "lando-stub.sh");
+        await writeFile(binary, `#!/bin/sh\n${stub}\n`, { mode: 0o755 });
+        await Effect.runPromiseExit(
+          ScenarioContextFactory.e2e(
+            {
+              guideId: "service-logs",
+              scenarioId,
+              repositoryRoot: root,
+              e2eEnv: { ...process.env, LANDO_SCENARIO_E2E_BINARY: binary },
+            },
+            (context) =>
+              Effect.gen(function* () {
+                yield* context.deferCleanup([context.runCli(["destroy", "--yes"])], false);
+                return yield* body(context);
+              }),
+          ),
+          { signal },
+        );
+        const path = join(root, "dist/transcripts/guides/service-logs", `${scenarioId}.json`);
+        const { frames } = Schema.decodeUnknownSync(Schema.fromJsonString(Transcript))(
+          await readFile(path, "utf8"),
+        );
+        return frames.map((frame) => (frame.kind === "run" ? frame.command[0] : frame.kind));
+      });
+    const failure = Effect.fail(new Error("expected failure"));
+
+    test.skipIf(process.platform === "win32")("are recorded before cleanup destroys the app", async () => {
+      const frames = await framesOf("failed", (context) =>
+        context.runCli(["start"]).pipe(Effect.orDie, Effect.andThen(failure)),
+      );
+      expect(frames).toEqual(["start", "logs", "destroy", "cleanup"]);
+    });
+
+    test.skipIf(process.platform === "win32")("are recorded when the scenario runs out of time", async () => {
+      const controller = new AbortController();
+      const frames = await framesOf(
+        "timed-out",
+        () => Effect.sync(() => controller.abort()).pipe(Effect.andThen(Effect.never)),
+        undefined,
+        controller.signal,
+      );
+      expect(frames).toEqual(["logs", "destroy", "cleanup"]);
+    });
+
+    test.skipIf(process.platform === "win32")("do not stop cleanup when they cannot be read", async () => {
+      const frames = await framesOf("unreadable", () => failure, '[ "$1" != logs ] || exit 1');
+      expect(frames).toEqual(["logs", "destroy", "cleanup"]);
+    });
+
+    test.skipIf(process.platform === "win32")("are not read when the scenario passes", async () => {
+      expect(await framesOf("passed", () => Effect.void)).toEqual(["destroy", "cleanup"]);
+    });
+  });
+
   test("in-process env paths resolve against testDir after cwd changes", async () => {
     const result = await withTempCwd(async (root) => {
       await mkdir(join("docs", "guides", "node-postgres", "fixtures", "app"), { recursive: true });

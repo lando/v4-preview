@@ -17,7 +17,7 @@ lando start
 
 Init creates `drupal-cms-demo/` and writes only `.lando.yml` there. `--yes` keeps PHP 8.4, Apache, MariaDB 11.4, Composer 2, and webroot `web`.
 
-When the router isn't on ports 80 and 443, `lando info` shows the port it chose, usually `:8080` / `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
+When the router serves HTTPS on a port other than 443, `lando info` includes that port in the URL, for example `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
 ## Install Drupal CMS
 
@@ -64,7 +64,7 @@ Each prints `200`. Anything else means Drupal didn't render the page, so check `
 | `database` | `type: mariadb:11.4` |
 | Tooling | `lando drush`, `lando dr`, `lando composer`, `lando phpcs`, `lando phpcbf`, `lando phpstan`, and `lando drupal-cms-install` on `appserver`, plus `lando mariadb` from the database service |
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. Pass `--answer=php=8.5`, `--answer=webserver=nginx`, `--answer=database=mysql:8.0`, `--answer=database=postgres:16`, or `--answer=database=postgres:18` when you want those instead.
+Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pass `--answer=php=8.5`, `--answer=webserver=nginx`, `--answer=database=mysql:8.0`, `--answer=database=postgres:16`, or `--answer=database=postgres:18` when you want those instead. After init, set the same option under `recipe.options` in `.lando.yml` and restart; see [Change recipe options after init](./recipe-options.mdx).
 
 Nginx answers add an `edge` service in front of `appserver` (`via: fpm`). Both webserver choices set `uploadDirs: [sites/*/files]` on the service serving PHP to keep code out of Drupal's uploads. For `mysql:8.0`, use `lando mysql` instead of `lando mariadb`. For a PostgreSQL choice, use `lando psql` instead of `lando mariadb`.
 
@@ -97,7 +97,7 @@ lando drush updatedb -y
 lando drush config:export -y
 ```
 
-`user:login` prints a one-time login link for the admin account. By default, links use the current app URL, including a nondefault proxy port. See [Run Drupal core's dr CLI](./drupal-workflow.mdx#run-drupal-cores-dr-cli) and [Set a Drush URI](./drupal-stack-overrides.mdx#set-a-drush-uri-for-an-existing-layout) to use a different URL.
+`user:login` prints a one-time login link for the admin account. By default, links use the current app URL, including a nondefault proxy port. See [Run Drupal core's dr CLI](./drupal-workflow.mdx#run-drupal-cores-dr-cli) and [Set a Drush URI](./drupal-stack-overrides.mdx#set-a-drush-uri) to use a different URL.
 
 `drush` is a wrapper task, so every flag after `lando drush` goes to Drush, including ones Lando also has, such as `--format`, `--debug`, and `--verbose`:
 
@@ -113,13 +113,14 @@ The first start installs Drupal Coder and PHPStan with its Drupal extension and 
 
 ## Run Drupal cron on a schedule
 
-Add `--answer=cron=true` when initializing a new Drupal CMS app:
+Turn on the `cron` option and restart:
 
 ```sh
-lando init --recipe drupal-cms --name=drupal-cms-demo --yes --answer=cron=true
+lando app:config:set recipe.options.cron true
+lando restart
 ```
 
-The recipe adds this job to `appserver` in `.lando.yml`:
+For a new Drupal CMS app, pass `--answer=cron=true` to `lando init` instead. The option gives `appserver` this job:
 
 ```yaml
 services:

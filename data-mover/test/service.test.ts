@@ -1409,6 +1409,44 @@ describe("BunDataMover.layer", () => {
     expect(capture.events()).toEqual([]);
   });
 
+  const both = { volumeSnapshot: "native", volumeArchive: true } as const;
+  test.each([
+    ["an archive on a Linux engine", "linux", both, undefined, "tar.zst"],
+    ["an archive on a WSL engine", "wsl", both, undefined, "tar.zst"],
+    ["an image on a macOS machine", "darwin", both, undefined, "native"],
+    ["an image on a Windows machine", "win32", both, undefined, "native"],
+    ["an archive when a machine host asks for a format", "darwin", both, { format: "tar.gz" }, "tar.gz"],
+    ["an archive when a machine host asks for a copy", "win32", both, { volumeSnapshot: "copy" }, "tar.zst"],
+    ["an image when Linux asks for one", "linux", both, { volumeSnapshot: "native" }, "native"],
+    [
+      "an image when the provider has no archives",
+      "linux",
+      { volumeSnapshot: "native", volumeArchive: false },
+      undefined,
+      "native",
+    ],
+  ] as const)("stores a snapshot as %s", async (_label, platform, capabilities, options, stored) => {
+    await withTempDir(async (dir) => {
+      const paths = makeLandoPaths({ userDataRoot: join(dir, "data") });
+      const [info] = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const dataMover = yield* DataMover;
+            yield* dataMover.snapshot({ app, store: "data" }, options);
+            return yield* dataMover.listSnapshots({ app, store: "data" });
+          }),
+        ).pipe(
+          Effect.provide(BunDataMover.layer),
+          Effect.provide(
+            providerLayer({ platform, capabilities: dataPlaneCapabilities(capabilities) }, paths),
+          ),
+          Effect.provide(Layer.merge(captureEvents().layer, redactionLayer)),
+        ),
+      );
+      expect(info?.native?.format ?? info?.format).toBe(stored);
+    });
+  });
+
   test("publishes volume snapshot lifecycle events", async () => {
     const capture = captureEvents();
 
@@ -1433,6 +1471,31 @@ describe("BunDataMover.layer", () => {
     expect(capture.events()[1]?.snapshotId).not.toBe("snap-one");
   });
 
+  test.each([
+    ["the default archive format", undefined, "none", "tar.zst"],
+    ["a requested archive format", { format: "tar.gz" }, "none", "tar.gz"],
+    ["no archive format for a native image", { volumeSnapshot: "native" }, "native", undefined],
+  ] as const)("announces %s before a snapshot", async (_label, options, volumeSnapshot, format) => {
+    const capture = captureEvents();
+
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const dataMover = yield* DataMover;
+          yield* dataMover.snapshot({ app, store: "data" }, options);
+        }),
+      ).pipe(
+        Effect.provide(BunDataMover.layer),
+        Effect.provide(providerLayer({ capabilities: dataPlaneCapabilities({ volumeSnapshot }) })),
+        Effect.provide(Layer.merge(capture.layer, redactionLayer)),
+      ),
+    );
+
+    const [announced] = capture.events();
+    expect(announced?.eventName).toBe("pre-volume-snapshot");
+    expect(announced?.format).toBe(format);
+  });
+
   test("publishes the generated snapshot id when snapshot creation fails", async () => {
     const capture = captureEvents();
     let providerSnapshotId: string | undefined;
@@ -1441,7 +1504,7 @@ describe("BunDataMover.layer", () => {
       Effect.scoped(
         Effect.gen(function* () {
           const dataMover = yield* DataMover;
-          yield* dataMover.snapshot({ app, store: "data" });
+          yield* dataMover.snapshot({ app, store: "data" }, { volumeSnapshot: "native" });
         }),
       ).pipe(
         Effect.provide(BunDataMover.layer),

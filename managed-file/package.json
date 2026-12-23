@@ -13,14 +13,13 @@
   "type": "module",
   "private": true,
   "engines": {
-    "bun": ">=1.4.5"
+    "bun": ">=1.5.0"
   },
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
     "./service": "./src/service.ts",
-    "./anonymous-create": "./src/anonymous-create.ts",
     "./publish": "./src/publish-index.ts",
     "./batch": "./src/batch.ts",
     "./batch-journal": "./src/batch-journal.ts",
@@ -43,6 +42,6 @@
     "build": "tsc -b",
     "clean": "rm -rf dist .tsbuildinfo",
     "test": "bun --cwd=.. test ./managed-file/test",
-    "typecheck": "tsc -b"
+    "typecheck": "bun check --no-script -b -i"
   }
 }

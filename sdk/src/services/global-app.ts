@@ -66,10 +66,10 @@ export class GlobalAppService extends Context.Service<
     readonly restartRunningService?: (service: ServiceName) => Effect.Effect<boolean, GlobalAppError>;
     /**
      * Bring a running global service's membership of app networks in line with the applied apps on
-     * its provider, read fresh by this call: every applied app except the global app receives it,
-     * carrying the exact route hostnames of every applied routed app; with no such name it joins no
-     * app network. Returns undefined without acting when the service is not running or the provider
-     * lacks `appNetworkAttach`.
+     * its provider, read fresh under the leaf `router-app-networks` lock: every applied app except
+     * the global app receives it, carrying the exact route hostnames of every applied routed app;
+     * with no such name it joins no app network. Returns undefined without acting when the service
+     * is not running or the provider lacks `appNetworkAttach`.
      */
     readonly reconcileAppNetworks?: (
       service: ServiceName,

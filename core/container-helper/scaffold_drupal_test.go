@@ -9,6 +9,34 @@ import (
 	"testing"
 )
 
+func TestDrupalAdoptedSitePreparesTestingWithoutDrush(t *testing.T) {
+	for _, recipe := range []struct {
+		command string
+		args    []string
+	}{
+		{"drupal-scaffold", []string{"11", "web", "--testing=true"}},
+		{"drupal-cms-scaffold", []string{"web", "--testing=true"}},
+	} {
+		t.Run(recipe.command, func(t *testing.T) {
+			f := newScaffoldFixture(t, nil)
+			writeDrupalComposerManifest(t, f, `{}`)
+			for _, path := range []string{"web/index.php", "web/core/lib/Drupal.php", "vendor/bin/phpunit"} {
+				seedExistingDrupalOutput(t, filepath.Join(f.appRoot, path))
+			}
+			fakeDrupalWorker(t, f)
+			if f.run(t, recipe.command, recipe.args...) != 0 {
+				t.Fatalf("existing checkout could not start: %s", f.stderr.String())
+			}
+			for _, path := range []string{"web/sites/simpletest/browser_output", "web/sites/default/files/simpletest"} {
+				if !isDirectory(filepath.Join(f.appRoot, path)) {
+					t.Errorf("test directory was not prepared: %s", path)
+				}
+			}
+			mustEqualStrings(t, f.calls(t), nil)
+		})
+	}
+}
+
 func TestDrupalScaffoldStagesAndPromotes(t *testing.T) {
 	fixture := newScaffoldFixture(t, map[string]string{"LANDO_TEST_COMPOSER_RECIPE": "drupal"})
 

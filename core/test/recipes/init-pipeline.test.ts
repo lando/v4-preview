@@ -167,6 +167,6 @@ test("missing stored-secret references report requires-input rather than writing
   // When
   const result = await Effect.runPromise(prepareRecipeInit(f.request));
   // Then
-  expect(result).toEqual({ status: "requires-input", missing: ["token"] });
+  expect(result).toEqual({ status: "requires-input", missing: ["token"], conflicts: [] });
   expect(await readdir(f.root)).toEqual(["asset"]);
 });
