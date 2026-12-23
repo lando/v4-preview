@@ -1145,7 +1145,7 @@
     },
     {
       "fixture": "docs/guides/includes-and-lockfile/fixtures/conditional-fragment",
-      "digest": "df55d2a36ecc86c27bba36a4e80ffff8e59eff68ea0ef961a52d228e531fe0ec"
+      "digest": "0e4fd2ab920189d61b8c4869df953ef43b6d3cd0fbddea01774393f7c9da6146"
     },
     {
       "fixture": "docs/guides/includes-and-lockfile/fixtures/includes-lockfile-demo",
