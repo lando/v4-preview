@@ -2,6 +2,7 @@ import { Predicate, Result } from "effect";
 
 import { LANDOFILE_EDITOR_SCHEMA_URL } from "../schema/editor.ts";
 import { LANDOFILE_MERGE_DIRECTIVE } from "../schema/landofile-directive.ts";
+import type { RecipeOptionType } from "../schema/recipe-option.ts";
 import { decimalNumberText, quoteYamlScalar, yamlMappingKeyText, yamlScalarText } from "../yaml/index.ts";
 import { isWellFormedUtf16 } from "../yaml/scalar-codec.ts";
 import { LandofileEmitError } from "./errors.ts";
@@ -37,10 +38,13 @@ export interface EmitLandofileOptions {
    * state. Free-form comments are deliberately not supported.
    */
   readonly leadingCommentBlock?: LandofileLeadingCommentBlock;
+  /** Only declared choices can annotate recipe.options, never prompts or answers. */
+  readonly recipeOptionTypes?: Readonly<Record<string, RecipeOptionType>> | undefined;
 }
 
 interface EmitState {
   readonly sortKeys: boolean;
+  readonly recipeOptionTypes: EmitLandofileOptions["recipeOptionTypes"];
   /** Maps whose key order is meaning, which `sortKeys` leaves as written. */
   readonly ordered: ReadonlySet<object>;
   // Tracks the plain objects currently on the recursion stack so a cyclic
@@ -85,6 +89,17 @@ const emitScalar = (value: unknown, path: string): string => {
 
 const childPath = (path: string, key: string): string => (path === "" ? key : `${path}.${key}`);
 
+const withOptionChoices = (line: string, type: RecipeOptionType, path: string): string => {
+  const option = type.kind === "optional" ? type.inner : type;
+  if (option.kind !== "enum" && option.kind !== "boolean") return line;
+  const values = option.kind === "boolean" ? [true, false] : option.values;
+  if (values.length > 6) return line;
+  const choices = values.map((choice) => emitScalar(choice, path));
+  const last = choices.pop();
+  const annotated = `${line} # ${choices.length ? `${choices.join(", ")} or ` : ""}${last}`;
+  return annotated.length <= 120 ? annotated : line;
+};
+
 // One traversal helper so every key-write path validates keys and honors
 // `sortKeys` identically. Symbol-keyed records are rejected because their
 // hidden members would be silently dropped, breaking the round-trip law.
@@ -109,23 +124,44 @@ const entriesOf = (
     }
   }
   if (state.sortKeys && !state.ordered.has(object)) {
-    entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    const last = path === "" && object.recipe !== undefined ? "variants" : undefined;
+    entries.sort(([a], [b]) => (a === last ? 1 : b === last ? -1 : a < b ? -1 : a > b ? 1 : 0));
   }
   return entries;
 };
 
 const unwrapOverride = (value: unknown): unknown => (isLandofileOverride(value) ? value.value : value);
 
-const orderedToolingInputs = (root: Record<string, unknown>): ReadonlySet<object> => {
+const orderedMaps = (root: Record<string, unknown>): ReadonlySet<object> => {
   const ordered = new Set<object>();
+  if (Array.isArray(root.variants)) {
+    for (const variant of root.variants) {
+      if (!isPlainObject(variant)) continue;
+      ordered.add(variant);
+      if (isPlainObject(variant.config)) addOrderedMaps(variant.config, ordered);
+    }
+  }
+  addOrderedMaps(root, ordered);
+  return ordered;
+};
+
+const addOrderedMaps = (root: Record<string, unknown>, ordered: Set<object>): void => {
+  // Map-form dependencies become an ordered list on load, including after a list/map merge.
+  const services = unwrapOverride(root.services);
+  if (isPlainObject(services)) {
+    for (const service of Object.values(services).map(unwrapOverride)) {
+      if (!isPlainObject(service)) continue;
+      const dependencies = unwrapOverride(service.depends_on);
+      if (isPlainObject(dependencies)) ordered.add(dependencies);
+    }
+  }
   const tooling = unwrapOverride(root.tooling);
-  if (!isPlainObject(tooling)) return ordered;
+  if (!isPlainObject(tooling)) return;
   for (const task of Object.values(tooling).map(unwrapOverride)) {
     if (!isPlainObject(task)) continue;
     for (const inputs of [task.flags, task.args].map(unwrapOverride))
       if (isPlainObject(inputs)) ordered.add(inputs);
   }
-  return ordered;
 };
 
 const enterObject = (value: Record<string, unknown>, path: string, state: EmitState): void => {
@@ -151,9 +187,23 @@ const emitMapEntries = (
   enterObject(object, path, state);
   const pad = INDENT.repeat(indent);
   for (const [key, value] of entriesOf(object, path, state)) {
+    if (path === "" && state.sortKeys && key === "variants" && object.recipe !== undefined)
+      lines.push(
+        "",
+        "# Edit the recipe options above to switch these entries on or off at the next start.",
+        "# Matching entries override the settings above them.",
+      );
     const keyPath = childPath(path, key);
     const keyText = yamlMappingKeyText(key, pad);
-    emitMember(value, { prefix: `${pad}${keyText}:`, indent: indent + 1, path: keyPath, lines, state });
+    const option = indent === 2 && path === "recipe.options" ? state.recipeOptionTypes?.[key] : undefined;
+    emitMember(value, {
+      prefix: `${pad}${keyText}:`,
+      indent: indent + 1,
+      path: keyPath,
+      lines,
+      state,
+      option,
+    });
   }
   state.seen.delete(object);
 };
@@ -200,6 +250,7 @@ const emitMember = (
     readonly path: string;
     readonly lines: string[];
     readonly state: EmitState;
+    readonly option?: RecipeOptionType | undefined;
   },
 ): void => {
   const { prefix, indent, path, lines, state } = context;
@@ -228,7 +279,10 @@ const emitMember = (
       lines.push(prefix);
       emitMapEntries(value, indent, lines, path, state);
     }
-  } else lines.push(`${prefix} ${emitScalar(value, path)}`);
+  } else {
+    const line = `${prefix} ${emitScalar(value, path)}`;
+    lines.push(context.option ? withOptionChoices(line, context.option, path) : line);
+  }
 };
 
 const emitArrayItems = (
@@ -286,7 +340,8 @@ export const emitLandofileYaml = (value: Record<string, unknown>, options?: Emit
   const sortKeys = options?.sortKeys ?? false;
   const state: EmitState = {
     sortKeys,
-    ordered: sortKeys ? orderedToolingInputs(value) : new Set(),
+    recipeOptionTypes: options?.recipeOptionTypes,
+    ordered: sortKeys ? orderedMaps(value) : new Set(),
     seen: new WeakSet(),
   };
   emitMapEntries(value, 0, lines, "", state);

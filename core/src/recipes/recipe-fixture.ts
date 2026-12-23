@@ -1,10 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { LANDOFILE_NAME } from "@lando/landofile/discovery";
+import { join } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
 import { mergeLandofiles, parseLandofile } from "@lando/sdk/landofile";
-import { RecipeId, RecipeOptionValue } from "@lando/sdk/schema";
+import { LandofileAuthoringFragmentNative, RecipeId, RecipeOptionValue } from "@lando/sdk/schema";
 import type { ConfigTranslatorShape } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import { BUNDLED_RECIPE_SOURCES } from "./builtin/source-catalog.ts";
@@ -106,39 +105,25 @@ const renderLandofile = Effect.fnUntraced(function* (request: RecipeFixtureReque
       ),
     );
   }
-  const output = prepared.outputs.find(({ destination }) => destination === LANDOFILE_NAME);
-  if (output === undefined) {
-    return yield* Effect.fail(
+  // A guide overlay is higher than all recipe layers, including the selected variants.
+  return yield* Schema.encodeEffect(LandofileAuthoringFragmentNative)(prepared.source).pipe(
+    Effect.flatMap(Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Unknown))),
+    mapFailures(() =>
       specError(
         request.specPath,
         "render",
-        `Recipe "${spec.recipe}" did not render ${LANDOFILE_NAME}.`,
+        "Expected a recipe mapping.",
         "Fix the bundled recipe output and retry `bun run codegen`.",
       ),
-    );
-  }
-  return new TextDecoder().decode(output.content);
+    ),
+  );
 });
 
 export const renderRecipeFixture = Effect.fn("RecipeFixture.render")(function* (
   request: RecipeFixtureRequest,
 ): Effect.fn.Return<string, RecipeFixtureError> {
   const spec = yield* parseSpec(request);
-  const baseText = yield* renderLandofile(request, spec);
-  const base = yield* parseLandofile({
-    file: join(dirname(request.specPath), LANDOFILE_NAME),
-    cwd: request.repositoryRoot,
-    content: baseText,
-  }).pipe(
-    mapFailures((error) =>
-      specError(
-        request.specPath,
-        "render",
-        `Rendered Landofile did not parse: ${error.message}`,
-        "Fix the bundled recipe output and retry `bun run codegen`.",
-      ),
-    ),
-  );
+  const base = yield* renderLandofile(request, spec);
   const merged = yield* Effect.try({
     try: () => mergeLandofiles([base, spec.overlay ?? {}]),
     catch: (cause) =>

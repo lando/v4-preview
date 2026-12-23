@@ -519,8 +519,8 @@ test("fails at the value path when the referenced service does not exist", () =>
       expression: "{{ services.nope.creds.user }}",
       path: ["services", "web", "environment", "DATABASE_URL"],
       filePath: `${root}/.lando.yml`,
+      missingValue: "services.nope.creds.user",
     });
-    expect(error.remediation).toContain("context values");
   }));
 
 test("fails when the referenced service publishes no credentials", () =>

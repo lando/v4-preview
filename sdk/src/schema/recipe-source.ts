@@ -91,11 +91,11 @@ export const RecipeConfigLayer = Schema.Struct({
   when: Schema.optionalKey(
     Schema.String.annotate({
       description:
-        "Options-only structural condition evaluated by the recipe compiler at compile time; omission means unconditional.",
+        "Whole boolean expression over recipe options, evaluated at Landofile load; omission means unconditional.",
     }),
   ).annotateKey({
     description:
-      "Options-only structural condition evaluated by the recipe compiler at compile time; omission means unconditional.",
+      "Whole boolean expression over recipe options, evaluated at Landofile load; omission means unconditional.",
   }),
   config,
 }).annotate({ identifier: "RecipeConfigLayer", description: "One ordered authored config contribution." });
@@ -125,9 +125,9 @@ export const RecipeSource = Schema.Struct({
     Schema.Array(
       Schema.Struct({
         when: Schema.String.annotate({
-          description: "Options-only structural condition evaluated by the recipe compiler at compile time.",
+          description: "Whole boolean expression over recipe options, evaluated at Landofile load.",
         }).annotateKey({
-          description: "Options-only structural condition evaluated by the recipe compiler at compile time.",
+          description: "Whole boolean expression over recipe options, evaluated at Landofile load.",
         }),
         config,
       }),

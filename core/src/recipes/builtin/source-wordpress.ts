@@ -60,6 +60,6 @@ export const wordpressCronSchedule = [
 ] as const;
 
 export const wordpressRedisVariant = {
-  when: "{{ options.redis }}",
+  when: "{{ recipe.redis }}",
   config: { services: { appserver: { depends_on: ["cache"] }, cache: { type: "redis" } } },
 } as const satisfies RecipeConfigLayer;

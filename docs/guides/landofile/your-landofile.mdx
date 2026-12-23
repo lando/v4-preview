@@ -231,7 +231,7 @@ layer, then run the command again to check the remaining configuration.
 
 Maps deep-merge and scalars use the later value. Collection rules come from each field's schema, not the properties of its entries. Included Landofiles follow the same rules.
 
-These are authored values: Lando merges before interpreting shorthand or adding defaults. A local `appMount: /site` replaces an inherited app-mount object, including its `excludes`. Changing `environment` or `labels` between a list and a map also replaces the earlier value. Use maps when you want individual keys to merge. Literal `false` under `healthcheck` or `readiness` discards that policy's inherited probe before later layers; disabled object spellings still participate in ordinary map merging. Disabling native health does not disable explicit or contributed readiness, while disabled readiness blocks fallback to native health.
+These are authored values: Lando merges before interpreting shorthand or adding defaults. A local `appMount: /site` replaces an inherited app-mount object, including its `excludes`. Across root layers such as `.lando.yml` and `.lando.local.yml`, a list or a change between list and map forms of `environment` or `labels` replaces the earlier value. Use maps in both layers to merge individual keys. Literal `false` under `healthcheck` or `readiness` discards that policy's inherited probe before later layers; disabled object spellings still participate in ordinary map merging. Disabling native health does not disable explicit or contributed readiness, while disabled readiness blocks fallback to native health.
 
 The same rule applies to tooling: `tooling.lint: echo local` or `tooling.lint: false` replaces an inherited task wholesale, including its `service`, `cmds`, and flags. Lando interprets those shorthands only after composing the layers. The bare string `disabled` is rejected; use `false` to disable a task.
 
@@ -288,6 +288,87 @@ lando app:config --format=json
 ```
 
 `services.web.routes` is now `[]`, not the inherited object route. `tooling.test.cmds` contains only `echo local-only`; neither base step remains. Event step lists replace the same way. To add a route rather than clear the list, set a distinct path such as `{hostname: web.example.test, pathPrefix: /api}`; the inherited root route stays, even if it was a shorthand string.
+
+## Switch images with a variant
+
+Use `variants:` to try a different image or add a service without editing your Landofile each time. Lando merges each entry's `config` when its `when` condition is true.
+
+For example, save this as `.lando.yml` to use the stable Nginx image by default and try the mainline image when you set `TRY_NGINX` to `1` in your shell:
+
+```yaml fixture="conditional-image/.lando.yml"
+name: conditional-image
+services:
+  web:
+    image: nginx:stable
+variants:
+  - when: "{{ boolean(default(env.TRY_NGINX, '0')) }}"
+    config:
+      services:
+        web:
+          image: nginx:mainline
+```
+
+From the app directory, check which image Lando would use before you start the app:
+
+```sh
+lando app:config get services.web.image --format=json
+```
+
+With `TRY_NGINX` unset or set to `0`, `result.value` is `nginx:stable`. Set it to `1` and run the same command again. You should see `nginx:mainline`.
+
+`when` takes `true`, `false`, or one expression that returns a boolean. It can read host environment variables and recorded recipe options. `and`, `or`, and `default` return one of the values you give them, so make each value true or false: write `and(recipe.worker, ne(recipe.database, "sqlite"))`, not `and(recipe.worker, recipe.database)`. Omit `when` to apply the entry every time.
+
+### Add a service with a recipe option
+
+If your `.lando.yml` already records `testing: false` under `recipe.options`, keep the `recipe:` block and add this top-level entry to run a browser service only when you need it:
+
+```yaml
+variants:
+  - when: "{{ recipe.testing }}"
+    config:
+      services:
+        browser:
+          image: selenium/standalone-chromium
+```
+
+Turn on the option and check that the service appears in the resolved config:
+
+```sh
+lando app:config set recipe.options.testing true
+lando app:config get services.browser.image --format=json
+```
+
+`result.value` should be `selenium/standalone-chromium`. Setting `testing` back to `false` leaves the browser out. If you add local settings for `browser` in `.lando.local.yml`, put them under the same condition there so they don't outlive the service.
+
+### Check which setting wins
+
+Lando applies settings in this order:
+
+1. The files you include.
+2. The file's own settings, such as `services.web.image`.
+3. Every matching variant in list order. A later match wins for the same scalar.
+4. Higher layers. For example, `.lando.local.yml` can override a variant in `.lando.yml`.
+
+Within one file, matching variants merge `environment`, `labels`, `build.args` and tooling environment entries by name, just like included fragments. If the file sets `A=1` and a variant sets `B=2`, you get both, whether you use lists or maps. Use `!override` to replace the whole value. The [root layer rules](#override-a-list-in-a-local-layer) still apply between files such as `.lando.yml` and `.lando.local.yml`.
+
+Keep `name`, `runtime`, `lando`, and `recipe` at the top level. Put another variant beside the first one, not inside `config`. To switch a separate file on or off, put [`when` on the include](./includes-and-lockfile.mdx#include-a-fragment-only-when-a-condition-holds) instead of putting `includes`, `include`, or `toolingIncludes` inside `config`.
+
+Lando skips `load()` and `import()` in a `config` that doesn't apply. [Lint](./config-lint.mdx) still checks its fields and where expressions appear.
+
+### Edit a variant from the CLI
+
+In the Nginx example, use index `0` to change only the trial image:
+
+```sh
+lando app:config set 'variants[0].config.services.web.image' nginx:mainline-alpine
+lando app:config get 'variants[0].config.services.web.image' --format=json
+```
+
+`get` reads the field from the Landofile layers, even inside `!override` or when the variant is off. Use the same selector with `unset` to remove the field. If `set` or `unset` refuses an edit under `!override`, edit the block in `.lando.yml` directly. Run `lando app:config describe 'variants[0].config'` to see which fields a variant accepts.
+
+Without an index, `set` and `unset` edit an existing top-level field in `.lando.yml` even if several variants define the service. If the field is missing and only variants in that file define the service, Lando looks for a `type`, an `image`, or a build that supplies the image. If exactly one variant defines the service, both commands edit it even when it's off and show the selector. If several do, use one of the selectors Lando lists.
+
+Check the warnings for variants that set the same field or replace or remove a parent with `!override` or `!reset`. If only a variant that adds settings holds the field, `unset` leaves the file alone and shows you which selector to use. For a list entry like `MODE=dev`, the warning points to the list.
 
 ## Replace or remove a value with `!override` and `!reset`
 
@@ -426,6 +507,22 @@ lando app:config describe 'services.web.environment["x.dotted"]'
 ```
 
 The first line says what the key takes, for example `` `services.web.port` takes an integer from 1 to 65535. ``, followed by its description and any default. Describing a mapping such as `services.web` also lists its keys. When `set` rejects a value, its remediation names the same accepted type.
+
+Under `recipe.options`, `set` takes the type from the option when the recipe ships with Lando. For any other recipe, it keeps the type of the value already in `.lando.yml`: `lando app:config set recipe.options.testing true` changes `false` to `true`, but it changes `"false"` to `"true"`. There, use `--type boolean` to turn text into a boolean or to create a new switch.
+
+### Check and edit remotes
+
+Run `lando app:remote:list --format=json` to see your effective remotes with credentials masked. The list reflects your includes, matching variants, local layers, and expression values. All remote commands that use these settings see the same remotes. Pull and push also use the effective `sync` settings.
+
+Lando selects a lone configured remote automatically. With several, name the one you want. If you omit the name or misspell it, `pull`, `push`, `app:remote:test`, `app:remote:setup`, and `app:remote:env:list` list the available names. A missing source plugin is a separate error: check the selected remote's `source` setting.
+
+Run `lando app:remote:env:list --remote=dev` to see the environments for the remote named `dev`. To pull from its `test` environment, run `lando pull dev@test` or `lando pull --remote=dev test`. Without `--remote`, a single name like `dev` selects a remote, not an environment. Pull can omit the environment only if the source reports one environment or marks exactly one as the default.
+
+Push can overwrite remote data. Always name the destination, for example `lando push dev@test`. Neither a default environment nor `--yes` chooses a destination for you. If the source reports no environments, check your access and the remote settings before retrying.
+
+`lando app:remote:add` and `lando app:remote:remove` edit only the top-level `remotes` in `.lando.yml`. They preserve unrelated comments and settings and warn about existing errors elsewhere. Values passed with `--set` stay text. If only a variant, include, or another layer defines the remote, Lando points you to that definition. It checks even inactive variants in files it reads, but doesn't read disabled includes.
+
+Removing the last entry removes an ordinary `remotes` key. If you used `remotes: !override` to hide inherited remotes, Lando refuses the edit instead. Edit that mapping directly and keep the tag to avoid bringing inherited remotes back.
 
 ### Change one entry in a list
 
@@ -595,7 +692,7 @@ lando app:config set services.web.readiness "{kind: http, url: http://localhost:
 lando app:config get services.web.readiness --format=json
 ```
 
-`--type yaml` parses one YAML 1.2 document. Inference without `--type` still reads your value as text first, so a field that accepts text keeps the text: the first command without `--type` would store the string `[:node-install-run, dev]`, not a list. [Write a structured value in any shell](../config/global-config.mdx#write-a-structured-value-in-any-shell) covers the quoting rules and the values Lando refuses.
+`--type yaml` parses one YAML 1.2 document. Without `--type`, Lando tries text first except for [existing recipe options](#set-unset-and-edit-from-the-cli). The first command without `--type` would store the string `[:node-install-run, dev]`, not a list. [Write a structured value in any shell](../config/global-config.mdx#write-a-structured-value-in-any-shell) covers the quoting rules and the values Lando refuses.
 
 Before saving, Lando validates the candidate file on its own and the effective stack with the candidate in place of `.lando.yml`. A problem the file already had elsewhere doesn't stop you from repairing one key; a write is rejected if it introduces a problem or leaves the written key, or anything under it, invalid. Lando still has to read every layer, so an unreadable file or malformed YAML in another layer stops the command. `edit` opens the file in `$VISUAL` or `$EDITOR`, or the one you pass with `--editor`; it can repair malformed YAML and saves your buffer byte for byte, template directives included.
 
@@ -663,6 +760,24 @@ lando info
 `app:config` prints the resolved Landofile. `info` prints URLs and connection details.
 
 <Guide>
+  <Scenario id="conditional-image" render>
+    <Step name="inspect-the-image">
+      <UseFixture name="conditional-image" />
+      <Run command="lando app:config get services.web.image --format=json" />
+      <Verify command="lando app:config get services.web.image --format=json" expect={{ stdout: { regex: "\"value\":\\s*\"nginx:stable\"" } }} />
+    </Step>
+    <Hidden reason="Check the trial image before changing it.">
+      <Step name="verify-trial-image">
+        <Verify command="lando app:config get services.web.image --format=json" env={{ TRY_NGINX: "1" }} expect={{ stdout: { regex: "\"value\":\\s*\"nginx:mainline\"" } }} />
+      </Step>
+    </Hidden>
+    <Step name="change-only-the-trial-image">
+      <Run command="lando app:config set 'variants[0].config.services.web.image' nginx:mainline-alpine" />
+      <Run command="lando app:config get 'variants[0].config.services.web.image' --format=json" />
+      <Verify command="lando app:config get 'variants[0].config.services.web.image' --format=json" expect={{ stdout: { regex: "nginx:mainline-alpine" } }} />
+    </Step>
+    <Step name="cleanup-conditional-image"><Cleanup /></Step>
+  </Scenario>
   <Scenario id="explicit-primary-in-either-order" render={false} reason="Regression for #2957: only the explicit primary appears as primary in info regardless of declaration order.">
     <Step name="inspect-elected-primary">
       <Run runtime="library" displayCode="lando info --format=json" code={`{
@@ -1514,6 +1629,16 @@ expect(yield* Effect.promise(() => Bun.file(base).text())).toBe(content);
     </Hidden>
     <Step name="cleanup-list-entries">
       <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="recipe-option-edits" render={false} reason="Setting an option preserves its generated choices and those of neighboring options">
+    <Step name="edit-options-with-choices">
+      <Run command="lando init . --recipe drupal --name=edit-options --yes" />
+      <Run command="lando app:config:set recipe.options.testing true" />
+      <Run command="lando app:config:set recipe.options.webserver nginx --type string" />
+      <Verify file=".lando.yml" expect={{ regex: "testing: true # true or false\\n" }} />
+      <Verify file=".lando.yml" expect={{ regex: "webserver: nginx # apache or nginx\\n" }} />
+      <Verify file=".lando.yml" expect={{ regex: "cron: false # true or false\\n" }} />
     </Step>
   </Scenario>
   <Scenario id="flow-list-edits" render={false} reason="Flow list edits preserve unrelated bytes and expand mapping items under the original key">

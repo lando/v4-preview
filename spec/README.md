@@ -184,6 +184,7 @@ If you are looking for a public surface or policy:
 | Landofile discovery and file forms | 07 | §7.1 |
 | Host-owned SDK and Effect modules for author code | 07 | §7.1.1 |
 | Six-layer Landofile merge, endpoint alias and filter-kind identities, form and kind replacement, empty-list clearing, and effective-only route listener derivation | 07 | §7.2 |
+| Conditional Landofile `variants`, recipe and environment switches, merge order, indexed edits and inspection | 07 + 08 | §7.2 + §8.2.1 |
 | Private overrides: per-user Git excludes, setup and uninstall ownership, start, lint and doctor warnings | 06 + 07 + 11 | §6.15 + §7.2 + §7.8 + §10.8 + §10.9 |
 | Compilation carrier and evaluation stages | 07 | §7.2.1 |
 | External file loading, expressions, and templates | 07 | §7.3 |
@@ -227,10 +228,11 @@ If you are looking for a public surface or policy:
 | Strict load failures versus per-task normalization errors, unavailable tasks, and `LANDO_TOOLING_INVALID` | 07 + 08 + 12 | §7.8 + §8.2.1 + §8.5 + §8.7 + §12.2 |
 | Shared CLI cancellation tag, signal status, and cleanup failure preservation | 08 | §8.4.1 |
 | `ToolingEngine` and compilation pipeline | 08 | §8.6 + §8.7 |
-| Recipe manifests, prompts, actions, catalog, and errors | 08 | §8.8 |
-| Recipe messages and the removal of recipe-run actions | 08 | §8.8.8 |
-| Bundled recipe stacks, tasks, and web server defaults, including `wp-config` and the `bedrock` settings split | 08 | §8.8.10 |
-| Single preparation, immutable pre-publication review, and unattended init paths | 08 | §8.8.7 + §8.8.9 |
+| Recipe catalog, sources, prompts, compilation, and diagnostics | 08 | §8.8 + §8.8.3 + §8.8.6 + §8.8.14 + §8.8.15 |
+| Live recipe options, ordered overlays, fresh-init equivalence, and Lando 3 translation (static when new, live over an init app) | 07 + 08 + 13 + 14 | §7.2 + §7.4.1 + §8.8.3 + §8.8.10 + §13.1 + §15.C |
+| One-time recipe files and messages | 08 | §8.8.2 + §8.8.8 |
+| Bundled recipe stacks, tasks, web servers, and cron switching, including WordPress and Bedrock | 08 | §8.8.10 |
+| Generated Landofiles, candidate validation, immutable review, and unattended init | 08 | §8.8.7 + §8.8.9 |
 | Init sources, source auth, and hoster init | 08 | §8.8.13 |
 | Nested-mount extension recipes and site sync (`drupal-contrib`, `wordpress-plugin`) | 08 | §8.8.10 + §8.8.17 + §8.8.18 |
 | Drupal version table, per-major Drush and PHP policy, and recipe option parity | 08 | §8.8.16 |
@@ -283,6 +285,7 @@ If you are looking for a public surface or policy:
 | Host-proxy worker reuse, contract recreation, and selected restart and rebuild | 11 | §10.10.1 + §12.4 |
 | `DataMover`, `prepareServiceTransfer`, endpoints, typed provider volume archives, role-aware host-file diagnostics, owner-keyed snapshot sidecars, handle-only mutations, and orphan GC | 11 | §10.11 |
 | Remote source and dataset contracts | 11 | §10.12 |
+| Effective remote selection, retained sync snapshots and ownership of variant and included remotes | 07 + 09 + 11 | §7.2 + §16.3 + §10.12 |
 | Code sync, post-processing, remote setup, and vendor tools | 11 | §10.12.1 + §10.12.4 |
 | Service tunnels, tethered sessions, and environment operations | 11 | §10.12.5 + §10.12.6 |
 | Config datasets (private file pull, unreadable keys, explicit push keys) | 11 | §10.12.7 |

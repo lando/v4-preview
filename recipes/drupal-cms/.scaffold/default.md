@@ -68,7 +68,7 @@ writes to the Windows bind mount faster.
 
 ## Choose stack options
 
-`--yes` uses PHP 8.4, Apache, MariaDB 11.4, Composer 2, and webroot `web`. Pass `--answer=webroot=docroot` to use `docroot/` instead. A new scaffold needs one directory name. Pass `--answer=testing=true` to set up PHPUnit and Chrome when scaffolding a new site. To use PHP 8.6, pass `--answer=php=8.6`.
+`--yes` uses PHP 8.4, Apache, MariaDB 11.4, Composer 2, and webroot `web`. Pass `--answer=webroot=docroot` to use `docroot/` instead. A new scaffold needs one directory name. Pass `--answer=testing=true` to set up PHPUnit and Chrome. After init, change an answer under `recipe.options` in `.lando.yml` and run `lando restart`. See [Change recipe options after init](https://lando.github.io/v4-preview/guides/recipes/recipe-options/). To use PHP 8.6, pass `--answer=php=8.6`.
 
 Lando's stock PHP baseline (`10-lando-baseline.ini`) sets a 512M memory limit for Drush and web requests and accepts 100 MB uploads. Set them under `ini:` on `appserver`, for example `lando app:config:set services.appserver.ini.memory_limit 1G`, then run `lando restart`.
 
@@ -83,7 +83,7 @@ Run that optional command from the parent directory, then `cd my-drupal-cms-app`
 
 To remove containers and networks but keep named data volumes, run `lando destroy --keep-data`. Without `--keep-data`, Lando deletes those volumes, including any databases stored there. See [Keep data across stop, restart, and destroy](https://lando.github.io/v4-preview/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
 
-Pass `--answer=cron=true` at init to run project-local Drush cron hourly as `www-data`. Scheduled cron is off by default. After installing Drupal CMS, `lando schedule:run drupal-cron` runs the job once. Successful hourly runs keep Drupal's last cron timestamp within the default three-hour Automated Cron interval.
+To run project-local Drush cron hourly as `www-data`, pass `--answer=cron=true` at init, or set `recipe.options.cron` to `true` in `.lando.yml` and run `lando restart`. Scheduled cron is off by default. After installing Drupal CMS, `lando schedule:run drupal-cron` runs the job once. Successful hourly runs keep Drupal's last cron timestamp within the default three-hour Automated Cron interval.
 
 For day-to-day tooling and database hosts, see [Run the Drupal CMS recipe](https://lando.github.io/v4-preview/guides/recipes/drupal-cms-workflow/).
 

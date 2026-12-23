@@ -10,7 +10,7 @@ export const databaseUrl = (scheme: string) =>
 export const postgresUrl = databaseUrl("postgresql");
 
 export const nodeOption = {
-  type: { kind: "enum", values: ["lts", "22"] },
+  type: { kind: "enum", values: ["lts", "22", "24", "26"] },
   default: "lts",
   prompt: { message: "Node version" },
 } as const satisfies RecipeSourceOption;
@@ -29,7 +29,7 @@ export const nodeWebService = (port: number, environment: Readonly<Record<string
 });
 
 export const optionalWebDatabase = {
-  when: '{{ ne(options.database, "none") }}',
+  when: '{{ ne(recipe.database, "none") }}',
   config: {
     services: {
       web: { depends_on: ["database"] },

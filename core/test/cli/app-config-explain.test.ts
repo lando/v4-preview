@@ -71,6 +71,13 @@ const landofile = (parts: LandofileParts = {}): string => {
     "  database:",
     '    type: "{{ recipe.database }}"',
     parts.extra ?? "",
+    "variants:",
+    '  - when: "{{ ne(recipe.composer, false) }}"',
+    "    config:",
+    "      tooling:",
+    "        composer:",
+    `          service: ${service}`,
+    "          cmds: [composer]",
   ]
     .filter((line) => line.length > 0)
     .join("\n")
@@ -127,6 +134,10 @@ describe("appConfigExplain", () => {
       ]);
       expect(optionNamed(result, "database").references.map((site) => site.path)).toEqual([
         "services.database.type",
+      ]);
+      expect(optionNamed(result, "composer").references.map((site) => site.path)).toEqual([
+        "services.appserver.composer",
+        "variants[0].when",
       ]);
       expect(result.options.every((option) => option.takenOver.length === 0)).toBe(true);
     });

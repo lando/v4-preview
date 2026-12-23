@@ -87,6 +87,10 @@ A Lando 3 `recipe:` with its `config:` map becomes the matching bundled Lando 4 
 
 `config` keys the Lando 4 recipe has no option for are reported as `dropped`, once each, with a remediation telling you where to set the value by hand. Values the option does not accept, such as a PHP version the recipe no longer ships or a `webroot` with spaces, stop the conversion with a `ConfigTranslateError` that names the accepted shape.
 
+Composer version settings follow the choices available in Lando 4. `composer_version: 2-latest` becomes `"2"`. A supported exact pin stays pinned; a pin Lando 4 can't use, such as `2.0.7` or the `2.2` line, becomes `"2"` with a `needs-review` diagnostic. Check that diagnostic before starting the app. Composer 1 produces `unsupported` and blocks `--write`.
+
+Conversion uses `recipe.options.composer` when the recipe offers it, and the PHP service's `composer.version` otherwise. If the PHP service already uses the selected version by default, no override is needed. An explicit `composer_version` on `services.appserver` takes precedence over the recipe setting.
+
 Relative Lando 3 webroots carry over unchanged: `webroot: web` stays `web`. Lando 4 resolves that path against the service's app mount, `/app` unless an authored `appMount` path such as `appMount: /site` moves it, when planning the service. Omit `webroot` or use `.` for the app root. Absolute container paths remain available for a specific layout; relative paths that escape the app mount are rejected during planning.
 
 For Tomcat, conversion sets Lando 4 `webroot` to `<webroot>/webapps/ROOT` (`webapps/ROOT` when Lando 3 used the default), matching the path Lando 3 served at `/`. It reports that other webapps or WAR files under `webapps/` are not deployed.
@@ -362,7 +366,11 @@ lando app:config:translate --from lando3 --file .lando.local.yml --write
 
 `--file <layer>` writes only that layer. The lower layers are read as v4 context. Lando refuses, before writing anything, when doing the job right would need edits to a layer you did not select. The most common case is a `.lando.yml` that is still Lando 3: the error tells you to convert it first or run the full conversion without `--file`.
 
-This is the fix for a shared repo where `.lando.yml` was converted upstream and only your `.lando.local.yml` is still Lando 3.
+Use this when `.lando.yml` was converted upstream and only your `.lando.local.yml` is still Lando 3. Changing a recipe option writes the change to the selected layer without removing services or tooling you added to the converted files. A layer can set just `recipe.options`; it doesn't need to repeat the recipe identity from a lower file.
+
+An explicit service value still takes precedence over a recipe option. If Lando reports that a value no longer follows the option, remove the override to use the recipe setting. Review the preview before writing, especially if the layer switches recipes, the bundled recipe definition has changed, or a retained Composer pin isn't supported by the new PHP version.
+
+After writing, run `lando app:config:lint` to check the combined Landofile.
 
 ## Load before you convert
 

@@ -1,4 +1,4 @@
-import { isYamlPlainSafe, quoteYamlScalar, yamlMappingKeyText } from "@lando/sdk/yaml";
+import { doubleQuoteYamlScalar, isYamlPlainSafe, yamlMappingKeyText } from "@lando/sdk/yaml";
 import { HTTPS_UPGRADE_PORT_ACTION, type HttpsUpgradePort } from "./https-upgrade.ts";
 
 type YamlValue = string | number | boolean | null | HttpsUpgradePort | readonly YamlValue[] | YamlMapping;
@@ -6,7 +6,8 @@ type YamlMapping = { readonly [key: string]: YamlValue };
 
 // Go templates run before YAML parsing, even in comments. The Unicode escape
 // hides the opening delimiter from Go, but only double quotes decode it.
-const quoteTemplateText = (value: string): string => quoteYamlScalar(value).replaceAll("{{", "{\\u007b");
+const quoteTemplateText = (value: string): string =>
+  doubleQuoteYamlScalar(value).replaceAll("{{", "{\\u007b");
 
 // The route-file comment is JSON, not YAML.
 export const quoteRouteFileAppId = quoteTemplateText;
@@ -19,7 +20,7 @@ const emit = (value: YamlValue, indent: string): { readonly text: string; readon
           ? quoteTemplateText(value)
           : isYamlPlainSafe(value)
             ? value
-            : quoteYamlScalar(value),
+            : doubleQuoteYamlScalar(value),
       };
     case "boolean":
     case "number":

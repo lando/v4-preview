@@ -55,11 +55,10 @@ export const encodeTranslateOutputs = Effect.fnUntraced(function* (
     const mapping = yield* Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Unknown))(
       native,
     ).pipe(mapFailures(invalidPrefix));
-    yield* decodeLandofileAuthoringLayer(entry.layer, mapping).pipe(mapFailures(invalidPrefix));
-    merged = mergeLandofiles([merged, mapping]);
-    yield* Schema.decodeUnknownEffect(LandofileAuthoringFragment)(merged, {
-      onExcessProperty: "error",
-    }).pipe(mapFailures(invalidPrefix));
+    const layer = yield* decodeLandofileAuthoringLayer(entry.layer, mapping, merged).pipe(
+      mapFailures(invalidPrefix),
+    );
+    merged = mergeLandofiles([merged, layer]);
   }
   yield* Schema.decodeUnknownEffect(LandofileAuthoringShape)(merged, { onExcessProperty: "error" }).pipe(
     mapFailures(

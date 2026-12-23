@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { createStandaloneRedactor } from "@lando/redaction/service";
-import { fullRecipeMigratability, renderRecipeSnapshot } from "@lando/sdk/recipes";
+import { fullRecipeMigratability, renderRecipeSnapshot, selectRecipeVariants } from "@lando/sdk/recipes";
 import type { RecipeDecomposeInput } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
 import { createProjectTool } from "../../src/recipes/builtin/source-php.ts";
-import { bundledRecipe, recompiledBundledDigest } from "../_support/bundled-recipe.ts";
+import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
 
 const {
   decomposer: wordpressDecomposer,
@@ -53,7 +53,7 @@ describe("wordpress decomposition", () => {
     const result = Effect.runSync(decomposer.decompose({ ...validInput, options }));
     // Then
     const provenance = { id: "wordpress", version: "0.1.0", producer: wordpressProducer, options };
-    expect<unknown>(result).toEqual({
+    expect<unknown>({ ...result, fragment: selectedFragment(result.fragment) }).toEqual({
       provenance,
       fragment: {
         runtime: 4,
@@ -123,13 +123,24 @@ describe("wordpress decomposition", () => {
     });
   });
 
-  test("defines DISABLE_WP_CRON in wp-config.php only when scheduled cron runs", () => {
+  test("switches page-load cron through the appserver environment without replacing wp-config", () => {
     const wpConfig = (cron: boolean) =>
-      Result.getOrThrow(renderRecipeSnapshot(wordpressSnapshot, { php: "8.4", redis: false, cron })) as {
-        readonly tooling: { readonly "wp-config": { readonly cmd: string } };
-      };
-    expect(wpConfig(true).tooling["wp-config"].cmd).toContain("define( 'DISABLE_WP_CRON', true );");
-    expect(wpConfig(false).tooling["wp-config"].cmd).not.toContain("DISABLE_WP_CRON");
+      Result.getOrThrow(
+        selectRecipeVariants(
+          Result.getOrThrow(renderRecipeSnapshot(wordpressSnapshot, { php: "8.4", redis: false, cron })),
+          { cron, redis: false },
+        ),
+      );
+    const off = wpConfig(false);
+    const on = wpConfig(true);
+    expect(on.tooling).toEqual(off.tooling);
+    expect(off.tooling).toMatchObject({
+      "wp-config": {
+        cmd: expect.stringContaining("define( 'DISABLE_WP_CRON', (bool) getenv( 'DISABLE_WP_CRON' ) );"),
+      },
+    });
+    expect(on.services).toMatchObject({ appserver: { environment: { DISABLE_WP_CRON: "true" } } });
+    expect(off.services).not.toHaveProperty("appserver.environment.DISABLE_WP_CRON");
   });
 
   test.each([

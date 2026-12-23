@@ -39,7 +39,7 @@ const conditionAllowed = (name: Name, path: string, description: string): boolea
   if (path === "recipe.variants.[].when")
     return /options.only/iu.test(description) && /compile time|recipe compiler/iu.test(description);
   return (
-    /^(?:(?:includes|include)\.\[\]|toolingIncludes\.\*)\.when$/u.test(path) &&
+    /^(?:(?:includes|include|variants)\.\[\]|toolingIncludes\.\*)\.when$/u.test(path) &&
     /load time/iu.test(description) &&
     /\brecipe\b/u.test(description) &&
     /\benv\b/u.test(description)
@@ -141,7 +141,9 @@ const inspectEditor = (name: Name, root: Node, findings: Set<Finding>): Readonly
         !conditionAllowed(name, joined, branches.map((branch) => branch.description).join(" "))
       )
         add(fieldPath, "condition");
-      visit(field, eventName ? [...path, "*"] : fieldPath);
+      // A variant config repeats the root fields and their naming policies.
+      if (name === "LandofileShape" && joined === "variants.[].config") visit(field, []);
+      else visit(field, eventName ? [...path, "*"] : fieldPath);
     }
     for (const child of linked(node)) visit(child, path);
     for (const child of Array.isArray(node.items) ? nodes(node.items) : [node.items])

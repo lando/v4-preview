@@ -5,6 +5,6 @@ version: 1.0.0
 config:
   runtime: 4
 variants:
-  - when: env.CI
+  - when: "{{ env.CI }}"
     config:
       runtime: 4

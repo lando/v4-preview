@@ -61,8 +61,8 @@ const lifecycleStepFields = (
 
 export interface EventLoweringInput {
   readonly services: unknown;
-  /** The first legacy claim, even if the service could not be converted. */
-  readonly legacyPrimary: string | undefined;
+  /** The first legacy claim, or the established primary of a non-recipe app. */
+  readonly primary: string | undefined;
   /** Services a recipe contributes; Lando 3 put them ahead of authored services. */
   readonly recipeServices: ReadonlyArray<string>;
   /** Tasks converted from this document. */
@@ -71,8 +71,8 @@ export interface EventLoweringInput {
   readonly inheritedTools: ReadonlySet<string>;
 }
 
-const defaultEventService = ({ services, legacyPrimary, recipeServices }: EventLoweringInput): string => {
-  if (legacyPrimary !== undefined) return legacyPrimary;
+const defaultEventService = ({ services, primary, recipeServices }: EventLoweringInput): string => {
+  if (primary !== undefined) return primary;
   const authored = hasPlainObjectPrototype(services)
     ? Object.entries(services).filter((entry): entry is [string, Record<string, unknown>] =>
         hasPlainObjectPrototype(entry[1]),
@@ -93,7 +93,12 @@ const commandText = (value: unknown, path: ReadonlyArray<string | number>, repor
     report,
   );
 
-export const lowerEvents = (value: unknown, input: EventLoweringInput, report: Report): V4Wire => {
+export const lowerEvents = (
+  value: unknown,
+  input: EventLoweringInput,
+  report: Report,
+  reportUnbracketed: Report,
+): V4Wire => {
   const events: Record<string, unknown> = {};
   if (!hasPlainObjectPrototype(value)) return events;
   const appDefault = defaultEventService(input);
@@ -104,7 +109,7 @@ export const lowerEvents = (value: unknown, input: EventLoweringInput, report: R
     const bracketed =
       !lifecycle && tool !== undefined && (input.tasks.has(tool) || input.inheritedTools.has(tool));
     if (!lifecycle && !bracketed) {
-      report(
+      reportUnbracketed(
         "dropped",
         path,
         `${event} is not a Lando 4 lifecycle event and brackets no tooling task in this app, so Lando 4 would reject it.`,

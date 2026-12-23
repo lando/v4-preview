@@ -1,3 +1,4 @@
+import { isLandofileOverride } from "@lando/sdk/landofile";
 import { type ConfigSelectorSegment, type ValidationIssuePath, parseConfigSelector } from "@lando/sdk/schema";
 import { Predicate } from "effect";
 
@@ -42,6 +43,7 @@ export const resolveSelector = (root: unknown, selector: string): SelectorResolu
   const selected: SelectedEntry[] = [];
   let cursor = root;
   for (const segment of parsed) {
+    if (isLandofileOverride(cursor)) cursor = cursor.value;
     let resolved: string | number;
     if (segment._tag === "Match") {
       const indexes = matchingEntries(cursor, segment.field, segment.value);
@@ -88,6 +90,7 @@ const resolvedSegment = (
 };
 
 const childAt = (container: unknown, segment: string | number): unknown => {
+  if (isLandofileOverride(container)) return childAt(container.value, segment);
   if (Array.isArray(container)) return typeof segment === "number" ? container[segment] : undefined;
   return typeof segment === "string" && Predicate.isObject(container) && Object.hasOwn(container, segment)
     ? container[segment]
