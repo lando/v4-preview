@@ -74,6 +74,7 @@ import { Cause, type Context, Effect, Exit, Layer, Schema, Stream } from "effect
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import { removeFixtureRoot } from "../../../scripts/test-fixture-cleanup.ts";
 import { buildBugReport, renderPlainBugReport } from "../../src/cli/bug-report.ts";
 import { BUILT_IN_COMMAND_META_BY_ID } from "../../src/cli/built-in-command-meta.ts";
 import { validateUnknownCliFlags } from "../../src/cli/command-input.ts";
@@ -4248,7 +4249,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("compile
   });
   afterAll(async () => {
     await rm(helperDir, { recursive: true, force: true });
-    await rm(root, { recursive: true, force: true });
+    await removeFixtureRoot(root);
   });
   test("matches source setup failure output and points shellenv at the compiled binary", async () => {
     const binaryPath = join(root, "bin", "lando");

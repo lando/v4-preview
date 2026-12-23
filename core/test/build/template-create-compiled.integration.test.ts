@@ -20,6 +20,7 @@ import { BATCH_JOURNAL_KEY } from "@lando/managed-file/batch-journal";
 import { managedStateDirForRoot } from "@lando/managed-file/publish";
 import { sha256Hex } from "@lando/sdk/digest";
 import { appIdentityKey } from "@lando/sdk/schema";
+import { removeFixtureRoot } from "../../../scripts/test-fixture-cleanup.ts";
 import { runCaptured } from "./fixtures/host-execution-process.ts";
 import { runPrompt } from "./fixtures/opentui-prompt.ts";
 
@@ -72,7 +73,7 @@ ${text}`,
     },
     run: (exit: number, command: string, ...args: string[]) => run(exit, command, "./starter", ...args),
     runFor: run,
-    [Symbol.asyncDispose]: () => rm(root, { recursive: true, force: true }),
+    [Symbol.asyncDispose]: () => removeFixtureRoot(root),
   };
 }
 

@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
-import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeFixtureRoot } from "../../../scripts/test-fixture-cleanup.ts";
 import { readPerformanceProcess } from "../../../scripts/workflow-performance-processes.ts";
 import { childEnv } from "../../src/cli/commands/bun-self-runner.ts";
 
@@ -47,6 +48,6 @@ test("stops a private namespace holder while retaining a missing-service failure
     input.end();
     await helper.exited;
     output.releaseLock();
-    await rm(root, { recursive: true, force: true });
+    await removeFixtureRoot(root);
   }
 });
