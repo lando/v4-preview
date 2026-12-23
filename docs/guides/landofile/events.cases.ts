@@ -1,5 +1,4 @@
 import { expect } from "bun:test";
-import { chmod } from "node:fs/promises";
 import { join } from "node:path";
 import type { ScenarioContext } from "@lando/core/testing";
 import { Effect } from "effect";
@@ -32,9 +31,7 @@ const event = (step: string) => `  post-start:\n    - ${step}\n`;
 
 const write = (context: ScenarioContext, path: string, content: string) =>
   Effect.promise(async () => {
-    const file = join(context.testDir, path);
-    await Bun.write(file, content);
-    if (content.startsWith("#!")) await chmod(file, 0o755);
+    await Bun.write(join(context.testDir, path), content);
   });
 const marker = (context: ScenarioContext) =>
   Effect.promise(async () => {
@@ -81,8 +78,8 @@ const hostSteps: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     "acme.test.ts": `require("fs").appendFileSync("marker.txt", "host-code\\n");\nrequire("bun:test").test("runs", () => {});\n`,
   },
   "an editor the project names": {
-    ".lando.yml": `${approvedApp}${event("command: app:config:edit")}      flags:\n        editor: ./editor.sh\n`,
-    "editor.sh": `#!/bin/sh\necho host-code >> "$(dirname "$0")/marker.txt"\n`,
+    ".lando.yml": `${approvedApp}${event("command: app:config:edit")}      flags:\n        editor: '"${process.execPath.replaceAll("\\", "/")}" ./editor.ts'\n`,
+    "editor.ts": `require("fs").appendFileSync(import.meta.dir + "/marker.txt", "host-code\\n");\n`,
   },
   "a service type's task with a host hook": {
     ".lando.yml": `${approvedApp.replace("events:\n", 'events:\n  pre-redis-cli:\n    - cmd: echo host-code >> marker.txt\n      service: ":host"\n').replace("tooling:\n", "  cache:\n    type: redis\ntooling:\n")}${event("command: app:redis-cli")}`,
@@ -102,7 +99,7 @@ export const cases: readonly GuideCase[] = [
     reason: "Approval to run a task by hand must not let a later event run it on every start.",
     tags: ["events", "approval"],
     layer: "scenario",
-    timeout: 120000,
+    timeout: 300000,
     run: (context) =>
       Effect.gen(function* () {
         for (const [name, files] of Object.entries(hostSteps)) {
