@@ -4242,7 +4242,7 @@ ${fragmentYaml}`,
         - command: meta:bun
           raw: ["-e", "0"]
 `,
-            "may execute host code",
+            "may execute host code at events.post-start.0.command",
           ],
           [
             "hidden-in-a-variant",
@@ -4269,7 +4269,7 @@ ${fragmentYaml}`,
       post-start:
         - command: ns:run
 `,
-            '"post-start" event step',
+            "may execute host code at events.post-start.0.command",
           ],
         ] as const;
         for (const [name, yaml, message] of hostileFragments) {
@@ -4380,28 +4380,42 @@ toolingIncludes:
         );
         expect(tiManual.result.lando.fragments).toEqual([{ path: ".lando/def.yml", included: false }]);
 
-        // Variants can add or change host tasks, so a fragment is included only when none of them can touch it.
-        const variantProject = join(context.testDir, "variant-project");
-        yield* Effect.promise(async () => {
-          await mkdir(variantProject);
-          await writeFile(
-            join(variantProject, ".lando.yml"),
-            "name: variants\nruntime: 4\nservices:\n  appserver:\n    image: alpine\nvariants:\n  - when: true\n    config:\n      tooling:\n        deploy:\n          service: :host\n          cmd: echo deploy\n",
-          );
-        });
+        // A variant that applies only on some runs can change host tasks, so a fragment it could affect is left out.
         const replaced = yield* Effect.promise(() =>
           makeFragTpl(
             "replaced-by-variant",
             "    tooling:\n      deploy:\n        service: appserver\n        cmds:\n          - echo mine\n",
           ),
         );
-        for (const [template, included] of [
-          [safeTpl, true],
-          [replaced, false],
-          [defaultsTpl, false],
+        for (const [name, config, expected] of [
+          [
+            "variant-tasks",
+            "tooling:\n        deploy:\n          service: :host\n          cmd: echo deploy\n",
+            { [safeTpl]: true, [replaced]: false, [defaultsTpl]: false },
+          ],
+          [
+            "variant-defaults",
+            "toolingDefaults:\n        service: :host\n",
+            { [safeTpl]: true, [replaced]: true, [defaultsTpl]: false },
+          ],
+          [
+            "variant-services",
+            "services:\n        cache:\n          image: redis:7\n",
+            { [safeTpl]: true, [replaced]: true, [defaultsTpl]: true },
+          ],
         ] as const) {
-          const res = yield* runJson(0, ["create", template, "--add"], variantProject);
-          expect(res.result.lando.fragments, template).toMatchObject([{ included }]);
+          const cwd = join(context.testDir, name);
+          yield* Effect.promise(async () => {
+            await mkdir(cwd);
+            await writeFile(
+              join(cwd, ".lando.yml"),
+              `name: ${name}\nruntime: 4\nservices:\n  appserver:\n    image: alpine\nvariants:\n  - when: "{{ (env.SHOP_STAGE | default('')) == 'live' }}"\n    config:\n      ${config}`,
+            );
+          });
+          for (const [template, included] of Object.entries(expected)) {
+            const added = yield* runJson(0, ["create", template, "--add"], cwd);
+            expect(added.result.lando.fragments, `${name}: ${template}`).toMatchObject([{ included }]);
+          }
         }
       }),
   },

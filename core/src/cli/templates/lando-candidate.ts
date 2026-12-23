@@ -108,24 +108,7 @@ const hasUnresolvedToolingIncludes = (value: unknown): boolean =>
   ((isPlainRecord(value.toolingIncludes) && Object.keys(value.toolingIncludes).length > 0) ||
     (Array.isArray(value.includes) && value.includes.length > 0));
 
-/** The tasks the project's variants declare, or undefined when no variant touches tooling or events. */
-const variantTaskNames = ({
-  variants,
-}: Readonly<Record<string, unknown>>): ReadonlySet<string> | undefined => {
-  if (variants === undefined) return undefined;
-  const configs = (Array.isArray(variants) ? variants : [variants]).map((variant) =>
-    isPlainRecord(variant) && isPlainRecord(variant.config) ? variant.config : undefined,
-  );
-  const touched = configs.filter(
-    (config) =>
-      config === undefined ||
-      ["tooling", "toolingDefaults", "events"].some((key) => Object.hasOwn(config, key)),
-  );
-  if (touched.length === 0) return undefined;
-  return new Set(
-    touched.flatMap((config) => (isPlainRecord(config?.tooling) ? Object.keys(config.tooling) : [])),
-  );
-};
+const HOST_CODE_KEYS = ["tooling", "toolingDefaults", "events"];
 
 /**
  * Compose the project's pre-run declarative YAML layers in `--add` mode.
@@ -168,16 +151,16 @@ export const composeAddLandoBefore = Effect.fn("Template.composeAddLandoBefore")
 
   if (Result.isFailure(composed)) return { status: "failed" as const, hasGap: true };
   const document = composed.success;
-  // Composition leaves variants unmerged, so host code they add or change stays out of sight.
-  const variantTasks = variantTaskNames(document.value);
+  // Composition merges only the variants that apply without an environment, so another run may add more.
+  const { skippedTooling = [], skippedVariantKeys = [] } = document.provenance;
   return {
     status: "composed" as const,
     document,
-    variantTasks: variantTasks ?? new Set<string>(),
+    variantTasks: new Set(skippedTooling),
     hasGap:
       hasOpaqueLayer ||
       skippedNonLocal ||
-      variantTasks !== undefined ||
+      skippedVariantKeys.some((key) => HOST_CODE_KEYS.includes(key)) ||
       hasUnresolvedToolingIncludes(document.value),
   };
 });

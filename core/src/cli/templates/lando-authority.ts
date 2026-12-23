@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { installedPluginCommands } from "@lando/engine/plugins/contribution-graph";
 import { bindStaysInProject } from "@lando/engine/project-approval/exposure-facts";
 import { type HostCodeGrant, projectHostCodeGrants } from "@lando/engine/project-approval/host-code";
 import { bunShellScriptPaths } from "@lando/landofile/bun-sh-discovery";
@@ -27,17 +28,14 @@ export const refuseAuthority = (
   remediation = "Remove the host-facing declaration or use a plugin for host work.",
 ) => new TemplatePolicyError({ message, remediation });
 
-const describeLandoExposures = (exposures: readonly ProjectHostItem[]) => [
-  ...new Set(
-    exposures.map(({ kind, path }) => {
-      // Named service and sandbox entries are authored keys.
-      const authoredKey =
-        path[0] === "services" ? 1 : path[0] === "agent" && path[1] === "sandboxes" ? 2 : -1;
-      const location = path.map((segment, index) => (index === authoredKey ? "<redacted>" : segment));
-      return `${kind}: ${location.join(".")}`;
-    }),
-  ),
-];
+const itemLocation = ({ path }: ProjectHostItem) => {
+  // Named service and sandbox entries are authored keys.
+  const authoredKey = path[0] === "services" ? 1 : path[0] === "agent" && path[1] === "sandboxes" ? 2 : -1;
+  return path.map((segment, index) => (index === authoredKey ? "<redacted>" : segment)).join(".");
+};
+
+const isHostCode = ({ kind }: ProjectHostItem) =>
+  kind.endsWith("-command") || kind === "tooling-var" || kind === "unavailable-authority";
 
 /** Refuse host access, except a mount from inside the project, which containers already see. */
 const refuseHostAccess = Effect.fnUntraced(function* (
@@ -51,16 +49,13 @@ const refuseHostAccess = Effect.fnUntraced(function* (
       : Effect.succeed(true),
   );
   if (refused.length === 0) return;
-  if (
-    refused.some(
-      ({ kind }) => kind.endsWith("-command") || kind === "tooling-var" || kind === "unavailable-authority",
-    )
-  )
-    return yield* refuseAuthority("The Lando part may execute host code.");
+  const code = refused.find(isHostCode);
+  if (code !== undefined)
+    return yield* refuseAuthority(`The Lando part may execute host code at ${itemLocation(code)}.`);
   return yield* new TemplatePolicyError({
     message: "The Lando part requires project approval for its host exposure.",
     remediation: "Review the listed declarations before applying the fragment.",
-    hostExposures: describeLandoExposures(refused),
+    hostExposures: [...new Set(refused.map((item) => `${item.kind}: ${itemLocation(item)}`))],
   });
 });
 
@@ -93,7 +88,7 @@ export const checkAuthoredAuthority = Effect.fnUntraced(function* (
     );
 });
 
-/** A composed document keeps `variants:` unmerged, so no check could tell what one changes. */
+/** Whether a variant applies can differ from run to run, so no check could tell what one changes. */
 export const checkFragmentAuthority = Effect.fnUntraced(function* (
   root: string,
   fragment: Record<string, unknown>,
@@ -164,9 +159,11 @@ const refuseAddedHostAccess = Effect.fnUntraced(function* (
   after: AuthoredDocument,
 ) {
   const scripts = yield* bunShellScriptPaths(root).pipe(Effect.orElseSucceed(() => []));
+  const pluginCommands = yield* installedPluginCommands;
   const grants = (document: AuthoredDocument) =>
     projectHostCodeGrants({
       document,
+      pluginCommands,
       file: join(root, ".lando.yml"),
       scripts: scripts.map(({ absolutePath }) => absolutePath),
     });
