@@ -46,7 +46,7 @@ export const recipeGeneration = (ports: Lando3TranslatorPorts) => {
       readonly options: Readonly<Record<string, RecipeOptionValue>>;
     },
     view: LegacyPrefixView,
-  ) {
+  ): Effect.fn.Return<RecipeView, ConfigTranslateError, never> {
     const { recipeId, options } = input;
     const key = JSON.stringify({
       recipeId,
