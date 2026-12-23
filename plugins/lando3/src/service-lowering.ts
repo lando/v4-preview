@@ -1,4 +1,4 @@
-import { isLegacyTagged, isPlainRecord, mergeLandofiles, mergeValues } from "@lando/sdk/landofile";
+import { isLegacyTagged, isPlainRecord, mergeLandofiles, mergeValues, reset } from "@lando/sdk/landofile";
 import type {
   ConfigTranslateDiagnostic,
   ConfigTranslateExpectation,
@@ -51,6 +51,22 @@ export interface LoweredServices {
 
 const decodeServiceKey = Schema.decodeUnknownResult(LandofileAuthoringFragment);
 
+/**
+ * Fields of the inherited task that contradict the converted one. Lando 3 had a single `cmd`, so an
+ * authored command replaces the inherited one in either Lando 4 spelling and its declared input.
+ */
+const replacedTaskFields = (task: V4Wire, inherited: ReadonlySet<string>): V4Wire => {
+  const replaced = [
+    ...(task.cmd === undefined ? [] : ["cmds"]),
+    ...(task.cmds === undefined ? [] : ["cmd"]),
+    ...(task.wrapper === true ? ["flags", "args"] : []),
+    ...(["cmd", "cmds", "flags", "args"].some((key) => task[key] !== undefined) ? ["wrapper"] : []),
+  ];
+  return Object.fromEntries(
+    replaced.filter((key) => inherited.has(key) && task[key] === undefined).map((key) => [key, reset()]),
+  );
+};
+
 const lowerService = (service: Record<string, unknown>, ctx: ServiceLoweringContext): LoweringPatch => {
   const overrides = lowerComposeFields(service.overrides ?? {}, ctx, { basePath: ["overrides"] });
   ctx.cursor?.take(["api"]);
@@ -80,7 +96,7 @@ export const lowerServiceViews = (
   const expectations = new Map<string, ConfigTranslateExpectation>();
   // Views accumulate, and a later file can add the task an event brackets, so only the last view decides.
   let unbracketed: ConfigTranslateDiagnostic[] = [];
-  for (const view of folded) {
+  for (const [index, view] of folded.entries()) {
     const doc = mergedToPlain(view.merged);
     const fallbackSourceId = view.sourceIds.at(-1);
     if (!hasPlainObjectPrototype(doc) || fallbackSourceId === undefined) continue;
@@ -92,10 +108,24 @@ export const lowerServiceViews = (
     diagnostics.push(...top.diagnostics);
     let topLevel = top.fragment;
     const report = makeReport(provenance, diagnostics);
-    const tooling = lowerTooling(doc.tooling, report);
+    const inherited = factsAt(view.targetLayer);
+    // Lando 3 put the recipe under every file, so a file below the one that names it can change it too.
+    const recipe =
+      folded
+        .slice(index)
+        .map(({ targetLayer }) => factsAt(targetLayer))
+        .find((facts) => facts?.hasRecipe === true) ?? inherited;
+    const tooling = lowerTooling(doc.tooling, report, recipe?.runnableTasks);
+    const tasks = Object.fromEntries(
+      Object.entries(tooling.tooling).map(([name, task]) => [
+        name,
+        task === false
+          ? task
+          : { ...task, ...replacedTaskFields(task, recipe?.taskFields.get(name) ?? new Set()) },
+      ]),
+    );
     const proxy = lowerProxy(doc.proxy, report);
     const authored = hasPlainObjectPrototype(doc.services) ? doc.services : {};
-    const inherited = factsAt(view.targetLayer);
     const primaryClaims = legacyPrimaryClaims(authored);
     unbracketed = [];
     const events = lowerEvents(
@@ -116,16 +146,24 @@ export const lowerServiceViews = (
     const frontendMounts: FrontendMounts[] = [];
     for (const [serviceName, service] of Object.entries(authored)) {
       if (service === false || service === null || service === undefined) continue;
-      const inheritedService = inherited?.establishedServices.has(serviceName)
-        ? inherited.services.get(serviceName)
-        : undefined;
-      const frontends =
-        inheritedService?.via === "fpm" ? inherited?.nginxFrontends.get(serviceName) : undefined;
+      const inheritedFromRecipe =
+        inherited?.establishedServices.has(serviceName) !== true &&
+        recipe?.recipeServices.has(serviceName) === true &&
+        hasPlainObjectPrototype(service) &&
+        service.type === undefined;
+      const source = inheritedFromRecipe
+        ? recipe
+        : inherited?.establishedServices.has(serviceName)
+          ? inherited
+          : undefined;
+      const inheritedService = source?.services.get(serviceName);
+      const frontends = inheritedService?.via === "fpm" ? source?.nginxFrontends.get(serviceName) : undefined;
       const frontend = frontends?.length === 1 ? frontends[0] : undefined;
       const location: ServiceLoweringContext = {
         serviceFacts,
         serviceName,
         ...(inheritedService === undefined ? {} : { inherited: inheritedService }),
+        ...(inheritedFromRecipe ? { inheritedFromRecipe } : {}),
         ...(frontend === undefined ? {} : { inheritedNginxFrontend: frontend }),
         appSlug,
         keyPath: ["services", serviceName],
@@ -210,7 +248,7 @@ export const lowerServiceViews = (
       sourceIds: view.sourceIds,
       fragment: {
         ...(services.size === 0 ? {} : { services: Object.fromEntries(services) }),
-        ...(Object.keys(tooling.tooling).length === 0 ? {} : { tooling: tooling.tooling }),
+        ...(Object.keys(tasks).length === 0 ? {} : { tooling: tasks }),
         ...(Object.keys(events).length === 0 ? {} : { events }),
         ...proxy.fragment,
         ...topLevel,

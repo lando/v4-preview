@@ -207,7 +207,12 @@ export const withHomeIntent = (
 ): LoweringPatch => {
   const patch = lowered.patch;
   if (lowered.blocked === true || Object.hasOwn(patch, "home")) return lowered;
-  if (isInheritedServiceOverlay(service, ctx) && service.home === undefined) return lowered;
+  if (
+    isInheritedServiceOverlay(service, ctx) &&
+    ctx.inheritedFromRecipe !== true &&
+    service.home === undefined
+  )
+    return lowered;
   if (service.home !== undefined && service.home !== true) return lowered;
   if (service.api !== 4 && service.type === "compose") return lowered;
   if (service.api === 4 && service.type === "l337") return lowered;

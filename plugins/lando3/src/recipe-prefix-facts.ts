@@ -15,13 +15,28 @@ import type { EstablishedLayer, LoweredRecipes } from "./recipe-lowering.ts";
 export interface RecipePrefixFacts {
   readonly services: ReadonlyMap<string, V4Wire>;
   readonly tools: ReadonlySet<string>;
+  /** Tasks that already have a command here, so a legacy task can change them without repeating it. */
+  readonly runnableTasks: ReadonlySet<string>;
+  /** Every field a definition of the task sets, including definitions other options would select. */
+  readonly taskFields: ReadonlyMap<string, ReadonlySet<string>>;
   readonly nginxFrontends: ReadonlyMap<string, readonly string[]>;
   readonly establishedServices: ReadonlySet<string>;
+  /** Services only the recipe being converted defines; one the Lando 3 files add is not inherited. */
+  readonly recipeServices: ReadonlySet<string>;
   readonly hasRecipe: boolean;
   readonly primary: string | undefined;
 }
 
 const mapping = (value: unknown): V4Wire => (isPlainRecord(value) ? value : {});
+
+const definedServices = (views: readonly V4Wire[]): ReadonlySet<string> =>
+  new Set(
+    views.flatMap((view) =>
+      Object.entries(mapping(view.services)).flatMap(([name, service]) =>
+        isPlainRecord(service) && definesService(service) ? [name] : [],
+      ),
+    ),
+  );
 
 const decodeBuild = Schema.decodeUnknownResult(BuildBlock);
 const definesService = (service: V4Wire): boolean => {
@@ -79,15 +94,23 @@ export const recipePrefixFacts = (
   const possible: V4Wire[] = [];
   const establishedSelected: V4Wire[] = [];
   const establishedPossible: V4Wire[] = [];
+  const taskFields = new Map<string, Set<string>>();
+  const collectTaskFields = (config: V4Wire) => {
+    for (const [name, task] of Object.entries(mapping(config.tooling)))
+      if (isPlainRecord(task))
+        taskFields.set(name, new Set([...(taskFields.get(name) ?? []), ...Object.keys(task)]));
+  };
   for (const {
     fragment: { variants, ...base },
     established,
   } of layers) {
     selected.push(base);
+    collectTaskFields(base);
     if (established) establishedSelected.push(base);
     if (!Array.isArray(variants)) continue;
     for (const entry of variants) {
       if (!isPlainRecord(entry) || !isPlainRecord(entry.config)) continue;
+      collectTaskFields(entry.config);
       const when = entry.when === undefined ? true : recipeValue(entry.when, options);
       if (when === true) {
         selected.push(entry.config);
@@ -120,16 +143,20 @@ export const recipePrefixFacts = (
     }
     for (const name of Object.keys(mapping(view.tooling))) tools.add(name);
   }
-  // The recipe delta can supply facts but cannot turn a new service into an inherited one.
-  const establishedServices = new Set<string>();
-  for (const view of [...establishedPossible, mergeLandofiles(establishedSelected)])
-    for (const [name, service] of Object.entries(mapping(view.services)))
-      if (isPlainRecord(service) && definesService(service)) establishedServices.add(name);
+  const establishedServices = definedServices([...establishedPossible, mergeLandofiles(establishedSelected)]);
+  const recipeServices = new Set(
+    [...definedServices([...possible, effective])].filter((name) => !establishedServices.has(name)),
+  );
+  const runnableTasks = new Set(
+    Object.entries(mapping(effective.tooling)).flatMap(([name, task]) =>
+      isPlainRecord(task) && (task.cmd !== undefined || task.cmds !== undefined) ? [name] : [],
+    ),
+  );
   const nginxFrontends = new Map<string, readonly string[]>();
   for (const name of Object.keys(mapping(effective.services))) {
     const service = services.get(name);
     if (
-      !establishedServices.has(name) ||
+      !(establishedServices.has(name) || recipeServices.has(name)) ||
       typeof service?.type !== "string" ||
       service.type.split(":")[0] !== "nginx" ||
       typeof service.backend !== "string"
@@ -140,8 +167,11 @@ export const recipePrefixFacts = (
   return {
     services,
     tools,
+    runnableTasks,
+    taskFields,
     nginxFrontends,
     establishedServices,
+    recipeServices,
     hasRecipe: establishedRecipe(effective) !== undefined,
     primary: typeof effective.primary === "string" ? effective.primary : undefined,
   };

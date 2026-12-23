@@ -94,7 +94,8 @@ export const missingImage = (args: { readonly ctx: ServiceLoweringContext }): Co
     ...args,
     relative: [],
     message: `Service ${args.ctx.serviceName} has no image to convert.`,
-    remediation: "Add an image to this service before converting it.",
+    remediation:
+      "Add the service's Lando 3 type, such as type: php:8.3, or an image to this service, then convert again.",
   });
 
 export const rejectedComposeKey = (

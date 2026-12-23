@@ -1149,18 +1149,18 @@
   {
     "fixture": "lemp/examples/lemp-custom",
     "outcome": {
-      "stage": "unsupported",
-      "diagnostics": [
+      "stage": "lint",
+      "valid": false,
+      "violations": [
         {
-          "sourceId": "lemp/examples/lemp-custom/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "appserver"],
-          "message": "Service appserver has no image to convert."
+          "rule": "landofile.route",
+          "path": ["proxy", "appserver_nginx", 0],
+          "message": "Proxy route another.lemp-custom.lndo.site targets undeclared service appserver_nginx."
         }
       ]
     },
-    "category": "unsupported-diagnostics",
-    "reason": "Translation emitted the exact blocking diagnostics recorded here; lint is deliberately not attempted. Catalog-version rejections include known hand-copied catalog drift, not just genuine unavailable versions."
+    "category": "lint-rejection",
+    "reason": "The fixture routes a hostname to the nginx companion by its Lando 3 name."
   },
   {
     "fixture": "mailhog/examples/mailhog",
@@ -4043,18 +4043,18 @@
   {
     "fixture": "wordpress/examples/wordpress-custom",
     "outcome": {
-      "stage": "unsupported",
-      "diagnostics": [
+      "stage": "lint",
+      "valid": false,
+      "violations": [
         {
-          "sourceId": "wordpress/examples/wordpress-custom/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "appserver"],
-          "message": "Service appserver has no image to convert."
+          "rule": "landofile.route",
+          "path": ["proxy", "appserver_nginx", 0],
+          "message": "Proxy route another.wordpress-custom.lndo.site targets undeclared service appserver_nginx."
         }
       ]
     },
-    "category": "unsupported-diagnostics",
-    "reason": "Translation emitted the exact blocking diagnostics recorded here; lint is deliberately not attempted. Catalog-version rejections include known hand-copied catalog drift, not just genuine unavailable versions."
+    "category": "lint-rejection",
+    "reason": "The fixture routes a hostname to the nginx companion by its Lando 3 name."
   },
   {
     "fixture": "wordpress/examples/wordpress-nginx",

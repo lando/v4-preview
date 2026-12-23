@@ -472,11 +472,11 @@ test("a fresh recipe's service override keeps its first-conversion home intent o
     },
   ]);
   const first = await convertRecipe("drupal", override);
-  expect(first.outputs[0]?.fragment).toHaveProperty("services.appserver.type", "compose");
-  expect(result.outputs[0]?.fragment).toHaveProperty(
-    "services.appserver",
-    expect.objectContaining({ type: "compose", image: "example/php:custom" }),
-  );
+  for (const { outputs } of [first, result])
+    expect(outputs[0]?.fragment).toHaveProperty(
+      "services.appserver",
+      expect.objectContaining({ type: "php:{{ recipe.php }}", image: "example/php:custom" }),
+    );
   expect(result.expectations).toContainEqual(
     expect.objectContaining({
       _tag: "PersistedHome",
@@ -485,6 +485,94 @@ test("a fresh recipe's service override keeps its first-conversion home intent o
       sourceId: "app:.lando.local.yml",
     }),
   );
+});
+
+const recipeFragment = async (config: string) => {
+  const result = await convertRecipe("drupal11", config);
+  expect(result.diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([]);
+  return result.outputs[0]?.fragment;
+};
+
+test("an override of a recipe service needs no type", async () => {
+  const fragment = await recipeFragment(
+    "services: {appserver: {xdebug: true, overrides: {environment: {FOO: bar}}}, database: {portforward: 13306}}\n",
+  );
+  const plain = await recipeFragment("");
+  if (!isPlainRecord(plain)) throw new Error("Expected a converted Drupal fragment.");
+  expect(fragment).toEqual(
+    mergeLandofiles([
+      plain,
+      {
+        services: {
+          appserver: { xdebug: true, environment: { FOO: "bar" } },
+          database: { ports: ["13306:3306"] },
+        },
+      },
+    ]),
+  );
+});
+
+test("an image override gives an untyped recipe service the same result as repeating its type", async () => {
+  const image = "overrides: {image: example/php:custom}";
+  const untyped = await recipeFragment(`config: {php: "8.3"}\nservices: {appserver: {${image}}}\n`);
+  expect(untyped).toHaveProperty("services.appserver.image", "example/php:custom");
+  expect(untyped).toHaveProperty("services.appserver.type", "php:{{ recipe.php }}");
+});
+
+test("a service nobody defines is told to add its type or an image", async () => {
+  const result = await convertRecipe("drupal11", "services: {extra: {overrides: {environment: {A: b}}}}\n");
+  expect(result.diagnostics).toContainEqual(
+    expect.objectContaining({
+      kind: "unsupported",
+      keyPath: ["services", "extra"],
+      remediation: expect.stringMatching(/type.*image/),
+    }),
+  );
+});
+
+test("a recipe task keeps its command when the file changes only its description", async () => {
+  const plain = await recipeFragment("");
+  const fragment = await recipeFragment("tooling: {composer: {description: Mine}, drush: false}\n");
+  if (!isPlainRecord(plain)) throw new Error("Expected a converted Drupal fragment.");
+  expect(fragment).toEqual(
+    mergeLandofiles([plain, { tooling: { composer: { description: "Mine" }, drush: false } }]),
+  );
+});
+
+test("an authored command replaces every spelling and input of the recipe's command", async () => {
+  const fragment = await recipeFragment("tooling: {composer: {service: appserver, cmd: my-composer}}\n");
+  expect(fragment).toHaveProperty("tooling.composer.cmd", "my-composer");
+  for (const field of ["cmds", "flags", "args"])
+    expect(fragment).not.toHaveProperty(`tooling.composer.${field}`);
+});
+
+test("a file below the one naming the recipe can change the recipe's services and tasks", async () => {
+  const translator = await loadBundledTranslator();
+  const files = [
+    {
+      ...document(
+        "app:.lando.base.yml",
+        ".lando.base.yml",
+        "services: {appserver: {xdebug: true}}\ntooling: {drush: {description: Mine}}\n",
+      ),
+      layerId: "base",
+    },
+    document("app:.lando.yml", ".lando.yml", "name: legacy-app\nrecipe: drupal11\n"),
+  ];
+  const result = await Effect.runPromise(
+    translator.translate(
+      Schema.decodeUnknownSync(ConfigTranslateInput)({
+        ...translateInput,
+        documents: files,
+        selectedSourceIds: files.map(({ sourceId }) => sourceId),
+      }),
+    ),
+  );
+  expect(result.diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([]);
+  expect(result.outputs[0]?.fragment).toEqual({
+    services: { appserver: { xdebug: true } },
+    tooling: { drush: { description: "Mine" } },
+  });
 });
 
 test("changes mem in an established conversion-generated command and keeps its port", async () => {

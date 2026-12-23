@@ -153,6 +153,7 @@ const lowerTask = (
   entry: Record<string, unknown>,
   path: Lando3Path,
   report: Report,
+  inheritedTasks: ReadonlySet<string>,
 ): { readonly task: V4Wire; readonly facts: LoweredTask } | undefined => {
   const task: Record<string, unknown> = {};
   const options = hasPlainObjectPrototype(entry.options) ? entry.options : {};
@@ -210,9 +211,10 @@ const lowerTask = (
   const description = lowerText(entry.description, [...path, "description"], report);
   if (typeof description === "string") task.description = description;
 
-  const commands = lowerCommands(entry.cmd ?? name, [...path, "cmd"], report);
+  const inheritsCommand = entry.cmd === undefined && inheritedTasks.has(name);
+  const commands = inheritsCommand ? [] : lowerCommands(entry.cmd ?? name, [...path, "cmd"], report);
   if (commands === undefined) return undefined;
-  if (entry.cmd === undefined) {
+  if (entry.cmd === undefined && !inheritsCommand) {
     report(
       "generated",
       [...path, "cmd"],
@@ -234,7 +236,7 @@ const lowerTask = (
   }
   const [first] = loweredCommands;
   if (commands.length === 1 && first !== undefined && first.service === undefined) task.cmd = first.cmd;
-  else {
+  else if (!inheritsCommand) {
     task.cmds = loweredCommands.map((step) => (step.service === undefined ? step.cmd : { ...step }));
     report(
       "needs-review",
@@ -285,7 +287,12 @@ const lowerTask = (
   return { task, facts: { service } };
 };
 
-export const lowerTooling = (value: unknown, report: Report): LoweredTooling => {
+/** `inheritedTasks` already have a command: one that names only other settings keeps it, as in Lando 3. */
+export const lowerTooling = (
+  value: unknown,
+  report: Report,
+  inheritedTasks: ReadonlySet<string> = new Set(),
+): LoweredTooling => {
   const tooling: Record<string, V4Wire | false> = {};
   const tasks = new Map<string, LoweredTask>();
   if (!hasPlainObjectPrototype(value)) return { tooling, tasks };
@@ -323,7 +330,7 @@ export const lowerTooling = (value: unknown, report: Report): LoweredTooling => 
       );
       continue;
     }
-    const lowered = lowerTask(name, match[2] ?? "", entry, path, report);
+    const lowered = lowerTask(name, match[2] ?? "", entry, path, report, inheritedTasks);
     if (lowered === undefined) continue;
     tooling[name] = lowered.task;
     tasks.set(name, lowered.facts);
