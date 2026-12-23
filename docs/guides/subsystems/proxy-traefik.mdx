@@ -197,6 +197,8 @@ Lando does not add DNS for your domain. Point `*.lndo.test` at `127.0.0.1` with 
 
 HTTP tries `80`, then `8080`, `8000`, `8888`, `8008`, `18080`, `28080`, `38080`. HTTPS tries `443`, then `8443`, `4443`, `4433`, `4444`, `444`, `18443`, `28443`, `38443`. Lando uses the first port it can serve for each protocol. An empty fallback array means preferred-only.
 
+HTTP and HTTPS must use different ports. HTTP cannot use `443` and HTTPS cannot use `80`, because inside app networks the router always serves plain HTTP on `80` and HTTPS on `443`. Lando refuses such a pair wherever you set it, and never picks one as a fallback.
+
 ```yaml
 name: proxy-host-ports
 primary: app
@@ -296,6 +298,17 @@ Lando starts the proxy. Do not launch Traefik yourself.
     <Step name="validate-localhost-without-writing">
       <Run command="lando config set proxy.defaultDomain localhost --dry-run --format=json" />
       <Verify command="lando config set proxy.defaultDomain localhost --dry-run --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="reject-invalid-router-port-pairs" render={false} reason="Verify incompatible HTTP and HTTPS router port pairs fail validation naming both keys">
+    <Step name="reject-http-on-443">
+      <Run command="lando config set router.httpPort 443 --dry-run --format=json" expectExit={1} />
+      <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "router\\.httpPort[\\s\\S]*router\\.httpsPort" }} />
+    </Step>
+    <Step name="reject-https-on-80">
+      <Run command="lando config set router.httpsPort 80 --dry-run --format=json" expectExit={1} />
+      <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "router\\.httpsPort[\\s\\S]*router\\.httpPort" }} />
     </Step>
   </Scenario>
 

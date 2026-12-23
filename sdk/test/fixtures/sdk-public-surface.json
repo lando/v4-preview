@@ -2448,6 +2448,7 @@
       "routeHostnameUrlProblem",
       "routeListenerPreference",
       "routeUrlPartFact",
+      "routerPortPairIssues",
       "sameImageReference",
       "sameRecipeFamily",
       "sameRecipeVersion",

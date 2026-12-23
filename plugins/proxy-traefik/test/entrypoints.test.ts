@@ -66,18 +66,6 @@ describe("routerEntrypointLayout", () => {
       },
       addresses: { http: ":8080", https: ":8081" },
     },
-    {
-      name: "unservable collision (both schemes on one port) lets the earlier claim keep it and parks the second",
-      advertised: { http: 8080, https: 8080 },
-      expected: {
-        management: 8081,
-        published: {
-          http: { kind: "served", port: 8080 },
-          https: { kind: "parked", port: 8082 },
-        },
-      },
-      addresses: { http: ":8080", https: "127.0.0.1:8082" },
-    },
   ])("$name", ({ advertised, expected, addresses }) => {
     const layout = routerEntrypointLayout(advertised);
     expect(layout).toEqual(expected);

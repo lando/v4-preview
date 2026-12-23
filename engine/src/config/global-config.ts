@@ -16,6 +16,7 @@ import {
   type ValidationIssue,
   formatHostEventsIssueMessage,
   hostEventsSemanticIssues,
+  routerPortPairIssues,
   suggestionForUnknownKey,
   validationIssuesFromCause,
 } from "@lando/sdk/schema";
@@ -132,6 +133,9 @@ export const decodeGlobalConfigSources = (
       ...hostEventsSemanticIssues(decoded.success.hostEvents),
       ...(options.excessKeys === "error" ? hostEventsShellIssues(decoded.success.hostEvents) : []),
     );
+  if (Result.isSuccess(decoded) && decoded.success.router !== undefined) {
+    issues.push(...routerPortPairIssues(decoded.success.router));
+  }
   let cause: AgentEnvPatternError | undefined;
   if (Result.isSuccess(decoded) && decoded.success.notify?.enabled && options.commandIds !== undefined) {
     const commandIds = options.commandIds;

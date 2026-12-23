@@ -53,8 +53,8 @@ The rest of the `router:` block works the same whether or not you touch `enabled
 | --- | --- |
 | `enabled` | Start the shared router and publish this app's routes. Default `true`. |
 | `bindAddress` | Host address the router listens on. Global-only (`config.yml` or `LANDO_ROUTER_BIND_ADDRESS`); a Landofile value is ignored and lint warns. |
-| `httpPort` | Host port for plain HTTP. |
-| `httpsPort` | Host port for HTTPS. |
+| `httpPort` | Host port for plain HTTP. Cannot be `443` or equal to `httpsPort`; see [Set router ports](../subsystems/proxy-traefik.mdx#set-router-ports). |
+| `httpsPort` | Host port for HTTPS. Cannot be `80` or equal to `httpPort`; see [Set router ports](../subsystems/proxy-traefik.mdx#set-router-ports). |
 | `httpFallbacks` | Extra HTTP ports to try when `httpPort` is taken. |
 | `httpsFallbacks` | Extra HTTPS ports to try when `httpsPort` is taken. |
 
