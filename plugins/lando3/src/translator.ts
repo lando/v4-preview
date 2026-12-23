@@ -46,10 +46,10 @@ import { establishedRecipe } from "./established-recipe.ts";
 import { mergeLegacySources, mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
 import { legacyReferenceDiagnostics } from "./legacy-references.ts";
 import { lowerAppNames } from "./lower-top-level.ts";
-import type { V4Wire } from "./lowering-contract.ts";
 import { decodeLando3Landofile } from "./model.ts";
 import { recipeLayerOutputs } from "./recipe-layer-outputs.ts";
 import { type EstablishedLayer, lowerRecipeViews } from "./recipe-lowering.ts";
+import { recipePrefixFacts } from "./recipe-prefix-facts.ts";
 import { lowerServiceViews } from "./service-lowering.ts";
 import {
   orphanConfigDiagnostic,
@@ -153,42 +153,12 @@ export const makeLando3ConfigTranslator = (ports: Lando3TranslatorPorts): Config
       const prefixes = legacyPrefixViews(sources);
       const folded = foldToTargetLayers(prefixes);
       const lowered = yield* lowerRecipeViews(ports, folded, established);
-      const recipeServiceWires = new Map<string, V4Wire>();
-      for (const { fragment } of [...established, ...lowered.prefixes]) {
-        const services = mergeLandofiles([fragment]).services;
-        if (!isPlainRecord(services)) continue;
-        for (const [name, service] of Object.entries(services)) {
-          if (!isPlainRecord(service)) continue;
-          const current = recipeServiceWires.get(name);
-          if (
-            current === undefined ||
-            !Array.isArray(current.endpoints) ||
-            Array.isArray(service.endpoints)
-          ) {
-            recipeServiceWires.set(name, service);
-          }
-        }
-      }
-      const authored = lowerServiceViews(folded, ports.serviceFacts, {
-        toolsAt: (layer) => {
-          const rank = landofileLayerRank(layer);
-          const recipe = lowered.prefixes.findLast(
-            ({ targetLayer }) => landofileLayerRank(targetLayer) <= rank,
-          );
-          const recipeRank = recipe === undefined ? -1 : landofileLayerRank(recipe.targetLayer);
-          const overlays = established.filter((known) => {
-            const knownRank = landofileLayerRank(known.layer);
-            return knownRank > recipeRank && knownRank <= rank;
-          });
-          const { tooling } = mergeLandofiles([
-            recipe?.fragment ?? {},
-            ...overlays.map(({ fragment }) => fragment),
-          ]);
-          return new Set(isPlainRecord(tooling) ? Object.keys(tooling) : []);
-        },
-        recipeServices: [...recipeServiceWires.keys()],
-        recipeServiceWires,
-      });
+      const facts = new Map(
+        folded.map(
+          ({ targetLayer }) => [targetLayer, recipePrefixFacts(targetLayer, established, lowered)] as const,
+        ),
+      );
+      const authored = lowerServiceViews(folded, ports.serviceFacts, (layer) => facts.get(layer));
       const decoded = decodeLando3Landofile(mergedToPlain(merged));
 
       const writable = new Set<LandofileLayer>(input.writableLayerIds);
@@ -243,7 +213,7 @@ export const makeLando3ConfigTranslator = (ports: Lando3TranslatorPorts): Config
       const recipeSource = occurrencesAt(merged, ["recipe"]).at(-1)?.sourceId ?? fallback;
       const expectations = [
         ...authored.expectations,
-        ...[...recipeServiceWires.keys()]
+        ...[...new Set([...facts.values()].flatMap(({ services }) => [...services.keys()]))]
           .filter((name) => !Object.hasOwn(authoredServices, name))
           .map((name) => ({
             _tag: "PersistedHome" as const,

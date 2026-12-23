@@ -255,7 +255,7 @@ services:
   },
   {
     id: "locate-unlisted-options",
-    reason: "Choices and typo suggestions point to each authored layer, even when shadowed.",
+    reason: "Choices and typo suggestions point to the root layer whose option is in force.",
     tags: ["recipes"],
     layer: "scenario",
     run: (context) =>
@@ -284,21 +284,20 @@ services:
             suggestion: expect.stringContaining('"database"?'),
           }),
         );
-        for (const [source, line, closest] of [
-          [file, text.split("\n").findIndex((entry) => entry.includes("webserver: apache")) + 1, "apache"],
-          [local, 3, "nginx"],
-        ] as const) {
-          expect(violations).toContainEqual(
-            expect.objectContaining({
-              rule: "landofile.recipe-option",
-              severity: "warning",
-              source: expect.objectContaining({ file: source }),
-              line,
-              path: ["recipe", "options", "webserver"],
-              suggestion: expect.stringContaining(`"${closest}"?`),
-            }),
-          );
-        }
+        expect(
+          violations.filter(
+            ({ path }: { readonly path: readonly string[] }) => path.join(".") === "recipe.options.webserver",
+          ),
+        ).toEqual([
+          expect.objectContaining({
+            rule: "landofile.recipe-option",
+            severity: "warning",
+            source: expect.objectContaining({ file: local }),
+            line: 3,
+            path: ["recipe", "options", "webserver"],
+            suggestion: expect.stringContaining('"nginx"?'),
+          }),
+        ]);
         expect(violations).toContainEqual(
           expect.objectContaining({
             path: ["recipe", "options", "database"],

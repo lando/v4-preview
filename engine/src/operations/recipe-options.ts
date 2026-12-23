@@ -3,8 +3,19 @@ import { type SourceDocument, provenanceOf } from "@lando/landofile/provenance";
 import { inspectReplacementRecipe } from "@lando/landofile/service";
 import { detectTemplateDirective } from "@lando/landofile/template-render";
 import { LandofileWriteValidationError } from "@lando/sdk/errors";
-import { isLandofileOverride, isLandofileReset, isPlainRecord } from "@lando/sdk/landofile";
-import { type LoadScopedLandofile, RecipeProducer, type ValidationIssuePath } from "@lando/sdk/schema";
+import {
+  isPlainRecord,
+  landofileLayerRank,
+  mergeValuesWithOrigins,
+  valueOriginAt,
+  withValueOrigins,
+} from "@lando/sdk/landofile";
+import {
+  LandofileShape,
+  type LoadScopedLandofile,
+  RecipeProducer,
+  type ValidationIssuePath,
+} from "@lando/sdk/schema";
 import { Effect, Option, Result, Schema } from "effect";
 import { getAtPath } from "../config-write/dot-path.ts";
 import { parseConfigPath } from "../config-write/selector.ts";
@@ -78,33 +89,41 @@ export const recipeOptionFindings = Effect.fnUntraced(function* (
   if (!producer) return [];
   const port = yield* Effect.serviceOption(RecipeOptionCheck);
   if (Option.isNone(port)) return [];
+  let merged = withValueOrigins<SourceDocument | undefined>({}, () => undefined);
+  for (const source of sources.toSorted(
+    (a, b) => landofileLayerRank(a.layer) - landofileLayerRank(b.layer),
+  )) {
+    if (source.include || !isPlainRecord(source.document) || !Object.hasOwn(source.document, "recipe"))
+      continue;
+    merged = mergeValuesWithOrigins(
+      LandofileShape,
+      merged,
+      withValueOrigins({ recipe: source.document.recipe }, () => source),
+    );
+  }
+  const options = getAtPath(merged.value, ["recipe", "options"]);
+  if (!isPlainRecord(options)) return [];
   const findings = [];
-  for (const source of sources) {
-    if (source.include) continue;
-    const authored = getAtPath(source.document, ["recipe", "options"]);
-    const options = isLandofileOverride(authored) ? authored.value : authored;
-    if (!isPlainRecord(options)) continue;
-    for (const [name, entry] of Object.entries(options)) {
-      if (isLandofileReset(entry)) continue;
-      const value = isLandofileOverride(entry) ? entry.value : entry;
-      const result = yield* port.value.check(producer, name, value, "authored");
-      if (!result || result.accepted) continue;
-      const path = ["recipe", "options", name];
-      const { file, layer } = source;
-      const issue = attributeLintIssue(
-        {
-          rule: "landofile.recipe-option",
-          severity: "warning",
-          path,
-          message: result.message,
-          suggestion: result.suggestion,
-          source: { file, layer, path },
-        },
-        "fragment",
-        [source],
-      );
-      findings.push({ issue, file, name });
-    }
+  for (const [name, value] of Object.entries(options)) {
+    const path = ["recipe", "options", name];
+    const source = valueOriginAt(merged.origins, path).source;
+    if (source === undefined) continue;
+    const result = yield* port.value.check(producer, name, value, "authored");
+    if (!result || result.accepted) continue;
+    const { file, layer } = source;
+    const issue = attributeLintIssue(
+      {
+        rule: "landofile.recipe-option",
+        severity: "warning",
+        path,
+        message: result.message,
+        suggestion: result.suggestion,
+        source: { file, layer, path },
+      },
+      "fragment",
+      [source],
+    );
+    findings.push({ issue, file, name });
   }
   return findings;
 });

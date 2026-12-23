@@ -47,7 +47,11 @@ export const lowerCatalogCommon = (
   const claimedContext = { ...ctx, cursor };
   cursor.take(["type"]);
   const resolution = resolveCatalogType(
-    typeof service.type === "string" ? service.type : "",
+    typeof service.type === "string"
+      ? service.type
+      : service.type === undefined
+        ? (ctx.inheritedType ?? "")
+        : "",
     ctx.serviceFacts,
   );
   const patch: Record<string, unknown> = {};
@@ -76,7 +80,7 @@ export const lowerCatalogCommon = (
     : [];
   switch (resolution._tag) {
     case "resolved":
-      patch.type = resolution.v4Type;
+      if (service.type !== undefined) patch.type = resolution.v4Type;
       if (resolution.renamedFrom !== undefined) {
         rewrite(["type"], `Renamed ${resolution.renamedFrom} to ${resolution.id}.`);
       }
@@ -98,7 +102,7 @@ export const lowerCatalogCommon = (
     default:
       return resolution satisfies never;
   }
-  diagnostics.push(...catalogVersionDiagnostics(resolution, ctx, versions));
+  if (service.type !== undefined) diagnostics.push(...catalogVersionDiagnostics(resolution, ctx, versions));
 
   const entry = Object.hasOwn(CATALOG, resolution.id) ? CATALOG[resolution.id] : undefined;
   const facts = ctx.serviceFacts[resolution.id];

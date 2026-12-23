@@ -37,6 +37,7 @@ import {
 import { type DocumentLoweringContext, makeReport } from "./lowering-report.ts";
 import { decodeLando3Landofile } from "./model.ts";
 import { slugifyAppName } from "./naming.ts";
+import type { RecipePrefixFacts } from "./recipe-prefix-facts.ts";
 import { missingImage, needsReviewServiceKey, unsupportedServiceKey } from "./service-diagnostics.ts";
 
 export interface LoweredServicePrefix {
@@ -116,20 +117,10 @@ const lowerService = (service: Record<string, unknown>, ctx: ServiceLoweringCont
   }
 };
 
-/** What recipe decomposition and already-converted layers contribute to tooling and events. */
-export interface InheritedAuthoring {
-  readonly toolsAt: (layer: LandofileLayer) => ReadonlySet<string>;
-  readonly recipeServices: ReadonlyArray<string>;
-  /** Recipe-owned service objects. Route ports append to these in place. */
-  readonly recipeServiceWires?: ReadonlyMap<string, V4Wire>;
-}
-
-const NOTHING_INHERITED: InheritedAuthoring = { toolsAt: () => new Set(), recipeServices: [] };
-
 export const lowerServiceViews = (
   folded: ReadonlyArray<LegacyPrefixView>,
   serviceFacts: Lando3TranslatorPorts["serviceFacts"],
-  inherited: InheritedAuthoring = NOTHING_INHERITED,
+  factsAt: (layer: LandofileLayer) => RecipePrefixFacts | undefined = () => undefined,
 ): LoweredServices => {
   const prefixes: LoweredServicePrefix[] = [];
   const diagnostics: ConfigTranslateDiagnostic[] = [];
@@ -151,6 +142,7 @@ export const lowerServiceViews = (
     const tooling = lowerTooling(doc.tooling, report);
     const proxy = lowerProxy(doc.proxy, report);
     const authored = hasPlainObjectPrototype(doc.services) ? doc.services : {};
+    const inherited = factsAt(view.targetLayer);
     const primaryClaims = legacyPrimaryClaims(authored);
     unbracketed = [];
     const events = lowerEvents(
@@ -158,9 +150,9 @@ export const lowerServiceViews = (
       {
         services: authored,
         legacyPrimary: primaryClaims[0],
-        recipeServices: view.recipe === undefined ? [] : inherited.recipeServices,
+        recipeServices: inherited === undefined ? [] : [...inherited.services.keys()],
         tasks: tooling.tasks,
-        inheritedTools: inherited.toolsAt(view.targetLayer),
+        inheritedTools: inherited?.tools ?? new Set(),
       },
       report,
       makeReport(provenance, unbracketed),
@@ -170,9 +162,13 @@ export const lowerServiceViews = (
     const services = new Map<string, V4Wire>();
     for (const [serviceName, service] of Object.entries(authored)) {
       if (service === false || service === null || service === undefined) continue;
+      const inheritedType = inherited?.hasEstablishedLayers
+        ? inherited.services.get(serviceName)?.type
+        : undefined;
       const location: ServiceLoweringContext = {
         serviceFacts,
         serviceName,
+        ...(typeof inheritedType === "string" ? { inheritedType } : {}),
         appSlug,
         keyPath: ["services", serviceName],
         fallbackSourceId,
@@ -240,7 +236,7 @@ export const lowerServiceViews = (
     }
     bindPortlessRouteDefaults(proxy.fragment, services, report, {
       serviceFacts,
-      external: inherited.recipeServiceWires ?? new Map(),
+      external: inherited?.services ?? new Map(),
     });
     const primary = lowerPrimary(primaryClaims, services, report);
     prefixes.push({

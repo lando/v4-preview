@@ -12,6 +12,7 @@ export type MountFilterLocation = {
 export interface ServiceLoweringContext {
   readonly serviceFacts: Lando3TranslatorPorts["serviceFacts"];
   readonly serviceName: string;
+  readonly inheritedType?: string;
   readonly appSlug?: string;
   readonly cursor?: ClaimCursor;
   readonly keyPath: Lando3Path;

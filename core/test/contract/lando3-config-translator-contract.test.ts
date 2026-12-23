@@ -1,11 +1,16 @@
 import { describe, expect, test } from "bun:test";
+import { join } from "node:path";
+import { withScenarioContext } from "@lando/core/testing";
 import { makePluginCapabilityIndex } from "@lando/engine/plugins/module-set";
 import * as lando3 from "@lando/lando3";
+import { parseLandofile } from "@lando/landofile/parser";
 import { isPlainRecord, mergeLandofiles } from "@lando/sdk/landofile";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
 import {
   ConfigTranslateDetectInput,
   ConfigTranslateInput,
+  LandofileAuthoringFragment,
+  LandofileAuthoringFragmentNative,
   type LandofileLayer,
   PluginManifest,
 } from "@lando/sdk/schema";
@@ -73,6 +78,74 @@ const convertRecipe = async (recipe: string, config = "") => {
     ),
   );
 };
+
+const initDrupal = (scenarioId: string) =>
+  Effect.runPromise(
+    withScenarioContext({ guideId: "convert-from-lando-3", scenarioId }, (context) =>
+      Effect.gen(function* () {
+        const init = yield* context.runCli("lando init . --recipe drupal --name=variant-contract --yes");
+        expect(init.exitCode, init.stderr).toBe(0);
+        const file = join(context.testDir, ".lando.yml");
+        const content = yield* Effect.promise(() => Bun.file(file).text());
+        return yield* parseLandofile({ file, content, cwd: context.testDir });
+      }),
+    ),
+  );
+
+const initFragment = (native: unknown) =>
+  Schema.encodeSync(LandofileAuthoringFragment)(
+    Schema.decodeUnknownSync(LandofileAuthoringFragmentNative)(native),
+  );
+
+test("uses options changed by the conversion to find tooling in init variants", async () => {
+  const fragment = initFragment(await initDrupal("variant-option-contract"));
+  const result = await convertOverlay("config: {testing: true}\nevents:\n  post-phpunit: [echo done]\n", [
+    { layerId: "canonical", fragment },
+  ]);
+  const local = result.outputs[0]?.fragment;
+  expect(local).toHaveProperty("recipe.options", { testing: true });
+  expect(local).toHaveProperty("events.post-phpunit");
+  expect(local).not.toHaveProperty("tooling");
+  expect(local).not.toHaveProperty("services");
+});
+
+test("counts tooling in a variant that needs environment input", async () => {
+  const native = await initDrupal("variant-environment-contract");
+  if (!isPlainRecord(native) || !Array.isArray(native.variants))
+    throw new Error("Expected live init variants.");
+  const fragment = initFragment({
+    ...native,
+    variants: [
+      ...native.variants,
+      {
+        when: '{{ eq(env.ENABLE_PERSONAL_TOOL, "yes") }}',
+        config: { tooling: { personal: { service: "appserver", cmd: "echo ok" } } },
+      },
+    ],
+  });
+  const result = await convertOverlay(
+    "events:\n  post-personal: [echo done]\n  post-phpunit: [echo test]\n",
+    [{ layerId: "canonical", fragment }],
+  );
+  expect(result.outputs[0]?.fragment).toHaveProperty("events.post-personal");
+  expect(result.outputs[0]?.fragment).not.toHaveProperty("events.post-phpunit");
+});
+
+test("refuses a recipe switch at the authored key when init variants are live", async () => {
+  const fragment = initFragment(await initDrupal("variant-switch-contract"));
+  await expect(
+    convertOverlay("recipe: wordpress\n", [{ layerId: "canonical", fragment }]),
+  ).rejects.toMatchObject({
+    _tag: "ConfigTranslateError",
+    diagnostics: [
+      expect.objectContaining({
+        sourceId: "app:.lando.local.yml",
+        keyPath: ["recipe"],
+        span: expect.any(Object),
+      }),
+    ],
+  });
+});
 
 test.each(["drupal", "wordpress", "lamp", "lemp", "laravel", "symfony", "backdrop", "joomla"])(
   "converts %s with the shipped PHP default",
