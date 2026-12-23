@@ -10,7 +10,7 @@ installed or configured for you.
 
 ## Generated services
 
-- `web`: `node:lts` or `node:22` (prompt: `node`), exposes Astro's default
+- `web`: `node:lts`, `node:22`, `node:24`, or `node:26` (prompt: `node`), exposes Astro's default
   port 4321.
 - `database`: `postgres` or `mariadb` when prompt `database` is not `none`.
 
@@ -24,7 +24,7 @@ installed or configured for you.
 ## Limitations
 
 - There is no dedicated Astro service type; the recipe uses the bundled
-  `node:<lts|22>` service type with no build presets.
+  Node service type selected by the `node` option, with no build presets.
 - The recipe does not install or configure Astro adapters (Vercel, Netlify,
   Cloudflare). It assumes a Node-based dev/preview server; add an adapter
   through `lando npm` if your deployment needs one.

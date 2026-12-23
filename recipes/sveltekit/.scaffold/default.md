@@ -29,7 +29,7 @@ lando init --recipe sveltekit --name=my-sveltekit --yes \
 
 | Option | Values | Default |
 | --- | --- | --- |
-| `node` | `lts`, `22` | `lts` |
+| `node` | `lts`, `22`, `24`, `26` | `lts` |
 | `adapter` | `node`, `auto` | `node` |
 | `database` | `none`, `postgres`, `mariadb` | `none` |
 
