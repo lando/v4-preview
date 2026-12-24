@@ -73,10 +73,6 @@ line and the lower layer's value applies again. Run `lando app:config:lint` to
 catch a name that doesn't match a service; a typo is an error, not a reason
 to fall back to `web`.
 
-`primary` used to be a `true` or `false` key on each service. Lint reports
-every leftover `services.<name>.primary` with the line to write instead:
-`primary: <name>` at the top level for `true`. For `false`, delete the key.
-
 ## Type and quote values
 
 Lando types an unquoted value only when it is spelled exactly `true`, `false`, `null`, or a decimal number such as `8080`, `-1`, or `1.5`. Quotes always make text.
