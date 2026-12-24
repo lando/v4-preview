@@ -118,13 +118,15 @@ each. `SSL_CERT_FILE` and `REQUESTS_CA_BUNDLE` make a tool read that file instea
 roots, so curl, Python, PHP, Ruby, and Go in the service still verify public hosts such as
 `github.com` and also trust your CA.
 
-That build step needs a shell, `awk`, and either `update-ca-certificates` or `update-ca-trust` in
-the image. It reads the image's public roots from `/etc/ssl/certs/ca-certificates.crt` (Debian,
-Ubuntu, Alpine), `/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem` (Fedora, RHEL), or
-`/etc/ssl/ca-bundle.pem` (openSUSE). An image with none of those files ships no public roots, so
-its bundle holds only the injected CAs. If one of those files is present but can't be read, or the
-image has no trust-store tool, the build fails instead of writing a bundle that drops trust the
-image had.
+That build step needs a shell and `awk`. It reads the image's public roots from
+`/etc/ssl/certs/ca-certificates.crt` (Debian, Ubuntu, Alpine),
+`/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem` (Fedora, RHEL), or `/etc/ssl/ca-bundle.pem`
+(openSUSE). An image with none of those files ships no public roots, so its bundle holds only the
+injected CAs. If one of those files is present but can't be read, the build fails instead of dropping
+trust the image had.
+
+An image with neither `update-ca-certificates` nor `update-ca-trust`, such as `postgres`, has no
+system trust store to update. Its tools trust your CA when they read `SSL_CERT_FILE`.
 
 The bundled language service types consume that trust material as follows:
 

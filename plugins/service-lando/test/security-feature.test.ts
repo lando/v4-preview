@@ -464,6 +464,23 @@ describe.skipIf(process.platform === "win32")("lando.security trust-store build 
     expect(result.certificates).toEqual(certificatesIn([corporate, team].join("")));
   });
 
+  test("publishes the bundle on an image without a trust-store tool, such as postgres", async () => {
+    // Given
+    const corporate = pem("corporate-root");
+
+    // When
+    const bare = await runTrustStoreStep({ files: {}, tools: {} }, [corporate]);
+    const withRoots = await runTrustStoreStep(
+      { files: { "/etc/ssl/certs/ca-certificates.crt": PUBLIC_ROOTS.join("") }, tools: {} },
+      [corporate],
+    );
+
+    // Then
+    expect([bare.exitCode, withRoots.exitCode]).toEqual([0, 0]);
+    expect(bare.certificates).toEqual(certificatesIn(corporate));
+    expect(withRoots.certificates).toEqual(certificatesIn([...PUBLIC_ROOTS, corporate].join("")));
+  });
+
   test("fails instead of dropping public roots it cannot read", async () => {
     // Given: the system bundle path is present but its target is missing.
     const result = await runTrustStoreStep(
@@ -552,11 +569,14 @@ describe.skipIf(process.platform === "win32")("lando.security local root app ste
     expect(result.anchors).toEqual(certificatesIn(LOCAL_ROOT));
   });
 
-  test("adds the local root to the injected CA bundle the image built", async () => {
+  test.each([
+    ["with a trust-store tool", { "update-ca-certificates": ":" }],
+    ["without a trust-store tool", {}],
+  ])("adds the local root to the injected CA bundle an image %s built", async (_image, tools) => {
     const corporate = pem("corporate-root");
     const result = await runLocalCaStep({
       files: { [LANDO_CA_BUNDLE]: [...PUBLIC_ROOTS, corporate].join("") },
-      tools: { "update-ca-certificates": ":" },
+      tools,
     });
 
     expect(result.exitCode).toBe(0);

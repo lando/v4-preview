@@ -18,9 +18,9 @@ const SYSTEM_CA_BUNDLES = [
 // Prints each certificate once: the trust-store tool usually copies the injected CAs into the system bundle.
 const UNIQUE_CERTIFICATES_AWK =
   '{sub(/\\r$/,"")} /-----BEGIN CERTIFICATE-----/{n=0;k="";c=1} c{l[n++]=$0;k=k $0} /-----END CERTIFICATE-----/{if(c&&!s[k]++)for(i=0;i<n;i++)print l[i];c=0}';
-/** Installs CA files already placed in the trust input directory into the system trust store. */
+/** Installs CA files already placed in the trust input directory, when the image has a trust-store tool. */
 const installTrustStore = (files: string): string =>
-  `if command -v update-ca-certificates >/dev/null 2>&1; then update-ca-certificates; elif command -v update-ca-trust >/dev/null 2>&1; then mkdir -p /etc/pki/ca-trust/source/anchors && cp ${files} /etc/pki/ca-trust/source/anchors/ && update-ca-trust extract; else echo 'No supported CA trust-store installer found.' >&2; exit 1; fi`;
+  `if command -v update-ca-certificates >/dev/null 2>&1; then update-ca-certificates; elif command -v update-ca-trust >/dev/null 2>&1; then mkdir -p /etc/pki/ca-trust/source/anchors && cp ${files} /etc/pki/ca-trust/source/anchors/ && update-ca-trust extract; else echo 'This image has no trust-store tool; its clients trust the CA through SSL_CERT_FILE only.' >&2; fi`;
 // SSL_CERT_FILE and REQUESTS_CA_BUNDLE replace a tool's default roots, so the bundle they name carries
 // the image's public roots as well as the injected CAs. An image with no system bundle has no public
 // roots to keep; a system bundle that is present but unreadable fails the build instead.
@@ -39,11 +39,11 @@ const LOCAL_CA_TRUST_INPUT = `${CA_TRUST_INPUT_DIRECTORY}/lando-local-ca.crt` as
 // Runs in the created container, so the root never enters an image. It installs the mounted root the
 // way the build step installs injected CAs, and adds it to the injected bundle when the image has one,
 // because SSL_CERT_FILE and REQUESTS_CA_BUNDLE name that bundle instead of the system store. An image
-// without either trust-store tool has no store to update; the mount and variables are all it gets, so
-// the step succeeds there and only a failed install fails it.
+// with neither that bundle nor a trust-store tool has nothing to update; the mount and variables are all
+// it gets, so the step succeeds there and only a failed install fails it.
 const LOCAL_CA_TRUST_COMMAND = [
   "set -e",
-  "command -v update-ca-certificates >/dev/null 2>&1 || command -v update-ca-trust >/dev/null 2>&1 || exit 0",
+  `[ -f ${CA_BUNDLE_PATH} ] || command -v update-ca-certificates >/dev/null 2>&1 || command -v update-ca-trust >/dev/null 2>&1 || exit 0`,
   `mkdir -p ${CA_TRUST_INPUT_DIRECTORY}`,
   `cp ${LOCAL_CA_PATH} ${LOCAL_CA_TRUST_INPUT}`,
   installTrustStore(LOCAL_CA_TRUST_INPUT),
