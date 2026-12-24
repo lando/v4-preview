@@ -264,8 +264,14 @@ adds:
 
 If `noProxy` contains `*`, the value is `*` alone, because curl ignores `*` inside a list.
 
+If the proxy runs on your own computer, `localhost` or `127.0.0.1` in its URL would mean the container
+itself. Lando gives the service the same URL with `host.lando.internal` as the host instead, and does
+the same for your computer's LAN address when the service can't reach that address directly. The
+scheme, port, and credentials stay the same. See
+[Use a proxy on your own computer](#use-a-proxy-on-your-own-computer).
+
 A proxy variable you set on the service, in `environment` or an environment file, wins in either
-spelling. If you set `ALL_PROXY`, Lando adds no `HTTP_PROXY` or `HTTPS_PROXY` of its own:
+spelling, and Lando never changes its value. If you set `ALL_PROXY`, Lando adds no `HTTP_PROXY` or `HTTPS_PROXY` of its own:
 
 ```yaml
 services:
@@ -299,10 +305,32 @@ proxy for one service, set it in that service's `build.args`.
 Don't declare `ARG HTTP_PROXY` in your own Dockerfile. The arguments work without it, and declaring one
 makes the engine record its value, including any password, in the image history.
 
-A proxy that listens on `localhost` or another loopback address usually isn't reachable from a build
-container, where that address is the container itself. Lando builds without such a proxy and reports
-`LANDO_BUILD_PROXY_UNREACHABLE`. Make the proxy listen on an address containers can reach, such as your
-computer's LAN address, and use that address in `network.proxy`.
+The container engine pulls base images with its own proxy and CA settings. Lando doesn't change them, so
+`network.proxy` and `network.ca` don't apply to those pulls.
+
+Lando can't count on a build reaching a proxy URL whose host is `localhost` or another loopback address.
+It builds without such a proxy and reports `LANDO_BUILD_PROXY_UNREACHABLE`.
+
+## Use a proxy on your own computer
+
+A local proxy such as cntlm, px, or Charles needs two settings to work for both image builds and
+services:
+
+1. Make the proxy listen on your computer's LAN address or on all interfaces. On Linux, containers can't
+   reach a proxy that listens only on `127.0.0.1`. Other machines on your network may be able to use the
+   proxy after this change, so limit who can connect in the proxy or your firewall.
+2. Set `network.proxy.http` and `network.proxy.https` to that LAN address, not to `localhost`:
+
+```yaml
+network:
+  proxy:
+    http: "http://192.0.2.10:3128"
+    https: "http://192.0.2.10:3128"
+    injectIntoServices: true
+```
+
+Lando and image builds use the address as you wrote it. If your computer's address changes, update the
+setting, then run `lando start`.
 
 ## Control outbound redirects and download retries
 
