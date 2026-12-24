@@ -7,11 +7,14 @@ import { RedactionService, createStandaloneRedactor, makeRedactionService } from
 import { stripAnsi } from "@lando/renderer/console-layout";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { layerPlainService } from "@lando/renderer/runtime";
+import { redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-result";
 import { emitLandofileYaml } from "@lando/sdk/landofile";
 import { LandofileShape } from "@lando/sdk/schema";
-import { Effect, Layer, Schema } from "effect";
+import { Arbitrary, Effect, Layer, Schema } from "effect";
+import { checkProperty } from "../../../test/property.ts";
 import { builtInEntryForSpec } from "../../src/cli/built-in-command-registry.ts";
 import { appConfigMcpSpecs, appConfigSpec } from "../../src/cli/command-specs/app-config.ts";
+import { metaConfigSpec } from "../../src/cli/command-specs/meta-basic.ts";
 import { metaGlobalConfigSpec } from "../../src/cli/command-specs/meta-global.ts";
 import { presentEventCommandResult } from "../../src/cli/event-command-presentation.ts";
 import { renderBuiltInHumanResult } from "../../src/cli/human-result-render.ts";
@@ -20,6 +23,7 @@ import {
   renderUiResult,
   runWithRendererHandling,
 } from "../../src/cli/renderer-boundary.ts";
+import type { LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
 import { CliInvocation } from "../../src/runtime/invocation-context.ts";
 import { runSource, sourceCliTestTimeout } from "./subprocess-support.ts";
 
@@ -51,7 +55,11 @@ const environment = {
 const unclosed = { OPEN: "PASSWORD='never closed\nnext line" };
 const landofileWith = (variables: Readonly<Record<string, string>>) => ({
   name: "document",
-  services: { web: { type: "node:22", environment: variables }, canarykey: { type: "node:22" } },
+  services: {
+    web: { type: "node:22", environment: variables },
+    canarykey: { type: "node:22" },
+    otherkey: { type: "node:22" },
+  },
   tooling: { seed: { service: "web", cmd } },
 });
 
@@ -74,6 +82,7 @@ test(
         LANDO_SECRET_PEM: pem,
         LANDO_SECRET_STORED: stored,
         LANDO_SECRET_SERVICE: "canarykey",
+        LANDO_SECRET_OTHER: "otherkey",
       };
       // When
       const run = (format: string) => runSource({ root, env }, ["app:config", `--format=${format}`]);
@@ -109,6 +118,7 @@ test(
             },
           },
           "[redacted]": { type: "node:22" },
+          "[redacted] (2)": { type: "node:22" },
         },
         tooling: { seed: { cmd: "export API_TOKEN=[redacted]\nnpm run seed\necho done\n" } },
       });
@@ -119,87 +129,202 @@ test(
   sourceCliTestTimeout(2),
 );
 
-describe("the terminal panel", () => {
-  const ctx: RenderContext = {
-    mode: "lando",
-    format: "text",
-    columns: 160,
-    isTTY: true,
-    colorMode: "always",
-  };
-  const views = {
-    "app:config": {
-      spec: appConfigSpec,
-      result: (landofile: LandofileShape) => ({ app: "document", source: "resolved", landofile }),
-    },
-    "meta:global:config": {
-      spec: metaGlobalConfigSpec,
-      result: (landofile: LandofileShape) => ({
-        app: "global",
-        materialized: true,
-        distLandofile: "/global/.lando.dist.yml",
-        userLandofile: "/global/.lando.yml",
-        landofile,
-      }),
-    },
-  };
+const terminal: RenderContext = {
+  mode: "lando",
+  format: "text",
+  columns: 160,
+  isTTY: true,
+  colorMode: "always",
+};
+const piped: RenderContext = {
+  mode: "plain",
+  format: "text",
+  columns: undefined,
+  isTTY: false,
+  colorMode: "never",
+};
+const resolved = (document: unknown) => Schema.decodeUnknownSync(LandofileShape)(document);
+const views = {
+  "app:config": {
+    spec: appConfigSpec,
+    result: (document: unknown) => ({ app: "document", source: "resolved", landofile: resolved(document) }),
+  },
+  "app:config --source merged": {
+    spec: appConfigSpec,
+    result: (document: unknown) => ({ app: "document", source: "merged", landofile: document }),
+  },
+  "app:config --source raw": {
+    spec: appConfigSpec,
+    result: (document: unknown) => ({
+      source: "raw",
+      layers: [{ layer: "canonical", file: "/app/.lando.yml", form: "yaml", document }],
+    }),
+  },
+  "app:config --source raw --path x-app": {
+    spec: appConfigSpec,
+    result: (document: unknown) => ({
+      source: "raw",
+      path: "x-app",
+      layers: [{ layer: "local", file: "/app/.lando.local.yml", form: "yaml", document }],
+    }),
+  },
+  "meta:config --source raw": {
+    spec: metaConfigSpec,
+    result: (document: unknown) => ({ format: "table", raw: document }),
+  },
+  "meta:global:config": {
+    spec: metaGlobalConfigSpec,
+    result: (document: unknown) => ({
+      app: "global",
+      materialized: true,
+      distLandofile: "/global/.lando.dist.yml",
+      userLandofile: "/global/.lando.yml",
+      landofile: resolved(document),
+    }),
+  },
+};
+const viewNames = Object.keys(views) as ReadonlyArray<keyof typeof views>;
 
-  test.each(["app:config", "meta:global:config"] as const)(
-    "%s keeps the lines after a masked token and shows no secret",
-    async (command) => {
-      const { spec, result } = views[command];
-      // Given: two values that each leave a quote open, so a scan of the whole text would pair them.
-      const landofile = Schema.decodeUnknownSync(LandofileShape)(
-        landofileWith({
-          ...unclosed,
-          FIRST: 'PASSWORD="first-value\n',
-          SECOND: 'PASSWORD="second-value\nlast-value\n',
-          ...environment,
-        }),
+/** What one view prints for a document, on a terminal or as `--format=yaml`. */
+const show = (
+  view: keyof typeof views,
+  document: unknown,
+  service: ReturnType<typeof makeRedactionService>,
+  redactionTokens: readonly string[],
+  format: "table" | "yaml" = "table",
+): string => {
+  const { spec, result } = views[view];
+  const ctx: RenderContext = format === "yaml" ? piped : terminal;
+  const write = Effect.runSync(
+    renderBuiltInHumanResult<unknown>({
+      value: result(document),
+      resultSchema: spec.resultSchema,
+      render: (value, context) => spec.render?.(value as never, { args: {}, flags: { format } }, context),
+      renderContext: ctx,
+      hostEnv: {},
+      redactionTokens,
+    }).pipe(Effect.provideService(RedactionService, service)),
+  );
+  if (write?.channel === "document") return stripAnsi(renderUiResult(write.doc, ctx));
+  if (typeof write?.text !== "string") throw new Error("Expected text output.");
+  return write.text;
+};
+
+describe("the terminal panel", () => {
+  test.each(viewNames)("%s keeps the lines after a masked token and shows no secret", (view) => {
+    // Given: values that each leave a quote open, so a scan of the whole text would pair them.
+    const document = landofileWith({
+      ...unclosed,
+      FIRST: 'PASSWORD="first-value\n',
+      SECOND: "export API_TOKEN=abc\nPASSWORD='second-value\nlast-value",
+      ...environment,
+    });
+    const service = makeRedactionService();
+    Effect.runSync(service.registerValues(["drupal"], { match: "whole-token" }));
+    // When
+    const text = show(view, document, service, [pem, stored, "canarykey", "otherkey"]);
+    // Then
+    const lines = text.split("\n").map((line) => line.replace(/^│\s*/u, "").trimEnd());
+    const start = lines.indexOf("cmd: |");
+    expect(start).toBeGreaterThan(0);
+    expect(lines.slice(start, start + 4)).toEqual([
+      "cmd: |",
+      "export API_TOKEN=[redacted]",
+      "npm run seed",
+      "echo done",
+    ]);
+    const secrets = [
+      "literal-env-value",
+      "abc123",
+      "foo-value",
+      "xyz789",
+      "PRIVATE KEY",
+      "canarykey",
+      "otherkey",
+      "never closed",
+      "next line",
+      "first-value",
+      "second-value",
+      "last-value",
+      "cd\\ef",
+      "drupal ",
+    ];
+    expect(secrets.filter((secret) => text.includes(secret))).toEqual([]);
+  });
+});
+
+test("no view shows a secret the JSON envelope hides, whatever quotes the values leave open", async () => {
+  // `#` becomes a secret of its own, so one that is visible names the value that leaked it.
+  const fragment = Arbitrary.schema(
+    Schema.Literals([
+      "export API_TOKEN=#",
+      "PASSWORD='#",
+      'PASSWORD="#',
+      "password: #",
+      "password: |",
+      "token:",
+      "--password #",
+      "--token=\\",
+      "Authorization: Bearer #",
+      "https://u:#@h/",
+      '{"password":"#"}',
+      "known-value",
+      "-----BEGIN PRIVATE KEY-----",
+      "-----END PRIVATE KEY-----",
+      "npm run seed",
+      "'",
+      '"',
+      "",
+      "  ",
+      "\ttab",
+    ]),
+  );
+  const text = Arbitrary.array(fragment, { minLength: 1, maxLength: 5 });
+  const service = makeRedactionService();
+  const redactionTokens = ["known-value"];
+  const redactor = Effect.runSync(service.forProfile("secrets", { redactionTokens }));
+  let hiddenSecrets = 0;
+  await checkProperty(
+    Arbitrary.array(text, { minLength: 7, maxLength: 7 }),
+    { seed: 2410, runs: 300 },
+    (values) => {
+      let count = 0;
+      const [first, second, third, fourth, fifth, sixth, seventh] = values.map((parts) =>
+        parts.map((part) => part.replace("#", () => `planted${++count}x`)).join("\n"),
       );
-      const service = makeRedactionService();
-      await Effect.runPromise(service.registerValues(["drupal"], { match: "whole-token" }));
-      // When
-      const write = await Effect.runPromise(
-        renderBuiltInHumanResult<unknown>({
-          value: result(landofile),
-          resultSchema: spec.resultSchema,
-          render: (value, context) => spec.render?.(value as never, { args: {}, flags: {} }, context),
-          renderContext: ctx,
-          hostEnv: {},
-          redactionTokens: [pem, stored, "canarykey"],
-        }).pipe(Effect.provideService(RedactionService, service)),
+      const document = {
+        name: "document",
+        services: {
+          web: { type: "node:22", environment: { FIRST: first, SECOND: second, API_TOKEN: third } },
+          "known-value": { type: "node:22" },
+        },
+        tooling: { seed: { service: "web", cmd: fourth } },
+        "x-app": {
+          "known-value": fifth,
+          "known-value two": sixth,
+          "two words": [[seventh, "known-value"], 1],
+        },
+      };
+      const envelope = JSON.stringify(
+        redactValueWithPolicy(redactor, structuralRedaction(LandofileShape), document),
       );
-      if (write?.channel !== "document") throw new Error("Expected the panel document.");
-      const text = stripAnsi(renderUiResult(write.doc, ctx));
-      // Then
-      const lines = text.split("\n").map((line) => line.replace(/^│\s*/u, "").trimEnd());
-      const start = lines.indexOf("cmd: |");
-      expect(start).toBeGreaterThan(0);
-      expect(lines.slice(start, start + 4)).toEqual([
-        "cmd: |",
-        "export API_TOKEN=[redacted]",
-        "npm run seed",
-        "echo done",
-      ]);
-      const secrets = [
-        "literal-env-value",
-        "abc123",
-        "foo-value",
-        "xyz789",
-        "PRIVATE KEY",
-        "canarykey",
-        "never closed",
-        "next line",
-        "first-value",
-        "second-value",
-        "last-value",
-        "cd\\ef",
-        "drupal ",
-      ];
-      expect(secrets.filter((secret) => text.includes(secret))).toEqual([]);
+      const hidden = Array.from({ length: count }, (_, index) => `planted${index + 1}x`)
+        .concat("known-value")
+        .filter((secret) => !envelope.includes(secret));
+      hiddenSecrets += hidden.length;
+      for (const view of viewNames) {
+        const shown = show(view, document, service, redactionTokens);
+        expect(
+          hidden.filter((secret) => shown.includes(secret)),
+          view,
+        ).toEqual([]);
+      }
+      const bare = show("app:config", document, service, redactionTokens, "yaml");
+      expect(Bun.YAML.parse(bare)).toEqual(JSON.parse(envelope));
+      return undefined;
     },
   );
+  expect(hiddenSecrets).toBeGreaterThan(1000);
 });
 
 test("direct output, an event step and MCP publish the same resolved config", async () => {
@@ -262,9 +387,9 @@ test("direct output, an event step and MCP publish the same resolved config", as
         io: eventIo,
         setExitCode: () => undefined,
       }),
-    ),
+    ) as Effect.Effect<void, unknown, never>,
   );
-  const mcpSpec = appConfigMcpSpecs.find(({ id }) => id === "app:config:view");
+  const mcpSpec: LandoCommandSpec | undefined = appConfigMcpSpecs.find(({ id }) => id === "app:config:view");
   if (mcpSpec === undefined) throw new Error("Missing the app:config:view MCP command.");
   const deps: McpDispatchDeps = {
     registry: new Map([[mcpSpec.id, { kind: "command", spec: mcpSpec }]]),

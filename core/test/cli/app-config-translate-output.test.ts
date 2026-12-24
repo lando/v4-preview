@@ -171,7 +171,8 @@ test("previews a masked comment without changing the line around the secret", ()
   const [output] = maskOutputLayouts(
     [
       {
-        context: { name: "demo" },
+        targetLayer: "canonical",
+        sourceIds: [],
         fragment: { name: "demo" },
         layout: [{ path: ["name"], above: ["# API_TOKEN=equalsecret", "# service: web"] }],
       },

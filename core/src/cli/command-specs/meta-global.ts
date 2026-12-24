@@ -45,6 +45,7 @@ import { Effect } from "effect";
 import { builtInMeta } from "../built-in-command-meta";
 import { presentConfigKeyDescription } from "../commands/config-key-render";
 import { configRedactionTokens } from "../commands/config-redaction";
+import { panelRedactor } from "../commands/config-yaml";
 import {
   type GlobalConfigOptions,
   describeGlobalConfig,
@@ -129,7 +130,7 @@ export const metaGlobalConfigSpec: LandoCommandSpec<GlobalConfigResult> = {
   redactionTokens: configRedactionTokens,
   run: (input) => runGlobalConfig(globalConfigOptionsFromInput(input)),
   render: (result, input, ctx) =>
-    presentGlobalConfigResult(result, globalConfigFormatFromInput(input), ctx?.redact),
+    presentGlobalConfigResult(result, globalConfigFormatFromInput(input), panelRedactor(ctx)),
 };
 
 export const metaGlobalConfigDescribeSpec: LandoCommandSpec<
@@ -150,7 +151,8 @@ const makeGlobalConfigVerbSpec = (
   resultSchema: GlobalConfigResultSchema,
   redactionTokens: configRedactionTokens,
   run: (input) => runGlobalConfig({ ...globalConfigOptionsFromInput(input), subcommand }),
-  render: (result, input) => presentGlobalConfigResult(result, globalConfigFormatFromInput(input)),
+  render: (result, input, ctx) =>
+    presentGlobalConfigResult(result, globalConfigFormatFromInput(input), panelRedactor(ctx)),
 });
 
 export const metaGlobalConfigSetSpec = makeGlobalConfigVerbSpec("set");

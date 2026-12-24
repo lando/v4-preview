@@ -39,6 +39,7 @@ import {
 } from "../commands/app-config-translate";
 import { renderTranslateDiagnostics } from "../commands/app-config-translate-output";
 import { presentConfigKeyDescription } from "../commands/config-key-render";
+import { panelRedactor } from "../commands/config-yaml";
 import { runAppConfig } from "../config-command-runtime";
 import { extractSpecFlags } from "../spec/command-boundary";
 import type { LandoCommandSpec } from "../spec/command-spec";
@@ -76,7 +77,12 @@ export const appConfigSpec: LandoCommandSpec<AppConfigResult> = {
   redactionTokens: appConfigRedactionTokens,
   render: (result, input, ctx) => {
     const format = appConfigOptionsFromInput(input).format ?? "table";
-    return presentAppConfigResult(result, format, booleanFlag(specFlagsOf(input), "summary"), ctx?.redact);
+    return presentAppConfigResult(
+      result,
+      format,
+      booleanFlag(specFlagsOf(input), "summary"),
+      panelRedactor(ctx),
+    );
   },
 };
 
@@ -98,16 +104,26 @@ export const appConfigMcpSpecs: ReadonlyArray<
     resultSchema: AppConfigResultSchema,
     run: (input) => appConfig({ ...appConfigOptionsFromInput(input), subcommand: "get" }),
     redactionTokens: appConfigRedactionTokens,
-    render: (result, input) =>
-      presentAppConfigResult(result, appConfigOptionsFromInput(input).format ?? "table"),
+    render: (result, input, ctx) =>
+      presentAppConfigResult(
+        result,
+        appConfigOptionsFromInput(input).format ?? "table",
+        false,
+        panelRedactor(ctx),
+      ),
   },
   {
     ...appConfigMcpMeta("app:config:view"),
     resultSchema: AppConfigResultSchema,
     run: (input) => appConfig({ ...appConfigOptionsFromInput(input), subcommand: "view" }),
     redactionTokens: appConfigRedactionTokens,
-    render: (result, input) =>
-      presentAppConfigResult(result, appConfigOptionsFromInput(input).format ?? "table"),
+    render: (result, input, ctx) =>
+      presentAppConfigResult(
+        result,
+        appConfigOptionsFromInput(input).format ?? "table",
+        false,
+        panelRedactor(ctx),
+      ),
   },
 ];
 
@@ -224,8 +240,13 @@ const makeAppConfigVerbSpec = (
   ...builtInMeta(`app:config:${subcommand}`),
   resultSchema: AppConfigResultSchema,
   run: (input) => runAppConfig({ ...appConfigOptionsFromInput(input), subcommand }),
-  render: (result, input) =>
-    presentAppConfigResult(result, appConfigOptionsFromInput(input).format ?? "table"),
+  render: (result, input, ctx) =>
+    presentAppConfigResult(
+      result,
+      appConfigOptionsFromInput(input).format ?? "table",
+      false,
+      panelRedactor(ctx),
+    ),
 });
 
 export const appConfigSetSpec = makeAppConfigVerbSpec("set");
