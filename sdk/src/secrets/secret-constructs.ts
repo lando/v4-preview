@@ -389,11 +389,13 @@ export const matchAssignment = (
   if ("open" in value) return openQuotedConstruct(text, runStart, valueStart, true);
   const raw = text.slice(valueStart, value.end);
   const terminator = text.charCodeAt(value.end);
+  const terminatorRun = countBackslashes(text, value.end);
+  // Encoding writes `\n` once per level, so its backslashes number half the closing quote's escape.
   const escapedSpace =
     encoded &&
-    terminator === BACKSLASH &&
+    terminatorRun * 2 === openerRun + 1 &&
     text.charCodeAt(value.end - 2) === BACKSLASH &&
-    /[nrt]/u.test(text.charAt(value.end + 1));
+    /[nrt]/u.test(text.charAt(value.end + terminatorRun));
   if (
     isEmptyQuotedValue(raw) ||
     isQuotedOrBarePublishedDefault(raw) ||

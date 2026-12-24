@@ -380,12 +380,7 @@ export const createBytesChannel = (
           !expiryGuard.isActive() &&
           urlAuthorityMode === undefined
         ) {
-          let splitAt = findSafeCapSplit(pending);
-          // A trailing apostrophe may be half of a doubled quote. Keep the run
-          // for the next piece rather than releasing it as a proven closer.
-          let quoteStart = splitAt;
-          while (pending[quoteStart - 1] === 39) quoteStart -= 1;
-          if (quoteStart > 0) splitAt = quoteStart;
+          const splitAt = findSafeCapSplit(pending);
           if (splitAt < pending.length) {
             const head = pending.subarray(0, splitAt);
             pending = pending.subarray(splitAt);

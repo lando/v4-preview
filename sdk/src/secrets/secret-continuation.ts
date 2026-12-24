@@ -26,6 +26,7 @@ import {
   isEncodedInnerQuote,
   isQueryStop,
   isSpaceCode,
+  singleQuotedEnd,
 } from "./secret-lexeme.ts";
 
 const BACKSLASH = 92;
@@ -46,7 +47,6 @@ export interface QuotedContinuation {
   readonly suffix: ContinuationSuffix;
   /** Trailing backslashes carried across a contiguous fragment boundary. */
   readonly backslashes: number;
-  readonly pendingSingleQuote?: boolean;
 }
 
 /** A released `Bearer` introducer whose token has not arrived or ended yet. */
@@ -185,32 +185,22 @@ export const continueSecretValue = (
   if (state.kind === "yaml-block") return continueYamlBlock(state, content, boundary);
   const quote = state.quote.charCodeAt(0);
   let backslashes = state.backslashes;
-  const plainSingle = quote === QUOTE_SINGLE && state.escapeRun === 0;
-  const doubledAtBoundary = state.pendingSingleQuote === true && content.charCodeAt(0) === QUOTE_SINGLE;
-  let closer = state.pendingSingleQuote === true && !doubledAtBoundary ? 0 : -1;
-  for (let index = doubledAtBoundary ? 1 : 0; closer < 0 && index < content.length; index += 1) {
+  let closer = -1;
+  for (let index = 0; index < content.length; index += 1) {
     const code = content.charCodeAt(index);
-    if (plainSingle && code === quote) {
-      if (content.charCodeAt(index + 1) === quote) {
-        index += 1;
-        continue;
-      }
-      if (boundary === "fragment" && index + 1 === content.length)
-        return openStep({ ...state, pendingSingleQuote: true });
-    }
     if (
       code === quote &&
       (quote !== QUOTE_DOUBLE ||
         (state.escapeRun === 0 ? backslashes % 2 === 0 : !isEncodedInnerQuote(state.escapeRun, backslashes)))
     ) {
-      closer = index + 1;
+      closer = quote === QUOTE_SINGLE && state.escapeRun === 0 ? singleQuotedEnd(content, index) : index + 1;
       break;
     }
     backslashes = code === BACKSLASH ? backslashes + 1 : 0;
   }
   if (closer < 0)
     return {
-      state: { ...state, backslashes: boundary === "line" ? 0 : backslashes, pendingSingleQuote: false },
+      state: { ...state, backslashes: boundary === "line" ? 0 : backslashes },
       closedAt: -1,
       replacement: "",
       prose: false,

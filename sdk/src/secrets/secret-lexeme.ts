@@ -4,7 +4,7 @@
  * The scanner replaces the regex secret grammars, so every value shape the
  * grammars accepted lives here as an explicit reader: a quoted value in each
  * accepted quoting (plain double quote with backslash escapes, an escaped
- * opener that closes at the next quote, single quote), a quoted shell word with
+ * opener read as its decoded text, single quote with doubled quotes), a quoted shell word with
  * its non-stop suffix, an unquoted value with complete environment/secret
  * reference forms and `[redacted]` sentinels as opaque units, and a YAML plain
  * scalar. Each reader returns the end offset it consumed and says whether a
@@ -31,6 +31,8 @@ const COMMA = 44;
 const SEMICOLON = 59;
 const CLOSE_PAREN = 41;
 const BACKTICK = 96;
+const COLON = 58;
+const EQUALS = 61;
 const SPACE = 32;
 const TAB = 9;
 
@@ -144,6 +146,36 @@ const isEvenBackslashCloser = (
   backslashes % 2 === 0 &&
   text.charCodeAt(at + backslashes) === QUOTE_DOUBLE;
 
+/** `=` or `:` right before a quote, so that quote opens another value. */
+const opensAnotherValue = (text: string, quoteAt: number): boolean => {
+  let before = quoteAt - 1;
+  while (text.charCodeAt(before) === BACKSLASH) before -= 1;
+  while (isBlank(text.charCodeAt(before))) before -= 1;
+  return text.charCodeAt(before) === EQUALS || text.charCodeAt(before) === COLON;
+};
+
+/**
+ * End of a plain single-quoted value whose first closing candidate is `first`.
+ * `''` is either an apostrophe in the value or its closer beside the closer of
+ * the message around it (`'password='x'' failed`), and the text alone cannot
+ * always tell. So `''` extends the value only when it then closes on the same
+ * line without reaching another value; otherwise the candidate closes it.
+ */
+export const singleQuotedEnd = (text: string, first: number): number => {
+  let closer = first;
+  while (text.charCodeAt(closer + 1) === QUOTE_SINGLE) {
+    let next = closer + 2;
+    for (; text.charCodeAt(next) !== QUOTE_SINGLE; next += 1) {
+      const code = text.charCodeAt(next);
+      if (Number.isNaN(code) || code === 10) return closer + 1;
+      if (code === QUOTE_DOUBLE && opensAnotherValue(text, next)) return closer + 1;
+    }
+    if (opensAnotherValue(text, next) || isWordCode(text.charCodeAt(next + 1))) return closer + 1;
+    closer = next;
+  }
+  return closer + 1;
+};
+
 /**
  * Read one quoted value at `at`, allowing a backslash run as an escaped opener.
  * Plain double quotes honor backslash escapes; plain single quotes honor doubled
@@ -170,10 +202,11 @@ export const readQuoted = (text: string, at: number, enclosingQuote?: EnclosingQ
     return { open: true };
   }
   if (quote === QUOTE_SINGLE && backslashes === 0) {
-    let closer = text.indexOf("'", contentStart);
-    while (closer !== -1 && text.charCodeAt(closer + 1) === QUOTE_SINGLE)
-      closer = text.indexOf("'", closer + 2);
-    return closer === -1 ? { open: true } : { end: closer + 1 };
+    const first = text.indexOf("'", contentStart);
+    if (first === -1) return { open: true };
+    // An earlier pass already masked this value, so nothing after it belongs to it.
+    const masked = first - contentStart === SENTINEL.length && text.startsWith(SENTINEL, contentStart);
+    return { end: masked ? first + 1 : singleQuotedEnd(text, first) };
   }
   if (quote === QUOTE_DOUBLE && backslashes % 2 === 1) {
     for (let index = contentStart; index < text.length; index += 1) {

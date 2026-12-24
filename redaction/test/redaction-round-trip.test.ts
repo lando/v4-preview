@@ -82,6 +82,38 @@ const quotedCases = [
   ],
 ] as const;
 
+/** `''` here is the value's closer beside the closer of the message around it. */
+const quotedMessageCases = [
+  [
+    "value ending a quoted message",
+    "Invalid option 'password='hunter2''",
+    `Invalid option 'password=${REDACTED}'`,
+  ],
+  [
+    "value ending a quoted message before more text",
+    "'x password: 'hunter2'' isn't set",
+    `'x password: '${REDACTED}'' isn't set`,
+  ],
+  [
+    "value after another quoted field",
+    "'host='db' password='hunter2'' failed",
+    `'host='db' password=${REDACTED}' failed`,
+  ],
+  ["value in a message with a suffix", "b'password='hunter2''s", `b'password=${REDACTED}'s`],
+  [
+    "value before another quoted value",
+    "password: 'x'' token: 'hunter2'",
+    `password: '${REDACTED}'' token: '${REDACTED}'`,
+  ],
+  [
+    "value ending a quoted message inside JSON",
+    JSON.stringify({ c: "a: 1\n'password='hunter2''.", user: "bob" }),
+    JSON.stringify({ c: `a: 1\n'password=${REDACTED}'.`, user: "bob" }),
+  ],
+  ["doubled quote inside a quoted message", "'password='abc''hunter2' b'", `'password=${REDACTED} b'`],
+  ["masked value before a doubled quote", `password: '${REDACTED}''x' y`, `password: '${REDACTED}''x' y`],
+] as const;
+
 const referenceCases = [
   ["env", "$PASS", "\t", "x:\n  "],
   ["secret store", "${secret:X}", "\n", "x:\n  "],
@@ -91,6 +123,7 @@ const referenceCases = [
 
 for (const [name, input, expected] of [
   ...quotedCases,
+  ...quotedMessageCases,
   ...referenceCases.map(([name, value, terminator, prefix]) => {
     const input = encodedValue(prefix, value, terminator);
     return [name, input, input] as const;
@@ -114,17 +147,20 @@ for (const [name, input, expected] of [
   });
 }
 
-test.each(quotedCases)("masks a capped %s without leaking its quoted tail", (_, input, expected) => {
-  const scope = { redactor: createRedactor("secrets"), payloadValues: () => [] };
-  const bytes = encoder.encode(`${input}\n`);
-  const valueStart = input.indexOf("ab");
-  for (let cap = valueStart; cap < input.length; cap += 1) {
-    const live = createLiveChannel({ kind: "bytes", ...scope, maxPieceBytes: cap });
-    live.feed(bytes);
-    live.end();
-    expect(live.queue.map(({ chunk }) => chunk).join(""), `cap at ${cap}`).toBe(`${expected}\n`);
-  }
-});
+test.each(quotedCases.filter(([name]) => name.includes("encoded")))(
+  "masks a capped %s without leaking its quoted tail",
+  (_, input, expected) => {
+    const scope = { redactor: createRedactor("secrets"), payloadValues: () => [] };
+    const bytes = encoder.encode(`${input}\n`);
+    const valueStart = input.indexOf("ab");
+    for (let cap = valueStart; cap < input.length; cap += 1) {
+      const live = createLiveChannel({ kind: "bytes", ...scope, maxPieceBytes: cap });
+      live.feed(bytes);
+      live.end();
+      expect(live.queue.map(({ chunk }) => chunk).join(""), `cap at ${cap}`).toBe(`${expected}\n`);
+    }
+  },
+);
 
 const runDocument = (doc: GeneratedDocument): void => {
   const redactor = createDocumentRedactor(doc);
