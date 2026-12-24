@@ -81,23 +81,29 @@ export const renderBuiltInHumanResult = Effect.fnUntraced(function* <A>(input: {
     );
   // A diagnostic report masks each component as complete text and is not rescanned: the
   // line-stream would read `<path>: <message>` under a secret-named key as a secret.
-  const composeText = Effect.fnUntraced(function* (composed: DiagnosticReport | ResultDocument) {
-    return composed._tag === "DiagnosticReport"
-      ? composed.compose(redactor.redactString)
-      : composed.serialize(
-          redactValueWithPolicy(
-            redactor,
-            structuralRedaction(input.resultSchema),
-            yield* Effect.orDie(Schema.encodeUnknownEffect(input.resultSchema)(input.value)),
-          ),
-          redactor.redactString,
-        );
+  const maskedResult = Effect.suspend(() =>
+    Effect.orDie(Schema.encodeUnknownEffect(input.resultSchema)(input.value)),
+  ).pipe(
+    Effect.map((encoded) =>
+      redactValueWithPolicy(redactor, structuralRedaction(input.resultSchema), encoded),
+    ),
+  );
+  const serialize = (document: ResultDocument) =>
+    maskedResult.pipe(Effect.map((result) => document.serialize(result, redactor.redactString)));
+  const compose = Effect.fnUntraced(function* (composed: DiagnosticReport | ResultDocument) {
+    if (composed._tag === "ResultDocument" && composed.doc !== undefined)
+      return documentWrite(composed.doc(yield* maskedResult, redactor.redactString), {
+        plain: yield* serialize(composed),
+      });
+    const text =
+      composed._tag === "DiagnosticReport"
+        ? composed.compose(redactor.redactString)
+        : yield* serialize(composed);
+    return text.length === 0 ? undefined : resultLine(text);
   });
-  const compose = (composed: DiagnosticReport | ResultDocument) =>
-    composeText(composed).pipe(Effect.map((text) => (text.length === 0 ? undefined : resultLine(text))));
   const plainText = Effect.fnUntraced(function* ({ plain }: UiDocumentResult | ResultUiDocument) {
     if (plain === undefined) return undefined;
-    if (typeof plain === "object") return yield* composeText(plain);
+    if (typeof plain === "object") return yield* serialize(plain);
     return redactLineText(scope, typeof plain === "function" ? plain() : plain);
   });
   const resolveDocument = Effect.fnUntraced(function* (result: UiDocumentResult | ResultUiDocument) {

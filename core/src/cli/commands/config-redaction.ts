@@ -1,6 +1,12 @@
-import { collectSecretEnvValues, collectSecretStructuralValues } from "@lando/redaction/service";
+import {
+  collectSecretEnvValues,
+  collectSecretStructuralValues,
+  createStandaloneRedactor,
+} from "@lando/redaction/service";
+import { redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-result";
 import { type ValidationIssuePath, parseValidationIssuePath } from "@lando/sdk/schema";
 import { isSecretStructuralName } from "@lando/sdk/secrets";
+import { Schema } from "effect";
 
 const collectConfigValues = (
   result: unknown,
@@ -43,4 +49,22 @@ export const configRedactionTokens = (result: unknown): readonly string[] => {
       ),
     ),
   ];
+};
+
+/**
+ * A result that carries a value beside its key path hides the secret-named field the boundary masks by, so the
+ * path applies that rule here. Any other value is returned unmasked.
+ */
+export const maskNamedValue = <A>(path: string, value: A): A => {
+  const name = parseValidationIssuePath(path)?.find(
+    (part) => typeof part === "string" && isSecretStructuralName(part),
+  );
+  if (name === undefined) return value;
+  const field = String(name);
+  const masked = redactValueWithPolicy(
+    createStandaloneRedactor("secrets"),
+    structuralRedaction(Schema.Unknown),
+    { [field]: value },
+  ) as Record<string, A>;
+  return masked[field] as A;
 };

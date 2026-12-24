@@ -2,8 +2,13 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { getAtPath } from "@lando/engine/config-write/dot-path";
 import { collectRecipeSites } from "@lando/engine/landofile/recipe-sites";
+import {
+  collectAuthoredRedactionTokens,
+  registerLandofileRedaction,
+} from "@lando/engine/services/app-plan-redaction";
 import { parseLandofile } from "@lando/landofile/parser";
 import { type LandofileNotFoundError, LandofileParseError } from "@lando/sdk/errors";
+import { encodeLandofileSourceValue } from "@lando/sdk/landofile";
 import { isBareRecipeReference, validateLandofileRecipeProvenance } from "@lando/sdk/recipes";
 import type { LandofileRecipeProvenance, RecipeOptionValue, RecipeSnapshot } from "@lando/sdk/schema";
 import { sameRecipeVersion } from "@lando/sdk/schema";
@@ -19,9 +24,9 @@ import {
   matchesRecipeExpression,
   provenanceWithoutServiceMap,
   recipePaths,
-  renderCurrentValue,
   renderForDocument,
 } from "./app-config-recipe-analysis.ts";
+import { maskNamedValue } from "./config-redaction.ts";
 
 export {
   AppConfigExplainResultSchema,
@@ -179,7 +184,9 @@ const compareAgainstSnapshot = (
       entries.push({
         path: path ?? site.path,
         generatedExpression: site.source,
-        currentValue: renderCurrentValue(current),
+        ...(current === undefined
+          ? {}
+          : { currentValue: maskNamedValue(path ?? site.path, encodeLandofileSourceValue(current)) }),
       });
       takenOver.set(option, entries);
     }
@@ -309,6 +316,8 @@ export const appConfigExplain = Effect.fn("AppConfigExplain.explain")(function* 
   const parsed = yield* parseLandofile({ file: landofilePath, content, cwd: appRoot });
   const document = (typeof parsed === "object" && parsed !== null ? parsed : {}) as Record<string, unknown>;
 
+  yield* registerLandofileRedaction(collectAuthoredRedactionTokens(document, undefined));
+
   const { recipe: recipeField, ...authoring } = document;
   const { sites: currentSites } = collectRecipeSites(authoring, landofilePath);
   const read = readProvenance(recipeField);
@@ -357,8 +366,8 @@ export const appConfigExplain = Effect.fn("AppConfigExplain.explain")(function* 
     );
     return {
       name,
-      ...(value === undefined ? {} : { value }),
-      ...(declaredDefault === undefined ? {} : { default: declaredDefault }),
+      ...(value === undefined ? {} : { value: maskNamedValue(name, value) }),
+      ...(declaredDefault === undefined ? {} : { default: maskNamedValue(name, declaredDefault) }),
       ...(matched && value !== undefined
         ? {
             status: isDeepStrictEqual(value, declaredDefault)

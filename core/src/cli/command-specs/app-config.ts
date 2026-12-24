@@ -41,6 +41,7 @@ import { renderTranslateDiagnostics } from "../commands/app-config-translate-out
 import { presentConfigKeyDescription } from "../commands/config-key-render";
 import { panelRedactor } from "../commands/config-yaml";
 import { runAppConfig } from "../config-command-runtime";
+import { maskedResultText } from "../diagnostic-report";
 import { extractSpecFlags } from "../spec/command-boundary";
 import type { LandoCommandSpec } from "../spec/command-spec";
 import { isMachineResultFormat } from "../spec/format-capabilities";
@@ -142,7 +143,7 @@ export const appConfigExplainSpec: LandoCommandSpec<AppConfigExplainResult> = {
   ...builtInMeta("app:config:explain"),
   resultSchema: AppConfigExplainResultSchema,
   run: () => appConfigExplain(),
-  render: (result, _input, ctx) => renderAppConfigExplainResult(result, ctx),
+  render: (_result, _input, ctx) => maskedResultText(renderAppConfigExplainResult, ctx),
 };
 
 export const appConfigLintSpec: LandoCommandSpec<
@@ -239,6 +240,7 @@ const makeAppConfigVerbSpec = (
 ): LandoCommandSpec<AppConfigResult> => ({
   ...builtInMeta(`app:config:${subcommand}`),
   resultSchema: AppConfigResultSchema,
+  redactionTokens: appConfigRedactionTokens,
   run: (input) => runAppConfig({ ...appConfigOptionsFromInput(input), subcommand }),
   render: (result, input, ctx) =>
     presentAppConfigResult(
