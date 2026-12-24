@@ -221,10 +221,8 @@ const split = (config: Mapping, earlier: readonly Mapping[], path: Path = []): [
 };
 
 const includeIdentity = (entry: unknown): string => {
-  if (!isPlainRecord(entry)) return JSON.stringify([entry]);
-  return JSON.stringify(
-    entry.kind === "tooling" ? ["tooling", entry.namespace ?? entry.source] : [entry.source, entry.path],
-  );
+  const { source, path, kind, namespace } = isPlainRecord(entry) ? entry : { source: entry };
+  return JSON.stringify(kind === "tooling" ? ["tooling", namespace ?? source] : [source, path]);
 };
 
 /**

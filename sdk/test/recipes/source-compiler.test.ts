@@ -151,6 +151,13 @@ test("a child recipe's includes join its parent's, and replace the ones they nam
   // Then nothing the child did not name again is lost, and an override still starts over.
   expect(compose({ includes: child })).toEqual(["./shared.yml", parent.includes[3], ...child]);
   expect(compose(encodeLandofileSourceValue({ includes: override(child) }))).toEqual(child);
+  // And the short form names the same include as the long one.
+  const disabled = { source: "./shared.yml", when: false };
+  expect(compose({ includes: [disabled, "./pinned.yml"] })).toEqual([
+    ...parent.includes.slice(2),
+    disabled,
+    "./pinned.yml",
+  ]);
 });
 
 test("consumes reset and override before emitting authored expression literals", () => {
