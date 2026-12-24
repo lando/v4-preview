@@ -94,7 +94,7 @@ test("Docker list reports a planned service whose container is missing as absent
   // Given
   const provider = await providerWithAppliedPlan();
   // When
-  const rows = await Effect.runPromise(provider.list({ app: plan.id }));
+  const rows = await Effect.runPromise(provider.list({ app: plan.id, kind: "user" }));
   // Then
   expect(rows.find((row) => row.service === database)).toMatchObject({
     app: plan.id,

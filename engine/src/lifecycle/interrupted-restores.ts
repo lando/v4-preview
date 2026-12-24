@@ -104,7 +104,7 @@ const stopOwnHolders = Effect.fnUntraced(function* (
   for (const plan of plans) {
     if (seen.has(plan.id)) continue;
     seen.add(plan.id);
-    const observed = yield* provider.list({ app: plan.id, includeUnplanned: true, includeScratch: true });
+    const observed = yield* provider.list({ app: plan.id, kind: planAppKind(plan), includeUnplanned: true });
     const rows = ownedContainers(plan, observed).filter(({ containerId }) => ids.has(containerId));
     const running = new Set(rows.map(({ service }) => service));
     yield* bringDownSelectedServices({

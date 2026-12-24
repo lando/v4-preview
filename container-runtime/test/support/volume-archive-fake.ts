@@ -2,6 +2,7 @@ import { tarPayloadMember } from "@lando/sdk/test";
 import { Schema } from "effect";
 
 import { classifyVolumeArchiveCommand } from "../../src/volume-archive.ts";
+import { Filters, matchesLabels } from "./fake-engine-routes.ts";
 
 const createVolumeBinds = Schema.decodeUnknownOption(
   Schema.Struct({ HostConfig: Schema.Struct({ Binds: Schema.Array(Schema.String) }) }),
@@ -25,6 +26,16 @@ export const inspectNamedVolumeBinds = (create: unknown, volumes: ReadonlyMap<st
               },
             ];
       });
+};
+
+/** Containers a `/containers/json` request selects by label, as a real engine filters them. */
+export const selectListedContainers = <Row extends { readonly Labels: Readonly<Record<string, string>> }>(
+  path: string,
+  rows: ReadonlyArray<Row>,
+): ReadonlyArray<Row> => {
+  const filters = new URL(path, "http://fake-engine").searchParams.get("filters");
+  const { label = [] } = filters === null ? {} : Schema.decodeUnknownSync(Filters)(filters);
+  return rows.filter(({ Labels }) => matchesLabels(label, Labels));
 };
 
 /**

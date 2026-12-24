@@ -9,6 +9,7 @@ import {
   type StopAppResult,
   isDownRunStatus,
   isIdleRunStatus,
+  planAppKind,
 } from "@lando/sdk/schema";
 import {
   EventService,
@@ -165,7 +166,7 @@ export const stopSelectedAppServices = Effect.fn("AppOperation.stopSelection")(f
   };
   if (runtimeState === "idle") return unchanged;
 
-  const observed = yield* provider.list({ app: plan.id, includeUnplanned: true });
+  const observed = yield* provider.list({ app: plan.id, kind: planAppKind(plan), includeUnplanned: true });
   const owned = actionableContainers(plan, plan.services, observed);
   if (!applied) {
     const refusal = selectedStopRefusal({

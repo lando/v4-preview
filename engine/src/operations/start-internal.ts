@@ -12,7 +12,13 @@ import {
   ServiceNotReadyError,
 } from "@lando/sdk/errors";
 import { PostAppStartEvent, PostStartEvent, PreAppStartEvent, PreStartEvent } from "@lando/sdk/events";
-import type { AppPlan, AppPlanBase, PreparedFileSyncTarget, ServiceName } from "@lando/sdk/schema";
+import {
+  type AppPlan,
+  type AppPlanBase,
+  type PreparedFileSyncTarget,
+  type ServiceName,
+  planAppKind,
+} from "@lando/sdk/schema";
 import type { EnvironmentValueResolver } from "@lando/sdk/services";
 import {
   type AppPlanner,
@@ -372,6 +378,7 @@ const convergeAppLaunch = Effect.fnUntraced(function* (admitted: AdmittedApp, ru
   const registry = yield* RuntimeProviderRegistry;
   const observations = yield* provider.list({
     app: runtimePlan.id,
+    kind: planAppKind(runtimePlan),
     includeUnplanned: true,
   });
   // Whole-app start names every service, so containers of services the Landofile no

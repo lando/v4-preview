@@ -48,6 +48,7 @@ import { providerContractStep } from "./provider-contract-step.ts";
 import { checkProviderFixtureLogs, waitForProviderFixture } from "./provider-fixture-logs.ts";
 import { checkHealthyDependencyContinuation } from "./provider-healthy-continuation.ts";
 import { checkHostChangeProposals } from "./provider-host-changes.ts";
+import { checkListSeparatesKinds } from "./provider-list-kinds.ts";
 import { checkParkedServices } from "./provider-parked-services.ts";
 import { checkProviderStartupDns } from "./provider-startup-dns.ts";
 
@@ -249,7 +250,10 @@ export const runProviderContract = Effect.fnUntraced(function* (
     Effect.isEffect(provider.inspect({ app: TEST_APP_ID, service: TEST_SERVICE_NAME })),
     "inspect is Effect-typed",
   );
-  yield* requireContract(Effect.isEffect(provider.list({ app: TEST_APP_ID })), "list is Effect-typed");
+  yield* requireContract(
+    Effect.isEffect(provider.list({ app: TEST_APP_ID, kind: "user" })),
+    "list is Effect-typed",
+  );
   yield* requireContract(
     typeof provider.snapshotVolume === "function",
     "snapshotVolume is callable",
@@ -487,7 +491,7 @@ export const runProviderContract = Effect.fnUntraced(function* (
   yield* requireContract(typeof execResult.stderr === "string", "exec result includes stderr", execResult);
 
   const listed = yield* provider
-    .list({ app: TEST_APP_ID })
+    .list({ app: TEST_APP_ID, kind: "user" })
     .pipe(providerContractStep("list resolves for the contract fixture"));
   yield* requireContract(Array.isArray(listed), "list returns an array of service runtime snapshots", listed);
 
@@ -538,7 +542,7 @@ export const runProviderContract = Effect.fnUntraced(function* (
           );
         } else {
           const after = yield* provider
-            .list({ app: TEST_APP_ID })
+            .list({ app: TEST_APP_ID, kind: "user" })
             .pipe(providerContractStep("list lists the unchanged container"));
           yield* requireContract(
             after.some((candidate) => candidate.containerId === target.id),
@@ -549,6 +553,8 @@ export const runProviderContract = Effect.fnUntraced(function* (
       }
     }
   }
+
+  yield* checkListSeparatesKinds(provider);
 
   if (provider.capabilities.privateStorageReclaim === true) {
     yield* checkPrivateStorageReclaim(provider, options);
@@ -1147,7 +1153,7 @@ const checkBringDownDispositions = Effect.fnUntraced(function* (
   );
 
   const row = (yield* provider
-    .list({ app: TEST_APP_ID })
+    .list({ app: TEST_APP_ID, kind: "user" })
     .pipe(providerContractStep("list reports the stopped contract fixture"))).find(
     (candidate) => candidate.service === TEST_SERVICE_NAME,
   );
@@ -1225,7 +1231,7 @@ const checkBringDownDispositions = Effect.fnUntraced(function* (
     removed,
   );
   const remaining = yield* provider
-    .list({ app: TEST_APP_ID })
+    .list({ app: TEST_APP_ID, kind: "user" })
     .pipe(providerContractStep("list resolves after bringDown remove"));
   yield* requireContract(
     !remaining.some((candidate) => candidate.service === TEST_SERVICE_NAME),

@@ -9,6 +9,7 @@ import {
   type ServiceShutdownObservation,
   isActiveRunStatus,
   noVolumesRemoved,
+  planAppKind,
 } from "@lando/sdk/schema";
 import { EventService, FileSystem, GlobalAppService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { DateTime, Effect } from "effect";
@@ -167,7 +168,11 @@ export const resolveGlobalStopSelection = Effect.fn("GlobalApp.resolveStopSelect
       }),
     );
   const observed = online
-    ? yield* resolved.provider.list({ app: evidence.plan.id, includeUnplanned: true })
+    ? yield* resolved.provider.list({
+        app: evidence.plan.id,
+        kind: planAppKind(evidence.plan),
+        includeUnplanned: true,
+      })
     : [];
   const receipts = (evidence.ownership ?? []).flatMap(adoptionReceiptsFromSummary);
   const owned = observed.filter(

@@ -1,9 +1,10 @@
 import { join } from "node:path";
-import type {
-  AppPlanBase,
-  AppRef,
-  ContainerBringDownReceipt,
-  ServiceShutdownObservation,
+import {
+  type AppPlanBase,
+  type AppRef,
+  type ContainerBringDownReceipt,
+  type ServiceShutdownObservation,
+  planAppKind,
 } from "@lando/sdk/schema";
 import {
   PathsService,
@@ -33,7 +34,7 @@ const removeStrayAppContainers = Effect.fnUntraced(function* (
 ) {
   if (plan.id === "global") return undefined;
   const observed = yield* provider
-    .list({ app: plan.id, includeUnplanned: true })
+    .list({ app: plan.id, kind: planAppKind(plan), includeUnplanned: true })
     .pipe(Effect.catch(() => Effect.succeed([])));
   const sources: Array<readonly ServiceShutdownObservation[] | undefined> = [];
   const containers: ContainerBringDownReceipt[] = [];

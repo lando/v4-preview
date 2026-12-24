@@ -276,7 +276,7 @@ test("keeps a completed rejection when slow target work spends most of the secti
       // Observing the applied app and listing its services happens before any login check starts.
       list: () =>
         Effect.andThen(Deferred.succeed(listing, undefined), Effect.sleep(Duration.millis(1_600))).pipe(
-          Effect.andThen(base.list({ app: plan.id })),
+          Effect.andThen(base.list({ app: plan.id, kind: "user" })),
         ),
     };
     const result = await withCwd(

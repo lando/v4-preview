@@ -1,5 +1,5 @@
 import { serviceContainerOwnershipLabels } from "@lando/container-runtime/native-ownership";
-import type { AbsolutePath, AppPlanBase } from "@lando/sdk/schema";
+import { type AbsolutePath, type AppCoordinate, type AppPlanBase, planAppKind } from "@lando/sdk/schema";
 import type { RuntimeProviderShape, ServiceRuntimeInfo } from "@lando/sdk/services";
 import { Effect } from "effect";
 
@@ -60,10 +60,10 @@ export const actionableContainers = (
  * before its removal finished. They can be shown and stopped; they never join the plan.
  */
 export const listLeftovers = (
-  owner: ContainerOwner & Pick<AppPlanBase, "services">,
+  owner: ContainerOwner & AppCoordinate & Pick<AppPlanBase, "services">,
   provider: Pick<RuntimeProviderShape, "list">,
 ) =>
-  provider.list({ app: owner.id, includeUnplanned: true, includeScratch: true }).pipe(
+  provider.list({ app: owner.id, kind: owner.kind ?? planAppKind(owner), includeUnplanned: true }).pipe(
     Effect.map((observed) =>
       actionableContainers(owner, owner.services, observed)
         .filter(

@@ -431,7 +431,7 @@ describe("provider-lando cross-process state", () => {
           ),
         ),
       );
-      const services = await runOnce(freshProvider.list({ app: plan.id }));
+      const services = await runOnce(freshProvider.list({ app: plan.id, kind: "user" }));
       expect(services.map((service) => String(service.service)).sort()).toEqual(["database", "web"]);
 
       // Forced recreation alone still merges; only a complete apply replaces the record.

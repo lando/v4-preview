@@ -523,15 +523,31 @@ export interface ServiceRuntimeIdentity {
   readonly imageIdentity: string;
 }
 
-export interface ListFilter {
-  readonly app?: AppId;
-  /** With `app`, report only the scratch app of that id, or only the app that is not a scratch. */
-  readonly kind?: LandoAppKind;
-  readonly includeScratch?: boolean;
+interface ListFilterOptions {
   /** Also report Lando-labeled containers no applied plan accounts for. Used by applied-state
    * evidence and host-wide observation; providers that already discover by label may ignore this flag. */
   readonly includeUnplanned?: boolean;
 }
+
+/**
+ * One app's containers, or every app's on the host. A scratch app and a user app may share one id,
+ * so naming an app takes its kind.
+ */
+export type ListFilter = ListFilterOptions &
+  (
+    | {
+        readonly app: AppId;
+        /** `scratch` reports only the scratch app of that id; any other kind only the app that is not one. */
+        readonly kind: LandoAppKind;
+        readonly includeScratch?: never;
+      }
+    | {
+        readonly app?: never;
+        readonly kind?: never;
+        /** With `includeUnplanned`, also report scratch containers no applied plan accounts for. */
+        readonly includeScratch?: boolean;
+      }
+  );
 
 /** Runtime resources owned by one app root that no applied plan accounts for. */
 export interface AppliedOrphanGroup {

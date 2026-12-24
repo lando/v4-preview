@@ -25,6 +25,7 @@ import {
   TestRouterService,
   makeMintingCertificateAuthority,
   makeTestRuntimeProviderRegistry,
+  matchesListFilter,
 } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Schema } from "effect";
@@ -104,9 +105,7 @@ export const scratchGlobalAdmissionFixture = (scratchProvider: RuntimeProviderSh
                   health: "healthy" as const,
                   publications: { status: "present" as const, bindings: [] },
                 }));
-          return [...globals, ...observed].filter(
-            (row) => options.app === undefined || row.app === options.app,
-          );
+          return [...globals, ...observed].filter((row) => matchesListFilter(options, row));
         }),
       ),
   };

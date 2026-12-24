@@ -25,6 +25,7 @@ import {
   type LandofileShape,
   PortablePath,
   ProviderId,
+  SCRATCH_PLAN_EXTENSION_KEY,
   ServiceName,
   type VolumeInfo,
   appIdentityKey,
@@ -50,6 +51,7 @@ import {
   makeAppliedAppPlanFixture,
   makeServicePlanFixture,
   makeTestRuntimeProviderRegistry,
+  matchesListFilter,
 } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { heldVolumeLocks } from "@lando/state-store/volume-lock";
@@ -327,7 +329,12 @@ const makeLayer = (input: {
       }).pipe(
         Effect.andThen(
           input.listFailure === undefined
-            ? Effect.succeed(input.observed ?? [])
+            ? // Rows of other app ids still come back, so an operation's own checks stay under test.
+              Effect.succeed(
+                (input.observed ?? []).filter(
+                  (row) => row.app !== filter.app || matchesListFilter(filter, row),
+                ),
+              )
             : Effect.fail(input.listFailure),
         ),
       ),
@@ -703,7 +710,37 @@ describe("applied-state teardown", () => {
         );
         expect(harness.mutationOrder).toEqual(["remove:stray", "destroy"]);
         expect(harness.removalAttempts).toEqual([{ service: "stray", containerId: "container-stray" }]);
-        expect(harness.listFilters).toEqual([{ app: appliedPlan.id, includeUnplanned: true }]);
+        expect(harness.listFilters).toEqual([{ app: appliedPlan.id, kind: "user", includeUnplanned: true }]);
+      });
+    },
+  );
+
+  test.each(["user", "scratch"] as const)(
+    "destroying a %s app leaves stray containers of the other app with its id and root",
+    async (kind) => {
+      await withTempRoot(async (root) => {
+        const base = planAt(root);
+        const plan: AppPlan =
+          kind === "scratch"
+            ? { ...base, extensions: { [SCRATCH_PLAN_EXTENSION_KEY]: { id: base.id } } }
+            : base;
+        const [userRow, scratchRow] = orphanGroup({ root, services: ["user", "scratch"] }).services;
+        if (userRow === undefined || scratchRow === undefined) throw new Error("Missing stray fixtures");
+        const harness = makeLayer({
+          appliedPlan: plan,
+          observed: [userRow, { ...scratchRow, labels: { "dev.lando.scratch": "TRUE" } }],
+        });
+
+        await Effect.runPromise(
+          destroyAppForTarget(undefined, {
+            phase: "applied",
+            plan: appliedPlanRecord(plan),
+            root: plan.root,
+            app: { kind, id: plan.id, root: plan.root },
+          }).pipe(Effect.provide(harness.layer)),
+        );
+
+        expect(harness.removalAttempts).toEqual([{ service: kind, containerId: `container-${kind}` }]);
       });
     },
   );

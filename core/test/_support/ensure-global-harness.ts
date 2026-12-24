@@ -36,7 +36,7 @@ import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { RedactionService } from "@lando/redaction/service";
 import type { ServiceRuntimeInfo } from "@lando/sdk/services";
 import { PathsService } from "@lando/sdk/services";
-import { makeServicePlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeServicePlanFixture, makeTestRuntimeProviderRegistry, matchesListFilter } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Layer, Queue, Schema, Stream } from "effect";
 
@@ -134,9 +134,7 @@ export const makeHarness = async (
     capabilities: { ...TestRuntimeProvider.capabilities, sharedCrossAppNetwork: true },
     appliedPlans: Effect.sync(() => (recordedPlan === undefined ? [] : [recordedPlan])),
     list: (filter) =>
-      Effect.sync(() =>
-        [...observed.values()].filter((service) => filter.app === undefined || service.app === filter.app),
-      ),
+      Effect.sync(() => [...observed.values()].filter((service) => matchesListFilter(filter, service))),
     apply: (plan, options) =>
       Effect.gen(function* () {
         operations.push("apply");

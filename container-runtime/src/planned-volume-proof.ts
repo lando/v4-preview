@@ -8,11 +8,12 @@ import {
   LANDO_DATA_ROOT_LABEL,
   type VolumeIdentity,
   type VolumeLocator,
+  isScratchApp,
   planAppIdentity,
 } from "@lando/sdk/schema";
 
 import { type AdoptionReceipt, decideDataRootOwnership } from "./data-root-ownership.ts";
-import { AGENT_SESSION_LABEL, STORE_LABEL, VOLUME_INSTANCE_LABEL } from "./labels.ts";
+import { AGENT_SESSION_LABEL, STORE_LABEL, VOLUME_INSTANCE_LABEL, isScratchResource } from "./labels.ts";
 import { type VolumeFilterMap, volumeMatchesFilters } from "./podman/volume-prune.ts";
 import {
   STORAGE_SCOPE_LABEL,
@@ -28,6 +29,7 @@ const ownedByPlan =
     const dataRoot = plan.identity?.dataRoot;
     return (
       !isGlobalScopedVolume(labels) &&
+      isScratchResource({ labels }) === isScratchApp(plan) &&
       (dataRoot === undefined
         ? labels[LANDO_DATA_ROOT_LABEL] === undefined
         : decideDataRootOwnership(

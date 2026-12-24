@@ -21,7 +21,7 @@ export const unrecordedScratchApp = Effect.fn("Scratch.unrecordedApp")(function*
       const provider = yield* registry.select(providerId);
       if (!(yield* runtimeOnline(provider))) return undefined;
       const leftovers = yield* listLeftovers(
-        { id, root, provider: providerId, identity: { dataRoot }, services: {} },
+        { id, kind: "scratch", root, provider: providerId, identity: { dataRoot }, services: {} },
         provider,
       );
       return leftovers.length === 0

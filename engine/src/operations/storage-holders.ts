@@ -1,6 +1,6 @@
 import { adoptionReceiptsFromSummary, ownsServiceContainer } from "@lando/container-runtime/native-ownership";
 import type { StorageListResult } from "@lando/sdk/app";
-import { type AppPlanBase, LANDO_DATA_ROOT_LABEL } from "@lando/sdk/schema";
+import { type AppPlanBase, LANDO_DATA_ROOT_LABEL, planAppKind } from "@lando/sdk/schema";
 import {
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
@@ -35,7 +35,7 @@ export const classifyStorageHolders = Effect.fnUntraced(function* (
   for (const realization of [plan, ...owner.superseded]) {
     const matches = ownedContainers(
       realization,
-      yield* provider.list({ app: realization.id, includeUnplanned: true }),
+      yield* provider.list({ app: realization.id, kind: planAppKind(realization), includeUnplanned: true }),
     ).filter(({ containerId }) => containerId !== undefined && ordinary.has(containerId));
     const receipts =
       realization.identity?.dataRoot !== undefined &&

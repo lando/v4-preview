@@ -5,6 +5,7 @@ import {
   BUILD_PREPARE_EXTENSION_KEY,
   BuildPrepareStamp,
   type FileSyncSessionSpec,
+  planAppKind,
 } from "@lando/sdk/schema";
 import {
   BuildOrchestrator,
@@ -182,7 +183,11 @@ export const relaunchSelectedServices = Effect.fnUntraced(function* (
               rows: actionableContainers(
                 target.plan,
                 appliedPlan?.services ?? {},
-                yield* provider.list({ app: target.plan.id, includeUnplanned: true }),
+                yield* provider.list({
+                  app: target.plan.id,
+                  kind: planAppKind(target.plan),
+                  includeUnplanned: true,
+                }),
               ),
               disposition: "stop",
             });

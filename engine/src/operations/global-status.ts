@@ -148,7 +148,7 @@ export const globalStatus = Effect.fn("GlobalApp.status")(function* (options: Gl
     provider === undefined || !online || elsewhere !== undefined
       ? undefined
       : yield* Effect.result(
-          provider.list({ app: plan?.id ?? AppId.make("global"), includeUnplanned: true }),
+          provider.list({ app: plan?.id ?? AppId.make("global"), kind: "global", includeUnplanned: true }),
         );
   const owned =
     observed?._tag === "Success"

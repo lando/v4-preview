@@ -4,7 +4,13 @@ import {
 } from "@lando/container-runtime/applied-global-service";
 import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
 import { AppPlacementError, DebuggerHostUnavailableError, GlobalAppError } from "@lando/sdk/errors";
-import { type PortNumber, ProviderId, type ServiceName, canonicalBindAddress } from "@lando/sdk/schema";
+import {
+  type PortNumber,
+  ProviderId,
+  type ServiceName,
+  canonicalBindAddress,
+  planAppKind,
+} from "@lando/sdk/schema";
 import {
   type ConfigService,
   GlobalAppService,
@@ -56,7 +62,7 @@ export const layer = Layer.effect(
             const online = !onlyRunning || (yield* provider.getStatus).state !== "idle";
             const services =
               online && plan?.provider === provider.id
-                ? (yield* provider.list({ app: plan.id })).filter((service) =>
+                ? (yield* provider.list({ app: plan.id, kind: planAppKind(plan) })).filter((service) =>
                     ownsAppliedGlobalService(plan, service),
                   )
                 : [];

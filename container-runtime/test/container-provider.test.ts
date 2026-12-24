@@ -1036,7 +1036,9 @@ describe("makeAppliedPlanServiceList", () => {
     const list = makeAppliedPlanServiceList({ api, ctx, providerId, loadPlans: Effect.succeed([]) });
 
     // When
-    const rows = await Effect.runPromise(list({ app: AppId.make("orphan"), includeUnplanned: true }));
+    const rows = await Effect.runPromise(
+      list({ app: AppId.make("orphan"), kind: "user", includeUnplanned: true }),
+    );
 
     // Then
     expect(rows.map((row) => row.containerId)).toEqual(["cid-orphan"]);

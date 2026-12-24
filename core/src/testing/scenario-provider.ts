@@ -3,7 +3,7 @@ import { makeAppliedPlanCache, selectedApp } from "@lando/container-runtime/appl
 import { makeAppliedPlanStore } from "@lando/container-runtime/applied-state";
 import { volumeCreationLabels } from "@lando/container-runtime/data-plane";
 import { libpodLifecycleDialect } from "@lando/container-runtime/dialect";
-import { VOLUME_INSTANCE_LABEL, scratchLabelsForPlan } from "@lando/container-runtime/labels";
+import { VOLUME_INSTANCE_LABEL } from "@lando/container-runtime/labels";
 import { forgetAppliedPlanUnlessKept, rememberAppliedPlan } from "@lando/container-runtime/provider-assembly";
 import { describeServiceCreate } from "@lando/container-runtime/service-create-description";
 import { CertificateAuthorityResolver } from "@lando/engine/plugins/certificate-authority-resolver";
@@ -192,15 +192,11 @@ export const makeScenarioProvider = (
       providerId: ProviderId.make(provider.id),
       runtimeObservation: { state },
       appliedPlans: plans,
-      services: services.map((service) => {
-        const plan = plans.find((plan) => plan.id === service.app && planAppRoot(plan) === service.appRoot);
-        return {
-          ...service,
-          // The modeled provider creates no native bind mounts; its applied plans still protect copies.
-          mounts: { status: "present" as const, mounts: [] },
-          ...(plan === undefined ? {} : { labels: { ...service.labels, ...scratchLabelsForPlan(plan) } }),
-        };
-      }),
+      // The modeled provider creates no native bind mounts; its applied plans still protect copies.
+      services: services.map((service) => ({
+        ...service,
+        mounts: { status: "present" as const, mounts: [] },
+      })),
       volumes: [],
     },
   ];

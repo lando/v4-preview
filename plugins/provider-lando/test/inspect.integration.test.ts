@@ -179,7 +179,7 @@ describe("provider-lando inspect", () => {
     );
 
     await Effect.runPromise(provider.apply(plan, { reconcile: true }).pipe(Effect.scoped));
-    const snapshots = await Effect.runPromise(provider.list({ app: appId }));
+    const snapshots = await Effect.runPromise(provider.list({ app: appId, kind: "user" }));
 
     expect(snapshots).toHaveLength(2);
     expect(snapshots.map((snapshot) => String(snapshot.service)).sort()).toEqual(["database", "node"]);

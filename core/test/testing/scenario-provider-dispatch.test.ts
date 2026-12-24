@@ -291,7 +291,7 @@ test("observes only the containers its apply, stop, and destroy produced", async
         const provider = makeScenarioProvider();
         const statuses = () =>
           provider.provider
-            .list({ app: AppId.make("exec-demo") })
+            .list({ app: AppId.make("exec-demo"), kind: "user" })
             .pipe(
               Effect.map((services) =>
                 services.map((service): ReadonlyArray<string> => [String(service.service), service.status]),
@@ -307,7 +307,7 @@ test("observes only the containers its apply, stop, and destroy produced", async
         expect(yield* statuses()).toEqual(services.map((service) => [service, "running"]));
         const [first] = services;
         if (first === undefined) throw new Error("exec-demo plans no services");
-        const row = (yield* provider.provider.list({ app: plan.id })).find(
+        const row = (yield* provider.provider.list({ app: plan.id, kind: "user" })).find(
           (service) => service.service === ServiceName.make(first),
         );
         if (row === undefined) throw new Error(`exec-demo lists no ${first} container`);

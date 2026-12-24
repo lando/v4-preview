@@ -394,7 +394,7 @@ live(
           },
         });
         expect(result.failure.logTail?.lines).toContain("readiness-fixture-exit");
-        const observed = yield* provider.list({ app: plan.id, includeUnplanned: true });
+        const observed = yield* provider.list({ app: plan.id, kind: "user", includeUnplanned: true });
         expect(observed.map((service) => [service.service, service.status])).toEqual([[db, "exited"]]);
       }),
     ),
@@ -439,7 +439,7 @@ live(
           },
         });
         expect(result.failure.logTail?.lines).toContain("oneshot-fixture-exit");
-        const observed = yield* provider.list({ app: plan.id, includeUnplanned: true });
+        const observed = yield* provider.list({ app: plan.id, kind: "user", includeUnplanned: true });
         expect(observed.map((service) => [service.service, service.status])).toEqual([
           [ServiceName.make("init"), "exited"],
         ]);
@@ -604,7 +604,7 @@ test.skipIf(socket === undefined && upstreamSocket === undefined)(
           expect(forwarder.flights()).toHaveLength(1);
           expect(opened.openedAt).toBeLessThan(closed.closedAt ?? Number.POSITIVE_INFINITY);
 
-          const observed = yield* provider.list({ app: plan.id, includeUnplanned: true });
+          const observed = yield* provider.list({ app: plan.id, kind: "user", includeUnplanned: true });
           const byName = Object.fromEntries(
             observed.map((service) => [String(service.service), service.status]),
           );

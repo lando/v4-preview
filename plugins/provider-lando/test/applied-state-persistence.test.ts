@@ -251,7 +251,7 @@ describe("provider-lando applied state persistence", () => {
       expect(all).toHaveLength(4);
       requests.length = 0;
 
-      const filtered = await Effect.runPromise(provider.list({ app: first.id }));
+      const filtered = await Effect.runPromise(provider.list({ app: first.id, kind: "user" }));
 
       expect(filtered.map((row) => row.app)).toEqual([first.id, first.id]);
       expect(requests).toHaveLength(2);

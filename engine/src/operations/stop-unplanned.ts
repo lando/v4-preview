@@ -3,6 +3,7 @@ import {
   type ContainerBringDownReceipt,
   type ServiceShutdownObservation,
   isIdleRunStatus,
+  planAppKind,
 } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect } from "effect";
@@ -25,7 +26,7 @@ export const stopUnplannedContainers = Effect.fn("AppOperation.stopUnplannedCont
   plan: AppPlanBase,
   provider: Pick<RuntimeProviderShape, "list" | "bringDownObserved">,
 ) {
-  const observed = yield* provider.list({ app: plan.id, includeUnplanned: true });
+  const observed = yield* provider.list({ app: plan.id, kind: planAppKind(plan), includeUnplanned: true });
   const containers: ContainerBringDownReceipt[] = [];
   const observations: Array<readonly ServiceShutdownObservation[] | undefined> = [];
   for (const row of ownedContainers(plan, observed)) {

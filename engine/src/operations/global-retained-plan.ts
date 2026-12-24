@@ -12,6 +12,7 @@ import {
   isIdleRunStatus,
   landoNativeAppSlug,
   planAppIdentity,
+  planAppKind,
 } from "@lando/sdk/schema";
 import {
   EventService,
@@ -159,7 +160,11 @@ export const reconcileGlobalSiblings = Effect.fn("GlobalApp.reconcileSiblings")(
             receipt.appRoot === desired.root &&
             receipt.appId === desired.id,
         );
-  const observed = (yield* provider.list({ app: desired.id, includeUnplanned: true })).filter(
+  const observed = (yield* provider.list({
+    app: desired.id,
+    kind: planAppKind(desired),
+    includeUnplanned: true,
+  })).filter(
     (service) =>
       service.app === desired.id &&
       service.appRoot === desired.root &&
