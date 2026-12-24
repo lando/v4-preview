@@ -47,18 +47,19 @@ const phaseNote = (went: {
   readonly prepare: boolean;
   /** Whether build hooks run in the service, because the app is not mounted in it. */
   readonly movedToApp: boolean;
-  readonly movedRoot: readonly string[];
+  /** The hook that reads the project before the service starts, and the ones after it. */
+  readonly moved: readonly string[];
 }): { readonly message: string; readonly remediation: string } => {
-  const { movedRoot } = went;
-  const isMoved = went.movedToApp || movedRoot.length > 0;
+  const { moved } = went;
+  const isMoved = went.movedToApp || moved.length > 0;
   return {
     message: [
       "Build hooks were split by phase.",
       went.artifact
         ? "build_as_root hooks became build.artifact steps, which run in the image build without the project mounted."
         : [],
-      movedRoot.length > 0
-        ? `These build_as_root hooks became build.app steps, because they or one before them read the project: ${movedRoot.join(", ")}.`
+      moved.length > 0
+        ? `These hooks became build.app steps, because the first of them reads the project and the others can use what it makes: ${moved.join(", ")}.`
         : [],
       went.prepare
         ? "build hooks became build.prepare steps, which run once per build in a job before the service starts and keep only what they write to the project or volumes."
@@ -131,7 +132,8 @@ export const lowerBuildHooks = (
   let preStartHooks = false;
   let movedToApp = false;
   let imageRootSteps = false;
-  const movedRoot: string[] = [];
+  const moved: string[] = [];
+  let isMoving = false;
   for (const [hook, phase, root] of HOOKS) {
     if (hook === "build" && api4Build !== undefined) {
       steps.artifact.push(...lowerCommands(api4Build.image, ["build", "image"], meUser));
@@ -141,15 +143,21 @@ export const lowerBuildHooks = (
       preStartHooks ||= phase !== "app" && isNoted;
       if (phase === "artifact") {
         // The image build has no project, and later steps can use what this one makes.
-        const first = lowered.findIndex(({ run }) => READS_PROJECT.test(run));
+        const first = isMoving ? 0 : lowered.findIndex(({ run }) => READS_PROJECT.test(run));
         const inImage = first === -1 ? lowered : lowered.slice(0, first);
-        const moved = lowered.slice(inImage.length);
+        const later = lowered.slice(inImage.length);
+        isMoving ||= later.length > 0;
         steps.artifact.push(...inImage);
-        steps.app.push(...moved);
+        steps.app.push(...later);
         if (isNoted) {
           imageRootSteps ||= inImage.length > 0;
-          movedRoot.push(...moved.map(({ run }) => run));
+          moved.push(...later.map(({ run }) => run));
         }
+        continue;
+      }
+      if (phase === "prepare" && isMoving && options.inContainer !== true) {
+        steps.app.push(...lowered);
+        if (isNoted) moved.push(...lowered.map(({ run }) => run));
         continue;
       }
       steps[phase === "prepare" && options.inContainer === true ? "app" : phase].push(...lowered);
@@ -180,7 +188,7 @@ export const lowerBuildHooks = (
       needsReviewServiceKey({
         ctx,
         relative,
-        ...phaseNote({ artifact: imageRootSteps, prepare: steps.prepare.length > 0, movedToApp, movedRoot }),
+        ...phaseNote({ artifact: imageRootSteps, prepare: steps.prepare.length > 0, movedToApp, moved }),
       }),
     );
   } else if (hasSteps && authored !== undefined) {

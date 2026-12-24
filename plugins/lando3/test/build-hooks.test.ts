@@ -30,12 +30,29 @@ test("a root build step that reads the project runs in the service, with the one
     build: ["npm ci"],
     run_as_root: ["id"],
   });
+  // Lando 3 ran build_as_root before build, and both before run_as_root.
   expect(build).toEqual({
     artifact: root("apt-get update"),
-    prepare: [{ run: "npm ci" }],
-    app: root("cp /app/my.ini /etc/", "echo done", "id"),
+    app: [...root("cp /app/my.ini /etc/", "echo done"), { run: "npm ci" }, ...root("id")],
   });
-  expect(notes).toEqual([expect.stringContaining("read the project: cp /app/my.ini /etc/, echo done.")]);
+  expect(notes).toEqual([expect.stringContaining("what it makes: cp /app/my.ini /etc/, echo done, npm ci.")]);
+});
+
+test("a step that reads the project moves every later hook, not only the ones beside it", async () => {
+  const { build, notes } = await convert({
+    build_as_root_internal: ["cp /app/tool /usr/local/bin/tool"],
+    build_as_root: ["tool --setup"],
+    build_internal: ["tool --internal"],
+    build: ["tool --user"],
+  });
+  expect(build).toEqual({
+    app: [
+      ...root("cp /app/tool /usr/local/bin/tool", "tool --setup"),
+      { run: "tool --internal" },
+      { run: "tool --user" },
+    ],
+  });
+  expect(notes).toHaveLength(1);
 });
 
 test.each([
