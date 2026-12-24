@@ -337,9 +337,15 @@ test("list selectors, secret references and published defaults select what the d
         web: {
           type: "node:22",
           environment: { DB_PASSWORD: 80_000_001, REF_TOKEN: "${secret:VAULT_REF}" },
+          secrets: ["db", { source: "api", target: "/run/secrets/api" }],
         },
       },
-      "x-data": { items: [{ name: "one", api_token: 80_000_002 }], list_password: [80_000_003] },
+      secrets: { db: { file: "./db.txt" }, api: { environment: "API_FILE" } },
+      "x-data": {
+        items: [{ name: "one", api_token: 80_000_002 }],
+        list_password: [80_000_003],
+        tokens: { "0": 80_000_004 },
+      },
     });
     const service = makeRedactionService();
     const select = async (key: string, source = "resolved") =>
@@ -354,6 +360,15 @@ test("list selectors, secret references and published defaults select what the d
     expect(await select("x-data.items[name=one].api_token", "merged")).toBe("[redacted]");
     expect(await select("x-data.items[name=one].name", "merged")).toBe("one");
     expect(await select("x-data.list_password.0", "merged")).toBe("[redacted]");
+    expect(await select("x-data.tokens.0", "merged")).toBe("[redacted]");
+    const { landofile } = await envelope(root, service, appConfigSpec, { flags: { source: "resolved" } });
+    for (const path of pathsOf(at(landofile, ["services", "web", "secrets"]))) {
+      const expected = at(landofile, ["services", "web", "secrets", ...path]);
+      expect(await select(formatValidationIssuePath(["services", "web", "secrets", ...path]))).toEqual(
+        expected,
+      );
+      expect(await select(["services", "web", "secrets", ...path].join("."))).toEqual(expected);
+    }
   });
 });
 

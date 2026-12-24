@@ -62,10 +62,20 @@ export const configRedactionTokens = (result: unknown): readonly string[] => {
 /** The published reference shapes a path can select into. Their tag is what tells the schema they hold no secret. */
 const referenceTags: Readonly<Record<string, string>> = { reference: "SecretRef", parts: "BoundText" };
 
+/**
+ * The key a segment selects in a map; `undefined` selects a list entry. A bare integer (`list.0`) reads as a list
+ * index because the result does not say what it met. In a map whose own name is secret, that keeps a boolean or
+ * `null` the document view masks; text and numbers are masked under either reading.
+ */
+const mapKeyOf = (segment: ConfigSelectorSegment): string | undefined =>
+  segment._tag !== "Key" || (segment.bare && /^(0|[1-9]\d*)$/u.test(segment.key)) ? undefined : segment.key;
+
+/** One entry stands for any index: every list in the config schemas masks all of its entries by the same type. */
 const containerOf = (segment: ConfigSelectorSegment, child: unknown): unknown => {
-  if (segment._tag !== "Key") return [child];
-  const tag = Object.hasOwn(referenceTags, segment.key) ? referenceTags[segment.key] : undefined;
-  return { ...(tag === undefined ? {} : { _tag: tag }), [segment.key]: child };
+  const key = mapKeyOf(segment);
+  if (key === undefined) return [child];
+  const tag = Object.hasOwn(referenceTags, key) ? referenceTags[key] : undefined;
+  return { ...(tag === undefined ? {} : { _tag: tag }), [key]: child };
 };
 
 /**
@@ -87,7 +97,7 @@ export const maskNamedValue = <A>(
   );
   for (const segment of segments) {
     if (typeof masked !== "object" || masked === null) return masked as A;
-    masked = segment._tag === "Key" ? Reflect.get(masked, segment.key) : Reflect.get(masked, 0);
+    masked = Reflect.get(masked, mapKeyOf(segment) ?? 0);
   }
   return masked as A;
 };
