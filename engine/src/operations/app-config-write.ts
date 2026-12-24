@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { reservedAppNameError } from "@lando/landofile/app-resolution";
+import { findReservedAppName } from "@lando/landofile/app-resolution";
 import { configEditRecoveryDir } from "@lando/paths";
 import {
   type AppLockTimeoutError,
@@ -11,7 +11,7 @@ import { encodeLandofileSourceValue } from "@lando/sdk/landofile";
 import { LandofileSourceValue, type ValidationIssue, validationIssue } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
 import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Effect, Option, Result, Schema } from "effect";
+import { Effect, Result, Schema } from "effect";
 import {
   appConfigFileAtRoot,
   mutableAppConfigText,
@@ -83,31 +83,20 @@ export const appConfigStore = (root: string, verb: AppConfigVerb) => {
   );
 };
 
-/**
- * Refuse a write that gives the app a reserved name. An app that already has one can still be edited,
- * so its owner can rename it or repair the file first.
- */
-const refuseReservedRename = Effect.fnUntraced(function* (
-  target: { readonly appRoot: string; readonly targetFile: string },
-  name: string | undefined,
-  change: { readonly before: string; readonly after: string },
-) {
-  const refusal = name === undefined ? undefined : reservedAppNameError(name);
-  if (refusal === undefined || change.before === change.after) return;
-  const before = yield* Effect.option(validateLandofileReplacement({ ...target, content: change.before }));
-  if (Option.isSome(before)) {
-    const previous = before.value.document.name;
-    if (previous !== undefined && reservedAppNameError(previous)?.reserved === refusal.reserved) return;
-    return yield* Effect.fail(refusal);
-  }
-  // The file was already invalid, so only its own `name` can be compared.
-  const { parse } = landofileSyntax(target.targetFile, target.appRoot);
-  const names = yield* Effect.option(
-    Effect.all([parse(change.before), parse(change.after)]).pipe(
-      Effect.map((trees) => trees.map((tree) => tree.name)),
-    ),
-  );
-  if (Option.isNone(names) || names.value[0] !== names.value[1]) return yield* Effect.fail(refusal);
+/** A reserved app name as an issue, so a write is judged for it like for any other problem. */
+const reservedNameIssues = Effect.fnUntraced(function* (appRoot: string, file: string, content: string) {
+  const document = yield* landofileSyntax(file, appRoot)
+    .parse(content)
+    .pipe(Effect.orElseSucceed(() => undefined));
+  const found = yield* findReservedAppName(appRoot, new Map([["canonical", document]]));
+  if (found === undefined) return [];
+  const { refusal, layer, file: source } = found;
+  return [
+    {
+      ...validationIssue(["name"], refusal.message, refusal.remediation),
+      source: { file: source, layer, path: ["name"] },
+    },
+  ];
 });
 
 export const appConfigDocument = <ERead, EWrite, RRead>(
@@ -120,18 +109,19 @@ export const appConfigDocument = <ERead, EWrite, RRead>(
   const validateText = (content: string) =>
     validateLandofileReplacement({ appRoot, targetFile: file, content }).pipe(
       Effect.tap((landofile) =>
-        refuseReservedRename({ appRoot, targetFile: file }, landofile.document.name, {
-          before: attempt.text,
-          after: content,
-        }),
-      ),
-      Effect.tap((landofile) =>
         editedKey !== undefined && content !== attempt.text
           ? warnUnusedRecipeOption(landofile, editedKey, file)
           : Effect.void,
       ),
-      Effect.map((): Result.Result<undefined, readonly ValidationIssue[]> => Result.succeed(undefined)),
-      Effect.catchTag("LandofileWriteValidationError", (error) => Effect.succeed(Result.fail(error.issues))),
+      Effect.map((): readonly ValidationIssue[] => []),
+      Effect.catchTag("LandofileWriteValidationError", (error) => Effect.succeed(error.issues)),
+      Effect.flatMap((issues) =>
+        reservedNameIssues(appRoot, file, content).pipe(Effect.map((reserved) => [...issues, ...reserved])),
+      ),
+      Effect.map(
+        (issues): Result.Result<undefined, readonly ValidationIssue[]> =>
+          issues.length === 0 ? Result.succeed(undefined) : Result.fail(issues),
+      ),
     );
   return {
     file,

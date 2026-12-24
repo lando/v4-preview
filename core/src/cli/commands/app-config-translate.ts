@@ -221,8 +221,9 @@ export const appConfigTranslate = Effect.fn("AppConfigTranslate.translate")(func
       );
   const encodingDiagnostics = [...frontendDiagnostics, ...encoded.flatMap((result) => result.diagnostics)];
   const includeDiagnostics = yield* validateTranslatedIncludeTargets(appRoot, outputs);
+  const nameDiagnostics = yield* reservedTranslatedNameDiagnostics(appRoot, { outputs, deletions });
   const diagnostics = orderTranslateDiagnostics(
-    [...encodingDiagnostics, ...includeDiagnostics, ...reservedTranslatedNameDiagnostics(outputs)],
+    [...encodingDiagnostics, ...includeDiagnostics, ...nameDiagnostics],
     files,
   ).map((diagnostic) => ({
     ...diagnostic,

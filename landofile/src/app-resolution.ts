@@ -4,11 +4,14 @@ import {
   type LandofileParseError,
   type LandofileVersionConstraintError,
 } from "@lando/sdk/errors";
+import { containsExpressionOpener } from "@lando/sdk/expressions";
+import { isLandofileOverride } from "@lando/sdk/landofile";
 import type {
   AbsolutePath,
   AppPlan,
   AppRef,
   AppliedAppPlan,
+  LandofileLayer,
   LandofileShape,
   LoadScopedLandofile,
 } from "@lando/sdk/schema";
@@ -20,8 +23,14 @@ import { type LandofileProvenance, provenanceOf } from "./provenance.ts";
 export type { UserLandofileError };
 
 import { compileLandofileFile } from "./file-compile.ts";
-import { landofileLayerPaths, presentLandofileLayers, representativeLandofileLayer } from "./layers.ts";
+import {
+  landofileLayerFormsPresent,
+  landofileLayerPaths,
+  presentLandofileLayers,
+  representativeLandofileLayer,
+} from "./layers.ts";
 import { withDiscoveryCwd } from "./operation-discovery.ts";
+import { parseLandofile } from "./parser.ts";
 import type { LandofileRuntimeInputs } from "./ports.ts";
 import { loadLandofileLayers } from "./service.ts";
 
@@ -102,6 +111,37 @@ export const reservedAppNameError = (name: string): AppIdReservedError | undefin
     ? new AppIdReservedError({ reserved })
     : undefined;
 };
+
+/**
+ * The refusal for the name an app root ends up with, read from its layers' text so it works on a
+ * Landofile that does not validate. `replaced` stands in for the layers a write would change; an
+ * `undefined` document is one that cannot be read. Includes cannot declare a name. Returns nothing
+ * when the deciding layer's name cannot be read as text.
+ */
+export const findReservedAppName = Effect.fnUntraced(function* (
+  appRoot: string,
+  replaced: ReadonlyMap<LandofileLayer, Readonly<Record<string, unknown>> | undefined>,
+) {
+  for (const { layer, yamlPath, typescriptPath } of landofileLayerPaths(appRoot).toReversed()) {
+    const [yaml, typescript] = yield* landofileLayerFormsPresent({ yamlPath, typescriptPath });
+    let document = replaced.get(layer);
+    if (!replaced.has(layer)) {
+      if (typescript) return undefined;
+      if (!yaml) continue;
+      document = yield* Effect.tryPromise(() => Bun.file(yamlPath).text()).pipe(
+        Effect.flatMap((content) => parseLandofile({ file: yamlPath, cwd: appRoot, content })),
+        Effect.orElseSucceed(() => undefined),
+      );
+    }
+    if (document === undefined) return undefined;
+    if (!Object.hasOwn(document, "name")) continue;
+    const name = isLandofileOverride(document.name) ? document.name.value : document.name;
+    if (typeof name !== "string" || containsExpressionOpener(name)) return undefined;
+    const refusal = reservedAppNameError(name);
+    return refusal === undefined ? undefined : { layer, file: yamlPath, refusal };
+  }
+  return undefined;
+});
 
 export const assertUserAppIdNotReserved = (
   landofile: Pick<LandofileShape, "name">,

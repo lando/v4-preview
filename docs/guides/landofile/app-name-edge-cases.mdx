@@ -70,7 +70,7 @@ Two kinds of names belong to Lando, and an app that uses one fails with `AppIdRe
 
 Lando checks the machine name, so `Scratch Old Facade` is refused too: it becomes `scratch-old-facade`, and `facade` happens to be six hex digits. The error suggests a name you can use, here `old-facade`. Other names that start with `scratch-`, such as `scratch-pad`, are fine.
 
-`lando init`, `lando create`, and `lando app:config set` refuse a reserved name before writing anything, and `lando app:config:lint` reports one that is already in a Landofile. To rename an app that has one, set the suggested name:
+`lando init`, `lando create`, and changes made with `lando app:config` refuse a reserved name before writing anything, and `lando app:config:lint` reports one that is already in a Landofile. To rename an app that has one, set the suggested name:
 
 ```sh
 lando app:config set name old-facade

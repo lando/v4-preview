@@ -99,6 +99,29 @@ export const cases: readonly GuideCase[] = [
       }),
   },
   {
+    id: "reserved-app-name-judges-every-layer",
+    reason: "Converting one layer checks the name the whole app ends up with.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const write = (file: string, content: string) =>
+          Effect.promise(() => Bun.write(join(context.testDir, file), content));
+        const convert = `${preview} --file .lando.yml --write`;
+        yield* write(".lando.yml", "name: shop\nrecipe: lamp\n");
+        yield* write(".lando.local.yml", "name: global\n");
+        const refused = yield* context.runCli(convert);
+        expect(refused.exitCode, refused.stdout).toBe(1);
+        expect(JSON.parse(refused.stdout).error.diagnostics).toContainEqual(
+          expect.objectContaining({ kind: "unsupported", sourceId: ".lando.local.yml", keyPath: ["name"] }),
+        );
+        yield* write(".lando.yml", "name: global\nrecipe: lamp\n");
+        yield* write(".lando.local.yml", "name: shop\n");
+        const written = yield* context.runCli(convert);
+        expect(written.exitCode, written.stdout).toBe(0);
+      }),
+  },
+  {
     id: "convert-live-recipe-option",
     reason: "Changing the webserver selects a live variant without copying its services into the local file.",
     tags: ["translate"],
