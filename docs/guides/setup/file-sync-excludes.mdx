@@ -140,7 +140,7 @@ With `--format=json`, the warning is in `warnings` with code `LANDO_VOLUME_REPLA
 
 Accelerated app mounts exclude `.git` from sync by default. On ordinary bind mounts, whether from a provider that needs no acceleration, an opt-out, or no compatible engine, Lando does not hide `.git`, so the container sees the directory. `git status`, `git log`, and anything that shells out to git work at `/app` there. If you need `.git` with Mutagen, `includes: [.git]` turns the exclusion off; synchronizing a large repository can be slow.
 
-Git works in a `git worktree` too. There, `.git` is a one-line file that points at the main checkout's `.git` directory, so Lando mounts that directory into the container as well. It never edits either one. On Windows the mounted directory appears under a `/mnt/<drive>` path, such as `/mnt/c/Users/you/shop/.git`, which is what `git rev-parse --git-common-dir` prints in the container. With Mutagen, `includes: [.git]` syncs only the one-line file, so set `accelerate: false` on a worktree's app mount instead.
+Git works in a `git worktree` too. There, `.git` is a one-line file that points at the main checkout's `.git` directory, so Lando mounts that directory into the container as well and leaves the worktree's own `.git` file as it is. On Windows the mounted directory appears under a `/mnt/<drive>` path, such as `/mnt/c/Users/you/shop/.git`, which is what `git rev-parse --git-common-dir` prints in the container. With Mutagen, `includes: [.git]` works in a worktree as well: the `.git` directory is mounted rather than synced, so its size doesn't matter.
 
 A few things behave differently inside the container:
 
