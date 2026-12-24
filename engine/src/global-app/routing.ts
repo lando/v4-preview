@@ -12,6 +12,7 @@ import { Context, Effect } from "effect";
 
 import { routerEnabled } from "../config/router-config.ts";
 import { routeOwnerFromPlan } from "../lifecycle/route-owner.ts";
+import { setupRouter } from "../lifecycle/routes.ts";
 import { unavailableRouterReason } from "../subsystems/proxy/api.ts";
 import { withGlobalRoutePublication } from "./activation-scope.ts";
 
@@ -114,7 +115,10 @@ export const publishGlobalRoutes = Effect.fn("GlobalRoutes.publish")(function* (
     readonly failed: ReadonlySet<string>;
   },
   beforeRoutes?: Effect.Effect<void, GlobalAppError>,
-): Effect.fn.Return<GlobalRoutePublication | undefined, ProxyApplyError | ProviderError | GlobalAppError> {
+): Effect.fn.Return<
+  GlobalRoutePublication | undefined,
+  ProxyApplyError | ProviderError | GlobalAppError | Effect.Error<ReturnType<typeof setupRouter>>
+> {
   if (outcome.failed.size > 0) return;
   const withdraw = withdrawGlobalRoutes(router, plan);
   return yield* withGlobalRoutePublication(
@@ -134,11 +138,14 @@ export const publishGlobalRoutes = Effect.fn("GlobalRoutes.publish")(function* (
           .map((service) => service.service),
       );
       const routes = plan.routes.filter((route) => started.has(route.service) || active.has(route.service));
-      yield* beforeRoutes ?? Effect.void;
       if (routes.length === 0) {
+        yield* beforeRoutes ?? Effect.void;
         // An empty selection removes the definition; it never publishes an empty route set.
         return yield* withdraw;
       }
+      yield* setupRouter(router);
+      // Setup can wait for the router, so recheck the policy after it, right before publishing.
+      yield* beforeRoutes ?? Effect.void;
       yield* router.applyRoutes(routes, routeOwnerFromPlan(plan));
       return { kind: "replaced", routes } as const;
     }).pipe(
