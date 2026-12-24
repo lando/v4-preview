@@ -5,6 +5,8 @@ export const serviceConfigMount = (
   key: string,
   service: Readonly<Record<string, unknown>>,
 ): { readonly target: string; readonly companion: boolean } | undefined => {
+  // Lando 3 mounted a key that is itself a container path there.
+  if (key.startsWith("/")) return { target: key, companion: false };
   if (catalog.id === "php") {
     const via = service.via;
     const nginx = via === "nginx" || (typeof via === "string" && via.startsWith("nginx:"));

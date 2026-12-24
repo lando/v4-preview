@@ -59,7 +59,7 @@ export const generatedService = (args: ServiceDiagnosticInput): ConfigTranslateD
 export const droppedMoreHttpPorts = (args: ServiceLocation): ConfigTranslateDiagnostic =>
   droppedServiceKey({
     ...args,
-    message: "moreHttpPorts has no Lando 4 target.",
+    message: "Lando 3 treated these extra ports as HTTP when it listed and scanned URLs.",
     remediation:
       "Declare each extra HTTP port as an endpoint on the service, and route it by hand if needed.",
   });

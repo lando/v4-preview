@@ -236,7 +236,7 @@ Lando 3 started a stopped service to run an event command; Lando 4 event steps n
 
 ## What converts and what doesn't
 
-Review converted startup probes separately from native container monitoring. For API-4 `type: lando` and raw Lando 3 services, every top-level `healthcheck` form that Lando 3 ran becomes Lando 4 `readiness`, including strings, argv, objects, and `false`; a probe user remains a container identity. `healthcheck: true` has no command, so Lando 3 skipped it and conversion drops it. Lando 3 never ran healthchecks for `type: l337` services, so conversion drops those too. Nested Compose healthchecks stay native `healthcheck`. A catalog-service dialect that ignored healthcheck still ignores it and reports that in conversion diagnostics. After conversion, `healthcheck` and `readiness` have independent overrides and disabling rules; see [Make start wait for your app](../services/wait-for-your-app.mdx).
+Review converted startup probes separately from native container monitoring. For `type: lando`, `type: compose`, and catalog services such as `php:8.3`, every top-level `healthcheck` form that Lando 3 ran becomes Lando 4 `readiness`, including strings, argv, objects, and `false`; a probe user remains a container identity. `healthcheck: true` has no command, so Lando 3 skipped it and conversion drops it. Lando 3 never ran healthchecks for `type: l337` services, so conversion drops those too. Nested Compose healthchecks stay native `healthcheck`. After conversion, `healthcheck` and `readiness` have independent overrides and disabling rules; see [Make start wait for your app](../services/wait-for-your-app.mdx).
 
 Nothing falls through silently. When a key has both a supported form and a rejected form, the rejected form blocks `--write`.
 
@@ -252,6 +252,9 @@ Nothing falls through silently. When a key has both a supported form and a rejec
 | A tooling `service: :<option>` whose option the task declares | The same task with the option as a flag. See [Tooling service options](#tooling-service-options) | No |
 | `build_as_root` and `build`, including on a service built from a Dockerfile | `build.artifact` and `build.prepare` steps, with a `needs-review` note. See [Build and run hooks](#build-and-run-hooks) | No |
 | A tooling option's `interactive` question | `prompt` on the converted flag. See [Tooling questions](#tooling-questions) | No |
+| `volumes` directly on a `php`, `node`, `python`, `ruby`, or `dotnet` service | The same mounts. Lando 3 read a relative source from its own directory under `~/.lando/compose`, not from your app, so a relative source is `dropped` | No |
+| `ports`, `entrypoint`, or a list of directories in `path`, directly on a catalog service | `ports`, `entrypoint`, and `PATH` under `environment` | No |
+| `scripts`, `working_dir`, `dataHome`, `refreshCerts`, and `info` on a service | `dropped`, with what each one did in Lando 3 | No |
 | `moreHttpPorts`, `plugins`, `pluginDirs`, and tooling `level`, `usage`, and `examples` | `dropped`, with where to set it by hand | No |
 | `PGPORT`, `MYSQL_TCP_PORT`, `MSSQL_TCP_PORT`, `RABBITMQ_NODE_PORT`, or `APACHE_PORT` on the service type that owns it | `port:`, with a `needs-review` note. See [Service ports](#service-ports) | No |
 | `ssl: true` on a catalog service | `certs: true`, plus a `needs-review` note when Lando 3 also published the HTTPS port | No |

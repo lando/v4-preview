@@ -193,9 +193,9 @@ const lowerService = (service: Record<string, unknown>, ctx: ServiceLoweringCont
   );
   if (service.api === 4) return mergePatches(lowerApi4Service(service, ctx), hooks, overrides);
   if (raw) {
-    return mergePatches(lowerRawService(service, ctx, nested), overrides, hooks);
+    return mergePatches(lowerRawService(service, ctx, { nested, overrides }), hooks);
   }
-  return lowerCatalogService(service, ctx, [hooks, overrides]);
+  return lowerCatalogService(service, ctx, { hooks, overrides });
 };
 
 export const lowerServiceViews = (
@@ -293,7 +293,7 @@ export const lowerServiceViews = (
       // A Lando 3 default was never written in the file, so there is no use to report.
       if (provenance.occurrenceAt(path)?.keyPath[0] !== "recipe") report(kind, path, ...text);
     });
-    const unknownKeys = decodeLando3Landofile(doc).unknownKeys;
+    const unknownKeys = decodeLando3Landofile(doc).ignoredKeys;
     const appSlug = slugifyAppName(typeof doc.name === "string" ? doc.name : "app");
     const services = new Map<string, V4Wire>();
     const frontendMounts: FrontendMounts[] = [];

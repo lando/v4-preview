@@ -151,9 +151,9 @@ const convertFiles = Effect.fnUntraced(function* (
     ...settled.diagnostics,
     ...authored.diagnostics,
     ...prefixes.flatMap(({ merged }) =>
-      unknownKeyDiagnostics(decodeLando3Landofile(mergedToPlain(merged)).unknownKeys, merged, fallback),
+      unknownKeyDiagnostics(decodeLando3Landofile(mergedToPlain(merged)).ignoredKeys, merged, fallback),
     ),
-    ...unknownKeyDiagnostics(decoded.unknownKeys, merged, fallback),
+    ...unknownKeyDiagnostics(decoded.ignoredKeys, merged, fallback),
   ];
 
   const { outputs, deletions } = completeLando3CommitSet(

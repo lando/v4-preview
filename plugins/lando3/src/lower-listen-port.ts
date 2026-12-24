@@ -58,7 +58,10 @@ const reachedElsewhere = (
     (established === undefined ? lando3Port : (numericPort(established.port) ?? catalogPort ?? lando3Port));
   const published = hasPlainObjectPrototype(service.overrides) ? service.overrides.ports : undefined;
   const reaches = (port: number) =>
-    ctx.routedPorts?.has(port) === true || targets(published, port) || targets(established?.ports, port);
+    ctx.routedPorts?.has(port) === true ||
+    targets(published, port) ||
+    targets(service.ports, port) ||
+    targets(established?.ports, port);
   if (value === keeps || reaches(value) || targets(service.moreHttpPorts, value)) return undefined;
   const isReached =
     authored !== undefined ||

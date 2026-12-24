@@ -1,6 +1,7 @@
 /** Source-preserving shapes, not a validator for plugin-specific Lando 3 intent. */
 import { type LegacyTagged, isLegacyTagged } from "@lando/sdk/landofile";
 import { Predicate, Schema, SchemaAST } from "effect";
+import { isLando3Builder } from "./catalog.ts";
 import type { Lando3Path } from "./contract.ts";
 
 const Bag = Schema.Record(Schema.String, Schema.Unknown);
@@ -23,6 +24,7 @@ export const Lando3Scanner = open({
   timeout: optional(Schema.Number),
   retry: optional(Schema.Number),
   path: optional(Text),
+  delay: optional(Schema.Number),
   maxRedirects: optional(Schema.Number),
 });
 export const Lando3Healthcheck = open({
@@ -44,6 +46,24 @@ const hooks = {
   run_internal: optional(Command),
   run_as_root_internal: optional(Command),
 };
+/** Settings the Lando 3 builders configured themselves with, which a Landofile could still change. */
+export const BUILDER_INTERNALS: ReadonlySet<string> = new Set([
+  "confSrc",
+  "defaultFiles",
+  "finalFiles",
+  "gen2",
+  "legacy",
+  "nginxServiceType",
+  "patchesSupported",
+  "phpServer",
+  "remoteFiles",
+  "renderArch",
+  "renderTemplate",
+  "scriptsDir",
+  "sources",
+  "startScript",
+  "suffix",
+]);
 const api3 = {
   api: optional(Schema.Literal(3)),
   ...hooks,
@@ -57,6 +77,18 @@ const api3 = {
   moreHttpPorts: optional(Schema.Array(Port)),
   meUser: optional(Text),
   home: optional(Schema.Unknown),
+  healthcheck,
+  entrypoint: optional(TextOrList),
+  ports: optional(Schema.Array(Schema.Union([Port, Bag]))),
+  scripts: optional(Strings),
+  working_dir: optional(Text),
+  dataHome: optional(Text),
+  refreshCerts: optional(Schema.Boolean),
+  info: optional(Bag),
+  supported: optional(Strings),
+  supportedIgnore: optional(Schema.Boolean),
+  pinPairs: optional(Bag),
+  scriptsDir: optional(Text),
 };
 
 export const Lando3Api3CatalogService = open({
@@ -79,6 +111,9 @@ export const Lando3Api3CatalogService = open({
   ),
   db_client: optional(Text),
   path: optional(Strings),
+  volumes: optional(Schema.Array(Schema.Union([Text, Bag]))),
+  image: optional(Text),
+  dataDir: optional(Text),
   environment: optional(Environment),
   portforward: optional(Schema.Union([Schema.Boolean, Port])),
   creds: optional(open({ user: optional(Text), password: optional(Text), database: optional(Text) })),
@@ -109,8 +144,6 @@ export const Lando3Api3RawService = open({
   image: optional(Text),
   services: optional(Bag),
   user: optional(Text),
-  scriptsDir: optional(Text),
-  healthcheck,
   volumes: optional(Bag),
   networks: optional(Bag),
 });
@@ -176,7 +209,7 @@ export const Lando3Image = open({
     ),
   ),
 });
-export const Lando3Api4Service = open({
+const api4 = {
   api: Schema.Literal(4),
   type: optional(Schema.Literals(["lando", "l337"])),
   primary: optional(Schema.Boolean),
@@ -216,7 +249,9 @@ export const Lando3Api4Service = open({
   overrides: optional(Bag),
   scanner,
   home: optional(Schema.Unknown),
-});
+};
+export const Lando3Api4Service = open(api4);
+export const isApi4Key = (key: string): boolean => Object.hasOwn(api4, key);
 export type Lando3Api4Service = typeof Lando3Api4Service.Type;
 
 /** The record branch retains future APIs and malformed fields without claiming a typed family. */
@@ -247,6 +282,7 @@ export const Lando3ToolingEntry = open({
   examples: optional(Strings),
   interactive: optional(Schema.Union([Schema.Boolean, Bag])),
   disabled: optional(Schema.Boolean),
+  stdio: optional(Schema.Unknown),
   positionals: optional(record(Bag)),
 });
 export type Lando3ToolingEntry = typeof Lando3ToolingEntry.Type;
@@ -290,7 +326,10 @@ export const Lando3Landofile = Schema.Union([Lando3LandofileShape, Bag]);
 export type Lando3Landofile = typeof Lando3Landofile.Type;
 export interface Lando3DecodeResult {
   readonly landofile: Lando3Landofile;
+  /** Keys no shape here names. */
   readonly unknownKeys: ReadonlyArray<Lando3Path>;
+  /** The unknown keys Lando 3 certainly ignored. A service's lowerer reports the others. */
+  readonly ignoredKeys: ReadonlyArray<Lando3Path>;
   readonly tags: ReadonlyArray<{ readonly path: Lando3Path; readonly tag: string }>;
 }
 
@@ -308,6 +347,14 @@ const serviceAst = (value: Readonly<Record<string, unknown>>): SchemaAST.AST => 
     default:
       return UnknownService.ast;
   }
+};
+
+/** Whether Lando 3 may have used a service key these shapes do not name. */
+const mayRead = ({ api = 3, type }: Readonly<Record<string, unknown>>, key: string): boolean => {
+  // Lando 3 handed an `l337` service to Compose whole.
+  if (api === 4) return type === "l337";
+  // Only a plugin knows what its own type reads.
+  return api === 3 && (BUILDER_INTERNALS.has(key) || (typeof type === "string" && !isLando3Builder(type)));
 };
 
 /** Choose a structural branch even when a modeled field has an unexpected value. */
@@ -337,6 +384,7 @@ const structuralAst = (ast: SchemaAST.AST | undefined, value: unknown): SchemaAS
  */
 export const decodeLando3Landofile = (value: unknown): Lando3DecodeResult => {
   const unknownKeys: Lando3Path[] = [];
+  const ignoredKeys: Lando3Path[] = [];
   const tags: Array<{ readonly path: Lando3Path; readonly tag: string }> = [];
   const ancestors = new Set<object>();
   const visit = (node: unknown, path: Lando3Path, shape: SchemaAST.AST | undefined): void => {
@@ -356,16 +404,19 @@ export const decodeLando3Landofile = (value: unknown): Lando3DecodeResult => {
         );
       });
     } else if (Predicate.isObject(node) && !isLegacyTagged(node)) {
-      const selected =
-        path.length === 2 && path[0] === "services" && shape !== undefined ? serviceAst(node) : ast;
+      const isService = path.length === 2 && path[0] === "services" && shape !== undefined;
+      const selected = isService ? serviceAst(node) : ast;
       for (const [key, child] of Object.entries(node)) {
         const childPath = [...path, key];
         const fields = selected?._tag === "Objects" ? selected : undefined;
         const field = fields?.propertySignatures.find((property) => property.name === key);
         const bag = fields?.propertySignatures.length === 0 ? fields.indexSignatures[0]?.type : undefined;
         const ignored = path.length === 0 && key.startsWith("x-");
-        if (fields !== undefined && field === undefined && bag === undefined && !ignored)
+        const isKnown = field !== undefined || bag !== undefined || ignored;
+        if (fields !== undefined && !isKnown) {
           unknownKeys.push(childPath);
+          if (!(isService && mayRead(node, key))) ignoredKeys.push(childPath);
+        }
         visit(child, childPath, ignored ? undefined : (field?.type ?? bag));
       }
     }
@@ -374,5 +425,5 @@ export const decodeLando3Landofile = (value: unknown): Lando3DecodeResult => {
   visit(value, [], Lando3LandofileShape.ast);
   // Checking the schema without projecting a new object retains marker and alias identity.
   const landofile = Schema.is(Lando3Landofile)(value) ? value : {};
-  return { landofile, unknownKeys, tags };
+  return { landofile, unknownKeys, ignoredKeys, tags };
 };

@@ -84,9 +84,18 @@ export const LEGACY_TYPE_ALIASES: Readonly<Record<string, string>> = { mongo: "m
  */
 const RECIPE_TYPE_PREFIX = /^(?:lamp|lemp|drupal|wordpress|laravel|symfony|backdrop|joomla|mean)-(.+)$/;
 
-const catalogTypeId = (legacyId: string): string => {
+export const catalogTypeId = (legacyId: string): string => {
   const base = RECIPE_TYPE_PREFIX.exec(legacyId)?.[1] ?? legacyId;
   return (Object.hasOwn(LEGACY_TYPE_ALIASES, base) ? LEGACY_TYPE_ALIASES[base] : undefined) ?? base;
+};
+
+/** Whether Lando 3 shipped the type, so what it did with a setting is known. */
+export const isLando3Builder = (type: string): boolean => {
+  const id = catalogTypeId(type.split(":")[0] ?? type);
+  return (
+    ["compose", "lando", "mailhog"].includes(id) ||
+    (Object.hasOwn(CATALOG, id) && CATALOG[id]?.lando3Default !== undefined)
+  );
 };
 
 export type CatalogResolution =

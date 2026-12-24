@@ -413,12 +413,6 @@ describe("lowerCatalogCommon", () => {
       kinds: [],
     },
     {
-      name: "legacy path and scripts directory",
-      service: { type: "node:22", path: ["/tools"], scriptsDir: "scripts" },
-      patch: { type: "node:22" },
-      kinds: ["dropped", "dropped"],
-    },
-    {
       name: "unowned options",
       service: {
         type: "php:8.3",

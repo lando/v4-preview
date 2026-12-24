@@ -3,6 +3,7 @@ import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
 import { serviceCursor } from "./claims.ts";
 import { CAPABILITY_FRAGILE_KEYS, dispositionOf } from "./compose-disposition-of.ts";
 import { invalidKnobValue } from "./compose-knob-values.ts";
+import { withoutShellDirectory } from "./compose-volume-entries.ts";
 import type { Lando3Path } from "./contract.ts";
 import { type AssignmentPolicy, lowerAssignments } from "./environment.ts";
 import { withoutHostAlias, withoutHostIpVariable } from "./host-reachability.ts";
@@ -201,6 +202,22 @@ export const lowerComposeFields = (
             return Object.fromEntries(Object.entries(entry).filter(([key]) => key !== "published"));
           }
           return entry;
+        });
+      }
+      if (key === "volumes") {
+        output = input.map((entry: unknown, index) => {
+          const spelled = withoutShellDirectory(entry);
+          if (spelled !== entry)
+            diagnostics.push(
+              rewrittenServiceKey({
+                ctx,
+                relative: [...relative, index],
+                message:
+                  "Compose filled in $PWD and $HOME. This now starts at the app root for $PWD, or ~ for $HOME.",
+                remediation: "Check the source if you ran lando from a directory below the app root.",
+              }),
+            );
+          return spelled;
         });
       }
       input.forEach((entry: unknown, index) => {

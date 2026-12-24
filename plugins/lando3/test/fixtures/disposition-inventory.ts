@@ -468,14 +468,24 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
       diagnostic(service("type: php:8.3, app_mount: cached"), "dropped", ["services", "s", "app_mount"]),
     ],
   },
-  ...["path", "scriptsDir", "moreHttpPorts"].map(
-    (key): DispositionEntry => ({
-      pattern: ["services", "*", key],
-      disposition: "drop",
-      owner: "lower-catalog-common",
-      golden: [diagnostic(service(`type: node:22, ${key}: [test]`), "dropped", ["services", "s", key])],
-    }),
-  ),
+  {
+    pattern: ["services", "*", "moreHttpPorts"],
+    disposition: "drop",
+    owner: "lower-catalog-common",
+    golden: [
+      diagnostic(service("type: node:22, moreHttpPorts: [test]"), "dropped", [
+        "services",
+        "s",
+        "moreHttpPorts",
+      ]),
+    ],
+  },
+  {
+    pattern: ["services", "*", "path"],
+    disposition: "target",
+    owner: "lower-builder-options",
+    golden: [diagnostic(service("type: node:22, path: [test]"), "rewritten", ["services", "s", "path"])],
+  },
   {
     pattern: ["services", "*", "meUser"],
     disposition: "target",

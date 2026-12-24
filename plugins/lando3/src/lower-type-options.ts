@@ -183,8 +183,9 @@ export const lowerTypeOptions = (
           droppedServiceKey({
             ctx,
             relative: ["backend_port"],
-            message: "backend_port has no typed Lando 4 Varnish option and was dropped.",
-            remediation: "Configure a custom Varnish configuration if the backend requires a different port.",
+            message:
+              "Lando 3 sent requests to the backend at this port. Lando 4 uses the port of the backend service.",
+            remediation: "Set port on the backend service if it listens somewhere else.",
           }),
         );
       }

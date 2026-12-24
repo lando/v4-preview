@@ -84,8 +84,8 @@ export const settleVersions = (
   // The app's own service or image decides its version, whatever the recipe's config says.
   const decides = (name: string): boolean => {
     const service = app.services[name];
-    const { type, overrides } = mapping(service);
-    return service === false || type !== undefined || mapping(overrides).image !== undefined;
+    const { type, image, overrides } = mapping(service);
+    return [type, image, mapping(overrides).image].some((own) => own !== undefined) || service === false;
   };
   const isUnset = (key: string): boolean => app.isNamed && !Object.hasOwn(app.config, key);
 

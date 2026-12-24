@@ -26,6 +26,7 @@ import {
   type LoweringPatch,
   type ServiceLoweringContext,
   hasPlainObjectPrototype,
+  isAppMountDisabled,
   isInheritedServiceOverlay,
 } from "./lowering-contract.ts";
 import {
@@ -209,8 +210,7 @@ export const lowerCatalogCommon = (
     patch.user = service.meUser;
     diagnostics.push(rewrittenMeUser({ ctx }));
   }
-  const appMountDisabled =
-    service.app_mount === false || service.app_mount === "disabled" || service.app_mount === "off";
+  const appMountDisabled = isAppMountDisabled(service);
   if (resolution.id === "tomcat") {
     const webroot = lowerTomcatWebroot(service, claimedContext, appMountDisabled);
     Object.assign(patch, webroot.patch);
@@ -234,9 +234,6 @@ export const lowerCatalogCommon = (
   Object.assign(patch, config.patch);
   diagnostics.push(...config.diagnostics);
 
-  for (const key of ["path", "scriptsDir"] as const) {
-    if (Object.hasOwn(service, key)) drop([key], `${key} has no shared Lando 4 service setting.`);
-  }
   if (Object.hasOwn(service, "moreHttpPorts")) {
     cursor.acceptNoOp(["moreHttpPorts"]);
     diagnostics.push(droppedMoreHttpPorts({ ctx, relative: ["moreHttpPorts"] }));

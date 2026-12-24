@@ -42,13 +42,26 @@ export interface AppFile {
 
 const DIRECTIVES: ReadonlySet<string> = new Set(["!reset", "!override"]);
 
+const isRaw = ({ type }: V4Wire): boolean => type === "lando" || type === "compose";
+
 /** Lando 3 took a raw service's image from its nested `services` and ignored one written beside it. */
 const hasIgnoredImage = (service: V4Wire): boolean =>
-  (service.type === "lando" || service.type === "compose") &&
-  (service.api === undefined || service.api === 3) &&
-  service.image !== undefined;
+  isRaw(service) && (service.api === undefined || service.api === 3) && service.image !== undefined;
 
-/** Whether a valid Lando 4 file holds something Lando 3 would have ignored or could not read. */
+/**
+ * Lando 4 settings that Lando 3 builders read too, though its docs only had them under `overrides`. Reading a
+ * Lando 4 file as Lando 3 could change what it does: a relative volume source meant another directory.
+ */
+const LANDO4_SETTINGS = ["entrypoint", "healthcheck", "image", "ports", "volumes", "working_dir"];
+
+/** The ones a raw service had beside `services`. */
+const RAW_SETTINGS: ReadonlySet<string> = new Set(["healthcheck", "image", "volumes"]);
+
+const hasLando4Setting = (service: V4Wire): boolean =>
+  (service.api === undefined || service.api === 3) &&
+  LANDO4_SETTINGS.some((key) => service[key] !== undefined && !(isRaw(service) && RAW_SETTINGS.has(key)));
+
+/** Whether a valid Lando 4 file holds something no one would have written for Lando 3. */
 const isOnlyLando4 = (value: V4Wire, lower: ReadonlyMap<string, V4Wire>, isLegacy: boolean): boolean => {
   const services = Object.entries(mapping(value.services)).map(([name, service]) => [
     name,
@@ -62,7 +75,10 @@ const isOnlyLando4 = (value: V4Wire, lower: ReadonlyMap<string, V4Wire>, isLegac
   const isIgnored = (path: Lando3Path) => path.length > 1 || !hasTopLevelDisposition(String(path[0]));
   return (
     isPlainRecord(value.recipe) ||
-    (!isLegacy && services.some(([, service]) => isPlainRecord(service) && hasIgnoredImage(service))) ||
+    services.some(
+      ([, service]) =>
+        isPlainRecord(service) && (hasLando4Setting(service) || (!isLegacy && hasIgnoredImage(service))),
+    ) ||
     (value.runtime === 4 && !isLegacy) ||
     unknownKeys.some(isIgnored) ||
     tags.some(({ tag }) => DIRECTIVES.has(tag))

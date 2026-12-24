@@ -18,6 +18,7 @@ import {
   type V4Wire,
   hasPlainObjectPrototype,
 } from "./lowering-contract.ts";
+import { isApi4Key } from "./model.ts";
 import {
   droppedMoreHttpPorts,
   rejectedComposeKey,
@@ -127,6 +128,13 @@ export const lowerApi4Service = (
     );
     diagnostics.push(...labels.diagnostics);
     patch.labels = Object.fromEntries(labels.entries.map(({ name, value }) => [name, value]));
+  }
+  if (service.type === "l337") {
+    const rest = Object.entries(service).filter(([key]) => !isApi4Key(key));
+    const lowered = lowerComposeFields(Object.fromEntries(rest), ctx, { basePath: [] });
+    Object.assign(patch, lowered.patch);
+    diagnostics.push(...lowered.diagnostics);
+    blocked ||= lowered.blocked === true;
   }
   const mountService =
     service.type === "l337"

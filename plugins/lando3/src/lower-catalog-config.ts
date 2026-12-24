@@ -55,21 +55,24 @@ export const lowerCatalogConfig = (
         inheritedFrontend === undefined ? service : { via: "nginx" },
       );
       const slot = catalog.entry?.configKeys?.[key];
-      if (typeof value === "string" && mounted !== undefined) {
+      const isInline = typeof value === "string" && value.includes("\n");
+      if (typeof value === "string" && !isInline && mounted !== undefined) {
         cursor.take(["config", key]);
         const mount = { type: "bind", source: value, target: mounted.target, readOnly: true };
         (mounted.companion ? companionMounts : mounts).push(mount);
         rewrite(["config", key], `Mounted ${key} read-only at ${mounted.target}.`);
-      } else if (typeof value === "string" && (slot === "server" || slot === "dir")) {
+      } else if (typeof value === "string" && !isInline && (slot === "server" || slot === "dir")) {
         cursor.take(["config", key]);
         config[slot] = value;
       } else {
         diagnostics.push(
           cursor.dropTree(
             ["config", key],
-            mounted !== undefined || slot === "server" || slot === "dir"
-              ? "Config slot requires a host path string."
-              : `Config slot ${key} has no Lando 4 mapping for ${catalog.id}.`,
+            isInline
+              ? `Lando 3 wrote this text to a file for ${key}. Conversion does not create files.`
+              : mounted !== undefined || slot === "server" || slot === "dir"
+                ? "Config slot requires a host path string."
+                : `Config slot ${key} has no Lando 4 mapping for ${catalog.id}.`,
             "Configure the equivalent behavior by hand in the generated service if needed.",
           ),
         );

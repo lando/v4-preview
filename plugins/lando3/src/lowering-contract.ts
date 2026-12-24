@@ -53,6 +53,9 @@ export const definesService = (value: unknown): boolean => {
   return Result.isSuccess(build) && build.success.context !== undefined;
 };
 
+export const isAppMountDisabled = (service: V4Wire): boolean =>
+  service.app_mount === false || service.app_mount === "disabled" || service.app_mount === "off";
+
 export interface FrontendMounts {
   readonly service: string;
   readonly mounts: readonly V4Wire[];

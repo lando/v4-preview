@@ -102,19 +102,18 @@ test.each([
   },
 );
 
-test("does not activate a healthcheck ignored by the legacy catalog dialect", async () => {
+test("runs a catalog service healthcheck once at start, not as a container monitor", async () => {
   // Given
   const text = 'services: {web: {type: "php:8.3", healthcheck: {command: "exit 7", user: "root"}}}';
   // When
   const result = await translate(text);
   // Then
   expect(result.outputs[0]?.fragment).toMatchObject({ services: { web: { type: "php:8.3" } } });
-  expect(result.diagnostics).toContainEqual(
-    expect.objectContaining({ kind: "dropped", keyPath: ["services", "web", "healthcheck"] }),
-  );
   const fragment = Schema.decodeUnknownSync(LandofileAuthoringFragment)(result.outputs[0]?.fragment);
   expect(fragment).not.toHaveProperty("services.web.healthcheck");
-  expect(fragment).not.toHaveProperty("services.web.readiness");
+  expect(fragment).toMatchObject({
+    services: { web: { readiness: { command: "exit 7", user: "root" } } },
+  });
 });
 
 for (const service of ["api: 4, type: lando", "type: lando, services: {image: 'alpine:3.21'}"]) {

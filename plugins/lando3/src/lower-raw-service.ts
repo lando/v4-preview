@@ -1,5 +1,6 @@
 import { isValidImageReference } from "@lando/sdk/schema";
 import { serviceCursor } from "./claims.ts";
+import { lowerBuilderOptions } from "./lower-builder-options.ts";
 import { lowerCatalogCommon } from "./lower-catalog-common.ts";
 import { lowerHealthcheck } from "./lower-healthcheck.ts";
 import {
@@ -14,7 +15,7 @@ import { rewrittenMeUser } from "./service-diagnostics.ts";
 export const lowerRawService = (
   service: V4Wire,
   ctx: ServiceLoweringContext,
-  nested: LoweringPatch,
+  { nested, overrides }: { readonly nested: LoweringPatch; readonly overrides: LoweringPatch },
 ): LoweringPatch => {
   const cursor = serviceCursor(service, ctx);
   const { config: _config, meUser: _meUser, ...commonFields } = service;
@@ -78,10 +79,12 @@ export const lowerRawService = (
         : [];
     }),
   );
-  return mergePatches(common, nested, lowerHealthcheck(service, { ...ctx, cursor }), {
+  const earlier = mergePatches(common, nested, lowerHealthcheck(service, { ...ctx, cursor }), {
     patch,
     topLevel,
     diagnostics,
     claims: cursor.claims,
   });
+  const type = { id: String(service.type), raw: true };
+  return mergePatches(earlier, lowerBuilderOptions(service, type, ctx, { earlier, overrides }));
 };

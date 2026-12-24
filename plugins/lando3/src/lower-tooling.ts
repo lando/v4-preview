@@ -167,6 +167,10 @@ const lowerTaskText = (path: Lando3Path, { cursor, report }: ClaimReporter): str
 };
 
 const DROPPED_TASK_KEYS: Readonly<Record<string, readonly [string, string]>> = {
+  stdio: [
+    "Lando 3 connected the command's input and output as this says. Lando 4 has no setting for it.",
+    "Redirect input or output inside cmd if the task needs it.",
+  ],
   level: [
     "Lando 4 has no tooling level; every task runs against the loaded app.",
     'Run app-independent helpers from a host script or a task with service: ":host".',
