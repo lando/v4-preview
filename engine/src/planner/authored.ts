@@ -1,6 +1,6 @@
 import {
-  dockerFrontendRepository,
   dockerfileBody,
+  isDockerFrontend,
   syntaxFrontend,
 } from "@lando/container-runtime/dockerfile-frontend";
 import { mapFailures } from "@lando/sdk/command-result";
@@ -104,7 +104,7 @@ const hasDockerfileFrom = (inline: string): boolean => {
   const source = dockerfileBody(inline);
   // Another syntax frontend defines its own grammar, which may not have FROM.
   const frontend = syntaxFrontend(source);
-  if (frontend !== undefined && dockerFrontendRepository(frontend) === undefined) return true;
+  if (frontend !== undefined && !isDockerFrontend(frontend)) return true;
   const backtickEscape =
     /^(?:#[ \t]*(?:syntax|check)[ \t]*=[^\r\n]*\r?\n)*#[ \t]*escape[ \t]*=[ \t]*`[ \t]*(?:\r?\n|$)/iu.test(
       source,

@@ -16,6 +16,14 @@ export const syntaxFrontend = (text: string): string | undefined => {
   );
 };
 
-/** The repository of a reference to Docker's own Dockerfile frontend, in any registry; else undefined. */
-export const dockerFrontendRepository = (frontend: string): string | undefined =>
-  /^((?:.*\/)?docker\/dockerfile)(?:[:@].*)?$/u.exec(frontend)?.[1];
+const DOCKER_FRONTEND = /^((?:.*\/)?docker\/dockerfile)(?::([^@]*))?(?:@.*)?$/u;
+
+/** Whether a frontend reference names Docker's own Dockerfile frontend, in any registry. */
+export const isDockerFrontend = (frontend: string): boolean => DOCKER_FRONTEND.test(frontend);
+
+/** Another release of Docker's own frontend, from the same repository and channel; else undefined. */
+export const dockerFrontendRelease = (frontend: string, release: string): string | undefined => {
+  const [, repository, tag] = DOCKER_FRONTEND.exec(frontend) ?? [];
+  if (repository === undefined) return undefined;
+  return `${repository}:${release}${/(?:^|-)labs$/u.test(tag ?? "") ? "-labs" : ""}`;
+};

@@ -137,7 +137,7 @@ const fakeEngine = (fake: FakeOptions = {}) => {
       const frontend = JSON.parse(url.searchParams.get("buildargs") ?? "{}").BUILDKIT_SYNTAX;
       const refused = Object.entries(fake.files ?? {}).find(([path]) => body.includes(`"${path}/"]`));
       const error =
-        fake.singleContextRead === true && body.includes("docker/dockerfile") && frontend === undefined
+        fake.singleContextRead === true && !/docker\/dockerfile:1\.10(?:-labs)?$/u.test(frontend ?? "")
           ? 'failed to load cache key: Get "http://build-context-abc123": context not found'
           : from === "scratch" || (names.has(from) && platform === imagePlatform)
             ? refused !== undefined
@@ -306,6 +306,7 @@ const authoredBuild = async (
   dockerfile: string,
   fake: FakeOptions = {},
   overrides: Partial<ServicePlan> = {},
+  args?: Readonly<Record<string, string>>,
 ) => {
   const context = await mkdtemp(join(tmpdir(), "lando-buildkit-context-"));
   await writeFile(join(context, "Dockerfile"), dockerfile);
@@ -313,6 +314,7 @@ const authoredBuild = async (
     kind: "build" as const,
     context: AbsolutePath.make(context),
     spec: PortablePath.make("Dockerfile"),
+    ...(args === undefined ? {} : { args }),
   };
   const result = run("docker", service({ artifact, ...overrides }), { pulled: false, ...fake });
   const exit = await Effect.runPromiseExit(result.build);
@@ -344,7 +346,8 @@ const plain = { extensions: {} };
 
 test.each([
   ["# syntax=docker/dockerfile:1\nFROM scratch\n", "docker/dockerfile:1.10"],
-  ["# syntax = docker.io/docker/dockerfile:1-labs\nFROM scratch\n", "docker.io/docker/dockerfile:1.10"],
+  ["# syntax = docker.io/docker/dockerfile:1-labs\nFROM scratch\n", "docker.io/docker/dockerfile:1.10-labs"],
+  [`# syntax=docker/dockerfile:labs@sha256:${"a".repeat(64)}\nFROM scratch\n`, "docker/dockerfile:1.10-labs"],
   [`# syntax=docker/dockerfile@sha256:${"a".repeat(64)}\nFROM scratch\n`, "docker/dockerfile:1.10"],
   [
     "# syntax=mirror.example:5000/hub/docker/dockerfile\nFROM scratch\n",
@@ -373,6 +376,32 @@ test.each([
   expect(Exit.isFailure(exit)).toBe(true);
   expect(builds).toHaveLength(1);
 });
+
+test.each([
+  ["FROM scratch\n", "docker/dockerfile:1", "docker/dockerfile:1.10"],
+  [
+    "# syntax=example/frontend:1\nFROM scratch\n",
+    " docker/dockerfile:1-labs x=y ",
+    "docker/dockerfile:1.10-labs",
+  ],
+  ["# syntax=docker/dockerfile:1\nFROM scratch\n", "example/frontend:1", undefined],
+])(
+  "the BUILDKIT_SYNTAX argument decides the frontend over the Dockerfile: %j with %j",
+  async (text, chosen, older) => {
+    const { exit, builds } = await authoredBuild(text, { singleContextRead: true }, plain, {
+      BUILDKIT_SYNTAX: chosen,
+      VERSION: "1",
+    });
+
+    expect(Exit.isSuccess(exit)).toBe(older !== undefined);
+    expect(builds.map(({ query }) => JSON.parse(query.get("buildargs") ?? "{}"))).toEqual(
+      [chosen, ...(older === undefined ? [] : [older])].map((frontend) => ({
+        BUILDKIT_SYNTAX: frontend,
+        VERSION: "1",
+      })),
+    );
+  },
+);
 
 test.each([{ architecture: "arm64" }, { architecture: "arm", variant: "v6" }])(
   "a base of another platform builds from the local image: %o",

@@ -7,7 +7,7 @@ import type { ArtifactBuildRequest, ProviderArtifactRef } from "@lando/sdk/servi
 import { Effect } from "effect";
 
 import { type BuildContextEntry, packBuildContext, tarStream, tarText } from "./build-context.ts";
-import { dockerFrontendRepository, syntaxFrontend } from "./dockerfile-frontend.ts";
+import { dockerFrontendRelease, syntaxFrontend } from "./dockerfile-frontend.ts";
 import { refusedVolume, tagBuildBase, volumeDirectories, withBuildBaseName } from "./image-build-base.ts";
 import { type PreparedBuildStep, copyInstructions, prepareDerivedBuild } from "./image-build-ca.ts";
 import { type ContainerBuildOptions, requestContainerBuild } from "./image-build-http.ts";
@@ -115,7 +115,7 @@ type BuildKitQuery = {
   readonly session?: string;
   /** BuildKit ignores a local base of another platform and asks a registry for it instead. */
   readonly platform?: string;
-  /** Dockerfile frontend that replaces the one the Dockerfile's `# syntax=` line names. */
+  /** Dockerfile frontend that replaces the one the Dockerfile or its build arguments name. */
   readonly frontend?: string;
 };
 
@@ -316,15 +316,19 @@ export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(functio
         secretValues,
         proxyUrls,
       });
-    /** The older release of the frontend the Dockerfile names, from the registry it names. */
-    const singleReadFrontend = () => {
+    const authoredFrontend = () => {
+      // BuildKit runs the first word of this argument instead of what the Dockerfile names.
+      const argument = artifact.args?.BUILDKIT_SYNTAX;
+      if (argument !== undefined) return argument.trim().split(" ", 1)[0];
       const name =
         artifact.specInline === undefined ? (artifact.spec ?? "Dockerfile") : INLINE_DOCKERFILE_NAME;
       const dockerfile = context.find((entry) => entry.name === posix.normalize(name));
       if (dockerfile?.kind !== "file") return undefined;
-      const frontend = syntaxFrontend(new TextDecoder().decode(dockerfile.content));
-      const repository = frontend === undefined ? undefined : dockerFrontendRepository(frontend);
-      return repository === undefined ? undefined : `${repository}:${SINGLE_READ_RELEASE}`;
+      return syntaxFrontend(new TextDecoder().decode(dockerfile.content));
+    };
+    const singleReadFrontend = () => {
+      const frontend = authoredFrontend();
+      return frontend === undefined ? undefined : dockerFrontendRelease(frontend, SINGLE_READ_RELEASE);
     };
     const buildAuthoredWithBuildKit = (baseTag: string, buildKit: BuildKitQuery) =>
       buildAuthored(baseTag, buildKit).pipe(

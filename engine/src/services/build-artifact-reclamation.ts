@@ -65,8 +65,9 @@ export const sweepBuiltArtifacts = Effect.fn("BuiltArtifacts.sweep")(function* (
               for (const image of images) {
                 const key = bareId(image.id);
                 const refs = image.refs.map(normalizeImageRef);
-                // The name a build gave its base for a while. A record can name a pulled image's ID but never
-                // this name, and removing the name leaves a pulled image in place, so it counts for nothing.
+                // The name a build gave its base for a while. A record can name the base by ID, but never by
+                // this name. Removing the name keeps a pulled base and deletes one Lando built; the listing
+                // does not say which it was, so neither is counted.
                 const temporary = refs.length > 0 && refs.every(isBuildBaseRef);
                 if (
                   (namedIds.has(key) && !temporary) ||
