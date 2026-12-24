@@ -51,7 +51,7 @@ Save this as `.lando.local.yml` in the worktree. The committed Landofile stays u
 name: shop-feature
 ```
 
-The new name gives the worktree its own containers, volumes, database, and hostname. That's the only change a worktree needs. In a worktree, `.git` is a one-line file that points at the main checkout's `.git` directory. Lando mounts that directory into the container, at the same path on Linux and macOS and at a translated path on Windows, so `git` works at `/app` like it does in the main checkout. See [Exclude paths from the app mount](../setup/file-sync-excludes.mdx#keep-git-metadata-available).
+The new name gives the worktree its own containers, volumes, database, and hostname. That's the only change a worktree needs. Git works at `/app` in the worktree's containers, as it does in the main checkout. [Keep Git metadata available](../setup/file-sync-excludes.mdx#keep-git-metadata-available) covers the few differences, such as pruning worktrees from the host.
 
 Check the layer took:
 

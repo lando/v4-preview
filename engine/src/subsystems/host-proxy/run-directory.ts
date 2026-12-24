@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { chmod, link, lstat, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { errnoCode } from "@lando/sdk/errors";
-import { PrivateFileAccessError } from "@lando/state-store/private-file-access";
+import { type PrivateFileAccess, PrivateFileAccessError } from "@lando/state-store/private-file-access";
 
 /**
  * Subdirectory of an app's private host-proxy run directory that containers bind. It holds only
@@ -42,6 +42,36 @@ const verifyOwnedDirectory = async (directory: string, mode: number): Promise<vo
 
 export const verifyHostProxyRunDirectory = (directory: string): Promise<void> =>
   verifyOwnedDirectory(directory, RUN_DIRECTORY_MODE);
+
+/**
+ * Makes a real run directory private. On Windows everything in it inherits that access, so this runs
+ * before the container-facing directory is created or touched, and gives one that an earlier Lando left
+ * without any access back to its owner.
+ */
+const claimRunDirectory = async (runDir: string, access: PrivateFileAccess): Promise<void> => {
+  await verifyHostProxyRunDirectory(runDir);
+  await access.enforce(runDir, "directory");
+  await access.verify(runDir, "directory");
+};
+
+/** Creates the private run directory itself, before any session publishes into it. */
+export const ensureHostProxyRunDirectory = async (
+  runDir: string,
+  access: PrivateFileAccess,
+): Promise<void> => {
+  await mkdir(runDir, { recursive: true, mode: RUN_DIRECTORY_MODE });
+  await claimRunDirectory(runDir, access);
+};
+
+/** Removes the whole run directory, retiring its container-facing directory and generation. */
+export const removeHostProxyRunDirectory = async (
+  runDir: string,
+  access: PrivateFileAccess,
+): Promise<void> => {
+  // A directory we cannot claim is still removed when the file system allows it.
+  await claimRunDirectory(runDir, access).catch(() => undefined);
+  await rm(runDir, { recursive: true, force: true });
+};
 
 /** The container-facing directory must be ours, real, and inside a private run directory. */
 export const verifyHostProxyContainerDirectory = async (directory: string): Promise<void> => {
@@ -130,9 +160,13 @@ const removeEntries = async (directory: string, keep?: string): Promise<void> =>
  * whose container-facing directory or generation is not ours, is removed whole; the next session
  * recreates it privately under a new generation, which changes the container contract.
  */
-export const resetHostProxyRunDirectory = async (runDir: string): Promise<void> => {
+export const resetHostProxyRunDirectory = async (
+  runDir: string,
+  access: PrivateFileAccess,
+): Promise<void> => {
   const directory = hostProxyContainerDirectory(runDir);
-  const trusted = await verifyHostProxyContainerDirectory(directory)
+  const trusted = await claimRunDirectory(runDir, access)
+    .then(() => verifyHostProxyContainerDirectory(directory))
     .then(() => readGeneration(directory))
     .then(
       () => true,

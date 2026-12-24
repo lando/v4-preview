@@ -9,11 +9,7 @@ import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk
 import { Effect } from "effect";
 import { readCachedAppPlan, writeCachedAppPlan } from "../../src/cache/app-plan.ts";
 import * as Cache from "../../src/cache/service.ts";
-import {
-  readGitDirectories,
-  sameGitDirectories,
-  worktreeGitMounts,
-} from "../../src/planner/git-host-checks.ts";
+import { readGitDirectories, worktreeGitMounts } from "../../src/planner/git-host-checks.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 
 test.each(["stat", "gitfile", "commondir"] as const)("ignores filesystem failures at %s", async (failure) => {
@@ -44,7 +40,7 @@ test.each(["stat", "gitfile", "commondir"] as const)("ignores filesystem failure
   expect(result).toBeNull();
 });
 
-test.each(["", "C:repo\\.git", "/", "../shared\nextra"])("rejects invalid commondir %j", async (common) => {
+test.each(["", "C:\\repo\\.git", "/", "../shared\nextra"])("rejects invalid commondir %j", async (common) => {
   // Given a valid gitfile followed by invalid shared-directory metadata.
   const fs = await Effect.runPromise(Effect.provide(FileSystem, BunFileSystem.layer));
   // When reading the two metadata files.
@@ -82,7 +78,14 @@ const directories = {
   containerGitDir: "/repo.git/worktrees/app",
   containerCommonDir: "/repo.git",
   gitFileContent: null,
-  commonDirFileContent: null,
+};
+
+const translated = {
+  gitDir: "C:\\Users\\u\\repo\\.git\\worktrees\\app",
+  commonDir: "C:\\Users\\u\\repo\\.git",
+  containerGitDir: "/mnt/c/Users/u/repo/.git/worktrees/app",
+  containerCommonDir: "/mnt/c/Users/u/repo/.git",
+  gitFileContent: "gitdir: /mnt/c/Users/u/repo/.git/worktrees/app\n",
 };
 
 test.each(["identical bind", "read-only volume", "storage"] as const)(
@@ -150,7 +153,7 @@ test("does not add Git metadata binds behind an effective .git overlay", () => {
     ],
   });
   // When metadata mounts are derived.
-  const additions = worktreeGitMounts(target, directories);
+  const additions = worktreeGitMounts(target, translated);
   // Then authored overlay isolation wins over automatic Git support.
   expect(additions).toEqual([]);
 });
@@ -174,7 +177,6 @@ test("invalidates cached Git metadata paths when commondir changes", async () =>
       containerGitDir: "/app/metadata",
       containerCommonDir: "/app/common-a",
       gitFileContent: null,
-      commonDirFileContent: null,
     });
     const plan = makeExecutableAppPlanFixture({
       id: AppId.make("git-cache"),
@@ -203,51 +205,49 @@ test("invalidates cached Git metadata paths when commondir changes", async () =>
   }
 });
 
-/** A fake host filesystem where every path is a file and only the two metadata files have content. */
-const fakeGitHost = async (gitFile: string, commonDir: string) => {
+/** A Windows worktree's metadata, read on any host: every path exists and only the two metadata files have text. */
+const readWindowsWorktree = async (gitFile: string, commonDir = "../..\n") => {
   const fs = await Effect.runPromise(Effect.provide(FileSystem, BunFileSystem.layer));
-  return {
-    ...fs,
-    stat: () => Effect.succeed({ size: 20, mtimeMs: 0, isFile: true, isDirectory: false }),
-    readText: (path: string) => Effect.succeed(path.endsWith("commondir") ? commonDir : gitFile),
-  };
+  return Effect.runPromise(
+    readGitDirectories("C:\\Users\\u\\app/.git", "/app", {
+      ...fs,
+      stat: () => Effect.succeed({ size: 20, mtimeMs: 0, isFile: true, isDirectory: false }),
+      readText: (path) => Effect.succeed(path.endsWith("commondir") ? commonDir : gitFile),
+    }),
+  );
 };
 
-test("mounts the common git dir for a Windows worktree and translates the gitfile", async () => {
-  // Given a Windows app root whose gitfile names the worktree git dir by drive path,
-  // as Git for Windows writes it, with the usual relative commondir.
-  const fileSystem = await fakeGitHost("gitdir: C:/Users/u/repo/.git/worktrees/app\n", "../..\n");
-  // When discovering worktree metadata.
-  const resolved = await Effect.runPromise(readGitDirectories("C:\\Users\\u\\app/.git", "/app", fileSystem));
-  // Then host dirs stay Windows paths for the provider, container dirs are the
-  // translated POSIX paths, and the gitfile gets a translated overlay because
-  // container git would resolve `C:/...` relative to /app.
-  expect(resolved).toEqual({
+// The two spellings Git for Windows writes: by default, and with `--relative-paths`.
+test.each([
+  {
+    gitFile: "gitdir: C:/Users/u/repo/.git/worktrees/app\n",
+    container: "/mnt/c/Users/u/repo/.git",
+    gitFileContent: "gitdir: /mnt/c/Users/u/repo/.git/worktrees/app\n",
+  },
+  { gitFile: "gitdir: ../repo/.git/worktrees/app\n", container: "/repo/.git", gitFileContent: null },
+])("resolves the Windows gitfile $gitFile", async ({ gitFile, container, gitFileContent }) => {
+  expect(await readWindowsWorktree(gitFile)).toEqual({
     gitDir: "C:\\Users\\u\\repo\\.git\\worktrees\\app",
     commonDir: "C:\\Users\\u\\repo\\.git",
-    containerGitDir: "/mnt/c/Users/u/repo/.git/worktrees/app",
-    containerCommonDir: "/mnt/c/Users/u/repo/.git",
-    gitFileContent: "gitdir: /mnt/c/Users/u/repo/.git/worktrees/app\n",
-    commonDirFileContent: null,
+    containerGitDir: `${container}/worktrees/app`,
+    containerCommonDir: container,
+    gitFileContent,
   });
-  // And the plan binds the common dir at the translated target and shadows
-  // /app/.git with the translated gitfile.
-  const windowsService = makeServicePlanFixture({
-    ...service,
-    mounts: [
-      {
-        type: "bind",
-        role: "app",
-        source: "C:\\Users\\u\\app",
-        target: PortablePath.make("/app"),
-        readOnly: false,
-        excludes: [],
-        includes: [],
-        realization: "passthrough",
-      },
-    ],
-  });
-  expect(worktreeGitMounts(windowsService, resolved)).toEqual([
+});
+
+test.each([
+  ["backslashes", "gitdir: C:\\Users\\u\\repo\\.git\\worktrees\\app\n", "../..\n"],
+  ["a UNC share", "gitdir: //server/share/repo/.git/worktrees/app\n", "../..\n"],
+  ["a path without a drive", "gitdir: /mnt/c/Users/u/repo/.git/worktrees/app\n", "../..\n"],
+  ["a drive-relative path", "gitdir: C:repo/.git/worktrees/app\n", "../..\n"],
+  ["a drive root", "gitdir: C:/\n", "."],
+  ["an absolute commondir", "gitdir: C:/Users/u/repo/.git/worktrees/app\n", "C:/Users/u/repo/.git\n"],
+])("mounts nothing for Windows metadata naming %s", async (_case, gitFile, commonDir) => {
+  expect(await readWindowsWorktree(gitFile, commonDir)).toBeNull();
+});
+
+test("shadows a gitfile container git cannot follow with a read-only file", () => {
+  expect(worktreeGitMounts(service, translated)).toEqual([
     {
       type: "bind",
       origin: "derived",
@@ -266,78 +266,4 @@ test("mounts the common git dir for a Windows worktree and translates the gitfil
       readOnly: true,
     },
   ]);
-});
-
-test("translates a UNC worktree git dir under /mnt/unc", async () => {
-  // Given an app root and gitfile on a UNC share.
-  const fileSystem = await fakeGitHost("gitdir: \\\\server\\share\\repo\\.git\\worktrees\\app\n", "../..\n");
-  const resolved = await Effect.runPromise(
-    readGitDirectories("\\\\server\\share\\app/.git", "/app", fileSystem),
-  );
-  expect(resolved).toMatchObject({
-    gitDir: "\\\\server\\share\\repo\\.git\\worktrees\\app",
-    commonDir: "\\\\server\\share\\repo\\.git",
-    containerCommonDir: "/mnt/unc/server/share/repo/.git",
-    gitFileContent: "gitdir: /mnt/unc/server/share/repo/.git/worktrees/app\n",
-    commonDirFileContent: null,
-  });
-});
-
-test("a relative gitfile on a Windows host needs no overlay", async () => {
-  // Given a relative-paths worktree: container git resolves the gitfile from
-  // /app exactly as written, so the common dir mounts where it resolves.
-  const fileSystem = await fakeGitHost("gitdir: ../repo/.git/worktrees/app\n", "../..\n");
-  const resolved = await Effect.runPromise(readGitDirectories("C:\\Users\\u\\app/.git", "/app", fileSystem));
-  expect(resolved).toEqual({
-    gitDir: "C:\\Users\\u\\repo\\.git\\worktrees\\app",
-    commonDir: "C:\\Users\\u\\repo\\.git",
-    containerGitDir: "/repo/.git/worktrees/app",
-    containerCommonDir: "/repo/.git",
-    gitFileContent: null,
-    commonDirFileContent: null,
-  });
-});
-
-test("translates a backslash gitfile and an absolute Windows commondir", async () => {
-  // Given metadata spelled with backslashes and an absolute commondir, neither
-  // of which container git can resolve as written.
-  const fileSystem = await fakeGitHost("gitdir: ..\\repo\\.git\\worktrees\\app\n", "C:/Users/u/repo/.git\n");
-  const resolved = await Effect.runPromise(readGitDirectories("C:\\Users\\u\\app/.git", "/app", fileSystem));
-  expect(resolved).toMatchObject({
-    containerGitDir: "/mnt/c/Users/u/repo/.git/worktrees/app",
-    containerCommonDir: "/mnt/c/Users/u/repo/.git",
-    gitFileContent: "gitdir: /mnt/c/Users/u/repo/.git/worktrees/app\n",
-    commonDirFileContent: "/mnt/c/Users/u/repo/.git\n",
-  });
-  // And both translated files are planned as inline overlays.
-  const mounts = worktreeGitMounts(service, resolved);
-  expect(mounts.filter((mount) => mount.type === "inline")).toEqual([
-    expect.objectContaining({ target: PortablePath.make("/app/.git") }),
-    expect.objectContaining({
-      target: PortablePath.make("/mnt/c/Users/u/repo/.git/worktrees/app/commondir"),
-      content: "/mnt/c/Users/u/repo/.git\n",
-    }),
-  ]);
-});
-
-test("overlay content participates in cached-plan comparison", () => {
-  // Given the same directories with and without a translated gitfile, as when
-  // only the gitfile spelling changes between plans.
-  const translated = { ...directories, gitFileContent: "gitdir: /repo.git/worktrees/app\n" };
-  expect(sameGitDirectories(directories, translated)).toBe(false);
-  expect(sameGitDirectories(translated, { ...translated })).toBe(true);
-});
-
-test("an authored .git overlay also suppresses the translated gitfile", () => {
-  // Given authored isolation at .git and directories that would overlay it.
-  const target = makeServicePlanFixture({
-    ...service,
-    mounts: [
-      ...service.mounts,
-      { type: "volume", store: "git-shadow", target: PortablePath.make("/app/.git"), readOnly: false },
-    ],
-  });
-  expect(
-    worktreeGitMounts(target, { ...directories, gitFileContent: "gitdir: /repo.git/worktrees/app\n" }),
-  ).toEqual([]);
 });

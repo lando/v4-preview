@@ -425,3 +425,39 @@ test.skipIf(process.platform !== "win32")(
   },
   120_000,
 );
+
+test.skipIf(process.platform !== "win32")(
+  "a directory gets the inherited rule without being named one, and can be enforced again",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "lando-private-directory-"));
+    const dir = join(root, "run");
+    const child = join(dir, "container");
+    const legacy = () =>
+      Effect.runPromise(
+        nativeProcessRunner.run({
+          cmd: "icacls",
+          args: [dir, "/inheritance:r", "/grant:r", `${process.env.USERDOMAIN}\\${process.env.USERNAME}:F`],
+        }),
+      );
+    try {
+      await mkdir(child, { recursive: true });
+      await runWithAccess({ platform: "win32", env: process.env }, async (access) => {
+        // Given a private directory whose rule does not reach what is created in it.
+        expect((await legacy()).exitCode).toBe(0);
+        await expect(writeFile(join(child, "file"), "x")).rejects.toThrow("EPERM");
+        // Then it still counts as private, but not as a directory whose entries are.
+        await access.verify(dir);
+        await expect(access.verify(dir, "directory")).rejects.toEqual(new PrivateFileAccessError(dir));
+        // When it is enforced, and enforced again.
+        await access.enforce(dir);
+        await access.enforce(dir);
+        // Then its entries are usable again.
+        await access.verify(dir, "directory");
+        await writeFile(join(child, "file"), "x");
+      });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  120_000,
+);
