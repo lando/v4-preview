@@ -417,6 +417,7 @@ expect(JSON.parse(lastRun.stdout).result.target.runs.targets).toEqual([{ kind: "
     </Step>
     <Step name="never-started">
       <Verify command="lando profile:list --format=json" expectExit={1} expect={{ stdout: { regex: "AppNotRunningError[\\s\\S]*lando start" } }} />
+      <Verify command="lando profile:show --limit 0 --format=json" expectExit={2} expect={{ stdout: { regex: "whole number from 1 to 1000" } }} />
       <Verify command="lando profile:show --format=json" expectExit={1} expect={{ stdout: { regex: "AppNotRunningError[\\s\\S]*lando start" } }} />
     </Step>
     <Step name="agents-need-both-allowed">

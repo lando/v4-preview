@@ -122,6 +122,34 @@ describe("recording what a plugin command accepts", () => {
   });
 });
 
+describe("a value the command's own parser refuses", () => {
+  const refusing = (thrown: string, more = "") =>
+    commandModule({
+      "fx:pick": `flags: { level: { type: "string", ${more} parse: (raw) => { throw ${thrown}; } } },`,
+    });
+
+  test.each([
+    [
+      "shows the parser's message",
+      refusing(`new RangeError("--level must be 1 to 9, not " + raw)`),
+      ": --level must be 1 to 9, not s3cret-level.",
+    ],
+    ["does not double a final period", refusing(`new Error("Too high.")`), ": Too high."],
+    ["keeps a sensitive value out", refusing("new Error(raw)", "sensitive: true,"), "."],
+    ["ignores an empty message", refusing("new Error()"), "."],
+    ["ignores a thrown value that is not an error", refusing("{ raw }"), "."],
+  ])("%s", async (_name, module, ending) => {
+    await f.install("user", "@example/fx", [{ id: "fx:pick" }], module);
+    const { code, stdout } = await f.invoke(["fx:pick", "--level", "s3cret-level", "--format=json"]);
+    expect(code).toBe(2);
+    expect(JSON.parse(stdout).error).toMatchObject({
+      _tag: "CommandInputValidationError",
+      reason: "parse",
+      message: `flag level for fx:pick could not be parsed${ending}`,
+    });
+  });
+});
+
 describe("reading plugin commands cold", () => {
   test("lists bundled commands with their generated inputs", async () => {
     const commands = await f.read({ outsideApp: true });
