@@ -19,6 +19,13 @@ import { Effect, Layer, Schema } from "effect";
 import * as Cache from "../../src/cache/service.ts";
 import { FileSyncResolver } from "../../src/plugins/file-sync-resolver.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
+import { scratchPathsFor } from "../../src/scratch-app/identity.ts";
+import {
+  addScratchCwdMount,
+  isolateScratchMounts,
+  rebindScratchAppMounts,
+} from "../../src/scratch-app/mount-isolation.ts";
+import * as EventServiceLayer from "../../src/services/event-service.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import * as AppPlannerLayer from "../../src/services/planner.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";
@@ -33,6 +40,7 @@ const planAt = (
   capabilities: ProviderCapabilities = TestRuntimeProvider.capabilities,
   service: { readonly mounts?: readonly unknown[]; readonly storage?: readonly unknown[] } = {},
   hostReads: string[] = [],
+  kind: "user" | "scratch" = "user",
 ) => {
   const landofile = literalTestLandofile(
     Schema.decodeUnknownSync(LandofileShape)({
@@ -51,7 +59,7 @@ const planAt = (
     root,
   );
   return Effect.runPromise(
-    planWithCapabilities(landofile, capabilities).pipe(
+    planWithCapabilities(landofile, capabilities, { kind }).pipe(
       Effect.provide(
         AppPlannerLayer.layer.pipe(
           Layer.provide(
@@ -457,3 +465,58 @@ test("moving a synced worktree's Git directory replans its mounts instead of reu
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test.each(["full", "cwd", "baked fork", "cwd bind"] as const)(
+  "a scratch of a worktree on a slow provider mounts its files directly (%s)",
+  async (mode) => {
+    const root = await mkdtemp(join(tmpdir(), "lando-scratch-worktree-"));
+    try {
+      // Given a worktree planned as a scratch where a user app would accelerate.
+      const { app, commonDir } = await linkWorktree(root, "repo.git");
+      const shared = join(root, "shared");
+      await mkdir(shared);
+      await mkdir(
+        scratchPathsFor(makeLandoPaths({ platform: "linux", home: app, env: {} }).scratchDir, "gitapp").root,
+        { recursive: true },
+      );
+      const plan = await planAt(app, { excludes: ["node_modules"] }, slowBinds, {}, [], "scratch");
+      // When each start mode settles its mounts.
+      const started = await (async () => {
+        switch (mode) {
+          case "full":
+            return Effect.runPromise(
+              isolateScratchMounts(plan, false, app).pipe(Effect.provide(EventServiceLayer.layer)),
+            );
+          case "baked fork":
+            return Effect.runPromise(
+              isolateScratchMounts(plan, true, app).pipe(Effect.provide(EventServiceLayer.layer)),
+            );
+          case "cwd":
+            return rebindScratchAppMounts(plan, app, app);
+          case "cwd bind":
+            return addScratchCwdMount(plan, PortablePath.make("/srv/site"), shared);
+          default:
+            return mode satisfies never;
+        }
+      })();
+      const mounts = started?.services[ServiceName.make("web")]?.mounts ?? [];
+      const at = (target: string) => mounts.find((mount) => mount.target === target);
+      // Then nothing waits for a sync session, and /app holds that mode's files with its overlay.
+      expect(started?.fileSync).toEqual([]);
+      expect(mounts.filter((mount) => mount.type === "bind" && mount.realization === "accelerated")).toEqual(
+        [],
+      );
+      if (mode === "baked fork") {
+        expect(at("/app")).toBeUndefined();
+        expect(at("/app/node_modules")).toBeUndefined();
+      } else {
+        expect(at("/app")).toMatchObject({ type: "bind", source: app });
+        expect(at("/app/node_modules")).toMatchObject({ type: "volume", origin: "derived" });
+        expect(at(commonDir)).toMatchObject({ type: "bind", source: commonDir });
+      }
+      if (mode === "cwd bind") expect(at("/srv/site")).toMatchObject({ type: "bind", source: shared });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
