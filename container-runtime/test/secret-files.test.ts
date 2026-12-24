@@ -50,6 +50,8 @@ interface FixtureOptions {
   readonly seeded?: "created" | "running" | "exited";
   /** What the seeded container's secret file holds; unset when it has none. */
   readonly held?: string;
+  /** False when a mounted host file is gone, so Docker finds no path in the container. */
+  readonly opens?: boolean;
   readonly createConflict?: boolean;
   readonly createResponse?: { readonly status: number; readonly body: string };
   readonly imageVolume?: string;
@@ -100,6 +102,7 @@ const fixture = (options: FixtureOptions = {}) => {
     starts.push([...(container?.archives.values() ?? [])].flatMap(tarFiles));
   });
   const request: NonNullable<EngineHttpApi["request"]> = (input) => {
+    if (input.method === "HEAD") return Effect.succeed(json(options.opens === false ? 404 : 200, {}));
     if (input.method === "GET" && input.path.startsWith("/networks/"))
       return Effect.succeed(json(200, ownedNetworkInspection(plan, "secret-network")));
     if (input.method === "POST" && input.path.endsWith("/stop")) {
@@ -145,7 +148,7 @@ const fixture = (options: FixtureOptions = {}) => {
       const held = [...(container?.archives.values() ?? [])]
         .flatMap(tarFiles)
         .findLast(({ path }) => path === url.searchParams.get("path"));
-      return held === undefined
+      return held === undefined || options.opens === false
         ? Stream.fail(
             new ProviderUnavailableError({
               providerId: provider,
@@ -274,6 +277,18 @@ describe("delivering secret files", () => {
     const created = JSON.stringify(f.createBody());
     expect(created).not.toContain(canary);
     expect(created).not.toContain(new Bun.CryptoHasher("sha256").update(canary).digest("hex"));
+  });
+
+  test("a stopped container the engine can't open is kept, and the start says what to do", async () => {
+    const f = fixture({ seeded: "exited", held: canary, opens: false });
+
+    const error = await Effect.runPromise(Effect.flip(f.apply()));
+
+    expect(error).toMatchObject({ _tag: "ProviderUnavailableError", operation: "readSecretFiles" });
+    expect(error.remediation).toContain(`lando rebuild --service ${name}`);
+    expect(error.remediation).not.toContain("lando start");
+    expect(f.engine.containers.get(containerName)?.status).toBe("exited");
+    expect(f.starts).toEqual([]);
   });
 
   test("a container that appears during the create and ran with another value never starts", async () => {
@@ -617,13 +632,16 @@ describe("reading secret files back", () => {
     readonly startedAt?: () => string;
     readonly file?: () => Stream.Stream<Uint8Array, ProviderError>;
     readonly written?: string;
+    /** What the engine answers a request for the container's root directory. */
+    readonly root?: number;
   }) => {
     const requests: string[] = [];
     const id = `held-${crypto.randomUUID()}`;
     const own = { ...labels, "dev.lando.secret-files": options.written ?? labels["dev.lando.secret-files"] };
     const api = {
-      request: ({ path }) =>
+      request: ({ method, path }) =>
         Effect.sync(() => {
+          if (method === "HEAD") return json(options.root ?? 200, {});
           requests.push(path.split("?")[0] ?? "");
           return json(
             200,
@@ -726,12 +744,34 @@ describe("reading secret files back", () => {
     expect(await Effect.runPromise(read())).toEqual([]);
   });
 
-  test("a read that cannot prove the content fails without the engine's answer", async () => {
-    const { read } = engineHolding({ file: () => Stream.fail(unavailable(500)) });
+  // Docker answers 404 for every path of a stopped container whose mounted host file is gone.
+  test.each([
+    ["not found", 404],
+    ["an error", 500],
+  ])("a container the engine can't open fails the read when the engine answers %s", async (_, status) => {
+    const { read, readById } = engineHolding({ root: status, file: () => Stream.fail(unavailable(status)) });
 
-    const error = await Effect.runPromise(Effect.flip(read()));
+    for (const attempt of [read(), readById()]) {
+      const error = await Effect.runPromise(Effect.flip(attempt));
+      expect(error).toMatchObject({ _tag: "ProviderUnavailableError", operation: "readSecretFiles" });
+      expect(error.message).toContain(`can't open ${name}'s container`);
+      expect(error.remediation).toContain("Run `lando start`.");
+      expect(JSON.stringify(error)).not.toContain(canary);
+    }
+  });
 
-    expect(error).toMatchObject({ _tag: "ProviderUnavailableError", operation: "readSecretFiles" });
-    expect(JSON.stringify(error)).not.toContain(canary);
+  test("a container removed during the read contributes nothing", async () => {
+    let inspected = false;
+    const api: EngineHttpApi = {
+      request: ({ method }) =>
+        Effect.sync(() => {
+          if (method === "HEAD" || inspected) return json(404, {});
+          inspected = true;
+          return json(200, { Config: { Labels: labels }, State: { StartedAt: "one" } });
+        }),
+      stream: () => Stream.fail(unavailable(404)) as Stream.Stream<never, never> as Stream.Stream<Uint8Array>,
+    };
+    const read = readSecretFiles({ app, containerId: `gone-${crypto.randomUUID()}` }, {}, { api, ctx });
+    expect(await Effect.runPromise(read)).toEqual([]);
   });
 });

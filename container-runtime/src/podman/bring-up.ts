@@ -471,7 +471,12 @@ const secretFilesChanged = Effect.fnUntraced(function* (
   const known = deps.secretFileChanges.get(id);
   if (known !== undefined) return known;
   const files = yield* prepareSecretFiles(deps, service);
-  const changed = !(yield* holdsSecretFiles(deps.api, deps.options.ctx, id, files));
+  const changed = !(yield* holdsSecretFiles(
+    deps.api,
+    deps.options.ctx,
+    { container: id, service: service.name },
+    files,
+  ));
   deps.secretFileChanges.set(id, changed);
   return changed;
 });
@@ -1903,7 +1908,12 @@ const captureServiceLogTail = Effect.fnUntraced(
     );
     const authoritativeTokens = [
       ...environmentSecrets,
-      ...(yield* readContainerSecretFiles(deps.api, ctx, container, service.secretFiles ?? [])),
+      ...(yield* readContainerSecretFiles(
+        deps.api,
+        ctx,
+        { container, service: service.name },
+        service.secretFiles ?? [],
+      )),
     ];
     const collected = yield* Stream.runCollect(
       containerConsoleLogs(deps.api, ctx, container, service.name, {

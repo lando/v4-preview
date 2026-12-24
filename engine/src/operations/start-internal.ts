@@ -496,8 +496,8 @@ const activateAppLaunch = Effect.fnUntraced(function* (input: {
               retire: Effect.gen(function* () {
                 // Retire only after the last apply replaced the previous realization, so a failed
                 // start keeps every worker the still-running app may still use.
-                yield* retireUnusedSshAgentWorker(plan, target.app);
-                yield* retireUnusedGpgAgentWorker(plan, target.app, overlays.gpgIntent);
+                yield* retireUnusedSshAgentWorker(plan, target.app, "retire");
+                yield* retireUnusedGpgAgentWorker(plan, target.app, overlays.gpgIntent, "retire");
                 yield* retireUnusedHostProxyWorker(plan, target.app, provider.capabilities, "retire");
               }),
             });

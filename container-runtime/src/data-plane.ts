@@ -142,7 +142,7 @@ import {
 } from "effect";
 
 export interface DataPlaneHttpRequest {
-  readonly method: "GET" | "POST" | "PUT" | "DELETE";
+  readonly method: "GET" | "HEAD" | "POST" | "PUT" | "DELETE";
   readonly path: `/${string}`;
   readonly body?: unknown;
   readonly minimumApiVersions?: NonNullable<EngineHttpRequest["minimumApiVersions"]>;

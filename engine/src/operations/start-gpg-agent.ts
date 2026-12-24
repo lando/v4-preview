@@ -24,7 +24,8 @@ import {
   type DetachedAgentRelayWorkerOptions,
   startDetachedAgentRelayWorker,
 } from "../subsystems/ssh-agent/detached-worker.ts";
-import type { AgentRelaySession } from "../subsystems/ssh-agent/session.ts";
+import { AGENT_RELAY_KEYRING_DIRECTORY, type AgentRelaySession } from "../subsystems/ssh-agent/session.ts";
+import type { AgentRelayCleanupIntent } from "../subsystems/ssh-agent/worker-state.ts";
 import { type PublishSession, withRetainedSession } from "./retained-session.ts";
 
 type Capabilities = Pick<ProviderCapabilities, "agentSocket">;
@@ -90,7 +91,7 @@ export const startGpgAgentSession = Effect.fnUntraced(function* (
     ...options.discovery,
   });
   const privateFileAccess = yield* PrivateFileAccessService;
-  const keyringDir = join(paths.agentRelayRunDir("gpg", plan.id, plan.root), "keyring");
+  const keyringDir = join(paths.agentRelayRunDir("gpg", plan.id, plan.root), AGENT_RELAY_KEYRING_DIRECTORY);
   return yield* withRetainedSession(
     (publish: PublishSession<AgentRelaySession>) =>
       startDetachedAgentRelayWorker({
@@ -190,9 +191,10 @@ export const withStartedGpgAgent = Effect.fnUntraced(function* <A, E, R>(
 export const retireUnusedGpgAgentWorker = Effect.fnUntraced(function* (
   plan: AppPlanBase,
   app: AppRef,
-  intent: Pick<GpgAgentIntent, "forward">,
+  forwarding: Pick<GpgAgentIntent, "forward">,
+  intent: AgentRelayCleanupIntent,
 ) {
-  if (app.kind === "global" || plan.id === "global" || gpgAgentWorkerNeeded(plan, intent)) return;
+  if (app.kind === "global" || plan.id === "global" || gpgAgentWorkerNeeded(plan, forwarding)) return;
   const paths = yield* PathsService;
-  yield* cleanupAgentRelayState(app, { ...paths.roots, platform: paths.platform }, "gpg");
+  yield* cleanupAgentRelayState(app, { ...paths.roots, platform: paths.platform }, "gpg", intent);
 });

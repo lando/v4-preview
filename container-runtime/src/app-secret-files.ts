@@ -27,21 +27,78 @@ const Incarnation = Schema.Struct({
 });
 const WrittenTargets = Schema.fromJsonString(Schema.Array(PortablePath));
 
-/** The file is gone, or the app put something else at its path. */
+/** The app put something else at the file's path. */
 const NOT_A_FILE = "not-a-file";
+const NOT_FOUND = "not-found";
+
+interface HeldBy {
+  /** The container's id or name. */
+  readonly container: string;
+  readonly service: string;
+}
+
+/** An engine has to mount what a stopped container mounts before it can read a file in it. */
+const cannotOpen = (ctx: ProviderErrorContext, service: string, consequence: string, fix: string) =>
+  new ProviderUnavailableError({
+    providerId: ctx.providerId,
+    operation: READ.operation,
+    message: `The container engine can't open ${service}'s container to read its secret files, ${consequence}.`,
+    remediation: `${fix} The usual cause is a mounted host file or directory that no longer exists.`,
+  });
+
+const cannotMask = (ctx: ProviderErrorContext, service: string) =>
+  cannotOpen(
+    ctx,
+    service,
+    "so Lando can't mask them and shows no output",
+    "Run `lando start`. If that fails too, restore what the service mounts from your machine.",
+  );
+
+const cannotCompare = (ctx: ProviderErrorContext, service: string) =>
+  cannotOpen(
+    ctx,
+    service,
+    "so Lando can't tell whether they changed",
+    `Restore what the service mounts from your machine and run the command again, or run \`lando rebuild --service ${service}\` for a new container.`,
+  );
+
+const unread = (ctx: ProviderErrorContext) =>
+  new ProviderUnavailableError({
+    providerId: ctx.providerId,
+    operation: READ.operation,
+    message: "Could not read the app's secret files from the container engine.",
+    remediation: ctx.remediation,
+  });
+
+/** Docker answers 404 both for a file that is gone and for a container it can't open. */
+const fileIsAbsent = Effect.fnUntraced(function* (
+  api: EngineHttpApi,
+  ctx: ProviderErrorContext,
+  container: string,
+): Effect.fn.Return<boolean, ProviderError> {
+  const request = api.request;
+  if (request === undefined) return yield* missingApi(ctx, READ.operation);
+  const path = `/containers/${encodeURIComponent(container)}` as const;
+  const root = yield* request({ method: "HEAD", path: `${path}/archive?path=%2F` }).pipe(
+    mapFailures(() => unread(ctx)),
+  );
+  if (root.status === 200) return true;
+  return (yield* engineReader(request, ctx, READ)(`${path}/json`)) === undefined;
+});
 
 const readFile = Effect.fnUntraced(function* (
   api: EngineHttpApi,
   ctx: ProviderErrorContext,
-  container: string,
+  { container, service }: HeldBy,
   target: string,
+  refusal = cannotMask,
   limit = SECRET_FILE_MAX_BYTES,
 ): Effect.fn.Return<Redacted.Redacted<Uint8Array> | undefined, ProviderError> {
   const stream = api.stream;
   if (stream === undefined) return yield* missingApi(ctx, READ.operation);
   const chunks: Uint8Array[] = [];
   let size = 0;
-  const complete = yield* extractFirstTarFile(
+  const outcome = yield* extractFirstTarFile(
     stream({
       method: "GET",
       path: `/containers/${encodeURIComponent(container)}/archive?path=${encodeURIComponent(target)}`,
@@ -56,34 +113,32 @@ const readFile = Effect.fnUntraced(function* (
         return size < limit;
       }),
     ),
-    Effect.as(true),
-    mapFailures((cause) =>
-      typeof cause === "string" || httpStatusOf(cause.details) === 404
-        ? NOT_A_FILE
-        : new ProviderUnavailableError({
-            providerId: ctx.providerId,
-            operation: READ.operation,
-            message: "Could not read the app's secret files from the container engine.",
-            remediation: ctx.remediation,
-          }),
-    ),
-    Effect.catch((error) => (typeof error === "string" ? Effect.succeed(false) : Effect.fail(error))),
+    Effect.as("read" as const),
+    mapFailures((cause) => {
+      if (typeof cause === "string") return cause;
+      const status = httpStatusOf(cause.details);
+      return status === undefined ? unread(ctx) : status === 404 ? NOT_FOUND : refusal(ctx, service);
+    }),
+    Effect.catch((error) => (typeof error === "string" ? Effect.succeed(error) : Effect.fail(error))),
   );
-  return complete ? Redacted.make(Buffer.concat(chunks).subarray(0, limit)) : undefined;
+  if (outcome === "read") return Redacted.make(Buffer.concat(chunks).subarray(0, limit));
+  if (outcome === NOT_FOUND && !(yield* fileIsAbsent(api, ctx, container)))
+    return yield* refusal(ctx, service);
+  return undefined;
 });
 
 /** Whether a container has exactly this content at every path. Nothing about the comparison is recorded. */
 export const holdsSecretFiles = Effect.fnUntraced(function* (
   api: EngineHttpApi,
   ctx: ProviderErrorContext,
-  container: string,
+  holder: HeldBy,
   files: ReadonlyArray<ResolvedSecretFile>,
 ): Effect.fn.Return<boolean, ProviderError> {
   const same = yield* Effect.forEach(
     files,
     Effect.fnUntraced(function* ({ target, content }) {
       // One byte more than a secret can have shows a file the app extended.
-      const held = yield* readFile(api, ctx, container, target, SECRET_FILE_MAX_BYTES + 1);
+      const held = yield* readFile(api, ctx, holder, target, cannotCompare, SECRET_FILE_MAX_BYTES + 1);
       return held !== undefined && Buffer.from(Redacted.value(content)).equals(Redacted.value(held));
     }),
     { concurrency: PARALLEL_READS },
@@ -139,7 +194,8 @@ const readContainerTargets = Effect.fnUntraced(function* (
   const found = yield* Effect.forEach(
     requested === undefined ? written : new Set(requested.filter((target) => written.has(target))),
     Effect.fnUntraced(function* (target) {
-      if (!cached.files.has(target)) cached.files.set(target, yield* readFile(api, ctx, container, target));
+      if (!cached.files.has(target))
+        cached.files.set(target, yield* readFile(api, ctx, { container, service }, target));
       const content = cached.files.get(target);
       return content === undefined ? [] : [{ service, target, content }];
     }),
@@ -207,13 +263,13 @@ export const readSecretFiles = Effect.fn("RuntimeProvider.readSecretFiles")(func
 export const readContainerSecretFiles = Effect.fnUntraced(function* (
   api: EngineHttpApi,
   ctx: ProviderErrorContext,
-  container: string,
+  holder: HeldBy,
   files: ReadonlyArray<SecretFilePlan>,
 ): Effect.fn.Return<ReadonlyArray<string>, ProviderError> {
   const values = yield* Effect.forEach(
     files,
     Effect.fnUntraced(function* ({ target, source }) {
-      const content = yield* readFile(api, ctx, container, target);
+      const content = yield* readFile(api, ctx, holder, target);
       if (content === undefined) return [];
       const { substring, wholeToken } = secretFileRedaction(source, Redacted.value(content));
       return [...substring, ...wholeToken];

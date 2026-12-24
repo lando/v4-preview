@@ -11,8 +11,8 @@ import type { HostProxyInFlightRequest } from "./transport-handler.ts";
 import type { HostProxySessionPaths } from "./transport-session.ts";
 
 /**
- * Ends the app's host-proxy worker. `stop` keeps the container-facing directory and its generation
- * so the app's stopped containers start again in place; `retire` removes the whole run directory.
+ * Ends the app's host-proxy worker. `stop` keeps what the app's stopped containers bind (the
+ * container-facing directory, its generation, and the shim), so they can be read and start again; `retire` removes the whole run directory.
  */
 export const cleanupHostProxyRunLandoState = Effect.fnUntraced(
   function* (
@@ -36,10 +36,9 @@ export const cleanupHostProxyRunLandoState = Effect.fnUntraced(
 
 export const removeSessionState = (paths: HostProxySessionPaths, socketOwned: boolean): Effect.Effect<void> =>
   Effect.promise(async () => {
-    // The container-facing directory stays: running containers bind it, and the next session
+    // The container-facing directory and the shim stay: containers bind them, and the next session
     // publishes its socket and credentials into that same directory.
     await rm(join(paths.containerDir, HOST_PROXY_CREDENTIALS_NAME), { force: true });
-    await rm(paths.shimPath, { force: true });
     if (socketOwned && paths.transport === "unix-socket" && paths.socketPath !== undefined) {
       await rm(paths.socketPath, { force: true });
     }

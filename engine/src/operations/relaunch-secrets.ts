@@ -54,12 +54,18 @@ export const makeRelaunchSecrets = Effect.fnUntraced(function* (input: {
       for (const service of buildsWithSecrets) yield* opened.resolveBuildSecrets(plan, service);
       const replaced = new Set<ServiceName>(replacesAll ? starting.map(({ name }) => name) : []);
       if (!replacesAll) {
-        const held = yield* provider.readSecretFiles?.(
-          { app: plan.id, plan },
-          Object.fromEntries(
-            withFiles.map(({ name, secretFiles }) => [name, (secretFiles ?? []).map(({ target }) => target)]),
-          ),
-        ) ?? Effect.succeed([]);
+        // A container that can't be read counts as changed. The apply that follows decides.
+        const held = yield* (
+          provider.readSecretFiles?.(
+            { app: plan.id, plan },
+            Object.fromEntries(
+              withFiles.map(({ name, secretFiles }) => [
+                name,
+                (secretFiles ?? []).map(({ target }) => target),
+              ]),
+            ),
+          ) ?? Effect.succeed([])
+        ).pipe(Effect.orElseSucceed(() => []));
         for (const [index, { name }] of withFiles.entries()) {
           const same = (files[index] ?? []).every(({ target, content }) =>
             held.some(

@@ -55,6 +55,7 @@ export const installSecretFileArchives = (api: EngineHttpApi): void => {
   let started = 0;
   Object.assign(api, {
     request: (input: EngineHttpRequest) => {
+      if (input.method === "HEAD") return Effect.succeed({ status: 200, body: "" });
       const upload = input.method === "PUT" ? archivePath(input.path) : undefined;
       if (upload?.target === "/" && input.stdin !== undefined) {
         const { stdin } = input;
