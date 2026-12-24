@@ -2226,6 +2226,9 @@ test("refuses declarative exposure for both preview and create without writing",
         volumes:
           - "/fixture-only/outside:/container-path-sentinel"
         secrets: [secret-key-sentinel]
+        build:
+          artifact: "true"
+          secrets: [secret-key-sentinel]
     secrets:
       secret-key-sentinel:
         file: /fixture-only/secret-file
@@ -2243,6 +2246,7 @@ test("refuses declarative exposure for both preview and create without writing",
       hostExposures: [
         "bind-mount: services.<redacted>.volumes.0",
         "secret-file: services.<redacted>.secrets.0",
+        "secret-file: services.<redacted>.build.secrets.0",
         "agent-sandbox: agent.sandboxes.<redacted>",
       ],
     });
