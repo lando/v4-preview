@@ -9,6 +9,7 @@
  * `appMount.readOnly` stay valid and are outside this table.
  */
 import { Predicate } from "effect";
+import { VARIANT_EXCLUDED_FIELDS, landofilePolicyPath } from "../landofile/variant-path.ts";
 
 /**
  * Path patterns ending in the removed key. `*` matches one segment (service name,
@@ -179,16 +180,20 @@ export const applyRenamedConfigKey = <
     return suggestion === undefined ? leaf : { ...leaf, reason: "key.renamed", suggestion };
   }
   const segments = leaf.path.map((segment) => (typeof segment === "number" ? segment : String(segment)));
-  const path = segments[0] === "variants" && segments[2] === "config" ? segments.slice(3) : segments;
+  const path = landofilePolicyPath(segments);
   for (const entry of RENAMED_LANDOFILE_KEYS) {
     if (!matchesPath(path, entry.path)) continue;
     if ("isRemovedForm" in entry && !entry.isRemovedForm(authored)) continue;
     const removed = path.at(-1);
+    const suggestion = "suggestion" in entry ? entry.suggestion : `Rename ${removed} to ${entry.canonical}.`;
+    const rootOnly = path !== segments && VARIANT_EXCLUDED_FIELDS.some((key) => key === entry.canonical);
     return {
       ...leaf,
       reason: "key.renamed",
       message: "message" in entry ? entry.message : `"${removed}" was renamed to "${entry.canonical}".`,
-      suggestion: "suggestion" in entry ? entry.suggestion : `Rename ${removed} to ${entry.canonical}.`,
+      suggestion: rootOnly
+        ? `${suggestion} Put it at the top level with this variant's when, because a variant cannot declare ${entry.canonical}.`
+        : suggestion,
     };
   }
   return leaf;

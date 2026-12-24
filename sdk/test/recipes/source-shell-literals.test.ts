@@ -362,16 +362,21 @@ const route = "{{ services.web.hostname }}.yml";
 
 test.each([
   {
-    site: "a child include list that turns the include off",
+    site: "a child include that is turned off",
     base: { includes: [{ when: true, source: "./used.yml" }] },
     variant: { includes: [{ when: false, source: route }] },
-    composed: { includes: [{ when: false, source: route }] },
+    composed: {
+      includes: [
+        { when: true, source: "./used.yml" },
+        { when: false, source: route },
+      ],
+    },
   },
   {
-    site: "a child include list that replaces a disabled include",
+    site: "a child include that joins a disabled one",
     base: { includes: [{ when: false, source: "./unused.yml" }] },
     variant: { includes: [{ source: route }] },
-    composed: { includes: [{ source: route }] },
+    composed: { includes: [{ when: false, source: "./unused.yml" }, { source: route }] },
     refusedAt: ["configLayers", 1, "config", "includes", 0, "source"],
   },
 ] as const)("compilation and snapshot rendering agree on $site", (row) => {

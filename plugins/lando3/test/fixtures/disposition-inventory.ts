@@ -1161,7 +1161,11 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
     disposition: "target",
     owner: "lower-proxy",
     golden: [
-      diagnostic("proxy: {s: [example.test]}\n", "rewritten", ["proxy", "s", 0]),
+      diagnostic("services: {s: {type: 'node:22'}}\nproxy: {s: [example.test]}\n", "rewritten", [
+        "proxy",
+        "s",
+        0,
+      ]),
       output("proxy: OFF\n", ["router", "enabled"], false),
       diagnostic("proxy: ON\n", "dropped", ["proxy"]),
     ],
@@ -1172,7 +1176,7 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
     owner: "lower-proxy",
     golden: [
       output(
-        "proxy: {s: [{hostname: example.test, middlewares: [{name: test, key: headers.customrequestheaders.X-Test, value: yes}]}]}\n",
+        "services: {s: {type: 'node:22'}}\nproxy: {s: [{hostname: example.test, middlewares: [{name: test, key: headers.customrequestheaders.X-Test, value: yes}]}]}\n",
         ["services", "s", "routes", "0", "filters"],
         [{ kind: "requestHeader", name: "test", header: "X-Test", value: "yes" }],
       ),

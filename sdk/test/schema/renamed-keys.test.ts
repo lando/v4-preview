@@ -80,6 +80,17 @@ test.each([
     ]);
 });
 
+test("an old include key in a variant points to the top level, where includes belongs", () => {
+  for (const key of ["include", "toolingIncludes"]) {
+    const atRoot = issuesFor(LandofileAuthoringFragment, { [key]: true });
+    const inVariant = issuesFor(LandofileAuthoringFragment, { variants: [{ config: { [key]: true } }] });
+    expect(atRoot).not.toMatchObject([{ suggestion: expect.stringContaining("variant") }]);
+    expect(inVariant).toMatchObject([
+      { path: ["variants", 0, "config", key], suggestion: expect.stringContaining("top level") },
+    ]);
+  }
+});
+
 test.each([
   ["defaultProviderId", "defaultProvider"],
   ["defaultRouterService", "defaultRouter"],

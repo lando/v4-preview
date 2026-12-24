@@ -223,6 +223,8 @@ Nothing falls through silently. When a key has both a supported form and a rejec
 | An exact release inside a version line Lando 4 ships (`node:24.7.0`, `php:8.2.10`) | That line (`node:24`, `php:8.2`), with a `needs-review` note | No |
 | A service with no version | Lando 3's default version when Lando 4 ships it; otherwise a `needs-review` note, or `unsupported` for `php`, `go`, `python`, and `ruby`. See [Service versions](#service-versions) | Only for those four |
 | Supported `portforward`, override fields, `run_as_root`, `run`, `proxy` routes, `tooling`, `events`, and text `!load` / `!import` | Native Lando 4 keys, with a `rewritten` or `generated` note | No |
+| `proxy` routes for `<service>_nginx`, the nginx Lando 3 put in front of a PHP service | Routes on the nginx service that replaces it, with a `rewritten` note | No |
+| `proxy` routes for a service the app doesn't define | `dropped` | No |
 | A tooling `service: :<option>` whose option the task declares | The same task with the option as a flag. See [Tooling service options](#tooling-service-options) | No |
 | `build_as_root` and `build`, including on a service built from a Dockerfile | `build.artifact` and `build.prepare` steps, with a `needs-review` note. See [Build and run hooks](#build-and-run-hooks) | No |
 | A tooling option's `interactive` question | `prompt` on the converted flag. See [Tooling questions](#tooling-questions) | No |

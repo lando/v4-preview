@@ -220,6 +220,45 @@ const split = (config: Mapping, earlier: readonly Mapping[], path: Path = []): [
   return [fold, retain];
 };
 
+const includeIdentity = (entry: unknown): string => {
+  if (!isPlainRecord(entry)) return JSON.stringify([entry]);
+  return JSON.stringify(
+    entry.kind === "tooling" ? ["tooling", entry.namespace ?? entry.source] : [entry.source, entry.path],
+  );
+};
+
+/**
+ * Each Landofile layer resolves its own `includes`, but recipes compile into one file, so a child's list
+ * must carry its parent's entries. A child entry for the same source, or tooling namespace, replaces the
+ * parent's; `!override` replaces them all.
+ */
+const withInheritedIncludes = (
+  parent: ValueWithOrigins<Path>,
+  child: ValueWithOrigins<Path>,
+): ValueWithOrigins<Path> => {
+  if (!isPlainRecord(parent.value) || !isPlainRecord(child.value)) return child;
+  const { includes: inherited } = parent.value;
+  const { includes: declared } = child.value;
+  if (!Array.isArray(inherited) || !Array.isArray(declared)) return child;
+  const replaced = new Set(declared.map(includeIdentity));
+  const at = (origins: ValueWithOrigins<Path>["origins"], index: number) =>
+    valueOriginAt(origins, ["includes", index]);
+  const entries = [
+    ...inherited.flatMap((value, index) =>
+      replaced.has(includeIdentity(value)) ? [] : [{ value, origins: at(parent.origins, index) }],
+    ),
+    ...declared.map((value, index) => ({ value, origins: at(child.origins, index) })),
+  ];
+  const children = new Map(child.origins.children).set("includes", {
+    ...valueOriginAt(child.origins, ["includes"]),
+    children: new Map(entries.map(({ origins }, index) => [index, origins])),
+  });
+  return {
+    value: { ...child.value, includes: entries.map(({ value }) => value) },
+    origins: { ...child.origins, children },
+  };
+};
+
 /** Compiler and candidate lint share the exact generated coordinates, including split child bases. */
 export const generatedRecipeConfig = (
   source: RecipeSource,
@@ -265,7 +304,10 @@ export const generatedRecipeConfig = (
       root = mergeValuesWithOrigins(
         LandofileShape,
         root,
-        withValueOrigins(base, (path) => [...at, ...path]),
+        withInheritedIncludes(
+          root,
+          withValueOrigins(base, (path) => [...at, ...path]),
+        ),
       );
       if (!Object.keys(rest).length) continue;
       config = rest;

@@ -199,6 +199,34 @@ export const lowerProxy = (value: unknown, report: Report): LoweredProxy => {
   return { fragment: {}, routes: lowered };
 };
 
+/** Lando 3 named the nginx it put in front of a PHP service `<service>_nginx`; its routes go to that nginx's new name. */
+export const routesByConvertedName = (
+  routes: LoweredProxy["routes"],
+  services: readonly (readonly [string, V4Wire])[],
+  report: Report,
+): LoweredProxy["routes"] => {
+  const renamed = new Map(routes);
+  for (const [name, list] of routes) {
+    if (!name.endsWith("_nginx") || services.some(([service]) => service === name)) continue;
+    const backend = name.slice(0, -"_nginx".length);
+    const [frontend, ...others] = new Set(
+      services.flatMap(([service, { type, backend: served }]) =>
+        served === backend && typeof type === "string" && type.split(":")[0] === "nginx" ? [service] : [],
+      ),
+    );
+    if (frontend === undefined || others.length > 0) continue;
+    renamed.delete(name);
+    renamed.set(frontend, [...(renamed.get(frontend) ?? []), ...list]);
+    report(
+      "rewritten",
+      ["proxy", name],
+      `Lando 3 added ${name} for the nginx in front of ${backend}. That is the ${frontend} service now, so its routes moved there.`,
+      `Review the routes of ${frontend}.`,
+    );
+  }
+  return renamed;
+};
+
 const LANDO3_DEFAULT_ROUTE_PORT = 80;
 const decodeEndpoint = Schema.decodeUnknownResult(EndpointInput, { onExcessProperty: "error" });
 

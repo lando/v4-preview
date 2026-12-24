@@ -204,7 +204,7 @@ export const nestedDispositions: readonly DispositionEntry[] = [
     ["hostname", "port", "pathname"],
     "lower-proxy",
     output(
-      "proxy: {s: [{hostname: example.test, port: 8080, pathname: /api}]}",
+      "services: {s: {type: 'node:22'}}\nproxy: {s: [{hostname: example.test, port: 8080, pathname: /api}]}",
       ["services", "s", "routes"],
       undefined,
     ),

@@ -421,7 +421,7 @@ test("missing finite answers allow lint without implying readiness or inventing 
   expect(result.preview).toBeUndefined();
 });
 
-test("a variant that still sets certs or security names the tls settings to write", async () => {
+test("a variant that still sets certs or security names the settings that replaced them", async () => {
   const path = await recipe(
     "variant",
     `${web("")}variants:\n  - when: '{{ true }}'\n    config:\n      services:\n        web:\n          certs: true\n          security:\n            inheritNetworkProxy: true\n`,
@@ -430,11 +430,8 @@ test("a variant that still sets certs or security names the tls settings to writ
   const at = ["variants", 0, "config", "services", "web"];
   await expect(validate(path, join(root, "app"))).rejects.toMatchObject({
     issues: [
-      { path: [...at, "certs"], suggestion: expect.stringMatching(/ tls: .*\n {2}cert: true$/u) },
-      {
-        path: [...at, "security"],
-        suggestion: expect.stringMatching(/ outboundProxy: .*\n {2}inherit: true$/u),
-      },
+      { path: [...at, "certs"], suggestion: expect.stringContaining("tls.cert") },
+      { path: [...at, "security"], suggestion: expect.stringContaining("outboundProxy.inherit") },
     ],
   });
 });

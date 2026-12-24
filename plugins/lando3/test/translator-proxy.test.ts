@@ -29,7 +29,14 @@ const translateFiles = async (files: ReadonlyArray<readonly [string, string]>) =
   }
   return { ...result, merged: mergeLandofiles(fragments) };
 };
-const translate = (proxy: string) => translateFiles([[".lando.yml", `name: routes\nproxy: ${proxy}\n`]]);
+/** Converts `proxy` in an app whose services already serve HTTP. */
+const translate = (proxy: string) =>
+  translateFiles([
+    [
+      ".lando.yml",
+      `name: routes\nservices: {appserver: {type: 'node:22'}, node: {type: 'node:22'}}\nproxy: ${proxy}\n`,
+    ],
+  ]);
 const routesOf = (fragment: unknown): Record<string, unknown> | undefined => {
   const services = isPlainRecord(fragment) && isPlainRecord(fragment.services) ? fragment.services : {};
   const routed = Object.entries(services).flatMap(([name, service]) =>
@@ -200,7 +207,7 @@ describe("proxy lowering", () => {
     "lowers router switch %s without addresses or mounts",
     async (input) => {
       // Given / When
-      const result = await translate(input);
+      const result = await translateFiles([[".lando.yml", `name: routes\nproxy: ${input}\n`]]);
       // Then
       const disabled = /off|false/i.test(input);
       expect(result.merged).toEqual({ name: "routes", ...(disabled ? { router: { enabled: false } } : {}) });
@@ -209,6 +216,56 @@ describe("proxy lowering", () => {
       ]);
     },
   );
+
+  test("writes no service for a route whose service is missing, removed, or cannot convert", async () => {
+    // Given routes to a converted service, an undefined one, a removed one, and one with no Lando 4 name.
+    const result = await translateFiles([
+      [
+        ".lando.yml",
+        "name: routes\nservices: {web: {type: 'node:22'}, off: false, 'bad name': {type: 'node:22'}}\nproxy:\n  web: [web.demo]\n  ghost: [ghost.demo]\n  off: [off.demo]\n  'bad name': [bad.demo]\n",
+      ],
+    ]);
+    // Then only the converted service gets routes, and each dropped entry is reported once.
+    expect(Object.keys(result.merged.services ?? {})).toEqual(["web"]);
+    expect(routesOf(result.merged)).toEqual({ web: [route("web.demo")] });
+    expect(result.diagnostics.filter(({ kind }) => kind === "dropped").map(({ keyPath }) => keyPath)).toEqual(
+      [
+        ["proxy", "ghost"],
+        ["proxy", "off"],
+      ],
+    );
+    expect(
+      result.diagnostics.filter(({ kind }) => kind === "unsupported").map(({ keyPath }) => keyPath),
+    ).toEqual([["services", "bad name"]]);
+  });
+
+  test("keeps a route whose service a higher layer defines", async () => {
+    // Given a lower layer that only routes a service, and a higher layer that defines it.
+    const result = await translateFiles([
+      [".lando.upstream.yml", "proxy:\n  web: [web.demo]\n"],
+      [".lando.yml", "name: routes\nservices: {web: {type: 'node:22'}}\n"],
+    ]);
+    // Then the route survives and nothing is reported as dropped.
+    expect(routesOf(result.merged)).toEqual({ web: [route("web.demo")] });
+    expect(result.diagnostics.filter(({ kind }) => kind === "dropped")).toEqual([]);
+  });
+
+  test("moves routes of Lando 3's own nginx service to the service that replaces it", async () => {
+    // Given an nginx-fronted PHP service routed the way Lando 3 required, beside a service that authors the name itself.
+    const result = await translateFiles([
+      [
+        ".lando.yml",
+        "name: routes\nservices: {web: {type: 'php:8.3', via: nginx}, api: {type: 'php:8.3', via: nginx}, api_nginx: {type: 'node:22'}}\nproxy: {web_nginx: [web.demo, 'web.demo:8080'], api_nginx: [api.demo]}\n",
+      ],
+    ]);
+    expect(routesOf(result.merged)).toEqual({
+      "web-nginx": [route("web.demo"), route("web.demo", { endpoint: 8080 })],
+      api_nginx: [route("api.demo")],
+    });
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({ kind: "rewritten", keyPath: ["proxy", "web_nginx"] }),
+    );
+  });
 
   test("uses lowerText when header values contain shell expansions", async () => {
     // Given / When
@@ -231,7 +288,7 @@ describe("proxy lowering", () => {
   test("merges routes by hostname and middleware by name when higher layers override", async () => {
     // Given
     const base =
-      "proxy:\n  appserver:\n    - hostname: demo:8080/api\n      middlewares:\n        - {name: change, key: headers.customrequestheaders.X-One, value: old}\n        - {name: keep, key: headers.customrequestheaders.X-Two, value: kept}\n    - stable.demo\n";
+      "services: {appserver: {type: 'node:22'}}\nproxy:\n  appserver:\n    - hostname: demo:8080/api\n      middlewares:\n        - {name: change, key: headers.customrequestheaders.X-One, value: old}\n        - {name: keep, key: headers.customrequestheaders.X-Two, value: kept}\n    - stable.demo\n";
     const overlay =
       "name: routes\nproxy:\n  appserver:\n    - hostname: demo\n      port: '8080'\n      pathname: api/\n      middlewares:\n        - {name: change, key: headers.customresponseheaders.X-New, value: new}\n        - {name: append, key: headers.customrequestheaders.X-Three, value: added}\n    - stable.demo\n    - added.demo\n";
     // When
@@ -266,7 +323,10 @@ describe("proxy lowering", () => {
   test("merges a string route with an object route of the same host, port, and path", async () => {
     // Given a lower layer's string route and a higher layer's object route for that same identity.
     const result = await translateFiles([
-      [".lando.upstream.yml", "proxy:\n  appserver:\n    - demo:8080/api\n"],
+      [
+        ".lando.upstream.yml",
+        "services: {appserver: {type: 'node:22'}}\nproxy:\n  appserver:\n    - demo:8080/api\n",
+      ],
       [
         ".lando.yml",
         "name: routes\nproxy:\n  appserver:\n    - hostname: demo\n      port: 8080\n      pathname: /api\n      middlewares:\n        - {name: req, key: headers.customrequestheaders.X-One, value: on}\n",
@@ -291,7 +351,7 @@ describe("proxy lowering", () => {
 test("updates split secured routes without relocation and still orders diagnostics for core", async () => {
   // Given two layers where the higher one overrides a middleware on a route split by scheme.
   const lower =
-    "name: routes\nproxy:\n  web:\n    - hostname: web.demo\n      middlewares:\n        - {name: test, key: headers.customrequestheaders.X-Test, value: kirk}\n        - {name: test-secured, key: headers.customrequestheaders.X-Ssl, value: 'on'}\n";
+    "name: routes\nservices: {web: {type: 'node:22'}}\nproxy:\n  web:\n    - hostname: web.demo\n      middlewares:\n        - {name: test, key: headers.customrequestheaders.X-Test, value: kirk}\n        - {name: test-secured, key: headers.customrequestheaders.X-Ssl, value: 'on'}\n";
   const higher =
     "proxy:\n  web:\n    - hostname: web.demo\n      middlewares:\n        - {name: test, key: headers.customrequestheaders.X-Test, value: picard}\n";
   const input = documentSet([document(".lando.yml", lower), document(".lando.local.yml", higher)]);
