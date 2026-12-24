@@ -133,7 +133,7 @@ export const lowerServiceViews = (
         serviceName,
         ...(inheritedService === undefined ? {} : { inherited: inheritedService }),
         ...(frontend === undefined ? {} : { inheritedNginxFrontend: frontend }),
-        hasOwnImage: replacesImage(finalServices[serviceName]),
+        hasOwnImage: replacesImage(finalServices[serviceName], inheritedService),
         appSlug,
         keyPath: ["services", serviceName],
         fallbackSourceId,

@@ -128,6 +128,30 @@ describe("php.ini for a PHP service that doesn't run Lando's image", () => {
     });
     expect(web).not.toHaveProperty("web.configFiles");
   });
+
+  test.each([
+    { name: "image", own: { image: "acme/php" } },
+    { name: "build", own: { build: { context: "." } } },
+  ])("stays a mount when a converted lower file sets its $name", async ({ own }) => {
+    // When
+    const result = await Effect.runPromise(
+      makeTestTranslator().translate({
+        ...documentSet([
+          document(".lando.yml", "services: {}"),
+          { ...document(".lando.local.yml", `services: {web: {${php}}}`), layerId: "local" },
+        ]),
+        mode: "single-layer",
+        selectedSourceIds: [document(".lando.local.yml", "").sourceId],
+        writableLayerIds: ["local"],
+        currentLowerV4Fragments: [
+          { layerId: "canonical", fragment: { services: { web: { type: "php:8.3", ...own } } } },
+        ],
+      }),
+    );
+    // Then
+    expect(result.outputs[0]?.fragment).toHaveProperty("services.web.mounts");
+    expect(result.outputs[0]?.fragment).not.toHaveProperty("services.web.configFiles");
+  });
 });
 
 test("blocks a tagged healthcheck without reading the referenced file", async () => {

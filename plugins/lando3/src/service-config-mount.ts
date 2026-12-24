@@ -2,10 +2,20 @@ import { posix, win32 } from "node:path";
 import type { CatalogEntry } from "./catalog.ts";
 import { hasPlainObjectPrototype } from "./lowering-contract.ts";
 
-export const replacesImage = (service: unknown): boolean => {
-  if (!hasPlainObjectPrototype(service) || !hasPlainObjectPrototype(service.overrides)) return false;
-  const { image, build } = service.overrides;
-  return image !== undefined || build !== undefined;
+/** `legacy` is the Lando 3 service; `converted` is what a file already in Lando 4 form gives it. */
+export const replacesImage = (
+  legacy: unknown,
+  converted: Readonly<Record<string, unknown>> = {},
+): boolean => {
+  const overrides =
+    hasPlainObjectPrototype(legacy) && hasPlainObjectPrototype(legacy.overrides) ? legacy.overrides : {};
+  const { image, build } = converted;
+  return (
+    overrides.image !== undefined ||
+    overrides.build !== undefined ||
+    image !== undefined ||
+    (hasPlainObjectPrototype(build) && build.context !== undefined)
+  );
 };
 
 const isOutsideApp = (source: unknown): boolean =>
