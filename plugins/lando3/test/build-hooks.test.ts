@@ -51,3 +51,12 @@ test.each([
   const { build } = await convert({ build_as_root: [run] });
   expect(build).toEqual({ [reads ? "app" : "artifact"]: root(run) });
 });
+
+test.each([null, "", []])("a hook set to %j is no hook, as in Lando 3", async (empty) => {
+  expect(await convert({ run_as_root: empty, build: empty })).toEqual({ build: undefined, notes: [] });
+});
+
+test("a command written as a list runs as its words joined, as in Lando 3", async () => {
+  const { build } = await convert({ run: [["npm", "run", "seed"]] });
+  expect(build).toEqual({ app: [{ run: "npm run seed" }] });
+});

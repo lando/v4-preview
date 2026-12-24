@@ -4,6 +4,7 @@ import type { Lando3Path } from "./contract.ts";
 import {
   type LoweringPatch,
   type ServiceLoweringContext,
+  asStringArray,
   emptyPatch,
   hasPlainObjectPrototype,
 } from "./lowering-contract.ts";
@@ -97,12 +98,16 @@ export const lowerBuildHooks = (
   let blocked = false;
 
   const lowerCommands = (value: unknown, relative: Lando3Path, user: string | undefined): HookStep[] => {
+    // Lando 3 skipped a hook with nothing in it.
     if (value === undefined) return [];
     cursor.take(relative);
+    if (value === null || value === "") return [];
     const commands: readonly unknown[] = Array.isArray(value) ? value : [value];
-    return commands.flatMap((command, index): HookStep[] => {
+    return commands.flatMap((entry: unknown, index): HookStep[] => {
+      const command = asStringArray(entry)?.join(" ");
       if (typeof command === "string") {
         cursor.take(Array.isArray(value) ? [...relative, index] : relative);
+        if (command === "") return [];
         return [user === undefined ? { run: command } : { run: command, user }];
       }
       blocked = true;
