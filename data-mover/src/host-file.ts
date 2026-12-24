@@ -51,6 +51,14 @@ const refuseWrite = (path: string, location: string) =>
       "Check what changed a link on its path, then run the command again. Lando asks for approval when the path leads outside the project.",
   });
 
+const requireCovered = async (
+  location: string,
+  { root, approved }: HostFileScope,
+  refuse: (location?: string) => DataTransferError,
+) => {
+  if (location !== approved && !isPathWithin(await realpath(root), location)) throw refuse(location);
+};
+
 /**
  * Judges the open file or folder, not the path: whoever can write the project can swap a link between any
  * two lookups of it. Linux names what a descriptor holds. Elsewhere the path is resolved again and has to
@@ -58,7 +66,7 @@ const refuseWrite = (path: string, location: string) =>
  */
 const requireInScope = async (
   opened: { readonly handle: FileHandle; readonly path: string },
-  { root, approved }: HostFileScope,
+  scope: HostFileScope,
   refuse: (location?: string) => DataTransferError,
   judged = (location: string) => location,
 ) => {
@@ -66,8 +74,7 @@ const requireInScope = async (
     process.platform === "linux"
       ? await readlink(`/proc/self/fd/${opened.handle.fd}`)
       : await realpath(opened.path);
-  const target = judged(location);
-  if (target !== approved && !isPathWithin(await realpath(root), target)) throw refuse(target);
+  await requireCovered(judged(location), scope, refuse);
   const [held, found] = await Promise.all([
     opened.handle.stat({ bigint: true }),
     // Not `stat`: `location` holds no links, so one there now was swapped in after the lookup.
@@ -161,12 +168,38 @@ const openScopedFolder = async (
 };
 
 /**
+ * The real path of the folder `path`, with the same check before each missing folder is created. For hosts
+ * that cannot address files through an open folder.
+ */
+const resolveScopedFolder = async (
+  path: string,
+  entry: string,
+  scope: HostFileScope,
+  refuse: (location?: string) => DataTransferError,
+): Promise<string> => {
+  const existing = await realpath(path).catch((cause: unknown) => {
+    if (isErrnoCode(cause, "ENOENT") && dirname(path) !== path) return undefined;
+    throw cause;
+  });
+  if (existing !== undefined) {
+    await requireCovered(join(existing, entry), scope, refuse);
+    return existing;
+  }
+  const parent = await resolveScopedFolder(dirname(path), join(basename(path), entry), scope, refuse);
+  const created = join(parent, basename(path));
+  await mkdir(created, { mode: 0o755 }).catch((cause: unknown) => {
+    if (!isErrnoCode(cause, "EEXIST")) throw cause;
+  });
+  return created;
+};
+
+/**
  * Streams `body` into the host file at `path` and replaces the file atomically. A replaced file keeps its
  * access; a new one gets `mode`. The scope is checked before the first byte of `body` is read.
  *
  * On Linux, everything after that check goes through the open folder, so swapping a link on the path
- * cannot redirect it. Elsewhere, the check covers the temporary file that is already open. After a later
- * swap, no file has its random name where the path leads, so the final rename fails.
+ * cannot redirect it. Elsewhere, Lando writes to the folder's real path and also checks the open temporary
+ * file. After a later swap, no file has its random name where the path leads, so the final rename fails.
  */
 export const writeHostFile = Effect.fn("DataMover.writeHostFile")(function* <E, R>(input: {
   readonly path: string;
@@ -176,24 +209,33 @@ export const writeHostFile = Effect.fn("DataMover.writeHostFile")(function* <E, 
   const { path, body, mode } = input;
   const scope = yield* HostFileScope;
   const refuse = (location = path) => refuseWrite(path, location);
-  const folder =
-    scope === undefined || process.platform !== "linux"
-      ? undefined
-      : yield* Effect.acquireRelease(
-          Effect.tryPromise({
-            try: () => openScopedFolder(dirname(path), basename(path), scope, refuse),
-            catch: (cause) =>
-              isTransferError(cause)
-                ? cause
-                : new VerifiedStreamError({
-                    reason: "persist",
-                    message: "Failed to open the destination directory.",
-                    cause: safeFileIoError("persist", path, cause),
-                  }),
-          }),
-          (handle) => Effect.promise(() => handle.close().catch(() => undefined)),
-        );
-  const destination = folder === undefined ? path : heldEntry(folder, basename(path));
+  const openFailure = (cause: unknown) =>
+    isTransferError(cause)
+      ? cause
+      : new VerifiedStreamError({
+          reason: "persist",
+          message: "Failed to open the destination directory.",
+          cause: safeFileIoError("persist", path, cause),
+        });
+  const locate = Effect.fnUntraced(function* (scope: HostFileScope) {
+    if (process.platform !== "linux")
+      return join(
+        yield* Effect.tryPromise({
+          try: () => resolveScopedFolder(dirname(path), basename(path), scope, refuse),
+          catch: openFailure,
+        }),
+        basename(path),
+      );
+    const folder = yield* Effect.acquireRelease(
+      Effect.tryPromise({
+        try: () => openScopedFolder(dirname(path), basename(path), scope, refuse),
+        catch: openFailure,
+      }),
+      (handle) => Effect.promise(() => handle.close().catch(() => undefined)),
+    );
+    return heldEntry(folder, basename(path));
+  });
+  const destination = scope === undefined ? path : yield* locate(scope);
   let refused: DataTransferError | undefined;
   return yield* Effect.gen(function* () {
     const access = yield* replacedAccessWrite(destination);
@@ -204,7 +246,7 @@ export const writeHostFile = Effect.fn("DataMover.writeHostFile")(function* <E, 
       ...access,
       beforeWrite: async (temporary, handle) => {
         try {
-          if (scope !== undefined && folder === undefined)
+          if (scope !== undefined && process.platform !== "linux")
             await requireInScope({ handle, path: temporary }, scope, refuse, (location) =>
               join(dirname(location), basename(path)),
             );
@@ -218,8 +260,8 @@ export const writeHostFile = Effect.fn("DataMover.writeHostFile")(function* <E, 
   }).pipe(
     mapVerifiedStreamFailures((error) => {
       if (refused !== undefined) return refused;
-      if (folder === undefined || !(error.cause instanceof FileIoError)) return error;
-      // Name the path the caller knows, not the descriptor Lando wrote through.
+      if (destination === path || !(error.cause instanceof FileIoError)) return error;
+      // Name the path the caller knows, not the one Lando wrote through.
       return new VerifiedStreamError({
         reason: error.reason,
         message: error.message,

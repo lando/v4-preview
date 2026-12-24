@@ -220,7 +220,7 @@ describe("writing a host file", () => {
     expect(await readdir(outside)).toEqual([]);
   });
 
-  test.skipIf(process.platform !== "linux")("a refused path creates no folders outside", async () => {
+  test("a refused path creates no folders outside", async () => {
     await linkFolder(outside, join(root, "linked"));
     const path = join(root, "linked/deep/er/a.sql");
     expect(await write(path, { root })).toEqual(refusedWrite(path, join(outside, "deep/er/a.sql")));
