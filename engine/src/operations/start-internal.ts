@@ -457,7 +457,8 @@ const activateAppLaunch = Effect.fnUntraced(function* (input: {
         },
         Effect.scoped(
           Effect.gen(function* () {
-            const environment = yield* openDatabaseCredentialSession(runtimePlan);
+            const environment =
+              admitted.secrets.session() ?? (yield* openDatabaseCredentialSession(runtimePlan));
             const { pendingStart } = yield* prepareAcceleratedStart(builtPlan, provider, {
               app: target.app,
               events,

@@ -83,6 +83,16 @@ const setup = (source: SecretFileSource, environment: Environment = {}) => {
       }));
     }),
   );
+  const resolveTwice = (between: () => Promise<void>) =>
+    run(
+      Effect.gen(function* () {
+        const session = yield* (yield* EnvironmentValueResolver).openSession();
+        const first = yield* session.resolveSecretFiles(plan, service);
+        yield* Effect.promise(between);
+        const second = yield* session.resolveSecretFiles(plan, service);
+        return [...first, ...second].map(({ content }) => new TextDecoder().decode(Redacted.value(content)));
+      }),
+    );
   const resolveForBuild = run(
     Effect.gen(function* () {
       const session = yield* (yield* EnvironmentValueResolver).openSession();
@@ -94,7 +104,7 @@ const setup = (source: SecretFileSource, environment: Environment = {}) => {
   );
   const masked = (text: string) =>
     Effect.runPromise(redaction.forProfile("secrets")).then((redactor) => redactor.redactString(text));
-  return { resolve, resolveForBuild, lookups, masked };
+  return { resolve, resolveTwice, resolveForBuild, lookups, masked };
 };
 
 const delivered = (text: string) => [
@@ -130,6 +140,18 @@ describe("resolving secret files", () => {
 
     expect(await Effect.runPromise(resolve)).toEqual(delivered(`${canary}\n`));
     expect(await masked(`value: ${canary}`)).toBe("value: [redacted]");
+  });
+
+  test("reads a host source once per session, so a later change is not delivered", async () => {
+    const path = inProject("once.txt");
+    await writeFile(path, "checked");
+    const { resolveTwice } = setup(hostFile(path));
+
+    expect(await Effect.runPromise(resolveTwice(() => writeFile(path, "changed")))).toEqual([
+      "checked",
+      "checked",
+    ]);
+    expect(await Effect.runPromise(setup(hostFile(path)).resolve)).toEqual(delivered("changed"));
   });
 
   test.each([canary, ""])("delivers a set host variable as it is: %p", (value) =>

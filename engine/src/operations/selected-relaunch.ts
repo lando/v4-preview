@@ -121,7 +121,8 @@ export const relaunchSelectedServices = Effect.fnUntraced(function* (
   const events = yield* EventService;
   const router = yield* RouterService;
   const landofileRouter = target.landofile?.document.router;
-  // Prepare before anything stops, so a CA failure leaves the services running.
+  // Prepare before anything stops, so a CA failure or a missing secret leaves the services running.
+  yield* admitted.secrets.prepare;
   const { plan, certificates } = yield* prepareServiceCertificates(selectedPlan);
   yield* markStartMutation(target.plan);
   return yield* withAcquiredStartOverlays(withTargetPlan(target, plan), preparedOverlays, {
@@ -161,7 +162,8 @@ export const relaunchSelectedServices = Effect.fnUntraced(function* (
               retainedTargets: new Set(retained.map(({ service }) => service)),
             });
             yield* refuseRetainedRouteConsumers({ retained, runtimePlan, proof: routeUrls, operation });
-            const environment = yield* openDatabaseCredentialSession(runtimePlan);
+            const environment =
+              admitted.secrets.session() ?? (yield* openDatabaseCredentialSession(runtimePlan));
             yield* verifyGlobalConsumerAdmission;
             yield* admitted.prepareUpgrade;
             // A build.prepare job writes through its service's sync volume during apply, so the

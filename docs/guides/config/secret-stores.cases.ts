@@ -1,8 +1,9 @@
 import { expect } from "bun:test";
+import { unlink } from "node:fs/promises";
 import { join } from "node:path";
 import type { ScenarioContext } from "@lando/core/testing";
 import { sha256Hex } from "@lando/sdk/digest";
-import { Effect, Schema } from "effect";
+import { Effect, Schedule, Schema } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 
 const APP = "secret-files-live";
@@ -127,6 +128,40 @@ USER app
 RUN --mount=type=secret,id=api_key,uid=1000 echo "dockerfile $(id -u) read $(cat /run/secrets/api_key)." && sha256sum < /run/secrets/api_key | cut -d' ' -f1 > /tmp/digest
 COPY . /context
 `;
+
+const ROTATION_APP = "rotated-secret-live";
+const FIRST_TOKEN = "first-rotated-token-canary";
+const SECOND_TOKEN = "second-rotated-token-canary";
+const rotationLandofile = `name: ${ROTATION_APP}
+runtime: 4
+primary: printer
+secrets:
+  token:
+    file: ./token.txt
+  steady:
+    file: ./steady.txt
+services:
+  printer:
+    type: compose
+    image: alpine:3.22
+    command: ["sh", "-c", "echo token is $(cat /run/secrets/token); exec sleep infinity"]
+    secrets:
+      - token
+  other:
+    type: compose
+    image: alpine:3.22
+    command: ["sh", "-c", "until [ -e /tmp/crash ]; do sleep 1; done; rm /tmp/crash; exit 1"]
+    restart: on-failure
+    secrets:
+      - source: steady
+        target: token
+`;
+const RunOf = Schema.fromJsonString(
+  Schema.Struct({
+    Id: Schema.String,
+    State: Schema.Struct({ Running: Schema.Boolean, StartedAt: Schema.String }),
+  }),
+);
 
 const podman = (path: string) =>
   Effect.promise(async () => {
@@ -340,7 +375,7 @@ export const cases: readonly GuideCase[] = [
   {
     id: "secret-files-live",
     reason:
-      "Services running as a normal user read secrets as files; the values stay out of the environment and the output, and each start delivers the current ones (#1673, #3979)",
+      "Services running as a normal user read secrets as files; the values stay out of the environment and the output, and a start after a rotation delivers the current ones (#1673, #3979)",
     tags: ["secrets"],
     layer: "e2e",
     platforms: ["linux"],
@@ -428,6 +463,122 @@ export const cases: readonly GuideCase[] = [
         const missing = yield* context.runCli("lando start --format=json", { env: WITHOUT_SOURCES });
         expect(missing.exitCode).not.toBe(0);
         expect(missing.stdout + missing.stderr).toContain("SecretNotFoundError");
+      }),
+  },
+  {
+    id: "rotated-secret-file-live",
+    reason:
+      "A rotated secret file replaces only its own container, a missing one stops nothing, and the log of a service that prints its secret shows neither value",
+    tags: ["secrets"],
+    layer: "e2e",
+    platforms: ["linux"],
+    timeout: 600_000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const cli = runWith(context, {});
+        const token = join(context.testDir, "token.txt");
+        const rotate = (value: string) => Effect.promise(() => Bun.write(token, value));
+        const container = Effect.fnUntraced(function* (service: string) {
+          const body = yield* podman(`/v1.41/containers/lando-${ROTATION_APP}--${service}/json`);
+          return Schema.decodeUnknownSync(RunOf)(body.toString());
+        });
+        const held = (service: string) =>
+          cli(["exec", "--service", service, "--", "sh", "-c", "sha256sum < /run/secrets/token"]).pipe(
+            Effect.map((text) => text.split(" ")[0]),
+          );
+        const logs = Effect.fnUntraced(function* () {
+          const text = yield* cli("lando logs --service printer");
+          expect(text).toContain("token is [redacted]");
+          for (const value of [FIRST_TOKEN, SECOND_TOKEN]) expect(text).not.toContain(value);
+        });
+
+        yield* rotate(FIRST_TOKEN);
+        yield* Effect.promise(async () => {
+          await Bun.write(join(context.testDir, "steady.txt"), FIRST_TOKEN);
+          await Bun.write(join(context.testDir, ".lando.yml"), rotationLandofile);
+        });
+        yield* Effect.addFinalizer(() => cli("lando destroy --yes --volumes").pipe(Effect.orDie));
+        yield* cli("lando start --format=json");
+        const first = yield* container("printer");
+        const other = yield* container("other");
+        yield* logs();
+
+        yield* cli("lando restart --format=json");
+        expect((yield* container("printer")).Id).toBe(first.Id);
+
+        yield* rotate(SECOND_TOKEN);
+        yield* cli("lando start --format=json");
+        expect((yield* container("printer")).Id).toBe(first.Id);
+        expect(yield* held("printer")).toBe(sha256Hex(FIRST_TOKEN));
+
+        const restarted = yield* context.runCli("lando restart");
+        expect(restarted.exitCode, restarted.stderr).toBe(0);
+        expect(restarted.stdout + restarted.stderr).toContain(
+          "Lando replaced printer's container because the value of a secret file changed.",
+        );
+        expect((yield* container("printer")).Id).not.toBe(first.Id);
+        expect((yield* container("other")).Id).toBe(other.Id);
+        expect(yield* held("printer")).toBe(sha256Hex(SECOND_TOKEN));
+        yield* logs();
+
+        yield* Effect.promise(() => unlink(token));
+        const running = yield* container("printer");
+        for (const command of [
+          "lando restart",
+          "lando restart --service printer",
+          "lando rebuild --yes",
+          "lando rebuild --yes --service printer",
+        ]) {
+          const failed = yield* context.runCli(`${command} --format=json`);
+          expect(failed.exitCode, command).not.toBe(0);
+          expect(failed.stdout + failed.stderr, command).toContain("SecretNotFoundError");
+          expect(yield* container("printer"), command).toEqual(running);
+        }
+      }),
+  },
+  {
+    id: "engine-restarted-secret-file-live",
+    reason: "A container the engine restarts by itself still has its secret file",
+    tags: ["secrets"],
+    layer: "e2e",
+    platforms: ["linux"],
+    timeout: 600_000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const cli = runWith(context, {});
+        const path = `/v1.41/containers/lando-${ROTATION_APP}--other/json`;
+        const observe = podman(path).pipe(
+          Effect.map((body) => Schema.decodeUnknownSync(RunOf)(body.toString())),
+        );
+        yield* Effect.promise(async () => {
+          for (const file of ["token.txt", "steady.txt"])
+            await Bun.write(join(context.testDir, file), FIRST_TOKEN);
+          await Bun.write(join(context.testDir, ".lando.yml"), rotationLandofile);
+        });
+        yield* Effect.addFinalizer(() => cli("lando destroy --yes --volumes").pipe(Effect.orDie));
+        yield* cli("lando start --format=json");
+        const before = yield* observe;
+
+        yield* cli(["exec", "--service", "other", "--", "touch", "/tmp/crash"]);
+        const after = yield* observe.pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced("250 millis"),
+            until: ({ State }) => State.Running && State.StartedAt !== before.State.StartedAt,
+          }),
+          Effect.timeout("60 seconds"),
+        );
+
+        expect(after.Id).toBe(before.Id);
+        const text = yield* cli([
+          "exec",
+          "--service",
+          "other",
+          "--",
+          "sh",
+          "-c",
+          "sha256sum < /run/secrets/token",
+        ]);
+        expect(text.split(" ")[0]).toBe(sha256Hex(FIRST_TOKEN));
       }),
   },
   {

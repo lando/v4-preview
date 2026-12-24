@@ -12,6 +12,7 @@ export interface EnvironmentValueResolverSession {
   /**
    * Reads the service's planned secret files from their sources, at most 64 KiB each, and registers
    * their text for redaction. A host file is read only at the physical path project approval reviewed.
+   * A session reads each source once, so later calls return the same content.
    */
   readonly resolveSecretFiles: (
     plan: Pick<AppPlanBase, "root" | "metadata">,
