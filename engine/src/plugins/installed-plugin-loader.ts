@@ -7,12 +7,12 @@ import { Result, Schema } from "effect";
 import { importPluginModule, loadPluginModules } from "./module-cache.ts";
 
 import {
-  type PluginPackageRoot,
   pinPluginPackageRoot,
   pluginLoadError,
   pluginManifestError,
   resolvePluginModulePath,
 } from "./plugin-module-path.ts";
+import { type PluginPackageRoot, pluginManifestCandidate } from "./plugin-package-root.ts";
 
 export interface ExternalPluginModule {
   readonly [key: string]: unknown;
@@ -286,7 +286,7 @@ export const loadInstalledPluginManifest = async (
       `Make ${packageJsonPath} readable and fix its JSON syntax.`,
     );
   }
-  const candidate = (parsed as { landoPlugin?: unknown }).landoPlugin ?? parsed;
+  const candidate = pluginManifestCandidate(parsed);
   const decoded = Schema.decodeUnknownResult(PluginManifest)(candidate, { onExcessProperty: "error" });
   if (Result.isFailure(decoded)) {
     throw pluginManifestError(

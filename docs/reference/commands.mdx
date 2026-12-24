@@ -1192,6 +1192,23 @@ Proxy to the embedded Bun CLI using the current executable.
 
 Aliases: `lando bun`
 
+## `lando meta:completion`
+
+Print the tab completion script for your shell.
+
+Aliases: `lando completion`
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `shell` | Shell to print the script for. Defaults to your $SHELL, or PowerShell on Windows. (one of `bash`, `zsh`, `fish`, `powershell`, `pwsh`) |
+
+Examples:
+
+- `lando completion zsh > ~/.zfunc/_lando`
+- `lando completion fish | source`
+
 ## `lando meta:config`
 
 Read or write the global Lando config.
@@ -1706,7 +1723,7 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--shell` | Snippet syntax; posix covers sh, bash, zsh, and ksh. Defaults to PowerShell on Windows and to the syntax of your $SHELL on other platforms. (one of `posix`, `powershell`, `pwsh`, `fish`, `csh`, `tcsh`) |
+| `--shell` | Your shell, or posix for the syntax sh, bash, zsh, and ksh share. Defaults to PowerShell on Windows and to the syntax of your $SHELL on other platforms. (one of `posix`, `sh`, `bash`, `zsh`, `ksh`, `powershell`, `pwsh`, `fish`, `csh`, `tcsh`) |
 
 ## `lando meta:snapshots:gc`
 

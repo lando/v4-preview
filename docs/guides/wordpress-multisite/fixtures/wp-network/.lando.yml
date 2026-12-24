@@ -8,7 +8,7 @@ recipe:
     php: "8.4"
     redis: false
   producer:
-    contentDigest: sha256:d480c6fd82978c2da3b18f20476f0772bd1f2faa4e3b8c0045d718ff19f4f840
+    contentDigest: sha256:829f521afe916e7956d86fe5617c4afbbb101903f92b0d179dd8ec72fe69407b
     manifestVersion: 0.1.0
     packageName: "@lando/recipe-wordpress"
     recipeId: wordpress
@@ -31,11 +31,6 @@ services:
   database:
     type: mariadb
 tooling:
-  composer:
-    cmds: [composer]
-    description: "Run Composer inside the appserver service."
-    service: appserver
-    wrapper: true
   create-project:
     args:
       package:

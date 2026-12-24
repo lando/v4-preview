@@ -1,8 +1,5 @@
 import { compileInspectedAppCommands, scriptLoadError } from "@lando/engine/cache/command-compiler";
-import {
-  readDataIdentityFingerprint,
-  writeAppCommandCacheStrict,
-} from "@lando/engine/cache/command-index-writer";
+import { readRecordedDataName, writeAppCommandCacheStrict } from "@lando/engine/cache/command-index-writer";
 import { fingerprintsFromInspection } from "@lando/engine/cache/command-script-freshness";
 import {
   effectiveCommandAliasPolicy,
@@ -196,7 +193,7 @@ export const refreshAppCache = Effect.fn("AppCacheRefresh.refresh")(function* (
   const env = options.env ?? (yield* CliInvocation).env;
 
   const landofile = yield* loadUserLandofile(landofileService, { env });
-  const dataIdentityFingerprint = yield* readDataIdentityFingerprint(landofile.context.appRoot);
+  const recordedDataName = yield* readRecordedDataName(landofile.context.appRoot);
   const plan = yield* planner.plan(landofile, {
     capabilities: options.capabilities,
     purpose: options.purpose,
@@ -296,8 +293,9 @@ export const refreshAppCache = Effect.fn("AppCacheRefresh.refresh")(function* (
     env,
     sourceProjectFiles: projectFileSnapshotFor(plan),
     sourceScripts: fingerprintsFromInspection(inspection),
-    dataIdentityFingerprint,
+    recordedDataName,
     landofile: landofile.document,
+    services: Object.values(plan.services).map(({ name }) => name),
     provenance,
     entries,
     cwd,

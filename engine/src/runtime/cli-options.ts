@@ -60,6 +60,7 @@ const BOOTSTRAP_PROMOTION_EXEMPT_COMMANDS = new Set([
   "app:config:describe",
   "meta:global:config:describe",
   "meta:doctor",
+  "meta:completion",
   "meta:config",
   "meta:version",
   "meta:shellenv",

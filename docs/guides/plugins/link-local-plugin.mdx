@@ -34,6 +34,12 @@ the previous plugin implementation.
 Change detection excludes hidden directories and tracks installed dependencies
 through their package metadata.
 
+Linking also loads the plugin's command modules once, in a separate process, so
+[Tab completion](../cli/shell-completion.mdx) knows their flags right away. A
+module that throws or hangs there doesn't change the link's result. After you
+edit a command's flags, run the command or its `--help` once to update what Tab
+offers.
+
 ## Fix a rejected manifest
 
 If linking fails with `PluginManifestError`, read the issue paths and reasons

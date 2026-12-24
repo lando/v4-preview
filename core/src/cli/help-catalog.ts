@@ -20,8 +20,9 @@ import { type HelpPage, redactHelpPage } from "./help-page";
 import type { PluginCommandListing } from "./plugin-command-catalog";
 import { PluginMetadata } from "./plugin-command-diagnostic";
 import { DEFAULT_RENDERER_MODE, type RendererMode } from "./renderer-selection";
+import type { ToolingAvailability } from "./tooling-availability";
 import { type ToolingMetadataStatus, toolingMetadataNotice } from "./tooling-cache-status";
-import { type ToolingAvailability, spellingsRoutedWithoutIndex } from "./tooling-route";
+import { spellingsRoutedWithoutIndex } from "./tooling-route";
 
 const HELP_CATALOG_COMMAND = "cli:help" as const;
 

@@ -59,13 +59,20 @@ const mergeInPreviousOrder = <V>(
 };
 
 /** `plan` with the authored networks only `other` names, so one teardown covers both definitions. */
-export const withAuthoredNetworksOf = (plan: AppPlanBase, other: AppPlanBase): AppPlanBase => {
+export const withAuthoredNetworksOf = <P extends AppPlanBase>(
+  plan: P,
+  other: AppPlanBase,
+  members?: ReadonlySet<string>,
+): P => {
   const base = plan.networking ?? other.networking;
   if (base === undefined) return plan;
   const networks = plan.networking?.authoredNetworks ?? [];
   const names = new Set(networks.map((network) => network.name));
   const added = (other.networking?.authoredNetworks ?? []).filter(
-    (network) => !network.external && !names.has(network.name),
+    (network) =>
+      !network.external &&
+      !names.has(network.name) &&
+      (members === undefined || Object.keys(network.members).some((name) => members.has(name))),
   );
   return added.length === 0
     ? plan
@@ -132,7 +139,7 @@ export const mergeAppliedPlan = (
     carriedNames.has(name),
   );
   const merged = retainRecordedPrimary({
-    ...incoming,
+    ...withAuthoredNetworksOf(incoming, previous, carriedNames),
     routes,
     stores,
     fileSync,

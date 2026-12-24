@@ -39,6 +39,7 @@ import { validEventNames } from "./event-names.ts";
 import { planningHostShellIssues } from "./host-shell-issues.ts";
 import { effectiveInvocationSites } from "./invocation-authority.ts";
 import { materializeLandofileScopes, pathIsBlocked, serviceScopeContext } from "./landofile-scopes.ts";
+import { DEFAULT_APP_NAME } from "./naming.ts";
 import { ExcludedGlobalPrimaryTargets, electPrimaryService } from "./primary-service.ts";
 import {
   type PlannerIssue,
@@ -96,7 +97,7 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
   let landofile = input.landofile.document;
   const appRoot = input.appRoot ?? input.landofile.context.appRoot;
   const landofilePath = input.file ?? provenanceOf(input.landofile)?.landofilePath ?? appRoot;
-  const appName = landofile.name ?? "app";
+  const appName = landofile.name ?? DEFAULT_APP_NAME;
   const dataName = input.dataName ?? appName;
   const host = resolveHostFacts();
   const encodedMetadata = {

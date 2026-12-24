@@ -336,7 +336,7 @@ lando exec appserver -- php -v
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"mariadb:11\\.4\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"drush\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"dr\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"composer\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
+      <Verify command="lando help composer --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"appserver\"[\\s\\S]*\"program\":\\s*\"composer\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"phpcs\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"phpcbf\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"phpstan\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
@@ -450,9 +450,10 @@ lando exec appserver -- php -v
       <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
-  <Scenario id="warm-start-skips-scaffold" layer="e2e" timeout={1200000} render={false} reason="Stop then start leaves the scaffolded site and does not rerun Composer">
+  <Scenario id="warm-start-skips-scaffold" layer="e2e" timeout={1200000} render={false} reason="Composer before the first start scaffolds the site, and stop then start leaves it and does not rerun Composer">
     <Step name="first-start">
       <Run command="lando init --recipe drupal --name=drupal-warm --yes" />
+      <Verify command="lando composer show drupal/core-recommended" expect={{ stdout: { regex: "versions\\s*:\\s*\\* 11\\." } }} />
       <Run command="lando start" />
       <Verify command="lando exec appserver -- test -f /app/composer.json" />
       <Verify command="lando exec appserver -- test -x /app/vendor/bin/drush" />

@@ -60,7 +60,7 @@ if (($env:PATH -split [IO.Path]::PathSeparator)[0] -ne $landoBin) {
 Add-Content -LiteralPath $PROFILE -Value $landoProfilePath
 ```
 
-Run these once for each profile where you want Lando. The current session already has the PATH entry from the earlier command.
+Run these once for each profile where you want Lando. The current session already has the PATH entry from the earlier command. For Tab completion in PowerShell, see [Complete lando commands with Tab](../cli/shell-completion.mdx#turn-it-on-in-powershell).
 
 Run setup in your terminal and follow the prompts. Choose the recommended Lando-managed runtime on supported hosts; Docker is not required. On an Intel Mac (`darwin-x64`), install and start Docker Desktop first, then choose Docker when setup asks. Setup does not install Docker for you:
 
@@ -182,7 +182,7 @@ Setup only fixes Lando's own directories at their default locations, and only on
 
 ## Keep lando on PATH in new terminals
 
-On Linux, macOS, and WSL, `lando setup` in a terminal adds a PATH block to the startup file of your login shell, in that shell's syntax. It reads the shell from `$SHELL`:
+On Linux, macOS, and WSL, `lando setup` in a terminal adds a PATH block to the startup file of your login shell, in that shell's syntax. In bash, zsh, and fish the block also turns on [Tab completion](../cli/shell-completion.mdx) for `lando`. It reads the shell from `$SHELL`:
 
 | `$SHELL` | File setup writes | Syntax |
 | --- | --- | --- |
@@ -217,8 +217,8 @@ In csh or tcsh:
 eval "`lando shellenv`"
 ```
 
-`$SHELL` names your login shell. If you started a different shell from it, pass that shell's syntax with `--shell`: `posix` (sh, bash, zsh, and ksh), `fish`, `csh` (also spelled `tcsh`), or `powershell` (also spelled `pwsh`). For example, `lando shellenv --shell=fish | source`.
+`$SHELL` names your login shell. If you started a different shell from it, name that shell with `--shell`: `sh`, `bash`, `zsh`, `ksh` (or `posix` for any of those four), `fish`, `csh`, `tcsh`, or `powershell` (also spelled `pwsh`). For example, `lando shellenv --shell=fish | source`.
 
-The POSIX, fish, and PowerShell snippets move Lando's directory to the front of PATH and drop any other copy of it, keeping your other entries in order. The csh snippet puts the directory first only when PATH does not already hold it, so it never adds a second copy and leaves your PATH alone when Lando's directory is already on it. When that directory's path holds `*`, `?`, or `[`, the csh snippet only checks whether it is already first.
+The POSIX, fish, and PowerShell snippets move Lando's directory to the front of PATH and drop any other copy of it, keeping your other entries in order. They also register Tab completion, which the csh snippet doesn't. The csh snippet puts the directory first only when PATH does not already hold it, so it never adds a second copy and leaves your PATH alone when Lando's directory is already on it. When that directory's path holds `*`, `?`, or `[`, the csh snippet only checks whether it is already first.
 
 A manually installed compiled binary adds its own directory when there is no install record. An installer-managed copy uses the verified directory from its install record. The profile commands above keep your chosen directory first on PATH.

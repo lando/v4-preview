@@ -7,6 +7,7 @@ import { storeErrorRemediation } from "@lando/state-store";
 import * as DiskStateStore from "@lando/state-store/service";
 import { Effect, Option, Schema } from "effect";
 import { CORE_VERSION } from "../version.ts";
+import { appDataIdentityKey, appDataIdentityLocation } from "./data-identity-location.ts";
 
 /**
  * The owner key in the filename is a one-way hash. A missing-root sweep needs `appRoot`
@@ -16,7 +17,6 @@ export const AppDataIdentityRecord = Schema.Struct({
   name: Schema.String,
   appRoot: Schema.optionalKey(AbsolutePath),
 });
-export const APP_DATA_IDENTITY_VERSION = 2;
 export const appDataIdentityTransitions = defineTransitions<"absent" | "unlocated" | "present">()({
   record: { from: ["absent", "unlocated"], to: "present", settledIn: ["present"] },
   clear: { from: ["unlocated", "present"], to: "absent", settledIn: ["absent"] },
@@ -27,20 +27,23 @@ const migrateAppDataIdentity = (raw: unknown, version: number): typeof AppDataId
   return Schema.decodeUnknownSync(Schema.Struct({ name: Schema.String }))(raw);
 };
 
-export const appDataIdentityBucketSpecForKey = (key: string) => ({
-  root: "userData" as const,
-  namespace: "app-data-identity",
-  key,
-  schema: AppDataIdentityRecord,
-  version: APP_DATA_IDENTITY_VERSION,
-  onVersionMismatch: migrateAppDataIdentity,
-  codec: "json" as const,
-  lock: "advisory" as const,
-  onCorrupt: "fail" as const,
-});
+export const appDataIdentityBucketSpecForKey = (key: string) => {
+  const { root, namespace, version } = appDataIdentityLocation(key);
+  return {
+    root,
+    namespace,
+    key,
+    schema: AppDataIdentityRecord,
+    version,
+    onVersionMismatch: migrateAppDataIdentity,
+    codec: "json" as const,
+    lock: "advisory" as const,
+    onCorrupt: "fail" as const,
+  };
+};
 
 export const appDataIdentityBucketSpec = (identity: AppIdentity) =>
-  appDataIdentityBucketSpecForKey(`${identity.ownerKey}.json`);
+  appDataIdentityBucketSpecForKey(appDataIdentityKey(identity.ownerKey));
 
 const identityFailure = (identity: AppIdentity, cause?: unknown) =>
   new AppDataIdentityError({

@@ -1,5 +1,5 @@
 import type { RecipeSource } from "@lando/sdk/schema";
-import { defaultRoutes, nodeOption, postgresUrl } from "../source-web.ts";
+import { defaultRoutes, nodeOption } from "../source-web.ts";
 
 export const source = {
   id: "node-api",
@@ -47,7 +47,10 @@ export const source = {
       when: '{{ ne(recipe.database, "none") }}',
       config: {
         services: {
-          api: { environment: { DATABASE_URL: postgresUrl }, depends_on: ["database"] },
+          api: {
+            environment: { DATABASE_URL: "{{ services.database.connectionUrl }}" },
+            depends_on: ["database"],
+          },
           database: { type: "{{ recipe.database }}" },
         },
       },

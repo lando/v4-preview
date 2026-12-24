@@ -24,11 +24,42 @@ export const readCorpusSets = async () =>
   Schema.decodeUnknownSync(CorpusManifest)(await Bun.file(join(corpusRoot, "manifest.json")).json())
     .documentSets;
 
-export const makeCorpusHarness = async () => {
+export const loadCorpusTranslator = async () => {
   const ports = await loadLando3TranslatorPorts(serviceTypeFacts, undefined, {});
   const loader = makeConfigTranslators(ports).get("lando3");
   if (loader === undefined) throw new Error("Missing production lando3 translator");
-  const translator = await loader();
+  return loader();
+};
+
+export const readCorpusInput = async (set: typeof CorpusSet.Type) => {
+  const documents = await Promise.all(
+    set.files.map(async (path) => {
+      const bytes = await Bun.file(join(corpusRoot, path)).bytes();
+      const name = basename(path);
+      const layer = /^\.lando\.(base|dist|upstream|local|user)\.yml$/.exec(name)?.[1] ?? "canonical";
+      return {
+        sourceId: path,
+        path: name,
+        layerId: Schema.decodeUnknownSync(LandofileLayer)(layer),
+        mediaType: "application/yaml",
+        contentDigest: `sha256:${new Bun.CryptoHasher("sha256").update(bytes).digest("hex")}`,
+        bytes: Buffer.from(bytes).toString("base64"),
+      };
+    }),
+  );
+  documents.sort((a, b) => landofileLayerRank(a.layerId) - landofileLayerRank(b.layerId));
+  return Schema.decodeUnknownSync(ConfigTranslateDocumentSetInput)({
+    _tag: "landofile-document-set",
+    documents,
+    mode: "full",
+    selectedSourceIds: documents.map(({ sourceId }) => sourceId),
+    writableLayerIds: ["base", "dist", "upstream", "canonical", "local", "user"],
+    currentLowerV4Fragments: [],
+  });
+};
+
+export const makeCorpusHarness = async () => {
+  const translator = await loadCorpusTranslator();
   const runtime = ManagedRuntime.make(
     Layer.mergeAll(
       pluginRegistryLayer({ user: false, app: false }),
@@ -37,30 +68,7 @@ export const makeCorpusHarness = async () => {
     ),
   );
   const run = async (set: typeof CorpusSet.Type) => {
-    const documents = await Promise.all(
-      set.files.map(async (path) => {
-        const bytes = await Bun.file(join(corpusRoot, path)).bytes();
-        const name = basename(path);
-        const layer = /^\.lando\.(base|dist|upstream|local|user)\.yml$/.exec(name)?.[1] ?? "canonical";
-        return {
-          sourceId: path,
-          path: name,
-          layerId: Schema.decodeUnknownSync(LandofileLayer)(layer),
-          mediaType: "application/yaml",
-          contentDigest: `sha256:${new Bun.CryptoHasher("sha256").update(bytes).digest("hex")}`,
-          bytes: Buffer.from(bytes).toString("base64"),
-        };
-      }),
-    );
-    documents.sort((a, b) => landofileLayerRank(a.layerId) - landofileLayerRank(b.layerId));
-    const input = Schema.decodeUnknownSync(ConfigTranslateDocumentSetInput)({
-      _tag: "landofile-document-set",
-      documents,
-      mode: "full",
-      selectedSourceIds: documents.map(({ sourceId }) => sourceId),
-      writableLayerIds: ["base", "dist", "upstream", "canonical", "local", "user"],
-      currentLowerV4Fragments: [],
-    });
+    const input = await readCorpusInput(set);
     const translated = await Effect.runPromise(translator.translate(input).pipe(Effect.result));
     if (Result.isFailure(translated))
       return { stage: "translate", tag: translated.failure._tag, reason: translated.failure.message };

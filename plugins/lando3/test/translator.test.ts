@@ -62,6 +62,7 @@ describe("lando3 document set", () => {
         targetLayer: "canonical",
         fragment: { name: "kitchen-sink" },
         sourceIds: [ConfigTranslateSourceId.make(".lando.yml")],
+        layout: [{ path: [] }, { path: ["name"] }],
       },
     ]);
     expect(result.success.diagnostics).toEqual([]);

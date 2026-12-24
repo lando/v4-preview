@@ -233,6 +233,7 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 |---|---|---|---|---|
 | - | - | Landofile intro: services, primary service, tooling, and proxy | `docs/guides/landofile/your-landofile.mdx` | Shipped |
 | - | - | everyday CLI loop map | `docs/guides/cli/everyday-commands.mdx` | Shipped |
+| - | - | shell Tab completion | `docs/guides/cli/shell-completion.mdx` | Shipped |
 | - | - | list app storage, reset selected service volumes, and prune unused volumes | `docs/guides/cli/storage.mdx` | Shipped |
 | - | - | import a SQL dump with exec plus client | `docs/guides/tooling/import-a-database.mdx` | Shipped |
 | - | - | develop against PlanetScale with local MySQL and DATABASE_URL | `docs/guides/tooling/planetscale.mdx` | Shipped |
@@ -281,7 +282,7 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | build step failure recovery: image and app phases, `lando logs --build`, saved build output cleanup | `docs/guides/services/php-build-failures.mdx` | Shipped |
 | - | - | PHP security release pickup | `docs/guides/services/php-security-updates.mdx` | Shipped |
 | - | - | PHP upload size limits: 100 MB baseline, `ini:` overrides, no web server cap | `docs/guides/services/php-upload-limits.mdx` | Shipped |
-| - | - | video uploads with FFmpeg, raised PHP upload limits, and a derived `from: app` transcode worker | `docs/guides/services/php-ffmpeg-worker.mdx` | Shipped |
+| - | - | video uploads in a Symfony app with FFmpeg, raised PHP upload limits, and a derived `from: appserver` transcode worker on a Messenger queue in Postgres | `docs/guides/services/php-ffmpeg-worker.mdx` | Shipped |
 | - | - | PHP `ini:` settings: flat php.ini directives, `zzz-landofile.ini` load order, restart without rebuild, refused settings | `docs/guides/services/php-settings.mdx` | Shipped |
 | - | - | LAMP stack service variants | `docs/guides/recipes/lamp-stack-variants.mdx` | Shipped |
 | - | - | LAMP recipe day-to-day workflow | `docs/guides/recipes/lamp-workflow.mdx` | Shipped |

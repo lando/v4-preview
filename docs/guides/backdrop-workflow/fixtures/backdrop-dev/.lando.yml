@@ -31,12 +31,6 @@ tooling:
     wrapper: true
     cmds:
       - bee
-  composer:
-    service: appserver
-    description: Run Composer inside the appserver service.
-    wrapper: true
-    cmds:
-      - composer
   php:
     service: appserver
     description: Run the PHP CLI inside the appserver service.

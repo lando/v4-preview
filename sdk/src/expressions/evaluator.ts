@@ -235,6 +235,14 @@ const missingError = (value: ResolvedValue, state: EvaluationState): LandofileEx
           ? member.key
           : undefined
       : undefined;
+  const [service, fact] = authored?.head === "services" ? authored.segments : [];
+  const readsConnectionUrl =
+    (fact?.type === "prop" && fact.name === "connectionUrl") ||
+    (fact?.type === "key" && fact.key === "connectionUrl");
+  const connectionUrlService =
+    authored === undefined || service === undefined || !readsConnectionUrl
+      ? undefined
+      : pathText({ ...authored, segments: [service] });
   const credentialField = options.path?.[0] === "services" && options.path[2] === "creds";
   return new LandofileExpressionEvalError({
     message:
@@ -248,7 +256,9 @@ const missingError = (value: ResolvedValue, state: EvaluationState): LandofileEx
     ...(missingInput === undefined ? {} : { missingInput }),
     remediation:
       envName === undefined
-        ? EVAL_REMEDIATION
+        ? connectionUrlService === undefined
+          ? EVAL_REMEDIATION
+          : `Check the service name. If its type has no connectionUrl, as with mssql, build the URL from ${connectionUrlService}.creds and ${connectionUrlService}.port.`
         : credentialField
           ? `Set ${envName} in the host environment.`
           : `Set ${envName}, or give a default, such as default(${reference}, '0').`,

@@ -18,6 +18,7 @@ import { pathsServiceLayer } from "../paths-service.ts";
 
 const SECRET = "{{ services.database.creds.password }}";
 const ENCODED = "{{ url.encodeComponent(services.database.creds.password) }}";
+const CONNECTION_URL = "{{ services.database.connectionUrl }}";
 
 /** The command echoes one generated variable, and that variable is the unresolved reference. */
 const expectBoundEcho = (command: unknown, env: unknown) => {
@@ -219,6 +220,12 @@ test.each([
     rest: { tooling: { probe: { cmd: "echo {{ vars.V }}", vars: { V: { sh: `echo ${ENCODED}` } } } } },
     path: ["tooling", "probe", "vars", "V", "sh"],
     suggestion: expect.stringContaining(`Set tooling.probe.vars.V.env.DB to ${ENCODED}`),
+  },
+  {
+    site: "a cmd that reads the connection URL",
+    rest: { tooling: { probe: { cmd: `echo ${CONNECTION_URL}` } } },
+    path: ["tooling", "probe", "cmd"],
+    suggestion: `Set tooling.probe.env.DB to ${CONNECTION_URL} and write $DB in the command. The shell reads it when the task runs.`,
   },
   {
     site: "an event step",

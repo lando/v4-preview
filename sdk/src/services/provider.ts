@@ -223,9 +223,10 @@ export interface ArtifactPullSpec {
 
 export interface ApplyOptions {
   /**
-   * When true, the plan names every service of the app, so the provider persists it (or
-   * `recordedPlan` when given) as the whole applied record instead of carrying previous
-   * services it does not name. `reconcile` only forces container recreation.
+   * When true, `recordedPlan ?? plan` is the whole applied record, so the provider persists it
+   * instead of carrying previous services it does not name. The plan itself may still be partial:
+   * the first apply of a whole-app start that needs several sends a record already merged from the
+   * previous one. `reconcile` only forces container recreation.
    */
   readonly complete?: boolean;
   readonly reconcile: boolean;
@@ -236,6 +237,16 @@ export interface ApplyOptions {
    * starting consumer observes without starting, stopping, or recreating them.
    */
   readonly completionPlan?: AppPlanBase;
+  /**
+   * Every service in completionPlan this activation starts, never retained siblings. Pass the same
+   * list to each apply of an activation that needs several, and omit it for a single apply. A listed
+   * dependency absent from the plan was realized by an earlier apply: its start is satisfied; verify
+   * completion and probe health without changing its container. If it has exited or disappeared,
+   * fail with `ServiceStartError.details.dependencyExit`, or `details.dependencyUnavailable` with
+   * reason `missing`. A listed consumer still to come
+   * decides whether a failed start of its dependency is optional.
+   */
+  readonly activationServices?: readonly ServiceName[];
   readonly signal?: AbortSignal;
   readonly executeReadinessAttempt?: (
     serviceName: ServiceName,
@@ -243,7 +254,8 @@ export interface ApplyOptions {
   ) => Effect.Effect<ProcessResult, ProviderError>;
   /**
    * Continue a green `service_healthy` edge before actually starting or replacing its consumer.
-   * Never called for kept consumers, non-green gates, or dependencies outside this apply.
+   * Never called for kept consumers, non-green gates, or dependencies outside this apply
+   * unless the dependency is in activationServices.
    * Await it under the caller's apply context. A returned rejection blocks only a required edge;
    * it does not mean the probe failed and does not describe the resulting state of either container.
    */
@@ -268,7 +280,8 @@ export interface ApplyResult {
   /**
    * What apply did to each executed service's container. Providers that cannot report a
    * container-level outcome omit it, and consumers then announce nothing and add no
-   * `container` field rather than guessing.
+   * `container` field rather than guessing. Providers that leave generated jobs idle must
+   * report outcomes, omitting idle jobs so later consumers can request them again.
    */
   readonly services?: Readonly<Record<string, ServiceContainerChange>>;
 }

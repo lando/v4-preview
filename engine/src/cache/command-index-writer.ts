@@ -5,6 +5,7 @@ import { hasSkippedUnsatisfiedVersionConstraint } from "@lando/landofile/version
 import { CacheError, type LandofileFormConflictError } from "@lando/sdk/errors";
 import type { LandofileShape } from "@lando/sdk/schema";
 import { DateTime, Effect } from "effect";
+import { DEFAULT_APP_NAME } from "../planner/naming.ts";
 import { CORE_VERSION } from "../version.ts";
 import { writeFileAtomicViaRename } from "./atomic.ts";
 import {
@@ -14,32 +15,32 @@ import {
   commandEnvironmentHash,
   decodeAppCommandIndex,
   deriveAppCommandEntriesFingerprint,
-  deriveAppCommandToolingFingerprint,
   encodeAppCommandIndex,
 } from "./command-index.ts";
+import { deriveAppCommandToolingFingerprint } from "./command-index-derive.ts";
+import {
+  commandIndexCacheError,
+  localIncludePathsForLandofile,
+  resolveAppCommandCacheSource,
+} from "./command-index-observations.ts";
 import {
   type CommandIndexScopeOptions,
   type ResolvedCommandIndexScope,
   resolveCommandIndexScope,
 } from "./command-index-scope.ts";
-import {
-  type AppCommandCacheSource,
-  isMissingFile,
-  localIncludePathsForLandofile,
-  resolveAppCommandCacheSource,
-  sourceContentHash,
-} from "./command-index-source.ts";
-import { type CommandScriptFingerprint, commandScriptFingerprints } from "./command-script-freshness.ts";
+import { type AppCommandCacheSource, isMissingFile, sourceContentHash } from "./command-index-source.ts";
+import { commandScriptFingerprints } from "./command-script-freshness.ts";
+import type { CommandScriptFingerprint } from "./command-script-observations.ts";
 import { appCommandCachePath, appToolingCompilationCachePath } from "./paths.ts";
 import type { ProjectFileFingerprint } from "./project-file-fingerprint.ts";
 
+export { readRecordedDataName } from "./command-index-observations.ts";
 export {
   type AppCommandCacheReadResult,
   type ReadAppCommandCacheOptions,
   readAppCommandCacheForCwdDetailed,
   readFreshAppCommandCacheForCwd,
 } from "./command-index-reader.ts";
-export { readDataIdentityFingerprint } from "./command-index-source.ts";
 /**
  * Drop app tooling-compilation caches under `<userCacheRoot>/apps/tooling-*`.
  * Plugin-set changes (install/link/unlink/remove/trust) call this so the next
@@ -65,10 +66,12 @@ export const invalidateAppToolingCaches = (options: {
   }).pipe(Effect.ignore);
 
 export interface WriteAppCommandCacheOptions extends CommandIndexScopeOptions {
-  readonly dataIdentityFingerprint?: string;
+  readonly recordedDataName?: string | null;
   readonly landofile: LandofileShape;
   readonly provenance?: LandofileProvenance | undefined;
   readonly entries: ReadonlyArray<CommandIndexEntry>;
+  /** Plan service names when entries were compiled against the plan rather than only the Landofile. */
+  readonly services?: readonly string[];
   readonly cwd?: string;
   readonly now?: () => number;
   readonly sourceScripts?: readonly CommandScriptFingerprint[];
@@ -82,6 +85,9 @@ type ReadAppCommandCacheTaskOptions = WriteAppCommandCacheOptions &
     readonly source?: AppCommandCacheSource;
   };
 
+const serviceNamesFor = (options: WriteAppCommandCacheOptions): readonly string[] =>
+  [...(options.services ?? Object.keys(options.landofile.services ?? {}))].sort();
+
 const readAppCommandCacheTask = async (
   options: ReadAppCommandCacheTaskOptions,
 ): Promise<AppCommandIndexPayload | null> => {
@@ -89,12 +95,13 @@ const readAppCommandCacheTask = async (
   if (source === undefined) return null;
   const { filePath, stats } = source;
   const cacheRoot = options.cacheRoot;
-  const appName = options.landofile.name ?? "unnamed";
+  const appName = options.landofile.name ?? DEFAULT_APP_NAME;
   const cachePath = appCommandCachePath(cacheRoot, appName, dirname(filePath));
   try {
     const payload = decodeAppCommandIndex(new Uint8Array(await readFile(cachePath)));
     if (payload === null) return null;
     if (payload.landoVersion !== CORE_VERSION) return null;
+    if (JSON.stringify(payload.services) !== JSON.stringify(serviceNamesFor(options))) return null;
     if (payload.sourceEnvironment.hash !== commandEnvironmentHash(payload.sourceEnvironment, options.env))
       return null;
     if (payload.sourceFile !== filePath) return null;
@@ -112,6 +119,7 @@ const readAppCommandCacheTask = async (
       payload.sourceContentHash !==
       (await sourceContentHash(
         source,
+        appName,
         sourceLocalIncludePaths,
         (options.provenance?.localIncludePaths ?? []).length > 0,
       ))
@@ -147,7 +155,7 @@ const writeAppCommandCacheTask = async (
 ): Promise<string | undefined> => {
   const { filePath, stats } = source;
   const cacheRoot = options.cacheRoot;
-  const appName = options.landofile.name ?? "unnamed";
+  const appName = options.landofile.name ?? DEFAULT_APP_NAME;
   const appRoot = dirname(filePath);
   const cachePath = appCommandCachePath(cacheRoot, appName, appRoot);
   const toolingCompilationCachePath = appToolingCompilationCachePath(cacheRoot, appRoot);
@@ -167,6 +175,7 @@ const writeAppCommandCacheTask = async (
   const sourceScripts = options.sourceScripts ?? (await commandScriptFingerprints(appRoot));
   const contentHash = await sourceContentHash(
     source,
+    appName,
     sourceLocalIncludePaths,
     (options.provenance?.localIncludePaths ?? []).length > 0,
   );
@@ -177,30 +186,11 @@ const writeAppCommandCacheTask = async (
     entriesFingerprint,
     source,
   });
-  if (cached !== null) {
-    const payload: AppCommandIndexPayload = {
-      ...cached,
-      sourceEnvironment,
-      sourceFile: filePath,
-      sourceContentHash: contentHash,
-      sourceLocalIncludePaths,
-      sourceReferencedFiles,
-      sourceProjectFiles,
-      sourceScripts,
-      sourceMtimeMs: stats.mtimeMs,
-      sourceSize: stats.size,
-      versionConstraints,
-      toolingFingerprint,
-      entriesFingerprint,
-      ...(aliasPolicy === undefined ? {} : { aliasPolicy }),
-    };
-    await writeFileAtomicViaRename(toolingCompilationCachePath, encodeAppCommandIndex(payload));
-    return cachePath;
-  }
   const payload: AppCommandIndexPayload = {
     schemaVersion: Number(COMMAND_INDEX_SCHEMA_VERSION),
     landoVersion: CORE_VERSION,
     appName,
+    services: serviceNamesFor(options),
     sourceFile: filePath,
     sourceEnvironment,
     sourceContentHash: contentHash,
@@ -214,11 +204,12 @@ const writeAppCommandCacheTask = async (
     toolingFingerprint,
     entriesFingerprint,
     ...(aliasPolicy === undefined ? {} : { aliasPolicy }),
-    generatedAtMs: options.now === undefined ? DateTime.toEpochMillis(DateTime.nowUnsafe()) : options.now(),
-    entries: options.entries,
+    generatedAtMs: cached?.generatedAtMs ?? options.now?.() ?? DateTime.toEpochMillis(DateTime.nowUnsafe()),
+    entries: cached?.entries ?? options.entries,
   };
-  await writeFileAtomicViaRename(cachePath, encodeAppCommandIndex(payload));
-  await writeFileAtomicViaRename(toolingCompilationCachePath, encodeAppCommandIndex(payload));
+  const bytes = encodeAppCommandIndex(payload);
+  if (cached === null) await writeFileAtomicViaRename(cachePath, bytes);
+  await writeFileAtomicViaRename(toolingCompilationCachePath, bytes);
   return cachePath;
 };
 
@@ -256,19 +247,20 @@ export const writeAppCommandCacheStrict = (
               try: () =>
                 writeAppCommandCacheTask(
                   scoped,
-                  options.dataIdentityFingerprint === undefined
+                  options.recordedDataName === undefined
                     ? source
-                    : { ...source, dataIdentityFingerprint: options.dataIdentityFingerprint },
+                    : { ...source, recordedDataName: options.recordedDataName },
                 ),
               catch: (cause) =>
-                cause instanceof CacheError
-                  ? cause
-                  : new CacheError({
-                      message: "Failed to write app-command cache.",
-                      key: "app-command",
-                      cause,
-                      remediation: "Delete the Lando cache entry `app-command` and re-run the command.",
-                    }),
+                commandIndexCacheError(
+                  cause,
+                  new CacheError({
+                    message: "Failed to write app-command cache.",
+                    key: "app-command",
+                    cause,
+                    remediation: "Delete the Lando cache entry `app-command` and re-run the command.",
+                  }),
+                ),
             }),
       ),
     ),

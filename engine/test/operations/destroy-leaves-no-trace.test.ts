@@ -250,7 +250,14 @@ describe("records a destroy keeps", () => {
 
     await Effect.runPromise(destroyApp({ yes: true, volumes: true }, f.target).pipe(Effect.provide(f.layer)));
 
-    expect(await exists(f.records)).toEqual(["commands", "history", "log", "managedFiles", "plan"]);
+    expect(await exists(f.records)).toEqual([
+      "commands",
+      "history",
+      "log",
+      "managedFiles",
+      "plan",
+      "pluginInputs",
+    ]);
   });
 
   test("the include root record stays for meta:sources:gc, which checks for running commands first", async () => {
@@ -306,7 +313,13 @@ describe("records a destroy keeps", () => {
     );
 
     expect(reads).toBeGreaterThan(1);
-    expect(await exists(keptWithFolder(f.paths, f.app))).toEqual(["history", "log", "managedFiles", "plan"]);
+    expect(await exists(keptWithFolder(f.paths, f.app))).toEqual([
+      "history",
+      "log",
+      "managedFiles",
+      "plan",
+      "pluginInputs",
+    ]);
   });
 
   test("a provider-scoped destroy of a missing folder keeps what another provider may use", async () => {

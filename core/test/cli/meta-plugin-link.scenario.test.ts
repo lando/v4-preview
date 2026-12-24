@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { lstat, mkdir, mkdtemp, readFile, readlink, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { layer as processRunnerLayer } from "@lando/engine/services/process-runner";
 import { acquireColdConfig } from "@lando/paths";
 import { ConfigService } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
@@ -60,10 +61,18 @@ const makePluginRoot = async (name: string, dir = name.split("/").pop() ?? "plug
 const readJson = async <T>(path: string): Promise<T> => JSON.parse(await readFile(path, "utf8")) as T;
 
 const runPluginLink = (options: PluginLinkOptions) =>
-  Effect.runPromise(pluginLink(options).pipe(Effect.provide(fakeConfigService(userDataRoot))));
+  Effect.runPromise(
+    pluginLink(options).pipe(
+      Effect.provide(Layer.merge(fakeConfigService(userDataRoot), processRunnerLayer)),
+    ),
+  );
 
 const runPluginLinkExit = (options: PluginLinkOptions) =>
-  Effect.runPromiseExit(pluginLink(options).pipe(Effect.provide(fakeConfigService(userDataRoot))));
+  Effect.runPromiseExit(
+    pluginLink(options).pipe(
+      Effect.provide(Layer.merge(fakeConfigService(userDataRoot), processRunnerLayer)),
+    ),
+  );
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "lando-plugin-link-"));
@@ -89,7 +98,7 @@ describe("meta:plugin:link command", () => {
     });
     const result = await Effect.runPromise(
       pluginLink({ cwd: pluginRoot }).pipe(
-        Effect.provide(fakeConfigService(userDataRoot)),
+        Effect.provide(Layer.merge(fakeConfigService(userDataRoot), processRunnerLayer)),
         Effect.provideService(CliInvocation, {
           ...invocation,
           env: { ...invocation.env, LANDO_USER_CACHE_ROOT: cacheRoot },

@@ -131,3 +131,7 @@ https://host/@user
 git@github.com:org/repo
 https://host:8443?next=someone@example.test
 https://host:8443#@user
+# Landofile credential references
+{"DB_PASSWORD":"{{ services.database.creds.password }}{{ env.FALLBACK }}"}
+DB_PASSWORD="{{-env.DB_PASSWORD-}}"
+the token: '' and it's fine

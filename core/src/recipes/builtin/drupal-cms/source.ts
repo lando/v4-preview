@@ -1,13 +1,7 @@
 import type { RecipeSource } from "@lando/sdk/schema";
 import { drupalDatabaseUrl, drupalSiteTestingVariants } from "../drupal-testing.ts";
-import { siteDr, siteDrush, siteQualityTooling } from "../drupal-tooling.ts";
-import {
-  composerTool,
-  drupalCronVariant,
-  drupalSiteOptions,
-  drupalWebVariants,
-  phpAppserver,
-} from "../source-php.ts";
+import { drupalComposer, siteDr, siteDrush, siteQualityTooling } from "../drupal-tooling.ts";
+import { drupalCronVariant, drupalSiteOptions, drupalWebVariants, phpAppserver } from "../source-php.ts";
 import { DRUPAL_CMS_GIT_ARTIFACT, drupalCmsInstallCommand } from "./commands.ts";
 
 export const source = {
@@ -35,7 +29,7 @@ export const source = {
     tooling: {
       drush: siteDrush,
       dr: siteDr,
-      composer: composerTool,
+      composer: drupalComposer,
       ...siteQualityTooling,
       "drupal-cms-install": {
         service: "appserver",

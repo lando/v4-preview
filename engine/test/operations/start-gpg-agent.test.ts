@@ -195,11 +195,11 @@ for (const exitCode of [0, 1]) {
       {
         exec: initialize,
         startSession: () => Effect.succeed({ session, keyringDir: "/relay/keyring" }),
-        use: (_, prepareGpgHome) =>
+        use: (applied, prepareGpgHome) =>
           Effect.sync(() => {
             calls.push("apply");
           }).pipe(
-            Effect.andThen(prepareGpgHome),
+            Effect.andThen(prepareGpgHome(applied)),
             Effect.tap(() => Effect.sync(() => calls.push("routes"))),
           ),
       },

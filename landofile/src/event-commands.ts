@@ -81,6 +81,7 @@ export const EVENT_COMMAND_APPROVAL: Readonly<Record<string, CommandApproval>> =
   "apps:scratch:start": { flags: ["trust"] },
   "apps:scratch:stop": "never",
   "meta:bun": "always",
+  "meta:completion": "never",
   "meta:config": { except: ["view", "get", "validate", "describe"] },
   "meta:doctor": { flags: ["fix"] },
   "meta:global:config": { except: ["view", "get", "validate", "describe"] },

@@ -281,7 +281,12 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
           outcome: "already-matched",
           changedMembers: [],
         };
-        return { preview, apply: Effect.succeed(preview), volume: observed.physical };
+        return {
+          preview,
+          apply: Effect.succeed(preview),
+          volume: observed.physical,
+          containerId: observed.containerId,
+        };
       }
     }
   }
@@ -486,5 +491,5 @@ export const prepareReconciliation = Effect.fn("DatabaseConvergence.prepare")(fu
       ),
     );
   });
-  return { preview, apply, volume: observed.physical };
+  return { preview, apply, volume: observed.physical, containerId: observed.containerId };
 });

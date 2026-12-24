@@ -40,7 +40,16 @@ import { applyScratchStartup } from "../../src/scratch-app/startup.ts";
 import { makeTestStateStore, recordInterruptedPublication } from "../../src/testing/state-store.ts";
 import { databaseRuntime } from "./data-version-support.ts";
 import { plan as basePlan, makeHarness, web } from "./start-progress-topology-support.ts";
-import { queueStore, fixture as resetFixture, resetProvider, volume } from "./storage-reset-app-support.ts";
+import {
+  db,
+  prerequisite,
+  queue,
+  queueStore,
+  fixture as resetFixture,
+  desired as resetPlan,
+  resetProvider,
+  volume,
+} from "./storage-reset-app-support.ts";
 
 const store: DataStorePlan = { name: "shared-data", scope: "app", kind: "data" };
 const key = `coord:${store.name}`;
@@ -599,3 +608,51 @@ test.each([true, false])(
     expect(error.message.includes("are still stopped")).toBe(running);
   },
 );
+
+test("a storage reset stops a worker that starts after the source build to finish a restore", async () => {
+  const stateStore = makeTestStateStore();
+  const provider = resetProvider();
+  const worker = ServiceName.make("worker");
+  const database = resetPlan.services[db];
+  if (database === undefined) throw new Error("expected db");
+  const wanted = makeAppPlanFixture({
+    ...resetPlan,
+    primaryService: resetPlan.primaryService,
+    services: {
+      ...resetPlan.services,
+      [db]: makeServicePlanFixture({
+        ...database,
+        extensions: {
+          "@lando/core/service-features": { buildSteps: [{ phase: "app", command: "install" }] },
+        },
+      }),
+      [worker]: makeServicePlanFixture({
+        ...prerequisite,
+        name: worker,
+        provenance: { derivedFrom: "db" },
+      }),
+    },
+  });
+  const app = resetFixture({
+    wanted,
+    provider,
+    harness: {
+      stateStore,
+      providerOverrides: {
+        capabilities: { ...TestRuntimeProvider.capabilities, artifactPull: true },
+        pullArtifact: ({ ref }) =>
+          Effect.succeed({ ref, providerId: wanted.provider, digest: ref.slice(ref.indexOf("@") + 1) }),
+        run: () =>
+          Effect.succeed({ exitCode: 0, stdout: "lando-volume-reconcile:finished-swap\n", stderr: "" }),
+      },
+    },
+  });
+  await app.seed();
+  const { coordinationKey, nativeName } = await Effect.runPromise(provider.locateVolume(volume(queueStore)));
+  await Effect.runPromise(
+    recordInterruptedPublication(stateStore.service, { key: coordinationKey, nativeName }),
+  );
+  await app.reset({ services: [db, worker], scope: { kind: "service" } });
+  expect(await Effect.runPromise(readVolumePublication(stateStore.service, coordinationKey))).toBeNull();
+  for (const name of [db, queue, worker]) expect((await app.inspect(name)).status).toBe("running");
+});

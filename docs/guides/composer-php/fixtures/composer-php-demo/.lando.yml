@@ -2,11 +2,3 @@ name: composer-php-demo
 services:
   appserver:
     type: php:8.3
-tooling:
-  composer:
-    service: appserver
-    cmd:
-      - sh
-      - -c
-      - composer "$@"
-      - composer

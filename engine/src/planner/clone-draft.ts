@@ -269,6 +269,7 @@ export const clonePlannedDraft = (
     draft: { replace: cloneClassifiedFields(parentDraft, draftRules) },
     logSources: { replace: [] },
     plannedPort: "drop",
+    keyValueEndpoint: "drop",
     dotenv: "drop",
     routes: { replace: undefined },
     extensions: {

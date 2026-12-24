@@ -15,6 +15,7 @@ import type {
 import { bunShellFrontMatterCoordinates, inspectBunShellScriptFrontMatter } from "./bun-sh-frontmatter.ts";
 import { canonicalIdFromRelativePath } from "./bun-sh-identity.ts";
 import { normalizeBunShellScript } from "./bun-sh-metadata.ts";
+import { decodeBunShellScript } from "./bun-sh-source.ts";
 import { mountedFileBytes } from "./candidate-root.ts";
 import { knownCoordinates } from "./source-coordinates.ts";
 
@@ -160,11 +161,13 @@ export const scriptServiceProblem = (
   };
 };
 
-export const readScriptContent = (path: string) =>
+export const readScriptFile = (path: string) =>
   Effect.tryPromise({
     try: async () => {
       const mounted = mountedFileBytes(path);
-      return mounted === undefined ? await readFile(path, "utf-8") : new TextDecoder().decode(mounted);
+      if (mounted !== undefined) return { bytes: mounted, content: new TextDecoder().decode(mounted) };
+      const bytes = await readFile(path);
+      return { bytes, content: decodeBunShellScript(bytes) };
     },
     catch: (cause) =>
       new BunShellScriptFrontMatterError({
@@ -182,7 +185,7 @@ export const parseScriptFile = Effect.fnUntraced(function* (
   const inspected = yield* inspectScriptContent(
     scriptPath,
     relativePath,
-    yield* readScriptContent(scriptPath),
+    (yield* readScriptFile(scriptPath)).content,
   );
   const first = inspected.problems[0];
   if (first !== undefined) return yield* Effect.fail(first.error);

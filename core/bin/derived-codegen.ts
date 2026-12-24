@@ -5,6 +5,7 @@ export const DERIVED_CODEGEN_SENTINELS = [
   "core/src/plugins/generated/bundled.ts",
   "core/src/cli/generated/setup-plugin-flags.ts",
   "core/src/cli/generated/compiled-decoders.mjs",
+  "core/src/cli/generated/config-key-candidates.ts",
   "scaffold/src/generated/bundled-recipes.ts",
   "scaffold/src/generated/catalog.ts",
   "mcp/src/generated/mcp-allowlist.ts",

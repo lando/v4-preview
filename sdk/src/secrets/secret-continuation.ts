@@ -6,8 +6,7 @@
  * of that stream are still inside it. This module carries the constant-size
  * state needed to recognize the end of the value and what replaces it:
  *
- * - a quoted value keeps its opener quote, whether the opener was escaped
- *   (closes at the next quote), the backslash parity carried across a line
+ * - a quoted value keeps its opener quote and escape depth, the backslashes carried across a fragment
  *   boundary, and which suffix rule ends an `=` or signed-query shell word;
  * - a `Bearer` introducer has no value of its own, so its token arrives on a
  *   later line after arbitrary whitespace. The first run of token characters is
@@ -24,12 +23,16 @@ import {
   countBackslashes,
   isAssignmentStop,
   isBlank,
+  isEncodedInnerQuote,
   isQueryStop,
   isSpaceCode,
+  runsIntoSecret,
+  singleQuotedEnd,
 } from "./secret-lexeme.ts";
 
 const BACKSLASH = 92;
 const QUOTE_DOUBLE = 34;
+const QUOTE_SINGLE = 39;
 const QUESTION = 63;
 const AMPERSAND = 38;
 
@@ -40,11 +43,10 @@ export interface QuotedContinuation {
   readonly kind: "quoted";
   /** The value's opener quote. */
   readonly quote: string;
-  /** True when the opener was a backslash run, so the next quote closes it. */
-  readonly escaped: boolean;
+  readonly escapeRun: number;
   /** The suffix rule to skip after the closer (`none` for the colon forms). */
   readonly suffix: ContinuationSuffix;
-  /** Trailing backslash parity carried across a line boundary (0 or 1). */
+  /** Trailing backslashes carried across a contiguous fragment boundary. */
   readonly backslashes: number;
 }
 
@@ -72,19 +74,23 @@ export type SecretContinuation = QuotedContinuation | BearerContinuation | YamlB
 export const startSecretContinuation = (
   text: string,
   construct: OpenSecretConstruct,
+  boundary: ContinuationBoundary = "line",
 ): SecretContinuation | undefined => {
   if (construct.yamlBlockIndent !== undefined)
     return { kind: "yaml-block", keyIndent: construct.yamlBlockIndent, lineIndent: 0 };
   if (construct.quote === undefined)
     return isBearerWord(text, construct.start) ? { kind: "bearer" } : undefined;
-  const backslashes = countBackslashes(text, construct.valueStart);
+  const escapeRun = countBackslashes(text, construct.valueStart);
   const mark = text.charCodeAt(construct.start);
   const suffix: ContinuationSuffix = construct.keepsValueQuoting
     ? "none"
     : mark === QUESTION || mark === AMPERSAND
       ? "query"
       : "assignment";
-  return { kind: "quoted", quote: construct.quote, escaped: backslashes > 0, suffix, backslashes: 0 };
+  let backslashes = 0;
+  if (boundary === "fragment")
+    while (text.charCodeAt(text.length - 1 - backslashes) === BACKSLASH) backslashes += 1;
+  return { kind: "quoted", quote: construct.quote, escapeRun, suffix, backslashes };
 };
 
 /**
@@ -180,33 +186,30 @@ export const continueSecretValue = (
   if (state.kind === "yaml-block") return continueYamlBlock(state, content, boundary);
   const quote = state.quote.charCodeAt(0);
   let backslashes = state.backslashes;
+  const isStop =
+    state.suffix === "none" ? undefined : state.suffix === "query" ? isQueryStop : isAssignmentStop;
+  let innerQuote = -1;
   let closer = -1;
   for (let index = 0; index < content.length; index += 1) {
     const code = content.charCodeAt(index);
-    if (state.escaped) {
-      if (code === quote) {
-        closer = index + 1;
-        break;
-      }
-      continue;
-    }
-    if (code === quote && (quote !== QUOTE_DOUBLE || backslashes % 2 === 0)) {
-      closer = index + 1;
+    if (code === QUOTE_DOUBLE && quote === code && isEncodedInnerQuote(state.escapeRun, backslashes)) {
+      if (innerQuote === -1) innerQuote = index;
+    } else if (code === quote && (quote !== QUOTE_DOUBLE || state.escapeRun > 0 || backslashes % 2 === 0)) {
+      closer =
+        quote === QUOTE_SINGLE && state.escapeRun === 0 ? singleQuotedEnd(content, index, isStop) : index + 1;
+      if (innerQuote !== -1 && isStop && runsIntoSecret(content, closer, isStop)) closer = innerQuote + 1;
       break;
     }
     backslashes = code === BACKSLASH ? backslashes + 1 : 0;
   }
   if (closer < 0)
     return {
-      state: { ...state, backslashes: boundary === "line" ? 0 : backslashes % 2 },
+      state: { ...state, backslashes: boundary === "line" ? 0 : backslashes },
       closedAt: -1,
       replacement: "",
       prose: false,
     };
   let end = closer;
-  if (state.suffix !== "none") {
-    const isStop = state.suffix === "query" ? isQueryStop : isAssignmentStop;
-    while (end < content.length && !isStop(content.charCodeAt(end))) end += 1;
-  }
+  if (isStop) while (end < content.length && !isStop(content.charCodeAt(end))) end += 1;
   return { state: { ...state, backslashes: 0 }, closedAt: end, replacement: "", prose: false };
 };

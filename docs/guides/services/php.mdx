@@ -359,7 +359,7 @@ Apache's `Listen <port>` or PHP-FPM's `listen = <port>` with the planned port.
     </Step>
     <Step name="plan-with-default-home">
       <Run command="lando app:cache:refresh --format=json" />
-      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true,\"result\":\\s*\\{\"app\":\\s*\"php-nonroot\",\"commandsCompiled\":\\s*0" } }} />
+      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true,\"result\":\\s*\\{\"app\":\\s*\"php-nonroot\",\"commandsCompiled\":\\s*1" } }} />
     </Step>
     <Step name="cleanup"><Cleanup /></Step>
   </Scenario>
@@ -391,11 +391,15 @@ See [Read service logs](../cli/service-logs.mdx#select-a-php-console-alias).
 
 The webroot doesn't move the working directory, which defaults to the app mount (`/app` unless you set `appMount`). If a webroot below the app mount doesn't exist yet, Lando creates it before the service starts, owned by you.
 
-`framework: wordpress` installs pinned, checksum-verified WP-CLI on stock PHP images (Lando downloads it on your host, the [same way as Composer](../tooling/php-composer-workflows.mdx#where-composer-comes-from)), and sets `WP_CLI_ALLOW_ROOT=1` for tooling. It also sets `PAGER=cat`, so `lando wp help` prints straight to your terminal. When Apache serves the site, Lando also tells WP-CLI that `mod_rewrite` is available, so `lando wp rewrite structure '/%postname%/' --hard` writes `.htaccess`. That setting is in a WP-CLI global config file that `WP_CLI_CONFIG_PATH` points to. Your project's `wp-cli.yml` adds to it, and you can set `WP_CLI_CONFIG_PATH` under `environment:` to use a global config of your own. The preset writes no PHP settings of its own: the 512M memory limit comes from [Lando's PHP baseline](./php-customization.mdx#see-the-php-baseline), which every stock PHP service gets. PHP accepts only `framework: wordpress` or `framework: none` (or omit `framework:`); other names such as `drupal` or `laravel` fail planning because PHP recipes configure webroot, `allowOverride`, extensions, and tooling directly. Omit `webroot:` or use `.` to serve the app root at `/app`. To serve a framework public directory, set `webroot: public`, or put nginx in front with `via: fpm`. Relative paths resolve against `/app`; `LANDO_WEBROOT` inside the container is always the resolved absolute path. An absolute value such as `webroot: /srv/site` is allowed when you need a very specific container path outside the usual app layout. To change PHP settings, set them under `ini:`. See [Change PHP settings](./php-settings.mdx). For a whole `php.ini` file of your own, use a read-only mount or a Compose `configs:` grant. See [Customize PHP](./php-customization.mdx#mount-a-custom-phpini) for both forms.
+`framework: wordpress` installs pinned, checksum-verified WP-CLI on stock PHP images (Lando downloads it on your host, the [same way as Composer](../tooling/php-composer-workflows.mdx#where-composer-comes-from)), and sets `WP_CLI_ALLOW_ROOT=1` for tooling. It also sets `PAGER=cat`, so `lando wp help` prints straight to your terminal. When Apache serves the site, Lando also tells WP-CLI that `mod_rewrite` is available, so `lando wp rewrite structure '/%postname%/' --hard` writes `.htaccess`. That setting is in a WP-CLI global config file that `WP_CLI_CONFIG_PATH` points to. Your project's `wp-cli.yml` adds to it, and you can set `WP_CLI_CONFIG_PATH` under `environment:` to use a global config of your own. The preset writes no PHP settings of its own: the 512M memory limit comes from [Lando's PHP baseline](./php-customization.mdx#see-the-php-baseline), which every stock PHP service gets.
+
+`framework: symfony` makes the Apache that Lando runs send any path that isn't a file to `index.php`, over HTTP and HTTPS. Symfony routes then work without an `.htaccess`. It doesn't change the webroot, so set `webroot: public` too. It has no effect with `via: fpm`, `via: cli`, or your own `command:`.
+
+PHP accepts only `framework: wordpress`, `framework: symfony`, or `framework: none` (or omit `framework:`); other names such as `drupal` or `laravel` fail planning because PHP recipes configure webroot, `allowOverride`, extensions, and tooling directly. Omit `webroot:` or use `.` to serve the app root at `/app`. To serve a framework public directory, set `webroot: public`, or put nginx in front with `via: fpm`. Relative paths resolve against `/app`; `LANDO_WEBROOT` inside the container is always the resolved absolute path. An absolute value such as `webroot: /srv/site` is allowed when you need a very specific container path outside the usual app layout. To change PHP settings, set them under `ini:`. See [Change PHP settings](./php-settings.mdx). For a whole `php.ini` file of your own, use a read-only mount or a Compose `configs:` grant. See [Customize PHP](./php-customization.mdx#mount-a-custom-phpini) for both forms.
 
 ## Run Composer
 
-Declare a Composer tooling alias targeting your PHP service before running this command. PHP recipes normally include it; a hand-written service needs its own tooling entry:
+A PHP service provides `lando composer` whenever Lando installs Composer in it, so a hand-written service needs no tooling entry:
 
 ```sh
 lando composer install
@@ -404,7 +408,7 @@ lando composer install
 Stock PHP services install a checksum-pinned Composer 2 release (`2.10.2`).
 Set `composer:` on the service to pick a different pinned version, skip the install entirely, or use the object form to also bake global Composer packages into the image. See [PHP Composer workflows](../tooling/php-composer-workflows.mdx).
 
-A `php` alias runs the CLI inside the service:
+A `php` tooling task that you declare runs the CLI inside the service:
 
 ```sh
 lando php -v

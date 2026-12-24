@@ -13,4 +13,4 @@ tooling:
     service: db
     cmd: 'pg_isready -d "$DATABASE_URL"'
     env:
-      DATABASE_URL: "postgresql://lando:{{ url.encodeComponent(services.db.creds.password) }}@db:5432/secret-database-command"
+      DATABASE_URL: "{{ services.db.connectionUrl }}"

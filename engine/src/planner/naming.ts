@@ -4,6 +4,9 @@ export { normalizeAppSlug } from "@lando/sdk/schema";
 
 export const DEFAULT_PROXY_DOMAIN = "lndo.site";
 
+/** What planning, and so the data claim, calls an app whose Landofile has no `name`. */
+export const DEFAULT_APP_NAME = "app";
+
 export const shortHash = (input: string): string => sha256Hex(input).slice(0, 8);
 
 export const kebab = (raw: string): string => {

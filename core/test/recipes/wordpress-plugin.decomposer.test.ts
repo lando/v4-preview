@@ -110,7 +110,6 @@ describe("wordpress-plugin decomposition", () => {
     );
     expect(machine).toEqual({
       wp: { service: "appserver", cmds: ["wp"], wrapper: true, dir: pluginDir },
-      composer: { service: "appserver", cmds: ["composer"], wrapper: true },
       "wordpress-plugin-sync": {
         service: "appserver",
         arguments: false,

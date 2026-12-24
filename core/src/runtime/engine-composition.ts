@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { resolveContainerHelper } from "@lando/container-runtime/container-helper/assets";
 import { resolveUserCacheRoot, resolveUserIncludesDir } from "@lando/engine/cache/paths";
 import { type EngineCompositionInputs, installEngineCompositionIfAbsent } from "@lando/engine/composition";
@@ -74,7 +75,7 @@ export const baseEngineCompositionInputs: EngineCompositionInputs = {
   hostProxyWorkerEntry: () => ({
     execPath: process.execPath,
     entryPath: process.argv[1],
-    bunSourceEntryPath: new URL("../../bin/lando.ts", import.meta.url).pathname,
+    bunSourceEntryPath: resolve(import.meta.dir, "../../bin/lando.ts"),
   }),
   resolveContainerHelper,
 };

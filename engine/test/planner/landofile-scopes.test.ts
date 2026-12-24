@@ -144,6 +144,10 @@ test("reconstructs trusted scope only from persisted connection facts including 
     scheme: { _tag: "RouteText", parts: [{ service: "db", member: "scheme", encoding: "raw" }] },
     creds: { user: "lando", database: "app", password: { _tag: "SecretRef", reference: "DB" } },
     port: 5544,
+    connectionUrl: {
+      _tag: "BoundText",
+      parts: ["postgresql://lando:", { reference: "DB", encoding: "uri-component" }, "@db:5544/app"],
+    },
   });
 });
 

@@ -117,7 +117,7 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
         }
       }
       const completes = new Set(
-        Object.values(plan.services).flatMap((service) =>
+        Object.values((options.completionPlan ?? plan).services).flatMap((service) =>
           service.dependsOn
             .filter((edge) => edge.condition === "service_completed_successfully")
             .map((edge) => edge.service),
@@ -139,9 +139,63 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
         if (options.signal?.aborted) return yield* Effect.interrupt;
         const target = { app: plan.id, service: service.name };
         const current = containers.get(key(target));
-        if (current?.status !== "running" && options.continueHealthyDependency !== undefined) {
+        if (current?.status !== "running") {
           for (const edge of service.dependsOn) {
-            if (edge.condition !== "service_healthy") continue;
+            if (
+              plan.services[edge.service] === undefined &&
+              options.activationServices?.includes(edge.service)
+            ) {
+              const dependency = options.completionPlan?.services[edge.service];
+              const earlier = containers.get(key({ app: plan.id, service: edge.service }));
+              const parked = earlier !== undefined && parkedContainers.has(earlier.containerId);
+              let passed = false;
+              if (parked) passed = service.parked === true;
+              else if (dependency !== undefined) {
+                switch (edge.condition) {
+                  case "service_started":
+                    passed = true;
+                    break;
+                  case "service_completed_successfully":
+                    if (earlier?.status === "running") yield* Effect.never;
+                    passed = earlier?.status === "exited" && "exitCode" in earlier && earlier.exitCode === 0;
+                    break;
+                  case "service_healthy": {
+                    const probe = effectiveReadiness(dependency);
+                    if (
+                      earlier?.status === "running" &&
+                      !green.has(edge.service) &&
+                      probe &&
+                      probe.kind !== "none" &&
+                      options.executeReadinessAttempt
+                    ) {
+                      const attempt = yield* options.executeReadinessAttempt(edge.service, probe);
+                      if (attempt.exitCode === 0) green.set(edge.service, earlier.containerId);
+                    }
+                    passed = green.has(edge.service);
+                    break;
+                  }
+                }
+              }
+              if (!passed && edge.required) {
+                const evidence = {
+                  service: edge.service,
+                  gate: `${edge.service}:${edge.condition.replace(/^service_|_successfully$/gu, "")}`,
+                };
+                return yield* new ServiceStartError({
+                  providerId: TEST_PROVIDER_ID,
+                  service: service.name,
+                  operation: "apply",
+                  message: `Dependency ${edge.service} did not satisfy ${edge.condition}.`,
+                  remediation: "Check the dependency and retry the start.",
+                  ...(earlier === undefined
+                    ? { details: { dependencyUnavailable: { ...evidence, reason: "missing" } } }
+                    : earlier.status === "exited"
+                      ? { details: { dependencyExit: { ...evidence, status: "exited" } } }
+                      : {}),
+                });
+              }
+            }
+            if (edge.condition !== "service_healthy" || !options.continueHealthyDependency) continue;
             const containerId = green.get(edge.service);
             if (containerId === undefined) continue;
             const failure = yield* options.continueHealthyDependency({
@@ -154,6 +208,14 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
             if (failure !== undefined && edge.required) return yield* failure;
           }
         }
+        if (service.artifact?.kind === "ref" && service.artifact.ref.includes(".invalid/"))
+          return yield* new ServiceStartError({
+            providerId: TEST_PROVIDER_ID,
+            service: service.name,
+            operation: "apply",
+            message: `Image ${service.artifact.ref} could not be pulled.`,
+            remediation: "Correct the image and retry the start.",
+          });
         const now = yield* Clock.currentTimeMillis;
         const parked = service.parked === true;
         // Switching between parked and normal recreates the container, as bring-up does.
