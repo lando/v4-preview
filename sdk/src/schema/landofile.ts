@@ -1247,7 +1247,8 @@ export const ComposeSecretConfig = Schema.Struct({
     description: "Host environment variable supplying the secret contents, read when a container starts.",
   }),
   external: Schema.optionalKey(Schema.Boolean).annotateKey({
-    description: "Use an existing runtime secret instead of creating it from a file or environment variable.",
+    description:
+      "Compose's marker for a secret the container engine already holds. Lando does not read those and refuses true; set content, file, or environment instead.",
   }),
   name: Schema.optionalKey(Schema.String).annotateKey({
     description: "Runtime secret name, independent of the key services use to reference it.",
@@ -1298,7 +1299,8 @@ const ComposeConfigConfig = Schema.Struct({
       "Text of the config, at most 64 KiB, instead of a host file; {{ ... }} expressions work, and secret references are refused.",
   }),
   external: Schema.optionalKey(Schema.Boolean).annotateKey({
-    description: "Reference a runtime-managed config instead of reading a project file.",
+    description:
+      "Compose's marker for a config the container engine already holds. Lando does not read those and refuses true; set content or file instead.",
   }),
   name: Schema.optionalKey(Schema.String).annotateKey({
     description: "Runtime config name, independent of the key services use to reference it.",
