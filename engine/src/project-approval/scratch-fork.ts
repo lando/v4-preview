@@ -5,6 +5,8 @@ import { Context } from "effect";
 import type { RootPin } from "./authorize.ts";
 
 interface PinnedRoot {
+  /** The directory as the caller named it, which `root` resolves. */
+  readonly directory: string;
   readonly root: string;
   readonly pin: RootPin;
 }
@@ -39,25 +41,36 @@ export const TrustScratchFork = Context.Reference<boolean>("@lando/engine/TrustS
 export const forkCovers = ({ source, managed }: ForkApproval, canonicalRoot: string): boolean =>
   canonicalRoot === source.root || canonicalRoot === managed?.root;
 
-/** The file of the source app that `file` was copied from. */
-export const forkSourceFile = ({ source, managed }: ForkApproval, file: string): string =>
-  managed !== undefined && isPathWithin(managed.root, file)
-    ? join(source.root, relative(managed.root, file))
-    : file;
+/** The path in the source app that `file` was copied from. */
+export const forkSourceFile = ({ source, managed }: ForkApproval, file: string): string => {
+  const copy = [managed?.root, managed?.directory].find(
+    (directory) => directory !== undefined && isPathWithin(directory, file),
+  );
+  return copy === undefined ? file : join(source.root, relative(copy, file));
+};
 
-/** Name the source app, which is the one a user can review and approve. */
-export const forkRefusal = (
+type ApprovalSubject = Pick<HostApprovalRequiredError, "appRoot" | "items">;
+
+/** Name the source app, which is the one a user knows and can review. */
+export const forkSubject = (
   fork: ForkApproval,
-  { appRoot, items: [first, ...rest] }: Pick<HostApprovalRequiredError, "appRoot" | "items">,
-) => {
-  const { root } = fork.source;
+  { appRoot, items: [first, ...rest] }: ApprovalSubject,
+): ApprovalSubject => {
   const inSource = (item: typeof first) => ({ ...item, file: forkSourceFile(fork, item.file) });
-  return new HostApprovalRequiredError({
-    appRoot: root,
+  return {
+    appRoot: forkSourceFile(fork, appRoot),
     items: [inSource(first), ...rest.map(inSource)],
+  };
+};
+
+/** Nobody approved `subject` for the fork. */
+export const forkRefusal = (fork: ForkApproval, subject: ApprovalSubject) => {
+  const { root } = fork.source;
+  return new HostApprovalRequiredError({
+    ...forkSubject(fork, subject),
     message: `The fork of ${root} needs approval before its configuration can use the host.`,
     remediation:
-      appRoot === root
+      subject.appRoot === root
         ? `Review the listed items, then run \`lando app:trust\` in ${root}, or pass \`--trust-project\` to approve only this fork. Approving the app doesn't cover an item that differs in the fork.`
         : "Review the listed items, then pass `--trust-project` to approve only this fork. An approval of the app doesn't cover them in a copy.",
   });

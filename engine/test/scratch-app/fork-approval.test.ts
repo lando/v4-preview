@@ -17,6 +17,7 @@ import { makeStateStore } from "@lando/state-store/service";
 import { Cause, Effect, Exit, Layer } from "effect";
 import { HostMountPoints } from "../../src/lifecycle/host-mount-points.ts";
 import * as Plugins from "../../src/plugins/registry.ts";
+import { pinProjectApprovalRoot } from "../../src/project-approval/authorize.ts";
 import { projectEventApprovalLayer, requireProjectEvent } from "../../src/project-approval/events.ts";
 import {
   admitProjectExposures,
@@ -24,7 +25,7 @@ import {
   recheckProjectExposure,
 } from "../../src/project-approval/exposure.ts";
 import { projectGitApprovalLayer } from "../../src/project-approval/git.ts";
-import { TrustScratchFork } from "../../src/project-approval/scratch-fork.ts";
+import { TrustScratchFork, forkSubject } from "../../src/project-approval/scratch-fork.ts";
 import { projectScriptApprovalLayer, readApprovedProjectScript } from "../../src/project-approval/scripts.ts";
 import { HostApprovals, makeHostApprovalStore } from "../../src/project-approval/store.ts";
 import { projectToolingApprovalLayer, requireProjectTooling } from "../../src/project-approval/tooling.ts";
@@ -150,7 +151,15 @@ ${rest}`;
           yield* (yield* makeHostApprovalStore(yield* StateStore)).revoke(root);
         }),
       ),
-    fork: ({ trust, answer, beforeApply, duringStart = Effect.void, use, ...options }: Fork = {}) =>
+    fork: ({
+      trust,
+      answer,
+
+      beforeApply,
+      duringStart = Effect.void,
+      use,
+      ...options
+    }: Fork = {}) =>
       Effect.runPromiseExit(
         Effect.gen(function* () {
           const service = yield* ScratchAppService;
@@ -174,6 +183,7 @@ ${rest}`;
             projectExposureApprovalLayer(undefined, (question) =>
               Effect.sync(() => {
                 questions.push(question);
+
                 return answer === true;
               }),
             ).pipe(Layer.provide(f.dependencies)),
@@ -244,7 +254,12 @@ test("a refused fork names the source app, and approving that app fixes it", asy
       message: expect.stringContaining(app.root),
       remediation: expect.stringContaining(`\`lando app:trust\` in ${app.root}`),
       items: [
-        { kind: "bind-mount", file: app.landofile, path: ["services", "web", "mounts"], detail: app.shared },
+        {
+          kind: "bind-mount",
+          file: app.landofile,
+          path: ["services", "web", "mounts"],
+          detail: app.shared,
+        },
       ],
     });
     expect(app.questions).toMatchObject([{ appRoot: app.root, items: [{ file: app.landofile }] }]);
@@ -434,6 +449,77 @@ test.each(
     });
   },
 );
+
+test("a question that only the copy raises names the source app, as its refusal does", async () => {
+  await withApp(async (app) => {
+    await app.trust();
+    let copy = "";
+    app.copied.edit = (root) => {
+      copy = root;
+    };
+    const questions: unknown[] = [];
+    const refusals: unknown[] = [];
+    const path = ["includes", 0];
+    started(
+      await app.fork({
+        duringStart: Effect.gen(function* () {
+          const gate = yield* AuthorizeProjectGitHostAccess;
+          if (gate === undefined) return yield* Effect.die("The gate has no approval service.");
+          refusals.push(
+            yield* Effect.flip(
+              gate({
+                appRoot: copy,
+                url: "git@example.test:a/b.git",
+                authentication: "ssh",
+                origin: { file: join(copy, ".lando.yml"), layer: "canonical", path },
+              }),
+            ).pipe(Effect.orDie),
+          );
+        }).pipe(
+          Effect.provide(
+            projectGitApprovalLayer(undefined, (question) =>
+              Effect.sync(() => {
+                questions.push(question);
+                return false;
+              }),
+            ).pipe(Layer.provide(Layer.succeed(StateStore, app.stateStore))),
+          ),
+        ),
+      }),
+    );
+    const named = { appRoot: app.root, items: [{ kind: "git-credentials", file: app.landofile, path }] };
+    expect(copy).not.toBe("");
+    expect(questions).toEqual([named]);
+    expect(refusals).toEqual([expect.objectContaining(named)]);
+  });
+});
+
+test("a copy is named by its source app when Lando's data directory is behind a link", async () => {
+  const temp = await realpath(await mkdtemp(join(tmpdir(), "lando-fork-linked-")));
+  try {
+    const [source, managed, directory] = ["source", "managed", "linked"].map((name) => join(temp, name));
+    if (source === undefined || managed === undefined || directory === undefined) throw new Error(temp);
+    await mkdir(source);
+    await mkdir(managed);
+    await symlink(managed, directory);
+    const fork = {
+      source: { directory: source, root: source, pin: await pinProjectApprovalRoot(source) },
+      managed: { directory, root: managed, pin: await pinProjectApprovalRoot(directory) },
+      full: true,
+      trusted: false,
+      answered: new Set<string>(),
+    };
+    for (const root of [managed, directory])
+      expect(
+        forkSubject(fork, {
+          appRoot: root,
+          items: [{ kind: "x", file: join(root, ".lando.yml"), path: [] }],
+        }),
+      ).toEqual({ appRoot: source, items: [{ kind: "x", file: join(source, ".lando.yml"), path: [] }] });
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
+});
 
 type App = Awaited<ReturnType<typeof makeApp>>;
 const relink = (link: string, target: string) => {

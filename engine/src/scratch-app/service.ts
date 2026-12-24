@@ -1050,7 +1050,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
     Effect.tryPromise({
       try: async () => {
         const pin = await pinProjectApprovalRoot(path);
-        return { root: (await verifyNativeProjectRootPin(pin, path)).root, pin };
+        return { directory: path, root: (await verifyNativeProjectRootPin(pin, path)).root, pin };
       },
       catch: (cause) =>
         scratchAppError(
