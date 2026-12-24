@@ -1,7 +1,6 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import type { VolumeNotFoundError } from "@lando/sdk/errors";
 import {
-  AbsolutePath,
   AppId,
   type DataEndpoint,
   type DataTransferResult,
@@ -29,10 +28,10 @@ import { checkedSqlExecution } from "./checked-execution.ts";
 import { normalizeCommandFailure } from "./command-failure.ts";
 
 import type { DumpCompression } from "./compression.ts";
-import { compressDumpStream, withHostDumpCompression } from "./compression.ts";
 import type { SqlCreds } from "./creds.ts";
 import type { MysqlDumpTarget } from "./dump-adjustments.ts";
 import { rejectedDumpError } from "./dump-incompatible.ts";
+import { type ExportDestination, publishDump } from "./dump-publication.ts";
 import {
   type SqlCredentialSecrets,
   type SqlEnvironmentSession,
@@ -89,10 +88,6 @@ export const requireVolume = (
 ): Effect.Effect<VolumeRef, VolumeNotFoundError> =>
   requireDatabaseMount(service, plan.id).pipe(Effect.map((mount) => volumeRefForMount(plan, mount.store)));
 
-export type ExportDestination =
-  | { readonly _tag: "file"; readonly path: string }
-  | { readonly _tag: "stdout"; readonly write: (chunk: Uint8Array) => Effect.Effect<void> };
-
 export const runExport = Effect.fn("Sql.export")(function* (
   mover: SqlMover,
   exec: SqlExec,
@@ -142,36 +137,11 @@ export const runExport = Effect.fn("Sql.export")(function* (
       secrets: input.secrets(),
     } satisfies DataEndpoint;
   });
-  const destination = input.destination;
-  if (destination._tag === "stdout") {
-    const source = mover.read(yield* dumpSource());
-    const body =
-      input.compression === "none"
-        ? source
-        : compressDumpStream(source, input.compression, input.compressionLevel);
-    let sizeBytes = 0;
-    yield* Stream.runForEach(body, (chunk) =>
-      Effect.suspend(() => {
-        sizeBytes += chunk.byteLength;
-        return destination.write(chunk);
-      }),
-    );
-    return { accelerated: false, sizeBytes } satisfies DataTransferResult;
-  }
-  return yield* withHostDumpCompression({
-    path: destination.path,
+  return yield* publishDump({
+    source: Stream.unwrap(Effect.map(dumpSource(), (from) => mover.read(from))),
+    destination: input.destination,
     compression: input.compression,
     ...(input.compressionLevel === undefined ? {} : { compressionLevel: input.compressionLevel }),
-    transfer: (workingPath) =>
-      dumpSource().pipe(
-        Effect.flatMap((from) =>
-          mover.transfer({
-            from,
-            to: { _tag: "hostPath", path: AbsolutePath.make(workingPath) },
-            overwrite: true,
-          }),
-        ),
-      ),
   });
 });
 

@@ -257,6 +257,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/sql/src/dump-completeness.ts",
       "plugins/sql/src/dump-file.ts",
       "plugins/sql/src/dump-incompatible.ts",
+      "plugins/sql/src/dump-publication.ts",
       "plugins/sql/src/dump-source.ts",
       "plugins/sql/src/dump-target.ts",
       "plugins/sql/src/execute.ts",
@@ -527,7 +528,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "host-code-approval",
     guide: "docs/guides/landofile/events.mdx",
     sources: [
-      "data-mover/src/host-read.ts",
+      "data-mover/src/host-file.ts",
       "engine/src/operations/event-host-admission.ts",
       "engine/src/planner/planned-host-code.ts",
       "engine/src/project-approval/events.ts",

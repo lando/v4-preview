@@ -1,22 +1,38 @@
-import { lstat, stat } from "node:fs/promises";
+import { lstat, readlink, realpath, stat } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
 import { CommandInputValidationError, DataTransferError, errnoCode } from "@lando/sdk/errors";
 import { Effect } from "effect";
 
+const isMissing = (cause: unknown) => {
+  const code = errnoCode(cause);
+  return code === "ENOENT" || code === "ENOTDIR";
+};
+
+/** Where a link leads; for one that leads nowhere, the path it names. */
+const linkTarget = (path: string) =>
+  realpath(path).catch(async () => resolve(await realpath(dirname(path)), await readlink(path)));
+
 /**
- * Refuse non-files before atomic replacement can destroy them or bypass a
- * pipe. Resolves whether an existing file would be overwritten.
+ * Refuse non-files before atomic replacement can destroy them or bypass a pipe, and links, because
+ * writing through one could overwrite a file nobody named. Resolves whether an existing file would be
+ * overwritten.
  */
 export const ensureExportDestination = (
   path: string,
 ): Effect.Effect<boolean, CommandInputValidationError | DataTransferError> =>
   Effect.tryPromise({
-    try: () =>
-      stat(path).catch(async (cause: unknown) => {
-        const code = errnoCode(cause);
-        if (code !== "ENOENT" && code !== "ENOTDIR") throw cause;
-        // A dangling symlink still exists, and the export would replace the link itself.
-        return lstat(path).catch(() => undefined);
-      }),
+    try: async () => {
+      const entry = await lstat(path).catch((cause: unknown) => {
+        if (isMissing(cause)) return undefined;
+        throw cause;
+      });
+      if (entry?.isSymbolicLink() !== true) return { entry };
+      // A link to a folder or a pipe gets the advice for what it leads to.
+      const found = await stat(path).catch(() => undefined);
+      return found === undefined || found.isFile()
+        ? { entry, leadsTo: await linkTarget(path) }
+        : { entry: found };
+    },
     catch: (cause) =>
       new DataTransferError({
         message: `Failed to inspect the export destination: ${path}`,
@@ -26,17 +42,17 @@ export const ensureExportDestination = (
         cause,
       }),
   }).pipe(
-    Effect.flatMap((info) => {
-      if (info === undefined) return Effect.succeed(false);
-      if (info.isFile()) return Effect.succeed(true);
+    Effect.flatMap(({ entry, leadsTo }) => {
+      if (entry === undefined) return Effect.succeed(false);
+      if (entry.isFile()) return Effect.succeed(true);
       let message: string;
       let remediation: string;
-      if (info.isDirectory()) {
+      if (leadsTo !== undefined) {
+        message = `Export destination is a link to ${leadsTo}: ${path}`;
+        remediation = `Export to ${leadsTo} directly, or remove the link.`;
+      } else if (entry.isDirectory()) {
         message = `Export destination is a directory: ${path}`;
         remediation = "Pass a file path, for example a dump.sql.gz inside that directory.";
-      } else if (info.isSymbolicLink()) {
-        message = `Export destination is a symbolic link to a missing file: ${path}`;
-        remediation = "Point the link at an existing file, remove it, or pass another path.";
       } else {
         message = `Export destination is not a regular file: ${path}`;
         remediation = `To stream into a pipe or another program, pass - and redirect stdout: lando db:export - > ${path}`;

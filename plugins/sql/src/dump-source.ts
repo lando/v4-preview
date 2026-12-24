@@ -1,4 +1,4 @@
-import { openHostFile } from "@lando/data-mover/host-read";
+import { openHostFile } from "@lando/data-mover/host-file";
 import { mapFailures, mapStreamCause } from "@lando/sdk/command-result";
 import { CommandStdioError, DataTransferError } from "@lando/sdk/errors";
 import { type Cause, Effect, Stream } from "effect";

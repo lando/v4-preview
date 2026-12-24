@@ -1,9 +1,20 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { chmod, lstat, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HostReadScope } from "@lando/data-mover/host-read";
+import { HostFileScope } from "@lando/data-mover/host-file";
 import {
   CommandInputValidationError,
   CommandStdioError,
@@ -85,7 +96,7 @@ describe("dump files", () => {
             }),
           ),
         ),
-      ).pipe(Effect.provideService(HostReadScope, { root })),
+      ).pipe(Effect.provideService(HostFileScope, { root })),
     );
     expect(staged).toMatchObject({ digest: sha256("select 1;\n"), bytes: "select 1;\n" });
   });
@@ -457,20 +468,38 @@ describe("dump files", () => {
       },
     );
 
-    test.skipIf(process.platform === "win32")(
-      "refuses a dangling symlink and leaves it in place",
-      async () => {
+    test.each(["existing", "missing"] as const)(
+      "refuses a link to an %s file, says where it leads, and leaves both alone",
+      async (target) => {
+        const leadsTo = join(await realpath(root), `${target}-target.sql`);
+        if (target === "existing") await writeFile(leadsTo, "keep");
         const link = join(root, "dump.sql");
-        await symlink(join(root, "missing-target.sql"), link);
+        await symlink(leadsTo, link);
         const error = failureOf(await Effect.runPromiseExit(ensureExportDestination(link)));
         expect(error).toMatchObject({
           _tag: "CommandInputValidationError",
           field: "file",
           reason: "constraint",
+          message: expect.stringContaining(leadsTo),
+          remediation: `Export to ${leadsTo} directly, or remove the link.`,
         });
         expect((await lstat(link)).isSymbolicLink()).toBe(true);
+        if (target === "existing") expect(await readFile(leadsTo, "utf8")).toBe("keep");
       },
     );
+
+    test("allows a file in a folder that is a link", async () => {
+      await mkdir(join(root, "real"));
+      await symlink(join(root, "real"), join(root, "linked"), "junction");
+      expect(await Effect.runPromise(ensureExportDestination(join(root, "linked/new.sql")))).toBe(false);
+    });
+
+    test("a link to a folder gets the advice for a folder", async () => {
+      await mkdir(join(root, "real"));
+      await symlink(join(root, "real"), join(root, "linked"), "junction");
+      const error = failureOf(await Effect.runPromiseExit(ensureExportDestination(join(root, "linked"))));
+      expect(error).toMatchObject({ message: expect.stringContaining("is a directory") });
+    });
 
     test("refuses a directory", async () => {
       const error = failureOf(await Effect.runPromiseExit(ensureExportDestination(root)));

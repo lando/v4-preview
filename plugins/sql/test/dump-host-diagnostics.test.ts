@@ -5,8 +5,9 @@ import { dirname, join } from "node:path";
 import { DataTransferError, FileIoError } from "@lando/sdk/errors";
 import { PrivateFileAccessError } from "@lando/state-store/private-file-access";
 import { Cause, Effect, Exit, Option } from "effect";
-import { writeDumpTransform } from "../src/compression.ts";
+import { readHostFile } from "../src/compression.ts";
 import { prepareDumpFile } from "../src/dump-file.ts";
+import { publishFile } from "./support/publish-file.ts";
 
 let root = "";
 beforeEach(async () => {
@@ -75,7 +76,7 @@ for (const compression of ["none", "gzip", "zstd"] as const) {
           cause: { _tag: "FileIoError", operation: "read", reason, path },
         });
         expect(JSON.stringify(error)).not.toMatch(/private SQL payload|UNRECOGNIZED|password/u);
-        expect(await fs.readdir(root)).toEqual(
+        expect((await fs.readdir(root)).sort()).toEqual(
           compression === "none" ? ["source.sql"] : ["source.sql", "stage"],
         );
         if (compression !== "none") expect(await fs.readdir(join(root, "stage"))).toEqual([]);
@@ -101,7 +102,7 @@ for (const compression of ["gzip", "zstd"] as const) {
     const open = spyOn(Bun, "file").mockReturnValue(file);
     try {
       const error = failureOf(
-        await Effect.runPromiseExit(writeDumpTransform(path, join(root, "out"), compression, "compress")),
+        await Effect.runPromiseExit(publishFile(join(root, "out"), readHostFile(path), compression)),
       );
       expect(error).toMatchObject({
         _tag: "DataTransferError",
@@ -124,7 +125,7 @@ for (const compression of ["gzip", "zstd"] as const) {
       await fs.writeFile(path, "select 1;");
       await fs.chmod(path, 0);
       const error = failureOf(
-        await Effect.runPromiseExit(writeDumpTransform(path, join(root, "out"), compression, "compress")),
+        await Effect.runPromiseExit(publishFile(join(root, "out"), readHostFile(path), compression)),
       );
       expect(error).toMatchObject({
         _tag: "DataTransferError",

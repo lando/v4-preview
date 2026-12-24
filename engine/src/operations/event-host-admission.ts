@@ -1,4 +1,4 @@
-import { HostReadScope } from "@lando/data-mover/host-read";
+import { HostFileScope } from "@lando/data-mover/host-file";
 import { bunShellScriptPaths } from "@lando/landofile/bun-sh-discovery";
 import {
   type EventHostSite,
@@ -65,8 +65,8 @@ const siteGrant = (
  * Approve a project `task:` or `command:` step, and everything it reaches on the host, before any of it
  * runs. Approving a task is not enough: that covers running it by hand, not on every event.
  *
- * Containers can change the project while a step runs, so a command that reads a file gets the scope it
- * was approved for and checks the file it opened against it.
+ * Containers can change the project while a step runs, so a command that reads or writes a file gets the
+ * scope it was approved for, and checks the file it opened or the folder it writes into against it.
  */
 export const withHostStepApproval = Effect.fnUntraced(function* <A, E, R>(
   plan: AppPlan,
@@ -126,7 +126,7 @@ export const withHostStepApproval = Effect.fnUntraced(function* <A, E, R>(
     path === undefined
       ? run
       : run.pipe(
-          Effect.provideService(HostReadScope, {
+          Effect.provideService(HostFileScope, {
             root: String(plan.root),
             ...(file?.outside.kind === "file" ? { approved: file.outside.target } : {}),
           }),

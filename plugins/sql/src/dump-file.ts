@@ -1,6 +1,6 @@
 import { constants } from "node:fs";
 import { access, stat } from "node:fs/promises";
-import { HostReadScope } from "@lando/data-mover/host-read";
+import { HostFileScope } from "@lando/data-mover/host-file";
 import { stageVerifiedStream } from "@lando/data-mover/staged-stream";
 import {
   type CommandStdioError,
@@ -130,7 +130,7 @@ export const prepareDumpFile = Effect.fn("Sql.prepareDumpFile")(function* (
   },
 ) {
   const dump = yield* openPlaintextDump({ ...input, completeness: undefined });
-  if (dump.authored && (yield* HostReadScope) === undefined) {
+  if (dump.authored && (yield* HostFileScope) === undefined) {
     const hash = new Bun.CryptoHasher("sha256");
     yield* Stream.runForEach(dump.plaintext, (chunk) => Effect.sync(() => hash.update(chunk)));
     yield* dump.requireComplete;

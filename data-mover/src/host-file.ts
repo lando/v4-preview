@@ -1,0 +1,232 @@
+import { constants } from "node:fs";
+import { type FileHandle, lstat, mkdir, open, readlink, realpath } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
+import { isPathWithin } from "@lando/paths";
+import { DataTransferError, FileIoError, isErrnoCode, safeFileIoError } from "@lando/sdk/errors";
+import {
+  VerifiedStreamError,
+  type VerifiedStreamResult,
+  mapVerifiedStreamFailures,
+  persistVerifiedStream,
+} from "@lando/sdk/verified-stream";
+import { Context, Effect, Schema, type Scope, type Stream } from "effect";
+import { replacedAccessWrite } from "./staged-stream.ts";
+
+/** The files a caller that did not choose the path itself, such as a project event step, may read or write. */
+export interface HostFileScope {
+  /** The project. Every file really inside it can be read or written. */
+  readonly root: string;
+  /** Canonical path of the one file outside the project that was approved. */
+  readonly approved?: string;
+}
+
+/** Unset for a command a person runs, which can read or write any file they name. */
+export const HostFileScope = Context.Reference<HostFileScope | undefined>("@lando/data-mover/HostFileScope", {
+  defaultValue: () => undefined,
+});
+
+const CHUNK_BYTES = 256 * 1024;
+
+const refuseRead = (path: string, location: string) =>
+  new DataTransferError({
+    message:
+      location === path
+        ? `${path} was replaced while Lando opened it, so Lando did not read it.`
+        : `${path} now leads to ${location}, which this project has no approval to read.`,
+    fromEndpoint: "hostPath",
+    operation: "read",
+    remediation:
+      "Check what changed the file or a link on its path, then run the command again. Lando asks for approval when the path leads outside the project.",
+  });
+
+const refuseWrite = (path: string, location: string) =>
+  new DataTransferError({
+    message:
+      location === path
+        ? `${path} was replaced while Lando opened it, so Lando did not write it.`
+        : `${path} now leads to ${location}, which this project has no approval to write.`,
+    toEndpoint: "hostPath",
+    operation: "persist",
+    remediation:
+      "Check what changed a link on its path, then run the command again. Lando asks for approval when the path leads outside the project.",
+  });
+
+/**
+ * Judges the open file or folder, not the path: whoever can write the project can swap a link between any
+ * two lookups of it. Linux names what a descriptor holds. Elsewhere the path is resolved again and has to
+ * lead to the same place. `judged` turns that location into the one the scope has to cover.
+ */
+const requireInScope = async (
+  opened: { readonly handle: FileHandle; readonly path: string },
+  { root, approved }: HostFileScope,
+  refuse: (location?: string) => DataTransferError,
+  judged = (location: string) => location,
+) => {
+  const location =
+    process.platform === "linux"
+      ? await readlink(`/proc/self/fd/${opened.handle.fd}`)
+      : await realpath(opened.path);
+  const target = judged(location);
+  if (target !== approved && !isPathWithin(await realpath(root), target)) throw refuse(target);
+  const [held, found] = await Promise.all([
+    opened.handle.stat({ bigint: true }),
+    // Not `stat`: `location` holds no links, so one there now was swapped in after the lookup.
+    lstat(location, { bigint: true }).catch(() => undefined),
+  ]);
+  if (held.dev !== found?.dev || held.ino !== found.ino) throw refuse();
+};
+
+/**
+ * Opens a host file and streams its bytes from that one descriptor, after checking it against the
+ * scope. The caller's scope closes the file.
+ */
+export const openHostFile = Effect.fn("DataMover.openHostFile")(function* (path: string) {
+  const fileScope = yield* HostFileScope;
+  let reading = false;
+  const file = yield* Effect.acquireRelease(
+    Effect.tryPromise({
+      try: async (signal) => {
+        const handle = await open(path, "r");
+        if (signal.aborted) await handle.close();
+        return handle;
+      },
+      catch: (cause) => cause,
+    }),
+    (handle) =>
+      Effect.promise(async () => {
+        const closed = handle.close().catch(() => undefined);
+        // Closing waits for a read in progress, and a named pipe can keep one waiting forever.
+        if (!reading) await closed;
+      }),
+    // Opening a named pipe waits for its writer.
+    { interruptible: true },
+  );
+  if (fileScope !== undefined)
+    yield* Effect.tryPromise({
+      try: () =>
+        requireInScope({ handle: file, path }, fileScope, (location = path) => refuseRead(path, location)),
+      catch: (cause) => (isTransferError(cause) ? cause : refuseRead(path, path)),
+    });
+  return new ReadableStream<Uint8Array>({
+    pull: async (controller) => {
+      reading = true;
+      const { bytesRead, buffer } = await file
+        .read(new Uint8Array(CHUNK_BYTES), 0, CHUNK_BYTES, null)
+        .finally(() => {
+          reading = false;
+        });
+      if (bytesRead === 0) controller.close();
+      else controller.enqueue(buffer.subarray(0, bytesRead));
+    },
+  });
+});
+
+/** Linux addresses the entries of the folder a descriptor holds, wherever its path leads by now. */
+const heldEntry = (folder: FileHandle, name: string) => `/proc/self/fd/${folder.fd}/${name}`;
+
+/**
+ * Opens the folder `path` once `entry` in it is in scope, creating the missing folders on the way. Each one
+ * is created inside its verified parent, so a swapped link cannot create folders outside the scope either.
+ */
+const openScopedFolder = async (
+  path: string,
+  entry: string,
+  scope: HostFileScope,
+  refuse: (location?: string) => DataTransferError,
+): Promise<FileHandle> => {
+  const flags = constants.O_RDONLY | constants.O_DIRECTORY;
+  const existing = await open(path, flags).catch((cause: unknown) => {
+    if (isErrnoCode(cause, "ENOENT") && dirname(path) !== path) return undefined;
+    throw cause;
+  });
+  if (existing === undefined) {
+    const parent = await openScopedFolder(dirname(path), join(basename(path), entry), scope, refuse);
+    try {
+      const created = heldEntry(parent, basename(path));
+      await mkdir(created, { mode: 0o755 }).catch((cause: unknown) => {
+        if (!isErrnoCode(cause, "EEXIST")) throw cause;
+      });
+      return await open(created, flags | constants.O_NOFOLLOW);
+    } finally {
+      await parent.close();
+    }
+  }
+  try {
+    await requireInScope({ handle: existing, path }, scope, refuse, (location) => join(location, entry));
+    return existing;
+  } catch (cause) {
+    await existing.close();
+    throw cause;
+  }
+};
+
+/**
+ * Streams `body` into the host file at `path` and replaces the file atomically. A replaced file keeps its
+ * access; a new one gets `mode`. The scope is checked before the first byte of `body` is read.
+ *
+ * On Linux, everything after that check goes through the open folder, so swapping a link on the path
+ * cannot redirect it. Elsewhere, the check covers the temporary file that is already open. After a later
+ * swap, no file has its random name where the path leads, so the final rename fails.
+ */
+export const writeHostFile = Effect.fn("DataMover.writeHostFile")(function* <E, R>(input: {
+  readonly path: string;
+  readonly body: Stream.Stream<Uint8Array, E, R>;
+  readonly mode?: number;
+}): Effect.fn.Return<VerifiedStreamResult, E | DataTransferError | VerifiedStreamError, R | Scope.Scope> {
+  const { path, body, mode } = input;
+  const scope = yield* HostFileScope;
+  const refuse = (location = path) => refuseWrite(path, location);
+  const folder =
+    scope === undefined || process.platform !== "linux"
+      ? undefined
+      : yield* Effect.acquireRelease(
+          Effect.tryPromise({
+            try: () => openScopedFolder(dirname(path), basename(path), scope, refuse),
+            catch: (cause) =>
+              isTransferError(cause)
+                ? cause
+                : new VerifiedStreamError({
+                    reason: "persist",
+                    message: "Failed to open the destination directory.",
+                    cause: safeFileIoError("persist", path, cause),
+                  }),
+          }),
+          (handle) => Effect.promise(() => handle.close().catch(() => undefined)),
+        );
+  const destination = folder === undefined ? path : heldEntry(folder, basename(path));
+  let refused: DataTransferError | undefined;
+  return yield* Effect.gen(function* () {
+    const access = yield* replacedAccessWrite(destination);
+    return yield* persistVerifiedStream({
+      body,
+      destinationPath: destination,
+      ...(mode === undefined ? {} : { mode }),
+      ...access,
+      beforeWrite: async (temporary, handle) => {
+        try {
+          if (scope !== undefined && folder === undefined)
+            await requireInScope({ handle, path: temporary }, scope, refuse, (location) =>
+              join(dirname(location), basename(path)),
+            );
+          await access.beforeWrite?.(temporary, handle);
+        } catch (cause) {
+          if (isTransferError(cause)) refused = cause;
+          throw safeFileIoError("persist", path, cause);
+        }
+      },
+    });
+  }).pipe(
+    mapVerifiedStreamFailures((error) => {
+      if (refused !== undefined) return refused;
+      if (folder === undefined || !(error.cause instanceof FileIoError)) return error;
+      // Name the path the caller knows, not the descriptor Lando wrote through.
+      return new VerifiedStreamError({
+        reason: error.reason,
+        message: error.message,
+        cause: safeFileIoError("persist", path, error.cause, error.cause.reason),
+      });
+    }),
+  );
+});
+
+const isTransferError = Schema.is(DataTransferError);

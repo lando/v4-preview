@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { openHostFile } from "@lando/data-mover/host-read";
+import { openHostFile } from "@lando/data-mover/host-file";
 import { loadLandofileFile } from "@lando/landofile/service";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { StateStore } from "@lando/sdk/services";

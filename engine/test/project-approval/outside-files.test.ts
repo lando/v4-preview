@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HostReadScope } from "@lando/data-mover/host-read";
+import { HostFileScope } from "@lando/data-mover/host-file";
 import { loadLandofileFile } from "@lando/landofile/service";
 import { HostApprovalRequiredError } from "@lando/sdk/errors";
 import { StateStore } from "@lando/sdk/services";
@@ -108,7 +108,7 @@ const approvals = () => {
                 step,
                 ...(reached === undefined ? {} : { reached }),
               }),
-            Effect.service(HostReadScope),
+            Effect.service(HostFileScope),
           ).pipe(Effect.result);
         }).pipe(
           Effect.provide(projectEventApprovalLayer()),
