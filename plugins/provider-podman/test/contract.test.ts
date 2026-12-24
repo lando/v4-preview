@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { EngineHttpRequest, EngineHttpResponse } from "@lando/container-runtime/engine-api";
+import { installBuildSecretSteps } from "@lando/container-runtime/testing/build-secret-steps";
 import {
   installSupervisedExecFixture,
   profileSnapshotPutResponse,
@@ -401,6 +402,7 @@ const makeFakeApi = () => {
 
   installSupervisedExecFixture(api);
   installSecretFileArchives(api);
+  installBuildSecretSteps(api);
   return { api, calls };
 };
 

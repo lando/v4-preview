@@ -8,6 +8,7 @@ import type {
   EngineHttpResponse,
   PodmanApiClient,
 } from "@lando/container-runtime/engine-api";
+import { installBuildSecretSteps } from "@lando/container-runtime/testing/build-secret-steps";
 import {
   installSupervisedExecFixture,
   profileSnapshotPutResponse,
@@ -413,6 +414,7 @@ const makeFakeApi = (
 
   installSupervisedExecFixture(api);
   installSecretFileArchives(api);
+  installBuildSecretSteps(api);
   return { api, calls, reclaimableVolumes };
 };
 

@@ -12,6 +12,7 @@ import {
   DataTransferError,
   EnvironmentValueResolutionError,
   ProviderCapabilityError,
+  ProviderInternalError,
   VolumeOperationError,
 } from "../errors/index.ts";
 import { followLogSources, logFollowLineChunks, makeMemoryLogFileAccess } from "../log-follow/index.ts";
@@ -601,9 +602,18 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
     getVersions: Effect.succeed({ provider: "0.0.0-test", runtime: "0.0.0-test" }),
 
     buildArtifact: (spec) =>
-      Effect.sync(() => {
+      Effect.suspend(() => {
+        if ((spec.secrets?.length ?? 0) > 0)
+          return Effect.fail(
+            new ProviderInternalError({
+              providerId: TEST_PROVIDER_ID,
+              operation: "buildArtifact",
+              message: "The test provider cannot give secrets to an image build.",
+              remediation: "Declare buildSecrets only on a provider that implements it.",
+            }),
+          );
         testBuiltArtifacts.set(spec.ref, spec.labels);
-        return { providerId: TEST_PROVIDER_ID, ref: spec.ref };
+        return Effect.succeed({ providerId: TEST_PROVIDER_ID, ref: spec.ref });
       }),
     pullArtifact: (spec) => {
       const digest = spec.ref.includes("@") ? spec.ref.slice(spec.ref.lastIndexOf("@") + 1) : undefined;

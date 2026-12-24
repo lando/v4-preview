@@ -44,6 +44,7 @@ import {
   requireContract,
   utf8,
 } from "./_shared.ts";
+import { checkBuildSecrets } from "./provider-build-secrets.ts";
 import { providerContractStep } from "./provider-contract-step.ts";
 import { checkProviderFixtureLogs, waitForProviderFixture } from "./provider-fixture-logs.ts";
 import { checkHealthyDependencyContinuation } from "./provider-healthy-continuation.ts";
@@ -639,6 +640,7 @@ export const runProviderContract = Effect.fnUntraced(function* (
   }
 
   yield* checkSecretFiles(provider, testAppPlan);
+  yield* checkBuildSecrets(provider, testAppPlan);
 
   const completingAppPlan = {
     ...testAppPlan,
