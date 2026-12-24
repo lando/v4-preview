@@ -171,7 +171,9 @@ export const lowerBuilderOptions = (
   // PHP behind nginx always ran PHP-FPM.
   const isFpm =
     type.id === "php" &&
-    (service.via === undefined ? ctx.inherited?.via === "fpm" : String(service.via).startsWith("nginx"));
+    (service.via === undefined
+      ? ctx.inherited?.via === "fpm" || ctx.inheritedNginxFrontend !== undefined
+      : String(service.via).startsWith("nginx"));
   const isIgnored = (key: string) => ignoredByBuilder(type.id, key) || (key === "command" && isFpm);
   const applies = (key: string) => has(key) && !isIgnored(key);
 

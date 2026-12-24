@@ -21,7 +21,7 @@ export const lowerCatalogConfig = (
   const mounts: V4Wire[] = [];
   const companionMounts: V4Wire[] = [];
   const inheritedVia = service.via === undefined ? ctx.inherited?.via : undefined;
-  const inheritedFrontend = inheritedVia === "fpm" ? ctx.inheritedNginxFrontend : undefined;
+  const inheritedFrontend = service.via === undefined ? ctx.inheritedNginxFrontend : undefined;
   const rewrite = (relative: readonly string[], message: string) =>
     diagnostics.push(
       rewrittenServiceKey({
@@ -34,6 +34,16 @@ export const lowerCatalogConfig = (
   cursor.take(["config"]);
   if (hasPlainObjectPrototype(service.config))
     for (const [key, value] of Object.entries(service.config)) {
+      if (catalog.id === "php" && (key === "server" || key === "vhosts") && service.via === "cli") {
+        diagnostics.push(
+          cursor.dropTree(
+            ["config", key],
+            "Lando 3 ran no web server with via: cli, so nothing read this file.",
+            "No action is needed.",
+          ),
+        );
+        continue;
+      }
       if (
         catalog.id === "php" &&
         (key === "server" || key === "vhosts") &&

@@ -983,3 +983,13 @@ test("services that send to Mailpit still find it by the variables Lando 3 set",
   });
   expect(mapping(mapping(own.services.appserver).environment).MAIL_HOST).toBe("smtp.test");
 });
+
+test.each(["php", "php:8.3"])("a site config follows a recipe's nginx for type: %s too", async (type) => {
+  const { services } = await convert({
+    [ONE]: `name: app\nrecipe: lemp\nservices: {appserver: {type: '${type}', config: {vhosts: site.conf}}}\n`,
+  });
+  expect(services.web).toMatchObject({
+    mounts: [{ type: "bind", source: "site.conf", target: "/etc/nginx/conf.d/default.conf", readOnly: true }],
+  });
+  expect(services.appserver).not.toHaveProperty("mounts");
+});
