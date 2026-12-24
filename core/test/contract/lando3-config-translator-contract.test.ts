@@ -2081,14 +2081,10 @@ test.each([
   [{ ".lando.dist.yml": "services: {appserver: {app_mount: disabled}}\n", ".lando.yml": NAMED }],
   [{ ".lando.dist.yml": NAMED, ".lando.yml": "services: {appserver: {app_mount: disabled}}\n" }],
 ])("a recipe service without the app mounted keeps following the webroot option: %j", async (files) => {
-  const names = Object.keys(files);
-  const result = Result.getOrThrow(
-    await convertSelected(
-      files,
-      names.map((name) => `${name}`),
-    ),
+  const { outputs } = Result.getOrThrow(await convertSelected(files, Object.keys(files)));
+  const app = mergeLandofiles(
+    outputs.map(({ fragment }) => decodeLandofileSourceValue(fragment)).filter(isPlainRecord),
   );
-  const app = mergeLandofiles(result.outputs.map(({ fragment }) => fragment));
   expect(app).toHaveProperty(
     "services.appserver",
     expect.objectContaining({ appMount: false, webroot: LIVE_WEBROOT }),
@@ -2123,3 +2119,41 @@ test("the nginx in front of an unmounted lemp service keeps the app and its own 
   expect(app).toHaveProperty("services.web.webroot", "web");
   expect(app).not.toHaveProperty("services.web.appMount");
 });
+
+test.each(["image: php:7.4-apache", "command: apache2-foreground"])(
+  "an appserver with its own %s drops the Apache settings Lando 4 refuses beside it",
+  async (setting) => {
+    const { outputs, diagnostics } = await convertRecipe(
+      "wordpress",
+      `services: {appserver: {overrides: {${setting}}}}\n`,
+    );
+    const app = loadedSettings(outputs[0]?.fragment);
+    expect(app).not.toHaveProperty("services.appserver.allowOverride");
+    expect(app).not.toHaveProperty("services.appserver.uploadDirs");
+    expect(diagnostics).toContainEqual(
+      expect.objectContaining({
+        kind: "needs-review",
+        keyPath: ["services", "appserver", "overrides", setting.split(":")[0]],
+        message: expect.stringContaining("Lando 3 set up Apache here"),
+      }),
+    );
+  },
+);
+
+test.each([
+  ["mean", "api", ["api"]],
+  ["lamp", "appserver", undefined],
+])(
+  "Varnish in front of %s waits for a check only when its backend has one",
+  async (recipe, backend, waits) => {
+    const { outputs } = await convertRecipe(
+      recipe,
+      "services: {edge2: {type: 'varnish:6'}}\nproxy: {edge2: [app.example.test]}\n",
+    );
+    expect(loadedSettings(outputs[0]?.fragment)).toHaveProperty("services.edge2", {
+      type: "varnish:6",
+      backend,
+      ...(waits === undefined ? {} : { depends_on: waits }),
+    });
+  },
+);

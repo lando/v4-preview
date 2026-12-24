@@ -256,6 +256,8 @@ Nothing falls through silently. When a key has both a supported form and a rejec
 | `ports`, `entrypoint`, or a list of directories in `path`, directly on a catalog service | `ports`, `entrypoint`, and `PATH` under `environment` | No |
 | `scripts`, `working_dir`, `dataHome`, `refreshCerts`, and `info` on a service | `dropped`, with what each one did in Lando 3 | No |
 | `app_mount: disabled` on a service with a `webroot` | `appMount: false`, with the web root as a full path such as `/app/web` | No |
+| Your own `image`, `command`, or `entrypoint` on the PHP service of a recipe that sets `allowOverride` or `uploadDirs` | Your setting, without those two, because Lando 4 sets up Apache only in its own image. A `needs-review` note says what to set up yourself | No |
+| `varnish` in front of a service without a health check | `depends_on` with that service, so Varnish waits only for it to start, as in Lando 3 | No |
 | `moreHttpPorts`, `plugins`, `pluginDirs`, and tooling `level`, `usage`, and `examples` | `dropped`, with where to set it by hand | No |
 | `PGPORT`, `MYSQL_TCP_PORT`, `MSSQL_TCP_PORT`, `RABBITMQ_NODE_PORT`, or `APACHE_PORT` on the service type that owns it | `port:`, with a `needs-review` note. See [Service ports](#service-ports) | No |
 | `ssl: true` on a catalog service | `certs: true`, plus a `needs-review` note when Lando 3 also published the HTTPS port | No |

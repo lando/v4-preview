@@ -67,6 +67,7 @@ import {
   reportCompanions,
   withoutFrontendVia,
 } from "./nginx-companion.ts";
+import { withStartedBackend, withoutApacheSettings } from "./recipe-conflicts.ts";
 import type { RecipePrefixFacts } from "./recipe-prefix-facts.ts";
 import { droppedServiceKey, needsReviewServiceKey, unsupportedServiceKey } from "./service-diagnostics.ts";
 import { keepsAppInContainer, unmountedWebroot } from "./unmounted-app.ts";
@@ -505,6 +506,31 @@ export const lowerServiceViews = (
     for (const [name, patch] of services) {
       const webroot = unmountedWebroot(patch, below(name));
       if (webroot !== undefined) services.set(name, { ...patch, webroot });
+    }
+    for (const [name, patch] of services) {
+      const started = withStartedBackend(patch, below(name), (backend) => {
+        const known = { ...below(backend), ...services.get(backend) };
+        return Object.keys(known).length === 0 ? undefined : known;
+      });
+      if (started !== undefined) services.set(name, started);
+      const plain = withoutApacheSettings(patch, below(name));
+      if (plain === undefined) continue;
+      services.set(name, plain);
+      const written = [
+        ["overrides", "image"],
+        ["overrides", "build"],
+        ["overrides", "command"],
+        ["overrides", "entrypoint"],
+        ["image"],
+        ["command"],
+        ["entrypoint"],
+      ].find((path) => provenance.occurrenceAt(["services", name, ...path]) !== undefined);
+      report(
+        "needs-review",
+        ["services", name, ...(written ?? [])],
+        "Lando 3 set up Apache here even with your own image or command: the web root, .htaccess files, and the rewrite module. Lando 4 leaves all of that to your image.",
+        "If the app needs them, set them up in the image, or remove this setting and use the PHP image and command Lando 4 ships.",
+      );
     }
     // A companion the current options leave out is still nginx when it comes back.
     const external = new Map<string, V4Wire>([

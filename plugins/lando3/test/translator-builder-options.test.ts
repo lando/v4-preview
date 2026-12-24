@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { decodeLandofileSourceValue, isPlainRecord } from "@lando/sdk/landofile";
 import { createRedactor } from "@lando/sdk/secrets";
 import { Effect } from "effect";
 import { document, documentSet, fakeDecomposers } from "./fixtures/fake-decomposers.ts";
@@ -10,9 +11,10 @@ const translate = async (text: string) => {
     redactor: createRedactor("secrets"),
   });
   const result = await Effect.runPromise(translator.translate(documentSet([document(".lando.yml", text)])));
-  const services = result.outputs[0]?.fragment.services;
+  const fragment = decodeLandofileSourceValue(result.outputs[0]?.fragment);
+  const services = isPlainRecord(fragment) && isPlainRecord(fragment.services) ? fragment.services : {};
   return {
-    web: services?.web === undefined || services.web === false ? undefined : services.web,
+    web: services.web,
     notes: result.diagnostics.map(({ kind, keyPath, message }) => ({
       kind,
       key: keyPath.join("."),

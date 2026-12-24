@@ -115,3 +115,14 @@ test.each([
   expect(converted).toHaveProperty("proxy.cache.0.hostname", "example.lndo.site");
   expect(notes).toContainEqual(["needs-review", "proxy.cache"]);
 });
+
+test.each([
+  ["has no check", "type: 'node:22'"],
+  ["turns its check off", "type: 'php:8.3', healthcheck: false"],
+])("Varnish waits only for the start of a backend that %s", async (_name, web) => {
+  const { converted, violations } = await convert(
+    `services: {web: {${web}}, edge: {type: 'varnish:6', backend: web}}\n`,
+  );
+  expect(violations).toEqual([]);
+  expect(converted).toHaveProperty("services.edge.depends_on", ["web"]);
+});
