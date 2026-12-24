@@ -102,5 +102,7 @@ test("removes a killed build's temporary name from an image the store does not o
     retained: [],
     failed: [],
   });
-  expect([...(engine.images.get(pulled.id)?.tags ?? [])]).toEqual(["alpine:3.20"]);
+  expect([...engine.images.values()].map(({ id, tags }) => [id, [...tags]])).toEqual([
+    [pulled.id, ["alpine:3.20"]],
+  ]);
 });

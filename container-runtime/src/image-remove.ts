@@ -4,9 +4,20 @@ import type { ArtifactRemoval, ArtifactRemovalRequest } from "@lando/sdk/schema"
 import { Effect, Schema } from "effect";
 import { type EngineHttpApi, type ProviderErrorContext, isSuccessStatus } from "./engine-api.ts";
 import { missingApi, parseEngineJson } from "./engine-errors.ts";
-import { BUILT_ARTIFACT_STORE_LABEL } from "./image-build.ts";
+import { BUILT_ARTIFACT_PREFIX, BUILT_ARTIFACT_STORE_LABEL } from "./image-build.ts";
 import { detachBuildBaseName, isBuildBaseRef } from "./image-build-base.ts";
+import { normalizeImageRef } from "./image-list.ts";
 import { apiReasonFromBody, redactResponseDetails, redactorFor, withApiReason } from "./redact.ts";
+
+const LabeledImage = Schema.Struct({
+  Config: Schema.optionalKey(
+    Schema.NullOr(
+      Schema.Struct({
+        Labels: Schema.optionalKey(Schema.NullOr(Schema.Record(Schema.String, Schema.String))),
+      }),
+    ),
+  ),
+});
 
 export const removeContainerArtifact = Effect.fn("RuntimeProvider.removeArtifact")(function* (
   api: EngineHttpApi,
@@ -38,8 +49,25 @@ export const removeContainerArtifact = Effect.fn("RuntimeProvider.removeArtifact
     isBuildBaseRef(reference)
       ? Effect.gen(function* () {
           const image = yield* request({ method: "GET", path: `${imagePath}/json` });
-          // Only a base Lando built carries the store label; any other image must outlive this name.
-          if (!isSuccessStatus(image.status) || image.body.includes(`"${BUILT_ARTIFACT_STORE_LABEL}"`))
+          if (!isSuccessStatus(image.status)) return image;
+          const { Config } = yield* parseEngineJson(image, ctx, "removeArtifact").pipe(
+            Effect.flatMap(Schema.decodeUnknownEffect(LabeledImage)),
+            mapFailures(
+              () =>
+                new ProviderInternalError({
+                  providerId: ctx.providerId,
+                  operation: "removeArtifact",
+                  message: `Image ${reference} returned an invalid inspection.`,
+                  remediation: ctx.remediation,
+                }),
+            ),
+          );
+          const store = Config?.Labels?.[BUILT_ARTIFACT_STORE_LABEL];
+          // The name says which store's build gave it. An image that store did not build must outlive it.
+          if (
+            store !== undefined &&
+            normalizeImageRef(reference).startsWith(`${BUILT_ARTIFACT_PREFIX}${store}-`)
+          )
             return yield* remove;
           const detached = yield* detachBuildBaseName(request, reference);
           return isSuccessStatus(detached.status) ? yield* remove : detached;
