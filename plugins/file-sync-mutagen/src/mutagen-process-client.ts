@@ -336,6 +336,9 @@ const healthy = (session: InspectedSession): boolean =>
   (session.beta.transitionProblems?.length ?? 0) === 0 &&
   !session.lastError;
 
+const awaitingConnection = (session: InspectedSession): boolean =>
+  !session.paused && (session.status === "disconnected" || session.status.startsWith("connecting-"));
+
 const safeRelativePath = (value: unknown): value is string =>
   typeof value === "string" &&
   value.length > 0 &&
@@ -749,8 +752,33 @@ export const makeMutagenProcessClient = (options: MutagenProcessClientOptions): 
       }),
     );
 
+  /**
+   * Mutagen refuses to flush a session whose helper restarted until its next reconnect attempt, up to
+   * 15 seconds later. `sync resume` reconnects at once, and does nothing to a connected session.
+   */
+  const reconnectOwned = Effect.fnUntraced(function* (owned: OwnedSession) {
+    if (!awaitingConnection(yield* inspectOwned(owned))) return;
+    yield* run(["sync", "resume", owned.identifier]);
+    const result = yield* runProbe(
+      {
+        id: "mutagen-reconnected",
+        policy: { maxAttempts: 30, delay: Duration.millis(100), timeout: Duration.seconds(5) },
+        classify: {
+          success: (value) => (awaitingConnection(value as InspectedSession) ? "yellow" : "green"),
+          failure: () => "red",
+        },
+      },
+      inspectOwned(owned),
+    );
+    if (result.outcome !== "green") {
+      return yield* Effect.fail(
+        startError(`Mutagen session "${owned.name}" did not reconnect to its helper.`, owned.spec),
+      );
+    }
+  });
+
   const flushOwned = (owned: OwnedSession) =>
-    inspectOwned(owned).pipe(
+    reconnectOwned(owned).pipe(
       Effect.flatMap(() => run(["sync", "flush", owned.identifier], FLUSH_TIMEOUT_MS)),
       Effect.flatMap(() =>
         runProbe(

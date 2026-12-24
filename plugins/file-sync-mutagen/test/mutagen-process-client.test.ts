@@ -1031,6 +1031,47 @@ describe("Mutagen process client", () => {
     expect(current()[0]?.paused).toBe(true);
   });
 
+  // What Mutagen reports for a session whose helper container restarted with its machine.
+  const disconnect = ({ current, setCurrent }: ReturnType<typeof fake>, status: string) =>
+    setCurrent(
+      current().map((entry) => ({
+        ...entry,
+        status,
+        alpha: { ...(entry.alpha as object), connected: false },
+        beta: { ...(entry.beta as object), connected: false },
+      })),
+    );
+
+  test.each(["disconnected", "connecting-alpha", "connecting-beta"])(
+    "a drain and a flush reconnect a session that is %s",
+    async (status) => {
+      const mutagen = fake();
+      await Effect.runPromise(mutagen.client.create({ name, spec }));
+      disconnect(mutagen, status);
+      await Effect.runPromise(mutagen.client.flush(name));
+      disconnect(mutagen, status);
+      await Effect.runPromise(mutagen.client.drainApp(spec.app));
+      expect(mutagen.current()[0]?.paused).toBe(true);
+    },
+  );
+
+  test("a drain fails before pausing when the session cannot reconnect", async () => {
+    const mutagen = fake({ failReconnect: true });
+    await Effect.runPromise(mutagen.client.create({ name, spec }));
+    disconnect(mutagen, "connecting-beta");
+    const drain = await Effect.runPromiseExit(mutagen.client.drainApp(spec.app));
+    expect(Exit.isFailure(drain)).toBe(true);
+    expect(mutagen.current()[0]?.paused).toBe(false);
+  });
+
+  test("a drain does not resume a session Mutagen halted for safety", async () => {
+    const mutagen = fake();
+    await Effect.runPromise(mutagen.client.create({ name, spec }));
+    disconnect(mutagen, "halted-on-root-deletion");
+    expect(Exit.isFailure(await Effect.runPromiseExit(mutagen.client.drainApp(spec.app)))).toBe(true);
+    expect(mutagen.calls.some((call) => call.args[1] === "resume")).toBe(false);
+  });
+
   test("a pause interrupted after mutation leaves preparing state and a later drain retries", async () => {
     const { client, reopen, calls, current } = fake({ failPauseOnce: true });
     await Effect.runPromise(client.create({ name, spec }));
