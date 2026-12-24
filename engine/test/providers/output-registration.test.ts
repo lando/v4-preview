@@ -190,8 +190,8 @@ test.each(Object.entries(calls))("%s registers before its first output", async (
 });
 
 test.each(Object.entries(calls))(
-  "%s fails closed on read failure with no output",
-  async (_member, invoke) => {
+  "%s shows a container's output only after reading it, and a helper's own without",
+  async (member, invoke) => {
     let outputs = 0;
     const emit = () => {
       outputs++;
@@ -219,11 +219,17 @@ test.each(Object.entries(calls))(
         ),
       ).pipe(Effect.provide(registryLayer(provider))),
     );
-    expect(result).toMatchObject({
-      _tag: "Failure",
-      failure: { _tag: "ProviderUnavailableError", operation: "readContainerSecrets" },
-    });
-    expect(outputs).toBe(0);
+    // Helpers print what they are given, which is registered where it is resolved.
+    const helper = member === "run" || member === "runStream";
+    expect(result).toMatchObject(
+      helper
+        ? { _tag: "Success" }
+        : {
+            _tag: "Failure",
+            failure: { _tag: "ProviderUnavailableError", operation: "readContainerSecrets" },
+          },
+    );
+    expect(outputs).toBe(helper ? 1 : 0);
   },
 );
 

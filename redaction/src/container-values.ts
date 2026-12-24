@@ -8,8 +8,8 @@ import {
   boundTextRedaction,
   combined,
   fileText,
+  referenceText,
   secretFileRedaction,
-  urlPasswords,
 } from "./delivered-secrets.ts";
 import { classifyLoweredEnvRedaction } from "./plan-values.ts";
 
@@ -77,7 +77,7 @@ export const containerRedaction = (
       return [
         { substring: [value], wholeToken: [] },
         ...(composed.length === 0
-          ? [urlPasswords(value)]
+          ? [referenceText(value)]
           : composed.map((parts) => boundTextRedaction(parts, value))),
       ];
     }),

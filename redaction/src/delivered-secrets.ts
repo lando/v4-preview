@@ -123,12 +123,6 @@ export const fileText = (raw: string): SecretFileRedaction => {
   };
 };
 
-/** A store secret masks everywhere it appears, as in the environment; one with several lines masks per line. */
-const referenceText = (raw: string): SecretFileRedaction => {
-  const text = raw.trim();
-  return /[\r\n]/u.test(text) ? fileText(text) : { substring: text === "" ? [] : [text], wholeToken: [] };
-};
-
 export const combined = (values: readonly SecretFileRedaction[]): SecretFileRedaction => ({
   substring: values.flatMap(({ substring }) => substring),
   wholeToken: values.flatMap(({ wholeToken }) => wholeToken),
@@ -152,6 +146,18 @@ export const urlPasswords = (text: string): SecretFileRedaction =>
         .map(fileText);
     }),
   );
+
+/**
+ * A store secret masks everywhere it appears. One with several lines masks per line, and one that is a
+ * URL gives up its password too, because a program can print either alone.
+ */
+export const referenceText = (raw: string): SecretFileRedaction => {
+  const text = raw.trim();
+  return combined([
+    /[\r\n]/u.test(text) ? fileText(text) : { substring: text === "" ? [] : [text], wholeToken: [] },
+    urlPasswords(text),
+  ]);
+};
 
 /** All of a text that nothing splits into secret and public parts. */
 const undividedText = (text: string): SecretFileRedaction => combined([fileText(text), urlPasswords(text)]);

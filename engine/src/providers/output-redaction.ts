@@ -41,7 +41,8 @@ const plannedByService = (plans: ReadonlyArray<AppPlanBase>): ReadonlyMap<string
 
 /**
  * Reads the containers that hold what this output can print. Every container whose labels name a
- * secret is read anyway; the ones asked for here must be readable, or no output is shown.
+ * secret is read anyway. When a container's own output is shown, the ones asked for here must be
+ * readable, or nothing is shown.
  */
 const readContainers = (
   provider: RuntimeProviderShape,
@@ -56,15 +57,15 @@ const readContainers = (
         containerIds: origin.containerIds,
       });
     case "one-off":
-      return provider.readContainerSecrets(target, { services: planned });
     case "build":
-      // A build can't print what a container holds. One the engine can't open must not stop the build
-      // that replaces it.
-      return planned.length === 0
+      // Both print what they are given, which is registered as it is resolved. Another container's secrets
+      // can reach a one-off only through a shared volume or directory, and a build not at all. So nothing
+      // that cannot be read stops them: the start that replaces a broken container can be waiting for them.
+      return origin.kind === "build" && planned.length === 0
         ? Effect.succeed([])
         : provider
-            .readContainerSecrets(target, { services: planned })
-            .pipe(Effect.catch(() => provider.readContainerSecrets(target, { services: [] })));
+            .readContainerSecrets(target, { services: planned, bestEffort: true })
+            .pipe(Effect.orElseSucceed(() => []));
     default:
       return origin satisfies never;
   }

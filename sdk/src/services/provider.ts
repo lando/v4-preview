@@ -327,6 +327,8 @@ export interface ContainerSecrets {
 export interface ContainerSecretsRequest {
   readonly services: ReadonlyArray<string>;
   readonly containerIds?: ReadonlyArray<string>;
+  /** Skip what cannot be read of a requested container too, instead of failing the call. */
+  readonly bestEffort?: boolean;
 }
 
 export interface ApplyResult {

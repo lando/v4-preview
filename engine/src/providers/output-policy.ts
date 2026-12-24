@@ -119,7 +119,7 @@ export type OutputOrigin =
       readonly services: ReadonlyArray<string>;
       readonly containerIds: ReadonlyArray<string>;
     }
-  /** What a temporary container is given. */
+  /** What a temporary container is given, or finds on a volume it shares. */
   | { readonly kind: "one-off" }
   /** Only what an image build is given. */
   | { readonly kind: "build" };

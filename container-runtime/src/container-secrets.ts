@@ -175,7 +175,7 @@ const ownsContainer = (
 /** See `RuntimeProvider.readContainerSecrets`. */
 export const readContainerSecrets = Effect.fn("RuntimeProvider.readContainerSecrets")(function* (
   { app, plan }: AppSelector,
-  { services, containerIds = [] }: ContainerSecretsRequest,
+  { services, containerIds = [], bestEffort = false }: ContainerSecretsRequest,
   options: { readonly api: EngineHttpApi | undefined; readonly ctx: ProviderErrorContext },
 ): Effect.fn.Return<ReadonlyArray<ContainerSecrets>, ProviderError> {
   const { api, ctx } = options;
@@ -244,7 +244,8 @@ export const readContainerSecrets = Effect.fn("RuntimeProvider.readContainerSecr
   });
   const found = yield* Effect.forEach(
     selected,
-    ({ id, required }) => (required ? read(id, true) : read(id, false).pipe(Effect.orElseSucceed(() => []))),
+    ({ id, required }) =>
+      required && !bestEffort ? read(id, true) : read(id, false).pipe(Effect.orElseSucceed(() => [])),
     { concurrency: PARALLEL_READS },
   );
   return found.flat();

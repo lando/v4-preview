@@ -1,11 +1,14 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { buildProviderCapabilities } from "@lando/container-runtime/capabilities";
 import { assembleContainerRuntimeProvider } from "@lando/container-runtime/container-provider";
 import type { EngineHttpApi } from "@lando/container-runtime/engine-api";
 import { encodeUstarHeader, endOfArchive, padToBlock } from "@lando/container-runtime/tar";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { sha256Hex } from "@lando/sdk/digest";
-import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { ProviderUnavailableError, SecretNotFoundError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
@@ -13,15 +16,18 @@ import {
   LANDO_DATA_ROOT_LABEL,
   PortablePath,
   ProviderId,
+  type SecretFileSource,
   ServiceName,
   type ServicePlan,
   appIdentityKey,
 } from "@lando/sdk/schema";
-import type { ProviderError, RuntimeProviderShape } from "@lando/sdk/services";
+import { type EnvironmentValueResolver, type RuntimeProviderShape, SecretStore } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, type Scope, Stream } from "effect";
 import { withOutputRegistration } from "../../src/providers/output-policy.ts";
 import { registerProviderOutput } from "../../src/providers/output-redaction.ts";
+import { layer as environmentValueResolver } from "../../src/services/environment-value-resolver.ts";
+import { runEphemeralToolingInvocation } from "../../src/services/tooling-engine.ts";
 
 const providerId = ProviderId.make("test");
 const ROOT = "/apps/masked";
@@ -42,7 +48,7 @@ interface FakeContainer {
 }
 
 /** An app id of its own per harness: what a container was created with is remembered per process. */
-const harness = (containers: ReadonlyArray<FakeContainer>) => {
+const harness = (containers: ReadonlyArray<FakeContainer>, { lists = true } = {}) => {
   const id = AppId.make(`masked-${crypto.randomUUID().slice(0, 8)}`);
   const requests: string[] = [];
   const entries = containers.map((container) => ({
@@ -69,6 +75,7 @@ const harness = (containers: ReadonlyArray<FakeContainer>) => {
       Effect.sync(() => {
         if (path.startsWith("/containers/json?")) {
           requests.push("list");
+          if (!lists) return json(500, {});
           return json(
             200,
             entries.map((entry) => ({
@@ -178,6 +185,8 @@ const harness = (containers: ReadonlyArray<FakeContainer>) => {
       readonly applied?: ReadonlyArray<AppPlan>;
       readonly service?: string;
       readonly containerId?: string;
+      /** What the secret store holds. */
+      readonly store?: Readonly<Record<string, string>>;
     } = {},
   ): Promise<string> => {
     const redaction = makeRedactionService();
@@ -190,7 +199,24 @@ const harness = (containers: ReadonlyArray<FakeContainer>) => {
       ...operations,
       exec: () => text.pipe(Effect.map((stdout) => ({ exitCode: 0, stdout, stderr: "" }))),
       execStream: () => Stream.fromEffect(bytes),
-      runEphemeralService: () => Stream.fromEffect(bytes),
+      run: () => text.pipe(Effect.map((stdout) => ({ exitCode: 0, stdout, stderr: "" }))),
+      runStream: () => Stream.fromEffect(bytes),
+      // As a provider does, it resolves what the container is given before anything prints.
+      runEphemeralService: (target) =>
+        Stream.unwrap(
+          Effect.gen(function* () {
+            const service = target.plan.services[target.service];
+            if (service !== undefined) {
+              yield* target.resolveServiceEnvironment?.(service) ?? Effect.void;
+              yield* target.resolveSecretFiles?.(service) ?? Effect.void;
+            }
+            return Stream.concat(
+              Stream.fromEffect(bytes),
+              Stream.make({ kind: "exit" as const, exitCode: 0 }),
+            );
+          }),
+        ),
+      copyFromService: () => Stream.fromEffect(bytes.pipe(Effect.map(({ chunk }) => chunk))),
       buildArtifact: () => text.pipe(Effect.map((ref) => ({ providerId, ref }))),
       logs: ({ service }) =>
         Stream.fromEffect(text.pipe(Effect.map((value) => ({ service, stream: "stdout", line: value })))),
@@ -209,7 +235,24 @@ const harness = (containers: ReadonlyArray<FakeContainer>) => {
       ...(options.plan === undefined ? {} : { plan: options.plan }),
       ...(options.containerId === undefined ? {} : { containerId: `${options.containerId}-${id}` }),
     };
-    return Effect.runPromise(Effect.scoped(members[member](provider, target)));
+    const read: Read = members[member];
+    return Effect.runPromise(
+      Effect.scoped(read(provider, target)).pipe(
+        Effect.provide(environmentValueResolver),
+        Effect.provideService(RedactionService, redaction),
+        Effect.provideService(SecretStore, {
+          id: "test",
+          get: (secret) => {
+            const value = options.store?.[secret];
+            return value === undefined
+              ? Effect.fail(new SecretNotFoundError({ secret, message: "Missing.", remediation: "Set it." }))
+              : Effect.succeed(value);
+          },
+          has: () => Effect.succeed(true),
+          list: Effect.die("Never lists the store"),
+        }),
+      ),
+    );
   };
   return { id, plan, requests, shown };
 };
@@ -218,7 +261,7 @@ type Target = Parameters<RuntimeProviderShape["logs"]>[0];
 type Read = (
   provider: RuntimeProviderShape,
   target: Target,
-) => Effect.Effect<string, ProviderError, Scope.Scope>;
+) => Effect.Effect<string, unknown, Scope.Scope | EnvironmentValueResolver>;
 const command = { command: ["printenv"] };
 const joined = <E, R>(chunks: Stream.Stream<{ readonly chunk: Uint8Array } | { exitCode: number }, E, R>) =>
   Stream.runCollect(chunks).pipe(
@@ -234,6 +277,31 @@ const members = {
     Stream.runCollect(provider.logs(target, { follow: false })).pipe(
       Effect.map((lines) => lines.map(({ line }) => line).join("\n")),
     ),
+  copyFromService: (provider, target) =>
+    joined(
+      provider
+        .copyFromService(target, { sourcePath: PortablePath.make("/data") })
+        .pipe(Stream.map((chunk) => ({ chunk }))),
+    ),
+  run: (provider, { app, plan }) =>
+    provider
+      .run({ ...command, image: "helper", owner: { app, ...(plan === undefined ? {} : { plan }) } })
+      .pipe(Effect.map(({ stdout }) => stdout)),
+  runStream: (provider, { app, plan }) =>
+    joined(
+      provider.runStream({
+        ...command,
+        image: "helper",
+        owner: { app, ...(plan === undefined ? {} : { plan }) },
+      }),
+    ),
+  /** An event step with `ephemeral: true`. */
+  ephemeralStep: (provider, { plan, service }) => {
+    const run = provider.runEphemeralService;
+    if (run === undefined || plan === undefined) throw new TypeError("One-off runs need a plan.");
+    const step = { tool: "events.pre-start", service, commands: [["printenv"]] };
+    return runEphemeralToolingInvocation(step, plan, provider, run).pipe(Effect.map(({ stdout }) => stdout));
+  },
   runEphemeralService: (provider, { plan, ...target }) => {
     const run = provider.runEphemeralService;
     if (run === undefined || plan === undefined) throw new TypeError("One-off runs need a plan.");
@@ -248,6 +316,13 @@ const members = {
 } as const satisfies Record<string, Read>;
 const readers = ["exec", "execStream", "logs", "runEphemeralService"] as const;
 const containerReads = ["exec", "execStream", "logs"] as const;
+const oneOffs = ["ephemeralStep", "run", "runStream"] as const;
+
+const TARGET = PortablePath.make("/run/secrets/token");
+const secretFile = (source: SecretFileSource) => [
+  { name: "token", target: TARGET, uid: 0, gid: 0, mode: 0o444, source },
+];
+const storeReference = (reference: string) => ({ _tag: "SecretRef", reference }) as const;
 
 describe("a container created from a plan Lando no longer has", () => {
   test.each(readers)("%s masks a secret that a failed start gave a recorded service", async (member) => {
@@ -387,6 +462,29 @@ describe("how much of a value is masked", () => {
 });
 
 describe("what plans add", () => {
+  test.each(readers)("%s masks the parts of what a planned reference supplied", async (member) => {
+    const url = "postgres://app:hazel-dune-3391@db/app";
+    const lines = "first-line-canary-1\nline-two-9";
+    const h = harness([
+      {
+        id: "own",
+        service: "web",
+        env: [`LINK=${url}`, `KEY=${lines}`],
+        secretVariables: ["KEY", "LINK"],
+        files: { [TARGET]: url.replace("hazel", "maple") },
+      },
+    ]);
+    const plan = h.plan({
+      web: {
+        environment: { LINK: storeReference("LINK"), KEY: storeReference("KEY") },
+        secretFiles: secretFile({ kind: "value", value: storeReference("FILE") }),
+      },
+    });
+
+    for (const text of ["hazel-dune-3391", "maple-dune-3391", ...lines.split("\n")])
+      expect(await h.shown(member, `got: ${text}`, { plan })).toBe("got: [redacted]");
+  });
+
   const stored = { SALUTE: "${secret:DBPASS}" };
   const unlabeled = (service: string) => ({ id: service, service, env: ["SALUTE=walnut-harp-2203"] });
 
@@ -475,19 +573,19 @@ describe("which containers are read", () => {
     },
   );
 
-  test.each(["opens", "inspects"] as const)(
-    "no output is shown of a container that never %s",
-    async (reason) => {
-      const h = harness([{ id: "own", service: "web", files: { "/run/secrets/x": "x" }, [reason]: false }]);
+  test.each(
+    (["exec", "execStream", "logs", "copyFromService"] as const).flatMap((member) => [
+      [member, "opens"] as const,
+      [member, "inspects"] as const,
+    ]),
+  )("%s shows nothing of a container that never %s", async (member, reason) => {
+    const h = harness([{ id: "own", service: "web", files: { "/run/secrets/x": "x" }, [reason]: false }]);
 
-      await expect(h.shown("logs", "anything", { plan: h.plan({ web: {} }) })).rejects.toMatchObject({
+    for (const target of [{ plan: h.plan({ web: {} }) }, { service: "web", containerId: "own" }])
+      await expect(h.shown(member, "anything", target)).rejects.toMatchObject({
         _tag: "ProviderUnavailableError",
       });
-      await expect(h.shown("logs", "anything", { service: "web", containerId: "own" })).rejects.toMatchObject(
-        { _tag: "ProviderUnavailableError" },
-      );
-    },
-  );
+  });
 
   test("a container the engine can't open does not stop the build that replaces it", async () => {
     const source = { kind: "environment", variable: "UNSET_HERE" } as const;
@@ -504,6 +602,42 @@ describe("which containers are read", () => {
       message: expect.stringContaining("can't open web's container"),
     });
   });
+
+  test.each(oneOffs)("%s runs when the service's old container can't be opened", async (member) => {
+    const h = harness([
+      { id: "broken", service: "web", files: { [TARGET]: "unread" }, ...secret, opens: false },
+      { id: "healthy", service: "healthy", files: { [TARGET]: "healthy-canary" } },
+      // Created before the labels existed.
+      { id: "older", service: "older", env: ["GREETING=otter-lamp-55210"] },
+    ]);
+    const plan = h.plan({
+      web: { secretFiles: secretFile({ kind: "value", value: storeReference("NEW") }) },
+      healthy: { secretFiles: secretFile({ kind: "value", value: storeReference("NEW") }) },
+      older: { environment: { GREETING: storeReference("NEW") } },
+    });
+
+    // The broken container's environment is still read: only its files need it opened.
+    expect(
+      await h.shown(member, "healthy-canary walnut-harp-2203 otter-lamp-55210", {
+        plan,
+        store: { NEW: "new-canary" },
+      }),
+    ).toBe("[redacted] [redacted] [redacted]");
+    expect(h.requests.filter((request) => request === "list")).toHaveLength(1);
+  });
+
+  test.each([...oneOffs, "buildArtifact"] as const)(
+    "%s runs when no container can be listed",
+    async (member) => {
+      const h = harness([], { lists: false });
+      const plan = h.plan({ web: { environment: { TOKEN: storeReference("NEW") } } });
+
+      expect(await h.shown(member, "ran", { plan, store: { NEW: "new-canary" } })).toBe("ran");
+      await expect(h.shown("exec", "ran", { plan })).rejects.toMatchObject({
+        _tag: "ProviderUnavailableError",
+      });
+    },
+  );
 
   test("a build whose plans name no secret reads nothing", async () => {
     const h = harness([{ id: "own", service: "web", ...secret }]);
@@ -553,5 +687,70 @@ describe("which containers are read", () => {
     const h = harness([]);
     await h.shown("logs", "x", { plan: h.plan({ web: {} }) });
     expect(h.requests).toEqual(["list"]);
+  });
+});
+
+describe("a one-off container on a first start, when no container exists to read", () => {
+  const VARIABLE = "LANDO_ONE_OFF_SECRET_TEST";
+  const PASSWORD = "p@ss/word-7731";
+  const encoded = encodeURIComponent(PASSWORD);
+  const url = `postgres://app:${encoded}@db/app`;
+  const lines = "first-line-canary-1\nline-two-9";
+  const bound = (reference: string, encoding: "raw" | "uri-component") =>
+    ({ _tag: "BoundText", parts: ["postgres://app:", { reference, encoding }, "@db/app"] }) as const;
+  const value = (source: ReturnType<typeof bound> | ReturnType<typeof storeReference>) =>
+    ({ kind: "value", value: source }) as const;
+  const environment = (GREETING: ServicePlan["environment"][string]) => ({ environment: { GREETING } });
+  const store = { TOKEN: "otter-55", PASSWORD, URL: url, LINES: lines };
+  let root = "";
+  beforeAll(async () => {
+    root = await realpath(await mkdtemp(join(tmpdir(), "lando-one-off-secrets-")));
+    await writeFile(join(root, "url"), `${url}\n`);
+    process.env[VARIABLE] = url;
+  });
+  afterAll(async () => {
+    delete process.env[VARIABLE];
+    await rm(root, { recursive: true, force: true });
+  });
+
+  test.each<readonly [string, () => Partial<ServicePlan>, ReadonlyArray<string>]>([
+    ["a reference", () => environment(storeReference("TOKEN")), ["otter-55"]],
+    ["a referenced URL", () => environment(storeReference("URL")), [url, encoded, PASSWORD]],
+    ["a composed value", () => environment(bound("PASSWORD", "uri-component")), [url, encoded, PASSWORD]],
+    ["a URL composed into a value", () => environment(bound("URL", "raw")), [url, encoded, PASSWORD]],
+    ["lines composed into a value", () => environment(bound("LINES", "raw")), lines.split("\n")],
+    [
+      "a literal under a secret name",
+      () => ({ environment: { API_TOKEN: "literal-0042" } }),
+      ["literal-0042"],
+    ],
+    [
+      "a file",
+      () => ({ secretFiles: secretFile({ kind: "file", path: AbsolutePath.make(join(root, "url")) }) }),
+      [url, encoded, PASSWORD],
+    ],
+    [
+      "a host variable",
+      () => ({ secretFiles: secretFile({ kind: "environment", variable: VARIABLE }) }),
+      [url, encoded, PASSWORD],
+    ],
+    [
+      "a reference as content",
+      () => ({ secretFiles: secretFile(value(storeReference("URL"))) }),
+      [url, encoded, PASSWORD],
+    ],
+    [
+      "composed content",
+      () => ({ secretFiles: secretFile(value(bound("PASSWORD", "uri-component"))) }),
+      [encoded, PASSWORD],
+    ],
+  ])("masks each part of %s", async (_label, service, printed) => {
+    const h = harness([]);
+    const plan = { ...h.plan({ web: service() }), root: AbsolutePath.make(root) };
+
+    // Printed one at a time, so no value is masked only because another one contains it.
+    for (const text of printed)
+      expect(await h.shown("ephemeralStep", `got: ${text}`, { plan, store })).toBe("got: [redacted]");
+    expect(new Set(h.requests)).toEqual(new Set(["list"]));
   });
 });
