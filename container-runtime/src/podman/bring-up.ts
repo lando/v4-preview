@@ -173,7 +173,7 @@ import {
   startFailureEvidence,
   startLogFindings,
 } from "../start-failure.ts";
-import { retainedShutdownObservations, stopContainer } from "../stop-container.ts";
+import { attemptStop, retainedShutdownObservations, stopContainer } from "../stop-container.ts";
 import { restartVerdict } from "../supervision.ts";
 import { volumeCreationFact, volumeCreationLabels } from "../volume-creation.ts";
 import {
@@ -200,6 +200,7 @@ import {
   inspectNetworkNames,
 } from "./bring-up-recreate.ts";
 import { type ExecOptions, exec, execStream } from "./exec.ts";
+import { type StopGrace, stopGraceFromInspect } from "./inspect-stop.ts";
 import { containerConsoleLogs } from "./logs.ts";
 import { isNetworkConnected, networkConnectRequest } from "./network-connect.ts";
 import { isUnstartedServiceContainer, seedServiceEnvironment } from "./seed-service-environment.ts";
@@ -1178,33 +1179,40 @@ const startContainer = (deps: BringUpDeps, name: string): Effect.Effect<EngineHt
   request(deps, { method: "POST", path: `/containers/${encodeURIComponent(name)}/start` });
 
 /**
- * Best-effort stop before a forced removal replaces the container. It goes through the shared
- * bounded stop path, so a hung engine cannot hang bring-up and a long configured grace is not
- * truncated; every failure is swallowed exactly as before, because the removal that follows
- * is the operation that has to succeed.
+ * Stops the container a replacement is about to remove. A failed stop is ignored, because the forced
+ * removal that follows is the step that has to succeed. A stop that never finished is not: forcing
+ * the removal then would kill a container that may still be cleaning up.
  */
-const stopContainerSilent = (
+const stopForReplacement = Effect.fnUntraced(function* (
   deps: BringUpDeps,
   plan: AppPlanBase,
   service: ServicePlan,
   containerId: string,
-): Effect.Effect<void> =>
-  stopContainer(
+  grace: StopGrace,
+): Effect.fn.Return<void, BringUpError> {
+  const attempt = yield* attemptStop(
     {
       appId: plan.id,
       providerId: ProviderId.make(deps.options.ctx.providerId),
       service: service.name,
       containerId,
     },
+    grace,
     { api: deps.api, ctx: deps.options.ctx },
   ).pipe(Effect.catch(() => Effect.void));
+  if (attempt?._tag !== "Stalled") return;
+  return yield* Effect.fail(
+    podmanFailure(deps, {
+      service,
+      operation: "bringUp.stop",
+      message: attempt.error.message,
+      details: attempt.error.details,
+      cause: attempt.error,
+    }),
+  );
+});
 
-/**
- * Confirms a completion job stopped after interruption, through the same grace-bounded stop
- * path as bring-down instead of a fixed cap that could truncate a long configured grace.
- * Runs in interruption cleanup, so nothing here may re-enable interruption: the stop path
- * bounds its own transport and inspections without it.
- */
+/** Stops a completion job in interruption cleanup, giving it the grace period it was created with. */
 const stopCompletionJob = Effect.fnUntraced(function* (
   deps: BringUpDeps,
   identity: ShutdownIdentity & { readonly containerId: string },
@@ -1362,7 +1370,7 @@ const startService = Effect.fnUntraced(function* (
     preparedCreateImage = yield* prepareServiceImage(deps, plan, service);
     if (existingId !== undefined) {
       anonymousVolumes = yield* reviewPredecessorVolumes(deps, plan, service, inspected.body);
-      yield* stopContainerSilent(deps, plan, service, existingId);
+      yield* stopForReplacement(deps, plan, service, existingId, stopGraceFromInspect(inspected.body));
       yield* removeContainer(deps, service, existingId);
       replacedReason = deps.options.reconcile === true ? "reconcile" : recreateReasons[0];
     }
@@ -1458,7 +1466,7 @@ const startService = Effect.fnUntraced(function* (
           if (existedBefore && replacedReason === undefined) {
             anonymousVolumes = yield* reviewPredecessorVolumes(deps, plan, service, inspected.body);
           }
-          yield* stopContainerSilent(deps, plan, service, recoveryId);
+          yield* stopForReplacement(deps, plan, service, recoveryId, stopGraceFromInspect(inspected.body));
           yield* removeContainer(deps, service, recoveryId);
           // Preserve the original replacement reason if bind recovery recreates it again.
           if (existedBefore) replacedReason ??= "host-port";

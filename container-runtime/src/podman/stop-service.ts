@@ -64,12 +64,14 @@ export const stopService = Effect.fnUntraced(function* (
       appId: plan.id,
       providerId,
       service: service.name,
-      ...(inspected === undefined
-        ? {}
-        : { containerId: inspected.containerId, stopGrace: inspected.stopGrace }),
+      ...(containerId === undefined ? {} : { containerId }),
     },
     options.containers,
-    options,
+    {
+      api: options.api,
+      ctx: options.ctx,
+      ...(inspected === undefined ? {} : { grace: inspected.stopGrace }),
+    },
   );
   yield* publish(
     PostServiceStopEvent.make({ ...fields, eventName: "post-service-stop", timestamp: yield* DateTime.now }),

@@ -1,16 +1,15 @@
 import { expect, test } from "bun:test";
 import { AppId, ProviderId, ServiceName } from "@lando/sdk/schema";
-import { Deferred, Duration, Effect, Exit, Fiber } from "effect";
+import { Deferred, Effect, Exit, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import type { EngineHttpRequest } from "../src/engine-api.ts";
 import { stopGraceFromInspect } from "../src/podman/inspect-stop.ts";
-import type { StopGrace } from "../src/shutdown-observation.ts";
 import {
   retainShutdownObservations,
   retainedShutdownObservations,
   stopAndRemoveContainer,
   stopContainer,
-  stopTransportDeadline,
+  stopDeadlineSeconds,
 } from "../src/stop-container.ts";
 
 const identity = {
@@ -41,9 +40,8 @@ test.each([
   [{ kind: "finite", seconds: 2_147_453 }, 2_147_483],
   [{ kind: "finite", seconds: 2_147_454 }, undefined],
   [{ kind: "finite", seconds: 9_223_372_036 }, undefined],
-] as const)("stop transport deadline for %j", (grace, seconds) => {
-  const deadline = stopTransportDeadline(grace as StopGrace);
-  expect(deadline === undefined ? undefined : Duration.toSeconds(deadline)).toBe(seconds);
+] as const)("stop deadline for %j", (grace, seconds) => {
+  expect(stopDeadlineSeconds(grace)).toBe(seconds);
 });
 
 test.each([
@@ -135,22 +133,20 @@ test("a stop that times out but left the container exited still removes it", asy
   const result = await Effect.runPromise(
     Effect.gen(function* () {
       const calls: string[] = [];
-      const work = stopAndRemoveContainer(
-        { ...identity, stopGrace: { kind: "finite", seconds: 5 } },
-        {
-          ctx,
-          api: {
-            request: (input: EngineHttpRequest) => {
-              calls.push(input.method);
-              if (input.method === "POST") return Effect.never;
-              return Effect.succeed({
-                status: input.method === "GET" ? 200 : 204,
-                body: input.method === "GET" ? exited(5) : "",
-              });
-            },
+      const work = stopAndRemoveContainer(identity, {
+        grace: { kind: "finite", seconds: 5 },
+        ctx,
+        api: {
+          request: (input: EngineHttpRequest) => {
+            calls.push(input.method);
+            if (input.method === "POST") return Effect.never;
+            return Effect.succeed({
+              status: input.method === "GET" ? 200 : 204,
+              body: input.method === "GET" ? exited(5) : "",
+            });
           },
         },
-      );
+      });
       const child = yield* Effect.forkChild(work);
       yield* TestClock.adjust("35 seconds");
       return { receipt: yield* Fiber.join(child), calls };
@@ -265,25 +261,23 @@ test("caller cancellation interrupts the stop transport and attempts no removal"
       const calls: string[] = [];
       const stopping = yield* Deferred.make<void>();
       let stopInterrupted = false;
-      const work = stopAndRemoveContainer(
-        { ...identity, stopGrace: { kind: "finite", seconds: 3600 } },
-        {
-          ctx,
-          api: {
-            request: (input: EngineHttpRequest) => {
-              calls.push(input.method);
-              return Deferred.succeed(stopping, undefined).pipe(
-                Effect.andThen(Effect.never),
-                Effect.onInterrupt(() =>
-                  Effect.sync(() => {
-                    stopInterrupted = true;
-                  }),
-                ),
-              );
-            },
+      const work = stopAndRemoveContainer(identity, {
+        grace: { kind: "finite", seconds: 3600 },
+        ctx,
+        api: {
+          request: (input: EngineHttpRequest) => {
+            calls.push(input.method);
+            return Deferred.succeed(stopping, undefined).pipe(
+              Effect.andThen(Effect.never),
+              Effect.onInterrupt(() =>
+                Effect.sync(() => {
+                  stopInterrupted = true;
+                }),
+              ),
+            );
           },
         },
-      );
+      });
       const child = yield* Effect.forkChild(work);
       yield* Deferred.await(stopping);
       yield* Fiber.interrupt(child);
@@ -299,9 +293,6 @@ test("caller cancellation interrupts the stop transport and attempts no removal"
 });
 
 test("stop in interruption cleanup still inspects and sends the stop request", async () => {
-  // A completion job stopping after cancellation runs this in onInterrupt
-  // cleanup; re-enabling interruption there would kill the pre-stop
-  // inspection instantly and the stop would never be sent.
   const calls: string[] = [];
   let stopped = false;
   const started = await Effect.runPromise(Deferred.make<void>());
@@ -335,8 +326,6 @@ test("stop in interruption cleanup still inspects and sends the stop request", a
 });
 
 test("hung inspect in interruption cleanup still times out and the stop is sent", async () => {
-  // observeShutdown bounds itself with timeoutOrElse, whose internal race
-  // fires even in uninterruptible cleanup; no interruptible wrapper needed.
   const calls: string[] = [];
   const result = await Effect.runPromise(
     Effect.gen(function* () {
@@ -371,4 +360,39 @@ test("hung inspect in interruption cleanup still times out and the stop is sent"
     "POST /containers/owned/stop",
     "GET /containers/owned/json",
   ]);
+});
+
+test("a hung stop in interruption cleanup ends at its deadline", async () => {
+  const exit = await Effect.runPromise(
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const stopping = yield* Deferred.make<void>();
+      const stop = yield* Deferred.make<Exit.Exit<unknown, unknown>>();
+      const child = yield* Effect.forkChild(
+        Deferred.succeed(started, undefined).pipe(
+          Effect.andThen(Effect.never),
+          Effect.onInterrupt(() =>
+            stopContainer(identity, {
+              ctx,
+              api: {
+                request: (input: EngineHttpRequest) =>
+                  input.method === "GET"
+                    ? Effect.succeed({ status: 200, body: running(0) })
+                    : Deferred.succeed(stopping, undefined).pipe(Effect.andThen(Effect.never)),
+              },
+            }).pipe(
+              Effect.exit,
+              Effect.flatMap((result) => Deferred.succeed(stop, result)),
+            ),
+          ),
+        ),
+      );
+      yield* Deferred.await(started);
+      yield* Effect.forkChild(Fiber.interrupt(child));
+      yield* Deferred.await(stopping);
+      yield* TestClock.adjust("30 seconds");
+      return yield* Deferred.await(stop);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+  expect(Exit.isFailure(exit) && exit.cause.reasons.map((reason) => reason._tag)).toEqual(["Fail"]);
 });

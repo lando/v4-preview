@@ -5,7 +5,7 @@ import { serviceContainerName } from "@lando/container-runtime/plan";
 import { type AppId, type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
 import type { ExecResult } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
-import { Cause, Effect, Exit, Fiber, Option, Stream } from "effect";
+import { Cause, Deferred, Effect, Exit, Fiber, Option, Stream } from "effect";
 
 import {
   type LiveAppLifecycle,
@@ -193,8 +193,6 @@ describe("live-app-scope: app lifecycle", () => {
 
     expect(Exit.isFailure(exit)).toBe(true);
     if (Exit.isFailure(exit)) {
-      // The bring-up error stays primary (first, and what Cause.squash
-      // reports); the teardown defect is still surfaced after it.
       expect(Cause.squash(exit.cause)).toBe("no runtime");
       expect(Cause.pretty(exit.cause).indexOf("no runtime")).toBeLessThan(
         Cause.pretty(exit.cause).indexOf("volume busy"),
@@ -208,18 +206,19 @@ describe("live-app-scope: app lifecycle", () => {
     const calls = noCalls();
     const exit = await Effect.runPromise(
       Effect.gen(function* () {
+        const bringingUp = yield* Deferred.make<void>();
         const fiber = yield* Effect.forkChild(
           Effect.scoped(
             acquireLiveApp({
               plan,
               socketPath: "/tmp/fake.sock",
-              lifecycle: fakeLifecycle(calls, { up: Effect.never }),
+              lifecycle: fakeLifecycle(calls, {
+                up: Deferred.succeed(bringingUp, undefined).pipe(Effect.andThen(Effect.never)),
+              }),
             }),
           ),
         );
-        // Let clear and the start of bring-up run before interrupting.
-        yield* Effect.yieldNow;
-        yield* Effect.yieldNow;
+        yield* Deferred.await(bringingUp);
         yield* Fiber.interrupt(fiber);
         return yield* Fiber.await(fiber);
       }),

@@ -4,28 +4,13 @@ import type { ServiceShutdownObservation } from "@lando/sdk/schema";
 import { Effect, Option, Schema } from "effect";
 import type { EngineHttpApi, ProviderErrorContext } from "./engine-api.ts";
 import { missingApi } from "./engine-errors.ts";
-import { type StopGrace, stopGraceFromInspect, stopObservationFromInspect } from "./podman/inspect-stop.ts";
+import { type StopGrace, stopGraceFromInspect } from "./podman/inspect-stop.ts";
 import { redactorFor } from "./redact.ts";
 
-export type { StopGrace } from "./podman/inspect-stop.ts";
-
-/**
- * Who is shutting down. `stopGrace` is the effective grace a caller already read from this
- * container's inspection; when it is absent the stop path inspects before stopping, and an
- * explicit `unknown` records that inspection already ran and carried no usable value.
- * It is transport policy input only and never appears on a shutdown observation.
- */
 export type ShutdownIdentity = Pick<
   ServiceShutdownObservation,
   "appId" | "providerId" | "service" | "containerId"
-> & { readonly stopGrace?: StopGrace };
-
-const observationIdentity = (identity: ShutdownIdentity) => ({
-  appId: identity.appId,
-  providerId: identity.providerId,
-  service: identity.service,
-  ...(identity.containerId === undefined ? {} : { containerId: identity.containerId }),
-});
+>;
 
 const State = Schema.Struct({
   Status: Schema.optionalKey(Schema.Unknown),
@@ -42,13 +27,12 @@ const Inspect = Schema.fromJsonString(
 
 interface ShutdownInspection {
   readonly observation: ServiceShutdownObservation;
-  readonly gracePeriodSeconds?: number;
   /** Effective grace from this inspection; `unknown` when it failed or carried no usable value. */
   readonly stopGrace: StopGrace;
 }
 
 export const absentShutdown = (identity: ShutdownIdentity): ServiceShutdownObservation => ({
-  ...observationIdentity(identity),
+  ...identity,
   status: "unknown",
   reason: "container-absent",
 });
@@ -82,26 +66,22 @@ export const observeShutdown = Effect.fn("ShutdownObservation.inspect")(function
     const state = Option.getOrUndefined(
       Option.flatMap(decoded, ({ State: bodyState }) => Schema.decodeUnknownOption(State)(bodyState)),
     );
-    const gracePeriodSeconds = stopObservationFromInspect(Option.getOrUndefined(decoded))?.gracePeriodSeconds;
-    const grace = {
-      ...(gracePeriodSeconds === undefined ? {} : { gracePeriodSeconds }),
-      stopGrace: stopGraceFromInspect(Option.getOrUndefined(decoded)),
-    };
+    const stopGrace = stopGraceFromInspect(Option.getOrUndefined(decoded));
     const base = {
-      ...observationIdentity(identity),
+      ...identity,
       ...(typeof state?.OOMKilled === "boolean" ? { oomKilled: state.OOMKilled } : {}),
     };
     if (state === undefined || (state.Running !== true && typeof state.Status !== "string"))
-      return { ...grace, observation: { ...base, status: "unknown", reason: "state-unavailable" } };
+      return { stopGrace, observation: { ...base, status: "unknown", reason: "state-unavailable" } };
     // Created containers commonly report ExitCode=0 without ever having run.
     if (
       state.Running === true ||
       (state.Status !== "exited" && state.Status !== "stopped" && state.Status !== "dead")
     ) {
-      return { ...grace, observation: { ...base, status: "unknown", reason: "not-exited" } };
+      return { stopGrace, observation: { ...base, status: "unknown", reason: "not-exited" } };
     }
     return {
-      ...grace,
+      stopGrace,
       observation: {
         ...base,
         status: "exited",
@@ -131,7 +111,7 @@ export const observeShutdown = Effect.fn("ShutdownObservation.inspect")(function
       return Effect.succeed({
         stopGrace: { kind: "unknown" },
         observation: {
-          ...observationIdentity(identity),
+          ...identity,
           status: "unknown",
           reason: "inspect-failed",
           diagnostic: {
