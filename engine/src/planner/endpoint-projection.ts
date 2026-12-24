@@ -123,6 +123,7 @@ export const projectEndpoints = Effect.fnUntraced(function* (input: {
         "ini",
         "cnf",
         "conf",
+        "extensions",
         "allowOverride",
         "framework",
       ] as const) {
@@ -133,6 +134,7 @@ export const projectEndpoints = Effect.fnUntraced(function* (input: {
           Object.keys(seed.authoredService[field] ?? {}).length === 0
         )
           continue;
+        if (field === "extensions" && seed.authoredService.extensions?.length === 0) continue;
         const { message, remediation } = {
           webroot: {
             message: `Service ${name} sets webroot, but nothing in this service uses it.`,
@@ -184,6 +186,11 @@ export const projectEndpoints = Effect.fnUntraced(function* (input: {
                   remediation:
                     "Set conf on a postgres service. Otherwise remove it, or mount your own file with mounts:.",
                 },
+          extensions: {
+            message: `Service ${name} lists extensions, but its type does not install PHP extensions.`,
+            remediation:
+              "List extensions on a php service. Otherwise remove them, and install what this service needs with build: steps.",
+          },
           allowOverride: {
             message: `Service ${name} sets allowOverride, but Lando cannot configure Apache overrides on this service.`,
             remediation:

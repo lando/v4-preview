@@ -214,7 +214,6 @@
     "lando artisan queue:failed",
     "lando artisan tinker --execute 'App\\Jobs\\SendPing::dispatch('\\''boom'\\'')'",
     "lando artisan tinker --execute 'App\\Jobs\\SendPing::dispatch('\\''hello from tinker'\\'')'",
-    "lando composer require laravel/horizon predis/predis --no-interaction",
     "lando create-project laravel/laravel",
     "lando exec worker -- php artisan horizon:terminate",
     "lando logs -s worker --follow"
@@ -462,8 +461,6 @@
     "lando logs --build --tail 2 --service app"
   ],
   "docs/guides/services/php-customization.mdx": [
-    "lando exec app -- php --ri imagick",
-    "lando exec app -- php --ri pcntl",
     "lando exec app -- php --ri pdo_mysql",
     "lando exec app -- php -r 'echo ini_get('\\''session.upload_progress.enabled'\\''), PHP_EOL;'"
   ],

@@ -1310,7 +1310,7 @@
     },
     {
       "fixture": "docs/guides/magento/fixtures/mageos",
-      "digest": "d0087231609ba226eee19dec067ff363745336ca292a187795eb98dd05283626"
+      "digest": "7f8fb8cf64638b8979936507b3b58ffa98b087ea3099c94ac49fe8e381f826a6"
     },
     {
       "fixture": "docs/guides/mailpit/fixtures/invalid-target",
@@ -1748,12 +1748,20 @@
       "digest": "15f591b30d3b4bada0ddc3c3ee96020a32e26c301a872911026ea3b8975972c7"
     },
     {
+      "fixture": "docs/guides/php-customization/fixtures/extensions-local",
+      "digest": "bbf0df390f98937b3f496bd7ca5856098dcc3d133aefeb0c5f13a1e7e0e7cd4f"
+    },
+    {
+      "fixture": "docs/guides/php-customization/fixtures/extensions",
+      "digest": "6aa0ce88157a4656ad834099620a339f4805c29a4b026dc6d9be7deba6c6b3a9"
+    },
+    {
       "fixture": "docs/guides/php-customization/fixtures/extra-extension-pie",
-      "digest": "5529f40e996f6f065ffa2d5f9fe444fe98c619c699612ff0c4fb26bdd1d84ae7"
+      "digest": "59447d803a333ac0e9e262c71efb171cad6fdc1a4a164b4ca117ab2d61c8e939"
     },
     {
       "fixture": "docs/guides/php-customization/fixtures/extra-extension",
-      "digest": "86e0668fceebbf5a3a0ee38acbfa76d4be6ce3ae2c751e0b1c512318bb12eb53"
+      "digest": "c5e277ca904117d96a4ce9a30a0214a94971cae050c71a1577eabb635db70ad4"
     },
     {
       "fixture": "docs/guides/php-customization/fixtures/php-customization-demo",

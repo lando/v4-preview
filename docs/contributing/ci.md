@@ -450,7 +450,7 @@ Only the trusted audit reporting job receives `issues: write`. Serialized runs p
 
 ### Review stock image updates
 
-The `stock-artifact-age-canary` workflow runs weekly. Dispatch it from the default branch if you need a fresh report, then open the run summary or the bot-owned `Stock artifact freshness report` issue. It reports stock images older than 90 days, images whose age it could not determine, catalog versions or pinned defaults that are end-of-life or within 90 days of end-of-life, and active newer upstream product cycles from `endoflife.date` for mapped stock service catalogs and versioned defaults. Node, Tomcat, and Xdebug stay out of the upstream lifecycle list because they have their own bump workflows. For `nginx`, only even-minor stable branches count; for `mssql`, top-level SQL Server engine cycles map to their four-digit year labels; when a catalog key pins a deeper image tag (such as `meilisearch` or `elasticsearch`), the canary checks that pinned tag version as well. When an `endoflife.date` product tracks active LTS cycles at or above the catalog, the canary prefers LTS; otherwise it reports the newest active cycle per major among cycles newer than the catalog. It also inventories third-party container images pinned in executable guide fixtures (excluding stock images and synthetic or legacy fixtures) and reports actionable drift (`newer` same-shape tag, missing tag, stale age, or a manifest/listing conflict) with the guides that pin each image, rows it could not check, and current rows. Guide-image findings are advisory only: a same-shape newer tag is a candidate, not a vetted upgrade, and the canary never edits guide pins. Warnings are grouped to one annotation per category so GitHub's step annotation cap does not hide upstream or guide-image findings. If an upstream cycle lookup fails or guide-image inventory/checking fails, the canary emits one warning, marks the unchecked section in the summary instead of printing `None.`, and still publishes the rest of the report.
+The `stock-artifact-age-canary` workflow runs weekly. Dispatch it from the default branch if you need a fresh report, then open the run summary or the bot-owned `Stock artifact freshness report` issue. It reports stock images older than 90 days, images whose age it could not determine, catalog versions or pinned defaults that are end-of-life or within 90 days of end-of-life, and active newer upstream product cycles from `endoflife.date` for mapped stock service catalogs and versioned defaults. Node, Tomcat, Xdebug, and the PHP extensions stay out of the upstream lifecycle list because they have their own bump workflows. For `nginx`, only even-minor stable branches count; for `mssql`, top-level SQL Server engine cycles map to their four-digit year labels; when a catalog key pins a deeper image tag (such as `meilisearch` or `elasticsearch`), the canary checks that pinned tag version as well. When an `endoflife.date` product tracks active LTS cycles at or above the catalog, the canary prefers LTS; otherwise it reports the newest active cycle per major among cycles newer than the catalog. It also inventories third-party container images pinned in executable guide fixtures (excluding stock images and synthetic or legacy fixtures) and reports actionable drift (`newer` same-shape tag, missing tag, stale age, or a manifest/listing conflict) with the guides that pin each image, rows it could not check, and current rows. Guide-image findings are advisory only: a same-shape newer tag is a candidate, not a vetted upgrade, and the canary never edits guide pins. Warnings are grouped to one annotation per category so GitHub's step annotation cap does not hide upstream or guide-image findings. If an upstream cycle lookup fails or guide-image inventory/checking fails, the canary emits one warning, marks the unchecked section in the summary instead of printing `None.`, and still publishes the rest of the report.
 
 Only the serialized default-branch workflow job receives `issues: write` and passes `--reconcile-issue`. It maintains one bot-owned `Stock artifact freshness report` issue, updating it only when the findings fingerprint (actionable findings and incomplete lookups) changes, ignoring day-count drift, reopening it when findings recur, preserving it without overwriting or closing on major upstream, total-registry, or guide-registry lookup outages, and closing it only when every image, upstream check, and guide-image check is clean with no lookup failures. Running `bun run scripts/stock-artifact-age-canary.ts` locally without `--reconcile-issue` is read-only. The report is advisory: age is not a security verdict, and a registry or upstream-feed failure is not evidence that an image is current. The canary does not change pins, pull images into an app, or run on pull requests.
 
@@ -584,22 +584,48 @@ The check runs Lando's install command on the stock PHP CLI Bookworm image and c
 
 The daily `xdebug-bump` workflow builds only changed pins before it opens or updates the PR. It does not auto-merge. If you see an `xdebug-bump automation failure` issue, its quoted log shows which check failed; the linked run has the rest. A URL or checksum failure means a stock PHP image build that uses that pin may fail. Investigate the upstream tarball before accepting a replacement checksum.
 
+## Update the PHP extension pins
+
+`extensions:` on a PHP service installs PHP's own extensions from the PHP source in the stock image, and every other extension from a pinned PECL release. To look for newer PECL releases, run the network updater from the repository root:
+
+```bash
+bun run update:php-extensions
+```
+
+The updater verifies every committed tarball against its SHA-256 checksum first. For each extension and PHP version it then picks the newest release PECL marks stable whose own PHP range allows that version. It never moves a pin backwards. It writes `plugins/service-lando/src/services/php-extension-pins.json` only if a pin changes.
+
+With Docker running, build the changed pins locally:
+
+```bash
+bun run scripts/check-php-extensions-build.ts 8.3:redis 8.4:redis,igbinary
+bun run scripts/check-php-extensions-build.ts 8.6:all
+```
+
+Each argument is one image build that runs Lando's own install command, then fails if an extension does not load, loads at another version, or makes PHP print a startup warning. `<version>:all` builds every extension that PHP version supports in one image. It also compares the extensions the image loads before that with the table in `php-extension-catalog.ts`.
+
+The daily `php-extensions-bump` workflow builds only changed pins, on Linux x64 and Linux arm64 runners, before it opens or updates the PR. It does not auto-merge. If a new release does not build on one PHP version, the workflow fails and files a `php-extensions-bump automation failure` issue. Record that release under `broken` in the pins file, as `"<extension>": { "<php version>": "<release>" }`, in a normal PR. The updater then keeps the current pin for that PHP version until PECL has something newer.
+
+To add an extension, add its recipe to `php-extension-catalog.ts`, run the updater, and build it on every PHP version. Leave out a version it does not build on. For a PECL extension, record the release under `broken`, delete the extension's entry under `extensions`, and run the updater again.
+
+The nightly `php-extensions` job builds the whole catalog on the oldest, default, and newest PHP versions on both architectures. On every PHP version it also checks that the image loads exactly the extensions the catalog says it does.
+
 ## Extend the internal maintenance workflows
 
-`.github/workflows/_maintenance.yml` and `scripts/ci-maintenance-pr.ts` provide the shared reusable workflow used by `tomcat-bump.yml`, `compose-vendor-bump.yml`, `node-releases-bump.yml`, `xdebug-bump.yml`, and `test-timings-refresh.yml`. It runs only on `main` and keeps one rolling PR per caller up to date with the caller's owned paths. The `Lando Maintenance` GitHub App, not `GITHUB_TOKEN`, pushes the branch and opens the PR, so each new head starts the PR's own `pull_request` CI without manual run approval, including the required `ci` check. The workflow never force-pushes or auto-merges.
+`.github/workflows/_maintenance.yml` and `scripts/ci-maintenance-pr.ts` provide the shared reusable workflow used by `tomcat-bump.yml`, `compose-vendor-bump.yml`, `node-releases-bump.yml`, `xdebug-bump.yml`, `php-extensions-bump.yml`, and `test-timings-refresh.yml`. It runs only on `main` and keeps one rolling PR per caller up to date with the caller's owned paths. The `Lando Maintenance` GitHub App, not `GITHUB_TOKEN`, pushes the branch and opens the PR, so each new head starts the PR's own `pull_request` CI without manual run approval, including the required `ci` check. The workflow never force-pushes or auto-merges.
 
 ### Know when a run publishes
 
-A run has two jobs:
+A run has two jobs, and a third between them for a caller that passes `verify`:
 
 1. `bump` has no write access. It merges `main` into a local copy of the rolling branch and runs the caller's `prepare` hook. If the owned paths then match what the rolling branch already has, and the branch has an open PR, the run ends there: nothing is pushed and the PR's CI does not restart. Otherwise it runs the caller's test selection and `check-and-report` hook and uploads the proposal as data: the PR title, the report, and the owned paths' full content.
-2. `publish` runs only when `bump` has a proposal. It checks out `main`, installs Bun but no dependencies, and downloads the proposal. It then mints a one-hour App token, rebuilds the same branch, and replaces the owned paths with the proposal. It refuses a proposal that touches any other path. It commits as `lando-maintenance[bot]`, pushes, and creates or edits the PR. No hook, test selection, dependency, or rolling-branch code runs in this job, so nothing the `bump` job ran can reach the token.
+2. `verify` runs only for a caller that passes a `verify` hook. It has no write access. It checks out `main`, replaces the owned paths with the proposal, and runs the hook once on a Linux x64 and once on a Linux arm64 runner. If either fails, nothing is published.
+3. `publish` runs only when `bump` has a proposal. It checks out `main`, installs Bun but no dependencies, and downloads the proposal. It then mints a one-hour App token, rebuilds the same branch, and replaces the owned paths with the proposal. It refuses a proposal that touches any other path. It commits as `lando-maintenance[bot]`, pushes, and creates or edits the PR. No hook, test selection, dependency, or rolling-branch code runs in this job, so nothing the `bump` job ran can reach the token.
 
 If `publish` fails after it pushed, for example while it creates the PR, rerun the failed job. It finds its own push and creates or edits the PR without pushing again. If someone else pushed to the branch meanwhile, it leaves the branch for the next run.
 
 Because merging `main` alone never pushes, a rolling branch falls behind `main` until its proposal changes. That is safe: the merge queue tests every PR against current `main`. A conflict between `main` and the branch shows up the next time `bump` merges them, and the run files an automation failure issue.
 
-The PR's CI picks its profile from the owned paths. Tomcat, Node, and Xdebug PRs get the `providers` profile, which runs the service-lando live integration tests on Linux x64. Compose and test-timings PRs get the `runtime` profile. Other platforms run these paths in nightly after the PR merges.
+The PR's CI picks its profile from the owned paths. Tomcat, Node, Xdebug, and PHP extension PRs get the `providers` profile, which runs the service-lando live integration tests on Linux x64. Compose and test-timings PRs get the `runtime` profile. Other platforms run these paths in nightly after the PR merges.
 
 If you close a rolling PR without merging it, the next run opens a new one while the branch still differs from `main`. Delete the branch as well to start the proposal over from `main`.
 
@@ -619,7 +645,7 @@ The `report-failure` job runs on `main` after every run that was not cancelled a
 
 The automation owns the PR title and the body text between `<!-- maintenance-report:start -->` and `<!-- maintenance-report:end -->`. A marker counts only when it starts a line, so a sentence can quote one. Text outside the markers survives every run, so put review notes and `Closes #N` lines there. The section ends at the first end marker and starts at the nearest start marker above it. If no start marker comes before the first end marker, the next run replaces the whole body with the marked report.
 
-Each caller supplies its schedule, concurrency group, branch, owned paths, optional `test-selection`, and trusted repository-authored `prepare` and `check-and-report` hooks. `prepare` runs after branch reconciliation and may touch `$MAINT_SKIP_FILE` when discovery finds nothing to do. `check-and-report` runs only when the proposal changed and writes the PR title to `$MAINT_TITLE_FILE` and the report body to `$MAINT_BODY_FILE`. Both run in the `bump` job, which never holds the App token. Hook failures stop publication.
+Each caller supplies its schedule, concurrency group, branch, owned paths, optional `test-selection`, and trusted repository-authored `prepare` and `check-and-report` hooks. `prepare` runs after branch reconciliation and may touch `$MAINT_SKIP_FILE` when discovery finds nothing to do. `check-and-report` runs only when the proposal changed and writes the PR title to `$MAINT_TITLE_FILE` and the report body to `$MAINT_BODY_FILE`. Both run in the `bump` job, which never holds the App token. The optional `verify` hook runs in its own job with the proposal applied and `$BASE_REVISION` set to the `main` commit it was built from. Hook failures stop publication.
 
 Owned-path detection includes staged and untracked outputs. A hook's changes outside the owned paths never reach the PR, because only the owned paths' content leaves the `bump` job.
 
