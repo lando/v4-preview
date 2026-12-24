@@ -12,11 +12,12 @@ import {
   fixtureHelperProfileStubBind,
   resolveBuiltContainerHelperForTest,
 } from "@lando/container-runtime/testing/exec-supervision";
+import { allocateFreePort, withLiveDataRoot } from "@lando/container-runtime/testing/live-data-root";
 import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
-import { makePodmanApiClient } from "@lando/provider-lando";
+import { bringDown, makePodmanApiClient } from "@lando/provider-lando";
 import type { ServiceStartError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
@@ -919,46 +920,77 @@ describe("provider-lando bringUp", () => {
       if (liveRequest === undefined) {
         throw new Error("missing request client");
       }
-      try {
+      await withLiveDataRoot({ api, prefix: "lando-bringup-live-" }, async (root) => {
+        const [nodeHostPort, dbHostPort] = await Promise.all([allocateFreePort(), allocateFreePort()]);
+        const slug = root.uniqueName("bringupapp");
+        const liveNode: ServicePlan = makeServicePlanFixture({
+          ...node,
+          mounts: [
+            {
+              type: "bind",
+              role: "app",
+              source: root.appRoot,
+              target: PortablePath.make("/app"),
+              readOnly: false,
+              excludes: [],
+              includes: [],
+              realization: "passthrough",
+            },
+          ],
+          endpoints: [
+            {
+              kind: "published",
+              port: 31080,
+              protocol: "http",
+              name: "http",
+              publication: { bindAddress: "127.0.0.1", hostPort: nodeHostPort },
+            },
+          ],
+        });
+        const liveDatabase: ServicePlan = makeServicePlanFixture({
+          ...database,
+          endpoints: [
+            {
+              kind: "published",
+              port: 55432,
+              protocol: "tcp",
+              name: "database",
+              publication: { bindAddress: "127.0.0.1", hostPort: dbHostPort },
+            },
+          ],
+        });
+        const livePlan: AppPlan = makeExecutableAppPlanFixture({
+          ...plan,
+          id: AppId.make(slug),
+          slug,
+          root: root.appRoot,
+          identity: root.identityFor(),
+          networking: root.networkingFor(slug, [liveDatabase.name, liveNode.name]),
+          services: { [liveDatabase.name]: liveDatabase, [liveNode.name]: liveNode },
+        });
         const helper = await Effect.runPromise(containerHelperTestOptions(api));
-        await Effect.runPromise(acquirePlanImages(plan, api));
-        const result = await Effect.runPromise(bringUp(plan, { api, ...helper }));
+        await Effect.runPromise(acquirePlanImages(livePlan, api));
+        const result = await Effect.runPromise(bringUp(livePlan, { api, ...helper }));
         expect(result.changed).toBe(true);
 
-        for (const service of Object.values(plan.services)) {
+        for (const service of Object.values(livePlan.services)) {
           const response = await Effect.runPromise(
             liveRequest({
               method: "GET",
-              path: `/containers/${landoServiceContainerName(plan.slug, service.name)}/json`,
+              path: `/containers/${landoServiceContainerName(livePlan.slug, service.name)}/json`,
             }),
           );
           expect(response.status).toBe(200);
           expect(response.body).toContain('"Running":true');
         }
 
-        const responseBody = await waitForHttpBody("http://127.0.0.1:31080", "lando-bringup-ok");
+        const responseBody = await waitForHttpBody(`http://127.0.0.1:${nodeHostPort}`, "lando-bringup-ok");
         expect(responseBody).toBe("lando-bringup-ok");
-        await waitForTcpPort("127.0.0.1", 55432);
-      } finally {
-        for (const service of Object.values(plan.services)) {
-          await Effect.runPromise(
-            Effect.result(
-              liveRequest({
-                method: "POST",
-                path: `/containers/${landoServiceContainerName(plan.slug, service.name)}/stop`,
-              }),
-            ),
-          );
-          await Effect.runPromise(
-            Effect.result(
-              liveRequest({
-                method: "DELETE",
-                path: `/containers/${landoServiceContainerName(plan.slug, service.name)}?force=true`,
-              }),
-            ),
-          );
-        }
-      }
+        await waitForTcpPort("127.0.0.1", dbHostPort);
+        await Effect.runPromise(
+          bringDown(livePlan, { api, volumes: true }).pipe(Effect.provide(makeTestStateStore().layer)),
+        );
+      });
     },
     // Real Podman create/start/inspect via curl-per-call easily exceeds Bun's
     // default 5s test timeout; allow enough headroom for image-resident

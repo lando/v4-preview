@@ -1,10 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { containerHelperTestOptions } from "@lando/container-runtime/testing/exec-supervision";
+import { type LiveDataRoot, withLiveDataRoot } from "@lando/container-runtime/testing/live-data-root";
 import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
-import { bringUp, makePodmanApiClient } from "@lando/provider-lando";
-import { AbsolutePath, AppId, type AppPlan, ProviderId, type ServicePlan } from "@lando/sdk/schema";
-import { makeAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { makeTestStateStore } from "@lando/engine/testing/state-store";
+import { bringDown, bringUp, makePodmanApiClient } from "@lando/provider-lando";
+import {
+  AppId,
+  type AppPlan,
+  ProviderId,
+  type ServicePlan,
+  landoServiceContainerName,
+} from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 
 // Runtime counterpart to `compose-knobs-bringup.test.ts`. That suite pins the
@@ -12,9 +20,6 @@ import { Effect } from "effect";
 // applied it to the resulting container.
 
 const providerId = ProviderId.make("lando");
-const appId = AppId.make("composeknobsapp");
-const appRoot = AbsolutePath.make("/tmp/lando-compose-knobs-app");
-const containerName = "lando-composeknobsapp--web";
 const liveSocketPath = process.env.LANDO_TEST_PODMAN_SOCKET ?? "";
 
 const web: ServicePlan = makeServicePlanFixture({
@@ -31,16 +36,6 @@ const web: ServicePlan = makeServicePlanFixture({
   },
 });
 
-const plan: AppPlan = makeExecutableAppPlanFixture({
-  id: appId,
-  name: "Compose Knobs App",
-  slug: "composeknobsapp",
-  root: appRoot,
-  provider: providerId,
-  services: { [web.name]: web },
-  primaryService: undefined,
-});
-
 const limited: ServicePlan = makeServicePlanFixture({
   ...web,
   extensions: {
@@ -54,11 +49,25 @@ const limited: ServicePlan = makeServicePlanFixture({
     },
   },
 });
-const limitedPlan: AppPlan = makeAppPlanFixture({
-  ...plan,
-  services: { [limited.name]: limited },
-  primaryService: plan.primaryService,
-});
+
+const makeLivePlan = (
+  root: LiveDataRoot,
+  service: ServicePlan,
+): { readonly plan: AppPlan; readonly containerName: string } => {
+  const slug = root.uniqueName("composeknobsapp");
+  const plan = makeExecutableAppPlanFixture({
+    id: AppId.make(slug),
+    name: "Compose Knobs App",
+    slug,
+    root: root.appRoot,
+    identity: root.identityFor(),
+    networking: root.networkingFor(slug, [service.name]),
+    provider: providerId,
+    services: { [service.name]: service },
+    primaryService: undefined,
+  });
+  return { plan, containerName: landoServiceContainerName(slug, service.name) };
+};
 
 // A container that has its own cgroup holds every requested limit in its cgroup files.
 const expectedCgroupFiles = {
@@ -88,7 +97,8 @@ describe("provider-lando Compose runtime knobs (live)", () => {
       const liveRequest = api.request;
       if (liveRequest === undefined) throw new Error("live Podman client exposes no request transport");
 
-      try {
+      await withLiveDataRoot({ api, prefix: "lando-compose-knobs-" }, async (root) => {
+        const { plan, containerName } = makeLivePlan(root, web);
         const helperOptions = await Effect.runPromise(containerHelperTestOptions(api));
         await Effect.runPromise(acquirePlanImages(plan, api));
         await Effect.runPromise(bringUp(plan, { api, ...helperOptions }));
@@ -115,14 +125,10 @@ describe("provider-lando Compose runtime knobs (live)", () => {
         expect(field(hostConfig, "ExtraHosts")).toEqual(
           expect.arrayContaining(["knob-check.lando:10.42.0.9"]),
         );
-      } finally {
         await Effect.runPromise(
-          Effect.result(liveRequest({ method: "POST", path: `/containers/${containerName}/stop` })),
+          bringDown(plan, { api, volumes: true }).pipe(Effect.provide(makeTestStateStore().layer)),
         );
-        await Effect.runPromise(
-          Effect.result(liveRequest({ method: "DELETE", path: `/containers/${containerName}?force=true` })),
-        );
-      }
+      });
     },
     60_000,
   );
@@ -134,7 +140,8 @@ describe("provider-lando Compose runtime knobs (live)", () => {
       const liveRequest = api.request;
       if (liveRequest === undefined) throw new Error("live Podman client exposes no request transport");
 
-      try {
+      await withLiveDataRoot({ api, prefix: "lando-compose-knobs-log-" }, async (root) => {
+        const { plan, containerName } = makeLivePlan(root, web);
         const helperOptions = await Effect.runPromise(containerHelperTestOptions(api));
         await Effect.runPromise(acquirePlanImages(plan, api));
         await Effect.runPromise(bringUp(plan, { api, ...helperOptions }));
@@ -146,14 +153,10 @@ describe("provider-lando Compose runtime knobs (live)", () => {
         expect(response.status).toBe(200);
         const inspect: unknown = JSON.parse(response.body);
         expect(field(field(field(inspect, "HostConfig"), "LogConfig"), "Size")).toBe("30MB");
-      } finally {
         await Effect.runPromise(
-          Effect.result(liveRequest({ method: "POST", path: `/containers/${containerName}/stop` })),
+          bringDown(plan, { api, volumes: true }).pipe(Effect.provide(makeTestStateStore().layer)),
         );
-        await Effect.runPromise(
-          Effect.result(liveRequest({ method: "DELETE", path: `/containers/${containerName}?force=true` })),
-        );
-      }
+      });
     },
     60_000,
   );
@@ -165,7 +168,8 @@ describe("provider-lando Compose runtime knobs (live)", () => {
       const liveRequest = api.request;
       if (liveRequest === undefined) throw new Error("live Podman client exposes no request transport");
 
-      try {
+      await withLiveDataRoot({ api, prefix: "lando-compose-knobs-limits-" }, async (root) => {
+        const { plan: limitedPlan, containerName } = makeLivePlan(root, limited);
         const helperOptions = await Effect.runPromise(containerHelperTestOptions(api));
         await Effect.runPromise(acquirePlanImages(limitedPlan, api));
         await Effect.runPromise(bringUp(limitedPlan, { api, ...helperOptions }));
@@ -195,14 +199,10 @@ describe("provider-lando Compose runtime knobs (live)", () => {
             expect(await readText(`/sys/fs/cgroup${cgroup}/${file}`)).toBe(value);
           }
         }
-      } finally {
         await Effect.runPromise(
-          Effect.result(liveRequest({ method: "POST", path: `/containers/${containerName}/stop` })),
+          bringDown(limitedPlan, { api, volumes: true }).pipe(Effect.provide(makeTestStateStore().layer)),
         );
-        await Effect.runPromise(
-          Effect.result(liveRequest({ method: "DELETE", path: `/containers/${containerName}?force=true` })),
-        );
-      }
+      });
     },
     60_000,
   );

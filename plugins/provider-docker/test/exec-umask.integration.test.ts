@@ -217,8 +217,8 @@ describe("docker exec umask mode", () => {
     "lando exec creates 0644 files",
     async () => {
       const provider = await Effect.runPromise(RuntimeProvider.pipe(Effect.provide(makeProviderLayer())));
-      await Effect.runPromise(Effect.scoped(provider.apply(plan, { reconcile: true })));
       try {
+        await Effect.runPromise(Effect.scoped(provider.apply(plan, { reconcile: true })));
         const target = { app: appId, service: serviceName };
         const raw = await Effect.runPromise(
           provider.exec(target, {
@@ -261,7 +261,7 @@ describe("docker exec umask mode", () => {
       } finally {
         await Effect.runPromise(
           provider
-            .bringDown({ app: appId }, { containers: "remove", volumes: true })
+            .bringDown({ app: appId, plan }, { containers: "remove", volumes: true })
             .pipe(Effect.provide(makeTestStateStore().layer)),
         );
       }

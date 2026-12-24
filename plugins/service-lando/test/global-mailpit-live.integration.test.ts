@@ -1,7 +1,15 @@
 import { describe, expect, test } from "bun:test";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
 import { runHealthcheckProbe } from "@lando/container-runtime/healthcheck-probe";
+import {
+  type LiveDataRoot,
+  allocateFreePort,
+  withLiveDataRoot,
+} from "@lando/container-runtime/testing/live-data-root";
 import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
+import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { bringDown, bringUp, exec, makePodmanApiClient } from "@lando/provider-lando";
 import {
   AbsolutePath,
@@ -24,29 +32,28 @@ const RECIPIENT = "recipient@example.lndo.site";
 // Minimal base image with a busybox shell + `nc`, used to drive SMTP from inside
 // a per-app service container.
 const SENDER_IMAGE = "docker.io/library/alpine:3.21";
-const suffix = crypto.randomUUID().slice(0, 8);
-const mailpitSlug = `mailpit-live-${suffix}`;
-const senderSlug = `mailpit-sender-${suffix}`;
-const mailpitHost = `mailpit.${mailpitSlug}.internal`;
-const portProbe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
-const mailpitHostPort = portProbe.port;
-portProbe.stop(true);
-if (mailpitHostPort === undefined) throw new Error("No free loopback port was assigned.");
 
-const appPlan = (slug: string, service: ServicePlan): CurrentExecutableAppPlan =>
+const appPlan = (input: {
+  readonly root: LiveDataRoot;
+  readonly slug: string;
+  readonly appRoot: AbsolutePath;
+  readonly service: ServicePlan;
+}): CurrentExecutableAppPlan =>
   CurrentExecutableAppPlan.make(
     makeExecutableAppPlanFixture({
-      id: AppId.make(slug),
-      name: slug,
-      slug,
-      root: AbsolutePath.make(`/tmp/lando-${slug}`),
+      id: AppId.make(input.slug),
+      name: input.slug,
+      slug: input.slug,
+      root: input.appRoot,
+      identity: input.root.identityFor(input.appRoot),
+      networking: input.root.networkingFor(input.slug, [input.service.name]),
       provider: providerId,
-      services: { [service.name]: service },
+      services: { [input.service.name]: input.service },
       primaryService: undefined,
     }),
   );
 
-const mailpitService = (): ServicePlan =>
+const mailpitService = (hostPort: number): ServicePlan =>
   makeServicePlanFixture({
     name: ServiceName.make("mailpit"),
     type: "compose",
@@ -59,7 +66,7 @@ const mailpitService = (): ServicePlan =>
         port: MAILPIT_WEB_PORT,
         protocol: "http",
         name: "web",
-        publication: { bindAddress: "127.0.0.1", hostPort: mailpitHostPort },
+        publication: { bindAddress: "127.0.0.1", hostPort },
       },
     ],
   });
@@ -91,6 +98,7 @@ const smtpPayload = [
 const sendMailFromService = async (
   plan: AppPlan,
   api: ReturnType<typeof makePodmanApiClient>,
+  mailpitHost: string,
 ): Promise<void> => {
   const target = { app: AppId.make(plan.slug), service: ServiceName.make("web") };
   const command = {
@@ -104,7 +112,7 @@ const sendMailFromService = async (
   }
 };
 
-const fetchMailpitMessages = async (timeoutMs: number): Promise<unknown> => {
+const fetchMailpitMessages = async (mailpitHostPort: number, timeoutMs: number): Promise<unknown> => {
   const deadline = (await Effect.runPromise(Clock.currentTimeMillis)) + timeoutMs;
   let lastError: unknown;
   while ((await Effect.runPromise(Clock.currentTimeMillis)) < deadline) {
@@ -131,11 +139,11 @@ const messageMatches = (body: unknown): boolean => {
   });
 };
 
-const waitForCapturedMessage = async (timeoutMs: number): Promise<void> => {
+const waitForCapturedMessage = async (mailpitHostPort: number, timeoutMs: number): Promise<void> => {
   const deadline = (await Effect.runPromise(Clock.currentTimeMillis)) + timeoutMs;
   let lastBody: unknown;
   while ((await Effect.runPromise(Clock.currentTimeMillis)) < deadline) {
-    lastBody = await fetchMailpitMessages(10_000);
+    lastBody = await fetchMailpitMessages(mailpitHostPort, 10_000);
     if (messageMatches(lastBody)) return;
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
@@ -150,10 +158,30 @@ describe("Mailpit cross-app capture — live integration", () => {
       expect(socketPath).toBeTruthy();
 
       const api = makePodmanApiClient(socketPath);
-      const globalPlan = appPlan(mailpitSlug, mailpitService());
-      const shopPlan = appPlan(senderSlug, senderService());
+      await withLiveDataRoot({ api, prefix: "lando-mailpit-live-" }, async (root) => {
+        const mailpitHostPort = await allocateFreePort();
+        const mailpitSlug = root.uniqueName("mailpit-live");
+        const senderSlug = root.uniqueName("mailpit-sender");
+        const mailpitHost = `mailpit.${mailpitSlug}.internal`;
+        const mailpitAppRoot = AbsolutePath.make(join(root.directory, "mailpit"));
+        const senderAppRoot = AbsolutePath.make(join(root.directory, "sender"));
+        await Promise.all([
+          mkdir(mailpitAppRoot, { recursive: true }),
+          mkdir(senderAppRoot, { recursive: true }),
+        ]);
+        const globalPlan = appPlan({
+          root,
+          slug: mailpitSlug,
+          appRoot: mailpitAppRoot,
+          service: mailpitService(mailpitHostPort),
+        });
+        const shopPlan = appPlan({
+          root,
+          slug: senderSlug,
+          appRoot: senderAppRoot,
+          service: senderService(),
+        });
 
-      try {
         await Effect.runPromise(acquirePlanImages(globalPlan, api));
         const mailpitApplied = await Effect.runPromise(bringUp(globalPlan, { api }));
         expect(mailpitApplied.changed).toBe(true);
@@ -186,12 +214,15 @@ describe("Mailpit cross-app capture — live integration", () => {
         const shopApplied = await Effect.runPromise(bringUp(shopPlan, { api }));
         expect(shopApplied.changed).toBe(true);
 
-        await sendMailFromService(shopPlan, api);
-        await waitForCapturedMessage(120_000);
-      } finally {
-        await Effect.runPromise(Effect.result(bringDown(shopPlan, { api })));
-        await Effect.runPromise(Effect.result(bringDown(globalPlan, { api })));
-      }
+        await sendMailFromService(shopPlan, api, mailpitHost);
+        await waitForCapturedMessage(mailpitHostPort, 120_000);
+        await Effect.runPromise(
+          bringDown(shopPlan, { api, volumes: true }).pipe(Effect.provide(makeTestStateStore().layer)),
+        );
+        await Effect.runPromise(
+          bringDown(globalPlan, { api, volumes: true }).pipe(Effect.provide(makeTestStateStore().layer)),
+        );
+      });
     },
     240_000,
   );

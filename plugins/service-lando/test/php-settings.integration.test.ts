@@ -74,7 +74,7 @@ const probe = (version: string) =>
       const appRoot = yield* acquireTempAppRoot("lando-php-settings-");
       const plan = yield* composeCatalogConfigPlan({
         serviceType: php83ServiceType,
-        slug: `phpini${version.replace(".", "")}`,
+        slug: `phpini${version.replace(".", "")}-${crypto.randomUUID().slice(0, 8)}`,
         serviceName: "appserver",
         appRoot,
         // An official CLI image needs no Lando build, so the probe exercises only the drop-in.

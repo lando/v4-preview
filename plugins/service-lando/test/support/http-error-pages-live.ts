@@ -2,11 +2,13 @@ import { expect } from "bun:test";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { allocateFreePort } from "@lando/container-runtime/testing/live-data-root";
 import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
 import { dispatchesArtifactBuild } from "@lando/engine/services/build-artifact-runner";
 import { buildKeyForService } from "@lando/engine/services/build-key";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
 import { buildArtifactWithSources } from "@lando/engine/testing/build-source-store";
+import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { bringDown, bringUp, layer as makeProviderLayer } from "@lando/provider-lando";
 import {
   AbsolutePath,
@@ -49,18 +51,6 @@ export type ErrorPageServer =
   | "apache-port"
   | "apache-upload-dirs"
   | "caddy";
-
-const HOST_PORTS: Readonly<Record<ErrorPageServer, number>> = {
-  static: 31088,
-  "nginx-fpm": 31089,
-  apache: 31090,
-  nginx: 31091,
-  "nginx-fpm-upload-dirs": 31092,
-  "apache-upload-dirs": 31093,
-  "apache-static": 31094,
-  "apache-port": 31095,
-  caddy: 31096,
-};
 
 interface ServiceSpec {
   readonly name: string;
@@ -221,9 +211,10 @@ export const startErrorPageStack = async ({
   const slug = `errpages-${server}-${crypto.randomUUID().slice(0, 8)}`;
   const root = await mkdtemp(join(tmpdir(), `lando-${slug}-`));
   await writeFixtures(root, files);
+  const hostPort = await allocateFreePort();
 
   const services: Array<ServicePlan> = [];
-  for (const spec of serviceSpecs(server, HOST_PORTS[server])) {
+  for (const spec of serviceSpecs(server, hostPort)) {
     services.push(
       await composeServicePlan({
         serviceType: spec.serviceType,
@@ -253,7 +244,7 @@ export const startErrorPageStack = async ({
     metadata: first.metadata,
   });
   const api = makeLiveBuildApi(socketPath);
-  const baseUrl = `http://127.0.0.1:${HOST_PORTS[server]}`;
+  const baseUrl = `http://127.0.0.1:${hostPort}`;
   const provider = await Effect.runPromise(
     RuntimeProvider.pipe(
       Effect.provide(
@@ -268,8 +259,13 @@ export const startErrorPageStack = async ({
 
   let activePlan: CurrentExecutableAppPlan = plan;
   const stop = async () => {
-    await Effect.runPromise(Effect.result(bringDown(activePlan, { api })));
-    await rm(root, { recursive: true, force: true });
+    try {
+      await Effect.runPromise(
+        bringDown(activePlan, { api, volumes: true }).pipe(Effect.provide(makeTestStateStore().layer)),
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   };
 
   try {
@@ -302,7 +298,9 @@ export const startErrorPageStack = async ({
     expect(applied.changed).toBe(true);
     await waitForIndex(request, baseUrl, 120_000);
   } catch (error) {
-    await stop();
+    await stop().catch((cleanupError: unknown) => {
+      throw new AggregateError([error, cleanupError], `${slug} failed to start, and its cleanup failed too`);
+    });
     throw error;
   }
   return { server, baseUrl, request, stop };
