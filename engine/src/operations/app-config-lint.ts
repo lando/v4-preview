@@ -48,6 +48,7 @@ import { readAppDataIdentity } from "../planner/data-identity.ts";
 import { invalidServiceDnsNameReason } from "../planner/dns-name-validation.ts";
 import { eventContainerAvailabilityIssues } from "../planner/event-availability-issues.ts";
 import { invocationSitesOf, resolveLandofileForLint } from "../planner/event-set.ts";
+import { pathNeverRuns } from "../planner/event-step-reach.ts";
 import { attributePlanningFailure } from "../planner/failure-attribution.ts";
 import { hostShellIssues } from "../planner/host-shell-issues.ts";
 import { PlanningInputs } from "../planner/input-availability.ts";
@@ -431,7 +432,7 @@ const lintConfig = Effect.fnUntraced(function* (
     ...hostShellIssues(resolution, invocationSites),
     ...secretCommandIssues(resolution, invocationSites),
     ...serviceUrlLintIssues({
-      sites: invocationSites,
+      sites: invocationSites.filter(({ path }) => !pathNeverRuns(resolution, path)),
       services: serviceUrlLintFacts(resolution),
       routes: resolution.routes,
       routerEnabled: routerEnabledFrom(resolution.globalConfig?.router, resolution.landofile.router),

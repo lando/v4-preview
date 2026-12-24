@@ -453,6 +453,45 @@ test("lint reports route-fact reads that cannot resolve at invocation as errors"
   }
 });
 
+test("lint leaves out a route-fact read in a step or task that never runs", async () => {
+  // Given
+  const root = await mkdtemp(join(tmpdir(), "lando-lint-service-url-idle-"));
+  try {
+    await writeFile(
+      join(root, ".lando.yml"),
+      [
+        "name: urls",
+        "services:",
+        "  web:",
+        "    type: compose",
+        "    image: nginx:1.27",
+        "tooling:",
+        "  off:",
+        "    service: ':host'",
+        "    disabled: true",
+        "    cmd: curl {{ services.ghost.url }}",
+        "events:",
+        "  pre-start:",
+        "    - cmd: curl {{ services.ghost.url }}",
+        "      if: false",
+        "  post-start:",
+        "    - cmd: curl {{ services.ghost.url }}",
+        "      for: []",
+        "  pre-off:",
+        "    - curl {{ services.ghost.url }}",
+        "",
+      ].join("\n"),
+    );
+    // When
+    const result = await Effect.runPromise(appConfigLint({ cwd: root }).pipe(Effect.provide(registryLayer)));
+    // Then
+    expect(result.violations.filter((issue) => issue.severity === "error")).toEqual([]);
+    expect(result.valid).toBe(true);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("lint only warns about a route-fact read when routing is disabled", async () => {
   // Given
   const root = await mkdtemp(join(tmpdir(), "lando-lint-service-url-disabled-"));
