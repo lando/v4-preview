@@ -401,10 +401,10 @@ describe("service inherit environment overrides", () => {
     for (const value of ["true", "false"] as const) {
       test(`${name} maps ${value} to a typed boolean`, async () => {
         await withEnv({ [name]: value }, async (dir) => {
-          await writeConfig(dir, [
-            ...configLines.slice(0, -1),
-            configLines[configLines.length - 1].replace("false", String(value === "false")),
-          ]);
+          await writeConfig(
+            dir,
+            configLines.map((line) => line.replace("false", String(value === "false"))),
+          );
 
           const config = await loadConfig();
 
