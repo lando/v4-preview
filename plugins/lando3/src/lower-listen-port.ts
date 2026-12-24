@@ -97,12 +97,16 @@ export const isUsedByOthers = (name: string, services: V4Wire): boolean => {
   );
 };
 
+const KEPT_PORT = "Set port ";
+export const isPortNote = ({ kind, message }: { readonly kind: string; readonly message: string }): boolean =>
+  kind === "generated" && message.startsWith(KEPT_PORT);
+
 /** What the note about a port the files left out says. */
 export const keptPort = (service: string, port: number, variable = "PORT") => ({
   message:
     port === LANDO3_DEFAULT_PORT
-      ? `Set port ${port} on ${service}, which Lando 3 used when a file named none.`
-      : `Set port ${port} on ${service}, the only port its routes name.`,
+      ? `${KEPT_PORT}${port} on ${service}, which Lando 3 used when a file named none.`
+      : `${KEPT_PORT}${port} on ${service}, the only port its routes name.`,
   remediation: `Lando 4 also passes the port to the app as ${variable}. If the app listens elsewhere, change services.${service}.port.`,
 });
 

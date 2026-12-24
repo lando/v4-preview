@@ -204,6 +204,25 @@ test.each([
   ]);
 });
 
+test("notes tell what the last file leaves, not each step on the way", async () => {
+  const node = 'services: {n: {type: "node:24", command: node x}}\n';
+  const { notes, services } = await convert({
+    ".lando.yml": `name: app\nproxy: {n: ["n.lndo.site:4000"]}\n${node}`,
+    ".lando.local.yml": 'proxy: {n: ["m.lndo.site"]}\n',
+  });
+  expect(services.n).toMatchObject({ port: 80 });
+  expect(notes.filter((note) => note.includes("Set port"))).toEqual([
+    expect.stringContaining("Set port 80 on n"),
+  ]);
+  const event = await convert({
+    ".lando.yml": "name: app\nrecipe: lamp\nevents: {pre-db-import: [echo hi]}\n",
+    ".lando.local.yml": "tooling: {db-import: {service: database, cmd: echo x}}\n",
+  });
+  expect(event.notes.filter((note) => note.includes("pre-db-import"))).toEqual([
+    expect.stringContaining("runs around the db-import tooling task"),
+  ]);
+});
+
 test("a mail server tells every service it names, under its Lando 4 name", async () => {
   const mail = { MAIL_HOST: "mail", MAIL_PORT: "1025" };
   const mean = await convert({

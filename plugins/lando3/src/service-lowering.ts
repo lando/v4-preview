@@ -39,7 +39,7 @@ import { lowerApi4Service } from "./lower-api4.ts";
 import { lowerCatalogAppMountMasks } from "./lower-catalog-app-mount-masks.ts";
 import { lowerCatalogService } from "./lower-catalog-service.ts";
 import { type EventLoweringInput, defaultEventService, lowerEvents } from "./lower-events.ts";
-import { isUsedByOthers } from "./lower-listen-port.ts";
+import { isPortNote, isUsedByOthers } from "./lower-listen-port.ts";
 import { accountPrimary, legacyPrimaryClaims, lowerPrimary } from "./lower-primary.ts";
 import {
   bindPortlessRouteDefaults,
@@ -217,8 +217,8 @@ export const lowerServiceViews = (
   const diagnostics: ConfigTranslateDiagnostic[] = [];
   const expectations = new Map<string, ConfigTranslateExpectation>();
   const defaultNotes = new Set<string>();
-  // A later file can add the task an event brackets, so the last view decides.
-  let unbracketed: ConfigTranslateDiagnostic[] = [];
+  // A later file can add the task an event brackets, or a route to another port, so the last view decides.
+  let undecided: ConfigTranslateDiagnostic[] = [];
   // Lando 3 put the recipe under every file, so a file below the one that names it can change it too.
   const recipeAt = ({ targetLayer }: LegacyPrefixView) =>
     [...facts]
@@ -296,7 +296,7 @@ export const lowerServiceViews = (
       }
     };
     const primaryClaims = legacyPrimaryClaims(authored);
-    unbracketed = [];
+    undecided = [];
     const eventInput: EventLoweringInput = {
       services: authored,
       primary: primaryClaims[0] ?? (inherited?.hasRecipe === false ? inherited.primary : undefined),
@@ -305,7 +305,7 @@ export const lowerServiceViews = (
       inheritedTools: inherited?.tools ?? new Set(),
       below: inherited?.establishedEvents ?? {},
     };
-    const loweredEvents = lowerEvents(doc.events, eventInput, reporting, makeReport(provenance, unbracketed));
+    const loweredEvents = lowerEvents(doc.events, eventInput, reporting, makeReport(provenance, undecided));
     const events = renameEvents(loweredEvents, renames);
     reportCompanions(doc, events, renames, (kind, path, ...text) => {
       if (!isLando3Default(provenance.occurrenceAt(path))) report(kind, path, ...text);
@@ -397,7 +397,8 @@ export const lowerServiceViews = (
       }
       if (service.api === 4) accountPrimary(cursor, diagnostics);
       const lowered = withHomeIntent(withoutBuiltImageName(lowerService(service, ctx), ctx), service, ctx);
-      diagnostics.push(...textNotes, ...lowered.diagnostics);
+      for (const note of [...textNotes, ...lowered.diagnostics])
+        (isPortNote(note) ? undecided : diagnostics).push(note);
       const unknownRoots = unknownKeys.flatMap(([section, name, ...rest]) =>
         section === "services" && name === legacyName ? [rest] : [],
       );
@@ -767,7 +768,7 @@ export const lowerServiceViews = (
   }
   return {
     prefixes,
-    diagnostics: dedupeDiagnostics([...diagnostics, ...unbracketed]),
+    diagnostics: dedupeDiagnostics([...diagnostics, ...undecided]),
     expectations: [...expectations.values()],
   };
 };

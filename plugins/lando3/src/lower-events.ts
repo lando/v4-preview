@@ -127,7 +127,7 @@ export const lowerEvents = (
       cursor.mapTo(path);
       const database = tool === "db-import" || tool === "db-export" ? tool.replace("-", ":") : undefined;
       if (database !== undefined) {
-        report(
+        reportUnbracketed(
           "dropped",
           path,
           `Lando 4 runs no app steps around lando ${database}, so ${event} can't be converted.`,
