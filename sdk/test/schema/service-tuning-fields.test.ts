@@ -73,10 +73,10 @@ describe("cnf", () => {
   });
 });
 
-describe("extensions", () => {
+describe("extensions and xhprof", () => {
   test("decode on a PHP service in authored order", () => {
     // Given
-    const input = { type: "php:8.4", extensions: ["soap", "pdo_pgsql", "ext-redis"] };
+    const input = { type: "php:8.4", extensions: ["soap", "pdo_pgsql", "ext-redis"], xhprof: true };
     // When / Then
     expect<unknown>(Schema.decodeUnknownSync(PhpServiceConfig)(input, strict)).toEqual(input);
   });
@@ -86,17 +86,20 @@ describe("extensions", () => {
     expect(findings({ extensions: ["soap", name] }).map(({ path }) => path)).toEqual([["extensions", 1]]);
   });
 
-  test("refuse a single name", () => {
+  test("refuse a single name and a non-boolean switch", () => {
     // Given / When / Then
-    expect(findings({ extensions: "soap" }).map(({ path }) => path)).toEqual([["extensions"]]);
+    expect(findings({ extensions: "soap", xhprof: "on" }).map(({ path }) => path)).toEqual([
+      ["extensions"],
+      ["xhprof"],
+    ]);
   });
 });
 
-test("cnf and extensions admit authored expressions", () => {
+test("cnf, extensions, and xhprof admit authored expressions", () => {
   // Given
   const services = {
     db: { cnf: { max_allowed_packet: "{{ env.PACKET }}" } },
-    web: { extensions: ["{{ env.EXTENSION }}"] },
+    web: { extensions: ["{{ env.EXTENSION }}"], xhprof: "{{ env.PROFILE == '1' }}" },
   };
   // When
   const result = Schema.decodeUnknownResult(LandofileAuthoringFragment)({ services }, strict);

@@ -165,7 +165,7 @@ Guide MDX frontmatter is `GuideFrontmatter`: `id`, `provider` / layer, `timeout`
 - Lando starts the proxy. Do not tell users to launch Traefik.
 - Installers, `get.lando.dev`, and signed multi-platform releases that are not up stay not up. Do not un-stub them.
 - Before telling readers to install a PHP extension that a CMS requires, check whether the stock PHP image already loads it (`PHP_COMMON_EXTENSIONS`). If not, use `extensions:` on the PHP service (`docs/reference/php-extensions.mdx` lists the names). Teach a `build.artifact` install only for an extension that list lacks.
-- Change one MySQL or MariaDB server option with `cnf:`, or one PostgreSQL setting with `conf:`, not a mounted option file or `extraArgs`.
+- Change one MySQL or MariaDB server option with `cnf:`, or one PostgreSQL setting with `conf:`, not a mounted option file or `extraArgs`. Profile PHP with `xhprof: true` and `type: xhgui`, not a Composer package or a prepended file.
 - Single-command CLI tooling tasks in guides (`drush`, `wp`, `typo3`) set `wrapper: true` so `--help` and `--version` reach the tool instead of Lando. Mirror the key in the fixture.
 - Never hand file ownership back with host-expanded `chown $(id -u):$(id -g)` or run tools with `lando exec --user <host uid>`. On rootless Podman, container root already maps to the host user, so both break. Where Lando realizes a project user, the service's writes already belong to the host user; elsewhere, link `docs/guides/services/file-ownership.mdx` instead of teaching your own chown.
 - Recipe READMEs (`recipes/<id>/README.mdx`) are executable-guide-valid and feed scaffold README generation. Drupal's e2e smoke is richer than drupal-cms. Do not flatten it.

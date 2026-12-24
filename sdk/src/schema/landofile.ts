@@ -856,6 +856,10 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
       description:
         "PHP services: extra PHP extensions to install in the service image, by name (soap, redis, imagick). A higher Landofile layer adds names to the inherited list; !override replaces it and an empty list clears it.",
     }),
+    xhprof: Schema.optionalKey(Schema.Boolean).annotate({
+      description:
+        "PHP services: profile web requests with XHProf and send them to this app's xhgui service. Turn it on and off with lando xhprof on|off.",
+    }),
     schedule: Schema.optionalKey(ScheduleConfig).annotate({
       description:
         "Scheduled jobs for this service. Lando compiles them into one <service>-schedule sidecar cloned from this service image and build. Mounts, environment, user, and networks are copied onto that sidecar.",

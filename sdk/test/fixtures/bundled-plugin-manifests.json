@@ -380,7 +380,8 @@
           "service-lando.php.db-client",
           "service-lando.adminer.wire",
           "service-lando.phpmyadmin.wire",
-          "service-lando.nginx.php-fpm.wire"
+          "service-lando.nginx.php-fpm.wire",
+          "service-lando.xhgui.wire"
         ],
         "globalServices": [
           {
@@ -438,7 +439,8 @@
           "service-lando.static",
           "service-lando.tomcat",
           "service-lando.valkey",
-          "service-lando.varnish"
+          "service-lando.varnish",
+          "service-lando.xhgui"
         ],
         "serviceTypes": [
           "apache",
@@ -503,7 +505,8 @@
           "valkey",
           "varnish",
           "varnish:6",
-          "varnish:7"
+          "varnish:7",
+          "xhgui"
         ]
       },
       "description": "The opinionated `lando` service base.",

@@ -20,6 +20,7 @@ import { PHP_RUNTIME_POLICY_KEY, resolvePhpRuntimePolicy } from "./php-runtime-p
 import { validatePhpIni } from "./php-settings.ts";
 import { assertPhpViaKeys, phpListenPort, phpLogSources, phpPlannedPort, resolvePhpVia } from "./php-via.ts";
 import { phpXdebugTooling, resolvePhpXdebug } from "./php-xdebug.ts";
+import { phpXhprofTooling, resolvePhpXhprof } from "./php-xhprof.ts";
 
 export { SUPPORTED_PHP_VERSIONS, type SupportedPhpVersion } from "./default-images.ts";
 export { PHP_BASELINE_STEP_ID } from "./php-baseline.ts";
@@ -107,6 +108,7 @@ const makePhpServiceType = (version: SupportedPhpVersion): ServiceType => ({
       resolvePhpExtensions({ extensions: input.service.extensions, version: resolvedVersion, policy });
       validatePhpIni({ ini: input.service.ini, policy, xdebug });
       const installsComposer = policy.artifactSource === "stock" && composer !== false;
+      const profiled = resolvePhpXhprof(input.service, policy).length > 0;
       const owned = via === "apache" && policy.processAuthority === "lando";
       const generatedCertificateEndpoint = apacheGeneratedCertificateEndpoint({
         plainPort: phpListenPort("apache", input.service.port),
@@ -141,6 +143,9 @@ const makePhpServiceType = (version: SupportedPhpVersion): ServiceType => ({
         tooling: {
           ...(installsComposer ? phpComposerTooling(input.name) : {}),
           ...(xdebug === false ? {} : phpXdebugTooling(input.name, via, xdebug.mode)),
+          ...(profiled
+            ? phpXhprofTooling(input.name, { via, port: phpPlannedPort(input.service), webroot })
+            : {}),
         },
       };
     }),

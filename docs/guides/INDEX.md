@@ -363,7 +363,7 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | independent health/readiness authoring, host/user probes, disabling, and pre-action validation | `docs/guides/services/wait-for-your-app.mdx` | Shipped |
 | - | - | park a service: `lando start --park` and tooling `whenStopped: park` | `docs/guides/services/park-a-service.mdx` | Shipped |
 | - | - | local LLM with Ollama via Compose passthrough | `docs/guides/services/ollama.mdx` | Shipped |
-| - | - | profile PHP requests with XHProf and XHGui | `docs/guides/tooling/xhprof-xhgui.mdx` | Shipped |
+| - | - | profile PHP requests with `xhprof: true`, an `xhgui` service, and `lando xhprof` | `docs/guides/tooling/xhprof-xhgui.mdx` | Shipped |
 | - | - | SSH server service for IDEs, rsync, and sftp | `docs/guides/tooling/ssh-server.mdx` | Shipped |
 | - | - | Adminer service for Postgres, MySQL, MariaDB, and SQLite | `docs/guides/services/adminer.mdx` | Shipped |
 | - | - | Virtual X display in a browser tab | `docs/guides/services/desktop.mdx` | Shipped |
