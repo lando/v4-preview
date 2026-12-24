@@ -442,7 +442,10 @@ test("a worktree folder moved by hand warns until git worktree repair", () =>
       );
       return Effect.runPromise(
         unlistedWorktreeWarnings(
-          { id: AppId.make("moved"), services: { web: makeServicePlanFixture({ ...service, mounts }) } },
+          {
+            id: AppId.make("moved"),
+            services: { [service.name]: makeServicePlanFixture({ ...service, mounts }) },
+          },
           fs,
         ),
       );
@@ -563,11 +566,11 @@ test("sync leaves a gitfile to the copy mounted over it, and every verifier agre
     { ...TestRuntimeProvider.capabilities, bindMountPerformance: "slow" },
   );
   // When its sync sessions are planned.
-  const plan = { id: AppId.make("sync"), slug: "sync", root: AbsolutePath.make("/app"), extensions: {} };
+  const plan = { id: AppId.make("sync"), name: "sync", root: AbsolutePath.make("/app"), extensions: {} };
   const fileSync = collectFileSyncEntries({
     appId: plan.id,
     appRoot: plan.root,
-    appSlug: plan.slug,
+    appName: plan.name,
     serviceName: String(web.name),
     servicePlan: web,
     engineId: "mutagen",
