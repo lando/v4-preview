@@ -595,8 +595,6 @@ export const lowerServiceViews = (
         `To send it to ${from} instead, give ${target} another hostname under proxy.`,
       );
     }
-    declareHttpListeners(routing, services, report, { external, serviceFacts });
-    bindPortlessRouteDefaults(routing, services, report, { serviceFacts, external });
     const recipeAbove = view.recipe ?? lastRecipe;
     const recipeName = mergedToPlain(recipeAbove);
     const defaultService = defaultEventService(eventInput);
@@ -701,6 +699,9 @@ export const lowerServiceViews = (
       });
       if (withDefaults !== patch) services.set(name, withDefaults);
     }
+    // Both read the ports that joining the files' settings left on a service.
+    declareHttpListeners(routing, services, report, { external, serviceFacts });
+    bindPortlessRouteDefaults(routing, services, report, { serviceFacts, external });
     const primary = lowerPrimary(primaryClaims, services, report);
     prefixes.push({
       targetLayer: view.targetLayer,

@@ -278,6 +278,8 @@ interface ServiceViews {
   readonly serviceFacts: Lando3TranslatorPorts["serviceFacts"];
 }
 
+type Views = Omit<ServiceViews, "authored">;
+
 /** The port of a catalog service that Lando 4 declares as TCP, and whether the server answers HTTP there. */
 const tcpListener = (
   name: string,
@@ -302,20 +304,46 @@ const decodePorts = Schema.decodeUnknownResult(ServiceConfig);
  */
 const httpEndpoints = (port: number, ports: unknown): readonly unknown[] | undefined => {
   if (ports === undefined) return [`http:${port}`];
+  const published = publishedEndpoints(port, ports);
+  return published === undefined || published.some(({ protocol }) => protocol === "http")
+    ? published
+    : [`http:${port}`, ...published];
+};
+
+const publishedEndpoints = (httpPort: number | undefined, ports: unknown) => {
   const decoded = decodePorts({ ports });
   if (Result.isFailure(decoded)) return undefined;
-  const published = (decoded.success.ports ?? []).map(
-    ({ target, published: hostPort, hostIp, protocol }) => ({
-      kind: "published",
-      protocol: target === port && protocol === "tcp" ? "http" : protocol,
-      port: target,
-      publication: {
-        ...(hostIp === undefined ? {} : { bindAddress: hostIp }),
-        ...(hostPort === undefined ? {} : { hostPort }),
-      },
-    }),
-  );
-  return published.some(({ protocol }) => protocol === "http") ? published : [`http:${port}`, ...published];
+  return (decoded.success.ports ?? []).map(({ target, published: hostPort, hostIp, protocol }) => ({
+    kind: "published",
+    protocol: target === httpPort && protocol === "tcp" ? "http" : protocol,
+    port: target,
+    publication: {
+      ...(hostIp === undefined ? {} : { bindAddress: hostIp }),
+      ...(hostPort === undefined ? {} : { hostPort }),
+    },
+  }));
+};
+
+/** An earlier file's `endpoints` replace any `ports`, so ports a later file publishes join them there. */
+const withPortsAsEndpoints = (services: Map<string, V4Wire>, { external, serviceFacts }: Views): void => {
+  for (const [name, { ports, ...service }] of services) {
+    const held = external.get(name)?.endpoints;
+    if (!Array.isArray(ports) || !Array.isArray(held) || service.endpoints !== undefined) continue;
+    const http = [...servedHttpPorts({ endpoints: held }, serviceFacts)];
+    const added = ports.map((port: unknown) => {
+      const [endpoint] = publishedEndpoints(undefined, [port]) ?? [];
+      return endpoint !== undefined && endpoint.protocol === "tcp" && http.includes(endpoint.port)
+        ? { ...endpoint, protocol: "http" }
+        : endpoint;
+    });
+    if (added.includes(undefined)) continue;
+    const isPublished = (endpoint: unknown) =>
+      added.some((port) => port !== undefined && endpoint === `${port.protocol}:${port.port}`);
+    services.set(name, {
+      ...service,
+      endpoints: [...held.filter((endpoint) => !isPublished(endpoint)), ...added],
+    });
+  }
 };
 
 export interface UnroutablePort {
@@ -340,8 +368,9 @@ export const declareHttpListeners = (
   fragment: V4Wire,
   services: Map<string, V4Wire>,
   report: Report,
-  views: Omit<ServiceViews, "authored">,
+  views: Views,
 ): void => {
+  withPortsAsEndpoints(services, views);
   for (const [name, routes] of Object.entries(mapping(fragment.proxy))) {
     const listener = tcpListener(name, { ...views, authored: services });
     if (listener?.speaksHttp !== true || !Array.isArray(routes)) continue;

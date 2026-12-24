@@ -204,6 +204,32 @@ test.each([
   ]);
 });
 
+test("a later route or port keeps what an earlier file publishes on the same server", async () => {
+  const search = (settings: string) => `name: app\nservices: {s: {type: "elasticsearch:8"${settings}}}\n`;
+  const published = (port: number, protocol: string) => ({
+    kind: "published",
+    port,
+    protocol,
+    publication: { hostPort: port },
+  });
+  const both = await convert({
+    ".lando.yml": search(', overrides: {ports: ["9200:9200", "9300:9300"]}'),
+  });
+  const route = 'proxy: {s: ["s.lndo.site:9200"]}\n';
+  for (const later of [route, `${route}services: {s: {portforward: true}}\n`])
+    expect((await convert({ ".lando.local.yml": later }, both.outputs)).services.s).toMatchObject({
+      endpoints: [published(9200, "http"), published(9300, "tcp")],
+    });
+  const routed = await convert({ ".lando.yml": `${search("")}${route}` });
+  const { services } = await convert(
+    { ".lando.local.yml": 'services: {s: {overrides: {ports: ["9300:9300"]}}}\n' },
+    routed.outputs,
+  );
+  expect(services.s).toMatchObject({
+    endpoints: [{ kind: "internal", port: 9200, protocol: "http" }, published(9300, "tcp")],
+  });
+});
+
 const LAMP = "recipe: lamp\n";
 test("a local database image over a converted app leaves no recipe setting Lando 3 wrote", async () => {
   const { outputs } = await convert({ ".lando.yml": `name: app\n${LAMP}` });

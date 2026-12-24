@@ -337,7 +337,7 @@ export interface DefaultsContext {
   /** `about` is the setting of the service the note is for, when the app sets it. */
   readonly report: (
     kind: "generated" | "needs-review",
-    about: "creds" | "type",
+    about: "creds" | "ports" | "type",
     message: string,
     remediation: string,
   ) => void;
@@ -531,6 +531,32 @@ const reviewNodeCommands = (
 };
 
 /** A service's settings with what Lando 3 ran, under what the app sets. */
+const namesHostPort = (port: unknown): boolean =>
+  typeof port === "string" ? port.includes(":") : mapping(port).published !== undefined;
+
+/** `portforward: true` asks for any host port, so one an earlier file already picked does. */
+const withoutSecondForward = (
+  name: string,
+  { ports, ...patch }: V4Wire,
+  forwarded: number,
+  { inherited, report }: DefaultsContext,
+): V4Wire | undefined => {
+  const isForward = (port: unknown) => targetsPort([port], forwarded);
+  if (
+    !asList(inherited.ports).some((port) => isForward(port) && namesHostPort(port)) ||
+    asList(ports).some((port) => isForward(port) && namesHostPort(port))
+  )
+    return undefined;
+  report(
+    "needs-review",
+    "ports",
+    `An earlier file already publishes port ${forwarded} of ${name}, so it keeps that host port.`,
+    `For another one, change services.${name}.ports in the earlier file.`,
+  );
+  const rest = asList(ports).filter((port) => !isForward(port));
+  return rest.length === 0 ? patch : { ...patch, ports: rest };
+};
+
 export const withLando3Defaults = (name: string, patch: V4Wire, ctx: DefaultsContext): V4Wire => {
   const { established, effective, inherited } = ctx;
   const below = established.services.get(name);
@@ -555,12 +581,14 @@ export const withLando3Defaults = (name: string, patch: V4Wire, ctx: DefaultsCon
     reviewLogin(name, patch, after, ctx);
     if (id === "node") reviewNodeCommands(name, patch, ctx);
   }
-  return followDefaults(patch, {
+  const forwarded = effective.setsPortforward(name) ? (numericPort(inherited.port) ?? listener) : undefined;
+  const single = forwarded === undefined ? undefined : withoutSecondForward(name, patch, forwarded, ctx);
+  return followDefaults(single ?? patch, {
     id,
     oldType: typeId(oldType) === id ? undefined : oldType,
     inherited,
     before: below === undefined ? {} : lando3Defaults(name, below, established),
     after,
-    forwarded: effective.setsPortforward(name) ? (numericPort(inherited.port) ?? listener) : undefined,
+    forwarded: single === undefined ? forwarded : undefined,
   });
 };
