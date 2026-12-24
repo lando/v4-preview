@@ -26,6 +26,10 @@ export interface ChangedApp {
   readonly services: Map<string, V4Wire>;
   readonly tasks: Tasks;
   readonly proxy: V4Wire;
+  /** The steps of each event in this file. Changed in place. */
+  readonly events: Record<string, unknown>;
+  /** The steps the files already converted hold. */
+  readonly eventsBelow: V4Wire;
   /** The services of the recipe and of the files below, by name. */
   readonly names: readonly string[];
   /** A service with this file's settings on top, or `undefined` when the app has none by that name. */
@@ -73,6 +77,15 @@ const launcherOf = (command: unknown): string | undefined => {
 const list = (items: readonly string[]): string =>
   items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 
+const CONNECTION_URL_TYPES: ReadonlySet<string> = new Set([
+  "mariadb",
+  "mongodb",
+  "mysql",
+  "postgres",
+  "redis",
+  "valkey",
+]);
+
 /** Whether a service gives others what `services.<name>.<fact>` reads. */
 const offers = (service: V4Wire, fact: string, facts: ChangedApp["serviceFacts"]): boolean => {
   const id = typeId(service.type);
@@ -84,6 +97,8 @@ const offers = (service: V4Wire, fact: string, facts: ChangedApp["serviceFacts"]
       return facts[id]?.listener !== undefined || facts[id]?.httpPort !== undefined;
     case "url":
       return servedHttpPorts(service, facts).size > 0;
+    case "connectionUrl":
+      return CONNECTION_URL_TYPES.has(id);
     default:
       return true;
   }
@@ -101,6 +116,7 @@ export const followChangedServices = (
   const routesBelow: Record<string, unknown> = { ...app.routesBelow };
   const isRemoved = (name: string) => removed.has(name) || app.isRemoved(name);
   const effective = (name: string) => (isRemoved(name) ? undefined : app.effective(name));
+  const isMissing = (name: string) => isRemoved(name) || app.isRemovedBelow(name);
   const names = () => [...new Set([...app.names, ...services.keys()])].filter((name) => !removed.has(name));
   const change = (name: string, settings: V4Wire) =>
     services.set(name, { ...services.get(name), ...settings });
@@ -458,7 +474,7 @@ export const followChangedServices = (
   const homeless = new Map<string, string[]>();
   for (const [task, settings] of tasksNow()) {
     const steps = [settings, ...asList(settings.cmds).map((step) => mapping(step))];
-    const gone = steps.map(({ service }) => String(service)).find((name) => removed.has(name));
+    const gone = steps.map(({ service }) => String(service)).find(isMissing);
     if (gone !== undefined) {
       tasks[task] = false;
       homeless.set(gone, [...(homeless.get(gone) ?? []), task]);
@@ -489,6 +505,21 @@ export const followChangedServices = (
       `Turned off ${list(gone.map((task) => `tooling.${task}`))}, which ran in ${name}. This app no longer has that service.`,
       "Set service to another one, and turn the task on again under tooling.",
     );
+  for (const [event, steps] of Object.entries({ ...app.eventsBelow, ...app.events })) {
+    const targets = asList(steps).map((step) => String(mapping(step).service));
+    const kept = asList(steps).filter((_, index) => !isMissing(targets[index] ?? ""));
+    if (kept.length === targets.length) continue;
+    if (kept.length > 0) app.events[event] = kept;
+    else if (app.eventsBelow[event] !== undefined) app.events[event] = reset();
+    else delete app.events[event];
+    const gone = [...new Set(targets.filter(isMissing))];
+    report(
+      "needs-review",
+      settingOf(gone[0] ?? "", "type"),
+      `Removed the steps of events.${event} that ran in ${list(gone)}. This app no longer has that service.`,
+      `If the app still needs them, add them under events.${event} with another service.`,
+    );
+  }
   for (const [name, gone] of refused)
     report(
       "needs-review",

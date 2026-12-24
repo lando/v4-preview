@@ -423,7 +423,7 @@ export const lowerServiceViews = (
     );
     const ownEvents = renameEvents(loweredEvents, renames);
     // Lowered events start with the steps of the files below.
-    const events: V4Wire = { ...Object.fromEntries(movedEvents), ...ownEvents };
+    const events: Record<string, unknown> = { ...Object.fromEntries(movedEvents), ...ownEvents };
     reportCompanions(doc, events, renames, (kind, path, ...text) => {
       if (!isLando3Default(provenance.occurrenceAt(path))) report(kind, path, ...text);
     });
@@ -1033,6 +1033,8 @@ export const lowerServiceViews = (
       services,
       tasks,
       proxy: mapping(routing.proxy),
+      events,
+      eventsBelow: renameEvents(establishedBelow?.establishedEvents ?? {}, newNames),
       names: [...converted.keys()],
       effective: (name) => {
         const service = mergeService(below(name), services.get(name) ?? {});

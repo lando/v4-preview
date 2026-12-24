@@ -1259,3 +1259,41 @@ test("the nginx in front of a removed PHP service goes with it", async () => {
   ))
     expect(Object.keys(services).sort()).toEqual(["appserver", "database"]);
 });
+
+test("tasks and event steps of a removed service go with it", async () => {
+  for (const { document, notes } of await bothWays(
+    "name: app\nrecipe: lamp\nservices: {one: {type: node}, two: {type: node}}\ntooling: {t: {service: one, cmd: ls}}\nevents: {post-start: [{one: ls}, {two: ls}]}\n",
+    "services: {one: null}\n",
+  )) {
+    expect(mapping(mapping(document.tooling).t).disabled ?? true).toBe(true);
+    expect(mapping(document.events)["post-start"]).toEqual([{ cmd: "ls", service: "two" }]);
+    expect(notes).toContainEqual(
+      expect.stringContaining("Removed the steps of events.post-start that ran in one"),
+    );
+  }
+});
+
+test("a converted Symfony app gets the routes and connection URLs of a new one", async () => {
+  const { services } = await convert({ [ONE]: "name: app\nrecipe: symfony\n" });
+  expect(services.appserver).toMatchObject({
+    framework: "symfony",
+    environment: {
+      DATABASE_URL: expect.stringContaining("services.database.connectionUrl"),
+      REDIS_URL: "{{ services.cache.connectionUrl }}",
+    },
+  });
+  const { services: replaced } = await convert({
+    [ONE]:
+      "name: app\nrecipe: symfony\nservices: {database: {type: compose, services: {image: traefik/whoami}}}\n",
+  });
+  expect(replaced.appserver).not.toHaveProperty("environment.DATABASE_URL");
+});
+
+test("conversion leaves lando composer to the PHP service, and keeps the app's own", async () => {
+  const { document } = await convert({ [ONE]: "name: app\nrecipe: lamp\n" });
+  expect(document.tooling).not.toHaveProperty("composer");
+  const own = await convert({
+    [ONE]: "name: app\nrecipe: lamp\ntooling: {composer: {service: appserver, cmd: composer --ansi}}\n",
+  });
+  expect(mapping(own.document.tooling).composer).toMatchObject({ cmd: "composer --ansi" });
+});
