@@ -70,6 +70,35 @@ export const cases: readonly GuideCase[] = [
       }),
   },
   {
+    id: "config-write-reads-a-typescript-layer",
+    reason: "A TypeScript override decides the app name only when it sets one.",
+    tags: ["config"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const app = appIn(context);
+        // Only a real CLI process can approve a TypeScript Landofile.
+        const cli = Effect.fnUntraced(function* (exitCode: number, command: string) {
+          const child = yield* context.startCli(`lando ${command} --format=json`);
+          const result = yield* child.result;
+          expect(result.exitCode, result.stdout + result.stderr).toBe(exitCode);
+          return JSON.parse(result.stdout);
+        }, Effect.scoped);
+        const override = Effect.fnUntraced(function* (landofile: string) {
+          yield* app.write(`export default ${landofile};\n`, ".lando.local.ts");
+          yield* cli(0, "app:trust");
+        });
+        const before = `name: shop\n${services}`;
+        yield* app.write(before);
+        yield* override('{ services: { web: { environment: { MODE: "test" } } } }');
+        expect((yield* cli(1, "app:config set name global")).error).toMatchObject(refusal);
+        expect(yield* app.read()).toBe(before);
+        yield* override('{ name: "my-shop" }');
+        yield* cli(0, "app:config set name global");
+        expect(yield* app.read()).toContain("name: global");
+      }),
+  },
+  {
     id: "config-write-keeps-a-reserved-app-editable",
     reason: "An app that already has a reserved name can still be linted, edited, and renamed.",
     tags: ["config"],

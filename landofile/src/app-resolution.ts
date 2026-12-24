@@ -116,7 +116,7 @@ export const reservedAppNameError = (name: string): AppIdReservedError | undefin
  * The refusal for the name an app root ends up with, read from its layers' text so it works on a
  * Landofile that does not validate. `replaced` stands in for the layers a write would change; an
  * `undefined` document is one that cannot be read. Includes cannot declare a name. Returns nothing
- * when the deciding layer's name cannot be read as text.
+ * at a TypeScript or unreadable layer; loading still refuses the name with a clear error.
  */
 export const findReservedAppName = Effect.fnUntraced(function* (
   appRoot: string,

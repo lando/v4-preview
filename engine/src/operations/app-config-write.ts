@@ -1,7 +1,8 @@
 import { join } from "node:path";
-import { findReservedAppName } from "@lando/landofile/app-resolution";
+import { findReservedAppName, reservedAppNameError } from "@lando/landofile/app-resolution";
 import { configEditRecoveryDir } from "@lando/paths";
 import {
+  type AppIdReservedError,
   type AppLockTimeoutError,
   ConfigError,
   LandofileWriteValidationError,
@@ -83,20 +84,23 @@ export const appConfigStore = (root: string, verb: AppConfigVerb) => {
   );
 };
 
-/** A reserved app name as an issue, so a write is judged for it like for any other problem. */
-const reservedNameIssues = Effect.fnUntraced(function* (appRoot: string, file: string, content: string) {
+/**
+ * A reserved app name as an issue, so a write is judged for it like for any other problem. It has no
+ * `source`: the name must read as the same issue before and after a write that repairs the file.
+ */
+const reservedNameIssues = (refusal: AppIdReservedError | undefined): readonly ValidationIssue[] =>
+  refusal === undefined ? [] : [validationIssue(["name"], refusal.message, refusal.remediation)];
+
+const invalidCandidateNameIssues = Effect.fnUntraced(function* (
+  appRoot: string,
+  file: string,
+  content: string,
+) {
   const document = yield* landofileSyntax(file, appRoot)
     .parse(content)
     .pipe(Effect.orElseSucceed(() => undefined));
   const found = yield* findReservedAppName(appRoot, new Map([["canonical", document]]));
-  if (found === undefined) return [];
-  const { refusal, layer, file: source } = found;
-  return [
-    {
-      ...validationIssue(["name"], refusal.message, refusal.remediation),
-      source: { file: source, layer, path: ["name"] },
-    },
-  ];
+  return reservedNameIssues(found?.refusal);
 });
 
 export const appConfigDocument = <ERead, EWrite, RRead>(
@@ -113,10 +117,13 @@ export const appConfigDocument = <ERead, EWrite, RRead>(
           ? warnUnusedRecipeOption(landofile, editedKey, file)
           : Effect.void,
       ),
-      Effect.map((): readonly ValidationIssue[] => []),
-      Effect.catchTag("LandofileWriteValidationError", (error) => Effect.succeed(error.issues)),
-      Effect.flatMap((issues) =>
-        reservedNameIssues(appRoot, file, content).pipe(Effect.map((reserved) => [...issues, ...reserved])),
+      Effect.map(({ document: { name } }) =>
+        reservedNameIssues(name === undefined ? undefined : reservedAppNameError(name)),
+      ),
+      Effect.catchTag("LandofileWriteValidationError", (error) =>
+        invalidCandidateNameIssues(appRoot, file, content).pipe(
+          Effect.map((reserved) => [...error.issues, ...reserved]),
+        ),
       ),
       Effect.map(
         (issues): Result.Result<undefined, readonly ValidationIssue[]> =>
