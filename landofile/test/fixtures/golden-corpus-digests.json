@@ -392,7 +392,7 @@
     },
     {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-unknown-targets",
-      "digest": "bf1e8efa71a89d03a2138797bcff83baf380cbd85c74158e21a2b76fed7ea8f6"
+      "digest": "0a9a02c4e763b3cb03ecc5717cd24d01565d3ac5fc5f66a8362b4bea5b0dc57f"
     },
     {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-unreachable-tooling",

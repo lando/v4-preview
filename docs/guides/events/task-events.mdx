@@ -148,7 +148,7 @@ the positional delimiter for named event and MCP inputs, so a leading hyphen
 stays part of the value. Tasks without declared flags or args keep raw arguments
 unchanged.
 
-Because `command:` re-enters, a `pre-build` step that runs `command: app:build` is a loop. Lando rejects it with `LandofileEventLifecycleReentryError` before anything runs. Nesting is also capped at 16 active event frames; exceeding that limit produces
+Because `command:` re-enters, a `pre-build` step that runs `command: app:build` is a loop. Lando rejects it with `LandofileEventLifecycleReentryError` before anything runs. The same goes for a lifecycle command that would run the event it's in, such as `command: app:restart` in `post-start`: a restart starts the app, which runs `post-start` again. Nesting is also capped at 16 active event frames; exceeding that limit produces
 `LandofileEventInvocationDepthError`. Use `task:` when you want to reuse another
 task's steps without firing its own events.
 

@@ -459,7 +459,7 @@ const refreshWarnings = async (code: string, plan: Partial<Pick<AppPlan, "events
       );
       return warnings;
     },
-    [],
+    ["report.bun.sh"],
     { plan },
   );
 
@@ -476,6 +476,8 @@ test("refresh warns about project event targets a run would refuse and still wri
         project(2, { task: "helo" }),
         project(3, { command: "start" }),
         project(4, { command: "db:seed" }),
+        project(5, { task: "app:report" }),
+        project(6, { task: "app:hello" }),
         { source: "host", status: "active", sourceIndex: 0, step: { cmd: "echo hi", service: "nosuch" } },
       ],
     },
@@ -487,6 +489,7 @@ test("refresh warns about project event targets a run would refuse and still wri
     ["post-start", "0", "nosuch", "unknown-service"],
     ["post-start", "2", "helo", "unknown-task"],
     ["post-start", "3", "start", "unknown-command"],
+    ["post-start", "6", "app:hello", "unknown-task"],
   ]);
   expect(warnings[2]?.remediation).toBe('Did you mean "app:start"?');
 });

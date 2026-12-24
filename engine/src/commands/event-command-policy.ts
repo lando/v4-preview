@@ -34,12 +34,80 @@ export const eventCommandRefusal = (
 export const REENTRY_REMEDIATION =
   "Remove the lifecycle command cycle or call a non-lifecycle command from this event.";
 
+/** The Landofile events a command starts. */
+export interface StartedEvents {
+  readonly always: readonly string[];
+  /** Started only while the app is started, because there is nothing to stop or destroy otherwise. */
+  readonly whileStarted: readonly string[];
+}
+
+const INIT = ["pre-init", "post-init"];
+const START = ["pre-start", "post-start"];
+const STOP = ["pre-stop", "post-stop"];
+
+const relaunch = (name: "restart" | "rebuild", selected: boolean): StartedEvents => ({
+  always: [...INIT, `pre-${name}`, `post-${name}`, ...(selected ? [] : START)],
+  whileStarted: selected ? [] : STOP,
+});
+
+/** What a lifecycle command starts. `selected` means it names services with `--service`. */
+type LifecycleEvents = (selected: boolean) => StartedEvents;
+
+/** The app lifecycle commands, by canonical id. */
+export const LIFECYCLE_COMMAND_EVENTS: ReadonlyMap<string, LifecycleEvents> = new Map<
+  string,
+  LifecycleEvents
+>([
+  ["app:start", () => ({ always: [...INIT, ...START], whileStarted: [] })],
+  // A reset recreates the services it names with a selected start.
+  ["app:storage:reset", () => ({ always: [...INIT, ...START], whileStarted: [] })],
+  ["app:stop", (selected) => ({ always: [], whileStarted: selected ? [] : [...INIT, ...STOP] })],
+  ["app:restart", (selected) => relaunch("restart", selected)],
+  ["app:rebuild", (selected) => relaunch("rebuild", selected)],
+  ["app:destroy", () => ({ always: [], whileStarted: [...INIT, "pre-destroy", ...STOP, "post-destroy"] })],
+]);
+
 /**
- * Whether `command` starts the very event whose step runs it, such as `app:start` in `post-start`.
- * After `post-destroy` nothing is left to destroy, so `app:destroy` there runs no event again.
+ * Events that run only while the app is started. The others can also run before its first start or
+ * after `lando destroy` removed it.
  */
-export const reentersOwnEvent = (command: string, event: string): boolean =>
-  event !== "post-destroy" && command === `app:${event.replace(/^(?:pre|post)-/u, "")}`;
+const STARTED_APP_EVENTS: ReadonlySet<string> = new Set(["pre-stop", "pre-destroy"]);
+
+export interface EventCommandCall {
+  readonly command: string;
+  readonly flags: Readonly<Record<string, unknown>> | undefined;
+  /** The app's tooling tasks. `app:<task>` runs the task's own pre and post events around it. */
+  readonly tasks: Readonly<Record<string, unknown>> | undefined;
+}
+
+const startedEvents = ({ command, flags, tasks }: EventCommandCall): StartedEvents | undefined => {
+  const lifecycle = LIFECYCLE_COMMAND_EVENTS.get(command);
+  if (lifecycle !== undefined) {
+    // `app:destroy --root` can name another app.
+    if (flags?.root !== undefined) return undefined;
+    const services = flags?.service;
+    return lifecycle(services !== undefined && !(Array.isArray(services) && services.length === 0));
+  }
+  const name = command.startsWith("app:") ? command.slice("app:".length) : undefined;
+  return name !== undefined && Object.hasOwn(tasks ?? {}, name)
+    ? { always: [`pre-${name}`, `post-${name}`], whileStarted: [] }
+    : undefined;
+};
+
+/** The event among `active` that `call` starts again every time, so the step that makes it is refused. */
+export const reenteredEvent = <Event extends string>(
+  call: EventCommandCall,
+  active: readonly Event[],
+): Event | undefined => {
+  const started = startedEvents(call);
+  return started === undefined
+    ? undefined
+    : active.find(
+        (event) =>
+          started.always.includes(event) ||
+          (STARTED_APP_EVENTS.has(event) && started.whileStarted.includes(event)),
+      );
+};
 
 /** How a step approves a destructive task or command. A block mapping, because Landofiles allow no other. */
 export const approveStepAdvice = (flag = "yes"): string =>
