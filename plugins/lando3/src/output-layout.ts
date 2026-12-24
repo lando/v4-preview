@@ -37,7 +37,7 @@ const movedPath = (
   if (section === "env_file") return { target: ["serviceDefaults", ...path], depth: 1 };
   if (section === "excludes" && mountedService !== undefined)
     return { target: ["services", mountedService, "appMount", ...path], depth: 1 };
-  if (section === "services" && name !== undefined && key === "overrides")
+  if (section === "services" && name !== undefined && (key === "overrides" || key === "services"))
     return { target: [section, name, ...rest], depth: 3 };
   if (section === "tooling" && name !== undefined && input !== undefined)
     return { target: [section, name, input, ...rest], depth: 3 };
@@ -243,7 +243,7 @@ export const withSourceLayouts = (
         }
         const { above = [], inline, below = [] } = withoutBlankLines(entry);
         const leading = inline === undefined ? above : [...above, inline];
-        let ancestor = target?.slice(0, -1) ?? moved.slice(0, item);
+        let ancestor = target?.slice(0, -1) ?? moved.slice(0, item - path.length);
         while (ancestor.length > 0 && valueAt(output.fragment, ancestor) === undefined)
           ancestor = ancestor.slice(0, -1);
         if (leading.length > 0) add({ path: ancestor, above: leading }, false);

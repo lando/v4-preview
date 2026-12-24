@@ -30,6 +30,20 @@ function* lineage(entry: PlacedEntry | undefined): Generator<PlacedEntry> {
   for (let at = entry; at; at = at.parent) yield at;
 }
 
+/** A block ends where its last value does, so of the entries that end last, the innermost is the one closed. */
+const closedBetween = (
+  previous: PlacedEntry | undefined,
+  start: number,
+  end: number,
+): PlacedEntry | undefined => {
+  let closed: PlacedEntry | undefined;
+  for (const entry of lineage(previous)) {
+    if (entry.end > end) break;
+    if (entry.end > start && entry.end > (closed?.end ?? 0)) closed = entry;
+  }
+  return closed;
+};
+
 const mappingAround = (merge: PlacedEntry): PlacedEntry | undefined =>
   lineage(merge).find(({ isMerge }) => !isMerge);
 
@@ -115,10 +129,10 @@ const extractLayout = ({ text, entries: sourceEntries, opaque }: View): Landofil
       .replace(/[^\P{Cc}\t]|[\u2028\u2029]/gu, " ");
     if (note.startsWith("# yaml-language-server:")) continue;
     if (line.slice(0, hash).trim()) {
-      // A line that starts no entry can still close some; the comment belongs to the outermost.
-      const owner = firstOnLine
-        ? (entries.slice(first, index).find((entry) => entry.end <= end) ?? previous)
-        : ([...lineage(previous)].findLast((entry) => entry.end > start && entry.end <= end) ?? previous);
+      const owner =
+        (firstOnLine
+          ? entries.slice(first, index).find((entry) => entry.end <= end)
+          : closedBetween(previous, start, end)) ?? previous;
       if (!owner) pending.push(note);
       else if (owner.isMerge) placeAbove(owner, [note]);
       else if (owner.notes.inline !== undefined) owner.notes.above.push(note);

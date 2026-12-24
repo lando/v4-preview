@@ -190,6 +190,16 @@ excludes: [a, b] # both
   expect(layout.find(({ path }) => path.at(-1) === "tail")).toEqual({ path: ["services", "cache", "tail"] });
 });
 
+test.each([
+  ["ports: [\n      '80'\n    ] # last", "ports"],
+  ["ports: [ [\n      '80'\n    ], [\n      '81'\n    ] ] # last", "ports"],
+  ['note: "one\n      two" # last', "note"],
+])("a comment on the line that ends a whole section stays on the setting: %j", (setting, key) => {
+  expect(placements(legacyLayout(`services:\n  web:\n    ${setting}\nname: demo\n`))).toEqual([
+    `services.web.${key} inline: # last`,
+  ]);
+});
+
 test("finds exactly the comments a YAML lexer finds in the Lando 3 kitchen sink", async () => {
   const content = await Bun.file(`${import.meta.dir}/../fixtures/lando3/kitchen-sink.lando.yml`).text();
   const expected: string[] = [];

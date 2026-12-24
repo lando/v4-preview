@@ -95,6 +95,12 @@ proxy:
 services:
   web:
     type: php:8.3
+  web-proxy:
+    type: compose
+    services:
+      # pinned
+      image: nginx:1.27
+      command: nginx
 events:
   post-start:
     # once
@@ -122,12 +128,48 @@ tooling:
     "services.web.appMount.excludes.1": { inline: "# built here" },
     "proxy.web.0": { above: ["# public"] },
     "proxy.web.1": { inline: "# staff" },
+    "services.web-proxy.image": { above: ["# pinned"] },
     "events.post-start.0": { above: ["# once"] },
     "events.post-start.1": { above: [""], inline: "# slow" },
     "tooling.deploy.flags": { above: ["# asked every time"] },
     "tooling.deploy.flags.target": { above: ["# where to", "# shown in help"] },
     "tooling.deploy.flags.target.alias": { above: ["# short form"] },
   });
+});
+
+test("a comment on an item that conversion leaves out goes to the list that held it", () => {
+  const { documents } = documentSet([
+    document(
+      ".lando.yml",
+      `excludes:
+  - vendor
+  - left-out # exclude
+env_file:
+  - .env
+  - left-out # file
+services:
+  web:
+    overrides:
+      cap_add:
+        - left-out # capability
+        - NET_ADMIN
+`,
+    ),
+  ]);
+  const output: ConfigTranslateOutput = {
+    targetLayer: "canonical",
+    fragment: {
+      serviceDefaults: { env_file: [".env"] },
+      services: { web: { appMount: { excludes: ["vendor"] }, cap_add: ["NET_ADMIN"] } },
+    },
+    sourceIds: documents.map(({ sourceId }) => sourceId),
+  };
+  const layout = withSourceLayouts([output], documents, [])[0]?.layout ?? [];
+  expect(layout.filter(({ above }) => above).map(({ path, above }) => [path.join("."), above])).toEqual([
+    ["services.web.appMount.excludes", ["# exclude"]],
+    ["serviceDefaults.env_file", ["# file"]],
+    ["services.web.cap_add", ["# capability"]],
+  ]);
 });
 
 test("a comment stays on its item when a lower layer moves the item down the list", async () => {
