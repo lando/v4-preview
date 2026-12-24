@@ -3,6 +3,7 @@ import { connect, readResponse } from "./transport-connection.ts";
 import type { ContainerTransportError } from "./transport-error.ts";
 import {
   type ParsedHttpHead,
+  chunkedBodyCutOff,
   concatBytes,
   decodeChunkedBuffer,
   fail,
@@ -132,12 +133,7 @@ export async function* streamUpload(
       }
       if (input.signal?.aborted) throw new DOMException("Socket stream aborted.", "AbortError");
       if (chunkedBody) {
-        throw fail(
-          "read",
-          operation,
-          "Container runtime stream response ended before the chunked body completed.",
-          { method: input.method, path: input.path },
-        );
+        throw chunkedBodyCutOff(operation, input);
       }
       if (!chunkedBody && contentLength !== undefined && receivedBodyBytes < contentLength) {
         throw fail(

@@ -1,4 +1,3 @@
-import { isErrnoCode } from "@lando/sdk/errors";
 import type {
   Bytes,
   ConnectableSocket,
@@ -6,7 +5,7 @@ import type {
   SocketHttpConnection,
   SocketHttpRequest,
 } from "./transport.ts";
-import { ContainerTransportError, type SocketReadSystemCode } from "./transport-error.ts";
+import { ContainerTransportError, type SocketReadSystemCode, isPermissionDenied } from "./transport-error.ts";
 import { fail } from "./transport-http.ts";
 
 const SOCKET_READ_SYSTEM_CODES = ["ECONNABORTED", "ECONNRESET", "EPIPE", "ETIMEDOUT"] as const;
@@ -82,7 +81,7 @@ export const connect = async (
     throw fail(
       "connect",
       options.operation ?? "container-transport",
-      isErrnoCode(cause, "EACCES") || isErrnoCode(cause, "EPERM")
+      isPermissionDenied(cause)
         ? "Permission denied while connecting to the container runtime socket."
         : "Failed to connect to the container runtime socket.",
       { method: request.method, path: request.path },

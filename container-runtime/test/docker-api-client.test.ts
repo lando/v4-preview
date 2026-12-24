@@ -314,7 +314,11 @@ describe("Docker API client", () => {
         await prepare(path);
         const client = makeDockerApiClient(
           { host: `unix://${path}`, transport: SOCKET },
-          { ...ctx, unreachableRemediation: "Start Docker Engine, then retry." },
+          {
+            ...ctx,
+            unreachableRemediation: "Start Docker Engine, then retry.",
+            socketAccessRemediation: "Join the docker group, then retry.",
+          },
         );
         return await Effect.runPromise(requestOf(client)({ method: "GET", path: "/info" }).pipe(Effect.flip));
       } finally {
@@ -338,7 +342,7 @@ describe("Docker API client", () => {
         await chmod(path, 0o000);
       });
       expect(failure.message).toBe("Permission denied while connecting to the container runtime socket.");
-      expect(failure.remediation).toBe("Start Docker Engine, then retry.");
+      expect(failure.remediation).toBe("Join the docker group, then retry.");
     });
   });
 

@@ -65,6 +65,20 @@ export const dockerRuntimeForEndpoint = (
   return undefined;
 };
 
+const DOCKER_DOCTOR = "Run `lando doctor --provider=docker` to see which endpoint Lando resolved and why.";
+
+/** For a running engine whose socket or named pipe refuses this user. */
+export const dockerSocketAccessRemediation = (platform: HostPlatform): string => {
+  switch (hostPlatformFamily(platform)) {
+    case "linux":
+      return `Your user can't open the Docker socket. Add it to the \`docker\` group (\`sudo usermod -aG docker "$USER"\`), sign out and back in, then retry. Or use a rootless Docker engine, which needs no group. ${DOCKER_DOCTOR}`;
+    case "win32":
+      return `Your user can't open the Docker named pipe. Add it to the \`docker-users\` group, sign out and back in, then retry. ${DOCKER_DOCTOR}`;
+    case "darwin":
+      return `Your user can't open the Docker socket. Start Docker as the same user that runs Lando, then retry. ${DOCKER_DOCTOR}`;
+  }
+};
+
 export const unreachableDockerRemediation = (endpoint: string, platform: HostPlatform): string => {
   const runtime = dockerRuntimeForEndpoint(endpoint, platform);
   const start =
@@ -74,5 +88,5 @@ export const unreachableDockerRemediation = (endpoint: string, platform: HostPla
         ? `Start ${runtime.name}`
         : `Start ${runtime.name} (\`${runtime.startCommand}\`)`;
   // The endpoint stays out of this text: a DOCKER_HOST or context URL can carry credentials.
-  return `${start}, then retry. Run \`lando doctor --provider=docker\` to see which endpoint Lando resolved and why.`;
+  return `${start}, then retry. ${DOCKER_DOCTOR}`;
 };

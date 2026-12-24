@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { layer as makeProviderLayer } from "@lando/provider-podman";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { RuntimeProvider } from "@lando/sdk/services";
@@ -109,4 +112,25 @@ describe("provider-podman isAvailable", () => {
     );
     expect(await Effect.runPromise(provider.isAvailable)).toBe(false);
   });
+
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "a socket this user may not open says how to use one they can",
+    async () => {
+      const root = await mkdtemp(join(tmpdir(), "lando-podman-denied-"));
+      const socketPath = join(root, "podman.sock");
+      try {
+        await writeFile(socketPath, "", { mode: 0o000 });
+        const error = await Effect.runPromise(
+          RuntimeProvider.pipe(
+            Effect.provide(makeProviderLayer({ platform: "linux", env: {}, socketPath })),
+            Effect.flip,
+          ),
+        );
+        expect(error.remediation).toStartWith("Your user can't open the Podman socket.");
+        expect(error.remediation).not.toContain("systemctl");
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 });

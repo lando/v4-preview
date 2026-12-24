@@ -9,7 +9,7 @@ import {
 import {
   ProviderCapabilityError,
   type ProviderInternalError,
-  ProviderUnavailableError,
+  type ProviderUnavailableError,
 } from "@lando/sdk/errors";
 import { Effect, Redacted } from "effect";
 import type {
@@ -20,9 +20,9 @@ import type {
   ProviderErrorContext,
 } from "../engine-api.ts";
 import { engineByteStream } from "../engine-byte-stream.ts";
-import { engineApiFailure } from "../engine-errors.ts";
+import { apiResponseFailure, engineApiFailure } from "../engine-errors.ts";
 import { tryParseJson } from "../engine-json.ts";
-import { httpResponseDetails, redactDetails, redactString, redactorFor, withApiReason } from "../redact.ts";
+import { redactString, redactorFor } from "../redact.ts";
 import {
   type SocketHttpClient,
   type SocketHttpConnection,
@@ -97,22 +97,6 @@ interface DockerPrefixSession {
   readonly env?: Readonly<Record<string, string | undefined>>;
 }
 
-const unavailable =
-  (ctx: ProviderErrorContext) =>
-  (
-    operation: string,
-    message: string,
-    details?: unknown,
-    remediation = "Install or start the selected runtime provider, then re-run the failed command.",
-  ) =>
-    new ProviderUnavailableError({
-      providerId: ctx.providerId,
-      operation,
-      message: redactString(withApiReason(message, details, redactorFor(ctx)), redactorFor(ctx)),
-      ...(details === undefined ? {} : { details: redactDetails(details, redactorFor(ctx)) }),
-      remediation,
-    });
-
 const parseInfoJson = (response: DockerHttpResponse, ctx: ProviderErrorContext) =>
   response.body.length === 0
     ? Effect.succeed({})
@@ -138,12 +122,8 @@ const fetchDockerInfo = Effect.fnUntraced(function* (
 ) {
   const response = yield* request({ method: "GET", path: "/info" });
   if (response.status < 200 || response.status >= 300) {
-    yield* Effect.fail(
-      unavailable(ctx)(
-        "capabilities",
-        `Docker info failed with HTTP ${response.status}.`,
-        httpResponseDetails(response),
-      ),
+    return yield* Effect.fail(
+      apiResponseFailure(ctx, "capabilities", response, `Docker info failed with HTTP ${response.status}.`),
     );
   }
   return yield* parseInfoJson(response, ctx);

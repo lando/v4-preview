@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { dockerCapabilitiesForHost } from "../src/index.ts";
-import { unreachableDockerRemediation } from "../src/runtime-hint.ts";
+import { dockerSocketAccessRemediation, unreachableDockerRemediation } from "../src/runtime-hint.ts";
 
 describe("unreachable Docker remediation", () => {
   test.each([
@@ -38,6 +38,19 @@ describe("unreachable Docker remediation", () => {
     expect(unreachableDockerRemediation("tcp://alice:s3cret@build.example:2375", "linux")).not.toContain(
       "s3cret",
     );
+  });
+});
+
+describe("Docker socket access remediation", () => {
+  test.each([
+    ["linux", "`docker` group"],
+    ["wsl", "`docker` group"],
+    ["win32", "`docker-users` group"],
+    ["darwin", "same user that runs Lando"],
+  ] as const)("tells a %s user how to get access", (platform, advice) => {
+    const remediation = dockerSocketAccessRemediation(platform);
+    expect(remediation).toContain(advice);
+    expect(remediation).not.toContain("Start Docker Desktop or Docker Engine");
   });
 });
 

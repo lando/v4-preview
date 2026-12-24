@@ -1,17 +1,16 @@
 export { socketHttpConnection } from "./socket-http-connection.ts";
 export { connectSocket } from "./transport-connection.ts";
 export { ContainerTransportError, runtimeRemediation } from "./transport-error.ts";
-export { decodeChunkedBody, flushChunkedBufferAtEnd } from "./transport-http.ts";
 
 import { connect, readResponse } from "./transport-connection.ts";
 import { ContainerTransportError } from "./transport-error.ts";
 import {
   type ParsedHttpHead,
+  chunkedBodyCutOff,
   collectBytes,
   concatBytes,
   decodeChunkedBuffer,
   fail,
-  flushChunkedBufferAtEnd,
   headerSeparator,
   indexOfBytes,
   parseHttpHead,
@@ -85,14 +84,16 @@ export const makeSocketHttpClient = (options: SocketHttpClientOptions): SocketHt
     const abort = () => connection.destroy();
     input.signal?.addEventListener("abort", abort, { once: true });
     let writeFailure: unknown;
-    let parsed: ParsedHttpHead | undefined;
     try {
       if (input.signal?.aborted) throw new DOMException("Socket request aborted.", "AbortError");
       // The engine can answer and close before it has read the whole body, so read while writing.
       void writeRequest(connection, input, options, stdinPayload).catch((cause: unknown) => {
         writeFailure = cause;
+        // Ends the read below, which still yields what already arrived.
+        connection.destroy();
       });
       let headBuffer: Bytes = new Uint8Array(0);
+      let parsed: ParsedHttpHead | undefined;
       let contentLength: number | undefined;
       let chunked = false;
       let bodyBuffer: Bytes = new Uint8Array(0);
@@ -153,10 +154,7 @@ export const makeSocketHttpClient = (options: SocketHttpClientOptions): SocketHt
         throw fail("parse", operation, "Container runtime response ended before HTTP headers.");
       }
       if (chunked) {
-        throw fail("read", operation, "Container runtime response ended before the chunked body completed.", {
-          method: input.method,
-          path: input.path,
-        });
+        throw chunkedBodyCutOff(operation, input);
       }
       const body = concatBytes(bodyChunks);
       if (contentLength !== undefined && body.length < contentLength) {
@@ -169,8 +167,7 @@ export const makeSocketHttpClient = (options: SocketHttpClientOptions): SocketHt
       return socketResponse(parsed.status, textDecoder.decode(body), parsed.headers);
     } catch (cause) {
       if (input.signal?.aborted) throw new DOMException("Socket request aborted.", "AbortError");
-      if (parsed === undefined && writeFailure !== undefined) throw writeFailure;
-      throw cause;
+      throw writeFailure ?? cause;
     } finally {
       input.signal?.removeEventListener("abort", abort);
       connection.destroy();
@@ -330,12 +327,10 @@ export const makeSocketHttpClient = (options: SocketHttpClientOptions): SocketHt
           path: input.path,
         });
       }
-      if (chunkedBody && bodyBuffer.length > 0) {
-        for (const bodyChunk of flushChunkedBufferAtEnd(bodyBuffer)) yield bodyChunk;
-      }
       const settledStdinError = stdinFailureError();
       if (settledStdinError !== undefined) throw settledStdinError;
       if (input.signal?.aborted) throw new DOMException("Socket stream aborted.", "AbortError");
+      if (chunkedBody) throw chunkedBodyCutOff(operation, input);
     } catch (cause) {
       // Socket implementations vary: abort may end iteration, throw a generic
       // close error, or throw AbortError. Give callers one cancellation signal.
