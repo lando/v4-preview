@@ -112,7 +112,9 @@ To approve one fork without approving the app, pass `--trust-project`:
 lando scratch --fork --detach --trust-project
 ```
 
-Lando still saves the approval of a TypeScript Landofile for the app, because it has to run that file to read your configuration.
+This covers everything the fork uses, including a TypeScript Landofile and the Git credentials of a private include. Lando saves none of it, so the next command in the app still asks. The same goes for a question you answer while the fork starts.
+
+A full fork reads its Landofile from the copy, and your app's approval doesn't cover Git credentials there. If that fork has to sign in to fetch a private include, pass `--trust-project`.
 
 ## Leave the same paths out of every fork
 

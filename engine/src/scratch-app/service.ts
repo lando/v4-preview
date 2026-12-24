@@ -94,7 +94,11 @@ import {
   verifyNativeProjectRootPin,
 } from "../project-approval/authorize.ts";
 import { recheckProjectExposure } from "../project-approval/exposure.ts";
-import { type ForkApproval, ScratchForkApproval } from "../project-approval/scratch-fork.ts";
+import {
+  type ForkApproval,
+  ScratchForkApproval,
+  TrustScratchFork,
+} from "../project-approval/scratch-fork.ts";
 import { rememberExplicitScratchCwd } from "../project-approval/scratch-infrastructure.ts";
 import { ensureAppPlacementState, requireOwningEngine } from "../providers/app-placement.ts";
 import { hostProviderId } from "../providers/host-provider.ts";
@@ -636,22 +640,14 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
       scratchAppError("acquire", "Unable to resolve provider capabilities for the scratch app.", cause),
     ),
   );
-  const planScratch = Effect.fnUntraced(function* (
-    id: string,
-    landofile: LoadScopedLandofile,
-    cwd: string,
-    fork?: ForkApproval,
-  ) {
+  const planScratch = Effect.fnUntraced(function* (id: string, landofile: LoadScopedLandofile, cwd: string) {
     const named = scratchNamedLandofile(landofile, id);
     const placement = yield* placeScratch(named);
     const plan = yield* withDiscoveryCwd(
       cwd,
       planner
         .plan(named, { kind: "scratch", purpose: "create", capabilities: { placed: placement } })
-        .pipe(
-          Effect.provideService(RuntimeProviderRegistry, providerRegistry),
-          Effect.provideService(ScratchForkApproval, fork),
-        ),
+        .pipe(Effect.provideService(RuntimeProviderRegistry, providerRegistry)),
     ).pipe(
       mapFailures((cause) =>
         cause instanceof ScratchAppError
@@ -1076,18 +1072,40 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
       ...provided,
       stateStore,
     };
-    const { selection, admitted, verify } = yield* selectScratchForkSource(
+    const selected = yield* selectScratchForkSource(
       { source, cwd: hostCwd, graph: pluginGraph },
       { inputs, noLocalOverrides: input.noLocalOverrides, full: isolate === "full" },
     ).pipe(
       Effect.provideService(FileSystem, fileSystem),
       Effect.provideService(PathsService, configuredPaths),
     );
+    const fork: ForkApproval = {
+      source: yield* pinForkRoot(selected.selection.appRoot),
+      full: isolate === "full",
+      trusted: yield* TrustScratchFork,
+      answered: new Set(),
+    };
+    return yield* acquirePinnedFork(input, hostCwd, { selected, inputs, fork }).pipe(
+      Effect.provideService(ScratchForkApproval, fork),
+    );
+  });
+
+  const acquirePinnedFork = Effect.fnUntraced(function* (
+    input: ScratchStartRequest,
+    hostCwd: string,
+    source: {
+      readonly selected: Effect.Success<ReturnType<typeof selectScratchForkSource>>;
+      readonly inputs: LandofileRuntimeInputs;
+      readonly fork: ForkApproval;
+    },
+  ) {
+    const { inputs, fork } = source;
+    const { selection, admitted, verify } = source.selected;
+    const isolate = input.isolation.mode;
     const atSource = <A, E>(effect: Effect.Effect<A, E>) =>
       admitted === undefined
         ? effect
         : effect.pipe(Effect.provideService(OperationDiscovery, admitted.discovery));
-    const sourcePin = yield* pinForkRoot(selection.appRoot);
     const sourceConfig =
       isolate === "full" ? undefined : yield* atSource(compileScratchForkRoot(selection, inputs, "defer"));
     const policy =
@@ -1119,12 +1137,8 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
         keepOnFailure: input.keepOnFailure === true,
       },
       Effect.gen(function* () {
-        const copyPin = yield* pinForkRoot(scratchPaths.root);
-        const fork: ForkApproval = {
-          source: sourcePin,
-          ...(isolate === "full" ? { copy: copyPin } : {}),
-          answered: new Set(),
-        };
+        const managed = yield* pinForkRoot(scratchPaths.root);
+        fork.managed = managed;
         const landofile =
           sourceConfig ??
           (yield* materializeScratchFork(
@@ -1139,7 +1153,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
                 verify,
               },
               inputs,
-              pins: { source: sourcePin, copy: copyPin },
+              pins: { source: fork.source, managed },
             },
             { mover: dataMover, runner: processRunner, events },
           ));
@@ -1148,10 +1162,9 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
           scratchId,
           landofile,
           landofile.context.appRoot,
-          fork,
         );
         if (isolate === "full")
-          yield* assertForkSecretFiles(forkPlan, sourcePin.root).pipe(
+          yield* assertForkSecretFiles(forkPlan, fork.source.root).pipe(
             mapFailures((cause) => scratchAppError("start", cause.message, cause, cause.remediation)),
           );
         else yield* verify;

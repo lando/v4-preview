@@ -33,7 +33,7 @@ import {
 import { managedGlobalRootPin } from "./global-defaults.ts";
 import { type ApprovedOutsidePath, describeOutsideFile } from "./outside-files.ts";
 import { rememberReviewedSecretFiles } from "./reviewed-secret-files.ts";
-import { forkApprovalStore, forkRefusal, forkSourceFile, verifyForkRoots } from "./scratch-fork.ts";
+import { ScratchForkApproval, forkRefusal, forkSourceFile } from "./scratch-fork.ts";
 import { PendingProjectApprovals, makeHostApprovalStore } from "./store.ts";
 
 export { rememberScratchInfrastructureMounts } from "./scratch-infrastructure.ts";
@@ -78,7 +78,8 @@ const approveExposures = Effect.fnUntraced(function* (
     try: async () => {
       if ((await realpath(appRoot)) !== root) throw new Error("Project root changed");
       if (globalPin !== undefined) await verifyNativeProjectRootPin(globalPin, appRoot);
-      if (fork !== undefined) await verifyForkRoots(fork);
+      for (const pinned of [fork?.source, fork?.managed])
+        if (pinned !== undefined) await verifyNativeProjectRootPin(pinned.pin, pinned.root);
       if (planRoot === undefined) return;
       if (scratchOwner !== undefined) {
         await verifyNativeProjectRootPin(scratchOwner.owner, planRoot);
@@ -118,10 +119,9 @@ const approveExposures = Effect.fnUntraced(function* (
   const locations = [location(first), ...remaining.map(location)] as const;
   if (stateStore === undefined || items.some(({ unresolved }) => unresolved === true))
     return yield* refused(root, locations);
-  const saved = yield* makeHostApprovalStore(stateStore).pipe(
+  const store = yield* makeHostApprovalStore(stateStore).pipe(
     mapFailures(() => refused(root, [{ kind: "approval-store", file, path: [] }])),
   );
-  const store = fork === undefined ? saved : forkApprovalStore(saved, fork);
   const approvalRoot = fork?.source.root ?? root;
   const rootPin = fork?.source.pin ?? globalPin;
   const exposureRecord = (item: Exposure) => exposureGrant(approvalRoot, input, item);
@@ -188,8 +188,11 @@ const approvePlan = (...request: Parameters<typeof approveExposures>) => {
   return fork === undefined
     ? approval
     : approval.pipe(
+        Effect.provideService(ScratchForkApproval, fork),
         mapFailures((error) =>
-          error._tag === "HostApprovalRequiredError" ? forkRefusal(fork, error) : error,
+          error._tag === "HostApprovalRequiredError"
+            ? forkRefusal(fork, { appRoot: fork.source.root, items: error.items })
+            : error,
         ),
       );
 };
@@ -235,9 +238,13 @@ export const recheckProjectExposure = Effect.fnUntraced(function* (plan: AppPlan
       mode === "lookup-only"
         ? Option.isNone(store)
           ? Effect.fail(refused(plan.root, [{ kind: "approval-store", file, path: [] }]))
-          : approvePlan(store.value, scoped, undefined, () => Effect.succeed(false)).pipe(
-              Effect.provideService(PendingProjectApprovals, undefined),
-            )
+          : approvePlan(
+              store.value,
+              // A lookup accepts what was approved before, and approves nothing.
+              input.fork === undefined ? scoped : { ...scoped, fork: { ...input.fork, trusted: false } },
+              undefined,
+              () => Effect.succeed(false),
+            ).pipe(Effect.provideService(PendingProjectApprovals, undefined))
         : authorize === undefined
           ? approvePlan(undefined, scoped)
           : authorize(scoped);

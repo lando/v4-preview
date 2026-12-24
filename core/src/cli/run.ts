@@ -238,10 +238,7 @@ const runCompiledCli = async (
   const configGlobals =
     invocation.configGlobals ?? (await readConfigCliGlobals(context.env, context.coldConfig));
   const head = resolveInvocationHead(rawArgv);
-  const reviewProject = async (
-    dispatcherGlobals?: readonly string[],
-    target?: { readonly global: true } | { readonly forkSource: string },
-  ) => {
+  const reviewProject = async (dispatcherGlobals?: readonly string[], targetGlobalLandofile?: true) => {
     if (hostProxy !== undefined) return;
     const { requireNativeProjectTypeScriptApproval } = await import("./project-typescript-approval.ts");
     const reviewed = await Effect.runPromiseExit(
@@ -251,11 +248,7 @@ const runCompiledCli = async (
         context,
         configRenderer: configGlobals.renderer,
         ...(dispatcherGlobals === undefined ? {} : { dispatcherGlobals }),
-        ...(target === undefined
-          ? {}
-          : "global" in target
-            ? { targetGlobalLandofile: true as const }
-            : { forkSource: target.forkSource }),
+        ...(targetGlobalLandofile === undefined ? {} : { targetGlobalLandofile }),
       }),
       signal === undefined ? undefined : { signal },
     );
@@ -272,16 +265,11 @@ const runCompiledCli = async (
     }
     if (reviewed.value !== undefined) {
       const { pin, root, explicit } = reviewed.value;
-      if (target !== undefined && "forkSource" in target) {
-        // The fork holds its own proof of the source app; the pin here belongs to the project of the cwd.
-        context = { ...context, explicitlyTrustedProjectRoot: root };
-        return;
-      }
       const { explicitlyTrustedProjectRoot: previousRoot, ...previousContext } = context;
       context = {
         ...previousContext,
         projectApprovalRootPin: pin,
-        ...(target === undefined && (explicit || previousRoot === root)
+        ...(!targetGlobalLandofile && (explicit || previousRoot === root)
           ? { explicitlyTrustedProjectRoot: root }
           : {}),
       };
@@ -608,10 +596,13 @@ const runCompiledCli = async (
           (entry.id === "meta:global:config" ||
             (entry.id.startsWith("meta:global:config:") && entry.id !== "meta:global:config:describe"))
         )
-          await reviewProject(split.globals, { global: true });
-        const { fork, source } = parsed.success.input.flags;
-        if (entry.id === "apps:scratch:start" && fork === true && split.globals.includes("--trust-project"))
-          await reviewProject(split.globals, { forkSource: typeof source === "string" ? source : "" });
+          await reviewProject(split.globals, true);
+        if (
+          entry.id === "apps:scratch:start" &&
+          parsed.success.input.flags.fork === true &&
+          split.globals.includes("--trust-project")
+        )
+          context = { ...context, trustScratchFork: true };
         await registerBundledPlugins();
         await runBuiltInCommand(entry, tokens, {
           selections,

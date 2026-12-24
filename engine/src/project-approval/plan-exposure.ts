@@ -25,7 +25,7 @@ export const planExposureGate = Effect.fnUntraced(function* (
   const create = input.purpose === "create";
   const fork = input.kind === "scratch" ? yield* ScratchForkApproval : undefined;
   // A full fork is checked once its mounts outside the copied workspace are dropped.
-  const defer = fork?.copy !== undefined;
+  const defer = fork?.full === true;
   const approve = create && !defer ? yield* requireProjectExposure : undefined;
   const compiled = retainGeneratedGlobalDefaults(input.landofile, {
     ...input.landofile,

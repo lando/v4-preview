@@ -1,5 +1,4 @@
 import { existsSync } from "node:fs";
-import { resolve } from "node:path";
 import { configRootFailure } from "@lando/engine/config/roots";
 import {
   ProjectApprovalRootPin,
@@ -36,16 +35,13 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
   readonly configRenderer: string | undefined;
   readonly dispatcherGlobals?: readonly string[];
   readonly targetGlobalLandofile?: true;
-  /** A directory of the app to fork, relative to the cwd. Its scripts have no effect in the fork. */
-  readonly forkSource?: string;
 }) {
   const { argv, head, context } = input;
   const globalPaths = input.targetGlobalLandofile ? makeLandoPaths(context) : undefined;
   const found = globalPaths
     ? { kind: "found" as const, directory: globalPaths.globalAppRoot }
     : yield* Effect.tryPromise({
-        try: async () =>
-          currentDiscoveryOperation()?.resolver.resolve(resolve(context.cwd, input.forkSource ?? "")),
+        try: async () => currentDiscoveryOperation()?.resolver.resolve(context.cwd),
         catch: configRootFailure,
       }).pipe(
         // Routing and command execution already own invalid-root diagnostics.
@@ -56,7 +52,7 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
   const { pin, root } = yield* Effect.tryPromise({
     try: async () => {
       const pin =
-        (!input.targetGlobalLandofile && input.forkSource === undefined && context.projectApprovalRootPin) ||
+        (!input.targetGlobalLandofile && context.projectApprovalRootPin) ||
         (await pinProjectApprovalRoot(found.directory));
       const { root } = await verifyNativeProjectRootPin(pin, found.directory);
       return { pin, root };
@@ -96,7 +92,7 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
   yield* withProjectApprovalTransaction(
     Effect.gen(function* () {
       yield* typeScript;
-      if (explicit && !input.targetGlobalLandofile && input.forkSource === undefined)
+      if (explicit && !input.targetGlobalLandofile)
         yield* admitProjectScripts(root, () => Effect.succeed(true));
     }),
   ).pipe(

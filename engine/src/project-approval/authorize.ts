@@ -4,7 +4,10 @@ import { HostApprovalRequiredError } from "@lando/sdk/errors";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { InteractionService, Renderer, StateStore } from "@lando/sdk/services";
 import { Context, Effect, Option } from "effect";
-import { type HostApprovalStore, PendingProjectApprovals, makeHostApprovalStore } from "./store.ts";
+import { ScratchForkApproval, forkCovers, forkRefusal } from "./scratch-fork.ts";
+import { PendingProjectApprovals, makeHostApprovalStore } from "./store.ts";
+
+type ApprovalStore = Effect.Success<ReturnType<typeof makeHostApprovalStore>>;
 
 export type ObserveProjectApprovalWrite = (approval: {
   readonly canonicalRoot: string;
@@ -138,7 +141,7 @@ export const confirmProjectHostApproval: DecideProjectApproval = ({ appRoot, ite
 
 /** Require consent for the exact covered snapshot before handing it to the next stage. */
 export const requireProjectApproval = Effect.fnUntraced(function* <E>(
-  store: Pick<HostApprovalStore, "has" | "approve">,
+  store: ApprovalStore,
   request: ProjectApprovalRequest<E>,
   decide?: DecideProjectApproval,
 ) {
@@ -150,7 +153,13 @@ export const requireProjectApproval = Effect.fnUntraced(function* <E>(
     return;
   }
   yield* verify;
-  if (decide === undefined || !(yield* decide({ appRoot: canonicalRoot, items }))) {
+  const scratchFork = yield* ScratchForkApproval;
+  const fork = scratchFork !== undefined && forkCovers(scratchFork, canonicalRoot) ? scratchFork : undefined;
+  if (
+    fork?.trusted !== true &&
+    (decide === undefined || !(yield* decide({ appRoot: canonicalRoot, items })))
+  ) {
+    if (fork !== undefined) return yield* forkRefusal(fork, { appRoot: canonicalRoot, items });
     return yield* new HostApprovalRequiredError({
       appRoot: canonicalRoot,
       items,

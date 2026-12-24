@@ -1,28 +1,40 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { cpSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as DataMoverLive from "@lando/data-mover/service";
+import { AuthorizeProjectGitHostAccess } from "@lando/landofile/ports";
+import { readFileContent } from "@lando/landofile/source";
+import { AuthorizeProjectTypeScript } from "@lando/landofile/typescript-approval-content";
+import { makeLandoPaths } from "@lando/paths";
 import { RedactionService } from "@lando/redaction/service";
 import type { HostApprovalRequiredError } from "@lando/sdk/errors";
 import { type AppPlan, PortablePath, ServiceName } from "@lando/sdk/schema";
 import { ScratchAppService, StateStore } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { makeStateStore } from "@lando/state-store/service";
 import { Cause, Effect, Exit, Layer } from "effect";
 import { HostMountPoints } from "../../src/lifecycle/host-mount-points.ts";
 import * as Plugins from "../../src/plugins/registry.ts";
+import { projectEventApprovalLayer, requireProjectEvent } from "../../src/project-approval/events.ts";
 import {
   admitProjectExposures,
   projectExposureApprovalLayer,
   recheckProjectExposure,
 } from "../../src/project-approval/exposure.ts";
+import { projectGitApprovalLayer } from "../../src/project-approval/git.ts";
+import { TrustScratchFork } from "../../src/project-approval/scratch-fork.ts";
+import { projectScriptApprovalLayer, readApprovedProjectScript } from "../../src/project-approval/scripts.ts";
 import { HostApprovals, makeHostApprovalStore } from "../../src/project-approval/store.ts";
+import { projectToolingApprovalLayer, requireProjectTooling } from "../../src/project-approval/tooling.ts";
+import { projectTypeScriptApprovalLayer } from "../../src/project-approval/typescript.ts";
 import * as Scratch from "../../src/scratch-app/service.ts";
 import * as FileSystem from "../../src/services/file-system.ts";
 import { HostExecutionDefaults } from "../../src/services/host-execution-context.ts";
 import { loadLandofileLayers } from "../../src/services/landofile-live.ts";
 import * as Planner from "../../src/services/planner.ts";
+import * as ProcessRunnerLive from "../../src/services/process-runner.ts";
 import { pathsServiceLayer } from "../paths-service.ts";
 import { ownerOnlyFileAccess } from "../private-file-access.ts";
 import { withStartupFixture } from "./startup-fixture.ts";
@@ -46,6 +58,8 @@ interface Fork {
   readonly answer?: true;
   /** Runs after the start checked its approvals once and before the last check and the apply. */
   readonly beforeApply?: () => unknown;
+  /** As `beforeApply`, within the fork's own acquisition. */
+  readonly duringStart?: Effect.Effect<unknown>;
   /** Runs with the started fork. */
   readonly use?: (plan: AppPlan) => Effect.Effect<unknown, unknown, StateStore>;
 }
@@ -59,7 +73,7 @@ const withApp = async (use: (app: Awaited<ReturnType<typeof makeApp>>) => Promis
       planner,
       onEvent: (event) => {
         if (event._tag !== "post-data-transfer") return;
-        copied.edit?.(event.toEndpoint.slice(event.toEndpoint.indexOf("/")));
+        copied.edit?.(String(event.toEndpoint).replace(/^[^/]*/u, ""));
       },
     });
   } finally {
@@ -127,6 +141,8 @@ ${rest}`;
           return ((yield* bucket.get) ?? []).filter(({ canonicalRoot }) => canonicalRoot.startsWith(f.root));
         }),
       ),
+    savedBytes: () => readFile(join(makeLandoPaths().roots.userConfRoot, "host-approvals.json"), "utf8"),
+    stateStore: makeStateStore({ privateFileAccess: ownerOnlyFileAccess }),
     trust: () => inStore(Effect.flatMap(loadLandofileLayers(root, landofile), admitProjectExposures)),
     revoke: () =>
       inStore(
@@ -134,7 +150,7 @@ ${rest}`;
           yield* (yield* makeHostApprovalStore(yield* StateStore)).revoke(root);
         }),
       ),
-    fork: ({ trust, answer, beforeApply, use, ...options }: Fork = {}) =>
+    fork: ({ trust, answer, beforeApply, duringStart = Effect.void, use, ...options }: Fork = {}) =>
       Effect.runPromiseExit(
         Effect.gen(function* () {
           const service = yield* ScratchAppService;
@@ -148,16 +164,21 @@ ${rest}`;
           Effect.scoped,
           Effect.provide(scratch),
           Effect.provideService(HostMountPoints, {
-            prepare: () => Effect.promise(async () => void (await beforeApply?.())),
+            prepare: () =>
+              Effect.andThen(
+                Effect.promise(async () => void (await beforeApply?.())),
+                Effect.asVoid(duringStart),
+              ),
           }),
           Effect.provide(
-            projectExposureApprovalLayer(trust === true ? root : undefined, (question) =>
+            projectExposureApprovalLayer(undefined, (question) =>
               Effect.sync(() => {
                 questions.push(question);
                 return answer === true;
               }),
             ).pipe(Layer.provide(f.dependencies)),
           ),
+          Effect.provideService(TrustScratchFork, trust === true),
           Effect.provideService(HostExecutionDefaults, { cwd: root, env: {}, platform: "linux" }),
         ),
       ),
@@ -311,6 +332,108 @@ test("a targeted cwd mount and the app's approval hold side by side", async () =
     expect(sourcesAt(plan, "/shared")).toEqual([app.shared]);
   });
 });
+
+/** Asks every approval gate about the project at `appRoot`, and says which ones let it through. */
+const askEveryGate = (app: App, appRoot: string, answer?: true) => {
+  const decide = () => Effect.succeed(answer === true);
+  const file = join(appRoot, ".lando.ts");
+  const at = { file, layer: "canonical" as const, path: [] };
+  const missing = Effect.die("The gate has no approval service.");
+  const command = { cmd: "echo host", service: ":host" };
+  const gates = {
+    git: Effect.flatMap(AuthorizeProjectGitHostAccess, (gate) =>
+      gate === undefined
+        ? missing
+        : gate({ appRoot, url: "git@example.test:a/b.git", authentication: "ssh", origin: at }),
+    ),
+    typescript: Effect.flatMap(AuthorizeProjectTypeScript, (gate) =>
+      gate === undefined
+        ? missing
+        : Effect.flatMap(Effect.orDie(readFileContent(file)), ({ digest }) =>
+            gate(appRoot, { filePath: file, digest }),
+          ),
+    ),
+    script: Effect.flatMap(readApprovedProjectScript, (gate) =>
+      gate === undefined ? missing : gate(appRoot, join(appRoot, ".lando/scripts/hi.bun.sh"), "hi.bun.sh"),
+    ),
+    event: Effect.flatMap(requireProjectEvent, (gate) =>
+      gate === undefined ? missing : gate({ appRoot, file, event: "post-start", index: 0, step: command }),
+    ),
+    tooling: Effect.flatMap(requireProjectTooling, (gate) =>
+      gate === undefined
+        ? missing
+        : gate({ appRoot, name: "hi", task: { cmd: "echo host", service: ":host" }, locate: () => at }),
+    ),
+  };
+  return Effect.forEach(Object.entries(gates), ([name, gate]) =>
+    Effect.exit(gate as Effect.Effect<unknown, HostApprovalRequiredError>).pipe(
+      Effect.map((exit) => [name, Exit.isSuccess(exit) ? "approved" : refusal(exit)] as const),
+    ),
+  ).pipe(
+    Effect.map((results) => Object.fromEntries(results)),
+    Effect.provide(
+      Layer.mergeAll(
+        projectGitApprovalLayer(undefined, decide),
+        projectTypeScriptApprovalLayer(decide),
+        projectScriptApprovalLayer(decide),
+        projectEventApprovalLayer(undefined, decide),
+        projectToolingApprovalLayer(undefined, decide),
+      ).pipe(Layer.provide(Layer.merge(ProcessRunnerLive.layer, Layer.succeed(StateStore, app.stateStore)))),
+    ),
+  );
+};
+const everyGate = <A>(result: A) => ({
+  git: result,
+  typescript: result,
+  script: result,
+  event: result,
+  tooling: result,
+});
+
+test.each(
+  (["full", "baked", "cwd"] as const).flatMap((isolate) =>
+    (["trust", "answer"] as const).map((by) => [isolate, by] as const),
+  ),
+)(
+  "a %s fork approved by %s passes every gate, saves nothing, and approves no other project",
+  async (isolate, by) => {
+    await withApp(async (app) => {
+      const other = join(app.outside, "other");
+      for (const root of [app.root, other]) {
+        await mkdir(join(root, ".lando/scripts"), { recursive: true });
+        await writeFile(join(root, ".lando.ts"), "export default {};\n");
+        await writeFile(join(root, ".lando/scripts/hi.bun.sh"), "echo host\n");
+      }
+      // The gates read this file. The app itself keeps its YAML form.
+      await rm(join(app.root, ".lando.ts"));
+      const withLayer = async (root: string) => writeFile(join(root, ".lando.ts"), "export default {};\n");
+      await app.trust();
+      const saved = await app.savedBytes();
+      const seen: unknown[] = [];
+      const answer = by === "answer" ? true : undefined;
+      const exit = await app.fork({
+        isolate,
+        ...(by === "trust" ? { trust: true as const } : { answer: true as const }),
+        duringStart: Effect.gen(function* () {
+          yield* Effect.promise(() => withLayer(app.root));
+          seen.push(yield* askEveryGate(app, app.root, answer));
+          // A yes holds for the rest of the fork.
+          if (answer === true) seen.push(yield* askEveryGate(app, app.root));
+          if (answer === undefined) seen.push(yield* askEveryGate(app, other));
+        }),
+      });
+      started(exit);
+      expect(seen).toEqual([
+        everyGate("approved"),
+        answer === true ? everyGate("approved") : everyGate(expect.objectContaining(needsApproval)),
+      ]);
+      expect(await app.savedBytes()).toEqual(saved);
+      expect(await Effect.runPromise(askEveryGate(app, app.root))).toEqual(
+        everyGate(expect.objectContaining(needsApproval)),
+      );
+    });
+  },
+);
 
 type App = Awaited<ReturnType<typeof makeApp>>;
 const relink = (link: string, target: string) => {

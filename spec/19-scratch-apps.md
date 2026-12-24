@@ -106,8 +106,8 @@ A fork, in every isolation mode, uses the source project's approvals (§7.9) for
 
 - Lando MUST pin the native directory identities of the source and, in `full` mode, the managed copy before copying. Every check verifies both identities and resolves every host path again. The checks run after mounts are isolated, before apply, and for each later operation on the fork in the invocation. A replaced directory, a link that leads elsewhere, or a revoked approval MUST stop the operation.
 - A path inside the source app needs no approval in a fork, because the app itself needs none for it.
-- An interactive answer or `--trust-project` covers this fork only. It holds for the invocation and MUST NOT be saved for the source or the copy. `--trust-project` applies to the app that `--source` selects. It also approves a TypeScript Landofile of the source, which is saved as usual (§7.9).
-- A prompt or `HostApprovalRequiredError` for a fork names the source app as its root and the source files as its items, and the remediation names `lando app:trust` in that app.
+- An interactive answer or `--trust-project` covers this fork only: it holds for the invocation, applies to requests about the source app or the fork's managed directory, and MUST NOT be saved for either. This holds for every approval of §7.9: host exposures, TypeScript layers, Git credentials, project scripts, event steps, and tooling. `--trust-project` MUST NOT load, approve, or fail on a Landofile layer that the fork omits, and MUST NOT approve another project, such as the global app.
+- A prompt or `HostApprovalRequiredError` for a fork names the source app as its root and the source files as its items, and the remediation names `lando app:trust` in that app. For a request that only the copy can make, such as Git credentials for a full fork, no saved approval applies and the remediation names `--trust-project` alone.
 - These rules do not cover the caller's `--mount-cwd` bind, which has its own authority (§21.7).
 
 #### 21.4.2 Scratch mode

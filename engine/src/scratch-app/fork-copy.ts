@@ -236,7 +236,7 @@ export const materializeScratchFork = Effect.fnUntraced(function* (
     readonly source: Effect.Success<ReturnType<typeof selectLandofileRoot>>;
     readonly copy: Parameters<typeof copyScratchFork>[1];
     readonly inputs: LandofileRuntimeInputs;
-    readonly pins: Record<"source" | "copy", ForkApproval["source"]>;
+    readonly pins: Record<"source" | "managed", ForkApproval["source"]>;
   },
   services: Parameters<typeof copyScratchFork>[2] & {
     readonly events: Pick<typeof EventService.Service, "publish">;
@@ -264,7 +264,7 @@ export const materializeScratchFork = Effect.fnUntraced(function* (
             sourceRoot: source.appRoot,
             copiedRoot: copied.appRoot,
             sourcePin: pins.source.pin,
-            copiedPin: pins.copy.pin,
+            copiedPin: pins.managed.pin,
             sourceFiles,
             ...(copiedRelative === undefined ? {} : { copiedRelative }),
             runner,
