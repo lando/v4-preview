@@ -121,14 +121,19 @@ const quotedMessageCases = [
 
 const encodedLineCases = [
   [
-    "encoded shell words on two lines",
-    JSON.stringify({ c: "API_TOKEN='abc'\nDB_PASSWORD='hunter2'" }),
-    JSON.stringify({ c: `API_TOKEN=${REDACTED}\nDB_PASSWORD=${REDACTED}` }),
+    "encoded value holding an apostrophe before another line",
+    JSON.stringify({ c: "API_TOKEN='it''s'\nnext line" }),
+    JSON.stringify({ c: `API_TOKEN=${REDACTED} line` }),
   ],
   [
-    "encoded shell words in single-quoted JSON",
+    "encoded value holding an apostrophe before another secret",
+    JSON.stringify({ c: "API_TOKEN='it''s'\nDB_PASSWORD='hunter2'" }),
+    JSON.stringify({ c: `API_TOKEN=${REDACTED}'s'\nDB_PASSWORD=${REDACTED}` }),
+  ],
+  [
+    "encoded value holding a quote before another secret in single-quoted JSON",
     `curl -d '${JSON.stringify({ c: 'DB_PASSWORD="ab\\"cd"\nAPI_TOKEN="hunter2"' })}' https://h/x`,
-    `curl -d '${JSON.stringify({ c: `DB_PASSWORD=${REDACTED}\nAPI_TOKEN=${REDACTED}` })}' https://h/x`,
+    `curl -d '${String.raw`{"c":"DB_PASSWORD=${REDACTED}\"\nAPI_TOKEN=${REDACTED}"}`}' https://h/x`,
   ],
   [
     "encoded value holding a quote in a cut-off single-quoted line",
@@ -166,6 +171,7 @@ for (const [name, input, expected] of [
   test(`redacts ${name} consistently in complete text and at every byte split`, () => {
     const scope = { redactor: createRedactor("secrets"), payloadValues: () => [] };
     expect(scope.redactor.redactString(input)).toBe(expected);
+    expect(scope.redactor.redactString(expected)).toBe(expected);
     const bytes = encoder.encode(`${input}\n`);
     for (let cut = 1; cut < bytes.length; cut += 1) {
       const stream = createOutputLineRedactor(scope);

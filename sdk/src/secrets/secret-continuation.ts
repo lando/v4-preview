@@ -26,6 +26,7 @@ import {
   isEncodedInnerQuote,
   isQueryStop,
   isSpaceCode,
+  runsIntoSecret,
   singleQuotedEnd,
 } from "./secret-lexeme.ts";
 
@@ -185,15 +186,18 @@ export const continueSecretValue = (
   if (state.kind === "yaml-block") return continueYamlBlock(state, content, boundary);
   const quote = state.quote.charCodeAt(0);
   let backslashes = state.backslashes;
+  const isStop =
+    state.suffix === "none" ? undefined : state.suffix === "query" ? isQueryStop : isAssignmentStop;
+  let innerQuote = -1;
   let closer = -1;
   for (let index = 0; index < content.length; index += 1) {
     const code = content.charCodeAt(index);
-    if (
-      code === quote &&
-      (quote !== QUOTE_DOUBLE ||
-        (state.escapeRun === 0 ? backslashes % 2 === 0 : !isEncodedInnerQuote(state.escapeRun, backslashes)))
-    ) {
-      closer = quote === QUOTE_SINGLE && state.escapeRun === 0 ? singleQuotedEnd(content, index) : index + 1;
+    if (code === QUOTE_DOUBLE && quote === code && isEncodedInnerQuote(state.escapeRun, backslashes)) {
+      if (innerQuote === -1) innerQuote = index;
+    } else if (code === quote && (quote !== QUOTE_DOUBLE || state.escapeRun > 0 || backslashes % 2 === 0)) {
+      closer =
+        quote === QUOTE_SINGLE && state.escapeRun === 0 ? singleQuotedEnd(content, index, isStop) : index + 1;
+      if (innerQuote !== -1 && isStop && runsIntoSecret(content, closer, isStop)) closer = innerQuote + 1;
       break;
     }
     backslashes = code === BACKSLASH ? backslashes + 1 : 0;
@@ -206,9 +210,6 @@ export const continueSecretValue = (
       prose: false,
     };
   let end = closer;
-  if (state.suffix !== "none") {
-    const isStop = state.suffix === "query" ? isQueryStop : isAssignmentStop;
-    while (end < content.length && !isStop(content.charCodeAt(end))) end += 1;
-  }
+  if (isStop) while (end < content.length && !isStop(content.charCodeAt(end))) end += 1;
   return { state: { ...state, backslashes: 0 }, closedAt: end, replacement: "", prose: false };
 };

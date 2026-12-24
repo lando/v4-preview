@@ -16,7 +16,6 @@
  */
 
 import { REDACTED as SENTINEL } from "./redactor.ts";
-import { isSecretFieldName } from "./secret-names.ts";
 
 export { SENTINEL };
 
@@ -53,9 +52,6 @@ export const nameRunEnd = (text: string, at: number): number => {
 };
 
 export const isBlank = (code: number): boolean => code === SPACE || code === TAB;
-
-/** The letter of an encoded newline, carriage return, or tab. */
-const isLineBreakLetter = (code: number): boolean => code === 110 || code === 114 || code === 116;
 
 /** `[A-Za-z0-9_]`, the word characters `\b` uses. */
 export const isWordCode = (code: number): boolean =>
@@ -157,12 +153,35 @@ const isEvenBackslashCloser = (
   backslashes % 2 === 0 &&
   text.charCodeAt(at + backslashes) === QUOTE_DOUBLE;
 
+const isKeySeparator = (code: number): boolean => code === EQUALS || code === COLON;
+
 /** `=` or `:` right before a quote, so that quote opens another value. */
 const opensAnotherValue = (text: string, quoteAt: number): boolean => {
   let before = quoteAt - 1;
   while (text.charCodeAt(before) === BACKSLASH) before -= 1;
   while (isBlank(text.charCodeAt(before))) before -= 1;
-  return text.charCodeAt(before) === EQUALS || text.charCodeAt(before) === COLON;
+  return isKeySeparator(text.charCodeAt(before));
+};
+
+/**
+ * True when the rest of a shell word from `at` ends in the next `KEY=`, `key:`,
+ * or `Bearer`, as in encoded text where a line break is only `\n`. The word would
+ * hide that introducer and leave its secret readable, so a value may not reach
+ * past its first closing candidate to such a word.
+ */
+export const runsIntoSecret = (text: string, at: number, isStop: StopCode): boolean => {
+  const end = plainValueEnd(text, at, isStop);
+  let last = end;
+  // In `KEY=\\\"x`, deeper encoding leaves part of the next opener's escape on the word.
+  while (last > at && text.charCodeAt(last - 1) === BACKSLASH) last -= 1;
+  if (last === at) return false;
+  let next = end;
+  while (isBlank(text.charCodeAt(next))) next += 1;
+  return (
+    isKeySeparator(text.charCodeAt(last - 1)) ||
+    isKeySeparator(text.charCodeAt(next)) ||
+    text.slice(Math.max(at, last - 6), last).toLowerCase() === "bearer"
+  );
 };
 
 /**
@@ -172,7 +191,7 @@ const opensAnotherValue = (text: string, quoteAt: number): boolean => {
  * always tell. So `''` extends the value only when it then closes on the same
  * line without reaching another value; otherwise the candidate closes it.
  */
-export const singleQuotedEnd = (text: string, first: number): number => {
+export const singleQuotedEnd = (text: string, first: number, isStop?: StopCode): number => {
   let closer = first;
   while (text.charCodeAt(closer + 1) === QUOTE_SINGLE) {
     let next = closer + 2;
@@ -187,7 +206,7 @@ export const singleQuotedEnd = (text: string, first: number): number => {
     if (opensText || isWordCode(after) || opensAnotherValue(text, next)) return closer + 1;
     closer = next;
   }
-  return closer + 1;
+  return closer > first && isStop && runsIntoSecret(text, closer + 1, isStop) ? first + 1 : closer + 1;
 };
 
 /**
@@ -195,9 +214,15 @@ export const singleQuotedEnd = (text: string, first: number): number => {
  * Plain double quotes honor backslash escapes; plain single quotes honor doubled
  * quotes. Encoded double quotes skip deeper escapes. Inside a
  * plain double-quoted string, an escaped opener (`\"`) stops before an
- * unescaped closing `"` so the enclosing JSON string stays parseable.
+ * unescaped closing `"` so the enclosing JSON string stays parseable. `isStop`
+ * is the suffix rule when the value is part of a shell word.
  */
-export const readQuoted = (text: string, at: number, enclosingQuote?: EnclosingQuote): QuoteRead => {
+export const readQuoted = (
+  text: string,
+  at: number,
+  enclosingQuote?: EnclosingQuote,
+  isStop?: StopCode,
+): QuoteRead => {
   const backslashes = countBackslashes(text, at);
   const quoteAt = at + backslashes;
   const quote = text.charCodeAt(quoteAt);
@@ -220,26 +245,27 @@ export const readQuoted = (text: string, at: number, enclosingQuote?: EnclosingQ
     if (first === -1) return { open: true };
     // An earlier pass already masked this value, so nothing after it belongs to it.
     const masked = first - contentStart === SENTINEL.length && text.startsWith(SENTINEL, contentStart);
-    return { end: masked ? first + 1 : singleQuotedEnd(text, first) };
+    return { end: masked ? first + 1 : singleQuotedEnd(text, first, isStop) };
   }
   if (quote === QUOTE_DOUBLE && backslashes % 2 === 1) {
-    let holdsQuote = false;
+    let innerQuote = -1;
     for (let index = contentStart; index < text.length; index += 1) {
       if (text.charCodeAt(index) !== QUOTE_DOUBLE) continue;
       let preceding = 0;
       while (index - preceding > contentStart && text.charCodeAt(index - 1 - preceding) === BACKSLASH)
         preceding += 1;
       if (isEncodedInnerQuote(backslashes, preceding)) {
-        holdsQuote = true;
+        if (innerQuote === -1) innerQuote = index;
         continue;
       }
       // An escaped quote (`\"`) closes the embedded value; an unescaped `"`
       // closes the enclosing string, so stop before it to preserve JSON syntax.
       const enclosingClose =
         preceding % 2 === 0 && enclosingQuote?.quote === QUOTE_DOUBLE && enclosingQuote.run === 0;
-      return { end: enclosingClose ? index : index + 1 };
+      const end = enclosingClose ? index : index + 1;
+      return { end: innerQuote !== -1 && isStop && runsIntoSecret(text, end, isStop) ? innerQuote + 1 : end };
     }
-    return holdsQuote ? { open: true, holdsQuote } : { open: true };
+    return innerQuote === -1 ? { open: true } : { open: true, holdsQuote: true };
   }
   const closer = text.indexOf(quote === QUOTE_DOUBLE ? '"' : "'", contentStart);
   return closer === -1 ? { open: true } : { end: closer + 1 };
@@ -284,37 +310,6 @@ export const plainValueEnd = (text: string, at: number, isStop: StopCode): numbe
 };
 
 /**
- * End of the unquoted part of a shell word. In encoded text a line break is an
- * escape such as `\n`, so the next line reads as more of the word. End before
- * the break when that line names another secret: hiding the name would leave
- * its value readable. Any other text stays in the word.
- */
-const wordSuffixEnd = (text: string, from: number, isStop: StopCode): number => {
-  const end = plainValueEnd(text, from, isStop);
-  let lineBreak = -1;
-  let nameStart = from;
-  for (let at = from; at < end; at += 1) {
-    const code = text.charCodeAt(at);
-    if (isNameCode(code)) continue;
-    if (code === BACKSLASH) {
-      const letter = at + countBackslashes(text, at);
-      if (isLineBreakLetter(text.charCodeAt(letter))) lineBreak = at;
-      at = letter;
-    } else if (lineBreak !== -1 && isSecretSeparator(text, nameStart, at)) return lineBreak;
-    nameStart = at + 1;
-  }
-  if (lineBreak === -1) return end;
-  let separator = end;
-  while (isBlank(text.charCodeAt(separator))) separator += 1;
-  return isSecretSeparator(text, nameStart, separator, end) ? lineBreak : end;
-};
-
-/** True when `at` holds the `=` or `:` after a secret's name. */
-const isSecretSeparator = (text: string, nameStart: number, at: number, nameEnd = at): boolean =>
-  (text.charCodeAt(at) === EQUALS || text.charCodeAt(at) === COLON) &&
-  isSecretFieldName(text.slice(nameStart, nameEnd));
-
-/**
  * Read a quoted shell word: the quoted value plus every character the grammar
  * does not stop on (`password="x"suffix` is one word). An unterminated opener
  * propagates as open.
@@ -325,11 +320,11 @@ export const readQuotedWord = (
   isStop: StopCode,
   enclosingQuote?: EnclosingQuote,
 ): QuoteRead => {
-  const quoted = readQuoted(text, at, enclosingQuote);
+  const quoted = readQuoted(text, at, enclosingQuote, isStop);
   if (quoted === undefined || "open" in quoted) return quoted;
   // A masked value inside the suffix is one opaque unit, exactly as in the
   // unquoted reader, so `password="a"left[redacted]right` stays one shell word.
-  return { end: wordSuffixEnd(text, quoted.end, isStop) };
+  return { end: plainValueEnd(text, quoted.end, isStop) };
 };
 
 /**
