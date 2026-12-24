@@ -9,9 +9,25 @@ import {
 import { droppedServiceKey, rewrittenServiceKey } from "./service-diagnostics.ts";
 import { hasAuthoredEnvironment } from "./service-option-environment.ts";
 
-/** Lando 3 passed the mode to Xdebug, where `off` turns it off. Lando 4 spells that `false`. */
+const MODES = ["develop", "coverage", "debug", "gcstats", "profile", "trace"];
+
+/** Lando 3 passed the mode to Xdebug, which ran the ones it knows and was off without any. */
 export const xdebugMode = (mode: string): string | false =>
-  mode.trim().toLowerCase() === "off" ? false : mode;
+  mode
+    .split(",")
+    .map((name) => name.trim())
+    .filter((name) => MODES.includes(name))
+    .join(",") || false;
+
+/** Ways to say no, which a mode Xdebug does not know came down to. */
+const isOff = (name: string): boolean => ["", "0", "false", "off", "no"].includes(name.trim().toLowerCase());
+
+/** The modes Xdebug did not know, for a value that asked for something. */
+export const unknownXdebugModes = (mode: string): readonly string[] =>
+  mode
+    .split(",")
+    .map((name) => name.trim())
+    .filter((name) => !MODES.includes(name) && !isOff(name));
 
 export const lowerXdebugObject = (
   service: Record<string, unknown>,

@@ -101,6 +101,7 @@ export const Lando3Api3CatalogService = open({
   xdebug: optional(
     Schema.Union([
       Toggle,
+      Schema.Number,
       open({
         mode: optional(Text),
         start_with_request: optional(Toggle),

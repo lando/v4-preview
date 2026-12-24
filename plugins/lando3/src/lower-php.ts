@@ -1,7 +1,7 @@
 import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
 import { serviceCursor } from "./claims.ts";
 import { translateComposerVersion } from "./composer-version.ts";
-import { lowerXdebugObject, xdebugMode } from "./lower-xdebug-object.ts";
+import { lowerXdebugObject, unknownXdebugModes, xdebugMode } from "./lower-xdebug-object.ts";
 import {
   type LoweringPatch,
   type ServiceLoweringContext,
@@ -136,8 +136,21 @@ export const lowerPhpOptions = (
   }
 
   const xdebug = service.xdebug;
-  if (typeof xdebug === "boolean" || typeof xdebug === "string") {
-    patch.xdebug = typeof xdebug === "string" ? xdebugMode(xdebug) : xdebug;
+  if (typeof xdebug === "boolean") {
+    patch.xdebug = xdebug;
+  } else if (typeof xdebug === "string" || typeof xdebug === "number") {
+    const mode = String(xdebug);
+    patch.xdebug = xdebugMode(mode);
+    const unknown = unknownXdebugModes(mode);
+    if (unknown.length > 0)
+      diagnostics.push(
+        needsReviewServiceKey({
+          ctx,
+          relative: ["xdebug"],
+          message: `Lando 3 passed ${JSON.stringify(xdebug)} to Xdebug, which has no mode named ${unknown.join(", ")}${patch.xdebug === false ? ", so Xdebug was off" : ""}. Kept what it ran.`,
+          remediation: `To debug with Xdebug, set services.${ctx.serviceName}.xdebug to true.`,
+        }),
+      );
   } else if (hasPlainObjectPrototype(xdebug)) {
     const lowered = lowerXdebugObject(service, xdebug, { ...ctx, cursor });
     Object.assign(patch, lowered.patch);
