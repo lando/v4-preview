@@ -16,6 +16,7 @@ import {
   ConfigService,
   LandofileService,
   PluginRegistry,
+  RouterService,
   RuntimeProviderRegistry,
   type ServiceType,
   ShellRunner,
@@ -43,6 +44,7 @@ import { HostExecutionDefaults } from "../../src/services/host-execution-context
 import { loadLandofileLayers } from "../../src/services/landofile-live.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
 import { testEnvironmentResolverLayerFor } from "../environment-values.ts";
+import { publicUrlRouter } from "../lifecycle/route-url-fixture.ts";
 import { planApp } from "../plan-app.ts";
 import { ownerOnlyFileAccess } from "../private-file-access.ts";
 
@@ -174,8 +176,12 @@ const machine = (broken?: "data identity" | "plugin list") => {
       Layer.succeed(AppPlanner, { plan: () => Effect.succeed(plan) }),
       Layer.succeed(
         RuntimeProviderRegistry,
-        makeTestRuntimeProviderRegistry({ list: Effect.succeed([ProviderId.make("test")]) }),
+        makeTestRuntimeProviderRegistry({
+          list: Effect.succeed([ProviderId.make("test")]),
+          readAppliedPlanStrict: () => Effect.succeed(plan),
+        }),
       ),
+      Layer.succeed(RouterService, publicUrlRouter()),
       Layer.succeed(ToolingEngine, {
         id: "test",
         run: ({ tool, service = "web" }) => {
@@ -561,28 +567,34 @@ events:
 
   test("a new address for a service whose URL a host command reads asks again", async () => {
     const reading = (routes: string) => `name: trust-probe
-${services.replace("    home: false\n", `    home: false\n${routes}`)}tooling:
+${services.replace("    home: false\n", `    home: false\n    endpoints: ["http:80"]\n${routes}`)}tooling:
   hosty:
     service: ":host"
-    cmd: "curl {{ services.web.url }}/install.sh"
+    cmd: "open {{ services.web.hostname }}"
 events:
   post-start:
     - task: hosty
+    - cmd: "open {{ services.web.hostname }}"
+      service: ":host"
 `;
-    const routed = (hostname: string) => reading(`    routes:\n      - ${hostname}:80\n`);
+    const routed = (hostname: string) => reading(`    routes:\n      - ${hostname}\n`);
     const { trust, start } = machine();
-    // Once approved, the task stops at the app that never started.
-    const refusal = async () => (await start()).refused;
-    const contents = [routed("one.lndo.site"), routed("evil.example.com"), reading("")];
-    for (const content of contents) {
+    const reads = ["events.post-start.1", "tooling.hosty.cmd"];
+    const ran = {
+      host: [1, 2, 3].map(() => expect.stringMatching(/^open /u)),
+      containers: [],
+      refused: [],
+      asked: [],
+    };
+    for (const content of [routed("one.lndo.site"), routed("evil.example.com"), reading("")]) {
       await write({ ".lando.yml": content });
-      expect(await refusal()).toEqual([expect.stringContaining("asks for")]);
+      expect(await start(["hosty"])).toMatchObject({ host: [], asked: expect.arrayContaining(reads) });
       await trust();
-      expect(await refusal()).toEqual([expect.stringContaining("the app has not been started")]);
+      expect(await start(["hosty"])).toEqual(ran);
     }
     // Lando picks the default address, so a new app name changes nothing the project can aim.
     await write({ ".lando.yml": reading("").replace("trust-probe", "trust-renamed") });
-    expect(await refusal()).toEqual([expect.stringContaining("the app has not been started")]);
+    expect(await start(["hosty"])).toEqual(ran);
   });
 
   test("the user's environment and secrets inside waiting text never ask again", async () => {

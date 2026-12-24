@@ -1,9 +1,8 @@
-import { type InvocationProgram, compileInvocationSites } from "@lando/landofile/compiled-sites";
+import { compileInvocationSites } from "@lando/landofile/compiled-sites";
 import { provenanceOf } from "@lando/landofile/provenance";
 import { landofileValidationError, unavailableEntryPath } from "@lando/landofile/validation";
 import { mapFailures } from "@lando/sdk/command-result";
 import { LandofileValidationError, causeMessage } from "@lando/sdk/errors";
-import { serviceUrlReads } from "@lando/sdk/landofile/execution-sites";
 import {
   type AppIdentity,
   type LandofileShape,
@@ -39,7 +38,7 @@ import { projectEndpoints } from "./endpoint-projection.ts";
 import { planningHostChoiceIssues } from "./event-host-choices.ts";
 import { validEventNames } from "./event-names.ts";
 import { planningHostShellIssues } from "./host-shell-issues.ts";
-import { effectiveInvocationSites } from "./invocation-authority.ts";
+import { effectiveInvocationSites, withRouteCaptures } from "./invocation-authority.ts";
 import { materializeLandofileScopes, pathIsBlocked, serviceScopeContext } from "./landofile-scopes.ts";
 import { DEFAULT_APP_NAME } from "./naming.ts";
 import { ExcludedGlobalPrimaryTargets, electPrimaryService } from "./primary-service.ts";
@@ -358,30 +357,22 @@ export type PlacedLandofile = ResolutionWith<ProviderPlacement>;
 export const invocationSitesOf = Effect.fnUntraced(function* (resolution: ResolvedLandofile) {
   const { landofile, routes } = resolution;
   const { tasks, beforeDefaults } = resolution.toolingResolution;
-  const compiled = yield* compileInvocationSites(
+  const sites = yield* compileInvocationSites(
     resolution.pendingSites,
     serviceScopeContext({ ...resolution, services: resolution.serviceCredsScope }),
     landofile,
   );
-  /**
-   * A run reads a service's public address from the applied routes, so the site keeps no value for it. It
-   * still records the routes the project asks for, because an approval covers what the text will read.
-   * The public port is the host's own and stays out. So does the default hostname, which only Lando picks.
-   */
-  const routeCaptures = (site: InvocationProgram[number]) =>
-    Object.fromEntries(
-      [...serviceUrlReads(site.template).services.keys()].map((service) => [
-        JSON.stringify(["route", service]),
-        routes
-          .get(service)
-          ?.map(({ hostname, scheme, pathPrefix }) => [hostname, scheme ?? null, pathPrefix ?? null]) ?? null,
-      ]),
-    );
   return effectiveInvocationSites({
     landofile,
     taskNames: Object.keys(tasks),
     tasksBeforeDefaults: beforeDefaults,
-    sites: compiled.map((site) => ({ ...site, captures: { ...site.captures, ...routeCaptures(site) } })),
+    sites: withRouteCaptures(
+      sites,
+      (service) =>
+        routes
+          .get(service)
+          ?.map(({ hostname, scheme, pathPrefix }) => [hostname, scheme ?? null, pathPrefix ?? null]) ?? null,
+    ),
   });
 });
 

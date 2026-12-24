@@ -7,11 +7,13 @@ import {
   sitesUnder,
 } from "@lando/landofile/compiled-sites";
 import { provenanceOf } from "@lando/landofile/provenance";
+import { serviceUrlReads } from "@lando/sdk/landofile/execution-sites";
 import type {
   AppPlanBase,
   EventsPlan,
   HostEvents,
   LandofileShape,
+  LandofileSourceValue,
   ServiceScopedLandofile,
 } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
@@ -101,6 +103,30 @@ export const effectiveInvocationSites = (input: {
   return sites;
 };
 
+const routeCaptureKey = (service: string) => JSON.stringify(["route", service]);
+
+/**
+ * A run reads a service's public address from the applied routes, so a site keeps no value for it. It
+ * still records the routes the project asks for, because an approval covers what the text will read. The
+ * public port and the default hostname stay out: Lando picks those, not the project.
+ */
+export const withRouteCaptures = (
+  sites: InvocationProgram,
+  routesOf: (service: string) => LandofileSourceValue,
+): InvocationProgram =>
+  sites.map((site) => ({
+    ...site,
+    captures: {
+      ...site.captures,
+      ...Object.fromEntries(
+        [...serviceUrlReads(site.template).services.keys()].map((service) => [
+          routeCaptureKey(service),
+          routesOf(service),
+        ]),
+      ),
+    },
+  }));
+
 export const invocationToolingForPlan = Effect.fnUntraced(function* (
   compiled: ServiceScopedLandofile,
   plan: AppPlanBase,
@@ -118,28 +144,31 @@ export const invocationToolingForPlan = Effect.fnUntraced(function* (
   const planSource = toolingSourceResolverForPlan(plan);
   const names = new Set(Object.keys(authored));
   const refreshed = new Set([...names, ...Object.keys(connectionClientsForPlan(plan))]);
+  const planned = invocationAuthorityForPlan(plan)?.sites ?? [];
+  const captured = new Map(planned.flatMap(({ captures }) => Object.entries(captures)));
   const sites = effectiveInvocationSites({
     landofile,
     taskNames: [...refreshed],
-    sites: yield* compileInvocationSites(
-      compiled.pendingSites,
-      serviceScopeContext({
+    sites: withRouteCaptures(
+      yield* compileInvocationSites(
+        compiled.pendingSites,
+        serviceScopeContext({
+          landofile,
+          context: compiled.context,
+          appSlug: plan.slug,
+          defaultDomain,
+          services: serviceCredsScopeForPlan(plan),
+        }),
         landofile,
-        context: compiled.context,
-        appSlug: plan.slug,
-        defaultDomain,
-        services: serviceCredsScopeForPlan(plan),
-      }),
-      landofile,
+      ),
+      (service) => captured.get(routeCaptureKey(service)) ?? null,
     ),
   });
   return {
     toolingSource: (name: string) => (names.has(name) ? authoredSource(name) : planSource(name)),
     tooling: { ...effectiveToolingForPlan(plan), ...authored },
     sites: [
-      ...(invocationAuthorityForPlan(plan)?.sites ?? []).filter(
-        (site) => site.path[0] === "tooling" && !refreshed.has(String(site.path[1])),
-      ),
+      ...planned.filter((site) => site.path[0] === "tooling" && !refreshed.has(String(site.path[1]))),
       ...sites,
     ],
   };
