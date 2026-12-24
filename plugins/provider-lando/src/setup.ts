@@ -519,17 +519,18 @@ const runMachineCommand = (
 const machineCommandGate = Semaphore.makeUnsafe(1);
 
 /**
- * Under load `wsl.exe` can hang for 30 seconds and exit with -1 before the guest command runs. Podman
- * reports that exit in its own error output; a direct call returns it.
+ * Under load `wsl.exe` can wait 30 seconds for the WSL service, give up, and exit with -1 before the
+ * guest command runs. Podman reports that exit in its own error output. A direct call prints the
+ * service's timeout code in UTF-16, which reads here as text with NUL characters in between.
  */
-const WSL_CALL_DROPPED = /wsl\.exe.*exit status 0xffffffff/isu;
+const PODMAN_WSL_CALL_DROPPED = /wsl\.exe.*exit status 0xffffffff/isu;
+const WSL_SERVICE_TIMEOUT = "0x8007274c";
 const droppedByWsl = ({ cause }: ProviderUnavailableError): boolean => {
   if (!Predicate.isObject(cause)) return false;
-  const { exitCode, stderr } = cause;
+  const { stderr, stdout } = cause;
   return (
-    exitCode === -1 ||
-    exitCode === 0xffff_ffff ||
-    (typeof stderr === "string" && WSL_CALL_DROPPED.test(stderr))
+    (typeof stderr === "string" && PODMAN_WSL_CALL_DROPPED.test(stderr)) ||
+    (typeof stdout === "string" && stdout.replaceAll("\0", "").includes(WSL_SERVICE_TIMEOUT))
   );
 };
 

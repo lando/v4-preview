@@ -16,7 +16,12 @@ const DROPPED = {
   stderr:
     "Error: command C:\\WINDOWS\\system32\\wsl.exe [-u root -d podman-lando sh] failed: exit status 0xffffffff ()\n",
 };
-const DROPPED_DIRECT = { exitCode: 0xffffffff, stdout: "", stderr: "" };
+/** The same drop seen by a direct `wsl.exe` call, whose own messages are UTF-16. */
+const DROPPED_DIRECT = {
+  exitCode: 255,
+  stdout: [..."A connection attempt failed.\r\nError code: Wsl/Service/0x8007274c\r\n"].join("\0"),
+  stderr: "",
+};
 const REFUSED = { exitCode: 125, stdout: "", stderr: "Error: permission denied\n" };
 
 const scripted = (script: ReadonlyArray<typeof INSPECTED>) => {
