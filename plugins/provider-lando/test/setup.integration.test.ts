@@ -31,6 +31,7 @@ import {
 import { ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
 import { RuntimeProvider } from "@lando/sdk/services";
 import { Cause, Effect, Exit } from "effect";
+import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
 import type { PodmanMachineRunner, PodmanMachineStatus } from "../src/setup.ts";
 
 const podmanCommand = (version: string) => ({ version: Effect.succeed(version) });
@@ -1172,7 +1173,7 @@ describe("provider-lando setup runtime bundle extraction", () => {
   });
 
   test("writes nothing into runtimeBinDir when the bundle checksum does not match", async () => {
-    const runtimeBinDir = join(await mkdtemp(join(tmpdir(), "lando-extract-mismatch-")), "runtime", "bin");
+    const runtimeBinDir = join(makeProcessTestDir("lando-extract-mismatch-"), "runtime", "bin");
     try {
       const archiveBytes = buildTarGz([{ path: "podman", bytes: new TextEncoder().encode("podman") }]);
       const exit = await Effect.runPromiseExit(
@@ -1205,7 +1206,7 @@ describe("provider-lando setup runtime bundle extraction", () => {
   });
 
   test("rejects a runtime bundle entry that escapes runtimeBinDir with remediation", async () => {
-    const runtimeBinDir = join(await mkdtemp(join(tmpdir(), "lando-extract-traversal-")), "runtime", "bin");
+    const runtimeBinDir = join(makeProcessTestDir("lando-extract-traversal-"), "runtime", "bin");
     try {
       const archiveBytes = buildTarGz([{ path: "../escape", bytes: new TextEncoder().encode("evil") }]);
       const exit = await Effect.runPromiseExit(
@@ -1238,7 +1239,7 @@ describe("provider-lando setup runtime bundle extraction", () => {
   });
 
   test("is version-idempotent and replaces the bin tree atomically on a version change", async () => {
-    const runtimeBinDir = join(await mkdtemp(join(tmpdir(), "lando-extract-idem-")), "runtime", "bin");
+    const runtimeBinDir = join(makeProcessTestDir("lando-extract-idem-"), "runtime", "bin");
     try {
       const v1 = buildTarGz([
         { path: "podman", bytes: new TextEncoder().encode("podman") },
