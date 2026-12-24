@@ -1,5 +1,9 @@
 import { isAbsolute, win32 } from "node:path";
-import { expressionTouchesOnlyScopes, parseLandofileValueEither } from "@lando/sdk/expressions";
+import {
+  expressionScopeRoots,
+  expressionTouchesOnlyScopes,
+  parseLandofileValueEither,
+} from "@lando/sdk/expressions";
 import { isPlainRecord } from "@lando/sdk/landofile";
 import {
   EventStep,
@@ -100,6 +104,17 @@ const targetReach = (service: string | undefined): HostReach => {
  */
 export const stepNamesHost = (step: EventStep): boolean =>
   typeof step !== "string" && "service" in step && step.service === ":host";
+
+/** Planning may still turn a `service` into `:host`, unless the expression waits for a run. */
+const stepReach = (service: string | undefined): HostReach => {
+  const reach = targetReach(service);
+  if (reach !== "unresolved") return reach;
+  const template = parseLandofileValueEither(service ?? "", { filePath: "" });
+  const waits =
+    Result.isSuccess(template) &&
+    ["event", "item", "key"].some((scope) => expressionScopeRoots(template.success).has(scope));
+  return waits ? undefined : reach;
+};
 
 const strongest = (sites: readonly { readonly reach: "host" | "unresolved" }[]): HostReach =>
   (sites.find(({ reach }) => reach === "host") ?? sites[0])?.reach;
@@ -262,7 +277,8 @@ export const eventStepHostSites = (
       );
     return [...taskSites(name, targets), ...hooks(`pre-${name}`), ...hooks(`post-${name}`)];
   }
-  return stepNamesHost(step) ? [{ kind: "step", reach: "host" }] : [];
+  const reach = stepReach("service" in step ? step.service : undefined);
+  return reach === undefined ? [] : [{ kind: "step", reach }];
 };
 
 /** A field of a project event step that lets a run pick what the step runs on the host. */

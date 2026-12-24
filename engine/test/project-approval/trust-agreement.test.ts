@@ -597,6 +597,11 @@ ${services}tooling:
       `name: trust-probe\nservices:\n  helper:\n    type: nobody-has-this\n${hostStep("echo {{ services.helper.port }}")}`,
       "nobody-has-this",
     ],
+    [
+      "that service might turn the step into a host step",
+      `name: trust-probe\nservices:\n  helper:\n    type: nobody-has-this\n    environment:\n      PLACE: ":host"\nevents:\n  post-start:\n    - cmd: echo first\n      service: "{{ services.helper.environment.PLACE }}"\n`,
+      "nobody-has-this",
+    ],
   ])("trust approves nothing and names the step when %s", async (_name, content, reason) => {
     await write({ ".lando.yml": content });
     await expect(machine().trust()).rejects.toMatchObject({
