@@ -89,6 +89,19 @@ test.each([false, true])(
   },
 );
 
+test("a temporary build name is removed even when a record names its image by ID", async () => {
+  const f = await fixture();
+  try {
+    const temporary = `${f.ref("killed")}:base-1`;
+    f.setImages([{ id: "sha256:pulled", refs: [temporary] }]);
+    await Effect.runPromise(f.bucket.set({ results: [entry("sha256:pulled")], claims: [] }));
+    await Effect.runPromise(sweepBuiltArtifacts(["test"]).pipe(Effect.provide(f.layer)));
+    expect(f.removed.map((item) => item.ref)).toEqual([temporary]);
+  } finally {
+    await f.close();
+  }
+});
+
 test("in-use images return container evidence without command warnings", async () => {
   const f = await fixture();
   try {

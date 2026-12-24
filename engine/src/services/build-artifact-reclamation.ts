@@ -65,8 +65,10 @@ export const sweepBuiltArtifacts = Effect.fn("BuiltArtifacts.sweep")(function* (
               for (const image of images) {
                 const key = bareId(image.id);
                 const refs = image.refs.map(normalizeImageRef);
+                // A record can name a pulled image's ID, but never the name a build gave it for a while.
+                const temporary = refs.length > 0 && refs.every(isBuildBaseRef);
                 if (
-                  namedIds.has(key) ||
+                  (namedIds.has(key) && !temporary) ||
                   refs.some((ref) => named.has(ref) || !ref.startsWith(`lando-build-${storeKey}-`))
                 )
                   continue;

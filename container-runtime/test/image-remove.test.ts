@@ -3,6 +3,7 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
 import { ProviderId } from "@lando/sdk/schema";
 import { Effect } from "effect";
+import { BUILT_ARTIFACT_STORE_LABEL } from "../src/image-build.ts";
 import { removeContainerArtifact } from "../src/image-remove.ts";
 import { FakeEngine } from "./support/fake-engine.ts";
 
@@ -162,4 +163,40 @@ test("container lookup errors fail rather than reporting incomplete in-use evide
     _tag: "Failure",
     failure: { _tag: "ProviderInternalError", operation: "removeArtifact" },
   });
+});
+
+test.each([
+  ["a pulled image outlives it", {}, true],
+  ["an image Lando built goes with it", { [BUILT_ARTIFACT_STORE_LABEL]: "0123abcd" }, false],
+])("removing a build's temporary base name: %s", async (_, labels, survives) => {
+  const temporary = `${ref}:base-1`;
+  const names = new Map([[temporary, "sha256:base"]]);
+  const images = new Set(["sha256:base"]);
+  const result = await Effect.runPromise(
+    removeContainerArtifact(
+      {
+        request: ({ method, path }) =>
+          Effect.sync(() => {
+            const url = new URL(path, "http://engine");
+            if (url.pathname === "/images/create") {
+              images.add("sha256:empty");
+              names.set(`${url.searchParams.get("repo")}:${url.searchParams.get("tag")}`, "sha256:empty");
+              return { status: 200, body: "" };
+            }
+            if (method === "GET")
+              return { status: 200, body: JSON.stringify({ Config: { Labels: labels } }) };
+            // An engine deletes an image with its last name.
+            images.delete(names.get(temporary) ?? "");
+            names.delete(temporary);
+            return { status: 200, body: "[]" };
+          }),
+      },
+      { providerId: ProviderId.make("docker"), ref: temporary, pruneParents: false },
+      ctx,
+    ),
+  );
+
+  expect(result).toEqual({ kind: "removed" });
+  expect([...names]).toEqual([]);
+  expect([...images]).toEqual(survives ? ["sha256:base"] : []);
 });

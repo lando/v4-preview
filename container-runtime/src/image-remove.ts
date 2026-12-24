@@ -4,6 +4,8 @@ import type { ArtifactRemoval, ArtifactRemovalRequest } from "@lando/sdk/schema"
 import { Effect, Schema } from "effect";
 import { type EngineHttpApi, type ProviderErrorContext, isSuccessStatus } from "./engine-api.ts";
 import { missingApi, parseEngineJson } from "./engine-errors.ts";
+import { BUILT_ARTIFACT_STORE_LABEL } from "./image-build.ts";
+import { detachBuildBaseName, isBuildBaseRef } from "./image-build-base.ts";
 import { apiReasonFromBody, redactResponseDetails, redactorFor, withApiReason } from "./redact.ts";
 
 export const removeContainerArtifact = Effect.fn("RuntimeProvider.removeArtifact")(function* (
@@ -27,10 +29,23 @@ export const removeContainerArtifact = Effect.fn("RuntimeProvider.removeArtifact
       : new ProviderInternalError(fields);
   };
   const reference = input.ref;
-  const response = yield* request({
+  const imagePath = `/images/${encodeURIComponent(reference)}` as const;
+  const remove = request({
     method: "DELETE",
-    path: `/images/${encodeURIComponent(reference)}${input.pruneParents ? "" : "?noprune=true"}`,
-  }).pipe(mapFailures(mapRemovalError));
+    path: `${imagePath}${input.pruneParents ? "" : "?noprune=true"}`,
+  });
+  const response = yield* (
+    isBuildBaseRef(reference)
+      ? Effect.gen(function* () {
+          const image = yield* request({ method: "GET", path: `${imagePath}/json` });
+          // Only a base Lando built carries the store label; any other image must outlive this name.
+          if (!isSuccessStatus(image.status) || image.body.includes(`"${BUILT_ARTIFACT_STORE_LABEL}"`))
+            return yield* remove;
+          const detached = yield* detachBuildBaseName(request, reference);
+          return isSuccessStatus(detached.status) ? yield* remove : detached;
+        })
+      : remove
+  ).pipe(mapFailures(mapRemovalError));
   if (response.status === 409) {
     const filters = JSON.stringify({ ancestor: [reference.replace(/^sha256:/u, "")] });
     const users = yield* request({

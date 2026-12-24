@@ -418,7 +418,9 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
     listArtifacts: (selector: Parameters<RuntimeProviderShape["listArtifacts"]>[0]) =>
       api === undefined
         ? Effect.fail(unavailable("listArtifacts"))
-        : listContainerArtifacts(api, selector, ctx),
+        : listContainerArtifacts(api, selector, ctx, {
+            buildBaseNames: (dialect.lifecycle ?? libpodLifecycleDialect).engine === "docker",
+          }),
     adoptDataRoot: Effect.fn("RuntimeProvider.adoptDataRoot")(function* (
       plan: AppPlanBase,
       witness: Parameters<NonNullable<RuntimeProviderShape["adoptDataRoot"]>>[1],
