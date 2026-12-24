@@ -15,6 +15,7 @@ import {
   appConfig,
   appConfigRedactionTokens,
   describeAppConfig,
+  maskAppConfigSelection,
   presentAppConfigResult,
 } from "../commands/app-config";
 import {
@@ -41,6 +42,7 @@ import { renderTranslateDiagnostics } from "../commands/app-config-translate-out
 import { presentConfigKeyDescription } from "../commands/config-key-render";
 import { panelRedactor } from "../commands/config-yaml";
 import { runAppConfig } from "../config-command-runtime";
+import { maskedResultText } from "../diagnostic-report";
 import { extractSpecFlags } from "../spec/command-boundary";
 import type { LandoCommandSpec } from "../spec/command-spec";
 import { isMachineResultFormat } from "../spec/format-capabilities";
@@ -60,7 +62,7 @@ export const appConfigOptionsFromInput = (input: unknown): AppConfigOptions => {
 export const appConfigSpec: LandoCommandSpec<AppConfigResult> = {
   ...builtInMeta("app:config"),
   resultSchema: AppConfigResultSchema,
-  run: (input) => runAppConfig(appConfigOptionsFromInput(input)),
+  run: (input) => runAppConfig(appConfigOptionsFromInput(input)).pipe(Effect.map(maskAppConfigSelection)),
   documentOutput: {
     format: "yaml",
     reason:
@@ -102,7 +104,10 @@ export const appConfigMcpSpecs: ReadonlyArray<
   {
     ...appConfigMcpMeta("app:config:get"),
     resultSchema: AppConfigResultSchema,
-    run: (input) => appConfig({ ...appConfigOptionsFromInput(input), subcommand: "get" }),
+    run: (input) =>
+      appConfig({ ...appConfigOptionsFromInput(input), subcommand: "get" }).pipe(
+        Effect.map(maskAppConfigSelection),
+      ),
     redactionTokens: appConfigRedactionTokens,
     render: (result, input, ctx) =>
       presentAppConfigResult(
@@ -115,7 +120,10 @@ export const appConfigMcpSpecs: ReadonlyArray<
   {
     ...appConfigMcpMeta("app:config:view"),
     resultSchema: AppConfigResultSchema,
-    run: (input) => appConfig({ ...appConfigOptionsFromInput(input), subcommand: "view" }),
+    run: (input) =>
+      appConfig({ ...appConfigOptionsFromInput(input), subcommand: "view" }).pipe(
+        Effect.map(maskAppConfigSelection),
+      ),
     redactionTokens: appConfigRedactionTokens,
     render: (result, input, ctx) =>
       presentAppConfigResult(
@@ -142,7 +150,7 @@ export const appConfigExplainSpec: LandoCommandSpec<AppConfigExplainResult> = {
   ...builtInMeta("app:config:explain"),
   resultSchema: AppConfigExplainResultSchema,
   run: () => appConfigExplain(),
-  render: (result, _input, ctx) => renderAppConfigExplainResult(result, ctx),
+  render: (_result, _input, ctx) => maskedResultText(renderAppConfigExplainResult, ctx),
 };
 
 export const appConfigLintSpec: LandoCommandSpec<
@@ -239,7 +247,11 @@ const makeAppConfigVerbSpec = (
 ): LandoCommandSpec<AppConfigResult> => ({
   ...builtInMeta(`app:config:${subcommand}`),
   resultSchema: AppConfigResultSchema,
-  run: (input) => runAppConfig({ ...appConfigOptionsFromInput(input), subcommand }),
+  redactionTokens: appConfigRedactionTokens,
+  run: (input) =>
+    runAppConfig({ ...appConfigOptionsFromInput(input), subcommand }).pipe(
+      Effect.map(maskAppConfigSelection),
+    ),
   render: (result, input, ctx) =>
     presentAppConfigResult(
       result,

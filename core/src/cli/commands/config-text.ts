@@ -1,0 +1,57 @@
+import { createStandaloneRedactor } from "@lando/redaction/service";
+import { redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-result";
+import { isPlainRecord } from "@lando/sdk/landofile";
+import type { UiDocument } from "@lando/sdk/ui";
+import { Schema } from "effect";
+import type { ResultDocument, ResultUiDocument } from "../diagnostic-report";
+import { type RenderContext, type UiDocumentResult, renderUiResult } from "../ui-render";
+
+export type ConfigPresentation = UiDocumentResult | ResultUiDocument | ResultDocument | string;
+
+export const resultDocument = (serialize: ResultDocument["serialize"]): ResultDocument => ({
+  _tag: "ResultDocument",
+  serialize,
+});
+
+export const resultUiDocument = (doc: UiDocument, plain: ResultDocument): ResultUiDocument => ({
+  _tag: "UiDocument",
+  doc,
+  plain,
+});
+
+/** The `value` of an encoded result. */
+export const resultValue = (result: unknown): unknown => (isPlainRecord(result) ? result.value : undefined);
+
+/** A selected value: scalars as text, lists and maps in the given serialization. */
+export const presentConfigValue = (
+  value: unknown,
+  serialize: (value: unknown) => string = JSON.stringify,
+): ResultDocument | string => {
+  if (value === undefined) return "";
+  return typeof value === "object" && value !== null
+    ? resultDocument((result) => serialize(resultValue(result)))
+    : String(value);
+};
+
+/** Text for a host that renders a config result without the output boundary, so it masks the result here. */
+export const renderConfigPresentation = (
+  presented: ConfigPresentation,
+  schema: Schema.Codec<unknown, unknown>,
+  result: unknown,
+  ctx: RenderContext | undefined,
+  redactionTokens: readonly string[],
+): string => {
+  const redactor = createStandaloneRedactor("secrets", { redactionTokens });
+  const encoded = () =>
+    redactValueWithPolicy(redactor, structuralRedaction(schema), Schema.encodeUnknownSync(schema)(result));
+  const serialize = (document: ResultDocument) => document.serialize(encoded(), redactor.redactString);
+  if (typeof presented === "string") return presented;
+  if (presented._tag === "ResultDocument") {
+    const { doc } = presented;
+    return doc === undefined
+      ? serialize(presented)
+      : renderUiResult(doc(encoded(), redactor.redactString), ctx, () => serialize(presented));
+  }
+  const { plain } = presented;
+  return renderUiResult(presented.doc, ctx, typeof plain === "object" ? () => serialize(plain) : plain);
+};

@@ -7,20 +7,18 @@ import type { ValueType } from "@lando/engine/config-write/write-core";
 import { readGlobalLandofile } from "@lando/engine/global-app/catalog";
 import type { GlobalMutationServices } from "@lando/engine/global-app/placement";
 import { registerResolvedLandofileRedaction } from "@lando/engine/services/app-plan-redaction";
+import { structuralRedaction } from "@lando/sdk/command-result";
 import { LandofileWriteValidationError } from "@lando/sdk/errors";
-import { type LandofileShape, validationIssue } from "@lando/sdk/schema";
+import { LandofileShape, validationIssue } from "@lando/sdk/schema";
 import { GlobalAppService } from "@lando/sdk/services";
 import { type UiKvItem, type UiSection, uiCode, uiDocument, uiKv, uiSection } from "@lando/sdk/ui";
 import { Effect } from "effect";
 import { type EditorRunner, createDefaultEditorRunner } from "../../../recipes/prompts/editor-command";
 import { CliInvocation } from "../../../runtime/invocation-context";
-import {
-  type RenderContext,
-  type UiDocumentResult,
-  renderDocumentOrText,
-  uiDocumentResult,
-} from "../../renderer-boundary";
+import { type RenderContext, uiDocumentResult } from "../../renderer-boundary";
 import { presentConfigKeyDescription } from "../config-key-render";
+import { configRedactionTokens, maskSelectedValue } from "../config-redaction";
+import { type ConfigPresentation, presentConfigValue, renderConfigPresentation } from "../config-text";
 import { presentConfigWriteResult } from "../config-write-render";
 import { formatResolvedLandofileYaml, panelRedactor } from "../config-yaml";
 import { countFooter } from "../panel-counts";
@@ -30,10 +28,11 @@ import {
   globalConfigStore,
   type requireMutableGlobalLandofile,
 } from "./global-config-document";
-import type {
-  GlobalConfigResult,
-  GlobalConfigViewResultSchema,
-  GlobalConfigWriteResultSchema,
+import {
+  type GlobalConfigResult,
+  GlobalConfigResultSchema,
+  type GlobalConfigViewResultSchema,
+  type GlobalConfigWriteResultSchema,
 } from "./global-config-result";
 
 export const GLOBAL_CONFIG_SUBCOMMANDS = [
@@ -192,17 +191,22 @@ export const globalConfigEdit = Effect.fn("GlobalConfig.edit")(function* (
   return { subcommand: "edit", ...outcome, filePath };
 });
 
+/** A read selects from the decoded global Landofile; a write carries the authored value. */
+export const maskGlobalConfigSelection = (result: GlobalConfigResult): GlobalConfigResult =>
+  maskSelectedValue(
+    result,
+    result.subcommand === "set" ? undefined : structuralRedaction(LandofileShape, "type"),
+  );
+
 export const presentGlobalConfigResult = (
   result: GlobalConfigResult,
   _format: "json" | "table",
   redact: NonNullable<RenderContext["redact"]>,
-): UiDocumentResult | string => {
+): ConfigPresentation => {
   void _format;
   if (result.subcommand === "describe") return presentConfigKeyDescription(result, "Global Landofile");
   if (result.subcommand === "get" || "path" in result) {
-    const { value } = result;
-    if (value === undefined) return "";
-    return typeof value === "object" && value !== null ? JSON.stringify(value) : String(value);
+    return presentConfigValue(result.value);
   }
   if (result.subcommand !== undefined) {
     return (
@@ -258,7 +262,16 @@ export const renderGlobalConfigResult = (
   result: GlobalConfigResult,
   format: "json" | "table" = "table",
   ctx?: RenderContext,
-): string => renderDocumentOrText(presentGlobalConfigResult(result, format, panelRedactor(ctx)), ctx);
+): string => {
+  const masked = maskGlobalConfigSelection(result);
+  return renderConfigPresentation(
+    presentGlobalConfigResult(masked, format, panelRedactor(ctx)),
+    GlobalConfigResultSchema,
+    masked,
+    ctx,
+    configRedactionTokens(masked),
+  );
+};
 
 /** Describes a global Landofile key from the Landofile schema; reads no global app state. */
 export const describeGlobalConfig = (options: Pick<GlobalConfigOptions, "key" | "path">) =>

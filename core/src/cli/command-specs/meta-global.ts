@@ -49,6 +49,7 @@ import { panelRedactor } from "../commands/config-yaml";
 import {
   type GlobalConfigOptions,
   describeGlobalConfig,
+  maskGlobalConfigSelection,
   presentGlobalConfigResult,
 } from "../commands/meta/global-config";
 import { type GlobalConfigResult, GlobalConfigResultSchema } from "../commands/meta/global-config-result";
@@ -80,6 +81,7 @@ import {
 import { renderGlobalStopResult } from "../commands/meta/global-stop";
 import { publishShutdownWarnings } from "../commands/shutdown-summary";
 import { runGlobalConfig } from "../config-command-runtime";
+import { maskedResultText } from "../diagnostic-report";
 import { confirmCommand } from "../require-confirmation";
 import { type LandoCommandSpec, extractSpecAbortSignal } from "../spec/command-spec";
 import {
@@ -128,7 +130,8 @@ export const metaGlobalConfigSpec: LandoCommandSpec<GlobalConfigResult> = {
   ...builtInMeta("meta:global:config"),
   resultSchema: GlobalConfigResultSchema,
   redactionTokens: configRedactionTokens,
-  run: (input) => runGlobalConfig(globalConfigOptionsFromInput(input)),
+  run: (input) =>
+    runGlobalConfig(globalConfigOptionsFromInput(input)).pipe(Effect.map(maskGlobalConfigSelection)),
   render: (result, input, ctx) =>
     presentGlobalConfigResult(result, globalConfigFormatFromInput(input), panelRedactor(ctx)),
 };
@@ -150,7 +153,10 @@ const makeGlobalConfigVerbSpec = (
   ...builtInMeta(`meta:global:config:${subcommand}`),
   resultSchema: GlobalConfigResultSchema,
   redactionTokens: configRedactionTokens,
-  run: (input) => runGlobalConfig({ ...globalConfigOptionsFromInput(input), subcommand }),
+  run: (input) =>
+    runGlobalConfig({ ...globalConfigOptionsFromInput(input), subcommand }).pipe(
+      Effect.map(maskGlobalConfigSelection),
+    ),
   render: (result, input, ctx) =>
     presentGlobalConfigResult(result, globalConfigFormatFromInput(input), panelRedactor(ctx)),
 });
@@ -228,7 +234,7 @@ export const metaGlobalInfoSpec: LandoCommandSpec<GlobalInfoResult> = {
   ...builtInMeta("meta:global:info"),
   resultSchema: InfoAppResult,
   run: (input) => globalInfo(globalInfoOptionsFromInput(input)),
-  render: (result, _input, ctx) => renderGlobalInfoResult(result, ctx),
+  render: (_result, _input, ctx) => maskedResultText(renderGlobalInfoResult, ctx),
 };
 
 export const metaGlobalListSpec: LandoCommandSpec<GlobalListResult> = {

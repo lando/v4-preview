@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type McpDispatchDeps, dispatchTool } from "@lando/mcp/dispatch";
@@ -13,9 +13,19 @@ import { LandofileShape } from "@lando/sdk/schema";
 import { Arbitrary, Effect, Layer, Schema } from "effect";
 import { checkProperty } from "../../../test/property.ts";
 import { builtInEntryForSpec } from "../../src/cli/built-in-command-registry.ts";
-import { appConfigMcpSpecs, appConfigSpec } from "../../src/cli/command-specs/app-config.ts";
+import {
+  appConfigExplainSpec,
+  appConfigMcpSpecs,
+  appConfigSetSpec,
+  appConfigSpec,
+} from "../../src/cli/command-specs/app-config.ts";
+import { infoSpec } from "../../src/cli/command-specs/app-lifecycle.ts";
 import { metaConfigSpec } from "../../src/cli/command-specs/meta-basic.ts";
-import { metaGlobalConfigSpec } from "../../src/cli/command-specs/meta-global.ts";
+import {
+  metaGlobalConfigSetSpec,
+  metaGlobalConfigSpec,
+  metaGlobalInfoSpec,
+} from "../../src/cli/command-specs/meta-global.ts";
 import { presentEventCommandResult } from "../../src/cli/event-command-presentation.ts";
 import { renderBuiltInHumanResult } from "../../src/cli/human-result-render.ts";
 import {
@@ -25,6 +35,7 @@ import {
 } from "../../src/cli/renderer-boundary.ts";
 import type { LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
 import { CliInvocation } from "../../src/runtime/invocation-context.ts";
+import { service } from "./info-storage-fixtures.ts";
 import { runSource, sourceCliTestTimeout } from "./subprocess-support.ts";
 
 const pem = "-----BEGIN PRIVATE KEY-----\nMIIabc123\nxyz789==\n-----END PRIVATE KEY-----";
@@ -132,7 +143,7 @@ test(
 const terminal: RenderContext = {
   mode: "lando",
   format: "text",
-  columns: 160,
+  columns: 600,
   isTTY: true,
   colorMode: "always",
 };
@@ -176,38 +187,162 @@ const views = {
     spec: metaGlobalConfigSpec,
     result: (document: unknown) => ({
       app: "global",
+      source: "global",
       materialized: true,
       distLandofile: "/global/.lando.dist.yml",
       userLandofile: "/global/.lando.yml",
+      paths: {
+        root: "/global",
+        distLandofile: "/global/.lando.dist.yml",
+        userLandofile: "/global/.lando.yml",
+      },
       landofile: resolved(document),
     }),
   },
 };
+/** Every text a document holds, under names no secret rule matches. */
+const flattenText = (value: unknown): Record<string, string> => {
+  const texts = (node: unknown): string[] =>
+    typeof node === "string"
+      ? [node]
+      : typeof node === "object" && node !== null
+        ? Object.values(node).flatMap(texts)
+        : [];
+  return Object.fromEntries(texts(value).map((text, index) => [`text${index}`, text]));
+};
 const viewNames = Object.keys(views) as ReadonlyArray<keyof typeof views>;
 
-/** What one view prints for a document, on a terminal or as `--format=yaml`. */
+/** Commands that print one selected value as text. */
+const selections = {
+  "app:config --path": {
+    spec: appConfigSpec,
+    result: (value: unknown) => ({ app: "document", source: "resolved", path: "x-app", value }),
+  },
+  "app:config get": {
+    spec: appConfigSpec,
+    result: (value: unknown) => ({ source: "merged", subcommand: "get", key: "x-app", value }),
+  },
+  "meta:config get": {
+    spec: metaConfigSpec,
+    result: (value: unknown) => ({ subcommand: "get", key: "x-app", value, format: "table" }),
+  },
+  "meta:global:config get": {
+    spec: metaGlobalConfigSpec,
+    result: (value: unknown) => ({ subcommand: "get", key: "x-app", value }),
+  },
+};
+const jsonSelections = ["app:config --path", "app:config get", "meta:global:config get"] as const;
+/** `lando info` for a service whose command holds every text a document holds. */
+const infoWithCommand = (value: unknown) => {
+  const command = Object.values(flattenText(value));
+  const helper = "/run/lando/helper/lando-service-run";
+  return {
+    app: "document",
+    services: [
+      service("web", undefined, {
+        createConfig: {
+          status: "described",
+          source: "desired",
+          engineApi: "libpod",
+          name: "document-web",
+          hostname: "web",
+          image: { kind: "ref", ref: "node:22" },
+          entrypointSource: "supervised",
+          entrypoint: [helper, "2", "5", "--", ...command],
+          supervision: { helper: "lando-service-run", executable: helper, wraps: "plan" },
+          commandSource: "plan",
+          command,
+          userSource: "image",
+          environment: [{ name: "API_TOKEN", kind: "literal" }],
+          labels: { user: [], lando: 3 },
+          exposedPorts: [],
+          ports: [],
+          tmpfs: [],
+          healthcheck: { source: "image" },
+          stop: { enforcedBy: "engine" },
+          networks: [],
+          completedAtStart: [],
+          mounts: [],
+        },
+      }),
+    ],
+  };
+};
+
+/** Reports that print values as JSON text beside other fields. */
+const reports = {
+  "app:config:explain": {
+    spec: appConfigExplainSpec,
+    result: (value: unknown) => ({
+      landofilePath: "/app/.lando.yml",
+      form: "declarative",
+      comparison: { status: "matched", snapshotVersion: "1.0.0" },
+      bounds: { _tag: "complete" },
+      services: [],
+      options: Object.entries(flattenText(value)).map(([name, text]) => ({
+        name,
+        value: text,
+        references: [],
+        takenOver: [
+          { path: `x-app.${name}`, generatedExpression: `{{ recipe.${name} }}`, currentValue: value },
+          { path: "x-gone", generatedExpression: `{{ recipe.${name} }}` },
+        ],
+      })),
+    }),
+  },
+};
+const written = { subcommand: "set", affectedPaths: ["x-app"], key: "x-app", changed: true, dryRun: false };
+const writes = {
+  "app:config set": {
+    spec: appConfigSetSpec,
+    result: (value: unknown) => ({ ...written, filePath: "/app/.lando.yml", value }),
+  },
+  "meta:config set": {
+    spec: metaConfigSpec,
+    result: (value: unknown) => ({ ...written, configPath: "/conf/config.yml", format: "table", value }),
+  },
+  "meta:global:config set": {
+    spec: metaGlobalConfigSetSpec,
+    result: (value: unknown) => ({ ...written, filePath: "/global/.lando.yml", value }),
+  },
+};
+const writeNames = Object.keys(writes) as ReadonlyArray<keyof typeof writes>;
+const infoCommands = {
+  "app:info --create-config": { spec: infoSpec, result: infoWithCommand },
+  "meta:global:info": { spec: metaGlobalInfoSpec, result: infoWithCommand },
+};
+const commands = { ...views, ...selections, ...reports, ...infoCommands, ...writes };
+const commandNames = Object.keys(commands) as ReadonlyArray<keyof typeof commands>;
+
+/** What one command prints for a document: a terminal panel, piped text, or `--format=yaml`. */
 const show = (
-  view: keyof typeof views,
+  command: keyof typeof commands,
   document: unknown,
   service: ReturnType<typeof makeRedactionService>,
   redactionTokens: readonly string[],
-  format: "table" | "yaml" = "table",
+  output: "panel" | "piped" | "yaml" = "panel",
 ): string => {
-  const { spec, result } = views[view];
-  const ctx: RenderContext = format === "yaml" ? piped : terminal;
+  const { spec, result } = commands[command];
+  const ctx: RenderContext = output === "panel" ? terminal : piped;
   const write = Effect.runSync(
     renderBuiltInHumanResult<unknown>({
       value: result(document),
       resultSchema: spec.resultSchema,
-      render: (value, context) => spec.render?.(value as never, { args: {}, flags: { format } }, context),
+      render: (value, context) =>
+        spec.render?.(
+          value as never,
+          { args: {}, flags: { format: output === "yaml" ? "yaml" : "table" } },
+          context,
+        ),
       renderContext: ctx,
       hostEnv: {},
       redactionTokens,
     }).pipe(Effect.provideService(RedactionService, service)),
   );
-  if (write?.channel === "document") return stripAnsi(renderUiResult(write.doc, ctx));
+  if (write?.channel === "document")
+    return stripAnsi(renderUiResult(write.doc, ctx, output === "piped" ? write.plain : undefined));
   if (typeof write?.text !== "string") throw new Error("Expected text output.");
-  return write.text;
+  return stripAnsi(write.text);
 };
 
 describe("the terminal panel", () => {
@@ -250,6 +385,140 @@ describe("the terminal panel", () => {
       "drupal ",
     ];
     expect(secrets.filter((secret) => text.includes(secret))).toEqual([]);
+  });
+});
+
+describe("piped config text", () => {
+  const example = {
+    FIRST: 'PASSWORD="first-value\n',
+    SECOND: "export API_TOKEN=abc\nPASSWORD='second-value\nlast-value",
+    cmd,
+  };
+  const masked =
+    String.raw`{"FIRST":"PASSWORD=[redacted]","SECOND":"export API_TOKEN=[redacted]\nPASSWORD=[redacted]",` +
+    String.raw`"cmd":"export API_TOKEN=[redacted]\nnpm run seed\necho done\n"}`;
+
+  test.each(jsonSelections)("%s masks each value and keeps the text after it", (command) => {
+    expect(show(command, example, makeRedactionService(), [], "piped")).toBe(`${masked}\n`);
+  });
+
+  test("app:config --source raw masks each layer and keeps the text after it", () => {
+    expect(show("app:config --source raw", example, makeRedactionService(), [], "piped")).toBe(
+      `canonical\t/app/.lando.yml\t${masked}`,
+    );
+  });
+
+  test("meta:config masks each table cell and keeps the text after it", () => {
+    const table =
+      "KEY     VALUE\nFIRST   PASSWORD=[redacted]\n" +
+      "SECOND  export API_TOKEN=[redacted]\nPASSWORD=[redacted]\n" +
+      "cmd     export API_TOKEN=[redacted]\nnpm run seed\necho done\n";
+    const service = makeRedactionService();
+    expect(show("meta:config --source raw", example, service, [], "piped")).toBe(table);
+    expect(show("meta:config get", example, service, [], "piped")).toBe(`${table}\n`);
+  });
+
+  test("app:config --source merged masks the layer files, which the result schema omits", () => {
+    const text = Effect.runSync(
+      renderBuiltInHumanResult<unknown>({
+        value: { app: "document", source: "merged", landofile: {}, layerFiles: ["/known-value/.lando.yml"] },
+        resultSchema: appConfigSpec.resultSchema,
+        render: (value, context) => appConfigSpec.render?.(value as never, { args: {}, flags: {} }, context),
+        renderContext: piped,
+        hostEnv: {},
+        redactionTokens: ["known-value"],
+      }),
+    );
+    expect(text).toMatchObject({ plain: "app\tdocument\nservices\t(none)\nlayers\t/[redacted]/.lando.yml" });
+  });
+});
+
+describe("config set", () => {
+  test.each(writeNames)("%s prints the text after a masked secret", (command) => {
+    const second = "export API_TOKEN=abc\nPASSWORD='second-value\nlast-value";
+    for (const output of ["panel", "piped"] as const) {
+      const print = (value: unknown) => show(command, value, makeRedactionService(), [], output);
+      expect(print(cmd)).toContain(
+        String.raw`"export API_TOKEN=[redacted]\nnpm run seed\necho done\n" (text)`,
+      );
+      expect(print(second)).toContain(String.raw`"export API_TOKEN=[redacted]\nPASSWORD=[redacted]" (text)`);
+    }
+  });
+
+  test(
+    "writes the exact value while printing it masked",
+    async () => {
+      const root = await mkdtemp(join(tmpdir(), "lando-config-set-"));
+      try {
+        const landofile = join(root, ".lando.yml");
+        const configFile = join(root, "home/conf/config.yml");
+        const globalFile = join(root, "home/data/global/.lando.yml");
+        const app = "name: document\nservices:\n  web:\n    type: node:22\n";
+        await mkdir(join(root, "home/conf"), { recursive: true });
+        await writeFile(landofile, app);
+        const env = {
+          ...process.env,
+          LANDO_USER_CONF_ROOT: join(root, "home/conf"),
+          LANDO_USER_DATA_ROOT: join(root, "home/data"),
+          LANDO_USER_CACHE_ROOT: join(root, "home/cache"),
+        };
+        const set = async (command: string, key: string, value: string, ...flags: string[]) => {
+          const args = [...command.split(" "), key, value, ...flags];
+          const { exitCode, stdout, stderr } = await runSource({ root, env }, args);
+          expect({ exitCode, stderr }).toEqual({ exitCode: 0, stderr: "" });
+          return stdout;
+        };
+        const printed = String.raw`"export API_TOKEN=[redacted]\nnpm run seed\necho done\n" (text)`;
+        // When
+        const key = "services.web.environment.NOTE";
+        expect(await set("app:config:set", key, cmd)).toContain(printed);
+        expect(await set("meta:global:config:set", key, cmd)).toContain(printed);
+        expect(await set("meta:config set", "serviceDefaults.environment.NOTE", cmd)).toContain(printed);
+        const json = await set(
+          "app:config:set",
+          "services.web.environment.API_TOKEN",
+          "abc123",
+          "--format=json",
+        );
+        // Then
+        const authored = String.raw`"export API_TOKEN=abc123\nnpm run seed\necho done\n"`;
+        expect(json).not.toContain("abc123");
+        expect(await readFile(landofile, "utf8")).toBe(
+          `${app}    environment:\n      NOTE: ${authored}\n      API_TOKEN: abc123\n`,
+        );
+        expect(await readFile(globalFile, "utf8")).toContain(`      NOTE: ${authored}\n`);
+        expect(await readFile(configFile, "utf8")).toContain(authored);
+        expect(Bun.YAML.parse(await readFile(configFile, "utf8"))).toEqual({
+          serviceDefaults: { environment: { NOTE: cmd } },
+        });
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+    sourceCliTestTimeout(4),
+  );
+});
+
+describe("lando info --create-config", () => {
+  test.each(["panel", "piped"] as const)("masks each argument and keeps the text after it, %s", (output) => {
+    const command = {
+      FIRST: 'PASSWORD="first-value\n',
+      SECOND: "export API_TOKEN=abc\nPASSWORD='second-value\nlast-value",
+      cmd,
+    };
+    const masked =
+      String.raw`PASSWORD=[redacted] "export API_TOKEN=[redacted]\nPASSWORD=[redacted]" ` +
+      String.raw`"export API_TOKEN=[redacted]\nnpm run seed\necho done\n"`;
+    for (const name of ["app:info --create-config", "meta:global:info"] as const) {
+      const lines = show(name, command, makeRedactionService(), [], output)
+        .split("\n")
+        .map((line) => line.replace(/\s+/gu, " ").trim());
+      const row = (label: string) => lines.find((line) => line.includes(` ${label} `));
+      expect(row("command")).toEndWith(masked);
+      expect(row("entrypoint")).toEndWith(`lando-service-run wraps ${masked}`);
+      expect(row("supervisor")).toEndWith(`-- ${masked}`);
+      expect(row("env")).toEndWith("API_TOKEN");
+    }
   });
 });
 
@@ -305,26 +574,41 @@ test("no view shows a secret the JSON envelope hides, whatever quotes the values
           "two words": [[seventh, "known-value"], 1],
         },
       };
+      const planted = Array.from({ length: count }, (_, index) => `planted${index + 1}x`).concat(
+        "known-value",
+      );
       const envelope = JSON.stringify(
         redactValueWithPolicy(redactor, structuralRedaction(LandofileShape), document),
       );
-      const hidden = Array.from({ length: count }, (_, index) => `planted${index + 1}x`)
-        .concat("known-value")
-        .filter((secret) => !envelope.includes(secret));
-      hiddenSecrets += hidden.length;
-      for (const view of viewNames) {
-        const shown = show(view, document, service, redactionTokens);
-        expect(
-          hidden.filter((secret) => shown.includes(secret)),
-          view,
-        ).toEqual([]);
+      for (const command of commandNames) {
+        const { spec, result } = commands[command];
+        const json = JSON.stringify(
+          redactValueWithPolicy(
+            redactor,
+            structuralRedaction(spec.resultSchema),
+            Schema.encodeUnknownSync(spec.resultSchema)(result(document)),
+          ),
+        );
+        const hidden = planted.filter((secret) => !json.includes(secret));
+        hiddenSecrets += hidden.length;
+        for (const output of ["panel", "piped"] as const) {
+          const shown = show(command, document, service, redactionTokens, output);
+          expect(
+            hidden.filter((secret) => shown.includes(secret)),
+            `${command} ${output}`,
+          ).toEqual([]);
+        }
       }
+      for (const command of jsonSelections)
+        expect(JSON.parse(show(command, document, service, redactionTokens, "piped"))).toEqual(
+          redactValueWithPolicy(redactor, structuralRedaction(Schema.Unknown), document),
+        );
       const bare = show("app:config", document, service, redactionTokens, "yaml");
       expect(Bun.YAML.parse(bare)).toEqual(JSON.parse(envelope));
       return undefined;
     },
   );
-  expect(hiddenSecrets).toBeGreaterThan(1000);
+  expect(hiddenSecrets).toBeGreaterThan(10_000);
 });
 
 test("direct output, an event step and MCP publish the same resolved config", async () => {

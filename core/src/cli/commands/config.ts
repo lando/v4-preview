@@ -1,16 +1,20 @@
-import type { ConfigResult } from "@lando/engine/operations/config";
+import { type ConfigResult, ConfigResultSchema } from "@lando/engine/operations/config";
+import { structuralRedaction } from "@lando/sdk/command-result";
 import { isPlainRecord } from "@lando/sdk/landofile";
 import { GlobalConfigView } from "@lando/sdk/schema";
 import { type UiKvItem, uiCode, uiDocument, uiKv, uiText } from "@lando/sdk/ui";
 import { TELEMETRY_RETENTION_POLICY_DOC } from "@lando/telemetry/policy";
 import { Schema } from "effect";
-import {
-  type RenderContext,
-  type UiDocumentResult,
-  renderDocumentOrText,
-  uiDocumentResult,
-} from "../renderer-boundary";
+import { type RenderContext, uiDocumentResult } from "../renderer-boundary";
 import { presentConfigKeyDescription } from "./config-key-render";
+import { configRedactionTokens, maskSelectedValue } from "./config-redaction";
+import {
+  type ConfigPresentation,
+  presentConfigValue,
+  renderConfigPresentation,
+  resultDocument,
+  resultUiDocument,
+} from "./config-text";
 import { presentConfigWriteResult } from "./config-write-render";
 import { formatConfigValueYaml, panelRedactor, pruneConfigValue } from "./config-yaml";
 import { countLabel } from "./panel-counts";
@@ -54,20 +58,25 @@ const countConfigEntries = (value: Record<string, unknown>): number => {
   return count;
 };
 
+/** The value a view shows, read from an encoded result. */
+const viewedConfig = (result: unknown): unknown =>
+  isPlainRecord(result) ? (result.value ?? result.raw ?? result.config ?? {}) : undefined;
+
 const presentConfigView = (
   title: string,
   value: unknown,
   sourceLabel: "raw" | "resolved",
   schema: Schema.Top,
   redact: NonNullable<RenderContext["redact"]>,
-): UiDocumentResult | string => {
-  if (value === null || value === undefined || typeof value !== "object" || Array.isArray(value)) {
+): ConfigPresentation => {
+  if (value === null || value === undefined || typeof value !== "object")
     return value === undefined ? "" : String(value);
-  }
+  const table = resultDocument((result) => formatTable(viewedConfig(result)));
+  if (Array.isArray(value)) return table;
   const pruned = pruneConfigValue(value);
   const record = isPlainRecord(pruned) ? pruned : (value as Record<string, unknown>);
   const count = isPlainRecord(pruned) ? countConfigEntries(pruned) : Object.keys(record).length;
-  return uiDocumentResult(
+  return resultUiDocument(
     uiDocument({
       title,
       tone: "info",
@@ -78,17 +87,17 @@ const presentConfigView = (
       ],
       footer: count === 0 ? sourceLabel : `${countLabel(count, "setting")} · ${sourceLabel}`,
     }),
-    () => formatTable(value),
+    table,
   );
 };
 
 export const presentConfigResult = (
   result: ConfigResult,
   redact: NonNullable<RenderContext["redact"]>,
-): UiDocumentResult | string => {
+): ConfigPresentation => {
   if (result.subcommand === "describe") return presentConfigKeyDescription(result, "config.yml");
   if (result.subcommand === "get" || (result.subcommand === "view" && result.key !== undefined))
-    return formatTable(result.value);
+    return presentConfigValue(result.value, formatTable);
   if ("config" in result || "raw" in result) {
     return presentConfigView(
       "Lando config",
@@ -140,5 +149,17 @@ export const presentConfigResult = (
   return presentConfigView("Lando config", target, "resolved", Schema.Unknown, redact);
 };
 
-export const renderConfigResult = (result: ConfigResult, ctx?: RenderContext): string =>
-  renderDocumentOrText(presentConfigResult(result, panelRedactor(ctx)), ctx);
+/** Only a raw read shows authored data; every other value has its config.yml type. */
+export const maskConfigSelection = (result: ConfigResult, source?: "raw" | "resolved"): ConfigResult =>
+  maskSelectedValue(result, source === "raw" ? undefined : structuralRedaction(GlobalConfigView));
+
+export const renderConfigResult = (result: ConfigResult, ctx?: RenderContext): string => {
+  const masked = maskConfigSelection(result);
+  return renderConfigPresentation(
+    presentConfigResult(masked, panelRedactor(ctx)),
+    ConfigResultSchema,
+    masked,
+    ctx,
+    configRedactionTokens(masked),
+  );
+};
