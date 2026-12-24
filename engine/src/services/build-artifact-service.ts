@@ -87,7 +87,7 @@ export const buildService = Effect.fn("BuildOrchestrator.buildService")(function
         redactor: redaction.redactor,
       });
       const resolvedService = serviceWithResolvedDigest(service, sourceArtifact);
-      const step = yield* buildStepFor(provider, resolvedService);
+      const step = yield* buildStepFor(provider, resolvedService, plan.root);
       const { buildKey } = step;
       const resolvedPlan =
         plan.services[service.name] === resolvedService

@@ -1,3 +1,4 @@
+import { relative } from "node:path";
 import { buildContextContentDigest } from "@lando/container-runtime/image-build";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { ProviderInternalError } from "@lando/sdk/errors";
@@ -22,7 +23,7 @@ interface StableBuildInput {
     readonly user: string | undefined;
     readonly buildSteps: ReadonlyArray<unknown>;
     readonly configSources: ReadonlyArray<unknown>;
-    readonly buildSecrets?: ServicePlan["buildSecrets"];
+    readonly buildSecrets?: ReadonlyArray<unknown>;
   };
 }
 
@@ -210,12 +211,28 @@ const configSourcesFor = (service: ServicePlan): ReadonlyArray<unknown> => {
     }));
 };
 
+/**
+ * Where each secret comes from, never its value: a rotated value does not rebuild the image. A file
+ * given relative to the app is named that way, so a copy of the app elsewhere shares the image.
+ */
+const buildSecretInput = (
+  { source, ...grant }: NonNullable<ServicePlan["buildSecrets"]>[number],
+  appRoot: string | undefined,
+): unknown => ({
+  ...grant,
+  source:
+    source.kind === "file" && source.relativeTo === "app" && appRoot !== undefined
+      ? { ...source, path: relative(appRoot, source.path) }
+      : source,
+});
+
 // Only what reaches the provider build is hashed here. Environment, command, entrypoint, working
 // directory, and mounts are applied when the container is created, so two apps that differ only there
 // share one image.
 const stableBuildInput = (
   provider: RuntimeProviderShape,
   service: ServicePlan,
+  appRoot: string | undefined,
 ): Effect.Effect<StableBuildInput, ProviderInternalError> =>
   stableArtifactBuildInput(service, provider).pipe(
     Effect.map((artifact) => ({
@@ -228,8 +245,9 @@ const stableBuildInput = (
         user: service.user,
         buildSteps: artifactBuildStepsFor(service),
         configSources: configSourcesFor(service),
-        // Where each secret comes from, never its value: a rotated value does not rebuild the image.
-        ...(service.buildSecrets === undefined ? {} : { buildSecrets: service.buildSecrets }),
+        ...(service.buildSecrets === undefined
+          ? {}
+          : { buildSecrets: service.buildSecrets.map((secret) => buildSecretInput(secret, appRoot)) }),
       },
     })),
   );
@@ -237,5 +255,6 @@ const stableBuildInput = (
 export const buildKeyForService = (
   provider: RuntimeProviderShape,
   service: ServicePlan,
+  appRoot?: string,
 ): Effect.Effect<string, ProviderInternalError> =>
-  stableBuildInput(provider, service).pipe(Effect.map(stableHash));
+  stableBuildInput(provider, service, appRoot).pipe(Effect.map(stableHash));

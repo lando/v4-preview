@@ -226,7 +226,7 @@ export const layer = Layer.effect(
               yield* Cause.hasInterruptsOnly(exit.cause) ? progress.interruptTree : progress.failTree;
               if (exit.cause.reasons.every(Cause.isFailReason)) {
                 for (const service of progress.abortedServices()) {
-                  yield* buildStepFor(provider, service).pipe(
+                  yield* buildStepFor(provider, service, plan.root).pipe(
                     Effect.flatMap((step) =>
                       publishArtifactBuildStepSkip(
                         events,

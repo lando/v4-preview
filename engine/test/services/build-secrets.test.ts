@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { RedactionService } from "@lando/redaction/service";
-import { type BuildSecretPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { AbsolutePath, type BuildSecretPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
 import {
   type ArtifactBuildRequest,
   BuildOrchestrator,
@@ -55,6 +57,34 @@ const planWith = (buildSecret: BuildSecretPlan, services = [web]) =>
       ]),
     ),
   });
+
+test("apps at different roots share an image built with the same project file, but an absolute path names one host's file", async () => {
+  const { run, builds } = setup();
+  const root = await realpath(await mkdtemp(join(tmpdir(), "lando-build-secret-roots-")));
+  try {
+    const at = async (app: string, file: string, relativeTo?: "app") => {
+      const plan = planWith(
+        secret("UNUSED", {
+          source: {
+            kind: "file",
+            path: AbsolutePath.make(file),
+            ...(relativeTo === undefined ? {} : { relativeTo }),
+          },
+        }),
+      );
+      builds.length = 0;
+      await run(build({ ...plan, root: AbsolutePath.make(join(root, app)) }));
+      return builds.length;
+    };
+    for (const app of ["one", "two"]) await Bun.write(join(root, app, "token"), "a token");
+
+    expect(await at("one", join(root, "one/token"), "app")).toBe(1);
+    expect(await at("two", join(root, "two/token"), "app")).toBe(0);
+    expect(await at("two", join(root, "two/token"))).toBe(1);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 const setup = (options: { readonly resolver?: boolean } = {}) => {
   const values = new Map([

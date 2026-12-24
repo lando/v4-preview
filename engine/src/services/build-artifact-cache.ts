@@ -25,8 +25,9 @@ export const cachedArtifact = (service: ServicePlan, complete: ArtifactBuildResu
 export const buildStepFor = (
   provider: RuntimeProviderShape,
   service: ServicePlan,
+  appRoot: string,
 ): Effect.Effect<ArtifactBuildStep, ProviderInternalError> =>
-  buildKeyForService(provider, service).pipe(
+  buildKeyForService(provider, service, appRoot).pipe(
     Effect.map((buildKey) => ({ phase: "artifact" as const, service, buildKey })),
   );
 
