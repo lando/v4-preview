@@ -352,13 +352,13 @@ export const withLando3Versions = (
       changes.set(`${change.setting} ${change.text}`, change);
       noteAt ??= at;
     };
-    const noteServices = (hasRecipe: boolean) => {
+    const noteServices = () => {
       const { services } = mapping(mergedToPlain(view.merged));
-      for (const change of serviceVersionChanges(mapping(services), ports.serviceFacts, hasRecipe))
+      for (const change of serviceVersionChanges(mapping(services), ports.serviceFacts))
         note(change, occurrencesAt(view.merged, ["services", change.service, "type"]).at(-1));
     };
     if (recipeId === undefined || snapshot === undefined) {
-      noteServices(false);
+      noteServices();
       return view;
     }
     const fallback =
@@ -366,7 +366,7 @@ export const withLando3Versions = (
       occurrencesAt(view.config, []).at(-1) ??
       occurrencesAt(view.merged, ["services", "database", "type"]).at(-1);
     if (fallback === undefined || view.config?.kind === "tagged") {
-      noteServices(false);
+      noteServices();
       return view;
     }
     const authored = view.config?.kind === "mapping" ? view.config : undefined;
@@ -383,7 +383,7 @@ export const withLando3Versions = (
       { snapshot, serviceFacts: ports.serviceFacts },
     );
     for (const change of settled.changes) note(change, fallback);
-    noteServices(true);
+    noteServices();
     const entries = new Map(authored?.entries);
     const at = (key: string) => occurrencesAt(view.config, [key]).at(-1) ?? fallback;
     const database = at("database");

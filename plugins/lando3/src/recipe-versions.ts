@@ -34,12 +34,10 @@ const nameVersion = (serviceFacts: ServiceFacts, id: string, version: string): s
   return version === "lts" && lts !== undefined ? `${lts} (lts)` : version;
 };
 
-/** The version changes of the services whose type names no version, where a recipe does not settle them. */
+/** The version changes of the services whose own type names no version. A recipe settles only the types it sets. */
 export const serviceVersionChanges = (
   services: V4Wire,
   serviceFacts: ServiceFacts,
-  /** The recipe's own database is settled with its option. */
-  hasRecipe: boolean,
 ): readonly (VersionChange & { readonly service: string })[] =>
   Object.entries(services).flatMap(([service, value]) => {
     const settings = mapping(value);
@@ -47,7 +45,6 @@ export const serviceVersionChanges = (
     const resolution = resolveCatalogType(settings.type, serviceFacts, "legacy", hasOwnImage(settings));
     if (settings.api === 4 || !isVersionChange(resolution)) return [];
     const { id, lando3Default, version } = resolution;
-    if (hasRecipe && service === "database" && Object.hasOwn(DATABASES, id)) return [];
     return [
       {
         service,
@@ -138,11 +135,13 @@ export const settleVersions = (
     }
   }
 
+  const optionFor = (id: string) =>
+    enumValues(optionTypes.database).find((value) => value.startsWith(`${id}:`));
   const authored = app.config.database;
   // The recipe's option writes connection settings, so it follows the database the service runs.
+  const own = mapping(app.services.database).type;
   const requested =
-    mapping(app.services.database).type ??
-    (Object.hasOwn(app.config, "database") ? authored : app.isNamed ? lando3.database : undefined);
+    own ?? (Object.hasOwn(app.config, "database") ? authored : app.isNamed ? lando3.database : undefined);
   const resolved =
     typeof requested === "string" ? resolveCatalogType(requested, ports.serviceFacts) : undefined;
   const id = resolved?._tag === "unknown-type" ? undefined : resolved?.id;
@@ -150,7 +149,7 @@ export const settleVersions = (
   if (typeof requested !== "string" || id === undefined || label === undefined)
     return { config, databaseType: undefined, changes };
   const named = requested.split(":")[1];
-  const from = named ?? lando3.bare?.[id] ?? CATALOG[id]?.lando3Default;
+  const from = named ?? (own === undefined ? lando3.bare?.[id] : undefined) ?? CATALOG[id]?.lando3Default;
   const isExact = requested !== lando3.database && named !== undefined;
   // An image the app picked has its own version, and a type with a version refuses it.
   if (mapping(mapping(app.services.database).overrides).image !== undefined && !isExact)
@@ -172,7 +171,7 @@ export const settleVersions = (
   const isOffered = accepts("database", type);
   if (!hasOption("database") || isOffered) config.database = type;
   // The option still picks the connection settings, so it names the same software.
-  else config.database = enumValues(optionTypes.database).find((value) => value.startsWith(`${id}:`));
+  else config.database = optionFor(id);
   if (to !== from && !from.startsWith(`${to}.`) && !decides("database"))
     changes.push({
       setting: isOffered ? "recipe.options.database" : "services.database.type",

@@ -540,6 +540,52 @@ test("one note names every version an app's services move to, whichever file has
     expect(about[0]?.remediation).toContain(setting);
 });
 
+/** What Lando 3 ran for a database that names no version: its own default, or the one a recipe's config read. */
+const BARE = { mysql: "5.7", mariadb: "10.3", postgres: "10", mongodb: "4.2" };
+const BARE_CONFIG = { lamp: BARE, drupal11: { ...BARE, mysql: "8.0", mariadb: "10.6", postgres: "16" } };
+const NAMED = { mysql: "8.0", mariadb: "11.4", postgres: "16", mongodb: "7" };
+const FAMILIES = ["mysql", "mariadb", "postgres", "mongodb"] as const;
+test.each(
+  ([undefined, "lamp", "drupal11"] as const).flatMap((recipe) =>
+    (["config", "services"] as const)
+      .filter((section) => section === "services" || recipe !== undefined)
+      .flatMap((section) =>
+        FAMILIES.flatMap((family) =>
+          [family, `${family}:${NAMED[family]}`].flatMap((type) =>
+            [false, true].map((isLater) => ({ recipe, section, family, type, isLater })),
+          ),
+        ),
+      ),
+  ),
+)(
+  "a database's version change is reported once: $recipe, $section, $type, over a converted file: $isLater",
+  async ({ recipe, section, family, type, isLater }) => {
+    const base = `name: app\n${recipe === undefined ? "" : `recipe: ${recipe}\n`}`;
+    const own =
+      section === "config" ? `config: {database: "${type}"}\n` : `services: {database: {type: "${type}"}}\n`;
+    const other = "services: {other: {type: 'redis:7'}}\n";
+    const { diagnostics, services } = isLater
+      ? await convert({ ".lando.local.yml": own }, (await convert({ ".lando.yml": base + other })).outputs)
+      : await convert({ ".lando.yml": base + own });
+    const [id, now = "?"] = String(mapping(services.database).type).split(":");
+    expect(id).toBe(family);
+    const from =
+      type !== family
+        ? NAMED[family]
+        : section === "config" && recipe !== undefined
+          ? BARE_CONFIG[recipe][family]
+          : BARE[family];
+    const changes = diagnostics.flatMap(({ message }) =>
+      [...message.matchAll(/(?:MySQL|MariaDB|PostgreSQL|MongoDB) \S+ to [\d.]*\d/gu)].map(([text]) => text),
+    );
+    expect(changes).toEqual(
+      from === now
+        ? []
+        : [expect.stringMatching(new RegExp(` ${RegExp.escape(from)} to ${RegExp.escape(now)}$`, "u"))],
+    );
+  },
+);
+
 test.each(["image: 'my/image:1'", "overrides: {image: 'my/image:1'}", "overrides: {build: ./docker}"])(
   "an app's own image decides the version, so nothing is said about one: %s",
   async (own) => {
