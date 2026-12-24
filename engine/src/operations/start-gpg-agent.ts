@@ -160,13 +160,13 @@ export const withStartedGpgAgent = Effect.fnUntraced(function* <A, E, R>(
      */
     readonly use: (
       plan: AppPlan,
-      prepareGpgHome: Effect.Effect<void, GpgAgentTransportError>,
+      prepareGpgHome: (applied: AppPlanBase) => Effect.Effect<void, GpgAgentTransportError>,
     ) => Effect.Effect<A, E, R>;
     readonly startSession?: () => Effect.Effect<GpgAgentSession, AgentError>;
   },
 ): Effect.fn.Return<A, E | AgentError, R | PathsService | PrivateFileAccessService> {
   if (app.kind === "global" || plan.id === "global" || !gpgAgentWorkerNeeded(plan, intent)) {
-    return yield* options.use(plan, Effect.void);
+    return yield* options.use(plan, () => Effect.void);
   }
   const { startSession } = options;
   const agent = yield* startSession === undefined
@@ -181,9 +181,8 @@ export const withStartedGpgAgent = Effect.fnUntraced(function* <A, E, R>(
           ...(options.managed === undefined ? {} : { scope: options.managed.scope }),
         },
       );
-  return yield* options.use(
-    yield* withGpgAgentOverlay(plan, agent.session, agent.keyringDir),
-    prepareGpgHome(plan, options.exec),
+  return yield* options.use(yield* withGpgAgentOverlay(plan, agent.session, agent.keyringDir), (applied) =>
+    prepareGpgHome(applied, options.exec),
   );
 });
 

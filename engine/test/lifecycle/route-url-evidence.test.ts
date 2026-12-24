@@ -27,7 +27,7 @@ test.each([
             .map((route) => ({ ...route, scheme })),
         };
   const proof = await Effect.runPromise(prepareRouteUrlBindings({ plan, routes: plan.routes, router }));
-  const consumer = recordRouteUrlEvidence(plan, plan, proof).services[web.name];
+  const consumer = recordRouteUrlEvidence(plan, proof).services[web.name];
 
   expect(consumer?.extensions["@lando/engine/realized-route-urls"]).toEqual({
     web: `${origin}/app`,

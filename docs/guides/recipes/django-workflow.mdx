@@ -221,8 +221,8 @@ Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests re
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"cache\":\\s*\\{[^}]*\"type\":\\s*\"redis\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"django\":\\s*\\{[^}]*\"service\":\\s*\"web\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"pip\":\\s*\\{[^}]*\"service\":\\s*\"web\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DATABASE_URL\":\\s*\"postgresql://" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"REDIS_URL\":\\s*\"redis://cache:6379\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DATABASE_URL\":\\s*\"\\{\\{ services\\.database\\.connectionUrl \\}\\}" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"REDIS_URL\":\\s*\"\\{\\{ services\\.cache\\.connectionUrl \\}\\}\"" } }} />
     </Step>
     <Step name="start">
       <Run command="lando start" />
@@ -243,7 +243,7 @@ const init = yield* context.runCli("lando init . --recipe django --name=django-a
 expect(init.exitCode, init.stdout).toBe(0);
 const file = Bun.file(join(context.testDir, ".lando.yml"));
 const scaffold = yield* Effect.promise(() => file.text());
-const anchor = "      REDIS_URL: redis://cache:6379";
+const anchor = "      REDIS_URL: \"{{ services.cache.connectionUrl }}\"";
 expect(scaffold).toContain(anchor);
 yield* Effect.promise(() => Bun.write(file, scaffold.replace(anchor, "      DJANGO_ALLOWED_HOSTS: \"{{ service.hostname }}\"\n" + anchor)));
 const lint = yield* context.runCli("lando app:config:lint --format=json");

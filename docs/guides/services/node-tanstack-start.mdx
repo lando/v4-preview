@@ -37,7 +37,7 @@ services:
       timeoutSeconds: 10
       retries: 90
     environment:
-      DATABASE_URL: "postgresql://{{ services.database.creds.user }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ services.database.creds.database }}"
+      DATABASE_URL: "{{ services.database.connectionUrl }}"
     depends_on:
       database:
         condition: service_healthy
@@ -246,7 +246,7 @@ If your editor can't save a scaffolded file, see [Who owns your app files](./fil
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"web\":\\s*\\{[^}]*\"type\":\\s*\"node:22\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"port\":\\s*3000" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{\\s*\"type\":\\s*\"postgres:18\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DATABASE_URL\":\\s*\"postgresql://\\{\\{ services\\.database\\.creds\\.user \\}\\}:\\{\\{ url\\.encodeComponent\\(services\\.database\\.creds\\.password\\) \\}\\}@database:\\{\\{ services\\.database\\.port \\}\\}/" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DATABASE_URL\":\\s*\"\\{\\{ services\\.database\\.connectionUrl \\}\\}" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"depends_on\":\\s*\\{\\s*\"database\":\\s*\\{\\s*\"condition\":\\s*\"service_healthy\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"command\":\\s*\\[\\s*\":node-install-run\"\\s*,\\s*\"dev\"\\s*\\]" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { not: { regex: "__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS" } } }} />

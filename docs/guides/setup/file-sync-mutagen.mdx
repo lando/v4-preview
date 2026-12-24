@@ -129,7 +129,7 @@ Start refuses the switch and leaves everything in place when it can't do that sa
 
 `lando restart -s` and `lando rebuild -s` don't prepare or retire sync targets. When a selected service's accelerated mount is new, changed, or removed, they refuse and tell you to run `lando start`, which prepares a new target and flushes a retired one first.
 
-`lando start -s` prepares targets for selected services that had no accelerated session and reuses unchanged sessions. If a selected service's existing accelerated mounts changed or were removed, run bare `lando start` to flush and retire the old targets. If a start was interrupted, Lando finishes the recorded selection before continuing with a different start, restart, or rebuild.
+`lando start -s` prepares targets for selected services that had no accelerated session and reuses unchanged sessions. If a selected service's existing accelerated mounts changed or were removed, run bare `lando start` to flush and retire the old targets. If a start was interrupted, Lando finishes the recorded selection before continuing with a different start, restart, or rebuild. If that start had [services waiting for a build](../services/derived-services.mdx#start-a-worker-that-needs-installed-packages), Lando refuses a different `-s` selection instead, because the prepared sessions cover the earlier one. Finish it with `lando start`, or run `lando destroy --keep-data` before changing the selection.
 
 ## Stop and resume the app
 

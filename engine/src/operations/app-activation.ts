@@ -1,5 +1,5 @@
 import type { StartAppOptions, StartAppResult, StorageResetRequest } from "@lando/sdk/app";
-import { PendingStartScopeError, type ServiceStorageResetError } from "@lando/sdk/errors";
+import { FileSyncStartError, PendingStartScopeError, type ServiceStorageResetError } from "@lando/sdk/errors";
 import { MessageInfoEvent } from "@lando/sdk/events";
 import type { AppPlan, AppliedAppPlan, PreparedFileSyncTarget, ServiceName } from "@lando/sdk/schema";
 import { EventService, RouterService, RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
@@ -11,6 +11,7 @@ import {
   reloadAppliedTargetAsDesired,
   withTargetPlan,
 } from "../landofile/app-resolution.ts";
+import { activationWaves } from "../lifecycle/activation-waves.ts";
 import { reconcileDotenvFiles } from "../lifecycle/dotenv-files.ts";
 import { finishInterruptedRestores } from "../lifecycle/interrupted-restores.ts";
 import { routeUrlRouterError } from "../lifecycle/route-url-bindings.ts";
@@ -65,6 +66,7 @@ import {
 const admitted: unique symbol = Symbol("admitted app activation");
 
 interface AdmittedBase {
+  readonly waves: readonly (readonly ServiceName[])[];
   readonly [admitted]: true;
   readonly target: DesiredAppTarget;
   readonly provider: PreparedRuntimeProvider;
@@ -200,6 +202,7 @@ function activate<A, E, R, TE, TR>(
           default:
             return request satisfies never;
         }
+        const waves = yield* activationWaves(selectedPlan);
         yield* requireSelectableRouter(plan);
         const routeError = routeUrlRouterError(plan, yield* RouterService);
         if (routeError !== undefined) return yield* routeError;
@@ -227,6 +230,21 @@ function activate<A, E, R, TE, TR>(
           return yield* new PendingStartScopeError({
             message: `Cannot start the selected services while an unfinished \`${command}\` is pending.`,
             remediation: `Run \`${command}\` in the app root to finish that attempt, then retry tooling.`,
+          });
+        }
+        if (
+          pending &&
+          scoped &&
+          !sameSelection &&
+          resetSelection === undefined &&
+          pending.record.phase === "apply-intent" &&
+          (yield* activationWaves(pending.plan)).length > 1
+        ) {
+          const command = recordedStartCommand(pending.record);
+          return yield* new FileSyncStartError({
+            engineId: pending.record.engineId,
+            message: `The earlier \`${command}\` did not finish. Its prepared sessions cover a different service selection.`,
+            remediation: `Finish that start with \`${command}\`, or run \`lando destroy --keep-data\` before changing the selection.`,
           });
         }
         const selectedProvider = yield* registry.select(plan);
@@ -391,6 +409,7 @@ function activate<A, E, R, TE, TR>(
               dataUpgrades: upgrades,
               prepareUpgrade,
               dataVersionChanges,
+              waves,
               removedByResume: resumed?.servicesRemoved ?? [],
             };
             const selected = {

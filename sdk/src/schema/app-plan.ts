@@ -2,7 +2,7 @@ import { Predicate, Schema } from "effect";
 
 import { appIdentityKey } from "../digest/index.ts";
 import { ArtifactBuildSpec, ArtifactRef } from "./artifacts.ts";
-import { DatabaseConnection, ServiceCreds } from "./database-connection.ts";
+import { DatabaseConnection, KeyValueEndpoint, ServiceCreds } from "./database-connection.ts";
 import { ServiceDotenvPlan } from "./dotenv-plan.ts";
 import { EngineIdentity } from "./engine-identity.ts";
 import { EQUALS_IN_ENVIRONMENT_NAME, isAssignableEnvironmentName } from "./environment-name.ts";
@@ -154,6 +154,10 @@ const ServicePlanFields = {
   plannedPort: Schema.optionalKey(PortNumber).annotate({
     description:
       "Container listen port the service type planned for `service.port`, published to `services.<name>.port` when the service has no database connection.",
+  }),
+  keyValueEndpoint: Schema.optionalKey(KeyValueEndpoint).annotate({
+    description:
+      "Redis-protocol endpoint resolved by the service type, published as `services.<name>.connectionUrl`.",
   }),
   dotenv: Schema.optionalKey(ServiceDotenvPlan).annotate({
     description:

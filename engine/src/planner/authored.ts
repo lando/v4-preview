@@ -361,6 +361,7 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
       draft: { ...draft, launcherProjectUser: composition.launcherProjectUser },
       logSources,
       plannedPort,
+      keyValueEndpoint: resolution.keyValueEndpoint,
       ...(dotenv === undefined ? {} : { dotenv }),
       routes,
       extensions:

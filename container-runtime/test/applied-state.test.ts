@@ -656,7 +656,7 @@ describe("applied plan records", () => {
       layout === "per-app"
         ? Schema.decodeUnknownSync(AppliedPlan)(raw)
         : Schema.decodeUnknownSync(AppliedPlans)(raw)[plan.id];
-    expect(APPLIED_STATE_VERSION).toBe(25);
+    expect(APPLIED_STATE_VERSION).toBe(26);
     expect(decoded).toEqual(Schema.decodeUnknownSync(AppliedAppPlan)(historicalWriterValue));
     expect(decoded).toEqual(record);
   });
@@ -979,9 +979,9 @@ describe("applied state v22 process user migration", () => {
 });
 
 test.each(["per-app", "record"] as const)(
-  "keeps a scratch plan stored under its bare id before v25 as the scratch app's record (%s)",
+  "keeps a scratch plan stored under its bare id before v26 as the scratch app's record (%s)",
   async (layout) => {
-    const dir = await mkdtemp(join(tmpdir(), "lando-applied-v24-"));
+    const dir = await mkdtemp(join(tmpdir(), "lando-applied-v25-"));
     try {
       const access = { enforce: async () => undefined, verify: async () => undefined };
       const state = makePluginStateStore(
@@ -998,7 +998,7 @@ test.each(["per-app", "record"] as const)(
       await mkdir(join(dir, "applied-plans"), { recursive: true });
       await writeFile(
         join(dir, layout === "per-app" ? `applied-plans/${id}.json` : "applied-plans.json"),
-        JSON.stringify({ version: 24, data: layout === "per-app" ? encoded : { [id]: encoded } }),
+        JSON.stringify({ version: 25, data: layout === "per-app" ? encoded : { [id]: encoded } }),
       );
       const store =
         layout === "per-app"
@@ -1043,12 +1043,12 @@ test("removes and prunes a scratch plan still stored under its bare id", async (
   });
   const store = makeAppliedPlanStore({ providerId: "lando", layout: "per-app" });
   const seeded = async () => {
-    const dir = await mkdtemp(join(tmpdir(), "lando-applied-v24-"));
+    const dir = await mkdtemp(join(tmpdir(), "lando-applied-v25-"));
     const access = { enforce: async () => undefined, verify: async () => undefined };
     const file = join(dir, "applied-plans", `${id}.json`);
     await mkdir(join(dir, "applied-plans"), { recursive: true });
     const data = Schema.encodeSync(AppliedAppPlan)(appliedPlanRecord(scratch));
-    await writeFile(file, JSON.stringify({ version: 24, data }));
+    await writeFile(file, JSON.stringify({ version: 25, data }));
     const state = makePluginStateStore(
       makeStateStore({ privateFileAccess: access }),
       AbsolutePath.make(dir),
@@ -1073,4 +1073,25 @@ test("removes and prunes a scratch plan still stored under its bare id", async (
     await rm(removed.dir, { recursive: true, force: true });
     await rm(pruned.dir, { recursive: true, force: true });
   }
+});
+
+test("reads a v24 plan that has no key-value endpoint", () => {
+  const source = makeAppliedAppPlanFixture({
+    id: AppId.make("before-endpoint"),
+    name: "Before Endpoint",
+    slug: "before-endpoint",
+    root: AbsolutePath.make("/tmp/before-endpoint"),
+    provider: ProviderId.make("docker"),
+    services: {
+      [ServiceName.make("cache")]: makeServicePlanFixture({
+        name: ServiceName.make("cache"),
+        type: "redis",
+        plannedPort: 6379,
+      }),
+    },
+    primaryService: ServiceName.make("cache"),
+  });
+  const migrated = migrateAppliedPlan(Schema.encodeSync(AppliedAppPlan)(source), 24);
+  expect(migrated).toEqual(source);
+  expect(migrated?.services[ServiceName.make("cache")]).not.toHaveProperty("keyValueEndpoint");
 });

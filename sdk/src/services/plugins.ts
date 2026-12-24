@@ -12,6 +12,7 @@ import type {
   ContainerUser,
   DatabaseConnection,
   HostPlatform,
+  KeyValueEndpoint,
   LogSource,
   PlanMetadata,
   PluginManifest,
@@ -142,6 +143,8 @@ export interface ServiceTypeResolution {
   readonly launchers?: ServiceLaunchersTable;
   readonly connection?: DatabaseConnection;
   readonly nonSqlCreds?: ServiceCreds;
+  /** Lets peers read a `redis://` `connectionUrl`; the password comes from `nonSqlCreds`. */
+  readonly keyValueEndpoint?: KeyValueEndpoint;
   readonly base: "l337" | "lando";
   readonly normalizedConfig: ServiceConfig;
   readonly features: ReadonlyArray<FeatureRef>;

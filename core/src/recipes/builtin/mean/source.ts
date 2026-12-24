@@ -18,8 +18,7 @@ export const source = {
         port: 3000,
         command: [":node-install-run", "start"],
         environment: {
-          MONGO_URL:
-            "mongodb://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}?authSource=admin",
+          MONGO_URL: "{{ services.database.connectionUrl }}",
         },
         depends_on: ["database"],
         routes: defaultRoutes,
@@ -40,7 +39,7 @@ export const source = {
       when: "{{ recipe.redis }}",
       config: {
         services: {
-          api: { environment: { REDIS_URL: "redis://cache:6379" }, depends_on: ["cache"] },
+          api: { environment: { REDIS_URL: "{{ services.cache.connectionUrl }}" }, depends_on: ["cache"] },
           cache: { type: "redis" },
         },
       },

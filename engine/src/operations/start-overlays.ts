@@ -55,7 +55,7 @@ interface StartOverlayOptions<A, E, R> {
   readonly reusePolicy: "exact" | "adopt";
   readonly use: (
     plan: AppPlan,
-    afterApply: Effect.Effect<void, GpgAgentTransportError>,
+    afterApply: (applied: AppPlanBase) => Effect.Effect<void, GpgAgentTransportError>,
   ) => Effect.Effect<A, E, R>;
 }
 

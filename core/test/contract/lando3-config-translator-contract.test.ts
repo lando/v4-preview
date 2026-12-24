@@ -794,7 +794,6 @@ test.each(["wordpress", "lemp"])(
     ]);
     const local = result.outputs[0]?.fragment;
     expect(local).toHaveProperty("services.appserver.composer.version", "2");
-    expect(local).toHaveProperty("tooling.composer.cmds", ["composer"]);
     expect(local).toHaveProperty("tooling.create-project.cmd", "lando-create-project");
   },
 );
@@ -808,7 +807,7 @@ test.each(["wordpress", "lemp"])(
     ]);
     const local = result.outputs[0]?.fragment;
     expect(local).toHaveProperty("services.appserver.composer", false);
-    expect(local).toHaveProperty("tooling.composer._tag", "LandofileReset");
+    expect(local).toHaveProperty("tooling.create-project._tag", "LandofileReset");
     expect(result.diagnostics.filter(({ kind }) => kind === "needs-review")).toEqual([]);
   },
 );

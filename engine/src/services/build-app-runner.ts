@@ -3,7 +3,7 @@ import { gateId } from "@lando/container-runtime/dependency-gates";
 import { runDependencySchedule } from "@lando/container-runtime/dependency-schedule";
 import { listenerAuthorityAction, listenerDiagnostic } from "@lando/container-runtime/listener-diagnostic";
 import { dependencyGateRemediation } from "@lando/container-runtime/podman/bring-up";
-import { BuildPhaseFailedError, ProviderInternalError } from "@lando/sdk/errors";
+import { BuildPhaseFailedError } from "@lando/sdk/errors";
 import { isScratchApp } from "@lando/sdk/schema";
 import type { BuildAppOptions } from "@lando/sdk/services";
 import { Effect } from "effect";
@@ -12,21 +12,13 @@ import { validateHealthcheckExecution } from "../subsystems/healthcheck/attempt.
 import { runAdvisoryAppSteps } from "./build-app-advisory.ts";
 import { type AppBuildGateResult, runAppBuildGate } from "./build-app-gates.ts";
 import { buildAppGraph } from "./build-app-graph.ts";
-import { advisoryAppSteps, appStepLabel, appSteps } from "./build-app-plan.ts";
+import { ActivationObservations } from "./build-app-observation.ts";
+import { advisoryAppSteps, appBuildCycle, appStepLabel, appSteps } from "./build-app-plan.ts";
 import { makeAppBuildSettlement } from "./build-app-settlement.ts";
 import { makeAppStepExecution } from "./build-app-step-execution.ts";
 import type { AppBuildInput } from "./build-app-step-runner.ts";
 import { BuildOwner } from "./build-owner.ts";
 import { sweepAppBuildTranscripts } from "./build-transcript-cleanup.ts";
-
-const planError = (input: AppBuildInput, edges: ReadonlyArray<string>) =>
-  new ProviderInternalError({
-    providerId: input.provider.id,
-    operation: "buildAppPlan",
-    message: "App build steps contain a dependency cycle.",
-    details: { edges },
-    remediation: "Remove the cyclic app build-step dependencies and retry.",
-  });
 
 const abortable = <A, E, R>(effect: Effect.Effect<A, E, R>, signal: AbortSignal | undefined) =>
   signal === undefined
@@ -71,9 +63,12 @@ export const runAppBuild = Effect.fn("BuildOrchestrator.runAppBuild")(function* 
     if (advisory.dispatched) yield* sweepTranscripts;
     return;
   }
-  const graphPlan = buildAppGraph(input.plan, steps);
-  if (graphPlan._tag === "Cycle") return yield* planError(input, graphPlan.edges);
-  const settlement = makeAppBuildSettlement(input, steps);
+  // Schedule only this wave's steps, but keep gates on services applied in earlier waves.
+  const wave = (yield* ActivationObservations)?.wave;
+  const gateInput = wave === undefined ? input : { ...input, plan: wave.plan };
+  const graphPlan = buildAppGraph(gateInput.plan, steps);
+  if (graphPlan._tag === "Cycle") return yield* appBuildCycle(input.provider.id, graphPlan.edges);
+  const settlement = makeAppBuildSettlement(input, steps, wave?.index);
   const gateEvidence = new Map<string, AppBuildGateResult>();
   const blockingGates = new Map<string, readonly string[]>();
   const execution = Effect.gen(function* () {
@@ -84,7 +79,7 @@ export const runAppBuild = Effect.fn("BuildOrchestrator.runAppBuild")(function* 
       for (const id of blockedBy) {
         const node = nodeById.get(id);
         const listener = gateEvidence.get(id)?.listener;
-        const service = node?._tag === "gate" ? input.plan.services[node.service] : undefined;
+        const service = node?._tag === "gate" ? gateInput.plan.services[node.service] : undefined;
         if (listener !== undefined && service !== undefined)
           return listenerDiagnostic(listener, service).finding;
       }
@@ -94,7 +89,7 @@ export const runAppBuild = Effect.fn("BuildOrchestrator.runAppBuild")(function* 
       concurrency: Math.max(1, Math.min(4, availableParallelism())),
       run: (node, blockedBy) => {
         if (node.value._tag === "gate")
-          return runAppBuildGate(input, node.value, options.signal).pipe(
+          return runAppBuildGate(gateInput, node.value, options.signal).pipe(
             Effect.map((result) => {
               gateEvidence.set(node.id, result);
               return result.outcome;
@@ -115,7 +110,7 @@ export const runAppBuild = Effect.fn("BuildOrchestrator.runAppBuild")(function* 
         );
       },
     });
-    if (settled._tag === "Cycle") return yield* planError(input, settled.edges);
+    if (settled._tag === "Cycle") return yield* appBuildCycle(input.provider.id, settled.edges);
     const ordered = settlement.failures();
     if (ordered.length > 0) {
       const blockers = ordered.flatMap((failure) => blockingGates.get(failure.step.id) ?? []);
@@ -125,7 +120,7 @@ export const runAppBuild = Effect.fn("BuildOrchestrator.runAppBuild")(function* 
       const evidence = primaryGate === undefined ? undefined : gateEvidence.get(primaryGate.id);
       const listener = evidence?.listener;
       const service =
-        primaryGate?.value._tag === "gate" ? input.plan.services[primaryGate.value.service] : undefined;
+        primaryGate?.value._tag === "gate" ? gateInput.plan.services[primaryGate.value.service] : undefined;
       const diagnostic =
         listener !== undefined && service !== undefined ? listenerDiagnostic(listener, service) : undefined;
       const action =
@@ -149,7 +144,7 @@ export const runAppBuild = Effect.fn("BuildOrchestrator.runAppBuild")(function* 
           action === undefined || service === undefined
             ? remediation
             : input.redaction.redactor.redactString(
-                `${action}\n${diagnostic?.authority === undefined ? "" : `${diagnostic.authority}\n`}${dependencyGateRemediation(input.plan, service.name)}`,
+                `${action}\n${diagnostic?.authority === undefined ? "" : `${diagnostic.authority}\n`}${dependencyGateRemediation(gateInput.plan, service.name)}`,
               ),
       });
     }

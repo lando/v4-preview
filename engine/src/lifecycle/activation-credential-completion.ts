@@ -42,18 +42,13 @@ export const completeActivationCredentials = <E, R>(
             },
           ]);
         }
-        return { target, result };
+        return result;
       }),
     { concurrency: "unbounded" },
   ).pipe(
-    Effect.map((results) => ({
-      credentialChanges: results.flatMap(({ result }) =>
+    Effect.map((results) =>
+      results.flatMap((result) =>
         result?.kind === "verified" && result.change !== undefined ? [result.change] : [],
       ),
-      credentialUnready: new Set(
-        results.flatMap(({ target, result }) =>
-          target.connection.family === "mssql" && result?.kind === "failed" ? [target.service.name] : [],
-        ),
-      ),
-    })),
+    ),
   );

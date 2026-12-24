@@ -226,7 +226,7 @@ export function makeAppliedPlanStore(
         onVersionMismatch: (raw, version) =>
           planWrites.migrated(requireMigrated(migrateAppliedPlanWithCoordinate(raw, version), version)),
       });
-    // Before v25 a scratch plan was stored under its bare id, the key a user app of that name owns.
+    // Before v26 a scratch plan was stored under its bare id, the key a user app of that name owns.
     const bareKeyApp = (app: AppCoordinate): AppCoordinate => ({ id: app.id, kind: "user" });
     const inspectAppliedPlan = Effect.fnUntraced(function* (
       stateStore: PluginStateStore,
@@ -241,7 +241,7 @@ export function makeAppliedPlanStore(
       const older = yield* inspectFile(bareKeyApp(app));
       return older.status === "readable" && isScratchApp(older.plan) ? older : read;
     });
-    /** Moves a pre-v25 scratch record out of the bare file before a user app of that name takes it. */
+    /** Moves a pre-v26 scratch record out of the bare file before a user app of that name takes it. */
     const releaseBareFile = (
       stateStore: PluginStateStore,
       current: AppliedAppPlan | null,
@@ -260,7 +260,7 @@ export function makeAppliedPlanStore(
               ),
             ),
           );
-    /** Drops the pre-v25 record of a scratch app; a file that is not provably its own stays. */
+    /** Drops the pre-v26 record of a scratch app; a file that is not provably its own stays. */
     const removeBareScratchPlan = (
       stateStore: PluginStateStore,
       app: AppCoordinate,

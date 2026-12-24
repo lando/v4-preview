@@ -5,7 +5,7 @@ recipe:
   options:
     database: postgres
   producer:
-    contentDigest: sha256:c71f1aaef3a6a9bc102305b5dabfb0c2322e2412412aa0f6f272adf2ddadb43e
+    contentDigest: sha256:51fddc5f82984392baf0ac2399cdf67462ae322c47a069d8f586a2a09e0f4d0e
     manifestVersion: 0.1.0
     packageName: "@lando/recipe-rails"
     recipeId: rails
@@ -31,7 +31,7 @@ services:
       PGPORT: "{{ services.database.port }}"
       PGUSER: "{{ services.database.creds.user }}"
       RAILS_LOG_TO_STDOUT: "true"
-      REDIS_URL: redis://cache:6379
+      REDIS_URL: "{{ services.cache.connectionUrl }}"
     framework: rails
     port: 3000
     routes:

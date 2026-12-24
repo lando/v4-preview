@@ -61,8 +61,7 @@ describe("node-api decomposition", () => {
           port: 3000,
           environment: {
             API_FRAMEWORK: "{{ recipe.framework }}",
-            DATABASE_URL:
-              "postgresql://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}",
+            DATABASE_URL: "{{ services.database.connectionUrl }}",
           },
           routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
           depends_on: ["database"],

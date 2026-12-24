@@ -1,4 +1,5 @@
 {
+  "applyActivationServicesSignature": "readonly activationServices?: readonly ServiceName[]",
   "hostMaintenanceTeardownSignature": "teardown?: (input: { readonly paths: HostRuntimePaths; readonly platform: HostPlatform; readonly stateStore: PluginStateStore; }) => Effect.Effect<HostTeardownResult, never>",
   "yamlMappingKeyTextSignature": "(key: string, indent: string, style?: \"quoted\" | \"flow\") => string",
   "routerContributionFields": [
@@ -681,10 +682,12 @@
       "MSSQL_LOG_RECOVERY_COMPLETE",
       "classifyDatabaseClientResult",
       "databaseClientEnvironment",
+      "databaseConnectionUrl",
       "databaseLocalCheck",
       "databaseServerStarting",
       "defaultDatabaseName",
       "isSystemDatabase",
+      "keyValueConnectionUrl",
       "mssqlBootRecoveredFragment",
       "mysqlFamilyToolArgv",
       "mysqlFamilyToolNames",
@@ -1886,6 +1889,7 @@
       "InternalEndpointInput",
       "IsolateMode",
       "JSON_SCHEMA_NAMES",
+      "KeyValueEndpoint",
       "KeymapConfig",
       "LANDOFILE_EDITOR_SCHEMA_URL",
       "LANDOFILE_MERGE_DIRECTIVE",

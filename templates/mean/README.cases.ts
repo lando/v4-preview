@@ -43,7 +43,10 @@ const compareRecipe = (context: ScenarioContext, redis: boolean) =>
       });
       if (redis) {
         expect(services).toMatchObject({
-          api: { depends_on: ["database", "cache"], environment: { REDIS_URL: "redis://cache:6379" } },
+          api: {
+            depends_on: ["database", "cache"],
+            environment: { REDIS_URL: "{{ services.cache.connectionUrl }}" },
+          },
           cache: { type: "redis" },
         });
       } else {

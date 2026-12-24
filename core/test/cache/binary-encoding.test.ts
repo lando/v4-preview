@@ -159,8 +159,9 @@ describe("binary cache encoding policy", () => {
       name: "app-command",
       magic: APP_COMMAND_MAGIC,
       version: COMMAND_INDEX_SCHEMA_VERSION,
-      fixture: "app-command-v23.bin",
+      fixture: "app-command-v24.bin",
       previousFixtures: [
+        "app-command-v23.bin",
         "app-command-v22.bin",
         "app-command-v21.bin",
         "app-command-v20.bin",

@@ -93,9 +93,8 @@ describe("django decomposition", () => {
           framework: "django",
           port: 8000,
           environment: {
-            DATABASE_URL:
-              "postgresql://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}",
-            REDIS_URL: "redis://cache:6379",
+            DATABASE_URL: "{{ services.database.connectionUrl }}",
+            REDIS_URL: "{{ services.cache.connectionUrl }}",
           },
           depends_on: ["cache", "database"],
           routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
@@ -137,9 +136,8 @@ describe("django decomposition", () => {
       endpoints: [],
       restart: "unless-stopped",
       environment: {
-        DATABASE_URL:
-          "postgresql://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}",
-        REDIS_URL: "redis://cache:6379",
+        DATABASE_URL: "{{ services.database.connectionUrl }}",
+        REDIS_URL: "{{ services.cache.connectionUrl }}",
       },
       depends_on: ["cache", "database"],
     });
@@ -151,9 +149,8 @@ describe("django decomposition", () => {
       // Given the Celery option, when the recipe is decomposed.
       const result = decompose(options);
       const environment = {
-        DATABASE_URL:
-          "postgresql://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}",
-        REDIS_URL: "redis://cache:6379",
+        DATABASE_URL: "{{ services.database.connectionUrl }}",
+        REDIS_URL: "{{ services.cache.connectionUrl }}",
       };
       // Then web and any enabled worker receive both connection URLs.
       expect(selectedFragment(result.fragment)).toMatchObject({

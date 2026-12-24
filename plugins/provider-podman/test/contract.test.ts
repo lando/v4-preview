@@ -9,7 +9,11 @@ import {
   profileSnapshotPutResponse,
 } from "@lando/container-runtime/testing/exec-supervision";
 import { missingContainerStream } from "@lando/container-runtime/testing/missing-container";
-import { createsParkHolder } from "@lando/container-runtime/testing/park-holder";
+import {
+  createsParkHolder,
+  createsUnavailableImage,
+  settleContainerWait,
+} from "@lando/container-runtime/testing/park-holder";
 import {
   inspectNamedVolumeBinds,
   makeVolumeArchiveFakeState,
@@ -266,6 +270,8 @@ const makeFakeApi = () => {
         }
         if (request.path.startsWith("/containers/create")) {
           const name = new URLSearchParams(request.path.slice(request.path.indexOf("?") + 1)).get("name");
+          if (createsUnavailableImage(request.body))
+            return { status: 500, body: JSON.stringify({ message: "image is unavailable" }) };
           if (name !== null && name.length > 0) {
             existing.add(name);
             configs.set(name, request.body);
@@ -334,9 +340,14 @@ const makeFakeApi = () => {
             status: 200,
             body: JSON.stringify({
               Id: containerIds.get(name) ?? `${name}-id`,
+              HostConfig: { RestartPolicy: { Name: "no" } },
               Config: configs.get(name),
               Mounts: inspectNamedVolumeBinds(configs.get(name), createdVolumes),
-              State: { Running: running.has(name), Status: running.has(name) ? "running" : "stopped" },
+              State: {
+                Running: running.has(name),
+                Status: running.has(name) ? "running" : "stopped",
+                ExitCode: 0,
+              },
             }),
           };
         }
@@ -366,7 +377,7 @@ const makeFakeApi = () => {
           status: 500,
           body: JSON.stringify({ error: `unhandled ${request.method} ${request.path}` }),
         };
-      }),
+      }).pipe(Effect.tap(() => settleContainerWait(request.path, { configs, running }))),
     stream: (request) => {
       calls.push(request);
       if (request.path.startsWith("/exec/") && request.path.endsWith("/start")) {
