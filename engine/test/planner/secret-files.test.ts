@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { type AppPlan, type SecretFilePlan, ServiceName } from "@lando/sdk/schema";
+import { emitYamlDocument } from "@lando/sdk/yaml";
 import { DEFINITIONS, expectRefusal, web, withApp } from "./secret-app-fixture.ts";
 
 const filesOf = (plan: AppPlan, service: string): readonly SecretFilePlan[] | undefined =>
@@ -118,6 +119,85 @@ describe("secret files in a plan", () => {
           others.map(() => filesOf(planned, "web")),
         );
         expect(filesOf(planned, "web")).toHaveLength(1);
+      },
+    ));
+});
+
+describe("services that share one dependency install", () => {
+  const pair = (webSecrets: string, workerSecrets: string) =>
+    emitYamlDocument(
+      Bun.YAML.parse(`${DEFINITIONS}services:
+  web:
+    type: python:3.12
+    secrets: ${webSecrets}
+  worker:
+    type: python:3.12
+    secrets: ${workerSecrets}
+`),
+    );
+  const jobsOf = (plan: AppPlan) =>
+    Object.values(plan.services).filter(({ name }) => name.startsWith("python-env"));
+
+  test("give their job every secret either one has", () =>
+    withApp(pair("[api_key, token]", "[token, {source: dsn, target: /etc/pip/dsn}]"), async ({ plan }) => {
+      const [job, ...others] = jobsOf(await plan({ artifactBuild: true }));
+      expect(others).toEqual([]);
+      expect(job?.secretFiles?.map(({ name, target }) => [name, target])).toEqual([
+        ["dsn", "/etc/pip/dsn"],
+        ["api_key", "/run/secrets/api_key"],
+        ["token", "/run/secrets/token"],
+      ]);
+    }));
+
+  test("keep their install when only one gains a secret", () =>
+    withApp(pair("[]", "[]"), async ({ plan: before }) => {
+      const storesOf = (plan: AppPlan) =>
+        jobsOf(plan).flatMap(({ mounts }) =>
+          mounts.flatMap((mount) => (mount.type === "volume" ? [mount.store] : [])),
+        );
+      const stores = storesOf(await before({ artifactBuild: true }));
+      expect(stores).not.toEqual([]);
+      await withApp(pair("[]", "[api_key]"), async ({ plan }) => {
+        expect(storesOf(await plan({ artifactBuild: true }))).toEqual(stores);
+      });
+    }));
+
+  test("keep the first service's file when both put one secret at one path", () =>
+    withApp(
+      pair("[{source: api_key, mode: '0400'}]", "[{source: api_key, mode: '0440'}]"),
+      async ({ plan }) => {
+        const [job] = jobsOf(await plan({ artifactBuild: true }));
+        expect(job?.secretFiles).toMatchObject([{ name: "api_key", mode: 0o400 }]);
+      },
+    ));
+
+  test.each([
+    ["different secrets at one path", "{source: dsn, target: api_key}", /same secret/u],
+    ["one secret beneath the other", "{source: dsn, target: api_key/dsn}", /overlap/u],
+  ])("are refused with %s, and told how to separate", (_label, grant, advice) =>
+    withApp(pair("[api_key]", `[token, ${grant}]`), async ({ plan }) => {
+      const error: unknown = await plan({ artifactBuild: true }).then(
+        () => undefined,
+        (failure: unknown) => failure,
+      );
+      expect(error).toMatchObject({
+        _tag: "LandofileValidationError",
+        message: expect.stringMatching(/web and worker share one dependency install/u),
+        remediation: expect.stringMatching(advice),
+        issues: [{ path: ["services", "worker", "secrets", 1] }],
+      });
+      expect(error).toMatchObject({ remediation: expect.stringContaining("/app/.venv") });
+    }),
+  );
+
+  test("name the service whose secret the job's cache would hide", () =>
+    withApp(
+      pair("[api_key]", "[{source: token, target: /var/lib/lando/uv-cache/token}]"),
+      async ({ plan }) => {
+        await expect(plan({ artifactBuild: true })).rejects.toMatchObject({
+          _tag: "LandofileValidationError",
+          issues: [{ path: ["services", "worker", "secrets", 0] }],
+        });
       },
     ));
 });
