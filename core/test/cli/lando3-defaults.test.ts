@@ -185,23 +185,53 @@ const web = (settings: string, rest = "") =>
   service(`services: {web: {type: "node:24"${settings}}}\n${rest}`, "web");
 const RUN = ", command: node server.js";
 test.each([
-  ["a command", RUN, "", 80],
   ["a portless route", "", "proxy: {web: [x.lndo.site]}", 80],
   ["portforward", ", portforward: true", "", 80],
   ["routes that disagree", RUN, 'proxy: {web: [x.lndo.site, "y.lndo.site:3001"]}', 80],
   ["a route to one other port", RUN, 'proxy: {web: ["x.lndo.site:3001"]}', 3001],
-  ["a published port", ', overrides: {ports: ["8080:3001"]}', "", 3001],
+  ["published port 80", ', overrides: {ports: ["8080:80"]}', "", 80],
   [
     "a route to 80 and a published port",
     ', overrides: {ports: ["8080:3001"]}',
     "proxy: {web: [x.lndo.site]}",
     80,
   ],
+  [
+    "a route to one port beside a published debugger",
+    ', overrides: {ports: ["9229:9229"]}',
+    'proxy: {web: ["x.lndo.site:3001"]}',
+    3001,
+  ],
   ["its own port", ", port: 4000", "proxy: {web: [x.lndo.site]}", 4000],
 ])("a service reached by %s listens where Lando 3 reached it", async (_name, settings, proxy, port) => {
   const { port: written, notes } = await web(settings, proxy);
   expect(written).toBe(port);
   expect(notes.filter((note) => note.startsWith("generated: Set port"))).toHaveLength(port === 4000 ? 0 : 1);
+});
+
+test.each([
+  ["overrides: {depends_on: [web]}", 80],
+  ["overrides: {depends_on: {web: {condition: service_started}}}", 80],
+  ["overrides: {environment: {API: 'http://web/api'}}", 80],
+  ["overrides: {environment: {API: 'http://web:80'}}", 80],
+  ["overrides: {environment: {API: 'http://web:3001'}}", undefined],
+  ["overrides: {environment: {API: 'http://webby'}}", undefined],
+])("a service another one uses listens on port 80: %s", async (other, port) => {
+  const { port: written } = await service(
+    `services: {web: {type: "node:24"${RUN}}, app: {type: "php:8.3", ${other}}}`,
+    "web",
+  );
+  expect(written).toBe(port);
+});
+
+test.each([
+  ["nothing", RUN],
+  ["only a published port", `${RUN}, overrides: {ports: ["9229:9229"]}`],
+  ["only Lando 4's own port", `${RUN}, overrides: {ports: ["3000:3000"]}`],
+])("a service that runs a command keeps the app's own port when %s reaches it", async (_name, settings) => {
+  const web24 = await web(settings);
+  expect(web24).not.toHaveProperty("port");
+  expect(web24.notes.filter((note) => note.includes("Set port"))).toEqual([]);
 });
 
 test.each(["python:3.12", "ruby:3.3", "go:1.23", "dotnet:8.0"])("%s listens on port 80 too", async (type) => {
@@ -216,16 +246,17 @@ test("a service that only idles, or already runs on Lando 4's port, needs nothin
   expect(await web(RUN, 'proxy: {web: ["x.lndo.site:3000"]}')).not.toHaveProperty("port");
 });
 
-test("PORT moves a service only when something reached that port, or nothing runs", async () => {
+test("PORT moves a service unless something reached another port", async () => {
   const env = ', overrides: {environment: {PORT: "3001"}}';
-  expect(await web(RUN + env)).toMatchObject({ port: 80 });
+  expect(await web(RUN + env)).toMatchObject({ port: 3001 });
+  expect(await web(RUN + env, "proxy: {web: [x.lndo.site]}")).toMatchObject({ port: 80 });
   expect(await web(RUN + env, 'proxy: {web: ["x.lndo.site:3001"]}')).toMatchObject({ port: 3001 });
   expect(await web(env)).toMatchObject({ port: 3001 });
 });
 
 test("the port is noted once, however many files change the service", async () => {
   const { diagnostics } = await convert({
-    ".lando.yml": `name: app\nservices: {web: {type: "node:24"${RUN}}}\n`,
+    ".lando.yml": `name: app\nservices: {web: {type: "node:24"${RUN}}}\nproxy: {web: [x.lndo.site]}\n`,
     ".lando.local.yml": "services: {web: {overrides: {environment: {A: b}}}}\n",
   });
   expect(diagnostics.filter(({ message }) => message.startsWith("Set port"))).toHaveLength(1);

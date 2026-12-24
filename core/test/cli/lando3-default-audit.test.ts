@@ -64,7 +64,7 @@ const serverRows = (port: number): readonly Row[] => [
     listens,
     "80",
     `http:${port}`,
-    "written: port, when anything reaches the service or it runs a command",
+    "written: port, when a route, portforward, port 80, or another service reaches it",
   ],
   ["command", idles, "none, the container idles", true, "same"],
   WEB_NOT_PUBLISHED,

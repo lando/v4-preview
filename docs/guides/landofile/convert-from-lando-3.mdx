@@ -116,7 +116,7 @@ Conversion also writes down these Lando 3 defaults, under anything your file set
 | `allowOverride` on PHP and Apache services | Apache still reads your `.htaccess` files |
 | `MAIL_HOST` and `MAIL_PORT` on services that send to Mailpit | Apps that read them still find the inbox |
 | `PATH` on PHP and Node.js services your tasks, events, `command`, or build steps run in | Commands your project installs, such as `phpunit` or `gulp`, still run there by name |
-| `port` on Node.js, Python, Ruby, Go, and .NET services | Lando 3 used port 80 when your file named none. See [Service ports](#service-ports) |
+| `port` on Node.js, Python, Ruby, Go, and .NET services | Lando 3 sent traffic to port 80 when your file named none. Written when something reaches the service. See [Service ports](#service-ports) |
 | `cores` on Solr and the memory of Elasticsearch | A core named `lando`, and 1025 MB |
 | `lando php`, and `lando yarn` for `mean` | Tasks the Lando 4 recipe leaves out |
 
@@ -455,9 +455,9 @@ services:
 | `rabbitmq` | `RABBITMQ_NODE_PORT` |
 | `phpmyadmin` | `APACHE_PORT` |
 
-When a Node.js, Python, Ruby, Go, or .NET service sets no port, Lando 3 sent traffic to port 80, and Lando 4 picks another. Conversion writes the port Lando 3 used and says so in a `generated` note. If all the service's routes and published ports name one other port, such as `app.lndo.site:3000`, it writes that one. A service that runs no command and has no route or published port gets no `port:`.
+When a Node.js, Python, Ruby, Go, or .NET service sets no port, Lando 3 sent traffic to port 80, and Lando 4 picks another. If something reaches the service on port 80, conversion writes `port: 80` and says so in a `generated` note. That can be a route, `portforward`, a published port 80, or another service that names it, for example under `depends_on` or in a URL. If all the service's routes name one other port, such as `app.lndo.site:3000`, it writes that one. A service nothing reaches gets no `port:`, so an app that reads `PORT` gets Lando 4's default for the type. Set `port:` if your app needs another.
 
-Lando 3 never read `PORT`. If your app sets `PORT` to a value that no route or published port names, and the service runs a command or something reaches it, conversion keeps the Lando 3 port and removes `PORT`, with a `needs-review` note. Otherwise the value becomes `port:`. If you set both and they disagree, `port:` stays and `PORT` is removed, also with a `needs-review` note.
+Lando 3 never read `PORT`. If your app sets `PORT` to a value that no route or published port names, and something reaches the service elsewhere, conversion keeps the Lando 3 port and removes `PORT`, with a `needs-review` note. Otherwise the value becomes `port:`. If you set both and they disagree, `port:` stays and `PORT` is removed, also with a `needs-review` note.
 
 The note is `needs-review` because this changes behavior. Lando 3 never read these variables, so its server kept the default port while clients in that container used the variable. If the variable only pointed those clients at another server, remove `port:` after converting and configure that connection instead. A `portforward` publishes the service's `port:`, as it did in Lando 3.
 

@@ -37,6 +37,7 @@ import { lowerApi4Service } from "./lower-api4.ts";
 import { lowerCatalogAppMountMasks } from "./lower-catalog-app-mount-masks.ts";
 import { lowerCatalogService } from "./lower-catalog-service.ts";
 import { type EventLoweringInput, defaultEventService, lowerEvents } from "./lower-events.ts";
+import { isUsedByOthers } from "./lower-listen-port.ts";
 import { accountPrimary, legacyPrimaryClaims, lowerPrimary } from "./lower-primary.ts";
 import {
   bindPortlessRouteDefaults,
@@ -377,6 +378,7 @@ export const lowerServiceViews = (
           inheritedService?.routes,
           inherited?.proxy[serviceName],
         ]),
+        isUsedByOthers: isUsedByOthers(legacyName, authored),
         appSlug,
         keyPath: ["services", legacyName],
         fallbackSourceId,

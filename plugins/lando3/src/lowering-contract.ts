@@ -26,6 +26,8 @@ export interface ServiceLoweringContext {
   readonly inheritedNginxFrontend?: string;
   /** The ports this service's routes name. `undefined` is a route that names none. */
   readonly routedPorts?: ReadonlySet<number | undefined>;
+  /** Another service of the file names this one. */
+  readonly isUsedByOthers?: boolean;
   readonly appSlug?: string;
   readonly cursor?: ClaimCursor;
   readonly keyPath: Lando3Path;

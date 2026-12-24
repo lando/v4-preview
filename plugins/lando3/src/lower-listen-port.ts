@@ -43,30 +43,55 @@ const targets = (entries: unknown, port: number): boolean =>
 
 /** Where Lando 3 sent a route, or reached an app server, that named no port. */
 export const LANDO3_DEFAULT_PORT = 80;
-const IDLE_COMMAND = "tail -f /dev/null";
-/** Whether a type that idles by default runs a server here. */
-const runsCommand = (service: V4Wire): boolean =>
-  [service.command, mapping(service.overrides).command].some(
-    (command) =>
-      command !== undefined && command !== null && [command].flat().join(" && ").trim() !== IDLE_COMMAND,
-  );
-
 /**
- * Where Lando 3 reached a service that names no port, for the types it sent to one by default. Every route and
- * published port naming one other port shows that the app listens there instead.
+ * Where Lando 3 reached a service that names no port, for the types it sent to one by default. Routes and
+ * `portforward` went to port 80 unless a route named another. A published port only repeats what the author
+ * opened, a debugger's for example, so alone it counts when it is one a server uses by default.
  */
 export const lando3ReachedPort = (
   service: V4Wire,
-  routed: ReadonlySet<number | undefined>,
+  {
+    routed,
+    catalogPort,
+    isUsedByOthers = false,
+  }: {
+    readonly routed: ReadonlySet<number | undefined>;
+    readonly catalogPort?: number | undefined;
+    readonly isUsedByOthers?: boolean;
+  },
 ): { readonly port: number; readonly isUsed: boolean } => {
-  const published = targetRanges(mapping(service.overrides).ports);
   const isForwarded = service.portforward !== undefined && service.portforward !== false;
-  const named = new Set([...routed, ...published.flat(), ...(isForwarded ? [undefined] : [])]);
+  const named = new Set([...routed, ...(isForwarded ? [undefined] : [])]);
   const [only] = named;
-  return {
-    port: named.size === 1 && only !== undefined ? only : LANDO3_DEFAULT_PORT,
-    isUsed: named.size > 0 || runsCommand(service),
-  };
+  if (named.size === 1 && only !== undefined) return { port: only, isUsed: true };
+  const publishes = (port: number) => targets(mapping(service.overrides).ports, port);
+  if (
+    named.size > 0 ||
+    publishes(LANDO3_DEFAULT_PORT) ||
+    catalogPort === undefined ||
+    !publishes(catalogPort)
+  )
+    return {
+      port: LANDO3_DEFAULT_PORT,
+      isUsed: named.size > 0 || isUsedByOthers || publishes(LANDO3_DEFAULT_PORT),
+    };
+  return { port: catalogPort, isUsed: true };
+};
+
+const escaped = (name: string): string => name.replace(/[$()*+.?[\\\]^{|}]/gu, "\\$&");
+
+/** Whether another service names this one, or a URL to it that says no port but 80. */
+export const isUsedByOthers = (name: string, services: V4Wire): boolean => {
+  const url = new RegExp(`//${escaped(name)}(?::80)?(?![\\w.:-])`, "u");
+  const names = (value: unknown): boolean =>
+    typeof value === "string"
+      ? value === name || url.test(value)
+      : Array.isArray(value)
+        ? value.some(names)
+        : Object.entries(mapping(value)).some(([key, child]) => key === name || names(child));
+  return Object.entries(services).some(
+    ([other, service]) => other !== name && names({ ...mapping(service), type: undefined }),
+  );
 };
 
 /** What the note about a port the files left out says. */
@@ -74,7 +99,7 @@ export const keptPort = (service: string, port: number, variable = "PORT") => ({
   message:
     port === LANDO3_DEFAULT_PORT
       ? `Set port ${port} on ${service}, which Lando 3 used when a file named none.`
-      : `Set port ${port} on ${service}, the only port its routes and published ports name.`,
+      : `Set port ${port} on ${service}, the only port its routes name.`,
   remediation: `Lando 4 also passes the port to the app as ${variable}. If the app listens elsewhere, change services.${service}.port.`,
 });
 

@@ -243,7 +243,9 @@ const recipeDefaults = (
   const note = (text: { readonly message: string; readonly remediation: string }) =>
     diagnostics.push(recipeSetting({ kind: "generated", ...text, occurrence }));
   if (!has(merged, "services", "appserver", "port") && !setsPort(merged)) {
-    const { port } = lando3ReachedPort(mapping(appserver), routedPorts(mapping(app.proxy).appserver, []));
+    const { port } = lando3ReachedPort(mapping(appserver), {
+      routed: routedPorts(mapping(app.proxy).appserver, []),
+    });
     add(["services", "appserver", "port"], port);
     note(keptPort("api", port));
   }

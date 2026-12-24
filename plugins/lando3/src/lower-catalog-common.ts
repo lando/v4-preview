@@ -114,7 +114,13 @@ export const lowerCatalogCommon = (
 
   const entry = Object.hasOwn(CATALOG, resolution.id) ? CATALOG[resolution.id] : undefined;
   const reached =
-    entry?.isServer === true ? lando3ReachedPort(service, ctx.routedPorts ?? new Set()) : undefined;
+    entry?.isServer === true
+      ? lando3ReachedPort(service, {
+          routed: ctx.routedPorts ?? new Set(),
+          catalogPort: facts?.listener?.port,
+          isUsedByOthers: ctx.isUsedByOthers === true,
+        })
+      : undefined;
   const listenPort = resolveListenPort(service, facts, { ctx, reached });
   // An established file already holds the port, or leaves it to the service type.
   const defaultPort =
