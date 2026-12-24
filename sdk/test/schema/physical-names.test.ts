@@ -81,7 +81,7 @@ test("a scratch app and a user app named like its id get disjoint physical names
   ]);
   const syncVolume = (kind: "user" | "scratch") =>
     plannedFileSyncSessions({
-      name: slug,
+      slug,
       kind,
       services: {
         web: {

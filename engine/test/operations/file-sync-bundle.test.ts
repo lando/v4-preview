@@ -39,7 +39,7 @@ test("scratch sessions verify against their own s-- namespace", () => {
           target: {
             ...first.session.target,
             name: fileSyncVolumeName(
-              { name: acceleratedPlan.name, kind: "scratch" },
+              { slug: acceleratedPlan.slug, kind: "scratch" },
               first.session.service,
               first.session.mountKey,
             ),

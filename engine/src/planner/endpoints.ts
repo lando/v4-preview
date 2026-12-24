@@ -98,7 +98,6 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
   readonly appSlug: string;
   readonly nativeSlug?: string;
   readonly dataSlug?: string;
-  readonly appName: string;
   readonly appKind?: "user" | "global" | "scratch";
   readonly routerEnabled: boolean;
   readonly configs?: LandofileShape["configs"];
@@ -538,7 +537,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
           appId: input.appId,
           appKind: input.appKind,
           appRoot: input.appRoot,
-          appName: input.appName,
+          appSlug: input.appSlug,
           serviceName: name,
           servicePlan: routedServicePlan,
           engineId: engine.id,

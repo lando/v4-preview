@@ -1636,7 +1636,7 @@ describe("pre-apply accelerated mount preparation", () => {
               ? {
                   ...entry.session.target,
                   name: fileSyncVolumeName(
-                    { name: "other-app" },
+                    { slug: "other-app" },
                     String(entry.session.service),
                     entry.session.mountKey,
                   ),

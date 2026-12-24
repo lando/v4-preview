@@ -1635,6 +1635,31 @@ describe("AppPlannerLayer.layer", () => {
     });
   });
 
+  test.each(["s--scratch-shop-a1b2c3", "S--scratch-shop-a1b2c3"])(
+    "a user app named %s keeps its sync volume apart from the scratch app of that id",
+    async (name) => {
+      await withTempCwd(async () => {
+        const id = "scratch-shop-a1b2c3";
+        const appPlan = await plan(
+          Schema.decodeUnknownSync(LandofileShape)({
+            name,
+            runtime: 4,
+            services: { web: { type: "lando", image: "node:22" } },
+          }),
+          slowBindMountCapabilities,
+        );
+        expect(appPlan.name).toBe(name);
+        expect(appPlan.fileSync.map(({ session }) => session.target)).toEqual([
+          expect.objectContaining({ _tag: "volume", name: `s-${id}-web-app-mount` }),
+        ]);
+        expect(fileSyncVolumeName({ slug: id, kind: "scratch" }, "web", "app-mount")).toBe(
+          `s--${id}-web-app-mount`,
+        );
+        expect(Result.isSuccess(normalizeFileSyncBundle(appPlan))).toBe(true);
+      });
+    },
+  );
+
   test("a build.prepare job on an accelerated app mount shares the service's own sync session", async () => {
     await withTempCwd(async () => {
       // Given
@@ -1661,7 +1686,7 @@ describe("AppPlannerLayer.layer", () => {
       ]);
       expect(
         plannedFileSyncSessions(appPlan)?.map(({ service, volumeName }) => [service, volumeName]),
-      ).toEqual([["web", fileSyncVolumeName({ name: "prepare-steps" }, "web", "app-mount")]]);
+      ).toEqual([["web", fileSyncVolumeName({ slug: "prepare-steps" }, "web", "app-mount")]]);
       expect(Result.isSuccess(normalizeFileSyncBundle(appPlan))).toBe(true);
       const info = projectFileSyncPolicy(appPlan);
       const [webInfo, jobInfo] = info.services;

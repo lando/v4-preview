@@ -467,7 +467,6 @@ function* assemblePlan(
     appKind: input.kind ?? "user",
     routerEnabled,
     appSlug,
-    appName,
     dataSlug: nativeDataSlug,
     nativeSlug,
     defaultDomain,

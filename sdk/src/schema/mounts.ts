@@ -288,14 +288,17 @@ export const bindSyncIgnores = (service: MountListOwner, bind: BindMountPlan): r
   return [...ignores];
 };
 
-/** What names an app's sync volumes: a plan, whose kind never comes from a session it carries. */
-type FileSyncVolumeApp = { readonly name: string } & LandoAppKindEvidence;
+/**
+ * What names an app's sync volumes: a plan, whose kind never comes from a session it carries. Only
+ * the canonical `slug` keeps a user app out of the scratch namespace; an authored name can spell it.
+ */
+type FileSyncVolumeApp = { readonly slug: string } & LandoAppKindEvidence;
 
 const volumeNameSegment = (value: string): string => value.replace(/[^a-zA-Z0-9_.-]/gu, "-");
 
 /** The start every sync volume name of this app shares, and no other app's kind can produce. */
 export const fileSyncVolumePrefix = (app: FileSyncVolumeApp): string =>
-  volumeNameSegment(`${landoNativeAppSlug({ slug: app.name, kind: app.kind, extensions: app.extensions })}-`);
+  volumeNameSegment(`${landoNativeAppSlug({ slug: app.slug, kind: app.kind, extensions: app.extensions })}-`);
 
 /**
  * The one name of a sync volume. The planner, the service container's mount, storage reports, and
@@ -327,7 +330,7 @@ export interface PlannedFileSyncSession {
  * `undefined`.
  */
 export const plannedFileSyncSessions = (plan: {
-  readonly name: string;
+  readonly slug: string;
   readonly kind?: LandoAppKind | undefined;
   readonly extensions?: Readonly<Record<string, unknown>> | undefined;
   readonly services: Readonly<Record<string, MountListOwner>>;
@@ -368,7 +371,7 @@ export const plannedFileSyncSessions = (plan: {
 export type FileSyncCoverageEntry = Pick<FileSyncPlan, "session">;
 
 /** Plan shape required to verify accelerated session coverage. */
-export type FileSyncCoveragePlan = Pick<AppPlan, "id" | "name" | "root" | "extensions"> & {
+export type FileSyncCoveragePlan = Pick<AppPlan, "id" | "slug" | "root" | "extensions"> & {
   readonly kind?: LandoAppKind | undefined;
   readonly services: Readonly<Record<string, MountListOwner>>;
   readonly fileSync: ReadonlyArray<FileSyncCoverageEntry>;

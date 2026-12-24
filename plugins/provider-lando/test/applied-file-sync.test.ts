@@ -44,7 +44,7 @@ const acceleratedPlan = (root: AbsolutePath, sessionRoot: AbsolutePath) => {
     source: sessionRoot,
     target: {
       _tag: "volume",
-      name: fileSyncVolumeName({ name: "applied-sync" }, web.name, "app-mount"),
+      name: fileSyncVolumeName({ slug: "applied-sync" }, web.name, "app-mount"),
       path: PortablePath.make("/app"),
     },
     mode: "two-way-safe",
