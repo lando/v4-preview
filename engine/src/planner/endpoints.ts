@@ -22,6 +22,7 @@ import {
   type RoutePlan,
   type ServicePlan,
   type StorageScope,
+  bindSyncIgnores,
   clonedServiceParent,
   defaultRouteHostname,
   parseContainerDestination,
@@ -275,7 +276,11 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       ordinaryReason: input.ordinaryFileSyncReason,
     });
     let gitDirectories: GitHostCheck["directories"] = null;
-    if (!accelerate && appMount !== undefined) {
+    // Sync leaves `.git` out unless the author includes it; without it the container has no gitfile to follow.
+    if (
+      appMount !== undefined &&
+      (!accelerate || !bindSyncIgnores(planWithProjectUser, appMount).includes(".git"))
+    ) {
       const gitPath = `${appMount.source}/.git`;
       gitDirectories = yield* readGitDirectories(gitPath, appMount.target, input.fileSystem);
       gitHostChecks.push({ path: gitPath, target: appMount.target, directories: gitDirectories });

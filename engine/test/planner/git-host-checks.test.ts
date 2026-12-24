@@ -3,13 +3,22 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FileIoError, FilePermissionError } from "@lando/sdk/errors";
-import { AbsolutePath, AppId, PortablePath, ProviderId } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  AppId,
+  PortablePath,
+  ProviderId,
+  hasStructuralFileSyncCoverage,
+  serviceAppMount,
+} from "@lando/sdk/schema";
 import { FileSystem } from "@lando/sdk/services";
-import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { readCachedAppPlan, writeCachedAppPlan } from "../../src/cache/app-plan.ts";
 import * as Cache from "../../src/cache/service.ts";
+import { collectFileSyncEntries } from "../../src/planner/file-sync.ts";
 import { readGitDirectories, worktreeGitMounts } from "../../src/planner/git-host-checks.ts";
+import { realizeServiceMounts } from "../../src/planner/mounts.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 
 test.each(["stat", "gitfile", "commondir"] as const)("ignores filesystem failures at %s", async (failure) => {
@@ -77,6 +86,15 @@ const directories = {
   commonDir: "/repo.git",
   containerGitDir: "/repo.git/worktrees/app",
   containerCommonDir: "/repo.git",
+  gitFileContent: null,
+};
+
+const translated = {
+  gitDir: "C:\\Users\\u\\repo\\.git\\worktrees\\app",
+  commonDir: "C:\\Users\\u\\repo\\.git",
+  containerGitDir: "/mnt/c/Users/u/repo/.git/worktrees/app",
+  containerCommonDir: "/mnt/c/Users/u/repo/.git",
+  gitFileContent: "gitdir: /mnt/c/Users/u/repo/.git/worktrees/app\n",
 };
 
 test.each(["identical bind", "read-only volume", "storage"] as const)(
@@ -144,7 +162,7 @@ test("does not add Git metadata binds behind an effective .git overlay", () => {
     ],
   });
   // When metadata mounts are derived.
-  const additions = worktreeGitMounts(target, directories);
+  const additions = worktreeGitMounts(target, translated);
   // Then authored overlay isolation wins over automatic Git support.
   expect(additions).toEqual([]);
 });
@@ -167,6 +185,7 @@ test("invalidates cached Git metadata paths when commondir changes", async () =>
       commonDir: join(root, "common-a"),
       containerGitDir: "/app/metadata",
       containerCommonDir: "/app/common-a",
+      gitFileContent: null,
     });
     const plan = makeExecutableAppPlanFixture({
       id: AppId.make("git-cache"),
@@ -193,4 +212,95 @@ test("invalidates cached Git metadata paths when commondir changes", async () =>
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+/** A Windows worktree's metadata, read on any host: every path exists and only the two metadata files have text. */
+const readWindowsWorktree = async (gitFile: string, commonDir = "../..\n") => {
+  const fs = await Effect.runPromise(Effect.provide(FileSystem, BunFileSystem.layer));
+  return Effect.runPromise(
+    readGitDirectories("C:\\Users\\u\\app/.git", "/app", {
+      ...fs,
+      stat: () => Effect.succeed({ size: 20, mtimeMs: 0, isFile: true, isDirectory: false }),
+      readText: (path) => Effect.succeed(path.endsWith("commondir") ? commonDir : gitFile),
+    }),
+  );
+};
+
+// The two spellings Git for Windows writes: by default, and with `--relative-paths`.
+test.each([
+  {
+    gitFile: "gitdir: C:/Users/u/repo/.git/worktrees/app\n",
+    container: "/mnt/c/Users/u/repo/.git",
+    gitFileContent: "gitdir: /mnt/c/Users/u/repo/.git/worktrees/app\n",
+  },
+  { gitFile: "gitdir: ../repo/.git/worktrees/app\n", container: "/repo/.git", gitFileContent: null },
+])("resolves the Windows gitfile $gitFile", async ({ gitFile, container, gitFileContent }) => {
+  expect(await readWindowsWorktree(gitFile)).toEqual({
+    gitDir: "C:\\Users\\u\\repo\\.git\\worktrees\\app",
+    commonDir: "C:\\Users\\u\\repo\\.git",
+    containerGitDir: `${container}/worktrees/app`,
+    containerCommonDir: container,
+    gitFileContent,
+  });
+});
+
+test.each([
+  ["backslashes", "gitdir: C:\\Users\\u\\repo\\.git\\worktrees\\app\n", "../..\n"],
+  ["a UNC share", "gitdir: //server/share/repo/.git/worktrees/app\n", "../..\n"],
+  ["a path without a drive", "gitdir: /mnt/c/Users/u/repo/.git/worktrees/app\n", "../..\n"],
+  ["a drive-relative path", "gitdir: C:repo/.git/worktrees/app\n", "../..\n"],
+  ["a drive root", "gitdir: C:/\n", "."],
+  ["an absolute commondir", "gitdir: C:/Users/u/repo/.git/worktrees/app\n", "C:/Users/u/repo/.git\n"],
+])("mounts nothing for Windows metadata naming %s", async (_case, gitFile, commonDir) => {
+  expect(await readWindowsWorktree(gitFile, commonDir)).toBeNull();
+});
+
+test("shadows a gitfile container git cannot follow with a read-only file", () => {
+  expect(worktreeGitMounts(service, translated)).toEqual([
+    {
+      type: "bind",
+      origin: "derived",
+      source: "C:\\Users\\u\\repo\\.git",
+      target: PortablePath.make("/mnt/c/Users/u/repo/.git"),
+      readOnly: false,
+      createHostPath: false,
+      realization: "passthrough",
+    },
+    {
+      type: "inline",
+      origin: "derived",
+      target: PortablePath.make("/app/.git"),
+      content: "gitdir: /mnt/c/Users/u/repo/.git/worktrees/app\n",
+      mode: 0o444,
+      readOnly: true,
+    },
+  ]);
+});
+
+test("sync leaves a gitfile to the copy mounted over it, and every verifier agrees", () => {
+  // Given a synchronized Windows worktree whose author included .git.
+  const app = serviceAppMount(service);
+  if (app === undefined) throw new Error("Expected an app mount");
+  const bind = { ...app, realization: "accelerated" as const, mountKey: "app-mount", includes: [".git"] };
+  const synced = makeServicePlanFixture({ ...service, mounts: [bind] });
+  const web = realizeServiceMounts(
+    makeServicePlanFixture({
+      ...synced,
+      mounts: [...synced.mounts, ...worktreeGitMounts(synced, translated)],
+    }),
+    { ...TestRuntimeProvider.capabilities, bindMountPerformance: "slow" },
+  );
+  // When its sync sessions are planned.
+  const plan = { id: AppId.make("sync"), slug: "sync", root: AbsolutePath.make("/app"), extensions: {} };
+  const fileSync = collectFileSyncEntries({
+    appId: plan.id,
+    appRoot: plan.root,
+    appSlug: plan.slug,
+    serviceName: String(web.name),
+    servicePlan: web,
+    engineId: "mutagen",
+  });
+  // Then only the app mount syncs, without the file Lando replaces, and exact verification accepts it.
+  expect(fileSync.map(({ session }) => session.excludes)).toEqual([[".git"]]);
+  expect(hasStructuralFileSyncCoverage({ ...plan, services: { [web.name]: web }, fileSync })).toBe(true);
 });
