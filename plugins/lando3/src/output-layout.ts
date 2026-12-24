@@ -44,9 +44,40 @@ const movedPath = (
   return { target: path, depth: 0 };
 };
 
-const lengthAt = (root: unknown, path: Lando3Path): number | undefined => {
-  const value = valueAt(root, path);
-  return Array.isArray(value) ? value.length : undefined;
+interface RewrittenItem {
+  /** Where in the output to look for the item. */
+  readonly scope: Lando3Path;
+  /** The texts that identify it, best first. */
+  readonly texts: readonly string[];
+  /** Set when the item stays in its own list: how many keys of the found path name it. */
+  readonly length?: number;
+}
+
+/** The host of a route, the command of a `service: command` step, or the item itself. */
+const itemText = (section: string | number | undefined, value: unknown): unknown => {
+  if (!isPlainRecord(value)) return value;
+  if (section === "proxy") return value.hostname;
+  const values = Object.values(value);
+  return values.length === 1 && (section === "events" || section === "tooling") ? values[0] : undefined;
+};
+
+/** How to find a list item that conversion rewrote. */
+const rewrittenItem = (path: Lando3Path, moved: Lando3Path, value: unknown): RewrittenItem | undefined => {
+  const text = itemText(path[0], value);
+  if (typeof text !== "string") return undefined;
+  switch (path[0]) {
+    case "proxy":
+      return { scope: path.slice(0, 2), texts: [text.replace(/[:/].*$/su, "")], length: 3 };
+    case "excludes":
+      return { scope: moved.slice(0, 3), texts: [text, text.replace(/^!?\/?/u, "")] };
+    case "events":
+      return { scope: path.slice(0, 2), texts: [text], length: 3 };
+    case "services":
+    case "tooling":
+      return { scope: path.slice(0, 2), texts: [text] };
+    default:
+      return undefined;
+  }
 };
 
 /** One object per distinct path, so comparing paths never joins their keys. */
@@ -149,6 +180,13 @@ export const withSourceLayouts = (
       for (let path = paths.pop(); path; path = paths.pop()) if (claim(path)) return path;
       return undefined;
     };
+    const claimRewritten = (item: RewrittenItem | undefined): Lando3Path | undefined => {
+      for (const text of item?.texts ?? []) {
+        const found = item && claimText(item.scope, text);
+        if (found) return found.slice(0, item.length);
+      }
+      return undefined;
+    };
     const services = valueAt(output.fragment, ["services"]);
     const mountedService = isPlainRecord(services)
       ? Object.keys(services).find((name) => valueAt(services, [name, "appMount"]) !== undefined)
@@ -176,7 +214,8 @@ export const withSourceLayouts = (
       );
       // A setting comes directly before everything inside it, so what holds for it is decided once.
       let droppedPath: Lando3Path | undefined;
-      let isSameItem = false;
+      let itemPath: Lando3Path | undefined;
+      let staysInList = false;
       for (const entry of legacyLandofileLayout(content, source)) {
         const { path } = entry;
         if (droppedPath?.every((key, index) => key === path[index])) continue;
@@ -184,34 +223,27 @@ export const withSourceLayouts = (
           droppedPath = path;
           continue;
         }
-        const { target, depth } = movedPath(path, mountedService);
-        const value = valueAt(source.value, path);
+        const { target: moved, depth } = movedPath(path, mountedService);
         const item = path.findIndex((key) => typeof key === "number");
-        const isItem = item === path.length - 1 && item >= 0;
-        const placed = valueAt(output.fragment, target);
-        // An index only means the same item when the item is unchanged or every item was rewritten in place.
-        if (isItem)
-          isSameItem =
-            JSON.stringify(value) === JSON.stringify(placed) ||
-            lengthAt(source.value, path.slice(0, -1)) === lengthAt(output.fragment, target.slice(0, -1));
-        if (placed !== undefined && (item < 0 || isSameItem) && (!isItem || claim(target))) {
-          // The setting that moved has new neighbors, so only what is inside it keeps its order and spacing.
-          const isMoved = depth > 0 && path.length === depth;
-          add({ ...(isMoved ? withoutBlankLines(entry) : entry), path: target }, !isMoved);
-          continue;
+        if (item >= 0 && item === path.length - 1) {
+          // An index only means the same item when the item is unchanged: conversion can merge lists.
+          const value = valueAt(source.value, path);
+          const isSame =
+            JSON.stringify(value) === JSON.stringify(valueAt(output.fragment, moved)) && claim(moved);
+          const rewritten = isSame ? undefined : rewrittenItem(path, moved, value);
+          itemPath = isSame ? moved : claimRewritten(rewritten);
+          staysInList = isSame || rewritten?.length !== undefined;
         }
-        const scope = path.slice(0, 2);
-        const match =
-          isItem && typeof value === "string" && (scope[0] === "services" || scope[0] === "tooling")
-            ? claimText(scope, value)
-            : undefined;
-        if (match) {
-          add({ ...withoutBlankLines(entry), path: match }, false);
+        const target = item < 0 ? moved : itemPath && [...itemPath, ...path.slice(item + 1)];
+        if (target && valueAt(output.fragment, target) !== undefined) {
+          // A setting that moved has new neighbors, so only what is inside it keeps its order and spacing.
+          const keepsPlace = item < 0 ? depth === 0 || path.length !== depth : staysInList;
+          add({ ...(keepsPlace ? entry : withoutBlankLines(entry)), path: target }, keepsPlace);
           continue;
         }
         const { above = [], inline, below = [] } = withoutBlankLines(entry);
         const leading = inline === undefined ? above : [...above, inline];
-        let ancestor = target.slice(0, item < 0 ? -1 : item - path.length);
+        let ancestor = target?.slice(0, -1) ?? moved.slice(0, item);
         while (ancestor.length > 0 && valueAt(output.fragment, ancestor) === undefined)
           ancestor = ancestor.slice(0, -1);
         if (leading.length > 0) add({ path: ancestor, above: leading }, false);

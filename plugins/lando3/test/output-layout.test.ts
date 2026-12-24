@@ -95,6 +95,12 @@ proxy:
 services:
   web:
     type: php:8.3
+events:
+  post-start:
+    # once
+    - web: composer install
+
+    - web: ./warm.sh # slow
 tooling:
   deploy:
     service: web
@@ -110,16 +116,42 @@ tooling:
     },
     "canonical",
   );
-  expect(comments).toEqual([
-    ["services.web.appMount.excludes", { above: ["# not in the container"] }],
-    ["tooling.deploy.flags", { above: ["# asked every time"] }],
-    ["services.web.appMount.excludes.0", { above: ["# huge"] }],
-    ["services.web.appMount.excludes.1", { inline: "# built here" }],
-    ["proxy.web.0", { above: ["# public"] }],
-    ["proxy.web.1", { inline: "# staff" }],
-    ["tooling.deploy.flags.target", { above: ["# where to", "# shown in help"] }],
-    ["tooling.deploy.flags.target.alias", { above: ["# short form"] }],
-  ]);
+  expect(Object.fromEntries(comments)).toEqual({
+    "services.web.appMount.excludes": { above: ["# not in the container"] },
+    "services.web.appMount.excludes.0": { above: ["# huge"] },
+    "services.web.appMount.excludes.1": { inline: "# built here" },
+    "proxy.web.0": { above: ["# public"] },
+    "proxy.web.1": { inline: "# staff" },
+    "events.post-start.0": { above: ["# once"] },
+    "events.post-start.1": { above: [""], inline: "# slow" },
+    "tooling.deploy.flags": { above: ["# asked every time"] },
+    "tooling.deploy.flags.target": { above: ["# where to", "# shown in help"] },
+    "tooling.deploy.flags.target.alias": { above: ["# short form"] },
+  });
+});
+
+test("a comment stays on its item when a lower layer moves the item down the list", async () => {
+  const { fragment, comments } = await layoutOf(
+    {
+      ".lando.dist.yml": "name: shop\nexcludes: [a]\nservices:\n  web:\n    type: php:8.3\n",
+      ".lando.yml": `excludes:
+  - b # ours
+  - a # theirs
+proxy:
+  web:
+    - hostname: shop.lndo.site # public
+      port: 80 # plain
+`,
+    },
+    "canonical",
+  );
+  expect(fragment).toMatchObject({ services: { web: { appMount: { excludes: ["a", "b"] } } } });
+  expect(Object.fromEntries(comments)).toEqual({
+    "services.web.appMount.excludes.0": { inline: "# theirs" },
+    "services.web.appMount.excludes.1": { inline: "# ours" },
+    "proxy.web.0": { above: ["# plain"] },
+    "proxy.web.0.hostname": { inline: "# public" },
+  });
 });
 
 test("comments from the recipe file join the dist output", async () => {

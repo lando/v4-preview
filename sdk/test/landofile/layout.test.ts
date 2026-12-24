@@ -148,6 +148,9 @@ services:
       # secure
       '443'
     ] # published
+    volumes: [
+      # - ./all-commented-out
+    ]
     script: >+ # folded
       kept
 
@@ -177,6 +180,7 @@ excludes: [a, b] # both
     "services.cache.ports inline: # published",
     "services.cache.ports.0 inline: # web",
     "services.cache.ports.1 above: # secure",
+    "services.cache.volumes below: # - ./all-commented-out",
     "services.cache.script inline: # folded",
     "excludes above: # last",
     "excludes inline: # both",

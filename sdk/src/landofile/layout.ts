@@ -125,6 +125,13 @@ const extractLayout = ({ text, entries: sourceEntries, opaque }: View): Landofil
       else owner.notes.inline = note;
       continue;
     }
+    // `ports: [` with nothing but comments up to its `]`.
+    const isInsideEmpty = previous && previous.end > end && (!next || next.start >= previous.end);
+    if (isInsideEmpty && !previous.isMerge) {
+      append(previous.notes.below, [...pending, note]);
+      pending = [];
+      continue;
+    }
     const indent = line.search(/\S/u);
     const dedents = !next || (previous && next.column < previous.column && indent > next.column);
     if (previous && dedents && !pending.some((held) => held !== "")) {
@@ -162,7 +169,7 @@ export const legacyLandofileLayout = (text: string, document: LegacyDocument): L
   const walk = (node: LegacyNode, path: Path, isMerge: boolean): void => {
     const start = node.span.start.offset;
     const end = node.span.end.offset;
-    if (node.kind === "mapping" && node.entries.length > 0) {
+    if (node.kind === "mapping") {
       for (const { key, projectedKey, value, span } of node.entries) {
         const child = [...path, projectedKey ?? "<<"];
         const isMerged = isMerge || projectedKey === undefined;
@@ -170,7 +177,7 @@ export const legacyLandofileLayout = (text: string, document: LegacyDocument): L
         opaque.push({ start: key.span.start.offset, end: key.span.end.offset });
         walk(value, child, isMerged);
       }
-    } else if (node.kind === "sequence" && node.items.length > 0) {
+    } else if (node.kind === "sequence") {
       for (const [index, item] of node.items.entries()) {
         const child = [...path, index];
         const itemStart = node.markers[index] ?? item.span.start.offset;
