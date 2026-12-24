@@ -308,7 +308,7 @@ test("lint accepts a service-contributed task bracket and rejects an internal in
     expect(accepted.valid).toBe(true);
     expect(accepted.violations.every(({ rule }) => rule === "landofile.host-access")).toBe(true);
     expect(accepted.violations).toContainEqual(
-      expect.objectContaining({ rule: "landofile.host-access", path: ["events", "pre-inspect", 0, "cmd"] }),
+      expect.objectContaining({ rule: "landofile.host-access", path: ["events", "pre-inspect", 0] }),
     );
     expect(rejected.valid).toBe(false);
     expect(rejected.violations.filter(({ rule }) => rule !== "landofile.host-access")).toEqual([

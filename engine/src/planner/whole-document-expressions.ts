@@ -59,7 +59,9 @@ export const materializeWholeDocument = Effect.fnUntraced(function* (input: {
     context,
   });
   const document = yield* Schema.decodeUnknownEffect(Schema.toType(LandofileShape))(scoped.document).pipe(
-    mapFailures((cause) => compiledValueError(cause, { filePath: landofilePath, pendingSites })),
+    mapFailures((cause) =>
+      compiledValueError(cause, { filePath: landofilePath, value: scoped.document, pendingSites }),
+    ),
   );
   return { document, pendingSites: scoped.pendingSites };
 });

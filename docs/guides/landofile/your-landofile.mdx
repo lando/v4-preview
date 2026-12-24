@@ -289,7 +289,7 @@ Inspect the merged config without starting containers:
 lando app:config --format=json
 ```
 
-`services.web.routes` is now `[]`, not the inherited object route. `tooling.test.cmds` contains only `echo local-only`; neither base step remains. Event step lists replace the same way. To add a route rather than clear the list, set a distinct path such as `{hostname: web.example.test, pathPrefix: /api}`; the inherited root route stays, even if it was a shorthand string.
+`services.web.routes` is now `[]`, not the inherited object route. `tooling.test.cmds` contains only `echo local-only`; neither base step remains. Event step lists replace the same way. To add a route rather than clear the list, set a distinct path, such as `hostname: web.example.test` with `pathPrefix: /api`; the inherited root route stays, even if it was a shorthand string.
 
 ## Switch images with a variant
 

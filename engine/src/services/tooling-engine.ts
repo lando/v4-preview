@@ -21,7 +21,7 @@ import { withAgentContextEnv } from "../config/agent-env.ts";
 import { withTerminalEnv } from "../config/terminal-env.ts";
 import { execExitUnobserved } from "../operations/exec-stream-drain.ts";
 import { resolveContainerCwd } from "../subsystems/host-proxy/cwd-remap.ts";
-import { availableServiceList, unknownServiceError } from "../tooling/service-target.ts";
+import { serviceNames, unknownServiceError } from "../tooling/service-target.ts";
 import { publishCommandWarnings } from "./command-warnings.ts";
 import { HostExecutionDefaults, resolveScopedInvocationCwd } from "./host-execution-context.ts";
 
@@ -33,7 +33,7 @@ export const noCommandsError = (tool: string): ToolingExecError =>
   });
 
 const noPrimaryServiceError = (tool: string, services: AppPlanBase["services"]) => {
-  const available = availableServiceList(services);
+  const available = serviceNames(services).join(", ");
   return new ToolingExecError({
     message: `Tooling task ${tool} did not declare service: and the app has no primary service. Set service: on the task or mark one of the available services as primary${available.length === 0 ? "." : `: ${available}.`}`,
     tool,

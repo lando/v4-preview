@@ -346,14 +346,32 @@ export const COMMAND_WARNING_CODES = {
   },
   LANDO_EVENT_STEP_SKIPPED: {
     summary:
-      "A project event step that runs before Lando stops, restarts, rebuilds, or destroys the app was skipped because its service was not running, or an ephemeral post-stop step was skipped because destroy had already removed its service.",
-    remediation: "Start the service before the command when the step must run, or run the step on the host.",
+      "A project event step that runs before Lando stops, restarts, rebuilds, or destroys the app was skipped because its service was not running, the app has no such service, or its `service` expression could not be resolved, or an ephemeral post-stop step was skipped because destroy had already removed its service.",
+    remediation:
+      "Start the service before the command when the step must run, change `service` to one the app has, or run the step on the host.",
     context: {
       app: "App identifier.",
       event: "Lifecycle event name.",
       index: "Zero-based step index in the Landofile event.",
-      service: "Service the step targets.",
-      status: "Observed service state, such as absent or exited.",
+      service:
+        "Service the step targets. When Lando can't tell which: the unresolved expression for `unresolved-service`, and empty for `removed`.",
+      status:
+        "Observed service state, such as absent or exited; `unknown-service` when the app has no such service; `unresolved-service` when Lando can't tell which service the step runs in.",
+    },
+    owner: "@lando/engine",
+  },
+  LANDO_EVENT_TARGET_INVALID: {
+    summary:
+      "A project event step names a service, task, or command the app does not have, or a task that is disabled or needs approval, so the step will fail when its event runs.",
+    remediation:
+      "Change the step as the warning says. Run `lando app:config:lint` to see each finding with its file and line.",
+    context: {
+      path: "Landofile that declares the step.",
+      event: "Event name.",
+      index: "Zero-based step index in the Landofile event.",
+      target: "Service, task, or command the step names.",
+      reason:
+        "Why the step will fail: unknown-service, unknown-task, unknown-command, disabled-task, refused-command, or needs-yes.",
     },
     owner: "@lando/engine",
   },
@@ -707,6 +725,22 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_ROUTE_WILDCARD_TIE: {
+    summary:
+      "Two wildcard routes of an app match some of the same hosts but send them to different backends or through different filters, so which one answers is undefined.",
+    remediation:
+      "Change a hostname so the two routes stop overlapping, or give one route a longer path prefix.",
+    context: {
+      app: "App identifier.",
+      service: "Service the first route belongs to.",
+      hostname: "Hostname pattern of the first route.",
+      otherService: "Service the other route belongs to.",
+      otherHostname: "Hostname pattern of the other route.",
+      scheme: "Scheme both routes serve: http, https, or both.",
+      pathPrefix: "Path prefix both routes match.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_RUN_OUTPUT_TRUNCATED: {
     summary:
       "Run output passed the 1 MiB or 1,024-write buffer limit while a prompt waited for an answer; Lando dropped the rest of this run's output.",
@@ -863,6 +897,13 @@ export const COMMAND_WARNING_CODES = {
       reason:
         "Why the task loses the spelling: built-in-command-id, built-in-alias, built-in-command-name, reserved-token, namespace-head, plugin-command-id, or custom-alias.",
     },
+    owner: "@lando/engine",
+  },
+  LANDO_TRUST_INCOMPLETE: {
+    summary:
+      "`lando app:trust` approved the project's own host code but could not resolve the whole project, so the approval lacks the tasks that service types add.",
+    remediation: "Run `lando app:config:lint`, fix the errors it lists, then run `lando app:trust` again.",
+    context: { appRoot: "Root of the approved project.", reason: "What Lando could not resolve." },
     owner: "@lando/engine",
   },
   LANDO_URL_UNREACHABLE: {

@@ -19,27 +19,6 @@ const buildStepsFor = (extensions: Readonly<Record<string, unknown>>) => {
   return Schema.decodeUnknownSync(BuildSteps)(extensions["@lando/core/service-features"]).buildSteps ?? [];
 };
 
-const expectRejects = async (promise: Promise<unknown>, pattern: RegExp): Promise<void> => {
-  let rejected = false;
-  await promise.then(
-    () => undefined,
-    (error: unknown) => {
-      rejected = true;
-      const issue = Schema.decodeUnknownSync(
-        Schema.Struct({
-          name: Schema.Literal("ServiceConfigIssue"),
-          path: Schema.Array(Schema.String),
-          message: Schema.String,
-          suggestion: Schema.String,
-        }),
-      )(error);
-      expect(issue.path).toEqual(["dbClient"]);
-      expect(`${issue.message} ${issue.suggestion}`).toMatch(pattern);
-    },
-  );
-  expect(rejected).toBe(true);
-};
-
 describe("MySQL PHP client selection", () => {
   test("Given MySQL 9.7 and stock PHP auto selection, when planning, then the 9.7 client source is selected", async () => {
     const appPlan = await planMysqlApp({
@@ -93,16 +72,57 @@ describe("MySQL PHP client selection", () => {
       [ServiceName.make("db")]: { type: "mysql", image: customImage, home: false },
     });
 
-    await expectRejects(planned, /unknown MySQL client compatibility.*dbClient/i);
+    await expect(planned).rejects.toMatchObject({
+      _tag: "LandofileValidationError",
+      issues: [
+        {
+          path: ["services", "app", "dbClient"],
+          message:
+            "Automatic client selection on app failed because db runs a custom image and Lando can't tell its MySQL version.",
+          suggestion:
+            "Set services.app.dbClient to the version db runs (mysql:8.0, mysql:8.4, or mysql:9.7), or false to install no client.",
+        },
+      ],
+    });
   });
 
-  test("Given mixed managed MySQL series and PHP auto selection, when planning, then it requires explicit compatibility", async () => {
+  test("Given mixed MySQL series, when planning, then each automatic PHP service is told which clients to choose from", async () => {
     const planned = planMysqlApp({
       [ServiceName.make("app")]: { type: "php:8.3" },
-      [ServiceName.make("db")]: { type: "mysql:8.0" },
-      [ServiceName.make("analytics")]: { type: "mysql:9.7" },
+      [ServiceName.make("worker")]: { type: "php:8.3", dbClient: "auto" },
+      [ServiceName.make("chosen")]: { type: "php:8.3", dbClient: "mysql:8.0" },
+      [ServiceName.make("db")]: { type: "mysql:8.4" },
+      [ServiceName.make("replica")]: { type: "mysql:8.4" },
+      [ServiceName.make("legacy")]: { type: "mysql:8.0" },
     });
 
-    await expectRejects(planned, /mixed MySQL series.*dbClient/);
+    await expect(planned).rejects.toMatchObject({
+      _tag: "LandofileValidationError",
+      issues: ["app", "worker"].map((name) => ({
+        path: ["services", name, "dbClient"],
+        message:
+          "Automatic client selection on app, worker failed because db runs MySQL 8.4, replica runs MySQL 8.4, and legacy runs MySQL 8.0.",
+        suggestion: `Set services.${name}.dbClient to mysql:8.4 or mysql:8.0, or false to install no client.`,
+      })),
+    });
   });
+
+  test.each(["mysql:8.4", "mysql:8.0"])(
+    "Given mixed MySQL series, when dbClient is the suggested %s, then the app plans with that client",
+    async (dbClient) => {
+      const plan = await planMysqlApp({
+        [ServiceName.make("app")]: { type: "php:8.3", dbClient },
+        [ServiceName.make("db")]: { type: "mysql:8.4" },
+        [ServiceName.make("legacy")]: { type: "mysql:8.0" },
+      });
+      const app = plan.services[ServiceName.make("app")];
+      if (app === undefined) throw new Error("PHP app service missing");
+      const clients = buildStepsFor(app.extensions).filter(
+        (step) => step.id === "service-lando.php:db-client:mysql",
+      );
+      expect(clients).toMatchObject([
+        { buildKeyInputs: { dbClient: { version: dbClient.slice("mysql:".length) } } },
+      ]);
+    },
+  );
 });

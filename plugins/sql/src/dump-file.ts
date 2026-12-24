@@ -1,5 +1,6 @@
 import { constants } from "node:fs";
 import { access, stat } from "node:fs/promises";
+import { HostFileScope } from "@lando/data-mover/host-file";
 import { stageVerifiedStream } from "@lando/data-mover/staged-stream";
 import {
   type CommandStdioError,
@@ -118,7 +119,8 @@ export type PreparedDumpFile = {
 /**
  * Prepares a dump that a helper reads from the host. A plain file is hashed where it is; stdin and
  * compressed input decompress into an owner-only file under `stagingDir` that lives until the
- * surrounding scope closes.
+ * surrounding scope closes. So does a plain file with a read scope: a container could swap it for one
+ * outside the scope before the helper opens it again.
  */
 export const prepareDumpFile = Effect.fn("Sql.prepareDumpFile")(function* (
   input: ImportDumpInput & {
@@ -128,7 +130,7 @@ export const prepareDumpFile = Effect.fn("Sql.prepareDumpFile")(function* (
   },
 ) {
   const dump = yield* openPlaintextDump({ ...input, completeness: undefined });
-  if (dump.authored) {
+  if (dump.authored && (yield* HostFileScope) === undefined) {
     const hash = new Bun.CryptoHasher("sha256");
     yield* Stream.runForEach(dump.plaintext, (chunk) => Effect.sync(() => hash.update(chunk)));
     yield* dump.requireComplete;

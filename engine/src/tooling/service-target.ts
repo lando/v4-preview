@@ -2,7 +2,12 @@ import type { InvocationProgram } from "@lando/landofile/compiled-sites";
 import type { ToolingServiceRef } from "@lando/landofile/tooling-normalize";
 import { ToolingExecError } from "@lando/sdk/errors";
 import { expressionScopeMemberPaths } from "@lando/sdk/expressions";
-import type { AppPlanBase, ValidationIssuePath } from "@lando/sdk/schema";
+import {
+  type AppPlanBase,
+  type ValidationIssuePath,
+  formatValidationIssuePath,
+  suggestionForUnknownKey,
+} from "@lando/sdk/schema";
 import { Result } from "effect";
 
 type ServiceSelection = {
@@ -51,16 +56,52 @@ export const toolingServiceSelection = (
         name,
         ...(serviceExpressions?.dynamicVars.has(name) === true ? ["sh"] : []),
       ];
-      return `Change ${(source.locate?.(varPath)?.path ?? varPath).join(".")}`;
+      return `Change ${formatValidationIssuePath(source.locate?.(varPath)?.path ?? varPath)}`;
     },
   };
 };
 
-export const availableServiceList = (services: AppPlanBase["services"]) =>
+export const serviceNames = (services: AppPlanBase["services"]): readonly string[] =>
   Object.values(services)
-    .map((service) => service.name)
-    .sort()
-    .join(", ");
+    .map((service) => String(service.name))
+    .sort();
+
+/**
+ * The one description of a service target the app does not have, for the run that refuses it and the
+ * lint finding that reports it first. `path` is where the author wrote the target.
+ */
+export const unknownServiceText = (
+  target: {
+    readonly name: string;
+    readonly path: string;
+    /** What produced the name when it is not literal text, such as `flag --service`. */
+    readonly origin?: string | undefined;
+    /** How to change a name that is not literal text. */
+    readonly edit?: string | undefined;
+  },
+  services: readonly string[],
+): { readonly message: string; readonly remediation: string } => {
+  const { path, origin, edit } = target;
+  const name = target.name === "" ? '""' : target.name;
+  const message = `${path} names service ${name}${origin === undefined ? "" : ` (${origin})`}, but this app has no such service.`;
+  if (services.length === 0)
+    return {
+      message,
+      remediation:
+        edit === undefined
+          ? `Declare the service in the Landofile, or change ${path} to ":host" to run on the host.`
+          : `Declare a service in the Landofile. ${edit} to target it.`,
+    };
+  const list = services.join(", ");
+  const guess = suggestionForUnknownKey(target.name, services);
+  return {
+    message,
+    remediation: [
+      ...(guess === undefined ? [] : [guess]),
+      edit === undefined ? `Change ${path} to one of: ${list}.` : `${edit} to select one of: ${list}.`,
+    ].join(" "),
+  };
+};
 
 export const unknownServiceError = (
   tool: string,
@@ -68,14 +109,19 @@ export const unknownServiceError = (
   services: AppPlanBase["services"],
 ): ToolingExecError => {
   const { name, selection } = target;
-  const displayName = name === "" ? '""' : name;
-  const available = availableServiceList(services);
-  const choices = available === "" ? "" : ` (available: ${available})`;
+  const names = serviceNames(services);
+  if (selection === undefined)
+    return new ToolingExecError({
+      tool,
+      message: `${tool} runs in service ${name === "" ? '""' : name}, but this app has no such service.`,
+      remediation:
+        names.length === 0 ? "Declare a service in the Landofile." : `Use one of: ${names.join(", ")}.`,
+    });
   const actions = new Map<string, string>();
-  const path = selection?.path.join(".");
-  if (selection?.flag !== undefined)
+  const path = formatValidationIssuePath(selection.path);
+  if (selection.flag !== undefined)
     actions.set(`flag --${selection.flag}`, `Pass a different value for flag --${selection.flag}`);
-  if (selection?.template !== undefined) {
+  if (selection.template !== undefined) {
     for (const [varName] of expressionScopeMemberPaths(selection.template, "vars").paths)
       actions.set(
         `vars.${varName}`,
@@ -89,32 +135,23 @@ export const unknownServiceError = (
       actions.set(`event.${field}`, `Change the expression at ${path}`);
   }
   const inputs = [...actions.keys()];
-  const origin =
-    inputs.length === 0
-      ? selection?.template === undefined
-        ? " (literal)"
-        : " (from an expression)"
-      : inputs.length === 1
-        ? ` (from ${inputs[0]})`
-        : ` (using ${inputs.join(", ")})`;
-  const edits = [...new Set(actions.values())];
-  const edit =
-    edits.length > 0
-      ? edits.join(" or ")
-      : path === undefined
-        ? "Select an existing service"
-        : `Change ${path}`;
+  const literal = inputs.length === 0 && selection.template === undefined;
   return new ToolingExecError({
     tool,
-    ...(selection?.variable === undefined ? {} : { variable: selection.variable }),
-    message:
-      path === undefined
-        ? `Tooling invocation ${tool} requested service ${displayName}, but no such service exists in the app plan${choices}.`
-        : `${path} resolved to ${displayName}${origin}, which does not exist in the app plan${choices}.`,
-    remediation:
-      available === ""
-        ? `Declare a service in the Landofile. ${edit} to target it.`
-        : `${edit} to select one of: ${available}.`,
+    ...(selection.variable === undefined ? {} : { variable: selection.variable }),
+    ...unknownServiceText(
+      {
+        name,
+        path,
+        ...(literal
+          ? {}
+          : {
+              origin: `from ${inputs.length === 0 ? "an expression" : inputs.join(", ")}`,
+              edit: inputs.length === 0 ? `Change ${path}` : [...new Set(actions.values())].join(" or "),
+            }),
+      },
+      names,
+    ),
   });
 };
 

@@ -17,7 +17,13 @@ import {
   parseShortVolume,
 } from "@lando/sdk/schema";
 import { Result, Schema, SchemaIssue } from "effect";
-import { eventStepHostReach, isInactiveEventStep, projectHostCode, toolingHostSites } from "./host-code.ts";
+import {
+  type OutsideFiles,
+  eventStepHostReach,
+  isInactiveEventStep,
+  projectHostCode,
+  toolingHostSites,
+} from "./host-code.ts";
 import type { PresentLandofileLayer } from "./layers.ts";
 import type { AuthoredDocument, AuthoredOrigin } from "./provenance.ts";
 import { inspectToolingTask } from "./tooling-normalize.ts";
@@ -84,6 +90,8 @@ export interface ProjectHostInventoryInput {
   readonly document: AuthoredDocument;
   readonly layers: readonly PresentLandofileLayer[];
   readonly scripts: readonly { readonly path: string }[];
+  /** Files that event steps name and that are not provably inside the project. */
+  readonly outsideFiles: OutsideFiles;
   /** Acquisition, validation, or materialization gaps that can hide project authority. */
   readonly unavailable: readonly (Location & { readonly source: AuthoredOrigin })[];
   readonly evidence?: ProjectHostEvidence | undefined;
@@ -476,6 +484,7 @@ export const inventoryProjectHostAccess = (input: ProjectHostInventoryInput): Pr
   const hostCode = projectHostCode(
     document.value,
     input.scripts.map(({ path }) => path),
+    input.outsideFiles,
   );
   toolingItems(hostCode, report);
   eventItems(document.value.events, hostCode, report);

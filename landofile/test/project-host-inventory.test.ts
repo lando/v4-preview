@@ -21,6 +21,7 @@ const inventory = (
     evidence: { identity: "fixture-snapshot", acquisition: "complete", validation: "complete" },
     layers: [],
     scripts: [],
+    outsideFiles: new Map(),
     unavailable: [],
     ...input,
   });

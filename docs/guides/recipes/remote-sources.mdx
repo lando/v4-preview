@@ -304,8 +304,15 @@ yield* recipe("comment-secret", ["  tooling:", "    deploy:", "      service: \"
 const comment = yield* context.runCli("lando meta recipes validate ./comment-secret --format=json");
 expect(comment.exitCode).toBe(1);
 expect(comment.stdout).toContain("Secret references are not supported at tooling.deploy.cmd in a shell comment.");
-expect(JSON.parse(comment.stdout).error.issues[0].suggestion).toBe("Set tooling.deploy.env.DEPLOY_TOKEN to the $" + "{secret:...} reference and write $DEPLOY_TOKEN in the command. The shell reads it when the task runs.");
-yield* recipe("deferred-secret", ["  tooling:", "    deploy:", "      service: \":host\"", "      cmd: \"echo {{ app.name }} # " + ref + "\""]);
+const suggestion = "Set tooling.deploy.env.DEPLOY_TOKEN to the $" + "{secret:...} reference and write $DEPLOY_TOKEN in the command. The shell reads it when the task runs.";
+expect(JSON.parse(comment.stdout).error.issues[0].suggestion).toBe(suggestion);
+yield* recipe("deferred-comment-secret", ["  tooling:", "    deploy:", "      service: \":host\"", "      cmd: \"echo {{ app.name }} # " + ref + "\""]);
+const deferredComment = yield* context.runCli("lando meta recipes validate ./deferred-comment-secret --format=json");
+expect(deferredComment.exitCode, deferredComment.stdout).toBe(1);
+const refused = JSON.parse(deferredComment.stdout);
+expect(refused).toMatchObject({ ok: true, result: { valid: false } });
+expect(refused.result.lint.result.violations).toContainEqual(expect.objectContaining({ path: ["tooling", "deploy", "cmd"], severity: "error", suggestion }));
+yield* recipe("deferred-secret", ["  tooling:", "    deploy:", "      service: \":host\"", "      cmd: \"echo {{ app.name }}-" + ref + "\""]);
 const deferred = yield* context.runCli("lando meta recipes validate ./deferred-secret --format=json");
 expect(deferred.exitCode, deferred.stdout).toBe(0);
 }`} />

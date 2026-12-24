@@ -1,4 +1,5 @@
 import { dirname } from "node:path";
+import { inspectBunShellScripts } from "@lando/landofile/bun-sh-discovery";
 import {
   type LandofileReplacement,
   type LintLandofileOptions,
@@ -25,6 +26,7 @@ import type {
 } from "@lando/sdk/errors";
 import {
   AbsolutePath,
+  type AppPlanBase,
   type ConfigLintResult,
   type ConfigLintSkip,
   type ConfigLintViolation,
@@ -46,22 +48,28 @@ import { readAppDataIdentity } from "../planner/data-identity.ts";
 import { invalidServiceDnsNameReason } from "../planner/dns-name-validation.ts";
 import { eventContainerAvailabilityIssues } from "../planner/event-availability-issues.ts";
 import { invocationSitesOf, resolveLandofileForLint } from "../planner/event-set.ts";
+import { pathNeverRuns } from "../planner/event-step-reach.ts";
 import { attributePlanningFailure } from "../planner/failure-attribution.ts";
 import { hostShellIssues } from "../planner/host-shell-issues.ts";
 import { PlanningInputs } from "../planner/input-availability.ts";
 import { lintCapabilityIssues } from "../planner/lint-capabilities.ts";
 import { planningLintFindings } from "../planner/lint-planning.ts";
+import { plannedHostCode } from "../planner/planned-host-code.ts";
 import { expressionPlannerIssue } from "../planner/resolved-validation.ts";
 import { routerTlsTerminationIssues } from "../planner/router-tls-lint.ts";
+import { secretCommandIssues } from "../planner/secret-command-issues.ts";
 import { serviceSettingsWarnings } from "../planner/service-settings-lint.ts";
 import { contributionId, unsupportedServiceType } from "../planner/service-types.ts";
 import { serviceUrlLintFacts, serviceUrlLintIssues } from "../planner/service-url-lint.ts";
+import { targetIssues } from "../planner/target-issues.ts";
 import { toolingDeclarationIssues } from "../planner/tooling-declaration-issues.ts";
 import { toolingDynamicIssues } from "../planner/tooling-dynamic-issues.ts";
 import { toolingAndEventIssues } from "../planner/tooling-event-issues.ts";
 import { toolingNameShadowIssues } from "../planner/tooling-name-shadows.ts";
+import { wildcardRouteTieIssues } from "../planner/wildcard-route-ties.ts";
 import { FileSyncPolicy, fileSyncMetadata, makeFileSyncPolicy } from "../plugins/file-sync-policy.ts";
 import { lintProjectHostAccess } from "../project-approval/exposure.ts";
+import { lintProjectHostCode } from "../project-approval/host-code-lint.ts";
 import { lintLandofileSnapshot } from "../services/landofile-live.ts";
 import { lintBunShellScripts } from "./app-config-lint-scripts.ts";
 import { makeCandidateReads } from "./candidate-file-system.ts";
@@ -202,11 +210,16 @@ const lintConfig = Effect.fnUntraced(function* (
   const snapshot = yield* lintLandofileSnapshot(options);
   const diagnostic = snapshot.diagnostic;
   const landofile = snapshot.resolved ?? diagnostic?.landofile;
-  const scriptFindings = yield* lintBunShellScripts(snapshot.landofilePath, landofile);
+  const scripts = yield* inspectBunShellScripts({ appRoot: dirname(snapshot.landofilePath) });
+  const scriptFindings = yield* lintBunShellScripts(scripts, landofile);
   const approvalFindings =
     snapshot.resolved === undefined
       ? []
       : yield* lintProjectHostAccess(snapshot.resolved, snapshot.landofilePath);
+  const hostCodeFindings = (planned?: ReturnType<typeof plannedHostCode>) =>
+    snapshot.resolved === undefined
+      ? Effect.succeed([])
+      : lintProjectHostCode(snapshot.resolved, snapshot.landofilePath, planned);
   const survivingTypeFindings: ConfigLintViolation[] = [];
   if (snapshot.survivingServiceTypes?.length) {
     const registry = yield* PluginRegistry;
@@ -368,6 +381,7 @@ const lintConfig = Effect.fnUntraced(function* (
     const pathUnavailable = overlapsUnavailable(path, unavailable);
     const abortedViolations = mergeLintFindings([
       ...result.violations,
+      ...(yield* hostCodeFindings()),
       ...envFindings,
       ...resolved.issues
         .filter((issue) => !overlapsUnavailable(issue.path, unavailable))
@@ -416,8 +430,9 @@ const lintConfig = Effect.fnUntraced(function* (
     ...toolingDeclarationIssues(resolution),
     ...toolingDynamicIssues(resolution, invocationSites),
     ...hostShellIssues(resolution, invocationSites),
+    ...secretCommandIssues(resolution, invocationSites),
     ...serviceUrlLintIssues({
-      sites: invocationSites,
+      sites: invocationSites.filter(({ path }) => !pathNeverRuns(resolution, path)),
       services: serviceUrlLintFacts(resolution),
       routes: resolution.routes,
       routerEnabled: routerEnabledFrom(resolution.globalConfig?.router, resolution.landofile.router),
@@ -448,9 +463,11 @@ const lintConfig = Effect.fnUntraced(function* (
         ),
     )
     .map((issue) => attributeEffectiveLintIssue(landofile, issue));
-  const earlier = [...result.violations, ...envFindings, ...evaluated];
+  const hostCode = yield* hostCodeFindings(plannedHostCode(resolution));
+  const earlier = [...result.violations, ...hostCode, ...envFindings, ...evaluated];
   const planningFindings: ConfigLintViolation[] = [];
   let skip: ConfigLintSkip | undefined;
+  let plan: AppPlanBase | undefined;
   const { placement } = resolution;
   if (
     diagnostic === undefined &&
@@ -481,7 +498,11 @@ const lintConfig = Effect.fnUntraced(function* (
       if (failure._tag === "PlanningInputUnavailableError") [skip] = planningSkips({ errors: false });
       else planningFindings.push(...planningLintFindings(resolution, failure));
     } else {
+      plan = planned.success;
       planningFindings.push(
+        ...wildcardRouteTieIssues(planned.success, resolution.routes).map((issue) =>
+          attributeEffectiveLintIssue(landofile, issue),
+        ),
         ...projectUserLintFindings(planned.success),
         ...systemDatabaseLintFindings(planned.success),
       );
@@ -513,7 +534,18 @@ const lintConfig = Effect.fnUntraced(function* (
   } else {
     [skip] = planningSkips({ errors: earlier.some((issue) => issue.severity === "error") });
   }
-  const finalViolations = mergeLintFindings([...earlier, ...planningFindings]);
+  // Targets wait for planning: only the plan knows every service a run accepts. They never feed the
+  // planning decision above, because a bad target fails its own step or task, not the app.
+  const targetFindings = targetIssues(resolution, { plan, scripts, sites: invocationSites })
+    .filter(
+      ({ path }) =>
+        !overlapsUnavailable(path, unavailable) &&
+        !earlier.some(
+          (finding) => finding.severity === "error" && JSON.stringify(finding.path) === JSON.stringify(path),
+        ),
+    )
+    .map(({ target: _target, ...issue }) => attributeEffectiveLintIssue(landofile, issue));
+  const finalViolations = mergeLintFindings([...earlier, ...targetFindings, ...planningFindings]);
   const { skipped: _loadSkips, ...unskipped } = result;
   const skipped = renderWith([...snapshot.skipFacts.trailing, ...(skip === undefined ? [] : [skip])]);
   return {

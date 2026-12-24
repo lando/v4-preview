@@ -154,7 +154,7 @@ yield* app.push({ remote: "dev", env: "test", yes: true });
 | `poweroff()` from `@lando/core/cli/operations`, when scratch apps exist | `yes: true` to delete them, or `keepScratch: true` to keep them |
 | `app.destroy()`, `app.rebuild()`, and a storage reset | Nothing. Calling the method is the request. |
 
-The error's `commandId` and `flag` name what was refused and the option that approves it, the same fields the CLI reports in [Confirm a destructive command](../cli/interactive-prompts.mdx#confirm-a-destructive-command). Approval covers that one call. A task that the call starts through an event step still needs the step's own `flags: { yes: true }`.
+The error's `commandId` and `flag` name what was refused and the option that approves it, the same fields the CLI reports in [Confirm a destructive command](../cli/interactive-prompts.mdx#confirm-a-destructive-command). Approval covers that one call. A task that the call starts through an event step still needs `flags.yes` set to `true` on that step.
 
 ## Layer-native hosts with `makeLandoRuntime`
 

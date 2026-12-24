@@ -615,7 +615,7 @@ with `guide.fixture.snippet-drift` when the two differ, and with
 file from the directory `<UseFixture>` copies: the guide's own
 `docs/guides/<guide-id>/fixtures/<name>/`, or `docs/guides/fixtures/<name>/`
 when the guide has none. It compares exactly, ignoring one final newline in
-the file.
+the file and a `# lando-lint: expect-invalid` marker on its first line.
 
 ## Put a feature's tests in its home guide
 

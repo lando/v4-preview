@@ -159,6 +159,25 @@ export interface EventStepIdentity {
   readonly invocationSites?: InvocationProgram;
 }
 
+/**
+ * Whether a `command:` step's command or input holds an expression, so the run can check it only when
+ * the step runs. Every other `command:` step is checked before the event's first step starts, where
+ * its `if` and `ignoreError` don't count yet. Site paths are relative to the step.
+ */
+export const commandWaitsForRun = (
+  sites: ReadonlyArray<{
+    readonly path: readonly (string | number)[];
+    readonly template: { readonly segments: InvocationProgram[number]["template"]["segments"] };
+  }>,
+): boolean =>
+  sites.some(
+    (site) =>
+      ["command", "flags", "args", "raw"].includes(String(site.path[0])) &&
+      site.template.segments.some(
+        (segment) => segment.kind !== "LiteralSegment" && segment.kind !== "CommentSegment",
+      ),
+  );
+
 export const compileEventStepProgram = (
   steps: ReadonlyArray<EventStep>,
   validateCommand?: (leaf: ToolingCommandStepLeaf) => Effect.Effect<void, ToolingCompileError>,
@@ -229,15 +248,7 @@ export const compileEventStepProgram = (
       Effect.tap((node) => {
         const leaf = node.kind === "for" ? node.body.leaf : node.leaf;
         if (leaf.kind !== "command" || validateCommand === undefined) return Effect.void;
-        return leaf.invocationSites?.some(
-          (site) =>
-            ["command", "flags", "args", "raw"].includes(String(site.path[0])) &&
-            site.template.segments.some(
-              (segment) => segment.kind !== "LiteralSegment" && segment.kind !== "CommentSegment",
-            ),
-        )
-          ? Effect.void
-          : validateCommand(leaf);
+        return commandWaitsForRun(leaf.invocationSites ?? []) ? Effect.void : validateCommand(leaf);
       }),
       mapFailures(
         (cause) =>

@@ -1163,6 +1163,22 @@
     "reason": "Translation emitted the exact blocking diagnostics recorded here; lint is deliberately not attempted. Catalog-version rejections include known hand-copied catalog drift, not just genuine unavailable versions."
   },
   {
+    "fixture": "lemp/examples/lemp-nginx",
+    "outcome": {
+      "stage": "lint",
+      "valid": false,
+      "violations": [
+        {
+          "rule": "landofile.tooling",
+          "path": ["tooling", "nginx", "service"],
+          "message": "tooling.nginx.service names service appserver_nginx, but this app has no such service."
+        }
+      ]
+    },
+    "category": "conversion-gap",
+    "reason": "The authored task targets the nginx service by its Lando 3 name. The Lando 4 lemp recipe names that service web, so the task cannot run until its service is renamed."
+  },
+  {
     "fixture": "mailhog/examples/mailhog",
     "outcome": {
       "stage": "unsupported",

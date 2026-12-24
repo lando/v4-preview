@@ -132,6 +132,37 @@ export const hostnameMatchesRoute = (hostname: string, routeHostname: string): b
   return positions.has(pattern.length);
 };
 
+/**
+ * Whether one request host can match both route hostnames, by the rules of `hostnameMatchesRoute`.
+ * Runs in time proportional to the product of the pattern lengths; it builds no regular expression.
+ */
+export const hostnamePatternsOverlap = (left: string, right: string): boolean => {
+  const a = left.toLowerCase();
+  const b = right.toLowerCase();
+  if (!isWildcardHostname(a)) return hostnameMatchesRoute(a, b);
+  if (!isWildcardHostname(b)) return hostnameMatchesRoute(b, a);
+  const width = b.length + 1;
+  // Position [i, j] means some host matches a[0..i) and b[0..j).
+  const seen = new Set([0]);
+  // The tokens that can take the next character: the next one, or a `*` that keeps going.
+  const steps = (pattern: string, position: number): readonly (readonly [string, number])[] => {
+    const token = pattern[position];
+    return [
+      ...(token === undefined ? [] : [[token, position + 1] as const]),
+      ...(position > 0 && pattern[position - 1] === "*" ? [["*", position] as const] : []),
+    ];
+  };
+  const share = (x: string, y: string) =>
+    x === y || (x === "*" && WILDCARD_CHARACTER.test(y)) || (y === "*" && WILDCARD_CHARACTER.test(x));
+  // A Set visits entries added while it is iterated, so this walks every reachable position once.
+  for (const position of seen) {
+    const nextRight = steps(b, position % width);
+    for (const [x, i] of steps(a, Math.floor(position / width)))
+      for (const [y, j] of nextRight) if (share(x, y)) seen.add(i * width + j);
+  }
+  return seen.has(a.length * width + b.length);
+};
+
 export const DomainName = Schema.String.check(
   Schema.isPattern(DOMAIN_NAME_PATTERN, {
     message: "Expected a plain DNS domain such as lndo.site, without a scheme, port, path, or wildcard.",

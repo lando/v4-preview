@@ -78,5 +78,5 @@ test("server export keeps SQL behavior and omits payload format for a database s
     Effect.scoped(executeDbCommand(f.deps, { action: "export", file: "copy.sqlite" })),
   );
   expect(result).not.toHaveProperty("format");
-  expect(f.transfers()).toHaveLength(1);
+  expect(f.reads()).toHaveLength(1);
 });

@@ -10,6 +10,7 @@ import {
   AppId,
   AppPlan,
   type CurrentExecutableAppPlan,
+  type EventStep,
   GlobalConfig,
   type LandofileEvents,
   ServiceName,
@@ -39,6 +40,7 @@ import {
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Cause, Effect, Exit, Layer, Option, Redacted, Schema, Stream } from "effect";
+import { appConfigLint } from "../../src/operations/app-config-lint.ts";
 import { runEventToolingCommand } from "../../src/operations/event-tooling-command.ts";
 import { runTooling } from "../../src/operations/tooling.ts";
 import { withProjectEvents } from "../../src/planner/effective-events.ts";
@@ -49,6 +51,7 @@ import {
   resolveEffectiveTooling,
 } from "../../src/planner/effective-tooling.ts";
 import { attachInvocationAuthority } from "../../src/planner/invocation-authority.ts";
+import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import {
   type DecideProjectApproval,
   ReserveProjectApprovalPrompt,
@@ -388,6 +391,51 @@ const reachedOrder = [
   "greet.bun.sh",
   "post-host",
 ];
+
+test.each<[EventStep, boolean]>([
+  [{ task: "greet" }, true],
+  [{ task: "app:greet" }, true],
+  [{ task: "child" }, true],
+  [{ task: "app:child" }, false],
+  // A task named like a script takes the bare name, and the script keeps its id.
+  [{ task: "both" }, true],
+  [{ task: "app:both" }, true],
+  [{ task: "app:wipe" }, false],
+  [{ task: "app:wipe", flags: { yes: true } }, true],
+  [{ task: "app:parked" }, false],
+  [{ task: "app:nosuch" }, false],
+])("lint accepts the step %j only when it runs", async (step, runs) => {
+  // Given
+  const tooling = {
+    build: { service: "web", cmd: "body" },
+    child: { service: "web", cmd: "child-body" },
+    both: { service: "web", cmd: "task-body" },
+  };
+  const events = { "post-build": [step] };
+  const scripts = {
+    "greet.bun.sh": "# ---\n# desc: Greet\n# ---\necho greet\n",
+    "both.bun.sh": "# ---\n# desc: Both\n# ---\necho both\n",
+    "wipe.bun.sh": "# ---\n# desc: Wipe\n# destructive: true\n# ---\necho wipe\n",
+    "parked.bun.sh": "# ---\n# desc: Parked\n# disabled: true\n# ---\necho parked\n",
+  };
+  // When it runs
+  const h = harness({ tooling, events, scripts, approval: promptedApproval([]) });
+  const exit = await h.runWithSignal("build", new AbortController().signal);
+  // And when the same app is linted
+  const root = h.plan.root;
+  await Bun.write(
+    join(root, ".lando.yml"),
+    Bun.YAML.stringify({ name: "parity", services: { web: { type: "nginx" } }, tooling, events }, null, 2),
+  );
+  const lint = await Effect.runPromise(
+    appConfigLint({ cwd: root }).pipe(Effect.provide(PluginRegistryLayer.layer)),
+  );
+  // Then
+  expect(Exit.isSuccess(exit), JSON.stringify(exit)).toBe(runs);
+  expect(lint.violations.filter(({ severity }) => severity === "error").map(({ rule }) => rule)).toEqual(
+    runs ? [] : ["landofile.event"],
+  );
+});
 
 test("one prompt lists and covers everything a new event step reaches", async () => {
   const prompts: string[] = [];
