@@ -1,7 +1,7 @@
-import { reset } from "@lando/sdk/landofile";
+import { override, reset } from "@lando/sdk/landofile";
 import { PUBLIC_ROUTE_FACTS } from "@lando/sdk/schema";
 import { equal } from "./layer-delta-values.ts";
-import { type V4Wire, hasPlainObjectPrototype, mapping } from "./lowering-contract.ts";
+import { type V4Wire, asList, hasPlainObjectPrototype, mapping } from "./lowering-contract.ts";
 import type { RecipePrefixFacts } from "./recipe-prefix-facts.ts";
 
 /** Settings only the service that answers HTTP can use, so they follow the frontend. */
@@ -44,6 +44,61 @@ export const followUrl = (entries: unknown, service: string, frontend: string): 
 /** The address every recipe gives the service that serves the app. */
 const DEFAULT_HOSTNAME = "{{ app.name }}.{{ proxy.defaultDomain }}";
 
+/** The nginx service that answers HTTP for a service that only runs PHP-FPM. */
+const frontendOf = (name: string, services: ReadonlyMap<string, V4Wire>): string | undefined =>
+  services.get(name)?.via === "fpm"
+    ? [...services].find(
+        ([, { type, backend }]) =>
+          backend === name && typeof type === "string" && /^nginx(?::|$)/u.test(type),
+      )?.[0]
+    : undefined;
+
+const isWeb = (route: unknown): boolean =>
+  [undefined, 80, 443].some((port) => port === mapping(route).endpoint);
+
+/** Routes to the web port of a PHP-FPM service, sent to the nginx service in front of it. */
+export const routesToFrontend = (
+  proxy: V4Wire,
+  {
+    services,
+    established,
+    onMove,
+  }: {
+    /** The whole converted app. */
+    readonly services: ReadonlyMap<string, V4Wire>;
+    /** The Lando 4 files below, whose routes have to follow when this file puts nginx in front. */
+    readonly established: Pick<RecipePrefixFacts, "proxy" | "services"> | undefined;
+    readonly onMove: (from: string, to: string) => void;
+  },
+): V4Wire => {
+  const moved: Record<string, unknown> = { ...proxy };
+  for (const [name, routes] of Object.entries(proxy)) {
+    const to = frontendOf(name, services);
+    if (to === undefined || !Array.isArray(routes)) continue;
+    const web = routes.filter(isWeb);
+    if (web.length === 0) continue;
+    const others = routes.filter((route: unknown) => !isWeb(route));
+    if (others.length > 0) moved[name] = others;
+    else delete moved[name];
+    const own = asList(moved[to]);
+    moved[to] = [...own, ...web.filter((route: unknown) => !own.some((item) => equal(item, route)))];
+    onMove(name, to);
+  }
+  for (const [name, routes] of Object.entries(established?.proxy ?? {})) {
+    const to = frontendOf(name, services);
+    if (to === undefined || established?.services.get(name)?.via === "fpm" || !Array.isArray(routes))
+      continue;
+    const web = routes.filter(isWeb);
+    if (web.length === 0) continue;
+    // An appended list cannot take a route out, so the ones that stay are written again.
+    const kept = [...routes.filter((route: unknown) => !isWeb(route)), ...asList(moved[name])];
+    moved[name] = kept.length === 0 ? reset() : override(kept);
+    moved[to] = [...web, ...asList(moved[to])];
+    onMove(name, to);
+  }
+  return moved;
+};
+
 export interface MovedRoute {
   /** The service that no longer answers the app's default address, and the one that does. */
   readonly from: string;
@@ -74,7 +129,9 @@ export const movedDefaultRoute = (
   );
   const [to] = holders;
   if (to === undefined || holders.length > 1) return undefined;
-  for (const [from, { routes, environment }] of [...services, ...(facts?.services ?? [])])
+  for (const from of new Set([...services.keys(), ...(facts?.services.keys() ?? [])])) {
+    // What conversion wrote or removed decides over what the recipe had.
+    const { routes, environment } = { ...facts?.services.get(from), ...services.get(from) };
     if (
       from !== to &&
       Array.isArray(routes) &&
@@ -87,6 +144,7 @@ export const movedDefaultRoute = (
         environment: followUrl(environment, from, to),
         tasks: movedTasks(from, to, facts),
       };
+  }
   return undefined;
 };
 

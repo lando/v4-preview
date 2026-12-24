@@ -24,7 +24,7 @@ import type { Lando3TranslatorPorts } from "./contract.ts";
 import { dedupeDiagnostics, recipeSetting } from "./diagnostics.ts";
 import type { LegacyPrefixView } from "./effective-views.ts";
 import { withoutUnsetSections } from "./empty-sections.ts";
-import { followUrl, moveToFrontend, movedDefaultRoute } from "./frontend-move.ts";
+import { followUrl, moveToFrontend, movedDefaultRoute, routesToFrontend } from "./frontend-move.ts";
 import { LANDO3_RECIPE_SERVICES, withLando3Defaults } from "./lando3-defaults.ts";
 import { equal } from "./layer-delta-values.ts";
 import { mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
@@ -550,10 +550,27 @@ export const lowerServiceViews = (
       ...(inherited?.services ?? []),
     ]);
     const unroutable = unroutablePort({ authored: services, external, serviceFacts });
-    const routing = renameRoutes(
+    const lowered = renameRoutes(
       lowerProxy(doc.proxy, reporting, (name) => unroutable(renames.get(name) ?? name)).fragment,
       renames,
     );
+    const converted = new Map(
+      [...(recipe?.services.keys() ?? []), ...(inherited?.services.keys() ?? []), ...services.keys()].map(
+        (name) => [name, { ...below(name), ...services.get(name) }],
+      ),
+    );
+    const proxy = routesToFrontend(mapping(lowered.proxy), {
+      services: converted,
+      established: establishedBelow,
+      onMove: (from, target) =>
+        report(
+          "rewritten",
+          ["proxy", from],
+          `${target} answers HTTP for ${from} in Lando 4, so these routes go there.`,
+          `Add new routes to ${target}, not ${from}.`,
+        ),
+    });
+    const routing = Object.keys(proxy).length === 0 ? lowered : { ...lowered, proxy };
     if (entries.length > 0) diagnostics.push(...sections.residuals([], unknownKeys));
     const movedRoute = movedDefaultRoute(mapping(routing.proxy), appSlug, recipe, services);
     if (movedRoute !== undefined) {

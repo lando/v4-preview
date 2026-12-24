@@ -22,7 +22,12 @@ import type {
 import { serviceTypeFacts } from "@lando/service-lando";
 import { Effect, Result } from "effect";
 import { loadLando3TranslatorPorts } from "../../src/recipes/lando3-ports.ts";
-import { convertedFileName, emitConverted, legacyDocumentSet } from "./lando3-corpus-fixture.ts";
+import {
+  convertedFileName,
+  emitConverted,
+  legacyDocumentSet,
+  makeCorpusHarness,
+} from "./lando3-corpus-fixture.ts";
 
 type Files = Readonly<Record<string, string>>;
 type Path = readonly (string | number)[];
@@ -425,4 +430,61 @@ test.each(apps)(
     expect(await lostSettings(app)).toEqual([]);
   },
   60_000,
+);
+
+/** What a file sets for the web server, the PHP service's routes, and the nginx service's. */
+const webFile = (via: string | undefined, routes: Readonly<Record<string, string | undefined>> = {}) =>
+  JSON.stringify({
+    ...(via === undefined ? {} : { config: { via } }),
+    proxy: Object.fromEntries(
+      Object.entries(routes).flatMap(([name, host]) => (host === undefined ? [] : [[name, [host]]])),
+    ),
+  });
+const VIAS = [undefined, "apache", "nginx"] as const;
+const HOSTS = [undefined, "app.lndo.site", "own.lndo.site"] as const;
+const webApps = [".lando.base.yml", ".lando.yml"].flatMap((naming) =>
+  VIAS.flatMap((via) =>
+    VIAS.flatMap((localVia) =>
+      HOSTS.flatMap((php) =>
+        HOSTS.flatMap((nginx) =>
+          [".lando.yml", LOCAL].map((routing) => ({ naming, via, localVia, php, nginx, routing })),
+        ),
+      ),
+    ),
+  ),
+);
+
+test.each(["lamp", "lemp", "symfony", "drupal11"])(
+  "a converted %s app passes lint wherever its files switch web server and route to it",
+  async (recipe) => {
+    const harness = await makeCorpusHarness();
+    let converted = 0;
+    const failed: unknown[] = [];
+    try {
+      for (const app of webApps) {
+        const { naming, via, localVia, php, nginx, routing } = app;
+        const routes = { appserver: php, appserver_nginx: nginx };
+        const files: Files = {
+          [naming]: `name: app\nrecipe: ${recipe}\n`,
+          ".lando.upstream.yml": webFile(via),
+          ...(routing === LOCAL ? {} : { ".lando.dist.yml": webFile(undefined, routes) }),
+          [LOCAL]: webFile(localVia, routing === LOCAL ? routes : {}),
+        };
+        const result = await harness.runFiles(
+          Object.entries(files).map(([name, text]) => ({
+            sourceId: name,
+            name,
+            bytes: new TextEncoder().encode(text),
+          })),
+        );
+        if (result.stage === "valid") converted += 1;
+        else if (result.stage !== "unsupported") failed.push({ ...app, result });
+      }
+    } finally {
+      await harness.dispose();
+    }
+    expect(failed).toEqual([]);
+    expect(converted).toBeGreaterThan(webApps.length / 2);
+  },
+  120_000,
 );

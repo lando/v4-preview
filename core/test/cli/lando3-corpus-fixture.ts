@@ -85,8 +85,9 @@ export const makeCorpusHarness = async () => {
       BunFileSystem.layer,
     ),
   );
-  const run = async (set: typeof CorpusSet.Type) => {
-    const input = legacyDocumentSet(await readCorpusFiles(set));
+  /** How far an app's Lando 3 files get: refused, or converted and linted. */
+  const runFiles = async (files: readonly LegacyFile[]) => {
+    const input = legacyDocumentSet(files);
     const translated = await Effect.runPromise(translator.translate(input).pipe(Effect.result));
     if (Result.isFailure(translated))
       return { stage: "translate", tag: translated.failure._tag, reason: translated.failure.message };
@@ -128,5 +129,6 @@ export const makeCorpusHarness = async () => {
       await rm(root, { recursive: true, force: true });
     }
   };
-  return { run, dispose: () => runtime.dispose() };
+  const run = async (set: typeof CorpusSet.Type) => runFiles(await readCorpusFiles(set));
+  return { run, runFiles, dispose: () => runtime.dispose() };
 };

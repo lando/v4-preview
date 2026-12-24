@@ -368,3 +368,26 @@ test("app_mount: true over a file that turns the mount off is a setting like any
     [],
   );
 });
+
+const moved = "now answers the app's default address";
+test("the default address of an app behind nginx is no news", async () => {
+  const { services, diagnostics } = await convert({
+    ".lando.yml":
+      "name: app\nrecipe: lamp\nconfig: {via: nginx}\nproxy: {appserver_nginx: [app.lndo.site]}\n",
+  });
+  expect(services.appserver).not.toHaveProperty("routes");
+  expect(mapping(services["appserver-nginx"]).routes).toHaveLength(1);
+  expect(diagnostics.filter(({ message }) => message.includes(moved))).toEqual([]);
+});
+
+test("routes to a PHP service reach the nginx service that answers for it", async () => {
+  const { outputs, services, diagnostics } = await convert({
+    ".lando.yml":
+      "name: app\nrecipe: lemp\nconfig: {via: apache}\nproxy: {appserver: [app.lndo.site, own.lndo.site]}\n",
+  });
+  const proxy = mapping(mapping(outputs[0]?.fragment).proxy);
+  expect(Object.keys(proxy)).toEqual(["web"]);
+  expect(proxy.web).toMatchObject([{ hostname: "app.lndo.site" }, { hostname: "own.lndo.site" }]);
+  expect(mapping(services.web).routes).toHaveLength(1);
+  expect(diagnostics.filter(({ message }) => message.includes(moved))).toEqual([]);
+});

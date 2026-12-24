@@ -197,6 +197,8 @@ Lando 3 ran a `<service>_nginx` container beside each PHP service served through
 | Any other PHP recipe with `via: nginx`, such as `wordpress` | `appserver-nginx` |
 | A PHP service of your own with `via: nginx`, such as `api` | `<service>-nginx`, here `api-nginx` |
 
+Routes follow the web server too. If your `proxy` sends an address to a PHP service that nginx answers for, conversion moves it to the nginx service.
+
 Conversion doesn't rewrite the text of your commands. A script that calls `appserver_nginx` by hostname needs the new name from you. When no nginx service fronts the PHP service in the converted app, the old name is `unsupported` and blocks `--write`.
 
 The `mean` recipe's `appserver` is `api` in Lando 4, and conversion renames its uses the same way.
