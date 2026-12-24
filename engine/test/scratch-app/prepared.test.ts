@@ -88,7 +88,7 @@ const supplied = (
       },
       events: {
         "pre-probe": [{ service: "web", cmd: "echo before-probe {{ app.name }} {{ app.slug }}" }],
-        "post-probe": [options.commandHook ? { command: "app:finished" } : { task: "finished" }],
+        "post-probe": [options.commandHook ? { lando: "app:finished" } : { task: "finished" }],
         "pre-finished": [{ service: "web", cmd: "echo nested-hook {{ app.name }} {{ app.slug }}" }],
       },
     },

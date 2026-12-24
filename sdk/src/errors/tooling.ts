@@ -57,7 +57,7 @@ export class ToolingExecError extends Schema.TaggedError<ToolingExecError>()("To
 }) {}
 
 /**
- * A `command:` step's canonical id did not resolve to a registered built-in,
+ * A `lando:` step's canonical id did not resolve to a registered built-in,
  * plugin-contributed, or tooling command at compile time. Remediation SHOULD
  * list close matches when available.
  */

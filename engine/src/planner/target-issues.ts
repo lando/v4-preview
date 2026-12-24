@@ -89,7 +89,7 @@ interface ProjectEventStep {
   readonly step: EventStep;
 }
 
-/** The scripts a `task:` or `command:` step can run, broken ones included: they still hold their name. */
+/** The scripts a `task:` or `lando:` step can run, broken ones included: they still hold their name. */
 const scriptTargets = (inspection: BunShellScriptInspection): TargetScope["scripts"] => {
   if (inspection.problems.some((problem) => problem.io === true)) return undefined;
   return new Map<string, TaskTarget>([
@@ -242,7 +242,7 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
   const leaf = compileEventStepLeaf(step, index);
   const issue = (
     reason: TargetReason,
-    field: "task" | "command",
+    field: "task" | "lando",
     target: string,
     text: {
       readonly message: string;
@@ -267,7 +267,7 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
       },
     ];
   };
-  const needsApproval = (field: "task" | "command", target: string, label: string): TargetIssue[] =>
+  const needsApproval = (field: "task" | "lando", target: string, label: string): TargetIssue[] =>
     !literal("flags") || ("flags" in step && step.flags?.yes === true)
       ? []
       : issue("needs-yes", field, target, {
@@ -277,7 +277,7 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
         });
   /** A known task or script the run still refuses. */
   const refused = (
-    field: "task" | "command",
+    field: "task" | "lando",
     target: string,
     { kind, name, known }: NonNullable<ReturnType<typeof taskTarget>>,
   ): TargetIssue[] => {
@@ -341,7 +341,7 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
     }
     case "command": {
       const { command } = leaf;
-      if (!literal("command")) return [];
+      if (!literal("lando")) return [];
       // The run checks a command id before the first step unless the step's input has an expression.
       const waits = commandWaitsForRun(
         scope.sites
@@ -355,7 +355,7 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
       };
       const refusal = eventCommandRefusal(command, builtInEventCommands());
       if (refusal !== undefined)
-        return issue("refused-command", "command", command, {
+        return issue("refused-command", "lando", command, {
           message: `names command ${command}, which an event step cannot run. ${refusal.message}`,
           suggestion: refusal.remediation,
           ignorable: waits,
@@ -364,23 +364,21 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
       if (owner !== undefined) {
         if (neverRuns(step)) return [];
         if (reenteredEvent({ command, flags: leaf.flags, tasks: scope.tasks }, [event]) !== undefined)
-          return issue("refused-command", "command", command, {
+          return issue("refused-command", "lando", command, {
             message: `runs ${command}, which starts ${event} again, so the step fails.`,
             suggestion: REENTRY_REMEDIATION,
             ignorable: false,
           });
         const known = owner === "tooling" ? taskTarget(scope, command.slice("app:".length)) : undefined;
-        if (known !== undefined) return refused("command", command, known);
+        if (known !== undefined) return refused("lando", command, known);
         const asks = owner === "plugin" ? scope.commands.pluginAsks : builtInEventCommands().asks;
-        return asks.has(command)
-          ? needsApproval("command", command, `${command}, which is destructive,`)
-          : [];
+        return asks.has(command) ? needsApproval("lando", command, `${command}, which is destructive,`) : [];
       }
       // Only an `app:<name>` id can belong to a task or script that is not known yet.
       if (command.startsWith("app:") && (!scope.tasksComplete || scope.scripts === undefined)) return [];
       const close = closestEventCommands(command, claims);
       const off = command.startsWith("app:") && skippedTask(command.slice("app:".length));
-      return issue("unknown-command", "command", command, {
+      return issue("unknown-command", "lando", command, {
         message: `names command ${command}, but Lando has no command with that id.${off ? ` ${variantText.message}` : ""}`,
         suggestion: off
           ? variantText.suggestion

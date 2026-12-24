@@ -383,7 +383,7 @@ export const CONFIG_LINT_RULES = {
       {
         id: "unknown-command",
         summary:
-          "A step's `command` is not the full id of a built-in command, plugin command, tooling task, or script. Aliases such as `start` are not accepted; write `app:start`.",
+          "A step's `lando` is not the full id of a built-in command, plugin command, tooling task, or script. Aliases such as `start` are not accepted; write `app:start`.",
       },
       {
         id: "disabled-task",
@@ -397,7 +397,7 @@ export const CONFIG_LINT_RULES = {
       {
         id: "refused-command",
         summary:
-          "A `command` step names a command that exists but that Lando refuses here: one no event step can run, such as `db:creds:apply`, or one that would start the event it runs in again, such as `app:start` or `app:restart` in `post-start`.",
+          "A `lando` step names a command that exists but that Lando refuses here: one no event step can run, such as `db:creds:apply`, or one that would start the event it runs in again, such as `app:start` or `app:restart` in `post-start`.",
       },
       {
         id: "container-step-unavailable",

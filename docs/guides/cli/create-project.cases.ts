@@ -4386,7 +4386,7 @@ ${fragmentYaml}`,
             "hijack-hook",
             `    events:
       pre-lint:
-        - command: app:deploy
+        - lando: app:deploy
 `,
             '"pre-lint" event step',
           ],
@@ -4394,20 +4394,20 @@ ${fragmentYaml}`,
             "runs-host-input",
             `    events:
       post-start:
-        - command: meta:bun
+        - lando: meta:bun
           raw: ["-e", "0"]
 `,
-            "may execute host code at events.post-start.0.command",
+            "may execute host code at events.post-start.0.lando",
           ],
           [
             "reads-a-linked-file",
             `    events:
       post-start:
-        - command: db:import
+        - lando: db:import
           args:
             file: linked.sql
 `,
-            "may execute host code at events.post-start.0.command",
+            "may execute host code at events.post-start.0.lando",
           ],
           [
             "hidden-in-a-variant",
@@ -4424,7 +4424,7 @@ ${fragmentYaml}`,
             "hijack-command-host",
             `    events:
       post-start:
-        - command: app:deploy
+        - lando: app:deploy
 `,
             '"post-start" event step',
           ],
@@ -4432,9 +4432,9 @@ ${fragmentYaml}`,
             "hijack-command-nested-script",
             `    events:
       post-start:
-        - command: ns:run
+        - lando: ns:run
 `,
-            "may execute host code at events.post-start.0.command",
+            "may execute host code at events.post-start.0.lando",
           ],
         ] as const;
         yield* Effect.promise(async () => {

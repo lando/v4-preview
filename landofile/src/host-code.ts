@@ -36,7 +36,7 @@ export type OutsideFile =
 /** Keyed by the path as the step writes it. A path without an entry stays inside the project. */
 export type OutsideFiles = ReadonlyMap<string, OutsideFile>;
 
-/** What an event step's `task:` or `command:` can name, after tooling defaults apply. */
+/** What an event step's `task:` or `lando:` can name, after tooling defaults apply. */
 export interface EventHostTargets {
   readonly tasks: Readonly<Record<string, ToolingTaskShape>>;
   readonly events: Readonly<Record<string, readonly { readonly index: number; readonly step: EventStep }[]>>;
@@ -54,10 +54,10 @@ interface EventCommandInput {
   readonly raw?: readonly string[] | undefined;
 }
 
-/** A `task:` or `command:` step whose templates a run has filled in. */
+/** A `task:` or `lando:` step whose templates a run has filled in. */
 type ResolvedEventStep =
-  | { readonly task: string; readonly command?: never }
-  | (EventCommandInput & { readonly command: string; readonly task?: never });
+  | { readonly task: string; readonly lando?: never }
+  | (EventCommandInput & { readonly lando: string; readonly task?: never });
 
 /** One place an event step reaches the host. Every kind but `step` has an approval of its own. */
 export type EventHostSite = { readonly reach: "host" | "unresolved" } & (
@@ -129,8 +129,8 @@ const commandApproval = (id: string): CommandApproval | undefined =>
 
 /** The path a step gives a command that moves data to or from a file, as the step writes it. */
 export const eventFilePath = (step: unknown): string | undefined => {
-  if (!isPlainRecord(step) || typeof step.command !== "string" || !isPlainRecord(step.args)) return undefined;
-  const approval = commandApproval(step.command);
+  if (!isPlainRecord(step) || typeof step.lando !== "string" || !isPlainRecord(step.args)) return undefined;
+  const approval = commandApproval(step.lando);
   const argument = typeof approval === "object" && "outside" in approval ? approval.outside : undefined;
   const path = argument === undefined ? undefined : step.args[argument];
   return typeof path === "string" ? path : undefined;
@@ -189,7 +189,7 @@ const commandNeedsApproval = (
  * names, and every hook that fires, in that order. The inventory, the approval grants, and the event
  * runner all read this one list.
  *
- * `task:` runs only the task's own steps. `command: app:<task>` also fires `pre-<task>` and
+ * `task:` runs only the task's own steps. `lando: app:<task>` also fires `pre-<task>` and
  * `post-<task>`, including for a task a service type adds, which `targets` may not hold.
  */
 export const eventStepHostSites = (
@@ -205,8 +205,8 @@ export const eventStepHostSites = (
       ? taskSites(name, targets)
       : scriptSites(name.startsWith("app:") ? name : `app:${name}`, targets);
   }
-  if ("command" in step && step.command !== undefined) {
-    const id = step.command;
+  if ("lando" in step && step.lando !== undefined) {
+    const id = step.lando;
     if (isTemplated(id)) return [{ kind: "step", reach: "unresolved" }];
     const listed = commandApproval(id);
     if (listed !== undefined)

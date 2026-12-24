@@ -105,7 +105,7 @@ const eventPlan = (): AppPlan =>
 
 test("publishes the supplied event before running its steps", async () => {
   // Given
-  const plan = withProjectEvents(eventPlan(), { "pre-start": [{ command: "info" }] });
+  const plan = withProjectEvents(eventPlan(), { "pre-start": [{ lando: "info" }] });
   const event = PreStartEvent.make({
     scope: "app",
     triggeredBy: "app:start",
@@ -230,7 +230,7 @@ test("attributes a failing loop selector to its own authored step", async () => 
 
 test("a post event that reenters itself warns with its invocation chain", async () => {
   // Given: post-start runs a canonical command that starts the same event again
-  const plan = withProjectEvents(eventPlan(), { "post-start": [{ command: "app:start" }] });
+  const plan = withProjectEvents(eventPlan(), { "post-start": [{ lando: "app:start" }] });
   // When
   const observed = await Effect.runPromise(
     Effect.gen(function* () {
@@ -319,7 +319,7 @@ describe("runAppEvent lifecycle reentry", () => {
   test("rejects lifecycle reentry before replaying earlier event steps", async () => {
     // Given
     const plan = withProjectEvents(eventPlan(), {
-      "pre-start": ["echo earlier", { command: "start" }],
+      "pre-start": ["echo earlier", { lando: "start" }],
     });
     const shellRuns = { count: 0 };
 
@@ -334,7 +334,7 @@ describe("runAppEvent lifecycle reentry", () => {
   test("names the invoking canonical command in the reentry error", async () => {
     // Given
     const plan = withProjectEvents(eventPlan(), {
-      "pre-start": [{ command: "start" }],
+      "pre-start": [{ lando: "start" }],
     });
     const shellRuns = { count: 0 };
 
@@ -354,7 +354,7 @@ describe("runAppEvent lifecycle reentry", () => {
   test("allows a canonical command step to enter a different lifecycle event", async () => {
     // Given
     const plan = withProjectEvents(eventPlan(), {
-      "pre-start": [{ command: "stop" }],
+      "pre-start": [{ lando: "stop" }],
       "pre-stop": ["echo nested"],
     });
     const shellRuns = { count: 0 };
@@ -442,7 +442,7 @@ describe("runAppEvent tooling-step kernel", () => {
       Object.fromEntries(
         Array.from({ length: 20 }, (_, index) => [
           `pre-t${index + 1}`,
-          [{ command: `app:t${index + 2}`, ignoreError: true }],
+          [{ lando: `app:t${index + 2}`, ignoreError: true }],
         ]),
       ),
     );
@@ -478,8 +478,8 @@ describe("runAppEvent tooling-step kernel", () => {
   test("blames the immediately preceding edge of a multi-event cycle", async () => {
     // Given
     const plan = withProjectEvents(eventPlan(), {
-      "pre-start": [{ command: "app:build" }],
-      "pre-build": [{ command: "app:start" }],
+      "pre-start": [{ lando: "app:build" }],
+      "pre-build": [{ lando: "app:start" }],
     });
     // When
     const error = await Effect.runPromise(
@@ -506,7 +506,7 @@ describe("runAppEvent tooling-step kernel", () => {
   test("does not ignore a nested cycle when ignoreError is authored", async () => {
     // Given
     const plan = withProjectEvents(eventPlan(), {
-      "pre-start": [{ command: "start", ignoreError: true }],
+      "pre-start": [{ lando: "start", ignoreError: true }],
     });
     // When
     const exit = await Effect.runPromiseExit(runWithFakes(plan, "pre-start", "pre-start", { count: 0 }));
@@ -522,8 +522,8 @@ describe("runAppEvent tooling-step kernel", () => {
   test("allows the same command under different simultaneously active events", async () => {
     // Given
     const plan = withProjectEvents(eventPlan(), {
-      "pre-start": [{ command: "app:info" }],
-      "pre-build": [{ command: "app:info" }],
+      "pre-start": [{ lando: "app:info" }],
+      "pre-build": [{ lando: "app:info" }],
     });
     const commands: string[] = [];
     // When
@@ -792,7 +792,7 @@ describe("runAppEvent tooling-step kernel", () => {
         "pre-start": [
           { defer: "cleanup-first" },
           "body",
-          { command: "info", args: { target: "one" }, raw: ["two"] },
+          { lando: "info", args: { target: "one" }, raw: ["two"] },
           { defer: "cleanup-second" },
           { task: "named" },
         ],
@@ -874,7 +874,7 @@ describe("runAppEvent tooling-step kernel", () => {
     const plan = withProjectEvents(eventPlan(), {
       "pre-start": [
         {
-          command: "info",
+          lando: "info",
           flags: {
             API_TOKENS: [...secrets],
             key: "public-storage-name",
@@ -980,7 +980,7 @@ describe("runAppEvent tooling-step kernel", () => {
     // Given
     const invocations: ToolingInvocation[] = [];
     const plan = withProjectEvents(eventPlan(), {
-      "pre-start": ["echo earlier", { command: "missing", args: {} }],
+      "pre-start": ["echo earlier", { lando: "missing", args: {} }],
     });
     const lookupFailure = new ToolingCompileError({
       message: "Unknown canonical command missing.",
@@ -1010,7 +1010,7 @@ describe("runAppEvent tooling-step kernel", () => {
     // Given
     const invocations: ToolingInvocation[] = [];
     const plan = withProjectEvents(eventPlan(), {
-      "pre-start": [{ command: "app:confgi", args: {} }],
+      "pre-start": [{ lando: "app:confgi", args: {} }],
     });
     const lookupFailure = new ToolingCommandLookupError({
       message: "Unknown canonical command app:confgi.",
@@ -1084,7 +1084,7 @@ describe("runAppEvent tooling-step kernel", () => {
     // Given
     const invocations: ToolingInvocation[] = [];
     const plan = withProjectEvents(eventPlan(), {
-      "pre-start": ["echo earlier", { command: "app:info", flags: { bogus: true } }],
+      "pre-start": ["echo earlier", { lando: "app:info", flags: { bogus: true } }],
     });
     const literalFailure = new ToolingCompileError({
       message: "Unknown flag bogus for canonical command app:info.",
@@ -1109,7 +1109,7 @@ describe("runAppEvent tooling-step kernel", () => {
     const invocations: ToolingInvocation[] = [];
     const canonical: EventCommandExecutorInput[] = [];
     const plan = withProjectEvents(eventPlan(), {
-      "pre-start": [{ command: "app:info", args: { target: ["{{ event.target }}"] } }],
+      "pre-start": [{ lando: "app:info", args: { target: ["{{ event.target }}"] } }],
     });
     const resolvedFailure = new ToolingCompileError({
       message: "argument target for app:info must be a string.",
@@ -1307,7 +1307,7 @@ describe("hostEvents runtime", () => {
     // Given: two host steps where the second one fails.
     const invocations: ToolingInvocation[] = [];
     const plan = hostPlan({
-      "post-start": [{ command: "app:info" }, { command: "fatal:cmd" }],
+      "post-start": [{ lando: "app:info" }, { lando: "fatal:cmd" }],
     });
     const event = PostStartEvent.make({
       scope: "app",

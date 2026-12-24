@@ -190,7 +190,7 @@ test("instantiates predicates and canonical inputs at their recorded sites in lo
         { defer: "cleanup-{{ item }}", for: ["{{ event.first }}", "b"], if: "{{ event.enabled }}" },
         { cmd: "body-{{ item }}", for: ["{{ event.first }}", "b"], if: "{{ event.enabled }}" },
         {
-          command: "info",
+          lando: "info",
           flags: { count: "{{ event.count }}", env: "{{ event.count }}", inert: "{{{{ event.count }}" },
           raw: ["{{ event.CANARY }}"],
         },

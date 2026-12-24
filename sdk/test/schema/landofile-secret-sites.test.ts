@@ -214,7 +214,7 @@ describe("per-site ${secret:...} authoring parity (#3663)", () => {
     },
     {
       label: "events.<event>[0].command",
-      path: ["events", "post-start", 0, "command"],
+      path: ["events", "post-start", 0, "lando"],
       input: { name: "demo", events: { "post-start": [{ command: SECRET }] } },
     },
     {

@@ -29,7 +29,7 @@ export interface HostEventPlanInput {
 }
 
 const usesDefaultService = (step: EventStep): boolean =>
-  typeof step === "string" || (!("command" in step) && (!("service" in step) || step.service === undefined));
+  typeof step === "string" || (!("lando" in step) && (!("service" in step) || step.service === undefined));
 
 export const hostEventStatusesForPlan = Effect.fnUntraced(function* (
   plan: HostEventPlanInput,

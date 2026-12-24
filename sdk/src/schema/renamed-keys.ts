@@ -53,6 +53,8 @@ const RENAMED_LANDOFILE_KEYS = [
     canonical: "configFiles",
     suggestion: "Rename config to configFiles. To mount a Compose config by name, use configs.",
   },
+  { path: ["events", "*", "*", "command"], canonical: "lando" },
+  { path: ["hostEvents", "*", "*", "command"], canonical: "lando" },
   { path: ["services", "*", "scanner", "timeout"], canonical: "timeoutMs" },
   {
     path: ["services", "*", "certs"],

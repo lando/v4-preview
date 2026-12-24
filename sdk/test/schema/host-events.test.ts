@@ -31,7 +31,7 @@ test("accepts the v1 scalar step shapes and rejects extra fields", () => {
     cmd: "echo host",
     service: ":host",
   });
-  expect(Schema.decodeUnknownSync(HostEventStep)({ command: "info" })).toEqual({ command: "info" });
+  expect(Schema.decodeUnknownSync(HostEventStep)({ lando: "info" })).toEqual({ lando: "info" });
   expect(Result.isFailure(Schema.decodeUnknownResult(HostEventStep)({ cmd: "echo", env: { A: "1" } }))).toBe(
     true,
   );
@@ -39,7 +39,7 @@ test("accepts the v1 scalar step shapes and rejects extra fields", () => {
     true,
   );
   expect(
-    Result.isFailure(Schema.decodeUnknownResult(HostEventStep)({ command: "info", flags: { json: true } })),
+    Result.isFailure(Schema.decodeUnknownResult(HostEventStep)({ lando: "info", flags: { json: true } })),
   ).toBe(true);
 });
 
@@ -53,7 +53,7 @@ test("rejects unknown hostEvents keys and forbidden container steps at load", ()
   const issues = hostEventsSemanticIssues({
     "pre-start": ["echo container", { cmd: "echo host", service: ":host" }],
     "post-stop": [{ cmd: "echo gone" }],
-    "post-destroy": [{ command: "info" }],
+    "post-destroy": [{ lando: "info" }],
   });
   expect(issues.map((issue) => issue.path)).toEqual([
     ["hostEvents", "pre-start", 0],
@@ -64,12 +64,7 @@ test("rejects unknown hostEvents keys and forbidden container steps at load", ()
 
 test("rejects lifecycle command steps after alias resolve", () => {
   const issues = hostEventsSemanticIssues({
-    "post-start": [
-      { command: "start" },
-      { command: "app:destroy" },
-      { command: "poweroff" },
-      { command: "info" },
-    ],
+    "post-start": [{ lando: "start" }, { lando: "app:destroy" }, { lando: "poweroff" }, { lando: "info" }],
   });
   expect(issues.map((issue) => issue.message)).toEqual([
     `${hostEventStepLocation("post-start", 0)} cannot run lifecycle command app:start.`,
@@ -133,5 +128,15 @@ test("treats omitted-service strings as container steps", () => {
   expect(isHostEventContainerStep("echo")).toBe(true);
   expect(isHostEventContainerStep({ cmd: "echo", service: "web" })).toBe(true);
   expect(isHostEventContainerStep({ cmd: "echo", service: ":host" })).toBe(false);
-  expect(isHostEventContainerStep({ command: "info" })).toBe(false);
+  expect(isHostEventContainerStep({ lando: "info" })).toBe(false);
+});
+
+test("a hostEvents step with command: reports only the rename", () => {
+  const issues = hostEventsConfigIssues({ "post-start": ["echo hi", { command: "app:info" }] });
+  expect(issues.map(({ path, message }) => ({ path, message }))).toEqual([
+    {
+      path: ["hostEvents", "post-start", 1, "command"],
+      message: 'config.yml hostEvents.post-start[1] rejects "command": "command" was renamed to "lando".',
+    },
+  ]);
 });

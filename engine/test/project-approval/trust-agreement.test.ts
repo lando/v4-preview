@@ -303,8 +303,8 @@ events:
     - cmd: "echo direct-${text}"
       service: ":host"
     - task: hosty
-    - command: app:hosty
-    - command: db:export
+    - lando: app:hosty
+    - lando: db:export
       args:
         file: "../outside/${text}.sql"
 `;
@@ -456,7 +456,7 @@ events:
       service: ":host"
   post-start:
     - task: acme-host
-    - command: app:acme-host
+    - lando: app:acme-host
 `,
     },
     tasks: ["acme-host"],
@@ -593,7 +593,7 @@ describe("what app:trust approves is what a run accepts", () => {
   const importStep = (file: string) => `name: trust-probe
 ${services}events:
   post-start:
-    - command: db:import
+    - lando: db:import
       for: [a, b]
       args:
         file: ${JSON.stringify(file)}

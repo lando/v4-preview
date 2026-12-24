@@ -386,7 +386,7 @@ In the file above, `pre-clean` runs `wipe` as a step. `lando clean` fails before
 Event pre-clean step 1 did not run: app:wipe is destructive, and this step does not approve it.
 ```
 
-A step approves by setting `flags.yes` to `true`, as `pre-fresh` does, so `lando fresh` wipes the cache and then prints `fresh`. That works for `task:` and `command:` steps in a Landofile. A `hostEvents` step in your global config takes no flags, so it can't run a destructive task or command.
+A step approves by setting `flags.yes` to `true`, as `pre-fresh` does, so `lando fresh` wipes the cache and then prints `fresh`. That works for `task:` and `lando:` steps in a Landofile. A `hostEvents` step in your global config takes no flags, so it can't run a destructive task or command.
 
 An MCP client approves with `flags.yes: true` in the call, or answers the question Lando sends it. A library call passes `yes: true`; see [Approve a destructive task or sync](../library/embedding-runtime.mdx#approve-a-destructive-task-or-sync).
 

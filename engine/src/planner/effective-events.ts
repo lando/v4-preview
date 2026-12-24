@@ -27,14 +27,14 @@ const sortedCompiled = (events: EventsPlan): EventsPlan =>
 const commandKind = (step: EventStep): "cmd" | "task" | "command" => {
   if (typeof step === "string") return "cmd";
   if ("task" in step && step.task !== undefined) return "task";
-  if ("command" in step && step.command !== undefined) return "command";
+  if ("lando" in step && step.lando !== undefined) return "command";
   return "cmd";
 };
 
 const stepCommandText = (step: EventStep): string => {
   if (typeof step === "string") return step;
   if ("task" in step && step.task !== undefined) return step.task;
-  if ("command" in step && step.command !== undefined) return resolveLifecycleCommandId(step.command);
+  if ("lando" in step && step.lando !== undefined) return resolveLifecycleCommandId(step.lando);
   if ("cmd" in step && step.cmd !== undefined) return step.cmd;
   return "";
 };
@@ -53,7 +53,7 @@ export const canonicalEventStepKey = (step: EventStep, primary: string | undefin
     typeof step === "string"
       ? []
       : Object.entries(step)
-          .filter(([key]) => key !== "cmd" && key !== "command" && key !== "service")
+          .filter(([key]) => key !== "cmd" && key !== "lando" && key !== "service")
           .sort(([left], [right]) => compareOrdinal(left, right));
   return JSON.stringify([kind, stepCommandText(step), service, modifiers]);
 };

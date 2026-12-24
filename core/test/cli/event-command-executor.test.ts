@@ -181,7 +181,7 @@ describe("EventCommandExecutorLayer.layer", () => {
     async (event) => {
       const harness = makeHarness();
       const plan = withProjectEvents(eventPlan(), {
-        [event]: [{ command: "db:creds:apply", flags: { yes: true } }],
+        [event]: [{ lando: "db:creds:apply", flags: { yes: true } }],
       });
       const exit = await Effect.runPromiseExit(
         runAppEvent(plan, event).pipe(
@@ -202,7 +202,7 @@ describe("EventCommandExecutorLayer.layer", () => {
 
   test("an event step that names a native-only command says what to run instead", async () => {
     const harness = makeHarness();
-    const plan = withProjectEvents(eventPlan(), { "post-start": [{ command: "meta:setup" }] });
+    const plan = withProjectEvents(eventPlan(), { "post-start": [{ lando: "meta:setup" }] });
     const error = await Effect.runPromise(
       Effect.flip(runAppEvent(plan, "post-start")).pipe(
         Effect.provideService(
@@ -295,7 +295,7 @@ describe("EventCommandExecutorLayer.layer", () => {
     // Given
     const harness = makeHarness();
     const plan = withProjectEvents(eventPlan(), {
-      "pre-stop": [{ command: "meta:test:second" }],
+      "pre-stop": [{ lando: "meta:test:second" }],
     });
     let secondRan = false;
     const first = {
@@ -1256,7 +1256,7 @@ describe("EventCommandExecutorLayer.layer", () => {
     const plan = attachEffectiveTooling(
       withProjectEvents(
         { ...eventPlan(), root: AbsolutePath.make(process.cwd()) },
-        { "pre-start": [{ command: "app:inspect", raw: [secret] }] },
+        { "pre-start": [{ lando: "app:inspect", raw: [secret] }] },
       ),
       { inspect: { cmd: "inspect" } },
     );
@@ -1304,7 +1304,7 @@ describe("EventCommandExecutorLayer.layer", () => {
     const plan = attachEffectiveTooling(
       withProjectEvents(
         { ...eventPlan(), root: AbsolutePath.make(process.cwd()) },
-        { "pre-start": [{ command: "app:inspect" }] },
+        { "pre-start": [{ lando: "app:inspect" }] },
       ),
       { inspect: { cmd: "inspect", env: { API_TOKEN: secret } } },
     );
@@ -2115,7 +2115,7 @@ const importThroughEvent = async (swap: boolean) => {
         root: AbsolutePath.make(root),
         services: {},
       }),
-      { "post-start": [{ command: "db:import", args: { file: "dump.sql" } }] },
+      { "post-start": [{ lando: "db:import", args: { file: "dump.sql" } }] },
     );
     const imported: string[] = [];
     const spec: LandoCommandSpec = {

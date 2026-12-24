@@ -1,5 +1,6 @@
 import { Result, Schema } from "effect";
 
+import { applyRenamedConfigKey } from "./renamed-keys.ts";
 import { type ValidationIssue, validationIssue, validationIssuesFromCause } from "./validation-issue.ts";
 
 const forbidden = (description: string) => Schema.optionalKey(Schema.Never).annotate({ description });
@@ -40,7 +41,7 @@ export type LifecycleCommandId = (typeof LIFECYCLE_COMMAND_IDS)[number];
 
 export const LifecycleCommandId = Schema.Literals(LIFECYCLE_COMMAND_IDS).annotate({
   identifier: "LifecycleCommandId",
-  description: "Canonical app lifecycle command id that hostEvents command steps must not name.",
+  description: "Canonical app lifecycle command id that hostEvents lando steps must not name.",
 });
 
 export const LIFECYCLE_COMMAND_ALIASES = {
@@ -65,7 +66,7 @@ export const HostEventCmdStep = Schema.Struct({
   service: Schema.optionalKey(Schema.String).annotate({
     description: "Target service, or :host to run on the host. Omitted uses the app primary.",
   }),
-  command: forbidden("Rejected. Use command: only on a command step."),
+  lando: forbidden("Rejected. Use lando: only on a lando step."),
   task: forbidden("Rejected. Host events do not run named tooling tasks."),
   defer: forbidden("Rejected. Host events do not support deferred steps."),
   for: forbidden("Rejected. Host events do not support for-loops."),
@@ -82,7 +83,7 @@ export const HostEventCmdStep = Schema.Struct({
 export type HostEventCmdStep = typeof HostEventCmdStep.Type;
 
 export const HostEventCommandStep = Schema.Struct({
-  command: Schema.String.annotate({
+  lando: Schema.String.annotate({
     description:
       "Full id of the Lando command to run, such as app:info. Aliases such as info are not accepted.",
   }),
@@ -95,18 +96,18 @@ export const HostEventCommandStep = Schema.Struct({
   args: forbidden("Rejected. Host events do not accept args."),
   dir: forbidden("Rejected. Host events do not accept dir."),
   user: forbidden("Rejected. Host events do not accept user."),
-  service: forbidden("Rejected. command: steps do not target a service."),
+  service: forbidden("Rejected. lando: steps do not target a service."),
 }).annotate({
   identifier: "HostEventCommandStep",
   title: "Host Event Command Step",
-  description: "v1 hostEvents command step: command only. Flags, args, and raw are rejected.",
+  description: "v1 hostEvents lando step: lando only. Flags, args, and raw are rejected.",
 });
 export type HostEventCommandStep = typeof HostEventCommandStep.Type;
 
 export const HostEventStep = Schema.Union([Schema.String, HostEventCmdStep, HostEventCommandStep]).annotate({
   identifier: "HostEventStep",
   title: "Host Event Step",
-  description: "v1 hostEvents step: a string, {cmd, service?}, or {command}.",
+  description: "v1 hostEvents step: a string, {cmd, service?}, or {lando}.",
 });
 export type HostEventStep = typeof HostEventStep.Type;
 
@@ -158,13 +159,13 @@ const hasUnbalancedQuotes = (value: string): boolean => {
 const hostEventStepCommand = (step: HostEventStep): string | undefined => {
   if (typeof step === "string") return step;
   if ("cmd" in step && step.cmd !== undefined) return step.cmd;
-  if ("command" in step && step.command !== undefined) return step.command;
+  if ("lando" in step && step.lando !== undefined) return step.lando;
   return undefined;
 };
 
 export const isHostEventContainerStep = (step: HostEventStep): boolean => {
   if (typeof step === "string") return true;
-  if ("command" in step && step.command !== undefined) return false;
+  if ("lando" in step && step.lando !== undefined) return false;
   return step.service !== ":host";
 };
 
@@ -184,24 +185,27 @@ export const formatHostEventsIssueMessage = (issue: ValidationIssue): string => 
         ? `config.yml hostEvents.${event}`
         : hostEventStepLocation(event, index);
   if (key === undefined) return `${location}: ${issue.message}`;
-  return `${location} rejects "${key}": ${issue.message}`;
+  const { message } = applyRenamedConfigKey(
+    { path: ["hostEvents", ...path], message: issue.message },
+    undefined,
+  );
+  return `${location} rejects "${key}": ${message}`;
 };
 
+/** Decoded under its own key so an issue path names it, which the renamed-key table matches on. */
+const HostEventsSection = Schema.Struct({ hostEvents: HostEvents });
+
 export const hostEventsConfigIssues = (value: unknown): ReadonlyArray<ValidationIssue> => {
-  const decoded = Schema.decodeUnknownResult(HostEvents)(value, {
-    onExcessProperty: "error",
-    errors: "all",
-  });
+  const decoded = Schema.decodeUnknownResult(HostEventsSection)(
+    { hostEvents: value },
+    { onExcessProperty: "error", errors: "all" },
+  );
   if (Result.isFailure(decoded)) {
     return validationIssuesFromCause(decoded.failure, { fallback: "Invalid hostEvents." }).map((issue) =>
-      validationIssue(
-        issue.path[0] === "hostEvents" ? issue.path : ["hostEvents", ...issue.path],
-        formatHostEventsIssueMessage(issue),
-        issue.suggestion,
-      ),
+      validationIssue(issue.path, formatHostEventsIssueMessage(issue), issue.suggestion),
     );
   }
-  return hostEventsSemanticIssues(decoded.success);
+  return hostEventsSemanticIssues(decoded.success.hostEvents);
 };
 
 export const hostEventsSemanticIssues = (events: HostEvents): ReadonlyArray<ValidationIssue> => {
@@ -221,8 +225,8 @@ export const hostEventsSemanticIssues = (events: HostEvents): ReadonlyArray<Vali
   for (const event of HOST_EVENT_NAMES) {
     const steps = events[event] ?? [];
     for (const [index, step] of steps.entries()) {
-      if (typeof step === "string" || !("command" in step) || step.command === undefined) continue;
-      const resolved = resolveLifecycleCommandId(step.command);
+      if (typeof step === "string" || !("lando" in step) || step.lando === undefined) continue;
+      const resolved = resolveLifecycleCommandId(step.lando);
       if (!isLifecycleCommandId(resolved)) continue;
       issues.push(
         validationIssue(

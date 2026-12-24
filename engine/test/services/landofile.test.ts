@@ -1043,13 +1043,13 @@ describe("LandofileService layer — tooling: unsupported-field rejection (US-01
     ]);
   });
 
-  test("rejects step-object `cmds[].command` entry with remediation", async () => {
+  test("rejects step-object `cmds[].lando` entry with remediation", async () => {
     await assertRejectsLandofile([
       "name: myapp",
       "tooling:",
       "  build:",
       "    cmds:",
-      "      - command: app:start",
+      "      - lando: app:start",
       "",
     ]);
   });

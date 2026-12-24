@@ -266,12 +266,12 @@ events:
     - cmd: echo ready
       service: wbe
     - task: biuld
-    - command: start
+    - lando: start
     - task: wipe
-    - command: db:creds:apply
-    - command: app:restart
+    - lando: db:creds:apply
+    - lando: app:restart
   post-build:
-    - command: app:rebuild
+    - lando: app:rebuild
 ```
 
 Match on `reason` in the JSON output. Event steps use the `landofile.event` rule and tooling tasks use `landofile.tooling`.
@@ -280,10 +280,10 @@ Match on `reason` in the JSON output. Event steps use the `landofile.event` rule
 | --- | --- | --- |
 | `unknown-service` | The app has no service with that name. | `events.post-start[0].service` and `tooling.docs.service` name `wbe`. The fix suggests `web`. |
 | `unknown-task` | No tooling task or `.bun.sh` script has that name. | `events.post-start[1].task` names `biuld`. The fix suggests `build`. |
-| `unknown-command` | No command has that id. A `command:` step takes the full id, not an alias. | `events.post-start[2].command` says `start`. The fix suggests `app:start`. |
+| `unknown-command` | No command has that id. A `lando:` step takes the full id, not an alias. | `events.post-start[2].lando` says `start`. The fix suggests `app:start`. |
 | `disabled-task` | The step runs a task with `disabled: true`. | Not shown. |
-| `refused-command` | The command exists, but Lando won't run it here: either no event step can run it, such as `db:creds:apply` or `meta:setup`, or it would start the event it runs in again. | `events.post-start[4].command` names `db:creds:apply`, and the fix says to run it yourself. `events.post-start[5].command` runs `app:restart`, which starts the app and so runs `post-start` again. |
-| `needs-yes` | The step runs a task marked `destructive: true`, or a command that always asks first such as `app:rebuild`, without approving it. Set `flags.yes` to `true` on the step. | `events.post-start[3].task` runs `wipe`, and `events.post-build[0].command` runs `app:rebuild`. |
+| `refused-command` | The command exists, but Lando won't run it here: either no event step can run it, such as `db:creds:apply` or `meta:setup`, or it would start the event it runs in again. | `events.post-start[4].lando` names `db:creds:apply`, and the fix says to run it yourself. `events.post-start[5].lando` runs `app:restart`, which starts the app and so runs `post-start` again. |
+| `needs-yes` | The step runs a task marked `destructive: true`, or a command that always asks first such as `app:rebuild`, without approving it. Set `flags.yes` to `true` on the step. | `events.post-start[3].task` runs `wipe`, and `events.post-build[0].lando` runs `app:rebuild`. |
 
 Lifecycle commands run more events than their names suggest. `app:restart` and `app:rebuild` stop and start the app, so they also run the stop and start events, and `app:destroy` runs the stop events. Lando refuses such a step before the command changes anything. With `flags.service`, `app:restart` and `app:rebuild` skip the stop and start events, so a `post-start` step can restart one service.
 
@@ -293,7 +293,7 @@ If a [variant](./your-landofile.mdx#switch-images-with-a-variant) defines the mi
 
 These mistakes don't stop Lando from planning the app. Only the step or task with the wrong name fails, and what that means for `lando start` depends on the event; see [Handle a failed step](./events.mdx#handle-a-failed-step). `lando app:cache:refresh` and `lando start` print each wrong event step as a `LANDO_EVENT_TARGET_INVALID` warning. They don't report wrong `service` values in tooling tasks.
 
-A step with `ignoreError: true` can hide the failure. The finding is then a warning, and its message says so. It stays an error when the event fails anyway, which `ignoreError` can't prevent: a step that needs approval, a command that would start its own event again, and a `command:` id that Lando refuses before the first step runs. Lando can't check that id early when the step's `flags`, `args`, or `raw` contain a `{{ }}` expression, so there `ignoreError` does hide it.
+A step with `ignoreError: true` can hide the failure. The finding is then a warning, and its message says so. It stays an error when the event fails anyway, which `ignoreError` can't prevent: a step that needs approval, a command that would start its own event again, and a `lando:` id that Lando refuses before the first step runs. Lando can't check that id early when the step's `flags`, `args`, or `raw` contain a `{{ }}` expression, so there `ignoreError` does hide it.
 
 Lint checks only names it can read from the file. It skips `:host`, a service chosen by an option, and any name that contains a `{{ }}` expression. It also skips a step with `if: false` or an empty `for` list, except for a command id that is unknown or that no event step can run, which Lando refuses even when the step would do nothing, unless its input contains an expression. It can't tell when a command such as `app:storage:prune` will ask, because that depends on what the command finds.
 

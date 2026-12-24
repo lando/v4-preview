@@ -1011,7 +1011,7 @@ const DESTRUCTIVE_TOOLING_DESCRIPTION =
  * `deprecated:`, `flags.<name>.deprecated:`, and `args.<name>.deprecated:`.
  *
  * Unsupported fields rejected by `LandofileService` with remediation:
- * `deps:`, non-command step-objects in `cmds:` (`task:`, `command:`, `defer:`,
+ * `deps:`, non-command step-objects in `cmds:` (`task:`, `lando:`, `defer:`,
  * `for:`), `engine:`, `bootstrap:`, `dotenv:`,
  * `appMount:`, `stdio:`, `interactive:`,
  * `passThrough:`, `sources:`, `generates:`, `method:`, `status:`,

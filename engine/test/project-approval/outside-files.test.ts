@@ -43,7 +43,7 @@ tooling:
     cmd: echo load
 `;
 const importStep = (file: string, command = "db:import") =>
-  `    - command: ${command}\n      args:\n        file: ${JSON.stringify(file)}\n`;
+  `    - lando: ${command}\n      args:\n        file: ${JSON.stringify(file)}\n`;
 
 const approvals = () => {
   const store = makeTestStateStore().service;
@@ -78,12 +78,7 @@ const approvals = () => {
           );
           const authorize = yield* requireProjectEvent;
           const step = plan.events?.["post-start"]?.[0]?.step;
-          if (
-            authorize === undefined ||
-            step === undefined ||
-            typeof step === "string" ||
-            !("command" in step)
-          )
+          if (authorize === undefined || step === undefined || typeof step === "string" || !("lando" in step))
             return yield* Effect.die("missing event step");
           return yield* withHostStepApproval(
             plan,
@@ -94,7 +89,7 @@ const approvals = () => {
               silent: false,
               ignoreError: false,
               kind: "command",
-              command: String(step.command),
+              command: String(step.lando),
               flags: {},
               args: "args" in step ? (step.args ?? {}) : {},
               raw: [],
@@ -176,7 +171,7 @@ describe("event steps that name a file", () => {
     await link();
     await writeFile(
       landofile,
-      `${base}events:\n  post-start:\n    - command: app:load\n  pre-load:\n${importStep("dumps/shop.sql")}`,
+      `${base}events:\n  post-start:\n    - lando: app:load\n  pre-load:\n${importStep("dumps/shop.sql")}`,
     );
     const { trust, start } = approvals();
     expect(refusal(await start()).map(({ path }) => path)).toEqual(
@@ -226,7 +221,7 @@ describe("event steps that name a file", () => {
       landofile,
       `${base}events:
   post-start:
-${importStep("dumps/shop.sql")}${importStep("dumps/inside.sql")}${importStep(direct, "db:export")}    - command: db:import
+${importStep("dumps/shop.sql")}${importStep("dumps/inside.sql")}${importStep(direct, "db:export")}    - lando: db:import
       for: [shop]
       args:
         file: "dumps/{{ item }}.sql"
@@ -283,7 +278,7 @@ events:
   post-start:
     - task: "{{ event.name }}"
     - task: deploy
-    - command: app:from-a-plugin
+    - lando: app:from-a-plugin
     - task: load
     - cmd: echo host
       service: ":host"
@@ -314,7 +309,7 @@ events:
     - cmd: echo hook
       service: ":host"
   post-start:
-    - command: app:redis-cli
+    - lando: app:redis-cli
 `,
     );
     expect((await listed()).map(({ path }) => path)).toEqual([

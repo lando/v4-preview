@@ -62,7 +62,7 @@ interface EventRedactor {
 const authoredStepKind = (step: EventStep): "cmd" | "task" | "command" => {
   if (typeof step === "string") return "cmd";
   if ("task" in step && step.task !== undefined) return "task";
-  if ("command" in step && step.command !== undefined) return "command";
+  if ("lando" in step && step.lando !== undefined) return "command";
   return "cmd";
 };
 
@@ -102,7 +102,7 @@ const publishInfo = Effect.fnUntraced(function* (body: string) {
 
 const hostStepService = (step: EventStep, primary: string | undefined): string | undefined => {
   if (typeof step === "string") return primary;
-  if ("command" in step && step.command !== undefined) return undefined;
+  if ("lando" in step && step.lando !== undefined) return undefined;
   if ("service" in step && step.service !== undefined) return step.service;
   return primary;
 };

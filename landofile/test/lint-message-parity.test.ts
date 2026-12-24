@@ -494,7 +494,7 @@ test.each([
     "a step that mixes cmd and task",
     "events:\n  post-start:\n    - cmd: echo hi\n      task: other",
     ["events", "post-start", 0],
-    "Expected a command string or a step with exactly one of cmd, task, command, defer, or for",
+    "Expected a command string or a step with exactly one of cmd, task, lando, defer, or for",
   ],
   [
     "a task step with a bad value",

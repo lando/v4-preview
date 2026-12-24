@@ -49,35 +49,35 @@ const rows = [
   { reason: "unknown-task", step: { task: "nosuch" }, says: "nosuch", hidden: true },
   { reason: "disabled-task", step: { task: "off" }, says: "disabled", hidden: true },
   { reason: "disabled-task", step: { task: "app:parked" }, says: "disabled", hidden: true },
-  { reason: "disabled-task", step: { command: "app:off" }, says: "disabled", hidden: true },
-  { reason: "disabled-task", step: { command: "app:parked" }, says: "disabled", hidden: true },
-  { reason: "unknown-command", step: { command: "app:nosuch" }, says: "Unknown canonical", hidden: false },
+  { reason: "disabled-task", step: { lando: "app:off" }, says: "disabled", hidden: true },
+  { reason: "disabled-task", step: { lando: "app:parked" }, says: "disabled", hidden: true },
+  { reason: "unknown-command", step: { lando: "app:nosuch" }, says: "Unknown canonical", hidden: false },
   {
     reason: "unknown-command",
-    step: { command: "app:nosuch", raw: RAW },
+    step: { lando: "app:nosuch", raw: RAW },
     says: "Unknown canonical",
     hidden: true,
   },
   {
     reason: "refused-command",
-    step: { command: "db:creds:apply" },
+    step: { lando: "db:creds:apply" },
     says: "Database credential",
     hidden: false,
   },
   {
     reason: "refused-command",
-    step: { command: "db:creds:apply", raw: RAW },
+    step: { lando: "db:creds:apply", raw: RAW },
     says: "Database credential",
     hidden: true,
   },
-  { reason: "refused-command", step: { command: "app:start" }, says: "reentered", hidden: false },
-  { reason: "refused-command", step: { command: "app:start", raw: RAW }, says: "reentered", hidden: false },
+  { reason: "refused-command", step: { lando: "app:start" }, says: "reentered", hidden: false },
+  { reason: "refused-command", step: { lando: "app:start", raw: RAW }, says: "reentered", hidden: false },
   { reason: "needs-yes", step: { task: "wipe" }, says: "does not approve", hidden: false },
   { reason: "needs-yes", step: { task: "clean" }, says: "does not approve", hidden: false },
-  { reason: "needs-yes", step: { command: "app:wipe" }, says: "does not approve", hidden: false },
-  { reason: "needs-yes", step: { command: "app:wipe", raw: RAW }, says: "does not approve", hidden: false },
-  { reason: "needs-yes", step: { command: "app:clean" }, says: "does not approve", hidden: false },
-  { reason: "needs-yes", step: { command: "app:destroy" }, says: "does not approve", hidden: false },
+  { reason: "needs-yes", step: { lando: "app:wipe" }, says: "does not approve", hidden: false },
+  { reason: "needs-yes", step: { lando: "app:wipe", raw: RAW }, says: "does not approve", hidden: false },
+  { reason: "needs-yes", step: { lando: "app:clean" }, says: "does not approve", hidden: false },
+  { reason: "needs-yes", step: { lando: "app:destroy" }, says: "does not approve", hidden: false },
 ] as const;
 
 const script = (key: string) => `# ---\n# summary: Script\n# ${key}: true\n# ---\ntrue\n`;
@@ -208,8 +208,8 @@ test.each(rows.map((row) => ({ ...row, label: JSON.stringify(row.step) })))(
 
 test("a command Lando can check only when its step runs is never refused in a step that never runs", async () => {
   for (const [step, runs] of [
-    [{ command: "app:nosuch", raw: RAW, if: false }, true],
-    [{ command: "app:nosuch", if: false }, false],
+    [{ lando: "app:nosuch", raw: RAW, if: false }, true],
+    [{ lando: "app:nosuch", if: false }, false],
   ] as const)
     await withApp(step, async (root, landofile) => {
       expect(Result.isSuccess(await run(root, landofile))).toBe(runs);

@@ -404,7 +404,7 @@
     },
     {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-unknown-targets",
-      "digest": "0a9a02c4e763b3cb03ecc5717cd24d01565d3ac5fc5f66a8362b4bea5b0dc57f"
+      "digest": "6dc041e4c7f1a07a91a58d642ed04347e98cef20cb3db3303a50b84827b40b1c"
     },
     {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-unreachable-tooling",
@@ -822,7 +822,7 @@
     },
     {
       "fixture": "docs/guides/events/fixtures/events-failure",
-      "digest": "c671a4ed281c292614fcbbabd1a626d8b6c3cbb20a24a277dfa1761cdfdb3476"
+      "digest": "fa3b6059d6e6b89ae35678cbf6172df44c08c67cbd576a107cf4068280c27c6d"
     },
     {
       "fixture": "docs/guides/events/fixtures/events-host-shell",

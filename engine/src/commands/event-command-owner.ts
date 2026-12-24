@@ -14,7 +14,7 @@ export interface EventCommandClaims {
   readonly plugins: ReadonlyArray<PluginCommandClaim>;
 }
 
-/** The only spelling an event step's `command` accepts. */
+/** The only spelling an event step's `lando` accepts. */
 export const canonicalCommandIdPattern = /^[a-z][a-z0-9-]*(:[a-z][a-z0-9-]*)+$/u;
 
 /** Who owns a canonical event-step target, by the precedence dispatch gives canonical ids. */

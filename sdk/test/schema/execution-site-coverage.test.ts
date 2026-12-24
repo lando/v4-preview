@@ -149,7 +149,7 @@ test.each([
   [["events", "post-start", 0], "event-step", []],
   [["events", "post-start", 0, "cmd"], "event-step", []],
   [["events", "post-start", 0, "defer"], "event-step", []],
-  [["events", "post-start", 0, "command"], "event-lando-command", []],
+  [["events", "post-start", 0, "lando"], "event-lando-command", []],
   [["events", "post-start", 0, "task"], "event-lando-command", []],
   [["events", "post-start", 0, "raw", 0], "event-lando-command", [0]],
   [["events", "post-start", 0, "flags", "token"], "event-lando-command", ["token"]],

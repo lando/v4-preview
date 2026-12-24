@@ -138,6 +138,22 @@ test("each document names only its own renamed keys", () => {
   expect(renderer?.reason).toBeUndefined();
 });
 
+test.each([
+  { command: "app:info" },
+  { command: "app:info", flags: { format: "json" }, ignoreError: true },
+  { command: "app:info", for: ["a"] },
+])("an event step with command: reports only the rename: %j", (step) => {
+  const input = { name: "renamed-keys", events: { "post-start": ["echo hi", step] } };
+  for (const schema of [LandofileAuthoringFragment, LandofileShape])
+    expect(issuesFor(schema, input)).toEqual([
+      expect.objectContaining({
+        path: ["events", "post-start", 1, "command"],
+        reason: "key.renamed",
+        suggestion: "Rename command to lando.",
+      }),
+    ]);
+});
+
 test("a dependency object in a list suggests a Compose condition map", () => {
   const input = { services: { web: { depends_on: [{ service: "db", condition: "service_started" }] } } };
   for (const schema of [LandofileAuthoringFragment, LandofileShape]) {

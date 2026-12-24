@@ -96,11 +96,11 @@ services:
     type: redis
 events:
   pre-rebuild:
-    - command: app:config
+    - lando: app:config
       silent: true
-    - command: apps:list
+    - lando: apps:list
       silent: true
-    - command: meta:version
+    - lando: meta:version
       silent: true
 `,
   );
