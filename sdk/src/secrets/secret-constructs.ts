@@ -246,6 +246,8 @@ export interface OpenSecretConstruct {
   readonly quote: string | undefined;
   /** True when masking keeps the value's own quoting (the colon forms). */
   readonly keepsValueQuoting: boolean;
+  /** True when a YAML key at the start of its line introduced the quoted value. */
+  readonly startsLine?: boolean;
   /** Key column indentation when this construct is an open YAML block scalar (`|`, `>`). */
   readonly yamlBlockIndent?: number;
   /** Optional span override when closing masks a different range than `valueStart..end`. */
@@ -304,6 +306,7 @@ export const openQuotedConstruct = (
   start: number,
   valueStart: number,
   keepsValueQuoting: boolean,
+  startsLine = false,
 ): SecretConstruct => ({
   start,
   // An open value is unproven, but complete constructs inside it are still
@@ -317,6 +320,7 @@ export const openQuotedConstruct = (
     valueStart,
     quote: text.charAt(valueStart + countBackslashes(text, valueStart)),
     keepsValueQuoting,
+    ...(startsLine ? { startsLine } : {}),
   },
 });
 

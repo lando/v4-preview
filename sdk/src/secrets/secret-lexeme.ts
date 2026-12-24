@@ -193,14 +193,22 @@ export const runsIntoSecret = (text: string, at: number, isStop: StopCode): bool
  * the message around it (`'password='x'' failed`), and the text alone cannot
  * always tell. So `''` extends the value only when it then closes on the same
  * line without reaching another value; otherwise the candidate closes it.
+ * Nothing on the line is around the value of a YAML key that starts it, so there
+ * the value may close on a later line, or not yet (`undefined`).
  */
-export const singleQuotedEnd = (text: string, first: number, isStop?: StopCode): number => {
+export const singleQuotedEnd = (
+  text: string,
+  first: number,
+  isStop?: StopCode,
+  startsLine = false,
+): number | undefined => {
   let closer = first;
   while (text.charCodeAt(closer + 1) === QUOTE_SINGLE) {
     let next = closer + 2;
     for (; text.charCodeAt(next) !== QUOTE_SINGLE; next += 1) {
       const code = text.charCodeAt(next);
-      if (Number.isNaN(code) || code === 10) return closer + 1;
+      if (Number.isNaN(code) && startsLine) return undefined;
+      if (Number.isNaN(code) || (code === 10 && !startsLine)) return closer + 1;
       if (code === QUOTE_DOUBLE && opensAnotherValue(text, next)) return closer + 1;
     }
     const after = text.charCodeAt(next + 1);
@@ -218,13 +226,15 @@ export const singleQuotedEnd = (text: string, first: number, isStop?: StopCode):
  * quotes. Encoded double quotes skip deeper escapes. Inside a
  * plain double-quoted string, an escaped opener (`\"`) stops before an
  * unescaped closing `"` so the enclosing JSON string stays parseable. `isStop`
- * is the suffix rule when the value is part of a shell word.
+ * is the suffix rule when the value is part of a shell word, and `startsLine`
+ * says that a YAML key at the start of its line introduced the value.
  */
 export const readQuoted = (
   text: string,
   at: number,
   enclosingQuote?: EnclosingQuote,
   isStop?: StopCode,
+  startsLine = false,
 ): QuoteRead => {
   const backslashes = countBackslashes(text, at);
   const quoteAt = at + backslashes;
@@ -248,7 +258,8 @@ export const readQuoted = (
     if (first === -1) return { open: true };
     // An earlier pass already masked this value, so nothing after it belongs to it.
     const masked = first - contentStart === SENTINEL.length && text.startsWith(SENTINEL, contentStart);
-    return { end: masked ? first + 1 : singleQuotedEnd(text, first, isStop) };
+    const end = masked ? first + 1 : singleQuotedEnd(text, first, isStop, startsLine);
+    return end === undefined ? { open: true } : { end };
   }
   if (quote === QUOTE_DOUBLE && backslashes % 2 === 1) {
     let innerQuote = -1;

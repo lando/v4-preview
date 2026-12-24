@@ -46,6 +46,8 @@ export interface QuotedContinuation {
   readonly escapeRun: number;
   /** The suffix rule to skip after the closer (`none` for the colon forms). */
   readonly suffix: ContinuationSuffix;
+  /** True when a YAML key at the start of its line introduced the value. */
+  readonly startsLine: boolean;
   /** Trailing backslashes carried across a contiguous fragment boundary. */
   readonly backslashes: number;
 }
@@ -90,7 +92,14 @@ export const startSecretContinuation = (
   let backslashes = 0;
   if (boundary === "fragment")
     while (text.charCodeAt(text.length - 1 - backslashes) === BACKSLASH) backslashes += 1;
-  return { kind: "quoted", quote: construct.quote, escapeRun, suffix, backslashes };
+  return {
+    kind: "quoted",
+    quote: construct.quote,
+    escapeRun,
+    suffix,
+    startsLine: construct.startsLine === true,
+    backslashes,
+  };
 };
 
 /**
@@ -196,7 +205,9 @@ export const continueSecretValue = (
       if (innerQuote === -1) innerQuote = index;
     } else if (code === quote && (quote !== QUOTE_DOUBLE || state.escapeRun > 0 || backslashes % 2 === 0)) {
       closer =
-        quote === QUOTE_SINGLE && state.escapeRun === 0 ? singleQuotedEnd(content, index, isStop) : index + 1;
+        quote === QUOTE_SINGLE && state.escapeRun === 0
+          ? (singleQuotedEnd(content, index, isStop, state.startsLine) ?? -1)
+          : index + 1;
       if (innerQuote !== -1 && isStop && runsIntoSecret(content, closer, isStop)) closer = innerQuote + 1;
       break;
     }
