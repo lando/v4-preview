@@ -257,6 +257,27 @@ describe("owner-only private file access", () => {
     expect(worker.spawnCount()).toBe(0);
   });
 
+  test("keeps the Windows ACL process when it refuses a file", async () => {
+    // Given a worker that refuses a missing file and accepts the next one
+    const worker = makeRecordingWorkerSpawn(({ path }) => ({
+      kind: "response",
+      ok: path !== "D:\\tmp\\missing.json",
+    }));
+
+    // When a refused file is followed by a private one
+    await runWithAccess(
+      { platform: "win32", arch: "x64", env: { SystemRoot: "D:\\Windows" }, spawn: worker.spawn },
+      async (access) => {
+        const missing = "D:\\tmp\\missing.json";
+        await expect(access.verify(missing)).rejects.toEqual(new PrivateFileAccessError(missing));
+        await access.verify("D:\\tmp\\private.json");
+      },
+    );
+
+    // Then the refusal does not cost another PowerShell start
+    expect(worker.spawnCount()).toBe(1);
+  });
+
   test("does not replay a failed request and restarts for a later operation", async () => {
     // Given a worker that exits while handling the first request
     let requests = 0;
