@@ -27,7 +27,12 @@
 
 import { sha256Hex } from "@lando/sdk/digest";
 
-import { FileSyncSessionRef, type FileSyncSessionSpec, landoNativeAppSlug } from "@lando/sdk/schema";
+import {
+  FileSyncSessionRef,
+  type FileSyncSessionSpec,
+  type LandoAppKind,
+  landoNativeAppSlug,
+} from "@lando/sdk/schema";
 
 /**
  * Upper bound on Mutagen session names. Mutagen does not publish a strict
@@ -57,15 +62,14 @@ const sanitize = (raw: string): string =>
  */
 export const mutagenSessionNameFromParts = (parts: {
   readonly appId: string;
-  readonly appKind?: "user" | "global" | "scratch" | undefined;
+  readonly appKind?: LandoAppKind | undefined;
   readonly service: string;
   readonly mountKey: string;
 }): string => {
   const raw = `${landoNativeAppSlug({ slug: parts.appId, kind: parts.appKind })}-${parts.service}-${parts.mountKey}`;
   const folded = sanitize(raw);
   if (folded.length === 0) return `lando-${shortHash(raw)}`;
-  const sanitized =
-    parts.appKind === "scratch" ? `lando--${folded}` : /^[a-z]/u.test(folded) ? folded : `lando--${folded}`;
+  const sanitized = parts.appKind !== "scratch" && /^[a-z]/u.test(folded) ? folded : `lando--${folded}`;
   if (sanitized.length <= MUTAGEN_NAME_MAX) return sanitized;
 
   const reserve = SHORT_HASH_LEN + 1; // 12 hex chars + connecting dash

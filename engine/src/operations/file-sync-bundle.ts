@@ -24,12 +24,7 @@ export const normalizeFileSyncBundle = (
   if (
     first !== undefined &&
     first.engineId.length > 0 &&
-    plan.fileSync.every(
-      ({ engineId, session }) =>
-        engineId === first.engineId && (kind === undefined || session.app.kind === kind),
-    ) &&
-    // Without an explicit kind, coverage derives it from the plan (scratch
-    // stamp / global id), so a tampered session kind cannot self-certify.
+    plan.fileSync.every(({ engineId }) => engineId === first.engineId) &&
     hasStructuralFileSyncCoverage({ ...plan, kind }, { pathEquals: sameRealpath })
   )
     return Result.succeed({

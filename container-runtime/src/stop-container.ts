@@ -237,7 +237,6 @@ export const stopContainer = Effect.fn("ContainerShutdown.stop")(function* (
 ): Effect.fn.Return<ContainerBringDown, ProviderInternalError | ProviderUnavailableError> {
   if (identity.containerId === undefined) return absent(identity);
   const target = { ...identity, containerId: identity.containerId };
-  if (options.api.request === undefined) return yield* Effect.fail(missingApi(options.ctx, "bringDown.stop"));
   let grace = options.grace;
   if (grace === undefined) {
     const before = yield* observeShutdown(target, options);

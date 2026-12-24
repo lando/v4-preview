@@ -73,7 +73,7 @@ const notReadyMessage = (
       ? `Service ${service} is still running, but Lando expected its command to finish.`
       : `Service ${service} is not running (container state: ${state}).`;
   }
-  const retained = !isScratchApp(plan) ? " The applied app has been retained." : "";
+  const retained = isScratchApp(plan) ? "" : " The applied app has been retained.";
   return `Service ${service} is not ready (${reason})${finding === undefined ? "" : `: ${finding}`}.${retained}`;
 };
 

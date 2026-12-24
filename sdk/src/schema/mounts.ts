@@ -388,11 +388,9 @@ export const hasStructuralFileSyncCoverage = (
   },
 ): boolean => {
   const sessions = options?.sessions ?? plan.fileSync.map((entry) => entry.session);
-  // Derive the kind from the plan itself (explicit kind wins, then the scratch
-  // stamp, then the global id), never from the sessions being verified: a
-  // tampered session kind must not select its own namespace.
+  // Taken from the plan, never from the sessions: a tampered session kind must not verify itself.
   const kind = plan.kind ?? planAppKind(plan);
-  const expected = plannedFileSyncSessions({ ...plan, kind });
+  const expected = plannedFileSyncSessions(plan);
   const pathEquals = options?.pathEquals ?? ((left: string, right: string) => left === right);
   if (
     expected === undefined ||

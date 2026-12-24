@@ -27,6 +27,7 @@ import type {
 import { Effect, Option, type Scope, Stream } from "effect";
 import { checkedSqlExecution } from "./checked-execution.ts";
 import { normalizeCommandFailure } from "./command-failure.ts";
+
 import type { DumpCompression } from "./compression.ts";
 import { compressDumpStream, withHostDumpCompression } from "./compression.ts";
 import type { SqlCreds } from "./creds.ts";
@@ -44,8 +45,7 @@ import {
   mssqlPrepareBackupCommand,
   mssqlRestoreCommand,
 } from "./mssql.ts";
-import type { SqlPlan, SqlPlanService } from "./views.ts";
-import { sqlPlanKind } from "./views.ts";
+import { type SqlPlan, type SqlPlanService, sqlPlanKind } from "./views.ts";
 import { requireDatabaseMount, volumeRefForMount } from "./volume-target.ts";
 
 export type SqlExec = (

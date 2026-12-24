@@ -2,7 +2,7 @@ import { AppId, type AppRouteOwner, appIdentityKey } from "@lando/sdk/schema";
 
 export const routeOwner = (id: string, identitySource: string = id): AppRouteOwner => ({
   id: AppId.make(id),
-  kind: "user" as const,
+  kind: "user",
   ownerKey: appIdentityKey("owner", identitySource),
 });
 

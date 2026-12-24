@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { mergeAppliedPlan } from "@lando/container-runtime/plan";
 import { FileSyncStartError } from "@lando/sdk/errors";
-import { ServiceName, fileSyncVolumeName, landoNativeAppSlug } from "@lando/sdk/schema";
+import { ServiceName, fileSyncVolumeName } from "@lando/sdk/schema";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Effect, Result } from "effect";
 import { requireFileSyncProvider } from "../../src/operations/file-sync-acquire.ts";
@@ -39,13 +39,7 @@ test("scratch sessions verify against their own s-- namespace", () => {
           target: {
             ...first.session.target,
             name: fileSyncVolumeName(
-              {
-                name: landoNativeAppSlug({
-                  slug: acceleratedPlan.name,
-                  kind: "scratch",
-                  extensions: acceleratedPlan.extensions,
-                }),
-              },
+              { name: acceleratedPlan.name, kind: "scratch" },
               first.session.service,
               first.session.mountKey,
             ),

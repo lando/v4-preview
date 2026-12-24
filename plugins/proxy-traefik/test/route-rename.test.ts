@@ -8,7 +8,7 @@ import { acceptsAllRoutes } from "../src/route-acceptance.ts";
 import { persistedRuntimeGraph } from "./apply-runtime-fixture.ts";
 import { makeAcceptanceFixture } from "./route-acceptance-fixture.ts";
 
-const oldOwner: AppRouteOwner = { id: AppId.make("old"), kind: "user" as const, ownerKey: "a".repeat(64) };
+const oldOwner: AppRouteOwner = { id: AppId.make("old"), kind: "user", ownerKey: "a".repeat(64) };
 const newOwner: AppRouteOwner = { ...oldOwner, id: AppId.make("new") };
 const oldRoutes: readonly RoutePlan[] = [
   {
@@ -88,7 +88,7 @@ test.each(["remove", "empty"] as const)(
 
 test("different owners with similar slugs preserve each other's publication", async () => {
   const fixture = makeAcceptanceFixture();
-  const other: AppRouteOwner = { id: AppId.make("old-1"), kind: "user" as const, ownerKey: "b".repeat(64) };
+  const other: AppRouteOwner = { id: AppId.make("old-1"), kind: "user", ownerKey: "b".repeat(64) };
   await Effect.runPromise(fixture.service.applyRoutes(oldRoutes, oldOwner));
   await Effect.runPromise(fixture.service.applyRoutes(newRoutes, other));
   const otherFile = routeFile(fixture.dependencies.paths, other);

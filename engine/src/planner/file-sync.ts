@@ -23,7 +23,7 @@ export const collectFileSyncEntries = (params: {
   readonly engineId: string;
 }): ReadonlyArray<FileSyncPlan> => {
   const { appId, appRoot, appName, serviceName, servicePlan, engineId } = params;
-  const app = { kind: params.appKind ?? ("user" as const), id: appId, root: AbsolutePath.make(appRoot) };
+  const app = { kind: params.appKind ?? "user", id: appId, root: AbsolutePath.make(appRoot) };
   return (
     plannedFileSyncSessions({
       name: appName,

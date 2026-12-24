@@ -11,6 +11,7 @@ import {
   snapshotHandle,
 } from "@lando/sdk/schema";
 import { Effect, Exit, absurd } from "effect";
+
 import { type PreparedSqlTransfer, type SqlExec, runImport } from "./actions.ts";
 import { checkedSqlExecution } from "./checked-execution.ts";
 import { parseCount } from "./command-input.ts";
@@ -19,8 +20,7 @@ import { countCommand, loadCommand } from "./families.ts";
 import type { SqlRecoveryContext, SqlRecoveryDeps } from "./recovery.ts";
 import { seedStateError } from "./seed-state.ts";
 import { requireSeedCompatibleSnapshot } from "./snapshot-compatibility.ts";
-import type { SqlPlan } from "./views.ts";
-import { sqlPlanKind } from "./views.ts";
+import { type SqlPlan, sqlPlanKind } from "./views.ts";
 
 export const executeSeed = Effect.fn("Sql.seed")(function* (
   deps: SqlRecoveryDeps & { readonly exec: SqlExec },

@@ -5,7 +5,7 @@ import {
   type GlobalAutoStartError,
   type ServiceNotReadyError,
 } from "@lando/sdk/errors";
-import { type AppPlanBase, isScratchApp } from "@lando/sdk/schema";
+import { type AppPlanBase, planAppKind } from "@lando/sdk/schema";
 import { GlobalAppService } from "@lando/sdk/services";
 import { Context, Effect, Ref } from "effect";
 import {
@@ -76,7 +76,7 @@ export const withGlobalConsumerReservation = Effect.fnUntraced(function* <A, E, 
       id: plan.id,
       name: plan.name,
       root: plan.root,
-      kind: plan.id === "global" ? "global" : isScratchApp(plan) ? "scratch" : "user",
+      kind: planAppKind(plan),
     },
     services: selected,
     exclusive,

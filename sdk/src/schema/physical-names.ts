@@ -78,11 +78,9 @@ export const appliedPlanKeyApp = (key: string): AppCoordinate =>
 /**
  * Resolve a native naming coordinate without changing the logical slug or persisted data name.
  *
- * A scratch app's coordinate is `s--<slug>`: a canonical user slug never contains `--`
- * (`normalizeAppSlug` collapses non-alphanumeric runs), so scratch container, network, and
- * store names can never equal a user app's, even when a user app is named exactly like a
- * scratch id. Scratch identity comes from the explicit `kind` while planning (before the
- * scratch extension is stamped) or from that extension on a stamped or applied plan.
+ * A scratch app's coordinate is `s--<slug>`, so its container, network, and store names can
+ * never equal a user app's. While planning, before the scratch extension is stamped, the
+ * caller must pass `kind`.
  */
 export const landoNativeAppSlug = (
   input: {
@@ -127,9 +125,8 @@ export const landoDependencyEnvironmentStoreName = (dataSlug: string, kind: stri
  * `--`, so the first `--` separates them and no two apps or services share a name. Any other
  * pair becomes `lando-<slug>--<service>--<hash>`, with both parts sanitized and shortened and a
  * hash of the original pair at the end. That form has two `--` where the canonical form has
- * one, so a fallback can never equal a canonical name. A scratch native slug (`s--<slug>`,
- * see `landoNativeAppSlug`) is non-canonical by construction, so scratch containers always
- * take the hashed form and stay disjoint from every user app's names.
+ * one, so a fallback can never equal a canonical name. A scratch native slug (`s--<slug>`)
+ * is never canonical, so scratch containers always take the hashed form.
  */
 export const landoServiceContainerName = (slug: string, service: string): string => {
   const canonical = `${PREFIX}${slug}--${service}`;

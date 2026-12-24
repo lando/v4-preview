@@ -8,9 +8,9 @@ import { Effect, Predicate } from "effect";
 import { type BuildContextEntry, packBuildContext, tarStream, tarText } from "./build-context.ts";
 import { type PreparedBuildStep, copyInstructions, prepareDerivedBuild } from "./image-build-ca.ts";
 import { type ContainerBuildOptions, requestContainerBuild } from "./image-build-http.ts";
-import { inspectInheritedImageConfig, validateDockerfileUser } from "./image-build-user.ts";
+import { validateDockerfileUser } from "./image-build-user.ts";
 import { volumeDirectories, withNamedBuildBase } from "./image-build-volume.ts";
-import type { ImageConfig } from "./image-config.ts";
+import { type ImageConfig, inspectImageConfig } from "./image-config.ts";
 
 export { buildContextContentDigest, packBuildContext } from "./build-context.ts";
 export type {
@@ -191,9 +191,8 @@ export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(functio
   const streamOptions = options.api.stream === undefined ? {} : { stream: options.api.stream };
   const outputOptions = input.onOutput === undefined ? {} : { onOutput: input.onOutput };
   const onDocker = options.engine === "docker";
-  const readsBaseConfig = needsInheritedUser || onDocker;
   const inspectBase = (baseRef: string) =>
-    inspectInheritedImageConfig({ baseRef, providerId: options.providerId, request });
+    inspectImageConfig({ baseRef, providerId: options.providerId, request, subject: "inherited image" });
   const derivedBuild = Effect.fnUntraced(function* (baseRef: string, config: ImageConfig | undefined) {
     const inheritedUser = needsInheritedUser
       ? yield* validateDockerfileUser(config?.user || "root", "inherited image user", options.providerId)
@@ -280,7 +279,7 @@ export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(functio
     digest = base.digest;
     if (steps.length > 0) {
       const baseRef = yield* requireBuildId(base, options.providerId);
-      const config = readsBaseConfig ? yield* inspectBase(baseRef) : undefined;
+      const config = needsInheritedUser || onDocker ? yield* inspectBase(baseRef) : undefined;
       digest = (yield* derivedBuild(baseRef, config)).digest;
     }
   } else if (artifact?.kind === "ref" && steps.length > 0) {
@@ -308,8 +307,8 @@ export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(functio
       const baseRef = yield* requireBuildId(base, options.providerId);
       return { baseRef, config: yield* inspectBase(baseRef) };
     });
-    const inspectReferenced = Effect.fnUntraced(function* () {
-      return yield* inspectBase(resolvedRef).pipe(
+    const inspectReferenced = () =>
+      inspectBase(resolvedRef).pipe(
         Effect.map((config) => ({ baseRef: resolvedRef, config })),
         // A base that is not pulled yet has nothing to inspect; the FROM-only probe pulls it.
         Effect.catch((cause) =>
@@ -320,7 +319,6 @@ export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(functio
             : Effect.fail(cause),
         ),
       );
-    });
     const base = needsInheritedUser
       ? yield* probeAndInspect()
       : onDocker
