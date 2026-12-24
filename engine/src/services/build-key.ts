@@ -2,11 +2,12 @@ import { relative } from "node:path";
 import { buildContextContentDigest } from "@lando/container-runtime/image-build";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { ProviderInternalError } from "@lando/sdk/errors";
-import type { Environment, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlanBase, Environment, ServicePlan } from "@lando/sdk/schema";
 import { type RuntimeProviderShape, ServiceBuildAcquisition } from "@lando/sdk/services";
 import { Effect, Predicate, Schema } from "effect";
 
 import { compareFingerprintText } from "../cache/canonical.ts";
+import { scratchProjectName, scratchProjectRoot } from "../scratch-app/identity.ts";
 import { CORE_VERSION } from "../version.ts";
 
 interface StableBuildInput {
@@ -211,18 +212,30 @@ const configSourcesFor = (service: ServicePlan): ReadonlyArray<unknown> => {
     }));
 };
 
+interface BuildApp {
+  readonly name: string;
+  readonly root: string;
+}
+
+/** The app whose Landofile a build uses: for a scratch app, the project it runs, not its scratch id. */
+export const buildAppFor = (plan: AppPlanBase): BuildApp => ({
+  name: scratchProjectName(plan),
+  root: scratchProjectRoot(plan),
+});
+
 /**
  * Where each secret comes from, never its value: a rotated value does not rebuild the image. A file
- * given relative to the app is named that way, so a copy of the app elsewhere shares the image.
+ * given relative to the app is named by the app's name and that path, so a copy of the app elsewhere
+ * shares the image and another app with a file at the same path does not.
  */
 const buildSecretInput = (
   { source, ...grant }: NonNullable<ServicePlan["buildSecrets"]>[number],
-  appRoot: string | undefined,
+  app: BuildApp | undefined,
 ): unknown => ({
   ...grant,
   source:
-    source.kind === "file" && source.relativeTo === "app" && appRoot !== undefined
-      ? { ...source, path: relative(appRoot, source.path) }
+    source.kind === "file" && source.relativeTo === "app" && app !== undefined
+      ? { ...source, app: app.name, path: relative(app.root, source.path) }
       : source,
 });
 
@@ -232,7 +245,7 @@ const buildSecretInput = (
 const serviceBuildInput = (
   service: ServicePlan,
   artifact: unknown,
-  appRoot: string | undefined,
+  app: BuildApp | undefined,
 ): StableBuildInput["service"] => ({
   name: String(service.name),
   type: service.type,
@@ -242,19 +255,19 @@ const serviceBuildInput = (
   configSources: configSourcesFor(service),
   ...(service.buildSecrets === undefined
     ? {}
-    : { buildSecrets: service.buildSecrets.map((secret) => buildSecretInput(secret, appRoot)) }),
+    : { buildSecrets: service.buildSecrets.map((secret) => buildSecretInput(secret, app)) }),
 });
 
 const stableBuildInput = (
   provider: RuntimeProviderShape,
   service: ServicePlan,
-  appRoot: string | undefined,
+  app: BuildApp | undefined,
 ): Effect.Effect<StableBuildInput, ProviderInternalError> =>
   stableArtifactBuildInput(service, provider).pipe(
     Effect.map((artifact) => ({
       landoVersion: CORE_VERSION,
       provider: { id: provider.id, version: provider.version, platform: provider.platform },
-      service: serviceBuildInput(service, artifact, appRoot),
+      service: serviceBuildInput(service, artifact, app),
     })),
   );
 
@@ -268,6 +281,6 @@ export const sameArtifactBuild = (left: ServicePlan, right: ServicePlan): boolea
 export const buildKeyForService = (
   provider: RuntimeProviderShape,
   service: ServicePlan,
-  appRoot?: string,
+  app?: BuildApp,
 ): Effect.Effect<string, ProviderInternalError> =>
-  stableBuildInput(provider, service, appRoot).pipe(Effect.map(stableHash));
+  stableBuildInput(provider, service, app).pipe(Effect.map(stableHash));

@@ -58,29 +58,32 @@ const planWith = (buildSecret: BuildSecretPlan, services = [web]) =>
     ),
   });
 
-test("apps at different roots share an image built with the same project file, but an absolute path names one host's file", async () => {
+test.each<
+  [label: string, first: string, second: string, source: "app" | "absolute" | "environment", shared: boolean]
+>([
+  ["copies of one app share a project file", "shop", "shop", "app", true],
+  ["two apps never share a project file at the same path", "shop", "blog", "app", false],
+  ["an absolute path names one host's file", "shop", "shop", "absolute", false],
+  ["two apps share a host variable", "shop", "blog", "environment", true],
+])("an image built with a secret: %s", async (_label, first, second, kind, shared) => {
   const { run, builds } = setup();
   const root = await realpath(await mkdtemp(join(tmpdir(), "lando-build-secret-roots-")));
   try {
-    const at = async (app: string, file: string, relativeTo?: "app") => {
-      const plan = planWith(
-        secret("UNUSED", {
-          source: {
-            kind: "file",
-            path: AbsolutePath.make(file),
-            ...(relativeTo === undefined ? {} : { relativeTo }),
-          },
-        }),
-      );
-      builds.length = 0;
-      await run(build({ ...plan, root: AbsolutePath.make(join(root, app)) }));
-      return builds.length;
-    };
-    for (const app of ["one", "two"]) await Bun.write(join(root, app, "token"), "a token");
-
-    expect(await at("one", join(root, "one/token"), "app")).toBe(1);
-    expect(await at("two", join(root, "two/token"), "app")).toBe(0);
-    expect(await at("two", join(root, "two/token"))).toBe(1);
+    for (const [directory, name] of [
+      ["one", first],
+      ["two", second],
+    ] as const) {
+      const path = AbsolutePath.make(join(root, directory, "token"));
+      await Bun.write(path, `token of ${directory}`);
+      const source: BuildSecretPlan["source"] =
+        kind === "environment"
+          ? { kind, variable: "PATH" }
+          : { kind: "file", path, ...(kind === "app" ? { relativeTo: "app" } : {}) };
+      const plan = planWith(secret("UNUSED", { source }));
+      await run(build({ ...plan, name, root: AbsolutePath.make(join(root, directory)) }));
+    }
+    expect(builds).toHaveLength(shared ? 1 : 2);
+    expect(new Set(builds.map(({ buildKey }) => buildKey)).size).toBe(builds.length);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

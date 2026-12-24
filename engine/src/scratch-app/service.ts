@@ -343,10 +343,10 @@ const applyScratchStartFlags = Effect.fnUntraced(function* <P extends AppPlanBas
   input: ScratchStartRequest,
   capabilities: ProviderCapabilities,
   hostCwd: string,
-  sourceRoot: AbsolutePath,
+  landofile: LoadScopedLandofile,
 ): Effect.fn.Return<P, ScratchAppError, EventService> {
   // The planner resolved mount sources against the canonical project root; compare against the same path.
-  const { appRoot: projectRoot } = yield* resolveAppIdentity(sourceRoot).pipe(
+  const { appRoot: projectRoot } = yield* resolveAppIdentity(landofile.context.appRoot).pipe(
     mapFailures((cause) => scratchAppError("plan", cause.message, cause, cause.remediation)),
   );
   const { mode, cwdTarget } = input.isolation;
@@ -387,7 +387,7 @@ const applyScratchStartFlags = Effect.fnUntraced(function* <P extends AppPlanBas
     }
     next = applyShareGlobalStorage(next);
   }
-  const final = yield* finalizeScratchPlan(next, projectRoot, input);
+  const final = yield* finalizeScratchPlan(next, projectRoot, landofile.document.name, input);
   if (cwdTarget !== undefined) {
     if (input.cwdMountPin === undefined)
       return yield* scratchAppError(
@@ -409,10 +409,11 @@ const applyScratchStartFlags = Effect.fnUntraced(function* <P extends AppPlanBas
 const finalizeScratchPlan = Effect.fnUntraced(function* <P extends AppPlanBase>(
   plan: P,
   projectRoot: AbsolutePath,
+  projectName: string | undefined,
   input: Pick<ScratchAcquireInput, "hostnames" | "noHostnameSuffix">,
 ) {
   const routed = yield* applyScratchHostnames(plan, input);
-  const final = stampScratchExtension(routed, { id: plan.id, projectRoot });
+  const final = stampScratchExtension(routed, { id: plan.id, projectRoot, projectName });
   yield* validateAppPlan(final.root, final).pipe(
     mapFailures((cause) => scratchAppError("plan", cause.message, cause)),
   );
@@ -932,9 +933,12 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
         const pinnedManaged = workspace === undefined ? undefined : yield* pinScratchForkRoot(appRoot);
         const placement =
           workspace === undefined ? undefined : yield* placeScratchConfigWorkspace(plan, workspace.root);
-        const final = yield* finalizeScratchPlan(placement?.plan ?? plan, appRoot, {}).pipe(
-          Effect.provide(context),
-        );
+        const final = yield* finalizeScratchPlan(
+          placement?.plan ?? plan,
+          appRoot,
+          prepared.landofile.document.name,
+          {},
+        ).pipe(Effect.provide(context));
         const admitWorkspacePlan =
           workspace === undefined || placement === undefined || pinnedManaged === undefined
             ? undefined
@@ -1113,7 +1117,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
           input,
           placement.capabilities,
           hostCwd,
-          landofile.context.appRoot,
+          landofile,
         ).pipe(Effect.provideService(EventService, events), Effect.provide(context));
         return {
           id: scratchId,
@@ -1187,7 +1191,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
           input,
           placement.capabilities,
           hostCwd,
-          scratchPaths.root,
+          landofile,
         ).pipe(Effect.provideService(EventService, events), Effect.provide(context));
         return {
           id: scratchId,

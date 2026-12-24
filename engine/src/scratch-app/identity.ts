@@ -46,6 +46,7 @@ export const scratchIdForInstanceRoot = (scratchDir: string, root: string): stri
 export const ScratchPlanExtension = Schema.Struct({
   id: Schema.optionalKey(Schema.String),
   projectRoot: Schema.optionalKey(AbsolutePath),
+  projectName: Schema.optionalKey(Schema.String),
   shareGlobalStorage: Schema.optionalKey(Schema.Boolean),
 });
 export type ScratchPlanExtension = typeof ScratchPlanExtension.Type;
@@ -64,9 +65,17 @@ export const isManagedScratchPlan = (plan: Pick<AppPlanBase, "extensions">): boo
 export const scratchProjectRoot = (plan: Pick<AppPlanBase, "root" | "extensions">): string =>
   decodeScratchExtension(plan)?.projectRoot ?? String(plan.root);
 
+/** The name the project's Landofile gives it; the plan itself is named for the scratch id. */
+export const scratchProjectName = (plan: Pick<AppPlanBase, "name" | "extensions">): string =>
+  decodeScratchExtension(plan)?.projectName ?? plan.name;
+
 export const stampScratchExtension = <P extends AppPlanBase>(
   plan: P,
-  input: { readonly id: string; readonly projectRoot: AbsolutePath },
+  input: {
+    readonly id: string;
+    readonly projectRoot: AbsolutePath;
+    readonly projectName?: string | undefined;
+  },
 ): P => {
   const existing = decodeScratchExtension(plan);
   return {
@@ -77,6 +86,7 @@ export const stampScratchExtension = <P extends AppPlanBase>(
         ...(existing?.shareGlobalStorage === true ? { shareGlobalStorage: true } : {}),
         id: input.id,
         projectRoot: input.projectRoot,
+        ...(input.projectName === undefined ? {} : { projectName: input.projectName }),
       },
     },
   };
