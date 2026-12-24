@@ -210,4 +210,46 @@ export const cases: readonly GuideCase[] = [
         expect(yield* start).toEqual([]);
       }),
   },
+  {
+    id: "templated-dump-refuses-links",
+    reason:
+      "Approving an expression must not let a link in the project pick a host file for an event to read.",
+    tags: ["events", "approval"],
+    layer: "scenario",
+    timeout: 120000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const cwd = join(context.testDir, "project");
+        const dump = join(cwd, "dumps/shop.sql");
+        yield* write(
+          context,
+          "project/.lando.yml",
+          `name: templated-dump\nservices:\n  db:\n    type: postgres\nevents:\n${event("command: db:import")}      for: [shop]\n      args:\n        file: "dumps/{{ item }}.sql"\n      flags:\n        yes: true\n`,
+        );
+        yield* write(context, "project/dumps/shop.sql", "select 1;\n");
+        yield* write(context, "secret.txt", "secret\n");
+        const start = (flags = "") =>
+          Effect.map(context.runCli(`lando start${flags} --format=json`, { cwd }), ({ stdout }) =>
+            startResult(stdout),
+          );
+        const refusal = expect.objectContaining({
+          code: "LANDO_EVENT_STEP_FAILED",
+          message: expect.stringMatching(/did not run: dumps\/shop\.sql leads to .*secret\.txt, outside/u),
+          remediation: expect.stringContaining("name the outside file directly"),
+        });
+
+        const trusted = yield* context.runCli("lando app:trust --format=json", { cwd });
+        expect(trusted.exitCode, trusted.stdout).toBe(0);
+        expect((yield* start()).warnings).not.toContainEqual(refusal);
+
+        yield* Effect.promise(async () => {
+          await rm(dump);
+          await symlink(join(context.testDir, "secret.txt"), dump);
+        });
+        expect((yield* start()).warnings).toContainEqual(refusal);
+        yield* context.runCli("lando app:trust --format=json", { cwd });
+        expect((yield* start()).warnings).toContainEqual(refusal);
+        expect((yield* start(" --trust-project")).warnings).toContainEqual(refusal);
+      }),
+  },
 ];
