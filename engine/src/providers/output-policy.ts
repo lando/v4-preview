@@ -111,12 +111,18 @@ type OutputMember = {
     : never;
 }[keyof typeof providerMemberPolicy];
 
+/** What the output about to appear can print: what the app's containers hold, or only an image build. */
+export type OutputOrigin = "container" | "build";
+
 export const withOutputRegistration = (
   runtime: RuntimeProviderShape,
-  register: (target: AppSelector & Pick<LogTarget, "containerId">) => Effect.Effect<void, ProviderError>,
+  register: (
+    target: AppSelector & Pick<LogTarget, "containerId">,
+    origin: OutputOrigin,
+  ) => Effect.Effect<void, ProviderError>,
 ): RuntimeProviderShape => {
   const before = (target: Parameters<typeof register>[0] | undefined) =>
-    target === undefined ? Effect.void : register(target);
+    target === undefined ? Effect.void : register(target, "container");
   const { runEphemeralService } = runtime;
   const adapters = {
     ...(runEphemeralService === undefined
@@ -138,7 +144,9 @@ export const withOutputRegistration = (
       Stream.unwrap(before(target).pipe(Effect.as(Stream.suspend(() => runtime.logs(target, options))))),
     run: (spec) => before(spec.owner).pipe(Effect.flatMap(() => runtime.run(spec))),
     buildArtifact: (spec) =>
-      before({ app: spec.app, plan: spec.plan }).pipe(Effect.flatMap(() => runtime.buildArtifact(spec))),
+      register({ app: spec.app, plan: spec.plan }, "build").pipe(
+        Effect.flatMap(() => runtime.buildArtifact(spec)),
+      ),
     runStream: (spec) =>
       Stream.unwrap(before(spec.owner).pipe(Effect.as(Stream.suspend(() => runtime.runStream(spec))))),
     copyFromService: (target, spec) =>

@@ -1,9 +1,12 @@
 import { expect, test } from "bun:test";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
-import { AbsolutePath, AppId, type AppPlan, PortablePath, ServiceName } from "@lando/sdk/schema";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { AbsolutePath, AppId, type AppPlan, PortablePath, ProviderId, ServiceName } from "@lando/sdk/schema";
 import { HOST_PROXY_CREDENTIAL_ENV_NAMES } from "@lando/sdk/secrets";
+import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
-import { Effect, Redacted } from "effect";
+import { Effect, Redacted, Stream } from "effect";
+import { withOutputRegistration } from "../../src/providers/output-policy.ts";
 import { appOutputEnvironmentNames, registerProviderOutput } from "../../src/providers/output-redaction.ts";
 
 const planWith = (environment: Readonly<Record<string, string>>, eligible = false) =>
@@ -230,4 +233,77 @@ test("an environment value whose encoded reference a program decodes is masked i
     }).pipe(Effect.provideService(RedactionService, redaction)),
   );
   expect(output).toBe("[redacted] and [redacted]");
+});
+
+test("a container the engine can't open stops output, but not the build that replaces it", async () => {
+  const path = PortablePath.make("/run/secrets/token");
+  const secretFiles = [
+    {
+      name: "token",
+      target: path,
+      uid: 0,
+      gid: 0,
+      mode: 0o444,
+      source: { kind: "environment", variable: "T" },
+    },
+  ] as const;
+  const [broken, healthy] = [ServiceName.make("broken"), ServiceName.make("healthy")];
+  const plan = makeAppPlanFixture({
+    ...planWith({}),
+    services: {
+      [broken]: makeServicePlanFixture({ name: broken, type: "test", secretFiles }),
+      [healthy]: makeServicePlanFixture({ name: healthy, type: "test", secretFiles }),
+    },
+    primaryService: undefined,
+  });
+  const unopened = new ProviderUnavailableError({
+    providerId: "test",
+    operation: "readSecretFiles",
+    message: "The container can't be opened.",
+    remediation: "Restore the mount.",
+  });
+  const redaction = makeRedactionService();
+  const built: string[] = [];
+  const runtime: RuntimeProviderShape = {
+    ...TestRuntimeProvider,
+    readAppEnvironment: () => Effect.succeed([]),
+    readSecretFiles: (_target, targets) =>
+      Object.hasOwn(targets, broken)
+        ? Effect.fail(unopened)
+        : Effect.succeed([
+            { service: healthy, target: path, content: Redacted.make(Buffer.from("healthy-canary")) },
+          ]),
+    buildArtifact: (request) =>
+      Effect.sync(() => {
+        built.push(String(request.service));
+        return { providerId: ProviderId.make("test"), ref: "built" };
+      }),
+    logs: () => Stream.die(new Error("Output that can't be masked must not be read.")),
+  };
+  const provider = withOutputRegistration(runtime, (target, origin) =>
+    registerProviderOutput({ target, origin, provider: runtime, appliedPlans: [plan] }).pipe(
+      Effect.provideService(RedactionService, redaction),
+    ),
+  );
+  const target = { app: plan.id, plan };
+
+  const logs = await Effect.runPromise(
+    provider.logs({ ...target, service: healthy }, { follow: false }).pipe(Stream.runDrain, Effect.flip),
+  );
+  await Effect.runPromise(
+    Effect.scoped(
+      provider.buildArtifact({
+        ...target,
+        service: broken,
+        buildKey: "key",
+        ref: "built",
+        labels: {},
+      }),
+    ),
+  );
+  const text = (await Effect.runPromise(redaction.forProfile("secrets"))).redactString("got healthy-canary");
+
+  expect(logs).toEqual(unopened);
+  expect(built).toEqual([broken]);
+  expect(text).toBe("got [redacted]");
 });
