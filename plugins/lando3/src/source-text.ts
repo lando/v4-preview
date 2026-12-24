@@ -94,6 +94,14 @@ const mapVolume = (entry: unknown, change: Change): unknown => {
 const mapVolumes = (value: unknown, change: Change): unknown =>
   Array.isArray(value) ? value.map((entry: unknown) => mapVolume(entry, change)) : mapText(value, change);
 
+/** The settings of a service, without the commands that hold nothing, which are no command. */
+const settingsOf = (service: Record<string, unknown>) =>
+  Object.entries(service).filter(
+    ([key, value]) =>
+      !["command", "entrypoint"].includes(key) ||
+      !(value === "" || value === null || (Array.isArray(value) && value.length === 0)),
+  );
+
 /** A service with its text as Lando 4 has to write it. */
 export const lando4Text = (
   service: unknown,
@@ -122,7 +130,7 @@ export const lando4Text = (
   const isScript = (key: string, value: unknown): boolean =>
     service.api === 4 && (key === "image" || (typeof value === "string" && value.includes("\n")));
   const converted = Object.fromEntries(
-    Object.entries(service).map(([key, value]) => {
+    settingsOf(service).map(([key, value]) => {
       if (!COMPOSE_SETTINGS.has(key) || isScript(key, value))
         return [key, mapText(value, encodeExpressionLiteral)];
       if (
@@ -132,7 +140,7 @@ export const lando4Text = (
       )
         return [
           key,
-          Object.fromEntries(Object.entries(value).map(([name, item]) => [name, convert(item, [key, name])])),
+          Object.fromEntries(settingsOf(value).map(([name, item]) => [name, convert(item, [key, name])])),
         ];
       return [key, convert(value, [key])];
     }),

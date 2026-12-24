@@ -1,3 +1,4 @@
+import { isLegacyTagged } from "@lando/sdk/landofile";
 import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
 import { serviceCursor } from "./claims.ts";
 import type { Lando3Path } from "./contract.ts";
@@ -116,8 +117,12 @@ export const lowerBuildHooks = (
         unsupportedServiceKey({
           ctx,
           relative: Array.isArray(value) ? [...relative, index] : relative,
-          message: "Build and run hooks must be plain command strings; tagged references are not read.",
-          remediation: "Replace this hook with an explicit command string before translating.",
+          message: isLegacyTagged(entry)
+            ? "Build and run hooks must be plain command strings; tagged references are not read."
+            : `This step holds ${entry === null ? "nothing" : "something other than text"}, so there is no command to run.`,
+          remediation: isLegacyTagged(entry)
+            ? "Replace this hook with an explicit command string before translating."
+            : "Remove the step, or write its command as text.",
         }),
       );
       return [];

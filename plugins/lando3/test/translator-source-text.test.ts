@@ -71,3 +71,27 @@ test("path and creds take the same text", async () => {
     password: "a$b",
   });
 });
+
+test.each(["", [], null])("the command %j is no command", async (command) => {
+  for (const settings of [{ command }, { overrides: { command, entrypoint: command } }]) {
+    const { web, of } = await convert(settings);
+    expect(web).not.toHaveProperty("command");
+    expect(web).not.toHaveProperty("entrypoint");
+    expect(of("unsupported")).toEqual([]);
+  }
+});
+
+test("a word or step that is not text is named", async () => {
+  expect((await convert({ overrides: { command: ["node", null] } })).of("unsupported")).toEqual([
+    {
+      message: expect.stringContaining("Every word of command has to be text"),
+      keyPath: ["services", "web", "overrides", "command"],
+    },
+  ]);
+  expect((await convert({ build_as_root: ["ls", null] })).of("unsupported")).toEqual([
+    {
+      message: expect.stringContaining("This step holds nothing"),
+      keyPath: ["services", "web", "build_as_root", 1],
+    },
+  ]);
+});

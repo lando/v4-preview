@@ -1,4 +1,4 @@
-import { splitComposeCommand } from "@lando/sdk/landofile";
+import { isLegacyTagged, splitComposeCommand } from "@lando/sdk/landofile";
 import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
 import { serviceCursor } from "./claims.ts";
 import { CAPABILITY_FRAGILE_KEYS, dispositionOf } from "./compose-disposition-of.ts";
@@ -119,6 +119,23 @@ export const lowerComposeFields = (
     }
 
     let output = input;
+    if (
+      (key === "command" || key === "entrypoint") &&
+      Array.isArray(input) &&
+      input.some((word: unknown) => typeof word !== "string" && !isLegacyTagged(word))
+    ) {
+      cursor.acceptNoOp(relative);
+      diagnostics.push(
+        unsupportedServiceKey({
+          ctx,
+          relative,
+          message: `Every word of ${key} has to be text, and Compose refused this one.`,
+          remediation: "Quote numbers, and remove words that hold nothing.",
+        }),
+      );
+      blocked = true;
+      continue;
+    }
     if ((key === "command" || key === "entrypoint") && typeof input === "string") {
       const { result: split, restore } = splitAround(input, splitComposeCommand);
       if (split === undefined) {
