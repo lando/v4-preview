@@ -999,7 +999,12 @@ const LOCAL = ".lando.local.yml";
 /** The app after its files convert one at a time, with every note. */
 const oneByOne = async (first: string, second: string) => {
   const below = await convert({ [ONE]: first });
-  const above = await convert({ [LOCAL]: second }, below.outputs);
+  // Only this tells a converted file without a recipe from one Lando 3 could read.
+  const converted = below.outputs.map((output) => ({
+    ...output,
+    fragment: { runtime: 4 as const, ...mapping(output.fragment) },
+  }));
+  const above = await convert({ [LOCAL]: second }, converted);
   return {
     ...above,
     notes: above.diagnostics.map(({ message, remediation }) => `${message} ${remediation}`),
@@ -1298,25 +1303,51 @@ test("conversion leaves lando composer to the PHP service, and keeps the app's o
   expect(mapping(own.document.tooling).composer).toMatchObject({ cmd: "composer --ansi" });
 });
 
-test("nginx takes the route listed last for an address, and the other is named", async () => {
-  const { document, diagnostics } = await convert({
-    [ONE]:
-      'name: app\nservices: {web: {type: "php:8.3", via: nginx}}\nproxy: {web: [x.lndo.site, "x.lndo.site:3000", y.lndo.site]}\n',
+test.each(["false", "null"])("a service set to %s goes from everything that names it", async (gone) => {
+  const app = `name: app
+services:
+  cache: {type: "redis:7"}
+  job: {type: "node:22", overrides: {depends_on: [cache]}}
+  web: {type: "node:22", overrides: {depends_on: {cache: {condition: service_healthy}, job: {condition: service_started}}}}
+tooling:
+  c: {service: cache, cmd: redis-cli}
+  any: {service: ":where", cmd: ls, options: {where: {default: cache}}}
+events: {post-start: [{cache: redis-cli ping}]}
+`;
+  for (const { document, services, notes } of await bothWays(app, `services: {cache: ${gone}}\n`)) {
+    expect(services).not.toHaveProperty("cache");
+    expect(services.job).not.toHaveProperty("depends_on");
+    expect(services.web).toHaveProperty("depends_on", [{ service: "job", condition: "service_started" }]);
+    expect(mapping(mapping(document.tooling).c).disabled ?? true).toBe(true);
+    expect(mapping(document.tooling).any).not.toHaveProperty("flags.where.default");
+    expect(mapping(document.events)["post-start"] ?? []).toEqual([]);
+    expect(notes).toContainEqual(expect.stringContaining("Removed cache from services.job.depends_on."));
+  }
+  const { document, services } = await convert({
+    [ONE]: app.replace('cache: {type: "redis:7"}', `cache: ${gone}`),
   });
-  expect(ports(document, "web")).toEqual(["x.lndo.site:3000"]);
-  expect(ports(document, "web-nginx")).toEqual(["y.lndo.site:undefined"]);
-  expect(diagnostics.map(({ message }) => message)).toContainEqual(
-    expect.stringMatching(/^Two routes under proxy\.web share an address.* Removed x\.lndo\.site\.$/u),
-  );
+  expect(services.job).not.toHaveProperty("depends_on");
+  expect(document.events).toBeUndefined();
 });
 
-test("Elasticsearch on a port its own setting names keeps it without a note", async () => {
-  const web = await service(
-    'services: {web: {type: "elasticsearch:8", port: 9500, overrides: {environment: {http.port: "9500"}}}}',
-    "web",
-  );
-  expect(web.port).toBe(9500);
-  expect(web.notes.filter((note) => note.startsWith("dropped"))).toEqual([]);
+test("an app's own service goes, whatever another recipe calls its services", async () => {
+  for (const { services } of await bothWays(
+    'name: app\nrecipe: lamp\nservices: {api: {type: "node:22"}}\n',
+    "services: {api: false, database: false, appserver: false}\n",
+  )) {
+    expect(services).not.toHaveProperty("api");
+    expect(Object.keys(services)).toEqual(expect.arrayContaining(["appserver", "database"]));
+  }
+});
+
+test("a later file's command joins the steps an earlier one has under the recipe's old name", async () => {
+  for (const { document } of await bothWays(
+    'name: app\nservices: {two: {type: "node:22"}}\ntooling: {t: {cmd: [{appserver: a}, {appserver: b}]}}\n',
+    "recipe: mean\ntooling: {t: {cmd: [{appserver: c}]}}\n",
+  ))
+    expect(mapping(mapping(document.tooling).t).cmds).toEqual(
+      ["a", "b", "c"].map((cmd) => ({ cmd, service: "api" })),
+    );
 });
 
 test("MailHog follows the rules of Mailpit", async () => {
@@ -1342,6 +1373,65 @@ test("a removed mail server says whose mail nothing catches now", async () => {
   );
 });
 
+test("PHP that becomes Node.js over a converted file gets one note for what went", async () => {
+  const { document, notes } = await oneByOne(
+    'name: app\nservices: {web: {type: "php:8.3", via: nginx, webroot: web, composer_version: "2"}}\nproxy: {web_nginx: [b.lndo.site]}\n',
+    'services: {web: {type: "node:22", command: npm start, overrides: {environment: {A: b}}}}\n',
+  );
+  expect(ports(document, "web")).toEqual(["b.lndo.site:undefined"]);
+  expect(
+    notes.map((note) => note.split(". ")[0]).filter((note) => !note?.includes("home directory")),
+  ).toEqual([
+    "An earlier file ran web as php",
+    "Set port 80 on web, which Lando 3 used when a file named none",
+    "Lando 4 keeps web's node_modules in its own volume, which starts empty, not in the project folder",
+  ]);
+  expect(notes[0]).toMatch(
+    /its webroot, via, and composer, .*services\.web-nginx, .* its addresses go to web\./u,
+  );
+});
+
+test("a service a later file removes gets no note that it stays", async () => {
+  const { notes } = await oneByOne(
+    'name: app\nrecipe: lamp\nservices: {web: {type: php}, cache: {type: "redis:7"}}\n',
+    "services: {cache: null}\n",
+  );
+  expect(notes.filter((note) => note.includes("cache"))).toEqual([]);
+});
+
+test("nginx takes the route listed last for an address, and the other is named", async () => {
+  const { document, diagnostics } = await convert({
+    [ONE]:
+      'name: app\nservices: {web: {type: "php:8.3", via: nginx}}\nproxy: {web: [x.lndo.site, "x.lndo.site:3000", y.lndo.site]}\n',
+  });
+  expect(ports(document, "web")).toEqual(["x.lndo.site:3000"]);
+  expect(ports(document, "web-nginx")).toEqual(["y.lndo.site:undefined"]);
+  expect(diagnostics.map(({ message }) => message)).toContainEqual(
+    expect.stringMatching(/^Two routes under proxy\.web share an address.* Removed x\.lndo\.site\.$/u),
+  );
+});
+
+test("Elasticsearch on a port its own setting names keeps it without a note", async () => {
+  const web = await service(
+    'services: {web: {type: "elasticsearch:8", port: 9500, overrides: {environment: {http.port: "9500"}}}}',
+    "web",
+  );
+  expect(web.port).toBe(9500);
+  expect(web.notes.filter((note) => note.startsWith("dropped"))).toEqual([]);
+});
+
+test("via: cli that becomes nginx names the settings nginx doesn't have", async () => {
+  const { notes } = await oneByOne(
+    'name: app\nrecipe: lamp\nservices: {web: {type: "php:8.3", via: cli, command: serve, port: 8080}}\n',
+    "services: {web: {via: nginx}}\n",
+  );
+  expect(notes).toContainEqual(
+    expect.stringContaining(
+      "An earlier file set services.web.command and services.web.port, and services.web-nginx doesn't have them.",
+    ),
+  );
+});
+
 test("phpMyAdmin's hosts from two files join, first one first", async () => {
   for (const { services } of await bothWays(
     "name: app\nservices: {database: {type: mysql}, pma: {type: phpmyadmin, hosts: [database]}}\n",
@@ -1359,16 +1449,4 @@ test("a recipe brings no Composer task to an app that turned Composer off", asyn
     "recipe: lamp\n",
   ))
     expect(mapping(mapping(document.tooling)["create-project"]).disabled ?? true).toBe(true);
-});
-
-test("via: cli that becomes nginx names the settings nginx doesn't have", async () => {
-  const { notes } = await oneByOne(
-    'name: app\nrecipe: lamp\nservices: {web: {type: "php:8.3", via: cli, command: serve, port: 8080}}\n',
-    "services: {web: {via: nginx}}\n",
-  );
-  expect(notes).toContainEqual(
-    expect.stringContaining(
-      "An earlier file set services.web.command and services.web.port, and services.web-nginx doesn't have them.",
-    ),
-  );
 });

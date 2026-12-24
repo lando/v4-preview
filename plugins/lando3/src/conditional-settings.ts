@@ -101,7 +101,8 @@ export const withoutServices = (
     services: Object.entries(mapping(settings.services)).flatMap(([name, service]) => {
       if (services.has(name)) return [];
       if (!isPlainRecord(service) || service.depends_on === undefined) return [[name, service] as const];
-      const { depends_on: dependencies, ...rest } = service;
+      const { depends_on: written, ...rest } = service;
+      const dependencies: unknown = isLandofileOverride(written) ? written.value : written;
       const kept: unknown = Array.isArray(dependencies)
         ? dependencies.filter((entry: unknown) => typeof entry !== "string" || !services.has(entry))
         : isPlainRecord(dependencies)
@@ -111,7 +112,12 @@ export const withoutServices = (
         !equal(kept, dependencies) && (Array.isArray(kept) ? kept : Object.keys(mapping(kept))).length === 0;
       return removed && Object.keys(rest).length === 0
         ? []
-        : [[name, removed ? rest : { ...rest, depends_on: kept }] as const];
+        : [
+            [
+              name,
+              removed ? rest : { ...rest, depends_on: isLandofileOverride(written) ? override(kept) : kept },
+            ] as const,
+          ];
     }),
     proxy: Object.entries(withoutKeys(mapping(settings.proxy), services)),
     tooling: Object.entries(mapping(settings.tooling)).filter(

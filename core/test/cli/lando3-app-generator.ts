@@ -106,7 +106,7 @@ const DATA_SETTINGS = [
 ] as const;
 const SETTINGS_OF: Readonly<Partial<Record<Kind, readonly string[]>>> = {
   mailpit: ["mailFrom", "port", "portforward"],
-  mailhog: ["hogfrom", "portforward"],
+  mailhog: ["hogfrom", "port", "portforward"],
   phpmyadmin: ["hosts", "config"],
   solr: ["core", "config", "portforward"],
   varnish: ["backends", "ssl"],
@@ -148,6 +148,14 @@ const overridesOf = ({ pick }: Random, kind: Kind): Mapping =>
     { extra_hosts: ["other:127.0.0.1"] },
   ]);
 
+/** What the app's web server waits for. Only that one waits, so no two wait for each other. */
+const dependenciesOf = ({ chance, pick }: Random, names: readonly string[]): Mapping => {
+  const [first, ...rest] = names.filter((name) => !["one", "appserver", "appserver_nginx"].includes(name));
+  if (first === undefined || names.includes("one") || names.includes("appserver") || !chance(0.4)) return {};
+  const name = pick([first, ...rest]);
+  return { depends_on: pick<unknown>([[name], { [name]: { condition: "service_started" } }]) };
+};
+
 const settingOf = (random: Random, kind: Kind, key: string, names: readonly string[]): unknown => {
   const { chance, pick } = random;
   const [first, ...rest] = names;
@@ -184,7 +192,11 @@ const settingOf = (random: Random, kind: Kind, key: string, names: readonly stri
     case "run":
       return [pick(SHELL), ...(chance(0.3) ? ["make install"] : [])];
     case "overrides":
-      return { ...overridesOf(random, kind), ...(chance(0.3) ? overridesOf(random, kind) : {}) };
+      return {
+        ...overridesOf(random, kind),
+        ...(chance(0.3) ? overridesOf(random, kind) : {}),
+        ...dependenciesOf(random, names),
+      };
     case "app_mount":
       return false;
     case "creds":
@@ -204,7 +216,7 @@ const settingOf = (random: Random, kind: Kind, key: string, names: readonly stri
     case "hogfrom":
       return chance(0.4) ? [name(), name()] : [name()];
     case "hosts":
-      return ["database"];
+      return pick([["database"], ["db.example.com"], ["database", "db.example.com"]]);
     case "core":
       return "products";
     case "backends":
@@ -234,6 +246,7 @@ const kindFor = ({ chance, pick }: Random, name: string): Typed => {
   if (name === "appserver") return chance(0.6) ? "php" : "node";
   if (name === "database") return pick(DATABASES);
   if (name === "mail") return "mailpit";
+  if (name === "hog") return "mailhog";
   if (name === "pma") return "phpmyadmin";
   if (name === "appserver_nginx") return "nginx";
   return chance(0.5) ? pick(["php", "node", "mysql", "apache"]) : pick(KINDS);
@@ -282,6 +295,12 @@ const configOf = ({ chance, pick }: Random, recipe: string): Mapping => {
 const routesOf = ({ chance, pick }: Random, service: string): readonly unknown[] => [
   `${service === "appserver" || service === "one" ? pick(["app", service]) : service}.lndo.site${pick(["", "", ":3000", ":80", "/path"])}`,
   ...(chance(0.15) ? [`*.${service}.lndo.site`] : []),
+  ...(chance(0.1)
+    ? [
+        `shop.${service}.lndo.site${pick([":4000", ""])}`,
+        `shop.${service}.lndo.site${pick([":3000", "", "/path"])}`,
+      ]
+    : []),
 ];
 
 const stepsOf = ({ chance, pick }: Random, names: readonly string[]): readonly unknown[] => {
@@ -309,7 +328,7 @@ const fileOf = (
   };
   const change = (name: string) => {
     const before = names.get(name) ?? "php";
-    if (!isFirst && chance(0.08)) {
+    if (chance(isFirst ? 0.02 : 0.12)) {
       services[name] = pick<unknown>([null, false]);
       return;
     }
@@ -333,7 +352,7 @@ const fileOf = (
     if (chance(0.2)) change(pick([first, ...rest]));
     if (chance(0.15)) add("three");
   }
-  for (const name of ["mail", "pma"]) if (!names.has(name) && chance(0.12)) add(name);
+  for (const name of ["mail", "hog", "pma"]) if (!names.has(name) && chance(0.12)) add(name);
   const [first = "one", ...rest] = known();
   const name = () => pick([first, ...rest]);
   const routed = name();

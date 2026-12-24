@@ -24,6 +24,7 @@ if (lando4 === undefined) throw new Error("Missing production lando4 translator"
 interface Conversion {
   readonly outputs: readonly ConfigTranslateOutput[];
   readonly diagnostics: readonly ConfigTranslateDiagnostic[];
+  readonly deleted: readonly string[];
   /** The converted files' text. */
   readonly texts: Files;
 }
@@ -52,11 +53,13 @@ const runIn = async (app: string, files: readonly string[]): Promise<Conversion 
   if (Result.isFailure(result)) return result.failure.message.replaceAll(app, "<app>");
   if (result.success.mode !== "preview") throw new Error("Expected a preview.");
   const { diagnostics, targets, deletions } = result.success;
-  if (diagnostics.some(({ kind }) => kind === "unsupported")) return { outputs: [], diagnostics, texts: {} };
+  if (diagnostics.some(({ kind }) => kind === "unsupported"))
+    return { outputs: [], deleted: [], diagnostics, texts: {} };
   await Promise.all(targets.map(({ path, content }) => Bun.write(path, content)));
   await Promise.all(deletions.map(({ sourceId }) => rm(join(app, sourceId), { force: true })));
   return {
     outputs,
+    deleted: deletions.map(({ sourceId }) => sourceId),
     diagnostics,
     texts: Object.fromEntries(targets.map(({ path, content }) => [path.slice(app.length + 1), content])),
   };
@@ -67,12 +70,16 @@ const convertIn = async (app: string): Promise<Conversion | string> => {
   const first = await runIn(app, []);
   if (typeof first === "string") return first;
   const alone = first.diagnostics.filter(({ message }) => message.includes("was left alone"));
-  let all = { ...first, diagnostics: first.diagnostics.filter((diagnostic) => !alone.includes(diagnostic)) };
+  let all: Conversion = {
+    ...first,
+    diagnostics: first.diagnostics.filter((diagnostic) => !alone.includes(diagnostic)),
+  };
   for (const { sourceId, message } of alone) {
     if (!message.includes("--file")) continue;
     const next = await runIn(app, [sourceId]);
     if (typeof next === "string") return next;
     all = {
+      deleted: [...all.deleted, ...next.deleted],
       outputs: [...all.outputs, ...next.outputs],
       diagnostics: [...all.diagnostics, ...next.diagnostics],
       texts: { ...all.texts, ...next.texts },
@@ -148,14 +155,18 @@ const alike = (services: Readonly<Record<string, unknown>>, proxy: Readonly<Reco
           ...service,
           ...(isOwn ? { type: String(service.type).split(":")[0] } : {}),
           ...Object.fromEntries(
-            ["ports", "mailFrom", "volumes", ...(hasOwnTargets(service.mounts) ? ["mounts"] : [])].flatMap(
-              (key) => {
-                const entries = service[key];
-                return Array.isArray(entries)
-                  ? [[key, [...new Set(entries.map((entry) => JSON.stringify(entry)))].sort()]]
-                  : [];
-              },
-            ),
+            [
+              "ports",
+              "mailFrom",
+              "volumes",
+              "depends_on",
+              ...(hasOwnTargets(service.mounts) ? ["mounts"] : []),
+            ].flatMap((key) => {
+              const entries = service[key];
+              return Array.isArray(entries)
+                ? [[key, [...new Set(entries.map((entry) => JSON.stringify(entry)))].sort()]]
+                : [];
+            }),
           ),
           ...(Array.isArray(service.command) && service.command[0] === "sh"
             ? { command: `sh -c '${service.command.at(-1)}'` }
@@ -257,12 +268,154 @@ const valueAt = (value: unknown, path: Path): unknown =>
     return Array.isArray(current) ? current[Number(key)] : mapping(current)[key];
   }, value);
 
+/** The routes the app's files list, as `host:port/path`. */
+const writtenRoutes = (files: Readonly<Record<string, unknown>>): readonly string[] =>
+  Object.values(files).flatMap((file) =>
+    Object.values(mapping(mapping(file).proxy)).flatMap((routes) =>
+      Array.isArray(routes) ? routes.map(String) : [],
+    ),
+  );
+
+/**
+ * Whether a converted route is the one written as `host:port/path`. One without a port, or with port 80, can
+ * have the port it reached, unless the app writes a route to that one too.
+ */
+const isRoute = (written: string, route: unknown, all: readonly string[]): boolean => {
+  const partsOf = (text: string) => {
+    const [, host = "", port = "80", path = ""] = /^([^:/]+)(?::(\d+))?(\/.*)?$/u.exec(text) ?? [];
+    return { host, port, path: path.replace(/\/$/u, "") };
+  };
+  const { host, port, path } = partsOf(written);
+  const { hostname, endpoint, pathPrefix = "" } = mapping(route);
+  const reached = String(endpoint ?? 80);
+  const isOther = all
+    .map(partsOf)
+    .some((other) => other.host === host && other.path === path && other.port === reached);
+  return (
+    hostname === host &&
+    String(pathPrefix).replace(/\/$/u, "") === path &&
+    (reached === port || ((port === "80" || endpoint === undefined) && !isOther))
+  );
+};
+
+/**
+ * Every service that something in the converted app names and the app doesn't have. phpMyAdmin can also look
+ * for a database on another machine, or for the one Lando 3 always looked for, which a note says.
+ */
+const missingServices = (
+  files: Readonly<Record<string, unknown>>,
+  document: unknown,
+  notes: readonly string[],
+): readonly string[] => {
+  const { services, proxy, tooling, events } = mapping(document);
+  const list = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
+  const runs = (where: string, steps: unknown) =>
+    list(steps).map((step) => [where, mapping(step).service] as const);
+  const uses: readonly (readonly [string, unknown])[] = [
+    ...Object.entries(mapping(tooling)).flatMap(([name, value]) => {
+      const task = mapping(value);
+      if (task.disabled === true) return [];
+      const steps = runs(`tooling.${name}`, [task, ...list(task.cmds)]);
+      const chosen = steps.flatMap(([where, service]) => {
+        const flag = String(service).startsWith(":")
+          ? mapping(task.flags)[String(service).slice(1)]
+          : undefined;
+        return flag === undefined ? [] : [[where, mapping(flag).default] as const];
+      });
+      return [...steps, ...chosen];
+    }),
+    ...Object.entries(mapping(events)).flatMap(([event, steps]) => runs(`events.${event}`, steps)),
+    ...Object.keys(mapping(proxy)).map((name) => ["proxy", name] as const),
+    ...Object.entries(mapping(services)).flatMap(([name, value]) => {
+      const { backend, depends_on: dependencies, hosts, mailFrom } = mapping(value);
+      return [
+        backend,
+        ...(Array.isArray(dependencies) ? dependencies : Object.keys(mapping(dependencies))),
+        ...list(hosts).filter(
+          (host) =>
+            Object.values(files).some(
+              (file) => mapping(mapping(file).services)[String(host)] !== undefined,
+            ) && !notes.some((note) => note.includes(`${name} looks for a service called ${host}`)),
+        ),
+        ...list(mailFrom),
+      ].map((other) => [`services.${name}`, other] as const);
+    }),
+  ];
+  return uses.flatMap(([where, name]) =>
+    typeof name !== "string" ||
+    name.startsWith(":") ||
+    name.includes("{{") ||
+    mapping(services)[name] !== undefined
+      ? []
+      : [`${where} names ${name}, which the app doesn't have`],
+  );
+};
+
+/** Whether a converted file has the route, at any recipe option. */
+const hasRoute = (fragment: unknown, written: string, all: readonly string[]): boolean => {
+  const { proxy, variants } = mapping(fragment);
+  return [
+    proxy,
+    ...(Array.isArray(variants) ? variants.map((variant) => mapping(mapping(variant).config).proxy) : []),
+  ]
+    .flatMap((routed) => Object.values(mapping(routed)))
+    .some((routes) => Array.isArray(routes) && routes.some((route) => isRoute(written, route, all)));
+};
+
+/** Routes the app's files list that the converted app doesn't have and no note names. */
+const lostRoutes = (
+  files: Readonly<Record<string, unknown>>,
+  document: unknown,
+  diagnostics: readonly ConfigTranslateDiagnostic[],
+): readonly string[] => {
+  const kept = Object.values(mapping(mapping(document).proxy)).flatMap((routes) =>
+    Array.isArray(routes) ? routes : [],
+  );
+  const written = writtenRoutes(files);
+  const words = new Set(diagnostics.flatMap(({ message }) => message.split(/[\s,]+|\.(?=\s|$)/u)));
+  return [...new Set(written)]
+    .filter(
+      (route) =>
+        !kept.some((other) => isRoute(route, other, written)) && !words.has(route.replace(/\/.*$/u, "")),
+    )
+    .map((route) => `lost without a note: ${route}`);
+};
+
+/** What the last file's notes say that the converted app shows is not so. */
+const falseNotes = (
+  files: Readonly<Record<string, unknown>>,
+  document: unknown,
+  notes: readonly string[],
+): readonly string[] => {
+  const written = writtenRoutes(files);
+  const { services, proxy } = mapping(document);
+  const routes = Object.values(mapping(proxy)).flatMap((list) => (Array.isArray(list) ? list : []));
+  return notes.filter((note) => {
+    const [, kept = ""] = /([^.]*(?:\.[^\s.][^.]*)*) (?:stays?|still set)\b/u.exec(note) ?? [];
+    const [, gone = ""] = /Removed the routes? (.*?) under/u.exec(note) ?? [];
+    return (
+      [...kept.matchAll(/services\.([\w-]+)/gu)].some(
+        ([, name = ""]) => mapping(services)[name] === undefined,
+      ) ||
+      gone
+        .split(/, and |, | and /u)
+        .some((route) => route !== "" && routes.some((one) => isRoute(route, one, written)))
+    );
+  });
+};
+
 /** Whether the list item at `place` is the one the file wrote. Conversion can also put its comment on the list. */
-const isSameItem = (item: unknown, output: ConfigTranslateOutput | undefined, place: Path): boolean => {
+const isSameItem = (
+  item: unknown,
+  output: ConfigTranslateOutput | undefined,
+  { place, routes }: { readonly place: Path; readonly routes: readonly string[] },
+): boolean => {
   const index = place.findLastIndex((key) => typeof key === "number");
   // Another item can take the place of one that Lando 4 has no use for.
   if (place.includes("mailFrom")) return true;
   if (typeof item !== "string" || index < (place[0] === "variants" ? 2 : 0)) return true;
+  if (place.includes("proxy"))
+    return isRoute(item, valueAt(output?.fragment, place.slice(0, index + 1)), routes);
   // Escaping can change the rest, and a route becomes a mapping.
   const [text = ""] = /[\w.*-]+/u.exec(item) ?? [];
   return JSON.stringify(valueAt(output?.fragment, place.slice(0, index + 1)) ?? null).includes(text);
@@ -317,14 +470,20 @@ const tagOf = (value: unknown): string | undefined =>
 
 const AT = /# at (\[.*\])$/u;
 /** Comments of `files` that an output lost, wrote twice, or put on another setting. */
-const misplacedComments = (files: Files, { outputs, diagnostics, texts }: Conversion): readonly string[] =>
+const misplacedComments = (
+  files: Files,
+  { outputs, deleted, diagnostics, texts }: Conversion,
+): readonly string[] =>
   Object.entries(files).flatMap(([file, text]) => {
     const output = outputs.find(
       ({ targetLayer }) => convertedFileName(targetLayer) === file.replace(".recipe.", ".dist."),
     );
+    // Lando 4 reads this file as it is, so conversion left it alone.
+    if (output === undefined && texts[file] === undefined && !deleted.includes(file)) return [];
     const placed = (output?.layout ?? []).flatMap(({ path, above = [], inline, below = [] }) =>
       [...above, ...(inline === undefined ? [] : [inline]), ...below].map((line) => ({ line, path })),
     );
+    const routes = writtenRoutes({ file: Bun.YAML.parse(text) });
     const written = output === undefined ? "" : (texts[convertedFileName(output.targetLayer)] ?? "");
     return text.split("\n").flatMap((row) => {
       const [line, json] = AT.exec(row) ?? [];
@@ -341,7 +500,9 @@ const misplacedComments = (files: Files, { outputs, diagnostics, texts }: Conver
       const own = ownPlaces(from, output);
       const places = placed.filter((entry) => entry.line === line);
       const count = written.split("\n").filter((other) => other.trim().endsWith(line)).length;
-      if (places.length === 0) return isDropped ? [] : [`${file} ${line}: lost`];
+      const isRouteGone =
+        from[0] === "proxy" && typeof item === "string" && !hasRoute(output?.fragment, item, routes);
+      if (places.length === 0) return isDropped || isRouteGone ? [] : [`${file} ${line}: lost`];
       if (places.length > 1 || count !== 1) return [`${file} ${line}: ${count} times`];
       return places.flatMap(({ path }) =>
         // What conversion wrote for a variant, or for the service that took over, isn't the author's setting.
@@ -350,7 +511,7 @@ const misplacedComments = (files: Files, { outputs, diagnostics, texts }: Conver
           [undefined, "LandofileReset"].includes(tagOf(valueAt(output?.fragment, path))) ||
           own.some((expected) => Bun.deepEquals(expected, path))) &&
         belongs(from, path) &&
-        isSameItem(item, output, path)
+        isSameItem(item, output, { place: path, routes })
           ? []
           : [`${file} ${line}: on ${JSON.stringify(path)}`],
       );
@@ -487,6 +648,7 @@ export const checkApp = async (
 
     const apart = await folder("apart");
     const notes: string[] = [];
+    let lastNotes: readonly string[] = [];
     let refusal: Conversion | string | undefined;
     // Conversion writes a recipe file and a dist file as one, so they go together.
     const steps = Map.groupBy(Object.entries(files), ([name]) => name.replace(".recipe.", ".dist."));
@@ -497,7 +659,9 @@ export const checkApp = async (
         refusal = converted;
         break;
       }
-      for (const { kind, keyPath, message, remediation } of (converted as Conversion).diagnostics)
+      const { diagnostics } = converted as Conversion;
+      lastNotes = diagnostics.map(({ keyPath, message }) => `${keyPath.slice(0, 3).join(".")}: ${message}`);
+      for (const { kind, keyPath, message, remediation } of diagnostics)
         if ((kind === "needs-review" || kind === "dropped") && !ALWAYS_SAID.test(message))
           notes.push(`${keyPath.slice(0, 3).join(".")} ${message} ${remediation}`);
     }
@@ -510,12 +674,28 @@ export const checkApp = async (
       problems.push(`second run: ${typeof again === "string" ? again : Object.keys(again.texts).join(", ")}`);
     const whole = await evaluate(together);
     problems.push(...whole.errors.map((error) => `lint: ${error}`));
+    if (whole.document !== undefined)
+      problems.push(
+        ...missingServices(
+          app,
+          whole.document,
+          full.diagnostics.map(({ message }) => message),
+        ),
+      );
+    if (whole.document !== undefined)
+      problems.push(...lostRoutes(app, whole.document, full.diagnostics).map((route) => `route ${route}`));
     // A file can need another one, such as the one that names the recipe.
     if (refusal !== undefined)
       problems.push(...unclearRefusal(app, refusal).map((reason) => `file by file: ${reason}`));
     else {
       const layered = await evaluate(apart);
       problems.push(...layered.errors.map((error) => `lint file by file: ${error}`));
+      if (layered.document !== undefined) {
+        problems.push(
+          ...missingServices(app, layered.document, notes).map((missing) => `file by file: ${missing}`),
+        );
+        problems.push(...falseNotes(app, layered.document, lastNotes).map((note) => `false note: ${note}`));
+      }
       if (layered.document !== undefined && whole.document !== undefined)
         problems.push(
           ...differences(comparable(layered.document), comparable(whole.document))

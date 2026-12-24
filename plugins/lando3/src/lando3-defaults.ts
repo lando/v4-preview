@@ -7,7 +7,7 @@
  * converted services here.
  */
 import { DATABASE_FAMILY_ENV_KEYS, type DatabaseFamily } from "@lando/sdk/database-creds";
-import { isMergeDirective, reset } from "@lando/sdk/landofile";
+import { isLandofileReset, isMergeDirective, reset } from "@lando/sdk/landofile";
 import { DEFAULT_PASSWORD } from "@lando/sdk/secrets";
 import { LANDO3_CREDS_MEMBERS, SERVES_FILES, leavesPort, typeId } from "./catalog.ts";
 import { equal } from "./layer-delta-values.ts";
@@ -479,12 +479,12 @@ const nginxOf = (name: string, { services }: Lando3World): readonly string[] =>
   );
 
 const isRecipeService = (name: string, { recipe }: Lando3World): boolean =>
-  recipe !== undefined && LANDO3_RECIPE_SERVICES.some((service) => service === name);
+  recipeServices(recipe).includes(name);
 
 /** What stays of the type an established file gave the service, and may mean nothing to the new one. */
 const reviewOtherType = (
   name: string,
-  below: V4Wire,
+  { below, patch }: { readonly below: V4Wire; readonly patch: V4Wire },
   id: string,
   { established, effective, report }: DefaultsContext,
 ): void => {
@@ -498,23 +498,52 @@ const reviewOtherType = (
       ? [`services.${other}`]
       : [],
   );
+  const old = typeId(below.type);
+  const companions = id === "php" ? [] : nginxOf(name, established);
+  const ownSettings = isCompose(below) ? COMPOSE_SETTINGS.filter((key) => below[key] !== undefined) : [];
+  const gone = Object.entries(patch).flatMap(([key, value]) =>
+    isLandofileReset(value) && below[key] !== undefined && !ownSettings.some((own) => own === key)
+      ? [key]
+      : [],
+  );
+  const kept = ["mounts", ...(isCompose(below) ? ["environment", "volumes"] : [])].filter(
+    (key) => below[key] !== undefined && !gone.includes(key),
+  );
   report(
     "needs-review",
     "type",
-    `An earlier file ran ${name} as ${typeId(below.type)}. Converting it left out what Lando 3 ignored there, which ${id} may use.`,
-    `Compare ${[`services.${name}`, `proxy.${name}`, ...users].join(", ")} with the app's Lando 3 files.${
-      id === "php"
-        ? ` If one set via: nginx, set it here again, which adds services.${name}-nginx and moves these addresses to proxy.${name}-nginx.`
-        : ""
-    }`,
+    [
+      `An earlier file ran ${name} as ${old}.`,
+      ...(gone.length === 0
+        ? []
+        : [
+            `${id} doesn't use its ${list(gone)}, so ${gone.length === 1 ? "that was" : "those were"} removed.`,
+          ]),
+      ...companions.map(
+        (service) =>
+          `services.${service}, the nginx in front of it, was removed too, and its addresses go to ${name}.`,
+      ),
+      ...(kept.length === 0 ? [] : [`Its ${list(kept)} stayed.`]),
+      `Converting that file left out what Lando 3 ignored there, which ${id} may use.`,
+    ].join(" "),
+    [
+      `Compare ${[`services.${name}`, `proxy.${name}`, ...users].join(", ")} with the app's Lando 3 files.`,
+      ...(kept.length === 0
+        ? []
+        : [`Remove what ${id} doesn't need from ${list(kept.map((key) => `services.${name}.${key}`))}.`]),
+      ...(companions.length === 0 ? [] : [`Set services.${name}.port if ${name} doesn't listen on port 80.`]),
+      ...(id === "php"
+        ? [
+            `If one set via: nginx, set it here again, which adds services.${name}-nginx and moves these addresses to proxy.${name}-nginx.`,
+          ]
+        : []),
+    ].join(" "),
   );
-  const companions = nginxOf(name, established);
-  const removed = isCompose(below) ? COMPOSE_SETTINGS.filter((key) => below[key] !== undefined) : [];
-  if (removed.length > 0)
+  if (ownSettings.length > 0)
     report(
       "needs-review",
       "type",
-      `An earlier file ran ${name} from its own Compose settings. Its ${removed.join(" and ")} went, because Lando 3 ignored them for ${id}.`,
+      `An earlier file ran ${name} from its own Compose settings. Its ${list(ownSettings)} went, because Lando 3 ignored them for ${id}.`,
       `If an earlier file set them under overrides, set them on services.${name} here too.`,
     );
   if (id === "php" && isRecipeService(name, effective))
@@ -524,27 +553,12 @@ const reviewOtherType = (
       `An earlier file made ${name} a ${typeId(below.type)} service, which took away what the recipe gives PHP.`,
       `Compare services.${name} with the recipe's, and set what is missing here, such as port, routes, and uploadDirs.`,
     );
-  const kept = [
-    ...["mounts", ...(isCompose(below) ? ["environment", "volumes"] : [])]
-      .filter((key) => below[key] !== undefined)
-      .map((key) => `services.${name}.${key}`),
-    ...(id === "php" ? [] : companions.map((service) => `services.${service}`)),
-  ];
   if (id === "compose" && below.port !== undefined)
     report(
       "needs-review",
       "type",
       `An earlier file set services.${name}.port, which routes under proxy.${name} go to.`,
       `Remove it if ${id} listens on another port, and give the routes that one.`,
-    );
-  if (kept.length > 0)
-    report(
-      "needs-review",
-      "type",
-      `An earlier file set up ${name} as ${typeId(below.type)}, and ${kept.join(" and ")} stay as they are.`,
-      companions.length === 0 || id === "php"
-        ? `Remove what ${id} doesn't use.`
-        : `Remove what ${id} doesn't use. If it serves pages, give it the port in services.${name}.port and the routes in services.${name}.routes.`,
     );
   if (
     familyOf(below.type) !== undefined &&
@@ -681,7 +695,6 @@ const reviewNodeCommands = (
     );
 };
 
-/** A service's settings with what Lando 3 ran, under what the app sets. */
 const namesHostPort = (port: unknown): boolean =>
   typeof port === "string" ? port.includes(":") : mapping(port).published !== undefined;
 
@@ -784,6 +797,7 @@ const withoutSecondLogin = (
   return Object.keys(settled).length === 0 ? rest : { ...rest, creds: settled };
 };
 
+/** A service's settings with what Lando 3 ran, under what the app sets. */
 export const withLando3Defaults = (name: string, patch: V4Wire, ctx: DefaultsContext): V4Wire => {
   const { established, effective, inherited } = ctx;
   const below = established.services.get(name);
@@ -794,7 +808,7 @@ export const withLando3Defaults = (name: string, patch: V4Wire, ctx: DefaultsCon
   const oldType = below?.type ?? inherited.type;
   const listener = effective.listenerPort(typeId(oldType));
   if (id === "php") reviewPhpSettings(name, patch, ctx);
-  if (below !== undefined && typeId(below.type) !== id) reviewOtherType(name, below, id, ctx);
+  if (below !== undefined && typeId(below.type) !== id) reviewOtherType(name, { below, patch }, id, ctx);
   if (below !== undefined) reviewPublishedPort(name, below, ctx);
   if (below?.via === "cli" && service.via !== "cli") {
     const [web = name] = nginxOf(name, effective);

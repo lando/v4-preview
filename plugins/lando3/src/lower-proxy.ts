@@ -298,7 +298,7 @@ export const tcpListener = (
     typeof service.type === "string" ? resolveCatalogType(service.type, serviceFacts) : undefined;
   if (resolution?._tag !== "resolved") return undefined;
   const facts = serviceFacts[resolution.id];
-  if (service.via === "fpm")
+  if (service.via === "fpm" && resolution.id === "php")
     return { port: numericPort(service.port) ?? FPM_PORT, speaksHttp: false, service };
   const port = numericPort(service.port) ?? facts?.listener?.port;
   if (port === undefined || facts?.httpPort === facts?.listener?.port) return undefined;
@@ -396,12 +396,6 @@ export const declareHttpListeners = (
   }
 };
 
-/**
- * Lando 3 sent a route to any container port and spoke HTTP to it, defaulting
- * to port 80. Lando 4 binds routes with numeric selectors; when a known service
- * has no served HTTP(S) listener, portless routes get `endpoint: 80`. Authored
- * selectors stay on the route.
- */
 /** The port that portless routes must name, because beside a route to another port Lando 4 can't tell. */
 export const sharedHttpPort = (
   routes: readonly unknown[],
@@ -414,6 +408,12 @@ export const sharedHttpPort = (
     : undefined;
 };
 
+/**
+ * Lando 3 sent a route to any container port and spoke HTTP to it, defaulting
+ * to port 80. Lando 4 binds routes with numeric selectors; when a known service
+ * has no served HTTP(S) listener, portless routes get `endpoint: 80`. Authored
+ * selectors stay on the route.
+ */
 export const bindPortlessRouteDefaults = (
   fragment: V4Wire,
   services: Map<string, V4Wire>,

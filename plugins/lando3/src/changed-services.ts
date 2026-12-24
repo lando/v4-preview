@@ -7,16 +7,17 @@
  * change with it, or Lando 4 refuses the whole app.
  */
 import { DATABASE_FAMILY_ENV_KEYS } from "@lando/sdk/database-creds";
-import { isMergeDirective, isPlainRecord, override, reset } from "@lando/sdk/landofile";
+import { isMergeDirective, override, reset } from "@lando/sdk/landofile";
 import { CATALOG, isServer, typeId } from "./catalog.ts";
 import { isAppserverComposerTask } from "./composer-version.ts";
 import type { Lando3TranslatorPorts } from "./contract.ts";
-import { DEFAULT_HOSTNAME, followUrl } from "./frontend-move.ts";
+import { DEFAULT_HOSTNAME, addressesOf, followUrl, sharedAddress } from "./frontend-move.ts";
+import { isMysql } from "./lando3-defaults.ts";
 import { equal } from "./layer-delta-values.ts";
 import { LANDO3_DEFAULT_PORT, keptPort, lando3ReachedPort, numericPort } from "./lower-listen-port.ts";
 import { routedPorts, servedHttpPorts, sharedHttpPort, tcpListener } from "./lower-proxy.ts";
 import { type V4Wire, asList, mapping } from "./lowering-contract.ts";
-import type { Report } from "./lowering-report.ts";
+import { type Report, list } from "./lowering-report.ts";
 import { withStartedBackend } from "./recipe-conflicts.ts";
 
 type Tasks = Record<string, V4Wire | false>;
@@ -36,6 +37,10 @@ export interface ChangedApp {
   readonly effective: (name: string) => V4Wire | undefined;
   /** Whether this file takes the service away. */
   readonly isRemoved: (name: string) => boolean;
+  /** Whether another service of this file names the service or its URL. */
+  readonly isNamedHere: (name: string) => boolean;
+  /** Whether a file already converted set the service up. */
+  readonly isConverted: (name: string) => boolean;
   /** Whether a file already converted took the service away. */
   readonly isRemovedBelow: (name: string) => boolean;
   readonly tasksBelow: ReadonlyMap<string, V4Wire>;
@@ -74,9 +79,6 @@ const launcherOf = (command: unknown): string | undefined => {
   return typeof head === "string" && Object.hasOwn(LAUNCHERS, head) ? head : undefined;
 };
 
-const list = (items: readonly string[]): string =>
-  items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
-
 const CONNECTION_URL_TYPES: ReadonlySet<string> = new Set([
   "mariadb",
   "mongodb",
@@ -104,7 +106,17 @@ const offers = (service: V4Wire, fact: string, facts: ChangedApp["serviceFacts"]
   }
 };
 
+/** The service an entry of `depends_on` or `hosts` names, in either spelling. */
+const serviceOf = (entry: unknown): string =>
+  typeof entry === "string" ? entry : String(mapping(entry).service ?? "");
+
 const runsPhp = (service: V4Wire): boolean => typeId(service.type) === "php" && service.via !== "cli";
+
+/** A route to port 80 of a service whose type now answers on another one. */
+const withoutPort = (route: unknown, port: number | undefined): V4Wire => {
+  const { endpoint: _endpoint, ...rest } = mapping(route);
+  return port === undefined ? rest : { ...rest, endpoint: port };
+};
 
 /** Follow the services this file changed through everything that names them. */
 export const followChangedServices = (
@@ -112,6 +124,10 @@ export const followChangedServices = (
 ): { readonly proxy: V4Wire; readonly removed: ReadonlySet<string> } => {
   const { services, tasks, serviceFacts, report, settingOf } = app;
   const removed = new Set(app.names.filter((name) => app.isRemoved(name)));
+  /** Web servers that went with the PHP behind them, which a note of their own says. */
+  const followed = new Set<string>();
+  /** The ones whose addresses went to the service behind them. */
+  const moved = new Set<string>();
   const proxy: Record<string, unknown> = { ...app.proxy };
   const routesBelow: Record<string, unknown> = { ...app.routesBelow };
   const isRemoved = (name: string) => removed.has(name) || app.isRemoved(name);
@@ -133,6 +149,7 @@ export const followChangedServices = (
     if (typeId(type) !== "nginx" || typeof backend !== "string") continue;
     if (service === undefined && isRemoved(backend)) {
       removed.add(name);
+      followed.add(name);
       services.delete(name);
       report(
         "needs-review",
@@ -145,6 +162,7 @@ export const followChangedServices = (
     if (service === undefined) continue;
     if (service.type === undefined || runsPhp(service)) continue;
     removed.add(name);
+    followed.add(name);
     services.delete(name);
     const isCli = typeId(service.type) === "php";
     if (!isCli && Array.isArray(routes) && service.routes === undefined) change(backend, { routes });
@@ -153,11 +171,14 @@ export const followChangedServices = (
       proxy[backend] = [...asList(proxy[backend]), ...asList(held[name])];
       if (held === proxy) delete proxy[name];
     }
+    if (!isCli) moved.add(name);
     if (!isCli)
       for (const [task, settings] of tasksNow()) {
-        const moved = followUrl(settings, name, backend);
-        if (Object.keys(moved).length > 0) tasks[task] = { ...mapping(tasks[task]), ...moved };
+        const reads = followUrl(settings, name, backend);
+        if (Object.keys(reads).length > 0) tasks[task] = { ...mapping(tasks[task]), ...reads };
       }
+    // The note about the other type of a converted service says it.
+    if (!isCli && app.isConverted(name)) continue;
     report(
       "needs-review",
       settingOf(backend, isCli ? "via" : "type"),
@@ -247,29 +268,29 @@ export const followChangedServices = (
                 (portOf(other) ?? LANDO3_DEFAULT_PORT) === (portOf(route) ?? LANDO3_DEFAULT_PORT),
             ),
         );
-      const addresses = list([
-        ...new Set(
-          gone.map((route) => `${route.hostname}${route.endpoint === undefined ? "" : `:${route.endpoint}`}`),
-        ),
-      ]);
       const isShared = gone.some((route) => kept.some((other) => mapping(other).hostname === route.hostname));
-      if (gone.length > 0)
+      const setting = Object.hasOwn(app.proxy, name) ? ["proxy", name] : settingOf(name, "type");
+      if (gone.length === 0 || moved.has(name)) {
+        // Nothing is lost.
+      } else if (isShared && effective(name) !== undefined) {
+        const [message, remediation] = sharedAddress(name, gone);
+        const check = isServer(effective(name)?.type)
+          ? ` Check that services.${name}.port is the one the app listens on.`
+          : "";
+        report("needs-review", setting, message, `${remediation}${check}`);
+      } else {
+        const removedRoutes = `Removed the ${gone.length === 1 ? "route" : "routes"} ${addressesOf(gone)} under proxy.${name}`;
         report(
           "needs-review",
-          Object.hasOwn(app.proxy, name) ? ["proxy", name] : settingOf(name, "type"),
+          setting,
           effective(name) === undefined
-            ? `Removed the route ${addresses} under proxy.${name}, which nothing answers any more.`
-            : isShared
-              ? `Two routes under proxy.${name} share an address, and Lando 4 sends an address to one port. Removed ${addresses}.`
-              : `Removed the route ${addresses} under proxy.${name}, because ${name} doesn't speak HTTP there.`,
-          isShared
-            ? `If the app needs that port too, give it another hostname under proxy.${name}.${
-                isServer(effective(name)?.type)
-                  ? ` Check that services.${name}.port is the one the app listens on.`
-                  : ""
-              }`
+            ? `${removedRoutes}, which nothing answers any more.`
+            : `${removedRoutes}, because ${name} doesn't speak HTTP there.`,
+          effective(name) === undefined
+            ? `Add the address to the service that serves the app's pages, if it needs one. If a later file adds services.${name} again, add it there, with services.${name}.port.`
             : "Add the address to the service that serves the app's pages, if it needs one.",
         );
+      }
     }
     const isAppended = before.every((route, index) => kept[index] === route);
     const isServed = servedHttpPorts(effective(name) ?? {}, serviceFacts).size > 0;
@@ -283,12 +304,15 @@ export const followChangedServices = (
         )
       : LANDO3_DEFAULT_PORT;
     const settled = kept.map((route) =>
-      (before.includes(route) || !isAppended) &&
-      port !== undefined &&
-      portOf(route) === undefined &&
-      mapping(route).endpoint === undefined
-        ? { ...mapping(route), endpoint: port }
-        : route,
+      CATALOG[typeId(effective(name)?.type)]?.movedFromPort80 === true &&
+      portOf(route) === LANDO3_DEFAULT_PORT
+        ? withoutPort(route, port)
+        : (before.includes(route) || !isAppended) &&
+            port !== undefined &&
+            portOf(route) === undefined &&
+            mapping(route).endpoint === undefined
+          ? { ...mapping(route), endpoint: port }
+          : route,
     );
     const isKept = before.every((route, index) => settled[index] === route);
     if (isKept && settled.length === before.length) delete proxy[name];
@@ -380,7 +404,7 @@ export const followChangedServices = (
       },
     );
     // A server put in front of it here goes to port 80.
-    const isBackend = [...services].some(([, { backend }]) => backend === name);
+    const isBackend = [...services].some(([, { backend }]) => backend === name) || app.isNamedHere(name);
     if (!(isUsed || isBackend) || port === catalogPort) continue;
     change(name, { port });
     const { message, remediation } = keptPort(name, port);
@@ -390,7 +414,7 @@ export const followChangedServices = (
   for (const name of names()) {
     const service = effective(name);
     if (service === undefined) continue;
-    const { backend, depends_on: dependencies } = service;
+    const { backend } = service;
     if (typeof backend === "string" && effective(backend) === undefined)
       app.reportUnsettled(
         "unsupported",
@@ -398,12 +422,37 @@ export const followChangedServices = (
         `${name} sends every request to ${backend}, and this app has no service by that name.`,
         `Set backends on services.${name} to the service that serves the app.`,
       );
-    const kept = Array.isArray(dependencies)
-      ? dependencies.filter((other) => typeof other !== "string" || !removed.has(other))
-      : isPlainRecord(dependencies)
-        ? Object.fromEntries(Object.entries(dependencies).filter(([other]) => !removed.has(other)))
-        : dependencies;
-    if (!equal(kept, dependencies)) change(name, { depends_on: override(kept) });
+    for (const key of ["depends_on", "hosts"]) {
+      const named = service[key];
+      const others = Array.isArray(named) ? named.map(serviceOf) : Object.keys(mapping(named));
+      const gone = others.filter(isMissing);
+      if (gone.length === 0) continue;
+      const kept = Array.isArray(named)
+        ? named.filter((other) => !isMissing(serviceOf(other)))
+        : Object.fromEntries(Object.entries(mapping(named)).filter(([other]) => !isMissing(other)));
+      const isEmpty = gone.length === others.length;
+      const { [key]: own, ...rest } = services.get(name) ?? {};
+      // Without a host of its own, phpMyAdmin needs a database of the app.
+      if (isEmpty && key === "hosts" && !names().some((other) => isMysql(effective(other) ?? {}))) {
+        report(
+          "needs-review",
+          own === undefined ? settingOf(gone[0] ?? "", "type") : settingOf(name, key),
+          `${name} looks for a service called ${list(gone)}, which this app no longer has.`,
+          `List the database's host under services.${name}.hosts, or remove ${name}.`,
+        );
+        continue;
+      }
+      if (!equal(own, named)) change(name, { [key]: isEmpty ? reset() : override(kept) });
+      else services.set(name, isEmpty ? rest : { ...rest, [key]: kept });
+      const missing = gone.filter((other) => !followed.has(other));
+      if (missing.length > 0)
+        report(
+          "needs-review",
+          own === undefined ? settingOf(missing[0] ?? "", "type") : settingOf(name, "overrides", key),
+          `Removed ${list(missing)} from services.${name}.${key}. This app no longer has ${missing.length === 1 ? "that service" : "those services"}.`,
+          `If ${name} needs another one, add it there.`,
+        );
+    }
     const started = withStartedBackend(services.get(name) ?? {}, service, effective);
     if (started !== undefined) services.set(name, started);
   }
@@ -480,6 +529,38 @@ export const followChangedServices = (
       homeless.set(gone, [...(homeless.get(gone) ?? []), task]);
       continue;
     }
+    const flags = Object.entries(mapping(settings.flags)).flatMap(([flag, value]) => {
+      const { default: chosen, choices, ...rest } = mapping(value);
+      const isChoice = steps.some(({ service }) => service === `:${flag}`);
+      const named = [chosen, ...asList(choices)].map(String).filter(isMissing);
+      if (!isChoice || named.length === 0) return [];
+      const left = asList(choices).filter((choice) => !isMissing(String(choice)));
+      report(
+        "needs-review",
+        settingOf(named[0] ?? "", "type"),
+        `Removed ${list([...new Set(named)])} from tooling.${task}.flags.${flag}, which chooses the service the task runs in. This app no longer has ${new Set(named).size === 1 ? "that service" : "those services"}.`,
+        `Set another default there, or name one with --${flag} each time.`,
+      );
+      return [
+        [
+          flag,
+          {
+            ...rest,
+            ...(chosen === undefined || isMissing(String(chosen)) ? {} : { default: chosen }),
+            ...(left.length === 0 ? {} : { choices: left }),
+          },
+        ] as const,
+      ];
+    });
+    if (flags.length > 0)
+      tasks[task] = {
+        ...mapping(tasks[task]),
+        flags: Object.fromEntries(
+          Object.entries({ ...mapping(settings.flags), ...Object.fromEntries(flags) }).map(
+            ([flag, value]) => [flag, app.tasksBelow.has(task) ? override(value) : value],
+          ),
+        ),
+      };
     const blamed = steps.flatMap((step) => {
       const target = String(step.service ?? settings.service);
       const service = effective(target);

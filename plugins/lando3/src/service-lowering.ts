@@ -40,6 +40,7 @@ import {
   isMailServer,
   isMysql,
   leftBehind,
+  recipeServices,
   spelledRecipe,
   withLando3Defaults,
 } from "./lando3-defaults.ts";
@@ -375,10 +376,11 @@ export const lowerServiceViews = (
     const renamedTasks = Object.entries(renameTasks(earlierTasks, newNames)).flatMap(([name, task]) =>
       task === false || equal(task, earlierTasks[name]) ? [] : [[name, task] as const],
     );
+    const movedTasks = new Map(renamedTasks);
     const tasks: Record<string, V4Wire | false> = Object.fromEntries(
       Object.entries(renameTasks(tooling.tooling, renames)).map(([name, written]) => {
         if (written === false) return [name, written];
-        const task = withEarlierSteps(written, establishedBelow?.tasks.get(name));
+        const task = withEarlierSteps(written, movedTasks.get(name) ?? establishedBelow?.tasks.get(name));
         const flags = Object.keys(mapping(establishedBelow?.tasks.get(name)?.flags));
         const replaced = replacedTaskFields(task, recipe?.taskFields.get(name) ?? new Set());
         if (flags.length > 0 && replaced.flags !== undefined)
@@ -919,8 +921,7 @@ export const lowerServiceViews = (
     };
     const isRecipeName = (name: string) =>
       recipeNames.has(name) ||
-      ((typeof recipeName === "string" || recipeBelow !== undefined) &&
-        LANDO3_RECIPE_SERVICES.some((service) => service === name));
+      recipeServices(typeof recipeName === "string" ? recipeName : establishedBelow?.recipeId).includes(name);
     const isAuthoredAway = (name: string) => {
       const legacy = authored[legacyOf(name)];
       return Object.hasOwn(authored, legacyOf(name)) && (legacy === null || legacy === false);
@@ -963,7 +964,7 @@ export const lowerServiceViews = (
     for (const name of new Set([
       ...services.keys(),
       ...established.keys(),
-      ...[...converted.keys()].filter((name) => runsIn.includes(name)),
+      ...[...converted.keys()].filter((name) => runsIn.includes(name) || ranBelow(name)),
       ...LANDO3_RECIPE_SERVICES.filter((name) => recipe?.recipeServices.has(name) === true),
       ...[...world.services.values()]
         .filter((server) => isMailServer(server))
@@ -1112,6 +1113,8 @@ export const lowerServiceViews = (
         const legacy = authored[legacyOf(name)];
         return (legacy === null || legacy === false) && !isRecipeName(name);
       },
+      isNamedHere: (name) => isUsedByOthers(legacyOf(name), authored),
+      isConverted: (name) => established.has(name),
       isRemovedBelow: (name) => removedBelow.has(name) && !converted.has(name),
       isReachedBelow,
       tasksBelow: new Map([...(recipe?.tasks ?? []), ...(inherited?.tasks ?? [])]),

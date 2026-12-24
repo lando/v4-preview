@@ -1,4 +1,4 @@
-import { isLegacyTagged, isPlainRecord, landofileLayerRank } from "@lando/sdk/landofile";
+import { isLandofileReset, isLegacyTagged, isPlainRecord, landofileLayerRank } from "@lando/sdk/landofile";
 import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
 import type { MergedLegacyValue } from "./contract.ts";
 import type { LegacyPrefixView } from "./effective-views.ts";
@@ -90,7 +90,10 @@ export const emptySectionDiagnostics = (
     const below = established.filter(
       ({ layer }) => landofileLayerRank(layer) < landofileLayerRank(view.targetLayer),
     );
-    const names = authored.find(({ targetLayer }) => targetLayer === view.targetLayer)?.legacyNames ?? [];
+    const converted = authored.find(({ targetLayer }) => targetLayer === view.targetLayer);
+    const names = converted?.legacyNames ?? [];
+    /** Conversion takes the service away too, so nothing of the files below is left. */
+    const isRemoved = (name = "") => isLandofileReset(mapping(converted?.fragment.services)[name]);
     const renamed = new Map([...names].map(([name, [legacy]]) => [legacy, name]));
     const paths: readonly (readonly string[])[] = [
       ...SECTIONS.map((section) => [section]),
@@ -113,14 +116,17 @@ export const emptySectionDiagnostics = (
         view.merged,
       );
       if (occurrence === undefined || !isEmpty(value, path)) return [];
+      const [section, legacy] = path;
+      if (section === "services" && path.length === 2 && isRemoved(renamed.get(legacy ?? "") ?? legacy))
+        return [];
       const setting = formatPath(path);
       const location = {
         sourceId: occurrence.sourceId,
         keyPath: occurrence.keyPath,
         ...spanOf(occurrence),
       };
-      const converted = path.map((name, index) => (index === 1 ? (renamed.get(name) ?? name) : name));
-      if (below.some(({ fragment }) => sets(fragment, converted)))
+      const target = path.map((name, index) => (index === 1 ? (renamed.get(name) ?? name) : name));
+      if (below.some(({ fragment }) => sets(fragment, target)))
         return [
           {
             ...location,
