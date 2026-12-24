@@ -280,6 +280,27 @@ describe("owner-only private file access", () => {
     expect(worker.spawnCount()).toBe(2);
   });
 
+  test("keeps the worker after it refuses a file", async () => {
+    // Given a worker that refuses its first request, as it does for a missing file
+    let requests = 0;
+    const worker = makeRecordingWorkerSpawn(() => {
+      requests += 1;
+      return { kind: "response", ok: requests > 1 };
+    });
+
+    // When a refused verification is followed by another request in the same scope
+    await runWithAccess(
+      { platform: "win32", arch: "x64", env: { SystemRoot: "D:\\Windows" }, spawn: worker.spawn },
+      async (access) => {
+        await expect(access.verify("D:\\tmp\\missing.json")).rejects.toBeInstanceOf(PrivateFileAccessError);
+        await access.verify("D:\\tmp\\private.json");
+      },
+    );
+
+    // Then the same process answered both
+    expect(worker.spawnCount()).toBe(1);
+  });
+
   test("fails closed on a malformed worker response", async () => {
     // Given a worker that emits non-protocol stdout
     const worker = makeRecordingWorkerSpawn(() => ({ kind: "response", line: "not-json" }));

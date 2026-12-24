@@ -255,6 +255,7 @@ export const makePrivateFileAccessWorker = (options: PrivateFileAccessWorkerOpti
     const running = processHandle?.exitCode === null ? processHandle : undefined;
     sequence += 1;
     const id = String(sequence);
+    let ok: boolean;
     try {
       const pathBase64 = Buffer.from(path, "utf16le").toString("base64");
       const result = await withAclDeadline(
@@ -274,12 +275,14 @@ export const makePrivateFileAccessWorker = (options: PrivateFileAccessWorkerOpti
       if (result.kind === "exit")
         throw new TypeError(`Private file ACL worker exited with ${result.exitCode}.`);
       const response = decodeResponse(JSON.parse(result.line));
-      if (response.id !== id || !response.ok)
-        throw new TypeError("Private file ACL worker rejected the request.");
+      if (response.id !== id) throw new TypeError("Private file ACL worker answered another request.");
+      ok = response.ok;
     } catch (cause) {
       await closeProcess();
       throw cause;
     }
+    // The worker is still in step after a refusal, such as for a missing file, and starting one is slow.
+    if (!ok) throw new TypeError("Private file ACL worker rejected the request.");
   };
 
   const run = (operation: WorkerOperation, path: string): Promise<void> => {
