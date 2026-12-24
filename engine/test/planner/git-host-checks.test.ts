@@ -201,9 +201,9 @@ const withFolder = async (body: (root: string) => Promise<void>) => {
   }
 };
 
-const readFrom = async (app: string) => {
+const readFrom = async (app: string, physicalPath?: (path: string) => string) => {
   const fs = await Effect.runPromise(Effect.provide(FileSystem, BunFileSystem.layer));
-  return Effect.runPromise(readGitDirectories(join(app, ".git"), "/app", fs));
+  return Effect.runPromise(readGitDirectories(join(app, ".git"), "/app", fs, physicalPath));
 };
 
 test("a cached plan is not reused once the repository stops listing the worktree", () =>
@@ -367,6 +367,24 @@ test("an app opened through a link matches a record of either spelling", () =>
     // Another spelling of the same folder counts as a different one until git repairs it.
     expect(await readFrom(app)).toBeNull();
   }));
+
+test.each([
+  ["case", "Shop", "shop"],
+  ["Unicode normalization", "caf\u00e9", "cafe\u0301"],
+])("a record that differs only in %s matches where the disk ignores it", (_case, recorded, stored) =>
+  withFolder(async (root) => {
+    const app = join(root, stored);
+    const gitDir = await linkWorktree(join(root, "repo"), "app", app);
+    await Bun.write(join(gitDir, "gitdir"), `${join(root, recorded, ".git")}\n`);
+    // A macOS disk opens either spelling and reports the stored one.
+    const physicalPath = (path: string) => (path === join(root, recorded) ? app : path);
+    expect(await readFrom(app, physicalPath)).not.toBeNull();
+    // A disk that tells them apart has no such folder, or a different one.
+    expect(await readFrom(app)).toBeNull();
+    await mkdir(join(root, recorded));
+    expect(await readFrom(app)).toBeNull();
+  }),
+);
 
 test("a Git directory built entirely in the app root is not mounted", () =>
   withFolder(async (root) => {

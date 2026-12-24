@@ -70,6 +70,9 @@ type ListedWorktree =
 
 type HostPath = typeof posix;
 
+/** Spellings of one path on a disk that ignores case and Unicode normalization, as on macOS. */
+const foldPath = (path: string): string => path.normalize("NFC").toLowerCase();
+
 const isInside = (host: HostPath, folder: string, path: string): boolean => {
   const relative = host.relative(folder, path);
   return !host.isAbsolute(relative) && relative.split(host.sep)[0] !== "..";
@@ -150,8 +153,15 @@ const readWorktree = Effect.fnUntraced(
     if (recorded === null) return null;
     // Compare the text. A container can put a link to this app in a folder another repository records.
     const recordedPath = host.resolve(gitDir, recorded);
-    const recordsRoot = (root: string) => host.relative(host.join(root, ".git"), recordedPath) === "";
-    if (!recordsRoot(appRoot) && !recordsRoot(givenRoot)) return { listed: false, commonDir };
+    const rootGitFiles = [appRoot, givenRoot].map((root) => host.join(root, ".git"));
+    if (!rootGitFiles.some((gitFile) => host.relative(gitFile, recordedPath) === "")) {
+      // Only the disk knows whether a spelling that differs in case or normalization is the same folder.
+      const respelled = rootGitFiles.some((gitFile) => foldPath(gitFile) === foldPath(recordedPath));
+      const recordedRoot = respelled
+        ? yield* physical(host.dirname(recordedPath)).pipe(Effect.catch(() => Effect.succeed(null)))
+        : null;
+      if (recordedRoot !== appRoot) return { listed: false, commonDir };
+    }
     return {
       listed: true,
       directories: {
