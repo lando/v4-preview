@@ -169,6 +169,18 @@ export const manifest = Schema.decodeSync(PluginManifest)({
   description: "The opinionated `lando` service base.",
   enabled: true,
   contributes: {
+    commands: [
+      {
+        id: "profile:list",
+        summary: "List the PHP requests XHProf profiled, newest first.",
+        mcpAllowed: true,
+      },
+      {
+        id: "profile:show",
+        summary: "Show which functions took the time in a profiled PHP request.",
+        mcpAllowed: true,
+      },
+    ],
     globalServices: [
       {
         id: "mailpit",
@@ -200,4 +212,8 @@ export const plugin = definePlugin({
   serviceFeatures,
   appFeatures,
   globalServices,
+  commands: new Map([
+    ["profile:list", () => import("./profile/commands/list.ts").then((module) => module.spec)],
+    ["profile:show", () => import("./profile/commands/show.ts").then((module) => module.spec)],
+  ]),
 });

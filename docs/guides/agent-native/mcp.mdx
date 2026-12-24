@@ -481,8 +481,8 @@ have no `yes` flag or generic confirmation prompt.
 
 Commands that plugins contribute are MCP tools under the same allowlist as the
 built-ins. A bundled plugin command whose manifest sets `mcpAllowed: true` is on
-by default: today `db:snapshots`, `schedule:list`, `github-actions:list`, and
-`github-actions:plan`. Every other plugin command needs an explicit
+by default: today `db:snapshots`, `schedule:list`, `profile:list`,
+`profile:show`, `github-actions:list`, and `github-actions:plan`. Every other plugin command needs an explicit
 `mcp.allow` entry or `--allow`, including commands from plugins you install
 yourself, even when their manifest declares `mcpAllowed`. Destructive plugin
 commands are never on by default and ask for confirmation as described above.

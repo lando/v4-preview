@@ -43,6 +43,8 @@ const EXPECTED_DEFAULT_ALLOWLIST = [
   "meta:templates:list",
   "meta:templates:validate",
   "meta:version",
+  "profile:list",
+  "profile:show",
   "schedule:list",
 ];
 

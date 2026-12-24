@@ -10,12 +10,14 @@ import { buildArtifactWithSources } from "@lando/engine/testing/build-source-sto
 import { makeTestStateStore, recordCreatedVolume } from "@lando/engine/testing/state-store";
 import { bringDown, bringUp, exec, layer as providerLayer } from "@lando/provider-lando";
 import { type CurrentExecutableAppPlan, ServiceName, type ServicePlan } from "@lando/sdk/schema";
-import { RuntimeProvider } from "@lando/sdk/services";
+import { RuntimeProvider, type RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { liveBuildLabels, makeLiveBuildApi } from "./live-build-cache.ts";
 import { planOwnershipFixture } from "./php-ownership-stack.ts";
 
 export interface ProfiledApp {
+  readonly plan: CurrentExecutableAppPlan;
+  readonly provider: RuntimeProviderShape;
   readonly exec: (
     service: string,
     command: ReadonlyArray<string>,
@@ -108,6 +110,8 @@ export const startProfiledApp = async (input: {
     throw error;
   }
   return {
+    plan,
+    provider,
     exec: (service, command) =>
       Effect.runPromise(
         Effect.scoped(

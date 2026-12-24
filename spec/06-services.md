@@ -1201,6 +1201,8 @@ The collector MUST NOT change a response's body, status, or headers, or a script
 
 The `xhgui` service runs a pinned XHGui image with its SQLite database in its own volume, publishes one HTTP endpoint that follows `port:`, reserves port `9000` for its PHP-FPM, mounts no app source, refuses profile uploads (`/run/import`) that arrive through the router with HTTP 403 while the app network keeps access, and reports healthy only when its run list, which reads the database, renders. A restart or rebuild keeps its data.
 
+`lando profile:list` and `lando profile:show` (§8.2.9) read the stored profiles without a browser.
+
 Stock PHP `www-data` retains its declared `/var/www` home and prepared-home ownership contract (§6.5). Default persistence MUST NOT require `home: false`; preparation runs through provider fresh-volume root initialization (§5.5.2, §6.5) rather than an image build step, while populated volumes retain their ownership. Custom runtimes may disable persistence or supply an explicit valid home path under the ordinary home contract. This policy does not alter the stock baseline INI or existing framework preset behavior.
 
 **Mailpit sender proof.** Selecting a PHP sender requires a provable supported base family for the pinned msmtp installer. A replacement build MUST NOT derive that proof from `image:`, including a catalog reference: the build may replace the base. An unprovable selected sender MUST fail before wiring mutations with `MailpitMsmtpBaseFamilyError` (aggregated by planning); excluding it with `mailFrom` MUST avoid its installation and wiring. Exclusion does not waive other service validation.

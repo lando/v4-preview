@@ -396,6 +396,29 @@ Lookup failures are tagged and precede any provider action. A name that matches 
 
 MCP exposure of both commands, and why, is set in §10.14.
 
+#### 8.2.9 The `profile:list` and `profile:show` commands
+
+The bundled `@lando/service-lando` plugin contributes both commands at `app` bootstrap. They read the PHP profiles in the app's `xhgui` service (§6.12.5), so a person or an agent can find a slow function without a browser. Both only read. They MUST NOT start, stop, or change a service.
+
+`profile:list [--limit <n>]` returns `{ service, total, runs }`. `total` counts every stored run, and `runs` holds the newest `n` (default `20`), most recently stored first, each with `id`, `startedAt`, `url`, `wallMicroseconds`, `cpuMicroseconds`, `peakMemoryBytes`, and `method` when the profile records one. Listing MUST NOT parse a stored profile. An app with no stored run lists nothing and succeeds.
+
+`profile:show [<id>] [--sort self|wall|cpu|memory|calls] [--limit <n>]` returns `{ service, run, sort, totalCalls, totalFunctions, functions }` for the named run, or for the newest one without an id. The totals cover the whole run, and `functions` holds the first `n` (default `25`). Each function carries `name`, `calls`, and a self and an inclusive value for wall time, CPU time, and memory. The inclusive value is the sum of the profile's `caller==>callee` edges into the function, and the self value subtracts the edges out of it. `self` (the default), `cpu`, and `memory` sort by self values, `wall` by inclusive wall time. Names stay as XHProf writes them, including `main()` and `f@1` for a second level of recursion. The commands do not add recursion levels together, because their inclusive values overlap.
+
+Both limits take a whole number from `1` to `1000`. Machine output holds plain numbers with the unit in the field name. Text output keeps its columns aligned at 80 columns and escapes control and text-direction characters, because URLs and function names come from the app.
+
+A profile can hold tens of thousands of functions and many megabytes, so it is aggregated in the XHGui container and only the requested rows leave it. The commands open the database read-only and create no file next to it. They MUST NOT hold its lock while they aggregate a profile, so XHGui can store the next run meanwhile. There is no `--service` flag: an app has one `xhgui` service, and a stored run does not name the PHP service it came from.
+
+| Condition | Failure |
+|---|---|
+| No `xhgui` service, or more than one in the applied plan | `ProfilerServiceError`, with the Landofile change to make |
+| The app was never started | `AppNotRunningError` (`not-started`), `lando start` |
+| The `xhgui` service is not running, or was added after the last start | `ProfilerNotRunningError`, `lando start -s <name>` or `lando start` |
+| XHGui is configured for storage other than a SQLite file | `ProfileStorageUnsupportedError`. It names the storage kind and MUST NOT repeat the DSN, which can hold a password |
+| Unknown id, or no stored run for `profile:show` | `ProfileNotFoundError`, `lando profile:list` or how to record a run |
+| The database cannot be read | `ProfileReadError`, `lando logs -s <name>` |
+
+MCP exposure is set in §10.14.
+
 ### 8.3 Command contract
 
 Every Effect-backed command invocation supplies its absolute `RuntimeCwd` (CLI working directory, per-call MCP `appPath`, resolved event-step directory, or captured embedding-runtime directory). Unless a command explicitly documents another base, relative host-path arguments and flags resolve from that directory, not the host process cwd or selected app root. Configuration paths retain their declared schema-specific bases; service paths retain their container semantics. Consumers needing an existing physical directory resolve it on demand with the shared host-directory resolver; directory-resolution failures are typed and MUST NOT select a different base. Argument binding MUST NOT resolve the invocation directory for absolute paths or when no relative path is present. Retained host-execution defaults cannot override the current call’s cwd. The shared host-path qualifier used for runtime cwd capture, MCP `appPath`, SQL file and source paths, and host process directory preparation resolves Windows root-relative paths from the invocation drive and drive-relative paths from the captured drive working directory (or that drive’s root when absent), not ambient process state.

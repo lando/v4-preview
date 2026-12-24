@@ -383,6 +383,18 @@
           "service-lando.nginx.php-fpm.wire",
           "service-lando.xhgui.wire"
         ],
+        "commands": [
+          {
+            "id": "profile:list",
+            "mcpAllowed": true,
+            "summary": "List the PHP requests XHProf profiled, newest first."
+          },
+          {
+            "id": "profile:show",
+            "mcpAllowed": true,
+            "summary": "Show which functions took the time in a profiled PHP request."
+          }
+        ],
         "globalServices": [
           {
             "enabledByDefault": true,

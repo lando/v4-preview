@@ -722,6 +722,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "php-xhprof",
     guide: "docs/guides/tooling/xhprof-xhgui.mdx",
     sources: [
+      "plugins/service-lando/src/profile/**/*.ts",
       "plugins/service-lando/src/services/_xhprof-collector.ts",
       "plugins/service-lando/src/services/php-xhprof.ts",
       "plugins/service-lando/src/services/xhgui.ts",
