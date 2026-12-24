@@ -10,7 +10,7 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
-import { Effect, Fiber } from "effect";
+import { Duration, Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import type { EngineHttpApi, EngineHttpRequest } from "../src/engine-api.ts";
 import { postExactServiceLifecycle, postServiceLifecycle } from "../src/service-lifecycle.ts";
@@ -221,6 +221,8 @@ test.each([
     "restart",
     (options: Parameters<typeof postServiceLifecycle>[3]) =>
       postServiceLifecycle(plan, target, "restart", options),
+    120,
+    "did not restart within 120 seconds",
   ],
   [
     "exact stop",
@@ -231,35 +233,41 @@ test.each([
         "stop",
         options,
       ),
+    90,
+    "did not stop within 90 seconds",
   ],
-] as const)("an unanswered %s fails once the container's own grace has passed", async (_name, run) => {
-  const result = await Effect.runPromise(
-    Effect.gen(function* () {
-      const api: EngineHttpApi = {
-        request: (request) =>
-          request.method === "GET"
-            ? Effect.succeed({
-                status: 200,
-                body: '{"State":{"Status":"running","Running":true},"Config":{"StopTimeout":60}}',
-              })
-            : Effect.never,
-      };
-      const child = yield* Effect.forkChild(
-        run({ api, ctx: { providerId: "podman", remediation: "repair", env: {} } }).pipe(Effect.flip),
-      );
-      yield* TestClock.adjust("89 seconds");
-      const early = child.pollUnsafe();
-      yield* TestClock.adjust("1 second");
-      return { early, failure: yield* Fiber.join(child) };
-    }).pipe(Effect.provide(TestClock.layer())),
-  );
-  expect(result.early).toBeUndefined();
-  expect(result.failure).toMatchObject({
-    _tag: "ProviderUnavailableError",
-    remediation: "repair",
-    details: { service: serviceName, stopDeadlineSeconds: 90 },
-  });
-});
+] as const)(
+  "an unanswered %s fails once the container's own grace has passed",
+  async (_name, run, limit, message) => {
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const api: EngineHttpApi = {
+          request: (request) =>
+            request.method === "GET"
+              ? Effect.succeed({
+                  status: 200,
+                  body: '{"State":{"Status":"running","Running":true},"Config":{"StopTimeout":60}}',
+                })
+              : Effect.never,
+        };
+        const child = yield* Effect.forkChild(
+          run({ api, ctx: { providerId: "podman", remediation: "repair", env: {} } }).pipe(Effect.flip),
+        );
+        yield* TestClock.adjust(Duration.seconds(limit - 1));
+        const early = child.pollUnsafe();
+        yield* TestClock.adjust("1 second");
+        return { early, failure: yield* Fiber.join(child) };
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+    expect(result.early).toBeUndefined();
+    expect(result.failure).toMatchObject({
+      _tag: "ProviderUnavailableError",
+      remediation: "repair",
+      details: { service: serviceName, stopDeadlineSeconds: limit },
+      message: expect.stringContaining(message),
+    });
+  },
+);
 
 test("a restart whose inspection failed waits out the planned grace, or has no limit without one", async () => {
   const run = (extensions: AppPlan["services"][string]["extensions"]) => {
@@ -280,7 +288,7 @@ test("a restart whose inspection failed waits out the planned grace, or has no l
             ctx: { providerId: "podman", remediation: "repair", env: {} },
           }).pipe(Effect.result),
         );
-        yield* TestClock.adjust("329 seconds");
+        yield* TestClock.adjust("359 seconds");
         const early = child.pollUnsafe();
         yield* TestClock.adjust("10 minutes");
         return { early, result: yield* Fiber.join(child) };
@@ -290,7 +298,7 @@ test("a restart whose inspection failed waits out the planned grace, or has no l
 
   const planned = await run({ compose: { stop_grace_period: "300s" } });
   expect(planned.early).toBeUndefined();
-  expect(planned.result).toMatchObject({ failure: { details: { stopDeadlineSeconds: 330 } } });
+  expect(planned.result).toMatchObject({ failure: { details: { stopDeadlineSeconds: 360 } } });
 
   const unplanned = await run({});
   expect(unplanned.early).toBeUndefined();

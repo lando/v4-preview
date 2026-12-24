@@ -1204,6 +1204,78 @@ describe("bringUp start-failure log tail", () => {
     2000,
   );
 
+  test.each([
+    ["a finite grace", 60, 90],
+    ["an unlimited grace", -1, 40],
+    ["an inspection that never answers", undefined, 45],
+  ] as const)(
+    "an interrupted completion job with %s gives up on a stop the engine never answers",
+    async (_name, stopTimeout, limit) => {
+      const base = dependentPlan();
+      const plan = {
+        ...base,
+        services: {
+          [dbName]: servicePlan(dbName),
+          [webName]: servicePlan(webName, {
+            dependsOn: [
+              { service: dbName, condition: "service_completed_successfully" as const, required: true },
+            ],
+          }),
+        },
+      };
+      const { api, requests } = makeApi({});
+      const job = `/containers/id-${serviceContainerName(plan, dbName)}`;
+      const result = await Effect.runPromise(
+        Effect.gen(function* () {
+          const waiting = yield* Deferred.make<void>();
+          const controller = new AbortController();
+          let interrupted = false;
+          const runtime = {
+            ...api,
+            request: (request: EngineHttpRequest) => {
+              if (request.path.endsWith("/wait"))
+                return Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Effect.never));
+              if (request.path === `${job}/stop`) return Effect.never;
+              if (interrupted && request.path === `${job}/json`)
+                return stopTimeout === undefined
+                  ? Effect.never
+                  : Effect.succeed({
+                      status: 200,
+                      body: JSON.stringify({
+                        State: { Status: "running", Running: true },
+                        Config: { StopTimeout: stopTimeout },
+                      }),
+                    });
+              return api.request?.(request) ?? Effect.die("Fixture has no request handler");
+            },
+          };
+          const fiber = yield* Effect.forkChild(
+            bringUp(plan, {
+              api: runtime,
+              ctx,
+              ...supervisedExecFixtureOptions(api),
+              signal: controller.signal,
+            }),
+          );
+          yield* Deferred.await(waiting);
+          interrupted = true;
+          controller.abort();
+          yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 0)));
+          yield* TestClock.adjust(Duration.seconds(limit - 1));
+          const early = fiber.pollUnsafe();
+          yield* TestClock.adjust("1 second");
+          // One more bounded look at the container, which hangs too when no inspection answers.
+          if (stopTimeout === undefined) yield* TestClock.adjust("5 seconds");
+          return { early, exit: yield* Fiber.await(fiber) };
+        }).pipe(Effect.provide(TestClock.layer())),
+      );
+      expect(result.early).toBeUndefined();
+      if (!Exit.isFailure(result.exit)) throw new Error("Expected the interrupted bring-up to end");
+      expect(result.exit.cause.reasons.map((reason) => reason._tag)).toEqual(["Interrupt", "Fail"]);
+      expect(requests.filter((request) => request.startsWith("DELETE /containers/"))).toEqual([]);
+    },
+  );
+
   test("retains containers when interrupted during a blocked-gate log capture", async () => {
     const plan = dependentPlan();
     const started = await Effect.runPromise(Deferred.make<void>());

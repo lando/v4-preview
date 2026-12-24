@@ -1236,6 +1236,7 @@ const stopCompletionJob = Effect.fnUntraced(function* (
     api: deps.api,
     ctx: deps.options.ctx,
     planned: service,
+    alwaysEnds: true,
   }).pipe(
     mapFailures((cause) => {
       const observations = retainedShutdownObservations(cause);

@@ -133,51 +133,63 @@ export interface ContainerBringDown extends Pick<ContainerBringDownReceipt, "sto
 const DEFAULT_STOP_GRACE_SECONDS = 10;
 /** Time past the grace period for the engine to kill the container, reap it, and answer. */
 const STOP_ANSWER_MARGIN_SECONDS = 30;
-/** Past 2^31-1 ms a JavaScript timer fires at once, so a longer grace gets no deadline at all. */
-const MAX_BOUNDED_STOP_GRACE_SECONDS = Math.floor(2_147_483_647 / 1000) - STOP_ANSWER_MARGIN_SECONDS;
+/** Further time for a restart, which answers only once the container has started again. */
+const START_ANSWER_MARGIN_SECONDS = 30;
+/** Past 2^31-1 ms a JavaScript timer fires at once, so a longer deadline is no deadline at all. */
+const MAX_DEADLINE_SECONDS = Math.floor(2_147_483_647 / 1000);
+
+type StoppingAction = "stop" | "restart";
 
 /**
- * Seconds a request that waits for a container to stop may take, or `undefined` for no deadline.
+ * Seconds a request that waits for a container to stop, or to restart, may take, or `undefined` for no deadline.
  * An `unread` grace gets none: a limit shorter than the real grace would abandon a healthy shutdown,
  * and a silent engine ends the request anyway.
  */
-export const stopDeadlineSeconds = (grace: StopGrace): number | undefined => {
+export const stopDeadlineSeconds = (
+  grace: StopGrace,
+  action: StoppingAction = "stop",
+): number | undefined => {
+  const margin = STOP_ANSWER_MARGIN_SECONDS + (action === "restart" ? START_ANSWER_MARGIN_SECONDS : 0);
   switch (grace.kind) {
     case "unlimited":
     case "unread":
       return undefined;
     case "unknown":
-      return DEFAULT_STOP_GRACE_SECONDS + STOP_ANSWER_MARGIN_SECONDS;
+      return DEFAULT_STOP_GRACE_SECONDS + margin;
     case "finite":
-      return grace.seconds > MAX_BOUNDED_STOP_GRACE_SECONDS
-        ? undefined
-        : grace.seconds + STOP_ANSWER_MARGIN_SECONDS;
+      return grace.seconds + margin > MAX_DEADLINE_SECONDS ? undefined : grace.seconds + margin;
     default:
       return grace satisfies never;
   }
 };
 
-const stopTimedOutMessage = (seconds: number, grace: StopGrace): string => {
+const stopTimedOutMessage = (seconds: number, grace: StopGrace, action: StoppingAction): string => {
   const allowed =
     grace.kind === "unknown"
       ? `the default stop grace period of ${DEFAULT_STOP_GRACE_SECONDS} seconds`
       : "its stop grace period";
-  return `The container did not stop within ${seconds} seconds: ${allowed} plus ${STOP_ANSWER_MARGIN_SECONDS} seconds for the runtime to answer.`;
+  return action === "restart"
+    ? `The container did not restart within ${seconds} seconds: ${allowed} plus ${STOP_ANSWER_MARGIN_SECONDS} seconds to finish stopping and ${START_ANSWER_MARGIN_SECONDS} seconds to start.`
+    : `The container did not stop within ${seconds} seconds: ${allowed} plus ${STOP_ANSWER_MARGIN_SECONDS} seconds for the runtime to answer.`;
 };
 
 /**
- * Bounds an engine request that answers only once a container has stopped. The deadline holds in
+ * Bounds an engine request that answers only once a container has stopped or restarted. The deadline holds in
  * uninterruptible cleanup too, because the race runs the request in its own interruptible fiber.
  */
-export const withinStopDeadline = <A, E, R>(request: Effect.Effect<A, E, R>, grace: StopGrace) => {
-  const seconds = stopDeadlineSeconds(grace);
+export const withinStopDeadline = <A, E, R>(
+  request: Effect.Effect<A, E, R>,
+  grace: StopGrace,
+  action: StoppingAction = "stop",
+) => {
+  const seconds = stopDeadlineSeconds(grace, action);
   return seconds === undefined
     ? Effect.map(request, (value) => ({ _tag: "Completed" as const, value }))
     : withDeadline(Effect.interruptible(request), Duration.seconds(seconds)).pipe(
         Effect.map((outcome) =>
           outcome._tag === "Completed"
             ? outcome
-            : { _tag: "TimedOut" as const, seconds, message: stopTimedOutMessage(seconds, grace) },
+            : { _tag: "TimedOut" as const, seconds, message: stopTimedOutMessage(seconds, grace, action) },
         ),
       );
 };
@@ -207,6 +219,11 @@ interface StopGraceOptions {
   readonly grace?: StopGrace;
   /** The service the container was planned from, for its grace when the inspection fails. */
   readonly planned?: PlannedStop | undefined;
+  /**
+   * For cleanup that must end even while the engine still answers pings: a short inspection, and the
+   * default deadline when the grace sets none. Giving up on the wait does not kill the container.
+   */
+  readonly alwaysEnds?: boolean;
 }
 
 type StopAttempt =
@@ -271,10 +288,11 @@ export const stopContainer = Effect.fn("ContainerShutdown.stop")(function* (
   const target = { ...identity, containerId: identity.containerId };
   let grace = options.grace;
   if (grace === undefined) {
-    const before = yield* observeShutdown(target, { ...options, patient: true });
+    const before = yield* observeShutdown(target, { ...options, patient: options.alwaysEnds !== true });
     if (before.observation.reason === "container-absent") return absent(identity);
     grace = orPlannedStopGrace(before.stopGrace, options.planned);
   }
+  if (options.alwaysEnds === true && stopDeadlineSeconds(grace) === undefined) grace = { kind: "unknown" };
   const attempt = yield* attemptStop(target, grace, options);
   if (attempt._tag === "Stalled") return yield* Effect.fail(attempt.error);
   if (attempt._tag === "Settled") return attempt.result;

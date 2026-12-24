@@ -86,7 +86,11 @@ const lifecycleRequest = Effect.fnUntraced(function* (
       },
       { api: { request }, ctx, patient: true },
     );
-    const outcome = yield* withinStopDeadline(attempt, orPlannedStopGrace(stopGrace, input.planned));
+    const outcome = yield* withinStopDeadline(
+      attempt,
+      orPlannedStopGrace(stopGrace, input.planned),
+      input.operation,
+    );
     if (outcome._tag === "TimedOut")
       return yield* new ProviderUnavailableError({
         providerId: ctx.providerId,

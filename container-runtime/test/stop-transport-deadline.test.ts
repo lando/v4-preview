@@ -45,6 +45,12 @@ test.each([
   expect(stopDeadlineSeconds(grace)).toBe(seconds);
 });
 
+test("a restart limit past the largest timer is dropped too, never an early-firing deadline", () => {
+  expect(stopDeadlineSeconds({ kind: "finite", seconds: 60 }, "restart")).toBe(120);
+  expect(stopDeadlineSeconds({ kind: "finite", seconds: 2_147_423 }, "restart")).toBe(2_147_483);
+  expect(stopDeadlineSeconds({ kind: "finite", seconds: 2_147_424 }, "restart")).toBeUndefined();
+});
+
 test.each([
   [{ Config: { StopTimeout: 0 } }, { kind: "finite", seconds: 0 }],
   [{ Config: { StopTimeout: 300 } }, { kind: "finite", seconds: 300 }],
