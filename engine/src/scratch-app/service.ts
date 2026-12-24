@@ -118,6 +118,7 @@ import {
   decodeScratchExtension,
   isCanonicalScratchId,
   isUnsafeScratchId,
+  projectIdentity,
   scratchNamedLandofile,
   scratchPathsFor,
   stampScratchExtension,
@@ -344,9 +345,14 @@ const applyScratchStartFlags = Effect.fnUntraced(function* <P extends AppPlanBas
   capabilities: ProviderCapabilities,
   hostCwd: string,
   landofile: LoadScopedLandofile,
+  /** The project itself, which a full fork copies to another root. */
+  sourceRoot: string = landofile.context.appRoot,
 ): Effect.fn.Return<P, ScratchAppError, EventService> {
   // The planner resolved mount sources against the canonical project root; compare against the same path.
   const { appRoot: projectRoot } = yield* resolveAppIdentity(landofile.context.appRoot).pipe(
+    mapFailures((cause) => scratchAppError("plan", cause.message, cause, cause.remediation)),
+  );
+  const { appRoot: canonicalSource } = yield* resolveAppIdentity(sourceRoot).pipe(
     mapFailures((cause) => scratchAppError("plan", cause.message, cause, cause.remediation)),
   );
   const { mode, cwdTarget } = input.isolation;
@@ -387,7 +393,12 @@ const applyScratchStartFlags = Effect.fnUntraced(function* <P extends AppPlanBas
     }
     next = applyShareGlobalStorage(next);
   }
-  const final = yield* finalizeScratchPlan(next, projectRoot, landofile.document.name, input);
+  const final = yield* finalizeScratchPlan(
+    next,
+    projectRoot,
+    projectIdentity(landofile.document.name, canonicalSource),
+    input,
+  );
   if (cwdTarget !== undefined) {
     if (input.cwdMountPin === undefined)
       return yield* scratchAppError(
@@ -409,11 +420,11 @@ const applyScratchStartFlags = Effect.fnUntraced(function* <P extends AppPlanBas
 const finalizeScratchPlan = Effect.fnUntraced(function* <P extends AppPlanBase>(
   plan: P,
   projectRoot: AbsolutePath,
-  projectName: string | undefined,
+  identity: string,
   input: Pick<ScratchAcquireInput, "hostnames" | "noHostnameSuffix">,
 ) {
   const routed = yield* applyScratchHostnames(plan, input);
-  const final = stampScratchExtension(routed, { id: plan.id, projectRoot, projectName });
+  const final = stampScratchExtension(routed, { id: plan.id, projectRoot, projectIdentity: identity });
   yield* validateAppPlan(final.root, final).pipe(
     mapFailures((cause) => scratchAppError("plan", cause.message, cause)),
   );
@@ -936,7 +947,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
         const final = yield* finalizeScratchPlan(
           placement?.plan ?? plan,
           appRoot,
-          prepared.landofile.document.name,
+          projectIdentity(prepared.landofile.document.name, appRoot),
           {},
         ).pipe(Effect.provide(context));
         const admitWorkspacePlan =
@@ -1118,6 +1129,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
           placement.capabilities,
           hostCwd,
           landofile,
+          selection.appRoot,
         ).pipe(Effect.provideService(EventService, events), Effect.provide(context));
         return {
           id: scratchId,

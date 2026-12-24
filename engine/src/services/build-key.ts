@@ -7,7 +7,7 @@ import { type RuntimeProviderShape, ServiceBuildAcquisition } from "@lando/sdk/s
 import { Effect, Predicate, Schema } from "effect";
 
 import { compareFingerprintText } from "../cache/canonical.ts";
-import { scratchProjectName, scratchProjectRoot } from "../scratch-app/identity.ts";
+import { planProjectIdentity, scratchProjectRoot } from "../scratch-app/identity.ts";
 import { CORE_VERSION } from "../version.ts";
 
 interface StableBuildInput {
@@ -213,20 +213,21 @@ const configSourcesFor = (service: ServicePlan): ReadonlyArray<unknown> => {
 };
 
 interface BuildApp {
-  readonly name: string;
+  readonly identity: string;
   readonly root: string;
 }
 
 /** The app whose Landofile a build uses: for a scratch app, the project it runs, not its scratch id. */
 export const buildAppFor = (plan: AppPlanBase): BuildApp => ({
-  name: scratchProjectName(plan),
+  identity: planProjectIdentity(plan),
   root: scratchProjectRoot(plan),
 });
 
 /**
  * Where each secret comes from, never its value: a rotated value does not rebuild the image. A file
  * given relative to the app is named by the app's name and that path, so a copy of the app elsewhere
- * shares the image and another app with a file at the same path does not.
+ * shares the image and another app with a file at the same path does not. An app without a name is
+ * known by its root, so only its forks share its image.
  */
 const buildSecretInput = (
   { source, ...grant }: NonNullable<ServicePlan["buildSecrets"]>[number],
@@ -235,7 +236,7 @@ const buildSecretInput = (
   ...grant,
   source:
     source.kind === "file" && source.relativeTo === "app" && app !== undefined
-      ? { ...source, app: app.name, path: relative(app.root, source.path) }
+      ? { ...source, app: app.identity, path: relative(app.root, source.path) }
       : source,
 });
 

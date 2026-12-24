@@ -20,6 +20,7 @@ import {
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
 import { Effect, Layer, Redacted } from "effect";
+import { DEFAULT_APP_NAME } from "../../src/planner/naming.ts";
 import * as BuildOrchestratorLayer from "../../src/services/build-orchestrator.ts";
 import * as EnvironmentValueResolverLayer from "../../src/services/environment-value-resolver.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
@@ -63,6 +64,7 @@ test.each<
 >([
   ["copies of one app share a project file", "shop", "shop", "app", true],
   ["two apps never share a project file at the same path", "shop", "blog", "app", false],
+  ["two apps without a name never share a project file", DEFAULT_APP_NAME, DEFAULT_APP_NAME, "app", false],
   ["an absolute path names one host's file", "shop", "shop", "absolute", false],
   ["two apps share a host variable", "shop", "blog", "environment", true],
 ])("an image built with a secret: %s", async (_label, first, second, kind, shared) => {
