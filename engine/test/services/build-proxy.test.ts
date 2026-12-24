@@ -133,28 +133,31 @@ const build = async (input: {
 
 const REMOTE = `http://user:${PASSWORD}@proxy.example.test:8080`;
 
-test("builds use the configured proxy although services do not take it, and its password stays out of every record", async () => {
-  const direct = await build({ network: {} });
-  const proxied = await build({
-    network: {
-      proxy: { http: REMOTE, https: REMOTE, noProxy: ["corp.example.test"], injectIntoServices: false },
-    },
-  });
+test.each([REMOTE, REMOTE.slice("http://".length)])(
+  "builds use the proxy %s although services do not take it, and its password stays out of every record",
+  async (url) => {
+    const direct = await build({ network: {} });
+    const proxied = await build({
+      network: {
+        proxy: { http: url, https: url, noProxy: ["corp.example.test"], injectIntoServices: false },
+      },
+    });
 
-  expect(direct.requests.map(({ proxy }) => proxy)).toEqual([undefined, undefined]);
-  expect(proxied.requests).toHaveLength(2);
-  for (const { proxy } of proxied.requests) {
-    expect(proxy).toMatchObject({ http: REMOTE, https: REMOTE });
-    expect(proxy?.noProxy).toEqual(expect.arrayContaining(["corp.example.test", "localhost", ".internal"]));
-  }
-  expect(proxied.requests.map(({ buildKey }) => buildKey).sort()).toEqual(
-    direct.requests.map(({ buildKey }) => buildKey).sort(),
-  );
-  expect(proxied.transcripts).toContain("fetching through");
-  expect(proxied.transcripts).not.toContain(PASSWORD);
-  expect(proxied.persisted).not.toContain(PASSWORD);
-  expect(proxied.warnings).toEqual([]);
-});
+    expect(direct.requests.map(({ proxy }) => proxy)).toEqual([undefined, undefined]);
+    expect(proxied.requests).toHaveLength(2);
+    for (const { proxy } of proxied.requests) {
+      expect(proxy).toMatchObject({ http: url, https: url });
+      expect(proxy?.noProxy).toEqual(expect.arrayContaining(["corp.example.test", "localhost", ".internal"]));
+    }
+    expect(proxied.requests.map(({ buildKey }) => buildKey).sort()).toEqual(
+      direct.requests.map(({ buildKey }) => buildKey).sort(),
+    );
+    expect(proxied.transcripts).toContain("fetching through");
+    expect(proxied.transcripts).not.toContain(PASSWORD);
+    expect(proxied.persisted).not.toContain(PASSWORD);
+    expect(proxied.warnings).toEqual([]);
+  },
+);
 
 test.each([
   ["localhost", "http://"],

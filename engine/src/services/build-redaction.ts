@@ -1,7 +1,7 @@
 import { collectProxyUrls } from "@lando/redaction/plan-values";
 import {
   RedactionService,
-  collectUrlCredentialValues,
+  collectProxyCredentialValues,
   createPayloadValues,
   createStandaloneRedactor,
 } from "@lando/redaction/service";
@@ -55,7 +55,7 @@ export const registerBuildRedaction = Effect.fnUntraced(function* (
     // The registry's own error redaction reads registered values, not this profile's options.
     // Reject unusable values so registering a proxy credential cannot blank every string.
     yield* redaction.value.registerValues(
-      collectUrlCredentialValues(proxyUrls).filter(
+      collectProxyCredentialValues(proxyUrls).filter(
         (value) => isUsableExactRedactionValue(value) && !isPublicDefaultCredential(value),
       ),
     );

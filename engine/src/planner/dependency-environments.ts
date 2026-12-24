@@ -229,7 +229,7 @@ export const createDependencyEnvironments = (input: {
         endpoints: [],
         routes: [],
         dependsOn: [],
-        hostAliases: [],
+        hostAliases: representative.hostAliases,
         metadata: representative.metadata,
         healthcheck: { kind: "none", intervalSeconds: 10, timeoutSeconds: 5, retries: 5 },
         provenance: {

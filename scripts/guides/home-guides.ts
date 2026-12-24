@@ -952,6 +952,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: [
       "engine/src/planner/app-no-proxy.ts",
       "engine/src/services/no-proxy.ts",
+      "engine/src/services/service-proxy.ts",
       "plugins/service-lando/src/features/security.ts",
     ],
   },

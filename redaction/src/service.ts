@@ -123,9 +123,18 @@ export const collectUrlCredentialValues = (urls: Iterable<string | undefined> | 
   return values;
 };
 
+/**
+ * {@link collectUrlCredentialValues} for proxy settings, which may leave out the scheme. On its own
+ * `user:pass@host` parses as a URL whose scheme is `user:`, with no userinfo.
+ */
+export const collectProxyCredentialValues = (urls: Iterable<string | undefined> | undefined): string[] =>
+  collectUrlCredentialValues(
+    [...(urls ?? [])].map((url) => (url === undefined || url.includes("://") ? url : `http://${url}`)),
+  );
+
 const collectOptionValues = (options: RedactionForProfileOptions | undefined): string[] => [
   ...collectSecretEnvValues(options?.sourceEnv),
-  ...collectUrlCredentialValues(options?.proxyUrls),
+  ...collectProxyCredentialValues(options?.proxyUrls),
   ...(options?.redactionTokens ?? []),
 ];
 

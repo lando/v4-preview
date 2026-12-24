@@ -397,6 +397,18 @@ test("a service keeps this machine's address where containers do not share it, a
   expect(await environment(loopback, { hostReachability: "none" })).toBe(loopback);
 });
 
+test("the job that installs a service's dependencies can reach a proxy on this machine too", async () => {
+  const planned = await planApp({
+    network: { proxy: { https: "http://127.0.0.1:3128", injectIntoServices: true } },
+    capabilities: ROOTLESS_PODMAN,
+    landofile: { name: "local-proxy-job", runtime: 4, services: { web: { type: "python:3.12" } } },
+  });
+
+  const job = planned.services[ServiceName.make("python-env")];
+  expect(job?.environment).toMatchObject({ HTTPS_PROXY: "http://host.lando.internal:3128" });
+  expect(job?.hostAliases.map(({ hostname }) => String(hostname))).toContain("host.lando.internal");
+});
+
 test("a loopback proxy the author sets on a service stays as written", async () => {
   const loopback = "http://127.0.0.1:3128";
   const planned = await planApp({

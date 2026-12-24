@@ -23,7 +23,7 @@ print(json.dumps([urllib.request.urlopen(url, timeout=20).read().decode() for ur
 
 const echoService = (name: string) => `  ${name}:
     type: lando
-    image: python:3.12-alpine
+    image: python:3.12-slim
     command: ["python", "/app/echo.py"]
     environment:
       ECHO_NAME: ${name}

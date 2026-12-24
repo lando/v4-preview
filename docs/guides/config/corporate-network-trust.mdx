@@ -125,10 +125,11 @@ That build step needs a shell and `awk`. It reads the image's public roots from
 injected CAs. If one of those files is present but can't be read, the build fails instead of dropping
 trust the image had.
 
-Lando installs the CAs before any other step it adds to the image, and sets the variables above for
-those steps. Downloads such as a PHP service's database client packages or your Composer global
+Lando installs the CAs before any step it adds to the image that downloads something, and sets the
+variables above for those steps. Downloads such as a PHP service's database client packages or your Composer global
 packages therefore verify through a TLS-inspecting proxy. If a later step installs the
-`ca-certificates` package, Lando rebuilds the bundle so it gains the public roots too.
+`ca-certificates` package on Debian, Ubuntu, or Alpine, Lando rebuilds the bundle so it gains the public
+roots too.
 
 If you write your own `build.dockerfile`, all of it runs before Lando's steps, so it can't use the CAs
 Lando installs. A download in that Dockerfile that needs your CA has to `COPY` the certificate in and
