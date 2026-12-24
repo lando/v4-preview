@@ -77,7 +77,8 @@ const fixtureCases: ReadonlyArray<FixtureCase> = await Promise.all(
     return {
       relativePath,
       id: relativePath.replace(/\.compose\.yaml$/u, "").replace(/[^a-z0-9-]+/gu, "-"),
-      content,
+      // These cases load as a Landofile, which refuses the `version` a Compose file may carry.
+      content: content.replace(/^version:.*\n/mu, ""),
       matches: analyzeComposeDispositions(parsed),
     };
   }),
