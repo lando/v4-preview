@@ -423,7 +423,7 @@ export const followChangedServices = (
         `Set backends on services.${name} to the service that serves the app.`,
       );
     for (const key of ["depends_on", "hosts"]) {
-      const named = service[key];
+      const named = typeof service[key] === "string" ? [service[key]] : service[key];
       const others = Array.isArray(named) ? named.map(serviceOf) : Object.keys(mapping(named));
       const gone = others.filter(isMissing);
       if (gone.length === 0) continue;
@@ -442,8 +442,10 @@ export const followChangedServices = (
         );
         continue;
       }
-      if (!equal(own, named)) change(name, { [key]: isEmpty ? reset() : override(kept) });
-      else services.set(name, isEmpty ? rest : { ...rest, [key]: kept });
+      services.set(name, isEmpty ? rest : { ...rest, [key]: kept });
+      // An earlier file can name it too, also with the same list.
+      if (!equal(effective(name)?.[key], isEmpty ? undefined : kept))
+        change(name, { [key]: isEmpty ? reset() : override(kept) });
       const missing = gone.filter((other) => !followed.has(other));
       if (missing.length > 0)
         report(

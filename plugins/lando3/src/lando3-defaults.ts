@@ -742,7 +742,13 @@ const reviewChoices = (
       `Gave ${name} the ${after.dbClient} client, because Lando 4 can't tell which one this app's database images need.`,
       `If the app runs database commands in ${name} and they fail, set another version in services.${name}.dbClient, or false for none.`,
     );
-  if (patch.hosts !== undefined && before.hosts !== undefined && equal(inherited.hosts, before.hosts))
+  if (
+    patch.hosts !== undefined &&
+    !isLandofileReset(patch.hosts) &&
+    before.hosts !== undefined &&
+    equal(inherited.hosts, before.hosts) &&
+    !equal(patch.hosts, before.hosts)
+  )
     report(
       "needs-review",
       "hosts",

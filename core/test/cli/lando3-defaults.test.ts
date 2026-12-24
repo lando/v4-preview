@@ -1330,6 +1330,47 @@ events: {post-start: [{cache: redis-cli ping}]}
   expect(document.events).toBeUndefined();
 });
 
+test("a removed service stays gone where a later file repeats what names it", async () => {
+  const app = `name: app
+services:
+  cache: {type: "redis:7"}
+  db: {type: "mysql:8.0"}
+  job: {type: "node:22", overrides: {depends_on: [cache]}}
+  web: {type: "node:22", overrides: {depends_on: [cache, db]}}
+`;
+  for (const { services } of await bothWays(
+    app,
+    "services: {cache: false, job: {overrides: {depends_on: [cache]}}, web: {overrides: {depends_on: [cache, db]}}}\n",
+  )) {
+    expect(services.job).not.toHaveProperty("depends_on");
+    expect(services.web).toHaveProperty("depends_on", [{ service: "db" }]);
+  }
+});
+
+test("a removed database goes from phpMyAdmin's hosts, written as one name", async () => {
+  const { outputs } = await convert({
+    [ONE]:
+      "name: app\nservices: {db: {type: 'mysql:8.0'}, other: {type: 'mysql:8.0'}, pma: {type: phpmyadmin:5}}\n",
+  });
+  const established = outputs.map((output) => {
+    const fragment = mapping(output.fragment);
+    const services = mapping(fragment.services);
+    const pma = { ...mapping(services.pma), hosts: "db" };
+    return { ...output, fragment: { runtime: 4 as const, ...fragment, services: { ...services, pma } } };
+  });
+  const { services, notes } = await convert({ [LOCAL]: "services: {db: false}\n" }, established);
+  expect(services.pma).not.toHaveProperty("hosts");
+  expect(notes).toContainEqual(expect.stringContaining("Removed db from services.pma.hosts."));
+});
+
+test("a file that lists the same phpMyAdmin host replaces nothing", async () => {
+  for (const { notes } of await bothWays(
+    "name: app\nservices: {pma: {type: phpmyadmin:5}}\n",
+    "services: {pma: {hosts: [database], overrides: {environment: {A: b}}}}\n",
+  ))
+    expect(notes).not.toContainEqual(expect.stringContaining("This replaces it."));
+});
+
 test("an app's own service goes, whatever another recipe calls its services", async () => {
   for (const { services } of await bothWays(
     'name: app\nrecipe: lamp\nservices: {api: {type: "node:22"}}\n',
