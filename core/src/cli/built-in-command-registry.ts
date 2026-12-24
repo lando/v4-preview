@@ -136,6 +136,7 @@ const SPEC_LOADERS: Readonly<Record<string, () => Promise<LandoCommandSpec>>> = 
   "apps:scratch:start": () => loadAppsScratch().then((m) => m.appsScratchStartSpec),
   "apps:scratch:stop": () => loadAppsScratch().then((m) => m.appsScratchStopSpec),
   "meta:bun": () => loadMetaBasic().then((m) => m.metaBunSpec),
+  "meta:completion": () => loadMetaBasic().then((m) => m.completionSpec),
   "meta:config": () => loadMetaBasic().then((m) => m.metaConfigSpec),
   "meta:doctor": () => loadMetaDoctor().then((m) => m.metaDoctorSpec),
   "meta:events:follow": () => loadMetaBasic().then((m) => m.metaEventsFollowSpec),

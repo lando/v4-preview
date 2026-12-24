@@ -100,7 +100,7 @@ The default managed provider MUST work without pre-existing Docker or Podman. Af
 | Form | Audience | Contract |
 |---|---|---|
 | **Single-binary CLI** | End users | Bytecode-enabled compiled `bin/lando.ts` through the mandatory §17.3 wrapper. |
-| **Library package** | Bun embedding hosts and package-manager users | Version-matched ESM entry points; `package.json#bin` exposes `lando4` so the package can coexist with an untouched Lando 3 install on the same host. |
+| **Library package** | Bun embedding hosts and package-manager users | Version-matched ESM entry points; `package.json#bin` exposes `lando`. |
 
 The forms ship from the same source at the same version and MUST NOT drift.
 

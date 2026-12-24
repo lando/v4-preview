@@ -107,7 +107,11 @@ test.each([
   { entries: undefined },
   { entries: [null] },
   { sourceReferencedFiles: [null] },
-  { sourceScripts: [{ relativePath: null, sha256: "invalid" }] },
+  {
+    sourceScripts: [
+      { relativePath: null, kind: "valid", contentDigest: "invalid", metadataDigest: "invalid" },
+    ],
+  },
 ])("reports current-ABI shape corruption as invalid metadata %#", async (patch) => {
   await withApp(async (fixture) => {
     // Given

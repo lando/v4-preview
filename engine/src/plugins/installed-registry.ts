@@ -1,9 +1,9 @@
 import { existsSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
-import { join } from "node:path";
 import { illegalTransitionMessage, planTransition } from "@lando/sdk/transitions";
 import { writeFileAtomic } from "@lando/state-store/atomic";
 import { Effect, Predicate, Result, Schema } from "effect";
+import { installedPluginRegistryPath, readRawInstalledPluginRegistry } from "./installed-registry-file.ts";
 import { withPluginMutationLock } from "./mutation-lock.ts";
 import {
   type InstalledPluginRegistryMutation,
@@ -46,8 +46,6 @@ export interface InstalledPluginRegistryInspection {
   readonly failures: ReadonlyArray<InstalledPluginRegistryFailure>;
 }
 
-type RawInstalledPluginRegistry = Record<string, unknown>;
-
 const InstalledPluginRegistryEntryShape = Schema.Struct({
   name: Schema.String,
   version: Schema.String,
@@ -58,24 +56,6 @@ const InstalledPluginRegistryEntryShape = Schema.Struct({
   linkedPath: Schema.optionalKey(Schema.String),
 });
 
-const installedPluginRegistryPath = (pluginsRoot: string): string => join(pluginsRoot, "registry.json");
-
-const corruptRegistryError = (path: string, cause: unknown): Error =>
-  new Error(`Installed plugin registry is corrupt: ${path}. ${String(cause)}`);
-
-const readRawInstalledPluginRegistry = async (pluginsRoot: string): Promise<RawInstalledPluginRegistry> => {
-  const path = installedPluginRegistryPath(pluginsRoot);
-  if (!existsSync(path)) return {};
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(await readFile(path, "utf8"));
-  } catch (cause) {
-    throw corruptRegistryError(path, cause);
-  }
-  if (!Predicate.isObject(parsed)) throw corruptRegistryError(path, "registry root is not an object");
-  return parsed;
-};
-
 export const readInstalledPluginRegistry = async (pluginsRoot: string): Promise<InstalledPluginRegistry> => {
   const inspection = await inspectInstalledPluginRegistry(pluginsRoot);
   return inspection.registry;
@@ -85,7 +65,7 @@ export const inspectInstalledPluginRegistry = async (
   pluginsRoot: string,
 ): Promise<InstalledPluginRegistryInspection> => {
   const metadataPath = installedPluginRegistryPath(pluginsRoot);
-  let raw: RawInstalledPluginRegistry;
+  let raw: Record<string, unknown>;
   try {
     raw = await readRawInstalledPluginRegistry(pluginsRoot);
   } catch (cause) {
@@ -121,7 +101,10 @@ export const mutateInstalledPluginRegistry = <A, E, R>(
     readonly pluginsRoot: string;
     readonly mutation: InstalledPluginRegistryMutation;
   },
-  use: (commit: () => Promise<void>) => Effect.Effect<A, E, R>,
+  use: (
+    commit: () => Promise<void>,
+    previous: InstalledPluginRegistryEntry | undefined,
+  ) => Effect.Effect<A, E, R>,
   io: typeof defaultIo = defaultIo,
 ) =>
   withPluginMutationLock(
@@ -193,7 +176,7 @@ export const mutateInstalledPluginRegistry = <A, E, R>(
           throw cause;
         }
       };
-      return yield* use(commit).pipe(Effect.uninterruptible);
+      return yield* use(commit, previous).pipe(Effect.uninterruptible);
     }),
   );
 

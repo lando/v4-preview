@@ -1,14 +1,70 @@
 import { dirname, join, resolve } from "node:path";
 import { type PathInputs, isPathWithin, makeLandoPaths } from "@lando/paths";
 
-export const LANDOFILE_BASENAMES = [
-  ".lando.base",
-  ".lando.dist",
-  ".lando.upstream",
-  ".lando",
-  ".lando.local",
-  ".lando.user",
+export const LANDOFILE_LAYER_POSITIONS = [
+  { layer: "base", order: 0, basename: ".lando.base" },
+  { layer: "dist", order: 1, basename: ".lando.dist" },
+  { layer: "upstream", order: 2, basename: ".lando.upstream" },
+  { layer: "canonical", order: 3, basename: ".lando" },
+  { layer: "local", order: 4, basename: ".lando.local" },
+  { layer: "user", order: 5, basename: ".lando.user" },
 ] as const;
+type LayerLayout = (typeof LANDOFILE_LAYER_POSITIONS)[number];
+export interface LandofileLayerPosition {
+  readonly layer: LayerLayout["layer"];
+  readonly order: LayerLayout["order"];
+  readonly basename: string;
+}
+type LayerPaths = LandofileLayerPosition & {
+  readonly yamlPath: string;
+  readonly typescriptPath: string;
+};
+export type PresentLandofileLayer = LandofileLayerPosition & { readonly filePath: string };
+export const LANDOFILE_BASENAMES = LANDOFILE_LAYER_POSITIONS.map(({ basename }) => basename);
+
+export const landofileLayerPaths = (appRoot: string): readonly LayerPaths[] =>
+  LANDOFILE_LAYER_POSITIONS.map((position) => ({
+    ...position,
+    yamlPath: join(appRoot, `${position.basename}.yml`),
+    typescriptPath: join(appRoot, `${position.basename}.ts`),
+  }));
+
+const fileExists = (path: string): Promise<boolean> => Bun.file(path).exists();
+
+export const observeLandofileLayerForms = (
+  { yamlPath, typescriptPath }: Pick<LayerPaths, "yamlPath" | "typescriptPath">,
+  exists = fileExists,
+): Promise<readonly [boolean, boolean]> => Promise.all([exists(yamlPath), exists(typescriptPath)]);
+
+export const observeLandofileLayers = async (
+  positions: readonly LayerPaths[],
+  exists = fileExists,
+): Promise<
+  | { readonly kind: "present"; readonly layers: readonly PresentLandofileLayer[] }
+  | { readonly kind: "conflict"; readonly position: LayerPaths }
+> => {
+  const presence = await Promise.all(
+    positions.map(async (position) => ({
+      position,
+      forms: await observeLandofileLayerForms(position, exists),
+    })),
+  );
+  const layers: PresentLandofileLayer[] = [];
+  for (const {
+    position,
+    forms: [yaml, typescript],
+  } of presence) {
+    if (yaml && typescript) return { kind: "conflict", position };
+    if (yaml || typescript)
+      layers.push({ ...position, filePath: yaml ? position.yamlPath : position.typescriptPath });
+  }
+  return { kind: "present", layers };
+};
+
+export const representativeLandofileLayer = (
+  layers: readonly PresentLandofileLayer[],
+): PresentLandofileLayer | undefined => layers.find((layer) => layer.layer === "canonical") ?? layers[0];
+
 export const DISCOVERY_PARENT_BOUND = 64;
 
 export type DiscoveryResult =
@@ -31,11 +87,9 @@ export const walkAppDirectories = async (cwd: string, access: TraversalAccess): 
   for (let parents = 0; ; parents++) {
     if (access.excluded(directory)) return { kind: "stopped", cwd, directory, reason: "excluded" };
     const present = await Promise.all(
-      LANDOFILE_BASENAMES.flatMap((basename) =>
-        ["yml", "ts"].map((extension) => access.exists(join(directory, `${basename}.${extension}`))),
-      ),
+      landofileLayerPaths(directory).map((position) => observeLandofileLayerForms(position, access.exists)),
     );
-    if (present.some(Boolean)) return { kind: "found", cwd, directory };
+    if (present.some(([yaml, typescript]) => yaml || typescript)) return { kind: "found", cwd, directory };
     if (await access.exists(join(directory, ".lando.stop")))
       return { kind: "stopped", cwd, directory, reason: "marker" };
     const parent = dirname(directory);
@@ -57,7 +111,7 @@ export const makeAppDiscoveryResolver = (
 ): AppDiscoveryResolver => {
   let paths: ReturnType<typeof makeLandoPaths> | undefined;
   const filesystem = access ?? {
-    exists: (path: string) => Bun.file(path).exists(),
+    exists: fileExists,
     excluded: (directory: string) => {
       paths ??= makeLandoPaths(pathInputs);
       return directory === paths.globalAppRoot || isPathWithin(paths.scratchDir, directory);

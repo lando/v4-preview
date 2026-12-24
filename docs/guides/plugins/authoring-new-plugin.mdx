@@ -624,10 +624,18 @@ Once the plugin is installed or linked, its commands appear in `lando help --all
 next to the built-ins, `lando help <namespace>` (here, `lando help db`) lists
 them under the manifest `description`, and the root `lando --help` adds that
 topic to its MORE section. In `lando help --format=json`, each plugin row carries
-`source: "plugin"` plus the `plugin` name and its `provenance`. Lando loads the
-module only when someone runs the command or asks for its `--help`, so a module
-that fails to load still appears in listings; the load error surfaces at that
-point, naming the problem.
+`source: "plugin"` plus the `plugin` name and its `provenance`. Listing never
+loads a command's module. Lando loads it when someone runs the command or asks
+for its `--help`, so a module that fails to load still appears in listings; the
+load error surfaces at that point, naming the problem.
+
+`lando plugin:add` and `lando meta:plugin:link` also load each command module
+once, in a separate process, to record the flags and arguments it declares.
+[Tab completion](../cli/shell-completion.mdx) reads that record, so your flags
+and their `options` complete without running your code again. Don't rely on
+side effects at module load. If the module throws, prints, or hangs there, the
+add or link still succeeds with the same output, and Lando records the inputs
+the next time the command or its `--help` runs.
 
 `lando <command> --help` and `lando help <command> --format=json` both list the
 flags and positional arguments the module declares. JSON help puts them under

@@ -363,6 +363,14 @@ export const nonePolicy = (reservedOutput: boolean): OwnerPolicy => ({
   reservedOutput: reservedOutput ? RESERVED_OUTPUT_SPELLINGS : [],
 });
 
+/** `lando help`, which reads its own help spellings and `--all`. */
+export const HELP_POLICY: OwnerPolicy = {
+  tail: "none",
+  claims: (token) =>
+    token === "--help" || token === "-h" || token === "--all" ? { takesNext: false } : undefined,
+  reservedOutput: [],
+};
+
 export interface SpecPolicyShape {
   readonly id: string;
   readonly strict?: boolean;

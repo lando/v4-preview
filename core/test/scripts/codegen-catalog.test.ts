@@ -122,6 +122,7 @@ const expectedCatalogRows = [
     "repo",
     ["bundled-plugins", "setup-plugin-flags"],
   ],
+  ["config-key-candidates", "derived", "build-config-key-candidates.ts", "repo"],
   [
     "mcp-allowlist",
     "derived",

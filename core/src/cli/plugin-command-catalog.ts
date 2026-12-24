@@ -7,13 +7,10 @@ import type {
   GraphCommandCandidate,
   PluginContributionGraphShape,
 } from "@lando/engine/plugins/contribution-graph";
-import { resolveLandoRoots } from "@lando/paths";
-import { InvalidConfigFile, InvalidConfigRoot, RejectedEnvRoot } from "@lando/paths/config-sources";
 import { RedactionService } from "@lando/redaction/service";
 import { Effect, Exit } from "effect";
 import { CliInvocation, type CliInvocationContext } from "../runtime/invocation-context";
-import { isBuiltInNamespaceHead } from "./built-in-command-facts";
-import { resolveBuiltInCommand } from "./built-in-command-registry";
+import { hasNoBuiltInCollision, isBuiltInNamespaceHead } from "./built-in-command-facts";
 import { isHelpTopic, pluginTopicRows } from "./cold-help";
 import { type CommandView, buildCommandCatalog, indexCommandView } from "./command-catalog";
 import type { AliasPolicyFailure } from "./config-cli-globals";
@@ -21,12 +18,14 @@ import { type ResolvedPluginCommandSpec, loadPluginSpec } from "./event-command-
 import { interruptOnAbort } from "./interrupt-on-abort";
 import { type PluginCommandDiagnostic, type PluginMetadata, diagnostic } from "./plugin-command-diagnostic";
 import { acquirePluginCommandMetadata } from "./plugin-command-discovery";
+import { recordPluginCommandInputs } from "./plugin-command-inputs-store";
 import {
   closestCommandSpellings,
   namespaceHint,
   pluginAliasHint,
   unknownCommandGuidance,
 } from "./plugin-command-suggestions";
+import { resolvableLandoPaths } from "./resolvable-lando-paths";
 import type { HelpTokenResolution } from "./token-resolution";
 import { canonicalResolution, tokenResolution } from "./token-resolution";
 import { type UnknownCommandGuidance, reservedNameGuidance } from "./unknown-command-error";
@@ -88,9 +87,7 @@ export const createPluginCommandCatalog = (options: PluginCommandCatalogOptions 
             status: "available" as const,
             graph: {
               ...result.success,
-              commands: result.success.commands.filter(
-                (candidate) => resolveBuiltInCommand(candidate.id) === undefined,
-              ),
+              commands: result.success.commands.filter(hasNoBuiltInCollision),
             },
           };
         }).pipe(Effect.provide(RedactionService.layer)),
@@ -103,23 +100,17 @@ export const createPluginCommandCatalog = (options: PluginCommandCatalogOptions 
   const specs = new Map<string, Promise<PluginCommandRow>>();
   // A fresh index stays fresh for this invocation; a miss is re-read because a rebuild may follow it.
   let freshRead: Extract<AppCommandCacheReadResult, { readonly status: "fresh" }> | undefined;
+  const invocationRoots = () =>
+    resolvableLandoPaths(
+      { env: options.context?.env ?? process.env, coldConfig: options.context?.coldConfig },
+      ["userConfRoot", "userCacheRoot", "userDataRoot"],
+    )?.roots;
   const appIndexRead = async (): Promise<AppCommandCacheReadResult | undefined> => {
     if (freshRead !== undefined) return freshRead;
     const { context } = options;
     const env = context?.env ?? process.env;
-    let roots: ReturnType<typeof resolveLandoRoots>;
-    try {
-      const required = ["userConfRoot", "userCacheRoot", "userDataRoot"] as const;
-      roots = resolveLandoRoots({ env, coldConfig: context?.coldConfig }, required);
-    } catch (error) {
-      if (
-        error instanceof InvalidConfigFile ||
-        error instanceof InvalidConfigRoot ||
-        error instanceof RejectedEnvRoot
-      )
-        return undefined;
-      throw error;
-    }
+    const roots = invocationRoots();
+    if (roots === undefined) return undefined;
     const receipt = await run(
       readAppCommandCacheForCwdDetailed({
         cwd: context?.cwd ?? process.cwd(),
@@ -153,6 +144,15 @@ export const createPluginCommandCatalog = (options: PluginCommandCatalogOptions 
   // Failed plugin discovery still leaves built-ins and this app's tasks to suggest.
   const suggestionCatalog = async (result: Awaited<ReturnType<typeof graph>>) =>
     result.status === "available" ? index(result) : buildCommandCatalog([], await appView());
+  const recordInputs = Effect.fnUntraced(function* (
+    candidate: GraphCommandCandidate,
+    spec: ResolvedPluginCommandSpec,
+  ) {
+    const implementation = yield* Effect.promise(async () => candidate.loadedImplementation?.());
+    const cacheRoot = implementation === undefined ? undefined : invocationRoots()?.userCacheRoot;
+    if (implementation === undefined || cacheRoot === undefined) return;
+    yield* recordPluginCommandInputs({ cacheRoot, implementation, commandId: candidate.id, spec });
+  });
   const load = (candidate: GraphCommandCandidate): Promise<PluginCommandRow> => {
     const cached = specs.get(candidate.id);
     if (cached !== undefined) return cached;
@@ -162,6 +162,7 @@ export const createPluginCommandCatalog = (options: PluginCommandCatalogOptions 
           const result = yield* Effect.result(
             loadPluginSpec(candidate.id, candidate.pluginName, candidate.load, candidate.descriptor),
           );
+          if (result._tag === "Success") yield* recordInputs(candidate, result.success);
           const identity = {
             id: candidate.id,
             pluginName: candidate.pluginName,

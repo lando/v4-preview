@@ -6,6 +6,7 @@
  * MUST NOT import Effect, @lando/sdk runtime modules, @lando/engine runtime
  * modules, or command handlers (cold-start boundary).
  */
+import { COMPLETION_SHELL_ARGUMENTS } from "./completion/shells";
 import type { DestructivePolicy } from "./destructive-policy";
 import type { BundledSetupFlagContribution } from "./generated/setup-plugin-flags";
 import { BUNDLED_SETUP_FLAG_CONTRIBUTIONS } from "./generated/setup-plugin-flags";
@@ -19,7 +20,6 @@ import {
   type OptionFlag,
 } from "./spec/metadata";
 
-export type { CliFlagDefinition } from "./spec/metadata";
 export type LandoCommandNamespace = "app" | "apps" | "meta";
 export type LandoHelpGroup = "common";
 export type LandoBootstrapLevel =
@@ -1364,6 +1364,24 @@ const RAW_BUILT_IN_COMMAND_META = [
     tail: "all",
   },
   {
+    id: "meta:completion",
+    namespace: "meta",
+    summary: "Print the tab completion script for your shell.",
+    description:
+      "Print the tab completion script for a shell. `lando setup` and `lando shellenv` already turn completion on; use this to install the script yourself.",
+    bootstrap: "none",
+    topLevelAlias: true,
+    skipBootstrapPromotion: true,
+    appIndependent: true,
+    examples: ["lando completion zsh > ~/.zfunc/_lando", "lando completion fish | source"],
+    args: {
+      shell: Args.string({
+        options: [...COMPLETION_SHELL_ARGUMENTS],
+        description: "Shell to print the script for. Defaults to your $SHELL, or PowerShell on Windows.",
+      }),
+    },
+  },
+  {
     id: "meta:config",
     namespace: "meta",
     summary: "Read or write the global Lando config.",
@@ -2071,9 +2089,9 @@ const RAW_BUILT_IN_COMMAND_META = [
     },
     flags: {
       shell: Flags.string({
-        options: ["posix", "powershell", "pwsh", "fish", "csh", "tcsh"],
+        options: ["posix", "sh", "bash", "zsh", "ksh", "powershell", "pwsh", "fish", "csh", "tcsh"],
         description:
-          "Snippet syntax; posix covers sh, bash, zsh, and ksh. Defaults to PowerShell on Windows and to the syntax of your $SHELL on other platforms.",
+          "Your shell, or posix for the syntax sh, bash, zsh, and ksh share. Defaults to PowerShell on Windows and to the syntax of your $SHELL on other platforms.",
       }),
     },
   },

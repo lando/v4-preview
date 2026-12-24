@@ -695,7 +695,7 @@
       "systemDatabaseNames",
       "systemDatabaseRefusal"
     ],
-    "./digest": ["canonicalJson", "createSourceTreeDigest", "sha256Hex"],
+    "./digest": ["appIdentityKey", "canonicalJson", "createSourceTreeDigest", "sha256Hex"],
     "./docs/components": [
       "AxisToken",
       "CleanupProps",

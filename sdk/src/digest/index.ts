@@ -16,6 +16,9 @@ export const createSourceTreeDigest = () => {
 export const sha256Hex = (payload: Uint8Array | string): string =>
   createHash("sha256").update(payload).digest("hex");
 
+export const appIdentityKey = (kind: "owner" | "repository", canonicalPath: string): string =>
+  sha256Hex(`${kind}\0${canonicalPath}`);
+
 /**
  * Serialize acyclic JSON data with object keys sorted by UTF-16 code unit and ordered arrays.
  * Undefined object properties are omitted, while absent array/root values become

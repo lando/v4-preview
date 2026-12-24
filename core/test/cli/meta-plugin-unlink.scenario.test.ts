@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { lstat, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { layer as processRunnerLayer } from "@lando/engine/services/process-runner";
 import { ConfigService } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
 import { pluginLink } from "../../src/cli/commands/plugin-link.ts";
@@ -60,7 +61,11 @@ const makePluginRoot = async (name: string, dir = name.split("/").pop() ?? "plug
 const readJson = async <T>(path: string): Promise<T> => JSON.parse(await readFile(path, "utf8")) as T;
 
 const runPluginLink = (options: { cwd: string; cacheRoot?: string }) =>
-  Effect.runPromise(pluginLink(options).pipe(Effect.provide(fakeConfigService(userDataRoot))));
+  Effect.runPromise(
+    pluginLink(options).pipe(
+      Effect.provide(Layer.merge(fakeConfigService(userDataRoot), processRunnerLayer)),
+    ),
+  );
 
 const runPluginUnlink = (options: PluginUnlinkOptions) =>
   Effect.runPromise(pluginUnlink(options).pipe(Effect.provide(fakeConfigService(userDataRoot))));
