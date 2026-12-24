@@ -27,7 +27,6 @@ import { CommandAliasConflictError, CommandAliasTargetError } from "@lando/sdk/e
 import {
   type EventStep,
   GlobalConfig,
-  type LandoCommandWarning,
   type LandofileShape,
   ServiceName,
 } from "@lando/sdk/schema";
@@ -451,7 +450,7 @@ const refreshWarnings = async (code: string, plan: Partial<Pick<AppPlan, "events
   withRefreshFixture(
     {},
     async ({ refresh }) => {
-      const warnings: LandoCommandWarning[] = [];
+      const warnings: NonNullable<ReturnType<typeof commandWarningFromEvent>>[] = [];
       await Effect.runPromise(
         refresh.pipe(
           Effect.provide(LandoEventService.layer),

@@ -226,9 +226,9 @@ describe("EventCommandExecutorLayer.layer", () => {
     expect([...refused.keys()]).toEqual(expect.arrayContaining(["meta:setup", "meta:events:follow"]));
     for (const [command, refusal] of refused) {
       const input = { command, flags: {}, args: {}, argv: [], cwd: "/workspace/demo" };
-      for (const attempt of [executor.validate, executor.run]) {
+      for (const attempt of [executor.validate?.(input) ?? Effect.void, executor.run(input)]) {
         // When
-        const error = await Effect.runPromise(Effect.flip(attempt.call(executor, input)));
+        const error = await Effect.runPromise(Effect.flip(attempt));
         // Then
         expect(error).toMatchObject({
           _tag: "NotImplementedError",
