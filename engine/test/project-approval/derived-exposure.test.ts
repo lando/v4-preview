@@ -65,8 +65,8 @@ const app = async (services: string, file = landofile, store = makeTestStateStor
       PluginRegistryLayer.layer,
     ),
   );
-  /** The settings a start of these services still asks to review. */
-  const review = (services: AppPlan["services"]) => {
+  /** What a start of these services still asks to review. */
+  const asked = (services: AppPlan["services"]) => {
     const started = { ...plan, metadata: { ...plan.metadata }, services };
     rememberProjectExposure(started, { landofile: loaded });
     return run(
@@ -75,14 +75,16 @@ const app = async (services: string, file = landofile, store = makeTestStateStor
       Result.isSuccess(result)
         ? []
         : result.failure._tag === "HostApprovalRequiredError"
-          ? result.failure.items.map(({ path }) => path.join("."))
-          : [result.failure.message],
+          ? result.failure.items.map(({ path, detail }) => ({ setting: path.join("."), detail }))
+          : [{ setting: result.failure.message, detail: undefined }],
     );
   };
+  const review = (services: AppPlan["services"]) =>
+    asked(services).then((items) => items.map(({ setting }) => setting));
   /** The settings lint says need approval. */
   const findings = () => run(lintProjectHostAccess(loaded, landofile));
   const lint = () => findings().then((found) => found.map(({ path }) => path.join(".")));
-  return { plan, review, lint, findings, trust: () => run(admitProjectExposures(loaded)) };
+  return { plan, asked, review, lint, findings, trust: () => run(admitProjectExposures(loaded)) };
 };
 
 const WEB = `  web:
@@ -234,7 +236,7 @@ test.each([
 
 test("lint and app:trust name outside secret files the way they name an outside mount", async () => {
   await Bun.write(join(temp, "outside/token"), "a token");
-  const { plan, review, trust, findings } = await app(`  web:
+  const { plan, asked, review, trust, findings } = await app(`  web:
     type: compose
     image: alpine:3.22
     command: sleep infinity
@@ -271,10 +273,11 @@ secrets:
     finding("secret-file", 19, "secrets", "build_only", "file"),
   ]);
 
-  expect(await review(plan.services)).toEqual([
-    "services.web.mounts",
-    "secrets.runtime.file",
-    "secrets.build_only.file",
+  const token = `${join(await realpath(temp), "outside/token")} for web`;
+  expect(await asked(plan.services)).toEqual([
+    { setting: "services.web.mounts", detail: await realpath(join(temp, "outside")) },
+    { setting: "secrets.runtime.file", detail: token },
+    { setting: "secrets.build_only.file", detail: token },
   ]);
   await trust();
   expect(await review(plan.services)).toEqual([]);

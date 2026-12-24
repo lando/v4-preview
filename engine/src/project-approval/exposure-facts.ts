@@ -110,6 +110,7 @@ const bindExposure = Effect.fnUntraced(function* (
   if (isPathWithin(root, source)) return undefined;
   return {
     ...item,
+    detail: source,
     scope: `bind:${service}:${mount.target}`,
     content: [mount.target, source, mount.readOnly],
     verifyUnchanged: Effect.flatMap(physical, (current) =>
@@ -174,11 +175,10 @@ export const collectSecretFileExposures = Effect.fnUntraced(function* (
     paths.add(reviewed);
     if (roots.some((candidate) => isPathWithin(candidate, reviewed))) continue;
     const grants = authored.filter(([, grant]) => grant.name === name);
+    const services = [...new Set(grants.map(([service]) => service))].join(", ");
     exposures.push({
       ...item,
-      ...(grants.length === 0
-        ? {}
-        : { detail: `for ${[...new Set(grants.map(([service]) => service))].join(", ")}` }),
+      detail: services === "" ? reviewed : `${reviewed} for ${services}`,
       scope: `secret-file:${name}`,
       content: [
         reviewed,
