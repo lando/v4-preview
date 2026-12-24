@@ -8,6 +8,7 @@
  */
 import { landofileLayerRank } from "@lando/sdk/landofile";
 import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
+import { isServer } from "./catalog.ts";
 import type { Lando3TranslatorPorts, LegacyOccurrence, MergedLegacyValue } from "./contract.ts";
 import { recipeSetting } from "./diagnostics.ts";
 import type { LegacyPrefixView } from "./effective-views.ts";
@@ -242,7 +243,8 @@ const recipeDefaults = (
   const { appserver } = mapping(app.services);
   const note = (text: { readonly message: string; readonly remediation: string }) =>
     diagnostics.push(recipeSetting({ kind: "generated", ...text, occurrence }));
-  if (!has(merged, "services", "appserver", "port") && !setsPort(merged)) {
+  const { type = "node" } = mapping(appserver);
+  if (isServer(type) && !has(merged, "services", "appserver", "port") && !setsPort(merged)) {
     const { port } = lando3ReachedPort(mapping(appserver), {
       routed: routedPorts(mapping(app.proxy).appserver, []),
     });

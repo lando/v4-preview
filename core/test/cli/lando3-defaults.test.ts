@@ -10,7 +10,12 @@ import { type ConfigTranslateOutput, ConfigTranslateSourceId } from "@lando/sdk/
 import { serviceTypeFacts } from "@lando/service-lando";
 import { Effect, Result } from "effect";
 import { loadLando3TranslatorPorts } from "../../src/recipes/lando3-ports.ts";
-import { convertedFileName, emitConverted, legacyDocumentSet } from "./lando3-corpus-fixture.ts";
+import {
+  convertedFileName,
+  emitConverted,
+  legacyDocumentSet,
+  makeCorpusHarness,
+} from "./lando3-corpus-fixture.ts";
 
 type Files = Readonly<Record<string, string>>;
 type Mapping = Readonly<Record<string, unknown>>;
@@ -173,6 +178,74 @@ test.each([
   expect(await service(`services: {${services}}`, "admin")).toMatchObject({
     creds: { user: "root", password },
   });
+});
+
+test("phpMyAdmin without hosts finds the app's own database, whatever its name", async () => {
+  // Lando 3 sent it to a service called database.
+  const text = "services: {db: {type: mysql:8.0}, admin: {type: phpmyadmin:5}}";
+  expect(await service(text, "admin")).not.toHaveProperty("creds");
+  expect(await service("services: {admin: {type: phpmyadmin:5, hosts: [elsewhere]}}", "admin")).toMatchObject(
+    {
+      creds: { user: "root", password: "" },
+    },
+  );
+});
+
+test.each([
+  ["mysql:8.0", 3306],
+  ["postgres:16", 5432],
+  ["apache", 80],
+  ["redis:7", 6379],
+])("%s publishes portforward beside its other ports", async (type, port) => {
+  const text = `services: {db: {type: "${type}", portforward: 3307, overrides: {ports: ["33060:33060"]}}}`;
+  expect((await service(text)).ports).toEqual([
+    { target: port, published: 3307, protocol: "tcp" },
+    { target: 33060, published: 33060, protocol: "tcp" },
+  ]);
+});
+
+const LAMP = "recipe: lamp\n";
+test.each([
+  [LAMP, "appserver: {overrides: {image: 'my/image:1'}}", { appserver: { allowOverride: undefined } }],
+  [LAMP, "appserver: {type: 'node:24'}", { appserver: { allowOverride: undefined, port: 80 } }],
+  [
+    LAMP,
+    "database: {overrides: {environment: {MYSQL_USER: me, MYSQL_PASSWORD: secret}}}",
+    { database: { creds: { database: "lamp" } } },
+  ],
+  [
+    `${LAMP}services: {database: {creds: {user: bob}}}`,
+    "database: {type: 'postgres:16'}",
+    {
+      database: { creds: { user: "postgres", database: "lamp" }, ports: [{ target: 5432, protocol: "tcp" }] },
+    },
+  ],
+  [
+    LAMP,
+    "database: {type: 'mongo:7.0'}",
+    { database: { creds: undefined, ports: [{ target: 27017, protocol: "tcp" }] } },
+  ],
+  [
+    "recipe: mean\n",
+    "database: {type: 'mysql:8.0'}",
+    {
+      database: {
+        creds: { user: "mean", password: "mean", database: "mean" },
+        ports: [{ target: 3306, protocol: "tcp" }],
+      },
+    },
+  ],
+  [
+    "services: {appserver: {type: 'php:8.3'}, mail: {type: mailpit}}",
+    "mail: {port: 2525}",
+    { appserver: { environment: { MAIL_HOST: "mail", MAIL_PORT: "2525" } } },
+  ],
+])("a default follows a later file: %s then %s", async (below, change, expected) => {
+  const files = { ".lando.yml": `name: app\n${below}\n` };
+  const { outputs } = await convert(files);
+  const { services } = await convert({ ".lando.local.yml": `services: {${change}}\n` }, outputs);
+  for (const [name, settings] of Object.entries(expected))
+    for (const [key, value] of Object.entries(settings)) expect(mapping(services[name])[key]).toEqual(value);
 });
 
 test("the settings a recipe generates follow a recipe app's login", async () => {
@@ -648,6 +721,40 @@ test("steps around db-import have no place in Lando 4, and the note says what to
     ["dropped", expect.stringContaining("before lando db:import")],
     ["dropped", expect.stringContaining("after lando db:export")],
   ]);
+});
+
+test("PHP that only runs commands keeps no web server settings, and its command can serve port 80", async () => {
+  const harness = await makeCorpusHarness();
+  const stage = async (files: Files) =>
+    (
+      await harness.runFiles(
+        Object.entries(files).map(([name, text]) => ({
+          sourceId: name,
+          name,
+          bytes: new TextEncoder().encode(text),
+        })),
+      )
+    ).stage;
+  try {
+    const cli = "services: {appserver: {via: cli}}\n";
+    expect(await stage({ ".lando.yml": `name: app\n${LAMP}${cli}` })).toBe("valid");
+    expect(await stage({ ".lando.yml": `name: app\n${LAMP}`, ".lando.local.yml": cli })).toBe("valid");
+    for (const [route, port] of [
+      ["", 80],
+      [":8000", 8000],
+    ] as const)
+      expect(
+        await stage({
+          ".lando.yml": `name: app\nproxy: {web: ["x.lndo.site${route}"]}\nservices: {web: {type: "php:8.3", via: cli, command: "php -S 0.0.0.0:${port} -t /app"}}\n`,
+        }),
+      ).toBe("valid");
+  } finally {
+    await harness.dispose();
+  }
+  const { outputs } = await convert({ ".lando.yml": `name: app\n${LAMP}` });
+  const { services } = await convert({ ".lando.local.yml": "services: {appserver: {via: cli}}\n" }, outputs);
+  expect(services.appserver).not.toHaveProperty("allowOverride");
+  expect(services.appserver).not.toHaveProperty("routes");
 });
 
 test("Apache still reads .htaccess files, unless the app brings its own server", async () => {

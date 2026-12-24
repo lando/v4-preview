@@ -17,7 +17,6 @@ const DEFAULTS: Readonly<Record<string, object>> = {
     environment: { POSTGRES_HOST_AUTH_METHOD: "trust" },
   },
   mssql: { creds: { password: "he11oTHERE" } },
-  phpmyadmin: { creds: { user: "root", password: "" } },
   elasticsearch: { environment: { ES_JAVA_OPTS: "-Xms1025m -Xmx1025m" } },
 };
 const besidesLogin = ({ diagnostics }: ConfigTranslateResult) =>

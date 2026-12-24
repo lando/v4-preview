@@ -138,10 +138,14 @@ export const orderDiagnostics = (
     })
     .map(({ diagnostic }) => diagnostic);
 
+const standsForDefaults = ([section, , key, ...rest]: ConfigTranslateDiagnostic["keyPath"]): boolean =>
+  section === "recipe" ||
+  (section === "services" && rest.length === 0 && (key === undefined || key === "type"));
+
 /**
  * Collapse diagnostics sharing (kind, sourceId, keyPath), keeping the first. One key can generate
- * several things, and the recipe line stands for everything Lando 3 made of it, so those also need the
- * same message.
+ * several things, and the recipe line, a service, and its type each stand for everything Lando 3 made of
+ * them, so those also need the same message.
  */
 export const dedupeDiagnostics = (
   diagnostics: ReadonlyArray<ConfigTranslateDiagnostic>,
@@ -165,7 +169,7 @@ export const dedupeDiagnostics = (
       kind,
       sourceId,
       keyPath,
-      ...(kind === "generated" || keyPath[0] === "recipe" ? [message] : []),
+      ...(kind === "generated" || standsForDefaults(keyPath) ? [message] : []),
     ]);
     if (seen.has(key)) return false;
     seen.add(key);

@@ -82,6 +82,29 @@ export const catalogTypeId = (legacyId: string): string => {
   return (Object.hasOwn(LEGACY_TYPE_ALIASES, base) ? LEGACY_TYPE_ALIASES[base] : undefined) ?? base;
 };
 
+/** The catalog name of a service's type, without its version. */
+export const typeId = (type: unknown): string =>
+  typeof type === "string" ? catalogTypeId(type.split(":")[0] ?? type) : "";
+
+/** Whether the type runs the app's own server, which Lando 3 reached on port 80. */
+export const isServer = (type: unknown): boolean => {
+  const id = typeId(type);
+  return Object.hasOwn(CATALOG, id) && CATALOG[id]?.isServer === true;
+};
+
+const isWeb = (type: unknown): boolean => isServer(type) || ["php", "apache", "nginx"].includes(typeId(type));
+
+/**
+ * Whether the port of a service that gets another type came with the one it had: the port Lando 3 or Lando 4
+ * reached its pages on. The app's own server keeps it.
+ */
+export const leavesPort = (
+  { port, type }: Readonly<Record<string, unknown>>,
+  next: unknown,
+  listenerPort: number | undefined,
+): boolean =>
+  (port === 80 || (port !== undefined && port === listenerPort)) && isWeb(type) && !isServer(next);
+
 /** Whether Lando 3 shipped the type, so what it did with a setting is known. */
 export const isLando3Builder = (type: string): boolean => {
   const id = catalogTypeId(type.split(":")[0] ?? type);

@@ -28,7 +28,7 @@ test("keeps only honored credentials when translating catalog services", async (
     {
       services: {
         cache: { type: "redis:7", creds: { password: "actual" } },
-        admin: { type: "phpmyadmin:5", creds: { user: "root", password: "" } },
+        admin: { type: "phpmyadmin:5" },
         db: { type: "mysql:8.0", creds: { user: "mysql", password: "actual", database: "database" } },
         empty: { type: "mysql:8.0", creds: { user: "mysql", password: "mysql", database: "database" } },
       },

@@ -42,6 +42,7 @@ export interface RecipePrefixFacts {
   /** Routes of the established files and the recipe, by service. */
   readonly proxy: V4Wire;
   readonly hasRecipe: boolean;
+  readonly recipeId: string | undefined;
   readonly primary: string | undefined;
 }
 
@@ -245,6 +246,7 @@ export const recipePrefixFacts = (
     recipeServices,
     proxy: mapping(effective.proxy),
     hasRecipe: establishedRecipe(effective) !== undefined,
+    recipeId: establishedRecipe(effective)?.provenance.id,
     primary: typeof effective.primary === "string" ? effective.primary : undefined,
   };
 };

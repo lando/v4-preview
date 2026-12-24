@@ -255,7 +255,8 @@ const servedHttpPorts = (
     )
       ports.add(result.success.port);
   }
-  if (Array.isArray(service.endpoints)) return ports;
+  // PHP that only runs commands serves nothing by itself.
+  if (Array.isArray(service.endpoints) || service.via === "cli") return ports;
   const resolution =
     typeof service.type === "string" ? resolveCatalogType(service.type, serviceFacts) : undefined;
   if (resolution?._tag === "resolved" && resolution.id !== "compose" && resolution.id !== "lando") {

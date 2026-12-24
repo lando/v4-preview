@@ -432,6 +432,151 @@ test.each(apps)(
   60_000,
 );
 
+/** Services that differ in what Lando 3 ran when a file named nothing, and settings that change it. */
+const TYPES = [
+  "php:8.3",
+  "node:24",
+  "python:3.12",
+  "apache",
+  "mysql:8.0",
+  "mariadb:11.4",
+  "postgres:16",
+  "mongo:7.0",
+  "redis:7",
+  "solr:9",
+  "elasticsearch:8",
+  "mailpit",
+  "phpmyadmin",
+] as const;
+const SETTINGS = [
+  "",
+  "creds: {user: bob}",
+  "port: 2525",
+  "via: nginx",
+  "via: cli",
+  "portforward: true",
+  "portforward: 3307",
+  "build: [make]",
+  "overrides: {image: 'my/image:1'}",
+  "overrides: {build: ./docker}",
+  "overrides: {command: serve}",
+  "overrides: {ports: ['33060:33060']}",
+  "overrides: {environment: {MYSQL_USER: bob, MYSQL_PASSWORD: secret}}",
+  "overrides: {environment: {PATH: /mine, MAIL_HOST: mine}}",
+  "config: {php: my.ini}",
+] as const;
+/** Each has a service of its own to change, and most have others that depend on it. */
+const WORLDS = [
+  ["the appserver of lamp", { name: "appserver", top: "recipe: lamp\n", type: "", others: "" }],
+  [
+    "the database of lamp",
+    { name: "database", top: "recipe: lamp\n", type: "", others: "pma: {type: phpmyadmin}" },
+  ],
+  ["the database of drupal11", { name: "database", top: "recipe: drupal11\n", type: "", others: "" }],
+  ["the appserver of mean", { name: "appserver", top: "recipe: mean\n", type: "", others: "" }],
+  ["the database of mean", { name: "database", top: "recipe: mean\n", type: "", others: "" }],
+  ...TYPES.map(
+    (type) =>
+      [
+        `a ${type} service`,
+        {
+          name: "one",
+          top: "proxy: {one: [one.lndo.site]}\ntooling: {t: {service: one, cmd: ls}}\n",
+          type,
+          others: 'database: {type: "mysql:8.0"}, mail: {type: mailpit, mailFrom: [one]}',
+        },
+      ] as const,
+  ),
+] as const;
+
+const reports = (
+  diagnostics: readonly ConfigTranslateDiagnostic[],
+  service: string,
+  kinds: readonly ConfigTranslateDiagnostic["kind"][],
+) =>
+  diagnostics.flatMap(({ kind, keyPath, message, remediation }) =>
+    kinds.includes(kind) && keyPath[0] === "services" && keyPath[1] === service
+      ? [`${message} ${remediation}`]
+      : [],
+  );
+
+/** The order of ports means nothing, nor does the version of a type beside an image of the app's own. */
+const alike = (services: Readonly<Record<string, unknown>>) =>
+  Object.fromEntries(
+    Object.entries(services).map(([name, value]) => {
+      const service = mapping(value);
+      const isOwn = service.image !== undefined || mapping(service.build).context !== undefined;
+      return [
+        name,
+        {
+          ...service,
+          ...(isOwn ? { type: String(service.type).split(":")[0] } : {}),
+          ...(Array.isArray(service.ports)
+            ? { ports: service.ports.map((port) => JSON.stringify(port)).sort() }
+            : {}),
+        },
+      ];
+    }),
+  );
+
+/** Every setting two versions of a service disagree on, as `creds.user`. */
+const differences = (left: unknown, right: unknown, path = ""): readonly (readonly string[])[] =>
+  isPlainRecord(left) && isPlainRecord(right)
+    ? [...new Set([...Object.keys(left), ...Object.keys(right)])].flatMap((key) =>
+        differences(left[key], right[key], path === "" ? key : `${path}.${key}`),
+      )
+    : Bun.deepEquals(left, right)
+      ? []
+      : [[path, `${JSON.stringify(left)} instead of ${JSON.stringify(right)}`]];
+
+/** The whole product takes many minutes. A stride that shares no factor with a list's length reaches all of it. */
+const STRIDE = 97;
+const CASES = SETTINGS.flatMap((below) =>
+  ["", ...TYPES].flatMap((type) => SETTINGS.map((setting) => ({ below, type, setting }))),
+).filter(({ type, setting }, index) => index % STRIDE === 0 && `${type}${setting}` !== "");
+
+const flow = (...parts: readonly string[]) => parts.filter((part) => part !== "").join(", ");
+
+test.each(WORLDS)(
+  "%s has the defaults of what it becomes, in however many steps the files convert",
+  async (_label, { name, top, type: first, others }) => {
+    const failed: unknown[] = [];
+    let compared = 0;
+    for (const { below, type, setting } of CASES) {
+      const own = flow(first === "" ? "" : `type: "${first}"`, below);
+      const text = `name: app\n${top}services: {${flow(own === "" ? "" : `${name}: {${own}}`, others)}}\n`;
+      const change = flow(type === "" ? "" : `type: "${type}"`, setting);
+      const files = { ".lando.yml": text, [LOCAL]: `services: {${name}: {${change}}}\n` };
+      const [established, full] = [await convert({ ".lando.yml": text }), await convert(files)];
+      if (established === undefined || full === undefined) continue;
+      // What the type below ignored is gone from the converted file, and its own note said so.
+      if (reports(established.diagnostics, name, ["dropped"]).length > 0) continue;
+      const partial = await convert({ [LOCAL]: files[LOCAL] }, established.outputs);
+      if (partial === undefined) {
+        failed.push({ first, below, change, refused: true });
+        continue;
+      }
+      compared += 1;
+      const [layered, whole] = [
+        mapping(mapping(await load([...established.outputs, ...partial.outputs])).services),
+        mapping(mapping(await load(full.outputs)).services),
+      ];
+      const notes = reports(partial.diagnostics, name, ["needs-review", "dropped"]);
+      const lost = differences(alike(layered), alike(whole)).filter(([path = ""]) => {
+        const [service, setting] = path.split(".");
+        const named = [`services.${service}`, `services.${service}.${setting}`];
+        return !notes.some((note) =>
+          note.split(/[\s,]/u).some((word) => named.includes(word.replace(/\.$/u, ""))),
+        );
+      });
+      if (lost.length > 0) failed.push({ first, below, change, lost: lost.map((l) => l.join(": ")), notes });
+    }
+    expect(failed).toEqual([]);
+    expect(compared).toBeGreaterThan(CASES.length / 3);
+  },
+  60_000,
+);
+
 /** What a file sets for the web server, the PHP service's routes, and the nginx service's. */
 const webFile = (via: string | undefined, routes: Readonly<Record<string, string | undefined>> = {}) =>
   JSON.stringify({

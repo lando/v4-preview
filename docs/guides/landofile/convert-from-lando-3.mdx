@@ -528,7 +528,7 @@ Someone on your team converted `.lando.yml`, and your own `.lando.local.yml` is 
 lando app:config:translate --from lando3 --write
 ```
 
-Lando converts the files that are still Lando 3 and never changes one that's already Lando 4. That holds in the other direction too: a Lando 4 `.lando.local.yml` stays as you wrote it when you convert the `.lando.yml` below it. Once every file is Lando 4, the command prints `Already Lando 4, nothing to convert`.
+Lando converts the files that are still Lando 3 and never changes one that's already Lando 4. That holds in the other direction too: a Lando 4 `.lando.local.yml` stays as you wrote it when you convert the `.lando.yml` below it. If your file changes something a default in the converted file came from, the default follows in your file. For example, when your file picks another database type, it also gets that type's login and port. Values somebody changed by hand stay. Once every file is Lando 4, the command prints `Already Lando 4, nothing to convert`.
 
 A recipe option your file changes becomes a `recipe.options` entry in that file. A setting for a service that only an option adds goes under that option's `when`, as in a full conversion.
 

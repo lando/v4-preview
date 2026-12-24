@@ -4,15 +4,23 @@ import { type V4Wire, definesService, mapping } from "./lowering-contract.ts";
 
 const APACHE_SETTINGS = ["allowOverride", "uploadDirs"] as const;
 
-/** Lando 4 writes the Apache config only for its own image and command, and refuses these settings otherwise. */
+/**
+ * What to remove where Lando 4 refuses it. It writes the Apache config only for its own image and command, and
+ * PHP that only runs commands has no web server at all, so it takes no address either.
+ */
 export const withoutApacheSettings = (patch: V4Wire, inherited: V4Wire): V4Wire | undefined => {
-  if (!/^php(?::|$)/u.test(String(patch.type ?? inherited.type))) return undefined;
+  const type = String(patch.type ?? inherited.type);
+  if (!/^(?:php|apache)(?::|$)/u.test(type)) return undefined;
+  const isCli = type.startsWith("php") && (patch.via ?? inherited.via) === "cli";
   const isOwn =
     definesService({ image: patch.image, build: patch.build }) ||
     patch.command !== undefined ||
     patch.entrypoint !== undefined;
-  const refused = APACHE_SETTINGS.filter((key) => inherited[key] !== undefined && patch[key] === undefined);
-  return isOwn && refused.length > 0
+  const refused = [
+    ...(isCli || isOwn ? APACHE_SETTINGS : []),
+    ...(isCli ? ["routes", ...(inherited.port === 80 ? ["port"] : [])] : []),
+  ].filter((key) => inherited[key] !== undefined && patch[key] === undefined);
+  return refused.length > 0
     ? { ...patch, ...Object.fromEntries(refused.map((key) => [key, reset()])) }
     : undefined;
 };

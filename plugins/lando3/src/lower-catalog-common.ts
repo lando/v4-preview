@@ -1,5 +1,13 @@
 import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
-import { CATALOG, type CatalogResolution, LANDO3_CREDS_MEMBERS, resolveCatalogType } from "./catalog.ts";
+import {
+  CATALOG,
+  type CatalogResolution,
+  LANDO3_CREDS_MEMBERS,
+  isServer,
+  leavesPort,
+  resolveCatalogType,
+  typeId,
+} from "./catalog.ts";
 import { serviceCursor } from "./claims.ts";
 import type { Lando3Path } from "./contract.ts";
 import { lowerAssignments } from "./environment.ts";
@@ -26,6 +34,7 @@ import {
   hasPlainObjectPrototype,
   isAppMountDisabled,
   isInheritedServiceOverlay,
+  mapping,
 } from "./lowering-contract.ts";
 import {
   droppedMoreHttpPorts,
@@ -54,7 +63,11 @@ export const lowerCatalogCommon = (
     typeof service.type === "string" ? service.type : (inheritedType ?? ""),
     ctx.serviceFacts,
     inheritedType === undefined ? "legacy" : "established",
-    hasOwnImage(service),
+    hasOwnImage(service) ||
+      hasOwnImage({
+        image: ctx.inherited?.image,
+        overrides: { build: mapping(ctx.inherited?.build).context },
+      }),
   );
   const patch: Record<string, unknown> = {};
   const diagnostics: ConfigTranslateDiagnostic[] = [];
@@ -119,6 +132,7 @@ export const lowerCatalogCommon = (
           routed: ctx.routedPorts ?? new Set(),
           catalogPort: facts?.listener?.port,
           isUsedByOthers: ctx.isUsedByOthers === true,
+          established: ctx.inherited,
         })
       : undefined;
   const listenPort = resolveListenPort(service, facts, { ctx, reached });
@@ -127,10 +141,13 @@ export const lowerCatalogCommon = (
     reached?.isUsed === true &&
     listenPort === undefined &&
     !Object.hasOwn(service, "port") &&
-    ctx.inherited === undefined &&
+    !isServer(ctx.inherited?.type) &&
+    ctx.inherited?.port === undefined &&
     reached.port !== facts?.listener?.port
       ? reached.port
       : undefined;
+  const { port: _port, ...inherited } = ctx.inherited ?? {};
+  const heldListener = ctx.serviceFacts[typeId(inherited.type)]?.listener?.port;
   const portforward = lowerPortforward(
     service,
     {
@@ -140,7 +157,9 @@ export const lowerCatalogCommon = (
           ? undefined
           : (defaultPort ?? facts?.listener?.port),
     },
-    claimedContext,
+    leavesPort(ctx.inherited ?? {}, resolution.id, heldListener)
+      ? { ...claimedContext, inherited }
+      : claimedContext,
   );
   Object.assign(patch, portforward.patch);
   diagnostics.push(...portforward.diagnostics);

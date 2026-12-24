@@ -15,7 +15,7 @@ import type {
 import { LandofileAuthoringFragment, ServiceConfig } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 import { lowerBuildHooks } from "./build-hooks.ts";
-import { resolveCatalogType } from "./catalog.ts";
+import { typeId } from "./catalog.ts";
 import { ClaimCursor, claimReporter } from "./claims.ts";
 import { lowerComposeFields } from "./compose-fields.ts";
 import { isAppserverComposerTask } from "./composer-version.ts";
@@ -27,8 +27,10 @@ import { withoutUnsetSections } from "./empty-sections.ts";
 import { followUrl, moveToFrontend, movedDefaultRoute, routesToFrontend } from "./frontend-move.ts";
 import {
   LANDO3_RECIPE_SERVICES,
+  type Lando3World,
   commandServices,
-  mailpitSenders,
+  leftBehind,
+  spelledRecipe,
   withLando3Defaults,
 } from "./lando3-defaults.ts";
 import { equal } from "./layer-delta-values.ts";
@@ -122,17 +124,7 @@ const staleSettings = (
   patch: V4Wire,
   ctx: ServiceLoweringContext,
 ): readonly ConfigTranslateDiagnostic[] => {
-  const portOf = (type: unknown) => {
-    const resolved = typeof type === "string" ? resolveCatalogType(type, ctx.serviceFacts) : undefined;
-    return resolved?._tag === "resolved" ? ctx.serviceFacts[resolved.id]?.listener?.port : undefined;
-  };
-  const [before, after] = [portOf(established.type), portOf(patch.type)];
   const { prepare } = mapping(established.build);
-  const publishes =
-    Array.isArray(established.ports) &&
-    established.ports.some((port: unknown) =>
-      typeof port === "string" ? port.split("/")[0]?.endsWith(`:${before}`) : mapping(port).target === before,
-    );
   return [
     ...(patch.appMount === false &&
     established.appMount !== false &&
@@ -145,20 +137,6 @@ const staleSettings = (
             relative: ["app_mount"],
             message: `An earlier file runs build.prepare steps for ${ctx.serviceName}. Without the app mounted, what they write to /app is lost.`,
             remediation: `Move them to services.${ctx.serviceName}.build.app, which runs in the service's own container.`,
-          }),
-        ]
-      : []),
-    ...(before !== undefined &&
-    after !== undefined &&
-    before !== after &&
-    publishes &&
-    patch.ports === undefined
-      ? [
-          needsReviewServiceKey({
-            ctx,
-            relative: ["type"],
-            message: `An earlier file publishes port ${before} of ${ctx.serviceName}, but ${String(patch.type)} listens on ${after}.`,
-            remediation: `Set the container port under services.${ctx.serviceName}.ports to ${after}.`,
           }),
         ]
       : []),
@@ -184,7 +162,9 @@ const staleSettings = (
 const withoutBuiltImageName = (lowered: LoweringPatch, ctx: ServiceLoweringContext): LoweringPatch => {
   const { image, ...patch } = lowered.patch;
   const isBuilt = [patch.build, ctx.inherited?.build].some((build) => definesService({ build }));
-  if (typeof image !== "string" || !isBuilt) return lowered;
+  if (!isBuilt) return lowered;
+  if (typeof image !== "string")
+    return ctx.inherited?.image === undefined ? lowered : { ...lowered, patch: { ...patch, image: reset() } };
   const relative = [
     ["overrides", "image"],
     ["services", "image"],
@@ -236,7 +216,6 @@ export const lowerServiceViews = (
   const diagnostics: ConfigTranslateDiagnostic[] = [];
   const expectations = new Map<string, ConfigTranslateExpectation>();
   const defaultNotes = new Set<string>();
-  const inboxes = new Map<string, NonNullable<ReturnType<typeof mailpitSenders>>>();
   // A later file can add the task an event brackets, so the last view decides.
   let unbracketed: ConfigTranslateDiagnostic[] = [];
   // Lando 3 put the recipe under every file, so a file below the one that names it can change it too.
@@ -532,6 +511,16 @@ export const lowerServiceViews = (
       const plain = withoutApacheSettings(patch, below(name));
       if (plain === undefined) continue;
       services.set(name, plain);
+      if ((patch.via ?? below(name).via) === "cli") {
+        if (patch.command !== undefined && plain.routes !== undefined)
+          report(
+            "needs-review",
+            ["services", name, "via"],
+            `Lando 4 gives ${name} no address with via: cli, so the recipe's was removed.`,
+            `If the command serves pages, add the address and its port under proxy.${name}, for example app.lndo.site:80.`,
+          );
+        continue;
+      }
       const written = [
         ["overrides", "image"],
         ["overrides", "build"],
@@ -619,34 +608,86 @@ export const lowerServiceViews = (
       fallback: renames.get(defaultService) ?? defaultService,
       all: [...converted.keys()],
     });
+    const established = new Map(
+      [...(establishedBelow?.services ?? [])].filter(
+        ([name]) => inherited?.establishedServices.has(name) === true,
+      ),
+    );
+    const listenerPort: Lando3World["listenerPort"] = (type) =>
+      serviceFacts[type]?.listener?.port ?? serviceFacts[type]?.httpPort;
+    const recipeBelow = spelledRecipe(establishedBelow?.recipeId, established.get("database") ?? {});
+    const worldBelow: Lando3World = {
+      recipe: recipeBelow,
+      services: established,
+      // Only what conversion wrote shows that something ran here.
+      runsCommands: (service) => mapping(established.get(service)?.environment).PATH !== undefined,
+      setsPortforward: () => false,
+      listenerPort,
+    };
+    const legacyOf = (service: string) =>
+      [...appserver].find(([, renamed]) => renamed === service)?.[0] ?? service;
+    const runsOwnCommand = ({ build, command }: V4Wire = {}) => {
+      const { app, artifact, prepare } = mapping(build);
+      return command !== undefined || [app, artifact, prepare].some((steps) => asList(steps).length > 0);
+    };
+    /** Whether the files below had no reason to give the service a PATH, because its type gets none. */
+    const hadNoPath = (service: string) => {
+      const { type } = established.get(service) ?? {};
+      return type !== undefined && !["php", "node"].includes(typeId(type));
+    };
+    const ranBelow = (service: string) =>
+      runsOwnCommand(established.get(service)) ||
+      commandServices({
+        tasks: [...(establishedBelow?.tasks.values() ?? [])],
+        events: establishedBelow?.establishedEvents ?? {},
+        taskService: (task) => establishedBelow?.tasks.get(task)?.service,
+        fallback: defaultService,
+        all: [],
+      }).includes(service);
+    for (const [name, patch] of services) {
+      const oldType = established.get(name)?.type ?? below(name).type;
+      const removed = leftBehind(
+        { ...below(name), type: oldType },
+        { type: patch.type ?? below(name).type, listenerPort: listenerPort(typeId(oldType)) },
+      );
+      if (Object.keys(removed).length > 0) services.set(name, { ...removed, ...patch });
+    }
+    const world: Lando3World = {
+      recipe: typeof recipeName === "string" ? recipeName : recipeBelow,
+      services: new Map(
+        [...new Set([...converted.keys(), ...services.keys()])].map((name) => [
+          name,
+          mergeService(below(name), services.get(name) ?? {}),
+        ]),
+      ),
+      runsCommands: (service) =>
+        runsIn.includes(service) ||
+        runsOwnCommand(services.get(service)) ||
+        worldBelow.runsCommands(service) ||
+        (hadNoPath(service) && ranBelow(service)),
+      setsPortforward: (service) => mapping(authored[legacyOf(service)]).portforward !== undefined,
+      listenerPort,
+    };
     for (const name of new Set([
       ...services.keys(),
+      ...established.keys(),
       ...[...converted.keys()].filter((name) => runsIn.includes(name)),
-      ...LANDO3_RECIPE_SERVICES.filter(
-        (name) =>
-          recipe?.recipeServices.has(name) === true || inherited?.establishedServices.has(name) === true,
-      ),
+      ...LANDO3_RECIPE_SERVICES.filter((name) => recipe?.recipeServices.has(name) === true),
     ])) {
       if (!services.has(name) && Object.hasOwn(authored, name)) continue;
       const patch = services.get(name) ?? {};
       const withDefaults = withLando3Defaults(name, patch, {
-        recipe: typeof recipeName === "string" ? recipeName : undefined,
-        effective: (service) => ({ ...below(service), ...services.get(service) }),
-        established: (service) =>
-          inherited?.establishedServices.has(service) === true
-            ? (establishedBelow?.services.get(service) ?? {})
-            : undefined,
-        runsCommands: (service) => runsIn.includes(service),
-        setsPortforward: (service) => mapping(authored[service]).portforward !== undefined,
-        listenerPort: (type) => serviceFacts[type]?.listener?.port,
-        report: (kind, ...text) => {
+        established: worldBelow,
+        inherited: below(name),
+        effective: world,
+        report: (kind, about, ...text) => {
           // Files above the one that sets the service up repeat it.
           const said = `${name} ${text[0]}`;
           if (defaultNotes.has(said)) return;
           defaultNotes.add(said);
           const own = [
-            ["services", name, "creds"],
-            ["services", name],
+            ["services", legacyOf(name), about],
+            ["services", legacyOf(name)],
           ].find((path) => provenance.occurrenceAt(path));
           const occurrence = own === undefined ? occurrencesAt(recipeAbove, []).at(-1) : undefined;
           if (occurrence === undefined) report(kind, own ?? ["recipe"], ...text);
@@ -658,18 +699,6 @@ export const lowerServiceViews = (
       });
       if (withDefaults !== patch) services.set(name, withDefaults);
     }
-    for (const [name, service] of services) {
-      const inbox = mailpitSenders(name, service);
-      if (inbox !== undefined) inboxes.set(name, inbox);
-    }
-    for (const [inbox, { senders, environment }] of inboxes)
-      for (const sender of senders) {
-        const own = services.get(sender) ?? {};
-        const { environment: set, type } = { ...below(sender), ...own };
-        const isKnown = type !== undefined && (services.has(inbox) || services.has(sender));
-        if (!isKnown || mapping(set).MAIL_HOST !== undefined) continue;
-        services.set(sender, { ...own, environment: { ...environment, ...mapping(own.environment) } });
-      }
     const primary = lowerPrimary(primaryClaims, services, report);
     prefixes.push({
       targetLayer: view.targetLayer,

@@ -94,11 +94,8 @@ export const renamedAppserver = (
 ): ReadonlyMap<string, string> => {
   const services = mapping(doc.services);
   const primary = facts?.primary;
-  const renames =
-    facts?.hasRecipe === true &&
-    primary !== undefined &&
-    !facts.services.has("appserver") &&
-    (facts.recipeServices.has(primary) || !definesItself(mapping(services.appserver)));
+  // Lando 3's recipe always had an appserver, so a file that gives it another type changes the recipe's.
+  const renames = facts?.hasRecipe === true && primary !== undefined && !facts.services.has("appserver");
   if (renames && services.appserver !== undefined && services[primary] !== undefined)
     report(
       "unsupported",
@@ -209,6 +206,13 @@ export const withoutFrontendVia = (
       );
     return rest;
   }
+  if (via === "cli")
+    report(
+      "needs-review",
+      [...path, "via"],
+      `Lando 3 ran no web server with via: cli, but the converted app still has services.${names}.`,
+      `Remove services.${names} if nothing needs it.`,
+    );
   if (!/^apache(?::|$)/u.test(String(via))) return service;
   report(
     "dropped",

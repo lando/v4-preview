@@ -38,7 +38,7 @@ const targetRanges = (entries: unknown): readonly (readonly [number, number])[] 
         return first === undefined || last === undefined ? [] : [[first, last] as const];
       })
     : [];
-const targets = (entries: unknown, port: number): boolean =>
+export const targetsPort = (entries: unknown, port: number): boolean =>
   targetRanges(entries).some(([first, last]) => first <= port && port <= last);
 
 /** Where Lando 3 sent a route, or reached an app server, that named no port. */
@@ -54,17 +54,20 @@ export const lando3ReachedPort = (
     routed,
     catalogPort,
     isUsedByOthers = false,
+    established,
   }: {
     readonly routed: ReadonlySet<number | undefined>;
     readonly catalogPort?: number | undefined;
     readonly isUsedByOthers?: boolean;
+    readonly established?: V4Wire | undefined;
   },
 ): { readonly port: number; readonly isUsed: boolean } => {
   const isForwarded = service.portforward !== undefined && service.portforward !== false;
   const named = new Set([...routed, ...(isForwarded ? [undefined] : [])]);
   const [only] = named;
   if (named.size === 1 && only !== undefined) return { port: only, isUsed: true };
-  const publishes = (port: number) => targets(mapping(service.overrides).ports, port);
+  const publishes = (port: number) =>
+    [mapping(service.overrides).ports, established?.ports].some((ports) => targetsPort(ports, port));
   if (
     named.size > 0 ||
     publishes(LANDO3_DEFAULT_PORT) ||
@@ -127,10 +130,10 @@ const reachedElsewhere = (
   const published = hasPlainObjectPrototype(service.overrides) ? service.overrides.ports : undefined;
   const reaches = (port: number) =>
     ctx.routedPorts?.has(port) === true ||
-    targets(published, port) ||
-    targets(service.ports, port) ||
-    targets(established?.ports, port);
-  if (value === keeps || reaches(value) || targets(service.moreHttpPorts, value)) return undefined;
+    targetsPort(published, port) ||
+    targetsPort(service.ports, port) ||
+    targetsPort(established?.ports, port);
+  if (value === keeps || reaches(value) || targetsPort(service.moreHttpPorts, value)) return undefined;
   const isReached =
     authored !== undefined ||
     ctx.inheritedFromRecipe === true ||
