@@ -2,13 +2,12 @@ recipe: symfony
 name: symfony-messenger
 overlay:
   services:
+    appserver:
+      build:
+        app:
+          - composer install --no-interaction
+          - php bin/console doctrine:migrations:migrate --no-interaction
     worker:
-      type: "php:{{ recipe.php }}"
-      via: cli
-      command: "php bin/console messenger:consume async --time-limit=3600 -vv"
+      from: appserver
+      command: [php, bin/console, "messenger:consume", async, --keepalive, --time-limit=3600, -vv]
       restart: unless-stopped
-      environment:
-        DATABASE_URL: "postgresql://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}?serverVersion=16&charset=utf8"
-      depends_on:
-        database:
-          condition: service_healthy

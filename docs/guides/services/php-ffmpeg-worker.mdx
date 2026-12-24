@@ -2,26 +2,228 @@
 id: php-ffmpeg-worker
 provider: test
 timeout: 120000
-tags: [docs, php, ffmpeg, workers, uploads, video]
+tags: [docs, php, symfony, ffmpeg, workers, uploads, video, postgres, messenger, queues]
 ---
 
 # Transcode video uploads with FFmpeg and a PHP worker
 
-Accept a video upload in PHP and return a job ID without waiting for the transcode. A separate worker reads the job from a JSON file and uses FFmpeg to make an MP4 and a poster image.
+Accept a video upload in a Symfony app and return a job ID without waiting for the transcode. A separate worker takes the job from a queue in Postgres and runs FFmpeg to make an MP4 and a poster image.
 
-After `lando setup`, create an empty app directory on your host and `cd` into it. Run all commands below from there.
+Run the commands from your host terminal. For how the queue and the worker fit together, see [Run Symfony Messenger workers](../recipes/symfony-messenger.mdx).
 
-## Set up the app
+## Create the app
 
-Save this as `.lando.yml`:
+```sh
+lando init --recipe symfony --name=ffmpeg-demo --yes
+cd ffmpeg-demo
+lando create-project symfony/skeleton
+lando composer require symfony/messenger symfony/doctrine-messenger symfony/orm-pack symfony/process --no-interaction
+```
 
-```yaml fixture="ffmpeg-demo/.lando.yml"
-name: ffmpeg-demo
-primary: app
+This gives you Symfony with Doctrine, Messenger with its Postgres queue, and the Process component that runs FFmpeg.
+
+## Write the upload and the transcode
+
+Flex wrote a starter `config/packages/messenger.yaml`. Replace its contents so transcode jobs go to the `async` queue:
+
+```yaml nolint fixture="ffmpeg-demo/config/packages/messenger.yaml"
+framework:
+    messenger:
+        failure_transport: failed
+
+        transports:
+            async:
+                dsn: '%env(MESSENGER_TRANSPORT_DSN)%'
+                options:
+                    redeliver_timeout: 60
+            failed: 'doctrine://default?queue_name=failed'
+
+        routing:
+            App\Message\TranscodeVideo: async
+```
+
+Create the two directories the skeleton doesn't have:
+
+```sh
+mkdir -p src/Message src/MessageHandler
+```
+
+Save `src/Entity/Video.php`. Each upload gets a row with a random ID and a status:
+
+```php fixture="ffmpeg-demo/src/Entity/Video.php"
+<?php
+
+namespace App\Entity;
+
+use Doctrine\ORM\Mapping as ORM;
+
+#[ORM\Entity]
+class Video
+{
+    #[ORM\Id, ORM\Column(length: 12)]
+    public readonly string $id;
+
+    #[ORM\Column(length: 10)]
+    public string $status = 'queued';
+
+    public function __construct()
+    {
+        $this->id = bin2hex(random_bytes(6));
+    }
+}
+```
+
+Save `src/Message/TranscodeVideo.php`, the job that goes on the queue:
+
+```php fixture="ffmpeg-demo/src/Message/TranscodeVideo.php"
+<?php
+
+namespace App\Message;
+
+final readonly class TranscodeVideo
+{
+    public function __construct(public string $id) {}
+}
+```
+
+Save `src/Controller/VideoController.php`:
+
+```php fixture="ffmpeg-demo/src/Controller/VideoController.php"
+<?php
+
+namespace App\Controller;
+
+use App\Entity\Video;
+use App\Message\TranscodeVideo;
+use Doctrine\ORM\EntityManagerInterface;
+use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
+use Symfony\Component\DependencyInjection\Attribute\Autowire;
+use Symfony\Component\HttpFoundation\File\UploadedFile;
+use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\Messenger\MessageBusInterface;
+use Symfony\Component\Routing\Attribute\Route;
+
+final class VideoController extends AbstractController
+{
+    #[Route('/videos', methods: 'POST')]
+    public function upload(
+        Request $request,
+        EntityManagerInterface $db,
+        MessageBusInterface $bus,
+        #[Autowire('%kernel.project_dir%/var/videos')] string $dir,
+    ): JsonResponse {
+        $file = $request->files->get('video');
+        if (!$file instanceof UploadedFile) {
+            return $this->json(['error' => 'Send the clip as "video".'], 400);
+        }
+        if (!$file->isValid()) {
+            return $this->json(['error' => $file->getErrorMessage()], 400);
+        }
+
+        $video = new Video();
+        $file->move("$dir/$video->id", 'upload');
+        $db->wrapInTransaction(function () use ($db, $bus, $video): void {
+            $db->persist($video);
+            $bus->dispatch(new TranscodeVideo($video->id));
+        });
+
+        return $this->json($video, 202);
+    }
+
+    #[Route('/videos/{id}', methods: 'GET')]
+    public function status(Video $video): JsonResponse
+    {
+        return $this->json($video);
+    }
+}
+```
+
+`POST /videos` stores the clip as `var/videos/<id>/upload` and answers `202` with the new ID. It answers `400` when there's no file or the file is over PHP's upload limit. `GET /videos/<id>` returns the status, or `404` for an ID that doesn't exist. The file names are fixed and the ID is random, so nothing the user sends ends up in a path.
+
+The row and the message are saved in one database transaction. There's never a `queued` video without a message behind it.
+
+Save `src/MessageHandler/TranscodeVideoHandler.php`:
+
+```php fixture="ffmpeg-demo/src/MessageHandler/TranscodeVideoHandler.php"
+<?php
+
+namespace App\MessageHandler;
+
+use App\Entity\Video;
+use App\Message\TranscodeVideo;
+use Doctrine\ORM\EntityManagerInterface;
+use Symfony\Component\DependencyInjection\Attribute\Autowire;
+use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
+use Symfony\Component\Messenger\Attribute\AsMessageHandler;
+use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
+use Symfony\Component\Process\Process;
+
+final readonly class TranscodeVideoHandler
+{
+    public function __construct(
+        private EntityManagerInterface $db,
+        #[Autowire('%kernel.project_dir%/var/videos')] private string $dir,
+    ) {}
+
+    #[AsMessageHandler]
+    public function transcode(TranscodeVideo $job): void
+    {
+        $this->setStatus($job, 'processing');
+        $dir = "$this->dir/$job->id";
+        $this->ffmpeg("$dir/upload", '-vf', 'scale=160:120', '-movflags', '+faststart', "$dir/video.mp4");
+        $this->ffmpeg("$dir/upload", '-frames:v', '1', "$dir/poster.jpg");
+        $this->setStatus($job, 'done');
+    }
+
+    #[AsEventListener]
+    public function onFailure(WorkerMessageFailedEvent $event): void
+    {
+        $job = $event->getEnvelope()->getMessage();
+        if ($job instanceof TranscodeVideo) {
+            $queued = $event->willRetry() && $event->getReceiverName() === 'async';
+            $this->setStatus($job, $queued ? 'queued' : 'failed');
+        }
+    }
+
+    private function ffmpeg(string $input, string ...$output): void
+    {
+        new Process([
+            'ffmpeg', '-v', 'error', '-y',
+            '-protocol_whitelist', 'file', '-format_whitelist', 'mov,matroska', '-i', $input,
+            ...$output,
+        ], timeout: null)->mustRun();
+    }
+
+    private function setStatus(TranscodeVideo $job, string $status): void
+    {
+        $this->db->find(Video::class, $job->id)->status = $status;
+        $this->db->flush();
+    }
+}
+```
+
+The handler writes a 160×120 `video.mp4` and a `poster.jpg` of the first frame next to the upload. `+faststart` puts the MP4 index first so playback can start before the whole file downloads.
+
+FFmpeg decides how to read a file from its contents, not its name, and some formats, such as HLS playlists, tell it to open other files or URLs. `-protocol_whitelist file` keeps FFmpeg to local files, and `-format_whitelist mov,matroska` accepts only MP4, MOV, Matroska, and WebM uploads.
+
+When FFmpeg fails, Messenger tries the job three more times, after 1, 2, and 4 seconds, then moves it to the `failed` queue. `onFailure` copies that to the status: `queued` while a retry is coming, `failed` when there won't be one. A job you retry by hand from the `failed` queue goes back there if it fails again. The worker reads only `async`, so that job stays `failed`.
+
+Write the migration that creates the `video` table and Messenger's queue table:
+
+```sh
+lando console doctrine:migrations:diff --no-interaction
+```
+
+It lands in `src/Migrations/`. Commit it with your code.
+
+## Add FFmpeg and a worker
+
+Open `.lando.yml`. Add the `ini` and `build` blocks to the existing `appserver` service, add `worker` as a new service, and add the two entries to the existing `tooling` block. Leave the rest of the file as init wrote it:
+
+```yaml
 services:
-  app:
-    type: "php:8.3"
-    webroot: public
+  appserver:
     ini:
       upload_max_filesize: 256M
       post_max_size: 300M
@@ -29,397 +231,210 @@ services:
       artifact:
         - run: apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
           user: root
+      app:
+        - composer install --no-interaction
+        - php bin/console doctrine:migrations:migrate --no-interaction
   worker:
-    from: app
-    command: [php, worker.php]
+    from: appserver
+    command: [php, bin/console, "messenger:consume", async, --keepalive, --time-limit=3600, -v]
     restart: unless-stopped
     stop_grace_period: 30s
 tooling:
   ffmpeg:
-    service: app
+    service: appserver
     cmd: ffmpeg
     wrapper: true
   ffprobe:
-    service: app
+    service: appserver
     cmd: ffprobe
     wrapper: true
 ```
 
-The [PHP service](./php.mdx) serves `public/` through Apache, leaving `var/` and `worker.php` out of reach over HTTP. The webroot doesn't move the working directory, so the worker and `lando exec` still start in `/app`, where relative paths like `var/` and `worker.php` resolve.
+The `ini` block raises PHP's [100 MB upload limit](./php-upload-limits.mdx) to 256 MB per file and allows 300 MB for the whole request. The [`build.artifact` step](./build-steps.mdx) installs Debian's `ffmpeg` package, which also provides `ffprobe`.
 
-The `ini:` block raises PHP's [100 MB upload limit](./php-upload-limits.mdx) to 256 MB per file and allows 300 MB for the whole request. The [`build.artifact` step](./build-steps.mdx) installs Debian's `ffmpeg` package, which also provides `ffprobe`.
+The `build.app` steps install your packages and run your migrations on `lando start`. Lando starts the worker only after they succeed.
 
-[`from: app`](./derived-services.mdx) lets the worker reuse `app`'s built image and PHP settings and read the same job files through the shared `/app` mount. A derived worker can't set `build`, so install FFmpeg on `app`.
+[`from: appserver`](./derived-services.mdx) gives the worker `appserver`'s built image, PHP settings, environment, and `/app` mount. So the worker has the same FFmpeg and the same database URL without a second copy of either. `stop_grace_period` is how long a stop waits for the worker; it comes up again [below](#stop-the-worker-and-keep-uploading).
 
-On Linux with the default `lando` provider, the `podman` provider, or local rootful Docker, Lando maps the PHP project user, `www-data`, to your host user. Both Apache's request workers and `worker` write as that account, so you own the uploads, job files, and outputs on the host. See [Who owns your app files](./file-ownership.mdx) for other setups.
-
-`restart: unless-stopped` brings the worker back after a crash but leaves it down when you stop it.
-
-Create `public/` and save `public/index.php` so Apache can answer requests to `/`:
-
-```php fixture="ffmpeg-demo/public/index.php"
-<?php echo "video demo\n";
-```
-
-## Write the upload endpoint
-
-Save `public/upload.php`. A `POST` saves the clip in `var/uploads/`, writes a job to `var/jobs/`, and returns `202` with its ID. A `GET` with `?id=` returns the job's current status.
-
-```php fixture="ffmpeg-demo/public/upload.php"
-<?php
-declare(strict_types=1);
-
-$base = dirname(__DIR__) . '/var';
-header('Content-Type: application/json');
-
-function respond(int $code, array $body): never
-{
-    http_response_code($code);
-    echo json_encode($body, JSON_UNESCAPED_SLASHES), "\n";
-    exit;
-}
-
-if ($_SERVER['REQUEST_METHOD'] === 'GET') {
-    $id = (string) ($_GET['id'] ?? '');
-    $file = $base . '/jobs/' . $id . '.json';
-    if (!preg_match('/^[a-f0-9]{12}$/', $id) || !is_file($file)) {
-        respond(404, ['error' => 'not found']);
-    }
-    echo file_get_contents($file);
-    exit;
-}
-
-if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-    respond(405, ['error' => 'method not allowed']);
-}
-
-$file = $_FILES['video'] ?? null;
-if ($file === null || $file['error'] !== UPLOAD_ERR_OK) {
-    respond(400, ['error' => 'upload failed', 'code' => $file['error'] ?? UPLOAD_ERR_NO_FILE]);
-}
-
-foreach (['uploads', 'jobs'] as $dir) {
-    if (!is_dir("$base/$dir") && !mkdir("$base/$dir", 0775, true) && !is_dir("$base/$dir")) {
-        respond(500, ['error' => "cannot create var/$dir"]);
-    }
-}
-
-$id = bin2hex(random_bytes(6));
-$source = "var/uploads/$id.bin";
-if (!move_uploaded_file($file['tmp_name'], dirname(__DIR__) . "/$source")) {
-    respond(500, ['error' => 'cannot store upload']);
-}
-
-$job = ['id' => $id, 'status' => 'queued', 'source' => $source];
-file_put_contents("$base/jobs/$id.json", json_encode($job, JSON_UNESCAPED_SLASHES) . "\n", LOCK_EX);
-respond(202, ['id' => $id, 'status' => 'queued']);
-```
-
-A file over `upload_max_filesize` gets `UPLOAD_ERR_INI_SIZE` from PHP, and the endpoint returns `400`. The lookup accepts only 12 hex characters as an ID, so `?id=` can't point outside `var/jobs/`.
-
-## Write the worker
-
-Save `worker.php` next to `.lando.yml`. It picks up queued jobs from `var/jobs/` and records the output paths or a failure in each job file.
-
-```php fixture="ffmpeg-demo/worker.php"
-<?php
-declare(strict_types=1);
-
-$base = __DIR__ . '/var';
-$stop = false;
-pcntl_async_signals(true);
-pcntl_signal(SIGTERM, function () use (&$stop): void {
-    echo "stopping after the current job\n";
-    $stop = true;
-});
-
-function save_job(string $file, array $job): void
-{
-    file_put_contents($file . '.tmp', json_encode($job, JSON_UNESCAPED_SLASHES) . "\n");
-    rename($file . '.tmp', $file);
-}
-
-function run(array $command): bool
-{
-    $process = proc_open($command, [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['pipe', 'w']], $pipes);
-    if (!is_resource($process)) {
-        return false;
-    }
-    $errors = stream_get_contents($pipes[2]);
-    fclose($pipes[2]);
-    $code = proc_close($process);
-    if ($code !== 0) {
-        fwrite(STDERR, trim($errors) . "\n");
-    }
-    return $code === 0;
-}
-
-// This demo runs one worker, so a job still marked processing at startup was cut off by a crash.
-foreach (glob("$base/jobs/*.json") ?: [] as $file) {
-    $job = json_decode((string) file_get_contents($file), true);
-    if (is_array($job) && ($job['status'] ?? '') === 'processing') {
-        $job['status'] = 'queued';
-        save_job($file, $job);
-        echo "requeued {$job['id']}\n";
-    }
-}
-
-echo "worker ready\n";
-while (!$stop) {
-    $worked = false;
-    foreach (glob("$base/jobs/*.json") ?: [] as $file) {
-        if ($stop) {
-            break;
-        }
-        $job = json_decode((string) file_get_contents($file), true);
-        if (!is_array($job) || ($job['status'] ?? '') !== 'queued') {
-            continue;
-        }
-        $worked = true;
-        $id = $job['id'];
-        $job['status'] = 'processing';
-        save_job($file, $job);
-        echo "transcoding $id\n";
-
-        if (!is_dir("$base/outputs")) {
-            mkdir("$base/outputs", 0775, true);
-        }
-        $input = dirname($base) . '/' . $job['source'];
-        $video = "var/outputs/$id.mp4";
-        $poster = "var/outputs/$id.jpg";
-        $read = ['ffmpeg', '-v', 'error', '-y', '-protocol_whitelist', 'file', '-format_whitelist', 'mov,matroska', '-i', $input];
-        $ok = run([...$read, '-vf', 'scale=160:120', '-movflags', '+faststart', dirname($base) . "/$video"])
-            && run([...$read, '-frames:v', '1', dirname($base) . "/$poster"]);
-
-        if ($ok) {
-            $job['status'] = 'done';
-            $job['outputs'] = ['video' => $video, 'poster' => $poster];
-        } elseif ($stop) {
-            $job['status'] = 'queued';
-        } else {
-            $job['status'] = 'failed';
-        }
-        save_job($file, $job);
-        echo "$id {$job['status']}\n";
-    }
-    if (!$worked && !$stop) {
-        sleep(1);
-    }
-}
-echo "worker stopped\n";
-```
-
-The worker writes a 160×120 MP4 and a JPEG of the first frame to `var/outputs/`. `+faststart` puts the MP4 index first so playback can start before the whole file downloads.
-
-FFmpeg decides how to read a file from its contents, not its name, and some formats, such as HLS playlists, tell it to open other files or URLs. `-protocol_whitelist file` keeps FFmpeg to local files, and `-format_whitelist mov,matroska` accepts only MP4, MOV, Matroska, and WebM uploads. Anything else ends as `failed`, and `lando logs -s worker` shows `Format not on whitelist`.
-
-When the worker starts, it puts any job still marked `processing` back in the queue. That job was cut off by a crash or a forced kill, and with a single worker nothing else can be working on it. If you run several workers, give each job a claim it can't share, such as a database row lock, instead.
-
-Stock Lando PHP includes `pcntl`, so the worker can handle `SIGTERM` without installing an extension. When it gets the signal, it logs `stopping after the current job` and takes no new jobs.
-
-The worker has its own 30-second grace period. If FFmpeg is still running after three quarters of that time (about 22 seconds), [Lando signals it too](./stop-cleanly.mdx#how-lando-delivers-the-signal). A transcode that finishes in time is marked `done`. If the stop interrupts FFmpeg, the worker puts the job back in the queue for the next start. To give longer transcodes more time, raise `stop_grace_period` on `worker` without changing `app`'s stop settings.
+On Linux with the default `lando` provider, the `podman` provider, or local rootful Docker, Lando maps the PHP project user, `www-data`, to your host user. Apache and the worker both write as that account, so you own the uploads and outputs on the host. See [Who owns your app files](./file-ownership.mdx) for other setups.
 
 ## Start the app
 
 ```sh
-lando app:config:lint
 lando start
 ```
 
-Check that FFmpeg and `ffprobe` are available in `app`:
+Lando builds the image with FFmpeg, installs packages, runs the migration, then starts the worker.
+
+Check that FFmpeg and `ffprobe` are there:
 
 ```sh
 lando ffmpeg -version
 lando ffprobe -version
 ```
 
-Look for lines beginning with `ffmpeg version` and `ffprobe version`. The tooling tasks use `wrapper: true` so flags like `-version` and `-h` reach the tools instead of Lando.
+Look for lines beginning with `ffmpeg version` and `ffprobe version`. The tooling entries use `wrapper: true` so flags like `-version` and `-h` reach the tools instead of Lando.
 
 ## Upload a clip
 
-Make a two-second test clip inside `app`, then upload it:
+Make a two-second test clip inside `appserver`, then upload it:
 
 ```sh
-lando exec app -- ffmpeg -y -f lavfi -i testsrc=duration=2:size=320x240:rate=15 -pix_fmt yuv420p /tmp/sample.mp4
-lando exec app -- curl -s -F video=@/tmp/sample.mp4 http://localhost/upload.php
+lando exec appserver -- ffmpeg -y -f lavfi -i testsrc=duration=2:size=320x240:rate=15 -pix_fmt yuv420p /tmp/sample.mp4
+lando exec appserver -- curl -s -F video=@/tmp/sample.mp4 http://localhost/videos
 ```
 
-The upload returns HTTP `202` with a new ID and `"status":"queued"`. Replace `<id>` with the returned ID:
+The upload prints a new ID with `"status":"queued"`. Replace `<id>` with that ID:
 
 ```sh
-lando exec app -- curl -s 'http://localhost/upload.php?id=<id>'
+lando exec appserver -- curl -s http://localhost/videos/<id>
 ```
 
-If the job is still `queued` or `processing`, run the status check again. When it reads `done`, `outputs` lists both files. Check the video dimensions and the poster:
+If the status is still `queued` or `processing`, run the check again. If it stays `queued`, `lando logs -s worker` shows whether the worker started. When it reads `done`, look at the result:
 
 ```sh
-lando exec app -- sh -c 'for f in var/outputs/*.mp4; do ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 "$f"; done'
-lando exec app -- ls var/outputs
+lando exec appserver -- sh -c 'for f in var/videos/*/video.mp4; do ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 "$f"; done'
+lando exec appserver -- find var/videos -type f
 ```
 
-`ffprobe` prints `160,120` for each transcoded MP4, and the listing shows `<id>.mp4` and `<id>.jpg`. If the job reads `failed`, run `lando logs -s worker` to see what FFmpeg reported.
+`ffprobe` prints `160,120` for each transcoded clip, and `find` lists `upload`, `video.mp4`, and `poster.jpg` under `var/videos/<id>/`. The same files are in `var/videos/` in the app directory on your host.
+
+If a status reads `failed`, see what FFmpeg reported:
+
+```sh
+lando console messenger:failed:show
+```
+
+To retry or remove a failed job, see [Read and clear failed messages](../recipes/symfony-messenger.mdx#read-and-clear-failed-messages).
+
+The worker keeps the code it loaded when it started. After you change the handler, run `lando restart -s worker`. For later migrations and package updates, see [Restart the worker after you change code](../recipes/symfony-messenger.mdx#restart-the-worker-after-you-change-code).
 
 ## Stop the worker and keep uploading
 
-Stop `worker` without stopping `app`, then upload the same clip again:
+Stop `worker` alone, then upload the same clip again:
 
 ```sh
 lando stop -s worker
-lando exec app -- curl -s -F video=@/tmp/sample.mp4 http://localhost/upload.php
+lando exec appserver -- curl -s -F video=@/tmp/sample.mp4 http://localhost/videos
 ```
 
-`app` still accepts the upload. Check the new ID with the status command above: the job stays `queued` until you start the worker again.
+`appserver` still accepts the upload, and the job stays `queued` until the worker is back:
 
 ```sh
 lando start -s worker
 ```
 
-Check the same ID again to see the job move to `done`.
+Check the new ID again to see it move to `done`.
+
+A stop waits for the transcode that's running. If FFmpeg is still going after about three quarters of `stop_grace_period`, [Lando signals FFmpeg too](./stop-cleanly.mdx#how-lando-delivers-the-signal). The job then counts as one failed try. If it has tries left, its status goes back to `queued` and the worker runs it again after the next start. If not, it's `failed`. Raise `stop_grace_period` on `worker` if your clips take longer than that to transcode.
+
+If the worker is killed mid-transcode, `restart: unless-stopped` starts it again. The job stays `processing` for up to a minute, the `redeliver_timeout` in `messenger.yaml`, then runs from the start.
 
 ## Tear down the app
 
-Destroy the app's containers, networks, and data volumes. The uploads, jobs, and outputs stay in the app directory on your host under `var/`.
+Destroy the app's containers, networks, and database, including any queued jobs. Add `--keep-data` to keep the database. The uploads and outputs stay in the app directory on your host under `var/videos/`.
 
 ```sh
 lando destroy -y
 ```
 
 <Guide>
-  <Scenario id="ffmpeg-config" render={false} reason="Check the upload limits, the FFmpeg build step, the derived worker and the tooling wrappers without building">
+  <Scenario id="ffmpeg-config" render={false} reason="Check the upload limits, the FFmpeg build step, the derived worker and its stop settings, and the tooling wrappers without building">
     <Step name="check-config">
       <UseFixture name="ffmpeg-demo" />
       <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
-      <Verify command="lando app:config --source merged --path services.worker.from --jq .result.value" expect={{ stdout: "app\n" }} />
-      <Verify command="lando app:config --source merged --path services.app.ini.upload_max_filesize --jq .result.value" expect={{ stdout: "256M\n" }} />
-      <Verify command="lando app:config --source merged --path tooling.ffmpeg.wrapper --jq .result.value" expect={{ stdout: "true\n" }} />
+      <Verify command={`lando app:config --jq '.result.landofile.services.worker | [.from, (.command | join(" ")), .restart] | join(" ")'`} expect={{ stdout: "appserver php bin/console messenger:consume async --keepalive --time-limit=3600 -v unless-stopped\n" }} />
+      <Verify command={`lando app:config --jq '.result.landofile.services.appserver.ini | [.upload_max_filesize, .post_max_size] | join(" ")'`} expect={{ stdout: "256M 300M\n" }} />
+      <Verify command={`lando app:config --jq '.result.landofile.services.appserver.build | [.artifact[0].user, (.app | length)] | join(" ")'`} expect={{ stdout: "root 2\n" }} />
+      <Verify command={`lando app:config --jq '.result.landofile.tooling | [.ffmpeg.wrapper, .ffprobe.wrapper] | join(" ")'`} expect={{ stdout: "true true\n" }} />
     </Step>
-    <Hidden reason="The worker runs php worker.php with unless-stopped, post_max_size is 300M, and ffprobe is a wrapper too">
-      <Step name="more-config">
-        <Verify command={`lando app:config --source merged --path services.worker --jq '.result.value | [.from, (.command | join(" ")), .restart] | join(" ")'`} expect={{ stdout: "app php worker.php unless-stopped\n" }} />
-        <Verify command="lando app:config --source merged --path services.app.ini.post_max_size --jq .result.value" expect={{ stdout: "300M\n" }} />
-        <Verify command="lando app:config --source merged --path tooling.ffprobe.wrapper --jq .result.value" expect={{ stdout: "true\n" }} />
-      </Step>
-    </Hidden>
-    <Hidden reason="The worker sets its own stop grace period and runs from the app root">
-      <Step name="worker-create-config">
-        <Verify command={`lando info --create-config --format=json --jq '.result.services[] | select(.service == "worker") | .createConfig.stop | "\\(.signal) \\(.gracePeriodSeconds)"'`} expect={{ stdout: "SIGTERM 30\n" }} />
-        <Verify command={`lando info --create-config --format=json --jq '.result.services[] | select(.service == "worker") | .createConfig.workingDir'`} expect={{ stdout: "/app\n" }} />
-      </Step>
-    </Hidden>
+    <Step name="worker-create-config">
+      <Verify command={`lando info --create-config --format=json --jq '.result.services[] | select(.service == "worker") | .createConfig.stop | "\\(.signal) \\(.gracePeriodSeconds)"'`} expect={{ stdout: "SIGTERM 30\n" }} />
+      <Verify command={`lando info --create-config --format=json --jq '.result.services[] | select(.service == "worker") | .createConfig.workingDir'`} expect={{ stdout: "/app\n" }} />
+    </Step>
     <Step name="cleanup">
       <Cleanup />
     </Step>
   </Scenario>
 
-  <Scenario id="ffmpeg-worker" layer="e2e" timeout={600000} render={false} reason="Upload a clip to PHP, transcode it on a derived FFmpeg worker, and keep uploads queued while the worker is stopped">
-    <Step name="start">
+  <Scenario id="ffmpeg-worker" layer="e2e" timeout={600000} render={false} reason="Follow the page on a real Symfony app: upload a clip, transcode it in the derived FFmpeg worker, send a rejected input to the failed queue, queue uploads while the worker is stopped, requeue a transcode that a stop cuts off, and run a job again after the worker is killed">
+    <Step name="install">
+      <Run command="lando init --recipe symfony --name=ffmpeg-demo --yes" />
+      <Run command="lando create-project symfony/skeleton" />
+      <Run command="lando composer require symfony/messenger symfony/doctrine-messenger symfony/orm-pack symfony/process --no-interaction" />
+    </Step>
+    <Step name="configure">
       <UseFixture name="ffmpeg-demo" />
-      <Run command="lando app:config:lint" />
-      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"app\",\\s*\"url\":\\s*\"[^\"]+\",\\s*\"verdict\":\\s*\"ready\"", not: { regex: "\"verdict\":\\s*\"(?:app-error|service-error|lando-error)\"" } } }} />
+      <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
+      <Run command="lando console doctrine:migrations:diff --no-interaction" />
+      <Verify command={`lando exec appserver -- sh -c 'grep -c "CREATE TABLE" src/Migrations/Version*.php'`} expect={{ stdout: "2\n" }} />
+    </Step>
+    <Step name="start">
+      <Run command="lando start" />
     </Step>
     <Step name="tools">
       <Verify command="lando ffmpeg -version" expect={{ stdout: { regex: "(?:^|\\n)ffmpeg version " } }} />
       <Verify command="lando ffprobe -version" expect={{ stdout: { regex: "(?:^|\\n)ffprobe version " } }} />
+      <Verify command="lando ffmpeg -h" expect={{ stdout: { regex: "(?:^|\\n)(?:Hyper fast Audio and Video encoder|usage: ffmpeg)" } }} />
     </Step>
-    <Hidden reason="wrapper: true passes -h to FFmpeg, the worker has the same ffmpeg binary and raised upload limits, and it runs as app's user">
-      <Step name="shared-build">
-        <Verify command="lando ffmpeg -h" expect={{ stdout: { regex: "(?:^|\\n)(?:Hyper fast Audio and Video encoder|usage: ffmpeg)" } }} />
-        <Verify command="lando exec worker -- ffmpeg -version" expect={{ stdout: { regex: "(?:^|\\n)ffmpeg version " } }} />
-        <Verify command={`lando exec worker -- php -r 'echo ini_get("upload_max_filesize"), " ", ini_get("post_max_size"), PHP_EOL;'`} expect={{ stdout: { regex: "(?:^|\\n)256M 300M\\r?\\n" } }} />
-        <Verify command={`lando exec worker -- php -r 'echo implode(PHP_EOL, array_filter(get_loaded_extensions(), fn($e) => $e === "pcntl")), PHP_EOL;'`} expect={{ stdout: { regex: "(?:^|\\n)pcntl\\r?\\n" } }} />
-      </Step>
-    </Hidden>
+    <Step name="worker-shares-the-build">
+      <Verify command="lando exec worker -- ffmpeg -version" expect={{ stdout: { regex: "(?:^|\\n)ffmpeg version " } }} />
+      <Verify command={`lando exec worker -- php -r 'echo ini_get("upload_max_filesize"), " ", ini_get("post_max_size"), PHP_EOL;'`} expect={{ stdout: { regex: "(?:^|\\n)256M 300M\\r?\\n" } }} />
+    </Step>
     <Step name="upload">
-      <Run command="lando exec app -- ffmpeg -y -f lavfi -i testsrc=duration=2:size=320x240:rate=15 -pix_fmt yuv420p /tmp/sample.mp4" />
-      <Verify command="lando exec app -- curl -s -F video=@/tmp/sample.mp4 http://localhost/upload.php" expect={{ stdout: { regex: "\"status\":\"queued\"" } }} />
+      <Run command="lando exec appserver -- ffmpeg -y -f lavfi -i testsrc=duration=2:size=320x240:rate=15 -pix_fmt yuv420p /tmp/sample.mp4" />
+      <Verify command="lando exec appserver -- curl -s -F video=@/tmp/sample.mp4 http://localhost/videos" expect={{ stdout: { regex: "\"id\":\"[a-f0-9]{12}\",\"status\":\"queued\"" } }} />
+      <Verify command="lando exec appserver -- curl -s -o /tmp/upload.json -w '%{http_code}' -F video=@/tmp/sample.mp4 http://localhost/videos" expect={{ stdout: "202" }} />
+      <Run command={`lando exec appserver -- php -r 'file_put_contents("/tmp/job1", json_decode(file_get_contents("/tmp/upload.json"))->id);'`} />
+      <Verify command={`lando exec appserver -- sh -c 'for i in $(seq 1 90); do curl -s "http://localhost/videos/$(cat /tmp/job1)" | grep -q done && echo done && exit 0; sleep 1; done; exit 1'`} expect={{ stdout: "done\n" }} />
     </Step>
-    <Hidden reason="The upload answers HTTP 202 and records the job ID for the status checks">
-      <Step name="upload-status-code">
-        <Verify command="lando exec app -- curl -s -o /tmp/upload.json -w '%{http_code}' -F video=@/tmp/sample.mp4 http://localhost/upload.php" expect={{ stdout: "202" }} />
-        <Run command={`lando exec app -- php -r 'file_put_contents("/tmp/job1", json_decode(file_get_contents("/tmp/upload.json"), true)["id"]);'`} />
-      </Step>
-    </Hidden>
-    <Hidden reason="Wait for the worker to finish the first job">
-      <Step name="wait-for-job-1">
-        <Run command={`lando exec app -- php -r '$id = trim(file_get_contents("/tmp/job1")); for ($i = 0; $i < 90; $i++) { $job = json_decode((string) @file_get_contents("var/jobs/$id.json"), true); if (in_array($job["status"] ?? "", ["done", "failed"], true)) exit(0); sleep(1); } exit(1);'`} />
-      </Step>
-    </Hidden>
-    <Step name="job-done">
-      <Verify command={`lando exec app -- php -r '$id = trim(file_get_contents("/tmp/job1")); passthru("curl -s " . escapeshellarg("http://localhost/upload.php?id=$id"));'`} expect={{ stdout: { regex: "\"status\":\"done\".*\"video\":\"var/outputs/[a-f0-9]+\\.mp4\",\"poster\":\"var/outputs/[a-f0-9]+\\.jpg\"" } }} />
-      <Verify command={`lando exec app -- sh -c 'for f in var/outputs/*.mp4; do ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 "$f"; done'`} expect={{ stdout: { regex: "(?:^|\\n)160,120\\r?\\n" } }} />
-      <Verify command="lando exec app -- ls var/outputs" expect={{ stdout: { regex: "[a-f0-9]{12}\\.jpg" } }} />
+    <Step name="worker-started-once-after-the-migration">
+      <Verify command="lando logs -s worker" expect={{ stdout: { regex: "Consuming messages from transport", not: { regex: "Consuming messages[\\s\\S]*Consuming messages|Undefined table|Could not open input file" } } }} />
     </Step>
-    <Hidden reason="The worker writes as www-data like Apache's request workers, so the directory it creates and the files it writes belong to the host user">
-      <Step name="worker-file-owner">
-        <Verify command={`lando exec app -- sh -c 'id=$(cat /tmp/job1); stat -c %U var/uploads/$id.bin var/outputs var/outputs/$id.mp4 var/jobs/$id.json | sort -u'`} expect={{ stdout: "www-data\n" }} />
-      </Step>
-    </Hidden>
-    <Hidden reason="The transcoded MP4 carries its index at the front for faststart">
-      <Step name="faststart">
-        <Verify command={`lando exec app -- sh -c 'ffprobe -v trace var/outputs/$(cat /tmp/job1).mp4 2>&1 | grep -o "type:.moov.\\|type:.mdat." | head -2 | tr "\\n" " "'`} expect={{ stdout: "type:'moov' type:'mdat' " }} />
-      </Step>
-    </Hidden>
-    <Step name="stop-worker">
+    <Step name="outputs">
+      <Verify command={`lando exec appserver -- sh -c 'for f in var/videos/*/video.mp4; do ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 "$f"; done'`} expect={{ stdout: { regex: "(?:^|\\n)160,120\\r?\\n" } }} />
+      <Verify command="lando exec appserver -- find var/videos -type f" expect={{ stdout: { regex: "var/videos/[a-f0-9]{12}/poster\\.jpg" } }} />
+      <Verify command={`lando exec appserver -- sh -c 'cd var/videos/$(cat /tmp/job1) && stat -c %U . upload video.mp4 poster.jpg | sort -u'`} expect={{ stdout: "www-data\n" }} />
+      <Verify command={`lando exec appserver -- sh -c 'ffprobe -v trace var/videos/$(cat /tmp/job1)/video.mp4 2>&1 | grep -Eo "type:.moov.|type:.mdat." | head -2 | tr "\\n" " "'`} expect={{ stdout: "type:'moov' type:'mdat' " }} />
+    </Step>
+    <Step name="bad-requests">
+      <Verify command="lando exec appserver -- curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost/videos" expect={{ stdout: "400" }} />
+      <Verify command="lando exec appserver -- curl -s -o /dev/null -w '%{http_code}' -F 'video[]=@/tmp/sample.mp4' http://localhost/videos" expect={{ stdout: "400" }} />
+      <Verify command={`lando exec appserver -- sh -c 'head -c 257M /dev/zero > /tmp/big && curl -s -o /dev/null -w "%{http_code}" -F video=@/tmp/big http://localhost/videos; rm -f /tmp/big'`} expect={{ stdout: "400" }} />
+      <Verify command="lando exec appserver -- curl -s -o /dev/null -w '%{http_code}' http://localhost/videos/000000000000" expect={{ stdout: "404" }} />
+    </Step>
+    <Step name="rejected-playlist">
+      <Run command={`lando exec appserver -- sh -c 'printf "#EXTM3U\\n#EXT-X-TARGETDURATION:1\\n#EXTINF:1,\\n/app/public/index.php\\n#EXT-X-ENDLIST\\n" > /tmp/list.m3u8'`} />
+      <Run command={`lando exec appserver -- sh -c 'curl -s -F video=@/tmp/list.m3u8 http://localhost/videos | php -r "echo json_decode(stream_get_contents(STDIN))->id;" > /tmp/job-playlist'`} />
+      <Verify command={`lando exec appserver -- sh -c 'for i in $(seq 1 60); do curl -s "http://localhost/videos/$(cat /tmp/job-playlist)" | grep -q failed && echo failed && exit 0; sleep 1; done; exit 1'`} expect={{ stdout: "failed\n" }} />
+      <Verify command="lando console messenger:failed:show" expect={{ stdout: { regex: "TranscodeVideo[\\s\\S]*Format not on whitelist" } }} />
+      <Run command={`lando exec appserver -- sh -c 'php bin/console messenger:failed:retry "$(php bin/console messenger:failed:show | awk "/TranscodeVideo/ {print \\$1; exit}")" --force; curl -s "http://localhost/videos/$(cat /tmp/job-playlist)" | tee /tmp/retried'`} />
+      <Verify command="lando exec appserver -- cat /tmp/retried" expect={{ stdout: { regex: "\"status\":\"failed\"" } }} />
+      <Verify command="lando exec appserver -- sh -c 'sleep 2; php bin/console messenger:stats'" expect={{ stdout: { regex: "failed\\s+1\\s" } }} />
+    </Step>
+    <Step name="queue-while-stopped">
       <Verify command="lando stop -s worker --format=json" expect={{ stdout: { regex: "\"service\":\"worker\"[^}]*\"exitCode\":0" } }} />
-      <Verify command="lando exec app -- curl -s -F video=@/tmp/sample.mp4 http://localhost/upload.php" expect={{ stdout: { regex: "\"status\":\"queued\"" } }} />
-    </Step>
-    <Hidden reason="Record the second job ID, confirm the worker exited cleanly on SIGTERM, and confirm app still answers">
-      <Step name="queued-while-stopped">
-        <Run command={`lando exec app -- sh -c 'curl -s -F video=@/tmp/sample.mp4 http://localhost/upload.php > /tmp/upload2.json && php -r "file_put_contents(\\"/tmp/job2\\", json_decode(file_get_contents(\\"/tmp/upload2.json\\"), true)[\\"id\\"]);"'`} />
-        <Verify command="lando logs -s worker" expect={{ stdout: { regex: "worker stopped" } }} />
-        <Verify command={`lando info --jq '[.result.services[] | .service + ":" + .status] | sort | join(",")'`} expect={{ stdout: "app:running,worker:stopped\n" }} />
-        <Verify command="lando exec app -- curl -s -o /dev/null -w '%{http_code}' http://localhost/" expect={{ stdout: "200" }} />
-      </Step>
-    </Hidden>
-    <Hidden reason="The second job stays queued while the worker is stopped. Marking it processing, as a crash would leave it, proves the next start puts it back in the queue">
-      <Step name="still-queued">
-        <Verify command={`lando exec app -- php -r 'sleep(3); $id = trim(file_get_contents("/tmp/job2")); passthru("curl -s " . escapeshellarg("http://localhost/upload.php?id=$id"));'`} expect={{ stdout: { regex: "\"status\":\"queued\"" } }} />
-        <Run command={`lando exec app -- sh -c 'sed -i s/queued/processing/ var/jobs/$(cat /tmp/job2).json'`} />
-      </Step>
-    </Hidden>
-    <Step name="start-worker">
+      <Run command={`lando exec appserver -- sh -c 'curl -s -F video=@/tmp/sample.mp4 http://localhost/videos | php -r "echo json_decode(stream_get_contents(STDIN))->id;" > /tmp/job2'`} />
+      <Verify command={`lando exec appserver -- sh -c 'curl -s "http://localhost/videos/$(cat /tmp/job2)"'`} expect={{ stdout: { regex: "\"status\":\"queued\"" } }} />
       <Run command="lando start -s worker" />
+      <Verify command={`lando exec appserver -- sh -c 'for i in $(seq 1 90); do curl -s "http://localhost/videos/$(cat /tmp/job2)" | grep -q done && echo done && exit 0; sleep 1; done; exit 1'`} expect={{ stdout: "done\n" }} />
     </Step>
-    <Hidden reason="Wait for the restarted worker to drain the second job">
-      <Step name="wait-for-job-2">
-        <Run command={`lando exec app -- php -r '$id = trim(file_get_contents("/tmp/job2")); for ($i = 0; $i < 90; $i++) { $job = json_decode((string) @file_get_contents("var/jobs/$id.json"), true); if (in_array($job["status"] ?? "", ["done", "failed"], true)) exit(0); sleep(1); } exit(1);'`} />
-        <Verify command="lando logs -s worker" expect={{ stdout: { regex: "requeued [a-f0-9]{12}" } }} />
-      </Step>
-    </Hidden>
-    <Step name="job-2-done">
-      <Verify command={`lando exec app -- php -r '$id = trim(file_get_contents("/tmp/job2")); passthru("curl -s " . escapeshellarg("http://localhost/upload.php?id=$id"));'`} expect={{ stdout: { regex: "\"status\":\"done\"" } }} />
+    <Step name="stop-cuts-a-transcode-off">
+      <Run command="lando exec appserver -- sed -i s/scale=160:120/realtime,scale=160:120/ src/MessageHandler/TranscodeVideoHandler.php" />
+      <Run command="lando restart -s worker" />
+      <Run command="lando exec appserver -- ffmpeg -y -f lavfi -i testsrc=duration=300:size=320x240:rate=15 -pix_fmt yuv420p /tmp/long.mp4" />
+      <Run command={`lando exec appserver -- sh -c 'curl -s -F video=@/tmp/long.mp4 http://localhost/videos | php -r "echo json_decode(stream_get_contents(STDIN))->id;" > /tmp/job-long'`} />
+      <Run command={`lando exec worker -- sh -c 'for i in $(seq 1 300); do for c in /proc/[0-9]*/comm; do [ "$(cat $c 2>/dev/null)" = ffmpeg ] && exit 0; done; sleep 0.1; done; exit 1'`} />
+      <Verify command="lando stop -s worker --format=json" expect={{ stdout: { regex: "\"service\":\"worker\"[^}]*\"exitCode\":0" } }} />
+      <Verify command={`lando exec appserver -- sh -c 'curl -s "http://localhost/videos/$(cat /tmp/job-long)"'`} expect={{ stdout: { regex: "\"status\":\"queued\"" } }} />
     </Step>
-    <Hidden reason="A playlist upload fails instead of letting FFmpeg follow it to another file">
-      <Step name="reject-playlist">
-        <Run command={`lando exec app -- sh -c 'printf "#EXTM3U\\n#EXT-X-TARGETDURATION:1\\n#EXTINF:1,\\n/app/public/index.php\\n#EXT-X-ENDLIST\\n" > /tmp/list.m3u8 && curl -s -F video=@/tmp/list.m3u8 http://localhost/upload.php | php -r "echo json_decode(stream_get_contents(STDIN))->id;" > /tmp/job-playlist'`} />
-        <Verify command={`lando exec app -- sh -c 'for i in $(seq 1 60); do curl -s "http://localhost/upload.php?id=$(cat /tmp/job-playlist)" | grep -q failed && echo failed && exit 0; sleep 1; done; exit 1'`} expect={{ stdout: "failed\n" }} />
-        <Verify command="lando logs -s worker" expect={{ stdout: { regex: "Format not on whitelist" } }} />
-      </Step>
-    </Hidden>
-    <Hidden reason="A 15s transcode finishes inside the 30s grace period, while a 90s transcode cut off by the stop goes back to the queue. The realtime filter makes FFmpeg take as long as the clip">
-      <Step name="stop-during-transcode">
-        <Run command="lando exec app -- sed -i s/scale=160:120/realtime,scale=160:120/ worker.php" />
-        <Run command="lando restart -s worker" />
-        <Run command="lando exec app -- ffmpeg -y -f lavfi -i testsrc=duration=15:size=320x240:rate=15 -pix_fmt yuv420p /tmp/short.mp4" />
-        <Run command={`lando exec app -- sh -c 'curl -s -F video=@/tmp/short.mp4 http://localhost/upload.php | php -r "echo json_decode(stream_get_contents(STDIN))->id;" > /tmp/job3'`} />
-        <Run command={`lando exec worker -- sh -c 'for i in $(seq 1 300); do for c in /proc/[0-9]*/comm; do [ "$(cat $c 2>/dev/null)" = ffmpeg ] && exit 0; done; sleep 0.1; done; exit 1'`} />
-        <Verify command="lando stop -s worker --format=json" expect={{ stdout: { regex: "\"service\":\"worker\"[^}]*\"exitCode\":0" } }} />
-        <Verify command={`lando exec app -- sh -c 'curl -s "http://localhost/upload.php?id=$(cat /tmp/job3)"'`} expect={{ stdout: { regex: "\"status\":\"done\"" } }} />
-        <Verify command="lando logs -s worker" expect={{ stdout: { regex: "stopping after the current job[^\\n]*\\n[^\\n]*[a-f0-9]{12} done[^\\n]*\\n[^\\n]*worker stopped" } }} />
-      </Step>
-      <Step name="stop-cuts-transcode-off">
-        <Run command="lando start -s worker" />
-        <Run command="lando exec app -- ffmpeg -y -f lavfi -i testsrc=duration=90:size=320x240:rate=15 -pix_fmt yuv420p /tmp/long.mp4" />
-        <Run command={`lando exec app -- sh -c 'curl -s -F video=@/tmp/long.mp4 http://localhost/upload.php | php -r "echo json_decode(stream_get_contents(STDIN))->id;" > /tmp/job4'`} />
-        <Run command={`lando exec worker -- sh -c 'for i in $(seq 1 300); do for c in /proc/[0-9]*/comm; do [ "$(cat $c 2>/dev/null)" = ffmpeg ] && exit 0; done; sleep 0.1; done; exit 1'`} />
-        <Verify command="lando stop -s worker --format=json" expect={{ stdout: { regex: "\"service\":\"worker\"[^}]*\"exitCode\":0" } }} />
-        <Verify command={`lando exec app -- sh -c 'curl -s "http://localhost/upload.php?id=$(cat /tmp/job4)"'`} expect={{ stdout: { regex: "\"status\":\"queued\"" } }} />
-        <Verify command="lando logs -s worker" expect={{ stdout: { regex: "[a-f0-9]{12} queued[^\\n]*\\n[^\\n]*worker stopped" } }} />
-        <Run command="lando exec app -- sed -i s/realtime,scale=160:120/scale=160:120/ worker.php" />
-        <Run command="lando start -s worker" />
-        <Run command={`lando exec app -- sh -c 'for i in $(seq 1 60); do curl -s "http://localhost/upload.php?id=$(cat /tmp/job4)" | grep -q done && exit 0; sleep 1; done; exit 1'`} />
-      </Step>
-    </Hidden>
+    <Step name="crash-runs-the-job-again">
+      <Run command="lando start -s worker" />
+      <Run command={`lando exec worker -- sh -c 'for i in $(seq 1 300); do for c in /proc/[0-9]*/comm; do [ "$(cat $c 2>/dev/null)" = ffmpeg ] && exit 0; done; sleep 0.1; done; exit 1'`} />
+      <Run command="lando exec appserver -- sed -i s/realtime,scale=160:120/scale=160:120/ src/MessageHandler/TranscodeVideoHandler.php" />
+      <Run command={`lando exec worker -- sh -c '(sleep 1; for p in /proc/[0-9]*; do case "$(cat $p/comm)" in php|ffmpeg) kill -9 $(basename $p);; esac; done) >/dev/null 2>&1 &'`} />
+      <Verify command={`lando exec appserver -- sh -c 'for i in $(seq 1 150); do curl -s "http://localhost/videos/$(cat /tmp/job-long)" | grep -q done && echo done && exit 0; sleep 1; done; exit 1'`} expect={{ stdout: "done\n" }} />
+    </Step>
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y" />
@@ -429,9 +444,7 @@ lando destroy -y
 
 ## Next
 
-For examples that use a queue service instead of JSON job files, see [Symfony Messenger](../recipes/symfony-messenger.mdx), [Laravel Horizon](../recipes/laravel-horizon.mdx), or [BullMQ](./node-bullmq-worker.mdx).
-
+- [Run Symfony Messenger workers](../recipes/symfony-messenger.mdx)
 - [Change upload size limits](./php-upload-limits.mdx)
 - [Run a worker with your web service's build](./derived-services.mdx)
-- [Customize PHP](./php-customization.mdx)
 - [Stop a service cleanly](./stop-cleanly.mdx)

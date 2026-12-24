@@ -1715,7 +1715,7 @@
     },
     {
       "fixture": "docs/guides/php-ffmpeg-worker/fixtures/ffmpeg-demo",
-      "digest": "bd5aee926b99fe7c902bc589597394d2936128b13b02aad95250ebc2f3def003"
+      "digest": "fc1539b5c541394d40ab992a92ce6dd3d4ad29693af4c2142aac12eb16c2236e"
     },
     {
       "fixture": "docs/guides/php-security-updates/fixtures/php-patch-demo",
@@ -2212,7 +2212,7 @@
     },
     {
       "fixture": "docs/guides/symfony-messenger/fixtures/symfony-messenger",
-      "digest": "bd1901610a4b702c06d44dfaa4eae00669bf9844b1c5859e61707ccac68f03b6"
+      "digest": "9ed855e609a893cf089ccf4697fa2651151ef6a5a82c5b25be08ede0db0f7536"
     },
     {
       "fixture": "docs/guides/task-events/fixtures/bracket-starts-target",

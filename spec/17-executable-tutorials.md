@@ -173,7 +173,7 @@ Generated tests MUST preserve source path, line range, scenario, variant, step, 
 - Every scenario contains an action or assertion.
 - Every case file sits beside an MDX guide, and no case scenario id collides with a scenario id in that guide.
 - Every CLI command has exactly one POSIX shell-word reading, and no `e2e` scenario verifies an event (§19.3).
-- Every app install shown in a prose shell fence runs in some `e2e` scenario, and every container command shown there (`exec`, `ssh`, `logs`, and Landofile tooling) runs with the same argv in an `e2e` scenario on the same page, unless a reasoned waiver comment sits directly above the fence. A committed baseline MAY list existing container-command gaps; it only shrinks, and the guide drift gate rejects new entries.
+- Every app install shown in a prose shell fence runs in some `e2e` scenario, and every container command shown there (`exec`, `ssh`, `logs`, and Landofile tooling) runs with the same argv in an `e2e` scenario on the same page, unless a reasoned waiver comment sits directly above the fence. A command with a placeholder argument, such as `<id>` or a bare `...`, can't run as written and needs no matching argv. A committed baseline MAY list existing container-command gaps; it only shrinks, and the guide drift gate rejects new entries.
 - Markdown remains the dominant reader surface.
 - Event assertions reference the canonical event registry.
 - Tabs do not nest and every tab or per-cell override resolves to a declared axis value.

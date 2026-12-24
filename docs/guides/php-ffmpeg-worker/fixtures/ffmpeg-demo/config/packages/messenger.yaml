@@ -1,0 +1,13 @@
+framework:
+    messenger:
+        failure_transport: failed
+
+        transports:
+            async:
+                dsn: '%env(MESSENGER_TRANSPORT_DSN)%'
+                options:
+                    redeliver_timeout: 60
+            failed: 'doctrine://default?queue_name=failed'
+
+        routing:
+            App\Message\TranscodeVideo: async
