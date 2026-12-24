@@ -1502,6 +1502,10 @@
       "digest": "62ff771d15c0db34a8f65f731e0a451aac78f1e522b61e2a08841ca442c9672f"
     },
     {
+      "fixture": "docs/guides/node-storybook/fixtures/nextjs-storybook",
+      "digest": "b6187160f21db18177327abdc8cf1adea7400bf15a3b4419d7d51a3c2ae33050"
+    },
+    {
       "fixture": "docs/guides/node-tanstack-start/fixtures/tanstack-start-demo",
       "digest": "d26cbe9eb458e9cb920ede75785c52fdefb3e8eee8ad743b196ba4e28dbec461"
     },
