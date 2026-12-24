@@ -269,7 +269,7 @@ test.each([
 test("attributes invalid lando ranges to their authored layer field", async () => {
   await writeFile(join(root, ".lando.yml"), "name: aggregate\n");
   const file = join(root, ".lando.local.yml");
-  await writeFile(file, "provider: 3-range\n");
+  await writeFile(file, "lando: invalid-range\n");
   expect(await failure()).toMatchObject({
     _tag: "LandofileParseError",
     sourceFile: file,
@@ -278,7 +278,7 @@ test("attributes invalid lando ranges to their authored layer field", async () =
   });
   const snapshot = await Effect.runPromise(lintLandofileSnapshot({ cwd: root }, inputs()));
   expect(snapshot.result.violations.filter((issue) => issue.rule === "landofile.load")).toMatchObject([
-    { path: ["provider"], source: { file, layer: "local", path: ["provider"] } },
+    { path: ["lando"], source: { file, layer: "local", path: ["lando"] } },
   ]);
 });
 
