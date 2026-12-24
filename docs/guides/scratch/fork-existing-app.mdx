@@ -106,6 +106,14 @@ lando scratch --fork --detach
 
 Forks use that approval in every isolation mode, so Lando doesn't ask again. The approval covers what you reviewed. If the copy asks for something else, or a link now leads to another folder, Lando asks about it. Without a terminal to ask in, the start fails with `HostApprovalRequiredError` and lists each item.
 
+To approve one fork without approving the app, pass `--trust-project`:
+
+```sh
+lando scratch --fork --detach --trust-project
+```
+
+Lando still saves the approval of a TypeScript Landofile for the app, because it has to run that file to read your configuration.
+
 ## Leave the same paths out of every fork
 
 Create `.lando/fork-ignore` in the app root, next to your Landofile, and list one pattern per line:
