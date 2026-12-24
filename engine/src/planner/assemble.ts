@@ -478,6 +478,7 @@ function* assemblePlan(
     metadata,
     selectFileSyncEngine,
     ordinaryFileSyncReason: fileSyncOrdinaryReason({
+      scratch: input.kind === "scratch",
       capabilities: providerCapabilities,
       defaultEngine: globalConfig?.defaultFileSyncEngine,
     }),

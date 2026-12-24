@@ -26,12 +26,16 @@ export interface FileSyncPolicyInput {
   readonly defaultEngine?: string | undefined;
 }
 
-export const fileSyncOrdinaryReason = (input: FileSyncPolicyInput): FileSyncPolicyReason =>
+export const fileSyncOrdinaryReason = (
+  input: FileSyncPolicyInput & { readonly scratch: boolean },
+): FileSyncPolicyReason =>
   input.defaultEngine === "passthrough"
     ? "global-passthrough"
     : input.capabilities.bindMountPerformance !== "slow"
       ? "native-provider"
-      : "no-compatible-engine";
+      : input.scratch
+        ? "scratch-app"
+        : "no-compatible-engine";
 
 export const serviceFileSyncPolicy = (input: {
   readonly mounted: boolean;
