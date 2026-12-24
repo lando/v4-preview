@@ -47,7 +47,7 @@ describe("PHP ini size warnings", () => {
       ini: { memory_limit: 0 },
       at: ["memory_limit"],
     },
-    { name: "only the post limit authored", ini: { post_max_size: "1G" }, at: ["post_max_size"] },
+    { name: "only the post limit authored", ini: { post_max_size: "2G" }, at: ["post_max_size"] },
   ])("point at the authored key when a full-size request exceeds memory: $name", async ({ ini, at }) => {
     expect(await findings({ ini })).toEqual(at.map((key) => [`ini.${key}`, POST]));
   });
