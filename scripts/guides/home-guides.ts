@@ -905,6 +905,22 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["sdk/src/test/plan-fixtures.ts"],
   },
   {
+    feature: "secret-files",
+    guide: "docs/guides/config/secret-stores.mdx",
+    sources: [
+      "container-runtime/src/app-secret-files.ts",
+      "container-runtime/src/secret-file-targets.ts",
+      "container-runtime/src/secret-files.ts",
+      "engine/src/planner/authored-secret-files.ts",
+      "engine/src/planner/secret-file-capabilities.ts",
+      "engine/src/project-approval/reviewed-secret-files.ts",
+      "engine/src/services/secret-file-content.ts",
+      "redaction/src/delivered-secrets.ts",
+      "sdk/src/schema/secret-files.ts",
+      "sdk/src/test/provider-secret-files.ts",
+    ],
+  },
+  {
     feature: "secret-literal-lint",
     guide: "docs/guides/config/secret-stores.mdx",
     sources: ["landofile/src/lint-secret-literals.ts"],
