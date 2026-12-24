@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { BoundText, SecretFileSource } from "@lando/sdk/schema";
+import { sha256Hex } from "@lando/sdk/digest";
+import { type BoundText, SECRET_FILE_MAX_BYTES, type SecretFileSource } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { alignBoundText, secretFileRedaction } from "../src/delivered-secrets.ts";
 import { makeRedactionService } from "../src/service.ts";
@@ -138,12 +139,33 @@ describe("secret file output", () => {
     );
   });
 
-  test("registers at most 16 KiB of a file", () => {
-    const line = "x".repeat(1023);
-    const content = new TextEncoder().encode(Array.from({ length: 64 }, (_, i) => `${line}${i}`).join("\n"));
-    const { substring, wholeToken } = secretFileRedaction(file, content);
-    expect([...substring, ...wholeToken].join("").length).toBeLessThanOrEqual(16 * 1024);
-    expect(substring.length).toBeGreaterThan(0);
+  const lines = (count: number, width: number) =>
+    Array.from({ length: count }, (_, index) => `${index}-${"x".repeat(width)}`.slice(0, width - 1));
+  /** Text without a repeating pattern, as a key has. */
+  const keyText = (length: number) =>
+    Array.from({ length: Math.ceil(length / 64) }, (_, index) => sha256Hex(`${index}`))
+      .join("")
+      .slice(0, length);
+  const store: SecretFileSource = { kind: "value", value: { _tag: "SecretRef", reference: "KEY" } };
+
+  test.each([
+    ["one line", file, keyText(SECRET_FILE_MAX_BYTES)],
+    ["one line from a store", store, keyText(SECRET_FILE_MAX_BYTES)],
+    ["1,024 lines", file, lines(SECRET_FILE_MAX_BYTES / 64, 64).join("\n")],
+    ["4,096 lines", file, lines(SECRET_FILE_MAX_BYTES / 16, 16).join("\n")],
+    ["a long line before short ones", file, [keyText(40_000), ...lines(300, 64)].join("\n")],
+  ])("masks all of the largest file Lando delivers: %s", async (_label, source, content) => {
+    expect(new TextEncoder().encode(content).byteLength).toBeLessThanOrEqual(SECRET_FILE_MAX_BYTES);
+    const output = await printed(source, content, content);
+    expect(new Set(output.split("\n"))).toEqual(new Set(["[redacted]"]));
+  });
+
+  test("registers a repeated line once", () => {
+    const content = new TextEncoder().encode("a-line-long-enough\nshort-8c\n".repeat(50));
+    expect(secretFileRedaction(file, content)).toEqual({
+      substring: ["a-line-long-enough"],
+      wholeToken: ["short-8c"],
+    });
   });
 
   test("registers nothing for bytes that are not text", () => {

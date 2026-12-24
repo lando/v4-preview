@@ -6,8 +6,6 @@ export interface SecretFileRedaction {
   readonly wholeToken: readonly string[];
 }
 
-/** The literal matcher allocates per byte of each value, so one file registers at most this much text. */
-const FILE_TEXT_LIMIT = 16 * 1024;
 const SUBSTRING_MIN = 16;
 const TOKEN_MIN = 8;
 const PEM_BOUNDARY = /^-----(?:BEGIN|END) .+-----$/u;
@@ -106,33 +104,27 @@ const decodeText = (content: Uint8Array): string | undefined => {
   }
 };
 
+/** Registers every line, however large the file is: a delivered file is at most `SECRET_FILE_MAX_BYTES`. */
 const fileText = (raw: string): SecretFileRedaction => {
   const text = raw.trim();
   if (!/[\r\n]/u.test(text)) {
-    const value = text.slice(0, FILE_TEXT_LIMIT);
-    return value.length >= SUBSTRING_MIN
-      ? { substring: [value], wholeToken: [] }
-      : { substring: [], wholeToken: value === "" ? [] : [value] };
+    return text.length >= SUBSTRING_MIN
+      ? { substring: [text], wholeToken: [] }
+      : { substring: [], wholeToken: text === "" ? [] : [text] };
   }
-  const substring: string[] = [];
-  const wholeToken: string[] = [];
-  let budget = FILE_TEXT_LIMIT;
-  for (const line of text.split(/\r\n|\r|\n/u)) {
-    const value = line.trim();
-    if (value.length < TOKEN_MIN || PEM_BOUNDARY.test(value)) continue;
-    if (value.length > budget) break;
-    budget -= value.length;
-    (value.length >= SUBSTRING_MIN ? substring : wholeToken).push(value);
-  }
-  return { substring, wholeToken };
+  const lines = [...new Set(text.split(/\r\n|\r|\n/u).map((line) => line.trim()))].filter(
+    (line) => line.length >= TOKEN_MIN && !PEM_BOUNDARY.test(line),
+  );
+  return {
+    substring: lines.filter((line) => line.length >= SUBSTRING_MIN),
+    wholeToken: lines.filter((line) => line.length < SUBSTRING_MIN),
+  };
 };
 
-/** A store secret masks everywhere it appears, as it does in the environment; a long one masks per line. */
+/** A store secret masks everywhere it appears, as in the environment; one with several lines masks per line. */
 const referenceText = (raw: string): SecretFileRedaction => {
   const text = raw.trim();
-  return /[\r\n]/u.test(text)
-    ? fileText(text)
-    : { substring: text === "" ? [] : [text.slice(0, FILE_TEXT_LIMIT)], wholeToken: [] };
+  return /[\r\n]/u.test(text) ? fileText(text) : { substring: text === "" ? [] : [text], wholeToken: [] };
 };
 
 const combined = (values: readonly SecretFileRedaction[]): SecretFileRedaction => ({
