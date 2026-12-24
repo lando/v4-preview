@@ -49,16 +49,26 @@ const SECRET_REFERENCE_SOURCE = `(?:\\$\\$\\{secret:${SECRET_REFERENCE_BODY_SOUR
 
 const COMPLETE_REFERENCE_SOURCE = `(?:${ENV_REFERENCE_SOURCE}|${SECRET_REFERENCE_SOURCE})`;
 
+/**
+ * Landofile expressions that only read a path, such as
+ * `{{ services.database.creds.password }}`. A literal, index, call, filter, or
+ * operator could carry the secret itself, so none of them match. Only the
+ * double-quoted form is read: YAML needs the quotes, and Lando writes them.
+ */
+const EXPRESSION_PATH_SOURCE = `${ENV_PLACEHOLDER_IDENT_SOURCE}(?:\\.${ENV_PLACEHOLDER_IDENT_SOURCE})+`;
+const EXPRESSION_REFERENCES_SOURCE = `(?:\\{\\{-? *${EXPRESSION_PATH_SOURCE} *-?\\}\\})+`;
+
 const COMPLETE_ENV_REFERENCE = new RegExp(
-  String.raw`^(?:${COMPLETE_REFERENCE_SOURCE}|(\\*)"${COMPLETE_REFERENCE_SOURCE}\1")$`,
+  String.raw`^(?:${COMPLETE_REFERENCE_SOURCE}|(\\*)"(?:${COMPLETE_REFERENCE_SOURCE}|${EXPRESSION_REFERENCES_SOURCE})\1")$`,
   "u",
 );
 
 /**
  * True when `value` is exactly one complete reference: an environment-variable
  * reference or a `${secret:...}` reference, bare, double-quoted, or
- * double-quoted with an equal backslash run on both sides. Both stay readable
- * for the same reason: they name a credential, they never carry its bytes.
+ * double-quoted with an equal backslash run on both sides, or double-quoted
+ * expressions that only read paths. All stay readable for the same reason: they
+ * name a credential, they never carry its bytes.
  */
 export const isCompleteEnvReference = (value: string): boolean => COMPLETE_ENV_REFERENCE.test(value);
 

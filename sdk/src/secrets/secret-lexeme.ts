@@ -4,7 +4,7 @@
  * The scanner replaces the regex secret grammars, so every value shape the
  * grammars accepted lives here as an explicit reader: a quoted value in each
  * accepted quoting (plain double quote with backslash escapes, an escaped
- * opener that closes at the next quote, single quote), a quoted shell word with
+ * opener read as its decoded text, single quote with doubled quotes), a quoted shell word with
  * its non-stop suffix, an unquoted value with complete environment/secret
  * reference forms and `[redacted]` sentinels as opaque units, and a YAML plain
  * scalar. Each reader returns the end offset it consumed and says whether a
@@ -16,6 +16,7 @@
  */
 
 import { REDACTED as SENTINEL } from "./redactor.ts";
+import { isSignedQueryName } from "./secret-names.ts";
 
 export { SENTINEL };
 
@@ -31,6 +32,8 @@ const COMMA = 44;
 const SEMICOLON = 59;
 const CLOSE_PAREN = 41;
 const BACKTICK = 96;
+const COLON = 58;
+const EQUALS = 61;
 const SPACE = 32;
 const TAB = 9;
 
@@ -114,10 +117,26 @@ export interface EnclosingQuote {
   readonly run: number;
 }
 
-/** A quoted value read: closed, open (its closer never arrives), or not a quote. */
-type QuoteRead = ClosedValue | { readonly open: true } | undefined;
+/** A quoted value whose closer never arrives. */
+export interface OpenValue {
+  readonly open: true;
+  /** A more deeply escaped quote sits in the value, so its opener can't be another string's closer. */
+  readonly holdsQuote?: true;
+}
+
+/** A quoted value read: closed, open, or not a quote. */
+type QuoteRead = ClosedValue | OpenValue | undefined;
 
 export const isQuoteCode = (code: number): boolean => code === QUOTE_DOUBLE || code === QUOTE_SINGLE;
+
+/**
+ * True when a quote belongs to an encoded value instead of closing it. Each
+ * encoding turns `n` backslashes before a quote into `2n + 1`, so one backslash
+ * of the value itself costs `openerRun + 1` here. An odd count of those escapes
+ * the quote; an even count is a value that ends in backslashes.
+ */
+export const isEncodedInnerQuote = (openerRun: number, run: number): boolean =>
+  openerRun % 2 === 1 && (run - openerRun) % (2 * (openerRun + 1)) === openerRun + 1;
 
 /** True when `at` starts an even backslash run right before `"` inside a plain `"` string. */
 const isEvenBackslashCloser = (
@@ -135,14 +154,78 @@ const isEvenBackslashCloser = (
   backslashes % 2 === 0 &&
   text.charCodeAt(at + backslashes) === QUOTE_DOUBLE;
 
+const isKeySeparator = (code: number): boolean => code === EQUALS || code === COLON;
+
+/** `=` or `:` right before a quote, so that quote opens another value. */
+const opensAnotherValue = (text: string, quoteAt: number): boolean => {
+  let before = quoteAt - 1;
+  while (text.charCodeAt(before) === BACKSLASH) before -= 1;
+  while (isBlank(text.charCodeAt(before))) before -= 1;
+  return isKeySeparator(text.charCodeAt(before));
+};
+
+/**
+ * True when the rest of a shell word from `at` ends in another secret's `KEY=`,
+ * `key:`, or `Bearer`, as in encoded text where a line break is only `\n`. The
+ * word would hide that introducer and leave its secret readable, so a value may
+ * not reach past its first closing candidate to such a word.
+ */
+export const runsIntoSecret = (text: string, at: number, isStop: StopCode): boolean => {
+  const end = plainValueEnd(text, at, isStop);
+  let last = end;
+  // In `KEY=\\\"x`, deeper encoding leaves part of the next opener's escape on the word.
+  while (last > at && text.charCodeAt(last - 1) === BACKSLASH) last -= 1;
+  if (last === at) return false;
+  const isGlued = isKeySeparator(text.charCodeAt(last - 1));
+  let separator = isGlued ? last - 1 : end;
+  while (isBlank(text.charCodeAt(separator))) separator += 1;
+  if (!isKeySeparator(text.charCodeAt(separator)))
+    return text.slice(Math.max(at, last - 6), last).toLowerCase() === "bearer";
+  const nameEnd = isGlued ? separator : last;
+  let nameStart = nameEnd;
+  while (nameStart > at && isNameCode(text.charCodeAt(nameStart - 1))) nameStart -= 1;
+  return isSignedQueryName(text.slice(nameStart, nameEnd));
+};
+
+/**
+ * End of a plain single-quoted value whose first closing candidate is `first`.
+ * `''` is either an apostrophe in the value or its closer beside the closer of
+ * the message around it (`'password='x'' failed`), and the text alone cannot
+ * always tell. So `''` extends the value only when it then closes on the same
+ * line without reaching another value; otherwise the candidate closes it.
+ */
+export const singleQuotedEnd = (text: string, first: number, isStop?: StopCode): number => {
+  let closer = first;
+  while (text.charCodeAt(closer + 1) === QUOTE_SINGLE) {
+    let next = closer + 2;
+    for (; text.charCodeAt(next) !== QUOTE_SINGLE; next += 1) {
+      const code = text.charCodeAt(next);
+      if (Number.isNaN(code) || code === 10) return closer + 1;
+      if (code === QUOTE_DOUBLE && opensAnotherValue(text, next)) return closer + 1;
+    }
+    const after = text.charCodeAt(next + 1);
+    // `in '/etc/app'` opens other text: a blank before the quote and none after it.
+    const opensText = isBlank(text.charCodeAt(next - 1)) && !Number.isNaN(after) && !isMemberStop(after);
+    if (opensText || isWordCode(after) || opensAnotherValue(text, next)) return closer + 1;
+    closer = next;
+  }
+  return closer > first && isStop && runsIntoSecret(text, closer + 1, isStop) ? first + 1 : closer + 1;
+};
+
 /**
  * Read one quoted value at `at`, allowing a backslash run as an escaped opener.
- * A plain double-quoted value honors backslash escapes; an escaped opener and
- * every single-quoted value close at the next quote of their kind. Inside a
+ * Plain double quotes honor backslash escapes; plain single quotes honor doubled
+ * quotes. Encoded double quotes skip deeper escapes. Inside a
  * plain double-quoted string, an escaped opener (`\"`) stops before an
- * unescaped closing `"` so the enclosing JSON string stays parseable.
+ * unescaped closing `"` so the enclosing JSON string stays parseable. `isStop`
+ * is the suffix rule when the value is part of a shell word.
  */
-export const readQuoted = (text: string, at: number, enclosingQuote?: EnclosingQuote): QuoteRead => {
+export const readQuoted = (
+  text: string,
+  at: number,
+  enclosingQuote?: EnclosingQuote,
+  isStop?: StopCode,
+): QuoteRead => {
   const backslashes = countBackslashes(text, at);
   const quoteAt = at + backslashes;
   const quote = text.charCodeAt(quoteAt);
@@ -160,23 +243,32 @@ export const readQuoted = (text: string, at: number, enclosingQuote?: EnclosingQ
     }
     return { open: true };
   }
-  if (
-    quote === QUOTE_DOUBLE &&
-    backslashes % 2 === 1 &&
-    enclosingQuote !== undefined &&
-    enclosingQuote.quote === QUOTE_DOUBLE &&
-    enclosingQuote.run === 0
-  ) {
+  if (quote === QUOTE_SINGLE && backslashes === 0) {
+    const first = text.indexOf("'", contentStart);
+    if (first === -1) return { open: true };
+    // An earlier pass already masked this value, so nothing after it belongs to it.
+    const masked = first - contentStart === SENTINEL.length && text.startsWith(SENTINEL, contentStart);
+    return { end: masked ? first + 1 : singleQuotedEnd(text, first, isStop) };
+  }
+  if (quote === QUOTE_DOUBLE && backslashes % 2 === 1) {
+    let innerQuote = -1;
     for (let index = contentStart; index < text.length; index += 1) {
       if (text.charCodeAt(index) !== QUOTE_DOUBLE) continue;
       let preceding = 0;
       while (index - preceding > contentStart && text.charCodeAt(index - 1 - preceding) === BACKSLASH)
         preceding += 1;
+      if (isEncodedInnerQuote(backslashes, preceding)) {
+        if (innerQuote === -1) innerQuote = index;
+        continue;
+      }
       // An escaped quote (`\"`) closes the embedded value; an unescaped `"`
       // closes the enclosing string, so stop before it to preserve JSON syntax.
-      return preceding % 2 === 1 ? { end: index + 1 } : { end: index };
+      const enclosingClose =
+        preceding % 2 === 0 && enclosingQuote?.quote === QUOTE_DOUBLE && enclosingQuote.run === 0;
+      const end = enclosingClose ? index : index + 1;
+      return { end: innerQuote !== -1 && isStop && runsIntoSecret(text, end, isStop) ? innerQuote + 1 : end };
     }
-    return { open: true };
+    return innerQuote === -1 ? { open: true } : { open: true, holdsQuote: true };
   }
   const closer = text.indexOf(quote === QUOTE_DOUBLE ? '"' : "'", contentStart);
   return closer === -1 ? { open: true } : { end: closer + 1 };
@@ -231,7 +323,7 @@ export const readQuotedWord = (
   isStop: StopCode,
   enclosingQuote?: EnclosingQuote,
 ): QuoteRead => {
-  const quoted = readQuoted(text, at, enclosingQuote);
+  const quoted = readQuoted(text, at, enclosingQuote, isStop);
   if (quoted === undefined || "open" in quoted) return quoted;
   // A masked value inside the suffix is one opaque unit, exactly as in the
   // unquoted reader, so `password="a"left[redacted]right` stays one shell word.
