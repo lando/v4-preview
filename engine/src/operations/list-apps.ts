@@ -277,16 +277,6 @@ const listAppsInternal = Effect.fnUntraced(function* <E, R>(
         });
       }
 
-      const unobservedWarnings = new Map<string, LandoCommandWarning>();
-      for (const { providerId, error } of inventory.unobservedHoldingsFailures) {
-        unobservedWarnings.set(String(providerId), {
-          code: "LANDO_PROVIDER_NOT_OBSERVED",
-          message: `Provider ${providerId}: ${causeMessage(error)}`,
-          remediation: "Run `lando doctor` to check the provider, then rerun `lando list`.",
-          context: { providerId: String(providerId) },
-        });
-      }
-
       const appliedStateIssues: AppsListPruneFailure[] = inventory.newerVersionIssues.map(
         ({ providerId, issue, error }) => ({
           reason: "newer-version",
@@ -318,6 +308,18 @@ const listAppsInternal = Effect.fnUntraced(function* <E, R>(
       const idleProviderIds = new Set(inventory.idleProviderIds.map(String));
       const merged = mergeAppsListEntries([...persisted, ...legacyPersisted, ...running, ...stopped]);
       const runningIdentities = new Set(running.map(appsListIdentity));
+
+      const appProviderIds = new Set(merged.map((app) => app.providerId));
+      const unobservedWarnings = new Map<string, LandoCommandWarning>();
+      for (const { providerId, error } of inventory.unobservedHoldingsFailures) {
+        if (!appProviderIds.has(String(providerId))) continue;
+        unobservedWarnings.set(String(providerId), {
+          code: "LANDO_PROVIDER_NOT_OBSERVED",
+          message: `Provider ${providerId}: ${causeMessage(error)}`,
+          remediation: "Run `lando doctor` to check the provider, then rerun `lando list`.",
+          context: { providerId: String(providerId) },
+        });
+      }
 
       const apps = yield* Effect.promise(() =>
         Promise.all(
