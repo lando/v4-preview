@@ -145,25 +145,37 @@ const WHOLE_LISTS: ReadonlySet<string> = new Set([
   "command",
   "cores",
   "entrypoint",
-  "hosts",
   "mailFrom",
   "ports",
   "routes",
 ]);
 
 /** Lando 3 joined the lists of every file. A list in a later Lando 4 file replaces the one below it. */
-const withEarlierLists = (patch: V4Wire, earlier: V4Wire | undefined): V4Wire => {
+const withEarlierLists = (
+  patch: V4Wire,
+  earlier: V4Wire | undefined,
+  /** Whether an earlier file's `hosts` is its author's. Without a MySQL database, conversion writes one. */
+  { isHostWritten }: { readonly isHostWritten: boolean },
+): V4Wire => {
+  const isDefaultHost = equal(earlier?.hosts, ["database"]) && !isHostWritten;
   const joinedLists = Object.entries(patch).flatMap(([key, value]) => {
     const held = earlier?.[key];
-    if (!Array.isArray(value) || !Array.isArray(held) || WHOLE_LISTS.has(key)) return [];
+    if (
+      !Array.isArray(value) ||
+      !Array.isArray(held) ||
+      WHOLE_LISTS.has(key) ||
+      (key === "hosts" && isDefaultHost)
+    )
+      return [];
     const added: readonly unknown[] = value;
     const stays = held.filter((entry) => {
       const { target } = mapping(entry);
       return !added.some(
-        (other) => equal(other, entry) || (target !== undefined && mapping(other).target === target),
+        (other) => !equal(other, entry) && target !== undefined && mapping(other).target === target,
       );
     });
-    return stays.length === 0 ? [] : [[key, [...stays, ...added]] as const];
+    const own = added.filter((entry) => !stays.some((other) => equal(other, entry)));
+    return stays.length === 0 ? [] : [[key, [...stays, ...own]] as const];
   });
   const [own, held] = [mapping(patch.build), mapping(earlier?.build)];
   const joined = ["artifact", "prepare", "app"].flatMap((phase) => {
@@ -608,7 +620,9 @@ export const lowerServiceViews = (
         companion ?? serviceName,
         renameServiceReferences(
           companion === undefined
-            ? withEarlierLists(patch, establishedBelow?.services.get(serviceName))
+            ? withEarlierLists(patch, establishedBelow?.services.get(serviceName), {
+                isHostWritten: [...(establishedBelow?.services.values() ?? [])].some(isMysql),
+              })
             : mergeService(services.get(companion), patch),
           renames,
         ),

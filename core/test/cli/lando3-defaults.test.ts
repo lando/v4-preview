@@ -1341,3 +1341,14 @@ test("a removed mail server says whose mail nothing catches now", async () => {
     ),
   );
 });
+
+test("phpMyAdmin's hosts from two files join, first one first", async () => {
+  for (const { services } of await bothWays(
+    "name: app\nservices: {database: {type: mysql}, pma: {type: phpmyadmin, hosts: [database]}}\n",
+    "services: {pma: {hosts: [db.example.com, database]}}\n",
+  ))
+    expect(services.pma).toMatchObject({
+      hosts: ["database", "db.example.com"],
+      creds: { password: "lando" },
+    });
+});

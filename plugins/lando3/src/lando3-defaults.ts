@@ -729,6 +729,13 @@ const reviewChoices = (
       `Gave ${name} the ${after.dbClient} client, because Lando 4 can't tell which one this app's database images need.`,
       `If the app runs database commands in ${name} and they fail, set another version in services.${name}.dbClient, or false for none.`,
     );
+  if (patch.hosts !== undefined && before.hosts !== undefined && equal(inherited.hosts, before.hosts))
+    report(
+      "needs-review",
+      "hosts",
+      `An earlier file has database under services.${name}.hosts, which conversion also writes for an app without a MySQL database. This replaces it.`,
+      `If the app's author listed it, add database to services.${name}.hosts here too.`,
+    );
   if (!isChosen("hosts")) return;
   if (after.hosts === undefined)
     report(
