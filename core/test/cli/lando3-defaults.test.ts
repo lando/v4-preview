@@ -412,6 +412,16 @@ test("PHP gets no settings, and a memory limit the app set by Lando 3's variable
   const limited = await php(", overrides: {environment: {PHP_MEMORY_LIMIT: 2G}}");
   expect(limited).not.toHaveProperty("ini");
   expect(limited.notes).toContainEqual(expect.stringContaining("PHP_MEMORY_LIMIT on web"));
+  const { diagnostics } = await convert({
+    ".lando.yml":
+      'name: app\nservices: {web: {type: "php:8.3", overrides: {environment: {PHP_MEMORY_LIMIT: 2G}}}}\n',
+  });
+  expect(diagnostics.find(({ message }) => message.includes("PHP_MEMORY_LIMIT"))?.keyPath).toEqual([
+    "services",
+    "web",
+    "overrides",
+    "environment",
+  ]);
 });
 
 const PATHS = { php: "/app/vendor/bin:/app/bin:", node: "/app/node_modules/.bin:" };

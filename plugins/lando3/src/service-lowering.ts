@@ -705,6 +705,7 @@ export const lowerServiceViews = (
           if (defaultNotes.has(said)) return;
           defaultNotes.add(said);
           const own = [
+            ["services", legacyOf(name), "overrides", about],
             ["services", legacyOf(name), about],
             ["services", legacyOf(name)],
           ].find((path) => provenance.occurrenceAt(path));

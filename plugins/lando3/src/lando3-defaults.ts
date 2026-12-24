@@ -337,7 +337,7 @@ export interface DefaultsContext {
   /** `about` is the setting of the service the note is for, when the app sets it. */
   readonly report: (
     kind: "generated" | "needs-review",
-    about: "creds" | "ports" | "type",
+    about: "command" | "creds" | "environment" | "ports" | "type" | "volumes",
     message: string,
     remediation: string,
   ) => void;
@@ -448,14 +448,14 @@ const reviewPhpSettings = (name: string, patch: V4Wire, { effective, report }: D
     if (mapping(patch.environment).PHP_MEMORY_LIMIT !== undefined)
       report(
         "needs-review",
-        "creds",
+        "environment",
         `Lando 3's PHP settings read PHP_MEMORY_LIMIT on ${name}. Lando 4's don't, and its limit is 1G.`,
         `If the app needs another limit, set memory_limit under services.${name}.ini, or in a PHP settings file.`,
       );
   } else if (effective.services.get(name)?.ini !== undefined)
     report(
       "needs-review",
-      "creds",
+      "volumes",
       `An earlier file sets PHP settings under services.${name}.ini, which win over this app's own PHP settings file.`,
       `Remove from services.${name}.ini what the file should decide.`,
     );
@@ -506,7 +506,7 @@ const reviewNodeCommands = (
   if (command !== undefined && appMount !== false && !commands.some((text) => INSTALLS_PACKAGES.test(text)))
     ctx.report(
       "needs-review",
-      "creds",
+      "command",
       `Lando 4 keeps ${name}'s node_modules in its own volume, which starts empty, not in the project folder.`,
       `If the app has packages, install them before ${name} starts, for example with npm ci under services.${name}.build.prepare.`,
     );
@@ -517,14 +517,14 @@ const reviewNodeCommands = (
   )
     ctx.report(
       "needs-review",
-      "creds",
+      "command",
       `${name} runs yarn, which Node.js 26 and later images don't include.`,
       `Name the Yarn version as packageManager in package.json, or add yarn to services.${name}.globals.`,
     );
   if (commands.some((text) => text.includes("/var/www")))
     ctx.report(
       "needs-review",
-      "creds",
+      "command",
       `Lando 3 kept ${name}'s files in /var/www across rebuilds. Lando 4 doesn't.`,
       `Use a folder under /app, or a volume mounted at /var/www in services.${name}.volumes.`,
     );
