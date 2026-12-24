@@ -4,6 +4,7 @@ import { withScenarioContext } from "@lando/core/testing";
 import { makePluginCapabilityIndex } from "@lando/engine/plugins/module-set";
 import * as lando3 from "@lando/lando3";
 import { parseLandofile } from "@lando/landofile/parser";
+import { evaluateTemplateEither, parseLandofileValueEither } from "@lando/sdk/expressions";
 import { decodeLandofileSourceValue, isPlainRecord, mergeLandofiles } from "@lando/sdk/landofile";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
 import { mergeRecipeLayers } from "@lando/sdk/recipes";
@@ -1676,6 +1677,23 @@ test.each([
   const app = loadedSettings(outputs[0]?.fragment);
   expect(app).toHaveProperty("recipe.options.database", option);
   expect(app).toHaveProperty("services.database.type", database);
+});
+
+test("a converted Symfony app connects to MySQL as MySQL", async () => {
+  const { outputs } = await convertRecipe("symfony");
+  const app = Object(loadedSettings(outputs[0]?.fragment));
+  const url = Result.getOrThrow(
+    parseLandofileValueEither(app.services.appserver.environment.DATABASE_URL, { filePath: ".lando.yml" }),
+  );
+  const creds = { user: "u", password: "p", database: "d" };
+  expect(
+    Result.getOrThrow(
+      evaluateTemplateEither(url, {
+        recipe: app.recipe.options,
+        services: { database: { creds, port: 3306 } },
+      }),
+    ),
+  ).toBe("mysql://u:p@database:3306/d?serverVersion=8.0.0&charset=utf8mb4");
 });
 
 test("a database version Lando 4 does not have is refused", async () => {
