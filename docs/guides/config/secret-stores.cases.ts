@@ -23,6 +23,10 @@ const SECOND = {
 } as const;
 const CERTIFICATE = "first line of a file canary\nsecond line of a file canary\n";
 
+const REPORT = `for file in /run/secrets/api_key /etc/app/dsn /run/secrets/tls/cert.pem /run/secrets/token; do
+  echo "$(stat -c '%a %u:%g' "$file") $(sha256sum < "$file" | cut -d' ' -f1) $file"
+done`;
+
 const landofile = `name: ${APP}
 runtime: 4
 primary: web
@@ -56,6 +60,10 @@ services:
   sealed:
     <<: *web
     read_only: true
+    schedule:
+      - name: report
+        every: "@yearly"
+        run: ${JSON.stringify(REPORT)}
 `;
 
 const Container = Schema.fromJsonString(
@@ -80,10 +88,6 @@ const delivered = (sources: typeof FIRST | typeof SECOND) =>
     [`440 0:1000 ${sha256Hex(CERTIFICATE)}`, "/run/secrets/tls/cert.pem"],
     [`444 0:0 ${sha256Hex(sources.SECRET_FILES_LIVE_TOKEN)}`, "/run/secrets/token"],
   ].map(([facts, path]) => `${facts} ${path}`);
-
-const REPORT = `for file in /run/secrets/api_key /etc/app/dsn /run/secrets/tls/cert.pem /run/secrets/token; do
-  echo "$(stat -c '%a %u:%g' "$file") $(sha256sum < "$file" | cut -d' ' -f1) $file"
-done`;
 
 const BUILD_APP = "build-secrets-live";
 
@@ -407,6 +411,9 @@ export const cases: readonly GuideCase[] = [
           { target: "/run/secrets/tls/cert.pem", name: "cert", source: "file" },
           { target: "/run/secrets/token", name: "token", source: "environment" },
         ]);
+
+        const job = yield* withoutSources("lando schedule:run report");
+        expect(job.split("\n")).toEqual(expect.arrayContaining(delivered(FIRST)));
 
         yield* withoutSources("lando stop --format=json");
         yield* withSecond("lando start --format=json");

@@ -2105,7 +2105,7 @@
     },
     {
       "fixture": "docs/guides/secret-stores/fixtures/secret-stores-private-packages",
-      "digest": "144e1fed85d1e0a1c9adfa0090f9db37e8b35786e32d56d0ba7619027ea5f2ec"
+      "digest": "79ffbbd782c734f69613e280875f105bb93b8885ab14c0a8d4f87a49cb7c0d40"
     },
     {
       "fixture": "docs/guides/secret-stores/fixtures/secret-stores-refused-position",

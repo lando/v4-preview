@@ -33,16 +33,11 @@ services:
       - pip_conf
   appserver:
     type: "php:8.3"
+    environment:
+      COMPOSER_HOME: /run/secrets/composer
     secrets:
-      - composer_auth
+      - source: composer_auth
+        target: composer/auth.json
     build:
       app:
-        - 'COMPOSER_AUTH="$(cat /run/secrets/composer_auth)" composer install --no-interaction --no-progress'
-tooling:
-  composer:
-    service: appserver
-    cmd:
-      - sh
-      - -c
-      - COMPOSER_AUTH="$(cat /run/secrets/composer_auth)" composer "$@"
-      - composer
+        - "composer install --no-interaction --no-progress --no-dev"
