@@ -1,8 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
+import { Schema } from "effect";
 import { PHP_COMMON_EXTENSIONS, php82ServiceType } from "../src/services/php.ts";
-import { PHP_COMPOSER } from "../src/services/php-prerequisites.ts";
+import { PHP_COMPOSER_PHAR } from "../src/services/php-composer-cache.ts";
+import { PHP_COMPOSER, PHP_COMPOSER_RELEASES } from "../src/services/php-prerequisites.ts";
 import { PHP_WP_CLI } from "../src/services/php-wp-cli.ts";
 import { type BuiltServiceImage, buildServiceImage } from "./support/built-service-image.ts";
 import { runBuiltImage } from "./support/run-built-image.ts";
@@ -53,6 +55,121 @@ describe.skipIf(socket === undefined)("stock PHP prerequisites — live provider
     );
     for (const extension of PHP_COMMON_EXTENSIONS) expect(loaded.has(extension)).toBe(true);
   }, 60_000);
+
+  test.each(Object.values(PHP_COMPOSER_RELEASES))(
+    "Composer $version: a missing extension prints how to add it, and nothing else changes",
+    async ({ url, sha256 }) => {
+      if (socket === undefined || built === undefined) throw new Error("stock PHP image was not built");
+      // `web/kit` 1.0 needs mongodb; `web/plain` needs nothing. No case reads a remote repository.
+      const repositories = [
+        { "packagist.org": false },
+        {
+          type: "package",
+          package: [
+            { name: "web/kit", version: "1.0.0", type: "metapackage", require: { "ext-mongodb": "*" } },
+            { name: "web/plain", version: "1.0.0", type: "metapackage" },
+          ],
+        },
+      ];
+      const project = (fields: Record<string, unknown>) => JSON.stringify({ repositories, ...fields });
+      const kit = { "web/kit": "1.0.0" };
+      const cases = {
+        spellings: [
+          project({
+            require: { "ext-REDIS": "*", "ext-zend-opcache": "*", "ext-ast": "*", "ext-soap": "*" },
+          }),
+          "install",
+        ],
+        package: [project({ require: kit }), "install"],
+        requireAnyVersion: [project({}), "require web/kit"],
+        requireOneVersion: [project({}), "require web/kit:1.0.0"],
+        createProject: [
+          "{}",
+          `create-project web/kit made --add-repository --repository '${JSON.stringify(repositories[1])}'`,
+        ],
+        succeeds: [project({ require: { "web/plain": "*" } }), "update"],
+        polyfilled: [project({ require: kit, provide: { "ext-mongodb": "*" } }), "update"],
+        platformConfig: [
+          project({ require: kit, config: { platform: { "ext-mongodb": "2.0.0" } } }),
+          "update",
+        ],
+        ignored: [project({ require: kit }), "update --ignore-platform-req=ext-mongodb"],
+        otherFailure: [project({ require: { "web/plain": "^9" } }), "update"],
+        wrongVersion: [project({ require: { "ext-pdo": "^99" } }), "update"],
+        unknownPackage: [project({}), "require web/absent"],
+      } as const;
+      const names = Object.keys(cases);
+      // Each case runs the bare phar and then the launcher on the same project.
+      const script = [
+        `set -e; curl -fsSL '${url}' -o ${PHP_COMPOSER_PHAR}; echo '${sha256}  ${PHP_COMPOSER_PHAR}' | sha256sum -c - >/dev/null`,
+        'cd "$(mktemp -d)"',
+        ...Object.values(cases).map(([json, args]) =>
+          [
+            `for composer in ${PHP_COMPOSER_PHAR} /usr/local/bin/composer; do rm -rf ./*`,
+            `echo '${json}' > composer.json`,
+            `code=0; $composer ${args} >/tmp/out 2>/tmp/err || code=$?`,
+            `php -r 'echo json_encode(["code" => (int) $argv[1], "stdout" => file_get_contents("/tmp/out"), "stderr" => file_get_contents("/tmp/err")]), PHP_EOL;' $code`,
+            "done",
+          ].join("; "),
+        ),
+      ].join("\n");
+
+      // When
+      const result = await runBuiltImage(socket.socketPath, built.ref, [], {
+        asRoot: true,
+        script,
+        env: { COMPOSER_ALLOW_SUPERUSER: "1", LANDO_SERVICE_NAME: "worker", LANDO_SERVICE_FROM: "web" },
+      });
+
+      // Then
+      expect(result.exitCode, result.stderr).toBe(0);
+      const Run = Schema.Struct({ code: Schema.Number, stdout: Schema.String, stderr: Schema.String });
+      const runs = result.stdout
+        .trim()
+        .split("\n")
+        .map((line) => Schema.decodeUnknownSync(Run)(JSON.parse(line)));
+      expect(runs).toHaveLength(names.length * 2);
+      const hints = Object.fromEntries(
+        names.map((name, index) => {
+          const [bare, launched] = runs.slice(index * 2, index * 2 + 2);
+          if (bare === undefined || launched === undefined) throw new Error(`no output for ${name}`);
+          expect({ name, code: launched.code, stdout: launched.stdout }).toEqual({
+            name,
+            code: bare.code,
+            stdout: bare.stdout,
+          });
+          expect(launched.stderr.slice(0, bare.stderr.length), name).toBe(bare.stderr);
+          return [
+            name,
+            [...(launched.stderr.slice(bare.stderr.length).match(/^ {2}lando .+$|https:\S+/gmu) ?? [])],
+          ];
+        }),
+      );
+      const add = (name: string) => `  lando app:config:set 'services.web.extensions[+]' ${name}`;
+      const mongodb = [add("mongodb"), "  lando start"];
+      expect(hints).toEqual({
+        spellings: [
+          expect.stringMatching(/php-customization\/#install-an-extension-lando-doesnt-list$/u),
+          add("redis"),
+          add("soap"),
+          "  lando start",
+        ],
+        package: mongodb,
+        requireAnyVersion: mongodb,
+        requireOneVersion: mongodb,
+        createProject: [add("<extension>"), "  lando start"],
+        succeeds: [],
+        polyfilled: [],
+        platformConfig: [],
+        ignored: [],
+        otherFailure: [],
+        wrongVersion: [],
+        unknownPackage: [],
+      });
+      expect(runs.filter(({ code }) => code === 0)).toHaveLength(8);
+    },
+    180_000,
+  );
 
   test("installs the pinned WP-CLI for a WordPress service", async () => {
     // When

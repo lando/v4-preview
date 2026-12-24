@@ -3,10 +3,10 @@ import type { ServiceBuildStepIntent } from "@lando/sdk/services";
 import { ServiceConfigIssue, ServiceConfigIssues } from "./_feature-helpers.ts";
 import type { SupportedPhpVersion } from "./default-images.ts";
 import {
-  PHP_EXTENSION_NAMES,
   PHP_EXTENSION_RECIPES,
   type PhpExtensionName,
   type PhpExtensionSource,
+  installablePhpExtensions,
   isPhpExtensionName,
   phpExtensionSource,
   phpLoadedExtensions,
@@ -26,11 +26,6 @@ const canonicalSpelling = (name: string): string =>
     .replaceAll("-", "_")
     .replace(/^ext_/u, "")
     .replace(/^(?:php|zend)_?(?=.)/u, "");
-
-const installableOn = (version: SupportedPhpVersion): ReadonlyArray<PhpExtensionName> =>
-  PHP_EXTENSION_NAMES.filter(
-    (name) => !phpLoadedExtensions(version).has(name) && phpExtensionSource(name, version) !== undefined,
-  );
 
 /** Why `name` cannot be used on this PHP version, or `undefined` when it can. */
 const nameIssue = (
@@ -59,7 +54,7 @@ const nameIssue = (
       suggestion,
     });
   if (phpVersionsWithExtension(canonical).length > 0) return unknown(`Write "${canonical}".`);
-  const installable = installableOn(version);
+  const installable = installablePhpExtensions(version);
   const closest = suggestionForUnknownKey(canonical, [
     ...phpLoadedExtensions(version),
     ...installable,

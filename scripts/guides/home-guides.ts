@@ -695,6 +695,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "php-extensions",
     guide: "docs/guides/services/php-customization.mdx",
     sources: [
+      "plugins/service-lando/src/services/php-composer-extension-hint.ts",
       "plugins/service-lando/src/services/php-extension-catalog.ts",
       "plugins/service-lando/src/services/php-extensions.ts",
       "plugins/service-lando/src/services/php-pecl-build.ts",

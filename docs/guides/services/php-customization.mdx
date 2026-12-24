@@ -68,6 +68,35 @@ lando exec app -- php --ri pcov
 
 Keep `.lando.local.yml` out of git. Removing a name works the same way in reverse: take it out of the file that lists it and run `lando start`.
 
+### Add the extension Composer asks for
+
+When `lando composer install` or `lando composer require` stops because a package needs an extension your service doesn't have, Lando prints the commands that add it below Composer's own message. Say your `composer.json` requires phpredis:
+
+```json fixture="composer-extension/composer.json"
+{
+  "name": "acme/demo",
+  "require": {
+    "ext-redis": "*"
+  }
+}
+```
+
+On a PHP service named `app` without `redis`, `lando composer install` ends with:
+
+```
+Lando: the app service does not have this PHP extension: redis.
+Run this on your host, then run Composer again:
+
+  lando app:config:set 'services.app.extensions[+]' redis
+  lando start
+```
+
+The first command adds `redis` to the `extensions:` list in your Landofile, and creates the list if there is none. `lando start` replaces only that service. When it finishes, run the same Composer command again.
+
+`lando composer require` without a version can succeed with an older release that doesn't need the extension. Composer names the extension in its output, and Lando prints nothing. To get the newer release, ask for its version, such as `lando composer require 'wsdltophp/packagebase:^5'`. Composer then stops, and you get the commands.
+
+If several extensions are missing, you get one line for each. An extension Lando can't install gets a link to [the build step](#install-an-extension-lando-doesnt-list) instead. After a failed `lando composer create-project`, Composer doesn't pass on which extension it needed, so replace `<extension>` in Lando's command with the name from Composer's message.
+
 ### Fix a refused extension
 
 Lando checks the list before it builds anything. `lando app:config:lint` and `lando start` report every bad entry at once:
@@ -512,6 +541,37 @@ Separate checks build the extension examples on real containers.
       <Run command="lando start" />
       <Verify command="lando exec app -- php -m" expect={{ stdout: { not: { regex: "\\npcov\\r?\\n" } } }} />
       <Verify command="lando exec app -- php -m" expect={{ stdout: { regex: "\\nredis\\r?\\n[\\s\\S]*\\nsoap\\r?\\n" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="composer-extension-live" layer="e2e" timeout={900000} render={false} reason="Run the printed commands after composer fails for a missing extension, on a fresh clone and on a running app, until the same command succeeds">
+    <Step name="fresh-clone">
+      <UseFixture name="composer-extension" />
+      <Verify command="lando composer install" expectExit={2} expect={{ stderr: { regex: "ext-redis[\\s\\S]*\\nLando: the app service does not have this PHP extension: redis\\.\\r?\\nRun this on your host, then run Composer again:\\r?\\n\\r?\\n  lando app:config:set 'services\\.app\\.extensions\\[\\+\\]' redis\\r?\\n  lando start\\r?\\n" } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"parked\":\\s*true" } }} />
+      <Run command="lando app:config:set 'services.app.extensions[+]' redis" />
+      <Run command="lando start" />
+      <Verify command="lando composer install" expect={{ stderr: { not: { regex: "Lando:" } } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { not: { regex: "\"parked\":\\s*true" } } }} />
+    </Step>
+    <Step name="running-app">
+      <Verify command="lando composer require 'wsdltophp/packagebase:^5'" expectExit={2} expect={{ stderr: { regex: "\\n  lando app:config:set 'services\\.app\\.extensions\\[\\+\\]' soap\\r?\\n  lando start\\r?\\n" } }} />
+      <Verify command="lando composer require 'ext-xdebug:*'" expectExit={2} expect={{ stderr: { regex: "\\n  lando app:config:set 'services\\.app\\.xdebug' true --type boolean\\r?\\n  lando start\\r?\\n" } }} />
+      <Run command="lando composer require --no-update 'ext-soap:*'" />
+      <Run command="lando exec app -- rm composer.lock" />
+      <Verify command="lando composer install" expectExit={2} expect={{ stderr: { regex: "\\n  lando app:config:set 'services\\.app\\.extensions\\[\\+\\]' soap\\r?\\n  lando start\\r?\\n" } }} />
+      <Run command="lando app:config:set 'services.app.extensions[+]' soap" />
+      <Run command="lando start" />
+      <Run command="lando composer install" />
+      <Run command="lando composer require 'wsdltophp/packagebase:^5'" />
+      <Run command="lando app:config:set 'services.app.xdebug' true --type boolean" />
+      <Run command="lando start" />
+      <Run command="lando composer require 'ext-xdebug:*'" />
+      <Verify command="lando app:config --jq .result.landofile.services.app.extensions" expect={{ stdout: "[\"redis\",\"soap\"]\n" }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />

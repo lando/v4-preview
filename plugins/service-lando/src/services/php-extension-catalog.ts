@@ -170,6 +170,12 @@ export const phpExtensionSource = (
   return release === undefined ? undefined : { kind: "pecl", release };
 };
 
+/** What `extensions:` adds on one PHP version, beyond the extensions its image already loads. */
+export const installablePhpExtensions = (version: SupportedPhpVersion): ReadonlyArray<PhpExtensionName> =>
+  PHP_EXTENSION_NAMES.filter(
+    (name) => !phpLoadedExtensions(version).has(name) && phpExtensionSource(name, version) !== undefined,
+  );
+
 /** PHP versions whose service image can have the extension, loaded already or installed by Lando. */
 export const phpVersionsWithExtension = (name: string): ReadonlyArray<SupportedPhpVersion> =>
   SUPPORTED_PHP_VERSIONS.filter(

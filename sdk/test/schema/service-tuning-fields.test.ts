@@ -88,9 +88,7 @@ describe("extensions", () => {
 
   test("refuse a single name", () => {
     // Given / When / Then
-    expect(findings({ extensions: "soap" }).map(({ path }) => path)).toEqual([
-      ["extensions"],
-    ]);
+    expect(findings({ extensions: "soap" }).map(({ path }) => path)).toEqual([["extensions"]]);
   });
 
   test("admit authored expressions", () => {
