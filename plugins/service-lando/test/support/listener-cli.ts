@@ -10,6 +10,7 @@ import {
 import { emitLandofileYaml } from "@lando/sdk/landofile";
 import { runProbe } from "@lando/sdk/probe";
 import {
+  type GlobalConfig,
   InfoAppResult,
   type LandofileShape,
   type ServiceConnection,
@@ -54,7 +55,11 @@ export const listenerCli = (args: {
     catch: (cause) => cause,
   });
 
-export const acquireListenerApp = Effect.fnUntraced(function* (socketPath: string) {
+export const acquireListenerApp = Effect.fnUntraced(function* (
+  socketPath: string,
+  /** Global configuration for this app's own Lando roots. */
+  config?: typeof GlobalConfig.Encoded,
+) {
   const directory = yield* acquireTempAppRoot("lando-listener-");
   yield* Effect.promise(() => markTempRootDirectory(directory));
   const root = join(directory, "app");
@@ -68,6 +73,11 @@ export const acquireListenerApp = Effect.fnUntraced(function* (socketPath: strin
     ),
     ...tempPodmanRootEnv(directory, socketPath),
   };
+  if (config !== undefined) {
+    yield* Effect.promise(() =>
+      Bun.write(join(env.LANDO_USER_CONF_ROOT, "config.yml"), JSON.stringify(config)),
+    );
+  }
   const binary = process.env.LANDO_SCENARIO_E2E_BINARY;
   const retirementCommand =
     binary === undefined
