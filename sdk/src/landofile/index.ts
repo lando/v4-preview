@@ -46,6 +46,7 @@ export { type LandofileLayerValidator, decodeLandofileLayer } from "./layer-deco
 export { resolveLayerMergeRule } from "./layer-merge-rules.ts";
 export { assertLayerMergeCompleteness, listLayerMergeRules } from "./layer-merge-trie.ts";
 export { LANDOFILE_LAYER_ORDER, landofileLayerRank } from "./layer-order.ts";
+export { legacyLandofileLayout, readLandofileLayout } from "./layout.ts";
 export {
   LEGACY_TAGGED,
   type LegacyAliasNode,
@@ -73,6 +74,7 @@ export {
   override,
   reset,
 } from "./merge-directives.ts";
+export { normalizeEnvironmentSites } from "./normalize-environment-sites.ts";
 export {
   type RouteFilterIdentity,
   isPlainRecord,
@@ -109,3 +111,4 @@ export {
   SECRET_LOWERED_COMMAND_SITES,
   eligibleBindingPath,
 } from "./secret-binding-sites.ts";
+export { VARIANT_EXCLUDED_FIELDS, landofilePolicyPath } from "./variant-path.ts";

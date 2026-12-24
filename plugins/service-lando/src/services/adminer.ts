@@ -172,8 +172,7 @@ export const adminerWireFeature: AppFeatureDefinition = {
         return [name, { ...target, passwordEnv }];
       }),
     );
-    ctx.forEachSelected((mutator) => {
-      if (mutator.service.serviceType !== "adminer") return;
+    ctx.forEachMutable((mutator) => {
       mutator.addEnv("LANDO_ADMINER_SERVERS", JSON.stringify(servers));
       for (const [name, password] of Object.entries(passwords)) mutator.addEnv(name, password);
       const [first, ...rest] = mounts;

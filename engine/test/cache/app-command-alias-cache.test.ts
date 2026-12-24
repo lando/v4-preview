@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { landofileSourceDigest } from "@lando/landofile/source-file";
 import { Effect } from "effect";
-import { deriveAppCommandToolingFingerprint } from "../../src/cache/command-index.ts";
+import { deriveAppCommandToolingFingerprint } from "../../src/cache/command-index-derive.ts";
 import {
   readAppCommandCacheForCwdDetailed,
   readFreshAppCommandCacheForCwd,

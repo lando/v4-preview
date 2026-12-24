@@ -4,12 +4,14 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { podmanVolumeCreationLabels } from "@lando/container-runtime/podman/bring-up";
 import { containerHelperTestOptions } from "@lando/container-runtime/testing/exec-supervision";
+import { allocateFreePort, withLiveDataRoot } from "@lando/container-runtime/testing/live-data-root";
+import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import { loadLandofileFile } from "@lando/engine/services/landofile-live";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
-import { makeLandoPaths } from "@lando/paths";
+import { type LandoPaths, makeLandoPaths } from "@lando/paths";
 import {
   bringDown,
   bringUp,
@@ -20,7 +22,6 @@ import {
 } from "@lando/provider-lando";
 import { CapabilityError } from "@lando/sdk/errors";
 import {
-  type AppPlan,
   ServiceName,
   landoServiceHomeStoreName as homeStoreName,
   landoAppNetworkName,
@@ -34,15 +35,16 @@ import { assertServiceContainerRunning } from "./compose-fixture-container-state
 
 const liveSocketPath = process.env.LANDO_TEST_PODMAN_SOCKET ?? "";
 const fixturesRoot = resolve(import.meta.dir, "../../../core/test/fixtures/compose");
-const plannerLayer = AppPlannerLayer.layer.pipe(
-  Layer.provide(
-    Layer.mergeAll(
-      BunFileSystem.layer,
-      PluginRegistryLayer.layerWith({ app: false, user: false }),
-      Layer.succeed(PathsService, makeLandoPaths()),
+const makePlannerLayer = (paths: LandoPaths) =>
+  AppPlannerLayer.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        BunFileSystem.layer,
+        PluginRegistryLayer.layerWith({ app: false, user: false }),
+        Layer.succeed(PathsService, paths),
+      ),
     ),
-  ),
-);
+  );
 
 const field = (value: unknown, key: string): unknown =>
   typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined;
@@ -59,7 +61,7 @@ interface FixtureCase {
   readonly seedFiles?: Readonly<Record<string, string>>;
   readonly authoredNetworks?: Readonly<Record<string, readonly string[]>>;
   readonly statModes?: Readonly<Record<string, string>>;
-  readonly assertInspect?: (inspect: unknown, appRoot: string) => void;
+  readonly assertInspect?: (inspect: unknown, appRoot: string, publishedPort: number) => void;
 }
 
 const fixtures = [
@@ -68,10 +70,10 @@ const fixtures = [
     file: "corpus/long-form-mounts-ports.compose.yaml",
     service: "web",
     statModes: { "/run/app": "1770" },
-    assertInspect: (inspect: unknown, appRoot: string) => {
+    assertInspect: (inspect: unknown, appRoot: string, publishedPort: number) => {
       const hostConfig = field(inspect, "HostConfig");
       expect(field(field(hostConfig, "PortBindings"), "8080/tcp")).toEqual([
-        { HostIp: "127.0.0.1", HostPort: "8443" },
+        { HostIp: "127.0.0.1", HostPort: String(publishedPort) },
       ]);
 
       const mounts = arrayField(inspect, "Mounts");
@@ -185,40 +187,50 @@ const rejectedFixtures = [
   },
 ] satisfies readonly RejectedFixtureCase[];
 
+const rewritePublishedPorts = (fixture: string, publishedPort: number): string =>
+  fixture
+    .replace(/^(\s*published:\s*["']?)8443(["']?\s*)$/gmu, `$1${publishedPort}$2`)
+    .replace(/^(\s*-\s*)8080:8080(\s*)$/gmu, `$1${publishedPort}:8080$2`);
+
 // The harness supplies node:22-alpine, whose default root user lives at /root.
 // Keep home persistence enabled without asking the planner to guess image metadata.
-const makeRunnableLandofile = (name: string, fixture: string): string =>
-  `name: ${name}\nprovider: lando\n${fixture.replace(
+const makeRunnableLandofile = (name: string, fixture: string, publishedPort?: number): string => {
+  const rewritten = publishedPort === undefined ? fixture : rewritePublishedPorts(fixture, publishedPort);
+  return `name: ${name}\nprovider: lando\n${rewritten.replace(
     /^(\s*)image:.*$/gmu,
     '$1type: compose\n$1image: node:22-alpine\n$1user: root\n$1home:\n$1  path: /root\n$1command: ["node", "-e", "setInterval(() => {}, 1000)"]',
   )}`;
+};
 
 const runFixture = async (fixture: FixtureCase): Promise<void> => {
-  const appRoot = await realpath(await mkdtemp(join(tmpdir(), `lando-compose-${fixture.id}-`)));
   const api = makePodmanApiClient(liveSocketPath);
   const liveRequest = api.request;
   if (liveRequest === undefined) throw new Error("live Podman client exposes no request transport");
-  let plan: AppPlan | undefined;
-  const initializerContainers = new Set<string>();
 
-  try {
+  await withLiveDataRoot({ api, prefix: `lando-compose-${fixture.id}-` }, async (root) => {
+    const appRoot = root.appRoot;
     await mkdir(join(appRoot, "src"));
     if (fixture.seedFiles !== undefined) {
       for (const [relativePath, contents] of Object.entries(fixture.seedFiles)) {
         await writeFile(join(appRoot, relativePath), contents);
       }
     }
+    const publishedPort = await allocateFreePort();
     const fixtureSource = await Bun.file(join(fixturesRoot, fixture.file)).text();
     const landofilePath = join(appRoot, ".lando.yml");
-    await writeFile(landofilePath, makeRunnableLandofile(`compose-fixture-${fixture.id}`, fixtureSource));
+    await writeFile(
+      landofilePath,
+      makeRunnableLandofile(root.uniqueName(`compose-fixture-${fixture.id}`), fixtureSource, publishedPort),
+    );
 
     const landofile = await Effect.runPromise(
       loadLandofileFile(landofilePath).pipe(Effect.provide(makeTestStateStore().layer)),
     );
     const capabilities = await Effect.runPromise(introspectProviderCapabilities(api, "linux"));
-    plan = await Effect.runPromise(
-      planWithCapabilities(landofile, capabilities).pipe(Effect.provide(plannerLayer)),
+    const plan = await Effect.runPromise(
+      planWithCapabilities(landofile, capabilities).pipe(Effect.provide(makePlannerLayer(root.paths))),
     );
+    await Effect.runPromise(acquirePlanImages(plan, api));
 
     for (const service of Object.values(plan.services)) {
       for (const mount of service.mounts) {
@@ -241,7 +253,6 @@ const runFixture = async (fixture: FixtureCase): Promise<void> => {
         expect([200, 201, 409]).toContain(volumeCreate.status);
 
         const initializerName = `lando-${plan.slug}-${service.name}-subpath-init`;
-        initializerContainers.add(initializerName);
         const create = await Effect.runPromise(
           liveRequest({
             method: "POST",
@@ -249,6 +260,7 @@ const runFixture = async (fixture: FixtureCase): Promise<void> => {
             body: {
               Image: "node:22-alpine",
               Cmd: ["mkdir", "-p", `/volume/${mount.subpath}`],
+              Labels: root.labels,
               HostConfig: { Binds: [`${store.name}:/volume`] },
             },
           }),
@@ -279,7 +291,6 @@ const runFixture = async (fixture: FixtureCase): Promise<void> => {
           }),
         );
         expect(remove.status).toBe(204);
-        initializerContainers.delete(initializerName);
       }
     }
     const helperOptions = await Effect.runPromise(containerHelperTestOptions(api));
@@ -296,7 +307,7 @@ const runFixture = async (fixture: FixtureCase): Promise<void> => {
     expect(field(home, "Type")).toBe("volume");
     expect(field(home, "Name")).toBe(homeStoreName(plan.slug, fixture.service, "root"));
     expect(field(home, "RW")).toBe(true);
-    fixture.assertInspect?.(inspect, appRoot);
+    fixture.assertInspect?.(inspect, appRoot, publishedPort);
     for (const [target, mode] of Object.entries(fixture.statModes ?? {})) {
       const result = await Effect.runPromise(
         exec(
@@ -339,32 +350,10 @@ const runFixture = async (fixture: FixtureCase): Promise<void> => {
         expect(field(network, "IPAddress")).toMatch(/\S+/);
       }
     }
-  } finally {
-    try {
-      for (const initializerName of initializerContainers) {
-        await Effect.runPromise(
-          Effect.result(
-            liveRequest({
-              method: "DELETE",
-              path: `/containers/${encodeURIComponent(initializerName)}?force=true`,
-            }),
-          ),
-        );
-      }
-    } finally {
-      try {
-        if (plan !== undefined) {
-          await Effect.runPromise(
-            Effect.result(
-              bringDown(plan, { api, volumes: true }).pipe(Effect.provide(makeTestStateStore().layer)),
-            ),
-          );
-        }
-      } finally {
-        await rm(appRoot, { recursive: true, force: true });
-      }
-    }
-  }
+    await Effect.runPromise(
+      bringDown(plan, { api, volumes: true }).pipe(Effect.provide(makeTestStateStore().layer)),
+    );
+  });
 };
 
 const rejectFixtureBeforeProviderCall = async (fixture: RejectedFixtureCase): Promise<void> => {
@@ -394,7 +383,7 @@ const rejectFixtureBeforeProviderCall = async (fixture: RejectedFixtureCase): Pr
     const exit = await Effect.runPromiseExit(
       planWithCapabilities(landofile, providerLandoCapabilitiesForPlatform("linux")).pipe(
         Effect.flatMap((plan) => bringUp(plan, { api: guardedApi })),
-        Effect.provide(plannerLayer),
+        Effect.provide(makePlannerLayer(makeLandoPaths())),
       ),
     );
     const failure = Exit.isFailure(exit) ? Cause.findErrorOption(exit.cause) : undefined;

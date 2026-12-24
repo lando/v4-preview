@@ -1,7 +1,7 @@
 # Symfony
 
-Create the Lando services for Symfony with PHP, Composer, PostgreSQL or
-MariaDB, and Redis. The recipe adds Symfony console tooling, but does not
+Create the Lando services for Symfony with PHP, Composer, PostgreSQL,
+MariaDB or MySQL, and Redis. The recipe adds Symfony console tooling, but does not
 create the Symfony application.
 
 Before you begin, install Lando and complete provider setup. For a new app,
@@ -16,10 +16,10 @@ lando start
 lando info
 ```
 
-The named init creates `my-symfony-app/`. Change into it before app commands. `--yes` uses PHP 8.4, PostgreSQL 16, Composer 2, and webroot `public`. Pass `--answer` to change those. PHP 8.6 is a valid `--answer=php=8.6`.
+The named init creates `my-symfony-app/`. Change into it before app commands. `--yes` uses PHP 8.4, PostgreSQL 16, Composer 2, and webroot `public`. Pass `--answer` to change those. After init, change an answer under `recipe.options` in `.lando.yml` and run `lando restart`. See [Change recipe options after init](https://lando.github.io/v4-preview/guides/recipes/recipe-options/). PHP 8.6 is a valid `--answer=php=8.6`.
 
-Match your application's requirements when you choose MariaDB (10.11, 11.4, 11.8) or PostgreSQL (15 through 19).
-Pass `--answer=database=mariadb:11.8` during `lando init`.
+Match your application's requirements when you choose PostgreSQL (15 through 19), MariaDB (10.11, 11.4, 11.8), or MySQL (8.0, 8.4, 9.7).
+Pass `--answer=database=mysql:8.4` during `lando init`, or set `recipe.options.database` in `.lando.yml` later. Lando doesn't migrate data between engines or versions.
 
 To choose a different stack, use this initialization command instead of the
 default one above. Run it from the parent directory, not inside the app:
@@ -32,9 +32,9 @@ lando init --recipe symfony --name=my-symfony-app --yes \
   --answer=webroot=public
 ```
 
-`lando start` prints the app URL. `lando info` repeats it.
+`lando start` prints the app's HTTPS URL. `lando info` repeats it. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too.
 
-`appserver` starts with `DATABASE_URL` pointing at the `database` service (Postgres or MariaDB, matching your answer, with `serverVersion` and charset set) and `REDIS_URL` pointing at `cache`. Doctrine reads `DATABASE_URL` directly, and Symfony's Dotenv never overrides a real environment variable, so the injected value wins over `.env`. The password comes from the database service's resolved credentials; `lando info` shows the user and database name and redacts the rest.
+`appserver` starts with `DATABASE_URL` pointing at the `database` service you chose, with `serverVersion` and charset set, and `REDIS_URL` pointing at `cache`. Doctrine reads `DATABASE_URL` directly, and Symfony's Dotenv never overrides a real environment variable, so the injected value wins over `.env`. The password comes from the database service's resolved credentials; `lando info` shows the user and database name and redacts the rest.
 
 To remove containers and networks but keep named data volumes, run `lando destroy --keep-data`. Without `--keep-data`, Lando deletes those volumes, including any databases stored there. See [Keep data across stop, restart, and destroy](https://lando.github.io/v4-preview/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
 

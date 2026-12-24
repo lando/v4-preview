@@ -47,7 +47,7 @@ test.each([
 
 test.each([
   { config: { "x-removed": "{{ recipe.removed }}" } },
-  { variants: [{ when: "options.removed", config: {} }] },
+  { variants: [{ when: "{{ recipe.removed }}", config: {} }] },
 ])("rejects references to an unresolved dropped option %#", (extra) => {
   // Given
   const authored = { ...source, ...extra, options: { removed: { drop: true } } };

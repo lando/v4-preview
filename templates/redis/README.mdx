@@ -1,0 +1,112 @@
+---
+id: template-redis
+provider: test
+platforms: [darwin, linux, win32]
+timeout: 60000
+tags: [template, redis]
+---
+
+# Add Redis to your app
+
+Give an app you already have a Redis service, and give the service that needs it a `REDIS_URL`.
+Run these commands from the app's folder on your host, the one that holds `.lando.yml`:
+
+<Guide>
+  <Scenario id="add-redis" layer="e2e" timeout={300000} platforms={["linux", "darwin"]} render>
+    <Hidden reason="Start from a small Node app">
+      <Step name="existing-app">
+        <UseFixture name="node-app" />
+      </Step>
+    </Hidden>
+    <Step name="add">
+      <Run command="lando create redis --add" />
+    </Step>
+    <Step name="start">
+      <Run command="lando start" />
+    </Step>
+    <Step name="check">
+      <Run command="lando redis-cli ping" />
+      <Verify command="lando redis-cli ping" expect={{ stdout: { regex: "PONG" } }} />
+    </Step>
+    <Hidden reason="The client command passes its arguments through and keeps a key">
+      <Step name="client-arguments">
+        <Run command="lando redis-cli set greeting 'hello world'" />
+        <Verify command="lando redis-cli get greeting" expect={{ stdout: { regex: "hello world" } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="The app service reaches Redis at the host and port in REDIS_URL">
+      <Step name="connect-from-app">
+        <Verify command={`lando exec web -- node -e 'const u = new URL(process.env.REDIS_URL); const s = require("net").connect(u.port, u.hostname, () => s.write("PING\\r\\n")); s.on("data", (d) => { console.log(u.host + " " + d); s.end(); })'`} expect={{ stdout: { regex: "redis:6379 [+]PONG" } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="Remove the app this scenario created">
+      <Step name="cleanup">
+        <Cleanup />
+        <Run command="lando destroy -y --volumes" />
+      </Step>
+    </Hidden>
+  </Scenario>
+
+The last command answers `PONG`. Point your app's Redis client at the `REDIS_URL` environment variable.
+
+## Choose the service that uses Redis
+
+In a terminal, Lando asks which of your services uses Redis. Press Enter to take the suggestion: the service your Landofile names as `primary`, otherwise `web`, otherwise the first one. A script gets that same suggestion without being asked. To choose without the question, pass `--service`:
+
+  <Scenario id="choose-service" render>
+    <Hidden reason="Start from an app with two services">
+      <Step name="existing-app">
+        <UseFixture name="two-services" />
+      </Step>
+    </Hidden>
+    <Step name="add">
+      <Run command="lando create redis --add --service worker" />
+      <Verify file="two-services/.lando/redis.yml" expect={{ regex: "worker:\\s+environment:\\s+REDIS_URL: redis://redis:6379\\s+depends_on:\\s+- redis" }} />
+      <Verify file="two-services/.lando/redis.yml" expect={{ not: { regex: "web:" } }} />
+    </Step>
+  </Scenario>
+
+## See what changed
+
+Your own services keep their configuration. Lando writes `.lando/redis.yml` and adds one line under `includes:` in `.lando.yml` to load it. The file holds:
+
+- a `redis` service
+- `REDIS_URL` and a `depends_on` entry for the service you chose, so Redis starts first
+- the `lando redis-cli` command
+
+Edit that file like the rest of your Landofile. [Add Redis](../../docs/guides/services/redis.mdx) covers passwords, persistence, ports and versions.
+
+To preview the change first, add `--dry-run`.
+
+## Add another Redis
+
+`--name` names the service, its file and its command. If the service you choose already has a `REDIS_URL`, the new URL goes into a variable with that name instead:
+
+  <Scenario id="second-redis" render>
+    <Hidden reason="Start from an app that has the first Redis">
+      <Step name="existing-app">
+        <UseFixture name="node-app" />
+        <Run command="lando create redis --add" />
+      </Step>
+    </Hidden>
+    <Step name="add">
+      <Run command="lando create redis --add --name sessions" />
+      <Verify file="node-app/.lando/sessions.yml" expect={{ regex: "SESSIONS_URL: redis://sessions:6379" }} />
+      <Verify file="node-app/.lando/sessions.yml" expect={{ regex: "sessions-cli:" }} />
+    </Step>
+  </Scenario>
+
+`web` now has `REDIS_URL` for the first Redis and `SESSIONS_URL` for the second. Check the second one with `lando sessions-cli ping` after `lando start`.
+
+Use `--name` too when your app already has a service called `redis`. Lando stops before writing anything and tells you to pick another name.
+
+## If Lando can't list your services
+
+Lando doesn't run your configuration to add a template, so it can't list the services in a `.lando.ts` file, a file with a `template:` directive, or a Git include. It still adds Redis, and connects the service you name:
+
+```sh
+lando create redis --add --service web
+```
+
+Without `--service`, a script adds Redis alone and prints what to put in your service. If Lando also can't edit your Landofile, it prints the `includes:` line to add.
+</Guide>

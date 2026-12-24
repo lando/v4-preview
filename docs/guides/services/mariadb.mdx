@@ -255,9 +255,11 @@ lando start
 lando mariadb -N -e 'SELECT VERSION()'
 ```
 
-Check that the server reports 10.11 and that your app can read the recovered data. To keep the upgraded data instead, restore the newer `type:` or your previous `image:` without running `db:restore`.
+`db:restore` leaves the database stopped, and `lando start` brings it up on 10.11. Check that the server reports 10.11 and that your app can read the recovered data. The restore also saves the newer data it replaced and prints the commands that [undo the restore](../tooling/db-import-export.mdx#restore-points-before-version-upgrades). To keep the upgraded data instead, restore the newer `type:` or your previous `image:` without running `db:restore`.
 
-If you start on the old series before restoring, Lando refuses a downgrade it can verify and names the matching verified point, if one exists. If Lando can't verify the files before replacing the container, the official image's Lando launcher still checks them before starting MariaDB. That refusal appears as `ServiceNotReadyError` (or `ServiceStartError` when a dependent service is blocked). A custom `command:`, `entrypoint:`, or `build:` skips these checks.
+If you run `lando start` on the old series before restoring, Lando refuses with `ServiceDataVersionError`, leaves the newer data untouched, and names the restore point to use. You get the same refusal when the database is stopped or its container is gone, for example after `lando destroy --keep-data`. Listing and restoring the point work in that state too, so you don't need a running database first.
+
+If Lando can't check the version of the data, it warns with `LANDO_DATABASE_VERSION_UNVERIFIED`. When your app last used an older version, Lando still saves a restore point first, marked as unverified if the version stays unknown, and refuses to start if it can't save one. If it refuses because the database's container keeps restarting, run `lando stop --service db`, then retry. Without a known older version, Lando continues. The official image's Lando launcher still checks the files before starting MariaDB, and that refusal appears as `ServiceNotReadyError` (or `ServiceStartError` when a dependent service is blocked). A custom `command:`, `entrypoint:`, or `build:` skips the launcher check.
 
 If you have no restore point, use a verified export taken before the upgrade. To make one before changing versions, run `lando db:export before-upgrade.sql.gz --service db` while the old server is running. The export holds the configured database, not other databases or user accounts. Importing a dump made on the newer version into the older version isn't guaranteed to work.
 

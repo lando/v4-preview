@@ -21,6 +21,21 @@ export const MissingAppRoot = Schema.Struct({
   dataVolumes: Schema.Array(Schema.String),
   cacheVolumes: Schema.Array(Schema.String),
   journals: Schema.Array(PendingStart),
+  ownershipMembers: Schema.Array(Schema.String).annotate({
+    description:
+      "Provider ownership-inventory members recorded for this root, as kind:name, whether or not the runtime still lists them.",
+  }),
+  workerState: Schema.Boolean.annotate({
+    description: "Host-proxy or agent worker state is recorded for this root.",
+  }),
+  appCaches: Schema.Boolean.annotate({
+    description:
+      "App caches, shell history, worker logs, or an unfinished config update may remain for this root; a provider-scoped run keeps and does not report them.",
+  }),
+  dataIdentity: Schema.Boolean.annotate({
+    description:
+      "A data-identity record names this root; it is kept in provider-scoped runs or when data volumes are kept.",
+  }),
   foreignOnly: Schema.optionalKey(Schema.Boolean).annotate({
     description: "Every provider that recorded this root and could be classified reports a foreign engine.",
   }),
@@ -45,3 +60,12 @@ export const MissingRootScan = Schema.Struct({
   remediation: Schema.optionalKey(Schema.String),
 });
 export type MissingRootScan = typeof MissingRootScan.Type;
+
+/** A durable app record a missing-root sweep could not read, so it proved nothing about its root. */
+export const UnreadableRootRecord = Schema.Struct({
+  path: Schema.String,
+  kind: Schema.Literals(["worker-state", "data-identity"]),
+  message: Schema.String,
+  remediation: Schema.String,
+});
+export type UnreadableRootRecord = typeof UnreadableRootRecord.Type;

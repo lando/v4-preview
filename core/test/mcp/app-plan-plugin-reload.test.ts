@@ -2,12 +2,12 @@ import { expect, test } from "bun:test";
 import { rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { deserialize } from "node:v8";
-
 import { APP_PLAN_CACHE_HEADER_BYTES } from "@lando/engine/cache/app-plan";
 import { writeAtomicCacheFile } from "@lando/engine/cache/atomic";
 import { appPlanCachePath } from "@lando/engine/cache/paths";
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
 import { withAppDiscovery } from "@lando/landofile/operation-discovery";
+import { makeMcpAllowPolicy } from "@lando/mcp/catalog";
 import { LandofileValidationError } from "@lando/sdk/errors";
 import { AbsolutePath, LandofileShape, LoadScopedLandofile } from "@lando/sdk/schema";
 import { AppPlanner, CacheService, PathsService } from "@lando/sdk/services";
@@ -19,6 +19,8 @@ import "../../src/runtime/bundled-plugins";
 import { makeMcpAppGenerations } from "../../src/cli/commands/meta/mcp-app-generations";
 import { makeLandoGenerationRuntime } from "../../src/runtime/layer";
 import { fixtureRoot, writeFixtureApp } from "./app-fixture";
+
+const policy = makeMcpAllowPolicy({ defaults: [] });
 
 const planIn = (context: Context.Context<unknown>, root: string) =>
   planWithCapabilities(
@@ -70,7 +72,7 @@ test("#2105 a transitive plugin edit changes the plan cache key, but a warm plan
                 Effect.tap(() => (path === cache ? Queue.offer(writes, undefined) : Effect.void)),
               ),
           });
-          const apps = yield* makeMcpAppGenerations({ runtime, host: observedHost });
+          const apps = yield* makeMcpAppGenerations({ runtime, host: observedHost, policy });
           const plan = Effect.scoped(
             withAppDiscovery(
               app.root,
@@ -163,7 +165,7 @@ test("planning a service whose plugin failed to import reports that import error
             }),
           );
           const host = yield* Layer.build(runtime.host);
-          const apps = yield* makeMcpAppGenerations({ runtime, host });
+          const apps = yield* makeMcpAppGenerations({ runtime, host, policy });
           const planned = yield* Effect.scoped(
             withAppDiscovery(
               app.root,

@@ -19,7 +19,7 @@ The starter creates `mean-demo/`. Change into it before running app commands.
 
 When `api` starts, it installs the dependencies in `package.json` with npm and then runs the `start` script, `node server.js`, which serves the scaffold on port `3000`. `database` starts alongside it. That install runs each time the `api` process starts, so a dependency you add to `package.json` arrives with the next `lando restart`. If it fails, the server never starts and `lando logs --service api` shows the npm error.
 
-Open the `api` URL from `lando info` in a browser to see the welcome page. When the router isn't on ports 80 and 443, `lando info` shows the port it chose, usually `:8080` / `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
+Open the `api` HTTPS URL from `lando info` in a browser to see the welcome page. When the router serves HTTPS on a port other than 443, `lando info` includes that port in the URL, for example `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
 ## See what the starter writes
 
@@ -27,13 +27,13 @@ The starter writes `.lando.yml`, `package.json`, `server.js`, and `welcome.html`
 
 | Piece | What you get |
 | --- | --- |
-| `api` | `node:lts` (or `node:22` when you pass `--answer=node=22`), port `3000`, command `[":node-install-run", "start"]`, `MONGO_URL` pointed at `database` |
+| `api` | `node:lts` by default, or the version selected by the `node` answer; port `3000`, command `[":node-install-run", "start"]`, `MONGO_URL` pointed at `database` |
 | `database` | `type: mongodb` |
 | `cache` (optional) | `type: redis` plus `REDIS_URL` when you pass `--answer=redis=true` |
 | Tooling | `lando node` against `api`. The `api` service adds `lando npm` and `lando npx` |
 | Scaffold | `package.json` with Express and a `start` script, `server.js` starter |
 
-Routes land on `{{ app.name }}.{{ proxy.defaultDomain }}` with both HTTP and HTTPS. `api` leaves `NODE_ENV` unset so Express defaults to `development` while Jest, Vitest, and other test runners can default to `test`. Exporting `NODE_ENV=development` on a Node service triggers a `service.framework-env` warning in `lando app:config:lint` and a `LANDO_FRAMEWORK_ENV_SHADOWED` warning on `lando start`.
+Routes land on `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. `api` leaves `NODE_ENV` unset so Express defaults to `development` while Jest, Vitest, and other test runners can default to `test`. Exporting `NODE_ENV=development` on a Node service triggers a `service.framework-env` warning in `lando app:config:lint` and a `LANDO_FRAMEWORK_ENV_SHADOWED` warning on `lando start`.
 
 ## Create, start, and tear down
 
@@ -155,7 +155,7 @@ Use `process.env.MONGO_URL` from Node. Do not hardcode credentials in app code y
 lando create mean mean-redis --yes --answer=node=22 --answer=redis=true
 ```
 
-That adds `cache` (`type: redis`) and sets `REDIS_URL=redis://cache:6379` on `api`.
+That adds `cache` (`type: redis`) and sets `REDIS_URL=redis://cache:6379` on `api`. In an existing app, set `recipe.options.redis` to `true` in `.lando.yml` and run `lando restart` for the same result; see [Change recipe options after init](./recipe-options.mdx).
 
 ## Destroy without surprises
 

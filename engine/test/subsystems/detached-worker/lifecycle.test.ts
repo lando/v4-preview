@@ -23,7 +23,7 @@ const fixture = async () => {
   const path = join(root, "worker.json");
   const options = {
     path,
-    label: "test-worker",
+    label: "host-proxy-worker" as const,
     paths: { userDataRoot: root },
     privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
   };

@@ -13,8 +13,7 @@ import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import { mountCandidateFiles } from "@lando/landofile/candidate-root";
 import { LANDOFILE_NAME } from "@lando/landofile/discovery";
 import { sourceCoordinates } from "@lando/landofile/source-coordinates";
-import type { ValueOrigins } from "@lando/sdk/landofile";
-import { selectedRecipeConfig } from "@lando/sdk/recipes";
+import { generatedRecipeConfig } from "@lando/sdk/recipes";
 import type {
   ConfigLintResult,
   ConfigLintViolation,
@@ -22,9 +21,8 @@ import type {
   ValidationIssueSource,
 } from "@lando/sdk/schema";
 import { LANDOFILE_YAML_POLICY, readYamlDocument, yamlDocumentValue } from "@lando/sdk/yaml";
-import { Context, Effect, Layer, Option } from "effect";
+import { Context, Effect, Layer, Option, Result } from "effect";
 import { recipeSource } from "./compile-diagnostics.ts";
-import type { CompiledRecipe } from "./compiled-source.ts";
 import type { PreparedRecipeInit } from "./prepared-init-types.ts";
 import type { ResolvedRecipeSource } from "./resolved-source-types.ts";
 
@@ -77,48 +75,37 @@ const valueAt = (
   return { found: true, value: current };
 };
 
-/**
- * Whether a layer may set `path`, a value below it, or an ancestor value that holds it. A list
- * index is not a coordinate across layers: keyed merging relocates entries, so any list the
- * layer authors on the way counts.
- */
-const setsValueAt = (layer: ValueOrigins<ValidationIssuePath>, path: ValidationIssuePath): boolean => {
-  let node = layer;
-  for (const key of path) {
-    if (typeof key === "number") return node.children.size > 0;
-    const child = node.children.get(key);
-    if (child === undefined) return node !== layer && node.children.size === 0;
-    node = child;
-  }
-  return true;
-};
+interface RecipeAttribution {
+  readonly layers: ResolvedRecipeSource["configLayers"];
+  readonly authoredConfig: ReturnType<typeof generatedRecipeConfig>;
+}
+
+/** What the recipe itself declares, which no answer changes. */
+export const prepareRecipeAttribution = (resolution: ResolvedRecipeSource): RecipeAttribution => ({
+  layers: resolution.configLayers,
+  authoredConfig: generatedRecipeConfig(
+    resolution.source,
+    resolution.configLayers.map(({ value }) => value),
+  ),
+});
 
 /**
  * Move a generated-Landofile finding to the recipe that declares the value, when the value the
- * recipe layers select is the value the generated Landofile holds there. Anything else keeps the
+ * compiler emits is the value the generated Landofile holds there. Anything else keeps the
  * generated Landofile location.
  */
-const recipeAttribution = (
-  resolution: ResolvedRecipeSource,
-  options: Readonly<Record<string, unknown>>,
-  generated: unknown,
-) => {
-  const selected = selectedRecipeConfig(
-    resolution.source,
-    resolution.configLayers.map(({ value }) => value),
-    options,
-  );
-  return (violation: ConfigLintViolation, generatedFile: string): ConfigLintViolation => {
+const recipeAttribution =
+  ({ layers, authoredConfig }: RecipeAttribution, generated: unknown) =>
+  (violation: ConfigLintViolation, generatedFile: string): ConfigLintViolation => {
     const source = violation.source;
     if (
-      selected === undefined ||
+      Result.isFailure(authoredConfig) ||
       source === undefined ||
       !("file" in source) ||
       source.file !== generatedFile
     )
       return violation;
-    if (selected.undecided.some((layer) => setsValueAt(layer, source.path))) return violation;
-    let origin = selected.origins;
+    let origin = authoredConfig.success.origins;
     let depth = 0;
     for (const key of source.path) {
       const child = origin.children.get(key);
@@ -127,10 +114,10 @@ const recipeAttribution = (
       depth += 1;
     }
     const [collection, index, ...authored] = origin.source;
-    const layer = typeof index === "number" ? resolution.configLayers[index] : undefined;
+    const layer = typeof index === "number" ? layers[index] : undefined;
     if (collection !== "configLayers" || layer === undefined || origin.deleted) return violation;
     const anchor = source.path.slice(0, depth);
-    const declared = valueAt(selected.value, anchor);
+    const declared = valueAt(authoredConfig.success.value, anchor);
     const written = valueAt(generated, anchor);
     if (!declared.found || !written.found || !isDeepStrictEqual(declared.value, written.value))
       return violation;
@@ -143,7 +130,6 @@ const recipeAttribution = (
       ...(authoredYaml === undefined ? {} : sourceCoordinates(authoredYaml, path)),
     };
   };
-};
 
 /**
  * Mask any app-scoped graph, registry, or manifest resolution inherited from the caller.
@@ -192,8 +178,7 @@ export const hostPlugins: Effect.Effect<HostPluginView> = Effect.map(
  */
 export const lintRecipeCandidate = Effect.fn("RecipeInit.lintCandidate")(function* (input: {
   readonly prepared: PreparedRecipeInit;
-  readonly compiled: CompiledRecipe;
-  readonly resolution: ResolvedRecipeSource;
+  readonly attribution: RecipeAttribution;
   readonly plugins: HostPluginView;
 }) {
   const { prepared } = input;
@@ -214,8 +199,7 @@ export const lintRecipeCandidate = Effect.fn("RecipeInit.lintCandidate")(functio
     }),
   );
   const attribute = recipeAttribution(
-    input.resolution,
-    { ...input.compiled.snapshot.defaults, ...prepared.answers },
+    input.attribution,
     yamlDocumentValue(readYamlDocument(text, LANDOFILE_YAML_POLICY)),
   );
   return { ...result, violations: result.violations.map((violation) => attribute(violation, generatedFile)) };

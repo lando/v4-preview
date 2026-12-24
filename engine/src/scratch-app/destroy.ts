@@ -23,11 +23,11 @@ import {
   RuntimeProviderRegistry,
   StateStore,
 } from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Option, Result } from "effect";
-import { forgetCredentialConvergenceFailures } from "../lifecycle/credential-convergence-failures.ts";
+import { leavesContainers, retireAppRecords } from "../lifecycle/app-records.ts";
 import { routeOwnerFromPlan, routeOwnerFromRoot, routeOwnerFromScratch } from "../lifecycle/route-owner.ts";
 import { withdrawOwnerRoutes } from "../lifecycle/route-withdrawal.ts";
-import { removeServiceCertificates } from "../lifecycle/service-certificate-paths.ts";
 import { canonicalMissingAppRoot } from "../operations/app-mutation-lock.ts";
 import { withDestroyProgress } from "../operations/destroy-progress.ts";
 import { removeSnapshots, scratchOwnedSnapshots } from "../operations/destroy-snapshots.ts";
@@ -39,7 +39,7 @@ import { removeAppBuildOutput } from "../services/build-transcript-cleanup.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { cleanupScratchInventory, cleanupScratchOwnedState } from "./owned-cleanup.ts";
 import { ScratchRegistry } from "./registry.ts";
-import { ScratchResourceScanner, type SkippedScratchVolume } from "./scanner.ts";
+import { ScratchResourceScanner, type SkippedScratchResource } from "./scanner.ts";
 import { resolveScratchTeardown } from "./teardown-evidence.ts";
 
 export interface ScratchReapInput {
@@ -53,11 +53,14 @@ export interface ScratchReapInput {
 
 export interface ScratchReapResult {
   readonly finalized: boolean;
-  readonly skipped: ReadonlyArray<SkippedScratchVolume>;
+  readonly skipped: ReadonlyArray<SkippedScratchResource>;
 }
 
-const changedVolumeSkips = (skipped: ReadonlyArray<SkippedScratchVolume> | undefined) =>
-  (skipped ?? []).filter((entry) => entry.reason === "volume changed after enumeration");
+/** What a provider left in place that keeps the scratch app, so a retry still finds its records. */
+const blockingSkips = (skipped: ReadonlyArray<SkippedScratchResource> | undefined) =>
+  (skipped ?? []).filter(
+    (entry) => leavesContainers([entry]) || entry.reason === "volume changed after enumeration",
+  );
 
 export const makeScratchReaper = Effect.gen(function* () {
   const events = yield* EventService;
@@ -68,6 +71,7 @@ export const makeScratchReaper = Effect.gen(function* () {
   const router = yield* RouterService;
   const paths = yield* Effect.serviceOption(PathsService);
   const stateStore = yield* StateStore;
+  const privateFileAccess = yield* PrivateFileAccessService;
   return Effect.fn("ScratchApp.reap")(
     function* (input: ScratchReapInput) {
       const entry = yield* registry.get(input.id);
@@ -163,7 +167,7 @@ export const makeScratchReaper = Effect.gen(function* () {
         yield* events.publish(PreDestroyEvent.make({ app, evidence, timestamp: DateTime.nowUnsafe() }));
         const destroy = Effect.gen(function* () {
           if (input.materializationOnly)
-            return { outcome: "unchanged" as const, skipped: [] as ReadonlyArray<SkippedScratchVolume> };
+            return { outcome: "unchanged" as const, skipped: [] as ReadonlyArray<SkippedScratchResource> };
           const snapshots =
             keepVolumes || plan === undefined
               ? []
@@ -184,7 +188,7 @@ export const makeScratchReaper = Effect.gen(function* () {
             bringDownOutcome !== undefined
               ? bringDownOutcome.kind === "removed"
               : (orphanOutcome?.removed ?? false);
-          const skipped = changedVolumeSkips(
+          const skipped = blockingSkips(
             bringDownOutcome?.kind === "removed" ? bringDownOutcome.skipped : orphanOutcome?.skipped,
           );
           if (skipped.length > 0) return { outcome: "unchanged" as const, skipped };
@@ -198,47 +202,41 @@ export const makeScratchReaper = Effect.gen(function* () {
                 : entry?.layout === "managed"
                   ? [managedOwner]
                   : [routeOwnerFromScratch(input.id), managedOwner];
-          for (const routeOwner of routeOwners) {
+          // Before owned cleanup, which drops the ownership record: after a failed withdrawal, that can
+          // be all a retry finds this scratch by.
+          for (const routeOwner of routeOwners)
             yield* withdrawOwnerRoutes(routeOwner).pipe(
               Effect.provideService(EventService, events),
               Effect.provideService(RouterService, router),
             );
-            yield* removeServiceCertificates(routeOwner.ownerKey).pipe(
-              Effect.provideService(EventService, events),
-              Option.isSome(paths) ? Effect.provideService(PathsService, paths.value) : (effect) => effect,
-            );
-            yield* forgetCredentialConvergenceFailures(routeOwner.ownerKey).pipe(
-              Effect.provideService(StateStore, stateStore),
-            );
-          }
-          if (plan !== undefined && provider !== undefined) {
-            yield* cleanupScratchOwnedState({
-              plan,
-              provider,
-              keepVolumes,
-              explicit: reason === "explicit",
-            }).pipe(
+          const cleanup = { keepVolumes, explicit: reason === "explicit" };
+          const left = blockingSkips(
+            yield* (
+              plan !== undefined && provider !== undefined
+                ? cleanupScratchOwnedState({ ...cleanup, plan, provider })
+                : cleanupScratchInventory({ ...cleanup, id: input.id, ownership })
+            ).pipe(
               Effect.provideService(RuntimeProviderRegistry, providers),
               Effect.provideService(StateStore, stateStore),
+            ),
+          );
+          if (left.length > 0) return { outcome: "unchanged" as const, skipped: left };
+          for (const { ownerKey } of routeOwners)
+            yield* retireAppRecords(ownerKey, { kind: "scratch", managedRoot }).pipe(
+              Effect.provideService(EventService, events),
+              Effect.provideService(StateStore, stateStore),
+              Effect.provideService(PrivateFileAccessService, privateFileAccess),
+              Option.isSome(paths) ? Effect.provideService(PathsService, paths.value) : (effect) => effect,
             );
-            // Last: a retry after any failure above recovers the plan from this receipt.
+          // Last: a retry after any failure above recovers the plan from this receipt.
+          if (plan !== undefined && provider !== undefined)
             yield* provider.bringDown(
               { app: plan.id, plan },
               { containers: "remove", volumes: false, removeState: true },
             );
-          } else
-            yield* cleanupScratchInventory({
-              id: input.id,
-              ownership,
-              keepVolumes,
-              explicit: reason === "explicit",
-            }).pipe(
-              Effect.provideService(RuntimeProviderRegistry, providers),
-              Effect.provideService(StateStore, stateStore),
-            );
           return {
             outcome: stopped || destroyed || removed > 0 ? ("destroyed" as const) : ("unchanged" as const),
-            skipped: [] as ReadonlyArray<SkippedScratchVolume>,
+            skipped: [] as ReadonlyArray<SkippedScratchResource>,
           };
         });
         const destroyResult = yield* reason === "gc" || input.materializationOnly
@@ -249,7 +247,7 @@ export const makeScratchReaper = Effect.gen(function* () {
               children: { fileSync: false, snapshots: false, proxy: false, provider: true, hostProxy: false },
               outcome: (result: {
                 readonly outcome: DestroyAppOutcome;
-                readonly skipped: ReadonlyArray<SkippedScratchVolume>;
+                readonly skipped: ReadonlyArray<SkippedScratchResource>;
               }) => result.outcome,
               work: Effect.fnUntraced(function* (tree) {
                 yield* tree.startTask("provider");

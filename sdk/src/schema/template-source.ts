@@ -23,11 +23,22 @@ const fileMode = Schema.String.annotate({
 }).check(Schema.isPattern(/^0[4-7][0-7]{2}$/u, { message: fileModeMessage }));
 
 const { exists: _, ...validationFields } = PromptValidate.fields;
+const secretQuestionRefuses = ["default", "choices", "choicesFrom", "flag"] as const;
 
 export const TemplateQuestion = Schema.Struct({
   name: identifier.annotate({ description: "Unique answer name." }),
-  type: Schema.Literals(["text", "select", "multiselect", "confirm", "number", "path", "editor"]).annotate({
-    description: "Supported nonsecret prompt control.",
+  type: Schema.Literals([
+    "text",
+    "select",
+    "multiselect",
+    "confirm",
+    "number",
+    "path",
+    "editor",
+    "secret",
+  ]).annotate({
+    description:
+      "Supported prompt control. A secret answer is masked, and only files marked secret: true can read it.",
   }),
   message: text.annotate({ description: "Human-facing question." }),
   default: PromptSpec.fields.default,
@@ -48,12 +59,40 @@ export const TemplateQuestion = Schema.Struct({
         : { path: ["choicesFrom"], issue: "Use either choices or choicesFrom." },
     { toJsonSchema: () => ({ not: { required: ["choices", "choicesFrom"] } }) },
   ),
+  Schema.makeFilter(
+    (question) => {
+      const field =
+        question.type === "secret"
+          ? secretQuestionRefuses.find((name) => question[name] !== undefined)
+          : undefined;
+      return field === undefined
+        ? undefined
+        : {
+            path: [field],
+            issue: `A question with type secret cannot set ${field}. Use only name, type, message, when, and validate.`,
+          };
+    },
+    {
+      toJsonSchema: () => ({
+        not: {
+          properties: { type: { const: "secret" } },
+          required: ["type"],
+          anyOf: secretQuestionRefuses.map((name) => ({ required: [name] })),
+        },
+      }),
+    },
+  ),
 );
 export type TemplateQuestion = typeof TemplateQuestion.Type;
 
 const TemplateCheck = Schema.Struct({
-  assert: text.annotate({ description: "Boolean expression over declared answers." }),
+  assert: text.annotate({
+    description: "Boolean expression over declared answers and values, the instance name, and the project.",
+  }),
   message: text.annotate({ description: "Literal explanation shown when the assertion is false." }),
+  remediation: Schema.optionalKey(
+    text.annotate({ description: "Literal instruction that tells the user how to satisfy the check." }),
+  ),
 });
 
 const mergeFields = {
@@ -65,13 +104,14 @@ const TemplateMergeSchema = Schema.Union([
     ...mergeFields,
     format: Schema.Literals(["json", "yaml", "env"]),
     set: Schema.Record(Schema.String, Schema.Json).annotate({
-      description: "Values to add without replacing existing values.",
+      description:
+        "Values to add without replacing existing values. Keys and strings at any depth accept {{ }} expressions, and a string that is one whole expression keeps the value's type.",
     }),
   }),
   Schema.Struct({
     ...mergeFields,
     format: Schema.Literal("text"),
-    block: text.annotate({ description: "Managed text block." }),
+    block: text.annotate({ description: "Managed text block. Accepts {{ }} expressions." }),
   }),
 ]);
 export type TemplateMerge = typeof TemplateMergeSchema.Type;
@@ -121,6 +161,9 @@ const TemplateApplicationStepSource = Schema.Struct({
 
 const { authors, tags, deprecated } = RecipeSource.fields;
 
+export const TemplateTarget = Schema.Literals(["new", "existing", "either"]);
+export type TemplateTarget = typeof TemplateTarget.Type;
+
 /** Author input, not a compiled plan. Compilation validates references, ordering and merge assignment. */
 export const TemplateSource = Schema.Struct({
   id: patternString(KEBAB_CASE_ID_PATTERN, {
@@ -148,8 +191,14 @@ export const TemplateSource = Schema.Struct({
     }),
   ),
   target: Schema.optionalKey(
-    Schema.Literals(["new", "existing", "either"]).annotate({
+    TemplateTarget.annotate({
       description: "Supported project modes; defaults to new during compilation.",
+    }),
+  ),
+  addTo: Schema.optionalKey(
+    text.annotate({
+      description:
+        "Project-relative parent folder for an --add run without a destination. Lando creates <addTo>/<name>, where <name> is --name or else the template ID. A literal path or an expression over the project.",
     }),
   ),
   requires: Schema.optionalKey(
@@ -220,6 +269,12 @@ export const TemplateSource = Schema.Struct({
         render: Schema.optionalKey(Schema.Union([Schema.Literal(false), text])),
         mode: Schema.optionalKey(fileMode),
         replace: Schema.optionalKey(Schema.Boolean),
+        secret: Schema.optionalKey(
+          Schema.Boolean.annotate({
+            description:
+              "Let matching files read secret answers. Lando writes them owner-only and requires this template's .gitignore files to ignore them.",
+          }),
+        ),
         when: Schema.optionalKey(text),
       }),
     ).annotate({ description: "File rendering, permissions, and replacement rules." }),

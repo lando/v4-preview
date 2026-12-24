@@ -24,9 +24,9 @@ lando start
 lando wp-install --title="My Site" --admin_user=admin --admin_email=admin@example.com --skip-email
 ```
 
-WP-CLI prints the generated admin password once, so save it. `lando info` prints the app URL. Add `/wp/wp-admin/` to it to sign in.
+WP-CLI prints the generated admin password once, so save it. `lando info` prints the app's HTTPS URL. Add `/wp/wp-admin/` to it to sign in. HTTP requests redirect to HTTPS.
 
-`--yes` uses PHP 8.4, no Redis cache, and no scheduled cron. Pass `--answer` to change those. Bedrock needs PHP 8.3 or newer, so `--answer=php=8.2` is rejected.
+`--yes` uses PHP 8.4, no Redis cache, and no scheduled cron. Pass `--answer` to change those. After init, change an answer under `recipe.options` in `.lando.yml` and run `lando restart`. See [Change recipe options after init](https://lando.github.io/v4-preview/guides/recipes/recipe-options/). Bedrock needs PHP 8.3 or newer, so `--answer=php=8.2` is rejected.
 
 Lando writes the database host, name, and user and `WP_ENV=development` into a block of `.env`. `DB_PASSWORD`, `WP_HOME`, and `WP_SITEURL` stay in the `appserver` environment, so the site URL always matches the one Lando publishes.
 
@@ -40,7 +40,7 @@ lando init --recipe bedrock --name=my-bedrock-cron --yes \
   --answer=cron=true
 ```
 
-`--answer=cron=true` runs due WP-Cron events every five minutes and sets `DISABLE_WP_CRON` in `.env`, so page loads stop spawning them. `--answer=redis=true` adds a `cache` service.
+`--answer=cron=true` runs due WP-Cron events every five minutes and sets `DISABLE_WP_CRON` in `.env`, so page loads stop spawning them. `--answer=redis=true` adds a `cache` service. Both follow `recipe.options`, so you can switch them later without editing `.env`.
 
 To set up an existing checkout, turn on permalinks, or add plugins, see [Run a Bedrock WordPress site](https://lando.github.io/v4-preview/guides/recipes/wordpress-bedrock/).
 

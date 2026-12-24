@@ -91,6 +91,8 @@ export interface HttpClientContractHarness<TrustObject = unknown> {
   };
   readonly interruption?: {
     readonly run: () => Effect.Effect<unknown, unknown, Scope.Scope>;
+    /** True once the source received the request and is holding it open. */
+    readonly inFlight: () => Effect.Effect<boolean>;
     readonly finalized: () => Effect.Effect<boolean>;
   };
   readonly timeout?: {
@@ -319,7 +321,13 @@ export const runHttpClientContract: <TrustObject>(
   if (harness.interruption) {
     const probe = harness.interruption;
     const fiber = yield* Effect.forkChild(Effect.scoped(probe.run()));
-    yield* Effect.sleep(Duration.millis(10));
+    // Interrupting before the request starts would prove nothing about cleanup.
+    for (let waited = 0; waited < 2_000 && !(yield* probe.inFlight()); waited += 1) {
+      if (fiber.pollUnsafe() !== undefined) break;
+      yield* Effect.sleep(Duration.millis(1));
+    }
+    const inFlight = yield* probe.inFlight();
+    yield* requireHttpClientContract(inFlight, "a request to interrupt reaches its source", inFlight);
     yield* Fiber.interrupt(fiber);
     const finalized = yield* probe.finalized();
     yield* requireHttpClientContract(

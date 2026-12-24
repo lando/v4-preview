@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import type {
   AppPlanBase,
   AppRef,
@@ -11,12 +12,16 @@ import {
   type RuntimeProviderShape,
 } from "@lando/sdk/services";
 import type { TaskTreeController } from "@lando/sdk/task-progress";
-import { Effect, Option } from "effect";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { Effect, Option, Result } from "effect";
 import { routeOwnerFromPlan, routeOwnerFromRoot } from "../lifecycle/route-owner.ts";
 import { settleRoutesTask, withdrawOwnerRoutes } from "../lifecycle/route-withdrawal.ts";
 import { verifyActiveVolumeCoordination } from "../lifecycle/volume-coordination.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { cleanupHostProxyRunLandoState } from "../subsystems/host-proxy/transport.ts";
+import { terminateOwnedHostProxyWorker } from "../subsystems/host-proxy/worker-ownership.ts";
 import { cleanupAgentRelayState } from "../subsystems/ssh-agent/cleanup.ts";
+import { terminateOwnedAgentRelayWorker } from "../subsystems/ssh-agent/worker-state.ts";
 import { UNAVAILABLE_ID } from "../subsystems/unavailable.ts";
 import type { TeardownPlan } from "./destroy-plan.ts";
 import { mergeShutdownObservations } from "./shutdown-observations.ts";
@@ -92,15 +97,79 @@ export const cleanupAppWorkers = Effect.fn("AppOperation.cleanupAppWorkers")(fun
   yield* cleanupHostProxyRunLandoState(app, roots, intent);
 });
 
+const WORKER_KINDS = ["ssh-agent", "gpg-agent", "host-proxy"] as const satisfies ReadonlyArray<
+  TeardownPlan["workers"][number]["kind"]
+>;
+
+type WorkerCleanup = Pick<AppRef, "id" | "root"> & {
+  readonly kind: "all" | (typeof WORKER_KINDS)[number];
+};
+
+/** Every worker of the removed apps, except one that serves the app on a provider this teardown leaves alone. */
+export const destroyWorkerOwners = (teardown: TeardownPlan): readonly WorkerCleanup[] => {
+  const owners = [
+    ...(teardown.target === undefined ? [] : [teardown.target.app]),
+    ...teardown.groups.map((group) => ({ id: group.appId, root: teardown.root })),
+    ...teardown.inventory.flatMap((hint) => hint.appIds.map((id) => ({ id, root: hint.appRoot }))),
+    ...teardown.workers.map((worker) => ({ id: worker.appId, root: worker.root })),
+  ];
+  const unique = new Map(owners.map(({ id, root }) => [`${id}\0${root}`, { id, root }]));
+  return [...unique.values()].flatMap((owner): readonly WorkerCleanup[] => {
+    const kept = teardown.otherProviderWorkers.filter(
+      (worker) => worker.appId === owner.id && worker.root === owner.root,
+    );
+    if (kept.length === 0) return [{ ...owner, kind: "all" }];
+    return WORKER_KINDS.filter((kind) => !kept.some((worker) => worker.kind === kind)).map((kind) => ({
+      ...owner,
+      kind,
+    }));
+  });
+};
+
 export const cleanupDestroyWorkers = Effect.fn("AppOperation.cleanupDestroyWorkers")(function* (
-  teardown: TeardownPlan,
-  tree: TaskTreeController,
+  owners: readonly WorkerCleanup[],
+  tree?: TaskTreeController,
 ) {
-  const target = teardown.target;
-  if (target === undefined) return;
-  yield* tree.startTask("host-proxy");
-  yield* cleanupAppWorkers(target.app, "retire");
-  yield* tree.completeTask("host-proxy");
+  const reportedRunDirectories: string[] = [];
+  if (owners.length === 0) return { changed: false, reportedRunDirectories };
+  if (tree !== undefined) yield* tree.startTask("host-proxy");
+  const paths = yield* PathsService;
+  const privateFileAccess = yield* PrivateFileAccessService;
+  const options = { paths: { ...paths.roots, platform: paths.platform }, privateFileAccess };
+  let changed = false;
+  for (const owner of owners) {
+    const retained: Array<Exclude<WorkerCleanup["kind"], "all">> = [];
+    for (const kind of ["ssh", "gpg"] as const) {
+      const worker = `${kind}-agent` as const;
+      if (owner.kind !== "all" && owner.kind !== worker) continue;
+      const result = yield* terminateOwnedAgentRelayWorker(owner, { ...options, kind }).pipe(Effect.result);
+      if (Result.isFailure(result)) retained.push(worker);
+      else changed ||= result.success;
+    }
+    if (owner.kind === "all" || owner.kind === "host-proxy") {
+      const result = yield* terminateOwnedHostProxyWorker(owner, options);
+      if (result === "retained") retained.push("host-proxy");
+      changed ||= result === "terminated";
+    }
+    yield* publishCommandWarnings(
+      retained.map((worker) => {
+        const directory =
+          worker === "host-proxy"
+            ? paths.hostProxyRunDir(owner.id, owner.root)
+            : paths.agentRelayRunDir(worker === "ssh-agent" ? "ssh" : "gpg", owner.id, owner.root);
+        const record = join(directory, "worker.json");
+        reportedRunDirectories.push(directory);
+        return {
+          code: "LANDO_WORKER_NOT_STOPPED" as const,
+          message: `Could not stop the ${worker} worker for ${owner.id}, so its record was kept.`,
+          remediation: `Run the same command again. If the warning repeats, end the process named in ${record}.`,
+          context: { app: owner.id, root: owner.root, worker, record },
+        };
+      }),
+    );
+  }
+  if (tree !== undefined) yield* tree.completeTask("host-proxy");
+  return { changed, reportedRunDirectories };
 });
 
 /** Destroy withdraws routes for a target, or by canonical root for orphan or inventory evidence. */
@@ -113,12 +182,11 @@ export const destroyRoutesTaskDeclared = (
   router: Option.Option<Pick<RouterServiceShape, "id">>,
 ): boolean => destroyWithdrawsRoutes(teardown) && Option.isSome(router) && router.value.id !== UNAVAILABLE_ID;
 
-export const cleanupDestroyHostState = Effect.fn("AppOperation.cleanupDestroyHostState")(function* (
+export const withdrawDestroyRoutes = Effect.fn("AppOperation.withdrawDestroyRoutes")(function* (
   teardown: TeardownPlan,
   tree: TaskTreeController,
 ) {
   const target = teardown.target;
-  yield* cleanupDestroyWorkers(teardown, tree);
   if (!destroyWithdrawsRoutes(teardown)) return;
   const owner =
     target === undefined

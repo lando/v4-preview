@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { lstat, readdir } from "node:fs/promises";
+import { lstat, readdir, rm, rmdir } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { commandFailureCause, mapFailures, orDieWithRole } from "@lando/sdk/command-result";
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { Effect, Schema } from "effect";
+import { classifyRecoveryEntry, cleanupCrossFsTemps } from "./batch-classify.ts";
 import {
   type BatchCheckpoint,
   type BatchReceipt,
@@ -28,9 +29,10 @@ import { makeBatchRecovery } from "./batch-recovery.ts";
 import {
   ensureContainedDirectories,
   ensurePrivateDirectory,
+  removeEmptyDirectories,
   syncUniqueDirectories,
 } from "./fs-directories.ts";
-import { canonicalRoot } from "./fs-safety.ts";
+import { canonicalRoot, statMaybe } from "./fs-safety.ts";
 
 export type { BatchCheckpoint, BatchJournal, BatchReceipt, PreparedBatch };
 export { BatchRequest, ManagedFileTransactionError };
@@ -219,29 +221,17 @@ export const makeManagedFileBatches = (options: BatchOptions) => {
     };
   });
 
-  const commitPrepared = Effect.fn("ManagedFileBatch.commit")(function* (
-    prepared: PreparedBatch,
-    onCommitted?: () => void,
-  ): Effect.fn.Return<BatchReceipt, ManagedFileTransactionError> {
-    const lease = leases.get(prepared);
-    if (lease === undefined) return yield* Effect.fail(batchError("journal", "commit"));
-    leases.delete(prepared);
-    const { journal, entriesWithBackups, store, lock } = lease;
-
-    const finishVerification = beginPhase("batch-verification");
-    yield* batchIO("commit", () =>
-      verifyReadConditions({ root: journal.root, conditions: journal.readConditions, phase: "commit" }),
-    );
-    yield* batchIO("commit", () => verifyCommitEntries(journal.root, entriesWithBackups));
-    finishVerification();
-    const finishPublication = beginPhase("batch-publication");
-    yield* store.beginCommit(lock, entriesWithBackups);
-    onCommitted?.();
+  const publishEntries = Effect.fnUntraced(function* (
+    journal: BatchJournal,
+    entriesWithBackups: readonly BatchEntry[],
+    madeDirectories: string[],
+  ) {
     yield* fireCheckpoint("committing");
     yield* batchIO("commit", () =>
       ensureContainedDirectories(
         journal.root,
         journal.directoryPolicy.map((dir) => dir.path),
+        madeDirectories,
       ),
     );
 
@@ -284,6 +274,56 @@ export const makeManagedFileBatches = (options: BatchOptions) => {
     if (touchedPaths.length > 0) {
       yield* batchIO("commit", () => syncUniqueDirectories(touchedPaths)).pipe(Effect.uninterruptible);
     }
+  });
+
+  /** A commit that failed before it changed a target has nothing to recover, so its staged copies go too. */
+  const dropUntouched = (
+    journal: BatchJournal,
+    entries: readonly BatchEntry[],
+    madeDirectories: readonly string[],
+    store: BatchJournalStore,
+    lock: BatchLock,
+  ) =>
+    Effect.gen(function* () {
+      for (const entry of entries) {
+        const step = yield* batchIO("cleanup", () =>
+          classifyRecoveryEntry(journal.root, journal, entry, true),
+        );
+        if (step !== "pending") return;
+      }
+      yield* batchIO("cleanup", () => cleanupCrossFsTemps(journal.root, journal));
+      yield* batchIO("cleanup", () => removeStagingWorkspace(journal.stagingDir, store.dir));
+      yield* store.finish(lock);
+      yield* batchIO("cleanup", () => removeEmptyDirectories(journal.root, madeDirectories));
+    }).pipe(Effect.uninterruptible, Effect.ignore);
+
+  const commitPrepared = Effect.fn("ManagedFileBatch.commit")(function* (
+    prepared: PreparedBatch,
+    onCommitted?: () => void,
+  ): Effect.fn.Return<BatchReceipt, ManagedFileTransactionError> {
+    const lease = leases.get(prepared);
+    if (lease === undefined) return yield* Effect.fail(batchError("journal", "commit"));
+    leases.delete(prepared);
+    const { journal, entriesWithBackups, store, lock } = lease;
+
+    const finishVerification = beginPhase("batch-verification");
+    yield* batchIO("commit", () =>
+      verifyReadConditions({ root: journal.root, conditions: journal.readConditions, phase: "commit" }),
+    );
+    yield* batchIO("commit", () => verifyCommitEntries(journal.root, entriesWithBackups));
+    finishVerification();
+    const finishPublication = beginPhase("batch-publication");
+    yield* store.beginCommit(lock, entriesWithBackups);
+    onCommitted?.();
+    const madeDirectories: string[] = [];
+    yield* publishEntries(journal, entriesWithBackups, madeDirectories).pipe(
+      Effect.tapError((error) =>
+        // A checkpoint failure stands for a killed process, which cleans nothing up.
+        error.reason === "checkpoint"
+          ? Effect.void
+          : dropUntouched(journal, entriesWithBackups, madeDirectories, store, lock),
+      ),
+    );
     finishPublication();
     const finishCleanup = beginPhase("batch-cleanup");
     yield* batchIO("cleanup", () => bumpGeneration(store.dir)).pipe(Effect.uninterruptible);
@@ -359,6 +399,38 @@ export const makeManagedFileBatches = (options: BatchOptions) => {
     yield* store.finish(lock);
   });
 
+  /**
+   * Removes the recovery state of an app root that is gone for good, named exactly as batches
+   * recorded it; `false` when it had none. A journal this build cannot read stays and fails.
+   */
+  const retire = Effect.fn("ManagedFileBatch.retire")(function* (root: string) {
+    const store = yield* openBatchJournal({
+      root,
+      userDataRoot: options.journalRoot(),
+      createDirectory: false,
+      phase: "cleanup",
+      privateFileAccess: options.privateFileAccess,
+    });
+    if ((yield* batchIO("cleanup", () => statMaybe(store.dir))) === null) return false;
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* store.acquireLock("recover");
+        yield* store.read;
+        yield* batchIO("cleanup", async () => {
+          for (const entry of await readdir(store.dir))
+            if (join(store.dir, entry) !== store.lockPath)
+              await rm(join(store.dir, entry), { recursive: true, force: true });
+        });
+      }),
+    );
+    // Releasing the lock removed its sentinel, except on Windows, which refuses to delete one in use.
+    yield* batchIO("cleanup", async () => {
+      if (process.platform === "win32") await rm(store.lockPath, { force: true });
+      await rmdir(store.dir);
+    });
+    return true;
+  });
+
   return {
     prepare: (request: BatchRequest) => prepare(request).pipe(Effect.map(({ prepared }) => prepared)),
     commit: (prepared: PreparedBatch) => commitPrepared(prepared),
@@ -372,6 +444,7 @@ export const makeManagedFileBatches = (options: BatchOptions) => {
     restartEmptyCreate,
     recover: recovery.recover,
     discard: recovery.discard,
+    retire,
     pending: recovery.pending,
   };
 };

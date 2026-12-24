@@ -776,6 +776,29 @@ describe("selected app stop", () => {
     }
   });
 
+  test("stops a selected service whose container keeps restarting", async () => {
+    const plannedApp = twoServicePlan();
+    const {
+      health: _health,
+      healthCheckedAt: _healthCheckedAt,
+      exitCode: _exitCode,
+      oomKilled: _oomKilled,
+      parked: _parked,
+      ...redisRuntime
+    } = runtimeFor(plannedApp, redis.name);
+    const containers = new Map<string, ServiceRuntimeInfo>([
+      ["web", runtimeFor(plannedApp, web.name)],
+      ["redis", { ...redisRuntime, status: "restarting" }],
+    ]);
+    const selected = runSelectedStop(plannedApp, { services: [redis.name], containers });
+    try {
+      const result = await Effect.runPromise(selected.stop());
+      expect(result).toMatchObject({ outcome: "stopped", servicesStopped: ["redis"] });
+    } finally {
+      await removeHarness(selected.harness);
+    }
+  });
+
   test("skips stop events for a selected service that has no container", async () => {
     const plannedApp = twoServicePlan();
     const containers = new Map([["web", runtimeFor(plannedApp, web.name)]]);

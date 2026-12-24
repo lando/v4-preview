@@ -206,6 +206,8 @@ const emptyAppsGcReport: AppsGcReport = {
   roots: [],
   completedJournalsRemoved: 0,
   unreadableJournals: [],
+  unreadableRecords: [],
+  unattributableRecords: 0,
   orphanedDataRoots: [],
   orphanScans: [],
   orphans: [],

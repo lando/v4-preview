@@ -1,6 +1,9 @@
 import { sanitizeStateWriter } from "@lando/sdk/errors";
 import type { StateCodec } from "@lando/sdk/services";
 import { Schema } from "effect";
+import { FrameDecodeError, readJsonFrame } from "./json-frame.ts";
+
+export { FrameDecodeError } from "./json-frame.ts";
 
 const BINARY_MAGIC = new Uint8Array([0x4c, 0x53, 0x42, 0x31]); // "LSB1"
 const BINARY_HEADER_LEN = BINARY_MAGIC.length + 4;
@@ -14,10 +17,6 @@ export interface StateFrame {
    */
   readonly version: number | null;
   readonly writtenBy?: string;
-}
-
-export class FrameDecodeError extends Error {
-  override readonly name = "FrameDecodeError";
 }
 
 const textDecoder = new TextDecoder();
@@ -78,24 +77,8 @@ export const readFrame = <A, I>(codec: StateCodec<A, I> | undefined, raw: Uint8A
       },
     };
   }
-  let envelope: unknown;
-  try {
-    envelope = JSON.parse(textDecoder.decode(raw));
-  } catch (cause) {
-    throw new FrameDecodeError(`State envelope is not valid JSON: ${String(cause)}`);
-  }
-  if (
-    typeof envelope !== "object" ||
-    envelope === null ||
-    !("version" in envelope) ||
-    typeof envelope.version !== "number" ||
-    !Number.isInteger(envelope.version) ||
-    !("data" in envelope)
-  ) {
-    throw new FrameDecodeError("Malformed state envelope.");
-  }
-  const { version, data } = envelope;
-  const writtenBy = sanitizeStateWriter("writtenBy" in envelope ? envelope.writtenBy : undefined);
+  const { version, data, writtenBy: writer } = readJsonFrame(raw);
+  const writtenBy = sanitizeStateWriter(writer);
   return { readPayload: () => data, version, ...(writtenBy === undefined ? {} : { writtenBy }) };
 };
 

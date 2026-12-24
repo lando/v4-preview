@@ -12,10 +12,12 @@ import {
 import { type AppliedOrphanGroup, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
+import { TeardownProvider } from "../providers/app-placement.ts";
 import { pendingStartDisposal, readDiscardableStart } from "./accelerated-start-disposal.ts";
 import type { TeardownResolution } from "./applied-state-target.ts";
 import { ownedSnapshots, snapshotLeftoverRoots } from "./destroy-snapshots.ts";
 import { type LandofileEventPlan, resolveLandofileEventPlan } from "./landofile-events.ts";
+import { type WorkerRootRecord, workerRecordsForRoot } from "./missing-root-records.ts";
 import { prepareMissingRootStartDisposal } from "./missing-root-start-disposal.ts";
 import type { RetirementReceipt } from "./superseded-realizations.ts";
 
@@ -23,6 +25,8 @@ import type { RetirementReceipt } from "./superseded-realizations.ts";
 export type TeardownPlan = {
   readonly evidence: PreDestroyEvent["evidence"] | undefined;
   readonly root: AbsolutePath;
+  /** Every spelling of the app folder this teardown was asked for, `root` included. */
+  readonly recordRoots: ReadonlyArray<AbsolutePath>;
   readonly name: string;
   readonly refs: ReadonlyArray<AppRef>;
   readonly applied: ResolvedAppTarget | undefined;
@@ -36,6 +40,9 @@ export type TeardownPlan = {
   readonly target: ResolvedAppTarget | undefined;
   readonly groups: ReadonlyArray<AppliedOrphanGroup>;
   readonly inventory: ReadonlyArray<ResourceOwnership>;
+  readonly workers: ReadonlyArray<WorkerRootRecord>;
+  /** The root's workers that serve a provider this scoped teardown leaves alone. */
+  readonly otherProviderWorkers: ReadonlyArray<WorkerRootRecord>;
   readonly snapshots: ReadonlyArray<SnapshotInfo>;
   /** Roots whose uncataloged snapshot archives a purge deletes too. */
   readonly leftoverRoots: ReadonlyArray<AbsolutePath>;
@@ -56,8 +63,8 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
     readonly desired: Effect.Effect<ResolvedAppTarget | undefined, E, R>;
     readonly snapshotRoots?: ReadonlyArray<AbsolutePath>;
     readonly missingRoot?: boolean;
-    /** Only snapshots can be removed, so an unfinished start is another teardown's work. */
-    readonly snapshotsOnly?: boolean;
+    /** Only snapshots and leftover workers can be removed, so an unfinished start is another teardown's work. */
+    readonly leftoversOnly?: boolean;
   },
 ) {
   let applied: ResolvedAppTarget | undefined;
@@ -95,16 +102,29 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
   const snapshotPurgeRoots = options.purgeSnapshots === true ? (request.snapshotRoots ?? [root]) : [];
   const snapshots = yield* ownedSnapshots(snapshotPurgeRoots);
   const leftoverRoots = yield* snapshotLeftoverRoots(snapshotPurgeRoots);
-  const recorded = uniqueDestroyRefs([
+  const scopedProvider = yield* TeardownProvider;
+  // With nothing else recorded, a worker here is one an earlier teardown could not stop. A scoped
+  // teardown always looks, because the root's workers may serve the app on another provider.
+  const findWorkers =
+    scopedProvider !== undefined ||
+    request.missingRoot === true ||
+    (applied === undefined && groups.length === 0 && inventory.length === 0);
+  const recordedWorkers = findWorkers ? yield* workerRecordsForRoot(root) : [];
+  const workers = recordedWorkers.filter(
+    (worker) => scopedProvider === undefined || worker.providerId === scopedProvider,
+  );
+  const workerRefs = workers.map((worker): AppRef => ({ kind: "user", id: worker.appId, root }));
+  const engineRefs: ReadonlyArray<AppRef> = [
     ...(applied === undefined ? [] : [applied.app]),
     ...groups.map((group): AppRef => ({ kind: "user", id: group.appId, root })),
     ...inventory.flatMap((hint) =>
       hint.appIds.map((id): AppRef => ({ kind: "user", id, root: hint.appRoot })),
     ),
     ...snapshots.map((info): AppRef => ({ kind: "user", id: info.store.app, root: info.owner.appRoot })),
-  ]);
+  ];
+  const recorded = uniqueDestroyRefs([...engineRefs, ...workerRefs]);
   const desiredResult =
-    recorded.length === 0 && request.missingRoot !== true
+    engineRefs.length === 0 && request.missingRoot !== true
       ? yield* request.desired.pipe(Effect.result)
       : undefined;
   const desired = desiredResult === undefined ? undefined : Result.getOrUndefined(desiredResult);
@@ -115,7 +135,7 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
   ]);
   // The accelerated-start journal is keyed by app root, so read it once per distinct root.
   const journalRoots =
-    request.snapshotsOnly === true ? [] : [...new Map(journalRefs.map((ref) => [ref.root, ref])).values()];
+    request.leftoversOnly === true ? [] : [...new Map(journalRefs.map((ref) => [ref.root, ref])).values()];
   const pending = yield* Effect.forEach(journalRoots, (app) =>
     readDiscardableStart(app).pipe(Effect.map(({ pending }) => ({ app, pending }))),
   );
@@ -200,12 +220,13 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
           ? "applied"
           : groups.length > 0
             ? "orphans"
-            : inventory.length > 0
+            : inventory.length > 0 || workerRefs.length > 0
               ? "inventory"
               : snapshots.length > 0 || leftoverRoots.length > 0
                 ? "snapshots"
                 : undefined,
     root,
+    recordRoots: [root, ...(request.snapshotRoots ?? [])],
     name:
       applied?.plan.name ?? retained?.plan.name ?? recorded[0]?.id ?? desired?.plan.name ?? basename(root),
     refs,
@@ -215,6 +236,13 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
     target,
     groups,
     inventory,
+    workers,
+    otherProviderWorkers:
+      scopedProvider === undefined
+        ? []
+        : recordedWorkers.filter(
+            (worker) => worker.providerId !== undefined && worker.providerId !== scopedProvider,
+          ),
     snapshots,
     leftoverRoots,
     followUpOrphans: request.missingRoot === true && applied !== undefined,

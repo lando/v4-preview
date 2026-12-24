@@ -16,18 +16,16 @@ import type { LegacyPrefixView } from "./effective-views.ts";
 import { mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
 import { lowerApi4Service } from "./lower-api4.ts";
 import { lowerCatalogAppMountMasks } from "./lower-catalog-app-mount-masks.ts";
-import { lowerCatalogCommon } from "./lower-catalog-common.ts";
+import { lowerCatalogService } from "./lower-catalog-service.ts";
 import { lowerEvents } from "./lower-events.ts";
-import { lowerListenPort } from "./lower-listen-port.ts";
-import { lowerPhpOptions } from "./lower-php.ts";
 import { accountPrimary, legacyPrimaryClaims, lowerPrimary } from "./lower-primary.ts";
 import { bindPortlessRouteDefaults, lowerProxy } from "./lower-proxy.ts";
 import { lowerRawService } from "./lower-raw-service.ts";
 import { withHomeIntent } from "./lower-runtime-intent.ts";
 import { lowerTooling } from "./lower-tooling.ts";
 import { lowerTopLevel } from "./lower-top-level.ts";
-import { lowerTypeOptions } from "./lower-type-options.ts";
 import {
+  type FrontendMounts,
   type LoweringPatch,
   type ServiceLoweringContext,
   type V4Wire,
@@ -37,7 +35,8 @@ import {
 import { type DocumentLoweringContext, makeReport } from "./lowering-report.ts";
 import { decodeLando3Landofile } from "./model.ts";
 import { slugifyAppName } from "./naming.ts";
-import { missingImage, needsReviewServiceKey, unsupportedServiceKey } from "./service-diagnostics.ts";
+import type { RecipePrefixFacts } from "./recipe-prefix-facts.ts";
+import { unsupportedServiceKey } from "./service-diagnostics.ts";
 
 export interface LoweredServicePrefix {
   readonly targetLayer: LandofileLayer;
@@ -68,70 +67,19 @@ const lowerService = (service: Record<string, unknown>, ctx: ServiceLoweringCont
   if (raw) {
     return mergePatches(lowerRawService(service, ctx, nested), overrides, hooks);
   }
-  const common = lowerCatalogCommon(service, ctx);
-  switch (common.resolution._tag) {
-    case "resolved":
-    case "unsupported-version":
-      return lowerListenPort(
-        mergePatches(
-          common,
-          lowerTypeOptions(common.resolution.id, service, ctx),
-          common.resolution.id === "php" ? lowerPhpOptions(service, ctx) : { patch: {}, diagnostics: [] },
-          hooks,
-          overrides,
-        ),
-        common.listenPort,
-        ctx,
-      );
-    case "unknown-type": {
-      const diagnostics = common.diagnostics.filter(
-        ({ keyPath }) => !(keyPath.length === ctx.keyPath.length + 1 && keyPath.at(-1) === "type"),
-      );
-      const image = hasPlainObjectPrototype(service.overrides) ? service.overrides.image : undefined;
-      if (typeof image !== "string" || image.length === 0) {
-        return mergePatches(
-          { patch: {}, blocked: true, diagnostics: [...diagnostics, missingImage({ ctx })] },
-          hooks,
-          overrides,
-        );
-      }
-      diagnostics.push(
-        needsReviewServiceKey({
-          ctx,
-          relative: ["type"],
-          message: `Service type ${common.resolution.id} uses a Compose fallback with its explicit image.`,
-          remediation: "Review the Compose service and its image before starting the app.",
-        }),
-      );
-      return mergePatches(
-        { patch: { ...common.patch, type: "compose", image }, diagnostics },
-        hooks,
-        overrides,
-      );
-    }
-    default:
-      return common.resolution satisfies never;
-  }
+  return lowerCatalogService(service, ctx, [hooks, overrides]);
 };
-
-/** What recipe decomposition and already-converted layers contribute to tooling and events. */
-export interface InheritedAuthoring {
-  readonly tools: ReadonlySet<string>;
-  readonly recipeServices: ReadonlyArray<string>;
-  /** Recipe-owned service objects. Route ports append to these in place. */
-  readonly recipeServiceWires?: ReadonlyMap<string, V4Wire>;
-}
-
-const NOTHING_INHERITED: InheritedAuthoring = { tools: new Set(), recipeServices: [] };
 
 export const lowerServiceViews = (
   folded: ReadonlyArray<LegacyPrefixView>,
   serviceFacts: Lando3TranslatorPorts["serviceFacts"],
-  inherited: InheritedAuthoring = NOTHING_INHERITED,
+  factsAt: (layer: LandofileLayer) => RecipePrefixFacts | undefined = () => undefined,
 ): LoweredServices => {
   const prefixes: LoweredServicePrefix[] = [];
   const diagnostics: ConfigTranslateDiagnostic[] = [];
   const expectations = new Map<string, ConfigTranslateExpectation>();
+  // Views accumulate, and a later file can add the task an event brackets, so only the last view decides.
+  let unbracketed: ConfigTranslateDiagnostic[] = [];
   for (const view of folded) {
     const doc = mergedToPlain(view.merged);
     const fallbackSourceId = view.sourceIds.at(-1);
@@ -147,26 +95,38 @@ export const lowerServiceViews = (
     const tooling = lowerTooling(doc.tooling, report);
     const proxy = lowerProxy(doc.proxy, report);
     const authored = hasPlainObjectPrototype(doc.services) ? doc.services : {};
+    const inherited = factsAt(view.targetLayer);
     const primaryClaims = legacyPrimaryClaims(authored);
+    unbracketed = [];
     const events = lowerEvents(
       doc.events,
       {
         services: authored,
-        legacyPrimary: primaryClaims[0],
-        recipeServices: view.recipe === undefined ? [] : inherited.recipeServices,
+        primary: primaryClaims[0] ?? (inherited?.hasRecipe === false ? inherited.primary : undefined),
+        recipeServices: inherited?.hasRecipe === true ? [...inherited.services.keys()] : [],
         tasks: tooling.tasks,
-        inheritedTools: inherited.tools,
+        inheritedTools: inherited?.tools ?? new Set(),
       },
       report,
+      makeReport(provenance, unbracketed),
     );
     const unknownKeys = decodeLando3Landofile(doc).unknownKeys;
     const appSlug = slugifyAppName(typeof doc.name === "string" ? doc.name : "app");
     const services = new Map<string, V4Wire>();
+    const frontendMounts: FrontendMounts[] = [];
     for (const [serviceName, service] of Object.entries(authored)) {
       if (service === false || service === null || service === undefined) continue;
+      const inheritedService = inherited?.establishedServices.has(serviceName)
+        ? inherited.services.get(serviceName)
+        : undefined;
+      const frontends =
+        inheritedService?.via === "fpm" ? inherited?.nginxFrontends.get(serviceName) : undefined;
+      const frontend = frontends?.length === 1 ? frontends[0] : undefined;
       const location: ServiceLoweringContext = {
         serviceFacts,
         serviceName,
+        ...(inheritedService === undefined ? {} : { inherited: inheritedService }),
+        ...(frontend === undefined ? {} : { inheritedNginxFrontend: frontend }),
         appSlug,
         keyPath: ["services", serviceName],
         fallbackSourceId,
@@ -215,6 +175,7 @@ export const lowerServiceViews = (
       const patch =
         service.api === 4 ? lowered.patch : lowerCatalogAppMountMasks(lowered.patch, top, serviceFacts);
       services.set(serviceName, patch);
+      frontendMounts.push(...(lowered.frontendMounts ?? []));
       topLevel = mergeLandofiles([topLevel, lowered.topLevel ?? {}]);
       for (const [name, companion] of Object.entries(lowered.companions ?? {})) {
         if (Object.hasOwn(authored, name)) {
@@ -232,9 +193,16 @@ export const lowerServiceViews = (
         }
       }
     }
+    for (const { service, mounts } of frontendMounts) {
+      const patch = services.get(service) ?? {};
+      services.set(service, {
+        ...patch,
+        mounts: [...(Array.isArray(patch.mounts) ? patch.mounts : []), ...mounts],
+      });
+    }
     bindPortlessRouteDefaults(proxy.fragment, services, report, {
       serviceFacts,
-      external: inherited.recipeServiceWires ?? new Map(),
+      external: inherited?.services ?? new Map(),
     });
     const primary = lowerPrimary(primaryClaims, services, report);
     prefixes.push({
@@ -250,5 +218,9 @@ export const lowerServiceViews = (
       },
     });
   }
-  return { prefixes, diagnostics: dedupeDiagnostics(diagnostics), expectations: [...expectations.values()] };
+  return {
+    prefixes,
+    diagnostics: dedupeDiagnostics([...diagnostics, ...unbracketed]),
+    expectations: [...expectations.values()],
+  };
 };

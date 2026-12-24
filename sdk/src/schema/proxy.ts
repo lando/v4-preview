@@ -4,6 +4,7 @@ import { DomainName, RouteHostname, domainWithoutNumericLastLabel } from "./host
 import { RoutePlan } from "./networking.ts";
 import { AppId, PortNumber } from "./primitives.ts";
 import { SHA256_HEX_PATTERN, patternString } from "./string-forms.ts";
+import { type ValidationIssue, validationIssue } from "./validation-issue.ts";
 
 // ============================================================================
 // Proxy service contracts
@@ -16,6 +17,50 @@ export const DEFAULT_ROUTER_HTTPS_PORTS = [443, 8443, 4443, 4433, 4444, 444, 184
 
 export const ROUTER_LAST_RESORT_HTTP_PORT = 38080;
 export const ROUTER_LAST_RESORT_HTTPS_PORT = 38443;
+
+/**
+ * Checks whether an HTTP/HTTPS host-port pair can work together, filling unset
+ * ports with their defaults (80 and 443). Equal ports are reported on `equalPortsKey`.
+ */
+export const routerPortPairIssues = (
+  pair: {
+    readonly httpPort?: number | undefined;
+    readonly httpsPort?: number | undefined;
+  },
+  equalPortsKey: "httpPort" | "httpsPort" = "httpsPort",
+): ReadonlyArray<ValidationIssue> => {
+  const httpPort = pair.httpPort ?? DEFAULT_ROUTER_HTTP_PORTS[0];
+  const httpsPort = pair.httpsPort ?? DEFAULT_ROUTER_HTTPS_PORTS[0];
+  const issues: ValidationIssue[] = [];
+  if (httpPort === DEFAULT_ROUTER_HTTPS_PORTS[0]) {
+    issues.push(
+      validationIssue(
+        ["router", "httpPort"],
+        "router.httpPort cannot be 443: inside app networks the router always serves HTTPS (router.httpsPort) there.",
+        "Choose a port other than 443 for router.httpPort.",
+      ),
+    );
+  }
+  if (httpsPort === DEFAULT_ROUTER_HTTP_PORTS[0]) {
+    issues.push(
+      validationIssue(
+        ["router", "httpsPort"],
+        "router.httpsPort cannot be 80: inside app networks the router always serves plain HTTP (router.httpPort) there.",
+        "Choose a port other than 80 for router.httpsPort.",
+      ),
+    );
+  }
+  if (httpPort === httpsPort && issues.length === 0) {
+    issues.push(
+      validationIssue(
+        ["router", equalPortsKey],
+        `router.httpPort and router.httpsPort cannot both be ${httpPort}.`,
+        "Choose distinct ports for router.httpPort and router.httpsPort.",
+      ),
+    );
+  }
+  return issues;
+};
 
 export const RouterPortPair = Schema.Struct({ httpPort: PortNumber, httpsPort: PortNumber });
 export type RouterPortPair = typeof RouterPortPair.Type;

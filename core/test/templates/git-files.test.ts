@@ -204,7 +204,6 @@ test.each([
   "questions:\n  - name: title\n    type: text\n    message: Title\n    flag: '{{ answers.other }}'\n",
   "questions:\n  - name: password\n    type: secret\n    message: Password\n",
   "questions:\n  - name: a\n    type: text\n    message: First\n  - name: a\n    type: text\n    message: Second\n",
-  "target: existing\n",
   "version: 1.2.3\n",
   "__proto__: {}\n",
 ])("rejects unsupported or ambiguous manifest content: %s", async (extra) => {
@@ -215,6 +214,34 @@ test.each([
     failure: { _tag: "TemplateManifestError" },
   });
 });
+
+test("says a Git template cannot set addTo", async () => {
+  const { root, files } = await fixture("target: existing\naddTo: lib\n");
+  await Bun.write(join(files, "readme"), "starter");
+  expect(await Effect.runPromise(Effect.result(inspectTemplate(root, "starter")))).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "TemplateManifestError", issues: [{ path: ["addTo"] }] },
+  });
+});
+
+test("accepts target: existing on a Git template", async () => {
+  const { root, files } = await fixture("target: existing\n");
+  await Bun.write(join(files, "readme"), "starter");
+  const inspected = await Effect.runPromise(inspectTemplate(root, "starter"));
+  expect(inspected.source.target).toBe("existing");
+});
+
+test.each([".lando.lock.yml", ".lando.stop"])(
+  "rejects reserved Lando file %s in Git template outputs",
+  async (name) => {
+    const { root, files } = await fixture("");
+    await Bun.write(join(files, name), "reserved");
+    expect(await Effect.runPromise(Effect.result(inspectTemplate(root, "starter")))).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "TemplatePolicyError" },
+    });
+  },
+);
 
 test("keeps the location of a Git manifest schema issue", async () => {
   const { root, files } = await fixture("questions:\n  - name: title\n    type: bogus\n    message: Title\n");

@@ -7,6 +7,13 @@ import type {
 } from "./contract.ts";
 import { legacyParseError } from "./errors.ts";
 import type { ResolvedLegacyLimits } from "./limits.ts";
+import { resolvePlainScalar } from "./scalars.ts";
+
+export const isYamlWhitespace = (char: string | undefined): boolean =>
+  char === " " || char === "\t" || char === "\r" || char === "\n";
+
+export const isYamlBoundary = (char: string | undefined): boolean =>
+  char === undefined || isYamlWhitespace(char);
 
 export class LegacyScanner {
   offset = 0;
@@ -36,6 +43,14 @@ export class LegacyScanner {
   }
   get atBreak(): boolean {
     return this.char === "\n" || this.char === "\r";
+  }
+  get atDocumentMarker(): boolean {
+    const previous = this.content[this.offset - 1];
+    return (
+      (this.offset === 0 || previous === "\r" || previous === "\n") &&
+      (this.content.startsWith("---", this.offset) || this.content.startsWith("...", this.offset)) &&
+      isYamlBoundary(this.content[this.offset + 3])
+    );
   }
 
   position(offset = this.offset): LegacySourcePosition {
@@ -93,6 +108,10 @@ export class LegacyScanner {
 
   nextLine(): void {
     this.offset = this.lineEnd();
+    this.consumeBreak();
+  }
+
+  consumeBreak(): void {
     if (this.char === "\r") this.offset += 1;
     if (this.char === "\n") this.offset += 1;
   }
@@ -103,36 +122,64 @@ export class LegacyScanner {
     this.nextLine();
   }
 
-  significant(): void {
+  significant(): number {
+    let breaks = 0;
     while (!this.done) {
       while (this.char === " ") this.offset += 1;
-      if (this.char === "\t")
-        this.fail("Tab indentation is not supported.", this.offset, "Use spaces for YAML indentation.");
-      if (this.atBreak || this.char === "#") this.nextLine();
-      else break;
+      if (this.char === "\t") {
+        const tab = this.offset;
+        this.spaces();
+        if (!this.done && !this.atBreak && this.content[this.offset] !== "#")
+          this.fail("Tab indentation is not supported.", tab, "Use spaces for YAML indentation.");
+      }
+      if (this.char === "#") {
+        while (!this.done && !this.atBreak) this.offset += 1;
+      }
+      if (!this.atBreak) break;
+      this.consumeBreak();
+      breaks += 1;
     }
+    return breaks;
+  }
+
+  blockPlainBreak(minIndent: number): number {
+    const start = this.offset;
+    let breaks = 0;
+    do {
+      this.consumeBreak();
+      breaks += 1;
+      const lineStart = this.offset;
+      while (this.char === " ") this.offset += 1;
+      const indent = this.offset - lineStart;
+      this.spaces();
+      if (this.atBreak) continue;
+      // A comment terminates the scalar instead of acting as an empty line.
+      if (indent >= minIndent && !this.done && this.char !== "#" && !this.atDocumentMarker) return breaks;
+      break;
+    } while (this.atBreak);
+    this.offset = start;
+    return 0;
   }
 
   structural(): void {
-    // Markers below are at most 5 characters. One extra character keeps `$`
-    // from matching a truncated slice when the line continues.
-    const end = Math.min(this.lineEnd(), this.offset + 6);
-    const text = this.content.slice(this.offset, end);
-    if (/^(---|\.\.\.)(?:\s|$)/.test(text)) {
+    if (this.atDocumentMarker) {
       this.fail(
-        "Multiple YAML documents and document end markers are not supported.",
+        "Unexpected YAML document marker.",
         this.offset,
-        "Keep one document and remove additional document markers.",
+        "Keep one YAML document. Use '---' only at its start and '...' only at its end.",
       );
     }
-    if (/^%(YAML|TAG)(?:\s|$)/.test(text)) {
+    if (
+      (this.content.startsWith("%YAML", this.offset) && isYamlBoundary(this.content[this.offset + 5])) ||
+      (this.content.startsWith("%TAG", this.offset) && isYamlBoundary(this.content[this.offset + 4]))
+    ) {
       this.fail(
         "YAML directives are not supported.",
         this.offset,
         "Remove the directive and use ordinary YAML nodes.",
       );
     }
-    if (/^\?(?:\s|$)/.test(text))
+    if (this.char === "?" && isYamlBoundary(this.content[this.offset + 1]))
       this.fail(
         "Complex keys are not supported.",
         this.offset,
@@ -176,14 +223,17 @@ export class LegacyScanner {
     if (quote === "[" || quote === "{" || quote === "|" || quote === ">") return -1;
     for (; index < end; index += 1) {
       const char = this.content[index];
-      if (char === "#" && (index === this.offset || /\s/.test(this.content[index - 1] ?? ""))) break;
-      if (char === ":" && /\s|^$/.test(this.content[index + 1] ?? "")) return index;
+      if (char === "#" && (index === this.offset || isYamlWhitespace(this.content[index - 1]))) break;
+      if (char === ":" && isYamlBoundary(this.content[index + 1])) return index;
     }
     return -1;
   }
 
-  uniqueKey(keys: Map<string, number>, key: LegacyScalarNode): void {
-    const first = keys.get(key.text);
+  uniqueKey(keys: Map<string, number>, key: LegacyScalarNode): string | undefined {
+    if (key.text === "<<" && key.style === "plain" && key.tag === undefined) return undefined;
+    const projectedKey =
+      key.style === "plain" && key.tag === undefined ? String(resolvePlainScalar(key.text)) : key.text;
+    const first = keys.get(projectedKey);
     if (first !== undefined) {
       this.fail(
         `Duplicate YAML mapping key "${key.text}" at lines ${first} and ${key.span.start.line}.`,
@@ -191,6 +241,7 @@ export class LegacyScanner {
         "Remove or rename the second explicit mapping key.",
       );
     }
-    keys.set(key.text, key.span.start.line);
+    keys.set(projectedKey, key.span.start.line);
+    return projectedKey;
   }
 }

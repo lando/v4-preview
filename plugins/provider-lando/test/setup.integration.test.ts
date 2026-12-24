@@ -1040,6 +1040,8 @@ describe("provider-lando setup runtime bundle extraction", () => {
       const archiveBytes = buildTarGz([
         { path: "podman", bytes: new TextEncoder().encode("podman"), mode: 0o755 },
         { path: "gvproxy", bytes: new TextEncoder().encode("gvproxy"), mode: 0o755 },
+        { path: "catatonit", bytes: helper.elf, mode: 0o755 },
+        { path: "licenses/catatonit/COPYING", bytes: helper.licenseBytes },
       ]);
       const result = await Effect.runPromise(
         setupProviderLando({
@@ -1049,8 +1051,7 @@ describe("provider-lando setup runtime bundle extraction", () => {
             ping: Effect.succeed(undefined),
           },
           podmanCommand: podmanCommand("podman version 6.0.2"),
-          runtimeBundleDownloader: downloaderFor(archiveBytes, "0.1.7"),
-          artifactDownload: helper.download,
+          runtimeBundleDownloader: downloaderFor(archiveBytes, "0.1.8"),
           _catatonitPackage: helper.pkg,
           stateDir,
           runtimeBinDir,
@@ -1086,7 +1087,7 @@ describe("provider-lando setup runtime bundle extraction", () => {
 
       const state = JSON.parse(await readFile(providerStatePath(stateDir), "utf8"));
       expect(state.runtimeBinDir).toBe(runtimeBinDir);
-      expect(state.runtimeBundleVersion).toBe("0.1.7");
+      expect(state.runtimeBundleVersion).toBe("0.1.8");
     } finally {
       await rm(root, { recursive: true, force: true });
     }

@@ -4,8 +4,9 @@ import {
   PluginContributionGraph,
   pluginCommandCandidates,
 } from "@lando/engine/plugins/contribution-graph";
+import { makeMcpAllowPolicy } from "@lando/mcp/catalog";
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
-import { type DeprecationNotice, PluginManifest } from "@lando/sdk/schema";
+import { type CommandContribution, type DeprecationNotice, PluginManifest } from "@lando/sdk/schema";
 import { Context, Effect, Result } from "effect";
 import "../../src/runtime/bundled-plugins";
 import { Schema } from "effect";
@@ -26,9 +27,10 @@ export const bundledMcpRegistry = () => {
     certificateAuthorities: [],
     hostContext: Context.empty(),
   };
-  return mcpRegistryWithPlugins(mcpRegistryFromBuiltIns(loadedBuiltIns)).pipe(
-    Effect.provideService(PluginContributionGraph, graph),
-  );
+  return mcpRegistryWithPlugins(
+    mcpRegistryFromBuiltIns(loadedBuiltIns),
+    makeMcpAllowPolicy({ defaults: [], allow: graph.commands.map(({ id }) => id) }),
+  ).pipe(Effect.provideService(PluginContributionGraph, graph));
 };
 
 export const pluginFixtureGraph = (
@@ -36,6 +38,7 @@ export const pluginFixtureGraph = (
   options: {
     readonly source?: GraphCommandCandidate["source"];
     readonly mcpAllowed?: boolean;
+    readonly destructive?: CommandContribution["destructive"];
     readonly deprecated?: DeprecationNotice;
   } = {},
 ) => {
@@ -44,6 +47,7 @@ export const pluginFixtureGraph = (
     id: spec.id,
     summary: spec.summary ?? "Fixture command",
     mcpAllowed: options.mcpAllowed ?? true,
+    ...(options.destructive === undefined ? {} : { destructive: options.destructive }),
     ...(options.deprecated === undefined ? {} : { deprecated: options.deprecated }),
   };
   const manifest = Schema.decodeUnknownSync(PluginManifest)({

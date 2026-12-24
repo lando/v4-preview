@@ -40,7 +40,8 @@ interface NodeBase extends YamlSpan {
   readonly anchor?: Anchor & { readonly valueStart: number };
 }
 export type YamlScalar = NodeBase & { readonly kind: "scalar" } & (
-    | { readonly style: "plain" | "single" | "double"; readonly value: YamlPlainValue }
+    | { readonly style: "plain"; readonly value: YamlPlainValue; readonly spelling?: string }
+    | { readonly style: "single" | "double"; readonly value: YamlPlainValue }
     | {
         readonly style: "literal" | "folded";
         readonly value: string;
@@ -96,6 +97,7 @@ export interface YamlDocument {
 }
 export interface YamlValueHooks {
   readonly tag: (name: string, payload: unknown, node: YamlTagged) => unknown;
+  readonly plainScalar?: (spelling: string, path: readonly (string | number)[]) => YamlPlainValue | undefined;
 }
 export type YamlProblem =
   | { readonly code: "size"; readonly bytes: number; readonly limit: number }
@@ -136,7 +138,7 @@ export class YamlReadError extends Error {
 const fail = (problem: YamlProblem): never => {
   throw new YamlReadError(problem);
 };
-export const YAML_REFERENCE_NAME_PATTERN = /[^\s,[\]{}]+/;
+const YAML_REFERENCE_NAME_PATTERN = /[^\s,[\]{}]+/;
 const anchorPattern = new RegExp(`^&(${YAML_REFERENCE_NAME_PATTERN.source})(?:\\s+(.*))?$`);
 const aliasPattern = new RegExp(`^\\*(${YAML_REFERENCE_NAME_PATTERN.source})$`);
 const ANCHOR_PREFIX_PATTERN = new RegExp(`^&${YAML_REFERENCE_NAME_PATTERN.source}\\s+`);
@@ -508,6 +510,7 @@ class YamlDocumentReader {
     return {
       kind: "scalar",
       style: "plain",
+      spelling: raw,
       value: this.decode(start, () => resolveYamlPlainScalar(raw)),
       ...extent,
     };
@@ -797,14 +800,22 @@ export function yamlDocumentValue(document: YamlDocument, hooks?: YamlValueHooks
     }
     return node;
   };
-  const projectMap = (node: YamlMapping, stack: readonly string[], origin: number) => {
+  interface ProjectionSite {
+    readonly stack: readonly string[];
+    readonly origin: number;
+    readonly path: readonly (string | number)[];
+  }
+  const childSite = (site: ProjectionSite, key: string | number): ProjectionSite =>
+    hooks?.plainScalar ? { ...site, path: [...site.path, key] } : site;
+  const projectMap = (node: YamlMapping, site: ProjectionSite) => {
     const fields = new Map<string, unknown>();
     for (const entry of node.entries) {
       if (!entry.merge) continue;
       // A literal merge list enumerates sources; unlike an aliased list it isn't expanded itself.
       const sources = entry.value.kind === "sequence" ? entry.value.items : [{ value: entry.value }];
       for (const { value: source } of sources) {
-        const resolved = project(source, stack, origin);
+        // An aliased merge list supplies mappings at this location, not at indexed child paths.
+        const resolved = project(source, site, true);
         const definition = target(source);
         const mergeFields = (candidate: YamlNode, value: unknown) => {
           const sourceKind = target(candidate).kind;
@@ -828,26 +839,34 @@ export function yamlDocumentValue(document: YamlDocument, hooks?: YamlValueHooks
     const explicit = Object.fromEntries(
       node.entries.filter((entry) => !entry.merge).map(({ key, value }) => [key, value]),
     );
-    for (const [key, value] of Object.entries(explicit)) fields.set(key, project(value, stack, origin));
+    for (const [key, value] of Object.entries(explicit))
+      fields.set(key, project(value, childSite(site, key)));
     return Object.fromEntries(fields);
   };
-  const project = (node: YamlNode, stack: readonly string[], origin: number): unknown => {
-    spend(origin);
+  const project = (node: YamlNode, site: ProjectionSite, mergeList = false): unknown => {
+    spend(site.origin);
     switch (node.kind) {
-      case "scalar":
-        return node.value;
+      case "scalar": {
+        const value =
+          node.style === "plain" && node.spelling !== undefined
+            ? hooks?.plainScalar?.(node.spelling, site.path)
+            : undefined;
+        return value === undefined ? node.value : value;
+      }
       case "mapping":
-        return projectMap(node, stack, origin);
+        return projectMap(node, site);
       case "sequence":
-        return node.items.map((item) => project(item.value, stack, origin));
+        return node.items.map((item, index) =>
+          project(item.value, mergeList ? site : childSite(site, index)),
+        );
       case "tagged": {
-        const value = node.mode === "wrap" && node.payload ? project(node.payload, stack, origin) : undefined;
+        const value = node.mode === "wrap" && node.payload ? project(node.payload, site) : undefined;
         return hooks ? hooks.tag(node.name, value, node) : value;
       }
       case "alias": {
         const offset = node.aliasSpan.start;
         const name = node.name;
-        if (stack.length >= document.limits.maxDepth)
+        if (site.stack.length >= document.limits.maxDepth)
           return fail({
             code: "alias-limit",
             form: "depth",
@@ -857,12 +876,13 @@ export function yamlDocumentValue(document: YamlDocument, hooks?: YamlValueHooks
         const anchor = document.anchors.get(name);
         if (!anchor || anchor.start > offset)
           return fail({ code: "alias", name, form: "unknown", at: at(offset) });
-        if (stack.includes(name)) return fail({ code: "alias", name, form: "recursive", at: at(offset) });
-        return project(anchor, [...stack, name], offset);
+        if (site.stack.includes(name))
+          return fail({ code: "alias", name, form: "recursive", at: at(offset) });
+        return project(anchor, { ...site, stack: [...site.stack, name], origin: offset }, mergeList);
       }
     }
   };
   const origin = document.lineStarts[0] ?? 0;
   spend(origin);
-  return projectMap(document.root, [], origin);
+  return projectMap(document.root, { stack: [], origin, path: [] });
 }

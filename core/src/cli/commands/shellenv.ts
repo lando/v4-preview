@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import { dirname, win32 } from "node:path";
 import { type PathInputs, makeLandoPaths, resolveLandoRoots } from "@lando/paths";
+import { FISH_COMPLETION_STUB, POSIX_COMPLETION_STUB, POWERSHELL_COMPLETION_STUB } from "../completion/stubs";
 
 /** A snippet syntax. `posix` covers sh, bash, zsh, and ksh; `csh` covers csh and tcsh. */
 export type ShellenvShell = "posix" | "powershell" | "fish" | "csh";
@@ -61,6 +62,10 @@ export const normalizeShellenvShell = (
     case "pwsh":
       return "powershell";
     case "posix":
+    case "sh":
+    case "bash":
+    case "zsh":
+    case "ksh":
       return "posix";
     case "fish":
       return "fish";
@@ -240,6 +245,7 @@ export const renderPosixShellenv = (
           "unset _lando_shellenv_bin",
         ]
       : []),
+    POSIX_COMPLETION_STUB,
   ].join("\n");
 };
 
@@ -252,7 +258,7 @@ export const renderPowerShellShellenv = (
     /^[a-z]:/iu.test(selectedPath) || selectedPath.startsWith("\\\\") || selectedPath.startsWith("//");
   const comparison = process.platform === "win32" || windowsPath ? "-ne" : "-cne";
   const binDir = powerShellQuote(selectedPath);
-  return `$Env:LANDO_USER_DATA_ROOT = ${powerShellQuote(userDataRoot)}\n$Env:PATH = (@(${binDir}) + @($Env:PATH -split [IO.Path]::PathSeparator | Where-Object { $_ ${comparison} ${binDir} })) -join [IO.Path]::PathSeparator`;
+  return `$Env:LANDO_USER_DATA_ROOT = ${powerShellQuote(userDataRoot)}\n$Env:PATH = (@(${binDir}) + @($Env:PATH -split [IO.Path]::PathSeparator | Where-Object { $_ ${comparison} ${binDir} })) -join [IO.Path]::PathSeparator\n${POWERSHELL_COMPLETION_STUB}`;
 };
 
 export const renderFishShellenv = (
@@ -271,6 +277,7 @@ export const renderFishShellenv = (
     "set -gx PATH $_lando_shellenv_path",
     "set -e _lando_shellenv_path",
     "set -e _lando_shellenv_entry",
+    FISH_COMPLETION_STUB,
   ].join("\n");
 };
 

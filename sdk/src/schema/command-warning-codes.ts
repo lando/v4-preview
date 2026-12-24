@@ -48,6 +48,15 @@ const shutdownIdentity = {
 } as const;
 
 export const COMMAND_WARNING_CODES = {
+  LANDO_APP_RECORD_NOT_REMOVED: {
+    summary:
+      "Lando could not remove a host-side record of a destroyed app, such as its certificates, private file-mount copies, caches, or logs.",
+    remediation: "Remove that path manually.",
+    context: {
+      path: "File or directory that remains, or the app folder a remaining file-sync record names.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_ARTIFACT_REFRESH_FAILED: {
     summary: "An image refresh failed and the service is using the local copy.",
     remediation: "Rebuild once the registry is reachable.",
@@ -134,6 +143,18 @@ export const COMMAND_WARNING_CODES = {
     context: configLocation,
     owner: "@lando/engine",
   },
+  LANDO_CONFIG_VARIANT_OVERRIDE: {
+    summary: "A Landofile variant overrides the edited key when its condition matches.",
+    remediation: "Edit the variant selector to change the value in that case.",
+    context: { path: "Requested key.", selector: "Overriding variant selector." },
+    owner: "@lando/engine",
+  },
+  LANDO_CONFIG_VARIANT_TARGET: {
+    summary: "The service being edited is defined in one Landofile variant only.",
+    remediation: "Use the reported selector to address that variant explicitly.",
+    context: { path: "Requested key.", selector: "Selected variant key." },
+    owner: "@lando/engine",
+  },
   LANDO_CRUN_EXEC_DENIED: {
     summary:
       "Rootless Podman before 6.2.1 with crun 1.31 or newer cannot exec when its service inherits a raised oom_score_adj.",
@@ -204,8 +225,9 @@ export const COMMAND_WARNING_CODES = {
     owner: "@lando/engine",
   },
   LANDO_DATABASE_VERSION_UNVERIFIED: {
-    summary: "Lando could not verify the database version on an upgrade volume.",
-    remediation: "Check the reported reason before relying on the database version for an upgrade.",
+    summary: "Lando could not verify the version of the data in a database volume.",
+    remediation:
+      "Check the reported reason, and confirm that the data matches the selected database version.",
     context: { service: "Database service name.", reason: "Why the version could not be verified." },
     owner: "@lando/engine",
   },
@@ -526,6 +548,13 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_PLUGIN_COMMAND_DESTRUCTIVE_UNDECLARED: {
+    summary: "A plugin authoring command found an apparently destructive command without a declared policy.",
+    remediation:
+      "Set `destructive` on the command in `package.json#landoPlugin.contributes.commands`, or set it to false if the command is not destructive.",
+    context: { commandId: "Canonical id of the command with no declared policy." },
+    owner: "@lando/core",
+  },
   LANDO_PROCESS_USER_CHANGED: {
     summary:
       "An applied service starts its main process as the realized project user instead of the image's default user.",
@@ -559,6 +588,18 @@ export const COMMAND_WARNING_CODES = {
       sha256: "SHA-256 digest of the downloaded archive.",
     },
     owner: "@lando/core",
+  },
+  LANDO_RECIPE_OPTION_UNLISTED: {
+    summary: "A Landofile option does not match the current bundled recipe.",
+    remediation: "Check the option against the listed choices or type.",
+    context: { file: "Landofile containing the option.", option: "Recipe option name." },
+    owner: "@lando/engine",
+  },
+  LANDO_RECIPE_OPTION_UNUSED: {
+    summary: "An edited recipe option has no references in the loaded Landofile.",
+    remediation: "Edit the generated configuration directly.",
+    context: { option: "Recipe option name." },
+    owner: "@lando/engine",
   },
   LANDO_RECIPE_SOURCE_STALE: {
     summary:
@@ -726,12 +767,6 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
-  LANDO_SERVICE_CERTIFICATES_NOT_REMOVED: {
-    summary: "Lando could not remove a service's generated certificate directory.",
-    remediation: "Remove that directory manually.",
-    context: { path: "Generated certificate directory." },
-    owner: "@lando/engine",
-  },
   LANDO_SERVICE_NOT_RESUMED: {
     summary:
       "Lando could not confirm that a service resumed and became ready after a failed SQLite operation.",
@@ -872,6 +907,19 @@ export const COMMAND_WARNING_CODES = {
     remediation: "Fix the reported warnings, then rerun the command to see any that remain.",
     context: { omitted: "Number of additional warnings omitted." },
     owner: "@lando/sdk",
+  },
+  LANDO_WORKER_NOT_STOPPED: {
+    summary:
+      "A host worker that served an app could not be stopped during `lando destroy`, so its record was kept.",
+    remediation:
+      "Run the same command again. If the warning repeats, end the process named in the reported record.",
+    context: {
+      app: "App identifier.",
+      root: "App root.",
+      worker: "Worker kind: host-proxy, ssh-agent, or gpg-agent.",
+      record: "Path of the worker's record.",
+    },
+    owner: "@lando/engine",
   },
 } as const satisfies Readonly<Record<`LANDO_${string}`, CommandWarningDescriptor>>;
 

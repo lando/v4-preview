@@ -48,7 +48,9 @@ const generation = (key: string, commands: ReadonlyArray<McpGenerationCommand>):
   context: Context.makeUnsafe<unknown>(new Map()),
   commands: new Map(
     commands.map((command) => [
-      command._tag === "Eligible" ? command.entry.spec.id : command.commandId,
+      command._tag === "Failed"
+        ? command.commandId
+        : (command._tag === "Eligible" ? command.entry : command.owner).spec.id,
       command,
     ]),
   ),
@@ -380,4 +382,29 @@ test("a non-string appPath fails on appPath before any app is selected", async (
   // Then the call is rejected on appPath and nothing ran
   expect(outcome(response)).toMatchObject({ error: { _tag: "McpToolInputError", path: "appPath" } });
   expect(runs).toEqual([]);
+});
+
+test("an owner the session never loaded keeps its id and is refused as not allowed", async () => {
+  // Given an app whose external plugin replaced the default-allowed db:snapshots and was not loaded
+  const apps = [
+    generation("/apps/a", [owner("a", "db:snapshots", { source: "bundled" })]),
+    generation("/apps/b", [
+      {
+        _tag: "Unauthorized",
+        owner: {
+          kind: "command",
+          spec: { id: "db:snapshots", mcpAllowed: true },
+          plugin: { name: "@example/app-b", source: "external", provenance: "app" },
+        },
+      },
+    ]),
+  ];
+  // When a call selects that app
+  const refused = await session(apps, { defaults: ["db:snapshots"] }, (client) =>
+    client.request("tools/call", { name: "db:snapshots", arguments: { appPath: "/apps/b" } }),
+  );
+  // Then no other owner answers for it
+  expect(outcome(refused)).toMatchObject({
+    error: { _tag: "McpToolNotAllowedError", toolId: "db:snapshots" },
+  });
 });

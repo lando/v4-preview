@@ -9,7 +9,7 @@ recipe:
     php: "8.4"
     webroot: public
   producer:
-    contentDigest: sha256:db0e50f1337379fe0a23d0d3bcdc144c9a4d92ff71c5affb17f7996d6053513a
+    contentDigest: sha256:fa17c995d1827641b79ba92f273783d0320840de2f0ecfd1be55dca6ad19bb29
     manifestVersion: 0.1.0
     packageName: "@lando/recipe-symfony"
     recipeId: symfony
@@ -20,16 +20,13 @@ services:
   appserver:
     allowOverride: true
     composer: "{{ recipe.composer }}"
-    depends_on:
-      - database
-      - cache
+    depends_on: [database, cache]
     environment:
-      DATABASE_URL: "{{ startsWith(recipe.database, \"postgres:\") ? \"postgresql\" : \"mysql\" }}://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}?serverVersion={{ split(recipe.database, \":\")[1] }}{{ startsWith(recipe.database, \"postgres:\") ? \"&charset=utf8\" : \".0-MariaDB&charset=utf8mb4\" }}"
+      DATABASE_URL: '{{ startsWith(recipe.database, "postgres:") ? "postgresql" : "mysql" }}://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}?serverVersion={{ split(recipe.database, ":")[1] }}{{ startsWith(recipe.database, "postgres:") ? "&charset=utf8" : startsWith(recipe.database, "mariadb:") ? ".0-MariaDB&charset=utf8mb4" : ".0&charset=utf8mb4" }}'
       REDIS_URL: redis://cache:6379
     port: 80
     routes:
       - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
-        scheme: both
     type: "php:{{ recipe.php }}"
     webroot: "{{ recipe.webroot }}"
   cache:
@@ -48,15 +45,12 @@ services:
     via: cli
 tooling:
   composer:
-    cmds:
-      - composer
+    cmds: [composer]
     description: "Run Composer inside the appserver service."
     service: appserver
     wrapper: true
   console:
-    cmd:
-      - :php-local
-      - bin/console
+    cmd: [":php-local", bin/console]
     description: "Run the Symfony console inside the appserver service."
     service: appserver
     wrapper: true

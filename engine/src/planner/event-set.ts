@@ -27,13 +27,20 @@ import { routerEnabledFrom } from "../config/router-config.ts";
 import { hostProviderIdFrom } from "../providers/host-provider.ts";
 import { resolveGpgAgentIntent } from "../subsystems/gpg-agent/intent.ts";
 import { resolveUserAppDefaults } from "./app-defaults.ts";
-import { resolveEffectiveTooling } from "./effective-tooling.ts";
+import {
+  dormantEventCandidates,
+  dormantEventNames,
+  isEventSite,
+  withoutDormantEvents,
+} from "./dormant-events.ts";
+import { compileEffectiveTooling, resolveEffectiveTooling } from "./effective-tooling.ts";
 import { requireServiceProjection } from "./endpoint-availability.ts";
 import { projectEndpoints } from "./endpoint-projection.ts";
 import { validEventNames } from "./event-names.ts";
 import { planningHostShellIssues } from "./host-shell-issues.ts";
 import { effectiveInvocationSites } from "./invocation-authority.ts";
 import { materializeLandofileScopes, pathIsBlocked, serviceScopeContext } from "./landofile-scopes.ts";
+import { DEFAULT_APP_NAME } from "./naming.ts";
 import { ExcludedGlobalPrimaryTargets, electPrimaryService } from "./primary-service.ts";
 import {
   type PlannerIssue,
@@ -92,7 +99,7 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
   let landofile = input.landofile.document;
   const appRoot = input.appRoot ?? input.landofile.context.appRoot;
   const landofilePath = input.file ?? provenanceOf(input.landofile)?.landofilePath ?? appRoot;
-  const appName = landofile.name ?? "app";
+  const appName = landofile.name ?? DEFAULT_APP_NAME;
   const dataName = input.dataName ?? appName;
   const host = resolveHostFacts();
   const encodedMetadata = {
@@ -107,6 +114,7 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
       : unavailableSites.map(({ path }) => unavailableEntryPath(path));
   const heldSites =
     loadBlocked && input.landofile.pendingSites.filter((site) => pathIsBlocked(loadBlocked, site.path));
+  const candidates = dormantEventCandidates(landofile.events, provenanceOf(input.landofile)?.skippedTooling);
   const materialized = yield* materializeLandofileScopes({
     landofile: !heldSites?.length
       ? input.landofile
@@ -117,6 +125,7 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
     appRoot,
     landofilePath,
     globalConfig,
+    deferredEvents: candidates,
   });
   const { provenance } = materialized;
   const { appSlug, defaultDomain, deferredSites } = materialized;
@@ -137,7 +146,7 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
         }),
     ),
   );
-  const seeds = yield* resolveServiceSeeds({
+  const resolvedSeeds = yield* resolveServiceSeeds({
     dataName,
     nativeDataSlug: landoNativeAppSlug({
       slug: appSlug,
@@ -166,6 +175,17 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
     ...(unavailableSites.length === 0 ? {} : { unavailableSites }),
     ...(mode === undefined ? {} : { mode }),
   });
+  const dormant =
+    candidates === undefined
+      ? undefined
+      : dormantEventNames(
+          candidates,
+          compileEffectiveTooling({
+            landofile: resolvedSeeds.document,
+            services: toolingServices(resolvedSeeds.document, resolvedSeeds.services),
+          }),
+        );
+  const seeds = dormant === undefined ? resolvedSeeds : withoutDormantEvents(resolvedSeeds, dormant);
   const { available, blocked, dependentSkips } = pendingAfterSeeds(seeds, landofilePath);
   const scoped = yield* materializeWholeDocument({
     landofile: seeds.document,
@@ -255,7 +275,11 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
     compiled: ServiceScopedLandofile.make({
       stage: "service-scoped",
       document: landofile,
-      pendingSites: [...pendingSites, ...blocked, ...(heldSites ?? [])],
+      pendingSites: [
+        ...pendingSites,
+        ...blocked,
+        ...(heldSites ?? []).filter((site) => dormant === undefined || !isEventSite(site, dormant)),
+      ],
       context: materialized.context,
       provenance,
     }),

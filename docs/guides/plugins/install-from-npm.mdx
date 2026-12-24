@@ -34,7 +34,7 @@ lando plugin:add @lando/plugin-php@1.2.3 --trust
 
 Without prior trust or `--trust`, `lando plugin:add` shows the resolved version (and a preview of any `postinstall` script) and asks you to choose: cancel, install this version only, or install and trust the package for future updates. Approving runs any declared `postinstall` script during installation, and the installed plugin runs on every Lando command until you remove it. If you cancel, or no terminal is available to ask (for example in a CI job, another script, or with `--format=json`), the add fails immediately with `PluginTrustRequiredError` (before downloading for non-interactive npm installs) and leaves your plugins directory unchanged. The error's `reason` is `declined` or `non-interactive`, and its remediation names the `--trust` command to run once you've reviewed the package. See [Trust plugin postinstall](./trust-postinstall.mdx).
 
-When you later remove an npm plugin with `lando plugin:remove <name>`, Lando tells you if a saved trust grant remains in place. Pass `--revoke-trust` to revoke that grant in the same command, or run `lando plugin:trust revoke <name>` later.
+When you later remove an npm plugin with `lando plugin:remove <name>`, Lando names the installed version and asks before it deletes it; pass `--yes` to answer ahead of time, as a script must. A plugin that isn't installed has nothing to delete, so that run doesn't ask. The result tells you if a saved trust grant remains in place. Pass `--revoke-trust` to revoke that grant in the same command, or run `lando plugin:trust revoke <name>` later.
 
 A template can install a plugin it lists under `requires.plugins` while `lando create` runs. That prompt always asks, even for a package name you've trusted, and approving it also runs the package's `postinstall` script. See [Require a plugin](../cli/create-project.mdx#require-a-plugin).
 
@@ -44,9 +44,12 @@ malformed, or uses an algorithm Lando doesn't support, it checks the older
 sha1 `shasum` instead. A package the registry publishes neither usable value
 for fails the `verify` step; so does a tarball that doesn't match. The verified package is
 kept in the shared source store under your user cache root and copied from
-there into the install.
+there into the install. A package that contains a symbolic link fails the
+`extract` step, and the error names the link.
 
 Packages land at `<userDataRoot>/plugins/<name>/<version>/`. A directory that already exists is left in place.
+
+After a successful add, Lando loads the plugin's command modules once in a separate process to record their flags and arguments, so [Tab completion](../cli/shell-completion.mdx) offers them right away. A plugin that fails or hangs there doesn't change the add's result.
 
 If a step fails, the command stops with `PluginPackageOperationError` and
 exits `1`. The error names the operation that failed (`resolve`, `download`,
@@ -389,11 +392,17 @@ expect(saved.exitCode, saved.stdout + saved.stderr).toBe(0);
 expect(JSON.parse(saved.stdout).result.trustedPlugins).toContain(name);
 expect(JSON.parse(saved.stdout).result.trustedPlugins).toContain(postinstallName);
 
-const removedKeep = yield* context.runCli(["plugin:remove", name, "--format=json"], { env });
+const refusedRemove = yield* context.runCli(["plugin:remove", name, "--format=json"], { env });
+expect(refusedRemove.exitCode, refusedRemove.stdout + refusedRemove.stderr).toBe(1);
+expect(JSON.parse(refusedRemove.stdout).error).toMatchObject({ _tag: "CommandConfirmationError", reason: "non-interactive", commandId: "meta:plugin:remove", flag: "yes" });
+expect(JSON.parse(refusedRemove.stdout).error.steps[0]).toContain("Remove plugin " + name);
+expect(yield* pathExists(join(pluginsRoot, name, "1.0.0"))).toBe(true);
+
+const removedKeep = yield* context.runCli(["plugin:remove", name, "--yes", "--format=json"], { env });
 expect(removedKeep.exitCode, removedKeep.stdout + removedKeep.stderr).toBe(0);
 expect(JSON.parse(removedKeep.stdout).result).toMatchObject({ pluginName: name, removed: true, trustStatus: "retained" });
 
-const removedRevoke = yield* context.runCli(["plugin:remove", postinstallName, "--revoke-trust", "--format=json"], { env });
+const removedRevoke = yield* context.runCli(["plugin:remove", postinstallName, "--revoke-trust", "--yes", "--format=json"], { env });
 expect(removedRevoke.exitCode, removedRevoke.stdout + removedRevoke.stderr).toBe(0);
 expect(JSON.parse(removedRevoke.stdout).result).toMatchObject({ pluginName: postinstallName, removed: true, trustStatus: "revoked" });
 

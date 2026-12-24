@@ -12,6 +12,7 @@ import { SchemaNotCredentialAnnotationId } from "./environment-value.ts";
 import { LandofileAuthoringFragmentWire, LandofileAuthoringShapeWire } from "./landofile-authoring.ts";
 import { LandofileLayer } from "./landofile-reference.ts";
 import { PortablePath, ServiceName } from "./primitives.ts";
+import { RecipeOptionType } from "./recipe-option.ts";
 import { SHA256_PREFIXED_DIGEST_PATTERN, patternString } from "./string-forms.ts";
 
 const SECRET_REFERENCE_PATTERN = /^\$\{secret:[^}]+\}$/;
@@ -128,9 +129,36 @@ export const ConfigTranslateMatch = Schema.Struct({
 }).annotate(metadata("ConfigTranslateMatch", "Explicit translator detection match."));
 
 // ==== Provenance, diagnostics, and output ownership
+const LandofileLayoutEntry = Schema.Struct({
+  path: Schema.Array(Schema.Union([Schema.String, Schema.Int])).annotate({
+    description: "Output object keys and array indices; empty for the document.",
+  }),
+  above: Schema.optionalKey(
+    Schema.Array(Schema.String).annotate({
+      description: "Comment lines before the entry, each starting with #; an empty string is one blank line.",
+    }),
+  ),
+  inline: Schema.optionalKey(
+    Schema.String.annotate({ description: "Comment after the entry's value, starting with #." }),
+  ),
+  below: Schema.optionalKey(
+    Schema.Array(Schema.String).annotate({
+      description: "Comment and blank lines after the entry's last child.",
+    }),
+  ),
+});
+const layout = Schema.optionalKey(
+  Schema.Array(LandofileLayoutEntry).annotate({
+    description:
+      "Authored comments, blank lines, and key order for the fragment, in source order. Never changes a value. Entries before the document entry carry comments without placing their key.",
+  }),
+);
+export type LandofileLayoutEntry = typeof LandofileLayoutEntry.Type;
+
 export const ConfigTranslateOutput = Schema.Struct({
   targetLayer: LandofileLayer.annotate({ description: "Unique allowlisted destination layer." }),
   fragment: authoringFragment("Authoring wire fragment for this output only."),
+  layout,
   sourceIds: Schema.Array(ConfigTranslateSourceId).annotate({
     description: "Input sources folded into this output.",
   }),
@@ -181,6 +209,12 @@ export const ConfigTranslateResult = Schema.Struct({
 export const ConfigTranslateEncodeInput = Schema.Struct({
   context: authoringContext,
   fragment: Schema.optionalKey(authoringFragment("Exact fragment to emit instead of the complete context.")),
+  layout,
+  recipeOptionTypes: Schema.optionalKey(
+    Schema.Record(Schema.String, RecipeOptionType).annotate({
+      description: "Persistable recipe option declarations for inline choice comments during initialization.",
+    }),
+  ),
 }).annotate(
   metadata("ConfigTranslateEncodeInput", "Complete context and optional exact fragment for text encoding."),
 );

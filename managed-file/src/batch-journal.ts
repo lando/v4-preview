@@ -35,10 +35,8 @@ export const BatchReadCondition = Schema.Struct({
 });
 export type BatchReadCondition = typeof BatchReadCondition.Type;
 
-export const BatchFileState = Schema.Union([
-  Absent,
-  Schema.Struct({ present: Schema.Literal(true), digest: Digest, mode: Mode }),
-]);
+const DigestFileState = Schema.Struct({ present: Schema.Literal(true), digest: Digest, mode: Mode });
+const BatchFileState = Schema.Union([Absent, DigestFileState]);
 export type BatchFileState = typeof BatchFileState.Type;
 
 const BatchBefore = Schema.Union([
@@ -57,14 +55,38 @@ export const DirectoryPolicy = Schema.Struct({
 });
 export type DirectoryPolicy = typeof DirectoryPolicy.Type;
 
-export const BatchEntry = Schema.Struct({
+const EntryPath = {
   path: Schema.String,
-  kind: Schema.Literals(["create", "write", "remove"]),
-  before: BatchBefore,
-  after: BatchFileState,
   stageFile: Schema.optionalKey(Schema.String),
-  secret: Schema.optionalKey(Schema.Boolean),
-});
+};
+export const BatchEntry = Schema.Union([
+  Schema.Struct({
+    ...EntryPath,
+    kind: Schema.Literals(["write", "remove"]),
+    before: BatchBefore,
+    after: BatchFileState,
+    secret: Schema.optionalKey(Schema.Boolean),
+  }),
+  Schema.Struct({
+    ...EntryPath,
+    kind: Schema.Literal("create"),
+    secret: Schema.optionalKey(Schema.Literal(false)),
+    before: Absent,
+    after: DigestFileState,
+  }),
+  Schema.Struct({
+    ...EntryPath,
+    kind: Schema.Literal("create"),
+    secret: Schema.Literal(true),
+    stageFile: Schema.String,
+    before: Absent,
+    after: Schema.Struct({
+      present: Schema.Literal(true),
+      mode: Mode.check(Schema.makeFilter((mode) => (mode & ~0o700) === 0)),
+      digest: Schema.optionalKey(Schema.Never),
+    }),
+  }),
+]);
 export type BatchEntry = typeof BatchEntry.Type;
 
 export const BatchJournal = Schema.Struct({
@@ -186,8 +208,9 @@ export const openBatchJournal = Effect.fnUntraced(function* (input: OpenBatchJou
     ),
   );
 
+  const lockPath = join(dir, `transaction${ADVISORY_LOCK_SUFFIX}`);
   const acquireLock = Effect.fn("ManagedFileBatch.acquireLock")(function* (phase: "prepare" | "recover") {
-    yield* acquireAdvisoryLockAt(join(dir, `transaction${ADVISORY_LOCK_SUFFIX}`), "transaction", {
+    yield* acquireAdvisoryLockAt(lockPath, "transaction", {
       wait: "operation",
       resource: "managed project files",
       privateFileAccess,
@@ -256,6 +279,7 @@ export const openBatchJournal = Effect.fnUntraced(function* (input: OpenBatchJou
   return {
     dir,
     path: bucket.path,
+    lockPath,
     read,
     acquireLock,
     stage: (lock: BatchLock, body: BatchJournalBody) => write(lock, { operation: "stage", body }),

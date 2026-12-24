@@ -47,7 +47,7 @@ describe("linux-x64 acceptance criteria 10-14", () => {
       const posixSpotChecks: ReadonlyArray<string> = [
         "verifies SHA256SUMS.asc with the vendored GPG trust root",
         "installs the verified linux-x64 binary into LANDO_INSTALL_DIR",
-        "prints canonical shellenv PATH guidance after install",
+        "prints the shellenv command that puts lando on PATH",
       ];
       for (const filter of posixSpotChecks) {
         await expectPassingSpotCheck("core/test/scripts/install-posix.test.ts", filter);

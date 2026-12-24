@@ -22,7 +22,7 @@ import { DEFAULT_LANDOFILE_LOAD_POLICY } from "./load-expression-file.ts";
 import { finishLoadStage } from "./load-failures.ts";
 import { composePreparedLayers } from "./pipeline/compose.ts";
 import { classifyLoadFailure } from "./pipeline/legacy.ts";
-import { materializeLandofileLayer } from "./pipeline/materialize.ts";
+import { materializeLandofileLayer, mergeRecipeLayers } from "./pipeline/materialize.ts";
 import type { LandofileEvaluationInputs, LandofileRuntimeInputs } from "./ports.ts";
 import type { SourceDocument } from "./provenance.ts";
 import type { LandofileReplacement } from "./replacement.ts";
@@ -48,7 +48,7 @@ const acquireRootSources = Effect.fn("Landofile.acquireSources")(function* (
   appRoot: string,
   inputs?: Pick<LandofileEvaluationInputs, "templates">,
   selection?: {
-    readonly layers: readonly PresentLandofileLayer[];
+    readonly layers?: readonly PresentLandofileLayer[];
     readonly contained: boolean;
     readonly replacement?: LandofileReplacement;
   },
@@ -108,6 +108,18 @@ const acquireRootSources = Effect.fn("Landofile.acquireSources")(function* (
     }
   }
   return { runtime, sources, layers };
+});
+
+/** Includes cannot declare recipe. Inspect the root layers without resolving any includes or variants. */
+export const inspectReplacementRecipe = Effect.fnUntraced(function* (
+  replacement: LandofileReplacement,
+  inputs: LandofileRuntimeInputs,
+) {
+  const { sources } = yield* acquireRootSources(replacement.appRoot, inputs, {
+    contained: false,
+    replacement,
+  });
+  return mergeRecipeLayers(sources.map(({ source }) => source.value)).recipe;
 });
 
 export const acquireLandofileRootLayers = Effect.fn("Landofile.acquireLayers")(function* (
@@ -278,7 +290,12 @@ export const validatePreparedAuthoringLayers = Effect.fnUntraced(function* (
   const prepared = new Map(root.prepared.map(({ layer, landofile }) => [layer, landofile.value]));
   yield* Effect.forEach(root.sources, ({ layer, source }) => {
     const authored = forMode(source.value);
-    const loaded = prepared.has(layer) ? forMode(prepared.get(layer)) : undefined;
+    const data = prepared.has(layer) ? forMode(prepared.get(layer)) : undefined;
+    // The authored decode covers variants. Their payloads are not prepared until selection.
+    const loaded =
+      isPlainRecord(data) && Object.hasOwn(data, "variants")
+        ? Object.fromEntries(Object.entries(data).filter(([key]) => key !== "variants"))
+        : data;
     return rejectUnsupportedToolingFeatures(layer.filePath, authored).pipe(
       Effect.flatMap((candidate) => rejectComposeKeys(layer.filePath, candidate)),
       Effect.flatMap(() => decodeLayer(LandofileAuthoringFragmentNative, layer.filePath, authored)),
@@ -321,6 +338,25 @@ export const evaluateLandofileRootLayers = Effect.fn("Landofile.evaluateLayers")
   return { ...prepared, merged, scope, session: evaluation.session, documents: merged.provenance.documents };
 });
 
+/** Inspect ownership before candidate validation, using the exact bytes held by the editor. */
+export const inspectReplacementSources = Effect.fn("Landofile.inspectReplacementSources")(function* (
+  replacement: LandofileReplacement,
+  inputs: LandofileRuntimeInputs,
+) {
+  const { appRoot } = replacement;
+  const session = yield* createIncludeResolutionSession({ appRoot, ...inputs, readOnly: true });
+  const { rootDocuments, documents, merged, runtime } = yield* evaluateLandofileRootLayers(appRoot, {
+    session,
+    inputs: { ...inputs, readOnly: true },
+    selection: { contained: false, replacement },
+  });
+  return {
+    documents: [...rootDocuments, ...documents.filter((source) => source.include !== undefined)],
+    value: merged.value,
+    complete: !runtime.recorder?.failures.length,
+  };
+}, Effect.scoped);
+
 export const composeLandofileRootLayers = Effect.fn("Landofile.composeLayers")(function* (
   appRoot: string,
   inputs?: LandofileRuntimeInputs,
@@ -341,6 +377,7 @@ export const composeProjectLandofileDocument = Effect.fnUntraced(function* (
   appRoot: string,
   layers: readonly { readonly layer: PresentLandofileLayer; readonly content: string }[],
   projectFiles: ProjectIncludeReader,
+  onSkipNonLocalInclude?: () => void,
 ) {
   const context = {
     appRoot,
@@ -365,9 +402,10 @@ export const composeProjectLandofileDocument = Effect.fnUntraced(function* (
     );
   });
   const session = yield* createIncludeResolutionSession({ appRoot, readOnly: true });
-  const { document } = yield* composePreparedLayers(prepared, context, { session, projectFiles });
+  const { document } = yield* composePreparedLayers(prepared, context, {
+    session,
+    projectFiles,
+    ...(onSkipNonLocalInclude === undefined ? {} : { onSkipNonLocalInclude }),
+  });
   return document;
 }, Effect.scoped);
-
-export const composeProjectLandofile = (...input: Parameters<typeof composeProjectLandofileDocument>) =>
-  composeProjectLandofileDocument(...input).pipe(Effect.map(({ value }) => value));

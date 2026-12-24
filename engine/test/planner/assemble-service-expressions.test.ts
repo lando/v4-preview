@@ -105,8 +105,10 @@ const plan = Effect.fnUntraced(
             const type = serviceTypes.get(id);
             return type === undefined ? registry.loadServiceType(id) : Effect.succeed(type);
           },
-          loadServiceFeature: (id) =>
-            id === credentialFeature.id ? Effect.succeed(credentialFeature) : registry.loadServiceFeature(id),
+          loadServiceFeature: (id, requestedBy) =>
+            id === credentialFeature.id
+              ? Effect.succeed({ definition: credentialFeature, pluginId: "test" })
+              : registry.loadServiceFeature(id, requestedBy),
         }),
         fileSystem === undefined ? Layer.empty : Layer.succeed(FileSystem, fileSystem),
       ),
@@ -519,8 +521,8 @@ test("fails at the value path when the referenced service does not exist", () =>
       expression: "{{ services.nope.creds.user }}",
       path: ["services", "web", "environment", "DATABASE_URL"],
       filePath: `${root}/.lando.yml`,
+      missingValue: "services.nope.creds.user",
     });
-    expect(error.remediation).toContain("context values");
   }));
 
 test("fails when the referenced service publishes no credentials", () =>

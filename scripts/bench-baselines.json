@@ -109,7 +109,7 @@
     }
   },
   "commandAliasRouting": {
-    "description": "Linux x64 gate for command-alias routing off the fresh-index path: a remappable alias's help with a fresh, stale, and missing app command index (both help syntaxes), a fixed alias's help against its canonical id with a stale index, and a custom alias that runs a built-in with a stale index. Every sample starts from its index state, must run the intended command, and must leave the index unrebuilt. Baselines are about four times the warm p95 measured locally on the compiled binary (fresh 125 ms, stale and missing help 155-160 ms, the custom alias run 175 ms), the headroom the tooling gate gives shared CI runners.",
+    "description": "Linux x64 gate for command-alias routing off the fresh-index path: a remappable alias's help with a fresh, stale, and missing app command index (both help syntaxes), a fixed alias's help against its canonical id with a stale index, a custom alias that runs a built-in with a stale index, and one shell completion reply with a fresh and a stale index. Every sample starts from its index state, must run the intended command, and must leave the index unrebuilt. Baselines are about four times the warm p95 measured locally on the compiled binary (fresh 125 ms, stale and missing help 155-160 ms, the custom alias run 175 ms, completion 14 ms), the headroom the tooling gate gives shared CI runners.",
     "platform": "linux-x64",
     "allowedRegressionPercent": 25,
     "coldRuns": 1,
@@ -135,6 +135,15 @@
       },
       "custom-alias-run-stale": {
         "baselineWarmP95Ms": 700
+      },
+      "complete-task-fresh": {
+        "baselineWarmP95Ms": 80
+      },
+      "complete-task-stale": {
+        "baselineWarmP95Ms": 80
+      },
+      "complete-built-in-stale": {
+        "baselineWarmP95Ms": 80
       }
     }
   }

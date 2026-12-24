@@ -66,7 +66,7 @@ export const buildAppsGcDocument = (report: AppsGcReport): UiDocument => {
               report.candidates.map((root) => ({
                 label: root.root,
                 tone: "warn" as const,
-                value: root.providers.join(", "),
+                value: root.providers.length === 0 ? "host records only" : root.providers.join(", "),
                 detail: holdings(root),
               })),
               { empty: "No missing app roots." },
@@ -118,6 +118,30 @@ export const buildAppsGcDocument = (report: AppsGcReport): UiDocument => {
                 remedy: journal.remediation,
               })),
             ),
+          ]),
+        ]),
+    ...(report.unreadableRecords.length === 0
+      ? []
+      : [
+          uiSection("unreadable records", [
+            uiRows(
+              report.unreadableRecords.map((record) => ({
+                label: record.path,
+                tone: "error" as const,
+                value: record.kind,
+                detail: record.message,
+                remedy: record.remediation,
+              })),
+            ),
+          ]),
+        ]),
+    ...(report.unattributableRecords === 0
+      ? []
+      : [
+          uiSection("unattributable records", [
+            uiList([
+              `${report.unattributableRecords} record(s) written before roots were recorded name no app folder, so they are kept. Starting the owning app once lets a later sweep attribute them.`,
+            ]),
           ]),
         ]),
     ...(explained.length === 0 && unobserved.length === 0
@@ -184,6 +208,14 @@ export const renderPlainAppsGcReport = (report: AppsGcReport): string => {
       (journal) =>
         `Unreadable journal ${journal.path}: ${journal._tag}: ${journal.message} ${journal.remediation}`,
     ),
+    ...report.unreadableRecords.map(
+      (record) => `Unreadable ${record.kind} record ${record.path}: ${record.message} ${record.remediation}`,
+    ),
+    ...(report.unattributableRecords === 0
+      ? []
+      : [
+          `${report.unattributableRecords} record(s) written before roots were recorded name no app folder, so they are kept. Starting the owning app once lets a later sweep attribute them.`,
+        ]),
     ...explained.map((scan) => `${scan.providerId}: ${scan.message}`),
     ...(unobserved.length === 0
       ? []
@@ -202,7 +234,10 @@ export const renderPlainAppsGcReport = (report: AppsGcReport): string => {
             ),
           ]),
         ]
-      : report.candidates.map((root) => `${root.root} (${root.providers.join(", ")}: ${holdings(root)})`)),
+      : report.candidates.map(
+          (root) =>
+            `${root.root}${root.providers.length === 0 ? "" : ` (${root.providers.join(", ")})`}: ${holdings(root)}`,
+        )),
     ...(report.orphanedDataRoots.length === 0
       ? []
       : [

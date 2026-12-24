@@ -39,7 +39,6 @@ describe("export compression level input", () => {
       const exit = await Effect.runPromiseExit(
         executeDbCommand(harness.deps, {
           action: "export",
-          yes: true,
           file,
           compressionLevel,
           ...(compression === undefined ? {} : { compression }),
@@ -75,7 +74,6 @@ describe("export compression level input", () => {
     // Given
     const input = {
       action: "export",
-      yes: true,
       compressionLevel,
       ...(file === undefined ? {} : { file }),
     } as const;
@@ -130,7 +128,7 @@ describe("export compression level input", () => {
         argv: [],
         parsedArgv: [],
         args: { file },
-        flags: { yes: true, "compression-level": exportSpec.flags["compression-level"].parse(String(level)) },
+        flags: { "compression-level": exportSpec.flags["compression-level"].parse(String(level)) },
       });
       const expected = await new Response(
         new Blob([payload]).stream().pipeThrough(new CompressionStream(compression, { level })),
@@ -175,7 +173,6 @@ describe("export --compression", () => {
       const exit = await Effect.runPromiseExit(
         executeDbCommand(harness.deps, {
           action: "export",
-          yes: true,
           compression: "gzip",
           ...(file === undefined ? {} : { file }),
         }),
@@ -197,7 +194,6 @@ describe("export --compression", () => {
     // Given
     const input = {
       action: "export",
-      yes: true,
       file: "-",
       compression: "zstd",
       compressionLevel: 19,

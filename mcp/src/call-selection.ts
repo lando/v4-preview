@@ -149,6 +149,7 @@ export const selectCallOwner = Effect.fnUntraced(function* (
       message: `Tool ${toolId} is unavailable in the selected app (${generation.key}).`,
       remediation: `Pass an appPath whose app provides ${toolId}, or call a tool the selected app provides.`,
     });
+  if (owner._tag === "Unauthorized") return yield* Effect.fail(mcpToolNotAllowedError(toolId, session.deps));
   if (owner._tag === "Failed") {
     if (owner.owner === undefined || !isMcpEntryAuthorized(session.policy, owner.owner))
       return yield* Effect.fail(mcpToolNotAllowedError(toolId, session.deps));

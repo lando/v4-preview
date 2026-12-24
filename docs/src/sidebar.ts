@@ -54,6 +54,7 @@ export const sidebar = [
         label: "Recipe guides",
         collapsed: true,
         items: [
+          { label: "Change recipe options after init", slug: "guides/recipes/recipe-options" },
           { label: "LAMP stack variants", slug: "guides/recipes/lamp-stack-variants" },
           { label: "Run the LAMP recipe", slug: "guides/recipes/lamp-workflow" },
           { label: "Run the LEMP recipe", slug: "guides/recipes/lemp-workflow" },
@@ -118,6 +119,7 @@ export const sidebar = [
         collapsed: true,
         items: [
           { label: "Everyday commands", slug: "guides/cli/everyday-commands" },
+          { label: "Complete commands with Tab", slug: "guides/cli/shell-completion" },
           { label: "Inspect, reset, and prune storage", slug: "guides/cli/storage" },
           { label: "Check an app plan", slug: "guides/cli/cache-refresh" },
           { label: "Clean up the remote source cache", slug: "guides/cli/sources-gc" },

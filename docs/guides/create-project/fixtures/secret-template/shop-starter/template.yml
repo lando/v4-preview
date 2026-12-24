@@ -1,0 +1,11 @@
+id: shop-starter
+title: Shop starter
+description: Prepare a shop with a private payment key.
+version: 1.0.0
+questions:
+  - name: api_key
+    type: secret
+    message: Stripe API key
+rules:
+  - match: .env.local.tmpl
+    secret: true

@@ -30,6 +30,7 @@ export interface ComposeServiceFeature {
   readonly id: string;
   readonly config?: Readonly<Record<string, unknown>>;
   readonly definition: ServiceFeatureDefinition;
+  readonly pluginId?: string;
 }
 
 export interface ComposeServiceInput {
@@ -39,7 +40,6 @@ export interface ComposeServiceInput {
   readonly appKind?: ServiceFeatureContext["appKind"];
   readonly dataName?: string | undefined;
   readonly appSlug: string;
-  readonly featureOwners?: ReadonlyMap<string, string>;
   readonly appRoot: ServiceFeatureContext["appRoot"];
   readonly host?: ServiceFeatureContext["host"];
   readonly normalizedConfig: ServiceConfig;

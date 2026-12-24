@@ -5,6 +5,7 @@ import type {
   AppPlacementError,
   AppResolveError,
   CapabilityError,
+  CommandConfirmationError,
   ConfigExpressionError,
   DataTreeOwnershipCapabilityError,
   DebuggerHostUnavailableError,
@@ -281,9 +282,23 @@ describe("Engine plan-carrying error channels", () => {
     expect(true).toBe(true);
   });
 
-  test("RemoteSyncCommandError retains its pre-refactor members", () => {
-    assertType<Equal<RemoteSyncCommandError, LegacyRemoteSyncCommandError>>(true);
-    assertType<Equal<RemoteSyncCommandError, RemoteSyncError | AppPlanResolutionError>>(true);
+  test("Remote sync retains its errors and reports identity mismatches and missing consent", () => {
+    assertType<
+      Equal<
+        RemoteSyncCommandError,
+        LegacyRemoteSyncCommandError | AppResolveError | CommandConfirmationError | StateStoreError
+      >
+    >(true);
+    assertType<
+      Equal<
+        RemoteSyncCommandError,
+        | RemoteSyncError
+        | AppPlanResolutionError
+        | AppResolveError
+        | CommandConfirmationError
+        | StateStoreError
+      >
+    >(true);
     expect(true).toBe(true);
   });
 

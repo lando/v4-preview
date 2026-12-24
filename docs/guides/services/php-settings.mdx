@@ -108,7 +108,7 @@ Edit the Landofile to change these settings.
 
 PHP reads the files in `/usr/local/etc/php/conf.d/` in name order, and the last file to set a directive wins. From first to last:
 
-1. `10-lando-baseline.ini`, [Lando's PHP baseline](./php-customization.mdx#see-the-php-baseline): a 512M memory limit, 100M uploads, and a 128M post size.
+1. `10-lando-baseline.ini`, [Lando's PHP baseline](./php-customization.mdx#see-the-php-baseline): a 512M memory limit, 100M uploads, a 128M post size, and OPcache checks for edits on every web request.
 2. Lando's own `zz-lando-xdebug.ini` and `zz-lando-mailpit.ini`, when you use those features.
 3. A file you mount yourself, such as `zz-custom.ini`. See [Mount a custom php.ini](./php-customization.mdx#mount-a-custom-phpini).
 4. `zzz-landofile.ini`, your `ini:` settings.

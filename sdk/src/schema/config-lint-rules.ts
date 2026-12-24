@@ -96,6 +96,10 @@ export const CONFIG_LINT_RULES = {
         id: "build.dockerfile-conflict",
         summary: "The build object sets both `dockerfile` and `dockerfile_inline`.",
       },
+      {
+        id: "build.dockerfile-missing-from",
+        summary: "The resolved inline Dockerfile has no `FROM` instruction.",
+      },
       { id: "build.empty", summary: "The build object has no keys." },
       {
         id: "build.git-locator",
@@ -453,6 +457,12 @@ export const CONFIG_LINT_RULES = {
       "services.web.image",
       "services.web.volumes[0]",
     ],
+  },
+  "landofile.recipe-option": {
+    stages: ["fragment"],
+    severities: ["warning"],
+    summary: "An authored option does not match the current bundled recipe's declared choices or type.",
+    examplePaths: ["recipe.options.webserver"],
   },
   "landofile.local-override-git": {
     stages: ["fragment"],

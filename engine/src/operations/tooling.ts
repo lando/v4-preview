@@ -53,6 +53,7 @@ import { reservedToolingNameConflict } from "./reserved-aliases.ts";
 
 import { runBracketedInvocations } from "./tooling-bracket.ts";
 import { runBunShellTooling } from "./tooling-bun-script.ts";
+import type { ToolingConsent } from "./tooling-consent.ts";
 import type { AskMissingToolingInput } from "./tooling-input-admission.ts";
 import { withToolingOutput } from "./tooling-output.ts";
 import { resolveToolingPlan } from "./tooling-plan.ts";
@@ -60,7 +61,7 @@ import { prepareToolingInvocation } from "./tooling-prepare.ts";
 import { withLiveToolingTree } from "./tooling-progress.ts";
 import { type ConfirmParkedStart, prepareToolingContainerStep } from "./tooling-selected-start.ts";
 
-export interface RunToolingOptions {
+export interface RunToolingOptions extends ToolingConsent {
   readonly name: string;
   readonly expectedInputRevision?: ToolingInputRevision;
   readonly input?: ToolingInvocationInput;
@@ -82,6 +83,7 @@ export interface RunToolingOptions {
 export type RunToolingResult = ToolingResult & {
   readonly redactionTokens?: ReadonlyArray<string>;
 };
+export type { ConfirmDestructiveTooling } from "./tooling-consent.ts";
 export { type AskMissingToolingInput, protectSuppliedValues } from "./tooling-input-admission.ts";
 export type { ToolingResult };
 

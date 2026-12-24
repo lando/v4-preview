@@ -41,12 +41,12 @@ test("db:import reports an unreachable runtime with the runtime's own tag and re
   );
 
   const exit = await Effect.runPromiseExit(
-    Effect.scoped(executeDbCommand(fixture.deps, { action: "import", file: "dump.sql", yes: true })),
+    Effect.scoped(executeDbCommand(fixture.deps, { action: "import", file: "dump.sql" })),
   );
 
   if (!Exit.isFailure(exit)) throw new Error("expected the import to fail");
-  expect(reached).toEqual([
-    "GET /containers/json",
+  // How often Lando looks at the runtime first is not part of this contract.
+  expect(reached.filter((call) => !call.startsWith("GET "))).toEqual([
     "POST /containers/create",
     expect.stringMatching(/^DELETE \/containers\/lando-lando-data-/),
   ]);

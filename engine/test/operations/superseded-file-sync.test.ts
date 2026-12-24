@@ -9,12 +9,16 @@ import { retireSupersededRealizations } from "../../src/operations/superseded-re
 import { selectPreparedProvider } from "../../src/providers/prepared.ts";
 import { oldPlan, ordinaryPlan, rotationHarness } from "./start-file-sync-rotation-support.ts";
 
-test.each([false, true])(
-  "rename uses the recorded sync engine and preserves history on drain failure: %s",
-  async (failDrain) => {
+test.each([
+  { failDrain: false, leavesContainer: false },
+  { failDrain: false, leavesContainer: true },
+  { failDrain: true, leavesContainer: false },
+])(
+  "rename uses the recorded sync engine and keeps what a retry needs (drain fails: $failDrain, container left: $leavesContainer)",
+  async ({ failDrain, leavesContainer }) => {
     const desired = { ...ordinaryPlan, id: AppId.make("renamed"), name: "renamed", slug: "renamed" };
     const harness = await Effect.runPromise(
-      rotationHarness({ desired, ...(failDrain ? { failAt: "conflict" as const } : {}) }),
+      rotationHarness({ desired, leavesContainer, ...(failDrain ? { failAt: "conflict" as const } : {}) }),
     );
     const superseded = harness.applied();
     try {
@@ -48,6 +52,8 @@ test.each([false, true])(
       );
       expect(harness.applied()).toEqual(failDrain ? appliedPlanRecord(oldPlan) : undefined);
       expect(harness.cleanedPlans).toEqual(failDrain ? [] : [appliedPlanRecord(oldPlan)]);
+      // No later command runs under the old name, so nothing else would drop its engine record.
+      expect(harness.phase()).toBe(failDrain ? "active" : leavesContainer ? "completed" : "absent");
       expect(harness.events.filter((event) => event._tag === "message.info")).toHaveLength(failDrain ? 0 : 1);
       expect(harness.events.filter((event) => event._tag === "message.warn")).toHaveLength(0);
     } finally {

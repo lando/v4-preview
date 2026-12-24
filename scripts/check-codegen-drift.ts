@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { discoverRecipeFixtureSpecs, recipeFixtureLandofilePath } from "./recipe-fixture-specs.ts";
 
+// Gitignored CLI tables are checked by regeneration tests, not by tracked-output drift.
 export const CATALOG_OUTPUT_PATHS = [
   "core/test/fixtures/compose/manifest.json",
   "docs/reference/commands.mdx",

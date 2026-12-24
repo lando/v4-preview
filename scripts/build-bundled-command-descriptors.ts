@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { Effect } from "effect";
 import { loadPluginSpec } from "../core/src/cli/event-command-target.ts";
-import { pluginFlagDefinitions } from "../core/src/cli/plugin-flag-definitions.ts";
+import { projectPluginCommandInputs } from "../core/src/cli/plugin-command-projection.ts";
 import { BUNDLED_PLUGIN_MODULES } from "../core/src/plugins/generated/bundled.ts";
 import { writeFormattedOutput } from "./_codegen-output.ts";
 
@@ -17,12 +17,7 @@ const main = async () => {
         ...descriptor,
         pluginName: plugin.name,
         source: "bundled",
-        // Cold surfaces derive the command's advertised formats from this, without the module.
-        ...(spec.streamingMode === undefined ? {} : { streamingMode: spec.streamingMode }),
-        // Cold surfaces and the MCP default-allowlist derivation read the declaration without the module.
-        ...(spec.destructive === undefined ? {} : { destructive: spec.destructive }),
-        flags: pluginFlagDefinitions(spec),
-        args: spec.args ?? {},
+        ...projectPluginCommandInputs(spec),
       });
     }
   }
@@ -31,10 +26,9 @@ const main = async () => {
     [
       "/**\n * **GENERATED FILE** — do not edit by hand.\n *\n * Regenerate via `bun run codegen:bundled-command-descriptors`.\n */",
       "",
-      'import type { PluginManifest, CommandContribution, CommandStreamingMode } from "@lando/sdk/schema";',
-      'import type { ExecutableCommandArgSpec } from "@lando/sdk/plugins";',
-      'import type { CliFlagDefinition } from "../built-in-command-meta";',
-      'export interface BundledCommandDescriptor extends CommandContribution { readonly pluginName: string; readonly source: "bundled"; readonly streamingMode?: CommandStreamingMode; readonly destructive?: true; readonly flags: Readonly<Record<string, CliFlagDefinition & { readonly default?: string | number | boolean }>>; readonly args: Readonly<Record<string, ExecutableCommandArgSpec>>; }',
+      'import type { PluginManifest, CommandContribution } from "@lando/sdk/schema";',
+      'import type { PluginCommandInputs } from "../plugin-command-projection";',
+      'export interface BundledCommandDescriptor extends CommandContribution, PluginCommandInputs { readonly pluginName: string; readonly source: "bundled"; }',
       `export const BUNDLED_COMMAND_DESCRIPTORS: readonly BundledCommandDescriptor[] = ${JSON.stringify(commands)};`,
       `export const BUNDLED_PLUGIN_MANIFESTS: readonly (typeof PluginManifest.Encoded)[] = ${JSON.stringify(BUNDLED_PLUGIN_MODULES.map((plugin) => plugin.manifest))};`,
     ].join("\n"),

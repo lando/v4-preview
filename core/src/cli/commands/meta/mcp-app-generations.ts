@@ -2,6 +2,7 @@ import { PluginContributionGraph } from "@lando/engine/plugins/contribution-grap
 import { makeAppGenerations } from "@lando/engine/runtime/app-generations";
 import type { OperationDiscovery } from "@lando/landofile/operation-discovery";
 import type { McpAppGeneration, McpAppGenerationFailure, McpAppGenerationsShape } from "@lando/mcp/apps";
+import type { McpAllowPolicy } from "@lando/mcp/catalog";
 import { RedactionService } from "@lando/redaction/service";
 import { Context, Effect, type Scope } from "effect";
 import { CliInvocation } from "../../../runtime/invocation-context";
@@ -28,6 +29,8 @@ export interface McpAppGenerations extends McpAppGenerationsShape {
 export const makeMcpAppGenerations = Effect.fnUntraced(function* (input: {
   readonly runtime: LandoGenerationRuntime;
   readonly host: Context.Context<GenerationHostServices>;
+  /** The session's authorization; every app's plugin owners are judged by it before they load. */
+  readonly policy: McpAllowPolicy;
 }) {
   const redaction = Context.get(input.host, RedactionService);
   const sourceEnv = { ...(yield* CliInvocation).env };
@@ -44,7 +47,7 @@ export const makeMcpAppGenerations = Effect.fnUntraced(function* (input: {
     project: Effect.fnUntraced(function* ({ key, context }) {
       const graph = Context.get(context, PluginContributionGraph);
       const redactor = yield* redaction.forProfile("secrets", { sourceEnv });
-      const projection = yield* projectMcpPluginCommands(graph, redactor);
+      const projection = yield* projectMcpPluginCommands(graph, redactor, input.policy);
       return {
         key,
         context: Context.makeUnsafe<unknown>(context.mapUnsafe),
@@ -58,6 +61,7 @@ export const makeMcpAppGenerations = Effect.fnUntraced(function* (input: {
         Context.get(record.context, PluginContributionGraph),
         record.commands,
         redactor,
+        input.policy,
       );
       return commands === undefined
         ? record

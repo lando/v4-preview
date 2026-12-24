@@ -9,6 +9,7 @@ import {
 } from "../yaml/reader.ts";
 import { isLandofileOverride, isMergeDirective, override, reset } from "./merge-directives.ts";
 import { type ParseCoordinates, yamlParseFailure } from "./parse-diagnostic.ts";
+import { landofilePolicyPath } from "./variant-path.ts";
 
 export type LoadHint = "string" | "yaml" | "json" | "binary";
 
@@ -24,8 +25,19 @@ export interface ParseOptions {
   };
 }
 
-export const landofileValueHooks = Object.freeze<YamlValueHooks>({
+type LandofileValueHooks = YamlValueHooks & Required<Pick<YamlValueHooks, "plainScalar">>;
+
+export const landofileValueHooks = Object.freeze<LandofileValueHooks>({
   tag: (name, value) => (name === "!override" ? override(value) : reset()),
+  plainScalar: (spelling, path) => {
+    if (!/^0[0-7]+$/u.test(spelling)) return undefined;
+    const site = landofilePolicyPath(path);
+    if (site[0] !== "services" || typeof site[1] !== "string" || typeof site[3] !== "number")
+      return undefined;
+    const grant = (site[2] === "configs" || site[2] === "secrets") && site.length === 5 && site[4] === "mode";
+    const tmpfs = site[2] === "volumes" && site[4] === "tmpfs" && site.length === 6 && site[5] === "mode";
+    return grant || tmpfs ? Number.parseInt(spelling, 8) : undefined;
+  },
 });
 
 const parseYaml = ({ content, file, limits }: ParseOptions): Record<string, unknown> => {

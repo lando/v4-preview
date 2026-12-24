@@ -15,4 +15,3 @@ overlay:
         DEV_SERVER_SCHEME: "{{ service.scheme }}"
       routes:
         - hostname: "vite.{{ app.name }}.{{ proxy.defaultDomain }}"
-          scheme: both

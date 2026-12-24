@@ -4,9 +4,8 @@ import { mkdir, mkdtemp } from "node:fs/promises";
 import { resolve } from "node:path";
 import { CommandResultEnvelope } from "@lando/sdk/schema";
 import { Schema } from "effect";
-
+import { removeFixtureRoot, withFixtureCleanup } from "../../../../scripts/test-fixture-cleanup.ts";
 import { InitAppResultSchema } from "../../../src/cli/commands/recipe-init-schemas.ts";
-import { removeAcceptanceRoot, withAcceptanceCleanup } from "./opentui-acceptance-cleanup.ts";
 
 export const repoRoot = resolve(import.meta.dirname, "../../../..");
 const probePreload = resolve(import.meta.dirname, "opentui-loader-probe-preload.ts");
@@ -100,9 +99,9 @@ export const expectNonLoadingDispatches = async (
 ): Promise<void> => {
   for (const args of [["--version"], ["--help"], ["init"], ["init", "--renderer=json"]]) {
     const dest = await mkdtemp(resolve(cwd, "dispatch-"));
-    await withAcceptanceCleanup([dest], async () => {
+    await withFixtureCleanup([dest], async () => {
       const normal = await runNonTty(command, dest, args, env);
-      await removeAcceptanceRoot(dest);
+      await removeFixtureRoot(dest);
       await mkdir(dest);
       const withoutOpenTui = await runNonTty(command, dest, args, {
         ...env,

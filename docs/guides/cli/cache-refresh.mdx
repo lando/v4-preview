@@ -39,9 +39,11 @@ Lando caches the planned app so later commands can skip a full plan. On the host
 
 The next command just works. A fast rebuild prints nothing. In a terminal, one that takes longer than about half a second prints one line that names the cause, such as `Updating this app's commands (Landofile changed)...`. The rebuild is the same work this command does: it plans the Landofile and may fetch and pin includes, but it never starts services or the provider. It skips the checks that only matter when Lando creates containers, such as a supervised service's [`stop_signal`](../services/stop-cleanly.mdx#set-the-signal-and-grace-period), so your tasks keep running on a started app. `lando app:cache:refresh`, `lando start`, `lando restart`, and `lando rebuild` still report those.
 
+[Tab completion](./shell-completion.mdx#keep-your-apps-tasks-and-services-in-the-list) reads the same cache for your app's task and service names, but pressing Tab never rebuilds it. After one of the changes above, Tab leaves those names out until one of these commands, or `lando app:cache:refresh`, has run.
+
 An environment-only correction also clears an unavailable task. For example, if a flag default reads `{{ env.DEPLOY_TARGET }}` and that value is outside the declared choices, set it to an allowed value and retry. Help and invocation both pick up the correction without editing the Landofile or refreshing manually. Lando stores a hash for this freshness check, not the environment values.
 
-Built-in commands such as `lando start` and `lando info` don't trigger that rebuild, and neither do `lando` calls made from inside a container through the host proxy.
+`lando start`, `lando restart`, and `lando rebuild` bring the cache up to date as part of their own work. Other built-in commands, such as `lando info`, don't, and neither do `lando` calls made from inside a container through the host proxy.
 
 A `commandAliases` edit still takes effect on the next command. While the index is out of date, any name other than a canonical id or a name that always runs its built-in (such as `lando start`, see [Set tooling defaults and command aliases](../tooling/defaults-and-aliases.mdx#remap-a-command)), for example the built-in alias `lando version` or a `custom` shortcut you added, first reads the app's `commandAliases` from the Landofile and your global config, without fetching includes or planning, and then:
 

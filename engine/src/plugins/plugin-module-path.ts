@@ -16,6 +16,8 @@ import { isPathWithin } from "@lando/paths";
 import { PluginLoadError, PluginManifestError } from "@lando/sdk/errors";
 import { validationIssuesFromCause } from "@lando/sdk/schema";
 
+import { type PluginPackageRoot, authoredPackageRoot, realPluginPackageRoot } from "./plugin-package-root.ts";
+
 export const pluginManifestError = (
   message: string,
   cause: unknown,
@@ -39,21 +41,13 @@ export const pluginLoadError = (
     remediation,
   });
 
-export const packageRootPath = (packageRoot: string): string =>
-  packageRoot.startsWith("file://") ? fileURLToPath(packageRoot) : packageRoot;
-
 const realPathOrResolved = async (path: string): Promise<string> => realpath(path).catch(() => resolve(path));
 
-export interface PluginPackageRoot {
-  readonly authored: string;
-  readonly canonical: string;
-}
-
 export const pinPluginPackageRoot = async (path: string): Promise<PluginPackageRoot> => {
-  const authored = resolve(packageRootPath(path));
   try {
-    return { authored, canonical: await realpath(authored) };
+    return await realPluginPackageRoot(path);
   } catch (cause) {
+    const authored = authoredPackageRoot(path);
     throw pluginManifestError(
       `Plugin package root cannot be resolved: ${authored}`,
       cause,

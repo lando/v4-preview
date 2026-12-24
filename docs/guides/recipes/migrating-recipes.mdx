@@ -53,7 +53,7 @@ In a script or an agent, skip the prompts:
 lando app:config:migrate --yes
 ```
 
-`--yes` (or `-y`) selects every untouched option and structural hunk. Without a TTY and without `--yes`, migrate fails closed and tells you to re-run with `--yes`. It never hangs waiting for input.
+`--yes` (or `-y`) selects every untouched option and structural hunk. When nobody can answer (no terminal, CI, or `--format=json`) and you didn't pass `--yes`, migrate changes nothing and fails with `CommandConfirmationError`. Its `steps` list each hunk it would have applied, and the remediation names `--yes` and `--dry-run`. It never hangs waiting for input.
 
 When an edge lands, the last line of the report is `run \`lando start\``. Run it to apply the Landofile. Use `lando rebuild` only when you also want a forced image pull and build refresh.
 
@@ -91,7 +91,7 @@ A value site that still holds the generated `{{ recipe.<option> }}` expression i
 
 ### Customized options are retained
 
-Set `php: "8.2"` at init when the default was `8.3`, and a later edge that moves the default to `8.4` classifies your option as `retained-option`. Your `8.2` stays. The edge still counts as satisfied.
+Set `php: "8.2"`, at init or later, when the default was `8.3`, and a later edge that moves the default to `8.4` classifies your option as `retained-option`. Your `8.2` stays. The edge still counts as satisfied.
 
 ### Renames are all or nothing
 

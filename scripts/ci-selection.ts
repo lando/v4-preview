@@ -97,7 +97,10 @@ const affectsProviders = (path: string): boolean =>
   );
 
 const platformBuildSelections = TEST_SELECTIONS.filter(
-  ({ id, jobs }) => id === "native-lock" || jobs.some(({ job }) => job.startsWith("build-")),
+  ({ id, jobs }) =>
+    id === "native-lock" ||
+    id === "windows-private-file-access" ||
+    jobs.some(({ job }) => job.startsWith("build-")),
 );
 
 export const arm64PlanningPaths: ReadonlySet<string> = new Set([
@@ -139,7 +142,6 @@ const platformBuildTestSupport: ReadonlySet<string> = new Set([
   "core/test/_support/git-repository.ts",
   "core/test/_support/temp-cwd.ts",
   "core/test/build/fixtures/host-execution-process.ts",
-  "core/test/build/fixtures/opentui-acceptance-cleanup.ts",
   "core/test/build/fixtures/opentui-acceptance.ts",
   "core/test/build/fixtures/opentui-loader-probe-preload.ts",
   "core/test/build/fixtures/opentui-prompt.ts",
@@ -151,6 +153,7 @@ const platformBuildTestSupport: ReadonlySet<string> = new Set([
   "state-store/test/state/lock-test-access.ts",
   "state-store/test/state/native-lock-support.ts",
   "scripts/generated/opentui-native/catalog.generated.ts",
+  "scripts/test-fixture-cleanup.ts",
 ]);
 
 // Native advisory locking binds libc or kernel32 per OS, so a change must run on every platform.
@@ -158,6 +161,7 @@ const NATIVE_LOCK_SOURCE = /^state-store\/src\/(?:native-)?lock(?:-[a-z]+)?\.ts$
 
 const affectsPlatformBuild = (path: string): boolean =>
   path === "engine/src/runtime/libc.ts" ||
+  path === "engine/src/scratch-app/backup-exclusion.ts" ||
   path === "engine/src/operations/plugin-scaffold.ts" ||
   path.startsWith("core/src/plugins/authoring-kit/") ||
   /^core\/src\/cli\/templates\/(?:files|pipeline|plan|plugin)\.ts$/u.test(path) ||
@@ -167,9 +171,11 @@ const affectsPlatformBuild = (path: string): boolean =>
   path.startsWith("templates/plugin/files/") ||
   /^core\/src\/cli\/commands\/plugin-(?:test|build(?:-files|-package)?|publish)\.ts$/u.test(path) ||
   NATIVE_LOCK_SOURCE.test(path) ||
+  // Windows access lists: only the Windows runners exercise them.
+  /^state-store\/src\/(?:private-file-(?:access|worker|worker-deadline)|replaced-access)\.ts$/.test(path) ||
   platformBuildSelections.some((selection) => selectionMatches(selection, path)) ||
   platformBuildTestSupport.has(path) ||
-  /^scripts\/(?:codegen|codegen-catalog|build-sdk-declarations|build-compiled-binary|smoke-windows-binary|check-compiled-binary-notices)\.ts$/.test(
+  /^scripts\/(?:codegen|codegen-catalog|build-sdk-declarations|build-compiled-binary|compiled-binary-source-receipt|smoke-windows-binary|check-compiled-binary-notices)\.ts$/.test(
     path,
   );
 

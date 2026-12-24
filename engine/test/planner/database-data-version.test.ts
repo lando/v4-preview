@@ -5,7 +5,7 @@ import {
   PluginManifest,
   ServiceName,
   classifyDataVersionRefusal,
-  parseDataVersionRecords,
+  evaluateDataVersionRecords,
 } from "@lando/sdk/schema";
 import type { AppFeatureDefinition, ServiceFeatureDefinition, ServiceType } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
@@ -36,7 +36,7 @@ const laterArtifact: AppFeatureDefinition = {
   selectors: { names: ["artifact"] },
   apply: (ctx) =>
     Effect.sync(() =>
-      ctx.forEachSelected((service) => service.setArtifact({ kind: "ref", ref: "example/postgres:17" })),
+      ctx.forEachMutable((service) => service.setArtifact({ kind: "ref", ref: "example/postgres:17" })),
     ),
 };
 const plugin = definePlugin({
@@ -184,9 +184,18 @@ test("classifies actual database startup diagnostics and reads MySQL upgrade his
     throw new Error("Expected all three planned database contracts");
   const history =
     '{"file_format":"1","upgrade_history":[{"date":"2026-11-27 22:58:48","version":"8.4.13","maturity":"LTS","update_history":[{"date":"2026-11-27 22:58:48","version_with_update":"8.4.13.0"}]}]}';
-  expect(parseDataVersionRecords(new Map([["/var/lib/mysql/mysql_upgrade_history", history]]), mysql)).toBe(
-    "8.4",
-  );
+  expect(
+    evaluateDataVersionRecords(new Map([["/var/lib/mysql/mysql_upgrade_history", history]]), mysql),
+  ).toEqual({
+    kind: "verified",
+    version: "8.4",
+  });
+  const header80 =
+    "40 232 170 240 0 0 0 0 0 1 56 174 0 0 0 1 0 0 0 0 1 194 187 209 0 8 0 0 0 0 0 0 0 0 255 255 255 254";
+  expect(evaluateDataVersionRecords(new Map([["/var/lib/mysql/mysql.ibd", header80]]), mysql)).toEqual({
+    kind: "verified",
+    version: "8.0",
+  });
   expect(
     classifyDataVersionRefusal(mysql, {
       exitCode: 1,
@@ -223,12 +232,18 @@ test("classifies PostgreSQL 18 and 19 cross-major data directories as unsupporte
     throw new Error("Expected planned PostgreSQL 18 and 19 data-version contracts");
   expect(pg19Service?.artifact).toEqual({ kind: "ref", ref: "postgres:19" });
   expect(pg19.series).toMatchObject({ image: "19", upgrade: "unsupported", depth: 1 });
-  expect(parseDataVersionRecords(new Map([["/var/lib/postgresql/data/PG_VERSION", "18\n"]]), pg19)).toBe(
-    "18",
-  );
-  expect(parseDataVersionRecords(new Map([["/var/lib/postgresql/data/PG_VERSION", "19\n"]]), pg18)).toBe(
-    "19",
-  );
+  expect(
+    evaluateDataVersionRecords(new Map([["/var/lib/postgresql/data/PG_VERSION", "18\n"]]), pg19),
+  ).toEqual({
+    kind: "verified",
+    version: "18",
+  });
+  expect(
+    evaluateDataVersionRecords(new Map([["/var/lib/postgresql/data/PG_VERSION", "19\n"]]), pg18),
+  ).toEqual({
+    kind: "verified",
+    version: "19",
+  });
   expect(
     classifyDataVersionRefusal(pg19, {
       exitCode: 1,

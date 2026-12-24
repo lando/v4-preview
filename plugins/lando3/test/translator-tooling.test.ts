@@ -829,3 +829,21 @@ describe("events", () => {
     expect(section(result, "events")).toEqual({ "pre-who": [{ cmd: "date" }] });
   });
 });
+
+test.each([
+  ["a later file adds the task", "tooling:\n  report:\n    service: web\n    cmd: ls\n", "rewritten"],
+  ["no file has the task", "tooling:\n  other:\n    service: web\n    cmd: ls\n", "dropped"],
+])("reports one outcome for a task event when %s", async (_, local, kind) => {
+  const result = await translateFiles([
+    [
+      ".lando.yml",
+      "name: app\nservices:\n  web:\n    type: node:22\nevents:\n  post-report:\n    - web: echo done\n",
+    ],
+    [".lando.local.yml", local],
+  ]);
+  expect(summary(result).filter((line) => line.endsWith(" events.post-report"))).toEqual([
+    `${kind} events.post-report`,
+  ]);
+  const converted = mergeLandofiles(result.outputs.map((output) => output.fragment).filter(isPlainRecord));
+  expect(Object.keys(converted.events ?? {})).toEqual(kind === "dropped" ? [] : ["post-report"]);
+});

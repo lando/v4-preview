@@ -122,10 +122,12 @@ export const replaceAgentRelayWorkerClaim = Effect.fnUntraced(function* (
     },
     catch: stateError,
   });
-  if (record === undefined)
-    return yield* changeWorkerClaim(claim, "reap-stale", remove).pipe(mapFailures(stateError));
+  if (record === undefined) {
+    yield* changeWorkerClaim(claim, "reap-stale", remove).pipe(mapFailures(stateError));
+    return false;
+  }
   const alive = options.isAlive ?? agentRelayWorkerProcessAlive;
-  return yield* terminateWorker({
+  yield* terminateWorker({
     claim,
     owned: Effect.gen(function* () {
       yield* registerAgentRelayControlToken(record.controlToken);
@@ -174,6 +176,7 @@ export const replaceAgentRelayWorkerClaim = Effect.fnUntraced(function* (
     }),
     remove,
   }).pipe(mapFailures(stateError));
+  return true;
 });
 
 export const replaceExistingAgentRelayWorker = (
@@ -187,7 +190,7 @@ export const disposeAgentRelayWorker = Effect.fnUntraced(function* (
   app: Pick<AppRef, "id" | "root">,
   options: TerminateAgentRelayWorkerOptions,
 ) {
-  yield* replaceAgentRelayWorkerClaim(claim, app, options);
+  const retired = yield* replaceAgentRelayWorkerClaim(claim, app, options);
   const dir = dirname(claim.path);
   yield* changeWorkerClaim(
     claim,
@@ -208,6 +211,7 @@ export const disposeAgentRelayWorker = Effect.fnUntraced(function* (
       },
     }),
   ).pipe(mapFailures(stateError));
+  return retired;
 });
 
 export const terminateOwnedAgentRelayWorker = (

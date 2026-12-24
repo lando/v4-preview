@@ -27,8 +27,9 @@ import { PROJECT_USER_MAPPING_EXTENSION_KEY } from "./project-user-realization.t
  * v21 adds optional fresh-volume root initialization intent on volume mounts.
  * v22 adds the required resolved main-process identity `ServicePlan.processUser`.
  * v23 adds optional `ServicePlan.documentRoot`.
+ * v24 adds the `innodb-dictionary-header` union member on `ServiceDataVersionRecord`.
  */
-export const APPLIED_STATE_VERSION = 23;
+export const APPLIED_STATE_VERSION = 24;
 
 const APP_MOUNT_KEY = "app-mount";
 

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { normalizeToolingInput } from "@lando/landofile/tooling-input-normalize";
+import { sha256Hex } from "@lando/sdk/digest";
 import { Result } from "effect";
 import { decodeAppCommandIndex, encodeAppCommandIndex } from "../../src/cache/command-index.ts";
 import { app, currentAbiBytes, encodedInput, entry, input, without } from "./fixtures/command-index-codec.ts";
@@ -132,6 +133,15 @@ test("accepts readsRouteFacts only on a Ready bun-script entry", () => {
   expect(decodeAppCommandIndex(currentAbiBytes("LCAC", { ...app, entries: [tooling] }))).toBeNull();
 });
 
+test("carries the destructive mark only on a Ready entry and only as true", () => {
+  const entries = (row: object) =>
+    decodeAppCommandIndex(currentAbiBytes("LCAC", { ...app, entries: [row] }))?.entries;
+  expect(entries({ ...entry, destructive: true })).toMatchObject([{ destructive: true }]);
+  expect(entries({ ...entry, destructive: false })).toBeUndefined();
+  expect(entries({ ...disabled, destructive: true })).toBeUndefined();
+  expect(entries({ ...unavailable, destructive: true })).toBeUndefined();
+});
+
 test("rejects cyclic unallowlisted diagnostic content without throwing", () => {
   const cause: { cause?: object } = {};
   cause.cause = cause;
@@ -153,7 +163,9 @@ test.each(["bun-script", "tooling"] as const)(
         currentAbiBytes("LCAC", {
           ...app,
           entries: [row],
-          sourceScripts: [{ relativePath: "broken.bun.sh", invalid: "digest" }],
+          sourceScripts: [
+            { relativePath: "broken.bun.sh", kind: "invalid", contentDigest: sha256Hex("broken") },
+          ],
         }),
       )?.entries,
     ).toEqual([row]);
@@ -415,6 +427,8 @@ test.each([
   ...["appName", "sourceFile", "sourceMtimeMs", "sourceSize"].map((key) => without(app, key)),
   ...[
     { appName: null },
+    { services: null },
+    { services: [42] },
     { sourceFile: 2 },
     { sourceMtimeMs: Number.POSITIVE_INFINITY },
     { sourceSize: Number.NaN },
@@ -449,10 +463,12 @@ test.each([
     ].map((patch) => ({
       sourceReferencedFiles: app.sourceReferencedFiles.map((file) => ({ ...file, ...patch })),
     })),
-    ...[{ relativePath: 1 }, { sha256: null }].map((patch) => ({
-      sourceScripts: app.sourceScripts.map((script) => ({ ...script, ...patch })),
-    })),
-    ...["relativePath", "sha256"].map((key) => ({
+    ...[{ relativePath: 1 }, { metadataDigest: null }, { contentDigest: "bad" }, { kind: "invalid" }].map(
+      (patch) => ({
+        sourceScripts: app.sourceScripts.map((script) => ({ ...script, ...patch })),
+      }),
+    ),
+    ...["relativePath", "kind", "metadataDigest", "contentDigest"].map((key) => ({
       sourceScripts: app.sourceScripts.map((script) => without(script, key)),
     })),
     ...[{ range: null }, { source: false }, { layer: "other" }, { order: 6 }, { order: 0 }].map((patch) => ({

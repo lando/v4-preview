@@ -148,6 +148,26 @@ test("replaces an authenticated v1 worker but never reuses it", async () => {
   }
 });
 
+test("replaces a running worker whose record names no provider", async () => {
+  // Given
+  const { cleanup, options, state, sessionPaths } = await relayHarness("ssh", "bind-directory");
+  try {
+    await Effect.runPromise(startDetachedAgentRelayWorker(options));
+    const { providerId, ...unnamed } = JSON.parse(await readFile(sessionPaths.recordPath, "utf8"));
+    await writeFile(sessionPaths.recordPath, JSON.stringify(unnamed));
+    // When
+    await Effect.runPromise(startDetachedAgentRelayWorker(options));
+    // Then
+    expect(state).toMatchObject({ spawned: 2, terminated: 1 });
+    expect(JSON.parse(await readFile(sessionPaths.recordPath, "utf8"))).toMatchObject({
+      providerId: options.plan.provider,
+    });
+    expect(providerId).toBe(options.plan.provider);
+  } finally {
+    await cleanup();
+  }
+});
+
 test("a different worker entry invalidates reuse", async () => {
   // Given
   const { cleanup, options, state } = await relayHarness("ssh", "bind-directory");

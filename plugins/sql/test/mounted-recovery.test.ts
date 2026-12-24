@@ -32,7 +32,7 @@ it("refuses restore when the mounted generation changes during backup", async ()
       ),
   };
   const result = await Effect.runPromise(
-    Effect.result(executeDbCommand(deps, { action: "restore", snapshotId: "source", yes: true })),
+    Effect.result(executeDbCommand(deps, { action: "restore", snapshotId: "source" })),
   );
   expect(result._tag).toBe("Failure");
   expect(harness.lifecycle()).toEqual(["lock", "suspend", "snapshot"]);
@@ -57,6 +57,6 @@ it("snapshots the mounted native volume when it differs from the plan", async ()
         ),
       ),
   };
-  await Effect.runPromise(executeDbCommand(deps, { action: "snapshot", yes: false }));
+  await Effect.runPromise(executeDbCommand(deps, { action: "snapshot" }));
   expect(harness.snapshots().map((snapshot) => snapshot.store)).toEqual(["actual-data"]);
 });

@@ -433,6 +433,7 @@ describe("persistPortAcquisition reuse", () => {
     const published = buildTraefikServiceConfig({
       http: decision.httpPort,
       https: decision.httpsPort,
+      advertised: { http: decision.httpPort, https: decision.httpsPort },
       bindAddress: resolvePublishedRouterBindAddress(fingerprint.bindAddress, "0.0.0.0"),
     });
 
@@ -1173,6 +1174,7 @@ describe("bind narrowing on start and setup", () => {
     const published = buildTraefikServiceConfig({
       http: 8080,
       https: 8443,
+      advertised: { http: 8080, https: 8443 },
       bindAddress: resolvePublishedRouterBindAddress(fingerprint.bindAddress, "0.0.0.0"),
     });
 

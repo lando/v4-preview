@@ -28,11 +28,13 @@ import {
   EnvironmentValueResolver,
   GlobalAppService,
   PathsService,
+  PluginRegistry,
   type RuntimeProviderShape,
   StateStore,
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { readVolumePublication } from "@lando/state-store/volume-publication";
 import { Cause, DateTime, Effect, Exit, Layer, Schema } from "effect";
 import { withGlobalMutation } from "../../src/global-app/placement.ts";
 import {
@@ -47,7 +49,7 @@ import { prepareProvider } from "../../src/providers/prepared.ts";
 import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import * as EventServiceLayer from "../../src/services/event-service.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
-import { makeTestStateStore } from "../../src/testing/state-store.ts";
+import { makeTestStateStore, recordInterruptedPublication } from "../../src/testing/state-store.ts";
 import { testEnvironmentResolverLayer } from "../environment-values.ts";
 
 const directory = mkdtempSync(join(tmpdir(), "lando-global-groups-"));
@@ -69,6 +71,16 @@ const leaseLayer = Layer.mergeAll(
       systemPluginRoot: join(directory, "plugins"),
       env: {},
       platform: "linux",
+    }),
+  ),
+  Layer.succeed(
+    PluginRegistry,
+    PluginRegistry.of({
+      list: Effect.succeed([]),
+      load: () => Effect.die("unused"),
+      loadServiceType: () => Effect.die("unused"),
+      loadServiceFeature: () => Effect.die("unused"),
+      loadAppFeature: () => Effect.die("unused"),
     }),
   ),
   Layer.succeed(
@@ -149,6 +161,93 @@ const build = (plan: AppPlan) =>
     },
     artifacts: new Map(),
   });
+
+test.each([
+  ["absent", "mail"],
+  ["running", "mail"],
+  ["running", "search"],
+] as const)(
+  "a global apply settles an interrupted restore before its create (container %s of %s)",
+  async (initial, user) => {
+    const store = { name: "mail-data", scope: "app" as const, kind: "data" as const };
+    const mail = {
+      ...service("mail"),
+      mounts: [
+        {
+          type: "volume" as const,
+          store: store.name,
+          target: PortablePath.make("/var/lib/mail"),
+          readOnly: false,
+        },
+      ],
+    };
+    // Both share the volume, and each is applied in a group of its own.
+    const search = { ...service("search"), mounts: mail.mounts };
+    const plan = { ...planWith([mail, search]), stores: [store] };
+    let status: "absent" | "running" | "exited" = initial;
+    const row = (name: ServiceName) => ({
+      app: globalPlan.id,
+      appRoot: globalPlan.root,
+      service: name,
+      providerId: globalPlan.provider,
+      status: name === user ? status : ("absent" as const),
+      ...(name === user && status !== "absent" ? { containerId: `${user}-id` } : {}),
+      publications: { status: "missing" as const },
+    });
+    const state = makeTestStateStore().service;
+    const key = "global:mail-data";
+    const location = { coordinationKey: key, nativeName: store.name };
+    const steps: string[] = [];
+    await Effect.runPromise(recordInterruptedPublication(state, { key, nativeName: store.name }));
+    await Effect.runPromise(
+      applyGlobalServiceGroups(
+        plan,
+        {
+          services: [mail, search],
+          options: { reconcile: false },
+          provider: {
+            ...TestRuntimeProvider,
+            capabilities: { ...TestRuntimeProvider.capabilities, artifactPull: true },
+            pullArtifact: ({ ref }) =>
+              Effect.succeed({
+                ref,
+                providerId: globalPlan.provider,
+                digest: ref.slice(ref.indexOf("@") + 1),
+              }),
+            locateVolume: () => Effect.succeed({ ...location, presence: "present" }),
+            volumeHolders: () =>
+              Effect.sync(() =>
+                status === "running" ? [{ id: `${user}-id`, name: `global-${user}-1` }] : [],
+              ),
+            inspect: (target) => Effect.sync(() => row(target.service)),
+            list: () => Effect.sync(() => [row(ServiceName.make(user))]),
+            bringDownObserved: ({ service: stopped }) =>
+              Effect.sync(() => {
+                status = "exited";
+                steps.push(`stop ${stopped}`);
+                return { service: stopped, containerId: `${stopped}-id`, action: "stopped" as const };
+              }),
+            run: () =>
+              Effect.sync(() => {
+                steps.push("finish");
+                return { exitCode: 0, stdout: "lando-volume-reconcile:finished-swap\n", stderr: "" };
+              }),
+            apply: () =>
+              Effect.sync(() => {
+                steps.push("apply");
+                return { changed: true };
+              }),
+          },
+        },
+        build,
+        state,
+      ),
+    );
+    const record = await Effect.runPromise(readVolumePublication(state, key));
+    expect(steps).toEqual([...(initial === "running" ? [`stop ${user}`] : []), "finish", "apply", "apply"]);
+    expect(record).toBeNull();
+  },
+);
 
 test("a recreated global data volume warns against the unfiltered record", async () => {
   const mount = {

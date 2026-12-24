@@ -1,27 +1,22 @@
 import { FileSyncStartError, ProviderUnavailableError } from "@lando/sdk/errors";
-import { PostServiceStopEvent, PreServiceStopEvent } from "@lando/sdk/events";
 import {
   type AppPlan,
   type AppPlanBase,
-  type AppRef,
   BUILD_PREPARE_EXTENSION_KEY,
   BuildPrepareStamp,
   type FileSyncSessionSpec,
-  type ProviderId,
-  type ServiceName,
 } from "@lando/sdk/schema";
-import type { EventServiceShape } from "@lando/sdk/services";
 import {
   BuildOrchestrator,
   EventService,
   RouterService,
   type RuntimeProviderShape,
-  type ServiceRuntimeInfo,
 } from "@lando/sdk/services";
-import { DateTime, Effect, Schema } from "effect";
+import { Effect, Schema } from "effect";
 import { routerEnabled } from "../config/router-config.ts";
 import { type ResolvedAppTarget, withTargetPlan } from "../landofile/app-resolution.ts";
 import { applyActivation, openDatabaseCredentialSession } from "../lifecycle/activation-apply.ts";
+import { StartAfterStop } from "../lifecycle/interrupted-restores.ts";
 import { prepareRouteUrlBindings } from "../lifecycle/route-url-bindings.ts";
 import { prepareServiceCertificates } from "../lifecycle/service-certificates.ts";
 import { completeStartup } from "../lifecycle/startup-completion.ts";
@@ -30,6 +25,7 @@ import { withBuildProvider } from "../services/build-orchestrator.ts";
 import type { AdmittedServices } from "./app-activation.ts";
 import { applyAndObserveServices } from "./apply-observe.ts";
 import { publishApplyOutcomeNotices } from "./apply-outcome-notices.ts";
+import { bringDownSelectedServices } from "./bring-down-services.ts";
 import { collectPlanConnections, startedServices } from "./connection-collector.ts";
 import { fileSyncBundle } from "./file-sync-bundle.ts";
 import { sameFileSyncSessionSpec } from "./file-sync-paths.ts";
@@ -43,36 +39,6 @@ import { refuseRetainedRouteConsumers, retainedRouteReferences } from "./selecte
 import { type StartManagedScope, startFileSyncSessions } from "./start-file-sync.ts";
 import { markStartMutation } from "./start-incomplete-notice.ts";
 import { projectDebuggerOverlay, withAcquiredStartOverlays } from "./start-overlays.ts";
-
-export const bringDownSelectedServices = Effect.fnUntraced(function* (input: {
-  readonly app: AppRef;
-  readonly services: ReadonlyArray<ServiceName>;
-  readonly rows: ReadonlyArray<ServiceRuntimeInfo>;
-  readonly disposition: "remove" | "stop";
-  readonly providerId: ProviderId;
-  readonly provider: Pick<RuntimeProviderShape, "bringDownObserved">;
-  readonly events: Pick<EventServiceShape, "publish">;
-  readonly signal: AbortSignal | undefined;
-}) {
-  const { app, services, rows, disposition, providerId, provider, events, signal } = input;
-  for (const name of services.toReversed()) {
-    if (signal?.aborted === true) return yield* Effect.interrupt;
-    const event = { appRef: app, serviceName: name, providerId };
-    yield* events.publish(
-      PreServiceStopEvent.make({ ...event, eventName: "pre-service-stop", timestamp: DateTime.nowUnsafe() }),
-    );
-    for (const row of rows.filter((observed) => observed.service === name))
-      yield* provider.bringDownObserved(row, disposition);
-    yield* events.publish(
-      PostServiceStopEvent.make({
-        ...event,
-        eventName: "post-service-stop",
-        timestamp: DateTime.nowUnsafe(),
-      }),
-    );
-  }
-  if (signal?.aborted === true) return yield* Effect.interrupt;
-});
 
 export type SelectedRelaunchOperation = "restart" | "rebuild";
 
@@ -208,7 +174,7 @@ export const relaunchSelectedServices = Effect.fnUntraced(function* (
               )
             )
               yield* startFileSyncSessions(runtimePlan, events);
-            yield* bringDownSelectedServices({
+            const stopped = yield* bringDownSelectedServices({
               app: target.app,
               services: services.map(({ name }) => name),
               providerId: target.plan.provider,
@@ -235,7 +201,7 @@ export const relaunchSelectedServices = Effect.fnUntraced(function* (
                 ...(environment === undefined ? {} : { environment }),
                 ...(signal === undefined ? {} : { signal }),
                 beforeApply: verifyGlobalConsumerAdmission,
-              }),
+              }).pipe(Effect.provideService(StartAfterStop, stopped ? "lando start" : undefined)),
               prepareGpgHome,
               provider,
               plan: readinessPlan,

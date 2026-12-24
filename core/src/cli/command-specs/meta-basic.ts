@@ -78,16 +78,19 @@ import {
   renderShellenv,
   shellenvDataRoot,
 } from "../commands/shellenv";
-import { renderSnapshotGcReport } from "../commands/snapshots-gc";
+import { renderSnapshotGcReport, snapshotPruneQuestion } from "../commands/snapshots-gc";
 import { renderSourceGcReport } from "../commands/sources-gc";
 import { renderUninstallResult } from "../commands/uninstall";
 import { makePluginUpdateRunner } from "../commands/update-plugins";
 import { type VersionResult, VersionResultSchema, version } from "../commands/version";
+import { renderCompletionScript } from "../completion/adapters";
+import { COMPLETION_SHELL_ARGUMENTS, completionShell } from "../completion/shells";
 import { execProcess } from "../process-lifecycle";
 import { type RenderContext, renderUiResult } from "../renderer-boundary";
+import { confirmCommand } from "../require-confirmation";
 import { extractSpecParsedArgv } from "../spec/command-boundary";
 import { EmptyResultSchema, type LandoCommandSpec, notImplementedErrorForMeta } from "../spec/command-spec";
-import { booleanFlag, specFlagsOf, stringArrayFlag, stringFlag } from "../spec/input-coercion";
+import { booleanFlag, specArgsOf, specFlagsOf, stringArrayFlag, stringFlag } from "../spec/input-coercion";
 import { configWriteOptionsFromInput } from "./shared";
 
 const extractRawArgv = (input: unknown): ReadonlyArray<string> => {
@@ -145,6 +148,28 @@ export const metaEventsFollowSpec: LandoCommandSpec<object> = {
   run: () => Effect.fail(notImplementedErrorForMeta(metaEventsFollowMeta)),
 };
 
+const completionSpecMeta = builtInMeta("meta:completion");
+
+export const completionSpec: LandoCommandSpec<string, CommandInputValidationError, never> = {
+  ...completionSpecMeta,
+  resultSchema: Schema.String,
+  buildRuntime: () => Layer.empty,
+  run: Effect.fn("CompletionCommand.run")(function* (input: unknown) {
+    const { env } = yield* CliInvocation;
+    const shell = completionShell(stringFlag(specArgsOf(input), "shell"), process.platform, env);
+    if (shell !== undefined) return renderCompletionScript(shell);
+    return yield* new CommandInputValidationError({
+      message: "Lando has no completion script for your $SHELL.",
+      target: completionSpecMeta.id,
+      field: "shell",
+      kind: "arg",
+      reason: "required",
+      remediation: `Name a supported shell, such as \`lando completion bash\`: ${COMPLETION_SHELL_ARGUMENTS.join(", ")}.`,
+    });
+  }),
+  render: (result) => result,
+};
+
 export const shellenvShellFromInput = (input: unknown, env?: NodeJS.ProcessEnv) =>
   normalizeShellenvShell(stringFlag(specFlagsOf(input), "shell"), env);
 
@@ -189,7 +214,16 @@ export const failOnFailedProvider = (report: SnapshotGcReport) => {
 export const metaSnapshotsGcSpec: LandoCommandSpec<SnapshotGcReport> = {
   ...builtInMeta("meta:snapshots:gc"),
   resultSchema: SnapshotGcReportResultSchema,
-  run: (input) => snapshotGc(snapshotGcOptionsFromInput(input)).pipe(Effect.flatMap(failOnFailedProvider)),
+  run: (input) =>
+    snapshotGc({
+      ...snapshotGcOptionsFromInput(input),
+      ...(booleanFlag(specFlagsOf(input), "yes")
+        ? {}
+        : {
+            confirmPrune: (report) =>
+              confirmCommand(input, { commandId: "meta:snapshots:gc", ...snapshotPruneQuestion(report) }),
+          }),
+    }).pipe(Effect.flatMap(failOnFailedProvider)),
   render: (result, _input, ctx) => renderSnapshotGcReport(result, ctx),
 };
 

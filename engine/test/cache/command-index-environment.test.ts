@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { loadLandofileLayers } from "@lando/landofile/service";
 import { Effect } from "effect";
 import {
   readAppCommandCache,
@@ -9,7 +10,55 @@ import {
   writeAppCommandCacheStrict,
 } from "../../src/cache/command-index-writer.ts";
 import { HostExecutionDefaults } from "../../src/services/host-execution-context.ts";
-import { fixtureProvenance } from "../provenance-support.ts";
+import { fixtureProvenance, provenanceIn } from "../provenance-support.ts";
+
+test("changing a variant condition invalidates the app command index", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "lando-index-variant-"));
+  const file = join(cwd, ".lando.yml");
+  try {
+    await writeFile(
+      file,
+      `name: demo
+variants:
+  - when: "{{ boolean(env.LANDO_INDEX_VARIANT) }}"
+    config:
+      tooling:
+        check:
+          cmd: echo
+`,
+    );
+    const env = { LANDO_INDEX_VARIANT: "0" };
+    const loaded = await Effect.runPromise(
+      loadLandofileLayers(cwd, file, {
+        ports: {
+          resolveUserCacheRoot: () => join(cwd, "cache"),
+          resolveUserIncludesDir: () => join(cwd, "includes"),
+          sources: {},
+        },
+        templates: { modules: [], context: { env, scope: "landofile", bootstrapLevel: "app" } },
+      }),
+    );
+    const options = {
+      cwd,
+      cacheRoot: join(cwd, "cache"),
+      env,
+      landofile: loaded.document,
+      provenance: provenanceIn(loaded),
+      entries: [],
+    };
+    await Effect.runPromise(writeAppCommandCacheStrict(options));
+    expect(await Effect.runPromise(readAppCommandCacheForCwdDetailed(options))).toMatchObject({
+      status: "fresh",
+    });
+    expect(
+      await Effect.runPromise(
+        readAppCommandCacheForCwdDetailed({ ...options, env: { LANDO_INDEX_VARIANT: "1" } }),
+      ),
+    ).toMatchObject({ status: "stale", staleReason: "environment" });
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
 
 const landofile = (
   dependencies: { readonly _tag: "Names"; readonly names: readonly string[] } | { readonly _tag: "Complete" },

@@ -87,7 +87,10 @@ affected-test selection, and a row needs a scenario that exercises its sources.
 | PRD-08 | US-142 | configuration expressions (parser + evaluator) | `docs/guides/landofile/expressions.mdx` | Shipped |
 | PRD-08 | US-144 | whole-file template engines: Lando + Mustache | `docs/guides/landofile/template-engines.mdx` | Shipped |
 | Templates | #2507 | Create project files from a bundled, local or files-only Git template | `docs/guides/cli/create-project.mdx` | Shipped |
+| Templates | #2510 | [Add a template to an existing project](./cli/create-project.mdx#add-a-template-to-an-existing-project) | `docs/guides/cli/create-project.mdx` | Shipped |
 | Templates | #2512 | [Create a Hugo site and add the Hugo recipe](../../templates/hugo/README.mdx) | `docs/guides/cli/create-project.mdx` | Shipped |
+| Templates | #2512 | [Add Redis to your app](../../templates/redis/README.mdx) | `docs/guides/cli/create-project.mdx` | Shipped |
+| Templates | #2512 | [Catch your app's mail with Mailpit](../../templates/mailpit/README.mdx) | `docs/guides/cli/create-project.mdx` | Shipped |
 | PRD-08 | US-145 | env overrides | `docs/guides/landofile/env-overrides.mdx` | Shipped |
 | PRD-08 | US-148 | `app:config:translate` command | `docs/guides/landofile/config-translate.mdx` | Shipped |
 | PRD-08 | US-195 | `app:config:lint` command, including numeric route HTTP binding | `docs/guides/landofile/config-lint.mdx` | Shipped |
@@ -230,6 +233,7 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 |---|---|---|---|---|
 | - | - | Landofile intro: services, primary service, tooling, and proxy | `docs/guides/landofile/your-landofile.mdx` | Shipped |
 | - | - | everyday CLI loop map | `docs/guides/cli/everyday-commands.mdx` | Shipped |
+| - | - | shell Tab completion | `docs/guides/cli/shell-completion.mdx` | Shipped |
 | - | - | list app storage, reset selected service volumes, and prune unused volumes | `docs/guides/cli/storage.mdx` | Shipped |
 | - | - | import a SQL dump with exec plus client | `docs/guides/tooling/import-a-database.mdx` | Shipped |
 | - | - | develop against PlanetScale with local MySQL and DATABASE_URL | `docs/guides/tooling/planetscale.mdx` | Shipped |
@@ -263,6 +267,7 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | opt-in project-local agent skill pack | `docs/guides/agent-native/project-skills.mdx` | Shipped |
 | - | - | app name edge cases and validation | `docs/guides/landofile/app-name-edge-cases.mdx` | Shipped |
 | - | - | Landofile with zero services | `docs/guides/landofile/zero-services.mdx` | Shipped |
+| - | - | Change recipe options after init: live options, per-machine overrides, and the generated `variants:` block | `docs/guides/recipes/recipe-options.mdx` | Shipped |
 | - | - | Drupal stack service and tooling overrides | `docs/guides/recipes/drupal-stack-overrides.mdx` | Shipped |
 | - | - | Drupal multisite configuration | `docs/guides/recipes/drupal-multisite.mdx` | Shipped |
 | - | - | Run Drupal 11 PHPUnit suites with headless Chrome and check the Drupal 12 limitation | `docs/guides/recipes/drupal-testing.mdx` | Shipped |

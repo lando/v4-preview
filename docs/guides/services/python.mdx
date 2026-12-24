@@ -65,6 +65,11 @@ Gunicorn reads `PORT` and binds `0.0.0.0`; Uvicorn CLI reads `UVICORN_*`, and `f
 
 Port variables are not independent overrides. If an authored value is malformed or differs from the planned port, planning fails at `services.app.environment.<VAR>`. This includes inherited `serviceDefaults.environment` and env-file values. Set `port:` instead. Host variables are ordinary defaults: your authored host value wins, but a loopback address makes the server unreachable through the proxy.
 
+Lando's proxy handles HTTPS and passes plain HTTP to your server with the public scheme in `X-Forwarded-Proto`. Python services set `FORWARDED_ALLOW_IPS=*`, so apps served by Uvicorn or Gunicorn trust that header and build `https://` URLs. The development servers in Django and Flask don't read that variable:
+
+- **Django:** [set `SECURE_PROXY_SSL_HEADER`](../recipes/django-workflow.mdx#connect-django-to-postgres-and-redis).
+- **Flask:** import `ProxyFix` from `werkzeug.middleware.proxy_fix` and add `app.wsgi_app = ProxyFix(app.wsgi_app)`.
+
 FastAPI CLI does not read `UVICORN_*`. `fastapi run main.py` binds all interfaces and reads `PORT`; `fastapi dev main.py --host 0.0.0.0` still needs its host argument. Django reads neither the port nor the host from these variables, and Python's built-in `http.server` also needs its port argument. In an authored launcher, use the [port expression](../landofile/expressions.mdx#your-services-own-port) for the value, as in the `http.server` example above.
 
 Python does not interpret `webroot:`. An explicit root fails planning unless

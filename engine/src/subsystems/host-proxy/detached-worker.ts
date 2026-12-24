@@ -119,6 +119,7 @@ export const startDetachedHostProxyWorker = Effect.fn("HostProxy.startDetachedWo
             (options.spawnWorker ?? defaultSpawnWorker)({
               redactor,
               argv: hostProxyWorkerArgv({ ...hostProxyWorkerEntry(), appId: options.app.id }),
+              app: options.app,
               logsDir: makeLandoPaths(options.paths).logsDir,
               privateFileAccess: options.privateFileAccess,
             }),

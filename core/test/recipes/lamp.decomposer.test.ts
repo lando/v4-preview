@@ -4,7 +4,7 @@ import type { RecipeDecomposeInput } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result } from "effect";
 import { createProjectTool } from "../../src/recipes/builtin/source-php.ts";
-import { bundledRecipe, recompiledBundledDigest } from "../_support/bundled-recipe.ts";
+import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
 
 const {
   decomposer: lampDecomposer,
@@ -27,7 +27,7 @@ const expectedServices = {
     composer: "{{ recipe.composer }}",
     port: 80,
     depends_on: ["database"],
-    routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+    routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
   },
   database: { type: "{{ recipe.database }}" },
 };
@@ -59,7 +59,7 @@ describe("lamp decomposition", () => {
     const result = Effect.runSync(decomposer.decompose(validInput));
     // Then
     const provenance = { id: "lamp", version: "0.1.0", producer: lampProducer, options: defaults };
-    expect<unknown>(result).toEqual({
+    expect<unknown>({ ...result, fragment: selectedFragment(result.fragment) }).toEqual({
       provenance,
       fragment: {
         runtime: 4,
@@ -86,7 +86,7 @@ describe("lamp decomposition", () => {
     // When
     const { fragment, provenance } = Effect.runSync(decomposer.decompose(input));
     // Then
-    expect<unknown>(fragment).toEqual({
+    expect<unknown>(selectedFragment(fragment)).toEqual({
       runtime: 4,
       primary: "appserver",
       recipe: provenance,

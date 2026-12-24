@@ -93,11 +93,18 @@ export class DataMover extends Context.Service<
       opts?: SnapshotOptions,
       onCommit?: (handle: SnapshotHandle) => void,
     ) => Effect.Effect<SnapshotHandle, DataMoverError, Scope.Scope>;
-    readonly restore: (
+    /**
+     * `onCommit` observes that the volume holds the snapshot's data, even if the caller fails or is
+     * interrupted before return. A failure after `beforeCommit` without it proves nothing either way.
+     */
+    readonly restore: <E = never, R = never>(
       handle: SnapshotHandle,
       target: VolumeRef,
-      opts?: SnapshotRestoreOptions,
-    ) => Effect.Effect<void, DataMoverError, Scope.Scope>;
+      opts?: SnapshotRestoreOptions & {
+        readonly beforeCommit?: Effect.Effect<void, E, R>;
+        readonly onCommit?: () => void;
+      },
+    ) => Effect.Effect<void, DataMoverError | E, Scope.Scope | R>;
     readonly listSnapshots: (
       filter: SnapshotFilter,
     ) => Effect.Effect<ReadonlyArray<SnapshotInfo>, DataMoverError>;

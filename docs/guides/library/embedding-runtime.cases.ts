@@ -1,11 +1,21 @@
 import { expect } from "bun:test";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { openLandoRuntime } from "@lando/core";
+import { openLandoRuntime, resolveApp } from "@lando/core";
 import { ServiceName, type TunnelTarget } from "@lando/core/schema";
-import { PathsService, RuntimeProviderRegistry, TunnelService } from "@lando/core/services";
+import {
+  Dataset,
+  InteractionService,
+  PathsService,
+  RemoteSource,
+  RuntimeProviderRegistry,
+  TunnelService,
+} from "@lando/core/services";
 import {
   TestRuntimeProvider,
+  makeTestDataset,
+  makeTestInteractionService,
+  makeTestRemoteSource,
   makeTestRuntimeProviderRegistry,
   makeTestTunnelService,
   withService,
@@ -19,7 +29,9 @@ const openTestApp = Effect.fnUntraced(function* (
   cwd: string,
   options: {
     readonly provider?: typeof TestRuntimeProvider;
-    readonly layers?: ReadonlyArray<Layer.Layer<TunnelService>>;
+    readonly layers?: ReadonlyArray<
+      Layer.Layer<TunnelService> | Layer.Layer<RemoteSource> | Layer.Layer<Dataset>
+    >;
     readonly webYaml?: string;
   },
 ) {
@@ -105,6 +117,196 @@ const checkForeground = Effect.fnUntraced(function* (cwd: string, end: "close" |
 });
 
 export const cases: readonly GuideCase[] = [
+  {
+    id: "pending-remote-confirmation",
+    reason: "A pending sync confirmation must not block remote listing or stopping the same app.",
+    tags: ["library"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const prompting = yield* Deferred.make<void>();
+        const answer = yield* Deferred.make<boolean>();
+        const remote = yield* makeTestRemoteSource();
+        const { dataset } = yield* makeTestDataset();
+        const { runtime } = yield* openTestApp(context.testDir, {
+          webYaml: "remotes:\n  test:\n    source: test\n",
+          layers: [withService(RemoteSource, remote.source), withService(Dataset, dataset)],
+        });
+        const app = yield* runtime.run(
+          resolveApp().pipe(
+            Effect.provideService(InteractionService, {
+              ...makeTestInteractionService().service,
+              isInteractive: Effect.succeed(true),
+              confirm: () =>
+                Deferred.succeed(prompting, undefined).pipe(Effect.andThen(Deferred.await(answer))),
+            }),
+          ),
+        );
+        const push = yield* app
+          .push({ env: remote.supportedEnv, only: [dataset.kind] })
+          .pipe(Effect.forkChild);
+        yield* Effect.raceFirst(
+          Deferred.await(prompting),
+          Fiber.join(push).pipe(Effect.andThen(Effect.die("Push skipped confirmation"))),
+        );
+        const [entries, stopped] = yield* Effect.all([app.remote.list(), app.stop()], {
+          concurrency: "unbounded",
+        }).pipe(Effect.timeout("3 seconds"));
+        expect(entries.map(({ name }) => name)).toEqual(["test"]);
+        expect(stopped.outcome).toBe("unchanged");
+        yield* Deferred.succeed(answer, true);
+        expect((yield* Fiber.join(push)).remote).toBe("test");
+      }),
+  },
+  {
+    id: "approve-destructive-work",
+    reason:
+      "A destructive task and a push are refused unless the call passes yes, and the library never asks.",
+    tags: ["library"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const remote = yield* makeTestRemoteSource();
+        const { dataset } = yield* makeTestDataset();
+        const { app } = yield* openTestApp(context.testDir, {
+          webYaml:
+            "remotes:\n  test:\n    source: test\ntooling:\n  wipe:\n    service: web\n    destructive: true\n    cmd: echo wiped\n",
+          layers: [withService(RemoteSource, remote.source), withService(Dataset, dataset)],
+        });
+        const refusal = {
+          failure: { _tag: "CommandConfirmationError", reason: "non-interactive", flag: "yes" },
+        };
+        expect(yield* Effect.result(app.tooling("wipe"))).toMatchObject({
+          failure: { ...refusal.failure, commandId: "app:wipe" },
+        });
+        expect((yield* app.tooling("wipe", { yes: true })).exitCode).toBe(0);
+        const push = { env: remote.supportedEnv, only: [dataset.kind] };
+        expect(yield* Effect.result(app.push(push))).toMatchObject(refusal);
+        expect(yield* remote.observations.datasetDelegations()).toEqual([]);
+        expect((yield* app.push({ ...push, yes: true })).remote).toBe("test");
+      }),
+  },
+  {
+    id: "remote-handle-edits",
+    reason:
+      "A handle sees its own edits without adopting later external changes or reviving a removed remote.",
+    tags: ["library"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const remote = yield* makeTestRemoteSource();
+        const { dataset } = yield* makeTestDataset();
+        const { app } = yield* openTestApp(context.testDir, {
+          webYaml: "remotes:\n  test:\n    source: test\n",
+          layers: [withService(RemoteSource, remote.source), withService(Dataset, dataset)],
+        });
+        const list = app.remote.list();
+        const push = app.push({ remote: "test", env: remote.supportedEnv, yes: true });
+        yield* app.remote.add({ name: "stage", config: { source: "test" } });
+        expect((yield* list).map(({ name }) => name).sort()).toEqual(["stage", "test"]);
+        expect((yield* app.remote.test({ remote: "stage" })).ok).toBe(true);
+        expect(yield* Effect.result(app.remote.remove({ name: "absent" }))).toMatchObject({
+          failure: { _tag: "RemoteError" },
+        });
+        yield* app.remote.remove({ name: "test" });
+        expect(yield* Effect.result(push)).toMatchObject({ failure: { _tag: "RemoteError" } });
+        yield* app.remote.remove({ name: "stage" });
+        yield* Effect.promise(() =>
+          Bun.write(
+            join(context.testDir, ".lando.yml"),
+            "name: changed\nremotes:\n  test:\n    source: test\n",
+          ),
+        );
+        expect(yield* list).toEqual([]);
+        expect(yield* Effect.result(push)).toMatchObject({ failure: { _tag: "RemoteError" } });
+        expect(yield* remote.observations.datasetDelegations()).toEqual([]);
+      }),
+  },
+  {
+    id: "remote-refresh-failure",
+    reason: "A handle cannot transfer from a stale plan if the edited file now describes another app.",
+    tags: ["library"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const remote = yield* makeTestRemoteSource();
+        const { dataset } = yield* makeTestDataset();
+        const { app } = yield* openTestApp(context.testDir, {
+          webYaml: "remotes:\n  stage:\n    source: test\n",
+          layers: [withService(RemoteSource, remote.source), withService(Dataset, dataset)],
+        });
+        yield* Effect.promise(() =>
+          Bun.write(
+            join(context.testDir, ".lando.yml"),
+            "name: changed\nremotes:\n  stage:\n    source: test\n",
+          ),
+        );
+        const refused = { failure: { _tag: "LandofileValidationError" } };
+        expect(yield* Effect.result(app.remote.remove({ name: "stage" }))).toMatchObject(refused);
+        expect(yield* Effect.result(app.remote.list())).toMatchObject(refused);
+        expect(
+          yield* Effect.result(app.push({ remote: "stage", env: remote.supportedEnv, yes: true })),
+        ).toMatchObject(refused);
+        expect(yield* remote.observations.datasetDelegations()).toEqual([]);
+      }),
+  },
+  {
+    id: "retained-remote-snapshot",
+    reason: "A retained push uses the same remote, binding and service plan after the Landofile changes.",
+    tags: ["library"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const remote = yield* makeTestRemoteSource();
+        const { dataset } = yield* makeTestDataset();
+        const captures: { service: string | undefined; services: string[] }[] = [];
+        const { app } = yield* openTestApp(context.testDir, {
+          webYaml: `variants:
+  - config:
+      remotes:
+        dev:
+          source: test
+      sync:
+        database:
+          service: web
+`,
+          layers: [
+            withService(RemoteSource, remote.source),
+            withService(Dataset, {
+              ...dataset,
+              capture: (ctx) => {
+                captures.push({
+                  service: ctx.service,
+                  services: Object.keys(ctx.plan.services),
+                });
+                return dataset.capture(ctx);
+              },
+            }),
+          ],
+        });
+        yield* Effect.promise(() =>
+          Bun.write(
+            join(context.testDir, ".lando.yml"),
+            "name: changed\nremotes:\n  prod:\n    source: other\n",
+          ),
+        );
+        expect((yield* app.remote.list()).map((entry) => entry.name)).toEqual(["dev"]);
+        const unnamed = yield* Effect.result(app.push({ yes: true, only: ["database"] }));
+        expect(captures).toEqual([]);
+        expect(yield* remote.observations.datasetDelegations()).toEqual([]);
+        expect(unnamed).toMatchObject({
+          failure: {
+            _tag: "RemoteError",
+            remote: "dev",
+            message: expect.stringMatching(/dev.*prod/),
+            remediation: expect.stringContaining("lando push dev@dev"),
+          },
+        });
+        const result = yield* app.push({ yes: true, env: remote.supportedEnv, only: ["database"] });
+        expect(result.remote).toBe("dev");
+        expect(captures).toEqual([{ service: "web", services: ["web"] }]);
+      }),
+  },
   {
     id: "foreground-share-scope-close",
     reason: "Closing the caller scope releases a foreground share while the app and runtime stay usable.",

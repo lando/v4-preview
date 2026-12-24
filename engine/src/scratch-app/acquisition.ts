@@ -17,7 +17,7 @@ import type { ScratchReapResult, makeScratchReaper } from "./destroy.ts";
 import { ScratchForkPolicyChanged } from "./fork-policy.ts";
 import type { makeScratchLifecycleLock } from "./lifecycle-lock.ts";
 import type { ScratchRegistry, ScratchRegistryEntry } from "./registry.ts";
-import { scratchVolumeRetainedWarnings } from "./retained-volumes.ts";
+import { scratchRetainedWarnings } from "./retained-resources.ts";
 
 interface AcquisitionRequest {
   readonly entry: ScratchRegistryEntry;
@@ -103,7 +103,7 @@ export const withScratchAcquisition = <A, E, R>(
         const warnRetained = (result: ScratchReapResult) =>
           result.finalized || result.skipped.length === 0
             ? Effect.void
-            : publishCommandWarnings(scratchVolumeRetainedWarnings(id, result.skipped), {
+            : publishCommandWarnings(scratchRetainedWarnings(id, result.skipped), {
                 events: services.events,
               }).pipe(Effect.catchCause(() => Effect.void));
         const reap = (reason: "acquire-failure" | "scope-close") =>

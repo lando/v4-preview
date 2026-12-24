@@ -127,11 +127,34 @@ Author `readiness` independently of native `healthcheck`. Omitted readiness keep
 
 `app.info()` only observes runtime state and projects safe configuration metadata. Native `health` and lifecycle `readiness` are separate. Readiness is `disabled`, `not-configured`, or `not-observed`, not a retained proof that start passed. Native health is `unknown` when the provider's `capabilities.serviceHealth` is `none`, because nothing runs the check there. Info does not execute probes. Use the result of `app.start()` for the gate observed by that invocation; neither a running container nor native healthy state proves it.
 
-The handle retains the plan it captured and, when that plan came from a Landofile, that snapshot. A desired handle uses both for every operation, so re-resolve with `runtime.app(originalSelector)` or layer-native `resolveApp(originalSelector)` to pick up edits; supply an updated object when the selector contains a Landofile shape.
+The handle retains the plan it captured and, when that plan came from a Landofile, that snapshot. To pick up external edits, re-resolve with `runtime.app(originalSelector)` or layer-native `resolveApp(originalSelector)`. Supply an updated object when the selector contains a Landofile shape.
+
+`app.remote.add()` and `app.remote.remove()` refresh that handle's remote configuration and plan together after they write `.lando.yml`. The next `app.remote.list()` sees the edit. Remote methods, `app.pull()` and `app.push()` use that same snapshot, not later external edits. Other handles and `app.plan` keep their original snapshots. If the refresh fails, check the file and reopen the app before using remotes again.
+
+With several remotes, name one in the options. `app.pull({ remote: "dev" })` can use the only environment or a unique default. Always give push an environment, for example `app.push({ remote: "dev", env: "test" })`, even with `yes: true`. On an applied-only handle without a captured remote snapshot, pull and push read the current Landofile at the recorded root and plan that same configuration for the existing app. They refuse a different app or root before transferring data.
 
 An applied-only handle has no authored plan of its own, and each operation reads the current Landofile differently. `start`, `restart`, and `rebuild` plan the file at the recorded root before any mutation: a missing or invalid file fails with the loader's or planner's error, one that names another app fails with `AppResolveError`, and one that only selects another provider fails with `AppPlacementError`. `tooling` plans the same file for the tasks it compiles and refuses a renamed app the same way, but a provider-only change does not fail it: host-only tasks need no provider, and container steps keep the owning-engine check. `stop` and `destroy` read it for hooks and report `skipped` when it is missing or mismatched. `exec` runs the recorded plan and still loads the Landofile for its authored context; deep `info` replans it for the desired view, failing with the loader's error when the file is missing or invalid; `logs` reads the recorded applied state and does not replan. Without a handle, `exec`, `tooling`, and `logs` plan the current Landofile for containers the app already has, so a capability the provider withholds only for new containers does not fail them. Ordinary CLI invocations still discover fresh configuration.
 
 That is a privacy boundary: an existing handle does not observe a later app `agentEnv: false` edit. Invocation-time `ConfigService.get("agentEnv")` and the current `LANDO_AGENT_ENV=0` emergency veto still disable automatic forwarding. Global config is a snapshot taken when the runtime was built, so a later `config.yml` edit is not seen until you build a new runtime. Vetoes do not remove explicit service or command env and do not revoke commands already running. Provider status remains live, including shallow `info`, which does not load a Landofile for a supplied target.
+
+## Approve a destructive task or sync
+
+The library never asks on a terminal. A call that would delete or overwrite data needs your approval in its options, and without it fails with `CommandConfirmationError` before anything changes:
+
+```ts
+yield* app.tooling("wipe", { yes: true });
+yield* app.pull({ remote: "dev", yes: true });
+yield* app.push({ remote: "dev", env: "test", yes: true });
+```
+
+| Call | What approves it |
+| --- | --- |
+| `app.tooling(id)` for a task or script marked `destructive: true`, and `runTooling({ name })` from `@lando/core/cli/operations` | `yes: true`. Other tasks ignore it. |
+| `app.pull()` and `app.push()` | `yes: true`, or a yes from an `InteractionService` your host provides and reports as interactive |
+| `poweroff()` from `@lando/core/cli/operations`, when scratch apps exist | `yes: true` to delete them, or `keepScratch: true` to keep them |
+| `app.destroy()`, `app.rebuild()`, and a storage reset | Nothing. Calling the method is the request. |
+
+The error's `commandId` and `flag` name what was refused and the option that approves it, the same fields the CLI reports in [Confirm a destructive command](../cli/interactive-prompts.mdx#confirm-a-destructive-command). Approval covers that one call. A task that the call starts through an event step still needs the step's own `flags: { yes: true }`.
 
 ## Layer-native hosts with `makeLandoRuntime`
 
@@ -200,11 +223,15 @@ layer build with a `ConfigError` whose `issues[]` carry `path`, `message`,
 and a suggestion naming the option to fix. The error keeps its own tag; it is not
 wrapped in `LandoRuntimeBootstrapError`.
 
-Once built, `ConfigService.load` and `ConfigService.get` never fail. They return
-the snapshot the runtime was built with, and the runtime's `StateStore`, plugin
-trust store, and HTTP egress use that snapshot's roots and environment rather
-than `process.env`. Two runtimes in one process never share a snapshot. To pick
-up a changed `config.yml` or environment, build a new runtime.
+A retained runtime keeps the global configuration it read when you built it.
+To pick up changes to `config.yml` or the configuration environment, open a new
+runtime and resolve your app handles again. Resolving a new handle in the old
+runtime does not reload global settings.
+
+`ConfigService.load` and `ConfigService.get` read that configuration without
+failing. The runtime's `StateStore`, plugin trust store, and HTTP egress use
+the same roots and environment rather than `process.env`. Two runtimes in one
+process never share a snapshot.
 
 ## Running arbitrary effects and command operations
 
@@ -1049,12 +1076,10 @@ const runtime = yield* LandoCore.openLandoRuntime({
 });
 const { LandofileService } = yield* Effect.promise(() => import("@lando/core/services"));
 const { withDiscoveryCwd } = yield* Effect.promise(() => import("@lando/landofile/operation-discovery"));
-const { admitProjectEvents } = yield* Effect.promise(() => import("@lando/engine/project-approval/events"));
-const { admitProjectTooling } = yield* Effect.promise(() => import("@lando/engine/project-approval/tooling"));
+const { admitProjectHostCode } = yield* Effect.promise(() => import("@lando/engine/project-approval/host-code"));
 const approveFixture = runtime.run(withDiscoveryCwd(root, Effect.gen(function* () {
   const loaded = yield* (yield* LandofileService).discover;
-  yield* admitProjectEvents(loaded);
-  yield* admitProjectTooling(loaded);
+  yield* admitProjectHostCode(loaded);
 })));
 yield* approveFixture;
 const started = yield* (yield* runtime.app()).start();
@@ -1178,12 +1203,10 @@ const runtime = yield* LandoCore.openLandoRuntime({
 });
 const { LandofileService } = yield* Effect.promise(() => import("@lando/core/services"));
 const { withDiscoveryCwd } = yield* Effect.promise(() => import("@lando/landofile/operation-discovery"));
-const { admitProjectEvents } = yield* Effect.promise(() => import("@lando/engine/project-approval/events"));
-const { admitProjectTooling } = yield* Effect.promise(() => import("@lando/engine/project-approval/tooling"));
+const { admitProjectHostCode } = yield* Effect.promise(() => import("@lando/engine/project-approval/host-code"));
 const approveFixtureEvents = runtime.run(withDiscoveryCwd(root, Effect.gen(function* () {
   const loaded = yield* (yield* LandofileService).discover;
-  yield* admitProjectEvents(loaded);
-  yield* admitProjectTooling(loaded);
+  yield* admitProjectHostCode(loaded);
 })));
 yield* approveFixtureEvents;
 yield* (yield* runtime.app()).start();

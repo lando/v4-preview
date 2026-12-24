@@ -12,37 +12,36 @@ import { valueResolver } from "./support/value-resolver.ts";
 
 afterEach(cleanupSqlTestDeps);
 
-test.each([
-  { action: "import" as const, yes: false },
-  { action: "import" as const, yes: true },
-  { action: "seed" as const, yes: false },
-])("preserves failed emptiness diagnostics for %j before any mutation", async ({ action, yes }) => {
-  const harness = makeSqlTestDeps({ password: "count-private" });
-  const exit = await Effect.runPromiseExit(
-    executeDbCommand(
-      {
-        ...harness.deps,
-        exec: (service, command, env) =>
-          command.some((argument) => argument.includes("COUNT(*)"))
-            ? sqlResult({
-                exitCode: 23,
-                stdout: "PRIVATE COUNT PAYLOAD",
-                stderr: "count denied for count-private\n",
-              })
-            : harness.deps.exec(service, command, env),
-      },
-      { action, file: "dump.sql", yes },
-    ),
-  );
-  if (!Exit.isFailure(exit)) throw new Error("expected count failure");
-  const error = Option.getOrThrow(Cause.findErrorOption(exit.cause));
-  expect(error).toBeInstanceOf(SqlCommandFailedError);
-  expect(error).toMatchObject({ exitCode: 23, stderrTail: "count denied for [redacted]\n" });
-  expect(JSON.stringify(error)).not.toContain("PRIVATE COUNT PAYLOAD");
-  expect(JSON.stringify(error)).not.toContain("count-private");
-  expect(harness.snapshots()).toEqual([]);
-  expect(harness.transfers()).toEqual([]);
-});
+test.each([{ action: "import" as const }, { action: "seed" as const }])(
+  "preserves failed emptiness diagnostics for %j before any mutation",
+  async ({ action }) => {
+    const harness = makeSqlTestDeps({ password: "count-private" });
+    const exit = await Effect.runPromiseExit(
+      executeDbCommand(
+        {
+          ...harness.deps,
+          exec: (service, command, env) =>
+            command.some((argument) => argument.includes("COUNT(*)"))
+              ? sqlResult({
+                  exitCode: 23,
+                  stdout: "PRIVATE COUNT PAYLOAD",
+                  stderr: "count denied for count-private\n",
+                })
+              : harness.deps.exec(service, command, env),
+        },
+        { action, file: "dump.sql" },
+      ),
+    );
+    if (!Exit.isFailure(exit)) throw new Error("expected count failure");
+    const error = Option.getOrThrow(Cause.findErrorOption(exit.cause));
+    expect(error).toBeInstanceOf(SqlCommandFailedError);
+    expect(error).toMatchObject({ exitCode: 23, stderrTail: "count denied for [redacted]\n" });
+    expect(JSON.stringify(error)).not.toContain("PRIVATE COUNT PAYLOAD");
+    expect(JSON.stringify(error)).not.toContain("count-private");
+    expect(harness.snapshots()).toEqual([]);
+    expect(harness.transfers()).toEqual([]);
+  },
+);
 
 test("preserves a transfer failure as the primary error after recovery capture", async () => {
   const harness = makeSqlTestDeps({ password: "private" });
@@ -62,7 +61,7 @@ test("preserves a transfer failure as the primary error after recovery capture",
             }),
           ),
       },
-      { action: "import", file: "dump.sql", yes: true },
+      { action: "import", file: "dump.sql" },
     ).pipe(Effect.result),
   );
   if (result._tag !== "Failure") throw new Error("expected failure");
@@ -96,7 +95,7 @@ test("a failed BACKUP after preparation never copies a stale backup", async () =
             : harness.deps.exec(service, command, env);
         },
       },
-      { action: "export", file: "dump.bak", yes: true },
+      { action: "export", file: "dump.bak" },
     ),
   );
   if (!Exit.isFailure(exit)) throw new Error("expected failure");
@@ -142,7 +141,7 @@ test("a failed RESTORE keeps its primary tag and safe diagnostics beside recover
               )
             : harness.deps.exec(service, command, env),
       },
-      { action: "import", file: "dump.bak", yes: true },
+      { action: "import", file: "dump.bak" },
     ),
   );
   if (!Exit.isFailure(exit)) throw new Error("expected failure");
@@ -232,7 +231,7 @@ test.each(["import", "seed"] as const)(
   async (action) => {
     const harness = makeSqlTestDeps({ password: "private", countStdout: `0${" ".repeat(65536)}` });
     const result = await Effect.runPromise(
-      executeDbCommand(harness.deps, { action, file: "dump.sql", yes: true }).pipe(Effect.result),
+      executeDbCommand(harness.deps, { action, file: "dump.sql" }).pipe(Effect.result),
     );
     if (result._tag !== "Failure") throw new Error("Expected stdout limit failure");
     expect(result.failure).toMatchObject({
@@ -263,7 +262,7 @@ test("discards large SQL control stdout while checking command completion", asyn
           return harness.deps.exec(service, command, env);
         },
       },
-      { action: "export", file: "dump.bak", yes: true },
+      { action: "export", file: "dump.bak" },
     ),
   );
   expect(backup).toBe(true);

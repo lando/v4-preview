@@ -9,7 +9,7 @@ import {
 import type { ServiceType } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 
-import { composeServicePlan } from "./compose-harness.ts";
+import { composeServicePlan, serviceVolumeStores } from "./compose-harness.ts";
 
 /**
  * Builds the one-service app plan the file-backed catalog config tests start.
@@ -56,16 +56,7 @@ export const composeCatalogConfigPlan = (args: {
       provider: ProviderId.make("lando"),
       services: { [servicePlan.name]: servicePlan },
       routes: [],
-      // The named volumes the service asks for have to appear on the app plan
-      // as well, or teardown has no store to remove and every run leaks the
-      // data volume it created.
-      stores: servicePlan.mounts
-        .filter((mount) => mount.type === "volume")
-        .map((mount) => ({
-          name: mount.store,
-          scope: "app" as const,
-          kind: "data" as const,
-        })),
+      stores: serviceVolumeStores(servicePlan),
       fileSync: [],
       metadata: servicePlan.metadata,
       extensions: {},

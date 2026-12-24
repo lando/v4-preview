@@ -5,6 +5,7 @@ import { dirname, join, resolve, win32 } from "node:path";
 import { inspectShellenvBlocks, landoShellenvBlock } from "@lando/engine/host/shell-profile";
 import { installRecordOwnsDestination } from "@lando/engine/install/record";
 import { makeLandoPaths } from "@lando/paths";
+import { removeFixtureRoot } from "../../../scripts/test-fixture-cleanup.ts";
 
 import {
   type ShellenvShell,
@@ -18,6 +19,11 @@ import {
   shellenvBinDir,
   shellenvCurrentExecutablePath,
 } from "../../src/cli/commands/shellenv.ts";
+import {
+  FISH_COMPLETION_STUB,
+  POSIX_COMPLETION_STUB,
+  POWERSHELL_COMPLETION_STUB,
+} from "../../src/cli/completion/stubs.ts";
 import { ensureCompiledCli } from "../_support/compiled-cli.ts";
 
 const coreRoot = resolve(import.meta.dirname, "../..");
@@ -89,7 +95,7 @@ describe.skipIf(!["linux", "win32"].includes(process.platform) || process.arch !
           expect(result.stdout).not.toContain(paths.binDir);
           expect(await Bun.file(paths.installRecordFile).exists()).toBe(false);
         } finally {
-          await rm(root, { recursive: true, force: true });
+          await removeFixtureRoot(root);
         }
       }, 120_000);
     }
@@ -187,6 +193,7 @@ describe("shellenv executable detection", () => {
   for (const [shellArgs, shell] of [
     [[], defaultShellenvShell()],
     [["--shell=posix"], "posix"],
+    ...["sh", "bash", "zsh", "ksh"].map((shell) => [[`--shell=${shell}`], "posix"] as const),
     [["--shell=powershell"], "powershell"],
     [["--shell=fish"], "fish"],
     [["--shell=csh"], "csh"],
@@ -447,6 +454,18 @@ describe("shellenv snippet rendering", () => {
     }
   });
 
+  test.each([
+    ["posix", POSIX_COMPLETION_STUB],
+    ["fish", FISH_COMPLETION_STUB],
+    ["powershell", POWERSHELL_COMPLETION_STUB],
+  ] as const)("%s output, and so the profile block, turns completion on", (shell, stub) => {
+    expect(renderShellenv(shell, "/opt/lando")).toContain(stub);
+  });
+
+  test("csh, which has no completion script, gets only its environment", () => {
+    expect(renderShellenv("csh", "/opt/lando")).not.toContain("completion");
+  });
+
   test("escapes POSIX paths with spaces and single quotes", () => {
     const snippet = renderPosixShellenv("/tmp/Lando User's Data");
     expect(snippet).toContain("export LANDO_USER_DATA_ROOT='/tmp/Lando User'\"'\"'s Data'");
@@ -588,7 +607,7 @@ describe("shellenv snippet rendering", () => {
   }
 
   test("escapes PowerShell paths with spaces and single quotes", () => {
-    expect(renderPowerShellShellenv("C:/Users/Lando User's Data")).toBe(
+    expect(renderPowerShellShellenv("C:/Users/Lando User's Data").split("\n").slice(0, 2).join("\n")).toBe(
       "$Env:LANDO_USER_DATA_ROOT = 'C:/Users/Lando User''s Data'\n" +
         "$Env:PATH = (@('C:/Users/Lando User''s Data/bin') + @($Env:PATH -split [IO.Path]::PathSeparator | Where-Object { $_ -ne 'C:/Users/Lando User''s Data/bin' })) -join [IO.Path]::PathSeparator",
     );

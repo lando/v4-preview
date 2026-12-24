@@ -5,7 +5,8 @@
  * Scope:
  *   - JSON Schema output for the public `@lando/sdk/schema` registry
  *   - gitignored derived standalone schema artifacts from that registry
- *   - standalone result schemas for every canonical command
+ *   - standalone result schemas for every canonical command, built-in and
+ *     contributed by a bundled plugin
  *   - byte-identical `core/dist/{schemas,command-schemas}` package mirrors for npm packaging
  *   - decoded manifests for the in-binary bundled plugins only
  *
@@ -74,6 +75,9 @@ const commandSchemaArtifactFilename = (commandId: string): string => {
   if (slug.length === 0) {
     throw new Error(`Command id ${JSON.stringify(commandId)} does not produce a filename-safe slug.`);
   }
+  if (slug === "index") {
+    throw new Error(`Command id ${JSON.stringify(commandId)} collides with the command-schema index.`);
+  }
   return `${slug}.json`;
 };
 
@@ -83,24 +87,39 @@ type CommandResultSchemaArtifact = {
   readonly schema: unknown;
 };
 
+const commandResultSchemaArtifact = (
+  commandId: string,
+  resultSchema: Schema.Top | undefined | null,
+): CommandResultSchemaArtifact => {
+  if (resultSchema === undefined || resultSchema === null) {
+    throw new Error(`Command ${commandId} does not declare a resultSchema.`);
+  }
+  try {
+    const filename = commandSchemaArtifactFilename(commandId);
+    return {
+      commandId,
+      artifactPath: `dist/command-schemas/${filename}`,
+      schema: stable(getJsonSchemaWithDeprecations(resultSchema)),
+    };
+  } catch (cause) {
+    throw new Error(`Failed to generate command result JSON Schema for ${commandId}.`, { cause });
+  }
+};
+
 const generateCommandResultSchemas = async (): Promise<ReadonlyArray<CommandResultSchemaArtifact>> => {
   const loaded = await loadAllBuiltInCommandSpecs();
-  const artifacts = loaded.map(({ spec }) => {
-    const commandId = spec.id;
-    if (spec.resultSchema === undefined || spec.resultSchema === null) {
-      throw new Error(`Command ${commandId} does not declare a resultSchema.`);
+  const artifacts = loaded.map(({ spec }) => commandResultSchemaArtifact(spec.id, spec.resultSchema));
+  for (const plugin of BUNDLED_PLUGIN_MODULES) {
+    for (const [commandId, load] of plugin.commands ?? []) {
+      const spec = await load();
+      if (spec.id !== commandId) {
+        throw new Error(
+          `Bundled plugin ${plugin.name} registers command ${commandId} but its spec id is ${spec.id}.`,
+        );
+      }
+      artifacts.push(commandResultSchemaArtifact(spec.id, spec.resultSchema));
     }
-    try {
-      const filename = commandSchemaArtifactFilename(commandId);
-      return {
-        commandId,
-        artifactPath: `dist/command-schemas/${filename}`,
-        schema: stable(getJsonSchemaWithDeprecations(spec.resultSchema)),
-      };
-    } catch (cause) {
-      throw new Error(`Failed to generate command result JSON Schema for ${commandId}.`, { cause });
-    }
-  });
+  }
   artifacts.push({
     commandId: "cli:help",
     artifactPath: `dist/command-schemas/${commandSchemaArtifactFilename("cli:help")}`,

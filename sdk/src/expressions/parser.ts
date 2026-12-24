@@ -11,6 +11,7 @@ import type {
   ObjectLiteralExpressionNode,
   PathSegment,
 } from "./ast.ts";
+import { isIdentifierPart, isIdentifierStart } from "./identifier.ts";
 import { matchLiteralEscape } from "./literal-escapes.ts";
 import { decodeExpressionEscape } from "./string-escape.ts";
 import { scanInterpolationEnd, scanLiteralExpressionEnd, startsWithBlockKeyword } from "./tag-scanner.ts";
@@ -36,19 +37,14 @@ interface ParserContext {
   readonly bareShellParameters: "evaluate" | "preserve";
 }
 
-const IDENTIFIER_START = /^[A-Za-z_]$/;
-const IDENTIFIER_PART = /^[A-Za-z0-9_]$/;
 const NUMBER_START = /^\d$/;
 const NAMESPACES = new Set(["path", "fs", "url", "semver"]);
 const REMEDIATION = "Fix the {{ }} expression, or write {{{{ to keep {{ as text.";
 const SHELL_PARAMETER_REMEDIATION =
   "Lando reads ${...} as an expression. Write $${...} to keep the text as written.";
 const UNTERMINATED_LITERAL_EXPRESSION = "Unterminated literal expression.";
+const UNSUPPORTED_NULLISH_OPERATOR = "The ?? operator is not supported in Landofile expressions.";
 
-const isIdentifierStart = (char: string | undefined): boolean =>
-  char !== undefined && IDENTIFIER_START.test(char);
-const isIdentifierPart = (char: string | undefined): boolean =>
-  char !== undefined && IDENTIFIER_PART.test(char);
 const isNumberStart = (char: string | undefined): boolean => char !== undefined && NUMBER_START.test(char);
 const isNamespace = (name: string): boolean => NAMESPACES.has(name);
 const LITERAL_WORDS = new Set(["true", "false", "null"]);
@@ -71,6 +67,8 @@ const parseError = (
   let remediation = REMEDIATION;
   if (message === UNTERMINATED_LITERAL_EXPRESSION)
     remediation = "Close the literal expression with }}, or write $${ to keep an incomplete opener as text.";
+  else if (message === UNSUPPORTED_NULLISH_OPERATOR)
+    remediation = "Use default(value, fallback) for a missing value.";
   else if (message === "Invalid escape in expression string.")
     remediation = "Write \\\\ for a literal backslash, or use a supported JSON escape.";
   else if (
@@ -215,6 +213,10 @@ class ExpressionLexer {
 
     if (char === '"' || char === "'") {
       return this.readString(position, char);
+    }
+
+    if (this.cursor.startsWith("??")) {
+      throw parseError(this.context, UNSUPPORTED_NULLISH_OPERATOR, position, this.source);
     }
 
     for (const symbol of multiCharSymbols) {

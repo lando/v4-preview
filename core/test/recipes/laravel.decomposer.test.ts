@@ -4,8 +4,9 @@ import { fullRecipeMigratability, renderRecipeSnapshot } from "@lando/sdk/recipe
 import type { RecipeDecomposeInput } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result } from "effect";
+import { mysqlDatabases } from "../../src/recipes/builtin/source-database.ts";
 import { createProjectTool } from "../../src/recipes/builtin/source-php.ts";
-import { bundledRecipe, recompiledBundledDigest } from "../_support/bundled-recipe.ts";
+import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
 
 const {
   decomposer: laravelDecomposer,
@@ -55,7 +56,7 @@ const expected = {
         },
       },
       environment: { DB_PASSWORD: "{{ services.database.creds.password }}" },
-      routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+      routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
     },
     database: { type: "{{ recipe.database }}" },
     cache: { type: "redis" },
@@ -97,7 +98,10 @@ describe("Laravel deterministic decomposition", () => {
     // Given defaults; when decomposed; then name is absent and provenance is retained exactly.
     const result = Effect.runSync(decomposer.decompose(validInput));
     const provenance = { id: "laravel", version: "0.1.0", producer: laravelProducer, options: defaults };
-    expect<unknown>(result).toEqual({ fragment: { ...expected, recipe: provenance }, provenance });
+    expect<unknown>({ ...result, fragment: selectedFragment(result.fragment) }).toEqual({
+      fragment: { ...expected, recipe: provenance },
+      provenance,
+    });
   });
 
   test("includes the CLI queue worker when enabled with non-default options", () => {
@@ -105,7 +109,7 @@ describe("Laravel deterministic decomposition", () => {
     const { fragment, provenance } = Effect.runSync(
       decomposer.decompose({ ...validInput, options: alternate }),
     );
-    expect<unknown>(fragment).toEqual({
+    expect<unknown>(selectedFragment(fragment)).toEqual({
       ...expected,
       recipe: provenance,
       services: {
@@ -140,7 +144,7 @@ describe("Laravel deterministic decomposition", () => {
     const { fragment } = Effect.runSync(
       decomposer.decompose({ ...validInput, options: { ...defaults, scheduler: true } }),
     );
-    expect<unknown>(fragment).toMatchObject({
+    expect<unknown>(selectedFragment(fragment)).toMatchObject({
       services: {
         appserver: {
           schedule: [
@@ -163,7 +167,7 @@ describe("Laravel deterministic decomposition", () => {
         options: { ...defaults, worker: true },
       }),
     );
-    expect(fragment).toMatchObject({
+    expect(selectedFragment(fragment)).toMatchObject({
       services: {
         appserver: {
           dotenv: expected.services.appserver.dotenv,
@@ -181,7 +185,7 @@ describe("Laravel deterministic decomposition", () => {
     ["php", 83],
     ["php", "9.0"],
     ["database", false],
-    ["database", "mysql:8.0"],
+    ["database", "mysql:5.7"],
     ["composer", 2],
     ["composer", "3"],
     ["composer", "false"],
@@ -227,6 +231,7 @@ describe("Laravel deterministic decomposition", () => {
           "postgres:19",
           "postgres:15",
           "sqlite",
+          ...mysqlDatabases,
         ],
       },
       composer: { kind: "enum", values: ["2", "2.7.7"] },

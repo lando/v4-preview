@@ -51,6 +51,6 @@ export const removeSqliteHelperScratch = (path: string, service = "sqlite", reco
         service,
         reason: String(cause),
         remediation:
-          "Check scratch ownership and permissions. Preserve recovery evidence before removing retained files.",
+          "Check scratch ownership and permissions. Preserve recovery evidence before removing the leftover files.",
       }),
   });

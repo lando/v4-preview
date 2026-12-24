@@ -6,13 +6,19 @@ import type { McpRunInput } from "@lando/mcp/dispatch";
 import type { McpCommandSpec } from "@lando/mcp/registry";
 import { CommandInputValidationError, InteractionRequiredError, McpToolInputError } from "@lando/sdk/errors";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
-import { CreateResult, PromptAnswer, TemplateDescription, TemplatePlanResult } from "@lando/sdk/schema";
+import {
+  CreateResult,
+  PromptAnswer,
+  TemplateDescription,
+  TemplatePlanResult,
+  TemplateTarget,
+} from "@lando/sdk/schema";
 import { InteractionService, Renderer, RuntimeCwd } from "@lando/sdk/services";
 import { uiDocument, uiTable } from "@lando/sdk/ui";
-import { Effect, Predicate, Schema } from "effect";
+import { Effect, Predicate, Result, Schema } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { TEMPLATE_MCP_META, builtInMeta } from "../built-in-command-meta";
-import { renderCreateResult, renderTemplateDescription } from "../commands/create";
+import { renderCreateResult, renderTemplateDescription, templateUse } from "../commands/create";
 import { countFooter } from "../commands/panel-counts";
 import { isMachineResultFormat } from "../format-flags";
 import type { LandoCommandSpec } from "../spec/command-spec";
@@ -24,7 +30,6 @@ import {
   describe,
   locate,
   plan,
-  templateTargetError,
 } from "../templates/pipeline";
 import { isPlanDigest } from "../templates/plan-digest";
 import {
@@ -80,8 +85,14 @@ const warnIndexUnavailable = (error: Effect.Error<ReturnType<typeof loadReviewed
     },
   ]);
 
-/** Bundled templates, then reviewed ones. Every `id` works in `lando create`. */
-const templateCatalog = Effect.fnUntraced(function* (indexUrl: string | undefined) {
+/**
+ * Bundled templates, then reviewed ones. Every `id` works in `lando create`. `leaveOut` drops the bundled
+ * templates that can only be used the other way.
+ */
+const templateCatalog = Effect.fnUntraced(function* (
+  indexUrl: string | undefined,
+  leaveOut?: Exclude<TemplateTarget, "either">,
+) {
   const { listBundledTemplates } = yield* Effect.promise(() => import("@lando/scaffold/bundled-templates"));
   // A user who names an index asked for that index, so its failure is the command's failure.
   const requested = indexUrl !== undefined;
@@ -99,15 +110,24 @@ const templateCatalog = Effect.fnUntraced(function* (indexUrl: string | undefine
         : warnIndexUnavailable(error, "bundled templates only").pipe(Effect.as([])),
     ),
   );
-  return [
-    ...listBundledTemplates(),
-    ...reviewed.map(({ name, summary }) => ({ id: `index:${name}`, title: summary })),
-  ];
+  const bundled = listBundledTemplates().filter(({ target }) => target !== leaveOut);
+  return [...bundled, ...reviewed.map(({ name, summary }) => ({ id: `index:${name}`, title: summary }))];
 });
 
 const List = Schema.Struct({
-  templates: Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String })),
+  templates: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      title: Schema.String,
+      target: Schema.optionalKey(TemplateTarget),
+    }),
+  ),
 });
+type ListedTemplate = (typeof List.Type)["templates"][number];
+
+/** The reviewed index doesn't record a target; `lando templates:describe` reads it from the template. */
+const listedUse = ({ target }: ListedTemplate) => (target === undefined ? "-" : templateUse(target));
+
 export const listSpec: LandoCommandSpec<typeof List.Type> = {
   ...builtInMeta("meta:templates:list"),
   resultSchema: List,
@@ -122,14 +142,23 @@ export const listSpec: LandoCommandSpec<typeof List.Type> = {
         title: "Templates",
         blocks: [
           uiTable(
-            ["ID", "TITLE"],
-            templates.map(({ id, title }) => [escapeDiagnosticText(id), escapeDiagnosticText(title)]),
+            ["ID", "TITLE", "USE"],
+            templates.map((template) => [
+              escapeDiagnosticText(template.id),
+              escapeDiagnosticText(template.title),
+              listedUse(template),
+            ]),
             { empty: "No templates available." },
           ),
         ],
         ...countFooter(templates.length, "template"),
       }),
-      () => templates.map(({ id, title }) => escapeDiagnosticText(`${id}  ${title}`)).join("\n"),
+      () =>
+        templates
+          .map((template) =>
+            escapeDiagnosticText(`${template.id}  ${template.title}  ${listedUse(template)}`),
+          )
+          .join("\n"),
     ),
 };
 
@@ -194,10 +223,10 @@ const missingTemplate = () =>
     remediation: "Run lando templates or pass a local directory such as ./starter.",
   });
 
-const pickTemplate = Effect.fnUntraced(function* (indexUrl: string | undefined) {
+const pickTemplate = Effect.fnUntraced(function* (indexUrl: string | undefined, addMode: boolean) {
   const interaction = yield* InteractionService;
   if (!(yield* interaction.isInteractive)) return yield* missingTemplate();
-  const templates = yield* templateCatalog(indexUrl);
+  const templates = yield* templateCatalog(indexUrl, addMode ? "new" : "existing");
   return yield* interaction.select({
     name: "template",
     message: "Pick a template",
@@ -218,7 +247,7 @@ const prepareCommand = Effect.fnUntraced(function* (input: unknown, operation: T
   const options = request(input);
   const { flags, tokens } = options;
   const commandId = commandIds[operation];
-  if (flags.add === true) return yield* templateTargetError();
+  const addMode = flags.add === true;
   const inline = yield* inlineTemplateAnswers(flags, commandId);
   const name = yield* projectName(flags);
   const caller =
@@ -240,7 +269,7 @@ const prepareCommand = Effect.fnUntraced(function* (input: unknown, operation: T
   )
     return yield* missingTemplate();
   const indexUrl = stringFlag(flags, "index-url");
-  const ref = options.ref ?? (yield* pickTemplate(indexUrl));
+  const ref = options.ref ?? (yield* pickTemplate(indexUrl, addMode));
   const located = yield* locate({
     operation,
     commandId,
@@ -264,6 +293,7 @@ const prepareCommand = Effect.fnUntraced(function* (input: unknown, operation: T
         }
       : undefined;
   const planInput: TemplatePlanInput = {
+    mode: addMode ? "add" : "new",
     destination,
     name,
     picked: picking,
@@ -292,6 +322,22 @@ const createTemplate = Effect.fnUntraced(function* (input: unknown) {
   const run = yield* plan(acquired, planInput);
   return run.dryRun ? run.planned : yield* run.apply;
 });
+
+const renderCreateCommand = (result: typeof CreateCommandResult.Type, cwd?: string) => {
+  if ("export" in result) return `Checkpoint exported to ${escapeDiagnosticText(result.folder)}.`;
+  if ("inspection" in result) {
+    const heading = `Verified initial checkpoint for ${escapeDiagnosticText(result.destination)} (run phase ${result.phase})`;
+    const lines = result.entries.map(
+      ({ kind, path, mode }) => `  ${mode.toString(8).padStart(4, "0")}  ${kind}  ${path}`,
+    );
+    const coverage =
+      result.exportScope.status === "unrecorded"
+        ? "Export authorization was not recorded for this checkpoint."
+        : `Export authorization covers ${result.exportScope.allowed} entries. Capture excluded ${result.exportScope.excluded} and withheld ${result.exportScope.protected} from export.`;
+    return [heading, ...lines, coverage, "No files were restored or exported."].join("\n");
+  }
+  return result.status === "described" ? renderTemplateDescription(result) : renderCreateResult(result, cwd);
+};
 
 export const createSpec: LandoCommandSpec<typeof CreateCommandResult.Type> = {
   ...builtInMeta("apps:create"),
@@ -388,21 +434,10 @@ export const createSpec: LandoCommandSpec<typeof CreateCommandResult.Type> = {
       });
     return yield* createTemplate(input);
   }, Effect.scoped),
-  render: (result) => {
-    if ("export" in result) return `Checkpoint exported to ${escapeDiagnosticText(result.folder)}.`;
-    if ("inspection" in result) {
-      const heading = `Verified initial checkpoint for ${escapeDiagnosticText(result.destination)} (run phase ${result.phase})`;
-      const lines = result.entries.map(
-        ({ kind, path, mode }) => `  ${mode.toString(8).padStart(4, "0")}  ${kind}  ${path}`,
-      );
-      const coverage =
-        result.exportScope.status === "unrecorded"
-          ? "Export authorization was not recorded for this checkpoint."
-          : `Export authorization covers ${result.exportScope.allowed} entries. Capture excluded ${result.exportScope.excluded} and withheld ${result.exportScope.protected} from export.`;
-      return [heading, ...lines, coverage, "No files were restored or exported."].join("\n");
-    }
-    return result.status === "described" ? renderTemplateDescription(result) : renderCreateResult(result);
-  },
+  // The start hint spells a new project's path from the folder the user ran the command in.
+  prepareExecution: ({ context }) =>
+    Result.succeed({ render: (result) => renderCreateCommand(result, context.cwd) }),
+  render: (result) => renderCreateCommand(result),
 };
 export const describeSpec: LandoCommandSpec<TemplateDescription> = {
   ...builtInMeta("meta:templates:describe"),
@@ -423,7 +458,7 @@ export const validateSpec: LandoCommandSpec<TemplatePlanResult> = {
       Effect.map(({ planned }) => planned),
       Effect.scoped,
     ),
-  render: renderCreateResult,
+  render: (result) => renderCreateResult(result),
 };
 
 const mcpArg = (
@@ -517,6 +552,7 @@ const runMcpPlan = Effect.fnUntraced(function* (input: McpRunInput, operation: "
   const { acquired, destination, name, answers } = yield* prepareMcpTemplate(input, operation, commandId);
   const approve = flags === undefined ? undefined : stringFlag(flags, "approve");
   const run = yield* plan(acquired, {
+    mode: "new",
     destination,
     name,
     picked: false,

@@ -14,11 +14,11 @@ import { TEST_BUILT_IN_COMMANDS } from "@lando/mcp/testing";
 import { Effect, Schema } from "effect";
 
 test.each([
-  { id: "app:destroy", destructive: true as const },
-  { id: "meta:global:disable", destructive: true as const },
-  { id: "meta:global:reconcile", destructive: true as const },
-  { id: "fixture:restore", destructive: true as const },
-  { id: "fixture:inspect", destructive: true as const, flags: { yes: { type: "boolean" } } },
+  { id: "app:destroy", destructive: "always" as const },
+  { id: "meta:global:disable", destructive: "always" as const },
+  { id: "meta:global:reconcile", destructive: "always" as const },
+  { id: "fixture:restore", destructive: "always" as const },
+  { id: "fixture:inspect", destructive: "always" as const, flags: { yes: { type: "boolean" } } },
 ])("the declaration excludes destructive defaults and marks explicitly allowed $id", (surface) => {
   const spec = {
     ...surface,
@@ -84,7 +84,7 @@ test("db:creds:apply is forbidden, never-allowed, and stays out of MCP even with
     summary: "Apply Landofile credentials to a running database service.",
     // Deliberate self-allow attempt must still be excluded from defaults and catalog.
     mcpAllowed: true,
-    destructive: true as const,
+    destructive: "always" as const,
     flags: { yes: { type: "boolean", default: false } },
     resultSchema: Schema.Unknown,
     run: () => Effect.succeed({}),

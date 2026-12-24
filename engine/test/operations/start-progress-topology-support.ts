@@ -1,5 +1,5 @@
 import { onTestFinished } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -49,6 +49,7 @@ import {
 } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Layer, Schema, Stream } from "effect";
+import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
 import { startApp } from "../../src/operations/start.ts";
 import { applyTreeId } from "../../src/operations/start-progress.ts";
 import * as EnvironmentValueResolverLayer from "../../src/services/environment-value-resolver.ts";
@@ -68,7 +69,7 @@ type AppliedStateOverride<K extends keyof TestRuntimeProviderRegistryOverrides> 
   TestRuntimeProviderRegistryOverrides[K]
 >;
 
-const capabilities: ProviderCapabilities = {
+export const harnessCapabilities: ProviderCapabilities = {
   ...TestRuntimeProvider.capabilities,
   fileSyncTargets: "prepared-volume",
   multiServiceApply: true,
@@ -95,8 +96,7 @@ export const web: ServicePlan = makeServicePlanFixture({
   ],
 });
 
-const testAppRoot = mkdtempSync(join(tmpdir(), "lando-test-start-"));
-process.once("exit", () => rmSync(testAppRoot, { recursive: true, force: true }));
+const testAppRoot = makeProcessTestDir("lando-test-start-");
 
 export const plan: AppPlan = makeExecutableAppPlanFixture({
   id: AppId.make("test-start"),
@@ -239,7 +239,7 @@ export const makeHarness = (
       ));
   const userProvider: RuntimeProviderShape = {
     ...TestRuntimeProvider,
-    capabilities,
+    capabilities: harnessCapabilities,
     ...options.providerOverrides,
     id: "lando",
     isAvailable: Effect.succeed(true),
@@ -342,23 +342,25 @@ export const makeHarness = (
             action: containers === "stop" ? ("stopped" as const) : ("removed" as const),
           };
         })),
-    bringDown: (target, destroyOptions) =>
-      Effect.sync(() => options.onDestroy?.(target, destroyOptions)).pipe(
-        Effect.andThen(options.destroyEffect ?? Effect.void),
-        Effect.as(
-          destroyOptions.containers === "stop"
-            ? {
-                kind: "stopped" as const,
-                // Every planned service has a running container, as `list` reports, so stop stops each.
-                containers: Object.values(target.plan?.services ?? {}).map((service) => ({
-                  service: service.name,
-                  containerId: `cid-${String(service.name)}`,
-                  action: "stopped" as const,
-                })),
-              }
-            : { kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } },
-        ),
-      ),
+    bringDown:
+      options.providerOverrides?.bringDown ??
+      ((target, destroyOptions) =>
+        Effect.sync(() => options.onDestroy?.(target, destroyOptions)).pipe(
+          Effect.andThen(options.destroyEffect ?? Effect.void),
+          Effect.as(
+            destroyOptions.containers === "stop"
+              ? {
+                  kind: "stopped" as const,
+                  // Every planned service has a running container, as `list` reports, so stop stops each.
+                  containers: Object.values(target.plan?.services ?? {}).map((service) => ({
+                    service: service.name,
+                    containerId: `cid-${String(service.name)}`,
+                    action: "stopped" as const,
+                  })),
+                }
+              : { kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } },
+          ),
+        )),
     listVolumes: options.listVolumes ?? TestRuntimeProvider.listVolumes,
     locateVolume:
       options.locateVolume ??

@@ -15,7 +15,9 @@ import {
   invalidManifest,
   parseTemplateSource,
   qualifyTemplateName,
+  refuseSecretAnswers,
   requiredTemplateStepId,
+  secretQuestionNames,
   templateStepId,
   validateStepIds,
   validateTemplateApplication,
@@ -37,11 +39,18 @@ import { isSafePathSegment } from "../../plugins/authoring-kit/path-segment";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { recipeQuestions, resolveTemplateRecipe } from "./lando-recipe";
 
-export const conflict = (path: string) =>
+export const conflict = (
+  path: string,
+  options?: { readonly mode?: "new" | "add"; readonly fragment?: boolean },
+) =>
   new TemplateConflictError({
     path,
     message: `Template output conflicts with ${path}.`,
-    remediation: "Choose another destination or change the template.",
+    remediation: options?.fragment
+      ? "Pass --name <instance> to choose a different fragment name, or move the existing file."
+      : options?.mode === "add"
+        ? "Move the existing file or choose another destination. If the template names this file after the instance, pass a different --name."
+        : "Choose another destination or change the template.",
   });
 export const policy = (path: string) =>
   new TemplatePolicyError({
@@ -61,13 +70,15 @@ const statIfPresent = (path: string) =>
     throw error;
   });
 const stat = (path: string) => io(() => statIfPresent(path));
-const reservedFiles = new Set(
-  LANDOFILE_LAYER_POSITIONS.flatMap(({ basename }) => [
+const reservedFiles = new Set([
+  ...LANDOFILE_LAYER_POSITIONS.flatMap(({ basename }) => [
     `${basename}.yml`,
     `${basename}.ts`,
     `${basename}.yaml`,
   ]),
-);
+  ".lando.lock.yml",
+  ".lando.stop",
+]);
 
 const reservedDirectory = (parts: readonly string[]) =>
   parts.includes(".git") || parts.some((part, i) => part === ".lando" && parts[i + 1] === "scripts");
@@ -123,7 +134,11 @@ export const checkOutputPath = Effect.fnUntraced(function* (_root: string, path:
     return yield* Effect.fail(policy(path));
 });
 
-export const checkOutput = Effect.fnUntraced(function* (root: string, path: string) {
+export const checkOutput = Effect.fnUntraced(function* (
+  root: string,
+  path: string,
+  mode: "new" | "add" = "new",
+) {
   yield* checkOutputPath(root, path);
   const parts = path.split("/");
   let current = root;
@@ -132,7 +147,7 @@ export const checkOutput = Effect.fnUntraced(function* (root: string, path: stri
     const info = yield* stat(current);
     if (!info) return;
     if (info.isSymbolicLink()) return yield* Effect.fail(policy(path));
-    if (i === parts.length - 1 || !info.isDirectory()) return yield* Effect.fail(conflict(path));
+    if (i === parts.length - 1 || !info.isDirectory()) return yield* Effect.fail(conflict(path, { mode }));
   }
 });
 
@@ -329,13 +344,18 @@ const loadTemplateSource = Effect.fn("Template.loadSource")(function* (
   const composed = compileLocalTemplateChild(declaration, parentSource, hasDefaultFiles);
   if (Result.isFailure(composed)) return yield* composed.failure;
   const { source, parentStepIndices, ruleUpdates } = composed.success;
+  const secrets = secretQuestionNames(source.questions);
   const inheritedAssets = new Map<number, InheritedAssets>();
   for (const [index, parentIndex] of parentStepIndices) {
     const inherited = parent.kind === "local" ? parent.inheritedAssets?.get(parentIndex) : undefined;
-    inheritedAssets.set(index, {
-      source: inherited?.source ?? parent,
-      rules: applyInheritedRuleUpdates(inherited?.rules ?? parent.source.rules, ruleUpdates),
-    });
+    const rules = applyInheritedRuleUpdates(inherited?.rules ?? parent.source.rules, ruleUpdates);
+    // Inherited rules run in this template's scope, whose question can now be secret.
+    for (const { when } of rules) {
+      if (when === undefined) continue;
+      const allowed = refuseSecretAnswers(when, secrets);
+      if (Result.isFailure(allowed)) return yield* allowed.failure;
+    }
+    inheritedAssets.set(index, { source: inherited?.source ?? parent, rules });
   }
   const compiledRecipe = !replacesLandoPart && "recipe" in parent ? parent.recipe : recipe;
   const compiledRecipeQuestions = replacesLandoPart
@@ -521,13 +541,26 @@ export const templateAssets = Effect.fnUntraced(function* (
       return owner satisfies never;
   }
 });
+
+export interface OccupiedFile {
+  readonly digest: string;
+  readonly mode: number;
+}
+
 export interface Output {
   readonly path: string;
   readonly content: Uint8Array;
   readonly action: "copy" | "render" | "merge";
   readonly replaced?: boolean;
   readonly mode?: number;
+  /** The bytes can hold secret answers: publish them owner-only and never report a digest or size. */
+  readonly secret?: true;
   readonly landoOrigin?: "minimal" | "recipe" | "fragment";
+  readonly expectedBeforeDigest?: string;
+  /** The existing file at the path of a planned create. The plan settles it before publication. */
+  readonly occupied?: OccupiedFile;
+  /** Lines this run adds, for a file that existed before the run and for the Landofile and its fragment. */
+  readonly added?: readonly string[];
 }
 
 export const withTemplateMutation = <A, E, R>(
@@ -563,19 +596,36 @@ export const templateBatches = Effect.fnUntraced(function* (
         }),
     journalRoot: () => paths.roots.userDataRoot,
     privateFileAccess,
+    backupRetention: "transaction",
     ...(checkpoint === undefined ? {} : { checkpoint }),
     ...(parallelCreateTail === undefined ? {} : { parallelCreateTail }),
   });
 });
 
-export const templateBatchRequest = (appRoot: string, outputs: readonly Output[]): BatchRequest => ({
+export const templateBatchRequest = (
+  appRoot: string,
+  outputs: readonly Output[],
+  readConditions?: BatchRequest["readConditions"],
+): BatchRequest => ({
   appRoot,
-  operations: outputs.map(({ path, content, mode }) => ({
-    kind: "create",
-    path,
-    content,
-    ...(mode === undefined ? {} : { mode }),
-  })),
+  ...(readConditions === undefined || readConditions.length === 0 ? {} : { readConditions }),
+  operations: outputs.map(({ path, content, mode, expectedBeforeDigest, secret }) =>
+    expectedBeforeDigest !== undefined
+      ? {
+          kind: "write" as const,
+          path,
+          content,
+          ...(mode === undefined ? {} : { mode }),
+          expectedBefore: { present: true as const, digest: expectedBeforeDigest },
+        }
+      : {
+          kind: "create" as const,
+          path,
+          content,
+          ...(mode === undefined ? {} : { mode }),
+          ...(secret === undefined ? {} : { secret }),
+        },
+  ),
 });
 
 /** Commit a plan inside the caller's template mutation lock. */
@@ -584,6 +634,7 @@ export const publishInPlace = Effect.fn("Template.publishInPlace")(function* (
   existed: boolean,
   coordinator?: Effect.Success<ReturnType<typeof templateBatches>>,
   restartMissingCreate = false,
+  mode: "new" | "add" = "new",
 ) {
   const root = request.appRoot;
   // A recursive mkdir cannot distinguish a newly created leaf from an adopted one.
@@ -616,14 +667,14 @@ export const publishInPlace = Effect.fn("Template.publishInPlace")(function* (
     }),
   ).pipe(
     // The inner scope has cleaned its stages before this runs. Under the app
-    // mutation lock, only discard our own empty leaf on a pre-commit failure;
+    // mutation lock, only discard our own empty leaf when no file landed;
     // retain any recovery journal, adopted root or independently added contents.
     // A failed restart may remove its own empty leaf without touching the older journal.
     Effect.onExit((exit) =>
-      Exit.isFailure(exit) && !prepared && created?.isDirectory() && created.ino !== 0n
+      Exit.isFailure(exit) && created?.isDirectory() && created.ino !== 0n
         ? Effect.gen(function* () {
             if ((yield* canonicalMissingAppRoot(root)) !== root) return;
-            if (restart === undefined && (yield* batches.readJournal(root)) !== null) return;
+            if ((restart === undefined || prepared) && (yield* batches.readJournal(root)) !== null) return;
             yield* Effect.tryPromise({
               try: async () => {
                 const current = await lstat(root, { bigint: true });
@@ -635,7 +686,7 @@ export const publishInPlace = Effect.fn("Template.publishInPlace")(function* (
           }).pipe(Effect.ignore)
         : Effect.void,
     ),
-    mapFailures((error) => (error.reason === "conflict" ? conflict(error.path) : error)),
+    mapFailures((error) => (error.reason === "conflict" ? conflict(error.path, { mode }) : error)),
   );
   return receipt.backups;
 });
@@ -651,4 +702,24 @@ export const publish = (
       return yield* publishInPlace(templateBatchRequest(root, outputs), yield* checkDestination(root));
     }),
     verifyDestination,
+  );
+
+export const publishAdd = (
+  projectRoot: string,
+  outputs: readonly Output[],
+  verifyProject: Effect.Effect<void, TemplateTargetError>,
+  readConditions?: BatchRequest["readConditions"],
+) =>
+  withTemplateMutation(
+    projectRoot,
+    outputs.length === 0
+      ? Effect.succeed<readonly string[]>([])
+      : publishInPlace(
+          templateBatchRequest(projectRoot, outputs, readConditions),
+          true,
+          undefined,
+          false,
+          "add",
+        ),
+    verifyProject,
   );

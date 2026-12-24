@@ -378,7 +378,7 @@ const planDependencyApp = async (root: string, document: unknown) => {
         Layer.succeed(PluginRegistry, {
           ...registry,
           loadServiceType: () => Effect.succeed(dependencyServiceType),
-          loadServiceFeature: () => Effect.succeed(dependencyFeature),
+          loadServiceFeature: () => Effect.succeed({ definition: dependencyFeature, pluginId: "test" }),
         }),
       );
     }).pipe(Effect.provide(Layer.mergeAll(PluginRegistryLayer.layer, BunFileSystem.layer))),

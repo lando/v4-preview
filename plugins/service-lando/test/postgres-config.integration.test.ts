@@ -9,7 +9,7 @@ import { acquireLiveApp, acquireTempAppRoot, execUntil, writeFixture } from "./s
 
 /** Well away from the 100 the stock postgres:16 image reports on its own. */
 const MAX_CONNECTIONS = "137";
-const SLUG = "pgcfg638";
+const SLUG = `pgcfg638${crypto.randomUUID().slice(0, 8)}`;
 
 describe("postgres service type — live integration: file-backed server config", () => {
   test.skipIf(resolveLiveProviderSocket() === undefined)(

@@ -44,7 +44,7 @@ describe("compiled PHP source behavior", () => {
       composer: "2",
     });
     expect(app?.via).toBeUndefined();
-    expect(app?.routes).toEqual([{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }]);
+    expect(app?.routes).toEqual([{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }]);
     expect(loaded.document.services?.[ServiceName.make("database")]?.type).toBe("mariadb:11.4");
   });
   test("places nginx routes on an edge and leaves FPM without Apache fields", async () => {
@@ -62,7 +62,7 @@ describe("compiled PHP source behavior", () => {
     expect(loaded.document.services?.[ServiceName.make("edge")]).toMatchObject({
       backend: "appserver",
       webroot: ".",
-      routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" }],
+      routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
     });
     expect(loaded.document.services?.[ServiceName.make("database")]?.type).toBe("postgres:16");
   });
@@ -101,13 +101,14 @@ describe("PHP database choices", () => {
     for (const recipe of ["lamp", "joomla", "backdrop", "craft", "wordpress-plugin"]) {
       check(recipe, [...maria, ...mysql]);
     }
-    check("laravel", [...maria, ...postgres, "sqlite"]);
-    check("symfony", [...maria, ...postgres]);
+    check("laravel", [...maria, ...postgres, "sqlite", ...mysql]);
+    check("symfony", [...maria, ...postgres, ...mysql]);
   });
 
   test.each([
     ["postgres:19", "pgsql"],
     ["mariadb:11.8", "mysql"],
+    ["mysql:8.4", "mysql"],
   ])("connects Laravel and its worker to %s", async (database, connection) => {
     const { document } = await loadBuiltinRecipe("laravel", { database, worker: true, scheduler: true });
     expect(document.services?.[ServiceName.make("database")]?.type).toBe(database);
@@ -119,7 +120,7 @@ describe("PHP database choices", () => {
     }
   });
 
-  test.each(["postgres:20", "mariadb:10.6", "mysql:8.4"])(
+  test.each(["postgres:20", "mariadb:10.6", "mysql:5.7"])(
     "rejects unsupported Laravel database %s",
     async (database) => {
       await expect(loadBuiltinRecipe("laravel", { database })).rejects.toMatchObject({

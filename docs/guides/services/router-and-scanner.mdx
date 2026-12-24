@@ -53,8 +53,8 @@ The rest of the `router:` block works the same whether or not you touch `enabled
 | --- | --- |
 | `enabled` | Start the shared router and publish this app's routes. Default `true`. |
 | `bindAddress` | Host address the router listens on. Global-only (`config.yml` or `LANDO_ROUTER_BIND_ADDRESS`); a Landofile value is ignored and lint warns. |
-| `httpPort` | Host port for plain HTTP. |
-| `httpsPort` | Host port for HTTPS. |
+| `httpPort` | Host port for plain HTTP. Cannot be `443` or equal to `httpsPort`; see [Set router ports](../subsystems/proxy-traefik.mdx#set-router-ports). |
+| `httpsPort` | Host port for HTTPS. Cannot be `80` or equal to `httpPort`; see [Set router ports](../subsystems/proxy-traefik.mdx#set-router-ports). |
 | `httpFallbacks` | Extra HTTP ports to try when `httpPort` is taken. |
 | `httpsFallbacks` | Extra HTTPS ports to try when `httpsPort` is taken. |
 
@@ -66,11 +66,10 @@ lando info
 
 Open the complete URL it prints, including a fallback port such as `:8443`.
 Shorthand routes and object routes without `scheme` publish **HTTPS only**.
-An HTTP request to that hostname on the HTTP listener (for example `:8080`)
-receives the diagnostic HTTP 404 when no HTTP route matches. That is expected,
-not a broken backend. Use the HTTPS URL, or explicitly set `scheme: http` or
-`scheme: both` if the app should accept plain HTTP. Lando does not implicitly
-redirect an HTTPS-only route from HTTP.
+An HTTP request to an HTTPS-only route is redirected (302 for GET, 307 otherwise)
+to the same host, path, and query on the published HTTPS port whenever no HTTP
+route matches. Set `scheme: http` or `scheme: both` if the app should serve plain
+HTTP directly.
 
 ```yaml
 services:

@@ -32,14 +32,14 @@ import type {
   StateStoreError,
 } from "@lando/sdk/errors";
 import { PostGlobalRebuildEvent, PreGlobalRebuildEvent } from "@lando/sdk/events";
-import { StartAppResult, StartedService } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, ProviderId, StartAppResult, StartedService } from "@lando/sdk/schema";
 import {
   type AppPlanner,
   type BuildError,
   BuildOrchestrator,
   EventService,
   type FileSystem,
-  type GlobalAppService,
+  GlobalAppService,
   type PluginRegistry,
   type ProviderError,
   RouterService,
@@ -47,11 +47,17 @@ import {
 } from "@lando/sdk/services";
 import { DateTime, Effect, Schema } from "effect";
 import { withGlobalRoutePublication } from "../global-app/activation-scope.ts";
+import { StartAfterStop } from "../lifecycle/interrupted-restores.ts";
+import { requireOwningEngine } from "../providers/app-placement.ts";
+import { liveInventoryObservable, observeRuntime } from "../providers/runtime-observation.ts";
 import { withArtifactOutcomes } from "../services/build-artifact-outcomes.ts";
 import { prepareDebuggerOverlay } from "../subsystems/start-overlay-registry.ts";
+import { canonicalMissingAppRoot } from "./app-mutation-lock.ts";
+import { currentDataRoot } from "./data-root-scope.ts";
 import { globalAppRef, withGlobalLifecycleEvents } from "./global-common";
 import { prepareGlobalRebuildRecord, tearDownGlobalRealization } from "./global-rebuild-record.ts";
 import { prepareGlobalReplacement, retireGlobalReplacement } from "./global-retained-plan.ts";
+import { actionableContainers } from "./owned-containers.ts";
 
 const now = () => DateTime.nowUnsafe();
 
@@ -108,6 +114,32 @@ export type GlobalRebuildServices =
   | PluginRegistry
   | RouterService
   | RuntimeProviderRegistry;
+
+/**
+ * The global services whose containers a rebuild would replace, read without changing anything. The
+ * record answers for a runtime that is stopped or cannot be observed.
+ */
+export const globalRebuildTargets = Effect.fn("GlobalRebuild.targets")(function* () {
+  const globalApp = yield* GlobalAppService;
+  const { plan, realized, desired } = yield* resolveGlobalPlacement();
+  const registry = yield* RuntimeProviderRegistry;
+  const provider = yield* registry.select(plan ?? realized ?? desired);
+  yield* requireOwningEngine(provider, "global", [plan]);
+  const recorded = plan?.services ?? {};
+  const observation = yield* observeRuntime(provider);
+  if (!liveInventoryObservable(observation)) return Object.keys(recorded).sort();
+  const root = AbsolutePath.make(yield* canonicalMissingAppRoot((yield* globalApp.paths).root));
+  const owner = plan ?? {
+    id: AppId.make("global"),
+    root,
+    provider: ProviderId.make(provider.id),
+    identity: { appRoot: root, dataRoot: yield* currentDataRoot },
+  };
+  const observed = yield* provider.list({ app: owner.id, includeUnplanned: true });
+  return [
+    ...new Set(actionableContainers(owner, recorded, observed).map(({ service }) => String(service))),
+  ].sort();
+});
 
 export const globalRebuild = Effect.fn("GlobalRebuild.rebuild")(
   function* (
@@ -169,9 +201,10 @@ export const globalRebuild = Effect.fn("GlobalRebuild.rebuild")(
       Effect.gen(function* () {
         yield* verifyAdmission;
         const nothingToApply = services.length === 0;
+        let stoppedServices = false;
         // A renamed app keeps running until its replacement is built, unless there is nothing to build.
         if (replacement === undefined)
-          yield* tearDownGlobalRealization(provider, prior ?? loaded.plan, loaded.plan, {
+          stoppedServices = yield* tearDownGlobalRealization(provider, prior ?? loaded.plan, loaded.plan, {
             // With no service left to apply, nothing would replace the record.
             removeState: nothingToApply,
           });
@@ -197,7 +230,7 @@ export const globalRebuild = Effect.fn("GlobalRebuild.rebuild")(
             },
           },
           (plan) => builder.build(plan, { refresh: true }),
-        );
+        ).pipe(Effect.provideService(StartAfterStop, stoppedServices ? "lando global:start" : undefined));
         const router = yield* RouterService;
         const revalidateRouter = revalidateAppliedGlobalRouterStartup(
           appliedGlobalRouterStartupPlan(loaded.plan, applied.services),

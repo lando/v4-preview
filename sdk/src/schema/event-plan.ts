@@ -73,6 +73,7 @@ const task = {
   task: Schema.String,
   command: forbidden,
   vars: Schema.optionalKey(Schema.Record(Schema.String, ToolingVarLiteral)),
+  flags: Schema.optionalKey(Schema.Struct({ yes: Schema.optionalKey(Schema.Boolean) })),
 };
 const command = {
   ...tail,

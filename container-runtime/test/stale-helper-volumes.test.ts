@@ -53,7 +53,7 @@ test("volume holder inventory includes stopped and running containers without ow
   const app = AppId.make("app");
 
   expect(await Effect.runPromise(plane.volumeHolders({ app, store: "data" }))).toEqual([
-    { id: "stopped", name: "stopped" },
+    { id: "stopped", name: "stopped", idle: true },
     { id: "running", name: "running" },
   ]);
   expect(await Effect.runPromise(plane.volumeHolders({ app, store: "other" }))).toEqual([]);
@@ -99,11 +99,11 @@ test("only an explicit cleanup lookup reclaims a stale helper and returns fresh 
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW);
       expect(yield* plane.volumeHolders(ref)).toEqual([
-        { id: "stale", name: "stale", helper: true },
-        { id: "foreign", name: "foreign" },
+        { id: "stale", name: "stale", helper: true, idle: true },
+        { id: "foreign", name: "foreign", idle: true },
       ]);
       expect(yield* plane.volumeHolders(ref, { reclaimStaleHelpers: true })).toEqual([
-        { id: "foreign", name: "foreign" },
+        { id: "foreign", name: "foreign", idle: true },
       ]);
     }).pipe(Effect.provide(TestClock.layer())),
   );

@@ -57,12 +57,6 @@ const ALLOWED_WRITE_MASKS: readonly WriteMaskAllowlistEntry[] = [
       "Test-only temp base selection rejects any group write, stricter than the rule, so fixture group hosts decide the verdicts.",
   },
   {
-    file: "plugins/provider-lando/src/catatonit-installation.ts",
-    expression: "if ((info.mode & 0o022) !== 0) await chmod(dir, info.mode & 0o755);",
-    reason:
-      "Tightens group/other write bits by chmod on a Lando-managed notices directory after its owner, directory, and symlink checks; not a refusal verdict.",
-  },
-  {
     file: "plugins/provider-lando/src/catatonit-provision.ts",
     expression: "if ((info.mode & 0o022) !== 0) await chmod(options.runtimeBinDir, info.mode & 0o755);",
     reason:

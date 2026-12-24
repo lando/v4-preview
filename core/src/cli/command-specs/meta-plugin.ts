@@ -28,6 +28,7 @@ import {
 import {
   type PluginRemoveResult,
   PluginRemoveResultSchema,
+  pluginRemovalQuestion,
   pluginRemove,
   renderPluginRemoveResult,
 } from "../commands/plugin-remove";
@@ -61,6 +62,7 @@ import {
 } from "../commands/plugin-unlink";
 import { isMachineResultFormat } from "../format-flags";
 import { resolveNonInteractive } from "../prompts/answer-flags";
+import { confirmCommand } from "../require-confirmation";
 import type { LandoCommandSpec } from "../spec/command-spec";
 import { commandResultFormat, specArgsOf, specFlagsOf, stringFlag } from "../spec/input-coercion";
 
@@ -159,7 +161,16 @@ export const pluginRemoveSpec: LandoCommandSpec<PluginRemoveResult> = {
         }),
       );
     }
-    return yield* pluginRemove({ name, revokeTrust: flags["revoke-trust"] === true });
+    return yield* pluginRemove({
+      name,
+      revokeTrust: flags["revoke-trust"] === true,
+      ...(flags.yes === true
+        ? {}
+        : {
+            confirm: (removal) =>
+              confirmCommand(input, { commandId: "meta:plugin:remove", ...pluginRemovalQuestion(removal) }),
+          }),
+    });
   }),
   render: (result, _input, ctx) => renderPluginRemoveResult(result, ctx),
 };

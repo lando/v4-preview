@@ -94,7 +94,7 @@ backups and restore behavior.
 
 The Landofile writes `webroot: public`, port `3000`, and `RAILS_LOG_TO_STDOUT: "true"` on `web`. It leaves `RAILS_ENV` and `DATABASE_URL` unset so Rails defaults to `development` on its own while tests select `test` and `app_test`. Edit those fields directly for your app. `webroot` is Ruby service context, not a Rails server setting; Rails still controls how it serves `public/`.
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTP and HTTPS. They reach Rails only after you start its server.
+Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. They reach Rails only after you start its server.
 
 ## Init, start, and tear down
 

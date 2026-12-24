@@ -1,6 +1,7 @@
 import { ConfigTranslatorConflictError, PluginDescriptorMismatchError } from "@lando/sdk/errors";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
 import type { PluginManifest } from "@lando/sdk/schema";
+import type { AppFeatureDefinition, LoadedFeature, ServiceFeatureDefinition } from "@lando/sdk/services";
 import { Result } from "effect";
 
 type MapSlot =
@@ -16,8 +17,6 @@ type MapSlot =
   | "sshServices"
   | "globalServices"
   | "serviceTypes"
-  | "serviceFeatures"
-  | "appFeatures"
   | "loggers"
   | "subscriberFactoryLoaders";
 
@@ -40,8 +39,8 @@ export interface PluginCapabilityIndex {
   readonly sshServices: SlotMap<"sshServices">;
   readonly globalServices: SlotMap<"globalServices">;
   readonly serviceTypes: SlotMap<"serviceTypes">;
-  readonly serviceFeatures: SlotMap<"serviceFeatures">;
-  readonly appFeatures: SlotMap<"appFeatures">;
+  readonly serviceFeatures: ReadonlyMap<string, LoadedFeature<ServiceFeatureDefinition>>;
+  readonly appFeatures: ReadonlyMap<string, LoadedFeature<AppFeatureDefinition>>;
   readonly loggers: SlotMap<"loggers">;
   readonly subscriberFactoryLoaders: SlotMap<"subscriberFactoryLoaders">;
   readonly hostMaintainers: ReadonlyMap<string, HostMaintainer>;
@@ -249,8 +248,8 @@ const computePluginCapabilityIndex = (
   const sshServices = mutableMapFor<"sshServices">();
   const globalServices = mutableMapFor<"globalServices">();
   const serviceTypes = mutableMapFor<"serviceTypes">();
-  const serviceFeatures = mutableMapFor<"serviceFeatures">();
-  const appFeatures = mutableMapFor<"appFeatures">();
+  const serviceFeatures = new Map<string, LoadedFeature<ServiceFeatureDefinition>>();
+  const appFeatures = new Map<string, LoadedFeature<AppFeatureDefinition>>();
   const loggers = mutableMapFor<"loggers">();
   const subscriberFactoryLoaders = mutableMapFor<"subscriberFactoryLoaders">();
   const hostMaintainers = new Map<string, HostMaintainer>();
@@ -266,6 +265,8 @@ const computePluginCapabilityIndex = (
       kind: string,
     ): PluginDescriptorMismatchError | undefined =>
       addContributions({ target, entries, pluginName: module.name, kind });
+    const owned = <Definition>(entries: ReadonlyMap<string, Definition> | undefined) =>
+      Array.from(entries ?? [], ([id, definition]) => [id, { definition, pluginId: module.name }] as const);
     const additions = [
       add(runtimeProviders, module.runtimeProviders ?? [], "providers"),
       add(commands, module.commands ?? [], "commands"),
@@ -278,8 +279,8 @@ const computePluginCapabilityIndex = (
       add(sshServices, module.sshServices ?? [], "sshServices"),
       add(globalServices, module.globalServices ?? [], "globalServices"),
       add(serviceTypes, module.serviceTypes ?? [], "serviceTypes"),
-      add(serviceFeatures, module.serviceFeatures ?? [], "serviceFeatures"),
-      add(appFeatures, module.appFeatures ?? [], "appFeatures"),
+      add(serviceFeatures, owned(module.serviceFeatures), "serviceFeatures"),
+      add(appFeatures, owned(module.appFeatures), "appFeatures"),
       add(loggers, module.loggers ?? [], "loggers"),
       add(subscriberFactoryLoaders, module.subscriberFactoryLoaders ?? [], "subscribers"),
       add(

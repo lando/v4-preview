@@ -22,6 +22,7 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Schema } from "effect";
 import { resilientDoctorReport } from "../../src/cli/commands/doctor-bootstrap";
 import { unusedVolumesDoctorChecks } from "../../src/cli/commands/doctor-unused-volumes";
@@ -59,7 +60,11 @@ const unusedVolumesOf = async (
       }),
     ),
   );
-  const runtime = Layer.mergeAll(base, LandofileServiceLayer.layerDefault.pipe(Layer.provide(base)));
+  const runtime = Layer.mergeAll(
+    base,
+    PrivateFileAccessService.layer,
+    LandofileServiceLayer.layerDefault.pipe(Layer.provide(base)),
+  );
   try {
     const report = await withCwd(
       root,

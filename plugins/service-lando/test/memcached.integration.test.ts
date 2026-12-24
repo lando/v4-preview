@@ -1,26 +1,18 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
 import { createConnection } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 
+import { allocateFreePort, withLiveDataRoot } from "@lando/container-runtime/testing/live-data-root";
+import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
+import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { bringDown, bringUp, makePodmanApiClient } from "@lando/provider-lando";
-import {
-  AbsolutePath,
-  AppId,
-  CurrentExecutableAppPlan,
-  LandofileShape,
-  ProviderId,
-  ServiceName,
-} from "@lando/sdk/schema";
+import { AppId, CurrentExecutableAppPlan, LandofileShape, ProviderId, ServiceName } from "@lando/sdk/schema";
 import { makeExecutableAppPlanFixture } from "@lando/sdk/test";
 import { Clock, Effect, Schema } from "effect";
 import { memcachedServiceType } from "../src/services/memcached.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
 
 const providerId = ProviderId.make("lando");
-const appId = AppId.make("memcachedinttest");
 const MEMCACHED_PORT = 31285;
 
 const metadata = {
@@ -86,22 +78,25 @@ describe("memcached service type — live integration: text protocol set/get", (
       const socketPath = resolveLiveProviderSocket()?.socketPath ?? "";
       expect(socketPath).toBeTruthy();
 
-      const appRootStr = await mkdtemp(join(tmpdir(), "lando-memcached-int-"));
-      try {
+      const api = makePodmanApiClient(socketPath);
+      await withLiveDataRoot({ api, prefix: "lando-memcached-int-" }, async (root) => {
+        const appRootStr = root.appRoot;
+        const slug = root.uniqueName("memcachedinttest");
+        const hostPort = await allocateFreePort();
         const landofile = Schema.decodeUnknownSync(LandofileShape)({
-          name: "memcachedinttest",
+          name: slug,
           services: {
             cache: {
               type: "memcached",
               port: MEMCACHED_PORT,
-              ports: [`${MEMCACHED_PORT}:${MEMCACHED_PORT}`],
+              ports: [`${hostPort}:${MEMCACHED_PORT}`],
             },
           },
         });
         const service = landofile.services?.[ServiceName.make("cache")];
         if (service === undefined) throw new Error("cache service missing");
 
-        const appRoot = AbsolutePath.make(appRootStr);
+        const appRoot = root.appRoot;
         const cache = await composeServicePlan({
           serviceType: memcachedServiceType,
           service,
@@ -111,10 +106,12 @@ describe("memcached service type — live integration: text protocol set/get", (
         });
         const plan = CurrentExecutableAppPlan.make(
           makeExecutableAppPlanFixture({
-            id: appId,
+            id: AppId.make(slug),
             name: "Memcached Integration App",
-            slug: "memcachedinttest",
+            slug,
             root: appRoot,
+            identity: root.identityFor(),
+            networking: root.networkingFor(slug, [cache.name]),
             provider: providerId,
             services: { [cache.name]: cache },
             metadata: cache.metadata,
@@ -122,27 +119,24 @@ describe("memcached service type — live integration: text protocol set/get", (
           }),
         );
 
-        const api = makePodmanApiClient(socketPath);
-        try {
-          const applied = await Effect.runPromise(bringUp(plan, { api }));
-          expect(applied.changed).toBe(true);
+        await Effect.runPromise(acquirePlanImages(plan, api));
+        const applied = await Effect.runPromise(bringUp(plan, { api }));
+        expect(applied.changed).toBe(true);
 
-          await waitForMemcached(MEMCACHED_PORT, 60_000);
-          const setOutput = await sendMemcachedCommand(MEMCACHED_PORT, "set foo 0 0 3\r\nbar\r\n", (output) =>
-            output.endsWith("STORED\r\n"),
-          );
-          expect(setOutput).toBe("STORED\r\n");
+        await waitForMemcached(hostPort, 60_000);
+        const setOutput = await sendMemcachedCommand(hostPort, "set foo 0 0 3\r\nbar\r\n", (output) =>
+          output.endsWith("STORED\r\n"),
+        );
+        expect(setOutput).toBe("STORED\r\n");
 
-          const getOutput = await sendMemcachedCommand(MEMCACHED_PORT, "get foo\r\n", (output) =>
-            output.endsWith("END\r\n"),
-          );
-          expect(getOutput).toBe("VALUE foo 0 3\r\nbar\r\nEND\r\n");
-        } finally {
-          await Effect.runPromise(Effect.result(bringDown(plan, { api })));
-        }
-      } finally {
-        await rm(appRootStr, { recursive: true, force: true });
-      }
+        const getOutput = await sendMemcachedCommand(hostPort, "get foo\r\n", (output) =>
+          output.endsWith("END\r\n"),
+        );
+        expect(getOutput).toBe("VALUE foo 0 3\r\nbar\r\nEND\r\n");
+        await Effect.runPromise(
+          bringDown(plan, { api, volumes: true }).pipe(Effect.provide(makeTestStateStore().layer)),
+        );
+      });
     },
     120_000,
   );

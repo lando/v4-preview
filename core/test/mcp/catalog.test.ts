@@ -143,6 +143,14 @@ describe("deriveToolInputSchema", () => {
     });
   });
 
+  test("apps:list over MCP leaves out the flag that drops cached entries", () => {
+    const [listed] = mcpRegistryFromBuiltIns([{ spec: listSpec }]).commandEntries;
+    if (listed === undefined) throw new Error("apps:list is not projected");
+    expect(listSpec.flags).toHaveProperty("prune");
+    expect(() => validateToolInput(listed.spec, { flags: { prune: true } })).toThrow(McpToolInputError);
+    expect(validateToolInput(listed.spec, { flags: { status: ["active"] } })).toBeDefined();
+  });
+
   test("projects a record flag with prompt-answer values", () => {
     const recordSpec: McpCommandSpec = {
       id: "apps:create",
@@ -381,7 +389,7 @@ describe("buildCatalog", () => {
   test("marks an explicitly-allowed destructive id as destructive", () => {
     const catalog = buildCatalog({
       builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
-      commandEntries: [entry("app:destroy", { destructive: true })],
+      commandEntries: [entry("app:destroy", { destructive: "always" })],
       effective: computeEffectiveAllowlist({ defaults: [], allow: ["app:destroy"] }),
     });
     expect(catalog.tools[0]).toMatchObject({ toolId: "app:destroy", destructive: true });

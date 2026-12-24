@@ -74,6 +74,7 @@ import { Cause, type Context, Effect, Exit, Layer, Schema, Stream } from "effect
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import { removeFixtureRoot } from "../../../scripts/test-fixture-cleanup.ts";
 import { buildBugReport, renderPlainBugReport } from "../../src/cli/bug-report.ts";
 import { BUILT_IN_COMMAND_META_BY_ID } from "../../src/cli/built-in-command-meta.ts";
 import { validateUnknownCliFlags } from "../../src/cli/command-input.ts";
@@ -101,7 +102,7 @@ import { resolveTopLevelAliases } from "../../src/cli/spec/command-spec.ts";
 import { CliInvocation, processInvocationDefaults } from "../../src/runtime/invocation-context.ts";
 import { compileCliTo } from "../_support/compiled-cli.ts";
 import { renderedText } from "../_support/rendered-text.ts";
-import { buildRuntimeTarGz, nativeInitBridgeFixture } from "../_support/runtime-bundle.ts";
+import { buildRuntimeTarGz, nativeInitHelperFixture } from "../_support/runtime-bundle.ts";
 import { withEnvVar } from "../_support/temp-cwd.ts";
 import { stubContainerHelperDir } from "../build/fixtures/container-helper-stubs.ts";
 
@@ -3465,11 +3466,13 @@ describe("meta:setup command", () => {
     const stateDir = await mkdtemp(join(tmpdir(), "lando-provider-setup-command-state-"));
     const runtimeRoot = await mkdtemp(join(tmpdir(), "lando-provider-setup-command-runtime-"));
     const runtimeBinDir = join(runtimeRoot, "runtime", "bin");
-    const helper = nativeInitBridgeFixture();
+    const helper = nativeInitHelperFixture();
     const encoder = new TextEncoder();
     const bundleBytes = buildRuntimeTarGz([
       { path: "podman", bytes: encoder.encode("podman") },
       { path: "gvproxy", bytes: encoder.encode("gvproxy") },
+      { path: "catatonit", bytes: helper.elf },
+      { path: "licenses/catatonit/COPYING", bytes: helper.licenseBytes },
     ]);
     const provider = await Effect.runPromise(
       makeRuntimeProvider({
@@ -4248,7 +4251,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("compile
   });
   afterAll(async () => {
     await rm(helperDir, { recursive: true, force: true });
-    await rm(root, { recursive: true, force: true });
+    await removeFixtureRoot(root);
   });
   test("matches source setup failure output and points shellenv at the compiled binary", async () => {
     const binaryPath = join(root, "bin", "lando");

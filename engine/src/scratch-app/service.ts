@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { chmod } from "node:fs/promises";
 import { join } from "node:path";
 import { migrateAppliedPlan } from "@lando/container-runtime/applied-state";
 import type { DesiredAppTarget, UserAppResolution } from "@lando/landofile/app-resolution";
@@ -98,6 +99,7 @@ import { withBuildProvider } from "../services/build-orchestrator.ts";
 import { scopedLandofileRuntimeInputs } from "../services/landofile-live.ts";
 import { prepareDebuggerOverlay } from "../subsystems/start-overlay-registry.ts";
 import { withScratchAcquisition } from "./acquisition.ts";
+import { excludeFromTimeMachine } from "./backup-exclusion.ts";
 import {
   type ScratchConfigWorkspace,
   admitScratchConfigSource,
@@ -141,7 +143,7 @@ import {
 import { openScratchPlan } from "./plan.ts";
 import { resolveScratchReference, sanitizeScratchBase, scratchAppNotFoundError } from "./reference.ts";
 import { ScratchRegistry, type ScratchRegistryEntry, makeScratchRegistry } from "./registry.ts";
-import { scratchVolumeRetainedError } from "./retained-volumes.ts";
+import { scratchRetainedError } from "./retained-resources.ts";
 import { applyScratchStartup } from "./startup.ts";
 
 export { scratchProjectRoot } from "./identity.ts";
@@ -682,6 +684,16 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
         ),
       );
 
+  /** Containers bind this root and their users can differ from the host user, so its mode is exact. */
+  const shareAppRoot = (path: string) =>
+    process.platform === "win32"
+      ? Effect.void
+      : Effect.tryPromise({
+          try: () => chmod(path, 0o755),
+          catch: (cause) =>
+            scratchAppError("materialize", `Unable to share the scratch app directory at ${path}.`, cause),
+        });
+
   const writeCachedPlan = (planCache: AbsolutePath, plan: AppPlan) =>
     openScratchPlan(planCache).pipe(
       Effect.provideService(StateStore, stateStore),
@@ -837,7 +849,9 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
           PreScratchMaterializeEvent.make({ ...payload, timestamp: DateTime.nowUnsafe() }),
         );
         yield* materializeDir(request.instanceRoot);
+        yield* Effect.sync(() => excludeFromTimeMachine(request.instanceRoot));
         yield* materializeDir(AbsolutePath.make(request.entry.rootPath));
+        yield* shareAppRoot(request.entry.rootPath);
         const startup = yield* prepare;
         const planned = { ...payload, app: { ...payload.app, root: startup.plan.root }, plan: startup.plan };
         yield* publishAcquisitionEvent(
@@ -1287,8 +1301,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
           ...(cachedPlan === undefined ? {} : { plan: cachedPlan }),
         });
         if (!reaped.finalized) {
-          if (reaped.skipped.length > 0)
-            return yield* Effect.fail(scratchVolumeRetainedError(id, reaped.skipped));
+          if (reaped.skipped.length > 0) return yield* Effect.fail(scratchRetainedError(id, reaped.skipped));
           return yield* Effect.fail(
             new ScratchAppError({
               operation: "destroy",

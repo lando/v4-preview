@@ -26,7 +26,9 @@ Every document under `dist/schemas/**` and `dist/command-schemas/**` is a
 draft 2020-12 schema (`https://json-schema.org/draft/2020-12/schema`) with
 shared definitions under `$defs`. The indexes (`dist/schemas/index.json` and
 `dist/command-schemas/index.json`) cover every public SDK registry entry and
-every exact canonical command id, while each schema file remains standalone.
+every exact canonical command id, including commands contributed by bundled
+plugins such as `db:export` and `schedule:list`, while each schema file
+remains standalone.
 The command index also carries `cli:help` (`dist/command-schemas/cli-help.json`),
 the result of `lando help --format=json`, so a client can validate the help
 catalog and its plugin rows the same way it validates any command result.

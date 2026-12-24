@@ -144,6 +144,7 @@ const planWrites = (
 /**
  * Apply `writes` under the record's lock. A corrupt file is removed and the writes are applied
  * to `assumed`, the services the writer must still treat as pending without a trustworthy record.
+ * `false` means the write failed, with a warning.
  */
 const write = (
   store: StateStoreShape,
@@ -161,7 +162,10 @@ const write = (
         ),
       ),
     );
-  }).pipe(Effect.catchTag("StateStoreError", unavailable("write")));
+  }).pipe(
+    Effect.as(true),
+    Effect.catchTag("StateStoreError", (error) => unavailable("write")(error).pipe(Effect.as(false))),
+  );
 
 /** An unreadable record warns; a corrupt one is repaired by the next write without a warning. */
 export const readCredentialConvergenceFailures = Effect.fn("CredentialConvergenceFailures.read")(function* (
@@ -202,6 +206,6 @@ export const recordCredentialConvergence = Effect.fn("CredentialConvergenceFailu
 /** Teardown removed the containers, so the next start converges every catalog database anyway. */
 export const forgetCredentialConvergenceFailures = Effect.fn("CredentialConvergenceFailures.forget")(
   function* (ownerKey: string) {
-    yield* write(yield* StateStore, ownerKey, [{ operation: "forget" }], []);
+    return yield* write(yield* StateStore, ownerKey, [{ operation: "forget" }], []);
   },
 );

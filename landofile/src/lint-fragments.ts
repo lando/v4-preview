@@ -3,14 +3,17 @@ import { isPlainRecord } from "@lando/sdk/landofile";
 import { decideAuthoredValue, includeEntryPath } from "@lando/sdk/landofile/execution-sites";
 import { type ConfigLintViolation, LandofileAuthoringFragmentNative } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
-import { analyzeComposeRejections } from "./compose/rejections.ts";
+import { analyzeComposeDispositions, analyzeComposeRejections } from "./compose/rejections.ts";
+import { authoredStrings } from "./lint-authored-literals.ts";
 import { literalShellParameterWarnings } from "./lint-literal-shell-parameter.ts";
 import { loadIssueFinding } from "./lint-load-findings.ts";
 import { attributeLintIssue } from "./lint-source.ts";
 import { pruneRejectedKeys, rejectionViolation, violationsFromSchema } from "./lint-violations.ts";
 import { refusesOnlyLoadHelpers } from "./load-expression.ts";
 import { refusedValueError } from "./load-expression-refusal.ts";
+import { acceptsImport, containsContextPath, templateExpression } from "./load-expression-shape.ts";
 import type { SourceDocument } from "./provenance.ts";
+import { isOctalMode } from "./source-coordinates.ts";
 import {
   UNSUPPORTED_REMEDIATION,
   scanToolingForUnsupported,
@@ -126,6 +129,91 @@ const expressionFinding = (
   return { ...finding, rule: finding.rule ?? "landofile.validation", severity: "error" };
 };
 
+// Selection can skip a whole subtree. Check admission without executing helpers,
+// even when an unrelated schema error prevented the tree-wide scope check.
+const variantExpressions = (source: SourceDocument): ConfigLintViolation[] => {
+  if (!isPlainRecord(source.document) || !Array.isArray(source.document.variants)) return [];
+  const issues: ConfigLintViolation[] = [];
+  for (const { path, value } of authoredStrings(source.document.variants, ["variants"])) {
+    if (path[2] !== "config" || !containsExpressionOpener(value)) continue;
+    const decision = decideAuthoredValue(value, path, {
+      filePath: source.file,
+      loads: true,
+      document: source.document,
+    });
+    if (decision._tag !== "Refused") continue;
+    const { refusal, parsed } = decision;
+    if (refusal.reason === "expression" && parsed && refusal.causes.every(refusesOnlyLoadHelpers)) {
+      const expression = templateExpression(parsed.template);
+      if (expression && !containsContextPath(expression)) {
+        if (expression.kind === "Call" && expression.callee === "import" && !acceptsImport(path))
+          issues.push({
+            path,
+            rule: "landofile.load",
+            severity: "error",
+            reason: "LandofileImportRefMisuseError",
+            message: "import() is not accepted here.",
+            suggestion: "Use load() for plain values or move import() under service security.ca.",
+          });
+        continue;
+      }
+    }
+    if (refusal.reason === "deferred-scope") {
+      issues.push({
+        path,
+        rule: "landofile.load",
+        reason: "NotImplementedError",
+        severity: "error",
+        message: refusal.message,
+        suggestion: refusal.suggestion,
+      });
+      continue;
+    }
+    const [issue] = refusedValueError({ sourcePath: source.file, layer: source.layer }, path, refusal).issues;
+    if (issue) {
+      const finding = loadIssueFinding(issue);
+      issues.push({ ...finding, rule: finding.rule ?? "landofile.validation", severity: "error" });
+    }
+  }
+  return issues;
+};
+
+const AMBIGUOUS_DECIMAL_MODES: ReadonlySet<number> = new Set([
+  400, 440, 444, 500, 550, 555, 600, 640, 644, 660, 664, 700, 750, 755, 770, 775, 777,
+]);
+
+const decimalModeWarnings = (source: SourceDocument): ConfigLintViolation[] => {
+  const variants = valueAtPath(source.document, ["variants"]);
+  const matches = [...analyzeComposeDispositions(source.document)];
+  if (Array.isArray(variants))
+    for (const index of variants.keys()) {
+      const prefix = ["variants", index, "config"];
+      for (const match of analyzeComposeDispositions(valueAtPath(source.document, prefix)))
+        matches.push({ ...match, path: [...prefix, ...match.path] });
+    }
+  return matches.flatMap(({ matrixPath, path }) => {
+    const tmpfs = matrixPath === "volumes.tmpfs.mode";
+    if (!tmpfs && matrixPath !== "configs.mode" && matrixPath !== "secrets.mode") return [];
+    const value = valueAtPath(source.document, path);
+    if (typeof value !== "number" || !AMBIGUOUS_DECIMAL_MODES.has(value)) return [];
+    if (isOctalMode(source, path, value)) return [];
+    const octal = source.form === "typescript" ? `0o${value}` : tmpfs ? `0${value}` : `"0${value}"`;
+    return [
+      attributeLintIssue(
+        {
+          path,
+          severity: "warning",
+          message: `Mode ${value} is octal 0${value.toString(8)}.`,
+          suggestion: `If you meant 0${value}, write \`${octal}\`.`,
+          source: { file: source.file, layer: source.layer, path },
+        },
+        "fragment",
+        [source],
+      ),
+    ];
+  });
+};
+
 export const fragmentIssues = (source: SourceDocument): readonly ConfigLintViolation[] => {
   const rejections = analyzeComposeRejections(source.document);
   const pruned = pruneRejectedKeys(source.document, rejections);
@@ -134,7 +222,9 @@ export const fragmentIssues = (source: SourceDocument): readonly ConfigLintViola
     errors: "all",
   });
   const unsupported = scanToolingForUnsupported(source.document);
+  const expressions = variantExpressions(source);
   const issues = [
+    ...expressions,
     ...rejections.map(rejectionViolation),
     ...(Result.isSuccess(decoded)
       ? []
@@ -142,6 +232,13 @@ export const fragmentIssues = (source: SourceDocument): readonly ConfigLintViola
           .filter(
             (issue) =>
               !unsupported.some(({ path }) => path.every((part, index) => part === issue.path[index])),
+          )
+          .filter(
+            (issue) =>
+              !expressions.some(
+                ({ path }) =>
+                  path.length === issue.path.length && path.every((part, i) => part === issue.path[i]),
+              ),
           )
           .flatMap((issue) => expressionFinding(issue, source) ?? [])),
     ...unsupported.map(refusalViolation),
@@ -155,5 +252,6 @@ export const fragmentIssues = (source: SourceDocument): readonly ConfigLintViola
       ),
     ),
     ...literalShellParameterWarnings(source, issues),
+    ...decimalModeWarnings(source),
   ];
 };

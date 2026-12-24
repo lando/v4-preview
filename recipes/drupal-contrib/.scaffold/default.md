@@ -20,8 +20,9 @@ Change the machine name with `--answer=project=my_module` so it matches
 the info file says so.
 
 The first `lando start` builds the Drupal site around your extension, which
-takes a few minutes while Composer downloads Drupal. `lando info` shows the app
-URL. The site lives in a named volume at `/app`, and your extension is mounted
+takes a few minutes while Composer downloads Drupal. `lando info` shows the app's
+HTTPS URL. HTTP requests redirect to HTTPS; set `scheme: both` on the route to
+serve plain HTTP too. The site lives in a named volume at `/app`, and your extension is mounted
 at `/app/web/modules/custom/<project>` (or `themes` / `profiles`). Drupal core
 and `vendor/` stay in that volume, so your repository holds only your extension.
 Host IDEs do not index those volume-only files from the checkout alone.
@@ -50,7 +51,9 @@ without restarting.
 ## Choose stack options
 
 Pass `--answer` for nginx plus FPM, another PHP, another database, or another
-Drupal version. PHP 8.6 is a valid `--answer=php=8.6`.
+Drupal version. PHP 8.6 is a valid `--answer=php=8.6`. After init, change an
+answer under `recipe.options` in `.lando.yml` and run `lando restart`. See
+[Change recipe options after init](https://lando.github.io/v4-preview/guides/recipes/recipe-options/).
 
 The Drupal version is a major such as `11` or `12`, or a major and minor such
 as `11.4` to stay on one minor release. In `.lando.yml`, quote the version,

@@ -2,6 +2,17 @@ import { expect, test } from "bun:test";
 import { parseExpressionEither } from "@lando/sdk/expressions";
 import { Result } from "effect";
 
+test("recommends default() for an unsupported ?? without echoing either operand", () => {
+  const parsed = parseExpressionEither('{{ env.DEBUG ?? "private-fallback" }}', {
+    filePath: "config.yml",
+  });
+  if (Result.isSuccess(parsed)) throw new Error("expected an unsupported operator");
+  expect(parsed.failure).toMatchObject({ _tag: "LandofileExpressionParseError", line: 1, column: 14 });
+  expect(parsed.failure.message).toContain("??");
+  expect(parsed.failure.remediation).toContain("default(value, fallback)");
+  expect(parsed.failure.remediation).not.toContain("private-fallback");
+});
+
 test.each(["${NAME", "${#NAME}", "${NAME:=value}"])(
   "shell parameter errors explain escaping: %s",
   (source) => {

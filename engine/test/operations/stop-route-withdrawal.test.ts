@@ -272,7 +272,10 @@ describe("destroy route withdrawal without an applied plan", () => {
       groups: [{ appId, providerId: ProviderId.make("lando"), services: [], volumes: [] }],
       inventory: [],
       snapshots: [],
+      workers: [],
+      otherProviderWorkers: [],
       leftoverRoots: [],
+      recordRoots: [],
       followUpOrphans: false,
       options: {},
     };
@@ -288,6 +291,11 @@ describe("destroy route withdrawal without an applied plan", () => {
     // Then the root-owned definition is withdrawn under a completed routes task, and the router
     // leaves the networks of apps that are gone
     expect(calls).toEqual([`remove:${appIdentityKey("owner", root)}`, "networks"]);
+    const workerTask = startChildTaskId(destroyTreeId(String(appId)), "host-proxy");
+    expect(
+      byTag(harness.events, "task.tree.start").flatMap(({ children }) => children.map(({ id }) => id)),
+    ).toContain(workerTask);
+    expect(byTag(harness.events, "task.complete").map(({ taskId }) => taskId)).toContain(workerTask);
     expect(byTag(harness.events, "task.complete").map((event) => event.taskId)).toContain(
       startChildTaskId(destroyTreeId(String(appId)), "routes"),
     );

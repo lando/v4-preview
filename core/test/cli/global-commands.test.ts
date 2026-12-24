@@ -555,7 +555,7 @@ const makeHarness = async (
     loadServiceType: () => Effect.succeed(fakeServiceType),
     loadServiceFeature: (id: string) =>
       id === fakeServiceType.testFeature.id
-        ? Effect.succeed(fakeServiceType.testFeature)
+        ? Effect.succeed({ definition: fakeServiceType.testFeature, pluginId: "test" })
         : Effect.die(`unexpected service feature ${id}`),
     loadAppFeature: () => Effect.die("not used"),
   });
@@ -3743,6 +3743,38 @@ describe("meta:global command effects", () => {
       expect(result.distLandofile).toBe(distPath(harness.dataRoot));
       expect(result.userLandofile).toBe(join(harness.dataRoot, "global", ".lando.yml"));
       expect(result.landofile.services).toHaveProperty("proxy");
+    });
+  });
+
+  test("global planning applies a selected variant over generated service settings", async () => {
+    await withHarness(async (harness) => {
+      await materializeDist(harness, {
+        proxy: { type: "lando", home: false, environment: { MODE: "generated" } },
+      });
+      await writeFile(
+        join(harness.dataRoot, "global", ".lando.yml"),
+        `variants:
+  - config:
+      services:
+        proxy:
+          environment:
+            MODE: selected
+  - when: false
+    config:
+      services:
+        proxy:
+          environment:
+            MODE: disabled
+`,
+      );
+      const loaded = await Effect.runPromise(
+        loadGlobalPlan({ purpose: "create" }).pipe(Effect.provide(harness.layer)),
+      );
+      if (!loaded.materialized) throw new Error("expected global plan");
+      expect(loaded.landofile.document.services?.[ServiceName.make("proxy")]?.environment).toEqual({
+        MODE: "selected",
+      });
+      expect(loaded.landofile.document).not.toHaveProperty("variants");
     });
   });
 

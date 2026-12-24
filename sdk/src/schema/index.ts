@@ -12,6 +12,7 @@ export {
 } from "../execution/contracts.ts";
 export { override, reset } from "../landofile/merge-directives.ts";
 export * from "./agent-forwarding.ts";
+export * from "./app-feature-selection.ts";
 export * from "./app-plan.ts";
 export * from "./app-results.ts";
 export * from "./applied-state.ts";
@@ -153,7 +154,12 @@ export {
   routeHostnameMatchSource,
   routeHostnameUrlProblem,
 } from "./hostname.ts";
-export { canonicalImageReference, isValidImageReference, sameImageReference } from "./image-reference.ts";
+export {
+  canonicalImageReference,
+  imageReferenceWithVersion,
+  isValidImageReference,
+  sameImageReference,
+} from "./image-reference.ts";
 export * from "./json-schema.ts";
 export { getEditorJsonSchema } from "./json-schema-editor.ts";
 export * from "./keymap.ts";

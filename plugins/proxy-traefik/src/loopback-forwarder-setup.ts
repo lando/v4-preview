@@ -16,11 +16,17 @@ import {
 } from "./loopback-forwarder-readiness.ts";
 import { removeForwarderScript } from "./loopback-forwarder-script.ts";
 import type { AcquisitionDecision, EngineVerdict } from "./port-acquisition.ts";
-import { pinDiffers, resolveTryLists } from "./port-acquisition-helpers.ts";
+import { fingerprintsEqual, pinDiffers, resolveTryLists } from "./port-acquisition-helpers.ts";
 import type { HelperNotice } from "./port-acquisition-notices.ts";
-import { readAcquisitionState, writeAcquisitionState } from "./port-acquisition-record.ts";
+import {
+  type AcquisitionState,
+  readAcquisitionState,
+  writeAcquisitionState,
+} from "./port-acquisition-record.ts";
+import { samePublishEngine } from "./port-engine-verdicts.ts";
 import { acquisitionStateFile } from "./proxy-paths.ts";
 import type { PublishEngine, TraefikProxyDependencies } from "./proxy-types.ts";
+import { ensureAdvertisedPorts } from "./try-router-publication.ts";
 
 const SETUP_NEEDED: HelperNotice = {
   kind: "helper",
@@ -61,6 +67,7 @@ type ForwarderSetup = {
   readonly dependencies: TraefikProxyDependencies;
   readonly host: ForwarderHost;
   readonly root: string;
+  readonly previous: AcquisitionState | undefined;
   readonly fallback?: AcquisitionDecision;
   readonly approval?: HostChangeApplier;
   readonly engine?: PublishEngine;
@@ -71,6 +78,7 @@ export const configureLoopbackForwarder = Effect.fn("LoopbackForwarder.configure
   dependencies,
   host,
   root,
+  previous,
   fallback,
   approval,
   engine,
@@ -142,8 +150,20 @@ export const configureLoopbackForwarder = Effect.fn("LoopbackForwarder.configure
         Effect.andThen(restoreAcquisition),
       );
       const serve = Effect.gen(function* () {
+        const recorded =
+          installed === undefined &&
+          previous?.mode === "socket-helper" &&
+          previous.bindHttpPort === hops.http &&
+          previous.bindHttpsPort === hops.https &&
+          previous.httpPort === FORWARDER_PORTS.http &&
+          previous.httpsPort === FORWARDER_PORTS.https &&
+          fingerprintsEqual(previous.fingerprint, lists.fingerprint) &&
+          samePublishEngine(previous.engine, engine)
+            ? previous
+            : undefined;
         if (installed === undefined) {
-          if ((yield* publishForwarderHops(publication, { installed: hops })) === undefined) return undefined;
+          if ((yield* publishForwarderHops(publication, { installed: hops, recorded })) === undefined)
+            return undefined;
         } else if (installed.http !== hops.http || installed.https !== hops.https) return undefined;
         for (const { agent, job } of snapshot.entries) {
           if (job === "absent") {
@@ -177,6 +197,8 @@ export const configureLoopbackForwarder = Effect.fn("LoopbackForwarder.configure
             : { appliedFingerprint: original.appliedFingerprint }),
           ...(engine === undefined ? {} : { engine }),
         });
+        const advertised = recorded ?? { httpPort: hops.http, httpsPort: hops.https };
+        yield* ensureAdvertisedPorts(dependencies, advertised, selection);
         return { ...selection, mode: "socket-helper" as const, notices: [] };
       }).pipe(
         Effect.catch(() => Effect.succeed(undefined)),
@@ -208,12 +230,8 @@ export const configureLoopbackForwarder = Effect.fn("LoopbackForwarder.configure
 
 export const reuseLoopbackForwarder = Effect.fnUntraced(function* (
   dependencies: TraefikProxyDependencies,
-  host: ForwarderHost,
-  root: string,
+  { host, root, state }: { host: ForwarderHost; root: string; state: AcquisitionState | undefined },
 ): Effect.fn.Return<AcquisitionDecision | undefined> {
-  const state = yield* readAcquisitionState(dependencies.fileSystem, dependencies.paths).pipe(
-    Effect.catch(() => Effect.succeed(undefined)),
-  );
   if (state?.mode !== "socket-helper") return undefined;
   if (dependencies.routerPin !== undefined && pinDiffers(state, dependencies.routerPin)) return undefined;
   return (yield* verifyLoopbackForwarder(dependencies, { host, root, state }))

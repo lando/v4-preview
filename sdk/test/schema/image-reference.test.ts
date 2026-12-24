@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ServiceConfig, isValidImageReference } from "@lando/sdk/schema";
+import { ServiceConfig, imageReferenceWithVersion, isValidImageReference } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 import {
   authoringVerdicts,
@@ -91,5 +91,29 @@ describe("OCI container image reference validation (#3665)", () => {
     const input = serviceWith({ image: "busybox:{{ env.BB_TAG }}" });
     expect(await authoringVerdicts(input)).toEqual(uniformAuthoring(true));
     expect(runtimeVerdicts(input)).toEqual({ decode: false, runtime: false });
+  });
+});
+
+describe("selecting another version of an image", () => {
+  test.each([
+    ["postgres:17", "16", "postgres:16"],
+    ["postgres:17-alpine", "16", "postgres:16-alpine"],
+    ["postgres:17.2-alpine3.20", "16", "postgres:16-alpine3.20"],
+    ["docker.io/library/mysql:8.4.3-oraclelinux9", "8.0", "docker.io/library/mysql:8.0-oraclelinux9"],
+    ["localhost:5000/team/mariadb:11.4-noble", "10.11.8", "localhost:5000/team/mariadb:10.11.8-noble"],
+    // The digest names the old version's bytes.
+    [`postgres:17-alpine@sha256:${"a".repeat(64)}`, "16", "postgres:16-alpine"],
+  ])("%s at %s is %s", (image, version, expected) => {
+    expect(imageReferenceWithVersion(image, version)).toBe(expected);
+  });
+
+  test.each([
+    "postgres",
+    "postgres:latest",
+    "postgres:alpine",
+    "localhost:5000/team/postgres",
+    `postgres@sha256:${"a".repeat(64)}`,
+  ])("%s names no version to replace", (image) => {
+    expect(imageReferenceWithVersion(image, "16")).toBeUndefined();
   });
 });

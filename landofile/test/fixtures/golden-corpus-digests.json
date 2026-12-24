@@ -70,7 +70,7 @@
     },
     {
       "fixture": "docs/guides/backdrop-workflow/fixtures/backdrop-dev",
-      "digest": "c3d9ed74d62b4e9319852da4f50e269fc62f4a42398154b340d9646ec9c9dc03"
+      "digest": "9853867cc9dd63b20ad39b943d1ea72fda739f36bfcc3fa7b66f3a5542e0ae52"
     },
     {
       "fixture": "docs/guides/build-steps/fixtures/artifact-inputs",
@@ -294,6 +294,13 @@
       "invalid": {
         "status": "invalid",
         "tag": "LandofileLoadError"
+      }
+    },
+    {
+      "fixture": "docs/guides/config-explain/fixtures/lando-3",
+      "invalid": {
+        "status": "invalid",
+        "tag": "Lando3LandofileDetected"
       }
     },
     {
@@ -643,6 +650,10 @@
       "digest": "5abda856ba577d0797d9a84a46a91a9882b78f8b08667615bd89c4ba37165aa0"
     },
     {
+      "fixture": "docs/guides/create-project/fixtures/add-to-project/shop",
+      "digest": "312e497eeb3776d8b18a2ce10e873d7aef1783258e7c7d946e28b4a395ec2c34"
+    },
+    {
       "fixture": "docs/guides/db-creds-apply/fixtures/mariadb",
       "digest": "07df80f3494bc7cfca784ee84f4359bb1cd1fa254915aa8bb99c37f6a16c2651"
     },
@@ -756,30 +767,6 @@
     {
       "fixture": "docs/guides/drupal-multisite/fixtures/drupal-multisite-demo",
       "digest": "adbe341526645ae5dd9452612ae4a3c4e7d4c3e879d7a9f9b512ce2d1a341d5f"
-    },
-    {
-      "fixture": "docs/guides/drupal-stack-overrides/fixtures/bind-mounted-config",
-      "digest": "dd76ef4b966a6a0537c10fe9b3d960ecda8a8c26c675af722fb94fcd99f960ba"
-    },
-    {
-      "fixture": "docs/guides/drupal-stack-overrides/fixtures/database-image-pin",
-      "digest": "10059d996e553cdce9b9016a502aa1712a9415b43794c31a97e7fef686121ad7"
-    },
-    {
-      "fixture": "docs/guides/drupal-stack-overrides/fixtures/drush-uri-webroot",
-      "digest": "e26480c531b6561919b088652ff0aed154a7200e360f5f0a259bd97501d214eb"
-    },
-    {
-      "fixture": "docs/guides/drupal-stack-overrides/fixtures/php-version-override",
-      "digest": "f31bcdbacd051e973fc9bfbad200f8570aef6052f397326993d48037ffe30fad"
-    },
-    {
-      "fixture": "docs/guides/drupal-stack-overrides/fixtures/two-database-services",
-      "digest": "da9a16684b8fb79ac379a0763a24603fb1f49819882359a9cc79867a8e3ff739"
-    },
-    {
-      "fixture": "docs/guides/drupal-testing/fixtures/drupal-demo",
-      "digest": "c32130cfdc8a6384cecefa3510694fe3570c5926b16e8c2541da778524c51d40"
     },
     {
       "fixture": "docs/guides/e2e-smoke-scenarios/fixtures/router-page",
@@ -990,7 +977,7 @@
     },
     {
       "fixture": "docs/guides/fastapi-workflow/fixtures/venv-and-env",
-      "digest": "e81e6976f9e0142ba115ca670ada691b09f7afe3806dc216c8d0bf5eac710019"
+      "digest": "e9bd42b5bb4bb1a17de31caa1073cc05cb93eb3e239acfce6a8a385c0bb14286"
     },
     {
       "fixture": "docs/guides/file-ownership/fixtures/process-user-sources",
@@ -1047,6 +1034,10 @@
     {
       "fixture": "docs/guides/fixtures/orphan-leftovers",
       "digest": "f6d5f16cf3e6b65f43e5cc0452cb61550a9e14aebd0d1ff644d23fe9cbe6cbf4"
+    },
+    {
+      "fixture": "docs/guides/flags-and-args/fixtures/destructive-task",
+      "digest": "1d63c16281c6e9fa13e17333ec30849dded04f098964d3728d06c57ae3a652db"
     },
     {
       "fixture": "docs/guides/flags-and-args/fixtures/env-here-document",
@@ -1166,7 +1157,7 @@
     },
     {
       "fixture": "docs/guides/includes-and-lockfile/fixtures/conditional-fragment",
-      "digest": "df55d2a36ecc86c27bba36a4e80ffff8e59eff68ea0ef961a52d228e531fe0ec"
+      "digest": "0e4fd2ab920189d61b8c4869df953ef43b6d3cd0fbddea01774393f7c9da6146"
     },
     {
       "fixture": "docs/guides/includes-and-lockfile/fixtures/includes-lockfile-demo",
@@ -1180,44 +1171,20 @@
       }
     },
     {
+      "fixture": "docs/guides/interactive-prompts/fixtures/confirm-demo",
+      "digest": "9d8cca607caccc033fc75d183d33b27859b1cf172126a96c0c9517900fac7cdf"
+    },
+    {
       "fixture": "docs/guides/jekyll-workflow/fixtures/serve-built-site",
-      "digest": "911741247851de10c9274cad2c85e1e42ecce45824a2e6a815990e166019fd9a"
+      "digest": "c66d221019705de4a457610aaf90fe0fbff3dbaa0e9b2b20484b89d7b332594a"
     },
     {
       "fixture": "docs/guides/keycloak/fixtures/keycloak-demo",
       "digest": "ca0413b1f195d42477428777418e34e7a144f187ae793cb3f9b294841698bb96"
     },
     {
-      "fixture": "docs/guides/lamp-stack-variants/fixtures/bind-mounted-config",
-      "digest": "8ed7ee5275061b62f363564cb83168f9266252d653d05817c26c63f50c28a7db"
-    },
-    {
-      "fixture": "docs/guides/lamp-stack-variants/fixtures/multiple-database-services",
-      "digest": "bfd0b048fff65c142c71df659d63cf6c07c01f4c1bca3962c4fa03fec91bdcf4"
-    },
-    {
-      "fixture": "docs/guides/lamp-stack-variants/fixtures/mysql-replacement",
-      "digest": "021ca614aff6df233c94ee9f495fc24caffcd0a7d44f692bac8b0d92408f35db"
-    },
-    {
-      "fixture": "docs/guides/lamp-stack-variants/fixtures/postgres-replacement",
-      "digest": "bbf9d35fa7e1ba9022df9ec2ab26ed0568d00eadf002fc86a6a8f3bdf42d3cc7"
-    },
-    {
-      "fixture": "docs/guides/lamp-stack-variants/fixtures/tooling-aliases",
-      "digest": "71034bdfa7292ffc301cad5d2872c33eb1dcc70fa7708d377e534a72baf9a69e"
-    },
-    {
       "fixture": "docs/guides/lando3-transition-options/fixtures/scoped-services",
       "digest": "1377a1cef0c66a2191c0294f6c3d77230d8cfaa80cef759146356f13a49e8188"
-    },
-    {
-      "fixture": "docs/guides/laravel-horizon/fixtures/laravel-horizon",
-      "digest": "1184bf52613434a229df8a0f59b00fe567a57ff3f6842287de6edb2bcf1e8d1c"
-    },
-    {
-      "fixture": "docs/guides/laravel-reverb/fixtures/laravel-reverb",
-      "digest": "8611bcb623efbc519d879bf21acf503969cb4089a446fffaffc942b932afb686"
     },
     {
       "fixture": "docs/guides/laravel-testing/fixtures/phpunit-shadow",
@@ -1225,7 +1192,7 @@
     },
     {
       "fixture": "docs/guides/laravel-vite/fixtures/laravel-vite",
-      "digest": "b335eb85a2b26066f28792074d720250bbc8834d80c0daafc85aafc76843278e"
+      "digest": "94aa9f4962e6bd41c33aed7fe66f863419aadb9bdaa99a8c9ee49d13730f428b"
     },
     {
       "fixture": "docs/guides/list-and-info/fixtures/scratch-info-web",
@@ -1520,7 +1487,7 @@
     },
     {
       "fixture": "docs/guides/node-theme-assets/fixtures/php-theme-drupal",
-      "digest": "6570dfd1e569f8837c5d5e6cc03f694a09e4dd7ddac2673eced055bdf04bbefe"
+      "digest": "0ba929b65dfa457f0aff0eec9b47524e9dacd5ce5a5fa0ffb0c638cdf986e7ea"
     },
     {
       "fixture": "docs/guides/node-theme-assets/fixtures/php-theme-infer",
@@ -1882,7 +1849,7 @@
     },
     {
       "fixture": "docs/guides/rails-solid-queue/fixtures/rails-jobs",
-      "digest": "931bc9b17804503d1d54c4196677d8ea94eddcd3b8218caa6fd565dd10342a76"
+      "digest": "96597106b91fb8fc11c68f7796cff372b3b3bcc39e251952bf312fae471694e1"
     },
     {
       "fixture": "docs/guides/rails-testing/fixtures/rails-database-shadow",
@@ -2229,7 +2196,7 @@
     },
     {
       "fixture": "docs/guides/symfony-messenger/fixtures/symfony-messenger",
-      "digest": "d33faa5dd055594d93d870442b765467c2fd425b9da5deab81a1be599ce458c3"
+      "digest": "89f840cda90b50c7df189fdb38b50f829f38366e97cd339120bb5b796d9bfb9a"
     },
     {
       "fixture": "docs/guides/task-events/fixtures/bracket-starts-target",
@@ -2258,6 +2225,22 @@
     {
       "fixture": "docs/guides/task-events/fixtures/unknown-event",
       "digest": "8dd96a06bff95824e44abcd9c59d92cc58d747be4d01f07d92c0682767bc20d7"
+    },
+    {
+      "fixture": "docs/guides/template-mailpit/fixtures/name-taken",
+      "digest": "7c15b5eb4edf0a3bdf020c4bfca48e072af3b22ee3a2f0964be1518e3cc1538d"
+    },
+    {
+      "fixture": "docs/guides/template-mailpit/fixtures/php-app",
+      "digest": "033123943fd08c8e8b2094be71d4621b9e108f5984b51e383707bcc8b0b513d4"
+    },
+    {
+      "fixture": "docs/guides/template-redis/fixtures/node-app",
+      "digest": "dec52dfdb83dd1f9984acc1e2510104c9c1cdc0dc91d7a2f3ebcfc352d1f624a"
+    },
+    {
+      "fixture": "docs/guides/template-redis/fixtures/two-services",
+      "digest": "fc08ab76cea8be4ac04ddca25f318adbd75a5d0cb3db3056fa0b7c0f53d8bb28"
     },
     {
       "fixture": "docs/guides/terminal-ui-polish/fixtures/task-tree-labels",
@@ -2408,11 +2391,11 @@
     },
     {
       "fixture": "docs/guides/wordpress-multisite/fixtures/wp-network",
-      "digest": "5ffe7568c5b20823c448f2894a13d38807d320d2077a96addf379a1af3677f9d"
+      "digest": "8d2acbd80598cf3d9285e26a3cb1622bbf6011c0b5c7b47f43bf5a171437d687"
     },
     {
       "fixture": "docs/guides/wordpress-vite/fixtures/wordpress-vite",
-      "digest": "db626b75031ee246c39295f5ccb9e79841bfd0f81a206a9f25cc0d2eccf9d2a8"
+      "digest": "0568b2fcfc3dc1d1750c04b1b63f4ccbddfd0afbfd0d0d0da7347297789328ab"
     },
     {
       "fixture": "docs/guides/xdebug-phpstorm/fixtures/xdebug-authored-task",
@@ -2453,6 +2436,10 @@
     {
       "fixture": "docs/guides/your-landofile/fixtures/anchor-edit",
       "digest": "24dc953b459b1ea0138d5340bb91552478ae642f46a25c1195b89f72bf8d765d"
+    },
+    {
+      "fixture": "docs/guides/your-landofile/fixtures/conditional-image",
+      "digest": "e331d6f34e837c8c27cf5d9c17b9f62ef7fe0676c2621d6f52ed0dc2bd2dd1dd"
     },
     {
       "fixture": "docs/guides/your-landofile/fixtures/config-set-dry-run",

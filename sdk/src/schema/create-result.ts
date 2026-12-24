@@ -1,6 +1,7 @@
 import { Schema } from "effect";
+import { SchemaNotCredentialAnnotationId } from "./environment-value.ts";
 import { PromptAnswer } from "./prompt.ts";
-import { TemplateQuestion, TemplateSource } from "./template-source.ts";
+import { TemplateQuestion, TemplateSource, TemplateTarget } from "./template-source.ts";
 
 export const TemplateConsentVia = Schema.Literals([
   "exempt",
@@ -12,7 +13,7 @@ export const TemplateConsentVia = Schema.Literals([
   "review",
 ]).annotate({
   description:
-    "How template approval was satisfied: exempt (bundled or local source), stored receipt, one-time --yes, exact --approve plan digest, saved --trust, one-time trust, or interactive review.",
+    "How template approval was satisfied: exempt (bundled or local source, or nothing to write), stored receipt, one-time --yes, exact --approve plan digest, saved --trust, one-time trust, or interactive review.",
 });
 export type TemplateConsentVia = typeof TemplateConsentVia.Type;
 
@@ -105,16 +106,17 @@ const DescribedTemplateQuestion = TemplateQuestion.mapFields(
       description: "Answer address, qualified by the step path for nested template questions.",
     }),
   }),
-  // The choices check applies unchanged to the projected fields.
+  // The choices and secret checks apply unchanged to the projected fields.
   { unsafePreserveChecks: true },
 ).annotate({ description: "A template question with its answer address and effective flag." });
 
 const describedFields = {
   status: Schema.Literal("described").annotate({ description: "The template was described, not planned." }),
   template: TemplateIdentity,
-  target: Schema.Literals(["new", "existing", "either"]).annotate({
+  target: TemplateTarget.annotate({
     description: "Whether the template creates a new project, extends an existing one, or both.",
   }),
+  addTo: TemplateSource.fields.addTo,
   extends: Schema.optionalKey(
     Schema.Struct({
       id: Schema.String.annotate({ description: "Parent template ID." }),
@@ -161,18 +163,50 @@ export const TemplateDescription = Schema.Union([
 ]).annotate({ description: "A template's questions, steps and approval, without a destination." });
 export type TemplateDescription = typeof TemplateDescription.Type;
 
-const TemplateFileEntry = Schema.Struct({
-  path: Schema.String.annotate({ description: "Destination-relative output path." }),
+const fileEntryFields = {
+  path: Schema.String.annotate({ description: "Project-relative output path." }),
   action: Schema.Literals(["copy", "render", "merge"]).annotate({
-    description: "Whether the file is copied, rendered, or merged into an earlier output.",
+    description: "Whether the file is copied, rendered, or merged into an existing or earlier output.",
   }),
-  digest: Schema.String.annotate({ description: "SHA-256 hex digest of the planned bytes." }),
-  byteLength: Schema.Number.annotate({ description: "Size of the planned bytes." }),
   mode: Schema.String.annotate({ description: "Effective file mode as four octal digits, such as 0644." }),
   replaced: Schema.Boolean.annotate({
     description: "Whether it replaced an earlier output of the same run.",
   }),
-}).annotate({ description: "One planned output file." });
+  existed: Schema.Boolean.annotate({
+    description: "Whether the file existed before the run and this plan adds to it.",
+  }),
+};
+
+const OrdinaryFileEntry = Schema.Struct({
+  ...fileEntryFields,
+  digest: Schema.String.annotate({ description: "SHA-256 hex digest of the planned bytes." }),
+  byteLength: Schema.Number.annotate({ description: "Size of the planned bytes." }),
+}).annotate({ description: "An output file and the identity of its bytes." });
+
+const SecretFileEntry = Schema.Struct({
+  ...fileEntryFields,
+  secret: Schema.Literal(true).annotate({
+    description: "The file can hold secret answers, so its digest, size and added lines are withheld.",
+    [SchemaNotCredentialAnnotationId]: true,
+  }),
+}).annotate({ description: "An owner-only output file that can hold secret answers." });
+
+const TemplateFileEntry = Schema.Union([OrdinaryFileEntry, SecretFileEntry]).annotate({
+  description: "One planned output file.",
+});
+
+const PlannedTemplateFileEntry = Schema.Union([
+  OrdinaryFileEntry.mapFields((fields) => ({
+    ...fields,
+    added: Schema.optionalKey(
+      Schema.Array(Schema.String).annotate({
+        description:
+          "Lines this plan adds, without the lines already around them. Present for a file that existed before the run, a Landofile fragment, and the root Landofile. A line extended in place lists only its new text.",
+      }),
+    ),
+  })).annotate({ description: "An output file, the identity of its bytes, and the text it adds." }),
+  SecretFileEntry,
+]).annotate({ description: "One planned output file, with the text it adds to the project." });
 
 const stepEntry = <const S extends readonly [string, ...string[]]>(statuses: S) =>
   Schema.Struct({
@@ -184,40 +218,66 @@ const stepEntry = <const S extends readonly [string, ...string[]]>(statuses: S) 
 const planFields = {
   template: TemplateIdentity,
   source: TemplateProvenance,
-  mode: Schema.Literal("new").annotate({ description: "The run creates a new project." }),
+  mode: Schema.Literals(["new", "add"]).annotate({
+    description: "Whether the run creates a new project or adds to an existing one.",
+  }),
+  project: Schema.String.annotate({
+    description:
+      "Canonical absolute project root path. Output paths in files and lando are relative to this directory.",
+  }),
   destination: Schema.String.annotate({ description: "Canonical absolute destination path." }),
   instance: Schema.String.annotate({ description: "Project instance name." }),
   answers: Schema.Record(Schema.String, PromptAnswer).annotate({
     description: "Answers by question address.",
   }),
-  files: Schema.Array(TemplateFileEntry).annotate({ description: "Output files in publication order." }),
+  files: Schema.Array(TemplateFileEntry).annotate({
+    description: "Files the run writes, in publication order. Empty when the project already has them all.",
+  }),
+  unchanged: Schema.Array(Schema.String).annotate({
+    description:
+      "Project-relative paths the template covers that already have its content, so the run does not write them. Always empty for a new project.",
+  }),
   messages: Schema.Array(Schema.String).annotate({ description: "Notes from message steps." }),
   lando: Schema.optionalKey(
     Schema.Struct({
-      app: Schema.String.annotate({ description: "App name written to the root Landofile." }),
-      root: Schema.String.annotate({ description: "Destination-relative root Landofile path." }),
+      app: Schema.optionalKey(
+        Schema.String.annotate({
+          description:
+            "App name of the project. Omitted when the existing root Landofile's name cannot be read without evaluating it.",
+        }),
+      ),
+      root: Schema.String.annotate({ description: "Project-relative root Landofile path." }),
       fragments: Schema.Array(
         Schema.Struct({
-          path: Schema.String.annotate({ description: "Destination-relative fragment path." }),
+          path: Schema.String.annotate({ description: "Project-relative fragment path." }),
           included: Schema.Boolean.annotate({
             description: "Whether the root Landofile includes the fragment.",
           }),
         }).annotate({ description: "One Landofile fragment." }),
       ).annotate({ description: "Landofile fragments. Empty for a recipe-only plan." }),
-    }).annotate({ description: "Landofile the run writes. Absent when it writes none." }),
+    }).annotate({
+      description:
+        "Landofile and fragments the template covers, written or already in place. Absent when it covers none.",
+    }),
   ),
 };
 
 export const TemplatePlanResult = Schema.Struct({
   status: Schema.Literal("planned").annotate({ description: "The run was planned; no files were written." }),
   ...planFields,
+  files: Schema.Array(PlannedTemplateFileEntry).annotate({
+    description:
+      "Files the run would write, in publication order. Empty when the project already has them all.",
+  }),
   steps: Schema.Array(stepEntry(["planned", "skipped"])).annotate({ description: "Steps in run order." }),
   approval: PlannedTemplateApproval,
 }).annotate({ description: "The files a template run would write." });
 export type TemplatePlanResult = typeof TemplatePlanResult.Type;
 
 const TemplateCreatedResult = Schema.Struct({
-  status: Schema.Literal("created").annotate({ description: "The run wrote its files." }),
+  status: Schema.Literal("created").annotate({
+    description: "The run finished and wrote its files, if any were missing.",
+  }),
   ...planFields,
   steps: Schema.Array(stepEntry(["completed", "skipped"])).annotate({ description: "Steps in run order." }),
   consent: TemplateConsentVia,

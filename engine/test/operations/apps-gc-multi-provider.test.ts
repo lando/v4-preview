@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import {
   AbsolutePath,
@@ -51,7 +52,10 @@ const at = (name: string, provider: ProviderId = dockerId): AppliedAppPlan => {
  */
 const fixture = (docker: "mixed" | "unavailable") => {
   const harness = makeHarness();
-  const paths = makeLandoPaths({ userDataRoot: harness.userDataRoot });
+  const paths = makeLandoPaths({
+    userDataRoot: harness.userDataRoot,
+    userCacheRoot: join(harness.userDataRoot, "cache"),
+  });
   const own = at("own");
   const shared = at("shared");
   const podmanOnly = at("podman-only", podmanId);

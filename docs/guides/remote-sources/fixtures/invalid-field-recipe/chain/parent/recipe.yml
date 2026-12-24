@@ -1,0 +1,24 @@
+id: parent
+title: Parent with two mistakes
+description: A condition on a scope recipes cannot read and a file that does not exist.
+version: 1.0.0
+options:
+  worker:
+    type:
+      kind: boolean
+    default: false
+config:
+  services:
+    web:
+      type: lando
+      image: busybox:1.37
+variants:
+  - when: "{{ env.CI }}"
+    config:
+      services:
+        worker:
+          type: lando
+          image: busybox:1.37
+files:
+  - src: absent.txt
+    dest: notice.txt

@@ -6,6 +6,7 @@ import type {
   RuntimeProviderRegistry,
   StateStore,
 } from "@lando/sdk/services";
+import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { type Context, Effect } from "effect";
 import { type DoctorOptions, doctor } from "./doctor";
 import { acceleratedStartsDoctor } from "./doctor-accelerated-starts";
@@ -36,7 +37,11 @@ import { appVersionConstraintsForReport } from "./doctor-version-constraint";
 import { webReportStorageDoctor } from "./doctor-web-report-storage";
 
 export type DoctorConfigServices = ConfigService | PathsService | StateStore | HostDnsResolver;
-export type DoctorRuntimeServices = DoctorConfigServices | RuntimeProviderRegistry | PluginRegistry;
+export type DoctorRuntimeServices =
+  | DoctorConfigServices
+  | RuntimeProviderRegistry
+  | PluginRegistry
+  | PrivateFileAccessService;
 
 export interface DoctorContexts {
   readonly config?: Context.Context<DoctorConfigServices>;

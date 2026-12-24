@@ -4,6 +4,7 @@ import { emitYamlDocument } from "@lando/sdk/yaml";
 import { Result, Schema } from "effect";
 import {
   compileLocalTemplateChild,
+  compileTemplateDeclarations,
   compileTemplateSource,
   manifestAt,
   parseTemplateSource,
@@ -52,6 +53,30 @@ test.each(["{{ answers. }}", "{{ answers.missing }}", "{{ values.missing }}", "{
     expect(error.issues.map(({ path }) => path)).toEqual([["merges", 0, "path"]]);
   },
 );
+
+test.each([
+  ["json", "set:\n      tasks:\n        - run: '{{ answers.missing }}'", ["set", "tasks", 0, "run"]],
+  ["yaml", "set:\n      '{{ nope }}': 1", ["set", "{{ nope }}"]],
+  ["env", "set:\n      TOKEN: 'a {{ instance'", ["set", "TOKEN"]],
+  ["text", "block: '{{ env.HOME }}'", ["block"]],
+])("rejects an invalid expression in what a %s merge adds", (format, adds, at) => {
+  const merge = `merges:\n  - path: settings\n    format: ${format}\n    ${adds}\n`;
+  const error = Result.getOrThrow(Result.flip(compileTemplateSource(`${base}\n${merge}`, true)));
+  expect(error.message).toContain("Merge 1 for settings");
+  expect(error.issues.map(({ path }) => path)).toEqual([["merges", 0, ...at]]);
+});
+
+test("accepts shell and CI text around merge expressions", () => {
+  const merge = `merges:
+  - path: settings
+    format: json
+    set:
+      "{{ instance }}": "echo \${HOME} $USER {{ instance }}"
+      ci: "\${{ secrets.TOKEN }}"
+      lone: "a }} b"
+`;
+  expect(Result.isSuccess(compileTemplateSource(`${base}\n${merge}`, true))).toBe(true);
+});
 
 test("a wrapped nested-template issue keeps its own path and names where it came from", () => {
   const child = Result.getOrThrow(
@@ -286,7 +311,7 @@ test.each([
   "\nsteps:\n  - id: module\n    template: drupal-module\n    when: '{{ answers.unknown }}'",
   "\nsteps:\n  - files: {}\n    message: Two kinds",
   "\nquestions:\n  - name: owner\n    type: text\n    message: Owner\n    default: '{{ env.HOME }}'",
-  "\nquestions:\n  - name: key\n    type: secret\n    message: Key",
+  "\nquestions:\n  - name: key\n    type: secret\n    message: Key\n    default: value",
   "\nquestions:\n  - name: checked\n    type: confirm\n    message: Check\n    validate:\n      typo: true",
   "\nmerges:\n  - path: data.json\n    format: json\n    set: {}",
 ])("fails closed on unsupported or malformed input %s", (suffix) => {
@@ -428,7 +453,7 @@ test("reports independent structural errors with their paths", () => {
   const manifest = `${base}
 questions:
   - name: q
-    type: secret
+    type: nope
     message: Question
 rules:
   - match: '*'
@@ -447,6 +472,31 @@ test("invalid template identity uses template diagnostics without echoing the id
   const failure = Result.getOrThrow(Result.flip(compileTemplateSource(manifest, false)));
   expect(failure.message).toContain("id: Template id must be lowercase kebab-case");
   expect(JSON.stringify(failure)).not.toContain("PRIVATE-MANIFEST-VALUE");
+});
+
+test("reports YAML syntax errors with line numbers and construct-specific fixes without echoing values", () => {
+  const flow = Result.getOrThrow(
+    Result.flip(
+      compileTemplateSource(
+        `${base}\nmerges:\n  - path: data.json\n    format: json\n    set: { a: secret-val }\n`,
+        false,
+      ),
+    ),
+  );
+  expect(flow._tag).toBe("TemplateManifestError");
+  expect(flow.message).toContain("line 8");
+  expect(flow.message.toLowerCase()).toContain("inline");
+  expect(flow.message.toLowerCase()).toContain("block");
+  expect(JSON.stringify(flow)).not.toContain("secret-val");
+
+  const dup = Result.getOrThrow(
+    Result.flip(compileTemplateSource(`${base}\ntitle: secret-duplicate\n`, false)),
+  );
+  expect(dup._tag).toBe("TemplateManifestError");
+  expect(dup.message).toContain('"title"');
+  expect(dup.message).toContain("line 5");
+  expect(dup.message).toContain("line 2");
+  expect(JSON.stringify(dup)).not.toContain("secret-duplicate");
 });
 
 const templateWithCheck = (assert: string) =>
@@ -517,4 +567,61 @@ test("accepts named answers, literal member access and pure helpers in checks", 
   expect(
     Result.isSuccess(templateWithCheck('{{ and(eq(answers["choices"][0], "one"), ge(answers.index, 0)) }}')),
   ).toBe(true);
+});
+
+const withSecret = (declarations: Record<string, unknown>, questions: readonly unknown[] = []) =>
+  parseTemplateSource(
+    emitYamlDocument({
+      id: "demo",
+      title: "Demo",
+      description: "Test secrets",
+      version: "1.2.3",
+      questions: [{ name: "key", type: "secret", message: "Key" }, ...questions],
+      ...declarations,
+    }),
+  );
+
+test.each([
+  ["value", { values: { copy: "{{ answers.key }}" } }],
+  ["check", { checks: [{ assert: '{{ eq(answers["key"], "") }}', message: "No." }] }],
+  ["file rule condition", { rules: [{ match: "*", secret: true, when: "{{ answers.key }}" }] }],
+  ["step condition", { steps: [{ files: {}, when: "{{ answers.key }}" }] }],
+  ["message", { steps: [{ message: "Use {{ answers.key }}" }] }],
+  ["merge path", { merges: [{ path: "{{ answers.key }}.json", format: "json", set: {} }] }],
+  ["mapped answer", { steps: [{ id: "a", template: "x", answers: { name: "{{ answers.key }}" } }] }],
+  ["recipe option", { lando: { recipe: "node", options: { name: "{{ answers.key }}" } } }],
+  ["fragment value", { lando: { fragment: { services: { web: { image: "{{ answers.key }}" } } } } }],
+  ["fragment key", { lando: { fragment: { services: { "{{ answers.key }}": {} } } } }],
+] as const)("refuses a secret answer in a %s", (_label, declarations) => {
+  const source = Result.getOrThrow(withSecret(declarations));
+  const failure = Result.getOrThrow(Result.flip(compileTemplateDeclarations(source, true)));
+  expect(failure._tag).toBe("TemplateManifestError");
+  expect(failure.message).toContain("Question key is secret");
+});
+
+test.each([
+  ["condition", { when: "{{ answers.key }}" }],
+  ["default", { default: "{{ answers.key }}" }],
+  ["choices expression", { type: "select", choicesFrom: "{{ answers.key }}" }],
+] as const)("refuses a secret answer in a later question's %s", (_label, fields) => {
+  const source = Result.getOrThrow(withSecret({}, [{ name: "next", type: "text", message: "N", ...fields }]));
+  const failure = Result.getOrThrow(Result.flip(compileTemplateDeclarations(source, true)));
+  expect(failure.message).toContain("Question key is secret");
+});
+
+test("a parent template cannot map an answer onto a nested secret question", () => {
+  const child = Result.getOrThrow(compileTemplateDeclarations(Result.getOrThrow(withSecret({})), true));
+  const step = { id: "module", template: "module" };
+  expect(Result.isSuccess(validateTemplateApplication(step, child))).toBe(true);
+  const refused = validateTemplateApplication({ ...step, answers: { key: "literal" } }, child);
+  expect(Result.getOrThrow(Result.flip(refused)).message).toContain("module.key is secret");
+});
+
+test("a child template keeps an inherited secret question out of its own expressions", () => {
+  const parent = Result.getOrThrow(compileTemplateDeclarations(Result.getOrThrow(withSecret({})), true));
+  const child = Result.getOrThrow(
+    parseTemplateSource(`${base}\nextends: ./parent\nvalues:\n  copy: '{{ answers.key }}'\n`, "local"),
+  );
+  const failure = Result.getOrThrow(Result.flip(compileLocalTemplateChild(child, parent, false)));
+  expect(failure.message).toContain("Question key is secret");
 });

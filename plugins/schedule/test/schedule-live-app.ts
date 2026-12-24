@@ -16,13 +16,26 @@ export interface LiveApp {
 export const withApp = async (cell: ProviderCell, label: string, body: (app: LiveApp) => Promise<void>) => {
   const root = await mkdtemp(join(tmpdir(), "lando-schedule-live-"));
   const name = `sched${crypto.randomUUID().replace(/-/gu, "").slice(0, 10)}`;
+  const destroy = async () => {
+    try {
+      expectSuccess(
+        await runCli(cell, root, ["destroy", "-y", "--volumes"], 180_000),
+        `lando destroy ${name}`,
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  };
   try {
     await chmod(root, 0o777);
     await body({ cell, root, name, at: `on ${cell.label} (${label})` });
-  } finally {
-    await runCli(cell, root, ["destroy", "-y", "--volumes"], 180_000);
-    await rm(root, { recursive: true, force: true });
+  } catch (error) {
+    await destroy().catch((cleanupError: unknown) => {
+      throw new AggregateError([error, cleanupError], `${name} failed, and its cleanup failed too`);
+    });
+    throw error;
   }
+  await destroy();
 };
 
 export const restartWith = async (app: LiveApp, landofileText: string, what: string) => {

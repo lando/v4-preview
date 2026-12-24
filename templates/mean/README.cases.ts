@@ -5,6 +5,14 @@ import type { ScenarioContext } from "@lando/core/testing";
 import { Effect } from "effect";
 import type { GuideCase } from "../../scripts/guides/guide-case.ts";
 
+const resolvedServices = (context: ScenarioContext) =>
+  context.runCli("lando app:config --format=json", { env: { LANDO_PROVIDER: "disabled" } }).pipe(
+    Effect.map(({ exitCode, stdout, stderr }) => {
+      expect(exitCode, stdout + stderr).toBe(0);
+      return JSON.parse(stdout).result.landofile.services;
+    }),
+  );
+
 const compareRecipe = (context: ScenarioContext, redis: boolean) =>
   Effect.gen(function* () {
     const appName = "mean-parity";
@@ -19,6 +27,7 @@ const compareRecipe = (context: ScenarioContext, redis: boolean) =>
 
     yield* Effect.promise(() => mkdir(parent));
     yield* run("init", existing, "--recipe", "mean", "--yes", ...answers);
+    const services = yield* resolvedServices(context);
     yield* run("create", "mean", candidate, "--yes", ...answers);
     yield* Effect.promise(async () => {
       const legacyLandofile = await readFile(join(existing, ".lando.yml"));
@@ -33,16 +42,14 @@ const compareRecipe = (context: ScenarioContext, redis: boolean) =>
         },
       });
       if (redis) {
-        expect(config).toMatchObject({
-          services: {
-            api: { depends_on: ["database", "cache"], environment: { REDIS_URL: "redis://cache:6379" } },
-            cache: { type: "redis" },
-          },
+        expect(services).toMatchObject({
+          api: { depends_on: ["database", "cache"], environment: { REDIS_URL: "redis://cache:6379" } },
+          cache: { type: "redis" },
         });
       } else {
-        expect(config).toMatchObject({ services: { api: { depends_on: ["database"] } } });
-        expect(config).not.toHaveProperty("services.cache");
-        expect(config).not.toHaveProperty("services.api.environment.REDIS_URL");
+        expect(services).toMatchObject({ api: { depends_on: ["database"] } });
+        expect(services).not.toHaveProperty("cache");
+        expect(services).not.toHaveProperty("api.environment.REDIS_URL");
       }
       expect((await readdir(candidate)).sort()).toEqual([
         ".lando.yml",
@@ -120,7 +127,10 @@ export const cases: readonly GuideCase[] = [
           source: { kind: "bundled" },
           started: false,
         });
-        expect(created.files).toEqual(preview.files);
+        // Only the preview lists the lines of the new Landofile.
+        expect(created.files).toEqual(
+          preview.files.map(({ added: _, ...file }: Record<string, unknown>) => file),
+        );
         yield* Effect.promise(async () => {
           expect((await readdir(starter)).sort()).toEqual([
             ".lando.yml",
@@ -163,8 +173,10 @@ createServer((_request, response) => response.end("Authored API")).listen(3000, 
           expect(Bun.YAML.parse(await readFile(join(authored, ".lando.yml"), "utf8"))).toMatchObject({
             name: "authored",
             recipe: { id: "mean", options: { node: "22", redis: true } },
-            services: { api: { command: [":node-install-run", "start"], depends_on: ["database", "cache"] } },
           });
+        });
+        expect(yield* resolvedServices(context)).toMatchObject({
+          api: { command: [":node-install-run", "start"], depends_on: ["database", "cache"] },
         });
       }),
   },

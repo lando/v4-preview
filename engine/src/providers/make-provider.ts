@@ -19,9 +19,10 @@ import {
   EventService,
   HostEnvironment,
   PathsService,
+  ProcessRunner,
 } from "@lando/sdk/services";
 import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { type Context, Effect, type Option } from "effect";
+import { type Context, Effect, Option } from "effect";
 import { resolveScopedHostEnv } from "../services/host-execution-context.ts";
 import {
   type HostProbeRunners,
@@ -32,6 +33,7 @@ import {
 import { withProviderErrorRedaction } from "./error-policy.ts";
 import { withOutputRegistration } from "./output-policy.ts";
 import { registerProviderOutput } from "./output-redaction.ts";
+import { forgetProvider, reuseProvider } from "./selection-cache.ts";
 
 interface ProviderRuntimeContext {
   readonly hostProbeRunners?: HostProbeRunners;
@@ -79,14 +81,26 @@ export const makeProviderFactory = (services: ProviderRuntimeContext) => {
                   .pipe(Effect.provideService(HostEnvironment, effectiveEnv)),
             });
       const { contribution, context } = descriptor;
-      const provider = contribution.make(context).pipe(
-        Effect.provideService(PathsService, paths),
-        Effect.provideService(Downloader, downloader),
-        Effect.provideService(ContainerHelperAssets, envContainerHelperAssets),
-        Effect.provideService(AppPlanSanitizer, appPlanSanitizer),
-        effectiveEnv === undefined
-          ? (effect) => effect
-          : Effect.provideService(HostEnvironment, effectiveEnv),
+      const provider = reuseProvider({
+        registry: services,
+        id: contribution.id,
+        captured: [
+          effectiveEnv,
+          Option.getOrUndefined(yield* Effect.serviceOption(ProcessRunner)),
+          Option.getOrUndefined(yield* Effect.serviceOption(RedactionService)),
+        ],
+        build: contribution
+          .make(context)
+          .pipe(
+            Effect.provideService(PathsService, paths),
+            Effect.provideService(Downloader, downloader),
+            Effect.provideService(ContainerHelperAssets, envContainerHelperAssets),
+            Effect.provideService(AppPlanSanitizer, appPlanSanitizer),
+            effectiveEnv === undefined
+              ? (effect) => effect
+              : Effect.provideService(HostEnvironment, effectiveEnv),
+          ),
+      }).pipe(
         Effect.map((runtime) =>
           withProviderErrorRedaction(
             {
@@ -172,6 +186,8 @@ export const makeProviderFactory = (services: ProviderRuntimeContext) => {
                   })
                   .pipe(Effect.provideService(StartFailureLogRedactor, logRedactorFor));
               }),
+              setup: (options) =>
+                runtime.setup(options).pipe(Effect.ensuring(forgetProvider(services, contribution.id))),
             },
             selectErrorRedactor,
           ),

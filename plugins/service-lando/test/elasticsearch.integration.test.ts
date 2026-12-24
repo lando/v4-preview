@@ -1,25 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 
+import { allocateFreePort, withLiveDataRoot } from "@lando/container-runtime/testing/live-data-root";
+import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
+import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { bringDown, bringUp, makePodmanApiClient } from "@lando/provider-lando";
-import {
-  AbsolutePath,
-  AppId,
-  CurrentExecutableAppPlan,
-  LandofileShape,
-  ProviderId,
-  ServiceName,
-} from "@lando/sdk/schema";
+import { AppId, CurrentExecutableAppPlan, LandofileShape, ProviderId, ServiceName } from "@lando/sdk/schema";
 import { makeExecutableAppPlanFixture } from "@lando/sdk/test";
 import { Clock, Effect, Schema } from "effect";
 import { elasticsearch8ServiceType } from "../src/services/elasticsearch.ts";
-import { composeServicePlan } from "./support/compose-harness.ts";
+import { composeServicePlan, serviceVolumeStores } from "./support/compose-harness.ts";
 
 const providerId = ProviderId.make("lando");
-const appId = AppId.make("esinttest");
 const ES_PORT = 31291;
 
 const metadata = {
@@ -53,16 +45,19 @@ describe("elasticsearch service type — live integration: cluster health endpoi
       const socketPath = resolveLiveProviderSocket()?.socketPath ?? "";
       expect(socketPath).toBeTruthy();
 
-      const appRootStr = await mkdtemp(join(tmpdir(), "lando-es-int-"));
-      try {
+      const api = makePodmanApiClient(socketPath);
+      await withLiveDataRoot({ api, prefix: "lando-es-int-" }, async (root) => {
+        const appRootStr = root.appRoot;
+        const slug = root.uniqueName("esinttest");
+        const hostPort = await allocateFreePort();
         const landofile = Schema.decodeUnknownSync(LandofileShape)({
-          name: "esinttest",
-          services: { search: { type: "elasticsearch", port: ES_PORT, ports: [`${ES_PORT}:${ES_PORT}`] } },
+          name: slug,
+          services: { search: { type: "elasticsearch", port: ES_PORT, ports: [`${hostPort}:${ES_PORT}`] } },
         });
         const service = landofile.services?.[ServiceName.make("search")];
         if (service === undefined) throw new Error("search service missing");
 
-        const appRoot = AbsolutePath.make(appRootStr);
+        const appRoot = root.appRoot;
         const search = await composeServicePlan({
           serviceType: elasticsearch8ServiceType,
           service,
@@ -72,38 +67,38 @@ describe("elasticsearch service type — live integration: cluster health endpoi
         });
         const plan = CurrentExecutableAppPlan.make(
           makeExecutableAppPlanFixture({
-            id: appId,
+            id: AppId.make(slug),
             name: "Elasticsearch Integration App",
-            slug: "esinttest",
+            slug,
             root: appRoot,
+            identity: root.identityFor(),
+            networking: root.networkingFor(slug, [search.name]),
             provider: providerId,
             services: { [search.name]: search },
+            stores: serviceVolumeStores(search),
             metadata: search.metadata,
             primaryService: undefined,
           }),
         );
 
-        const api = makePodmanApiClient(socketPath);
-        try {
-          const applied = await Effect.runPromise(bringUp(plan, { api }));
-          expect(applied.changed).toBe(true);
+        await Effect.runPromise(acquirePlanImages(plan, api));
+        const applied = await Effect.runPromise(bringUp(plan, { api }));
+        expect(applied.changed).toBe(true);
 
-          await waitForElasticsearch(ES_PORT, 120_000);
+        await waitForElasticsearch(hostPort, 120_000);
 
-          const healthResp = await fetch(`http://127.0.0.1:${ES_PORT}/_cluster/health`);
-          expect(healthResp.ok).toBe(true);
-          const healthBody = (await healthResp.json()) as Record<string, unknown>;
-          expect(["green", "yellow"] as ReadonlyArray<unknown>).toContain(healthBody.status);
+        const healthResp = await fetch(`http://127.0.0.1:${hostPort}/_cluster/health`);
+        expect(healthResp.ok).toBe(true);
+        const healthBody = (await healthResp.json()) as Record<string, unknown>;
+        expect(["green", "yellow"] as ReadonlyArray<unknown>).toContain(healthBody.status);
 
-          const indicesResp = await fetch(`http://127.0.0.1:${ES_PORT}/_cat/indices`);
-          expect(indicesResp.ok).toBe(true);
-          expect(await indicesResp.text()).toBeString();
-        } finally {
-          await Effect.runPromise(Effect.result(bringDown(plan, { api })));
-        }
-      } finally {
-        await rm(appRootStr, { recursive: true, force: true });
-      }
+        const indicesResp = await fetch(`http://127.0.0.1:${hostPort}/_cat/indices`);
+        expect(indicesResp.ok).toBe(true);
+        expect(await indicesResp.text()).toBeString();
+        await Effect.runPromise(
+          bringDown(plan, { api, volumes: true }).pipe(Effect.provide(makeTestStateStore().layer)),
+        );
+      });
     },
     240_000,
   );

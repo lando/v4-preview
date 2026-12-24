@@ -418,4 +418,29 @@ describe("persistVerifiedStream writes", () => {
       }
     });
   });
+
+  test.skipIf(process.platform === "win32")(
+    "creates the destination and its directories without shared write",
+    async () => {
+      const root = await fs.mkdtemp(join(tmpdir(), "lando-verified-modes-"));
+      const umask = process.umask(0o002);
+      try {
+        const target = join(root, "cache", "downloads", "artifact.bin");
+        await Effect.runPromise(
+          Effect.scoped(
+            persistVerifiedStream({ body: Stream.fromIterable([bytes("payload")]), destinationPath: target }),
+          ),
+        );
+        const modes = await Promise.all(
+          [join(root, "cache"), join(root, "cache", "downloads"), target].map(
+            async (path) => (await fs.stat(path)).mode & 0o777,
+          ),
+        );
+        expect(modes).toEqual([0o755, 0o755, 0o644]);
+      } finally {
+        process.umask(umask);
+        await fs.rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 });

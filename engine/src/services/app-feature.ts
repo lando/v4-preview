@@ -1,6 +1,7 @@
 import {
   type AppFeatureMutatorRefusal,
   appFeatureMutatorRefusal,
+  appFeatureServiceView,
   makeAppFeatureMutationLedger,
 } from "@lando/sdk/app-features";
 import { AppFeatureCycleError, type AppFeatureError } from "@lando/sdk/errors";
@@ -77,6 +78,9 @@ export const applyPreparedAppFeatures = Effect.fn("AppPlanner.applyPreparedFeatu
   const cycle = detectCycle(activations);
   if (cycle !== undefined) return yield* Effect.fail(cycle);
   const ledger = makeAppFeatureMutationLedger();
+  const viewsByName = new Map(
+    input.services.map((draft) => [draft.serviceName, appFeatureServiceView(draft)] as const),
+  );
   const activatedFeatures: ActivatedAppFeature[] = [];
   const globalServices: string[] = [];
   const providerCapabilities: Array<keyof ProviderCapabilities> = [];
@@ -96,6 +100,7 @@ export const applyPreparedAppFeatures = Effect.fn("AppPlanner.applyPreparedFeatu
           writableNames: plan.writableServices,
           ledger,
           clones,
+          viewsByName,
         });
         firstRefusal = made.firstRefusal;
         return plan.feature.definition.apply(made.context);
@@ -139,12 +144,13 @@ export const applyPreparedAppFeatures = Effect.fn("AppPlanner.applyPreparedFeatu
 export const composeAppFeatures = Effect.fn("AppPlanner.composeFeatures")(function* (
   input: ComposeAppFeaturesInput,
 ) {
-  const result = yield* prepareAppFeatures(input);
+  const selectionInput = { ...input, services: input.services.map(appFeatureServiceView) };
+  const result = yield* prepareAppFeatures(selectionInput);
   const failure = result.errors[0];
   if (failure !== undefined) return yield* Effect.fail(failure.error);
   const activations = [];
   for (const activation of result.prepared.activations) {
-    const declared = yield* declarePreparedAppFeature(activation, input);
+    const declared = yield* declarePreparedAppFeature(activation, selectionInput);
     for (const service of input.services) {
       const contributions = declared.contributions[service.serviceName];
       if (contributions !== undefined) service.endpoints.push(...contributions);

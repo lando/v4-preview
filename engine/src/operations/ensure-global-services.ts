@@ -50,6 +50,7 @@ import {
 import { type GlobalResolution, readGlobalResolution } from "../global-app/resolution.ts";
 import { captureGlobalStartupAdmission } from "../global-app/startup-admission.ts";
 import { applyActivation } from "../lifecycle/activation-apply.ts";
+import { rejoinAppliedRouterAppNetworks } from "../lifecycle/router-networks.ts";
 import { prepareServiceCertificates } from "../lifecycle/service-certificates.ts";
 import { completeStartup } from "../lifecycle/startup-completion.ts";
 import { withBuildProvider } from "../services/build-orchestrator.ts";
@@ -331,6 +332,7 @@ export const ensureGlobalServicesRunning = Effect.fnUntraced(
         provider,
         plan: runtimePlan,
         credentialPlan: desiredFinalPlan,
+        alsoHandled: retained.removals.map(({ observation }) => observation.service),
         previousPlan: retained.recordedPlan,
         ...(retained.strictPlan === undefined ? {} : { volumeBaseline: retained.strictPlan }),
         certificates,
@@ -347,6 +349,12 @@ export const ensureGlobalServicesRunning = Effect.fnUntraced(
       }),
       [...retained.joinedIds, ...removalIds],
     );
+    yield* rejoinAppliedRouterAppNetworks({
+      provider,
+      plan: finalPlan,
+      appliedServices: selected.map((service) => service.name),
+      changes: applied.services,
+    });
 
     const ready = yield* completeStartup({
       policy: "ensure-global",

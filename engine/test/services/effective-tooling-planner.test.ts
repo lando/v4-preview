@@ -136,8 +136,10 @@ test("attaches effective tooling on fresh and cache-hit plans and keys service t
                   remediation: "Install or register the plugin, then retry.",
                 }),
               ),
-        loadServiceFeature: (id: string) =>
-          id === feature.id ? Effect.succeed(feature) : registry.loadServiceFeature(id),
+        loadServiceFeature: (id, requestedBy) =>
+          id === feature.id
+            ? Effect.succeed({ definition: feature, pluginId: "test" })
+            : registry.loadServiceFeature(id, requestedBy),
       }),
     ),
   ).pipe(Layer.provide(PluginRegistryLayer.layer));
@@ -265,8 +267,10 @@ const phpPlannerLayer = (serviceType: ServiceType, feature?: ServiceFeatureDefin
       PluginRegistry.of({
         ...registry,
         list: Effect.succeed([manifest]),
-        loadServiceFeature: (id) =>
-          id === feature?.id ? Effect.succeed(feature) : registry.loadServiceFeature(id),
+        loadServiceFeature: (id, requestedBy) =>
+          id === feature?.id
+            ? Effect.succeed({ definition: feature, pluginId: "test" })
+            : registry.loadServiceFeature(id, requestedBy),
         loadServiceType: (id: string) =>
           id === serviceType.id
             ? Effect.succeed(serviceType)

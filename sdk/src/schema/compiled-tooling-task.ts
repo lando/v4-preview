@@ -45,6 +45,7 @@ export const CompiledToolingTask = Schema.Struct({
   args: Schema.optionalKey(Schema.Record(Schema.String, ToolingArgShape)),
   arguments: Schema.optionalKey(Schema.Literal(false)),
   wrapper: Schema.optionalKey(Schema.Boolean),
+  destructive: Schema.optionalKey(Schema.Boolean),
   vars: Schema.optionalKey(Schema.Record(Schema.String, variable)),
   deprecated: Schema.optionalKey(DeprecationNotice),
 });

@@ -1,6 +1,7 @@
 import { projectEventStepRefusal } from "@lando/sdk/command-result";
 import {
   AppliedStateVersionError,
+  CommandConfirmationError,
   ConfigExpressionError,
   LandofileEventStepFailedError,
   LandofileExpressionParseError,
@@ -12,7 +13,7 @@ import {
   causeMessage,
 } from "@lando/sdk/errors";
 import { Predicate } from "effect";
-import { preserveInvocationRefusal } from "../tooling/event-errors.ts";
+import { markInvocationRefusal, preserveInvocationRefusal } from "../tooling/event-errors.ts";
 import {
   containerUnavailableAdvice,
   idleContainerState,
@@ -158,6 +159,17 @@ export const eventStepFailure = (
       omittedIssueCount: error.omittedIssueCount,
       cause: error.cause,
     });
+  if (error instanceof CommandConfirmationError)
+    // `ignoreError` covers a step that ran and failed, so it must not hide one nobody approved.
+    return markInvocationRefusal(
+      projectRefusal({
+        message: `${error.commandId} is destructive, and this step does not approve it.`,
+        remediation:
+          step.source === "host"
+            ? `Remove ${step.label} and run the command yourself; hostEvents steps cannot approve a destructive command.`
+            : `Add \`flags: { ${error.flag}: true }\` to ${step.label} if it should always run. The outer command's --yes does not reach event steps.`,
+      }),
+    );
   if (refusedBeforeStart(error))
     return projectRefusal({ message: error.message, remediation: error.remediation });
   const exitCode = processExitCode(error);

@@ -32,12 +32,7 @@ export class AppConfigMigrateError extends Schema.TaggedError<AppConfigMigrateEr
   "AppConfigMigrateError",
   {
     message: Schema.String,
-    reason: Schema.Literals([
-      "unknown-recipe",
-      "identity-mismatch",
-      "confirmation-required",
-      "encode-failed",
-    ]),
+    reason: Schema.Literals(["unknown-recipe", "identity-mismatch", "encode-failed"]),
     remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
   },
 ) {}
@@ -98,7 +93,9 @@ export const writeRecipeMigration = Effect.fnUntraced(function* ({
   expectedBefore,
   privateFileAccess,
 }: WriteRecipeMigrationRequest) {
-  const content = yield* Effect.fromResult(emitLandofileYamlEither(document)).pipe(
+  const content = yield* Effect.fromResult(
+    emitLandofileYamlEither(document, { compactLists: true, blockText: true }),
+  ).pipe(
     mapFailures(
       () =>
         new AppConfigMigrateError({

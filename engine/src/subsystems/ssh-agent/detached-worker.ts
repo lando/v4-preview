@@ -107,7 +107,7 @@ export const startDetachedAgentRelayWorker = Effect.fn("AgentRelay.startDetached
         claim,
         reuse: reuseAgentRelayWorker(options.app, options, input.configDigest),
         publish,
-        replace: replaceAgentRelayWorkerClaim(claim, options.app, options),
+        replace: replaceAgentRelayWorkerClaim(claim, options.app, options).pipe(Effect.asVoid),
         spawn: Effect.tryPromise({
           try: async () => {
             const argv = hostProxyWorkerArgv({ ...entry, appId: options.app.id }).map((arg) =>
@@ -116,6 +116,7 @@ export const startDetachedAgentRelayWorker = Effect.fn("AgentRelay.startDetached
             const spec = {
               redactor,
               argv,
+              app: options.app,
               logsDir: makeLandoPaths(options.paths).logsDir,
               env: hostProxyWorkerEnv(),
               privateFileAccess: options.privateFileAccess,
@@ -187,7 +188,13 @@ export const startDetachedAgentRelayWorker = Effect.fn("AgentRelay.startDetached
                 ),
               ),
             };
-            return { session, persist: publishAgentRelayWorkerRecord(claim, options, ready) };
+            return {
+              session,
+              persist: publishAgentRelayWorkerRecord(claim, options, {
+                ...ready,
+                providerId: options.plan.provider,
+              }),
+            };
           }).pipe(
             mapFailures((cause) =>
               cause instanceof SshAgentTransportError

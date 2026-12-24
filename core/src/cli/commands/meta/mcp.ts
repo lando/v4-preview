@@ -14,6 +14,7 @@
  */
 
 import { AppPlanCacheDrainBudget } from "@lando/engine/cache/service";
+import { withoutProviderSelectionScope } from "@lando/engine/providers/selection-cache";
 import { RuntimeShutdownSignal } from "@lando/engine/runtime/interrupt";
 import { MCP_DEFAULT_ALLOWLIST } from "@lando/mcp/generated-allowlist";
 import { McpRuntimeConfig, type McpRuntimeConfigShape, McpService } from "@lando/mcp/service";
@@ -46,6 +47,7 @@ import {
   type McpCommandRegistry,
   type ResolvedMcpOptions,
   knownIdsOf,
+  mcpAllowPolicyOf,
   mcpRegistryFromBuiltIns,
   validateMcpAllowlistIds,
 } from "./mcp-registry";
@@ -101,9 +103,8 @@ export const resolveMcpOptions = (
   ...(config?.maxConcurrent === undefined ? {} : { maxConcurrent: config.maxConcurrent }),
 });
 
-const toolingEnabled = Effect.fnUntraced(function* (flags: McpCommandFlags) {
-  const config = yield* Effect.flatMap(ConfigService, (service) => service.get("mcp"));
-  return resolveMcpOptions(flags, config).tooling;
+const configuredOptions = Effect.fnUntraced(function* (flags: McpCommandFlags) {
+  return resolveMcpOptions(flags, yield* Effect.flatMap(ConfigService, (service) => service.get("mcp")));
 });
 
 const resolveOptions = Effect.fnUntraced(function* (
@@ -114,8 +115,7 @@ const resolveOptions = Effect.fnUntraced(function* (
   McpToolInputError,
   ConfigService
 > {
-  const config = yield* Effect.flatMap(ConfigService, (service) => service.get("mcp"));
-  const options = resolveMcpOptions(flags, config);
+  const options = yield* configuredOptions(flags);
   const pending = yield* validateMcpAllowlistIds(options, knownIdsOf(registry));
   return { options, pending };
 });
@@ -217,9 +217,9 @@ export const dispatchMcpCommand = async (params: {
     const listEffect = Effect.gen(function* () {
       const catalog = yield* BuiltInCommandCatalog;
       const builtIns = mcpRegistryFromBuiltIns(yield* Effect.promise(() => catalog.loadAll()));
-      const tooling = yield* toolingEnabled(params.flags);
-      const session = yield* openMcpSession(params.sessionRuntime);
-      const registry = yield* sessionAppRegistry(builtIns, session, tooling);
+      const options = yield* configuredOptions(params.flags);
+      const session = yield* openMcpSession(params.sessionRuntime, mcpAllowPolicyOf(options));
+      const registry = yield* sessionAppRegistry(builtIns, session, options.tooling);
       return yield* mcpListResult(registry, params.flags);
     }).pipe(Effect.scoped, Effect.provideService(RuntimeShutdownSignal, params.signal));
     return runWithRendererHandling(listEffect, {
@@ -245,10 +245,10 @@ export const dispatchMcpCommand = async (params: {
       ? Effect.gen(function* () {
           const catalog = yield* BuiltInCommandCatalog;
           const builtIns = mcpRegistryFromBuiltIns(yield* Effect.promise(() => catalog.loadAll()));
-          const tooling = yield* toolingEnabled(params.flags);
-          const session = yield* openMcpSession(params.sessionRuntime);
+          const options = yield* configuredOptions(params.flags);
+          const session = yield* openMcpSession(params.sessionRuntime, mcpAllowPolicyOf(options));
           // A session app that cannot build still serves built-ins; its calls report the failure.
-          const sessionApp = yield* Effect.exit(sessionAppRegistry(builtIns, session, tooling));
+          const sessionApp = yield* Effect.exit(sessionAppRegistry(builtIns, session, options.tooling));
           const registry = Exit.isSuccess(sessionApp) ? sessionApp.value : builtIns;
           yield* serveMcp(registry, params.flags, session.apps);
         }).pipe(
@@ -256,6 +256,8 @@ export const dispatchMcpCommand = async (params: {
           Effect.provideService(RuntimeShutdownSignal, params.signal),
           // Leave clients time to reap the server after stdin EOF, even if a cache write stalls.
           Effect.provideService(AppPlanCacheDrainBudget, "2 seconds"),
+          // Resource reads and catalog refreshes share this fiber's context for the whole session.
+          withoutProviderSelectionScope,
         )
       : Effect.fail(startupError);
   const signal = params.signal;

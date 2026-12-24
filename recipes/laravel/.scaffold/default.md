@@ -1,7 +1,7 @@
 # Start a Laravel app
 
 Create a Laravel development stack with PHP, Composer, Node 22, MariaDB,
-PostgreSQL or SQLite, Redis, an optional queue worker, and an optional scheduler job.
+PostgreSQL, SQLite or MySQL, Redis, an optional queue worker, and an optional scheduler job.
 The recipe adds Artisan and npm tooling, but writes a Landofile rather than a Laravel
 application.
 
@@ -17,7 +17,7 @@ lando start
 lando info
 ```
 
-The named init creates `my-laravel-app/`. Change into it before app commands. `lando start` prints the app URL. `lando info` repeats it.
+The named init creates `my-laravel-app/`. Change into it before app commands. `lando start` prints the app's HTTPS URL. `lando info` repeats it. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too.
 
 The recipe writes a Landofile, not a Laravel application. Create the Laravel
 project in the app root with the bundled `create-project` tool. It stages
@@ -57,7 +57,7 @@ lando logs --service=worker
 
 ## Run the Laravel scheduler
 
-Laravel's task scheduler needs `php artisan schedule:run` once a minute. That's a timed job, not a worker. Choose it at init with the same `--answer` flag the other options use:
+Laravel's task scheduler needs `php artisan schedule:run` once a minute. That's a timed job, not a worker. In an existing app, set `recipe.options.scheduler` to `true` in `.lando.yml` and run `lando restart`. For a new app, pass the answer at init:
 
 ```sh
 lando init --recipe laravel --name=my-laravel-app --yes --answer=scheduler=true
@@ -81,15 +81,15 @@ See [Run scheduled jobs](https://lando.github.io/v4-preview/guides/services/sche
 
 ## Choose stack options
 
-`--yes` uses PHP 8.4, MariaDB 11.4, Composer 2, webroot `public`, no worker, and no scheduler. Pass `--answer` to change those. PHP 8.6 is a valid `--answer=php=8.6`.
+`--yes` uses PHP 8.4, MariaDB 11.4, Composer 2, webroot `public`, no worker, and no scheduler. Pass `--answer` to change those. After init, change an answer under `recipe.options` in `.lando.yml` and run `lando restart`. See [Change recipe options after init](https://lando.github.io/v4-preview/guides/recipes/recipe-options/). PHP 8.6 is a valid `--answer=php=8.6`.
 
 | Option | Values | Default |
 | --- | --- | --- |
-| `database` | `mariadb:10.11`, `mariadb:11.4`, `mariadb:11.8`, `postgres:15` through `postgres:19`, `sqlite` | `mariadb:11.4` |
+| `database` | `mariadb:10.11`, `mariadb:11.4`, `mariadb:11.8`, `postgres:15` through `postgres:19`, `sqlite`, `mysql:8.0`, `mysql:8.4`, `mysql:9.7` | `mariadb:11.4` |
 
 Lando keeps a block in `.env` with `DB_CONNECTION` for the chosen database. Each start
 appends the block if `.env` has none, updates it in place if its values changed, and
-leaves the file untouched otherwise. MariaDB and PostgreSQL also get host, port, database, and user
+leaves the file untouched otherwise. MariaDB, PostgreSQL, and MySQL also get host, port, database, and user
 from the database service. The values live in `.env`, not in the container's environment,
 so `phpunit.xml` can still send tests to another database. Add your own line below the
 block to override one. The database password is the exception: Lando sets `DB_PASSWORD` in the

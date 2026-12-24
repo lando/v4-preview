@@ -29,9 +29,12 @@
     "./database-admin-seed": "./src/database-admin-seed.ts",
     "./database-admin-seed-policy": "./src/database-admin-seed-policy.ts",
     "./private-file-access": "./src/private-file-access.ts",
+    "./read-json": "./src/read-json.ts",
+    "./replaced-access": "./src/replaced-access.ts",
     "./service": "./src/service.ts",
     "./volume-initialization": "./src/volume-initialization.ts",
-    "./volume-lock": "./src/volume-lock.ts"
+    "./volume-lock": "./src/volume-lock.ts",
+    "./volume-publication": "./src/volume-publication.ts"
   },
   "files": ["./src", "./dist", "!./dist/**/*.tsbuildinfo"],
   "keywords": ["lando", "state-store"],

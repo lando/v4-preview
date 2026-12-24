@@ -10,6 +10,8 @@ import type { Effect, Schema } from "effect";
 
 import type { AppFeatureError } from "../errors/index.ts";
 import type {
+  AppFeatureActivation,
+  AppFeatureSelectors,
   CommandSpec,
   DatabaseConnection,
   EndpointDeclaration,
@@ -26,28 +28,7 @@ import type {
   ServiceMountIntent,
 } from "./features.ts";
 
-/**
- * Gates declarations and application against resolved service identities and
- * their complete declared feature sets. Application cannot change these facts.
- * A feature whose `activatedBy` does not match is a true no-op.
- */
-export interface AppFeatureActivation {
-  readonly services?: { readonly type?: string; readonly hasFeature?: string };
-}
-
-/**
- * Chooses resolved service drafts by immutable resolved facts shared by
- * declarations and application, never raw user config or the finalized
- * `AppPlan`. Used for both `selectors` (the services a feature may read) and
- * `mutates` (the subset of those it may write).
- */
-export interface AppFeatureSelectors {
-  readonly types?: ReadonlyArray<string>;
-  readonly framework?: ReadonlyArray<string>;
-  readonly hasFeature?: ReadonlyArray<string>;
-  readonly names?: ReadonlyArray<string>;
-  readonly fromConfig?: string;
-}
+export type { AppFeatureActivation, AppFeatureSelectors } from "../schema/app-feature-selection.ts";
 
 /**
  * Read-only identity of a single selected service draft. Carries the
@@ -137,9 +118,11 @@ export interface ClonedServiceRequest {
 
 /**
  * The app-scoped context handed to an app-feature's `apply`. `selected` is the
- * ordered, name-deduplicated set of service drafts the feature's selectors
- * matched; `forEachSelected` and `select(name)` apply intent mutators to those
- * drafts. The context exposes no provider id, capabilities, or realization
+ * ordered, name-deduplicated set of read-only service views the feature's
+ * selectors matched; `forEachMutable` loops the subset `apply` may write (the
+ * `mutates` set, or the whole selection when absent) in service order;
+ * `select(name)` looks up any selected service and refuses writes outside
+ * `mutates`. The context exposes no provider id, capabilities, or realization
  * decision — app-features emit provider-neutral intent only.
  */
 export interface AppFeatureContext {
@@ -148,7 +131,7 @@ export interface AppFeatureContext {
   readonly appRoot: string;
   readonly config: Readonly<Record<string, unknown>>;
   readonly selected: ReadonlyArray<AppFeatureServiceView>;
-  forEachSelected(mutate: (service: AppFeatureServiceMutators) => void): void;
+  forEachMutable(mutate: (service: AppFeatureServiceMutators) => void): void;
   select(name: string): AppFeatureServiceMutators | undefined;
   /**
    * Queue a companion service cloned from a resolved parent. Intended for

@@ -5,8 +5,11 @@ import type {
   PodmanApiClient,
 } from "@lando/container-runtime/engine-api";
 import { containerHelperTestOptions } from "@lando/container-runtime/testing/exec-supervision";
+import { allocateFreePort, withLiveDataRoot } from "@lando/container-runtime/testing/live-data-root";
+import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
+import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { bringDown, inspect, makePodmanApiClient } from "@lando/provider-lando";
 import {
   AbsolutePath,
@@ -218,10 +221,49 @@ describe("provider-lando inspect", () => {
       expect(socketPath).toBeTruthy();
       const api = makePodmanApiClient(socketPath ?? "");
 
-      const helper = await Effect.runPromise(containerHelperTestOptions(api));
-      await Effect.runPromise(bringUp(plan, { api, ...helper }));
-      try {
-        const snapshot = await Effect.runPromise(inspect(plan, { app: appId, service: node.name }, { api }));
+      await withLiveDataRoot({ api, prefix: "lando-inspect-live-" }, async (root) => {
+        const hostPort = await allocateFreePort();
+        const slug = root.uniqueName("inspectapp");
+        const liveAppId = AppId.make(slug);
+        const liveNode: ServicePlan = makeServicePlanFixture({
+          ...node,
+          mounts: [
+            {
+              type: "bind",
+              role: "app",
+              source: root.appRoot,
+              target: PortablePath.make("/app"),
+              readOnly: false,
+              excludes: [],
+              includes: [],
+              realization: "passthrough",
+            },
+          ],
+          endpoints: [
+            {
+              kind: "published",
+              port: 31082,
+              protocol: "http",
+              name: "http",
+              publication: { bindAddress: "127.0.0.1", hostPort },
+            },
+          ],
+        });
+        const livePlan: AppPlan = makeExecutableAppPlanFixture({
+          ...plan,
+          id: liveAppId,
+          slug,
+          root: root.appRoot,
+          identity: root.identityFor(),
+          networking: root.networkingFor(slug, [database.name, liveNode.name]),
+          services: { [database.name]: database, [liveNode.name]: liveNode },
+        });
+        const helper = await Effect.runPromise(containerHelperTestOptions(api));
+        await Effect.runPromise(acquirePlanImages(livePlan, api));
+        await Effect.runPromise(bringUp(livePlan, { api, ...helper }));
+        const snapshot = await Effect.runPromise(
+          inspect(livePlan, { app: liveAppId, service: liveNode.name }, { api }),
+        );
 
         expect(snapshot.status).toBe("running");
         expect(snapshot.publications).toEqual({
@@ -231,13 +273,14 @@ describe("provider-lando inspect", () => {
               port: 31082,
               transport: "tcp",
               bindAddress: "127.0.0.1",
-              hostPort: 31082,
+              hostPort,
             },
           ],
         });
-      } finally {
-        await Effect.runPromise(bringDown(plan, { api }));
-      }
+        await Effect.runPromise(
+          bringDown(livePlan, { api, volumes: true }).pipe(Effect.provide(makeTestStateStore().layer)),
+        );
+      });
     },
     60_000,
   );

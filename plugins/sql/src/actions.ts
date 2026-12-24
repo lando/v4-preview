@@ -46,8 +46,7 @@ import {
   mssqlRestoreCommand,
 } from "./mssql.ts";
 import type { SqlPlan, SqlPlanService } from "./views.ts";
-import { sqlPlanDataId } from "./views.ts";
-import { requireDatabaseMount } from "./volume-target.ts";
+import { requireDatabaseMount, volumeRefForMount } from "./volume-target.ts";
 
 export type SqlExec = (
   service: string,
@@ -69,7 +68,10 @@ export type SqlMover = {
   readonly restore: (
     handle: SnapshotHandle,
     store: VolumeRef,
-    opts?: SnapshotRestoreOptions,
+    opts?: SnapshotRestoreOptions & {
+      readonly beforeCommit?: Effect.Effect<void, unknown>;
+      readonly onCommit?: () => void;
+    },
   ) => Effect.Effect<void, unknown>;
   readonly listSnapshots: (filter: SnapshotFilter) => Effect.Effect<ReadonlyArray<SnapshotInfo>, unknown>;
   readonly resolveSnapshot: (
@@ -85,9 +87,7 @@ export const requireVolume = (
   service: SqlPlanService,
   _name: string,
 ): Effect.Effect<VolumeRef, VolumeNotFoundError> =>
-  requireDatabaseMount(service, plan.id).pipe(
-    Effect.map((mount) => ({ app: sqlPlanDataId(plan), store: mount.store })),
-  );
+  requireDatabaseMount(service, plan.id).pipe(Effect.map((mount) => volumeRefForMount(plan, mount.store)));
 
 export type ExportDestination =
   | { readonly _tag: "file"; readonly path: string }

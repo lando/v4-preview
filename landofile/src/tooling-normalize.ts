@@ -46,6 +46,8 @@ export interface NormalizedToolingTask {
   readonly disabled: boolean;
   readonly input: ToolingInputDeclaration;
   readonly wrapper: boolean;
+  /** Nothing runs the task without consent for that one invocation. */
+  readonly destructive: boolean;
   readonly steps: readonly NormalizedToolingStep[];
   readonly source?: { readonly path: string; readonly task: string };
 }
@@ -71,6 +73,7 @@ export const inspectToolingTask = (
     if (Object.keys(task.flags ?? {}).length > 0 || Object.keys(task.args ?? {}).length > 0)
       report(["wrapper"], "wrapper-inputs");
     if (task.arguments === false) report(["wrapper"], "wrapper-arguments");
+    if (task.destructive === true) report(["wrapper"], "wrapper-destructive");
   }
   const serviceRef = (
     value: string | undefined,
@@ -151,6 +154,7 @@ export const inspectToolingTask = (
     disabled: task.disabled ?? false,
     input: input.success,
     wrapper: task.wrapper ?? false,
+    destructive: task.destructive ?? false,
     steps,
     ...provenance,
   });

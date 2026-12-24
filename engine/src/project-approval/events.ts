@@ -1,18 +1,16 @@
-import { realpath } from "node:fs/promises";
-import { join } from "node:path";
-import { provenanceOf } from "@lando/landofile/provenance";
-import { mapFailures } from "@lando/sdk/command-result";
-import { HostApprovalRequiredError } from "@lando/sdk/errors";
-import { valueOriginAt } from "@lando/sdk/landofile";
-import type { EventStep, LoadScopedLandofile } from "@lando/sdk/schema";
-import { StateStore, type StateStoreShape } from "@lando/sdk/services";
+import type { HostApprovalRequiredError } from "@lando/sdk/errors";
+import type { EventStep } from "@lando/sdk/schema";
+import { StateStore } from "@lando/sdk/services";
 import { Context, Effect, Layer } from "effect";
-import {
-  type DecideProjectApproval,
-  confirmProjectHostApproval,
-  requireProjectApproval,
-} from "./authorize.ts";
-import { coveredContentDigest, makeHostApprovalStore } from "./store.ts";
+import { type DecideProjectApproval, missingProjectApproval } from "./authorize.ts";
+import { type HostCodeGrant, eventGrant, requireHostCodeGrants } from "./host-code.ts";
+import { reviewProjectScript } from "./scripts.ts";
+
+/** What a step reaches beyond its own command. Each part keeps its own approval. */
+export interface ReachedHostCode {
+  readonly grants: readonly HostCodeGrant[];
+  readonly scripts: readonly { readonly file: string; readonly relativePath: string }[];
+}
 
 interface ProjectEvent {
   readonly appRoot: string;
@@ -20,6 +18,7 @@ interface ProjectEvent {
   readonly event: string;
   readonly index: number;
   readonly step: EventStep;
+  readonly reached?: ReachedHostCode;
 }
 
 type ProjectEventApproval = (input: ProjectEvent) => Effect.Effect<void, HostApprovalRequiredError>;
@@ -29,76 +28,31 @@ export const requireProjectEvent = Context.Reference<ProjectEventApproval | unde
   { defaultValue: () => undefined },
 );
 
-const requireCoveredEvent = Effect.fnUntraced(function* (
-  stateStore: StateStoreShape,
-  input: ProjectEvent,
-  options: {
-    readonly explicit?: true;
-    readonly explicitRoot?: string;
-    readonly decide?: DecideProjectApproval;
-  },
-) {
-  const { appRoot, file, event, index, step } = input;
-  const items = [{ kind: "event-command", file, path: ["events", event, index] }] as const;
-  const failure = () =>
-    new HostApprovalRequiredError({
-      appRoot,
-      items,
-      message: "Lando could not verify project approval for a host event.",
-      remediation: "Review the event, then run `lando app:trust` or explicitly pass `--trust-project`.",
-    });
-  const root = Effect.tryPromise({ try: () => realpath(appRoot), catch: failure });
-  yield* Effect.gen(function* () {
-    const canonicalRoot = yield* root;
-    const store = yield* makeHostApprovalStore(stateStore);
-    yield* requireProjectApproval(
-      store,
-      {
-        canonicalRoot,
-        scope: `event:${event}:${index}`,
-        digest: coveredContentDigest("event-command", [event, index, step]),
-        items,
-        verifyUnchanged: Effect.flatMap(root, (observed) =>
-          observed === canonicalRoot ? Effect.void : Effect.fail(failure()),
-        ),
-      },
-      options.explicit === true || options.explicitRoot === canonicalRoot
-        ? () => Effect.succeed(true)
-        : (options.decide ?? confirmProjectHostApproval),
-    );
-  }).pipe(mapFailures((error) => (error._tag === "HostApprovalRequiredError" ? error : failure())));
-});
+export const missingEventApproval = (
+  { appRoot, file, event, index }: Omit<ProjectEvent, "step" | "reached">,
+  reached: ReachedHostCode = { grants: [], scripts: [] },
+) =>
+  missingProjectApproval(appRoot, [
+    { kind: "event-command", file, path: ["events", event, index] },
+    ...reached.grants.flatMap(({ items }) => items),
+    ...reached.scripts.map((script) => ({ kind: "script", file: script.file, path: [] })),
+  ]);
 
 export const projectEventApprovalLayer = (explicitRoot?: string, decide?: DecideProjectApproval) =>
   Layer.effect(
     requireProjectEvent,
-    Effect.gen(function* () {
-      const stateStore = yield* StateStore;
-      return (input) =>
-        requireCoveredEvent(stateStore, input, {
-          ...(explicitRoot === undefined ? {} : { explicitRoot }),
-          ...(decide === undefined ? {} : { decide }),
-        });
-    }),
+    Effect.map(
+      StateStore,
+      (stateStore): ProjectEventApproval =>
+        Effect.fnUntraced(function* ({ appRoot, file, event, index, step, reached }: ProjectEvent) {
+          const own = eventGrant({ event, index, step }, { file, path: ["events", event, index] });
+          const scripts = yield* Effect.forEach(reached?.scripts ?? [], (script) =>
+            reviewProjectScript(appRoot, script.file, script.relativePath),
+          );
+          yield* requireHostCodeGrants(stateStore, appRoot, [own, ...(reached?.grants ?? []), ...scripts], {
+            explicitRoot,
+            decide,
+          });
+        }),
+    ),
   );
-
-export const admitProjectEvents = Effect.fnUntraced(function* (landofile: LoadScopedLandofile) {
-  const { appRoot } = landofile.context;
-  const provenance = provenanceOf(landofile);
-  const file = provenance?.landofilePath ?? join(appRoot, ".lando.yml");
-  const store = yield* StateStore;
-  const files = new Set<string>();
-  for (const [event, steps] of Object.entries(landofile.document.events ?? {})) {
-    for (const [index, step] of steps.entries()) {
-      if (typeof step !== "object" || !("service" in step) || step.service !== ":host") continue;
-      const source = provenance && valueOriginAt(provenance.origins, ["events", event, index]).source;
-      yield* requireCoveredEvent(
-        store,
-        { appRoot, file: source?.file ?? file, event, index, step },
-        { explicit: true },
-      );
-      files.add(source?.file ?? file);
-    }
-  }
-  return [...files];
-});

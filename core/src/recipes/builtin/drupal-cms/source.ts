@@ -10,20 +10,6 @@ import {
 } from "../source-php.ts";
 import { DRUPAL_CMS_GIT_ARTIFACT, drupalCmsInstallCommand } from "./commands.ts";
 
-const scaffold = (testing: boolean) => ({
-  services: {
-    appserver: {
-      build: {
-        app: [
-          {
-            run: `lando-drupal-cms-scaffold "$LANDO_WEBROOT" --testing=${testing}`,
-          },
-        ],
-      },
-    },
-  },
-});
-
 export const source = {
   id: "drupal-cms",
   title: "Drupal CMS",
@@ -41,7 +27,7 @@ export const source = {
         environment: { LANDO_DRUPAL_CMS_DB_URL: drupalDatabaseUrl },
         build: {
           artifact: [DRUPAL_CMS_GIT_ARTIFACT],
-          ...scaffold(false).services.appserver.build,
+          app: [{ run: 'lando-drupal-cms-scaffold "$LANDO_WEBROOT" --testing={{ recipe.testing }}' }],
         },
       },
       database: { type: "{{ recipe.database }}" },
@@ -54,18 +40,15 @@ export const source = {
       "drupal-cms-install": {
         service: "appserver",
         dir: "/app",
-        description: "Install Drupal CMS 2 using the drupal_cms_starter recipe.",
+        description:
+          "Install Drupal CMS 2 with the drupal_cms_starter recipe, replacing any existing site database.",
+        destructive: true,
         arguments: false,
         cmd: drupalCmsInstallCommand,
       },
     },
   },
-  variants: [
-    ...drupalWebVariants,
-    drupalCronVariant,
-    ...drupalSiteTestingVariants,
-    { when: "{{ options.testing }}", config: scaffold(true) },
-  ],
+  variants: [...drupalWebVariants, drupalCronVariant, ...drupalSiteTestingVariants],
   messages: [
     {
       text: "Run 'lando start' to scaffold Drupal CMS, then install with 'lando drupal-cms-install'.",

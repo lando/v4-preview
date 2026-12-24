@@ -4,8 +4,9 @@ import type { TemplatePlanResult } from "@lando/sdk/schema";
 
 const planDigestPattern = /^v1:[a-f0-9]{64}$/u;
 
-type PlanDigestFile = Pick<
-  TemplatePlanResult["files"][number],
+/** A secret file entry has no digest, so a plan that holds one cannot be bound. */
+export type PlanDigestFile = Pick<
+  Extract<TemplatePlanResult["files"][number], { readonly digest: string }>,
   "path" | "action" | "mode" | "digest" | "byteLength"
 >;
 

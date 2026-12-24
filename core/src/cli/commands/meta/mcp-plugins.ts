@@ -3,9 +3,14 @@ import type {
   PluginContributionGraphShape,
 } from "@lando/engine/plugins/contribution-graph";
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
-import { assertMcpAllowlistSafe, isMcpDestructiveCommand, isMcpNeverAllowed } from "@lando/mcp/allowlist";
+import { assertMcpAllowlistSafe, isMcpNeverAllowed } from "@lando/mcp/allowlist";
 import type { McpGenerationCommand } from "@lando/mcp/apps";
-import { selectMcpOwners } from "@lando/mcp/catalog";
+import {
+  type McpAllowPolicy,
+  type McpCommandOwner,
+  isMcpEntryAuthorized,
+  selectMcpOwners,
+} from "@lando/mcp/catalog";
 import type { McpRunInput } from "@lando/mcp/dispatch";
 import type { McpCommandEntry, McpCommandSpec } from "@lando/mcp/registry";
 import { RedactionService } from "@lando/redaction/service";
@@ -16,10 +21,12 @@ import type { Redactor } from "@lando/sdk/secrets";
 import { DeprecationService } from "@lando/sdk/services";
 import { DateTime, Effect, Option, Schema } from "effect";
 import { CliInvocation } from "../../../runtime/invocation-context";
+import { destructivePolicyOf } from "../../destructive-policy";
 import { validateEventCommandInput } from "../../event-command-input";
 import { type ResolvedPluginCommandSpec, loadPluginSpec } from "../../event-command-target";
 import type { PluginCommandDiagnostic } from "../../plugin-command-diagnostic";
-import { requireConfirmation } from "../../require-confirmation";
+import { withPluginInvocationConsent } from "../../plugin-invocation-consent";
+import { boundedText } from "../../require-confirmation";
 import { UNIVERSAL_FORMAT_FLAG_NAMES } from "../../spec/format-capabilities";
 import { MCP_BUILT_IN_COMMAND_FACTS, type McpCommandRegistry } from "./mcp-registry";
 
@@ -63,22 +70,18 @@ const pluginSpec = (candidate: GraphCommandCandidate, spec: ResolvedPluginComman
     }),
     run: Effect.fn("Mcp.runPluginCommand")(function* (input: McpRunInput) {
       yield* recordDeprecatedCommand(candidate);
-      const destructive = isMcpDestructiveCommand(spec);
-      if (destructive) {
-        yield* requireConfirmation({
-          yes: input.flags.yes === true,
-          message: `${spec.summary} Run ${spec.id}?`,
-        });
-      }
-      // Accepted general confirmation answers the plugin's own `yes` prompt; protected-target
-      // typed confirmation stays the plugin's to collect.
       const pluginInput = {
         ...input,
-        ...(destructive && spec.flags?.yes !== undefined ? { flags: { ...input.flags, yes: true } } : {}),
         parsedArgv: input.parsedArgv ?? [],
         interaction: "non-interactive" as const,
       };
-      return yield* spec.run(pluginInput);
+      return yield* withPluginInvocationConsent(() => spec.run(pluginInput), {
+        command: spec,
+        flags: input.flags,
+        canAsk: true,
+        // Nothing can catch an unreviewed plugin that deletes before it asks.
+        askFirst: candidate.source !== "bundled",
+      });
     }),
     ...(completion === undefined
       ? {}
@@ -103,14 +106,7 @@ const isTaggedDiagnostic = Schema.is(
 /** A redacted, escaped, bounded diagnostic for a plugin failure or MCP policy refusal. */
 export const mcpPluginDiagnostic = (error: unknown, redactor: Redactor): PluginCommandDiagnostic => {
   const tagged = isTaggedDiagnostic(error);
-  const bounded = (text: string) => {
-    let result = "";
-    for (const character of escapeDiagnosticText(redactor.redactString(text))) {
-      if (Buffer.byteLength(result + character) > 1024) break;
-      result += character;
-    }
-    return result;
-  };
+  const bounded = (text: string) => boundedText(escapeDiagnosticText(redactor.redactString(text)), 1024);
   return {
     _tag: tagged ? error._tag : "PluginLoadError",
     message: bounded(tagged ? error.message : String(error)),
@@ -124,9 +120,42 @@ export interface McpPluginProjection {
   readonly diagnostics: ReadonlyArray<PluginCommandDiagnostic>;
 }
 
-/** Project one selected owner: its MCP entry, or that owner's own load failure. */
-const projectCandidate = Effect.fnUntraced(function* (candidate: GraphCommandCandidate, redactor: Redactor) {
-  const diagnostics: PluginCommandDiagnostic[] = [];
+/** A selected owner as its manifest describes it, before its module loads. */
+const describedOwner = (
+  candidate: GraphCommandCandidate,
+): Extract<McpCommandOwner, { readonly kind: "command" }> => {
+  const { destructive: declared, ...descriptor } = candidate.descriptor;
+  const destructive = destructivePolicyOf(declared);
+  return {
+    kind: "command",
+    spec: { ...descriptor, ...(destructive === undefined ? {} : { destructive }) },
+    plugin: {
+      name: candidate.pluginName,
+      source: candidate.source === "bundled" ? "bundled" : "external",
+      provenance: candidate.source,
+    },
+  };
+};
+
+/**
+ * Project one selected owner: its MCP entry, or that owner's own load failure. An owner the policy
+ * cannot authorize never loads, so its module code never runs in the session.
+ */
+const projectCandidate = Effect.fnUntraced(function* (
+  candidate: GraphCommandCandidate,
+  redactor: Redactor,
+  policy: McpAllowPolicy,
+) {
+  const owner = describedOwner(candidate);
+  const conflict = yield* Effect.result(
+    Effect.try({ try: () => assertMcpAllowlistSafe(owner.spec), catch: (error) => error }),
+  );
+  const diagnostics: PluginCommandDiagnostic[] =
+    conflict._tag === "Failure" ? [mcpPluginDiagnostic(conflict.failure, redactor)] : [];
+  if (!isMcpEntryAuthorized(policy, owner)) {
+    const command: McpGenerationCommand = { _tag: "Unauthorized", owner, diagnostics };
+    return { command, diagnostics };
+  }
   const loaded = yield* Effect.result(
     loadPluginSpec(candidate.id, candidate.pluginName, candidate.load, candidate.descriptor),
   );
@@ -137,35 +166,18 @@ const projectCandidate = Effect.fnUntraced(function* (candidate: GraphCommandCan
       _tag: "Failed",
       commandId: candidate.id,
       error: loaded.failure,
-      owner: {
-        kind: "command",
-        spec: candidate.descriptor,
-        plugin: {
-          name: candidate.pluginName,
-          source: candidate.source === "bundled" ? "bundled" : "external",
-          provenance: candidate.source,
-        },
-      },
+      owner,
       diagnostic,
     };
     return { command, diagnostics };
   }
-  const spec = pluginSpec(candidate, loaded.success);
-  const policy = yield* Effect.result(
-    Effect.try({ try: () => assertMcpAllowlistSafe(spec), catch: (error) => error }),
-  );
-  if (policy._tag === "Failure") diagnostics.push(mcpPluginDiagnostic(policy.failure, redactor));
   const command: McpGenerationCommand = {
     _tag: "Eligible",
     diagnostics,
     entry: {
       kind: "command",
-      spec,
-      plugin: {
-        name: candidate.pluginName,
-        source: candidate.source === "bundled" ? "bundled" : "external",
-        provenance: candidate.source,
-      },
+      spec: pluginSpec(candidate, loaded.success),
+      ...(owner.plugin === undefined ? {} : { plugin: owner.plugin }),
     },
   };
   return { command, diagnostics };
@@ -180,6 +192,7 @@ const projectCandidate = Effect.fnUntraced(function* (candidate: GraphCommandCan
 export const projectMcpPluginCommands = Effect.fn("Mcp.projectPluginCommands")(function* (
   graph: PluginContributionGraphShape,
   redactor: Redactor,
+  policy: McpAllowPolicy,
 ) {
   const diagnostics = (graph.diagnostics ?? []).map((diagnostic) =>
     mcpPluginDiagnostic(diagnostic, redactor),
@@ -211,7 +224,7 @@ export const projectMcpPluginCommands = Effect.fn("Mcp.projectPluginCommands")(f
       }
       continue;
     }
-    const projected = yield* projectCandidate(candidate, redactor);
+    const projected = yield* projectCandidate(candidate, redactor, policy);
     diagnostics.push(...projected.diagnostics);
     commands.set(candidate.id, projected.command);
   }
@@ -227,13 +240,14 @@ export const retryFailedMcpPluginCommands = Effect.fn("Mcp.retryFailedPluginComm
   graph: PluginContributionGraphShape,
   commands: ReadonlyMap<string, McpGenerationCommand>,
   redactor: Redactor,
+  policy: McpAllowPolicy,
 ) {
   let next: Map<string, McpGenerationCommand> | undefined;
   for (const command of commands.values()) {
     if (command._tag !== "Failed") continue;
     const candidate = graph.commands.find((owner) => owner.id === command.commandId);
     if (candidate === undefined) continue;
-    const projected = yield* projectCandidate(candidate, redactor);
+    const projected = yield* projectCandidate(candidate, redactor, policy);
     if (
       projected.command._tag === "Failed" &&
       JSON.stringify(projected.command.diagnostic) === JSON.stringify(command.diagnostic)
@@ -253,15 +267,16 @@ export const eligibleMcpEntries = (
     command._tag === "Eligible" ? [command.entry] : [],
   );
 
-/** Add the contribution graph in context (if any) to a built-in registry, for `--list` and tests. */
+/** Add the contribution graph in context (if any) to a built-in registry, for tests. */
 export const mcpRegistryWithPlugins = Effect.fn("Mcp.resolvePluginRegistry")(function* (
   registry: McpCommandRegistry,
+  policy: McpAllowPolicy,
 ) {
   const available = yield* Effect.serviceOption(PluginContributionGraph);
   if (Option.isNone(available)) return registry;
   const redaction = yield* RedactionService;
   const redactor = yield* redaction.forProfile("secrets", { sourceEnv: (yield* CliInvocation).env });
-  const projection = yield* projectMcpPluginCommands(available.value, redactor);
+  const projection = yield* projectMcpPluginCommands(available.value, redactor, policy);
   return {
     ...registry,
     commandEntries: [...registry.commandEntries, ...eligibleMcpEntries(projection)],

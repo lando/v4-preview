@@ -408,7 +408,7 @@ test.skipIf(prerequisite !== undefined && process.env.LANDO_GUIDE_E2E !== "1")(
       let purgeFailed = false;
       if (existsSync(roots.data)) {
         const poweroff = await spawnText(
-          [binary, "poweroff", "--format=json"],
+          [binary, "poweroff", "--yes", "--format=json"],
           scratch,
           cliEnv(roots),
           300_000,
