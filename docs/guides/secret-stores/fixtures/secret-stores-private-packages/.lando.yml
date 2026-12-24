@@ -1,0 +1,48 @@
+name: private-packages
+primary: node
+secrets:
+  npmrc:
+    content: |
+      @acme:registry=https://npm.example.com/
+      //npm.example.com/:_authToken=${secret:NPM_TOKEN}
+  uv_toml:
+    content: |
+      [[index]]
+      url = "https://ci:${secret:PYPI_TOKEN}@pypi.example.com/simple"
+      default = true
+  pip_conf:
+    content: |
+      [global]
+      index-url = https://ci:${secret:PYPI_TOKEN}@pypi.example.com/simple
+  composer_auth:
+    content: '{"http-basic": {"repo.example.com": {"username": "ci", "password": "${secret:COMPOSER_TOKEN}"}}}'
+services:
+  node:
+    type: "node:22"
+    environment:
+      NPM_CONFIG_USERCONFIG: /run/secrets/npmrc
+    secrets:
+      - npmrc
+  python:
+    type: "python:3.12"
+    environment:
+      UV_CONFIG_FILE: /run/secrets/uv_toml
+      PIP_CONFIG_FILE: /run/secrets/pip_conf
+    secrets:
+      - uv_toml
+      - pip_conf
+  appserver:
+    type: "php:8.3"
+    secrets:
+      - composer_auth
+    build:
+      app:
+        - 'COMPOSER_AUTH="$(cat /run/secrets/composer_auth)" composer install --no-interaction --no-progress'
+tooling:
+  composer:
+    service: appserver
+    cmd:
+      - sh
+      - -c
+      - COMPOSER_AUTH="$(cat /run/secrets/composer_auth)" composer "$@"
+      - composer
