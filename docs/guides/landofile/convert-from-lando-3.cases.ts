@@ -431,4 +431,26 @@ name: orchard
         });
       }),
   },
+  {
+    id: "convert-comments-example",
+    reason: "The page shows a file before and after conversion. Readers compare theirs with it line by line.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const page = yield* Effect.promise(() =>
+          Bun.file(join(import.meta.dir, "convert-from-lando-3.mdx")).text(),
+        );
+        const [before, after] = [
+          ...page.matchAll(/^```yaml.*\n# .*\n(# The orchard shop\n[^`]*)^```$/gmu),
+        ].map(([, example]) => example);
+        if (before === undefined || after === undefined) throw new Error("The page lost its example.");
+        const file = join(context.testDir, ".lando.yml");
+        yield* Effect.promise(() => Bun.write(file, before));
+        const written = yield* context.runCli(`${preview} --write`);
+        expect(written.exitCode, written.stderr).toBe(0);
+        const content = yield* Effect.promise(() => Bun.file(file).text());
+        expect(content.slice(content.indexOf("\n") + 1)).toBe(after);
+      }),
+  },
 ];
