@@ -10,6 +10,7 @@
  */
 import { Predicate } from "effect";
 import { VARIANT_EXCLUDED_FIELDS, landofilePolicyPath } from "../landofile/variant-path.ts";
+import { yamlScalarText } from "../yaml/scalar.ts";
 
 /**
  * Path patterns ending in the removed key. `*` matches one segment (service name,
@@ -21,8 +22,10 @@ const RENAMED_LANDOFILE_KEYS = [
     path: ["services", "*", "primary"],
     canonical: "primary",
     message: 'The service-level "primary" key moved to the top level of the Landofile.',
-    suggestion:
-      "Remove this key. To choose the primary service, set primary to its name at the top level of the Landofile.",
+    suggestion: ([, name]: readonly (string | number)[], value: unknown) =>
+      value === false
+        ? "Remove this key. Without a top-level primary, Lando uses the only service or falls back to web if present."
+        : `Remove this key and set primary: ${yamlScalarText(String(name))} at the top level of the Landofile.`,
   },
   { path: ["services", "*", "workingDirectory"], canonical: "working_dir" },
   { path: ["services", "*", "envFile"], canonical: "env_file" },
@@ -94,7 +97,7 @@ const RENAMED_LANDOFILE_KEYS = [
   readonly canonical: string;
   readonly isRemovedForm?: (value: unknown) => boolean;
   readonly message?: string;
-  readonly suggestion?: string;
+  readonly suggestion?: string | ((path: readonly (string | number)[], value: unknown) => string);
 }>;
 
 /**
@@ -185,7 +188,8 @@ export const applyRenamedConfigKey = <
     if (!matchesPath(path, entry.path)) continue;
     if ("isRemovedForm" in entry && !entry.isRemovedForm(authored)) continue;
     const removed = path.at(-1);
-    const suggestion = "suggestion" in entry ? entry.suggestion : `Rename ${removed} to ${entry.canonical}.`;
+    const advice = "suggestion" in entry ? entry.suggestion : `Rename ${removed} to ${entry.canonical}.`;
+    const suggestion = typeof advice === "function" ? advice(path, authored) : advice;
     const rootOnly = path !== segments && VARIANT_EXCLUDED_FIELDS.some((key) => key === entry.canonical);
     return {
       ...leaf,

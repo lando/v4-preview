@@ -37,6 +37,22 @@ const isKey = (schema: "GlobalConfig" | "LandofileShape", dotted: string): boole
   Result.isSuccess(describeJsonSchemaPath(getJsonSchema(schema), keyPath(dotted)));
 
 test.each([
+  { value: true, advice: "set primary: app at the top level" },
+  { value: false, advice: "falls back to web" },
+])("a service-level primary: $value says what to do about that value", ({ value, advice }) => {
+  const input = { services: { app: { primary: value } } };
+  expect(issuesFor(LandofileShape, input)).toMatchObject([
+    { path: ["services", "app", "primary"], suggestion: expect.stringContaining(advice) },
+  ]);
+  expect(issuesFor(LandofileAuthoringFragment, { variants: [{ when: true, config: input }] })).toContainEqual(
+    expect.objectContaining({
+      path: ["variants", 0, "config", "services", "app", "primary"],
+      suggestion: expect.stringContaining(advice),
+    }),
+  );
+});
+
+test.each([
   ["env_file", "serviceDefaults.env_file"],
   ["agentEnv", "agentEnv.enabled"],
   ["commandAliases.disabled", "commandAliases.excludes"],
