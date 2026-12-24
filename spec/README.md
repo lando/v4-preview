@@ -215,6 +215,8 @@ If you are looking for a public surface or policy:
 | Command kinds and namespaces | 08 | §8.1 |
 | Top-level aliases, global and app `commandAliases`, collision errors, and `CommandAliasUnresolvedError` | 08 | §8.1.2 + §8.7 |
 | Tooling tasks that lose a spelling (`built-in-command-id`, `built-in-alias`, `built-in-command-name`, `reserved-token`, `namespace-head`, `plugin-command-id`, `custom-alias`), `LANDO_TOOLING_SHADOWED` | 07 + 08 | §7.8 + §8.1.2 + §8.2.1 + §8.11.1 |
+| Event-step and tooling targets a run would refuse (`unknown-service`, `unknown-task`, `unknown-command`, `disabled-task`, `refused-command`, `needs-yes`), `LANDO_EVENT_TARGET_INVALID` | 07 + 08 | §7.8 + §8.2.1 + §8.5.7 + §8.11.1 |
+| Same-app wildcard route ties (`wildcard-tie`), `LANDO_ROUTE_WILDCARD_TIE` | 06 + 07 + 08 | §6.6 + §7.8 + §8.11.1 |
 | Built-in command registry | 08 | §8.2 |
 | App config, global config, shell, Bun, open, and MCP commands | 08 | §8.2.1 + §8.2.6 |
 | `LandoCommandSpec`, `ExecutableCommandFlagSpec.sensitive`/`ExecutableCommandArgSpec.sensitive`, command input, and command errors | 08 | §8.3 |
