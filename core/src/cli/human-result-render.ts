@@ -24,10 +24,10 @@ const ESC = "\u001b";
 
 const resolveRedactionScope = Effect.fnUntraced(function* (input: {
   readonly redaction?: RedactionService["Service"] | undefined;
-  readonly sourceEnv: Readonly<Record<string, string | undefined>>;
+  readonly hostEnv: Readonly<Record<string, string | undefined>>;
   readonly redactionTokens: ReadonlyArray<string>;
 }) {
-  const scoped = { sourceEnv: input.sourceEnv, redactionTokens: input.redactionTokens };
+  const scoped = { hostEnv: input.hostEnv, redactionTokens: input.redactionTokens };
   const serviceOption = yield* Effect.serviceOption(RedactionService);
   const service = input.redaction ?? (serviceOption._tag === "Some" ? serviceOption.value : undefined);
   if (service !== undefined) {
@@ -52,14 +52,14 @@ export const renderBuiltInHumanResult = Effect.fnUntraced(function* <A>(input: {
   readonly resultSchema: Schema.Codec<unknown, unknown>;
   readonly render: ((value: A, ctx: RenderContext) => RenderedResult) | undefined;
   readonly renderContext: RenderContext;
-  readonly sourceEnv: Readonly<Record<string, string | undefined>>;
+  readonly hostEnv: Readonly<Record<string, string | undefined>>;
   readonly redactionTokens: ReadonlyArray<string>;
   readonly proxyDefaultDomain?: string | undefined;
   readonly onRedactor?: ((redactor: Redactor) => void) | undefined;
 }) {
   const scope = yield* resolveRedactionScope({
     redaction: input.redaction,
-    sourceEnv: input.sourceEnv,
+    hostEnv: input.hostEnv,
     redactionTokens: input.redactionTokens,
   });
   const { redactor } = scope;
@@ -131,13 +131,13 @@ export const renderPluginHumanResult = Effect.fnUntraced(function* <A, E, R>(inp
   readonly commandInput: ExecutableCommandInput;
   readonly value: A;
   readonly exitCode: number;
-  readonly sourceEnv: Readonly<Record<string, string | undefined>>;
+  readonly hostEnv: Readonly<Record<string, string | undefined>>;
   readonly redactionTokens: ReadonlyArray<string>;
 }) {
   if (input.spec.render === undefined) return;
   const renderer = yield* Renderer;
   const scope = yield* resolveRedactionScope({
-    sourceEnv: input.sourceEnv,
+    hostEnv: input.hostEnv,
     redactionTokens: input.redactionTokens,
   });
   const { redactor } = scope;

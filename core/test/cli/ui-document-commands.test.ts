@@ -1495,7 +1495,7 @@ describe("custom Renderer plugin UiDocument delivery", () => {
           isTTY: false,
           colorMode: "auto",
         },
-        sourceEnv: {},
+        hostEnv: {},
         redactionTokens: [secret],
       }),
     );
@@ -1546,7 +1546,7 @@ describe("custom Renderer plugin UiDocument delivery", () => {
               lines.join("\n"),
             ),
           renderContext: ctx,
-          sourceEnv: {},
+          hostEnv: {},
           redactionTokens: [],
         }),
       );
@@ -1628,7 +1628,7 @@ describe("custom Renderer plugin UiDocument delivery", () => {
           resultSchema: entry.spec.resultSchema as Schema.Codec<unknown, unknown>,
           render: (v, ctx) => entry.spec.render?.(v as never, entry.input, ctx),
           renderContext: ttyCtx(80),
-          sourceEnv: {},
+          hostEnv: {},
           redactionTokens: [
             ...(entry.spec.redactionTokens?.(entry.value as never) ?? []),
             ...entry.extraTokens,

@@ -209,7 +209,7 @@ const providerLayer = (engine: ReturnType<typeof makeEngine>) => {
         })),
       ),
     buildArtifact: (spec: Parameters<typeof buildContainerArtifact>[0]) =>
-      Effect.scoped(buildContainerArtifact(spec, { providerId, api: engine, sourceEnv: {} })),
+      Effect.scoped(buildContainerArtifact(spec, { providerId, api: engine, hostEnv: {} })),
   };
   return Layer.succeed(
     RuntimeProviderRegistry,

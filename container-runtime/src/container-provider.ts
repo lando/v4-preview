@@ -190,7 +190,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
   const apiOptions = api === undefined ? {} : { api };
   const logSourceBinding = makeProviderLogSourceBinding({
     ...(ctx.redactor === undefined ? {} : { redactor: ctx.redactor }),
-    sourceEnv: ctx.env,
+    hostEnv: ctx.env,
     providerId: ctx.providerId,
     logFileAccess: options.logFileAccess,
     helperTarget: options.capabilities.hostProxy?.containerTargets[0],
@@ -384,7 +384,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
               buildContainerArtifact(spec, {
                 providerId: ctx.providerId,
                 api,
-                sourceEnv: ctx.env,
+                hostEnv: ctx.env,
               }),
             ),
     ),

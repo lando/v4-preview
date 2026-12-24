@@ -1934,9 +1934,9 @@ describe("BuildOrchestratorLayer.layer", () => {
       RedactionService.of({
         ...makeRedactionService(),
         payloadValues: (options) =>
-          Effect.succeed(() => ({ substring: [options?.sourceEnv?.BUN_AUTH_TOKEN ?? ""], wholeToken: [] })),
+          Effect.succeed(() => ({ substring: [options?.hostEnv?.BUN_AUTH_TOKEN ?? ""], wholeToken: [] })),
         forProfile: (_profile, options) =>
-          Effect.succeed(createRedactor("secrets", { values: [options?.sourceEnv?.BUN_AUTH_TOKEN ?? ""] })),
+          Effect.succeed(createRedactor("secrets", { values: [options?.hostEnv?.BUN_AUTH_TOKEN ?? ""] })),
       } satisfies Context.Service.Shape<typeof RedactionService>),
     );
 

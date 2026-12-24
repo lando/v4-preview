@@ -83,8 +83,14 @@ export const bunSelfRun = Effect.fn("BunSelfRunner.run")(function* (inputOptions
     );
   let redactor =
     service._tag === "None"
-      ? createStandaloneRedactor("secrets", { sourceEnv: captured.env })
-      : yield* service.value.forProfile("secrets", { sourceEnv: captured.env });
+      ? createStandaloneRedactor("secrets", {
+          hostEnv: captured.env,
+          declaredEnv: captured.explicitEnv,
+        })
+      : yield* service.value.forProfile("secrets", {
+          hostEnv: captured.env,
+          declaredEnv: captured.explicitEnv,
+        });
   if (blocked !== undefined && blocked !== "" && blocked !== "0")
     return yield* Effect.fail(
       new BunSelfReentryError({
@@ -113,8 +119,15 @@ export const bunSelfRun = Effect.fn("BunSelfRunner.run")(function* (inputOptions
   if (service._tag === "Some") yield* service.value.registerValues(proxyValues);
   redactor =
     service._tag === "None"
-      ? createStandaloneRedactor("secrets", { sourceEnv: projected.env, authoritativeTokens: proxyValues })
-      : yield* service.value.forProfile("secrets", { sourceEnv: projected.env });
+      ? createStandaloneRedactor("secrets", {
+          hostEnv: projected.env,
+          declaredEnv: captured.explicitEnv,
+          authoritativeTokens: proxyValues,
+        })
+      : yield* service.value.forProfile("secrets", {
+          hostEnv: projected.env,
+          declaredEnv: captured.explicitEnv,
+        });
   const childArgv = [...projected.argv];
   const input: ProcessSpawnOptions = {
     cmd: execPath,

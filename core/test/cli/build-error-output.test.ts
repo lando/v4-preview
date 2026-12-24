@@ -57,7 +57,7 @@ test.each(["text", "json"] as const)("surfaces the failing build step in %s outp
     },
     {
       providerId,
-      sourceEnv: {},
+      hostEnv: {},
       api: {
         request: () =>
           Effect.succeed({

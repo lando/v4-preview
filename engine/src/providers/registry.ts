@@ -113,7 +113,7 @@ export const makeRuntimeProviderRegistry = (
         captured._tag === "Some" ? captured.value.env : undefined,
       );
       const redaction = yield* Effect.serviceOption(RedactionService);
-      const redactorOptions = { sourceEnv: { ...(capturedEnv ?? process.env) } };
+      const redactorOptions = { hostEnv: { ...(capturedEnv ?? process.env) } };
       const errorRedactor =
         redaction._tag === "Some"
           ? yield* redaction.value.forProfile("secrets", redactorOptions)

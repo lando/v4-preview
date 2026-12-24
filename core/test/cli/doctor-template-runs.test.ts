@@ -161,7 +161,7 @@ test("selected template-runs reports manual warnings with --fix and does not boo
 
 test("default doctor does not invoke the template inventory producer", async () => {
   const options = {};
-  const table = doctorSections({ options, sourceEnv: {}, budgetMs: 1000, redact: (value) => value });
+  const table = doctorSections({ options, hostEnv: {}, budgetMs: 1000, redact: (value) => value });
   const producer = table.find((section) => section.id === "template-runs");
   expect(producer?.requires).toBe("config");
   if (producer?.when === undefined) throw new Error("missing explicit template-runs condition");

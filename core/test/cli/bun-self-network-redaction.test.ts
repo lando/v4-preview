@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
-import { RedactionService, makeRedactionOwner } from "@lando/redaction/service";
+import { RedactionService, makeRedactionOwner, makeRedactionService } from "@lando/redaction/service";
 import { Effect } from "effect";
 import { bunSelfRun } from "../../src/cli/commands/bun-self-runner";
 import { withProcess } from "../_support/process-runner";
+import { withEnvVar } from "../_support/temp-cwd.ts";
 
 test.each([false, true])(
   "projected proxy credentials are masked before child observation with runtime service %s",
@@ -35,5 +36,27 @@ test.each([false, true])(
     } finally {
       owner.dispose();
     }
+  },
+);
+
+test.each([
+  { source: "host", registered: true, expected: "user root" },
+  { source: "host", registered: false, expected: "user root" },
+  { source: "caller", registered: true, expected: "user [redacted]" },
+  { source: "caller", registered: false, expected: "user [redacted]" },
+])(
+  "DB_PASSWORD=root from the $source environment prints $expected with runtime service $registered",
+  async ({ source, registered, expected }) => {
+    const effect = bunSelfRun({
+      argv: ["fixture"],
+      output: "quiet",
+      ...(source === "caller" ? { env: { DB_PASSWORD: "root" } } : {}),
+    }).pipe(withProcess(async () => ({ exitCode: 0, stdout: "user root" })));
+    const run = () =>
+      Effect.runPromise(
+        registered ? effect.pipe(Effect.provideService(RedactionService, makeRedactionService())) : effect,
+      );
+    const result = source === "host" ? await withEnvVar("DB_PASSWORD", "root", run) : await run();
+    expect(result).toMatchObject({ mode: "collected", stdout: expected });
   },
 );

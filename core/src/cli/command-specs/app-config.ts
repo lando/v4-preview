@@ -182,7 +182,7 @@ export const appConfigTranslateSpec: LandoCommandSpec<AppConfigTranslateResult> 
     const privateFileAccess = yield* PrivateFileAccessService;
     const renderer = yield* Renderer;
     const redaction = yield* RedactionService;
-    const sourceEnv = (yield* CliInvocation).env;
+    const hostEnv = (yield* CliInvocation).env;
     return yield* appConfigTranslate({
       write: flags.write === true,
       list: flags.list === true,
@@ -196,7 +196,7 @@ export const appConfigTranslateSpec: LandoCommandSpec<AppConfigTranslateResult> 
         : {
             onWriteBlocked: (diagnostics) =>
               redaction
-                .forProfile("secrets", { sourceEnv })
+                .forProfile("secrets", { hostEnv })
                 .pipe(
                   Effect.flatMap((redactor) =>
                     renderer.output.stderr(
