@@ -234,17 +234,8 @@ test("the port is noted once, however many files change the service", async () =
 const php = (settings: string) => service(`services: {web: {type: "php:8.3"${settings}}}`, "web");
 
 test("PHP keeps the settings Lando 3 shipped, under the memory limit the app sets", async () => {
-  expect(await php("")).toMatchObject({
-    ini: {
-      memory_limit: "1G",
-      max_execution_time: 90,
-      max_input_vars: 10_000,
-      output_buffering: 4096,
-      short_open_tag: false,
-      request_order: "GP",
-      error_reporting: "E_ALL & ~E_DEPRECATED",
-    },
-  });
+  // Lando 4 ships the others itself.
+  expect((await php("")).ini).toEqual({ memory_limit: "1G", error_reporting: "E_ALL & ~E_DEPRECATED" });
   expect(await php(", overrides: {environment: {PHP_MEMORY_LIMIT: 2G}}")).toMatchObject({
     ini: { memory_limit: "2G" },
   });

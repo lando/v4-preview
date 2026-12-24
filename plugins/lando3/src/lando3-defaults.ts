@@ -45,14 +45,9 @@ export const LANDO3_RECIPES: Readonly<Record<string, RecipeDefaults>> = {
   mean: { node: "18", database: "mongodb:7.0", tasks: ["yarn"] },
 };
 
-/** The php.ini settings an app can notice where Lando 4 or PHP itself defaults to something else. */
-export const LANDO3_PHP_INI: Readonly<Record<string, string | number | boolean>> = {
+/** The php.ini settings an app can notice where Lando 4 has another default. */
+export const LANDO3_PHP_INI = {
   memory_limit: "1G",
-  max_execution_time: 90,
-  max_input_vars: 10_000,
-  output_buffering: 4096,
-  short_open_tag: false,
-  request_order: "GP",
   error_reporting: "E_ALL & ~E_DEPRECATED",
 };
 
@@ -275,13 +270,13 @@ const withPhpSettings = (
     `Lando 3 put these under this app's own PHP settings file, and Lando 4 has other defaults: ${Object.entries(
       LANDO3_PHP_INI,
     )
-      .map(([key, value]) => `${key} = ${value === false ? "Off" : value}`)
+      .map(([key, value]) => `${key} = ${value}`)
       .join(", ")}.`,
     "Add the ones the app needs to that file.",
   );
   return {
     // A copy of Lando 3's own file reads this.
-    ...withEnvironment(patch, { PHP_MEMORY_LIMIT: String(LANDO3_PHP_INI.memory_limit) }),
+    ...withEnvironment(patch, { PHP_MEMORY_LIMIT: LANDO3_PHP_INI.memory_limit }),
     ...(replaces ? { ini: reset() } : {}),
   };
 };

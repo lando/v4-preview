@@ -112,7 +112,7 @@ Conversion also writes down these Lando 3 defaults, under anything your file set
 | Setting | What it keeps |
 | --- | --- |
 | `ports` on a recipe's `database` | Database apps on your computer can still connect |
-| `ini` on PHP services | Lando 3's PHP settings, such as `memory_limit: 1G` |
+| `ini` on PHP services | Lando 3's `memory_limit` of 1G, and no deprecation notices |
 | `allowOverride` on PHP and Apache services | Apache still reads your `.htaccess` files |
 | `MAIL_HOST` and `MAIL_PORT` on services that send to Mailpit | Apps that read them still find the inbox |
 | `PATH` on PHP and Node.js services | Commands your project installs, such as `phpunit` or `gulp`, still run by name |
@@ -120,7 +120,7 @@ Conversion also writes down these Lando 3 defaults, under anything your file set
 | `cores` on Solr and the memory of Elasticsearch | A core named `lando`, and 1025 MB |
 | `lando php`, and `lando yarn` for `mean` | Tasks the Lando 4 recipe leaves out |
 
-If your app has its own PHP settings file, that file decides, so conversion writes no `ini`. A `needs-review` note lists the Lando 3 settings you may want to add to the file. A `mean` app with a `command` but no `build` still runs `npm install` first, with a `generated` note.
+If your app has its own PHP settings file, that file decides, so conversion writes no `ini`. A `needs-review` note names the two settings above, in case the file needs them. A `mean` app with a `command` but no `build` still runs `npm install` first, with a `generated` note.
 
 Any other value the Lando 4 option doesn't accept, such as a PHP version the recipe no longer ships or a `webroot` with spaces, stops the conversion with a `ConfigTranslateError` that names the accepted values.
 

@@ -649,11 +649,6 @@ const lando3Defaults = (name: string, app: Mapping): Mapping => {
         appserver: {
           ini: {
             memory_limit: "1G",
-            max_execution_time: 90,
-            max_input_vars: 10_000,
-            output_buffering: 4096,
-            short_open_tag: false,
-            request_order: "GP",
             error_reporting: "E_ALL & ~E_DEPRECATED",
           },
           environment: { PATH: PHP_PATH },
