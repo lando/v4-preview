@@ -120,12 +120,14 @@ export const projectEndpoints = Effect.fnUntraced(function* (input: {
         "bucket",
         "creds",
         "ini",
+        "cnf",
         "allowOverride",
         "framework",
       ] as const) {
         if (seed.authoredService[field] === undefined || claims.has(field)) continue;
         if (field === "uploadDirs" && seed.authoredService.uploadDirs?.length === 0) continue;
         if (field === "ini" && Object.keys(seed.authoredService.ini ?? {}).length === 0) continue;
+        if (field === "cnf" && Object.keys(seed.authoredService.cnf ?? {}).length === 0) continue;
         const { message, remediation } = {
           webroot: {
             message: `Service ${name} sets webroot, but nothing in this service uses it.`,
@@ -154,6 +156,11 @@ export const projectEndpoints = Effect.fnUntraced(function* (input: {
           ini: {
             message: `Service ${name} sets ini, but its type does not render INI settings.`,
             remediation: "Remove ini, or mount your own file with mounts:.",
+          },
+          cnf: {
+            message: `Service ${name} sets cnf, but its type does not render MySQL or MariaDB server options.`,
+            remediation:
+              "Set cnf on a mysql or mariadb service. Otherwise remove it, or mount your own file with mounts:.",
           },
           allowOverride: {
             message: `Service ${name} sets allowOverride, but Lando cannot configure Apache overrides on this service.`,

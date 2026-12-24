@@ -81,13 +81,26 @@ const contracts = {
 
 type Repository = keyof typeof contracts;
 
+/** Whether a reference names Docker's official image of that repository, at any tag or digest. */
+export const isOfficialImage = (image: string, repository: Repository): boolean =>
+  canonicalImageReference(image).replace(/[:@][^/]*$/u, "") === `docker.io/library/${repository}`;
+
+/** Whether a service runs an official image as published or with script-only build steps on top. */
+export const runsOfficialImage = (
+  service: ServiceConfig,
+  defaultImage: string,
+  repository: Repository,
+): boolean =>
+  !(service.build !== undefined && "context" in service.build) &&
+  isOfficialImage(service.image ?? defaultImage, repository);
+
 export const officialImageSeries = (
   image: string,
   repository: Repository,
   depth: number,
 ): string | undefined => {
   const reference = canonicalImageReference(image);
-  if (reference.replace(/[:@][^/]*$/u, "") !== `docker.io/library/${repository}`) return undefined;
+  if (!isOfficialImage(image, repository)) return undefined;
   if (reference.includes("@")) return undefined;
   const tag = /:([^:@/]+)$/u.exec(reference)?.[1];
   const numericTag = /^(\d+(?:\.\d+)*)(?:-[\w.-]+)?$/u.exec(tag ?? "")?.[1];
@@ -116,8 +129,7 @@ export const databaseClientVersionMetadata = (
 export const stockDatabaseImage = (service: ServiceConfig, image: string, repository: Repository) => {
   if (service.build !== undefined || service.command !== undefined || service.entrypoint !== undefined)
     return undefined;
-  const reference = canonicalImageReference(image);
-  return reference.replace(/[:@][^/]*$/u, "") === `docker.io/library/${repository}` ? reference : undefined;
+  return isOfficialImage(image, repository) ? canonicalImageReference(image) : undefined;
 };
 
 export const databaseVersionFeature = (

@@ -149,6 +149,7 @@ If you are looking for a public surface or policy:
 | MCP never-allow for `db:creds:apply` and lifecycle convergence distinction | 11 | §10.14 |
 | Canonical service-type catalog and credentials | 06 | §6.12 |
 | Stock Python project environment, mount precedence, and Django and FastAPI recipe contracts | 06 + 08 | §6.4 + §6.5 + §6.12.1 + §8.8.10 |
+| MySQL and MariaDB `cnf` settings key (delivery, precedence, validation) and the MySQL first-start option check | 06 | §6.12.1 |
 | Tomcat catalog configuration and custom-image ownership | 06 | §6.12.1 |
 | PHP resolved runtime policy, `framework: wordpress` WP-CLI environment and global config, `framework: symfony` front-controller routing, default non-root home, custom-image/build ownership, retained explicit tooling, the stock prerequisites build (unpinned Debian packages, parallel extensions), stock Xdebug release selection, `xdebug` and per-service `xdebug:<service>` tasks, PHP baseline (development defaults and security mitigations), the `ini` settings key and its size-limit advice, and Mailpit sender diagnostics | 06 | §6.12.2 + §6.12.5 |
 | Primary listen-port authority, native-variable validation, reserved ports, and Lando-owned clients | 06 | §6.2 + §6.12.1 |

@@ -15,6 +15,7 @@ import { mysqlServiceType } from "../src/services/mysql.ts";
 import { postgresServiceType } from "../src/services/postgres.ts";
 import { redisServiceFeature } from "../src/services/redis.ts";
 import { valkeyServiceFeature } from "../src/services/valkey.ts";
+import { CHECKED_MYSQLD_LAUNCHER } from "./support/mysql-planner.ts";
 import { recordFeatureContext } from "./support/record-feature-context.ts";
 
 const decode = (value: unknown) => Schema.decodeUnknownSync(ServiceConfig)(value);
@@ -236,7 +237,7 @@ describe("database extraArgs launchers", () => {
     const { mysqlServiceFeature } = await import("../src/services/mysql.ts");
     await Effect.runPromise(mysqlServiceFeature.apply(ctx));
     expect(calls.find((c) => c[0] === "setCommand")?.[1]).toEqual([
-      "mysqld",
+      ...CHECKED_MYSQLD_LAUNCHER,
       "--port=3306",
       "--socket=/var/run/mysqld/mysqld.sock",
       "--skip-log-bin",

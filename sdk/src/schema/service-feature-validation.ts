@@ -11,6 +11,7 @@ export const ServiceFeatureValidationResult = Schema.Struct({
       "bucket",
       "creds",
       "ini",
+      "cnf",
       "allowOverride",
       "framework",
     ]),

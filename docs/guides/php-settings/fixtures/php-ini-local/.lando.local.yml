@@ -1,0 +1,5 @@
+services:
+  appserver:
+    ini:
+      display_errors: true
+      post_max_size: 1G

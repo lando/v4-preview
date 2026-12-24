@@ -1745,6 +1745,10 @@
       "digest": "9ba0e617d20f16f5c078c6cb1f5942a46c3fcce1990318dcee16f94b928ba841"
     },
     {
+      "fixture": "docs/guides/php-settings/fixtures/php-ini-local",
+      "digest": "10ec344cc91af01730551485059a05c52afac4d9aaa8acb0570d0e7730365767"
+    },
+    {
       "fixture": "docs/guides/php-settings/fixtures/php-ini",
       "digest": "a9202755f3e4d2fe8ac8231b0330fed45966c112c7aabcbc1c930a56f39fa16b"
     },

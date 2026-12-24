@@ -1048,7 +1048,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "service-mysql",
     guide: "docs/guides/services/mysql.mdx",
-    sources: ["plugins/service-lando/src/services/mysql.ts"],
+    sources: [
+      "plugins/service-lando/src/services/_database-cnf.ts",
+      "plugins/service-lando/src/services/mysql.ts",
+      "sdk/src/settings/mysql-cnf.ts",
+    ],
   },
   {
     feature: "service-nginx",

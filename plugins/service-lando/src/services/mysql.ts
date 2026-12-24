@@ -20,8 +20,14 @@ import type { ServiceFeatureContext, ServiceFeatureDefinition, ServiceType } fro
 import { Effect, Schema } from "effect";
 import { dataNameFor } from "../app-name.ts";
 import { connectionFor } from "./_connection-helpers.ts";
-import { claimsCreds, familyEnvFor, landoDbEnvFor, resolveServiceCreds } from "./_creds-helpers.ts";
-import { MYSQL_DATA as DATA_TARGET, applyDatabaseVersion, databaseVersionFeature } from "./_data-version.ts";
+import { familyEnvFor, landoDbEnvFor, resolveServiceCreds } from "./_creds-helpers.ts";
+import {
+  MYSQL_DATA as DATA_TARGET,
+  applyDatabaseVersion,
+  databaseVersionFeature,
+  runsOfficialImage,
+} from "./_data-version.ts";
+import { applyDatabaseCnf, claimsCredsAndCnf, setsBinaryLog, validateDatabaseCnf } from "./_database-cnf.ts";
 import {
   MYSQL_FAMILY_EXTRA_ARGS,
   configFileDbExtraArgsRemediation,
@@ -60,6 +66,16 @@ export const MYSQL_CONFIG_TARGET = PortablePath.make("/etc/mysql/my.cnf");
 // leaves mysqld on its compiled socket, so a catalog launcher Lando owns pins
 // this path unless the author supplied config.server.
 export const MYSQL_CATALOG_SOCKET = "/var/run/mysqld/mysqld.sock";
+
+/**
+ * An option the server rejects stops its first start halfway, and the data directory it
+ * leaves behind never starts again. Check the options before the entrypoint creates it.
+ * MySQL before 8.0.16 has no --validate-config and would write data files when given it.
+ */
+const FIRST_START_OPTION_CHECK_SCRIPT = `if [ ! -d "${DATA_TARGET}/mysql" ] && mysqld --no-defaults --verbose --help 2>/dev/null | grep -q "^validate-config"; then
+  mysqld "$@" --user=mysql --validate-config || exit 1
+fi
+exec docker-entrypoint.sh mysqld "$@"`;
 
 const LOCAL_CLIENT_ARGS = DATABASE_FAMILY_LOCAL_CLIENT_ARGS.mysql;
 
@@ -127,20 +143,26 @@ const applyMysqlFeature = (ctx: ServiceFeatureContext): void => {
   const custom = isNonCatalogArtifact(service, catalogImages);
   const processOwned = service.command !== undefined || service.entrypoint !== undefined;
   const serverConfig = addServerConfigMount(ctx, MYSQL_CONFIG_TARGET);
+  const hasCnf = applyDatabaseCnf(ctx, "mysql");
   const hasExtraArgs = (service.extraArgs?.length ?? 0) > 0;
   // Official images get a launcher even with no server file and no extraArgs:
   // the socket flag is what makes the image client path exist when /etc/my.cnf
   // is unreadable. An authored server file stays the socket source.
-  // Without a server file, binary logging is off so the app user can create
-  // triggers and stored functions; a command-line flag would override the
-  // server file's own option-file settings, so it is omitted when one is set.
-  if (!processOwned && (serverConfig || !custom)) {
+  // Binary logging is off by default so the app user can create triggers and
+  // stored functions. A command-line flag would override an option file, so it
+  // is omitted when a server file or cnf decides about binary logging.
+  // Any other official tag keeps its image defaults: cnf only adds the option check.
+  const official = runsOfficialImage(service, DEFAULT_IMAGE, "mysql");
+  if (!processOwned && (serverConfig || !custom || (hasCnf && official))) {
     const pinPort = serverConfig || hasExtraArgs;
     const pinSocket = !custom && !serverConfig;
-    const disableBinaryLog = !serverConfig;
+    const checkOptions = (hasCnf || serverConfig || hasExtraArgs) && official;
+    const disableBinaryLog = !custom && !serverConfig && !setsBinaryLog(service.cnf);
     ctx.setCommand(
       [
-        mysqlFamilyToolNames("mysql", "server")[0],
+        ...(checkOptions
+          ? ["sh", "-c", FIRST_START_OPTION_CHECK_SCRIPT, "lando-mysql"]
+          : [mysqlFamilyToolNames("mysql", "server")[0]]),
         ...(pinPort ? [`--port=${port}`] : []),
         ...(pinSocket ? [`--socket=${MYSQL_CATALOG_SOCKET}`] : []),
         ...(disableBinaryLog ? ["--skip-log-bin"] : []),
@@ -155,7 +177,7 @@ export const mysqlServiceFeature: ServiceFeatureDefinition = {
   id: MYSQL_FEATURE_ID,
   schema: Schema.Unknown,
   priority: 600,
-  validateEffective: claimsCreds(MYSQL_FEATURE_ID),
+  validateEffective: claimsCredsAndCnf(MYSQL_FEATURE_ID),
   declareEndpoints: (ctx) =>
     Effect.sync(() => servicePortEndpoints(ctx, { port: connectionFor(ctx).port, protocol: "tcp" })),
   apply: serviceFeatureApply(MYSQL_FEATURE_ID, "mysql service feature failed to apply", applyMysqlFeature),
@@ -217,6 +239,7 @@ const makeMysqlServiceType = (id: string, image?: string): ServiceType => ({
       const creds = mysqlCredsFor(dataNameFor(input), input.service);
       const port = selectPort(input.service);
       assertListenerConfig(input.service, MYSQL_LISTENER);
+      validateDatabaseCnf(input.service, "mysql");
       return {
         base: "lando",
         connection: { family: "mysql", creds, port },

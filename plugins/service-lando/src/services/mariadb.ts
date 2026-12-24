@@ -20,7 +20,7 @@ import type { ServiceFeatureContext, ServiceFeatureDefinition, ServiceType } fro
 import { Effect, Schema } from "effect";
 import { dataNameFor } from "../app-name.ts";
 import { connectionFor } from "./_connection-helpers.ts";
-import { claimsCreds, familyEnvFor, landoDbEnvFor, resolveServiceCreds } from "./_creds-helpers.ts";
+import { familyEnvFor, landoDbEnvFor, resolveServiceCreds } from "./_creds-helpers.ts";
 import {
   MYSQL_DATA as DATA_TARGET,
   applyDatabaseVersion,
@@ -28,6 +28,7 @@ import {
   databaseVersionFeature,
   stockDatabaseImage,
 } from "./_data-version.ts";
+import { applyDatabaseCnf, claimsCredsAndCnf, validateDatabaseCnf } from "./_database-cnf.ts";
 import {
   MYSQL_FAMILY_EXTRA_ARGS,
   configFileDbExtraArgsRemediation,
@@ -156,6 +157,7 @@ const applyMariadbFeature = (ctx: ServiceFeatureContext): void => {
 
   const processOwned = service.command !== undefined || service.entrypoint !== undefined;
   const serverConfig = addServerConfigMount(ctx, MARIADB_CONFIG_TARGET);
+  applyDatabaseCnf(ctx, "mariadb");
   if (!processOwned) {
     const custom = isNonCatalogArtifact(service, CATALOG_IMAGES);
     const official = stockDatabaseImage(service, image, "mariadb") !== undefined;
@@ -175,7 +177,7 @@ export const mariadbServiceFeature: ServiceFeatureDefinition = {
   id: MARIADB_FEATURE_ID,
   schema: Schema.Unknown,
   priority: 600,
-  validateEffective: claimsCreds(MARIADB_FEATURE_ID),
+  validateEffective: claimsCredsAndCnf(MARIADB_FEATURE_ID),
   declareEndpoints: (ctx) =>
     Effect.sync(() => servicePortEndpoints(ctx, { port: connectionFor(ctx).port, protocol: "tcp" })),
   apply: serviceFeatureApply(
@@ -225,6 +227,7 @@ export const mariadbServiceType: ServiceType = {
       const creds = mariadbCreds(input, input.service);
       const port = selectPort(input.service);
       assertListenerConfig(input.service, MARIADB_LISTENER);
+      validateDatabaseCnf(input.service, "mariadb");
       const clientVersionMetadata = databaseClientVersionMetadata("mariadb", input.service);
       return {
         base: "lando",

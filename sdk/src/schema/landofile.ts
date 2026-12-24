@@ -32,7 +32,7 @@ import { IncludeEntry, ToolingIncludeShape } from "./landofile-includes.ts";
 import { LandofileInertFields } from "./landofile-inert-fields.ts";
 import { isNpmSemverRange } from "./npm-semver-range.ts";
 import { admitsSecretReference } from "./secret-site-annotation.ts";
-import { INI_SETTINGS_DESCRIPTION, IniSettings } from "./settings.ts";
+import { CNF_SETTINGS_DESCRIPTION, CnfSettings, INI_SETTINGS_DESCRIPTION, IniSettings } from "./settings.ts";
 
 export { IncludeEntry, ToolingIncludeShape } from "./landofile-includes.ts";
 
@@ -860,6 +860,7 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
         'PHP Xdebug selection: true installs with mode "debug", a comma-separated Xdebug 3 mode string, or false to skip install.',
     }),
     ini: Schema.optionalKey(IniSettings).annotate({ description: INI_SETTINGS_DESCRIPTION }),
+    cnf: Schema.optionalKey(CnfSettings).annotate({ description: CNF_SETTINGS_DESCRIPTION }),
     schedule: Schema.optionalKey(ScheduleConfig).annotate({
       description:
         "Scheduled jobs for this service. Lando compiles them into one <service>-schedule sidecar cloned from this service image and build. Mounts, environment, user, and networks are copied onto that sidecar.",

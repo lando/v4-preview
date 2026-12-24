@@ -140,6 +140,20 @@ services:
 
 Lando reads a bare `yes` in a Landofile as text, so Xdebug gets the word `yes`.
 
+## Change a setting on your machine only
+
+Landofile layers merge `ini:` by key. A higher layer, such as `.lando.local.yml`, changes the directives it names and keeps the rest. To raise one limit and show errors on your machine, save this as `.lando.local.yml` next to the Landofile above:
+
+```yaml fixture="php-ini-local/.lando.local.yml"
+services:
+  appserver:
+    ini:
+      display_errors: true
+      post_max_size: 1G
+```
+
+`upload_max_filesize` and `date.timezone` still come from `.lando.yml`. Run `lando restart` to apply the change.
+
 ## Use `ini:` with your own image
 
 `ini:` works on Lando's stock PHP images and official `php:<version>-<variant>-bookworm` or `-bullseye` images, such as `image: php:8.4-fpm-bookworm`. These images read `/usr/local/etc/php/conf.d/`.
@@ -302,6 +316,18 @@ If a value doesn't change after a restart, look for a later override. Run `lando
         <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
       </Step>
     </Hidden>
+  </Scenario>
+
+  <Scenario id="local-layer" render>
+    <Step name="scaffold">
+      <UseFixture name="php-ini-local" />
+    </Step>
+    <Step name="merged-by-key">
+      <Run command="lando app:config --jq .result.landofile.services.appserver.ini" />
+      <Verify command="lando app:config --jq .result.landofile.services.appserver.ini" expect={{ stdout: "{\"upload_max_filesize\":\"256M\",\"post_max_size\":\"1G\",\"date.timezone\":\"America/New_York\",\"display_errors\":true}\n" }} />
+      <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
   </Scenario>
 
   <Scenario id="reserved-mount" render={false} reason="A mount over the conf.d directory or the generated file is refused; a sibling file mount is fine">

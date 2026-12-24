@@ -11,13 +11,13 @@ import {
 } from "../src/services/mysql.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
 import { nativeListenPortSuite } from "./support/listen-port.ts";
-import { planMysqlApp } from "./support/mysql-planner.ts";
+import { CHECKED_MYSQLD_LAUNCHER, planMysqlApp } from "./support/mysql-planner.ts";
 
 nativeListenPortSuite({
   serviceType: mysqlServiceType,
   variable: "MYSQL_TCP_PORT",
   defaultPort: 3306,
-  serverCommand: "mysqld",
+  optionFileLauncher: CHECKED_MYSQLD_LAUNCHER,
   idleCommand: ["mysqld", `--socket=${MYSQL_CATALOG_SOCKET}`, "--skip-log-bin"],
   reservedPorts: [33060],
 });
@@ -212,8 +212,17 @@ describe("mysql ServiceType", () => {
       },
     ]);
     expect(String(MYSQL_CONFIG_TARGET)).toBe("/etc/mysql/my.cnf");
-    expect(plan.command).toEqual(["mysqld", "--port=3306"]);
+    expect(plan.command).toEqual([...CHECKED_MYSQLD_LAUNCHER, "--port=3306"]);
     expect(plan.entrypoint).toEqual(baseline.entrypoint);
+  });
+
+  test("checks config.server options first on any official tag, but not on a custom image", async () => {
+    const config = { server: "config/my.cnf" };
+    const pinned = await planMysqlService({ type: "mysql", image: "mysql:8.0.36", config });
+    const custom = await planMysqlService({ type: "mysql", image: "example/mysql:8", config });
+
+    expect(pinned.command).toEqual([...CHECKED_MYSQLD_LAUNCHER, "--port=3306"]);
+    expect(custom.command).toEqual(["mysqld", "--port=3306"]);
   });
 
   test("omits the server config mount when config.server is absent", async () => {
@@ -237,7 +246,7 @@ describe("mysql ServiceType", () => {
       [db]: { type: "mysql", extraArgs: ["--log-bin"] },
     });
     expect(extraArgsPlan.services[db]?.command).toEqual([
-      "mysqld",
+      ...CHECKED_MYSQLD_LAUNCHER,
       "--port=3306",
       `--socket=${MYSQL_CATALOG_SOCKET}`,
       "--skip-log-bin",

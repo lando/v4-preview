@@ -127,9 +127,83 @@ A SQL file you wrote yourself can go straight into the client. This runs its sta
 lando mariadb < changes.sql
 ```
 
-## Add server config
+## Change server settings
 
-Set `config.server` to an app-relative file when you need to tune the server:
+Set server options under `cnf:` on the service. Each key is the option name as `my.cnf` spells it, written directly under `cnf:`. Leave out the `[mysqld]` section:
+
+```yaml
+services:
+  db:
+    type: mariadb
+    cnf:
+      max_allowed_packet: 256M
+      sql_mode: ""
+```
+
+Or set one option at a time from the app directory on your host:
+
+```sh
+lando app:config:set services.db.cnf.max_allowed_packet 256M
+lando app:config:set services.db.cnf.sql_mode ''
+```
+
+Then restart the app. On an app you haven't started yet, run `lando start` instead.
+
+```sh
+lando restart
+```
+
+Lando recreates the `db` container with the new settings. It doesn't rebuild an image, and your data stays in its volume. Ask the server what it uses now:
+
+```sh
+lando mariadb -N -e 'SELECT @@global.max_allowed_packet, @@global.sql_mode'
+```
+
+The first column is `268435456`, which is 256M in bytes, and the second is empty.
+
+Values are text, numbers, or `true` and `false`, which the server gets as `ON` and `OFF`. `lando app:config:set` stores a value as text unless you add `--type boolean` or `--type number`. A `.lando.local.yml` that sets `cnf:` changes the options it names and keeps the rest.
+
+`lando app:config:lint` and `lando start` refuse a `[mysqld]`-style section under `cnf:`, the options Lando manages (`port`, `socket`, `datadir`, `skip_networking`, `skip_grant_tables`), and one option under two spellings such as `max_allowed_packet` and `max-allowed-packet`. Lint also warns about options that have to keep the value the database was created with, such as `lower_case_table_names`. The MySQL guide lists [every check and its fix](./mysql.mdx#fix-a-setting-lando-or-the-server-refuses). They're the same here, except that MariaDB doesn't use `MYSQL_HOME`.
+
+Lando doesn't know which options your MariaDB version has. If the server doesn't know an option, or can't use its value, it stops, and `lando start` or `lando restart` fails with `ServiceNotReadyError` and the server's own message, such as `unknown variable 'max_alowed_packet=256M'`. Correct the option and run it again. Your data is safe either way.
+
+  <Scenario id="server-settings" layer="e2e" timeout={300000} render={false} reason="Set two cnf options, read them from the running server, change one, and apply it with restart without losing data">
+    <Step name="set-and-start">
+      <UseFixture name="mariadb-demo" />
+      <Run command="lando app:config:set services.db.cnf.max_allowed_packet 256M" />
+      <Run command="lando app:config:set services.db.cnf.sql_mode ''" />
+      <Run command="lando start" />
+      <Verify command="lando mariadb -N -e 'SELECT @@global.max_allowed_packet, @@global.sql_mode'" expect={{ stdout: { regex: "^268435456\\t\\s*$" } }} />
+    </Step>
+    <Step name="change-and-restart">
+      <Run command={`lando mariadb -e "CREATE TABLE kept (id INT PRIMARY KEY); INSERT INTO kept VALUES (7);"`} />
+      <Run command="lando app:config:set services.db.cnf.max_allowed_packet 64M" />
+      <Run command="lando restart" />
+      <Verify command="lando mariadb -N -e 'SELECT @@global.max_allowed_packet, @@global.sql_mode'" expect={{ stdout: { regex: "^67108864\\t\\s*$" } }} />
+      <Verify command="lando mariadb -N -e 'SELECT id FROM kept'" expect={{ stdout: { regex: "^7\\s*$" } }} />
+    </Step>
+    <Hidden reason="log_bin: true turns binary logging on, which MariaDB leaves off by default">
+      <Step name="binary-logging">
+        <Verify command="lando mariadb -N -e 'SELECT @@log_bin'" expect={{ stdout: { regex: "^0\\s*$" } }} />
+        <Run command="lando app:config:set services.db.cnf.log_bin true --type boolean" />
+        <Run command="lando restart" />
+        <Verify command="lando mariadb -N -e 'SELECT @@log_bin'" expect={{ stdout: { regex: "^1\\s*$" } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="With binary logging on, the app user gets error 1419 for a trigger until log_bin_trust_function_creators is on">
+      <Step name="trigger-with-binary-logging">
+        <Verify command={`lando mariadb -e "CREATE TRIGGER kept_after_delete AFTER DELETE ON kept FOR EACH ROW SET @deleted = OLD.id"`} expectExit={1} expect={{ stderr: { regex: "ERROR 1419 \\(HY000\\)" } }} />
+        <Run command="lando app:config:set services.db.cnf.log_bin_trust_function_creators true --type boolean" />
+        <Run command="lando restart" />
+        <Run command={`lando mariadb -e "CREATE TRIGGER kept_after_delete AFTER DELETE ON kept FOR EACH ROW SET @deleted = OLD.id"`} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup"><Cleanup /><Run command="lando destroy -y --volumes" /></Step>
+  </Scenario>
+
+## Use a whole option file
+
+Keep `cnf:` for individual server options. Set `config.server` to an app-relative file when you already have a `my.cnf`, or need sections other than `[mysqld]`:
 
 ```yaml
 services:
@@ -141,10 +215,13 @@ services:
 
 Lando mounts that file read-only at `/etc/mysql/conf.d/99-lando.cnf`. The server reads it as a drop-in on startup, after its own defaults. It has to be a regular file, not a directory.
 
+The path has to stay inside the app root. Absolute paths, paths that climb out of the app root, and symlinks that point outside it are rejected when Lando plans the app, before anything starts.
+
 Lando's generated launcher gives the planned port, `port:` or the default, precedence over a port line in your config file. If you replace the launcher, see [Change the port](#change-the-port).
 
-To add daemon flags without replacing Lando's launcher, use
-[`extraArgs:`](./extra-args.mdx):
+## Add daemon flags
+
+[`extraArgs:`](./extra-args.mdx) appends flags to the server's command line without replacing Lando's launcher. A flag wins over the same option in `cnf:` and in `config.server`, so prefer `cnf:` for settings and keep `extraArgs:` for a flag that has to win:
 
 ```yaml
 services:
@@ -161,7 +238,26 @@ or use `command:` for a custom launcher. With `config.server`, Lando still
 reads the database version from `/var/lib/mysql`, the default data directory.
 Custom images and Compose builds reject `extraArgs:`.
 
-The path has to stay inside the app root. Absolute paths, paths that climb out of the app root, and symlinks that point outside it are rejected when Lando plans the app, before anything starts.
+## Know which setting wins
+
+When more than one place sets an option, the later one in this list wins:
+
+1. The image's own defaults.
+2. Your `config.server` file.
+3. `cnf:`, which Lando mounts read-only at `/etc/mysql/conf.d/zz-lando-settings.cnf`.
+4. The port Lando's launcher passes.
+5. `extraArgs:`.
+
+## Turn on binary logging
+
+MariaDB starts with binary logging off. To turn it on, set `log_bin: true` under `cnf:` and restart:
+
+```sh
+lando app:config:set services.db.cnf.log_bin true --type boolean
+lando restart
+```
+
+Check it with `lando mariadb -N -e 'SELECT @@log_bin'`, which prints `1`. `log_bin: false` turns it off again, and any other text is the base name of the log files. With binary logging on, the `lando` app user can't create triggers or stored functions until you also set `log_bin_trust_function_creators: true`. See [the MySQL guide](./mysql.mdx#turn-on-binary-logging) for the error and the fix, which are the same on MariaDB.
 
 ## Change the port
 
