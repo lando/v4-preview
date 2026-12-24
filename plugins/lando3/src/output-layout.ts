@@ -21,12 +21,32 @@ const valueAt = (root: unknown, path: Lando3Path): unknown =>
     return isPlainRecord(value) && Object.hasOwn(value, key) ? unwrap(value[key]) : undefined;
   }, unwrap(root));
 
-/** Where conversion always moves a setting. */
-const movedPath = (path: Lando3Path): Lando3Path => {
-  if (path[0] === "config") return ["recipe", "options", ...path.slice(1)];
-  if (path[0] === "services" && path[2] === "overrides") return [...path.slice(0, 2), ...path.slice(3)];
-  if (path[0] === "env_file") return ["serviceDefaults", ...path];
-  return path;
+const TOOLING_INPUTS: ReadonlyMap<unknown, string> = new Map([
+  ["options", "flags"],
+  ["positionals", "args"],
+]);
+
+/** Where conversion always moves a setting, and how many leading keys name the setting that moved. */
+const movedPath = (
+  path: Lando3Path,
+  mountedService: string | undefined,
+): { readonly target: Lando3Path; readonly depth: number } => {
+  const [section, name, key, ...rest] = path;
+  const input = TOOLING_INPUTS.get(key);
+  if (section === "config") return { target: ["recipe", "options", ...path.slice(1)], depth: 1 };
+  if (section === "env_file") return { target: ["serviceDefaults", ...path], depth: 1 };
+  if (section === "excludes" && mountedService !== undefined)
+    return { target: ["services", mountedService, "appMount", ...path], depth: 1 };
+  if (section === "services" && name !== undefined && key === "overrides")
+    return { target: [section, name, ...rest], depth: 3 };
+  if (section === "tooling" && name !== undefined && input !== undefined)
+    return { target: [section, name, input, ...rest], depth: 3 };
+  return { target: path, depth: 0 };
+};
+
+const lengthAt = (root: unknown, path: Lando3Path): number | undefined => {
+  const value = valueAt(root, path);
+  return Array.isArray(value) ? value.length : undefined;
 };
 
 /** One object per distinct path, so comparing paths never joins their keys. */
@@ -129,6 +149,10 @@ export const withSourceLayouts = (
       for (let path = paths.pop(); path; path = paths.pop()) if (claim(path)) return path;
       return undefined;
     };
+    const services = valueAt(output.fragment, ["services"]);
+    const mountedService = isPlainRecord(services)
+      ? Object.keys(services).find((name) => valueAt(services, [name, "appMount"]) !== undefined)
+      : undefined;
     const filled = new Map<unknown, boolean>();
     const canHoldBelow = (path: Lando3Path): boolean => {
       const value = valueAt(output.fragment, path);
@@ -160,16 +184,20 @@ export const withSourceLayouts = (
           droppedPath = path;
           continue;
         }
-        const target = movedPath(path);
+        const { target, depth } = movedPath(path, mountedService);
         const value = valueAt(source.value, path);
         const item = path.findIndex((key) => typeof key === "number");
         const isItem = item === path.length - 1 && item >= 0;
         const placed = valueAt(output.fragment, target);
-        // An index only means the same item when the item is unchanged.
-        if (isItem) isSameItem = JSON.stringify(value) === JSON.stringify(placed);
+        // An index only means the same item when the item is unchanged or every item was rewritten in place.
+        if (isItem)
+          isSameItem =
+            JSON.stringify(value) === JSON.stringify(placed) ||
+            lengthAt(source.value, path.slice(0, -1)) === lengthAt(output.fragment, target.slice(0, -1));
         if (placed !== undefined && (item < 0 || isSameItem) && (!isItem || claim(target))) {
-          if (target === path) add(entry, true);
-          else add({ ...withoutBlankLines(entry), path: target }, false);
+          // The setting that moved has new neighbors, so only what is inside it keeps its order and spacing.
+          const isMoved = depth > 0 && path.length === depth;
+          add({ ...(isMoved ? withoutBlankLines(entry) : entry), path: target }, !isMoved);
           continue;
         }
         const scope = path.slice(0, 2);

@@ -159,52 +159,28 @@ const blockBody = (text: string, header: string, { start, end }: YamlSpan): Yaml
 export const legacyLandofileLayout = (text: string, document: LegacyDocument): LandofileLayoutEntry[] => {
   const entries: Entry[] = [];
   const opaque: YamlSpan[] = [];
-  const add = (node: LegacyNode, { path, start, isMerge }: Omit<Entry, "end">): number => {
-    const index = entries.push({ path, start, end: start, isMerge }) - 1;
-    const end = walk(node, path, isMerge);
-    entries[index] = { path, start, end, isMerge };
-    return end;
-  };
-  // A flow collection's span stops at its last child, before the closing bracket.
-  const closed = (end: number): number => {
-    const closer = /(?:[\s,]|#.*\n)*[\]}]/uy;
-    closer.lastIndex = end;
-    return closer.test(text) ? closer.lastIndex : end;
-  };
-  const walk = (node: LegacyNode, path: Path, isMerge: boolean): number => {
+  const walk = (node: LegacyNode, path: Path, isMerge: boolean): void => {
     const start = node.span.start.offset;
-    let end = node.span.end.offset;
+    const end = node.span.end.offset;
     if (node.kind === "mapping" && node.entries.length > 0) {
-      for (const { key, projectedKey, value } of node.entries) {
+      for (const { key, projectedKey, value, span } of node.entries) {
+        const child = [...path, projectedKey ?? "<<"];
+        const isMerged = isMerge || projectedKey === undefined;
+        entries.push({ path: child, start: span.start.offset, end: span.end.offset, isMerge: isMerged });
         opaque.push({ start: key.span.start.offset, end: key.span.end.offset });
-        end = add(value, {
-          path: [...path, projectedKey ?? "<<"],
-          start: key.span.start.offset,
-          isMerge: isMerge || projectedKey === undefined,
-        });
+        walk(value, child, isMerged);
       }
-      return closed(end);
-    }
-    if (node.kind === "sequence" && node.items.length > 0) {
-      const isBlock = text[start] === "-";
-      const dash = isBlock ? start - (text.lastIndexOf("\n", start - 1) + 1) : 0;
+    } else if (node.kind === "sequence" && node.items.length > 0) {
       for (const [index, item] of node.items.entries()) {
-        let itemStart = item.span.start.offset;
-        if (isBlock) {
-          // The item's span starts at its value, which can follow the dash by a tag, an anchor or a line.
-          let line = text.lastIndexOf("\n", itemStart - 1) + 1;
-          while (line > start && text[line + dash] !== "-") line = text.lastIndexOf("\n", line - 2) + 1;
-          itemStart = Math.max(start, line + dash);
-        }
-        end = add(item, { path: [...path, index], start: itemStart, isMerge });
+        const child = [...path, index];
+        const itemStart = node.markers[index] ?? item.span.start.offset;
+        entries.push({ path: child, start: itemStart, end: item.span.end.offset, isMerge });
+        walk(item, child, isMerge);
       }
-      return closed(end);
-    }
-    if (node.kind === "scalar" && (node.style === "literal" || node.style === "folded")) {
+    } else if (node.kind === "scalar" && (node.style === "literal" || node.style === "folded")) {
       const body = text.indexOf("\n", start) + 1;
       if (body > 0) opaque.push(blockBody(text, text.slice(start, body), { start: body, end }));
     } else opaque.push({ start, end });
-    return end;
   };
   if (document.root) walk(document.root, [], false);
   return extractLayout({ text, entries, opaque });

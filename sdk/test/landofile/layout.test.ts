@@ -139,6 +139,10 @@ services:
     -
       # under a dash
       run: three
+    - # beside a bare dash
+      run: four
+    - --five # a flag
+    - six # after a flag
     ports: [
       '80', # web
       # secure
@@ -156,6 +160,7 @@ services:
 excludes: [a, b] # both
 `;
   const layout = legacyLayout(content);
+  expect(legacyLayout(content.replaceAll("\n", "\r\n"))).toEqual(layout);
   expect(placements(layout)).toEqual([
     "name above: # About the first key",
     "services.web.via above: # from the base",
@@ -166,6 +171,9 @@ excludes: [a, b] # both
     "services.cache.build.1 above: # beside the dash",
     "services.cache.build.1 inline: # anchored",
     "services.cache.build.2 above: # under a dash",
+    "services.cache.build.3 inline: # beside a bare dash",
+    "services.cache.build.4 inline: # a flag",
+    "services.cache.build.5 inline: # after a flag",
     "services.cache.ports inline: # published",
     "services.cache.ports.0 inline: # web",
     "services.cache.ports.1 above: # secure",

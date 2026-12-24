@@ -57,16 +57,69 @@ env_file:
     services: { web: { environment: { MODE: "dev" }, build: {} } },
   });
   expect(comments).toEqual([
-    ["services.web.environment.MODE", { above: ["# only here"], inline: "# for now" }],
     ["services.web.build.prepare.0.run", { above: ["# tools first"] }],
     ["services.web.build.prepare.1.run", { inline: "# then vendor" }],
     ["serviceDefaults.env_file", { above: ["# defaults"] }],
-    ["serviceDefaults.env_file.0", { above: ["# shared"] }],
     ["", { above: ["# Shop", ""] }],
     ["services.web", { above: ["# the site", "# one level up"] }],
+    ["services.web.environment.MODE", { above: ["", "# only here"], inline: "# for now" }],
     ["services.web.build", { above: ["# all steps"], below: ["# - npm ci"] }],
+    ["serviceDefaults.env_file.0", { above: ["# shared"] }],
   ]);
-  expect(keys).toEqual(["", "services", "services.web", "services.web.type", "services.web.build"]);
+  expect(keys).toEqual([
+    "",
+    "services",
+    "services.web",
+    "services.web.type",
+    "services.web.environment",
+    "services.web.environment.MODE",
+    "services.web.build",
+    "serviceDefaults.env_file.0",
+  ]);
+});
+
+test("rewritten routes, flags and excludes keep their comments", async () => {
+  const { comments } = await layoutOf(
+    {
+      ".lando.yml": `name: shop
+# not in the container
+excludes:
+  # huge
+  - vendor
+  - /dist # built here
+proxy:
+  web:
+    # public
+    - shop.lndo.site
+    - admin.shop.lndo.site:8080 # staff
+services:
+  web:
+    type: php:8.3
+tooling:
+  deploy:
+    service: web
+    cmd: ./deploy.sh
+    # asked every time
+    options:
+      # where to
+      target:
+        describe: Target # shown in help
+        # short form
+        alias: [t]
+`,
+    },
+    "canonical",
+  );
+  expect(comments).toEqual([
+    ["services.web.appMount.excludes", { above: ["# not in the container"] }],
+    ["tooling.deploy.flags", { above: ["# asked every time"] }],
+    ["services.web.appMount.excludes.0", { above: ["# huge"] }],
+    ["services.web.appMount.excludes.1", { inline: "# built here" }],
+    ["proxy.web.0", { above: ["# public"] }],
+    ["proxy.web.1", { inline: "# staff" }],
+    ["tooling.deploy.flags.target", { above: ["# where to", "# shown in help"] }],
+    ["tooling.deploy.flags.target.alias", { above: ["# short form"] }],
+  ]);
 });
 
 test("comments from the recipe file join the dist output", async () => {

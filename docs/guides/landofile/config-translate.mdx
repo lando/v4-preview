@@ -177,7 +177,7 @@ The selected translator sees the whole ordered document set and returns outputs 
 - `above` and `below`: comment lines around the entry. Each starts with `#`, and an empty string is one blank line.
 - `inline`: the comment after its value.
 
-For a source that uses Landofile YAML, `readLandofileLayout(text)` from `@lando/sdk/landofile` builds the list. Core passes `layout` to the encoder and masks secrets in it for previews. A layout never changes a value. Without one, the encoder writes the same settings in alphabetical order.
+For a source that uses Landofile YAML, `readLandofileLayout(text)` from `@lando/sdk/landofile` builds the list. Core passes `layout` to the encoder and masks secrets in it for previews. A layout never changes a value. Without one, the encoder sorts settings by name, except where their order has meaning, as in `depends_on`.
 
 Duplicate translator ids fail with `ConfigTranslatorConflictError` before any translator runs.
 
