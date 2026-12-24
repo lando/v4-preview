@@ -50,10 +50,11 @@ const MESSAGE_OPENER = /(["'])(?=[\w.-]+:[ \t]+(?!\1)["'])/gu;
 /**
  * Spans found once `pattern`'s single characters no longer count as part of what
  * follows them. The respelled text has the same length, so its spans fit `text`.
+ * It says nothing new about a value that `scan` kept, such as a reference.
  */
-const respelledSpans = (text: string, pattern: RegExp): readonly SecretSpan[] => {
+const respelledSpans = (text: string, scan: SecretScan, pattern: RegExp): readonly SecretSpan[] => {
   const respelled = text.replace(pattern, MID_LINE);
-  return respelled === text ? [] : scanSecretText(respelled).spans;
+  return respelled === text ? [] : uncoveredSpans(scan.kept, scanSecretText(respelled).spans);
 };
 
 /** The value of a quoted message's key, closed on its own line and not itself a key. */
@@ -66,8 +67,8 @@ const addedSpans = (text: string, scan: SecretScan, depth: number): readonly Sec
   const spans: SecretSpan[] = [];
   if (scan.triggered) {
     spans.push(...shellWordSpans(text, scan.spans));
-    if (escaped) spans.push(...respelledSpans(text, ESCAPE_LETTER));
-    spans.push(...respelledSpans(text, MESSAGE_OPENER).filter((span) => isMessageValue(text, span)));
+    if (escaped) spans.push(...respelledSpans(text, scan, ESCAPE_LETTER));
+    spans.push(...respelledSpans(text, scan, MESSAGE_OPENER).filter((span) => isMessageValue(text, span)));
   }
   if (escaped && (scan.triggered || ESCAPED_TRIGGER.test(text))) spans.push(...literalSpans(text, depth));
   return spans;

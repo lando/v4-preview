@@ -128,12 +128,12 @@ const encodedLineCases = [
   [
     "encoded value holding an apostrophe before another secret",
     JSON.stringify({ c: "API_TOKEN='it''s'\nDB_PASSWORD='hunter2'" }),
-    JSON.stringify({ c: `API_TOKEN=${REDACTED}'s'\nDB_PASSWORD=${REDACTED}` }),
+    JSON.stringify({ c: `API_TOKEN=${REDACTED}` }),
   ],
   [
     "encoded value holding a quote before another secret in single-quoted JSON",
     `curl -d '${JSON.stringify({ c: 'DB_PASSWORD="ab\\"cd"\nAPI_TOKEN="hunter2"' })}' https://h/x`,
-    `curl -d '${String.raw`{"c":"DB_PASSWORD=${REDACTED}\"\nAPI_TOKEN=${REDACTED}"}`}' https://h/x`,
+    `curl -d '{"c":"DB_PASSWORD=${REDACTED}"}' https://h/x`,
   ],
   [
     "encoded value holding a quote in a cut-off single-quoted line",
@@ -270,8 +270,16 @@ const shellWordCases = [
 
 /** A value that spans lines; the stream holds it until its closer. */
 const multiLineCases = [
-  ["value reaching past a string onto the next line", `say "x": "password='ab"\ncd'`, `say "x": "password=${REDACTED}`],
-  ["value opened inside a string and closed two lines later", `echo "password='"\nhunter2\n'`, `echo "password=${REDACTED}`],
+  [
+    "value reaching past a string onto the next line",
+    `say "x": "password='ab"\ncd'`,
+    `say "x": "password=${REDACTED}`,
+  ],
+  [
+    "value opened inside a string and closed two lines later",
+    `echo "password='"\nhunter2\n'`,
+    `echo "password=${REDACTED}`,
+  ],
   ["apostrophe on a later line of a value", "password: 'abc\nit''s hunter2\nend'", `password: '${REDACTED}'`],
   [
     "doubled quote ending a line before another value",

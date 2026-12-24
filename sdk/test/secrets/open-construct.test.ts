@@ -30,6 +30,7 @@ describe("findOpenSecretConstruct", () => {
       valueStart: 10,
       quote: '"',
       keepsValueQuoting: true,
+      startsLine: true,
     });
   });
 
@@ -60,12 +61,14 @@ describe("findOpenSecretConstruct", () => {
       valueStart: 15,
       quote: '"',
       keepsValueQuoting: true,
+      startsLine: true,
     });
     expect(open('- api_key: "first')).toEqual({
       start: 0,
       valueStart: 11,
       quote: '"',
       keepsValueQuoting: true,
+      startsLine: true,
     });
   });
 

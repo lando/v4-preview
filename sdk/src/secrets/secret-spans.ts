@@ -3,6 +3,7 @@ import type { BoundedSpan as SecretSpan } from "./bounded-redaction.ts";
 import { SENTINEL } from "./secret-lexeme.ts";
 
 export type { SecretSpan };
+export type TextRange = Pick<SecretSpan, "start" | "end">;
 
 export const renderSecretSpans = (text: string, spans: readonly SecretSpan[]): string => {
   if (spans.length === 0) return text;
@@ -68,9 +69,9 @@ export const mergeSecretSpans = (spans: readonly SecretSpan[]): readonly SecretS
   return merged;
 };
 
-/** The spans of `added` that mask something the ordered, disjoint spans of `floor` do not. */
+/** The spans of `added` that reach outside every one of the ordered, disjoint ranges of `floor`. */
 export const uncoveredSpans = (
-  floor: readonly SecretSpan[],
+  floor: readonly TextRange[],
   added: readonly SecretSpan[],
 ): readonly SecretSpan[] => {
   const ordered = [...added].sort((left, right) => left.start - right.start);

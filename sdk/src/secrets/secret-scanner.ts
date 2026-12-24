@@ -22,13 +22,15 @@ import { BEARER_LENGTH, isBearerWord, matchBearer } from "./secret-bearer.ts";
 import type { OpenSecretConstruct, ScanContext, SecretConstruct } from "./secret-constructs.ts";
 import { grammarAt } from "./secret-grammar.ts";
 import { isNameCode, nameRunEnd } from "./secret-lexeme.ts";
-import type { SecretSpan } from "./secret-spans.ts";
+import type { SecretSpan, TextRange } from "./secret-spans.ts";
 import { openConstructReplacement } from "./secret-value-mask.ts";
 import { signedQuery } from "./secret-value-view.ts";
 
 export interface SecretScan {
   readonly spans: readonly SecretSpan[];
   readonly open: OpenSecretConstruct | undefined;
+  /** Secret-named values shown on purpose: a reference, a published default, an empty value. */
+  readonly kept: readonly TextRange[];
   /** The text holds a trigger, whether or not it starts a construct. */
   readonly triggered: boolean;
 }
@@ -80,9 +82,10 @@ export const scanSecretText = (text: string, collectSpans = true): SecretScan =>
   TRIGGER.lastIndex = 0;
   const spans: SecretSpan[] = [];
   let open: OpenSecretConstruct | undefined;
+  const kept: TextRange[] = [];
   let cursor = 0;
   let match = TRIGGER.exec(text);
-  if (match === null) return { spans, open, triggered: false };
+  if (match === null) return { spans, open, kept, triggered: false };
   const context: ScanContext = {
     text,
     lastSpanEnd: -1,
@@ -116,13 +119,13 @@ export const scanSecretText = (text: string, collectSpans = true): SecretScan =>
             end: construct.spanEnd,
             replacement: construct.replacement,
           });
-      }
+      } else if (construct.open === undefined) kept.push({ start: construct.start, end: construct.end });
       cursor = Math.max(cursor, construct.end);
     }
     if (cursor > index) TRIGGER.lastIndex = cursor;
     match = TRIGGER.exec(text);
   }
-  return { spans, open, triggered: true };
+  return { spans, open, kept, triggered: true };
 };
 
 /** Spans plus the closing of an unproven value, in ascending order. */
