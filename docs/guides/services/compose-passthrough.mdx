@@ -200,6 +200,11 @@ every accepted, preserved, and rejected key. A rejected key fails
 replacement when Lando has one: `mem_limit`, for example, points you to
 `deploy.resources.limits.memory`.
 
+Compose `configs:` and `secrets:` both work. Lando delivers a secret as a
+file it copies into the container before each start; see
+[Paste Compose secrets](../config/compose-service-block.mdx#paste-compose-secrets)
+for what differs from Compose.
+
 Some preserved keys also need the provider to support them. Resource limits
 under `deploy.resources` work on the `docker` and `podman` providers, and on
 the default `lando` provider on Linux with a systemd user session. GPU

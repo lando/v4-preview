@@ -76,6 +76,34 @@ volume (even a stopped one), or Lando can't confirm it's the shared cache,
 Lando keeps it, says why, and finishes the rest of the teardown. After a
 purge, other apps may need to download packages again.
 
+## Install private packages
+
+Composer reads credentials from the `COMPOSER_AUTH` variable, as the JSON you would put in `auth.json`. Keep that JSON in a [secret file](../config/secret-stores.mdx#put-a-secret-in-a-file) and hand it to Composer only for the commands that need it. Add these blocks to the Landofile above, with your own repository host in place of `repo.example.com`:
+
+```yaml
+secrets:
+  composer_auth:
+    content: '{"http-basic": {"repo.example.com": {"username": "ci", "password": "${secret:COMPOSER_TOKEN}"}}}'
+services:
+  appserver:
+    type: "php:8.3"
+    secrets:
+      - composer_auth
+    build:
+      app:
+        - 'COMPOSER_AUTH="$(cat /run/secrets/composer_auth)" composer install --no-interaction --no-progress'
+tooling:
+  composer:
+    service: appserver
+    cmd:
+      - sh
+      - -c
+      - COMPOSER_AUTH="$(cat /run/secrets/composer_auth)" composer "$@"
+      - composer
+```
+
+Export `LANDO_SECRET_COMPOSER_TOKEN` on your host, then run `lando start`. The install step and every `lando composer` command authenticate, and the token is never part of the service's environment. Check it with `lando composer config http-basic.repo.example.com`, which prints the user name and `[redacted]` for the password.
+
 ## Install global tools in the image
 
 Put the tools on `composer.packages` and Lando bakes them into the image for you:
