@@ -24,12 +24,7 @@ import { attachEffectiveTooling } from "@lando/engine/planner/effective-tooling"
 import { commandWarningFromEvent } from "@lando/engine/services/command-warnings";
 import * as LandoEventService from "@lando/engine/services/event-service";
 import { CommandAliasConflictError, CommandAliasTargetError } from "@lando/sdk/errors";
-import {
-  type EventStep,
-  GlobalConfig,
-  type LandofileShape,
-  ServiceName,
-} from "@lando/sdk/schema";
+import { type EventStep, GlobalConfig, type LandofileShape, ServiceName } from "@lando/sdk/schema";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { DateTime, Effect, Layer, Schema } from "effect";
 import { resolveToolingRoute } from "../../src/cli/tooling-router.ts";
