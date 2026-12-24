@@ -42,6 +42,24 @@ describe("alignBoundText", () => {
       ["abcd"],
     ],
     [
+      "an encoded secret in both forms",
+      ["postgres://app:", { reference: "A", encoding: "uri-component" }, "@db/app"],
+      "postgres://app:p%40ss%2Fword@db/app",
+      ["p%40ss%2Fword", "p@ss/word"],
+    ],
+    [
+      "an encoded secret beside a raw one that holds a percent sign",
+      [{ reference: "A", encoding: "uri-component" }, reference("B")],
+      "a%40b50%",
+      ["a%40b50%"],
+    ],
+    [
+      "three secrets that align one way",
+      [reference("A"), ":", reference("B"), "@", reference("C")],
+      "user:pw@host",
+      ["user", "pw", "host"],
+    ],
+    [
       "both readings of a secret that holds the literal",
       [reference("A"), ":", reference("B")],
       "a:b:c",
@@ -62,7 +80,30 @@ describe("alignBoundText", () => {
   );
 });
 
+test.each([
+  [
+    "three references",
+    composed(reference("A"), ":", reference("B"), ":", reference("C")),
+    "one:tw:o-secret:three-of-them",
+  ],
+  ["two references with three readings", composed(reference("A"), ":", reference("B")), "on:e-:secret:two"],
+])("text that aligns more than one way is masked whole: %s", async (_label, source, text) => {
+  expect(
+    alignBoundText(
+      source.kind === "value" && source.value._tag === "BoundText" ? source.value.parts : [],
+      text,
+    ),
+  ).toBeUndefined();
+  expect(await printed(source, text, `got ${text}.`)).toBe("got [redacted].");
+});
+
 describe("secret file output", () => {
+  test("masks an encoded reference as a program prints it after decoding", async () => {
+    const source = composed("postgres://app:", { reference: "PW", encoding: "uri-component" }, "@db/app");
+    const output = await printed(source, "postgres://app:p%40s%2Fw@db/app", "decoded p@s/w raw p%40s%2Fw");
+    expect(output).toBe("decoded [redacted] raw [redacted]");
+  });
+
   test("masks a composed file's secret when a program prints it alone, not the public text", async () => {
     const source = composed("//registry.npmjs.org/:_authToken=", reference("NPM"), "\n");
     const content = "//registry.npmjs.org/:_authToken=npm_canary\n";

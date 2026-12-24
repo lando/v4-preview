@@ -1,8 +1,12 @@
 import { exactSecretReference } from "@lando/landofile/secret-reference";
-import { alignBoundText, secretFileRedaction } from "@lando/redaction/delivered-secrets";
+import {
+  type SecretFileRedaction,
+  boundTextRedaction,
+  secretFileRedaction,
+} from "@lando/redaction/delivered-secrets";
 import { RedactionService } from "@lando/redaction/service";
 import { SecretReferenceInvalidError } from "@lando/sdk/errors";
-import type { AppPlanBase, PortablePath, SecretFilePlan, SecretFileSource } from "@lando/sdk/schema";
+import type { AppPlanBase, PortablePath, SecretFilePlan } from "@lando/sdk/schema";
 import { HOST_PROXY_CREDENTIAL_ENV_NAMES } from "@lando/sdk/secrets";
 import {
   type AppEnvironmentValue,
@@ -44,28 +48,24 @@ export const appOutputEnvironmentNames = (
   return Object.fromEntries([...names].map(([service, keys]) => [service, [...keys]]));
 };
 
-/** The secret parts of a value the plan composed, so output that prints one alone is masked too. */
-const composedSecretParts = (
+/** What to mask of a value the plan composed, so output that prints one secret part alone is masked too. */
+const composedSecrets = (
   plans: ReadonlyArray<AppPlanBase>,
   variable: AppEnvironmentValue["variable"],
   text: string,
-): ReadonlyArray<string> =>
+): ReadonlyArray<SecretFileRedaction> =>
   variable === undefined
     ? []
     : plans.flatMap((plan) => {
         const service = Object.values(plan.services).find(({ name }) => name === variable.service);
         const planned = service?.environment[variable.name];
         return typeof planned === "object" && planned._tag === "BoundText"
-          ? (alignBoundText(planned.parts, text) ?? [])
+          ? [boundTextRedaction(planned.parts, text)]
           : [];
       });
 
-const registerSecretFile = Effect.fnUntraced(function* (
-  source: SecretFileSource | undefined,
-  content: Redacted.Redacted<Uint8Array>,
-) {
+const registerDelivered = Effect.fnUntraced(function* ({ substring, wholeToken }: SecretFileRedaction) {
   const redaction = yield* RedactionService;
-  const { substring, wholeToken } = secretFileRedaction(source, Redacted.value(content));
   yield* redaction.registerValues(substring);
   yield* redaction.registerValues(wholeToken, { match: "whole-token" });
 });
@@ -90,9 +90,8 @@ const registerSecretFiles = Effect.fnUntraced(function* (
     Object.fromEntries([...planned].map(([service, targets]) => [service, [...targets.keys()]])),
   );
   for (const { service, target, content } of files)
-    for (const { source } of planned.get(service)?.get(target) ?? []) {
-      yield* registerSecretFile(source, content);
-    }
+    for (const { source } of planned.get(service)?.get(target) ?? [])
+      yield* registerDelivered(secretFileRedaction(source, Redacted.value(content)));
 });
 
 export const registerProviderOutput = Effect.fnUntraced(function* (input: {
@@ -149,12 +148,10 @@ export const registerProviderOutput = Effect.fnUntraced(function* (input: {
     }
   }
   const secrets = yield* provider.readAppEnvironment({ app: target.app }, appOutputEnvironmentNames(plans));
-  yield* register(
-    secrets.flatMap((entry) => {
-      const value = Redacted.value(entry.value);
-      return [value, ...composedSecretParts(plans, entry.variable, value)];
-    }),
-  );
+  yield* register(secrets.map(({ value }) => Redacted.value(value)));
+  for (const { variable, value } of secrets)
+    for (const composed of composedSecrets(plans, variable, Redacted.value(value)))
+      yield* registerDelivered(composed);
   yield* registerSecretFiles(target.app, provider, plans);
   // No plan may describe a container read by id, so it also names its own secrets.
   if (target.containerId === undefined) return;
@@ -165,5 +162,6 @@ export const registerProviderOutput = Effect.fnUntraced(function* (input: {
   yield* register(own.map(({ value }) => Redacted.value(value)));
   const files = yield* provider.readSecretFiles?.({ app: target.app, containerId: target.containerId }, {}) ??
     Effect.succeed([]);
-  for (const { content } of files) yield* registerSecretFile(undefined, content);
+  for (const { content } of files)
+    yield* registerDelivered(secretFileRedaction(undefined, Redacted.value(content)));
 });

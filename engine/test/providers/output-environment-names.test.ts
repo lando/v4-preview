@@ -193,3 +193,41 @@ test("a container read by id adds its own secret files, which no plan describes"
   expect(reads).toEqual([[{ app: plan.id, containerId: "leftover" }, {}]]);
   expect(output).toBe("got [redacted]");
 });
+
+test("an environment value whose encoded reference a program decodes is masked in both forms", async () => {
+  const redaction = makeRedactionService();
+  const base = planWith({});
+  const web = base.services[ServiceName.make("web")];
+  if (web === undefined) throw new Error("Missing test service");
+  const plan: AppPlan = makeAppPlanFixture({
+    ...base,
+    services: {
+      [web.name]: makeServicePlanFixture({
+        ...web,
+        environment: {
+          DSN: {
+            _tag: "BoundText",
+            parts: ["pg://", { reference: "PASSWORD", encoding: "uri-component" }, "@db"],
+          },
+        },
+      }),
+    },
+  });
+  const output = await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* registerProviderOutput({
+        target: { app: plan.id, plan },
+        appliedPlans: [],
+        provider: {
+          ...TestRuntimeProvider,
+          readAppEnvironment: () =>
+            Effect.succeed([
+              { value: Redacted.make("pg://q%40z%2Fk@db"), variable: { service: "web", name: "DSN" } },
+            ]),
+        },
+      });
+      return (yield* redaction.forProfile("secrets")).redactString("q@z/k and q%40z%2Fk");
+    }).pipe(Effect.provideService(RedactionService, redaction)),
+  );
+  expect(output).toBe("[redacted] and [redacted]");
+});
