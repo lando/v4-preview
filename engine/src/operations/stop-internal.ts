@@ -41,7 +41,7 @@ import { resolvePendingAcceleratedStart } from "./accelerated-start-journal.ts";
 import { recordedSessionInventory } from "./accelerated-start-resume.ts";
 import { cleanupAppWorkers } from "./destroy-provider.ts";
 import { publishAndRunAppEvent, publishAndRunPostAppEvent, runAppInitEvents } from "./events.ts";
-import { hasStopFileSyncCoverage, terminateFileSyncSessions } from "./file-sync.ts";
+import { hasStopFileSyncCoverage, readyFileSyncTargets, terminateFileSyncSessions } from "./file-sync.ts";
 import { acquireFileSyncEngine } from "./file-sync-acquire.ts";
 import { fileSyncBundle } from "./file-sync-bundle.ts";
 import { type PreparedLandofileEventPlan, resolveLandofileEventPlan } from "./landofile-events.ts";
@@ -331,6 +331,8 @@ export const runStopPlan = Effect.fnUntraced(function* (
         );
   const servicesStopped = servicesTakenDown(receipts);
 
+  if (plan.kind === "running" && appliedFileSync.status === "accelerated" && sessions.length > 0)
+    yield* readyFileSyncTargets(provider, teardownPlan);
   if (
     appliedFileSync.status === "accelerated" &&
     Option.isSome(maybeFileSync) &&

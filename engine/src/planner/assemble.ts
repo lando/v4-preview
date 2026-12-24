@@ -477,8 +477,7 @@ function* assemblePlan(
     providerCapabilities,
     metadata,
     selectFileSyncEngine,
-    ordinaryFileSyncReason: fileSyncOrdinaryReason({
-      scratch: input.kind === "scratch",
+    ordinaryFileSyncReason: fileSyncOrdinaryReason(input.kind ?? "user", {
       capabilities: providerCapabilities,
       defaultEngine: globalConfig?.defaultFileSyncEngine,
     }),

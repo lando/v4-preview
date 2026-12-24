@@ -130,6 +130,10 @@ export const terminateFileSyncSessions = Effect.fnUntraced(function* (
   }
 });
 
+/** Ready the sync targets for a last sync. A host or machine restart may have stopped their helpers. */
+export const readyFileSyncTargets = (provider: RuntimeProviderShape, plan: AppPlanBase) =>
+  Effect.asVoid(provider.prepareFileSyncTargets?.(plan) ?? Effect.void);
+
 type SelectedFileSync = {
   readonly engine: FileSyncEngineShape | undefined;
   readonly sessions: ReadonlyArray<FileSyncSessionInfo>;
@@ -205,11 +209,13 @@ export const preflightSelectedStopFileSync = Effect.fnUntraced(function* (
  * Flush after the writers are gone so their last writes reach the project, then pause the
  * sessions on a durable engine, which the next start resumes, or terminate them otherwise.
  */
-export const quiesceSelectedStopFileSync = Effect.fnUntraced(function* ({
-  engine,
-  sessions,
-}: SelectedFileSync) {
-  if (engine === undefined) return;
+export const quiesceSelectedStopFileSync = Effect.fnUntraced(function* (
+  { engine, sessions }: SelectedFileSync,
+  provider: RuntimeProviderShape,
+  plan: AppPlanBase,
+) {
+  if (engine === undefined || sessions.length === 0) return;
+  yield* readyFileSyncTargets(provider, plan);
   for (const session of sessions) yield* engine.flushSession(session.ref);
   for (const session of sessions) {
     if (engine.appLifecycle === undefined) yield* engine.terminateSession(session.ref);

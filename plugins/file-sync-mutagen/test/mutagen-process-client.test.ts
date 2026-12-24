@@ -1055,6 +1055,19 @@ describe("Mutagen process client", () => {
     },
   );
 
+  test.each([
+    ["disconnected", "running"],
+    ["connecting-beta", "running"],
+    ["halted-on-root-emptied", "errored"],
+  ])("lists a session that is %s after a lost connection as %s", async (status, expected) => {
+    const mutagen = fake();
+    await Effect.runPromise(mutagen.client.create({ name, spec }));
+    disconnect(mutagen, status);
+    mutagen.setCurrent(mutagen.current().map((entry) => ({ ...entry, lastError: "connection lost" })));
+    const [listed] = await Effect.runPromise(mutagen.client.list);
+    expect(listed?.status).toBe(expected as "running" | "errored");
+  });
+
   test("a drain fails before pausing when the session cannot reconnect", async () => {
     const mutagen = fake({ failReconnect: true });
     await Effect.runPromise(mutagen.client.create({ name, spec }));

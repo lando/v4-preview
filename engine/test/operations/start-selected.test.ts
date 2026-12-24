@@ -564,11 +564,12 @@ describe("selected service start", () => {
 
     expect(stateRetirements.includes(true)).toBe(false);
     expect(Object.keys(selected.applyCalls[1]?.plan.services ?? {}).sort()).toEqual(["db", "redis", "web"]);
+    // The stop in between readies the recorded target again for its last sync.
     expect(
       selected.prepared.map((syncPlan) =>
         syncPlan.fileSync.map((entry) => String(entry.session.service)).sort(),
       ),
-    ).toEqual([["web"], ["redis", "web"]]);
+    ).toEqual([["web"], ["web"], ["redis", "web"]]);
     expect(selected.runtimes.get("web")?.containerId).toBe(webId);
     expect(selected.runtimes.has("redis")).toBe(true);
     expect(rest.servicesStayedDown).toBeUndefined();

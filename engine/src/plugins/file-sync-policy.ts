@@ -1,6 +1,7 @@
 import { normalizeHostPlatform } from "@lando/paths";
 import type { FileSyncSelectionError } from "@lando/sdk/errors";
 import type {
+  AppRef,
   FileSyncPolicyReason,
   FileSyncServicePolicy,
   HostPlatform,
@@ -27,13 +28,14 @@ export interface FileSyncPolicyInput {
 }
 
 export const fileSyncOrdinaryReason = (
-  input: FileSyncPolicyInput & { readonly scratch: boolean },
+  appKind: AppRef["kind"],
+  input: FileSyncPolicyInput,
 ): FileSyncPolicyReason =>
   input.defaultEngine === "passthrough"
     ? "global-passthrough"
     : input.capabilities.bindMountPerformance !== "slow"
       ? "native-provider"
-      : input.scratch
+      : appKind === "scratch"
         ? "scratch-app"
         : "no-compatible-engine";
 

@@ -454,22 +454,22 @@ const activeStatuses = new Set([
   "transitioning",
   "saving",
   "waiting-for-rescan",
-  "connecting-alpha",
-  "connecting-beta",
 ]);
 
 const statusOf = (session: InspectedSession): FileSyncSessionStatus =>
   session.paused
     ? "paused"
-    : (session.conflicts?.length ?? 0) > 0 ||
-        (session.alpha.scanProblems?.length ?? 0) > 0 ||
-        (session.beta.scanProblems?.length ?? 0) > 0 ||
-        (session.alpha.transitionProblems?.length ?? 0) > 0 ||
-        (session.beta.transitionProblems?.length ?? 0) > 0 ||
-        session.lastError ||
-        !activeStatuses.has(session.status)
-      ? "errored"
-      : "running";
+    : awaitingConnection(session)
+      ? "running"
+      : (session.conflicts?.length ?? 0) > 0 ||
+          (session.alpha.scanProblems?.length ?? 0) > 0 ||
+          (session.beta.scanProblems?.length ?? 0) > 0 ||
+          (session.alpha.transitionProblems?.length ?? 0) > 0 ||
+          (session.beta.transitionProblems?.length ?? 0) > 0 ||
+          session.lastError ||
+          !activeStatuses.has(session.status)
+        ? "errored"
+        : "running";
 
 /**
  * The client records a preparing receipt before daemon create and commits the
