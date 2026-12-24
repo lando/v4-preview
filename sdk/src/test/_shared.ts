@@ -140,7 +140,6 @@ export const testCapabilities: ProviderCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   secretFiles: "any-root",
   copyOnWriteAppRoot: false,
   volumeSnapshot: "native",

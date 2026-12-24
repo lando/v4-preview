@@ -490,7 +490,6 @@ export const ProviderCapabilities = Schema.Struct({
   fileSyncTargets: Schema.optionalKey(Schema.Literal("prepared-volume")).annotate({
     description: "Provider implements preparation and inspection of owned file-sync volume targets.",
   }),
-  copyMounts: Schema.Boolean,
   secretFiles: Schema.optionalKey(Schema.Literals(["none", "writable-root", "any-root"])).annotate({
     title: "Secret Files",
     description:

@@ -518,7 +518,7 @@ describe("RuntimeProvider contract", () => {
   });
 
   test("fails with ContractFailure when a ProviderCapabilities field is missing", async () => {
-    const { copyMounts: _omitted, ...partialCapabilities } = TestRuntimeProvider.capabilities;
+    const { bindMounts: _omitted, ...partialCapabilities } = TestRuntimeProvider.capabilities;
     const incompleteProvider = {
       ...TestRuntimeProvider,
       capabilities: partialCapabilities,

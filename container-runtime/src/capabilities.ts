@@ -216,7 +216,6 @@ export const buildProviderCapabilities = (
     bindMounts: constants.bindMounts,
     ...(constants.secretFiles === undefined ? {} : { secretFiles: constants.secretFiles }),
     bindMountPerformance: constants.bindMountPerformance,
-    copyMounts: false,
     copyOnWriteAppRoot: false,
     serializesVolumeCopyUp: constants.serializesVolumeCopyUp ?? false,
     volumeSnapshot: constants.volumeSnapshot ?? "none",
