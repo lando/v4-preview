@@ -1146,7 +1146,7 @@ describe("provider-docker RuntimeProvider contract", () => {
     expect(provider.capabilities.bindMountPerformance).toBe("native");
     expect(provider.capabilities.sharedCrossAppNetwork).toBe(true);
     expect(fake.calls.some((call) => call.path === "/networks/create")).toBe(true);
-    expect(fake.calls.some((call) => call.path === "/networks/lando-myapp")).toBe(true);
+    expect(fake.calls.some((call) => /^\/networks\/lando-contract-[0-9a-f]{8}$/u.test(call.path))).toBe(true);
     expect(fake.calls.every((call) => call.path.startsWith("/"))).toBe(true);
   });
 

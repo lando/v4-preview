@@ -1,14 +1,6 @@
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { Effect, Result } from "effect";
 import { mapFailures } from "../command-result/failure.ts";
-import {
-  AbsolutePath,
-  AppId,
-  type CurrentExecutableAppPlan,
-  ServiceName,
-  landoNetworkingPlan,
-} from "../schema/index.ts";
+import { AppId, type CurrentExecutableAppPlan, ServiceName, landoNetworkingPlan } from "../schema/index.ts";
 import type { RuntimeProviderShape } from "../services/index.ts";
 import { type ContractFailure, contractFailure, makeTestServicePlan, mapProviderFailure } from "./_shared.ts";
 
@@ -36,9 +28,9 @@ export const checkProviderStartupDns = Effect.fnUntraced(function* (
     id: AppId.make(slug),
     name: slug,
     slug,
-    root: AbsolutePath.make(join(tmpdir(), slug)),
     networking: landoNetworkingPlan({
       slug,
+      identity: fixture.identity,
       serviceNames: [service],
       sharedCrossAppNetwork: provider.capabilities.sharedCrossAppNetwork,
     }),

@@ -939,7 +939,7 @@ describe("provider-lando RuntimeProvider contract", () => {
       ),
     );
     expect(fake.calls.some((call) => call.path === "/networks/create")).toBe(true);
-    expect(fake.calls.some((call) => call.path === "/networks/lando-myapp")).toBe(true);
+    expect(fake.calls.some((call) => /^\/networks\/lando-contract-[0-9a-f]{8}$/u.test(call.path))).toBe(true);
   });
 
   test("passes the SDK provider contract on a verified managed Linux socket", async () => {

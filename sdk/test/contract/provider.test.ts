@@ -8,6 +8,7 @@ import {
 import {
   AbsolutePath,
   AppId,
+  type AppPlan,
   type EngineIdentity,
   LogSource,
   PortablePath,
@@ -17,6 +18,8 @@ import {
   type ReclaimableStorageItemOutcome,
   type ReclaimableStorageRemoval,
   ServiceName,
+  appIdentityKey,
+  landoSharedCrossAppNetworkName,
 } from "@lando/sdk/schema";
 import type { RuntimeProvider } from "@lando/sdk/services";
 import {
@@ -563,6 +566,74 @@ describe("RuntimeProvider contract", () => {
     } as unknown as typeof TestRuntimeProvider;
 
     await expectContractFailure(provider, "list returns an array of service runtime snapshots");
+  });
+
+  test("fails when cleanup leaves a volume behind", async () => {
+    const provider: typeof TestRuntimeProvider = {
+      ...TestRuntimeProvider,
+      bringDown: (target, options) =>
+        TestRuntimeProvider.bringDown(
+          target,
+          target.plan === undefined || options.containers === "stop"
+            ? options
+            : { ...options, volumes: false },
+        ),
+    };
+
+    await expectContractFailure(provider, "contract cleanup leaves no container or volume behind");
+  });
+
+  test("removes the fixture and its volume when an assertion fails", async () => {
+    const applied: AppPlan[] = [];
+    const provider = {
+      ...TestRuntimeProvider,
+      apply: (plan: AppPlan, options: Parameters<typeof TestRuntimeProvider.apply>[1]) => {
+        applied.push(plan);
+        return TestRuntimeProvider.apply(plan, options);
+      },
+      exec: () => Effect.succeed({ exitCode: "not-a-number", stdout: "", stderr: "" }),
+    } as unknown as typeof TestRuntimeProvider;
+
+    await expectContractFailure(provider, "exec result includes a numeric exitCode");
+    const app = applied[0]?.id;
+    if (app === undefined) throw new Error("expected the contract to apply its fixture");
+    expect(applied[0]?.stores).toHaveLength(1);
+    expect(await Effect.runPromise(TestRuntimeProvider.list({ app }))).toEqual([]);
+    expect(await Effect.runPromise(TestRuntimeProvider.listVolumes({ app }))).toEqual([]);
+  });
+
+  test("labels every fixture with the caller's identity under an app id of its own", async () => {
+    const appRoot = AbsolutePath.make("/tmp/contract-caller-app");
+    const identity = {
+      appRoot,
+      ownerKey: appIdentityKey("owner", appRoot),
+      dataRoot: AbsolutePath.make("/tmp/contract-caller-data"),
+    };
+    const run = async () => {
+      const applied: AppPlan[] = [];
+      const provider: typeof TestRuntimeProvider = {
+        ...TestRuntimeProvider,
+        apply: (plan, options) =>
+          Effect.suspend(() => {
+            applied.push(plan);
+            return TestRuntimeProvider.apply(plan, options);
+          }),
+      };
+      await Effect.runPromise(runProviderContract(provider, undefined, { identity }));
+      return applied;
+    };
+    const first = await run();
+    const second = await run();
+
+    expect(first.length).toBeGreaterThan(0);
+    for (const plan of [...first, ...second]) {
+      expect(plan.identity).toEqual(identity);
+      expect(plan.networking?.sharedNetworkMembership?.name).toBe(
+        landoSharedCrossAppNetworkName(identity.dataRoot),
+      );
+    }
+    const firstIds = new Set(first.map((plan) => plan.id));
+    expect(second.some((plan) => firstIds.has(plan.id))).toBe(false);
   });
 
   test("fails with ContractFailure when runStream is missing", async () => {
