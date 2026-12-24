@@ -270,7 +270,7 @@ test.each([
 );
 
 test("a restart whose inspection failed waits out the planned grace, or has no limit without one", async () => {
-  const run = (extensions: AppPlan["services"][string]["extensions"]) => {
+  const run = (extensions: ServicePlan["extensions"]) => {
     const service = plan.services[serviceName];
     if (service === undefined) throw new Error("Missing planned service");
     const planned: AppPlan = { ...plan, services: { [serviceName]: { ...service, extensions } } };

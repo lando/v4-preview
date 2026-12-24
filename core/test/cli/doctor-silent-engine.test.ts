@@ -46,58 +46,62 @@ const managed =
       }),
     );
 
-/** The provider section, then a section that also needs the engine, against an engine at `socket`. */
-const diagnose = async (
-  providerId: string,
-  select: Select,
-  server: Server,
-  env: DoctorOptions["env"] = {},
-) => {
+const onSocket = async <A>(server: Server, use: (socket: string) => Promise<A>): Promise<A> => {
   const root = await mkdtemp(join(tmpdir(), "doctor-silent-"));
   const socket = join(root, "engine.sock");
   try {
     await new Promise<void>((resolve) => server.listen(socket, resolve));
-    const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProviderId: providerId });
-    const options: DoctorOptions = { env, platform: "linux" };
-    const sections = doctorSections({ options, sourceEnv: env, budgetMs: 10_000, redact: (value) => value });
-    let laterMs = Number.NaN;
-    const later = runtimeSection({
-      id: "subsystems",
-      run: Effect.gen(function* () {
-        const started = performance.now();
-        // Podman also honors DOCKER_HOST, so a Podman client can reach the socket Docker was silent on.
-        for (const reach of [select, podman])
-          yield* reach(socket).pipe(
-            Effect.flatMap(({ getStatus }) => getStatus),
-            Effect.exit,
-          );
-        laterMs = performance.now() - started;
-        return { checks: [] };
-      }),
-    });
-    const report = await Effect.runPromise(
-      collectRuntimeDoctor(options, [...sections.filter(({ id }) => id === "provider"), later]).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            PluginRegistryLayer.layer,
-            Layer.succeed(
-              ConfigService,
-              ConfigService.of({ load: Effect.succeed(config), get: (key) => Effect.succeed(config[key]) }),
-            ),
-            Layer.succeed(PathsService, makeLandoPaths({ platform: "linux", env: {} })),
-            Layer.succeed(
-              RuntimeProviderRegistry,
-              makeTestRuntimeProviderRegistry({ select: () => select(socket) }),
-            ),
-          ),
-        ),
-      ),
-    );
-    return { failed: report.checks.filter(({ status }) => status === "fail"), laterMs };
+    return await use(socket);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await rm(root, { recursive: true, force: true });
   }
+};
+
+/** The provider section, then a section that also needs the engine, against an engine at `socket`. */
+const diagnose = async (
+  providerId: string,
+  select: Select,
+  socket: string,
+  env: DoctorOptions["env"] = {},
+) => {
+  const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProviderId: providerId });
+  const options: DoctorOptions = { env, platform: "linux" };
+  const sections = doctorSections({ options, sourceEnv: env, budgetMs: 10_000, redact: (value) => value });
+  let laterMs = Number.NaN;
+  const later = runtimeSection({
+    id: "subsystems",
+    run: Effect.gen(function* () {
+      const started = performance.now();
+      // Podman also honors DOCKER_HOST, so a Podman client can reach the socket Docker was silent on.
+      for (const reach of [select, podman])
+        yield* reach(socket).pipe(
+          Effect.flatMap(({ getStatus }) => getStatus),
+          Effect.exit,
+        );
+      laterMs = performance.now() - started;
+      return { checks: [] };
+    }),
+  });
+  const report = await Effect.runPromise(
+    collectRuntimeDoctor(options, [...sections.filter(({ id }) => id === "provider"), later]).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          PluginRegistryLayer.layer,
+          Layer.succeed(
+            ConfigService,
+            ConfigService.of({ load: Effect.succeed(config), get: (key) => Effect.succeed(config[key]) }),
+          ),
+          Layer.succeed(PathsService, makeLandoPaths({ platform: "linux", env: {} })),
+          Layer.succeed(
+            RuntimeProviderRegistry,
+            makeTestRuntimeProviderRegistry({ select: () => select(socket) }),
+          ),
+        ),
+      ),
+    ),
+  );
+  return { failed: report.checks.filter(({ status }) => status === "fail"), laterMs };
 };
 
 const silentServer = (seen: string[]) =>
@@ -136,7 +140,9 @@ test.each([
   "names a silent engine once and does not hold up later sections (%s)",
   async (providerId, select, env, message, advice) => {
     const seen: string[] = [];
-    const { failed, laterMs } = await diagnose(providerId, select, silentServer(seen), env);
+    const { failed, laterMs } = await onSocket(silentServer(seen), (socket) =>
+      diagnose(providerId, select, socket, env),
+    );
     expect(failed).toHaveLength(1);
     expect(failed[0]).toMatchObject({
       section: "provider",
@@ -152,13 +158,35 @@ test.each([
 );
 
 test("an engine that closes the ping keeps the unreachable report", async () => {
-  const { failed } = await diagnose(
-    "podman",
-    podman,
+  const { failed } = await onSocket(
     createServer((socket) => socket.destroy()),
+    (socket) => diagnose("podman", podman, socket),
   );
   expect(failed).toHaveLength(1);
   expect(failed[0]).toMatchObject({ section: "provider", name: "selected-provider" });
   expect(JSON.stringify(failed[0])).not.toContain("did not answer within");
   expect(JSON.stringify(failed[0])).toContain("lando setup --provider=podman");
+});
+
+test("a second run reaches an engine that recovered since the first found it silent", async () => {
+  let recovered = false;
+  const seen: string[] = [];
+  const server = createServer((socket) => {
+    socket.on("error", () => {});
+    socket.on("data", (data) => {
+      if (!recovered) return;
+      seen.push(data.toString().split(" HTTP")[0] ?? "");
+      socket.end("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
+    });
+  });
+  const env = { LANDO_DOCTOR_SECTION_BUDGET_MS: "2000" };
+  await onSocket(server, async (socket) => {
+    const first = await diagnose("docker", docker, socket, env);
+    expect(JSON.stringify(first.failed)).toContain("Docker did not answer within 1 seconds.");
+    recovered = true;
+    const second = await diagnose("docker", docker, socket, env);
+    expect(JSON.stringify(second.failed)).not.toContain("did not answer");
+  });
+  expect(seen[0]).toBe("GET /_ping");
+  expect(seen.some((line) => line.endsWith("/info"))).toBe(true);
 });

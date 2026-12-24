@@ -1,4 +1,4 @@
-import { EngineDiagnosisLimit } from "@lando/container-runtime/engine-liveness";
+import { CurrentEngineDiagnosis, makeEngineDiagnosis } from "@lando/container-runtime/engine-liveness";
 import { Context, Duration, Effect } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { interruptOnAbort } from "../interrupt-on-abort";
@@ -132,7 +132,7 @@ const collectWithTree = Effect.fnUntraced(function* (input: CollectDoctorReportI
   );
   const budgetMs = doctorSectionBudgetMs(sourceEnv);
   // Half a section, so the provider section can still report an engine that never answers.
-  const engineLimit = Duration.millis(Math.min(5_000, budgetMs / 2));
+  const diagnosis = makeEngineDiagnosis(Duration.millis(Math.min(5_000, budgetMs / 2)));
   const initial = input.initialChecks ?? [];
   const checks: DoctorSectionFinding[] = [...initial];
   const skipped: DoctorSkip[] = [];
@@ -157,7 +157,7 @@ const collectWithTree = Effect.fnUntraced(function* (input: CollectDoctorReportI
     for (const spec of enabled) {
       yield* tree.startTask(spec.id);
       const output = yield* collectSection(spec, input.contexts, { budgetMs, redact }).pipe(
-        Effect.provideService(EngineDiagnosisLimit, engineLimit),
+        Effect.provideService(CurrentEngineDiagnosis, diagnosis),
       );
       if (spec.id === "provider") provider = output.provider;
       checks.push(...output.checks);

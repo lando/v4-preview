@@ -4,7 +4,7 @@ import { type Socket, createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
-import { Deferred, Effect, Fiber, Stream } from "effect";
+import { Deferred, Duration, Effect, Fiber, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import {
   makeHttpDockerApiClient,
@@ -12,7 +12,13 @@ import {
   resetDockerApiPrefixCache,
 } from "../src/docker/api-client.ts";
 import type { EngineApiClient, EngineHttpRequest } from "../src/engine-api.ts";
-import { makeEngineLiveness, whileEngineAnswers } from "../src/engine-liveness.ts";
+import {
+  CurrentEngineDiagnosis,
+  findSilentEngine,
+  makeEngineDiagnosis,
+  makeEngineLiveness,
+  whileEngineAnswers,
+} from "../src/engine-liveness.ts";
 import { makePodmanApiClient } from "../src/podman/api-client.ts";
 import { connectSocket, socketHttpConnection } from "../src/transport.ts";
 
@@ -477,6 +483,26 @@ test("clients of one engine share that it was found silent", () =>
         expect((yield* Fiber.join(second)).message).toContain("Docker stopped answering");
       }),
   ));
+
+test("a request after a silent diagnosis still waits its full minute", async () => {
+  const engine = pings([undefined]);
+  const waiting = whileEngineAnswers(Effect.never, engine.liveness, ctx, listing);
+  await onTestClock(
+    Effect.gen(function* () {
+      const diagnosis = yield* findSilentEngine(waiting).pipe(
+        Effect.provideService(CurrentEngineDiagnosis, makeEngineDiagnosis(Duration.seconds(5))),
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("5 seconds");
+      expect((yield* Fiber.join(diagnosis))?.message).toBe("Docker did not answer within 5 seconds.");
+      const request = yield* waiting.pipe(Effect.flip, Effect.forkChild);
+      yield* TestClock.adjust("59 seconds");
+      expect(request.pollUnsafe()).toBeUndefined();
+      yield* TestClock.adjust("1 second");
+      expect((yield* Fiber.join(request)).message).toContain("no reply for 60 seconds");
+    }),
+  );
+});
 
 test("a request waiting on another request's hung version negotiation keeps its own clock", () =>
   withEngine(
