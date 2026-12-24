@@ -25,6 +25,7 @@ import {
   type Exposure,
   collectBindExposures,
   collectConfigurationExposures,
+  collectSecretFileExposures,
   exposureGrant,
   physicalBind,
   refused,
@@ -115,6 +116,7 @@ const projectTemplateFacts = Effect.fnUntraced(function* (
   const exposure = [
     ...collectConfigurationExposures(input, file),
     ...(yield* collectBindExposures(input, root, file)),
+    ...(yield* collectSecretFileExposures(input, [root], file)).exposures,
   ];
   if (
     exposure.some(

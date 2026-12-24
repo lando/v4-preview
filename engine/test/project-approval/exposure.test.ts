@@ -740,6 +740,106 @@ test("template enrollment requires an exact affirmative decision and durable dec
   }
 });
 
+test.each([
+  ["a service secret", "    secrets: [token]\n"],
+  ["a build secret", "    build:\n      artifact: 'true'\n      secrets: [token]\n"],
+])(
+  "template consent shows and approves the outside file of %s, so a start does not ask again",
+  async (_label, grant) => {
+    const temp = await realpath(await mkdtemp(join(tmpdir(), "lando-template-secret-")));
+    try {
+      const root = join(temp, "project");
+      const file = join(root, ".lando.yml");
+      const outside = join(temp, "token");
+      const yaml = `name: reviewed-secret\nsecrets:\n  token:\n    file: ${outside}\nservices:\n  web:\n    type: lando\n${grant}`;
+      await mkdir(root);
+      await Bun.write(file, yaml);
+      await Bun.write(outside, "value");
+      const landofile = await Effect.runPromise(loadLandofileFile(file));
+      const store = makeTestStateStore().service;
+      const review = await Effect.runPromise(
+        prepareTemplateProjectExposures({
+          projectRoot: root,
+          rootPin: await pinProjectApprovalRoot(root),
+          projectedLandofile: landofile,
+          actionFingerprint: "normalized-template-actions",
+          expectedFinalFiles: [{ path: ".lando.yml", digest: sha256Hex(yaml) }],
+        }),
+      );
+      expect(review.hostExposures).toEqual([`secret-file: ${file}#["secrets","token","file"]`]);
+
+      const scope: TemplateConsentScope = {
+        source: { provenance: ["remote"], locator: "synthetic", runnableDigest: "reviewed-template" },
+        target: { canonicalDestination: root, mode: "new", occupancy: "missing-or-empty" },
+        authority: { kind: "resolved", fingerprint: review.fingerprint },
+        actions: { steps: [{ kind: "lando" }], environments: [], hostExposures: review.hostExposures },
+      };
+      const prompt = decideTemplateConsent(scope, { canPrompt: true });
+      if (prompt.kind !== "prompt") throw new Error("Expected a scope-bound template consent prompt");
+      const consent = decideTemplateConsent(scope, {
+        request: { kind: "review", binding: prompt.binding, accepted: true, remember: true },
+      });
+      const enroll = withAppMutationLock(
+        { id: "template-run", kind: "user", root },
+        enrollTemplateProjectExposures({ review, consent, scope, committedLandofile: landofile }),
+      ).pipe(
+        Effect.provideService(StateStore, store),
+        Effect.provideService(PathsService, makeLandoPaths({ userDataRoot: join(temp, "private") })),
+        Effect.provide(PrivateFileAccessService.layer),
+      );
+      const secret = {
+        name: "token",
+        uid: 0,
+        gid: 0,
+        mode: 0o444,
+        source: { kind: "file" as const, path: AbsolutePath.make(outside) },
+      };
+      const service = makeServicePlanFixture({
+        name: ServiceName.make("web"),
+        ...(grant.includes("build:")
+          ? { buildSecrets: [{ ...secret, id: "token" }] }
+          : { secretFiles: [{ ...secret, target: PortablePath.make("/run/secrets/token") }] }),
+      });
+      const plan = makeAppPlanFixture({
+        root: AbsolutePath.make(root),
+        services: { [service.name]: service },
+      });
+      let asked = 0;
+      const start = Effect.flatMap(requireProjectExposure, (authorize) =>
+        authorize === undefined ? Effect.die("Expected the approval layer") : authorize({ landofile, plan }),
+      ).pipe(
+        Effect.provide(
+          projectExposureApprovalLayer(undefined, () =>
+            Effect.sync(() => {
+              asked += 1;
+              return false;
+            }),
+          ),
+        ),
+        Effect.provideService(StateStore, store),
+      );
+
+      expect((await Effect.runPromise(Effect.flip(start)))._tag).toBe("HostApprovalRequiredError");
+      expect(asked).toBe(1);
+
+      // The path the person saw must still lead to the same file when the approval is saved.
+      const elsewhere = join(temp, "elsewhere");
+      await Bun.write(elsewhere, "other");
+      await rm(outside);
+      await symlink(elsewhere, outside);
+      expect((await Effect.runPromise(Effect.flip(enroll)))._tag).toBe("HostApprovalRequiredError");
+      await rm(outside);
+      await Bun.write(outside, "value");
+
+      await Effect.runPromise(enroll);
+      await Effect.runPromise(start);
+      expect(asked).toBe(1);
+    } finally {
+      await rm(temp, { force: true, recursive: true });
+    }
+  },
+);
+
 test("scratch retains only exact engine-owned pinned infrastructure binds", async () => {
   const temp = await realpath(await mkdtemp(join(tmpdir(), "lando-scratch-infrastructure-")));
   try {
