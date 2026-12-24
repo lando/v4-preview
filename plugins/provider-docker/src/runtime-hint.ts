@@ -72,9 +72,11 @@ const DOCKER_DOCTOR = "Run `lando doctor --provider=docker` to see which endpoin
 /** For a running engine whose socket or named pipe refuses this user. */
 export const dockerSocketAccessRemediation = (endpoint: string, platform: HostPlatform): string => {
   const runtime = dockerRuntimeForEndpoint(endpoint, platform);
-  // Every other runtime Lando recognizes gives each user a private socket, which no group opens.
-  if (runtime !== undefined && runtime !== DOCKER_ENGINE) {
-    return `Your user can't open the ${runtime.name} socket. Run Lando as the user that started ${runtime.name}, then retry. ${DOCKER_DOCTOR}`;
+  const podman = /\/podman[^/]*$/iu.test(socketPath(endpoint));
+  // Podman and every other runtime Lando recognizes give each user a private socket, which no group opens.
+  if (podman || (runtime !== undefined && runtime !== DOCKER_ENGINE)) {
+    const name = runtime?.name ?? "Podman";
+    return `Your user can't open the ${name} socket. If \`DOCKER_HOST\` or your Docker context names another user's socket, switch to your own. Otherwise run Lando as the user that started ${name}. Then retry. ${DOCKER_DOCTOR}`;
   }
   switch (hostPlatformFamily(platform)) {
     case "linux":
