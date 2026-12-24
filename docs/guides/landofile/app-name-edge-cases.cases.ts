@@ -12,14 +12,14 @@ const refusal = {
   ]),
 };
 
-const appIn = (context: Parameters<GuideCase["run"]>[0]) => {
-  const path = (file: string) => join(context.testDir, file);
+const appIn = (context: Parameters<GuideCase["run"]>[0], root = context.testDir) => {
+  const path = (file: string) => join(root, file);
   return {
     path,
     read: (file = ".lando.yml") => Effect.promise(() => Bun.file(path(file)).text()),
     write: (content: string, file = ".lando.yml") => Effect.promise(() => Bun.write(path(file), content)),
     run: Effect.fnUntraced(function* (exitCode: number, command: string) {
-      const result = yield* context.runCli(`lando app:config${command} --format=json`);
+      const result = yield* context.runCli(`lando app:config${command} --format=json`, { cwd: root });
       expect(result.exitCode, result.stdout + result.stderr).toBe(exitCode);
       return JSON.parse(result.stdout);
     }),
@@ -76,25 +76,21 @@ export const cases: readonly GuideCase[] = [
     layer: "scenario",
     run: (context) =>
       Effect.gen(function* () {
-        const app = appIn(context);
-        // Only a real CLI process can approve a TypeScript Landofile.
-        const cli = Effect.fnUntraced(function* (exitCode: number, command: string) {
-          const child = yield* context.startCli(`lando ${command} --format=json`);
-          const result = yield* child.result;
-          expect(result.exitCode, result.stdout + result.stderr).toBe(exitCode);
-          return JSON.parse(result.stdout);
-        }, Effect.scoped);
+        // Lando does not trust approvals stored inside the project, where the scenario keeps its data.
+        const root = join(context.testDir, "project");
+        const app = appIn(context, root);
         const override = Effect.fnUntraced(function* (landofile: string) {
           yield* app.write(`export default ${landofile};\n`, ".lando.local.ts");
-          yield* cli(0, "app:trust");
+          const trusted = yield* context.runCli("lando app:trust --format=json", { cwd: root });
+          expect(trusted.exitCode, trusted.stdout + trusted.stderr).toBe(0);
         });
         const before = `name: shop\n${services}`;
         yield* app.write(before);
         yield* override('{ services: { web: { environment: { MODE: "test" } } } }');
-        expect((yield* cli(1, "app:config set name global")).error).toMatchObject(refusal);
+        expect((yield* app.run(1, " set name global")).error).toMatchObject(refusal);
         expect(yield* app.read()).toBe(before);
         yield* override('{ name: "my-shop" }');
-        yield* cli(0, "app:config set name global");
+        yield* app.run(0, " set name global");
         expect(yield* app.read()).toContain("name: global");
       }),
   },
