@@ -358,7 +358,7 @@ export const COMMAND_WARNING_CODES = {
   },
   LANDO_EVENT_STEP_SKIPPED: {
     summary:
-      "A project event step that runs before Lando stops, restarts, rebuilds, or destroys the app was skipped because its service was not running, the app has no such service, or its `service` expression could not be resolved, or an ephemeral post-stop step was skipped because destroy had already removed its service.",
+      "A project event step that runs before Lando stops, restarts, rebuilds, or destroys the app was skipped because its service was not running, the app has no such service, its `service` expression could not be resolved or chose `:host`, or an ephemeral post-stop step was skipped because destroy had already removed its service.",
     remediation:
       "Start the service before the command when the step must run, change `service` to one the app has, or run the step on the host.",
     context: {
@@ -368,7 +368,7 @@ export const COMMAND_WARNING_CODES = {
       service:
         "Service the step targets. When Lando can't tell which: the unresolved expression for `unresolved-service`, and empty for `removed`.",
       status:
-        "Observed service state, such as absent or exited; `unknown-service` when the app has no such service; `unresolved-service` when Lando can't tell which service the step runs in.",
+        "Observed service state, such as absent or exited; `unknown-service` when the app has no such service; `unresolved-service` when Lando can't tell which service the step runs in; `refused-host` when an expression chose `:host`, which only text may do.",
     },
     owner: "@lando/engine",
   },
@@ -913,7 +913,7 @@ export const COMMAND_WARNING_CODES = {
   },
   LANDO_TRUST_INCOMPLETE: {
     summary:
-      "`lando app:trust` did not approve everything. Either it could not resolve the whole project, so the approval lacks the tasks that service types add, or the project has an event step that lets `event.*` choose what runs on your computer, which Lando refuses to run.",
+      "`lando app:trust` did not approve everything. Either it could not resolve the whole project, so the approval lacks the tasks that service types add, or the project has an event step that lets `event.*` or an item choose what runs on your computer, which Lando refuses to run.",
     remediation: "Run `lando app:config:lint`, fix the errors it lists, then run `lando app:trust` again.",
     context: {
       appRoot: "Root of the approved project.",

@@ -2,6 +2,8 @@ import type { InvocationProgram } from "@lando/landofile/compiled-sites";
 import {
   type EventHostChoice,
   type EventHostTargets,
+  HOST_AS_TEXT,
+  HOST_BY_EXPRESSION,
   eventHostChoices,
   eventStepHostSites,
   isInactiveEventStep,
@@ -53,6 +55,16 @@ export const hostChoiceError = (choice: EventHostChoice) =>
     }),
   );
 
+/** The refusal of a run whose expression picked `:host`, which no approval covers. */
+export const hostByExpressionError = (event: string, index: number) =>
+  hostChoiceError({
+    event,
+    index,
+    path: ["events", event, index, "service"],
+    message: HOST_BY_EXPRESSION,
+    suggestion: HOST_AS_TEXT,
+  });
+
 export const hostChoiceWarning = (appRoot: string, choice: EventHostChoice): LandoCommandWarning => ({
   code: "LANDO_TRUST_INCOMPLETE",
   message: `Lando didn't approve events.${choice.event}[${choice.index}], and refuses to run it. ${describeHostChoice(choice)}`,
@@ -73,7 +85,7 @@ const resolutionTargets = ({
   ),
 });
 
-/** Lint findings for project steps that let `event.*` choose what runs on the host. */
+/** Lint findings for project steps that let a run choose what the host runs. */
 export const eventHostChoiceIssues = (
   resolution: ResolvedLandofile,
   sites: InvocationProgram,

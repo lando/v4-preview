@@ -1,4 +1,5 @@
 import { sitesUnder } from "@lando/landofile/compiled-sites";
+import { stepNamesHost } from "@lando/landofile/host-code";
 import { requiresProvider } from "@lando/landofile/tooling-normalize";
 import { mapFailures } from "@lando/sdk/command-result";
 import {
@@ -25,6 +26,7 @@ import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-s
 import { Clock, type Context, Effect, Option, Result } from "effect";
 import { resolveConnectionClientTask } from "../planner/connection-client-task.ts";
 import { effectiveToolingForPlan, toolingSourcePathForPlan } from "../planner/effective-tooling.ts";
+import { hostByExpressionError } from "../planner/event-host-choices.ts";
 import { invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
 import { missingEventApproval } from "../project-approval/events.ts";
 import { inlineScratchInvocation } from "../services/event-command-executor.ts";
@@ -294,6 +296,15 @@ const approveHostEvent =
     );
 
 const runCmd = Effect.fnUntraced(function* (options: EventRuntimeOptions, leaf: ResolvedToolingCmdStepLeaf) {
+  // Every project `cmd` and `defer` step comes through here with its service filled in, and only text that
+  // was planned may say `:host`.
+  if (leaf.service === ":host" && leaf.source !== "host") {
+    const planned = options.plan.events?.[options.event]?.find(
+      ({ source, sourceIndex }) => source === "project" && sourceIndex === leaf.authoredIndex,
+    );
+    if (planned === undefined || !stepNamesHost(planned.step))
+      return yield* hostByExpressionError(options.event, leaf.authoredIndex);
+  }
   const startedAt = yield* Clock.currentTimeMillis;
   const { redactor, redactionTokens, payloadValues } = yield* options.redactorFor({ env: [leaf.env] });
   yield* Effect.fromResult(

@@ -226,7 +226,7 @@ events:
     - echo primary
     - service: ":host"
       cmd: echo host
-    - service: "web-{{ event.app.id }}"
+    - service: "{{ event.app.id }}"
       cmd: echo templated
     - task: build
     - task: report

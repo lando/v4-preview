@@ -415,7 +415,7 @@ export const CONFIG_LINT_RULES = {
       {
         id: "host-choice",
         summary:
-          "A step that needs `lando app:trust` lets `event.*` choose what runs on your computer, such as the script, the command, the folder, or a redirect. `event.*` can give an approved step data, such as an argument after the script path, not choose what it runs. Lando does not start the app with such a step in a lifecycle event.",
+          'A step that needs `lando app:trust` lets `event.*` choose what runs on your computer, such as the script, the command, the folder, or a redirect. `event.*` can give an approved step data, such as an argument after the script path, not choose what it runs. An expression that only a run can resolve can never choose `":host"`, so a `for` item can\'t name it either. Lando does not start the app with such a step in a lifecycle event.',
       },
       {
         id: "container-step-unavailable",

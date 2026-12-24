@@ -178,6 +178,8 @@ describe("project host inventory", () => {
       { command: "app:disabled" },
       { command: "app:looped" },
       { command: "app:config" },
+      { cmd: "fixture-data", service: "{{ event.name }}" },
+      { defer: "fixture-data", service: "{{ item }}", for: ["web", "db"] },
     ])("%j stays off the host", (entry) => {
       expect(step(entry)).toEqual([]);
     });
@@ -186,7 +188,6 @@ describe("project host inventory", () => {
       [{ task: "selected" }, "task"],
       [{ task: "{{ event.name }}" }, "task"],
       [{ command: "app:{{ event.name }}" }, "command"],
-      [{ cmd: "fixture-data", service: "{{ event.name }}" }, "service"],
     ])("%j is unresolved", (entry, field) => {
       expect(step(entry)).toEqual([["unavailable-authority", "unresolved", field]]);
     });

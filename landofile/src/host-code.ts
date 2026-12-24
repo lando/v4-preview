@@ -94,6 +94,13 @@ const targetReach = (service: string | undefined): HostReach => {
   return isTemplated(service) && ":host".startsWith(literal) ? "unresolved" : undefined;
 };
 
+/**
+ * Whether a project `cmd` or `defer` step runs on the host. Only text decides that, after planning put the
+ * project's values in: a run refuses a step whose expression picks `:host`, so such a step needs no approval.
+ */
+export const stepNamesHost = (step: EventStep): boolean =>
+  typeof step !== "string" && "service" in step && step.service === ":host";
+
 const strongest = (sites: readonly { readonly reach: "host" | "unresolved" }[]): HostReach =>
   (sites.find(({ reach }) => reach === "host") ?? sites[0])?.reach;
 
@@ -255,11 +262,10 @@ export const eventStepHostSites = (
       );
     return [...taskSites(name, targets), ...hooks(`pre-${name}`), ...hooks(`post-${name}`)];
   }
-  const reach = targetReach("service" in step ? step.service : undefined);
-  return reach === undefined ? [] : [{ kind: "step", reach }];
+  return stepNamesHost(step) ? [{ kind: "step", reach: "host" }] : [];
 };
 
-/** A field of a project event step that lets `event.*` pick what an approved step runs on the host. */
+/** A field of a project event step that lets a run pick what the step runs on the host. */
 export interface EventHostChoice {
   readonly event: string;
   readonly index: number;
@@ -268,12 +274,15 @@ export interface EventHostChoice {
   readonly suggestion: string;
 }
 
-interface FieldChoice {
+type FieldChoice = {
   /** Relative to the step. */
   readonly path: ValidationIssuePath;
-  readonly picks: string;
   readonly fix: string;
-}
+} & ({ readonly picks: string } | { readonly message: string });
+
+export const HOST_BY_EXPRESSION =
+  'An expression can\'t choose `":host"` when the step runs, because the project could change it without asking you.';
+export const HOST_AS_TEXT = 'Write `service: ":host"` as text, in a step of its own.';
 
 const AS_TEXT = "Write it as text. To choose between values, add one step for each and select it with `if`.";
 const DIR_FIX = "Write `dir` as text, and pass the `event.*` value to the command as an argument.";
@@ -426,10 +435,16 @@ const fieldChoices = (
     );
   }
 
-  const target = targetReach("service" in step ? step.service : undefined);
-  if (target === undefined) return [];
+  if (!stepNamesHost(step)) {
+    // A condition could still leave the item out, so only a run can judge a step that has one.
+    const listed =
+      step.if === undefined &&
+      /^\{\{\s*item\s*\}\}$/u.test(step.service ?? "") &&
+      Array.isArray(step.for) &&
+      step.for.includes(":host");
+    return listed ? [{ path: ["service"], message: HOST_BY_EXPRESSION, fix: HOST_AS_TEXT }] : [];
+  }
   return [
-    ...refuse("service", "where the command runs", AS_TEXT),
     ...refuse("dir", "the folder the command runs in", DIR_FIX),
     ...sites
       .filter(({ path }) => (path[0] === "cmd" || path[0] === "defer") && path.length === 1)
@@ -454,13 +469,16 @@ export const eventHostChoices = (
     steps.flatMap(({ index, step }) =>
       fieldChoices(step, sitesUnder(sites, ["events", event, index]), tasks, (name) =>
         sitesUnder(sites, ["tooling", name]),
-      ).map(({ path, picks, fix }) => {
+      ).map(({ path, fix, ...choice }) => {
         const at = ["events", event, index, ...path];
         return {
           event,
           index,
           path: at,
-          message: `\`event.*\` can't choose ${picks} in a step that runs on your computer, because the project could change it after you approve the step.`,
+          message:
+            "message" in choice
+              ? choice.message
+              : `\`event.*\` can't choose ${choice.picks} in a step that runs on your computer, because the project could change it after you approve the step.`,
           suggestion: fix,
         };
       }),

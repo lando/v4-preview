@@ -1891,17 +1891,16 @@ describe("events that run while a service may be down", () => {
     return { ...run, ran: invocations.map(({ service }) => service) };
   };
 
-  // The literal first letter keeps these templates from naming `:host`, which `event.*` may not choose.
   describe.each(["pre-stop", "pre-destroy"] as const)("%s with a templated service", (event) => {
-    const step = { cmd: "backup", service: "w{{ event.target }}" };
+    const step = { cmd: "backup", service: "{{ event.target }}" };
 
     test("runs in the service the template names", async () => {
-      const run = await runAuthored(event, step, { payload: { target: "orker" } });
+      const run = await runAuthored(event, step, { payload: { target: "worker" } });
       expect(run).toEqual({ failure: undefined, warnings: [], notices: [], ran: ["worker"] });
     });
 
     test("is skipped by its resolved name when that service is down", async () => {
-      const run = await runAuthored(event, step, { payload: { target: "orker" }, down: true });
+      const run = await runAuthored(event, step, { payload: { target: "worker" }, down: true });
       expect(run.ran).toEqual([]);
       expect(run.warnings).toEqual([
         {
@@ -1916,7 +1915,7 @@ describe("events that run while a service may be down", () => {
       const run = await runAuthored(
         event,
         { ...step, if: "{{ default(services.web.url, '') != '' }}" },
-        { payload: { target: "orker" }, down: true },
+        { payload: { target: "worker" }, down: true },
       );
       expect(run.failure).toBeUndefined();
       expect(run.ran).toEqual([]);
@@ -1926,7 +1925,7 @@ describe("events that run while a service may be down", () => {
     });
 
     test("is skipped as missing when the app has no such service", async () => {
-      const run = await runAuthored(event, step, { payload: { target: "rker" } });
+      const run = await runAuthored(event, step, { payload: { target: "wrker" } });
       expect(run.failure).toBeUndefined();
       expect(run.ran).toEqual([]);
       expect(run.warnings).toEqual([
@@ -1935,6 +1934,29 @@ describe("events that run while a service may be down", () => {
           remediation: `Did you mean "worker"? Change the expression at events.${event}[0].service to select one of: web, worker.`,
         },
       ]);
+    });
+
+    test("is skipped whole when an item names the host, so the app can still come down", async () => {
+      const looped = {
+        ...step,
+        for: ["web", "{{ event.target }}"],
+        service: "{{ item }}",
+        ignoreError: true,
+      };
+      const run = await runAuthored(event, looped, { payload: { target: ":host" } });
+      expect(run).toEqual({
+        failure: undefined,
+        ran: [],
+        notices: [],
+        warnings: [
+          {
+            body: expect.stringContaining(
+              `Skipped events.${event}[0]. events.${event}[0].service: An expression`,
+            ),
+            remediation: expect.stringContaining('Write `service: ":host"` as text'),
+          },
+        ],
+      });
     });
 
     test("is skipped with the reason when Lando can't tell which service it runs in", async () => {
@@ -1955,8 +1977,8 @@ describe("events that run while a service may be down", () => {
     test("skips only the loop items whose service can't be resolved", async () => {
       const run = await runAuthored(event, {
         cmd: "backup",
-        service: "w{{ item == 'bad' ? event.target : item }}",
-        for: ["bad", "eb", "bad", "orker"],
+        service: "{{ item == 'bad' ? event.target : item }}",
+        for: ["bad", "web", "bad", "worker"],
       });
       expect(run.failure).toBeUndefined();
       expect(run.ran).toEqual(["web", "worker"]);
@@ -1968,8 +1990,8 @@ describe("events that run while a service may be down", () => {
     test("is skipped whole when its items can't be resolved", async () => {
       const run = await runAuthored(event, {
         cmd: "backup",
-        service: "w{{ item }}",
-        for: ["{{ event.target }}", "eb"],
+        service: "{{ item }}",
+        for: ["{{ event.target }}", "web"],
       });
       expect(run.failure).toBeUndefined();
       expect(run.ran).toEqual([]);
@@ -2013,8 +2035,8 @@ describe("events that run while a service may be down", () => {
     async (state, ran, notices) => {
       const run = await runAuthored(
         "pre-start",
-        { cmd: "warm", service: "w{{ event.target }}" },
-        { payload: { target: "orker", services: ["web"] }, down: state === "down" },
+        { cmd: "warm", service: "{{ event.target }}" },
+        { payload: { target: "worker", services: ["web"] }, down: state === "down" },
       );
       expect(run).toMatchObject({ failure: undefined, ran, notices });
     },
@@ -2024,7 +2046,7 @@ describe("events that run while a service may be down", () => {
     ["the whole app", {}],
     ["selected services", { services: ["web"] }],
   ])("pre-start of %s still fails a step whose service cannot be resolved", async (_, payload) => {
-    const run = await runAuthored("pre-start", { cmd: "warm", service: "w{{ event.target }}" }, { payload });
+    const run = await runAuthored("pre-start", { cmd: "warm", service: "{{ event.target }}" }, { payload });
     expect(run.warnings).toEqual([]);
     expect(run.ran).toEqual([]);
     expect(run.failure).toMatchObject({
@@ -2448,16 +2470,16 @@ describe("ephemeral event steps", () => {
     const ephemeral = { cmd: "cleanup", ephemeral: true };
     const plan = await compileAuthoredEventPlan(appWith({}), {
       "post-stop": [
-        { ...ephemeral, service: "w{{ event.target }}" },
+        { ...ephemeral, service: "{{ event.target }}" },
         { ...ephemeral, service: "{{ item }}", for: ["web", "worker", "web"] },
-        { ...ephemeral, service: "w{{ event.nope }}" },
-        { ...ephemeral, service: "w{{ event.nope }}", if: "{{ event.target == 'eb' }}" },
+        { ...ephemeral, service: "{{ event.nope }}" },
+        { ...ephemeral, service: "{{ event.nope }}", if: "{{ event.target == 'web' }}" },
       ],
     });
     const { skipped, warnings } = await Effect.runPromise(
       Effect.gen(function* () {
         const events = yield* EventService;
-        const skipped = yield* skipEphemeralSteps(plan, "post-stop", { target: "orker" });
+        const skipped = yield* skipEphemeralSteps(plan, "post-stop", { target: "worker" });
         return { skipped, warnings: yield* events.query("message.warn") };
       }).pipe(Effect.provide(harness().layer)),
     );

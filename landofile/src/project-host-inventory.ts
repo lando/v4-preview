@@ -232,15 +232,14 @@ const eventItems = (
     const reach = eventStepHostReach(step, targets);
     if (reach === undefined) continue;
     const { field, related } = eventStepSites(step, targets.tasks);
-    const direct = field === "cmd" || field === "defer";
     if (reach === "unresolved") {
-      report("unavailable-authority", [...path, direct ? "service" : field], [], "unresolved");
+      report("unavailable-authority", [...path, field], [], "unresolved");
       continue;
     }
     report(
       "event-command",
       [...path, field],
-      direct ? [[...path, "service"]] : related,
+      field === "cmd" || field === "defer" ? [[...path, "service"]] : related,
       isInactiveEventStep(step) ? "declared" : "effective",
     );
   }

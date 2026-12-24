@@ -2151,12 +2151,9 @@ describe("Landofile events on applied-state teardown", () => {
       const appliedPlan = withWeb(planAt(root));
       const desiredPlan = await compileAuthoredEventPlan(appliedPlan, {
         "pre-destroy": [
-          {
-            cmd: "backup",
-            service: `${web.name.slice(0, 1)}{{ event.app.kind == "user" ? "${web.name.slice(1)}" : "other" }}`,
-          },
+          { cmd: "backup", service: `{{ event.app.kind == "user" ? "${web.name}" : "other" }}` },
         ],
-        "pre-stop": [{ cmd: "flush", service: "all-{{ event.scope }}", ephemeral: true }],
+        "pre-stop": [{ cmd: "flush", service: "{{ event.scope }}", ephemeral: true }],
       });
       const harness = makeLayer({ appliedPlan, desiredPlan, inspectStatus: "running" });
       const outcome = await Effect.runPromiseExit(
@@ -2169,7 +2166,7 @@ describe("Landofile events on applied-state teardown", () => {
       if (Exit.isFailure(outcome))
         expect(Cause.squash(outcome.cause)).toMatchObject({
           _tag: "LandofileEventsSkippedError",
-          reason: "events.pre-stop[0] needs service all-app, but this app has no such service",
+          reason: "events.pre-stop[0] needs service app, but this app has no such service",
         });
       expect(harness.destroyCalls).toEqual([]);
     });
@@ -2181,7 +2178,7 @@ describe("Landofile events on applied-state teardown", () => {
       const appliedPlan = withWeb(planAt(root));
       const desiredPlan = await compileAuthoredEventPlan(appliedPlan, {
         "pre-stop": [
-          { cmd: "bad", service: "web{{ event.nope }}" },
+          { cmd: "bad", service: "{{ event.nope }}" },
           { cmd: "backup", service: String(web.name) },
         ],
       });
@@ -2216,7 +2213,7 @@ describe("Landofile events on applied-state teardown", () => {
         const secret = { ...web, environment: { DB_PASSWORD: "hunter2secret" } };
         const appliedPlan = { ...base, services: { [web.name]: secret } };
         const desiredPlan = await compileAuthoredEventPlan(appliedPlan, {
-          "pre-stop": [{ cmd: "backup", service: "web{{ event.hunter2secret }}" }],
+          "pre-stop": [{ cmd: "backup", service: "{{ event.hunter2secret }}" }],
         });
         const harness = makeLayer({ appliedPlan, desiredPlan, inspectStatus: "running" });
         const error = await Effect.runPromise(

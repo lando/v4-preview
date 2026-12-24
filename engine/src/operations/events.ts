@@ -1,4 +1,5 @@
 import { sitesUnder } from "@lando/landofile/compiled-sites";
+import { isTemplated, stepNamesHost } from "@lando/landofile/host-code";
 import {
   RedactionService,
   collectSecretStructuralValues,
@@ -31,7 +32,7 @@ import {
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Option } from "effect";
 import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
-import { hostChoiceError, planHostChoices } from "../planner/event-host-choices.ts";
+import { hostByExpressionError, hostChoiceError, planHostChoices } from "../planner/event-host-choices.ts";
 import { invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
 import { missingEventApproval, requireProjectEvent } from "../project-approval/events.ts";
 import { admitRecordedApp, planAppKind } from "../providers/app-placement.ts";
@@ -138,6 +139,8 @@ export type UnavailableTeardownStep = {
   | { readonly cause: "unknown-service"; readonly remediation: string }
   /** The step's `service` can't be evaluated. `service` and `reason` are redacted. */
   | { readonly cause: "unresolved-service"; readonly reason: string; readonly remediation: string }
+  /** An expression picked `:host`, which only text may. */
+  | { readonly cause: "refused-host"; readonly reason: string; readonly remediation: string }
 );
 
 const skippedStepLabel = (step: {
@@ -200,11 +203,34 @@ const resolveCompiledSteps = Effect.fnUntraced(function* (
       continue;
     }
     const teardown = isTeardownPreEvent(event);
-    if (authoredStepKind(entry.step) !== "cmd" || (selection === undefined && !teardown)) {
+    const templated =
+      typeof entry.step !== "string" && "service" in entry.step && isTemplated(entry.step.service ?? "");
+    if (authoredStepKind(entry.step) !== "cmd" || (selection === undefined && !teardown && !templated)) {
       resolved.push(entry);
       continue;
     }
     const services = yield* eventStepServices(plan, event, entry, context.payload);
+    // Judged before any step runs, so no other step or item goes first.
+    if (
+      !stepNamesHost(entry.step) &&
+      services?.some(({ target }) => target.kind === "known" && target.name === ":host") === true
+    ) {
+      const refusal = hostByExpressionError(event, entry.sourceIndex);
+      // The app must still come down, so here the refused step is left out with a warning.
+      if (event !== "pre-stop" && event !== "pre-destroy")
+        return yield* Effect.fail(
+          eventError(refusal, event, entry.step, context.redactor, "project", entry.sourceIndex),
+        );
+      unavailable.push({
+        event,
+        index: entry.sourceIndex,
+        service: ":host",
+        cause: "refused-host",
+        reason: refusal.message,
+        remediation: refusal.remediation ?? "",
+      });
+      continue;
+    }
     const skipped = new Set<EventStepService>();
     const stepUnavailable: UnavailableTeardownStep[] = [];
     const notices: string[] = [];
@@ -307,6 +333,13 @@ const publishUnavailableTeardownSteps = (plan: AppPlan, steps: ReadonlyArray<Una
             remediation: step.remediation,
             context: { ...context, status: step.cause },
           };
+        case "refused-host":
+          return {
+            code,
+            message: `${label}. ${step.reason}`,
+            remediation: step.remediation,
+            context: { ...context, status: step.cause },
+          };
         case "unknown-service":
           return {
             code,
@@ -348,7 +381,7 @@ export const skipEphemeralSteps = Effect.fnUntraced(function* (
       if (services === undefined) return [{ entry, service: undefined }];
       return services.map(({ target }) => ({
         entry,
-        service: target.kind === "unresolved" ? undefined : target.name,
+        service: target.kind === "unresolved" || target.name === ":host" ? undefined : target.name,
       }));
     }),
   );
