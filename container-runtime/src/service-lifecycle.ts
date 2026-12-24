@@ -24,7 +24,7 @@ import { serviceContainerName } from "./plan.ts";
 import { stopGraceFromInspectBody } from "./podman/inspect-stop.ts";
 import { redactDetails, redactorFor, withApiReason } from "./redact.ts";
 import { absentShutdown, observeShutdown } from "./shutdown-observation.ts";
-import { bringDownContainer, stopTimedOutMessage, withinStopDeadline } from "./stop-container.ts";
+import { bringDownContainer, withinStopDeadline } from "./stop-container.ts";
 
 export type ServiceLifecycleAction = "start" | "stop" | "restart";
 
@@ -88,7 +88,7 @@ const lifecycleRequest = Effect.fnUntraced(function* (
       return yield* new ProviderUnavailableError({
         providerId: ctx.providerId,
         operation: input.operation,
-        message: stopTimedOutMessage(outcome.seconds),
+        message: outcome.message,
         details: { ...input.details, stopDeadlineSeconds: outcome.seconds },
         remediation: ctx.remediation,
       });

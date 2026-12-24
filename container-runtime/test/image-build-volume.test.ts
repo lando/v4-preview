@@ -67,6 +67,7 @@ const log = (digest: string, stream: number, message: string | Uint8Array): Uint
 type FakeOptions = {
   readonly volumes?: Readonly<Record<string, unknown>> | null;
   readonly architecture?: string;
+  readonly variant?: string;
   /** The referenced base is not on the engine until a classic build pulls it. */
   readonly pulled?: boolean;
   /** NDJSON lines a BuildKit build answers with before its image ID. */
@@ -80,6 +81,9 @@ type FakeOptions = {
  */
 const fakeEngine = (fake: FakeOptions = {}) => {
   const architecture = fake.architecture ?? "amd64";
+  const imagePlatform = ["linux", architecture, ...(fake.variant === undefined ? [] : [fake.variant])].join(
+    "/",
+  );
   const names = new Map<string, string>(fake.pulled === false ? [] : [[baseName, baseId]]);
   const images = new Set<string>(names.values());
   const builds: Array<{ readonly path: string; readonly query: URLSearchParams; readonly body: string }> = [];
@@ -108,7 +112,7 @@ const fakeEngine = (fake: FakeOptions = {}) => {
       }
       const platform = url.searchParams.get("platform") ?? "linux/amd64";
       const error =
-        names.has(from) && platform === `linux/${architecture}`
+        names.has(from) && platform === imagePlatform
           ? fake.buildKitError
           : `${from}: pull access denied, repository does not exist`;
       const progress = (fake.progress ?? []).map((line) => `${line}\n`).join("");
@@ -138,6 +142,7 @@ const fakeEngine = (fake: FakeOptions = {}) => {
       Id: id,
       Os: "linux",
       Architecture: architecture,
+      ...(fake.variant === undefined ? {} : { Variant: fake.variant }),
       Config: { User: "minio", Volumes: fake.volumes === undefined ? { "/data": {} } : fake.volumes },
     });
   };
@@ -247,11 +252,14 @@ test("an authored Dockerfile build stays classic and its unnamed image survives 
   }
 });
 
-test("a base of another platform builds from the local image", async () => {
-  const { build } = run("docker", service(), { architecture: "arm64" });
+test.each([{ architecture: "arm64" }, { architecture: "arm", variant: "v6" }])(
+  "a base of another platform builds from the local image: %o",
+  async (platform) => {
+    const { build } = run("docker", service(), platform);
 
-  expect(await Effect.runPromise(build)).toEqual({ providerId, ref: artifactName });
-});
+    expect(await Effect.runPromise(build)).toEqual({ providerId, ref: artifactName });
+  },
+);
 
 test("a failing BuildKit step delivers its output, fails the build, and leaves only the base", async () => {
   const { build, names, images, outputs } = run("docker", service(), {

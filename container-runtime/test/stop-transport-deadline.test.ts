@@ -250,6 +250,7 @@ test.each([
         _tag: "ProviderUnavailableError",
         operation: "bringDown.stop",
         details: { stopDeadlineSeconds: 40 },
+        message: expect.stringContaining("the default stop grace period of 10 seconds"),
       });
     }
   },

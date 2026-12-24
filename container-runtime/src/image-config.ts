@@ -19,6 +19,7 @@ export type ImageConfigInspectionInput = {
 const ImageInspect = Schema.Struct({
   Os: Schema.optionalKey(Schema.String),
   Architecture: Schema.optionalKey(Schema.String),
+  Variant: Schema.optionalKey(Schema.String),
   Config: Schema.Struct({
     User: Schema.optionalKey(Schema.String),
     Entrypoint: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
@@ -34,7 +35,7 @@ export interface ImageConfig {
   readonly volumes: ReadonlyArray<string>;
   /** Whether the image declares any VOLUME, including paths `volumes` leaves out. */
   readonly declaresVolume: boolean;
-  /** The image's own `os/architecture`, when the engine reports both. */
+  /** The image's own `os/architecture[/variant]`, when the engine reports the first two. */
   readonly platform: string | undefined;
 }
 
@@ -105,13 +106,14 @@ export const inspectImageConfig = (
             ),
           );
         }
-        const { Os: os, Architecture: architecture, Config: config } = decoded.success;
+        const { Os: os, Architecture: architecture, Variant: variant, Config: config } = decoded.success;
         return Effect.succeed({
           user: config.User,
           entrypoint: config.Entrypoint ?? undefined,
           volumes: imageVolumePaths(config.Volumes),
           declaresVolume: Predicate.isObject(config.Volumes) && Object.keys(config.Volumes).length > 0,
-          platform: os && architecture ? `${os}/${architecture}` : undefined,
+          platform:
+            os && architecture ? [os, architecture, ...(variant ? [variant] : [])].join("/") : undefined,
         });
       }),
     );

@@ -19,7 +19,7 @@ import { encodeEngineFilters } from "./engine-json.ts";
 import { APP_LABEL, SERVICE_LABEL } from "./labels.ts";
 import { decodeNativeObservation } from "./native-ownership.ts";
 import { type StopGrace, stopGraceFromInspectBody } from "./podman/inspect-stop.ts";
-import { stopTimedOutMessage, withinStopDeadline } from "./stop-container.ts";
+import { withinStopDeadline } from "./stop-container.ts";
 
 export type EngineDataRootResource =
   | (DataRootResource & { readonly kind: "container"; readonly state?: string })
@@ -225,7 +225,7 @@ export const makeDataRootResources = (api: Pick<EngineHttpApi, "request">, ctx: 
             return yield* new ProviderUnavailableError({
               providerId: ctx.providerId,
               operation: REMOVE_OPERATION,
-              message: `${stopTimedOutMessage(outcome.seconds)} It was not removed.`,
+              message: `${outcome.message} It was not removed.`,
               remediation: ctx.remediation,
               details: { containerId: resource.id, stopDeadlineSeconds: outcome.seconds },
             });

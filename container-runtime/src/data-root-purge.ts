@@ -10,7 +10,7 @@ import { apiResponseFailure, missingApi, missingRequest } from "./engine-errors.
 import { APP_LABEL, APP_ROOT_LABEL, VOLUME_INSTANCE_LABEL } from "./labels.ts";
 import { redactString, redactorFor } from "./redact.ts";
 import { readDataRootAdoptionReceipts } from "./resource-ownership-records.ts";
-import { stopTimedOutMessage, withinStopDeadline } from "./stop-container.ts";
+import { withinStopDeadline } from "./stop-container.ts";
 
 const operation = "uninstall.purge";
 export type DataRootPurgeOptions = {
@@ -152,7 +152,7 @@ export const preflightDataRootPurge = Effect.fn("DataRootPurge.preflight")(funct
                 found.stopGrace,
               );
               if (outcome._tag === "TimedOut")
-                return yield* invalid(`${stopTimedOutMessage(outcome.seconds)} It was not removed.`);
+                return yield* invalid(`${outcome.message} It was not removed.`);
               const stopped = outcome.value;
               if (stopped.status === 404) return;
               if (!isSuccessStatus(stopped.status) && stopped.status !== 304) {

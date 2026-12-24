@@ -147,6 +147,14 @@ export const stopDeadlineSeconds = (grace: StopGrace): number | undefined => {
   }
 };
 
+const stopTimedOutMessage = (seconds: number, grace: StopGrace): string => {
+  const allowed =
+    grace.kind === "unknown"
+      ? `the default stop grace period of ${DEFAULT_STOP_GRACE_SECONDS} seconds`
+      : "its stop grace period";
+  return `The container did not stop within ${seconds} seconds: ${allowed} plus ${STOP_ANSWER_MARGIN_SECONDS} seconds for the runtime to answer.`;
+};
+
 /**
  * Bounds an engine request that answers only once a container has stopped. The deadline holds in
  * uninterruptible cleanup too, because the race runs the request in its own interruptible fiber.
@@ -157,13 +165,12 @@ export const withinStopDeadline = <A, E, R>(request: Effect.Effect<A, E, R>, gra
     ? Effect.map(request, (value) => ({ _tag: "Completed" as const, value }))
     : withDeadline(Effect.interruptible(request), Duration.seconds(seconds)).pipe(
         Effect.map((outcome) =>
-          outcome._tag === "Completed" ? outcome : { _tag: "TimedOut" as const, seconds },
+          outcome._tag === "Completed"
+            ? outcome
+            : { _tag: "TimedOut" as const, seconds, message: stopTimedOutMessage(seconds, grace) },
         ),
       );
 };
-
-export const stopTimedOutMessage = (seconds: number): string =>
-  `The container did not stop within ${seconds} seconds: its stop grace period plus ${STOP_ANSWER_MARGIN_SECONDS} seconds for the runtime to answer.`;
 
 const absent = (identity: ShutdownIdentity): ContainerBringDown => ({
   changed: false,
@@ -214,7 +221,7 @@ export const attemptStop = Effect.fnUntraced(function* (
     error: new ProviderUnavailableError({
       providerId: options.ctx.providerId,
       operation: "bringDown.stop",
-      message: `${stopTimedOutMessage(outcome.seconds)} It was not removed.`,
+      message: `${outcome.message} It was not removed.`,
       remediation: options.ctx.remediation,
       details: redactDetails(
         { shutdownObservations: [observation], stopDeadlineSeconds: outcome.seconds },
