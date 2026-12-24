@@ -205,6 +205,13 @@ test.each([
 });
 
 const LAMP = "recipe: lamp\n";
+test("a local database image over a converted app leaves no recipe setting Lando 3 wrote", async () => {
+  const { outputs } = await convert({ ".lando.yml": `name: app\n${LAMP}` });
+  const local = "config: {database: mongodb}\nservices: {database: {overrides: {image: 'my/mongo:1'}}}\n";
+  const { fragment } = (await convert({ ".lando.local.yml": local }, outputs)).outputs[0] ?? {};
+  expect(Object.keys(fragment ?? {})).toEqual(["services"]);
+  expect(fragment).toMatchObject({ services: { database: { type: "mongodb", image: "my/mongo:1" } } });
+});
 test.each([
   [LAMP, "appserver: {overrides: {image: 'my/image:1'}}", { appserver: { allowOverride: undefined } }],
   [LAMP, "appserver: {type: 'node:24'}", { appserver: { allowOverride: undefined, port: 80 } }],

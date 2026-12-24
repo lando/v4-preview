@@ -393,7 +393,9 @@ export const withLando3Versions = (
     return {
       ...view,
       ...(entries.size === 0
-        ? {}
+        ? authored === undefined || authored.entries.size === 0
+          ? {}
+          : { config: undefined }
         : {
             config: {
               kind: "mapping",
