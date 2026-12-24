@@ -1,5 +1,5 @@
 import { SERVICE_LEAF_CERTIFICATE_DIR } from "@lando/sdk/certificates";
-import type { BoundText, SecretFileSource, ServicePlan } from "@lando/sdk/schema";
+import type { BoundText, SecretFileSource, SecretRef, ServicePlan } from "@lando/sdk/schema";
 import {
   HOST_PROXY_CREDENTIAL_ENV_NAMES,
   isPublicDefaultCredential,
@@ -10,18 +10,18 @@ import type { ContainerSecrets } from "@lando/sdk/services";
 import { Redacted } from "effect";
 import {
   type SecretFileRedaction,
-  boundTextRedaction,
   combined,
   fileText,
   referenceText,
   secretFileRedaction,
+  storeTextRedaction,
 } from "./delivered-secrets.ts";
 import { classifyLoweredEnvRedaction } from "./plan-values.ts";
 
 /** What plans say about one service's secrets, for the containers they created. */
 export interface PlannedSecrets {
-  /** Every variable a secret supplies, with the literal parts of each composed value. */
-  readonly variables: ReadonlyMap<string, ReadonlyArray<BoundText["parts"]>>;
+  /** Every variable a secret supplies, with what each plan gives it. */
+  readonly variables: ReadonlyMap<string, ReadonlyArray<SecretRef | BoundText>>;
   readonly files: ReadonlyMap<string, ReadonlyArray<SecretFileSource>>;
 }
 
@@ -30,13 +30,14 @@ export const plannedSecrets = (
   services: ReadonlyArray<Pick<ServicePlan, "environment" | "secretFiles">>,
   isReference: (value: string) => boolean = () => false,
 ): PlannedSecrets => {
-  const variables = new Map<string, ReadonlyArray<BoundText["parts"]>>();
+  const variables = new Map<string, ReadonlyArray<SecretRef | BoundText>>();
   const files = new Map<string, ReadonlyArray<SecretFileSource>>();
   for (const service of services) {
     for (const [name, value] of Object.entries(service.environment)) {
-      const composed = typeof value !== "string" && value._tag === "BoundText" ? [value.parts] : [];
-      const secret = typeof value === "string" ? isReference(value) : value._tag !== "RouteText";
-      if (secret) variables.set(name, [...(variables.get(name) ?? []), ...composed]);
+      const reference: typeof value =
+        typeof value === "string" && isReference(value) ? { _tag: "SecretRef", reference: value } : value;
+      if (typeof reference !== "string" && reference._tag !== "RouteText")
+        variables.set(name, [...(variables.get(name) ?? []), reference]);
     }
     for (const { target, source } of service.secretFiles ?? [])
       files.set(target, [...(files.get(target) ?? []), source]);
@@ -96,13 +97,8 @@ export const containerRedaction = (
   return combined([
     ...values.flatMap(([name, value]) => {
       if (!secret.has(name)) return [];
-      const composed = planned.variables.get(name) ?? [];
-      return [
-        { substring: [value], wholeToken: [] },
-        ...(composed.length === 0
-          ? [referenceText(value)]
-          : composed.map((parts) => boundTextRedaction(parts, value))),
-      ];
+      const supplied = planned.variables.get(name)?.map((source) => storeTextRedaction(source, value));
+      return [{ substring: [value], wholeToken: [] }, ...(supplied ?? [referenceText(value)])];
     }),
     ...literals.substring.map(fileText),
     ...files.flatMap(({ target, content }) =>

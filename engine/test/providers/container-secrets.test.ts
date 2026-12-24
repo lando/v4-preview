@@ -517,6 +517,18 @@ describe("what plans add", () => {
     ).toBe("[redacted]");
   });
 
+  test("a password the last start took from the Landofile is masked once a secret supplies the URL", async () => {
+    const h = harness([{ id: "own", service: "web", env: ["LINK=postgres://app:hazel-dune-3391@db/app"] }]);
+    const parts = ["postgres://app:hazel-dune-3391@", { reference: "HOST", encoding: "raw" }] as const;
+
+    expect(
+      await h.shown("logs", "hazel-dune-3391", {
+        plan: h.plan({ web: { environment: { LINK: storeReference("LINK") } } }),
+        applied: [h.plan({ web: { environment: { LINK: { _tag: "BoundText", parts } } } })],
+      }),
+    ).toBe("[redacted]");
+  });
+
   test("a service only the last start had is read for the variables its plan names", async () => {
     const h = harness([{ id: "own", service: "web" }, unlabeled("old")]);
 
@@ -719,7 +731,13 @@ describe("a one-off container on a first start, when no container exists to read
   const value = (source: ReturnType<typeof bound> | ReturnType<typeof storeReference>) =>
     ({ kind: "value", value: source }) as const;
   const environment = (GREETING: ServicePlan["environment"][string]) => ({ environment: { GREETING } });
-  const store = { TOKEN: "otter-55", PASSWORD, URL: url, LINES: lines };
+  const store = {
+    TOKEN: "otter-55",
+    PASSWORD,
+    URL: url,
+    REST: url.slice("postgres://".length),
+    LINES: lines,
+  };
   let root = "";
   beforeAll(async () => {
     root = await realpath(await mkdtemp(join(tmpdir(), "lando-one-off-secrets-")));
@@ -737,6 +755,12 @@ describe("a one-off container on a first start, when no container exists to read
     ["a composed value", () => environment(bound("PASSWORD", "uri-component")), [url, encoded, PASSWORD]],
     ["a URL composed into a value", () => environment(bound("URL", "raw")), [url, encoded, PASSWORD]],
     ["lines composed into a value", () => environment(bound("LINES", "raw")), lines.split("\n")],
+    [
+      "the rest of a URL composed into a value",
+      () =>
+        environment({ _tag: "BoundText", parts: ["postgres://", { reference: "REST", encoding: "raw" }] }),
+      [url, encoded, PASSWORD],
+    ],
     [
       "a literal under a secret name",
       () => ({ environment: { API_TOKEN: "literal-0042" } }),

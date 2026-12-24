@@ -2,6 +2,7 @@ import {
   type SecretFileRedaction,
   referenceText,
   secretFileRedaction,
+  storeTextRedaction,
 } from "@lando/redaction/delivered-secrets";
 import { RedactionService } from "@lando/redaction/service";
 import { EnvironmentValueResolutionError } from "@lando/sdk/errors";
@@ -101,6 +102,7 @@ export const layer = Layer.effect(
                   case "BoundText":
                     text = yield* renderBoundText(value);
                     yield* redaction.registerValues([text]);
+                    yield* register(storeTextRedaction(value, text));
                     break;
                   case "RouteText":
                     return yield* new EnvironmentValueResolutionError({
