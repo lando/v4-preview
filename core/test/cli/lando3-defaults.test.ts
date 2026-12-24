@@ -1309,3 +1309,12 @@ test("nginx takes the route listed last for an address, and the other is named",
     expect.stringMatching(/^Two routes under proxy\.web share an address.* Removed x\.lndo\.site\.$/u),
   );
 });
+
+test("Elasticsearch on a port its own setting names keeps it without a note", async () => {
+  const web = await service(
+    'services: {web: {type: "elasticsearch:8", port: 9500, overrides: {environment: {http.port: "9500"}}}}',
+    "web",
+  );
+  expect(web.port).toBe(9500);
+  expect(web.notes.filter((note) => note.startsWith("dropped"))).toEqual([]);
+});

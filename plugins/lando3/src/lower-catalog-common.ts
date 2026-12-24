@@ -249,7 +249,9 @@ export const lowerCatalogCommon = (
   else if (service.webroot !== undefined) patch.webroot = lando3Webroot(cursor.mapTo(["webroot"]));
   const port = numericPort(service.port);
   if (port !== undefined && FIXED_PORT.has(resolution.id)) {
-    if (port !== facts?.listener?.port)
+    // The variable of the server itself does move it.
+    const isMoved = listenPort?.kind === "literal" && listenPort.port === port;
+    if (port !== facts?.listener?.port && !isMoved)
       drop(
         ["port"],
         `Lando 3 left ${resolution.id} on port ${facts?.listener?.port} whatever this said. Lando 4 would move it.`,
