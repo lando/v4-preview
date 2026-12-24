@@ -137,6 +137,8 @@ const alternatives = (outputs: readonly ConfigTranslateOutput[]): readonly Optio
   return [{}, ...single, ...pairs];
 };
 
+const mapping = (value: unknown): Mapping => (isPlainRecord(value) ? value : {});
+
 const legacy = (files: Files) =>
   legacyDocumentSet(
     Object.entries(files).map(([name, text]) => ({
@@ -163,13 +165,33 @@ test("the corpus still supplies converted recipe apps", () => {
   expect(recipeSets.length).toBeGreaterThan(30);
 });
 
+/** The document with the database login of another, which conversion wrote and an option change keeps. */
+const withLoginOf = (converted: Mapping, app: Mapping): Mapping => {
+  const services = mapping(app.services);
+  if (!Object.hasOwn(services, "database")) return app;
+  const { creds: _creds, environment: _environment, ...database } = mapping(services.database);
+  const { creds, environment } = mapping(mapping(converted.services).database);
+  return {
+    ...app,
+    services: {
+      ...services,
+      database: {
+        ...database,
+        ...(creds === undefined ? {} : { creds }),
+        ...(environment === undefined ? {} : { environment }),
+      },
+    },
+  };
+};
+
 test.each(recipeSets)("$id follows every recipe option it was converted with", async ({ input, outputs }) => {
+  const converted = await load(edited(outputs, {}));
   for (const changed of alternatives(outputs)) {
     const expected = await convert(input, selectedRecipe(changed));
     if (expected === undefined) throw new Error(`No expected document for ${JSON.stringify(changed)}`);
     expect({ changed, app: await load(edited(outputs, changed)) }).toEqual({
       changed,
-      app: await load(edited(expected, {})),
+      app: withLoginOf(converted, await load(edited(expected, {}))),
     });
   }
 });
@@ -612,11 +634,21 @@ config: {webroot: web, php: "8.3", via: nginx, xdebug: true, config: {php: conf/
   },
 ];
 
+/** What Lando 3 ran and Lando 4 would not: the recipe's name as the MySQL or MariaDB login. */
+const lando3Defaults = (name: string, app: Mapping): Mapping => {
+  const { type } = mapping(mapping(app.services).database);
+  return typeof type === "string" && type !== "mongodb"
+    ? { services: { database: { creds: { user: name, password: name, database: name } } } }
+    : {};
+};
+
 /** Change every option in the converted files and compare the loaded app with the recipe plus hand-written settings. */
 const expectFollowsOptions = async (
   outputs: readonly ConfigTranslateOutput[],
-  { recipe, authored }: Pick<Fixture, "recipe" | "authored">,
+  { recipe, authored, texts }: Pick<Fixture, "recipe" | "authored"> & { readonly texts: readonly string[] },
 ) => {
+  const named = texts.flatMap((text) => [...text.matchAll(/^recipe: (\S+)$/gmu)]).at(-1)?.[1];
+  if (named === undefined) throw new Error("Expected a fixture that names a recipe.");
   const factory = ports.decomposers.get(recipe);
   if (factory === undefined) throw new Error(`Missing the ${recipe} recipe.`);
   const decomposer = factory({ redactor: ports.redactor });
@@ -634,10 +666,8 @@ const expectFollowsOptions = async (
       decomposer.decompose({ producer: decomposer.producer, options, secrets: {} }),
     );
     const selected = Result.getOrThrow(selectRecipeVariants(generated.fragment, options));
-    const expected = mergeLandofiles([
-      { name: "app", ...selected, recipe: generated.provenance },
-      ...authored(options),
-    ]);
+    const base = { name: "app", ...selected, recipe: generated.provenance };
+    const expected = mergeLandofiles([base, lando3Defaults(named, base), ...authored(options)]);
     expect({ changed, app: await load(edited(outputs, changed)) }).toEqual({
       changed,
       app: await load({ ".lando.yml": Result.getOrThrow(emitConverted(expected)) }),
@@ -648,7 +678,7 @@ const expectFollowsOptions = async (
 test.each(fixtures)("$name survives every recipe option", async ({ files, ...fixture }) => {
   const outputs = await convert(legacy(files));
   if (outputs === undefined) throw new Error("Expected the fixture to convert.");
-  await expectFollowsOptions(outputs, fixture);
+  await expectFollowsOptions(outputs, { ...fixture, texts: Object.values(files) });
 });
 
 interface LayerFixture extends Fixture {
@@ -854,11 +884,12 @@ test.each(layerFixtures)(
     });
     if (outputs === undefined) throw new Error("Expected the later file to convert.");
     expect(outputs.map(({ targetLayer }) => targetLayer)).toEqual(["local"]);
-    await expectFollowsOptions([...established, ...outputs], fixture);
+    await expectFollowsOptions([...established, ...outputs], {
+      ...fixture,
+      texts: [...Object.values(files), local],
+    });
   },
 );
-
-const mapping = (value: unknown): Mapping => (isPlainRecord(value) ? value : {});
 
 test("a task's own env joins the env that reads the moved URL", async () => {
   const wordpress = ports.decomposers.get("wordpress");

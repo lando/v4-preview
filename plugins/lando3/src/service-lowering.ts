@@ -21,10 +21,11 @@ import { lowerComposeFields } from "./compose-fields.ts";
 import { isAppserverComposerTask } from "./composer-version.ts";
 import { withoutServices } from "./conditional-settings.ts";
 import type { Lando3TranslatorPorts } from "./contract.ts";
-import { dedupeDiagnostics } from "./diagnostics.ts";
+import { dedupeDiagnostics, recipeSetting } from "./diagnostics.ts";
 import type { LegacyPrefixView } from "./effective-views.ts";
 import { withoutUnsetSections } from "./empty-sections.ts";
 import { followUrl, moveToFrontend, movedDefaultRoute } from "./frontend-move.ts";
+import { withLando3Login } from "./lando3-defaults.ts";
 import { equal } from "./layer-delta-values.ts";
 import { mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
 import { lowerApi4Service } from "./lower-api4.ts";
@@ -228,6 +229,7 @@ export const lowerServiceViews = (
   const prefixes: LoweredServicePrefix[] = [];
   const diagnostics: ConfigTranslateDiagnostic[] = [];
   const expectations = new Map<string, ConfigTranslateExpectation>();
+  const loginNotes = new Set<string>();
   // A later file can add the task an event brackets, so the last view decides.
   let unbracketed: ConfigTranslateDiagnostic[] = [];
   // Lando 3 put the recipe under every file, so a file below the one that names it can change it too.
@@ -238,6 +240,11 @@ export const lowerServiceViews = (
         ([layer, { hasRecipe }]) => hasRecipe && landofileLayerRank(layer) >= landofileLayerRank(targetLayer),
       )?.[1] ?? facts.get(targetLayer);
   // A companion exists when the options at any layer add it, so it has a name even where they do not.
+  const establishedBelow = [...facts].findLast(
+    ([layer]) => !folded.some(({ targetLayer }) => targetLayer === layer),
+  )?.[1];
+  // Lando 3 built one recipe from every file, so a file below the one that names it runs its database too.
+  const lastRecipe = folded.findLast(({ recipe }) => recipe !== undefined)?.recipe;
   const elsewhere = new Map(
     folded
       .flatMap((view) => {
@@ -572,6 +579,41 @@ export const lowerServiceViews = (
     }
     declareHttpListeners(routing, services, report, { external, serviceFacts });
     bindPortlessRouteDefaults(routing, services, report, { serviceFacts, external });
+    const recipeAbove = view.recipe ?? lastRecipe;
+    const recipeName = mergedToPlain(recipeAbove);
+    for (const name of new Set([
+      ...services.keys(),
+      ...(recipe?.recipeServices ?? []),
+      ...(inherited?.establishedServices ?? []),
+    ])) {
+      if (!services.has(name) && Object.hasOwn(authored, name)) continue;
+      const patch = services.get(name) ?? {};
+      const withLogin = withLando3Login(name, patch, {
+        recipe: typeof recipeName === "string" ? recipeName : undefined,
+        effective: (service) => ({ ...below(service), ...services.get(service) }),
+        established: (service) =>
+          inherited?.establishedServices.has(service) === true
+            ? (establishedBelow?.services.get(service) ?? {})
+            : undefined,
+        report: (kind, ...text) => {
+          // Files above the one that sets the login up repeat it.
+          const said = `${name} ${text[0]}`;
+          if (loginNotes.has(said)) return;
+          loginNotes.add(said);
+          const own = [
+            ["services", name, "creds"],
+            ["services", name],
+          ].find((path) => provenance.occurrenceAt(path));
+          const occurrence = own === undefined ? occurrencesAt(recipeAbove, []).at(-1) : undefined;
+          if (occurrence === undefined) report(kind, own ?? ["recipe"], ...text);
+          else {
+            const [message, remediation] = text;
+            diagnostics.push(recipeSetting({ kind, message, remediation, occurrence }));
+          }
+        },
+      });
+      if (withLogin !== patch) services.set(name, withLogin);
+    }
     const primary = lowerPrimary(primaryClaims, services, report);
     prefixes.push({
       targetLayer: view.targetLayer,

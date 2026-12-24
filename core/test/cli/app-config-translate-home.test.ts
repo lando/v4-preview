@@ -46,12 +46,13 @@ test.each([
 
     if (result.mode !== "preview") throw new Error("Expected preview");
     expect(result.targets.map(({ layer }) => layer)).toEqual(["canonical"]);
-    // A version Lando 4 doesn't have gets its own note.
+    // A version Lando 4 doesn't have and a changed database login get their own notes.
     expect(
       result.diagnostics.filter(
-        ({ kind, message }) =>
+        ({ kind, message, remediation }) =>
           kind === "needs-review" &&
-          !message.startsWith("Lando 4 doesn't have every version this app ran in Lando 3"),
+          !message.startsWith("Lando 4 doesn't have every version this app ran in Lando 3") &&
+          !remediation?.includes("services.database.creds"),
       ),
     ).toEqual([]);
   } finally {
@@ -95,11 +96,12 @@ test.each([
     // Then
     expect(result.mode).toBe("preview");
     if (result.mode !== "preview") throw new Error("Expected preview");
-    expect(result.diagnostics.filter(({ kind }) => kind === "needs-review")).toEqual(
-      needsReview
+    expect(result.diagnostics.filter(({ kind }) => kind === "needs-review")).toEqual([
+      expect.objectContaining({ remediation: expect.stringContaining("services.database.creds") }),
+      ...(needsReview
         ? [expect.objectContaining({ remediation: expect.stringContaining("services.database.home.path") })]
-        : [],
-    );
+        : []),
+    ]);
     const json = Schema.encodeSync(AppConfigTranslateResultSchema)(result);
     expect(JSON.parse(JSON.stringify(json))).toMatchObject({
       mode: "preview",

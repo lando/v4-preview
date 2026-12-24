@@ -17,7 +17,6 @@ const {
   contentDigest: BACKDROP_CONTENT_DIGEST,
   manifest,
 } = bundledRecipe("backdrop");
-const BACKDROP_SETTINGS_VALUE = backdropSettings("{{ services.database.creds.database }}");
 
 const defaults = { ...backdropDefaults };
 const alternatives = { php: "8.2", database: "mysql:8.0", composer: "2.7.7", webroot: "/app/public" };
@@ -69,7 +68,7 @@ describe("backdrop decomposition", () => {
           port: 80,
           depends_on: ["database"],
           routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
-          environment: { BACKDROP_SETTINGS: BACKDROP_SETTINGS_VALUE },
+          environment: { BACKDROP_SETTINGS: backdropSettings },
         },
         database: { type: "{{ recipe.database }}" },
       },
@@ -97,12 +96,14 @@ describe("backdrop decomposition", () => {
     });
   });
 
-  test("defers the settings database name to service credentials and survives snapshot encoding", () => {
-    expect(BACKDROP_SETTINGS_VALUE).toContain('"database":"{{ services.database.creds.database }}"');
+  test("defers the settings login to service credentials and survives snapshot encoding", () => {
+    expect(backdropSettings).toContain('"database":"{{ services.database.creds.database }}"');
+    expect(backdropSettings).toContain('"username":"{{ services.database.creds.user }}"');
+    expect(backdropSettings).toContain('"password":"{{ services.database.creds.password }}"');
     const rendered = Result.getOrThrow(renderRecipeSnapshot(backdropSnapshot, defaults)) as {
       services: { appserver: { environment: { BACKDROP_SETTINGS: string } } };
     };
-    expect(rendered.services.appserver.environment.BACKDROP_SETTINGS).toBe(BACKDROP_SETTINGS_VALUE);
+    expect(rendered.services.appserver.environment.BACKDROP_SETTINGS).toBe(backdropSettings);
   });
 
   test("drops Composer tooling when a nondefault option disables Composer", () => {

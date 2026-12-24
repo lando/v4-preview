@@ -140,7 +140,8 @@ export const orderDiagnostics = (
 
 /**
  * Collapse diagnostics sharing (kind, sourceId, keyPath), keeping the first. One key can generate
- * several things, so those also need the same message.
+ * several things, and the recipe line stands for everything Lando 3 made of it, so those also need the
+ * same message.
  */
 export const dedupeDiagnostics = (
   diagnostics: ReadonlyArray<ConfigTranslateDiagnostic>,
@@ -160,7 +161,12 @@ export const dedupeDiagnostics = (
     const location = JSON.stringify([diagnostic.sourceId, diagnostic.keyPath]);
     if (priority(diagnostic) !== maxPriorities.get(location)) return false;
     const { kind, sourceId, keyPath, message } = diagnostic;
-    const key = JSON.stringify([kind, sourceId, keyPath, ...(kind === "generated" ? [message] : [])]);
+    const key = JSON.stringify([
+      kind,
+      sourceId,
+      keyPath,
+      ...(kind === "generated" || keyPath[0] === "recipe" ? [message] : []),
+    ]);
     if (seen.has(key)) return false;
     seen.add(key);
     return true;

@@ -96,6 +96,17 @@ Next: Export the database with Lando 3 before you start this app in Lando 4. To 
 
 A database named without a version, such as `database: mariadb`, follows the same rule. If the recipe has no option for that database, conversion sets the `type` of the `database` service instead. A version you wrote yourself isn't changed: if Lando 4 doesn't have it, conversion stops and says so.
 
+A database keeps its old login too, so your app's own settings still work. In a recipe app, the user, password, and database are all the recipe's name: `lamp`, `lamp`, and `lamp`. Without a recipe, they are what Lando 3 used for that type, such as `mysql`, `mysql`, and `database`. Conversion writes them under `services.<name>.creds`, and anything you set yourself wins. A Lando 4 file below keeps its own login.
+
+Two things about logins can't stay the same. Each gets a `needs-review` note:
+
+| Database | Lando 3 | Lando 4 |
+| --- | --- | --- |
+| MySQL and MariaDB | `root` had no password | `root` has the password `lando` |
+| MongoDB | No login at all | Always a login, which your app's connection has to name |
+
+Postgres still lets the `postgres` user in without a password.
+
 A `mean` app keeps two Lando 3 defaults. If your file sets no port, its `api` service listens on port 80, where a new Lando 4 MEAN app uses 3000. If your file sets a `command` but no `build`, `npm install` still runs first. Each gets a `generated` note.
 
 Any other value the Lando 4 option doesn't accept, such as a PHP version the recipe no longer ships or a `webroot` with spaces, stops the conversion with a `ConfigTranslateError` that names the accepted values.

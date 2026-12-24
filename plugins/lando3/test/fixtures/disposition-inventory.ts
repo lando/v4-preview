@@ -436,6 +436,8 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
         { user: "app", password: "app", database: "app" },
       ),
       output(service("type: mysql:8.0, creds: {database: app}"), ["services", "s", "creds"], {
+        user: "mysql",
+        password: "mysql",
         database: "app",
       }),
     ],

@@ -41,11 +41,20 @@ const wordpressApp = (
   return {
     recipe: recipe?.provenance,
     ...fragment,
-    services: { ...mapping(fragment.services), database: { type: "mysql:8.0" } },
+    services: {
+      ...mapping(fragment.services),
+      database: {
+        type: "mysql:8.0",
+        creds: { user: "wordpress", password: "wordpress", database: "wordpress" },
+      },
+    },
   };
 };
 const versionsNote = expect.objectContaining({
   message: expect.stringContaining("PHP 7.4 to 8.4 and MySQL 5.7 to 8.0"),
+});
+const loginNote = expect.objectContaining({
+  message: expect.stringContaining("Kept the login Lando 3 gave database"),
 });
 const redisDocuments = () => [
   document(".lando.dist.yml", "recipe: wordpress\nconfig: {redis: true}\n"),
@@ -67,7 +76,7 @@ test("removes redis across layers while preserving appserver and final equivalen
     "LandofileReset",
   );
   const relocations = result.diagnostics.filter(({ kind }) => kind === "needs-review");
-  expect(relocations).toEqual([versionsNote]);
+  expect(relocations).toEqual([versionsNote, loginNote]);
   expect(fake.calls).toHaveLength(2);
   expect(fake.calls.map(({ secrets }) => secrets)).toEqual([{}, {}]);
   const final = fake.results.at(-1);
@@ -85,7 +94,7 @@ test("keeps the recipe's variants and writes only the changed option in a later 
     ...wordpressApp(fake.results[0]),
   });
   expect(layer("local")).toEqual({ recipe: { options: { redis: false } } });
-  expect(result.diagnostics.filter(({ kind }) => kind === "needs-review")).toEqual([versionsNote]);
+  expect(result.diagnostics.filter(({ kind }) => kind === "needs-review")).toEqual([versionsNote, loginNote]);
 });
 
 test("folds the legacy recipe interval into dist", async () => {
@@ -122,7 +131,12 @@ test("deduplicates dropped config and orders diagnostics by source layer", async
     span: { start: { line: 2 } },
     remediation: expect.any(String),
   });
-  expect(result.diagnostics.map(({ kind }) => kind)).toEqual(["generated", "needs-review", "dropped"]);
+  expect(result.diagnostics.map(({ kind }) => kind)).toEqual([
+    "generated",
+    "needs-review",
+    "needs-review",
+    "dropped",
+  ]);
   expect(
     result.diagnostics.filter(({ kind }) => kind === "unsupported").map(({ keyPath }) => keyPath),
   ).toEqual([]);

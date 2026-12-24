@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { LandofileAuthoringFragment } from "@lando/sdk/schema";
+import { type ConfigTranslateResult, LandofileAuthoringFragment } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { document, documentSet } from "./fixtures/fake-decomposers.ts";
 import { literalTextAt } from "./fixtures/literal-text.ts";
@@ -8,6 +8,20 @@ import { makeTestTranslator } from "./fixtures/test-ports.ts";
 const translate = (text: string) =>
   Effect.runPromise(makeTestTranslator().translate(documentSet([document(".lando.yml", text)])));
 
+/** Lando 3's own logins, which conversion writes beside the listener these tests are about. */
+const LOGINS: Readonly<Record<string, object>> = {
+  mysql: { creds: { user: "mysql", password: "mysql", database: "database" } },
+  mariadb: { creds: { user: "mariadb", password: "mariadb", database: "database" } },
+  postgres: {
+    creds: { user: "postgres", database: "database" },
+    environment: { POSTGRES_HOST_AUTH_METHOD: "trust" },
+  },
+  mssql: { creds: { password: "he11oTHERE" } },
+  phpmyadmin: { creds: { user: "root", password: "" } },
+};
+const besidesLogin = ({ diagnostics }: ConfigTranslateResult) =>
+  diagnostics.filter(({ message }) => !message.startsWith("Kept the login"));
+
 test.each(["postgres:15", "postgres:17", "postgres:18", "postgres:19", "node:24", "node:26"])(
   "accepts the injected catalog version %s",
   async (type) => {
@@ -15,7 +29,7 @@ test.each(["postgres:15", "postgres:17", "postgres:18", "postgres:19", "node:24"
     const result = await translate(`services: {server: {type: "${type}"}}`);
     // Then
     expect(result.outputs[0]?.fragment).toHaveProperty("services.server.type", type);
-    expect(result.diagnostics).toEqual([]);
+    expect(besidesLogin(result)).toEqual([]);
   },
 );
 
@@ -42,8 +56,8 @@ test.each([
   const fragment = Schema.decodeUnknownSync(LandofileAuthoringFragment, { onExcessProperty: "error" })(
     result.outputs[0]?.fragment,
   );
-  expect(fragment).toHaveProperty("services.server", { type, port });
-  expect(result.diagnostics).toEqual([
+  expect(fragment).toHaveProperty("services.server", { type, port, ...LOGINS[type.split(":")[0] ?? type] });
+  expect(besidesLogin(result)).toEqual([
     expect.objectContaining({
       kind: "needs-review",
       keyPath: ["services", "server", "environment", variable],
@@ -57,13 +71,13 @@ test.each([
   {
     fields: "environment: {PGPORT: 5432, KEEP: yes}, overrides: {environment: {PGPORT: 5433}}",
     path: ["overrides", "environment", "PGPORT"],
-    retained: { environment: { KEEP: "yes" } },
+    retained: { KEEP: "yes" },
   },
   {
     fields:
       'environment: {PGPORT: 5432, KEEP: yes}, overrides: {environment: ["PGPORT=5434", "PGPORT=5433"]}',
     path: ["overrides", "environment", 1],
-    retained: { environment: { KEEP: "yes" } },
+    retained: { KEEP: "yes" },
   },
   { fields: "port: 5433, environment: {PGPORT: 5433}", path: ["environment", "PGPORT"], retained: {} },
 ])("uses the winning literal assignment when $fields", async ({ fields, path, retained }) => {
@@ -75,8 +89,13 @@ test.each([
   const fragment = Schema.decodeUnknownSync(LandofileAuthoringFragment, { onExcessProperty: "error" })(
     result.outputs[0]?.fragment,
   );
-  expect(fragment).toHaveProperty("services.db", { type: "postgres:17", port: 5433, ...retained });
-  expect(result.diagnostics).toEqual([
+  expect(fragment).toHaveProperty("services.db", {
+    ...LOGINS.postgres,
+    type: "postgres:17",
+    port: 5433,
+    environment: { POSTGRES_HOST_AUTH_METHOD: "trust", ...retained },
+  });
+  expect(besidesLogin(result)).toEqual([
     expect.objectContaining({ kind: "needs-review", keyPath: ["services", "db", ...path] }),
   ]);
 });
@@ -87,8 +106,12 @@ test.each([1, 65535])("accepts TCP listener boundary %d without planner validati
   // When
   const result = await translate(text);
   // Then
-  expect(result.outputs[0]?.fragment).toHaveProperty("services.db", { type: "postgres:17", port });
-  expect(result.diagnostics).toMatchObject([
+  expect(result.outputs[0]?.fragment).toHaveProperty("services.db", {
+    ...LOGINS.postgres,
+    type: "postgres:17",
+    port,
+  });
+  expect(besidesLogin(result)).toMatchObject([
     { kind: "needs-review", keyPath: ["services", "db", "environment", "PGPORT"] },
   ]);
 });
@@ -105,7 +128,7 @@ test.each(["nope", "0", "65536", "5433.0", "+5433", " 5433", "${X}", "{{ env.POR
       value,
     );
     expect(result.outputs[0]?.fragment).not.toHaveProperty("services.db.port");
-    expect(result.diagnostics).toEqual([
+    expect(besidesLogin(result)).toEqual([
       expect.objectContaining({ kind: "unsupported", keyPath: ["services", "db", "environment", "PGPORT"] }),
     ]);
   },
@@ -123,7 +146,7 @@ test.each([
   expect(result.outputs[0]?.fragment).toMatchObject({
     services: { db: { port: 5434, environment: { PGPORT: "5433" } } },
   });
-  expect(result.diagnostics).toEqual([
+  expect(besidesLogin(result)).toEqual([
     expect.objectContaining({ kind: "unsupported", keyPath: ["services", "db", ...path] }),
   ]);
 });
@@ -156,7 +179,7 @@ test.each([["apache", "APACHE_PORT"]] as const)(
       services: { web: { type, environment: { [variable]: "8081" } } },
     });
     expect(result.outputs[0]?.fragment).not.toHaveProperty("services.web.port");
-    expect(result.diagnostics).toEqual([]);
+    expect(besidesLogin(result)).toEqual([]);
   },
 );
 
@@ -175,7 +198,7 @@ test("publishes the base listener when portforward is authored only in the local
     const fragment = Schema.decodeUnknownSync(LandofileAuthoringFragment, { onExcessProperty: "error" })(
       output.fragment,
     );
-    expect(fragment).not.toHaveProperty("services.db.environment");
+    expect(fragment).not.toHaveProperty("services.db.environment.PGPORT");
   }
   expect(result.outputs[0]?.fragment).toHaveProperty("services.db.port", 5433);
   expect(result.outputs[1]?.fragment).toHaveProperty("services.db.ports", ["5433"]);

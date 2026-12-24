@@ -27,16 +27,20 @@ test("keeps only honored credentials when translating catalog services", async (
     {
       services: {
         cache: { type: "redis:7", creds: { password: "actual" } },
-        admin: { type: "phpmyadmin:5", creds: { user: "root", password: "kept" } },
-        db: { type: "mysql:8.0", creds: { password: "actual" } },
-        empty: { type: "mysql:8.0" },
+        admin: { type: "phpmyadmin:5", creds: { user: "root", password: "" } },
+        db: { type: "mysql:8.0", creds: { user: "mysql", password: "actual", database: "database" } },
+        empty: { type: "mysql:8.0", creds: { user: "mysql", password: "mysql", database: "database" } },
       },
     },
   ]);
   expect(result.diagnostics.map(({ kind, keyPath }) => [kind, keyPath])).toEqual([
     ["dropped", ["services", "cache", "creds", "user"]],
     ["dropped", ["services", "cache", "creds", "password"]],
+    ["dropped", ["services", "admin", "creds", "user"]],
+    ["dropped", ["services", "admin", "creds", "password"]],
     ["dropped", ["services", "admin", "creds", "database"]],
+    ["needs-review", ["services", "db", "creds"]],
+    ["needs-review", ["services", "empty", "creds"]],
   ]);
 });
 
@@ -181,12 +185,17 @@ test("lowers catalog services when a document declares database and node", async
   expect(result.outputs.map(({ fragment }) => fragment)).toEqual([
     {
       services: {
-        database: { type: "mysql:8.0", ports: ["3306"] },
+        database: {
+          type: "mysql:8.0",
+          ports: ["3306"],
+          creds: { user: "mysql", password: "mysql", database: "database" },
+        },
         node: { type: "node:22", globals: { pnpm: "latest-10" } },
       },
     },
   ]);
   expect(result.diagnostics.map(({ kind, keyPath }) => ({ kind, keyPath }))).toEqual([
+    { kind: "needs-review", keyPath: ["services", "database"] },
     { kind: "rewritten", keyPath: ["services", "database", "portforward"] },
     { kind: "rewritten", keyPath: ["services", "node", "globals"] },
   ]);
@@ -354,11 +363,15 @@ test("overlays authored services while preserving recipe siblings", async () => 
   const fragment = result.outputs[0]?.fragment;
   expect(isPlainRecord(fragment) ? fragment.services : undefined).toEqual({
     appserver: { type: "compose", image: "custom:1", command: ["serve"] },
-    database: { type: "mysql:8.0" },
+    database: {
+      type: "mysql:8.0",
+      creds: { user: "wordpress", password: "wordpress", database: "wordpress" },
+    },
     redis: { image: "redis:7" },
   });
   expect(result.diagnostics.map(({ kind, keyPath }) => ({ kind, keyPath }))).toEqual([
     { kind: "generated", keyPath: ["recipe"] },
+    { kind: "needs-review", keyPath: ["recipe"] },
     { kind: "needs-review", keyPath: ["recipe"] },
     { kind: "rewritten", keyPath: ["services", "appserver", "services", "command"] },
   ]);
@@ -400,6 +413,7 @@ test("keeps diagnostics once when an authored key survives higher prefixes", asy
   expect(
     result.diagnostics.map(({ kind, keyPath, sourceId }) => ({ kind, keyPath, sourceId: String(sourceId) })),
   ).toEqual([
+    { kind: "needs-review", keyPath: ["services", "database"], sourceId: ".lando.base.yml" },
     { kind: "rewritten", keyPath: ["services", "database", "portforward"], sourceId: ".lando.base.yml" },
   ]);
 });
@@ -461,7 +475,7 @@ test("stamps top-level excludes only on app-mounted services", async () => {
           type: "php:8.3",
           appMount: { target: "/app", excludes: ["vendor"], includes: ["vendor/keep"] },
         },
-        database: { type: "mysql:8.0" },
+        database: { type: "mysql:8.0", creds: { user: "mysql", password: "mysql", database: "database" } },
         cache: { type: "redis:7" },
       },
     },
@@ -469,6 +483,7 @@ test("stamps top-level excludes only on app-mounted services", async () => {
   expect(result.diagnostics.map(({ kind, keyPath }) => ({ kind, keyPath }))).toEqual([
     { kind: "rewritten", keyPath: ["excludes"] },
     { kind: "needs-review", keyPath: ["services", "appserver", "type"] },
+    { kind: "needs-review", keyPath: ["services", "database"] },
   ]);
 });
 
@@ -510,6 +525,7 @@ test("writes MySQL authentication into 99-lando.cnf ahead of authored build step
       services: {
         database: {
           type: "mysql:8.0",
+          creds: { user: "mysql", password: "mysql", database: "database" },
           build: {
             artifact: [
               {
@@ -524,6 +540,7 @@ test("writes MySQL authentication into 99-lando.cnf ahead of authored build step
     },
   ]);
   expect(result.diagnostics.map(({ kind, keyPath }) => ({ kind, keyPath }))).toEqual([
+    { kind: "needs-review", keyPath: ["services", "database"] },
     { kind: "rewritten", keyPath: ["services", "database", "authentication"] },
     { kind: "needs-review", keyPath: ["services", "database", "build"] },
   ]);

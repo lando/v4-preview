@@ -91,8 +91,17 @@ test("turning a recipe option off in a later file changes only that option", () 
     expect(local?.content).toContain("redis: false # true or false");
     expect(local?.content).not.toContain("services:");
     expect(
-      result.diagnostics.filter(({ kind }) => kind === "needs-review").map(({ keyPath }) => keyPath),
-    ).toEqual([["recipe"]]);
+      result.diagnostics
+        .filter(({ kind }) => kind === "needs-review")
+        .map(({ sourceId, keyPath, message }) => [
+          sourceId,
+          keyPath,
+          message.split(" ").slice(0, 3).join(" "),
+        ]),
+    ).toEqual([
+      [".lando.yml", ["recipe"], "Lando 4 doesn't"],
+      [".lando.yml", ["recipe"], "Kept the login"],
+    ]);
   }));
 
 test("comments each converted layer's options for its own recipe", () =>

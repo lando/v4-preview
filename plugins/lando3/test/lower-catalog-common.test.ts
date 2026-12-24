@@ -24,7 +24,7 @@ type CredentialCase = {
 
 describe("lowerCatalogCommon", () => {
   const credentialCases: ReadonlyArray<CredentialCase> = [
-    ...["mysql:8.0", "mariadb:11.4", "postgres:16"].map(
+    ...["mysql:8.0", "mariadb:11.4"].map(
       (type): CredentialCase => ({
         type,
         creds: { user: "app", password: "secret", database: "app" },
@@ -48,23 +48,33 @@ describe("lowerCatalogCommon", () => {
       emitted: { user: "app", password: "secret", database: "app" },
       findings: [],
     },
+    // Lando 3 always signed in to these as one user, whatever the app set.
     {
       type: "phpmyadmin:5",
-      creds: { user: "root", password: "secret", database: "ignored" },
-      emitted: { user: "root", password: "secret" },
-      findings: [["dropped", [...ctx.keyPath, "creds", "database"]]],
+      creds: { user: "root", password: "secret" },
+      emitted: undefined,
+      findings: [
+        ["dropped", [...ctx.keyPath, "creds", "user"]],
+        ["dropped", [...ctx.keyPath, "creds", "password"]],
+      ],
     },
     {
-      type: "phpmyadmin:5",
-      creds: { user: "app" },
-      emitted: undefined,
-      findings: [["unsupported", [...ctx.keyPath, "creds", "user"]]],
+      type: "postgres:16",
+      creds: { user: "app", password: "secret", database: "app" },
+      emitted: { database: "app" },
+      findings: [
+        ["dropped", [...ctx.keyPath, "creds", "user"]],
+        ["dropped", [...ctx.keyPath, "creds", "password"]],
+      ],
     },
     {
       type: "mssql:2022",
-      creds: { user: "sa", password: "secret", database: "app" },
-      emitted: { user: "sa", password: "secret", database: "app" },
-      findings: [],
+      creds: { user: "app", password: "secret", database: "app" },
+      emitted: { password: "secret" },
+      findings: [
+        ["dropped", [...ctx.keyPath, "creds", "user"]],
+        ["dropped", [...ctx.keyPath, "creds", "database"]],
+      ],
     },
     { type: "mysql:8.0", creds: {}, emitted: undefined, findings: [] },
     {
@@ -87,12 +97,6 @@ describe("lowerCatalogCommon", () => {
       creds: { password: 42 },
       emitted: undefined,
       findings: [["unsupported", [...ctx.keyPath, "creds", "password"]]],
-    },
-    {
-      type: "mssql:2022",
-      creds: { user: "app" },
-      emitted: undefined,
-      findings: [["unsupported", [...ctx.keyPath, "creds", "user"]]],
     },
   ];
 
