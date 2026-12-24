@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rename, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FileIoError, FilePermissionError } from "@lando/sdk/errors";
@@ -17,9 +17,16 @@ import { Effect } from "effect";
 import { readCachedAppPlan, writeCachedAppPlan } from "../../src/cache/app-plan.ts";
 import * as Cache from "../../src/cache/service.ts";
 import { collectFileSyncEntries } from "../../src/planner/file-sync.ts";
-import { readGitDirectories, worktreeGitMounts } from "../../src/planner/git-host-checks.ts";
+import {
+  readGitDirectories,
+  unlistedWorktreeWarnings,
+  worktreeGitMounts,
+} from "../../src/planner/git-host-checks.ts";
 import { realizeServiceMounts } from "../../src/planner/mounts.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
+
+/** A physical path lookup for hosts the test only describes. */
+const asSpelled = (path: string) => path;
 
 test.each(["stat", "gitfile", "commondir"] as const)("ignores filesystem failures at %s", async (failure) => {
   // Given a Git metadata probe whose filesystem boundary fails.
@@ -44,25 +51,36 @@ test.each(["stat", "gitfile", "commondir"] as const)("ignores filesystem failure
         : Effect.fail(new FilePermissionError({ path, message: "denied" })),
   };
   // When discovering worktree metadata.
-  const result = await Effect.runPromise(readGitDirectories("/app/.git", "/app", fileSystem));
+  const result = await Effect.runPromise(readGitDirectories("/app/.git", "/app", fileSystem, asSpelled));
   // Then planning gets no metadata mounts, rather than a failure.
   expect(result).toBeNull();
 });
 
-test.each(["", "C:\\repo\\.git", "/", "../shared\nextra"])("rejects invalid commondir %j", async (common) => {
-  // Given a valid gitfile followed by invalid shared-directory metadata.
-  const fs = await Effect.runPromise(Effect.provide(FileSystem, BunFileSystem.layer));
-  // When reading the two metadata files.
-  const result = await Effect.runPromise(
-    readGitDirectories("/app/.git", "/app", {
-      ...fs,
-      stat: () => Effect.succeed({ size: 20, mtimeMs: 0, isFile: true, isDirectory: false }),
-      readText: (path) => Effect.succeed(path === "/app/.git" ? "gitdir: /repo/worktree" : common),
-    }),
-  );
-  // Then neither metadata directory becomes a bind target.
-  expect(result).toBeNull();
-});
+test.each(["", "C:\\repo\\.git", "/", "/repo/.git", "../../../other/.git", "../..\nextra"])(
+  "mounts nothing when commondir is %j",
+  async (common) => {
+    // Given a listed worktree whose commondir does not lead to the repository that holds it.
+    const fs = await Effect.runPromise(Effect.provide(FileSystem, BunFileSystem.layer));
+    const texts: Record<string, string> = {
+      "/app/.git": "gitdir: /repo/.git/worktrees/app",
+      "/repo/.git/worktrees/app/gitdir": "/app/.git\n",
+      "/repo/.git/worktrees/app/commondir": common,
+    };
+    const result = await Effect.runPromise(
+      readGitDirectories(
+        "/app/.git",
+        "/app",
+        {
+          ...fs,
+          stat: () => Effect.succeed({ size: 20, mtimeMs: 0, isFile: true, isDirectory: false }),
+          readText: (path) => Effect.succeed(texts[path] ?? ""),
+        },
+        asSpelled,
+      ),
+    );
+    expect(result).toBeNull();
+  },
+);
 
 const service = makeServicePlanFixture({
   type: "node",
@@ -82,17 +100,13 @@ const service = makeServicePlanFixture({
 });
 
 const directories = {
-  gitDir: "/repo.git/worktrees/app",
   commonDir: "/repo.git",
-  containerGitDir: "/repo.git/worktrees/app",
   containerCommonDir: "/repo.git",
   gitFileContent: null,
 };
 
 const translated = {
-  gitDir: "C:\\Users\\u\\repo\\.git\\worktrees\\app",
   commonDir: "C:\\Users\\u\\repo\\.git",
-  containerGitDir: "/mnt/c/Users/u/repo/.git/worktrees/app",
   containerCommonDir: "/mnt/c/Users/u/repo/.git",
   gitFileContent: "gitdir: /mnt/c/Users/u/repo/.git/worktrees/app\n",
 };
@@ -167,62 +181,233 @@ test("does not add Git metadata binds behind an effective .git overlay", () => {
   expect(additions).toEqual([]);
 });
 
-test("invalidates cached Git metadata paths when commondir changes", async () => {
-  // Given a cached plan recording resolved Git directories.
-  const root = await mkdtemp(join(tmpdir(), "lando-git-host-cache-"));
+/** A repository with one linked worktree, laid out as `git worktree add` writes it. */
+const linkWorktree = async (repo: string, id: string, worktree: string) => {
+  const gitDir = join(repo, ".git", "worktrees", id);
+  await Bun.write(join(repo, ".git", "HEAD"), "ref: refs/heads/main\n");
+  await Bun.write(join(gitDir, "HEAD"), `ref: refs/heads/${id}\n`);
+  await Bun.write(join(gitDir, "commondir"), "../..\n");
+  await Bun.write(join(gitDir, "gitdir"), `${join(worktree, ".git")}\n`);
+  await Bun.write(join(worktree, ".git"), `gitdir: ${gitDir}\n`);
+  return gitDir;
+};
+
+const withFolder = async (body: (root: string) => Promise<void>) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "lando-git-host-")));
   try {
-    const path = join(root, ".git");
-    const gitDir = join(root, "metadata");
-    await Bun.write(path, "gitdir: metadata\n");
-    await Bun.write(join(gitDir, "HEAD"), "ref: refs/heads/main\n");
-    await Bun.write(join(root, "common-a", "HEAD"), "ref: refs/heads/main\n");
-    await Bun.write(join(root, "common-b", "HEAD"), "ref: refs/heads/main\n");
-    await Bun.write(join(gitDir, "commondir"), "../common-a\n");
-    const fs = await Effect.runPromise(Effect.provide(FileSystem, BunFileSystem.layer));
-    const resolved = await Effect.runPromise(readGitDirectories(path, "/app", fs));
-    expect(resolved).toEqual({
-      gitDir,
-      commonDir: join(root, "common-a"),
-      containerGitDir: "/app/metadata",
-      containerCommonDir: "/app/common-a",
-      gitFileContent: null,
-    });
+    await body(root);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+};
+
+const readFrom = async (app: string) => {
+  const fs = await Effect.runPromise(Effect.provide(FileSystem, BunFileSystem.layer));
+  return Effect.runPromise(readGitDirectories(join(app, ".git"), "/app", fs));
+};
+
+test("a cached plan is not reused once the repository stops listing the worktree", () =>
+  withFolder(async (root) => {
+    // Given a cached plan recording a listed worktree's repository.
+    const app = join(root, "app");
+    const gitDir = await linkWorktree(join(root, "repo"), "app", app);
+    const common = join(root, "repo", ".git");
+    const directories = await readFrom(app);
+    expect(directories).toEqual({ commonDir: common, containerCommonDir: common, gitFileContent: null });
     const plan = makeExecutableAppPlanFixture({
       id: AppId.make("git-cache"),
       name: "git-cache",
       slug: "git-cache",
-      root: AbsolutePath.make(root),
+      root: AbsolutePath.make(app),
       provider: ProviderId.make("lando"),
       services: {},
     });
-    const input = { cacheRoot: root, appName: plan.name, appRoot: root, key: "git-cache" };
+    const input = { cacheRoot: join(root, "cache"), appName: plan.name, appRoot: app, key: "git-cache" };
+    const fileSystem = await Effect.runPromise(Effect.provide(FileSystem, BunFileSystem.layer));
     await Effect.runPromise(
       writeCachedAppPlan({
         ...input,
         plan,
-        gitHostChecks: [{ path, target: "/app", directories: resolved }],
+        gitHostChecks: [{ path: join(app, ".git"), target: "/app", directories }],
       }).pipe(Effect.provide(Cache.layer)),
     );
-    expect(await Effect.runPromise(readCachedAppPlan({ ...input, fileSystem: fs }))).not.toBeNull();
-    // When only the shared metadata path changes.
-    await Bun.write(join(gitDir, "commondir"), "../common-b\n");
-    const cached = await Effect.runPromise(readCachedAppPlan({ ...input, fileSystem: fs }));
-    // Then the old bind mount decision cannot be reused.
-    expect(cached).toBeNull();
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
+    expect(await Effect.runPromise(readCachedAppPlan({ ...input, fileSystem }))).not.toBeNull();
+    // When the repository records the worktree in another folder.
+    await Bun.write(join(gitDir, "gitdir"), `${join(root, "elsewhere", ".git")}\n`);
+    // Then the old mount decision cannot be reused.
+    expect(await Effect.runPromise(readCachedAppPlan({ ...input, fileSystem }))).toBeNull();
+  }));
 
-/** A Windows worktree's metadata, read on any host: every path exists and only the two metadata files have text. */
-const readWindowsWorktree = async (gitFile: string, commonDir = "../..\n") => {
+// Each case is a gitfile or folder a container with a writable app mount could leave behind. `victim` is
+// another repository on the host, with its own worktree at `theirs`.
+test.each<[string, (host: { app: string; own: string; victim: string; theirs: string }) => Promise<unknown>]>(
+  [
+    [
+      "another repository's worktree directory",
+      ({ app, victim }) => Bun.write(join(app, ".git"), `gitdir: ${victim}/.git/worktrees/theirs\n`),
+    ],
+    [
+      "another repository's Git directory",
+      ({ app, victim }) => Bun.write(join(app, ".git"), `gitdir: ${victim}/.git\n`),
+    ],
+    [
+      "a Git directory built in the app root whose commondir leaves it",
+      async ({ app, victim }) => {
+        await Bun.write(join(app, "fake/worktrees/app/HEAD"), "ref: refs/heads/main\n");
+        await Bun.write(join(app, "fake/worktrees/app/gitdir"), `${app}/.git\n`);
+        await Bun.write(join(app, "fake/worktrees/app/commondir"), `${victim}/.git\n`);
+        await Bun.write(join(app, ".git"), "gitdir: fake/worktrees/app\n");
+      },
+    ],
+    [
+      "a repository link in the app root",
+      async ({ app, victim }) => {
+        await symlink(join(victim, ".git"), join(app, "fake"));
+        await Bun.write(join(app, ".git"), "gitdir: fake/worktrees/theirs\n");
+      },
+    ],
+    [
+      "a worktrees link in the app root",
+      async ({ app, victim }) => {
+        await mkdir(join(app, "fake"));
+        await symlink(join(victim, ".git", "worktrees"), join(app, "fake", "worktrees"));
+        await Bun.write(join(app, "fake", "HEAD"), "ref: refs/heads/main\n");
+        await Bun.write(join(app, ".git"), "gitdir: fake/worktrees/theirs\n");
+      },
+    ],
+    [
+      "a .git that links to another worktree's gitfile",
+      async ({ app, theirs }) => {
+        await rm(join(app, ".git"));
+        await symlink(join(theirs, ".git"), join(app, ".git"));
+      },
+    ],
+    [
+      "its own commondir rewritten to another repository",
+      ({ own, victim }) => Bun.write(join(own, "commondir"), `${victim}/.git\n`),
+    ],
+    [
+      "its own worktree entry replaced by a link to another repository's",
+      async ({ own, victim }) => {
+        await rm(own, { recursive: true });
+        await symlink(join(victim, ".git", "worktrees", "theirs"), own);
+      },
+    ],
+  ],
+)("a container cannot get another repository mounted through %s", (_case, tamper) =>
+  withFolder(async (root) => {
+    const app = join(root, "app");
+    const victim = join(root, "victim");
+    const theirs = join(root, "theirs");
+    const own = await linkWorktree(join(root, "repo"), "app", app);
+    await linkWorktree(victim, "theirs", theirs);
+    expect(await readFrom(app)).toMatchObject({ commonDir: join(root, "repo", ".git") });
+    await tamper({ app, own, victim, theirs });
+    expect(await readFrom(app)).toBeNull();
+  }),
+);
+
+test("a Git directory built entirely in the app root is not mounted", () =>
+  withFolder(async (root) => {
+    const app = join(root, "app");
+    await linkWorktree(join(app, "nested"), "app", app);
+    expect(await readFrom(app)).toBeNull();
+  }));
+
+test("a worktree reached through a linked folder mounts the repository's physical directory", () =>
+  withFolder(async (root) => {
+    // Given a repository whose parent folder is a link, and a gitfile that spells the link.
+    await linkWorktree(join(root, "disk", "repo"), "app", join(root, "app"));
+    await symlink(join(root, "disk"), join(root, "home"));
+    const spelled = join(root, "home", "repo", ".git");
+    await Bun.write(join(root, "app", ".git"), `gitdir: ${spelled}/worktrees/app\n`);
+    // Then the source is physical and the container path is the one git reads.
+    expect(await readFrom(join(root, "app"))).toEqual({
+      commonDir: join(root, "disk", "repo", ".git"),
+      containerCommonDir: spelled,
+      gitFileContent: null,
+    });
+  }));
+
+test("a worktree folder moved by hand warns until git worktree repair", () =>
+  withFolder(async (root) => {
+    // Given a worktree made by git itself.
+    const git = async (cwd: string, ...args: string[]) => {
+      const result = Bun.spawnSync(["git", ...args], {
+        cwd,
+        env: { PATH: process.env.PATH, HOME: root, GIT_CONFIG_NOSYSTEM: "1" },
+      });
+      expect(result.exitCode, result.stderr.toString()).toBe(0);
+    };
+    const repo = join(root, "repo");
+    const app = join(root, "app");
+    await mkdir(repo);
+    await git(repo, "init", "-q", "-b", "main");
+    await git(
+      repo,
+      "-c",
+      "user.name=a",
+      "-c",
+      "user.email=a@b",
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      "one",
+    );
+    await git(repo, "worktree", "add", "-q", "-b", "app", app);
+    const fs = await Effect.runPromise(Effect.provide(FileSystem, BunFileSystem.layer));
+    const warnings = (folder: string) => {
+      const mounts = service.mounts.map((mount) =>
+        mount.type === "bind" ? { ...mount, source: folder } : mount,
+      );
+      return Effect.runPromise(
+        unlistedWorktreeWarnings(
+          { id: AppId.make("moved"), services: { web: makeServicePlanFixture({ ...service, mounts }) } },
+          fs,
+        ),
+      );
+    };
+    expect(await readFrom(app)).toMatchObject({ commonDir: join(repo, ".git") });
+    expect(await warnings(app)).toEqual([]);
+    // When the folder is moved without telling git.
+    const moved = join(root, "moved");
+    await rename(app, moved);
+    // Then nothing is mounted, and the warning names the command that fixes it.
+    expect(await readFrom(moved)).toBeNull();
+    expect(await warnings(moved)).toMatchObject([
+      {
+        code: "LANDO_GIT_WORKTREE_UNLISTED",
+        remediation: expect.stringContaining("git worktree repair"),
+        context: { app: "moved", folder: moved },
+      },
+    ]);
+    await git(moved, "worktree", "repair");
+    expect(await readFrom(moved)).toMatchObject({ commonDir: join(repo, ".git") });
+    expect(await warnings(moved)).toEqual([]);
+  }));
+
+/** A Windows worktree's metadata, read on any host, on a disk that ignores case. */
+const readWindowsWorktree = async (
+  gitFile: string,
+  { commonDir = "../..\n", recorded = "C:/Users/u/app/.git\n" } = {},
+) => {
   const fs = await Effect.runPromise(Effect.provide(FileSystem, BunFileSystem.layer));
+  const folders = ["C:\\Users\\u\\app", "C:\\Users\\u\\repo\\.git\\worktrees\\app"];
   return Effect.runPromise(
-    readGitDirectories("C:\\Users\\u\\app/.git", "/app", {
-      ...fs,
-      stat: () => Effect.succeed({ size: 20, mtimeMs: 0, isFile: true, isDirectory: false }),
-      readText: (path) => Effect.succeed(path.endsWith("commondir") ? commonDir : gitFile),
-    }),
+    readGitDirectories(
+      "C:\\Users\\u\\app/.git",
+      "/app",
+      {
+        ...fs,
+        stat: () => Effect.succeed({ size: 20, mtimeMs: 0, isFile: true, isDirectory: false }),
+        readText: (path) =>
+          Effect.succeed(
+            path.endsWith("commondir") ? commonDir : path.endsWith("gitdir") ? recorded : gitFile,
+          ),
+      },
+      (path) => folders.find((folder) => folder.toLowerCase() === path.toLowerCase()) ?? path,
+    ),
   );
 };
 
@@ -230,29 +415,34 @@ const readWindowsWorktree = async (gitFile: string, commonDir = "../..\n") => {
 test.each([
   {
     gitFile: "gitdir: C:/Users/u/repo/.git/worktrees/app\n",
-    container: "/mnt/c/Users/u/repo/.git",
+    recorded: "c:/users/U/App/.git\n",
+    containerCommonDir: "/mnt/c/Users/u/repo/.git",
     gitFileContent: "gitdir: /mnt/c/Users/u/repo/.git/worktrees/app\n",
   },
-  { gitFile: "gitdir: ../repo/.git/worktrees/app\n", container: "/repo/.git", gitFileContent: null },
-])("resolves the Windows gitfile $gitFile", async ({ gitFile, container, gitFileContent }) => {
-  expect(await readWindowsWorktree(gitFile)).toEqual({
-    gitDir: "C:\\Users\\u\\repo\\.git\\worktrees\\app",
+  {
+    gitFile: "gitdir: ../repo/.git/worktrees/app\n",
+    recorded: "../../../../app/.git\n",
+    containerCommonDir: "/repo/.git",
+    gitFileContent: null,
+  },
+])("resolves the Windows gitfile $gitFile", async ({ gitFile, recorded, ...container }) => {
+  expect(await readWindowsWorktree(gitFile, { recorded })).toEqual({
     commonDir: "C:\\Users\\u\\repo\\.git",
-    containerGitDir: `${container}/worktrees/app`,
-    containerCommonDir: container,
-    gitFileContent,
+    ...container,
   });
 });
 
+const listed = "gitdir: C:/Users/u/repo/.git/worktrees/app\n";
 test.each([
-  ["backslashes", "gitdir: C:\\Users\\u\\repo\\.git\\worktrees\\app\n", "../..\n"],
-  ["a UNC share", "gitdir: //server/share/repo/.git/worktrees/app\n", "../..\n"],
-  ["a path without a drive", "gitdir: /mnt/c/Users/u/repo/.git/worktrees/app\n", "../..\n"],
-  ["a drive-relative path", "gitdir: C:repo/.git/worktrees/app\n", "../..\n"],
-  ["a drive root", "gitdir: C:/\n", "."],
-  ["an absolute commondir", "gitdir: C:/Users/u/repo/.git/worktrees/app\n", "C:/Users/u/repo/.git\n"],
-])("mounts nothing for Windows metadata naming %s", async (_case, gitFile, commonDir) => {
-  expect(await readWindowsWorktree(gitFile, commonDir)).toBeNull();
+  ["backslashes", "gitdir: C:\\Users\\u\\repo\\.git\\worktrees\\app\n", {}],
+  ["a UNC share", "gitdir: //server/share/repo/.git/worktrees/app\n", {}],
+  ["a path without a drive", "gitdir: /mnt/c/Users/u/repo/.git/worktrees/app\n", {}],
+  ["a drive-relative path", "gitdir: C:repo/.git/worktrees/app\n", {}],
+  ["a drive root", "gitdir: C:/\n", { commonDir: "." }],
+  ["an absolute commondir", listed, { commonDir: "C:/Users/u/repo/.git\n" }],
+  ["another worktree", listed, { recorded: "C:/Users/u/other/.git\n" }],
+])("mounts nothing for Windows metadata naming %s", async (_case, gitFile, metadata) => {
+  expect(await readWindowsWorktree(gitFile, metadata)).toBeNull();
 });
 
 test("shadows a gitfile container git cannot follow with a read-only file", () => {

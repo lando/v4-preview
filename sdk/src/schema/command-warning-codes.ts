@@ -414,6 +414,13 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/core",
   },
+  LANDO_GIT_WORKTREE_UNLISTED: {
+    summary:
+      "The app folder is a Git worktree that its repository lists in a different folder, so Lando doesn't mount the repository and git fails in the app's containers.",
+    remediation: "Run `git worktree repair` in the app folder on the host, then start the app again.",
+    context: { app: "App identifier.", folder: "Host folder that holds the worktree." },
+    owner: "@lando/engine",
+  },
   LANDO_GLOBAL_VOLUMES_RETAINED: {
     summary: "A global mount changed; its replacement store does not inherit the old volume's data.",
     remediation:

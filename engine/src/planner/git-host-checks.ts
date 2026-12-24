@@ -1,23 +1,25 @@
+import { realpathSync } from "node:fs";
 import { posix, win32 } from "node:path";
 
-import { FileNotFoundError } from "@lando/sdk/errors";
 import {
+  type AppPlanBase,
+  type BindMountPlan,
+  type LandoCommandWarning,
   type MountPlan,
   type ServicePlan,
   parseContainerDestination,
   serviceAppMount,
 } from "@lando/sdk/schema";
 import type { FileSystem, FileSystemError } from "@lando/sdk/services";
-import { type Context, Effect, Schema } from "effect";
+import { type Cause, type Context, Effect, Schema } from "effect";
 
 /**
- * Host mount sources and the container paths git resolves to. `gitFileContent` is the gitfile text
- * container git needs in place of the host's, or null when it can follow the host's own.
+ * The repository a listed worktree belongs to: its physical host directory and the container path git
+ * resolves it to. `gitFileContent` is the gitfile text container git needs in place of the host's, or
+ * null when it can follow the host's own.
  */
 const GitDirectories = Schema.Struct({
-  gitDir: Schema.String,
   commonDir: Schema.String,
-  containerGitDir: Schema.String,
   containerCommonDir: Schema.String,
   gitFileContent: Schema.NullOr(Schema.String),
 });
@@ -57,12 +59,29 @@ const metadataPath = (value: string, windowsHost: boolean): string | null => {
   return refused ? null : value;
 };
 
-export const readGitDirectories = Effect.fnUntraced(
+/** The real path behind every link. Throws when a component is missing. */
+const nativePhysicalPath = (path: string): string => realpathSync.native(path);
+
+type ListedWorktree =
+  | { readonly listed: true; readonly directories: GitDirectories }
+  /** Everything matches except that the repository records this worktree somewhere else. */
+  | { readonly listed: false };
+
+/**
+ * Read an app root's gitfile and prove that its repository lists this app root as a worktree.
+ *
+ * A container can write the gitfile, so naming a repository there authorizes nothing. The proof is
+ * `<common>/worktrees/<id>/gitdir`, which `git worktree add` writes on the repository's side. It counts
+ * only when `<common>` is where that directory physically is, and is outside the app root, where a
+ * container could have built the whole thing.
+ */
+const readWorktree = Effect.fnUntraced(
   function* (
     path: string,
     target: string,
     fileSystem: Context.Service.Shape<typeof FileSystem> | undefined,
-  ): Effect.fn.Return<GitDirectories | null, FileSystemError> {
+    physicalPath: (path: string) => string,
+  ): Effect.fn.Return<ListedWorktree | null, FileSystemError | Cause.UnknownError> {
     const windowsHost = windowsDrivePath.test(path);
     if (fileSystem === undefined || !(windowsHost || path.startsWith("/")) || !target.startsWith("/"))
       return null;
@@ -72,44 +91,93 @@ export const readGitDirectories = Effect.fnUntraced(
     if (!content.startsWith("gitdir:")) return null;
     const gitPath = metadataPath(content.slice("gitdir:".length).trim(), windowsHost);
     if (gitPath === null) return null;
-    const gitDir = host.resolve(host.dirname(path), gitPath);
+
+    const physical = (candidate: string) => Effect.try(() => physicalPath(candidate));
+    const appRoot = yield* physical(host.dirname(path));
+    const gitDir = yield* physical(host.resolve(host.dirname(path), gitPath));
+    const worktrees = host.dirname(gitDir);
+    const commonDir = host.dirname(worktrees);
+    if (host.basename(worktrees) !== "worktrees" || host.parse(commonDir).root === commonDir) return null;
+    const fromAppRoot = host.relative(appRoot, gitDir);
+    if (!host.isAbsolute(fromAppRoot) && fromAppRoot.split(host.sep)[0] !== "..") return null;
+
     const containerGitDir = containerPath(target, gitPath);
-    const commonText = yield* fileSystem.readText(host.join(gitDir, "commondir")).pipe(
-      Effect.catchIf(
-        (error) => error instanceof FileNotFoundError,
-        () => Effect.succeed(null),
-      ),
-    );
-    const common = commonText === null ? null : metadataPath(commonText.trim(), windowsHost);
-    if (commonText !== null && common === null) return null;
-    // Git writes a relative commondir, which container git follows itself. Lando translates only the gitfile.
-    if (common !== null && windowsDrivePath.test(common)) return null;
-    const commonDir = common === null ? gitDir : host.resolve(gitDir, common);
-    const containerCommonDir = common === null ? containerGitDir : posix.resolve(containerGitDir, common);
-    if (host.parse(gitDir).root === gitDir || host.parse(commonDir).root === commonDir) return null;
-    for (const destination of [containerGitDir, containerCommonDir]) {
-      if (!parseContainerDestination(destination).ok) return null;
-    }
-    // Only real Git directories are mounted; `gitdir: /etc` must not expose arbitrary host paths.
-    if (!(yield* fileSystem.stat(host.join(gitDir, "HEAD"))).isFile) return null;
+    const containerCommonDir = posix.resolve(containerGitDir, "../..");
+    if (containerGitDir !== posix.join(containerCommonDir, "worktrees", host.basename(gitDir))) return null;
+    if (!parseContainerDestination(containerCommonDir).ok) return null;
+
+    const read = (name: string) =>
+      Effect.map(fileSystem.readText(host.join(gitDir, name)), (text) =>
+        metadataPath(text.trim(), windowsHost),
+      );
+    // Git writes a relative commondir, which container git follows itself.
+    const common = yield* read("commondir");
+    if (common === null || host.isAbsolute(common) || host.resolve(gitDir, common) !== commonDir) return null;
     if (!(yield* fileSystem.stat(host.join(commonDir, "HEAD"))).isFile) return null;
+
+    const recorded = yield* read("gitdir");
+    if (recorded === null) return null;
+    const worktree = host.resolve(gitDir, recorded);
+    // Compare folders, not `.git` files: a linked `.git` would pass as the worktree it links to.
+    const worktreeRoot = yield* physical(host.dirname(worktree)).pipe(
+      Effect.catch(() => Effect.succeed(null)),
+    );
+    if (host.basename(worktree) !== ".git" || worktreeRoot !== appRoot) return { listed: false };
     return {
-      gitDir,
-      commonDir,
-      containerGitDir,
-      containerCommonDir,
-      gitFileContent: windowsDrivePath.test(gitPath) ? `gitdir: ${containerGitDir}\n` : null,
+      listed: true,
+      directories: {
+        commonDir,
+        containerCommonDir,
+        gitFileContent: windowsDrivePath.test(gitPath) ? `gitdir: ${containerGitDir}\n` : null,
+      },
     };
   },
   Effect.catch(() => Effect.succeed(null)),
 );
 
+export const readGitDirectories = (
+  path: string,
+  target: string,
+  fileSystem: Context.Service.Shape<typeof FileSystem> | undefined,
+  physicalPath = nativePhysicalPath,
+): Effect.Effect<GitDirectories | null> =>
+  Effect.map(readWorktree(path, target, fileSystem, physicalPath), (worktree) =>
+    worktree?.listed === true ? worktree.directories : null,
+  );
+
+/** Containers of a worktree its repository lists elsewhere get no Git mounts, so git fails in them. */
+export const unlistedWorktreeWarnings = Effect.fnUntraced(function* (
+  plan: Pick<AppPlanBase, "id" | "services">,
+  fileSystem: Context.Service.Shape<typeof FileSystem>,
+): Effect.fn.Return<readonly LandoCommandWarning[]> {
+  const folders = new Map<string, string>();
+  for (const service of Object.values(plan.services)) {
+    const mount = serviceAppMount(service);
+    if (mount !== undefined && containerSeesGit(mount, mount.realization === "accelerated"))
+      folders.set(mount.source, mount.target);
+  }
+  const warnings: LandoCommandWarning[] = [];
+  for (const [folder, target] of folders) {
+    const worktree = yield* readWorktree(`${folder}/.git`, target, fileSystem, nativePhysicalPath);
+    if (worktree?.listed !== false) continue;
+    warnings.push({
+      code: "LANDO_GIT_WORKTREE_UNLISTED",
+      message: `Git won't work in this app's containers: its repository lists this worktree in a different folder than ${folder}.`,
+      remediation: `If you moved the folder, run \`git worktree repair\` in ${folder} on your computer, then run \`lando start\` again.`,
+      context: { app: String(plan.id), folder },
+    });
+  }
+  return warnings;
+});
+
+/** Sync leaves `.git` out unless the author includes it; without it the container has no gitfile to follow. */
+export const containerSeesGit = (appMount: BindMountPlan, accelerated: boolean): boolean =>
+  !accelerated || appMount.includes?.includes(".git") === true;
+
 export const sameGitDirectories = (left: GitDirectories | null, right: GitDirectories | null): boolean =>
   left === null || right === null
     ? left === right
-    : left.gitDir === right.gitDir &&
-      left.commonDir === right.commonDir &&
-      left.containerGitDir === right.containerGitDir &&
+    : left.commonDir === right.commonDir &&
       left.containerCommonDir === right.containerCommonDir &&
       left.gitFileContent === right.gitFileContent;
 
@@ -121,31 +189,23 @@ export const worktreeGitMounts = (
   if (directories === null || appMount === undefined) return [];
   const gitTarget = parseContainerDestination(`${appMount.target}/.git`);
   if (gitTarget.ok && service.mounts.some((mount) => mount.target === gitTarget.value)) return [];
-  const { gitDir, commonDir, containerGitDir, containerCommonDir, gitFileContent } = directories;
-  const pairs: ReadonlyArray<readonly [source: string, target: string]> =
-    containerGitDir === containerCommonDir || containerGitDir.startsWith(`${containerCommonDir}/`)
-      ? [[commonDir, containerCommonDir]]
+  const { commonDir, containerCommonDir, gitFileContent } = directories;
+  const target = parseContainerDestination(containerCommonDir);
+  // An authored mount or storage at the destination always wins over derived Git support.
+  const binds: readonly MountPlan[] =
+    !target.ok || service.mounts.some((mount) => mount.target === target.value)
+      ? []
       : [
-          [commonDir, containerCommonDir],
-          [gitDir, containerGitDir],
+          {
+            type: "bind",
+            origin: "derived",
+            source: commonDir,
+            target: target.value,
+            readOnly: appMount.readOnly,
+            createHostPath: false,
+            realization: "passthrough",
+          },
         ];
-  const binds = pairs.flatMap(([source, destination]): MountPlan[] => {
-    const target = parseContainerDestination(destination);
-    if (!target.ok) return [];
-    // Authored mounts and storage at the destination always win over derived Git support.
-    if (service.mounts.some((mount) => mount.target === target.value)) return [];
-    return [
-      {
-        type: "bind",
-        origin: "derived",
-        source,
-        target: target.value,
-        readOnly: appMount.readOnly,
-        createHostPath: false,
-        realization: "passthrough",
-      },
-    ];
-  });
   if (!gitTarget.ok || gitFileContent === null) return binds;
   // Its own read-only file mounted over the gitfile, so the user's file on the host never changes.
   return [

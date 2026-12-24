@@ -144,14 +144,16 @@ Accelerated app mounts exclude `.git` from sync by default. On ordinary bind mou
 
 Git works as whichever user runs it, including root. Git normally refuses a repository that belongs to someone else, so Lando tells it, through `GIT_CONFIG_*` variables in the container, that the app mount is safe. Any `GIT_CONFIG_*` settings of your own in `environment` or `env_file` still apply. Lando trusts only the app mount, not other repositories in the container.
 
-Git works in a `git worktree` too. There, `.git` is a one-line file that points at the main checkout's `.git` directory, so Lando mounts that directory into the container as well and leaves the worktree's own `.git` file as it is. On Windows the mounted directory appears under a `/mnt/<drive>` path, such as `/mnt/c/Users/you/shop/.git`, which is what `git rev-parse --git-common-dir` prints in the container. With Mutagen, `includes: [.git]` works in a worktree as well: the `.git` directory is mounted rather than synced, so its size doesn't matter.
+Git works in a `git worktree` too. There, `.git` is a one-line file that points at the main checkout's `.git` directory, so Lando mounts that directory into the container as well and leaves the worktree's own `.git` file as it is. It does this only when the main checkout lists your app folder as one of its worktrees, which `git worktree add` takes care of. On Windows the mounted directory appears under a `/mnt/<drive>` path, such as `/mnt/c/Users/you/shop/.git`, which is what `git rev-parse --git-common-dir` prints in the container. With Mutagen, `includes: [.git]` works in a worktree as well: the `.git` directory is mounted rather than synced, so its size doesn't matter.
 
 A few things behave differently inside the container:
 
 - `git worktree list` marks the worktree as `prunable`, because the container can't see its host path. Don't run `git worktree prune` there: it drops the worktree's entry. Prune from the host. `git gc` is safe, since it only prunes worktrees idle for months.
 - A worktree you added with `--relative-paths` needs Git 2.48 or newer in the container, and so does its main checkout. Older versions stop with `unknown repository extension found: relativeworktrees`.
 - Git versions older than 2.38 can ignore the setting that makes the app mount safe, and stop with `detected dubious ownership in repository`.
+- If you moved the worktree's folder without `git worktree move`, `lando start` warns and git fails in the container. Run `git worktree repair` in the folder on the host, then `lando start` again.
 - In a checkout that is itself a Git submodule, run git on the host. Its Git config names a working tree the container doesn't have.
+- A checkout made with `git init --separate-git-dir` or `git clone --separate-git-dir` needs its Git directory mounted at the same path. On Linux and macOS, add `mounts: ["/home/you/git/shop.git:/home/you/git/shop.git"]` to the service. Lando asks you to approve it, because the directory is outside your app.
 
 ## Verify
 

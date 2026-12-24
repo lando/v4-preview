@@ -107,9 +107,7 @@ test("worktree git binds have derived origin without app-relative source metadat
       ],
     },
     {
-      gitDir: "/host/repo/.git/worktrees/app",
       commonDir: "/host/repo/.git",
-      containerGitDir: "/host/repo/.git/worktrees/app",
       containerCommonDir: "/host/repo/.git",
       gitFileContent: null,
     },

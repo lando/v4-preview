@@ -22,7 +22,6 @@ import {
   type RoutePlan,
   type ServicePlan,
   type StorageScope,
-  bindSyncIgnores,
   clonedServiceParent,
   defaultRouteHostname,
   parseContainerDestination,
@@ -53,7 +52,7 @@ import { endpointsForRoutes, resolveRoute } from "./endpoint-routes.ts";
 import { servicePlanFromDraft } from "./extensions.ts";
 import { collectFileSyncEntries, plannedFileSyncPolicy } from "./file-sync.ts";
 import { withGitAppMountTrust } from "./git-app-mount-trust.ts";
-import { type GitHostCheck, readGitDirectories, worktreeGitMounts } from "./git-host-checks.ts";
+import { type GitHostCheck, containerSeesGit, readGitDirectories, worktreeGitMounts } from "./git-host-checks.ts";
 import { applyServiceHome, homeIntentForArtifact } from "./home.ts";
 import { withLocalCaTrust } from "./local-ca-trust.ts";
 import { deriveMountOverlays, prepareServiceMounts, realizeServiceMounts } from "./mounts.ts";
@@ -277,11 +276,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       ordinaryReason: input.ordinaryFileSyncReason,
     });
     let gitDirectories: GitHostCheck["directories"] = null;
-    // Sync leaves `.git` out unless the author includes it; without it the container has no gitfile to follow.
-    if (
-      appMount !== undefined &&
-      (!accelerate || !bindSyncIgnores(planWithProjectUser, appMount).includes(".git"))
-    ) {
+    if (appMount !== undefined && containerSeesGit(appMount, accelerate)) {
       const gitPath = `${appMount.source}/.git`;
       gitDirectories = yield* readGitDirectories(gitPath, appMount.target, input.fileSystem);
       gitHostChecks.push({ path: gitPath, target: appMount.target, directories: gitDirectories });

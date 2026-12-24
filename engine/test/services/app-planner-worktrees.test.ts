@@ -99,63 +99,18 @@ const gitBind = (source: string, target: string, readOnly = false): MountPlan =>
   realization: "passthrough",
 });
 
-test.each(["nested", "external", "no-commondir"] as const)(
-  "binds relative in-tree worktree Git metadata at /app-relative targets (%s)",
-  async (kind) => {
-    // Given a gitfile with relative gitdir and, when present, relative commondir.
-    const root = await mkdtemp(join(tmpdir(), "lando-worktree-"));
-    try {
-      const commonDir = join(root, "shared.git");
-      const gitDir = kind === "nested" ? join(commonDir, "worktrees", "app") : join(root, "metadata");
-      await mkdir(gitDir, { recursive: true });
-      await head(gitDir);
-      await head(commonDir);
-      await Bun.write(
-        join(root, ".git"),
-        `gitdir: ${kind === "nested" ? "shared.git/worktrees/app" : "metadata"}\n`,
-      );
-      if (kind !== "no-commondir")
-        await Bun.write(join(gitDir, "commondir"), kind === "nested" ? "../..\n" : "../shared.git\n");
-      // When planning a native app mount.
-      const plan = await planAt(root, {});
-      const web = plan.services[ServiceName.make("web")];
-      // Then host sources bind at the paths git resolves from /app, with no sync or Git shadow.
-      expect(
-        web?.mounts.filter(
-          (mount) => mount.type !== "volume" && (mount.type !== "bind" || mount.role !== "app"),
-        ),
-      ).toEqual(
-        {
-          nested: [gitBind(commonDir, "/app/shared.git")],
-          external: [gitBind(gitDir, "/app/metadata"), gitBind(commonDir, "/app/shared.git")],
-          "no-commondir": [gitBind(gitDir, "/app/metadata")],
-        }[kind],
-      );
-      expect(plan.fileSync).toEqual([]);
-      expect(plan.stores.some((store) => store.name.includes("-app-git-"))).toBe(false);
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  },
-);
-
-test("binds a relative submodule gitdir at the container-resolved path", async () => {
-  // Given a submodule checkout whose gitfile points into the superproject's .git/modules.
-  const root = await mkdtemp(join(tmpdir(), "lando-submodule-"));
+test.each([
+  ["a submodule", "../.git/modules/app"],
+  ["a separate Git directory", "../app.git"],
+])("mounts nothing for %s, which no repository lists as a worktree", async (_case, gitdir) => {
+  const root = await mkdtemp(join(tmpdir(), "lando-unlisted-git-"));
   try {
-    const appRoot = join(root, "super", "sub");
-    const moduleDir = join(root, "super", ".git", "modules", "sub");
-    await mkdir(appRoot, { recursive: true });
-    await head(moduleDir);
-    await Bun.write(join(appRoot, ".git"), "gitdir: ../.git/modules/sub\n");
-    // When planning a native app mount at /app.
-    const plan = await planAt(appRoot, {});
-    // Then the host module dir is the source and git's /app-relative resolution is the target.
-    expect(
-      plan.services[ServiceName.make("web")]?.mounts.filter(
-        (mount) => mount.type !== "volume" && (mount.type !== "bind" || mount.role !== "app"),
-      ),
-    ).toEqual([gitBind(moduleDir, "/.git/modules/sub")]);
+    // Given a checkout whose Git directory is real but is not a worktree entry.
+    const app = join(root, "app");
+    await head(join(app, gitdir));
+    await Bun.write(join(app, ".git"), `gitdir: ${gitdir}\n`);
+    // When planning a native app mount, then only the app is mounted.
+    expect((await planWeb(app, {})).additions).toEqual([]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -172,6 +127,7 @@ test("binds a relative worktree common dir at the container-resolved path", asyn
     await head(gitDir);
     await head(commonDir);
     await Bun.write(join(gitDir, "commondir"), "../..\n");
+    await Bun.write(join(gitDir, "gitdir"), "../../../../feature/.git\n");
     await Bun.write(join(appRoot, ".git"), "gitdir: ../main/.git/worktrees/feature\n");
     // When planning a native app mount at /app.
     const plan = await planAt(appRoot, {});
@@ -195,6 +151,7 @@ test("read-only app mounts get read-only Git binds", async () => {
     await head(gitDir);
     await head(commonDir);
     await Bun.write(join(gitDir, "commondir"), "../..\n");
+    await Bun.write(join(gitDir, "gitdir"), `${join(root, "app", ".git")}\n`);
     await Bun.write(join(root, "app", ".git"), `gitdir: ${gitDir}\n`);
     // When planning.
     const plan = await planAt(join(root, "app"), { readOnly: true });
@@ -219,6 +176,7 @@ test("an authored mount at the Git destination suppresses the derived bind", asy
     await head(gitDir);
     await head(commonDir);
     await Bun.write(join(gitDir, "commondir"), "../..\n");
+    await Bun.write(join(gitDir, "gitdir"), `${join(root, "feature", ".git")}\n`);
     await Bun.write(join(root, "feature", ".git"), "gitdir: ../main/.git/worktrees/feature\n");
     // When planning.
     const plan = await planAt(join(root, "feature"), {}, TestRuntimeProvider.capabilities, {
@@ -377,6 +335,7 @@ const linkWorktree = async (root: string, common: string) => {
   await head(gitDir);
   await head(join(root, common));
   await Bun.write(join(gitDir, "commondir"), "../..\n");
+  await Bun.write(join(gitDir, "gitdir"), `${join(root, "app", ".git")}\n`);
   await mkdir(join(root, "app"), { recursive: true });
   await Bun.write(join(root, "app", ".git"), `gitdir: ${gitDir}\n`);
   return { app: join(root, "app"), commonDir: join(root, common), gitDir };
@@ -409,19 +368,17 @@ test("an accelerated worktree that includes Git gets its Git directory beside th
   }
 });
 
-test("a Git directory inside a synced project is mounted and left out of its sync", async () => {
+test("a Git directory inside a synced project syncs with it", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-synced-bare-"));
   try {
     // Given a project whose own gitfile names a directory in the project.
     await head(join(root, ".bare"));
     await Bun.write(join(root, ".git"), "gitdir: ./.bare\n");
     // When the author includes .git in a synchronized app mount.
-    const { plan, web, bind, additions } = await planWeb(root, { includes: [".git"] }, slowBinds);
-    // Then the mounted directory and the sync session do not both own the same files.
-    expect(additions).toEqual([gitBind(join(root, ".bare"), "/app/.bare")]);
-    expect(plan.fileSync.map(({ session }) => session.excludes)).toEqual([["/.bare"]]);
-    expect(plan.fileSync[0]?.session.excludes).toEqual(bindSyncIgnores(web, bind));
-    expect(hasStructuralFileSyncCoverage(plan)).toBe(true);
+    const { plan, additions } = await planWeb(root, { includes: [".git"] }, slowBinds);
+    // Then the container gets both through the app mount.
+    expect(additions).toEqual([]);
+    expect(plan.fileSync.map(({ session }) => session.excludes)).toEqual([[]]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
