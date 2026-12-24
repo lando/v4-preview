@@ -93,7 +93,7 @@ test("retains an OOM bit when other state fields are malformed", async () => {
   expect(result.shutdownObservations).toEqual([{ ...identity, status: "exited", oomKilled: true }]);
 });
 
-test("inspection is bounded and cleanup continues after the deadline", async () => {
+test("the inspection after a stop is bounded and cleanup continues after the deadline", async () => {
   const result = await Effect.runPromise(
     Effect.gen(function* () {
       const inspecting = yield* Deferred.make<void>();
@@ -103,6 +103,7 @@ test("inspection is bounded and cleanup continues after the deadline", async () 
         api: {
           request: (input) => {
             calls.push(input.method);
+            if (calls.length === 1) return Effect.succeed({ status: 200, body: "{}" });
             return input.method === "GET"
               ? Effect.andThen(Deferred.succeed(inspecting, undefined), Effect.never)
               : Effect.succeed({ status: 204, body: "" });
@@ -111,8 +112,6 @@ test("inspection is bounded and cleanup continues after the deadline", async () 
       });
       const child = yield* Effect.forkChild(work);
       yield* Deferred.await(inspecting);
-      // Both the pre-stop grace inspection and the post-stop inspection are bounded.
-      yield* TestClock.adjust("5 seconds");
       yield* TestClock.adjust("5 seconds");
       return { receipt: yield* Fiber.join(child), calls };
     }).pipe(Effect.provide(TestClock.layer())),

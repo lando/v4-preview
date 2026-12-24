@@ -27,7 +27,7 @@ const Inspect = Schema.fromJsonString(
 
 interface ShutdownInspection {
   readonly observation: ServiceShutdownObservation;
-  /** Effective grace from this inspection; `unknown` when it failed or carried no usable value. */
+  /** The grace this inspection reported; `unread` when it failed. */
   readonly stopGrace: StopGrace;
 }
 
@@ -37,9 +37,13 @@ export const absentShutdown = (identity: ShutdownIdentity): ServiceShutdownObser
   reason: "container-absent",
 });
 
+/**
+ * Reads what one container's stop did, within five seconds. A read before the stop passes
+ * `patient`: its grace decides how long the stop may take, so only a silent engine cuts it short.
+ */
 export const observeShutdown = Effect.fn("ShutdownObservation.inspect")(function* (
   identity: ShutdownIdentity & { readonly containerId: string },
-  options: { readonly api: EngineHttpApi; readonly ctx: ProviderErrorContext },
+  options: { readonly api: EngineHttpApi; readonly ctx: ProviderErrorContext; readonly patient?: boolean },
 ): Effect.fn.Return<ShutdownInspection> {
   const inspect = Effect.gen(function* (): Effect.fn.Return<
     ShutdownInspection,
@@ -52,7 +56,7 @@ export const observeShutdown = Effect.fn("ShutdownObservation.inspect")(function
       path: `/containers/${encodeURIComponent(identity.containerId)}/json`,
     });
     if (response.status === 404)
-      return { observation: absentShutdown(identity), stopGrace: { kind: "unknown" } };
+      return { observation: absentShutdown(identity), stopGrace: { kind: "unread" } };
     if (response.status !== 200)
       return yield* Effect.fail(
         new ProviderUnavailableError({
@@ -91,7 +95,7 @@ export const observeShutdown = Effect.fn("ShutdownObservation.inspect")(function
       },
     };
   });
-  return yield* inspect.pipe(
+  const bounded = inspect.pipe(
     Effect.timeoutOrElse({
       duration: "5 seconds",
       orElse: () =>
@@ -104,12 +108,14 @@ export const observeShutdown = Effect.fn("ShutdownObservation.inspect")(function
           }),
         ),
     }),
+  );
+  return yield* (options.patient === true ? inspect : bounded).pipe(
     Effect.catch((error) => {
       const diagnostic = taggedErrorJson(error);
       const redactor = redactorFor(options.ctx);
       // Only canonical identity/message/remediation cross this boundary, never transport details.
       return Effect.succeed({
-        stopGrace: { kind: "unknown" },
+        stopGrace: { kind: "unread" },
         observation: {
           ...identity,
           status: "unknown",

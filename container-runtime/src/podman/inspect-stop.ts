@@ -14,14 +14,18 @@ const StopTimeout = Schema.Number.check(Schema.isInt());
 
 /**
  * The stop grace period a container actually carries. Engines spell "never kill" as a negative
- * timeout. `unknown` means inspection carried no usable value.
+ * timeout. `unknown` means inspection carried no usable value, so the engine default applies.
+ * `unread` means inspection itself failed, so the container may carry any grace.
  */
 export type StopGrace =
   | { readonly kind: "finite"; readonly seconds: number }
   | { readonly kind: "unlimited" }
-  | { readonly kind: "unknown" };
+  | { readonly kind: "unknown" }
+  | { readonly kind: "unread" };
 
+/** Reads the grace from a decoded inspection, or from `undefined` when there is none to read. */
 export const stopGraceFromInspect = (inspect: unknown): StopGrace => {
+  if (inspect === undefined) return { kind: "unread" };
   const timeout = Schema.decodeUnknownOption(StopInspect)(inspect).pipe(
     Option.flatMap(({ Config }) => Schema.decodeUnknownOption(StopTimeout)(Config.StopTimeout)),
   );

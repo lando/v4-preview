@@ -260,3 +260,39 @@ test.each([
     details: { service: serviceName, stopDeadlineSeconds: 90 },
   });
 });
+
+test("a restart whose inspection failed waits out the planned grace, or has no limit without one", async () => {
+  const run = (extensions: AppPlan["services"][string]["extensions"]) => {
+    const service = plan.services[serviceName];
+    if (service === undefined) throw new Error("Missing planned service");
+    const planned: AppPlan = { ...plan, services: { [serviceName]: { ...service, extensions } } };
+    const api: EngineHttpApi = {
+      request: (request) =>
+        request.method === "GET"
+          ? Effect.succeed({ status: 500, body: "unavailable" })
+          : Effect.sleep("10 minutes").pipe(Effect.as({ status: 204, body: "" })),
+    };
+    return Effect.runPromise(
+      Effect.gen(function* () {
+        const child = yield* Effect.forkChild(
+          postServiceLifecycle(planned, target, "restart", {
+            api,
+            ctx: { providerId: "podman", remediation: "repair", env: {} },
+          }).pipe(Effect.result),
+        );
+        yield* TestClock.adjust("329 seconds");
+        const early = child.pollUnsafe();
+        yield* TestClock.adjust("10 minutes");
+        return { early, result: yield* Fiber.join(child) };
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+  };
+
+  const planned = await run({ compose: { stop_grace_period: "300s" } });
+  expect(planned.early).toBeUndefined();
+  expect(planned.result).toMatchObject({ failure: { details: { stopDeadlineSeconds: 330 } } });
+
+  const unplanned = await run({});
+  expect(unplanned.early).toBeUndefined();
+  expect(unplanned.result).toMatchObject({ _tag: "Success" });
+});

@@ -35,6 +35,7 @@ test.each([
   [{ kind: "finite", seconds: 10 }, 40],
   [{ kind: "finite", seconds: 3600 }, 3630],
   [{ kind: "unknown" }, 40],
+  [{ kind: "unread" }, undefined],
   [{ kind: "unlimited" }, undefined],
   // A grace past the largest representable timer is unlimited, never an early-firing deadline.
   [{ kind: "finite", seconds: 2_147_453 }, 2_147_483],
@@ -52,7 +53,7 @@ test.each([
   [{ Config: { StopTimeout: 2.5 } }, { kind: "unknown" }],
   [{ Config: { StopTimeout: "10" } }, { kind: "unknown" }],
   [{}, { kind: "unknown" }],
-  [undefined, { kind: "unknown" }],
+  [undefined, { kind: "unread" }],
 ] as const)("reads effective stop grace from inspection %j", (inspect, grace) => {
   expect(stopGraceFromInspect(inspect)).toEqual(grace);
 });
@@ -210,51 +211,116 @@ test("unlimited grace gets no client deadline", async () => {
   expect(result.receipt.action).toBe("removed");
 });
 
-test.each([
-  ["absent timeout", () => Effect.succeed({ status: 200, body: running() })],
-  [
-    "failed pre-stop inspection",
-    (gets: number) =>
-      gets === 1
-        ? Effect.succeed({ status: 500, body: "unavailable" })
-        : Effect.succeed({ status: 200, body: running() }),
-  ],
-] as const)(
-  "unknown grace (%s) bounds a stalled stop at the engine default plus margin",
-  async (_case, get) => {
-    const result = await Effect.runPromise(
+test("a grace the engine does not report bounds a stalled stop at the default plus margin", async () => {
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const work = stopAndRemoveContainer(identity, {
+        ctx,
+        planned: { extensions: { compose: { stop_grace_period: "300s" } } },
+        api: {
+          request: (input: EngineHttpRequest) =>
+            input.method === "POST" ? Effect.never : Effect.succeed({ status: 200, body: running() }),
+        },
+      });
+      const child = yield* Effect.forkChild(work.pipe(Effect.flip));
+      yield* TestClock.adjust("39 seconds");
+      const early = child.pollUnsafe();
+      yield* TestClock.adjust("1 second");
+      return { early, failure: yield* Fiber.join(child) };
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+  expect(result.early).toBeUndefined();
+  expect(result.failure).toMatchObject({
+    _tag: "ProviderUnavailableError",
+    operation: "bringDown.stop",
+    details: { stopDeadlineSeconds: 40 },
+    message: expect.stringContaining("the default stop grace period of 10 seconds"),
+  });
+});
+
+test("a slow pre-stop inspection still decides the grace", async () => {
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const work = stopAndRemoveContainer(identity, {
+        ctx,
+        api: {
+          request: (input: EngineHttpRequest) =>
+            input.method === "POST"
+              ? Effect.never
+              : Effect.sleep("4 minutes").pipe(Effect.as({ status: 200, body: running(300) })),
+        },
+      });
+      const child = yield* Effect.forkChild(work.pipe(Effect.flip));
+      yield* TestClock.adjust("4 minutes");
+      yield* TestClock.adjust("329 seconds");
+      const early = child.pollUnsafe();
+      yield* TestClock.adjust("1 second");
+      // The observation after a missed deadline keeps its own short limit.
+      yield* TestClock.adjust("5 seconds");
+      return { early, failure: yield* Fiber.join(child) };
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+  expect(result.early).toBeUndefined();
+  expect(result.failure).toMatchObject({ details: { stopDeadlineSeconds: 330 } });
+  expect(result.failure.message).not.toContain("default");
+});
+
+const unreadable = [
+  ["HTTP 500", { status: 500, body: "unavailable" }],
+  ["an undecodable body", { status: 200, body: "<html>" }],
+] as const;
+
+test.each(unreadable)(
+  "a pre-stop inspection answering %s falls back to the planned grace",
+  async (_, bad) => {
+    const failure = await Effect.runPromise(
       Effect.gen(function* () {
         let gets = 0;
-        const work = stopAndRemoveContainer(identity, {
+        const work = stopContainer(identity, {
           ctx,
+          planned: { extensions: { compose: { stop_grace_period: "300s" } } },
           api: {
             request: (input: EngineHttpRequest) => {
               if (input.method === "POST") return Effect.never;
               gets += 1;
-              return get(gets);
+              return Effect.succeed(gets === 1 ? bad : { status: 200, body: running() });
             },
           },
         });
-        const child = yield* Effect.forkChild(work.pipe(Effect.exit));
-        yield* TestClock.adjust("39 seconds");
-        const early = child.pollUnsafe();
-        yield* TestClock.adjust("1 second");
-        return { early, exit: yield* Fiber.join(child) };
+        const child = yield* Effect.forkChild(work.pipe(Effect.flip));
+        yield* TestClock.adjust("330 seconds");
+        return yield* Fiber.join(child);
       }).pipe(Effect.provide(TestClock.layer())),
     );
-    expect(result.early).toBeUndefined();
-    expect(Exit.isFailure(result.exit)).toBe(true);
-    if (Exit.isFailure(result.exit)) {
-      const failure = result.exit.cause.reasons.find((reason) => reason._tag === "Fail")?.error;
-      expect(failure).toMatchObject({
-        _tag: "ProviderUnavailableError",
-        operation: "bringDown.stop",
-        details: { stopDeadlineSeconds: 40 },
-        message: expect.stringContaining("the default stop grace period of 10 seconds"),
-      });
-    }
+    expect(failure).toMatchObject({ details: { stopDeadlineSeconds: 330 } });
   },
 );
+
+test.each(unreadable)("a pre-stop inspection answering %s sets no limit without a plan", async (_, bad) => {
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      let gets = 0;
+      const work = stopContainer(identity, {
+        ctx,
+        api: {
+          request: (input: EngineHttpRequest) => {
+            if (input.method === "POST")
+              return Effect.sleep("1 hour").pipe(Effect.as({ status: 204, body: "" }));
+            gets += 1;
+            return Effect.succeed(gets === 1 ? bad : { status: 200, body: exited() });
+          },
+        },
+      });
+      const child = yield* Effect.forkChild(work);
+      yield* TestClock.adjust("59 minutes");
+      const early = child.pollUnsafe();
+      yield* TestClock.adjust("1 minute");
+      return { early, receipt: yield* Fiber.join(child) };
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+  expect(result.early).toBeUndefined();
+  expect(result.receipt.action).toBe("stopped");
+});
 
 test("caller cancellation interrupts the stop transport and attempts no removal", async () => {
   const result = await Effect.runPromise(
@@ -326,7 +392,7 @@ test("stop in interruption cleanup still inspects and sends the stop request", a
   ]);
 });
 
-test("hung inspect in interruption cleanup still times out and the stop is sent", async () => {
+test("a hung inspect after the stop in interruption cleanup still times out", async () => {
   const calls: string[] = [];
   const result = await Effect.runPromise(
     Effect.gen(function* () {
@@ -340,7 +406,10 @@ test("hung inspect in interruption cleanup still times out and the stop is sent"
               api: {
                 request: (input: EngineHttpRequest) => {
                   calls.push(`${input.method} ${input.path}`);
-                  return input.method === "POST" ? Effect.succeed({ status: 204, body: "" }) : Effect.never;
+                  if (input.method === "POST") return Effect.succeed({ status: 204, body: "" });
+                  return calls.length === 1
+                    ? Effect.succeed({ status: 200, body: running(10) })
+                    : Effect.never;
                 },
               },
             }).pipe(Effect.catchCause(() => Effect.void)),
@@ -349,8 +418,6 @@ test("hung inspect in interruption cleanup still times out and the stop is sent"
       );
       yield* Deferred.await(started);
       const interrupting = yield* Effect.forkChild(Fiber.interrupt(child));
-      // Pre-stop inspect bound, then post-stop inspect bound.
-      yield* TestClock.adjust("5 seconds");
       yield* TestClock.adjust("5 seconds");
       yield* Fiber.join(interrupting);
       return calls;

@@ -5,6 +5,7 @@ import {
   type ContainerBringDownReceipt,
   type ContainerDisposition,
   type ServiceName,
+  type ServicePlan,
   ServiceShutdownObservation,
 } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
@@ -12,6 +13,7 @@ import { Duration, Effect, Option, Schema } from "effect";
 import { removeRuntimeContainer } from "./container-removal.ts";
 import type { EngineHttpApi, EngineHttpResponse, ProviderErrorContext } from "./engine-api.ts";
 import { missingApi } from "./engine-errors.ts";
+import { readComposeStopKnobs } from "./podman/compose-knobs.ts";
 import type { StopGrace } from "./podman/inspect-stop.ts";
 import { redactDetails, redactorFor, standaloneSecretsRedactor, withApiReason } from "./redact.ts";
 import { type ShutdownIdentity, absentShutdown, observeShutdown } from "./shutdown-observation.ts";
@@ -136,11 +138,13 @@ const MAX_BOUNDED_STOP_GRACE_SECONDS = Math.floor(2_147_483_647 / 1000) - STOP_A
 
 /**
  * Seconds a request that waits for a container to stop may take, or `undefined` for no deadline.
- * An `unknown` grace is bounded too: an engine too hung to answer the inspection must not hang the stop.
+ * An `unread` grace gets none: a limit shorter than the real grace would abandon a healthy shutdown,
+ * and a silent engine ends the request anyway.
  */
 export const stopDeadlineSeconds = (grace: StopGrace): number | undefined => {
   switch (grace.kind) {
     case "unlimited":
+    case "unread":
       return undefined;
     case "unknown":
       return DEFAULT_STOP_GRACE_SECONDS + STOP_ANSWER_MARGIN_SECONDS;
@@ -178,6 +182,15 @@ export const withinStopDeadline = <A, E, R>(request: Effect.Effect<A, E, R>, gra
       );
 };
 
+type PlannedStop = Pick<ServicePlan, "extensions">;
+
+/** Replaces a grace no inspection could read with the one the service plan asks for, if any. */
+export const orPlannedStopGrace = (grace: StopGrace, planned: PlannedStop | undefined): StopGrace => {
+  if (grace.kind !== "unread" || planned === undefined) return grace;
+  const seconds = readComposeStopKnobs(planned).timeoutSeconds;
+  return seconds === undefined ? grace : { kind: "finite", seconds };
+};
+
 const absent = (identity: ShutdownIdentity): ContainerBringDown => ({
   changed: false,
   action: "absent",
@@ -187,6 +200,13 @@ const absent = (identity: ShutdownIdentity): ContainerBringDown => ({
 interface StopContainerOptions {
   readonly api: EngineHttpApi;
   readonly ctx: ProviderErrorContext;
+}
+
+interface StopGraceOptions {
+  /** The grace of a container the caller has already inspected; saves a second inspection. */
+  readonly grace?: StopGrace;
+  /** The service the container was planned from, for its grace when the inspection fails. */
+  readonly planned?: PlannedStop | undefined;
 }
 
 type StopAttempt =
@@ -241,20 +261,19 @@ export const attemptStop = Effect.fnUntraced(function* (
  * Stops one container by native id and keeps it. HTTP 404 is `absent` and 304 is `already-stopped`.
  * A stop the engine failed or never answered still counts when inspection proves the container exited.
  * The deadline follows the grace the container itself carries, not the plan's: a changed
- * `stop_grace_period` applies only once the container is replaced. A caller that has already
- * inspected the container passes `grace` to save a second inspection.
+ * `stop_grace_period` applies only once the container is replaced.
  */
 export const stopContainer = Effect.fn("ContainerShutdown.stop")(function* (
   identity: ShutdownIdentity,
-  options: StopContainerOptions & { readonly grace?: StopGrace },
+  options: StopContainerOptions & StopGraceOptions,
 ): Effect.fn.Return<ContainerBringDown, ProviderInternalError | ProviderUnavailableError> {
   if (identity.containerId === undefined) return absent(identity);
   const target = { ...identity, containerId: identity.containerId };
   let grace = options.grace;
   if (grace === undefined) {
-    const before = yield* observeShutdown(target, options);
+    const before = yield* observeShutdown(target, { ...options, patient: true });
     if (before.observation.reason === "container-absent") return absent(identity);
-    grace = before.stopGrace;
+    grace = orPlannedStopGrace(before.stopGrace, options.planned);
   }
   const attempt = yield* attemptStop(target, grace, options);
   if (attempt._tag === "Stalled") return yield* Effect.fail(attempt.error);
@@ -298,7 +317,7 @@ export const stopContainer = Effect.fn("ContainerShutdown.stop")(function* (
 /** Stops one container by native id, then removes it with its anonymous volumes. */
 export const stopAndRemoveContainer = Effect.fn("ContainerShutdown.stopAndRemove")(function* (
   identity: ShutdownIdentity,
-  options: StopContainerOptions & { readonly grace?: StopGrace },
+  options: StopContainerOptions & StopGraceOptions,
 ): Effect.fn.Return<ContainerBringDown, ProviderInternalError | ProviderUnavailableError> {
   const stopped = yield* stopContainer(identity, options);
   if (stopped.action === "absent" || identity.containerId === undefined) return stopped;
@@ -318,5 +337,5 @@ export const stopAndRemoveContainer = Effect.fn("ContainerShutdown.stopAndRemove
 export const bringDownContainer = (
   identity: ShutdownIdentity,
   containers: ContainerDisposition,
-  options: StopContainerOptions & { readonly grace?: StopGrace },
+  options: StopContainerOptions & StopGraceOptions,
 ) => (containers === "stop" ? stopContainer(identity, options) : stopAndRemoveContainer(identity, options));

@@ -24,7 +24,7 @@ import { serviceContainerName } from "./plan.ts";
 import { stopGraceFromInspectBody } from "./podman/inspect-stop.ts";
 import { redactDetails, redactorFor, withApiReason } from "./redact.ts";
 import { absentShutdown, observeShutdown } from "./shutdown-observation.ts";
-import { bringDownContainer, withinStopDeadline } from "./stop-container.ts";
+import { bringDownContainer, orPlannedStopGrace, withinStopDeadline } from "./stop-container.ts";
 
 export type ServiceLifecycleAction = "start" | "stop" | "restart";
 
@@ -52,6 +52,7 @@ const lifecycleRequest = Effect.fnUntraced(function* (
       readonly containerId?: string;
     };
     readonly missing: ServiceNotFoundError;
+    readonly planned?: ServicePlan;
   },
 ): Effect.fn.Return<void, ProviderError> {
   const attempt = Effect.suspend(() =>
@@ -81,9 +82,9 @@ const lifecycleRequest = Effect.fnUntraced(function* (
         service: target.service,
         containerId: input.container,
       },
-      { api: { request }, ctx },
+      { api: { request }, ctx, patient: true },
     );
-    const outcome = yield* withinStopDeadline(attempt, stopGrace);
+    const outcome = yield* withinStopDeadline(attempt, orPlannedStopGrace(stopGrace, input.planned));
     if (outcome._tag === "TimedOut")
       return yield* new ProviderUnavailableError({
         providerId: ctx.providerId,
@@ -140,6 +141,7 @@ export const postServiceLifecycle = (
       requestAction: action,
       failureAction: `Container ${action}`,
       details: { service: service.name },
+      planned: service,
       missing: new ServiceNotFoundError({
         providerId: options.ctx.providerId,
         operation: action,

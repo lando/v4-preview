@@ -173,7 +173,12 @@ import {
   startFailureEvidence,
   startLogFindings,
 } from "../start-failure.ts";
-import { attemptStop, retainedShutdownObservations, stopContainer } from "../stop-container.ts";
+import {
+  attemptStop,
+  orPlannedStopGrace,
+  retainedShutdownObservations,
+  stopContainer,
+} from "../stop-container.ts";
 import { restartVerdict } from "../supervision.ts";
 import { volumeCreationFact, volumeCreationLabels } from "../volume-creation.ts";
 import {
@@ -1180,9 +1185,9 @@ const startContainer = (deps: BringUpDeps, name: string): Effect.Effect<EngineHt
   request(deps, { method: "POST", path: `/containers/${encodeURIComponent(name)}/start` });
 
 /**
- * Stops the container a replacement is about to remove. A failed stop is ignored, because the forced
- * removal that follows is the step that has to succeed. A stop that never finished is not: forcing
- * the removal then would kill a container that may still be cleaning up.
+ * Stops the container a replacement is about to remove. A stop the engine rejected is ignored, because
+ * the forced removal that follows is the step that has to succeed. A stop without an answer is not:
+ * forcing the removal then would kill a container that may still be cleaning up.
  */
 const stopForReplacement = Effect.fnUntraced(function* (
   deps: BringUpDeps,
@@ -1198,10 +1203,10 @@ const stopForReplacement = Effect.fnUntraced(function* (
       service: service.name,
       containerId,
     },
-    grace,
+    orPlannedStopGrace(grace, service),
     { api: deps.api, ctx: deps.options.ctx },
-  ).pipe(Effect.catch(() => Effect.void));
-  if (attempt?._tag !== "Stalled") return;
+  );
+  if (attempt._tag !== "Stalled") return;
   return yield* Effect.fail(
     podmanFailure(deps, {
       service,
@@ -1217,6 +1222,7 @@ const stopForReplacement = Effect.fnUntraced(function* (
 const stopCompletionJob = Effect.fnUntraced(function* (
   deps: BringUpDeps,
   identity: ShutdownIdentity & { readonly containerId: string },
+  service: ServicePlan,
 ) {
   const failure = (message: string, details?: unknown) =>
     new ProviderUnavailableError({
@@ -1226,7 +1232,11 @@ const stopCompletionJob = Effect.fnUntraced(function* (
       remediation: `Check the runtime and stop service ${identity.service} before retrying.`,
       ...(details === undefined ? {} : { details: redactDetails(details, deps.redactor) }),
     });
-  const result = yield* stopContainer(identity, { api: deps.api, ctx: deps.options.ctx }).pipe(
+  const result = yield* stopContainer(identity, {
+    api: deps.api,
+    ctx: deps.options.ctx,
+    planned: service,
+  }).pipe(
     mapFailures((cause) => {
       const observations = retainedShutdownObservations(cause);
       return failure(
@@ -1467,7 +1477,14 @@ const startService = Effect.fnUntraced(function* (
           if (existedBefore && replacedReason === undefined) {
             anonymousVolumes = yield* reviewPredecessorVolumes(deps, plan, service, inspected.body);
           }
-          yield* stopForReplacement(deps, plan, service, recoveryId, stopGraceFromInspect(inspected.body));
+          // A container this bring-up created carries the planned grace, not the predecessor's.
+          yield* stopForReplacement(
+            deps,
+            plan,
+            service,
+            recoveryId,
+            stopGraceFromInspect(before.exists ? inspected.body : undefined),
+          );
           yield* removeContainer(deps, service, recoveryId);
           // Preserve the original replacement reason if bind recovery recreates it again.
           if (existedBefore) replacedReason ??= "host-port";
@@ -2425,12 +2442,16 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
         Effect.onInterrupt(() =>
           plan.services[service.name] === undefined
             ? Effect.void
-            : stopCompletionJob(deps, {
-                appId: plan.id,
-                providerId: plan.provider,
-                service: service.name,
-                containerId: nativeId,
-              }).pipe(Effect.catchCause((cause) => Effect.failCause(annotateFailureRole(cause, "cleanup")))),
+            : stopCompletionJob(
+                deps,
+                {
+                  appId: plan.id,
+                  providerId: plan.provider,
+                  service: service.name,
+                  containerId: nativeId,
+                },
+                service,
+              ).pipe(Effect.catchCause((cause) => Effect.failCause(annotateFailureRole(cause, "cleanup")))),
         ),
       );
       if (waited._tag === "Missing") return { dependencyUnavailable: { reason: "missing" } };
