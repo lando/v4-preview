@@ -179,8 +179,6 @@ test("injects global, project, and inline CAs into lando-base services", async (
       certificates.map((certificate) => certificate.source),
     );
     expect(web.environment.HTTPS_PROXY).toBe("http://proxy.example.test:8443");
-    // The router answers every default-domain hostname, this app's and other apps', so they bypass the proxy.
-    expect(web.environment.NO_PROXY).toBe("localhost,.lndo.site");
     // Node reads its extra CAs only when it starts, before the local root joins the injected bundle.
     expect(web.environment.NODE_EXTRA_CA_CERTS).toBe("/etc/lando/certs/lando-node-extra-ca.pem");
     expect(web.mounts).toContainEqual(
@@ -210,6 +208,9 @@ test("injects global, project, and inline CAs into lando-base services", async (
       phase: "build",
       user: "root",
       command: expect.any(String),
+      laterStepEnvironment: expect.objectContaining({
+        NODE_EXTRA_CA_CERTS: "/etc/lando/certs/ca-bundle.pem",
+      }),
       buildKeyInputs: { caDigests: [digest(globalPem), digest(projectPem), digest(inlinePem)].sort() },
       caFiles: expect.arrayContaining([
         expect.objectContaining({
@@ -231,6 +232,134 @@ test("injects global, project, and inline CAs into lando-base services", async (
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+/** Plans `landofile` in a fresh app root, writing `files` into it first. */
+const planApp = async (input: {
+  readonly network: unknown;
+  readonly landofile: unknown;
+  readonly env?: Readonly<Record<string, string>>;
+  readonly files?: Readonly<Record<string, string>>;
+}): Promise<AppPlan> => {
+  const root = await mkdtemp(join(tmpdir(), "lando-planner-network-app-"));
+  try {
+    const appRoot = join(root, "app");
+    await mkdir(appRoot, { recursive: true });
+    for (const [name, content] of Object.entries(input.files ?? {})) {
+      await writeFile(join(appRoot, name), content, "utf-8");
+    }
+    return await plan({
+      appRoot,
+      cacheRoot: join(root, "cache"),
+      config: Schema.decodeUnknownSync(GlobalConfig)({ network: input.network }),
+      landofile: Schema.decodeUnknownSync(LandofileShape)(input.landofile),
+      ...(input.env === undefined ? {} : { env: input.env }),
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+};
+
+const INJECTED_PROXY = {
+  proxy: {
+    https: "http://proxy.example.test:8443",
+    noProxy: ["Corp.example.test", "localhost"],
+    injectIntoServices: true,
+  },
+};
+
+test("keeps every name the app's containers use off the proxy", async () => {
+  const planned = await planApp({
+    network: INJECTED_PROXY,
+    landofile: {
+      name: "sibling-app",
+      runtime: 4,
+      services: {
+        web: {
+          type: "php:8.4",
+          composer: { version: "2" },
+          hostnames: ["alias.example.test"],
+          extra_hosts: { "printer.example.test": "192.0.2.7" },
+        },
+        cache: { type: "redis:7" },
+      },
+    },
+  });
+
+  const web = planned.services[ServiceName.make("web")]?.environment;
+  const entries = String(web?.NO_PROXY).split(",");
+  expect(web?.no_proxy).toBe(web?.NO_PROXY);
+  expect(entries).toEqual([...new Set(entries)].sort());
+  for (const service of Object.values(planned.services)) {
+    expect(entries).toContain(String(service.name));
+    expect(entries).toContain(`${service.name}.sibling-app.internal`);
+  }
+  expect(entries).toEqual(
+    expect.arrayContaining([
+      ".internal",
+      // The router answers every default-domain hostname, this app's and other apps'.
+      ".lndo.site",
+      "127.0.0.1",
+      "::1",
+      "alias.example.test",
+      "corp.example.test",
+      "localhost",
+      "printer.example.test",
+    ]),
+  );
+});
+
+test("gives curl's match-everything NO_PROXY entry the whole value", async () => {
+  const planned = await planApp({
+    network: { proxy: { ...INJECTED_PROXY.proxy, noProxy: ["corp.example.test", "*"] } },
+    landofile: { name: "star-app", runtime: 4, services: { web: { type: "node:22" } } },
+  });
+
+  expect(planned.services[ServiceName.make("web")]?.environment.NO_PROXY).toBe("*");
+});
+
+test("keeps proxy variables the author sets in an env file", async () => {
+  const planned = await planApp({
+    network: INJECTED_PROXY,
+    files: { "proxy.env": "https_proxy=http://mine.example.test:1\nNO_PROXY=mine.example.test\n" },
+    landofile: {
+      name: "env-file-app",
+      runtime: 4,
+      services: { web: { type: "node:22", env_file: ["proxy.env"] } },
+    },
+  });
+
+  const environment = planned.services[ServiceName.make("web")]?.environment;
+  expect(environment).toMatchObject({
+    https_proxy: "http://mine.example.test:1",
+    NO_PROXY: "mine.example.test",
+  });
+  expect(environment).not.toHaveProperty("HTTPS_PROXY");
+  expect(environment).not.toHaveProperty("no_proxy");
+});
+
+test("installs injected CAs before any image build step that could download", async () => {
+  const planned = await planApp({
+    network: {},
+    landofile: {
+      name: "order-app",
+      runtime: 4,
+      services: {
+        web: {
+          type: "php:8.4",
+          dbClient: "postgres:16",
+          composer: { version: "2" },
+          security: { ca: [PEM("inline")] },
+        },
+      },
+    },
+  });
+
+  const steps = serviceFeatureBuildSteps(planned.services[ServiceName.make("web")]?.extensions ?? {}).filter(
+    (step) => step.phase === "build",
+  );
+  expect(steps.length).toBeGreaterThan(2);
+  expect(steps[0]?.id).toBe("lando.security:trust-store");
 });
 
 test("creates a CA-injected service from the image's combined bundle, with no host bind over it", async () => {
@@ -588,8 +717,8 @@ test("NO_PROXY covers the default domain and the app's routes outside it", async
         },
       }),
     });
-    expect(result.services[ServiceName.make("web")]?.environment.NO_PROXY).toBe(
-      ".dev.example.test,shop.example.com,.api.example.com",
+    expect(String(result.services[ServiceName.make("web")]?.environment.NO_PROXY).split(",")).toEqual(
+      expect.arrayContaining([".dev.example.test", "shop.example.com", ".api.example.com"]),
     );
   } finally {
     await rm(root, { recursive: true, force: true });

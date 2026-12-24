@@ -175,6 +175,9 @@ const artifactBuildStepInput = (step: unknown): unknown => {
     user: typeof step.user === "string" ? step.user : undefined,
     dependsOn: step.dependsOn,
     buildKeyInputs: step.buildKeyInputs,
+    laterStepEnvironment: Predicate.isObject(step.laterStepEnvironment)
+      ? stableStringRecord({ ...step.laterStepEnvironment })
+      : undefined,
     acquisitions: Array.isArray(step.acquisitions) ? step.acquisitions.map(acquisitionInput) : undefined,
     caFiles: Array.isArray(step.caFiles)
       ? step.caFiles

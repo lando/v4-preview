@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { composeService } from "@lando/engine/services/feature";
@@ -12,6 +12,7 @@ import { serviceFeatures } from "../src/features/index.ts";
 
 const DIGEST_A = "a".repeat(64);
 const DIGEST_B = "b".repeat(64);
+const NO_PROXY_PAIR = { NO_PROXY: "localhost", no_proxy: "localhost" };
 
 const FeatureExtension = Schema.Struct({
   buildSteps: Schema.optionalKey(
@@ -21,6 +22,7 @@ const FeatureExtension = Schema.Struct({
         phase: Schema.String,
         command: Schema.Unknown,
         user: Schema.optionalKey(Schema.String),
+        laterStepEnvironment: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
         buildKeyInputs: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
         caFiles: Schema.optionalKey(
           Schema.Array(
@@ -196,6 +198,14 @@ describe("lando.security feature", () => {
         phase: "build",
         command: expect.any(String),
         user: "root",
+        laterStepEnvironment: {
+          NODE_EXTRA_CA_CERTS: "/etc/lando/certs/ca-bundle.pem",
+          SSL_CERT_FILE: "/etc/lando/certs/ca-bundle.pem",
+          SSL_CERT_DIR: "/etc/lando/certs",
+          LANDO_CA_CERT: "/etc/lando/certs/ca-bundle.pem",
+          LANDO_CA_BUNDLE: "/etc/lando/certs/ca-bundle.pem",
+          LANDO_CA_DIR: "/etc/lando/certs",
+        },
         buildKeyInputs: { caDigests: [DIGEST_A, DIGEST_B] },
         caFiles: [
           { path: "/host/b.pem", digest: DIGEST_B, archiveName: `lando-${DIGEST_B}.crt` },
@@ -206,21 +216,72 @@ describe("lando.security feature", () => {
     expect("privileged" in (rawSteps[0] ?? {})).toBe(false);
   });
 
-  test("emits only defined proxy environment when proxy injection is enabled", async () => {
+  const proxyEnvironment = (plan: ServicePlan) =>
+    Object.fromEntries(
+      Object.entries(plan.environment).filter(
+        ([name]) => /_proxy$/iu.test(name) && name !== "NODE_USE_ENV_PROXY",
+      ),
+    );
+  const HTTP = "http://user:pass@proxy.example.test:8080";
+  const HTTPS = "http://proxy.example.test:8443";
+
+  test("sets each configured proxy variable in both cases", async () => {
     const plan = await composeSecurityPlan({
       injectProxy: true,
-      proxy: {
-        https: "http://proxy.example.test:8443",
-        noProxy: ["localhost", ".lndo.site"],
-      },
+      proxy: { https: HTTPS, noProxy: ["localhost", ".lndo.site"] },
     });
 
-    expect(plan.environment.HTTP_PROXY).toBeUndefined();
-    expect(plan.environment.HTTPS_PROXY).toBe("http://proxy.example.test:8443");
-    expect(plan.environment.NO_PROXY).toBe("localhost,.lndo.site");
+    expect(proxyEnvironment(plan)).toEqual({
+      HTTPS_PROXY: HTTPS,
+      https_proxy: HTTPS,
+      NO_PROXY: "localhost,.lndo.site",
+      no_proxy: "localhost,.lndo.site",
+    });
     expect(plan.mounts).toEqual([]);
     expect(buildStepsFor(plan)).toEqual([]);
   });
+
+  test.each([
+    [
+      "http_proxy",
+      { http_proxy: "http://mine:1" },
+      { HTTPS_PROXY: HTTPS, https_proxy: HTTPS, ...NO_PROXY_PAIR },
+    ],
+    ["HTTPS_PROXY", { HTTPS_PROXY: "" }, { HTTP_PROXY: HTTP, http_proxy: HTTP, ...NO_PROXY_PAIR }],
+    ["all_proxy", { all_proxy: "http://mine:1" }, NO_PROXY_PAIR],
+    [
+      "No_Proxy",
+      { No_Proxy: "mine.test" },
+      { HTTP_PROXY: HTTP, http_proxy: HTTP, HTTPS_PROXY: HTTPS, https_proxy: HTTPS },
+    ],
+  ])("leaves an authored %s alone, whichever case it uses", async (_name, authored, planned) => {
+    const plan = await composeSecurityPlan(
+      { injectProxy: true, proxy: { http: HTTP, https: HTTPS, noProxy: ["localhost"] } },
+      "php:8.4",
+      authored,
+    );
+
+    expect(proxyEnvironment(plan)).toEqual({ ...planned, ...authored });
+  });
+
+  test.each([
+    ["node:24", { https: HTTPS }, {}, "1"],
+    ["node:24", { https: HTTPS }, { NODE_USE_ENV_PROXY: "0" }, "0"],
+    ["node:24", { https: HTTPS }, { ALL_PROXY: "http://mine:1" }, undefined],
+    ["node:24", {}, {}, undefined],
+    ["php:8.4", { https: HTTPS }, {}, undefined],
+  ])(
+    "tells %s with proxy %j and environment %j to use the proxy: %s",
+    async (type, proxy, authored, expected) => {
+      const plan = await composeSecurityPlan(
+        { injectProxy: true, proxy: { ...proxy, noProxy: [] } },
+        type,
+        authored,
+      );
+
+      expect(plan.environment.NODE_USE_ENV_PROXY).toBe(expected);
+    },
+  );
 
   test("adds the Requests CA bundle to Python services when CA injection is active", async () => {
     const plan = await composeSecurityPlan(
@@ -346,12 +407,17 @@ const FEDORA_UPDATE_CA_TRUST =
  * planned image path, and the step runs with only the image's own tools. The image is a temp
  * directory, so the step's absolute image paths are re-rooted under it.
  */
-const runTrustStoreStep = async (image: TrustStoreImage, cas: ReadonlyArray<string>) => {
+const runTrustStoreStep = async (
+  image: TrustStoreImage,
+  cas: ReadonlyArray<string>,
+  /** Public roots a later step installs, running the trust-store tool's hooks as the package does. */
+  installedLater?: string,
+) => {
   const root = await mkdtemp(join(tmpdir(), "lando-trust-store-"));
   try {
     const bin = join(root, "bin");
     await mkdir(bin);
-    for (const tool of ["awk", "cat", "cp", "mkdir"]) {
+    for (const tool of ["awk", "cat", "chmod", "cp", "mkdir", "mv"]) {
       const host = Bun.which(tool);
       if (host === null) throw new Error(`${tool} is required to run the trust-store step`);
       await symlink(host, join(bin, tool));
@@ -385,6 +451,17 @@ const runTrustStoreStep = async (image: TrustStoreImage, cas: ReadonlyArray<stri
       { env: { PATH: bin, IMAGE_ROOT: root }, stdout: "pipe", stderr: "pipe" },
     );
     const [exitCode, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+    if (installedLater !== undefined) {
+      const system = join(root, "etc/ssl/certs/ca-certificates.crt");
+      await mkdir(dirname(system), { recursive: true });
+      await writeFile(system, installedLater);
+      const hooks = join(root, "etc/ca-certificates/update.d");
+      for (const hook of await readdir(hooks)) {
+        // run-parts, which both distributions use, skips any other name.
+        if (!/^[A-Za-z0-9_-]+$/u.test(hook)) continue;
+        await Bun.spawn([join(hooks, hook)], { env: { PATH: bin } }).exited;
+      }
+    }
     const bundle = await readFile(join(root, LANDO_CA_BUNDLE), "utf8").catch(() => undefined);
     return { exitCode, stderr, certificates: bundle === undefined ? undefined : certificatesIn(bundle) };
   } finally {
@@ -479,6 +556,19 @@ describe.skipIf(process.platform === "win32")("lando.security trust-store build 
     expect([bare.exitCode, withRoots.exitCode]).toEqual([0, 0]);
     expect(bare.certificates).toEqual(certificatesIn(corporate));
     expect(withRoots.certificates).toEqual(certificatesIn([...PUBLIC_ROOTS, corporate].join("")));
+  });
+
+  test("adds the public roots a later step installs to the bundle", async () => {
+    const corporate = pem("corporate-root");
+
+    const result = await runTrustStoreStep(
+      { files: {}, tools: {} },
+      [corporate],
+      [...PUBLIC_ROOTS, corporate].join(""),
+    );
+
+    expect(result.exitCode).toBe(0);
+    expect(result.certificates).toEqual(certificatesIn([...PUBLIC_ROOTS, corporate].join("")));
   });
 
   test("fails instead of dropping public roots it cannot read", async () => {

@@ -80,6 +80,10 @@ const dockerfileForDerivedBuild = Effect.fnUntraced(function* (
       active = target;
     }
     instructions.push(...copyInstructions(step), yield* runInstruction(step.command, input.providerId));
+    // An ARG reaches every later RUN without being saved in the image.
+    for (const [name, value] of Object.entries(step.laterStepEnvironment)) {
+      instructions.push(`ARG ${name}=${value}`);
+    }
   }
   if (active !== input.finalUser) instructions.push(`USER ${input.finalUser}`);
   return [...instructions, ""].join("\n");

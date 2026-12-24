@@ -22,16 +22,29 @@ const UNIQUE_CERTIFICATES_AWK =
 /** Installs CA files already placed in the trust input directory, when the image has a trust-store tool. */
 const installTrustStore = (files: string): string =>
   `if command -v update-ca-certificates >/dev/null 2>&1; then update-ca-certificates; elif command -v update-ca-trust >/dev/null 2>&1; then mkdir -p /etc/pki/ca-trust/source/anchors && cp ${files} /etc/pki/ca-trust/source/anchors/ && update-ca-trust extract; else echo 'This image has no trust-store tool; its clients trust the CA through SSL_CERT_FILE only.' >&2; fi`;
+const CA_HOOK_DIRECTORY = "/etc/ca-certificates/update.d" as const;
+const CA_BUNDLE_HOOK = `${CA_HOOK_DIRECTORY}/lando-bundle` as const;
+const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
 // SSL_CERT_FILE and REQUESTS_CA_BUNDLE replace a tool's default roots, so the bundle they name carries
 // the image's public roots as well as the injected CAs. An image with no system bundle has no public
 // roots to keep; a system bundle that is present but unreadable fails the build instead.
-const TRUST_STORE_COMMAND = [
+const WRITE_CA_BUNDLE = [
   "set -e",
-  `mkdir -p ${CA_DIRECTORY_PATH}`,
-  installTrustStore(INJECTED_CA_FILES),
   `roots=; for bundle in ${SYSTEM_CA_BUNDLES.join(" ")}; do if [ -e "$bundle" ] || [ -L "$bundle" ]; then roots=$bundle; break; fi; done`,
   `if [ -z "$roots" ]; then echo 'No system CA bundle found; ${CA_BUNDLE_PATH} holds only the injected CAs.' >&2; fi`,
-  `awk '${UNIQUE_CERTIFICATES_AWK}' \${roots:+"$roots"} ${INJECTED_CA_FILES} > ${CA_BUNDLE_PATH}`,
+  `awk '${UNIQUE_CERTIFICATES_AWK}' \${roots:+"$roots"} ${INJECTED_CA_FILES} > ${CA_BUNDLE_PATH}.lando-new`,
+  `mv ${CA_BUNDLE_PATH}.lando-new ${CA_BUNDLE_PATH}`,
+].join("; ");
+// The step runs before the image's packages are installed, so a later `ca-certificates` install can
+// bring the public roots. Debian's and Alpine's update-ca-certificates run every hook in this
+// directory each time they rewrite the system bundle, and that install runs the tool.
+const TRUST_STORE_COMMAND = [
+  "set -e",
+  `mkdir -p ${CA_DIRECTORY_PATH} ${CA_HOOK_DIRECTORY}`,
+  `printf '%s\\n' '#!/bin/sh' ${shellQuote(WRITE_CA_BUNDLE)} > ${CA_BUNDLE_HOOK}`,
+  `chmod 755 ${CA_BUNDLE_HOOK}`,
+  installTrustStore(INJECTED_CA_FILES),
+  CA_BUNDLE_HOOK,
 ].join("; ");
 
 /** The copy of the local Lando root that planning binds into every service of an app that trusts it. */
@@ -88,24 +101,31 @@ const applyCaIntent = (ctx: ServiceFeatureContext, config: LandoSecurityFeatureC
     });
   }
 
-  ctx.addEnv("NODE_EXTRA_CA_CERTS", CA_BUNDLE_PATH);
-  if (ctx.serviceType === "python:3.12") {
-    ctx.addEnv("REQUESTS_CA_BUNDLE", CA_BUNDLE_PATH);
-    if (ctx.normalizedConfig.environment?.SSL_CERT_FILE === undefined) {
-      ctx.addEnv("SSL_CERT_FILE", CA_BUNDLE_PATH);
+  const environment = {
+    NODE_EXTRA_CA_CERTS: CA_BUNDLE_PATH,
+    SSL_CERT_FILE: CA_BUNDLE_PATH,
+    SSL_CERT_DIR: CA_DIRECTORY_PATH,
+    LANDO_CA_CERT: CA_BUNDLE_PATH,
+    LANDO_CA_BUNDLE: CA_BUNDLE_PATH,
+    LANDO_CA_DIR: CA_DIRECTORY_PATH,
+    ...(ctx.serviceType === "python:3.12" ? { REQUESTS_CA_BUNDLE: CA_BUNDLE_PATH } : {}),
+  };
+  for (const [name, value] of Object.entries(environment)) {
+    if (
+      name === "SSL_CERT_FILE" &&
+      ctx.serviceType === "python:3.12" &&
+      ctx.normalizedConfig.environment?.SSL_CERT_FILE !== undefined
+    ) {
+      continue;
     }
-  } else {
-    ctx.addEnv("SSL_CERT_FILE", CA_BUNDLE_PATH);
+    ctx.addEnv(name, value);
   }
-  ctx.addEnv("SSL_CERT_DIR", CA_DIRECTORY_PATH);
-  ctx.addEnv("LANDO_CA_CERT", CA_BUNDLE_PATH);
-  ctx.addEnv("LANDO_CA_BUNDLE", CA_BUNDLE_PATH);
-  ctx.addEnv("LANDO_CA_DIR", CA_DIRECTORY_PATH);
   ctx.addBuildStep({
     id: "lando.security:trust-store",
     phase: "build",
     command: TRUST_STORE_COMMAND,
     user: "root",
+    laterStepEnvironment: environment,
     buildKeyInputs: { caDigests: config.cas.map((ca) => ca.digest).sort() },
     caFiles: config.cas.map((ca) => ({
       path: ca.path,

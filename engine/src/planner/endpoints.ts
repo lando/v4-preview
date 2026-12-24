@@ -383,12 +383,15 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       projectUser: projectUserResolution.projectUser,
       host: input.host,
     });
+    // Then the injected CAs, whatever order features ran in, so every later step can download through
+    // a proxy that re-signs TLS.
     const draftForPlan = {
       ...draft,
       storageOwnership,
       buildSteps: [
         ...(renumberStep === undefined ? [] : [renumberStep]),
-        ...draft.buildSteps,
+        ...draft.buildSteps.filter((step) => step.id === TRUST_STORE_STEP_ID),
+        ...draft.buildSteps.filter((step) => step.id !== TRUST_STORE_STEP_ID),
         ...redirectSteps,
       ],
     };
