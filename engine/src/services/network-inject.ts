@@ -14,6 +14,8 @@ import type { RouteTrust } from "../planner/local-ca-trust.ts";
 
 const CERTIFICATE_PEM_PATTERN = /^(?:\s*-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----\s*)+$/u;
 export const SECURITY_FEATURE_ID = "lando.security" as const;
+/** The image build step in which `lando.security` installs the injected CAs. */
+export const TRUST_STORE_STEP_ID = "lando.security:trust-store" as const;
 
 interface SecurityFeatureConfig extends Readonly<Record<string, unknown>> {
   readonly injectCa: boolean;
@@ -34,6 +36,8 @@ interface ResolveSecurityFeatureInput {
   readonly fileSystem?: Context.Service.Shape<typeof FileSystem> | undefined;
   readonly paths?: LandoPaths | undefined;
   readonly routeTrust: RouteTrust;
+  /** The `NO_PROXY` entries every service of the app shares; planning adds the app's own names later. */
+  readonly serviceNoProxy: readonly string[];
 }
 
 const validationError = (input: ResolveSecurityFeatureInput, message: string): LandofileValidationError =>
@@ -184,15 +188,7 @@ export const resolveSecurityFeature = Effect.fnUntraced(function* (
   });
   const landofileCaPaths = resolved.landofileCaPaths ?? [];
   const hasCaInputs = resolved.caPaths.length > 0 || landofileCaPaths.length > 0;
-  // Hostnames the router answers stay off a configured proxy.
-  const proxy = resolved.injectProxy
-    ? {
-        proxy: {
-          ...resolved.proxy,
-          noProxy: [...new Set([...resolved.proxy.noProxy, ...input.routeTrust.noProxy])],
-        },
-      }
-    : {};
+  const proxy = resolved.injectProxy ? { proxy: { ...resolved.proxy, noProxy: input.serviceNoProxy } } : {};
   if (!hasCaInputs) {
     return {
       id: SECURITY_FEATURE_ID,

@@ -1,3 +1,4 @@
+import { proxyVariables } from "@lando/sdk/network-trust";
 import { PortablePath } from "@lando/sdk/schema";
 import type { ServiceFeatureContext, ServiceFeatureDefinition } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
@@ -132,9 +133,17 @@ const applyLocalCaIntent = (ctx: ServiceFeatureContext, config: LandoSecurityFea
 const applyProxyIntent = (ctx: ServiceFeatureContext, config: LandoSecurityFeatureConfig): void => {
   if (!config.injectProxy || config.proxy === undefined) return;
 
-  if (config.proxy.http !== undefined) ctx.addEnv("HTTP_PROXY", config.proxy.http);
-  if (config.proxy.https !== undefined) ctx.addEnv("HTTPS_PROXY", config.proxy.https);
-  ctx.addEnv("NO_PROXY", config.proxy.noProxy.join(","));
+  const authored = Object.keys(ctx.normalizedConfig.environment ?? {});
+  const variables = proxyVariables(config.proxy, authored);
+  for (const [name, value] of Object.entries(variables)) ctx.addEnv(name, value);
+  // Node ignores proxy variables unless it is told to read them; releases without the switch ignore it.
+  if (
+    (ctx.serviceType === "node" || ctx.serviceType.startsWith("node:")) &&
+    (variables.HTTP_PROXY !== undefined || variables.HTTPS_PROXY !== undefined) &&
+    !authored.includes("NODE_USE_ENV_PROXY")
+  ) {
+    ctx.addEnv("NODE_USE_ENV_PROXY", "1");
+  }
 };
 
 export const landoSecurityFeature: ServiceFeatureDefinition = {

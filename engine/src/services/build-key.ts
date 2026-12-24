@@ -43,7 +43,7 @@ const stableStringRecord = (
 
 const isGeneratedLandoEnv = (key: string): boolean => key === "LANDO" || key.startsWith("LANDO_");
 
-const PROXY_ENV_KEYS = new Set(["http_proxy", "https_proxy", "all_proxy", "no_proxy"]);
+const PROXY_ENV_KEYS = new Set(["http_proxy", "https_proxy", "all_proxy", "no_proxy", "node_use_env_proxy"]);
 
 const isProxyEnv = (key: string): boolean => PROXY_ENV_KEYS.has(key.toLowerCase());
 
