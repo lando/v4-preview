@@ -9,7 +9,8 @@ import { type BuildContextEntry, packBuildContext, tarStream, tarText } from "./
 import { type PreparedBuildStep, copyInstructions, prepareDerivedBuild } from "./image-build-ca.ts";
 import { type ContainerBuildOptions, requestContainerBuild } from "./image-build-http.ts";
 import { inspectInheritedImageConfig, validateDockerfileUser } from "./image-build-user.ts";
-import { derivedStepsMayTouchVolume, derivedStepsTouchVolumes } from "./image-build-volume.ts";
+import { volumeDirectories, withNamedBuildBase } from "./image-build-volume.ts";
+import type { ImageConfig } from "./image-config.ts";
 
 export { buildContextContentDigest, packBuildContext } from "./build-context.ts";
 export type {
@@ -17,6 +18,7 @@ export type {
   ContainerBuildHttpResponse,
   ContainerBuildOptions,
 } from "./image-build-http.ts";
+export { isBuildBaseRef } from "./image-build-volume.ts";
 
 const INLINE_DOCKERFILE_NAME = ".lando.Dockerfile.inline";
 
@@ -68,9 +70,9 @@ type DerivedDockerfileInput = {
   readonly finalUser: string;
 };
 
-const dockerfileForDerivedBuild = Effect.fnUntraced(function* (
+const derivedInstructions = Effect.fnUntraced(function* (
   input: DerivedDockerfileInput,
-): Effect.fn.Return<string, ProviderInternalError> {
+): Effect.fn.Return<ReadonlyArray<string>, ProviderInternalError> {
   yield* validateDockerfileToken(input.baseRef, "Base image reference", input.providerId);
   const instructions = [`FROM ${input.baseRef}`];
   let active = input.inheritedUser;
@@ -83,8 +85,10 @@ const dockerfileForDerivedBuild = Effect.fnUntraced(function* (
     instructions.push(...copyInstructions(step), yield* runInstruction(step.command, input.providerId));
   }
   if (active !== input.finalUser) instructions.push(`USER ${input.finalUser}`);
-  return [...instructions, ""].join("\n");
+  return instructions;
 });
+
+const dockerfileText = (instructions: ReadonlyArray<string>) => tarText([...instructions, ""].join("\n"));
 
 export const BUILT_ARTIFACT_PREFIX = "lando-build-";
 export const BUILT_ARTIFACT_STORE_LABEL = "dev.lando.build-store";
@@ -111,7 +115,7 @@ const buildPath = (
   input: ArtifactBuildRequest,
   tag: string | undefined,
   derived: boolean,
-  buildKit = false,
+  buildKit?: Pick<ImageConfig, "platform">,
 ): `/${string}` => {
   const params = new URLSearchParams();
   if (tag !== undefined) params.set("t", tag);
@@ -129,10 +133,11 @@ const buildPath = (
   }
   // Buildah keeps mounted stage containers after FROM-only, failed, or interrupted builds without forcerm.
   params.set("forcerm", "true");
-  // Only a Docker derived build writing under an inherited VOLUME opts into
-  // BuildKit, which keeps those writes; every other build keeps the classic
-  // request and response framing byte-identical.
-  if (buildKit) params.set("version", "2");
+  if (buildKit !== undefined) {
+    params.set("version", "2");
+    // BuildKit ignores a local base of another platform and asks a registry for it instead.
+    if (buildKit.platform !== undefined) params.set("platform", buildKit.platform);
+  }
   return `/build?${params.toString()}`;
 };
 
@@ -185,56 +190,55 @@ export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(functio
   const proxyUrls = artifact?.kind === "build" ? collectProxyUrls(artifact.args) : [];
   const streamOptions = options.api.stream === undefined ? {} : { stream: options.api.stream };
   const outputOptions = input.onOutput === undefined ? {} : { onOutput: input.onOutput };
-  // Docker's classic builder discards derived-step writes under a VOLUME the
-  // base image declares; BuildKit keeps them. Only Docker builds whose steps
-  // name an absolute path need the base image's VOLUME paths read at all, and
-  // only a step touching one switches framing. Podman keeps the writes and
-  // its requests stay untouched.
-  const mayTouchVolume = options.engine === "docker" && steps.length > 0 && derivedStepsMayTouchVolume(steps);
+  const onDocker = options.engine === "docker";
+  const readsBaseConfig = needsInheritedUser || onDocker;
   const inspectBase = (baseRef: string) =>
-    inspectInheritedImageConfig({ baseRef, providerId: options.providerId, request }).pipe(
-      Effect.flatMap((config) =>
-        needsInheritedUser
-          ? validateDockerfileUser(
-              config.user === undefined || config.user === "" ? "root" : config.user,
-              "inherited image user",
-              options.providerId,
-            ).pipe(Effect.map((user) => ({ user, volumes: config.volumes })))
-          : Effect.succeed({ user: "root", volumes: config.volumes }),
-      ),
-    );
-  const derivedBuild = Effect.fnUntraced(function* (
-    baseRef: string,
-    inheritedUser: string,
-    volumes: ReadonlyArray<string>,
-  ) {
-    const dockerfile = yield* dockerfileForDerivedBuild({
-      providerId: options.providerId,
-      baseRef,
-      steps,
-      inheritedUser,
-      finalUser: service.user ?? inheritedUser,
-    });
-    const entries: ReadonlyArray<BuildContextEntry> = [
-      { kind: "file", name: "Dockerfile", mode: 0o644, content: tarText(dockerfile) },
-      ...derivedEntries,
-    ];
-    return yield* requestContainerBuild({
-      request,
-      ...streamOptions,
-      options,
-      ...outputOptions,
-      path: buildPath(
-        input,
+    inspectInheritedImageConfig({ baseRef, providerId: options.providerId, request });
+  const derivedBuild = Effect.fnUntraced(function* (baseRef: string, config: ImageConfig | undefined) {
+    const inheritedUser = needsInheritedUser
+      ? yield* validateDockerfileUser(config?.user || "root", "inherited image user", options.providerId)
+      : "root";
+    const build = Effect.fnUntraced(function* (from: string, buildKit?: ImageConfig) {
+      const [base = "", ...instructions] = yield* derivedInstructions({
+        providerId: options.providerId,
+        baseRef: from,
+        steps,
+        inheritedUser,
+        finalUser: service.user ?? inheritedUser,
+      });
+      const directories = volumeDirectories(buildKit?.volumes ?? []);
+      const entries: ReadonlyArray<BuildContextEntry> = [
+        {
+          kind: "file",
+          name: "Dockerfile",
+          mode: 0o644,
+          content: dockerfileText([base, ...directories.instructions, ...instructions]),
+        },
+        ...directories.entries,
+        ...derivedEntries,
+      ];
+      return yield* requestContainerBuild({
+        request,
+        ...streamOptions,
+        options,
+        ...outputOptions,
+        path: buildPath(input, tag, true, buildKit),
         tag,
-        true,
-        options.engine === "docker" && derivedStepsTouchVolumes(steps, volumes),
-      ),
-      tag,
-      stdin: tarStream(entries),
-      secretValues,
-      proxyUrls,
+        instructions: instructions.filter((instruction) => /^(?:COPY|RUN) /u.test(instruction)),
+        stdin: tarStream(entries),
+        secretValues,
+        proxyUrls,
+      });
     });
+    // Docker's classic builder silently discards what a step writes under a VOLUME the base image
+    // declares. BuildKit and Buildah keep it. Which paths a step writes cannot be read from its
+    // command, so any declared VOLUME selects BuildKit.
+    return onDocker && config?.declaresVolume
+      ? yield* withNamedBuildBase(
+          { providerId: options.providerId, request, baseRef, repository: tag },
+          (name) => build(name, config),
+        )
+      : yield* build(baseRef);
   });
   if (artifact?.kind === "build") {
     const packed = yield* Effect.tryPromise({
@@ -276,19 +280,13 @@ export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(functio
     digest = base.digest;
     if (steps.length > 0) {
       const baseRef = yield* requireBuildId(base, options.providerId);
-      const config =
-        needsInheritedUser || mayTouchVolume
-          ? yield* inspectBase(baseRef)
-          : { user: "root", volumes: [] as ReadonlyArray<string> };
-      digest = (yield* derivedBuild(baseRef, config.user, config.volumes)).digest;
+      const config = readsBaseConfig ? yield* inspectBase(baseRef) : undefined;
+      digest = (yield* derivedBuild(baseRef, config)).digest;
     }
   } else if (artifact?.kind === "ref" && steps.length > 0) {
     const resolvedRef = resolvedBaseRef(artifact);
-    let baseRef = resolvedRef;
-    let inheritedUser = "root";
-    let volumes: ReadonlyArray<string> = [];
-    const probeBase = Effect.fnUntraced(function* () {
-      const baseDockerfile = yield* dockerfileForDerivedBuild({
+    const probeAndInspect = Effect.fnUntraced(function* () {
+      const instructions = yield* derivedInstructions({
         providerId: options.providerId,
         baseRef: resolvedRef,
         steps: [],
@@ -302,39 +300,33 @@ export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(functio
         options,
         path: buildPath(input, undefined, true),
         stdin: tarStream([
-          { kind: "file", name: "Dockerfile", mode: 0o644, content: tarText(baseDockerfile) },
+          { kind: "file", name: "Dockerfile", mode: 0o644, content: dockerfileText(instructions) },
         ]),
         secretValues,
         proxyUrls,
       });
-      return yield* requireBuildId(base, options.providerId);
+      const baseRef = yield* requireBuildId(base, options.providerId);
+      return { baseRef, config: yield* inspectBase(baseRef) };
     });
-    if (needsInheritedUser) {
-      baseRef = yield* probeBase();
-      const config = yield* inspectBase(baseRef);
-      inheritedUser = config.user;
-      volumes = config.volumes;
-    } else if (mayTouchVolume) {
-      // The referenced base may not be pulled yet, so its VOLUME paths cannot
-      // always be read directly; a missing image falls back to the FROM-only
-      // probe, which pulls it, and reads the config from the built base id.
-      const config = yield* inspectBase(baseRef).pipe(
+    const inspectReferenced = Effect.fnUntraced(function* () {
+      return yield* inspectBase(resolvedRef).pipe(
+        Effect.map((config) => ({ baseRef: resolvedRef, config })),
+        // A base that is not pulled yet has nothing to inspect; the FROM-only probe pulls it.
         Effect.catch((cause) =>
           cause instanceof ProviderUnavailableError &&
           Predicate.isObject(cause.details) &&
           cause.details.status === 404
-            ? probeBase().pipe(
-                Effect.flatMap((probedRef) =>
-                  inspectBase(probedRef).pipe(Effect.map((probed) => ({ ...probed, probedRef }))),
-                ),
-              )
+            ? probeAndInspect()
             : Effect.fail(cause),
         ),
       );
-      if ("probedRef" in config) baseRef = config.probedRef;
-      volumes = config.volumes;
-    }
-    digest = (yield* derivedBuild(baseRef, inheritedUser, volumes)).digest;
+    });
+    const base = needsInheritedUser
+      ? yield* probeAndInspect()
+      : onDocker
+        ? yield* inspectReferenced()
+        : { baseRef: resolvedRef, config: undefined };
+    digest = (yield* derivedBuild(base.baseRef, base.config)).digest;
   } else {
     return yield* Effect.fail(
       new ProviderInternalError({

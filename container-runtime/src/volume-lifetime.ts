@@ -23,7 +23,7 @@ const containerPath = (value: unknown): string | undefined => {
   // Quoting does not stop a Landofile expression from being evaluated.
   if (value.includes("${") || value.includes("{{")) return undefined;
   const path = posix.normalize(value).replace(/\/+$/u, "");
-  return path === "" ? "/" : path;
+  return path === "" ? undefined : path;
 };
 
 /** `Config.Volumes` of an image inspect. The field is advisory, so malformed metadata reads as none. */
@@ -142,8 +142,7 @@ export const createdVolumeWarnings = (
   imageVolumes: ReadonlyArray<string>,
 ): ReadonlyArray<VolumeWarning> =>
   imageVolumes
-    // A root VOLUME is real metadata for build routing, but no storage entry can name it.
-    .filter((path) => path !== "/" && !isMounted(service, path))
+    .filter((path) => !isMounted(service, path))
     .map((path) => ({
       code: "LANDO_IMAGE_VOLUME_UNMAPPED",
       message: `Service ${service.name} has no lasting storage for ${path}. Files there can be lost when Lando replaces or removes its container, such as on \`lando rebuild\`, \`lando destroy\`, or a \`lando start\` after you change the service.`,
@@ -159,15 +158,13 @@ export const replacedVolumeWarnings = (
 ): ReadonlyArray<VolumeWarning> => {
   const stores = typeDataStores(plan, service);
   if (stores.length > 0 && stores.every((store) => predecessor.mounted.has(store))) return [];
-  return predecessor.atRisk
-    .filter((path) => path !== "/")
-    .map((path) => ({
-      code: "LANDO_IMAGE_VOLUME_UNMAPPED",
-      message: `Lando is replacing service ${service.name}'s container. Files the old container kept in ${path} may be lost, because they were stored with that container and don't move to the new one.`,
-      remediation:
-        stores.length === 0 && !isMounted(service, path)
-          ? `To keep files there from now on, ${storageEntry(service, path)}\nIt doesn't move or bring back files written before you add it.`
-          : "Restore any files you need from a backup.",
-      context: { service: String(service.name), target: path, action: "replaced" },
-    }));
+  return predecessor.atRisk.map((path) => ({
+    code: "LANDO_IMAGE_VOLUME_UNMAPPED",
+    message: `Lando is replacing service ${service.name}'s container. Files the old container kept in ${path} may be lost, because they were stored with that container and don't move to the new one.`,
+    remediation:
+      stores.length === 0 && !isMounted(service, path)
+        ? `To keep files there from now on, ${storageEntry(service, path)}\nIt doesn't move or bring back files written before you add it.`
+        : "Restore any files you need from a backup.",
+    context: { service: String(service.name), target: path, action: "replaced" },
+  }));
 };

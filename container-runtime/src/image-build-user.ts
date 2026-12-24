@@ -22,13 +22,7 @@ export const validateDockerfileUser = (
         }),
       );
 
-/**
- * Reads the base image's configuration (configured user and declared `VOLUME`
- * paths) without running anything inside it, in one inspect. The user is raw:
- * callers validate it with `validateDockerfileUser` only when the derived
- * Dockerfile will name it, so a volume-only read cannot fail on a user the
- * build never uses.
- */
+/** Reads the configuration a derived build inherits, without running anything in the image. */
 export const inspectInheritedImageConfig = (
   input: Pick<ImageConfigInspectionInput, "baseRef" | "providerId" | "request">,
 ): Effect.Effect<ImageConfig, ProviderUnavailableError | ProviderInternalError> =>

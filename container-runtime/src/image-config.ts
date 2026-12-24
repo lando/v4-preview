@@ -1,6 +1,6 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
-import { Effect, Result, Schema } from "effect";
+import { Effect, Predicate, Result, Schema } from "effect";
 
 import { tryParseJson } from "./engine-json.ts";
 import type { ContainerBuildHttpApi } from "./image-build-http.ts";
@@ -17,6 +17,8 @@ export type ImageConfigInspectionInput = {
 };
 
 const ImageInspect = Schema.Struct({
+  Os: Schema.optionalKey(Schema.String),
+  Architecture: Schema.optionalKey(Schema.String),
   Config: Schema.Struct({
     User: Schema.optionalKey(Schema.String),
     Entrypoint: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
@@ -30,6 +32,10 @@ export interface ImageConfig {
   readonly entrypoint: ReadonlyArray<string> | undefined;
   /** Container paths the image declares with VOLUME; malformed metadata reads as none. */
   readonly volumes: ReadonlyArray<string>;
+  /** Whether the image declares any VOLUME, including paths `volumes` leaves out. */
+  readonly declaresVolume: boolean;
+  /** The image's own `os/architecture`, when the engine reports both. */
+  readonly platform: string | undefined;
 }
 
 const remediation = (input: ImageConfigInspectionInput): string =>
@@ -90,18 +96,22 @@ export const inspectImageConfig = (
       ),
       Effect.flatMap((value) => {
         const decoded = Schema.decodeUnknownResult(ImageInspect)(value);
-        return Result.isSuccess(decoded)
-          ? Effect.succeed({
-              user: decoded.success.Config.User,
-              entrypoint: decoded.success.Config.Entrypoint ?? undefined,
-              volumes: imageVolumePaths(decoded.success.Config.Volumes),
-            })
-          : Effect.fail(
-              configError(
-                input,
-                `${input.subject ?? "Image"} configuration inspection returned malformed configuration.`,
-                decoded.failure,
-              ),
-            );
+        if (Result.isFailure(decoded)) {
+          return Effect.fail(
+            configError(
+              input,
+              `${input.subject ?? "Image"} configuration inspection returned malformed configuration.`,
+              decoded.failure,
+            ),
+          );
+        }
+        const { Os: os, Architecture: architecture, Config: config } = decoded.success;
+        return Effect.succeed({
+          user: config.User,
+          entrypoint: config.Entrypoint ?? undefined,
+          volumes: imageVolumePaths(config.Volumes),
+          declaresVolume: Predicate.isObject(config.Volumes) && Object.keys(config.Volumes).length > 0,
+          platform: os && architecture ? `${os}/${architecture}` : undefined,
+        });
       }),
     );

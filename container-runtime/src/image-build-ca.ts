@@ -183,24 +183,6 @@ const caDestination = (name: string) => `/usr/local/share/ca-certificates/${name
 const descriptorsForCopy = (steps: readonly PreparedBuildStep[]) =>
   steps.flatMap((step) => step.caFiles.map(({ archiveName }) => caDestination(archiveName)));
 
-/** Every container path a step's `COPY` instructions write to. */
-export const copyDestinations = (step: PreparedBuildStep): ReadonlyArray<string> => [
-  ...step.caFiles.map(({ archiveName }) => caDestination(archiveName)),
-  ...step.acquisitions.map((acquisition) => {
-    switch (acquisition.kind) {
-      case "npm":
-      case "git":
-        return acquisition.destination;
-      case "file":
-        return acquisition.path;
-      default: {
-        const exhaustive: never = acquisition;
-        return exhaustive;
-      }
-    }
-  }),
-];
-
 export const copyInstructions = (step: PreparedBuildStep): ReadonlyArray<string> =>
   [...new Set(step.caFiles.map(({ archiveName }) => archiveName))]
     .sort()

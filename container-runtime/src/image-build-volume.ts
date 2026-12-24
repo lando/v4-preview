@@ -1,61 +1,89 @@
-import { posix } from "node:path";
+import { randomUUID } from "node:crypto";
+import { type ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
+import { Effect } from "effect";
 
-import { type PreparedBuildStep, copyDestinations } from "./image-build-ca.ts";
+import { type BuildContextEntry, tarStream } from "./build-context.ts";
+import { isSuccessStatus } from "./engine-api.ts";
+import type { ContainerBuildHttpApi } from "./image-build-http.ts";
+
+const BUILD_BASE_TAG_PREFIX = "base-";
+
+/** Whether an image name is the temporary one a running build gives its base image. */
+export const isBuildBaseRef = (ref: string): boolean =>
+  ref.slice(ref.lastIndexOf("/") + 1).includes(`:${BUILD_BASE_TAG_PREFIX}`);
+
+const EMPTY_DIRECTORY: BuildContextEntry = { kind: "directory", name: ".lando-volume/", mode: 0o755 };
 
 /**
- * Whether a derived build step writes under a `VOLUME` the base image declares.
- *
- * Docker's classic builder discards build-step changes under a declared volume;
- * BuildKit keeps them. Podman/Buildah keeps them either way, so only the Docker
- * path consults this. Detection is textual and conservative: an absolute path in
- * a step command, or a `COPY` destination, that equals a volume path, sits under
- * it, or is an ancestor of it (a recursive `chown`/`rm` of the ancestor reaches
- * the volume) counts as touching. A path assembled only at run time (a variable,
- * a relative path under an inherited `WORKDIR`) names no absolute path here and
- * is not detected; naming the volume path in the step is what opts the build
- * into BuildKit.
+ * An image can declare a VOLUME path it does not contain, as MinIO images do. The classic builder and
+ * Buildah give each step that directory; BuildKit does not. Copying an empty directory there creates a
+ * missing path and leaves an existing one with its contents, owner, and mode.
  */
-
-// Absolute paths in shell text or argv tokens. The preceding character class
-// keeps `name=/data`, `--dir=/data`, `:/data` lists, and quoted paths visible
-// while a path glued to a word (`foo/data`) stays a relative path.
-const ABSOLUTE_PATH = /(?:^|[\s"'`=:(;|&<>])(\/[^\s"'`$;|&<>(){}[\],:]*)/gu;
-
-const normalizePath = (value: string): string => {
-  const normalized = posix.normalize(value).replace(/\/+$/u, "");
-  return normalized === "" ? "/" : normalized;
-};
-
-const commandPaths = (command: string | ReadonlyArray<string>): ReadonlyArray<string> => {
-  const texts = typeof command === "string" ? [command] : command;
-  return texts.flatMap((text) =>
-    [...text.matchAll(ABSOLUTE_PATH)].flatMap((match) =>
-      match[1] === undefined ? [] : [normalizePath(match[1])],
-    ),
-  );
-};
-
-const stepPaths = (step: PreparedBuildStep): ReadonlyArray<string> => [
-  ...commandPaths(step.command),
-  ...copyDestinations(step).map(normalizePath),
-];
-
-/** Whether any step names an absolute path at all, so volume paths are worth reading. */
-export const derivedStepsMayTouchVolume = (steps: ReadonlyArray<PreparedBuildStep>): boolean =>
-  steps.some((step) => stepPaths(step).length > 0);
-
-const touches = (path: string, volume: string): boolean =>
-  path === volume ||
-  path.startsWith(volume === "/" ? "/" : `${volume}/`) ||
-  volume.startsWith(path === "/" ? "/" : `${path}/`);
-
-export const derivedStepsTouchVolumes = (
-  steps: ReadonlyArray<PreparedBuildStep>,
+export const volumeDirectories = (
   volumes: ReadonlyArray<string>,
-): boolean => {
-  if (volumes.length === 0) return false;
-  const normalizedVolumes = volumes.map(normalizePath);
-  return steps.some((step) =>
-    stepPaths(step).some((path) => normalizedVolumes.some((volume) => touches(path, volume))),
+): { readonly instructions: ReadonlyArray<string>; readonly entries: ReadonlyArray<BuildContextEntry> } => ({
+  instructions: volumes.map((path) => `COPY ${JSON.stringify([EMPTY_DIRECTORY.name, `${path}/`])}`),
+  entries: volumes.length === 0 ? [] : [EMPTY_DIRECTORY],
+});
+
+interface NamedBuildBaseInput {
+  readonly providerId: string;
+  readonly request: NonNullable<ContainerBuildHttpApi["request"]>;
+  /** The base image: an ID, or a reference the engine holds locally. */
+  readonly baseRef: string;
+  /** Repository that holds the temporary name; the produced artifact's own name. */
+  readonly repository: string;
+}
+
+/**
+ * Runs a BuildKit build whose base image has a name only that build uses. BuildKit reads
+ * `FROM sha256:<id>` as a repository called `sha256` and asks a registry for it, so a local image
+ * needs a name.
+ *
+ * Deleting an image's last name deletes the image, and a base can belong to the user or to another
+ * build in flight. The release therefore moves the name onto an empty image and deletes that.
+ */
+export const withNamedBuildBase = <A, E, R>(
+  input: NamedBuildBaseInput,
+  build: (baseName: string) => Effect.Effect<A, E, R>,
+): Effect.Effect<A, E | ProviderUnavailableError | ProviderInternalError, R> => {
+  const tag = `${BUILD_BASE_TAG_PREFIX}${randomUUID()}`;
+  const name = `${input.repository}:${tag}`;
+  const destination = new URLSearchParams({ repo: input.repository, tag }).toString();
+  const acquire = input
+    .request({
+      method: "POST",
+      path: `/images/${encodeURIComponent(input.baseRef)}/tag?${destination}`,
+    })
+    .pipe(
+      Effect.flatMap((response) =>
+        isSuccessStatus(response.status)
+          ? Effect.void
+          : Effect.fail(
+              new ProviderUnavailableError({
+                providerId: input.providerId,
+                operation: "buildArtifact",
+                message: `Naming the base image ${input.baseRef} for its build failed with HTTP ${response.status}.`,
+                details: { status: response.status },
+                remediation: "Run the command again so Lando prepares the base image again.",
+              }),
+            ),
+      ),
+    );
+  const release = Effect.gen(function* () {
+    const moved = yield* input.request({
+      method: "POST",
+      path: `/images/create?fromSrc=-&${destination}`,
+      headers: { "Content-Type": "application/x-tar" },
+      stdin: tarStream([]),
+    });
+    if (!isSuccessStatus(moved.status)) return;
+    yield* input.request({ method: "DELETE", path: `/images/${encodeURIComponent(name)}` });
+  });
+  return Effect.acquireUseRelease(
+    acquire,
+    () => build(name),
+    // A spare name does no harm to the image, so failing to remove it never fails a finished build.
+    () => Effect.ignore(release),
   );
 };
