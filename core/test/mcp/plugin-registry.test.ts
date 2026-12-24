@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
-import { buildCatalog, computeEffectiveAllowlist } from "@lando/mcp/catalog";
+import { buildCatalog, computeEffectiveAllowlist, makeMcpAllowPolicy } from "@lando/mcp/catalog";
 import { dispatchTool } from "@lando/mcp/dispatch";
 import { type McpCommandEntry, validateToolInput } from "@lando/mcp/registry";
 import { RedactionService } from "@lando/redaction/service";
@@ -31,8 +31,10 @@ const spec: ExecutableCommandSpec = {
   run: () => Effect.succeed("inspected"),
 };
 
+const allowing = (...allow: string[]) => makeMcpAllowPolicy({ defaults: [], allow });
+
 const registryFor = (command = spec, options: Parameters<typeof pluginFixtureGraph>[1] = {}) =>
-  mcpRegistryWithPlugins({ commandEntries: [] }).pipe(
+  mcpRegistryWithPlugins({ commandEntries: [] }, allowing(command.id)).pipe(
     Effect.provideService(PluginContributionGraph, pluginFixtureGraph(command, options)),
     Effect.provide(RedactionService.layer),
   );
@@ -153,9 +155,7 @@ test("external replacement cannot inherit the bundled db:snapshots default", asy
 });
 
 test("a destructive declaration conflicts with self-allow but stays explicitly allowable", async () => {
-  const registry = await Effect.runPromise(
-    registryFor({ ...spec, destructive: true, flags: { yes: { type: "boolean" } } }, { source: "bundled" }),
-  );
+  const registry = await Effect.runPromise(registryFor(spec, { source: "bundled", destructive: true }));
   const result = buildMcpListResult({
     builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
     ...registry,
@@ -222,7 +222,7 @@ test("a failing loader is excluded and reported without losing sibling commands"
     },
   };
   const registry = await Effect.runPromise(
-    mcpRegistryWithPlugins({ commandEntries: [] }).pipe(
+    mcpRegistryWithPlugins({ commandEntries: [] }, allowing("fixture:broken", spec.id)).pipe(
       Effect.provideService(PluginContributionGraph, { ...graph, commands: [broken, candidate] }),
       Effect.provide(RedactionService.layer),
     ),
@@ -342,4 +342,28 @@ test("dispatch refuses app:remote:tether even when registered and allowed", asyn
   expect(exit).toMatchObject({ _tag: "Failure" });
   expect(JSON.stringify(exit)).toContain("McpToolNotAllowedError");
   expect(executed).toBe(0);
+});
+
+test("an external self-allowed destructive command is reported from its manifest without loading", async () => {
+  // Given a destructive external command that sets mcpAllowed and a loader that must not run
+  const graph = pluginFixtureGraph(spec, { destructive: true });
+  let loads = 0;
+  const commands = graph.commands.map((command) => ({
+    ...command,
+    load: async () => {
+      loads++;
+      return spec;
+    },
+  }));
+  // When a session that never allowed it projects its plugins
+  const registry = await Effect.runPromise(
+    mcpRegistryWithPlugins({ commandEntries: [] }, allowing()).pipe(
+      Effect.provideService(PluginContributionGraph, { ...graph, commands }),
+      Effect.provide(RedactionService.layer),
+    ),
+  );
+  // Then the conflict comes from the descriptor alone
+  expect(registry.diagnostics).toContainEqual(expect.objectContaining({ _tag: "McpAllowlistConflictError" }));
+  expect(registry.commandEntries).toEqual([]);
+  expect(loads).toBe(0);
 });

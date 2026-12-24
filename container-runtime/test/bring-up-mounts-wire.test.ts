@@ -164,7 +164,8 @@ describe("bring-up mount wire", () => {
   test("missing file-mode source fails with provider context before create", async () => {
     // Given
     const fake = makeFakeApi();
-    const source = `/missing/${crypto.randomUUID()}`;
+    const root = await mkdtemp(join(tmpdir(), "lando-missing-source-wire-"));
+    const source = join(root, "missing");
     const plan = planWith([
       {
         type: "bind",
@@ -177,8 +178,8 @@ describe("bring-up mount wire", () => {
     ]);
     // When
     const result = await Effect.runPromise(
-      Effect.result(bringUp(plan, { api: fake.api, ctx, userDataRoot: "/unused" })),
-    );
+      Effect.result(bringUp(plan, { api: fake.api, ctx, userDataRoot: join(root, "data") })),
+    ).finally(() => rm(root, { recursive: true, force: true }));
     // Then
     expect(result).toMatchObject({
       _tag: "Failure",

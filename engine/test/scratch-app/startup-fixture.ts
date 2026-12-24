@@ -164,6 +164,7 @@ const makeFixture = async (
                 skipped: [
                   {
                     appId: AppId.make(String(target.app)),
+                    kind: "volume" as const,
                     resource: "data",
                     reason: "volume changed after enumeration",
                   },

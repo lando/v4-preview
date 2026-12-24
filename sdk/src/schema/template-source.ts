@@ -23,11 +23,22 @@ const fileMode = Schema.String.annotate({
 }).check(Schema.isPattern(/^0[4-7][0-7]{2}$/u, { message: fileModeMessage }));
 
 const { exists: _, ...validationFields } = PromptValidate.fields;
+const secretQuestionRefuses = ["default", "choices", "choicesFrom", "flag"] as const;
 
 export const TemplateQuestion = Schema.Struct({
   name: identifier.annotate({ description: "Unique answer name." }),
-  type: Schema.Literals(["text", "select", "multiselect", "confirm", "number", "path", "editor"]).annotate({
-    description: "Supported nonsecret prompt control.",
+  type: Schema.Literals([
+    "text",
+    "select",
+    "multiselect",
+    "confirm",
+    "number",
+    "path",
+    "editor",
+    "secret",
+  ]).annotate({
+    description:
+      "Supported prompt control. A secret answer is masked, and only files marked secret: true can read it.",
   }),
   message: text.annotate({ description: "Human-facing question." }),
   default: PromptSpec.fields.default,
@@ -47,6 +58,29 @@ export const TemplateQuestion = Schema.Struct({
         ? undefined
         : { path: ["choicesFrom"], issue: "Use either choices or choicesFrom." },
     { toJsonSchema: () => ({ not: { required: ["choices", "choicesFrom"] } }) },
+  ),
+  Schema.makeFilter(
+    (question) => {
+      const field =
+        question.type === "secret"
+          ? secretQuestionRefuses.find((name) => question[name] !== undefined)
+          : undefined;
+      return field === undefined
+        ? undefined
+        : {
+            path: [field],
+            issue: `A question with type secret cannot set ${field}. Use only name, type, message, when, and validate.`,
+          };
+    },
+    {
+      toJsonSchema: () => ({
+        not: {
+          properties: { type: { const: "secret" } },
+          required: ["type"],
+          anyOf: secretQuestionRefuses.map((name) => ({ required: [name] })),
+        },
+      }),
+    },
   ),
 );
 export type TemplateQuestion = typeof TemplateQuestion.Type;
@@ -235,6 +269,12 @@ export const TemplateSource = Schema.Struct({
         render: Schema.optionalKey(Schema.Union([Schema.Literal(false), text])),
         mode: Schema.optionalKey(fileMode),
         replace: Schema.optionalKey(Schema.Boolean),
+        secret: Schema.optionalKey(
+          Schema.Boolean.annotate({
+            description:
+              "Let matching files read secret answers. Lando writes them owner-only and requires this template's .gitignore files to ignore them.",
+          }),
+        ),
         when: Schema.optionalKey(text),
       }),
     ).annotate({ description: "File rendering, permissions, and replacement rules." }),

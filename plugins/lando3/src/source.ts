@@ -16,9 +16,6 @@
 import type { LegacyNode, LegacySourceSpan } from "@lando/sdk/landofile";
 import type { Lando3Path } from "./contract.ts";
 
-/** YAML's merge key. Its entry contributes the target's fields, not a key. */
-const MERGE_KEY = "<<";
-
 const SEPARATOR = "\u0000";
 
 const pathKey = (path: Lando3Path): string => path.join(SEPARATOR);
@@ -51,7 +48,7 @@ const indexNode = (
   switch (node.kind) {
     case "mapping": {
       for (const entry of node.entries) {
-        if (entry.key.text === MERGE_KEY) continue;
+        if (entry.projectedKey === undefined) continue;
         const entryPath = [...path, entry.projectedKey];
         index.spans.set(pathKey(entryPath), entry.span);
         indexNode(entry.value, entryPath, index);

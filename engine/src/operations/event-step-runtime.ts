@@ -355,6 +355,7 @@ const runTask = Effect.fnUntraced(function* (
     const script = yield* runBunShellTooling(
       {
         name: leaf.task,
+        yes: leaf.flags?.yes,
         cwd: String(options.plan.root),
         plan: options.plan,
         ...(options.signal === undefined ? {} : { signal: options.signal }),
@@ -395,6 +396,7 @@ const runTask = Effect.fnUntraced(function* (
     name: leaf.task,
     lookupKey: leaf.task,
     task: client.task,
+    yes: leaf.flags?.yes,
     source: { path: toolingSourcePathForPlan(options.plan, leaf.task), task: leaf.task },
     ...(scratch === undefined ? {} : { agentEnvAllowlist: scratch.agentEnvAllowlist }),
     ...(options.signal === undefined ? {} : { signal: options.signal }),

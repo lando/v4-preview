@@ -13,6 +13,7 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as DiskStateStore from "@lando/state-store/service";
 import { Effect, Layer, Schema } from "effect";
 import {
@@ -234,6 +235,7 @@ test.each([false, true, "unavailable"] as const)(
       const otherRoot = AbsolutePath.make(join(root, "other"));
       const layer = Layer.mergeAll(
         DiskStateStore.layerAt(paths.roots),
+        PrivateFileAccessService.layer,
         Layer.succeed(PathsService, paths),
         BunFileSystem.layer,
         Layer.succeed(

@@ -216,8 +216,9 @@ export const COMMAND_WARNING_CODES = {
     owner: "@lando/engine",
   },
   LANDO_DATABASE_VERSION_UNVERIFIED: {
-    summary: "Lando could not verify the database version on an upgrade volume.",
-    remediation: "Check the reported reason before relying on the database version for an upgrade.",
+    summary: "Lando could not verify the version of the data in a database volume.",
+    remediation:
+      "Check the reported reason, and confirm that the data matches the selected database version.",
     context: { service: "Database service name.", reason: "Why the version could not be verified." },
     owner: "@lando/engine",
   },
@@ -536,6 +537,19 @@ export const COMMAND_WARNING_CODES = {
       name: "Environment variable name that both the service and PHPUnit set.",
       file: "PHPUnit file Lando read.",
     },
+    owner: "@lando/engine",
+  },
+  LANDO_PLUGIN_COMMAND_DESTRUCTIVE_UNDECLARED: {
+    summary: "A plugin authoring command found an apparently destructive command without a declared policy.",
+    remediation:
+      "Set `destructive` on the command in `package.json#landoPlugin.contributes.commands`, or set it to false if the command is not destructive.",
+    context: { commandId: "Canonical id of the command with no declared policy." },
+    owner: "@lando/core",
+  },
+  LANDO_PRIVATE_MOUNTS_NOT_REMOVED: {
+    summary: "Lando could not remove an app's private file-mount copies.",
+    remediation: "Remove that directory manually.",
+    context: { path: "Private file-mount copy directory." },
     owner: "@lando/engine",
   },
   LANDO_PROCESS_USER_CHANGED: {
@@ -896,6 +910,19 @@ export const COMMAND_WARNING_CODES = {
     remediation: "Fix the reported warnings, then rerun the command to see any that remain.",
     context: { omitted: "Number of additional warnings omitted." },
     owner: "@lando/sdk",
+  },
+  LANDO_WORKER_NOT_STOPPED: {
+    summary:
+      "A host worker that served an app could not be stopped during `lando destroy`, so its record was kept.",
+    remediation:
+      "Run the same command again. If the warning repeats, end the process named in the reported record.",
+    context: {
+      app: "App identifier.",
+      root: "App root.",
+      worker: "Worker kind: host-proxy, ssh-agent, or gpg-agent.",
+      record: "Path of the worker's record.",
+    },
+    owner: "@lando/engine",
   },
 } as const satisfies Readonly<Record<`LANDO_${string}`, CommandWarningDescriptor>>;
 

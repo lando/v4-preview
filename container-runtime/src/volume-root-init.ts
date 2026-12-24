@@ -24,6 +24,7 @@ import {
   readVolumeInitialization,
   volumeInitialization,
   volumeNeedsRootInitialization,
+  volumeRootSettleDeferred,
 } from "@lando/state-store/volume-initialization";
 import { Effect, Option, Schema, Stream } from "effect";
 import { boundedDiagnostic } from "./completion-diagnostic.ts";
@@ -31,11 +32,12 @@ import { CONTAINER_HELPER_TARGET, containerHelperDelivery } from "./container-he
 import { removeRuntimeContainer } from "./container-removal.ts";
 import type { LifecycleDialect } from "./dialect.ts";
 import type { EngineHttpApi, EngineHttpRequest, ProviderErrorContext } from "./engine-api.ts";
+import { encodeEngineFilters } from "./engine-json.ts";
 import { ephemeralDataHelperLabels } from "./ephemeral-data-helpers.ts";
 import type { ExecSupervisionOptions } from "./exec-supervision.ts";
 import { helperOwnerIdentityFor, registerActiveHelper, releaseActiveHelper } from "./helper-owner.ts";
 import { validateDockerfileUser } from "./image-build-user.ts";
-import { inspectImageConfig } from "./image-config.ts";
+import { type ImageConfig, inspectImageConfig } from "./image-config.ts";
 import { requiresLongMountSyntax } from "./mount-syntax.ts";
 import { serviceProjectUserMapping } from "./project-user-realization.ts";
 import { redactDetails, withApiReason } from "./redact.ts";
@@ -46,18 +48,28 @@ import { waitNativeContainer } from "./wait-for-exit.ts";
 
 const INIT_VOLUME_ROOTS_SUBCOMMAND = "init-volume-roots";
 const INIT_VOLUME_ROOTS_SETTLE_EXIT_CODE = 10;
+const INIT_VOLUME_ROOTS_INDECISIVE_EXIT_CODE = 11;
 const EACH_WRITER_MODE = "1777";
 const EACH_WRITER_USER = "0:0";
 
-interface HelperTargetSpec {
-  readonly path: string;
-  readonly user: string;
-  readonly mode: string;
-  readonly recursive: boolean;
-  readonly mountParents?: ReadonlyArray<string>;
-  /** Libpod-only per-run marker that clears Podman's NeedsChown on empty volumes via a second start pass. */
-  readonly settleMarker?: string;
-}
+type HelperTargetSpec =
+  | {
+      readonly path: string;
+      readonly user: string;
+      readonly mode: string;
+      readonly recursive: boolean;
+      readonly mountParents?: ReadonlyArray<string>;
+      /** Libpod-only per-run marker that clears Podman's NeedsChown on empty volumes via a second start pass. */
+      readonly settleMarker?: string;
+    }
+  | {
+      readonly path: string;
+      /** Clear Podman's NeedsChown on an empty shared volume, keeping the owner and mode Podman gave it. */
+      readonly settleOnly: true;
+      /** Leave the volume untouched when its root is root's alone, so another mounting service can decide. */
+      readonly decisiveOnly: boolean;
+      readonly settleMarker?: string;
+    };
 
 const settleMarkerFor = (
   dialect: LifecycleDialect,
@@ -79,6 +91,8 @@ interface PendingVolumeWork {
 
 interface HelperBatch {
   readonly imageRef: string;
+  /** Helper process user; Podman gives a root the image lacks to this user. Defaults to root. */
+  readonly user?: string;
   readonly service: ServicePlan;
   readonly usernsMode: string | undefined;
   readonly items: Array<PendingVolumeWork>;
@@ -88,6 +102,8 @@ export interface VolumeRootInitOptions {
   readonly plan: AppPlanBase;
   readonly stores: ReadonlyArray<AppPlanBase["stores"][number]>;
   readonly services?: ReadonlyArray<ServicePlan>;
+  /** The whole app when `plan` is a selection of it; defaults to `plan`. */
+  readonly fullPlan?: AppPlanBase;
   readonly api: EngineHttpApi;
   readonly ctx: ProviderErrorContext;
   readonly dialect: LifecycleDialect;
@@ -194,6 +210,72 @@ const selectMountClaim = (
   return winner === undefined ? undefined : { service: winner.service, mount: winner.mount };
 };
 
+interface SettleCandidate {
+  readonly service: ServicePlan;
+  readonly target: string;
+  readonly imageRef: string;
+  readonly user: string;
+  readonly declaredVolume: boolean;
+}
+
+interface PendingSettle {
+  readonly store: AppPlanBase["stores"][number];
+  readonly identity: VolumeIdentity;
+  readonly candidates: ReadonlyArray<SettleCandidate>;
+  /** A sharer outside this apply may still need another owner, so only a decisive root settles. */
+  readonly partial: boolean;
+}
+
+const ContainerList = Schema.fromJsonString(Schema.Array(Schema.Unknown));
+
+const mountsStore = (service: ServicePlan, storeName: string): boolean =>
+  service.mounts.some((mount) => mount.type === "volume" && mount.store === storeName);
+
+/** Count of services reachable through `dependsOn`, so a dependency always ranks before its dependents. */
+const dependencyCount = (services: ReadonlyArray<ServicePlan>, service: ServicePlan): number => {
+  const byName = new Map(services.map((entry) => [entry.name, entry]));
+  const seen = new Set<ServicePlan["name"]>();
+  const visit = (current: ServicePlan): void => {
+    for (const edge of current.dependsOn) {
+      if (seen.has(edge.service)) continue;
+      seen.add(edge.service);
+      const next = byName.get(edge.service);
+      if (next !== undefined) visit(next);
+    }
+  };
+  visit(service);
+  return seen.size;
+};
+
+/**
+ * Order the services that can decide a shared root's owner by how likely their
+ * image is to own it: a declared VOLUME, then a non-root user, then the rest.
+ */
+const rankSettleCandidates = (
+  services: ReadonlyArray<ServicePlan>,
+  candidates: ReadonlyArray<SettleCandidate>,
+): ReadonlyArray<SettleCandidate> => {
+  const evidence = (candidate: SettleCandidate): number =>
+    candidate.declaredVolume ? 0 : isRootUser(candidate.user) ? 2 : 1;
+  return candidates
+    .map((candidate) => ({
+      candidate,
+      keys: [
+        isNonOwnerCompanion(candidate.service) ? 1 : 0,
+        evidence(candidate),
+        dependencyCount(services, candidate.service),
+      ],
+    }))
+    .sort((left, right) => {
+      for (const [index, key] of left.keys.entries()) {
+        const difference = key - (right.keys[index] ?? 0);
+        if (difference !== 0) return difference;
+      }
+      return left.candidate.service.name < right.candidate.service.name ? -1 : 1;
+    })
+    .map(({ candidate }) => candidate);
+};
+
 /** Strip Docker/Podman multiplexed 8-byte log frames when present; otherwise return raw text. */
 const decodeLogBody = (raw: string): string => {
   const bytes = new TextEncoder().encode(raw);
@@ -293,12 +375,19 @@ const buildBatches = (items: ReadonlyArray<PendingVolumeWork>): ReadonlyArray<He
   return batches;
 };
 
+/** Whether a settle-only helper may have left its marker on the volume. */
+interface SettleProgress {
+  markerMayRemain: boolean;
+}
+
 const runHelperBatch = Effect.fnUntraced(function* (
   options: VolumeRootInitOptions,
   batch: HelperBatch,
   delivery: ReturnType<typeof containerHelperDelivery>,
+  settle?: SettleProgress,
 ) {
   if (options.signal?.aborted === true) return yield* Effect.interrupt;
+  const helperUser = batch.user ?? "0:0";
   const runNonce = randomUUID().replaceAll("-", "").slice(0, 12);
   const name = `lando-volinit-${runNonce}`;
   const owner = yield* helperOwnerIdentityFor(undefined);
@@ -327,9 +416,12 @@ const runHelperBatch = Effect.fnUntraced(function* (
         Source: item.identity.nativeName,
         Target: item.target,
         ReadOnly: false,
+        ...("settleOnly" in item.helperTarget ? { VolumeOptions: { NoCopy: true } } : {}),
       });
     } else {
-      binds.push(`${item.identity.nativeName}:${item.target}`);
+      // A settle leaves copy-up to the services: whichever image ships content still provides it.
+      const nocopy = "settleOnly" in item.helperTarget ? ":nocopy" : "";
+      binds.push(`${item.identity.nativeName}:${item.target}${nocopy}`);
     }
   }
 
@@ -354,7 +446,7 @@ const runHelperBatch = Effect.fnUntraced(function* (
       options.redactor,
     );
 
-  yield* Effect.scoped(
+  return yield* Effect.scoped(
     Effect.acquireUseRelease(
       Effect.gen(function* () {
         registerActiveHelper(name);
@@ -363,7 +455,7 @@ const runHelperBatch = Effect.fnUntraced(function* (
           path: `/containers/create?name=${encodeURIComponent(name)}`,
           body: {
             Image: batch.imageRef,
-            User: "0:0",
+            User: helperUser,
             Entrypoint: [delivery.executable, INIT_VOLUME_ROOTS_SUBCOMMAND],
             Cmd: [payload],
             Labels: labels,
@@ -371,6 +463,8 @@ const runHelperBatch = Effect.fnUntraced(function* (
             AttachStderr: true,
             HostConfig: {
               NetworkMode: "none",
+              // A non-root helper must still write its marker into a root it does not own.
+              ...(isRootUser(helperUser) ? {} : { CapAdd: ["DAC_OVERRIDE", "FOWNER"] }),
               LogConfig: options.dialect.defaultLogConfig,
               ...(batch.usernsMode === undefined ? {} : { UsernsMode: batch.usernsMode }),
               ...(binds.length === 0 ? {} : { Binds: binds }),
@@ -394,17 +488,37 @@ const runHelperBatch = Effect.fnUntraced(function* (
         }
         return name;
       }),
-      (containerName) =>
-        Effect.gen(function* () {
+      (containerName) => {
+        const startHelper = (signal?: AbortSignal) =>
+          apiRequest(options, {
+            method: "POST",
+            path: `/containers/${encodeURIComponent(containerName)}/start`,
+            ...(signal === undefined ? {} : { signal }),
+          });
+        const waitForHelper = (signal?: AbortSignal) =>
+          waitNativeContainer(containerName, {
+            api: options.api,
+            ctx: options.ctx,
+            dialect: options.dialect.wait,
+            ...(signal === undefined ? {} : { signal }),
+          });
+        // A run that finds the marker removes it and exits 0; one that finds none may write it again.
+        // It runs without the start's abort signal, which may be what got us here.
+        const removeMarker = Effect.gen(function* () {
+          for (let attempt = 0; attempt < 2; attempt += 1) {
+            yield* startHelper();
+            const waited = yield* waitForHelper();
+            if (waited._tag === "Missing" || waited.exitCode === 0) return;
+          }
+        }).pipe(Effect.interruptible, Effect.timeoutOption("5 seconds"), Effect.ignore);
+        return Effect.gen(function* () {
           const startedAt = Date.now();
           const maxPasses = options.dialect.engine === "libpod" ? 2 : 1;
           for (let pass = 0; pass < maxPasses; pass += 1) {
-            const startResponse = yield* apiRequest(options, {
-              method: "POST",
-              path: `/containers/${encodeURIComponent(containerName)}/start`,
-              ...(options.signal === undefined ? {} : { signal: options.signal }),
-            });
+            if (settle !== undefined) settle.markerMayRemain = true;
+            const startResponse = yield* startHelper(options.signal);
             if (startResponse.status < 200 || startResponse.status >= 300) {
+              if (settle !== undefined && pass === 0) settle.markerMayRemain = false;
               return yield* Effect.fail(
                 failBatch(
                   withApiReason(
@@ -416,12 +530,7 @@ const runHelperBatch = Effect.fnUntraced(function* (
                 ),
               );
             }
-            const waited = yield* waitNativeContainer(containerName, {
-              api: options.api,
-              ctx: options.ctx,
-              dialect: options.dialect.wait,
-              ...(options.signal === undefined ? {} : { signal: options.signal }),
-            });
+            const waited = yield* waitForHelper(options.signal);
             if (waited._tag === "Missing") {
               return yield* Effect.fail(
                 failBatch(
@@ -440,8 +549,9 @@ const runHelperBatch = Effect.fnUntraced(function* (
                   durationMs: Date.now() - startedAt,
                 }),
               );
-              return;
+              return true;
             }
+            if (waited.exitCode === INIT_VOLUME_ROOTS_INDECISIVE_EXIT_CODE && pass === 0) return false;
             if (
               waited.exitCode === INIT_VOLUME_ROOTS_SETTLE_EXIT_CODE &&
               options.dialect.engine === "libpod" &&
@@ -449,6 +559,8 @@ const runHelperBatch = Effect.fnUntraced(function* (
             ) {
               continue;
             }
+            // The helper reports its own failures only with the marker gone; a signal may leave it.
+            if (settle !== undefined && pass === 0 && waited.exitCode <= 128) settle.markerMayRemain = false;
             const stderrText = yield* readHelperStderrText(options, containerName);
             const stderrTail = boundedDiagnostic(stderrText, (value) => options.redactor.redactValue(value));
             return yield* Effect.fail(
@@ -458,7 +570,9 @@ const runHelperBatch = Effect.fnUntraced(function* (
               ),
             );
           }
-        }),
+          return true;
+        }).pipe(Effect.onError(() => (settle?.markerMayRemain === true ? removeMarker : Effect.void)));
+      },
       (containerName) =>
         Effect.sync(() => releaseActiveHelper(containerName)).pipe(
           Effect.andThen(
@@ -481,6 +595,32 @@ const runHelperBatch = Effect.fnUntraced(function* (
         ),
     ),
   );
+});
+
+const resolveHelperDelivery = Effect.fnUntraced(function* (options: VolumeRootInitOptions) {
+  if (options.resolveContainerHelper === undefined || options.helperTarget === undefined) {
+    return yield* Effect.fail(
+      new ProviderInternalError({
+        providerId: options.ctx.providerId,
+        operation: "bringUp.volumeRootInit",
+        message: "The container helper is unavailable for fresh-volume root initialization.",
+        remediation: "Check the provider architecture and reinstall Lando's container helper.",
+      }),
+    );
+  }
+  const helper = yield* options.resolveContainerHelper(options.helperTarget).pipe(
+    mapFailures(
+      (cause) =>
+        new ProviderInternalError({
+          providerId: options.ctx.providerId,
+          operation: "bringUp.volumeRootInit",
+          message: cause.message,
+          remediation: cause.remediation,
+          cause,
+        }),
+    ),
+  );
+  return containerHelperDelivery(helper);
 });
 
 /**
@@ -521,7 +661,8 @@ export const initializeFreshVolumeRoots = Effect.fn("RuntimeProvider.initializeF
   const dataId = planDataId(options.plan);
   const pendingItems: PendingVolumeWork[] = [];
   const ensured = options.ensuredImages ?? new Set<string>();
-  const imageUsers = new Map<string, string | undefined>();
+  const pendingSettles: PendingSettle[] = [];
+  const imageConfigs = new Map<string, ImageConfig | undefined>();
 
   const ensureServiceImage = Effect.fnUntraced(function* (service: ServicePlan) {
     if (service.artifact?.kind !== "ref") return;
@@ -532,12 +673,10 @@ export const initializeFreshVolumeRoots = Effect.fn("RuntimeProvider.initializeF
     ensured.add(service.name);
   });
 
-  const resolveEffectiveServiceUser = Effect.fnUntraced(function* (service: ServicePlan) {
-    const planned = createUser(service);
-    if (planned.source === "plan") return planned.user;
-    if (imageUsers.has(service.name)) return imageUsers.get(service.name);
+  const serviceImageConfig = Effect.fnUntraced(function* (service: ServicePlan) {
+    if (imageConfigs.has(service.name)) return imageConfigs.get(service.name);
     if (service.artifact?.kind !== "ref" || options.api.request === undefined) {
-      imageUsers.set(service.name, undefined);
+      imageConfigs.set(service.name, undefined);
       return undefined;
     }
     yield* ensureServiceImage(service);
@@ -548,19 +687,96 @@ export const initializeFreshVolumeRoots = Effect.fn("RuntimeProvider.initializeF
       operation: "bringUp.create",
       subject: "service image",
     });
-    const raw = image.user;
-    const validated =
-      raw === undefined || raw === ""
-        ? undefined
-        : yield* validateDockerfileUser(
-            raw,
-            "service image user",
-            options.ctx.providerId,
-            "bringUp.volumeRootInit",
-          );
-    imageUsers.set(service.name, validated);
-    return validated;
+    imageConfigs.set(service.name, image);
+    return image;
   });
+
+  const resolveEffectiveServiceUser = Effect.fnUntraced(function* (service: ServicePlan) {
+    const planned = createUser(service);
+    if (planned.source === "plan") return planned.user;
+    const raw = (yield* serviceImageConfig(service))?.user;
+    return raw === undefined || raw === ""
+      ? undefined
+      : yield* validateDockerfileUser(
+          raw,
+          "service image user",
+          options.ctx.providerId,
+          "bringUp.volumeRootInit",
+        );
+  });
+
+  const settleCandidates = Effect.fnUntraced(function* (storeName: string) {
+    const candidates: SettleCandidate[] = [];
+    for (const service of services) {
+      if (service.artifact?.kind !== "ref") continue;
+      for (const mount of service.mounts) {
+        if (mount.type !== "volume" || mount.store !== storeName) continue;
+        if (mount.readOnly || mount.subpath !== undefined) continue;
+        const image = yield* Effect.option(serviceImageConfig(service));
+        const user = yield* Effect.option(resolveEffectiveServiceUser(service));
+        if (Option.isNone(image) || Option.isNone(user)) continue;
+        candidates.push({
+          service,
+          target: mount.target,
+          imageRef: service.artifact.ref,
+          user: user.value ?? "0:0",
+          declaredVolume: image.value?.volumes.includes(mount.target) === true,
+        });
+      }
+    }
+    return rankSettleCandidates(services, candidates);
+  });
+
+  const writeRoot = (
+    store: AppPlanBase["stores"][number],
+    identity: VolumeIdentity,
+    operation: "skipRoot" | "deferRoot",
+  ) =>
+    Effect.uninterruptible(
+      volumeInitialization(stateStore, identity).pipe(
+        Effect.flatMap((handle) => handle[operation]),
+        wrapStoreFailure(options.ctx.providerId, `Could not settle volume root state for ${store.name}.`),
+      ),
+    );
+
+  const starting = new Map(services.map((service) => [service.name, service]));
+  const sharersOf = (storeName: string): ReadonlyArray<ServicePlan> =>
+    [
+      ...services,
+      ...Object.values((options.fullPlan ?? options.plan).services).filter(
+        (service) => !starting.has(service.name),
+      ),
+    ].filter((service) => mountsStore(service, storeName));
+  const isPartial = (sharers: ReadonlyArray<ServicePlan>): boolean =>
+    sharers.some((service) => !starting.has(service.name));
+
+  /** Whether some sharer names an owner for the root; unknown image users count, without fetching the image. */
+  const hasOwnerClaim = Effect.fnUntraced(function* (sharers: ReadonlyArray<ServicePlan>, storeName: string) {
+    for (const service of sharers) {
+      for (const mount of service.mounts) {
+        if (mount.type !== "volume" || mount.store !== storeName) continue;
+        if (mount.readOnly || mount.subpath !== undefined || mount.initialization === undefined) continue;
+        if (mount.initialization.owner === "each-writer" || mount.initialization.user !== undefined)
+          return true;
+        if (createUser(service).source === "image" && !starting.has(service.name)) return true;
+        if (!isRootUser(yield* resolveEffectiveServiceUser(service))) return true;
+      }
+    }
+    return false;
+  });
+
+  /** Whether a container may be using the volume; an unreadable list counts as one that does. */
+  const mayBeInUse = (identity: VolumeIdentity) =>
+    apiRequest(options, {
+      method: "GET",
+      path: `/containers/json?filters=${encodeEngineFilters({ volume: [identity.nativeName], status: ["running", "paused", "stopping", "unknown"] })}`,
+    }).pipe(
+      Effect.map((response) => {
+        const containers = Schema.decodeUnknownOption(ContainerList)(response.body);
+        return response.status !== 200 || Option.isNone(containers) || containers.value.length > 0;
+      }),
+      Effect.catch(() => Effect.succeed(true)),
+    );
 
   const seenStores = new Set<string>();
   for (const store of options.stores) {
@@ -576,11 +792,10 @@ export const initializeFreshVolumeRoots = Effect.fn("RuntimeProvider.initializeF
           `Could not read volume initialization receipt for ${store.name}.`,
         ),
       );
+      if (localRecord === null || localRecord.identity.origin !== "created") continue;
+      const deferred = localRecord.sharedRoot === "undecided";
       if (
-        localRecord === null ||
-        localRecord.identity.origin !== "created" ||
-        localRecord.root === undefined ||
-        localRecord.root === "initialized"
+        deferred ? isPartial(sharersOf(store.name)) : (localRecord.root ?? "initialized") === "initialized"
       ) {
         continue;
       }
@@ -598,19 +813,40 @@ export const initializeFreshVolumeRoots = Effect.fn("RuntimeProvider.initializeF
         `Could not read volume initialization receipt for ${store.name}.`,
       ),
     );
-    if (!volumeNeedsRootInitialization(record, identity)) continue;
+    const deferred = volumeRootSettleDeferred(record, identity);
+    if (!deferred && !volumeNeedsRootInitialization(record, identity)) continue;
+
+    const settleSkipped = writeRoot(store, identity, "skipRoot").pipe(Effect.asVoid);
+
+    const settleUnclaimed = Effect.gen(function* () {
+      const sharers = sharersOf(store.name);
+      const partial = isPartial(sharers);
+      if (
+        options.dialect.engine !== "libpod" ||
+        sharers.length < 2 ||
+        // Other apps share a global cache unseen, so its owner cannot wait for them.
+        (partial && store.scope === "global" && store.kind === "cache") ||
+        (yield* hasOwnerClaim(sharers, store.name))
+      )
+        return yield* settleSkipped;
+      if (deferred) {
+        if (partial) return;
+        // Mounting an empty volume makes Podman reset its owner, even under a running service.
+        if (yield* mayBeInUse(identity)) return yield* settleSkipped;
+      }
+      const startsTogether = sharers.filter((service) => starting.has(service.name)).length > 1;
+      const candidates = startsTogether ? yield* settleCandidates(store.name) : [];
+      pendingSettles.push({ store, identity, candidates, partial });
+    });
+
+    if (deferred) {
+      yield* settleUnclaimed;
+      continue;
+    }
 
     const claim = selectMountClaim(services, store.name);
-    const settleSkipped = Effect.uninterruptible(
-      volumeInitialization(stateStore, identity).pipe(
-        Effect.flatMap((handle) => handle.skipRoot),
-        wrapStoreFailure(options.ctx.providerId, `Could not settle volume root state for ${store.name}.`),
-        Effect.asVoid,
-      ),
-    );
-
     if (claim === undefined) {
-      yield* settleSkipped;
+      yield* settleUnclaimed;
       continue;
     }
 
@@ -641,7 +877,7 @@ export const initializeFreshVolumeRoots = Effect.fn("RuntimeProvider.initializeF
     } else {
       const targetUser = init.user !== undefined ? init.user : yield* resolveEffectiveServiceUser(service);
       if (targetUser === undefined || (init.user === undefined && isRootUser(targetUser))) {
-        yield* settleSkipped;
+        yield* settleUnclaimed;
         continue;
       }
       yield* ensureServiceImage(service);
@@ -664,33 +900,17 @@ export const initializeFreshVolumeRoots = Effect.fn("RuntimeProvider.initializeF
     }
   }
 
-  if (pendingItems.length === 0) return;
-
-  if (options.resolveContainerHelper === undefined || options.helperTarget === undefined) {
-    return yield* Effect.fail(
-      new ProviderInternalError({
-        providerId: options.ctx.providerId,
-        operation: "bringUp.volumeRootInit",
-        message: "The container helper is unavailable for fresh-volume root initialization.",
-        remediation: "Check the provider architecture and reinstall Lando's container helper.",
-      }),
-    );
+  // Recorded before any helper runs, so that no claim may re-own these volumes later.
+  const deferredSettles: PendingSettle[] = [];
+  for (const pending of pendingSettles) {
+    const deferred = yield* writeRoot(pending.store, pending.identity, "deferRoot");
+    if (deferred) deferredSettles.push(pending);
   }
-  const helper = yield* options.resolveContainerHelper(options.helperTarget).pipe(
-    mapFailures(
-      (cause) =>
-        new ProviderInternalError({
-          providerId: options.ctx.providerId,
-          operation: "bringUp.volumeRootInit",
-          message: cause.message,
-          remediation: cause.remediation,
-          cause,
-        }),
-    ),
-  );
-  const delivery = containerHelperDelivery(helper);
+
+  const resolveDelivery = yield* Effect.cached(resolveHelperDelivery(options));
 
   for (const batch of buildBatches(pendingItems)) {
+    const delivery = yield* resolveDelivery;
     const claimed: PendingVolumeWork[] = [];
     for (const item of batch.items) {
       const handle = yield* volumeInitialization(stateStore, item.identity).pipe(
@@ -750,5 +970,39 @@ export const initializeFreshVolumeRoots = Effect.fn("RuntimeProvider.initializeF
         { discard: true },
       ),
     );
+  }
+
+  for (const { identity, store, candidates, partial } of deferredSettles) {
+    const trySettle = ({ service, target, imageRef, user }: SettleCandidate, decisiveOnly: boolean) => {
+      const usernsMode = serviceUsernsMode(service);
+      const helperTarget = { path: target, settleOnly: true as const, decisiveOnly };
+      const items = [{ store, identity, service, target, helperTarget, usernsMode }];
+      const progress: SettleProgress = { markerMayRemain: false };
+      return resolveDelivery.pipe(
+        Effect.flatMap((delivery) =>
+          runHelperBatch(options, { imageRef, user, service, usernsMode, items }, delivery, progress),
+        ),
+        Effect.map((settled) => (settled ? ("settled" as const) : ("indecisive" as const))),
+        // Settling is an extra: a candidate that fails without touching the volume just cannot decide.
+        Effect.catch((error) =>
+          progress.markerMayRemain
+            ? Effect.fail(error)
+            : Effect.logDebug("A service could not settle its shared volume root.").pipe(
+                Effect.annotateLogs({ volume: store.name, service: service.name, reason: error.message }),
+                Effect.as("failed" as const),
+              ),
+        ),
+      );
+    };
+    let settled = false;
+    let indecisive: SettleCandidate | undefined;
+    for (const [index, candidate] of candidates.entries()) {
+      const outcome = yield* trySettle(candidate, partial || index < candidates.length - 1);
+      settled = outcome === "settled";
+      if (settled) break;
+      if (outcome === "indecisive") indecisive ??= candidate;
+    }
+    if (!settled && !partial && indecisive !== undefined) yield* trySettle(indecisive, false);
+    if (settled || !partial) yield* writeRoot(store, identity, "skipRoot");
   }
 });

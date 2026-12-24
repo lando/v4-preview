@@ -24,10 +24,9 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import { DateTime, Effect, Option, Result } from "effect";
-import { forgetCredentialConvergenceFailures } from "../lifecycle/credential-convergence-failures.ts";
+import { retireAppRecords } from "../lifecycle/app-records.ts";
 import { routeOwnerFromPlan, routeOwnerFromRoot, routeOwnerFromScratch } from "../lifecycle/route-owner.ts";
 import { withdrawOwnerRoutes } from "../lifecycle/route-withdrawal.ts";
-import { removeServiceCertificates } from "../lifecycle/service-certificate-paths.ts";
 import { canonicalMissingAppRoot } from "../operations/app-mutation-lock.ts";
 import { withDestroyProgress } from "../operations/destroy-progress.ts";
 import { removeSnapshots, scratchOwnedSnapshots } from "../operations/destroy-snapshots.ts";
@@ -203,12 +202,10 @@ export const makeScratchReaper = Effect.gen(function* () {
               Effect.provideService(EventService, events),
               Effect.provideService(RouterService, router),
             );
-            yield* removeServiceCertificates(routeOwner.ownerKey).pipe(
+            yield* retireAppRecords(routeOwner.ownerKey, { kind: "app" }).pipe(
               Effect.provideService(EventService, events),
-              Option.isSome(paths) ? Effect.provideService(PathsService, paths.value) : (effect) => effect,
-            );
-            yield* forgetCredentialConvergenceFailures(routeOwner.ownerKey).pipe(
               Effect.provideService(StateStore, stateStore),
+              Option.isSome(paths) ? Effect.provideService(PathsService, paths.value) : (effect) => effect,
             );
           }
           if (plan !== undefined && provider !== undefined) {

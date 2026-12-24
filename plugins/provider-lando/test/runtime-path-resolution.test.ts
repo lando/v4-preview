@@ -6,7 +6,7 @@ import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/tran
 import { type PodmanApiClient, type PodmanServiceRunner, makeRuntimeProvider } from "@lando/provider-lando";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { Cause, Effect, Exit } from "effect";
-import { catatonitFixture } from "./fixtures/catatonit.ts";
+import { catatonitFixture, installCatatonitFixture } from "./fixtures/catatonit.ts";
 import { installLinuxRuntimeFixture } from "./support/installed-runtime-fixture.ts";
 
 const fakeServiceRunner: PodmanServiceRunner = {
@@ -25,6 +25,7 @@ describe("provider-lando runtime path resolution", () => {
     const init = catatonitFixture();
     try {
       await installLinuxRuntimeFixture(join(tempDir, "runtime", "bin"));
+      await installCatatonitFixture(join(tempDir, "runtime", "bin"), init);
       const providerSocketPath = join(tempDir, "runtime", "run", "podman.sock");
       const providerPidPath = join(tempDir, "runtime", "run", "podman.pid");
       const podmanApiFactory = (socketPath: string): PodmanApiClient => {
@@ -35,7 +36,8 @@ describe("provider-lando runtime path resolution", () => {
         makeRuntimeProvider({
           sanitizeAppliedPlan: stripHostProxyRunLando,
           platform: "linux",
-          artifactDownload: init.download,
+          artifactDownload: () =>
+            Effect.die("native init helper ships in the bundle and is never downloaded"),
           _catatonitPackage: init.pkg,
           podmanApiFactory,
           podmanService: fakeServiceRunner,
@@ -81,6 +83,7 @@ describe("provider-lando runtime path resolution", () => {
     const init = catatonitFixture();
     try {
       await installLinuxRuntimeFixture(join(tempDir, "runtime", "bin"));
+      await installCatatonitFixture(join(tempDir, "runtime", "bin"), init);
       const providerSocketPath = join(tempDir, "runtime", "run", "podman.sock");
       const providerPidPath = join(tempDir, "runtime", "run", "podman.pid");
       const podmanApiFactory = (socketPath: string): PodmanApiClient => {
@@ -91,7 +94,8 @@ describe("provider-lando runtime path resolution", () => {
         makeRuntimeProvider({
           sanitizeAppliedPlan: stripHostProxyRunLando,
           platform: "linux",
-          artifactDownload: init.download,
+          artifactDownload: () =>
+            Effect.die("native init helper ships in the bundle and is never downloaded"),
           _catatonitPackage: init.pkg,
           podmanApiFactory,
           podmanService: fakeServiceRunner,

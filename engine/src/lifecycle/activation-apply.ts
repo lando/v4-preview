@@ -1,5 +1,5 @@
 import { mapFailures } from "@lando/sdk/command-result";
-import type { AppPlan, AppPlanBase, VolumeCreationFact } from "@lando/sdk/schema";
+import type { AppPlan, AppPlanBase, ServiceName, VolumeCreationFact } from "@lando/sdk/schema";
 import {
   EnvironmentValueResolver,
   type EnvironmentValueResolverSession,
@@ -13,10 +13,12 @@ import { redactorForReadiness } from "../operations/service-readiness-error.ts";
 import { recheckProjectExposure } from "../project-approval/exposure.ts";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
 import { publishProviderAdvisories } from "../providers/provider-advisories.ts";
+import { buildAppKind } from "../services/build-app-kind.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { makeActivationCredentialWorker } from "./activation-credentials.ts";
 import { compensateFailure } from "./failure-compensation.ts";
 import { HostMountPoints, prepareHostMountPoints } from "./host-mount-points.ts";
+import { finishInterruptedRestores } from "./interrupted-restores.ts";
 import { recreatedVolumeWarnings } from "./recreated-volumes.ts";
 import { type PreparedRouteUrls, lowerRouteUrls } from "./route-url-bindings.ts";
 import { recordRouteUrlEvidence } from "./route-url-evidence.ts";
@@ -40,6 +42,8 @@ export interface ActivationApply<E, R, JournalE = never, MountE = never> {
   readonly recordedPlan?: AppPlanBase;
   readonly completionPlan?: AppPlanBase;
   readonly signal?: AbortSignal;
+  /** Services outside `plan` that this operation applies or removes itself. */
+  readonly alsoHandled?: ReadonlyArray<ServiceName>;
   readonly beforeApply?: Effect.Effect<void, E, R>;
   /** Recheck workspace identity around host preparation; provider binding itself is not atomic. */
   readonly verifyWorkspaceMounts?: (plan: AppPlan) => Effect.Effect<void, MountE>;
@@ -89,6 +93,28 @@ export const applyActivation = Effect.fn("Activation.apply")(
           cachePolicy: "apply",
           body: Effect.fn("Activation.applyUnderVolumeLocks")(function* ({ verify }) {
             yield* verify;
+            yield* finishInterruptedRestores({
+              provider: request.provider,
+              stateStore,
+              returning:
+                request.complete === true || buildAppKind(plan) === "scratch"
+                  ? "all"
+                  : new Set([
+                      ...Object.values(plan.services).map(({ name }) => name),
+                      ...(request.alsoHandled ?? []),
+                    ]),
+              signal: request.signal,
+              plans: [
+                plan,
+                ...[
+                  request.completionPlan,
+                  request.credentialPlan,
+                  request.recordedPlan,
+                  request.previousPlan,
+                  request.volumeBaseline,
+                ].filter((candidate) => candidate !== undefined),
+              ],
+            });
             const recordVolumeCreation = yield* volumeCreationRecorder(request.provider, plan);
             const hostMountPoints = yield* Effect.serviceOption(HostMountPoints);
             yield* request.beforeApply ?? Effect.void;

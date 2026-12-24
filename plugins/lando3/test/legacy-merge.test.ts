@@ -157,7 +157,7 @@ describe("legacy foreign merge", () => {
       parseLegacyLandofile({
         mode: "legacy",
         file: ".lando.yml",
-        content: "original: &a {x: 1}\ncopy: *a\nmerged: {<<: *a}\n",
+        content: 'original: &a {x: 1}\ncopy: *a\nmerged: {<<: *a}\nquoted:\n  "<<": *a\n',
       }),
     );
     const index = indexLegacySpans(document.root);
@@ -166,6 +166,18 @@ describe("legacy foreign merge", () => {
     expect(lookupIdentityName(index, ["copy", "x"])).toBeUndefined();
     expect(lookupIdentityName(index, ["merged", "<<"])).toBeUndefined();
     expect(lookupSpan(index, ["copy", "x"])?.start.line).toBe(2);
+    expect(lookupIdentityName(index, ["quoted", "<<"])).toBe("a");
+    expect(lookupSpan(index, ["quoted", "<<"])?.start.line).toBe(5);
+  });
+
+  test("indexes projected numeric keys at the authored entry span", () => {
+    const content = "services:\n  007: &db value\n";
+    const document = Effect.runSync(parseLegacyLandofile({ mode: "legacy", file: ".lando.yml", content }));
+    const index = indexLegacySpans(document.root);
+    const span = lookupSpan(index, ["services", "7"]);
+    expect(span?.start).toEqual({ line: 2, column: 3, offset: 12 });
+    expect(content.slice(span?.start.offset, span?.end.offset)).toBe("007: &db value");
+    expect(lookupIdentityName(index, ["services", "7"])).toBe("db");
   });
 
   test("indexes projected numeric keys at the authored entry span", () => {

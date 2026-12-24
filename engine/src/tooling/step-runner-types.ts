@@ -32,6 +32,7 @@ export interface ResolvedToolingTaskStepLeaf extends ResolvedLeafBase {
   readonly kind: "task";
   readonly task: string;
   readonly vars: Readonly<Record<string, unknown>>;
+  readonly flags?: { readonly yes?: boolean };
 }
 
 export interface ResolvedToolingCommandStepLeaf extends ResolvedLeafBase {

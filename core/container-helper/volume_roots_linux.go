@@ -17,10 +17,13 @@ const (
 	initVolumeRootsCommand        = "init-volume-roots"
 	initVolumeRootsUsage          = "lando-container-helper init-volume-roots <json>"
 	initVolumeRootsSettleExitCode = 10
+	initVolumeRootsIndecisiveCode = 11
 	settleMarkerPrefix            = ".lando-volinit-"
 	maxContainerID                = 4294967295
 	atSymlinkNoFollow             = 0x100
 )
+
+var errIndecisiveRoot = errors.New("volume root is owned by root alone")
 
 type volumeRootInitSpec struct {
 	Targets []volumeRootTarget `json:"targets"`
@@ -28,11 +31,13 @@ type volumeRootInitSpec struct {
 
 type volumeRootTarget struct {
 	Path         string   `json:"path"`
-	User         string   `json:"user"`
-	Mode         string   `json:"mode"`
-	Recursive    bool     `json:"recursive"`
+	User         string   `json:"user,omitempty"`
+	Mode         string   `json:"mode,omitempty"`
+	Recursive    bool     `json:"recursive,omitempty"`
 	MountParents []string `json:"mountParents,omitempty"`
 	SettleMarker string   `json:"settleMarker,omitempty"`
+	SettleOnly   bool     `json:"settleOnly,omitempty"`
+	DecisiveOnly bool     `json:"decisiveOnly,omitempty"`
 }
 
 type passwdEntry struct {
@@ -77,7 +82,11 @@ func runInitVolumeRoots(args []string, streams helperIO) int {
 		return 1
 	}
 	needsSettle, err := executeVolumeRootInit(spec, defaultVolumeRootOps())
+	if errors.Is(err, errIndecisiveRoot) {
+		return initVolumeRootsIndecisiveCode
+	}
 	if err != nil {
+		removeSettleMarkers(spec.Targets)
 		fmt.Fprintf(streams.stderr, "init-volume-roots: %v\n", err)
 		return 1
 	}
@@ -103,6 +112,21 @@ func parseVolumeRootInitSpec(raw string) (volumeRootInitSpec, error) {
 	for i, target := range spec.Targets {
 		if err := validateCanonicalContainerPath(target.Path); err != nil {
 			return spec, fmt.Errorf("target[%d].path %q: %w", i, target.Path, err)
+		}
+		if target.SettleOnly {
+			if target.SettleMarker == "" {
+				return spec, fmt.Errorf("target[%d].settleMarker must be non-empty when settleOnly is true", i)
+			}
+			if err := validateSettleMarker(target.SettleMarker); err != nil {
+				return spec, fmt.Errorf("target[%d].settleMarker %q: %w", i, target.SettleMarker, err)
+			}
+			if target.User != "" || target.Mode != "" || target.Recursive || len(target.MountParents) > 0 {
+				return spec, fmt.Errorf("target[%d]: settleOnly cannot be combined with user, mode, recursive, or mountParents", i)
+			}
+			continue
+		}
+		if target.DecisiveOnly {
+			return spec, fmt.Errorf("target[%d]: decisiveOnly requires settleOnly", i)
 		}
 		if _, err := parseOctalMode(target.Mode); err != nil {
 			return spec, fmt.Errorf("target[%d].mode %q: %w", i, target.Mode, err)
@@ -461,10 +485,18 @@ func writeSettleMarker(targetPath string, markerName string) error {
 	if err != nil {
 		return fmt.Errorf("create settle marker: %w", err)
 	}
-	if err := syscall.Close(markerFD); err != nil {
-		return fmt.Errorf("close settle marker: %w", err)
-	}
+	_ = syscall.Close(markerFD)
 	return nil
+}
+
+// removeSettleMarkers is best effort, so a failing run does not leave its markers behind.
+func removeSettleMarkers(targets []volumeRootTarget) {
+	for _, target := range targets {
+		if rootFD, _, err := openRootDirNoFollow(target.Path); err == nil {
+			_ = syscall.Unlinkat(rootFD, target.SettleMarker)
+			_ = syscall.Close(rootFD)
+		}
+	}
 }
 
 func executeVolumeRootInit(spec volumeRootInitSpec, ops volumeRootOps) (bool, error) {
@@ -472,13 +504,18 @@ func executeVolumeRootInit(spec volumeRootInitSpec, ops volumeRootOps) (bool, er
 	isSettlePass := false
 
 	for i, target := range spec.Targets {
-		uid, gid, err := resolveVolumeOwner(target.User, ops.passwdPath, ops.groupPath)
-		if err != nil {
-			return false, fmt.Errorf("%s: %w", target.Path, err)
-		}
-		mode, err := parseOctalMode(target.Mode)
-		if err != nil {
-			return false, fmt.Errorf("%s: %w", target.Path, err)
+		var uid, gid int
+		var mode uint32
+		if !target.SettleOnly {
+			var err error
+			uid, gid, err = resolveVolumeOwner(target.User, ops.passwdPath, ops.groupPath)
+			if err != nil {
+				return false, fmt.Errorf("%s: %w", target.Path, err)
+			}
+			mode, err = parseOctalMode(target.Mode)
+			if err != nil {
+				return false, fmt.Errorf("%s: %w", target.Path, err)
+			}
 		}
 		hasMarker := false
 		if target.SettleMarker != "" {
@@ -571,6 +608,9 @@ func finishSettledTarget(
 	if err := syscall.Unlinkat(rootFD, target.SettleMarker); err != nil {
 		return fmt.Errorf("remove settle marker: %w", err)
 	}
+	if target.SettleOnly {
+		return nil
+	}
 	chowned, err := fchownIfNeeded(rootFD, rootStat, target.Path, uid, gid, ops)
 	if err != nil {
 		return fmt.Errorf("chown root: %w", err)
@@ -601,27 +641,29 @@ func applyVolumeRootTarget(
 		}
 	}
 
-	// Preserve target group/other access bits on created mount parents while
-	// stripping special bits and keeping owner rwx for nested segment creation.
-	parentMode := (mode & 0o0777) | 0o700
-	for _, parent := range target.MountParents {
-		if err := ensureMountParentFD(rootFD, target.Path, parent, rootDev, uid, gid, parentMode, ops); err != nil {
-			return false, err
+	if !target.SettleOnly {
+		// Preserve target group/other access bits on created mount parents while
+		// stripping special bits and keeping owner rwx for nested segment creation.
+		parentMode := (mode & 0o0777) | 0o700
+		for _, parent := range target.MountParents {
+			if err := ensureMountParentFD(rootFD, target.Path, parent, rootDev, uid, gid, parentMode, ops); err != nil {
+				return false, err
+			}
 		}
-	}
 
-	if target.Recursive {
-		if err := chownTreeSameDevFD(rootFD, target.Path, rootDev, uid, gid, ops); err != nil {
-			return false, err
+		if target.Recursive {
+			if err := chownTreeSameDevFD(rootFD, target.Path, rootDev, uid, gid, ops); err != nil {
+				return false, err
+			}
 		}
-	}
 
-	chowned, err := fchownIfNeeded(rootFD, rootStat, target.Path, uid, gid, ops)
-	if err != nil {
-		return false, fmt.Errorf("chown root: %w", err)
-	}
-	if err := fchmodIfNeeded(rootFD, rootStat, mode, chowned); err != nil {
-		return false, fmt.Errorf("chmod root: %w", err)
+		chowned, err := fchownIfNeeded(rootFD, rootStat, target.Path, uid, gid, ops)
+		if err != nil {
+			return false, fmt.Errorf("chown root: %w", err)
+		}
+		if err := fchmodIfNeeded(rootFD, rootStat, mode, chowned); err != nil {
+			return false, fmt.Errorf("chmod root: %w", err)
+		}
 	}
 
 	if target.SettleMarker != "" {
@@ -629,10 +671,38 @@ func applyVolumeRootTarget(
 		if err != nil {
 			return false, fmt.Errorf("read root after init: %w", err)
 		}
+		if len(entries) == 0 && target.DecisiveOnly && !decisiveRoot(rootStat, os.Geteuid(), processGroups()) {
+			return false, errIndecisiveRoot
+		}
 		return len(entries) == 0, nil
 	}
 
 	return false, nil
+}
+
+func processGroups() []int {
+	groups, err := os.Getgroups()
+	if err != nil {
+		groups = nil
+	}
+	return append(groups, os.Getegid())
+}
+
+// decisiveRoot reports whether an empty root's owner or mode already serves someone
+// other than root: a non-root owner, everyone, or this non-root user's group.
+func decisiveRoot(st syscall.Stat_t, euid int, groups []int) bool {
+	if st.Uid != 0 || st.Mode&0o002 != 0 {
+		return true
+	}
+	if euid == 0 || st.Mode&0o020 == 0 {
+		return false
+	}
+	for _, gid := range groups {
+		if uint32(gid) == st.Gid {
+			return true
+		}
+	}
+	return false
 }
 
 func ensureMountParentFD(

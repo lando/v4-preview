@@ -45,6 +45,7 @@ import { extractSpecFlags } from "../spec/command-boundary";
 import type { LandoCommandSpec } from "../spec/command-spec";
 import { isMachineResultFormat } from "../spec/format-capabilities";
 import { booleanFlag, commandResultFormat, specFlagsOf, stringFlag } from "../spec/input-coercion";
+import { isUnattendedRun } from "../unattended-run";
 import { configWriteOptionsFromInput } from "./shared";
 
 export const appConfigOptionsFromInput = (input: unknown): AppConfigOptions => {
@@ -144,18 +145,18 @@ export const appConfigLintSpec: LandoCommandSpec<
   }),
 };
 
-export const appConfigMigrateOptionsFromInput = (input: unknown): AppConfigMigrateOptions => {
-  if (typeof input !== "object" || input === null || !("flags" in input)) return {};
-  const flags = input.flags;
-  if (typeof flags !== "object" || flags === null) return {};
+/** Nobody can approve hunks in an unattended run, so it counts as one started with --no-interactive. */
+export const appConfigMigrateOptionsFromInput = Effect.fnUntraced(function* (input: unknown) {
+  const flags = specFlagsOf(input);
   return {
-    dryRun: "dry-run" in flags && flags["dry-run"] === true,
-    yes: "yes" in flags && flags.yes === true,
+    dryRun: booleanFlag(flags, "dry-run"),
+    yes: booleanFlag(flags, "yes"),
     nonInteractive:
-      ("no-interactive" in flags && flags["no-interactive"] === true) ||
-      ("non-interactive" in flags && flags["non-interactive"] === true),
-  };
-};
+      booleanFlag(flags, "no-interactive") ||
+      booleanFlag(flags, "non-interactive") ||
+      (yield* isUnattendedRun(input)),
+  } satisfies AppConfigMigrateOptions;
+});
 
 export const appConfigMigrateSpec: LandoCommandSpec<AppConfigMigrateResult> = {
   ...builtInMeta("app:config:migrate"),
@@ -163,7 +164,7 @@ export const appConfigMigrateSpec: LandoCommandSpec<AppConfigMigrateResult> = {
   run: Effect.fn("ConfigMigrateCommand.run")(function* (input: unknown) {
     const privateFileAccess = yield* PrivateFileAccessService;
     return yield* appConfigMigrate({
-      ...appConfigMigrateOptionsFromInput(input),
+      ...(yield* appConfigMigrateOptionsFromInput(input)),
       privateFileAccess,
     });
   }),

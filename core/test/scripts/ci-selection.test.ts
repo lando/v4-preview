@@ -698,6 +698,7 @@ describe("platform build path selection", () => {
 
   test.each([
     "engine/src/runtime/libc.ts",
+    "engine/src/scratch-app/backup-exclusion.ts",
     "state-store/src/native-lock.ts",
     "state-store/src/private-file-access.ts",
     "state-store/src/private-file-worker.ts",

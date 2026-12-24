@@ -95,6 +95,24 @@ const resourceFor = (node: JsonRecord, definitions: JsonRecord): JsonSchemaName 
 
 const ENVELOPE_WRAPPER_KEYS = new Set(["apiVersion", "command", "ok", "error", "warnings", "deprecations"]);
 
+/** Keep a description that union branches share only on the first branch that carries it. */
+const withoutRepeatedDescriptions = (branches: readonly unknown[]): readonly unknown[] => {
+  const shown = new Set<string>();
+  return branches.map((branch) => {
+    if (!Predicate.isObject(branch) || !Predicate.isObject(branch.properties)) return branch;
+    const properties = Object.entries(branch.properties).map(([key, property]) => {
+      if (!Predicate.isObject(property) || property.description === undefined) return [key, property];
+      const identity = JSON.stringify([key, property]);
+      if (!shown.has(identity)) {
+        shown.add(identity);
+        return [key, property];
+      }
+      return [key, Object.fromEntries(Object.entries(property).filter(([field]) => field !== "description"))];
+    });
+    return { ...branch, properties: Object.fromEntries(properties) };
+  });
+};
+
 /** A widening projection: retain first-level shape, never constrain summarized contents. */
 export const compactOutputSchema = (schema: Schema.JsonObject): Schema.JsonObject => {
   const definitions = definitionsOf(schema);
@@ -117,10 +135,11 @@ export const compactOutputSchema = (schema: Schema.JsonObject): Schema.JsonObjec
       if (value[key] !== undefined) projected[key] = value[key];
     }
     // anyOf remains inclusive when its branches widen. oneOf cannot safely do so.
-    if (Array.isArray(value.anyOf))
-      projected.anyOf = value.anyOf.map((branch) => project(branch, Math.max(depth, 1), seen));
-    if (Array.isArray(value.oneOf))
-      projected.anyOf = value.oneOf.map((branch) => project(branch, Math.max(depth, 1), seen));
+    const branches = Array.isArray(value.anyOf) ? value.anyOf : value.oneOf;
+    if (Array.isArray(branches))
+      projected.anyOf = withoutRepeatedDescriptions(
+        branches.map((branch) => project(branch, Math.max(depth, 1), seen)),
+      );
     if (value.type === "array" && value.items !== undefined && !Array.isArray(value.items)) {
       projected.items = project(value.items, depth, seen);
     }

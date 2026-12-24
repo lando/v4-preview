@@ -7,7 +7,7 @@ import {
   formatPlainUiDocument,
   uiVerdict,
 } from "@lando/sdk/ui";
-import { Effect } from "effect";
+import { Effect, absurd } from "effect";
 
 import type { DbCommandResult, DumpAdjustment } from "../schemas.ts";
 
@@ -31,6 +31,30 @@ const adjustmentNote = (adjustment: DumpAdjustment): string => {
   }
 };
 
+type UndoGuidance =
+  | { readonly kind: "commands"; readonly commands: ReadonlyArray<string> }
+  | { readonly kind: "unverified"; readonly note: string };
+
+/** How to reverse the operation. An unverified undo point gets no command to paste. */
+const undoGuidance = (result: DbCommandResult): UndoGuidance | undefined => {
+  const id = result.recoverySnapshotId;
+  if (id === undefined) return undefined;
+  const restore = `lando db:restore ${id} --service ${result.service} --yes`;
+  const prerequisite = result.undoPrerequisite;
+  if (prerequisite === undefined) return { kind: "commands", commands: [restore] };
+  switch (prerequisite.step) {
+    case "select-data-series":
+      return { kind: "commands", commands: [prerequisite.command, restore] };
+    case "verify-data-series":
+      return {
+        kind: "unverified",
+        note: `Lando could not confirm which database version recovery snapshot ${id} holds. To undo this restore, check that version yourself, set it in the Landofile, then restore ${id} with \`--any-series\`.`,
+      };
+    default:
+      return absurd(prerequisite);
+  }
+};
+
 /**
  * Names the snapshot a restore used, the undo point an import, reset, or restore saved, and what
  * Lando changed in an imported or seeded dump.
@@ -45,28 +69,26 @@ export const buildRecoveryHintDocument = (result: DbCommandResult): UiDocument |
   ) {
     return undefined;
   }
+  const stopped = result.databaseLeftStopped === true;
+  const startCommands = result.startCommands ?? [];
+  const undo = undoGuidance(result);
   const kv: UiKvItem[] = [{ label: "Service", value: result.service }];
   if (result.recoverySnapshotId !== undefined) {
     kv.push({ label: "Recovery snapshot", value: result.recoverySnapshotId });
   }
   const notes: UiListItem[] = [];
-  if (result.snapshotId !== undefined && result.databaseLeftStopped === true) {
-    notes.push({ text: "The database was left stopped.", tone: "warn" });
-  }
-  if (result.recoverySnapshotId !== undefined && result.undoPrerequisite !== undefined) {
-    notes.push({
-      text: "Its data series is unverified. Before undoing this restore, independently verify the snapshot's data series and pin that series in the Landofile.",
-      tone: "warn",
-    });
-  }
+  // A rollback ends stopped by design. It needs attention only when Lando cannot say how to start it.
+  const attention = undo?.kind === "unverified" || (stopped && startCommands.length === 0);
+  if (result.snapshotId !== undefined && stopped)
+    notes.push({ text: "The database was left stopped.", ...(attention ? { tone: "warn" as const } : {}) });
+  if (undo?.kind === "unverified") notes.push({ text: undo.note, tone: "warn" });
+  else if (undo !== undefined && stopped)
+    notes.push(`To undo this restore: ${undo.commands.map((command) => `\`${command}\``).join(", then ")}.`);
   for (const adjustment of adjustments) notes.push(adjustmentNote(adjustment));
-  if (result.nextStep !== undefined) {
+  if (result.nextStep !== undefined && startCommands.length === 0) {
     notes.push(result.nextStep);
   }
-  const nextSteps =
-    result.recoverySnapshotId !== undefined && result.undoPrerequisite === undefined
-      ? [`lando db:restore ${result.recoverySnapshotId} --service ${result.service} --yes`]
-      : [];
+  const nextSteps = stopped ? startCommands : undo?.kind === "commands" ? undo.commands : [];
   const title =
     result.snapshotId !== undefined
       ? `Restored snapshot ${result.snapshotId}`
@@ -77,7 +99,7 @@ export const buildRecoveryHintDocument = (result: DbCommandResult): UiDocument |
           : `Database updated · ${result.service}`;
   return uiVerdict({
     title,
-    tone: result.undoPrerequisite !== undefined || result.databaseLeftStopped === true ? "warn" : "ok",
+    tone: attention ? "warn" : "ok",
     ...(result.restoredSeries === undefined ? {} : { subtitle: `data series ${result.restoredSeries}` }),
     kv,
     ...(notes.length === 0 ? {} : { notes }),

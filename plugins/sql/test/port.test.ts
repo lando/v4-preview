@@ -29,7 +29,7 @@ for (const family of ["mysql", "mariadb", "postgres", "mongodb"] as const) {
       appliedPlans: Effect.succeed([{ ...source, services: sourceServices }]),
     });
     const result = await Effect.runPromise(
-      Effect.scoped(executeDbCommand(harness.deps, { action: "seed", fromApp: "shop", yes: false })),
+      Effect.scoped(executeDbCommand(harness.deps, { action: "seed", fromApp: "shop" })),
     );
     expect(result.seedStatus).toBe("seeded");
     const transfer = harness.transfers()[0];

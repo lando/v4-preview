@@ -10,6 +10,7 @@ import { ProviderUnavailableError } from "@lando/sdk/errors";
 import type { LandoPluginModule, PluginDoctorCheckContribution } from "@lando/sdk/plugins";
 import { type GlobalConfig, PluginManifest, ProviderId } from "@lando/sdk/schema";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, type Context, Deferred, Effect, Exit, Fiber, Layer, Option, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import type { DoctorSectionResult } from "../../src/cli/commands/doctor.ts";
@@ -268,6 +269,7 @@ describe("doctor chaos: provider path", () => {
       ),
     );
     const runtimeLayer = Layer.mergeAll(
+      PrivateFileAccessService.layer,
       layersFor(statusRegistry(TestRuntimeProvider.getStatus)),
       Layer.succeed(
         PluginRegistryLayer.PluginRegistry,

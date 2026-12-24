@@ -99,6 +99,7 @@ import { withBuildProvider } from "../services/build-orchestrator.ts";
 import { scopedLandofileRuntimeInputs } from "../services/landofile-live.ts";
 import { prepareDebuggerOverlay } from "../subsystems/start-overlay-registry.ts";
 import { withScratchAcquisition } from "./acquisition.ts";
+import { excludeFromTimeMachine } from "./backup-exclusion.ts";
 import {
   type ScratchConfigWorkspace,
   admitScratchConfigSource,
@@ -848,6 +849,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
           PreScratchMaterializeEvent.make({ ...payload, timestamp: DateTime.nowUnsafe() }),
         );
         yield* materializeDir(request.instanceRoot);
+        yield* Effect.sync(() => excludeFromTimeMachine(request.instanceRoot));
         yield* materializeDir(AbsolutePath.make(request.entry.rootPath));
         yield* shareAppRoot(request.entry.rootPath);
         const startup = yield* prepare;

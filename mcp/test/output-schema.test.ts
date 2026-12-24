@@ -385,3 +385,41 @@ test("widens overlapping exclusive unions without rejecting valid variants", () 
   expect(conforms(compact, { result: { a: "a", b: "b" } })).toBe(true);
   expect(conforms(compact, { result: { a: 3 } })).toBe(false);
 });
+
+test("describes a property that union branches share once, and keeps descriptions that differ", () => {
+  // Given
+  const branch = (kind: string, detail: string) => ({
+    type: "object",
+    properties: {
+      path: { type: "string", description: "Output path." },
+      kind: { enum: [kind], description: "Entry kind." },
+      detail: { type: "string", description: detail },
+    },
+    required: ["path", "kind", "detail"],
+  });
+  // When
+  const compact = compactOutputSchema({
+    type: "object",
+    properties: { result: { anyOf: [branch("file", "File size."), branch("secret", "Why it is hidden.")] } },
+  });
+  // Then
+  expect(compact).toEqual({
+    type: "object",
+    properties: {
+      result: {
+        anyOf: [
+          branch("file", "File size."),
+          {
+            type: "object",
+            properties: {
+              path: { type: "string" },
+              kind: { enum: ["secret"], description: "Entry kind." },
+              detail: { type: "string", description: "Why it is hidden." },
+            },
+            required: ["path", "kind", "detail"],
+          },
+        ],
+      },
+    },
+  });
+});

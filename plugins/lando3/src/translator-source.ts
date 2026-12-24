@@ -45,7 +45,7 @@ export const parseSource =
             ports.redactor.redactString(
               `Failed to read the Lando 3 layer ${file}${cause.line === undefined ? "" : ` at line ${cause.line}`}.`,
             ),
-            `Repair ${file} and run the conversion again.`,
+            ports.redactor.redactString(`${cause.remediation} Then run the conversion again.`),
           ),
         ),
       );

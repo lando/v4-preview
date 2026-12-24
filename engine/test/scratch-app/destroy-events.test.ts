@@ -1,7 +1,16 @@
 import { expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { access, lstat, mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { AbsolutePath, AppId, AppPlan, ServiceName, appIdentityKey } from "@lando/sdk/schema";
+import { makeLandoPaths, privateMountsContainerDir, privateMountsOwnerDir } from "@lando/paths";
+import {
+  AbsolutePath,
+  AppId,
+  AppPlan,
+  ServiceName,
+  appIdentityKey,
+  planAppIdentity,
+} from "@lando/sdk/schema";
 import { ScratchAppService, StateStore } from "@lando/sdk/services";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect, Schema } from "effect";
@@ -311,6 +320,28 @@ test("explicit scratch destroy carries a historical cached plan without retired 
   });
 });
 
+test("explicit scratch destroy and scratch gc remove the scratch app's private mounts", async () => {
+  await withDestroyFixture({}, async (f) => {
+    const userDataRoot = makeLandoPaths().roots.userDataRoot;
+    const ownerKey = planAppIdentity(f.plan).ownerKey;
+    const copy = join(privateMountsContainerDir(userDataRoot, ownerKey, "lando", "web"), "copy-a");
+    await Bun.write(copy, "scratch-secret");
+    await runDestroy(f);
+    expect(existsSync(privateMountsOwnerDir(userDataRoot, ownerKey))).toBe(false);
+  });
+
+  await withDestroyFixture({}, async (f) => {
+    const userDataRoot = makeLandoPaths().roots.userDataRoot;
+    const ownerKey = planAppIdentity(f.plan).ownerKey;
+    const copy = join(privateMountsContainerDir(userDataRoot, ownerKey, "lando", "web"), "copy-b");
+    await Bun.write(copy, "gc-scratch-secret");
+    await Effect.runPromise(
+      Effect.flatMap(ScratchAppService, (s) => s.gc({ prune: true })).pipe(Effect.provide(f.layer)),
+    );
+    expect(existsSync(privateMountsOwnerDir(userDataRoot, ownerKey))).toBe(false);
+  });
+});
+
 test.each([false, true])("GC retries failed destroy despite a live owner, detached=%s", async (detached) => {
   // Given a failed explicit destroy whose owner is still alive.
   const options = { fail: true };
@@ -374,7 +405,7 @@ test.each(["plan", "orphan", "inventory"] as const)(
         expect(pruned.reaped).toEqual([]);
         expect(pruned.errors).toEqual([]);
         expect(pruned.skipped).toEqual([
-          { appId: f.id, resource: "data", reason: "volume changed after enumeration" },
+          { appId: f.id, kind: "volume", resource: "data", reason: "volume changed after enumeration" },
         ]);
         const after = await gc(false);
         expect(after.candidates).toContain(f.id);

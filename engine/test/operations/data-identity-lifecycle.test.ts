@@ -15,6 +15,7 @@ import {
   identityPlanner,
   identityRegistry,
   identityTarget,
+  root,
 } from "./data-identity-support.ts";
 import { makeHarness } from "./start-progress-topology-support.ts";
 
@@ -111,6 +112,7 @@ test("a failed first apply followed by rename keeps the first data name", async 
   expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ProviderUnavailableError" } });
   expect(await Effect.runPromise(readAppDataIdentity(identity).pipe(Effect.provide(store.layer)))).toEqual({
     name: "first",
+    appRoot: root,
   });
   const renamed = identityPlan("second", "second");
   let appliedName: string | undefined;
@@ -125,6 +127,7 @@ test("a failed first apply followed by rename keeps the first data name", async 
   expect(appliedName).toBe("first");
   expect(await Effect.runPromise(readAppDataIdentity(identity).pipe(Effect.provide(store.layer)))).toEqual({
     name: "first",
+    appRoot: root,
   });
 });
 
@@ -207,5 +210,6 @@ test("retirement failure cannot erase the only legacy data-name seed", async () 
   expect(applied).toEqual([]);
   expect(await Effect.runPromise(readAppDataIdentity(identity).pipe(Effect.provide(store.layer)))).toEqual({
     name: "original",
+    appRoot: root,
   });
 });

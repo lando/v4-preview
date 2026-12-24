@@ -1029,6 +1029,10 @@
       "digest": "f6d5f16cf3e6b65f43e5cc0452cb61550a9e14aebd0d1ff644d23fe9cbe6cbf4"
     },
     {
+      "fixture": "docs/guides/flags-and-args/fixtures/destructive-task",
+      "digest": "1d63c16281c6e9fa13e17333ec30849dded04f098964d3728d06c57ae3a652db"
+    },
+    {
       "fixture": "docs/guides/flags-and-args/fixtures/env-here-document",
       "digest": "77491bb7f7739c046168089e0f74e2b871c1a4825bce51a0100d1fb21ee50dc7"
     },
@@ -1160,6 +1164,10 @@
       }
     },
     {
+      "fixture": "docs/guides/interactive-prompts/fixtures/confirm-demo",
+      "digest": "9d8cca607caccc033fc75d183d33b27859b1cf172126a96c0c9517900fac7cdf"
+    },
+    {
       "fixture": "docs/guides/jekyll-workflow/fixtures/serve-built-site",
       "digest": "c66d221019705de4a457610aaf90fe0fbff3dbaa0e9b2b20484b89d7b332594a"
     },
@@ -1177,7 +1185,7 @@
     },
     {
       "fixture": "docs/guides/laravel-vite/fixtures/laravel-vite",
-      "digest": "e77ee95db5e5e6af50f20c9af62d35b9eaa51c5b2e61adadb1efd4b9f068a959"
+      "digest": "94aa9f4962e6bd41c33aed7fe66f863419aadb9bdaa99a8c9ee49d13730f428b"
     },
     {
       "fixture": "docs/guides/list-and-info/fixtures/scratch-info-web",
@@ -2174,7 +2182,7 @@
     },
     {
       "fixture": "docs/guides/symfony-messenger/fixtures/symfony-messenger",
-      "digest": "49134ea5375fbbfcdf9c7db9211c5fcdc5203323f37775d33adf27a3f1b9cceb"
+      "digest": "89f840cda90b50c7df189fdb38b50f829f38366e97cd339120bb5b796d9bfb9a"
     },
     {
       "fixture": "docs/guides/task-events/fixtures/bracket-starts-target",

@@ -1,8 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import type { EngineHttpRequest, PodmanApiClient } from "@lando/container-runtime/engine-api";
 import { containerHelperTestOptions } from "@lando/container-runtime/testing/exec-supervision";
+import { withLiveDataRoot } from "@lando/container-runtime/testing/live-data-root";
+import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
+import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import * as LandoProvider from "@lando/provider-lando";
 import { bringDown, bringUp, logs, makePodmanApiClient } from "@lando/provider-lando";
 import { makeMemoryLogFileAccess } from "@lando/sdk/log-follow";
@@ -222,21 +225,51 @@ describe("provider-lando logs", () => {
       expect(socketPath).toBeTruthy();
       const api = makePodmanApiClient(socketPath ?? "");
 
-      const helperOptions = await Effect.runPromise(containerHelperTestOptions(api));
-      await Effect.runPromise(bringUp(plan, { api, ...helperOptions }));
-      try {
+      await withLiveDataRoot({ api, prefix: "lando-logs-live-" }, async (root) => {
+        const slug = root.uniqueName("logsapp");
+        const liveAppId = AppId.make(slug);
+        const liveNode: ServicePlan = makeServicePlanFixture({
+          ...node,
+          mounts: [
+            {
+              type: "bind",
+              role: "app",
+              source: root.appRoot,
+              target: PortablePath.make("/app"),
+              readOnly: false,
+              excludes: [],
+              includes: [],
+              realization: "passthrough",
+            },
+          ],
+        });
+        const livePlan: AppPlan = makeExecutableAppPlanFixture({
+          ...plan,
+          id: liveAppId,
+          slug,
+          root: root.appRoot,
+          identity: root.identityFor(),
+          networking: root.networkingFor(slug, [liveNode.name]),
+          services: { [liveNode.name]: liveNode },
+        });
+        const helperOptions = await Effect.runPromise(containerHelperTestOptions(api));
+        await Effect.runPromise(acquirePlanImages(livePlan, api));
+        await Effect.runPromise(bringUp(livePlan, { api, ...helperOptions }));
         await new Promise((resolve) => setTimeout(resolve, 1_000));
         const chunks = await Effect.runPromise(
-          logs(plan, { app: appId, service: node.name }, { follow: true, tail: 20 }, { api }).pipe(
-            Stream.take(1),
-            Stream.runCollect,
-          ),
+          logs(
+            livePlan,
+            { app: liveAppId, service: liveNode.name },
+            { follow: true, tail: 20 },
+            { api },
+          ).pipe(Stream.take(1), Stream.runCollect),
         );
 
         expect(collectLines(chunks).join("\n")).toContain("lando logs ready");
-      } finally {
-        await Effect.runPromise(bringDown(plan, { api }));
-      }
+        await Effect.runPromise(
+          bringDown(livePlan, { api, volumes: true }).pipe(Effect.provide(makeTestStateStore().layer)),
+        );
+      });
     },
     60_000,
   );

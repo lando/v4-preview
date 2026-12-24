@@ -28,6 +28,8 @@ export interface ToolingTaskStepLeaf extends ToolingStepLeafBase {
   readonly kind: "task";
   readonly task: string;
   readonly vars?: Readonly<Record<string, ToolingVarLiteral>>;
+  /** Consent this step carries for a destructive task. */
+  readonly flags?: { readonly yes?: boolean };
 }
 
 export interface ToolingCommandStepLeaf extends ToolingStepLeafBase {

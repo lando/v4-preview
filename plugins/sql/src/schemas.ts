@@ -32,6 +32,20 @@ export const DumpAdjustment = Schema.Union([
 ]);
 export type DumpAdjustment = typeof DumpAdjustment.Type;
 
+export const UndoPrerequisite = Schema.Union([
+  Schema.Struct({
+    verified: Schema.Literal(false),
+    step: Schema.Literal("verify-data-series"),
+  }),
+  Schema.Struct({
+    verified: Schema.Literal(true),
+    step: Schema.Literal("select-data-series"),
+    series: Schema.String,
+    command: Schema.String,
+  }),
+]);
+export type UndoPrerequisite = typeof UndoPrerequisite.Type;
+
 export const DbCommandResult = Schema.Struct({
   service: Schema.String,
   family: Schema.optionalKey(Schema.String),
@@ -42,13 +56,15 @@ export const DbCommandResult = Schema.Struct({
   restoredSeries: Schema.optionalKey(Schema.String),
   databaseLeftStopped: Schema.optionalKey(Schema.Boolean),
   startCommands: Schema.optionalKey(Schema.Array(Schema.String)),
-  undoPrerequisite: Schema.optionalKey(
-    Schema.Struct({ verified: Schema.Literal(false), step: Schema.Literal("verify-data-series") }),
-  ),
+  undoPrerequisite: Schema.optionalKey(UndoPrerequisite),
   recoverySnapshotId: Schema.optionalKey(Schema.String),
   recoveryPath: Schema.optionalKey(Schema.String),
   recoverySkipped: Schema.optionalKey(Schema.Literal("database-missing")),
   snapshots: Schema.optionalKey(Schema.Array(SnapshotInfo)),
+  restoreMatch: Schema.optionalKey(Schema.Literals(["version-series", "image"])).annotate({
+    description:
+      "What a listed snapshot must share with the service to restore into it. Absent when another app's snapshots are listed.",
+  }),
   pruneCandidates: Schema.optionalKey(Schema.Array(SnapshotId)),
   prunedSnapshotIds: Schema.optionalKey(Schema.Array(SnapshotId)),
   retentionApplied: Schema.optionalKey(Schema.Boolean),
@@ -65,6 +81,7 @@ export const DbSnapshotsResult = Schema.Struct({
   service: DbCommandResult.fields.service,
   family: DbCommandResult.fields.family,
   snapshots: DbCommandResult.fields.snapshots,
+  restoreMatch: DbCommandResult.fields.restoreMatch,
   steps: DbCommandResult.fields.steps,
 });
 export type DbSnapshotsResult = typeof DbSnapshotsResult.Type;

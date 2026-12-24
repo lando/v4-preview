@@ -15,9 +15,7 @@ import { type PluginCapabilityIndex, makePluginCapabilityIndex } from "./module-
 import {
   type DiscoveredPlugin,
   discoverInstalledPlugins,
-  ensureScopedAppFeature,
-  externalAppFeature,
-  findExternalServiceType,
+  findExternalContribution,
   mergeDiscoveredPlugins,
   systemPluginsFromModules,
 } from "./plugin-discovery.ts";
@@ -43,11 +41,12 @@ interface PluginRegistryInput {
   readonly fallbackUserDataRoot?: string;
 }
 
-const serviceFeatureMissing = (id: string) =>
+const serviceFeatureMissing = (id: string, requestedBy: string) =>
   new PluginLoadError({
-    message: `Bundled service feature ${id} is not registered.`,
+    message: `Service feature ${id} requested by service type ${requestedBy} is not registered.`,
     pluginName: "@lando/core",
-    remediation: `Enable bundled plugins that contribute service feature ${id}, or remove the feature from the Landofile.`,
+    remediation: `Install or enable a plugin that contributes service feature ${id}, or correct the feature ID in service type ${requestedBy}.`,
+    cause: { kind: "serviceFeatures", id, requestedBy },
   });
 
 const makePluginRegistry = (
@@ -79,19 +78,6 @@ const makePluginRegistry = (
     const manifests = yield* mergeDiscoveredPlugins([globalPlugins, appPlugins], logger);
     return manifests.filter((plugin) => !disabled.has(plugin.manifest.name));
   });
-  // A missing id that a selected plugin declares but failed to import fails with that import error.
-  const notRegistered = (
-    kind: "serviceTypes" | "serviceFeatures" | "appFeatures",
-    id: string,
-    fallback: PluginLoadError,
-  ): PluginLoadError =>
-    staticPlugins?.find(
-      (plugin) =>
-        plugin.loadFailure !== undefined &&
-        (plugin.manifest.contributes?.[kind] ?? []).some(
-          (contribution) => (typeof contribution === "string" ? contribution : contribution.id) === id,
-        ),
-    )?.loadFailure ?? fallback;
   const discover = discoverPlugins.pipe(Effect.map((plugins) => plugins.map((plugin) => plugin.manifest)));
   const discoverGlobal = discoverGlobalPlugins.pipe(
     Effect.map((plugins) =>
@@ -128,58 +114,74 @@ const makePluginRegistry = (
       }
 
       const plugins = yield* discoverPlugins;
-      const externalType = findExternalServiceType(plugins, id);
-      if (externalType !== undefined) {
-        return yield* composeExtendedServiceType(
-          externalType,
-          (parentId) => findExternalServiceType(plugins, parentId) ?? capabilities.serviceTypes.get(parentId),
-        );
+      const externalType = findExternalContribution(plugins, { kind: "serviceTypes", id });
+      if (Result.isFailure(externalType)) return yield* Effect.fail(externalType.failure);
+      if (externalType.success !== undefined) {
+        let parentFailure: PluginLoadError | undefined;
+        return yield* composeExtendedServiceType(externalType.success.definition, (parentId) => {
+          const bundledParent = capabilities.serviceTypes.get(parentId);
+          if (bundledParent !== undefined) return bundledParent;
+          const parent = findExternalContribution(plugins, { kind: "serviceTypes", id: parentId });
+          if (Result.isFailure(parent)) {
+            parentFailure = parent.failure;
+            return undefined;
+          }
+          return parent.success?.definition;
+        }).pipe(Effect.catch((error) => Effect.fail(parentFailure ?? error)));
       }
 
       return yield* Effect.fail(
-        notRegistered(
-          "serviceTypes",
-          id,
-          new PluginLoadError({
-            message: `Service type ${id} is not registered.`,
-            pluginName: "@lando/core",
-            remediation: `Install a plugin that contributes service type ${id}, or correct the type: field in the Landofile.`,
-          }),
-        ),
+        new PluginLoadError({
+          message: `Service type ${id} is not registered.`,
+          pluginName: "@lando/core",
+          remediation: `Install a plugin that contributes service type ${id}, or correct the type: field in the Landofile.`,
+        }),
       );
     }),
-    loadServiceFeature: (id) => {
-      if (discovery.bundled === false) {
-        return Effect.fail(notRegistered("serviceFeatures", id, serviceFeatureMissing(id)));
-      }
-
-      const serviceFeature = capabilities.serviceFeatures.get(id);
-      if (serviceFeature !== undefined) return Effect.succeed(serviceFeature);
-
-      return Effect.fail(notRegistered("serviceFeatures", id, serviceFeatureMissing(id)));
-    },
-    loadAppFeature: Effect.fn("PluginRegistry.loadAppFeature")(function* (id) {
+    loadServiceFeature: Effect.fn("PluginRegistry.loadServiceFeature")(function* (id, requestedBy) {
       if (discovery.bundled !== false) {
-        const appFeature = capabilities.appFeatures.get(id);
-        if (appFeature !== undefined) return yield* ensureScopedAppFeature(appFeature);
+        const serviceFeature = capabilities.serviceFeatures.get(id);
+        if (serviceFeature !== undefined) return serviceFeature;
       }
 
       const plugins = yield* discoverPlugins;
-      for (const plugin of plugins) {
-        const appFeature = externalAppFeature(plugin, id);
-        if (appFeature !== undefined) return yield* ensureScopedAppFeature(appFeature);
+      const serviceFeature = findExternalContribution(plugins, { kind: "serviceFeatures", id });
+      if (Result.isFailure(serviceFeature)) return yield* Effect.fail(serviceFeature.failure);
+      if (serviceFeature.success !== undefined) return serviceFeature.success;
+
+      return yield* Effect.fail(serviceFeatureMissing(id, requestedBy));
+    }),
+    loadAppFeature: Effect.fn("PluginRegistry.loadAppFeature")(function* (id) {
+      if (discovery.bundled !== false) {
+        const appFeature = capabilities.appFeatures.get(id);
+        if (appFeature !== undefined) {
+          if (
+            appFeature.definition.activatedBy === undefined &&
+            appFeature.definition.selectors === undefined
+          ) {
+            return yield* Effect.fail(
+              new PluginLoadError({
+                message: `App feature ${id} declares neither activatedBy nor selectors.`,
+                pluginName: appFeature.pluginId,
+                remediation: `Declare activatedBy or selectors on app feature ${id}.`,
+              }),
+            );
+          }
+          return appFeature;
+        }
       }
 
+      const plugins = yield* discoverPlugins;
+      const appFeature = findExternalContribution(plugins, { kind: "appFeatures", id });
+      if (Result.isFailure(appFeature)) return yield* Effect.fail(appFeature.failure);
+      if (appFeature.success !== undefined) return appFeature.success;
+
       return yield* Effect.fail(
-        notRegistered(
-          "appFeatures",
-          id,
-          new PluginLoadError({
-            message: `App feature ${id} is not registered.`,
-            pluginName: "@lando/core",
-            remediation: `Install a plugin that contributes app feature ${id}, or remove it from the Landofile.`,
-          }),
-        ),
+        new PluginLoadError({
+          message: `App feature ${id} is not registered.`,
+          pluginName: "@lando/core",
+          remediation: `Install a plugin that contributes app feature ${id}, or remove it from the Landofile.`,
+        }),
       );
     }),
   });

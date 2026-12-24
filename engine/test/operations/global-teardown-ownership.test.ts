@@ -194,6 +194,7 @@ test("global destroy merges managed cleanup into the receipt after destroying ap
       routes: "withdrawn",
       services: ["inventory-service"],
       volumesRemoved: { data: 3, cache: 0 },
+      skipped: [],
     });
   });
 });
@@ -211,6 +212,7 @@ test("global destroy queries only managed inventory when docker is also register
       routes: "withdrawn",
       services: ["inventory-service"],
       volumesRemoved: { data: 3, cache: 0 },
+      skipped: [],
     });
   });
 });
@@ -242,6 +244,7 @@ test("global orphan destroy uses prepared managed cleanup without all-provider r
       routes: "withdrawn",
       services: ["orphan", "inventory-service"],
       volumesRemoved: { data: 3, cache: 0 },
+      skipped: [],
     });
   });
 });

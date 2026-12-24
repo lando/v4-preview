@@ -2250,12 +2250,7 @@ describe("ensureRuntime", () => {
           },
           catatonitProvision: {
             runtimeBinDir,
-            cacheDir,
             arch: "x64",
-            download: () =>
-              Effect.sync(() => {
-                downloads += 1;
-              }).pipe(Effect.andThen(Effect.die("must not download catatonit when uninstalled"))),
           },
           generationStore: {
             get: Effect.succeed(null),

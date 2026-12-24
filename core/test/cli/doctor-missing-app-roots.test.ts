@@ -31,6 +31,7 @@ import {
   makeTestRuntimeProvider,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Schema } from "effect";
 import { missingAppRootsDoctor } from "../../src/cli/commands/doctor-missing-app-roots";
 
@@ -96,7 +97,12 @@ const fsLayer = Layer.effect(
 ).pipe(Layer.provide(BunFileSystem.layer));
 const dataMoverLayer = Layer.succeed(DataMover, makeTestDataMover().service);
 const stateLayer = Layer.succeed(StateStore, makeTestStateStore().service);
-const runtimeBaseLayer = Layer.mergeAll(pathsLayer, dataMoverLayer, stateLayer);
+const runtimeBaseLayer = Layer.mergeAll(
+  pathsLayer,
+  dataMoverLayer,
+  stateLayer,
+  PrivateFileAccessService.layer,
+);
 const baseLayer = Layer.mergeAll(fsLayer, runtimeBaseLayer);
 const run = (
   snapshots: ReadonlyArray<ProviderRuntimeSnapshot>,
@@ -305,6 +311,7 @@ test.each([false, true])(
           Effect.provide(store.layer),
           Effect.provide(pathsLayer),
           Effect.provide(dataMoverLayer),
+          Effect.provide(PrivateFileAccessService.layer),
         );
       }).pipe(Effect.provide(BunFileSystem.layer)),
     );
@@ -499,6 +506,7 @@ const reclaimableRun = async (
           fsLayer,
           pathsLayer,
           dataMoverLayer,
+          PrivateFileAccessService.layer,
           Layer.succeed(StateStore, store.service),
           Layer.succeed(RuntimeProviderRegistry, reclaimRegistry),
         ),

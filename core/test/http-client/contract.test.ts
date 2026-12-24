@@ -105,6 +105,7 @@ describe("HttpClient contract suite", () => {
     const requests = new Map<string, number>();
     let offline = false;
     let interruptSignal: AbortSignal | undefined;
+    let interruptReceived = false;
     let interruptAborted = false;
     let timeoutSignal: AbortSignal | undefined;
     let timeoutAborted = false;
@@ -126,6 +127,7 @@ describe("HttpClient contract suite", () => {
         tls?: { ca?: ReadonlyArray<string> };
       };
       if (url === "https://contract.test/interrupt.bin") {
+        interruptReceived = true;
         interruptSignal = requestInit.signal;
         return new Promise<Response>((_resolve, reject) => {
           requestInit.signal?.addEventListener("abort", () => {
@@ -228,6 +230,7 @@ describe("HttpClient contract suite", () => {
           const response = yield* service.get("https://contract.test/interrupt.bin");
           return yield* Stream.runDrain(response.stream);
         }),
+        inFlight: () => Effect.sync(() => interruptReceived),
         finalized: () => Effect.sync(() => interruptSignal?.aborted === true && interruptAborted),
       },
       timeout: {
@@ -278,6 +281,7 @@ describe("HttpClient contract suite", () => {
       },
       interruption: {
         run: () => handle.service.get("https://contract.test/headers-hang.bin"),
+        inFlight: () => Effect.sync(() => handle.pendingHangs() > 0),
         finalized: () => Effect.sync(() => handle.pendingHangs() === 0),
       },
       timeout: {

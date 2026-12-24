@@ -38,5 +38,9 @@ export const VolumeInitializationRecord = Schema.Struct({
     description:
       "Fresh-volume root ownership preparation state for this generation; absence on an earlier record means no root initialization is pending.",
   }),
+  sharedRoot: Schema.optionalKey(Schema.Literal("undecided")).annotate({
+    description:
+      "Present only with an initialized root whose owner Podman may still change while the volume is empty: services that share it were not all starting. Ownership claims never apply to it again.",
+  }),
 });
 export type VolumeInitializationRecord = typeof VolumeInitializationRecord.Type;

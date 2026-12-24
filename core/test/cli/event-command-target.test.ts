@@ -4,7 +4,14 @@ import { PluginContributionGraph } from "@lando/engine/plugins/contribution-grap
 import { InlineScratchInvocation } from "@lando/engine/services/event-command-executor";
 import { PluginDescriptorMismatchError, PluginLoadError, ToolingCommandLookupError } from "@lando/sdk/errors";
 import type { ExecutableCommandLoader, ExecutableCommandSpec } from "@lando/sdk/plugins";
-import { AbsolutePath, AppId, type AppPlan, ProviderId, ToolingTaskShape } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  AppId,
+  type AppPlan,
+  type CommandContribution,
+  ProviderId,
+  ToolingTaskShape,
+} from "@lando/sdk/schema";
 import { Cause, Context, DateTime, Effect, Exit, Result, Schema } from "effect";
 import { builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
 import { loadPluginSpec, resolveEventCommandTarget } from "../../src/cli/event-command-target.ts";
@@ -46,6 +53,13 @@ const makePluginSpec = (id = "db:import", namespace = "db"): ExecutableCommandSp
   run: () => Effect.void,
   resultSchema: Schema.Unknown,
 });
+
+const loadSpec = (spec: ExecutableCommandSpec, policy: Pick<CommandContribution, "destructive"> = {}) =>
+  loadPluginSpec(spec.id, "fixture", async () => spec, {
+    id: spec.id,
+    summary: "Import a database dump.",
+    ...policy,
+  });
 
 const makeRuntimeContext = (id: string, load: ExecutableCommandLoader): Context.Context<never> =>
   Context.add(Context.empty(), PluginContributionGraph, {
@@ -99,62 +113,102 @@ describe("resolveEventCommandTarget", () => {
     { stdio: () => ({ stdout: true }) },
   ])("rejects an invalid stdio declaration %j", async (declaration) => {
     const spec = Object.assign(makePluginSpec("db:inspect"), declaration);
-    const exit = await Effect.runPromiseExit(loadPluginSpec(spec.id, "fixture", async () => spec));
+    const exit = await Effect.runPromiseExit(loadSpec(spec));
     const error = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined;
     expect(error).toBeInstanceOf(PluginLoadError);
     if (error instanceof PluginLoadError) expect(error.remediation).toContain("positional arg");
   });
 
-  test.each(["db:destroy", "db:import", "fixture:inspect"])(
-    "rejects declared-destructive plugin %s without a yes flag, whatever its verb",
-    async (id) => {
-      // Given
-      const spec = { ...makePluginSpec(id, id.split(":")[0]), destructive: true as const };
+  test.each([
+    { declared: true, resolved: "always", flags: ["yes"] },
+    { declared: "when-needed", resolved: "when-needed", flags: ["yes"] },
+    { declared: false, resolved: undefined, flags: [] },
+    { declared: undefined, resolved: undefined, flags: [] },
+  ] as const)(
+    "takes the policy from the manifest and supplies its yes flag: %j",
+    async ({ declared, resolved, flags }) => {
+      // Given a module that declares nothing about consent, whatever its verb
+      const spec = makePluginSpec("db:destroy");
       // When
-      const result = await Effect.runPromise(
-        Effect.result(loadPluginSpec(spec.id, "fixture", async () => spec)),
+      const loaded = await Effect.runPromise(
+        loadSpec(spec, declared === undefined ? {} : { destructive: declared }),
       );
       // Then
-      expect(Result.isFailure(result) ? result.failure : undefined).toBeInstanceOf(
-        PluginDescriptorMismatchError,
-      );
+      expect(loaded.destructive).toEqual(resolved);
+      expect(Object.keys(loaded.flags ?? {})).toEqual([...flags]);
     },
   );
 
-  test("loads an undeclared destructive-verb plugin and a declared one with yes", async () => {
-    // Given: classification comes from the declaration, never the verb
-    const undeclared = makePluginSpec("db:destroy");
-    const declared = {
-      ...makePluginSpec("db:import"),
-      destructive: true as const,
-      flags: { yes: { type: "boolean" as const, default: false } },
-    };
-    // When / Then
-    await Effect.runPromise(loadPluginSpec(undeclared.id, "fixture", async () => undeclared));
-    const loaded = await Effect.runPromise(loadPluginSpec(declared.id, "fixture", async () => declared));
-    expect(loaded.destructive).toBe(true);
-  });
-
-  test("rejects a destructive value other than true", async () => {
-    // Given
-    const spec = Object.assign(makePluginSpec(), { destructive: false });
+  test("a cached module takes each manifest's own policy", async () => {
+    // Given one loader reached through two manifests
+    const load = async () => makePluginSpec();
+    const descriptor = { id: "db:import", summary: "Import a database dump." };
     // When
-    const result = await Effect.runPromise(
-      Effect.result(loadPluginSpec(spec.id, "fixture", async () => spec)),
+    const plain = await Effect.runPromise(loadPluginSpec("db:import", "fixture", load, descriptor));
+    const declared = await Effect.runPromise(
+      loadPluginSpec("db:import", "fixture", load, { ...descriptor, destructive: true }),
     );
     // Then
-    expect(Result.isFailure(result) ? result.failure : undefined).toBeInstanceOf(
-      PluginDescriptorMismatchError,
-    );
+    expect([plain.destructive, declared.destructive]).toEqual([undefined, "always"]);
   });
+
+  test("keeps the yes flag a command describes itself", async () => {
+    const spec = {
+      ...makePluginSpec(),
+      flags: { yes: { type: "boolean" as const, description: "Overwrite the tables." } },
+    };
+    const loaded = await Effect.runPromise(loadSpec(spec, { destructive: true }));
+    expect(loaded.flags?.yes?.description).toBe("Overwrite the tables.");
+  });
+
+  test.each([
+    { flags: { purge: { type: "boolean" } }, loads: true },
+    { flags: { purge: { type: "string" } }, loads: false },
+    { flags: {}, loads: false },
+  ] as const)(
+    "requires the flag acknowledgeWith names to be a declared boolean: %j",
+    async ({ flags, loads }) => {
+      // When
+      const result = await Effect.runPromise(
+        Effect.result(
+          loadSpec({ ...makePluginSpec(), flags }, { destructive: { acknowledgeWith: "purge" } }),
+        ),
+      );
+      // Then it is validated, never added, and brings no yes
+      if (loads) {
+        expect(Result.isSuccess(result) ? Object.keys(result.success.flags ?? {}) : undefined).toEqual([
+          "purge",
+        ]);
+      } else {
+        expect(Result.isFailure(result) ? result.failure : undefined).toMatchObject({
+          _tag: "PluginDescriptorMismatchError",
+          message: expect.stringContaining("purge"),
+        });
+      }
+    },
+  );
+
+  test.each([true, false])(
+    "rejects a module-level destructive: %j and shows the manifest line",
+    async (value) => {
+      // Given
+      const spec = Object.assign(makePluginSpec(), { destructive: value });
+      // When
+      const result = await Effect.runPromise(Effect.result(loadSpec(spec)));
+      // Then
+      const error = Result.isFailure(result) ? result.failure : undefined;
+      expect(error).toBeInstanceOf(PluginDescriptorMismatchError);
+      expect(error?.remediation).toContain(
+        '`"destructive": true` to the db:import entry under landoPlugin.contributes.commands in package.json',
+      );
+    },
+  );
 
   test("rejects a matching but noncanonical id at load time", async () => {
     // Given
     const spec = makePluginSpec("DB:inspect", "DB");
     // When
-    const result = await Effect.runPromise(
-      Effect.result(loadPluginSpec(spec.id, "fixture", async () => spec)),
-    );
+    const result = await Effect.runPromise(Effect.result(loadSpec(spec)));
     // Then
     expect(Result.isFailure(result) ? result.failure : undefined).toBeInstanceOf(
       PluginDescriptorMismatchError,
@@ -165,9 +219,7 @@ describe("resolveEventCommandTarget", () => {
     // Given
     const spec = Object.assign(makePluginSpec(), { flags: { value: { type: "string", parse } } });
     // When
-    const result = await Effect.runPromise(
-      Effect.result(loadPluginSpec(spec.id, "fixture", async () => spec)),
-    );
+    const result = await Effect.runPromise(Effect.result(loadSpec(spec)));
     // Then
     expect(Result.isFailure(result) ? result.failure : undefined).toBeInstanceOf(
       PluginDescriptorMismatchError,
@@ -179,7 +231,7 @@ describe("resolveEventCommandTarget", () => {
       flags: { header: { type: "string", sensitive: true } },
       args: { credential: { type: "string", sensitive: true } },
     });
-    const loaded = await Effect.runPromise(loadPluginSpec(valid.id, "fixture", async () => valid));
+    const loaded = await Effect.runPromise(loadSpec(valid));
     expect(loaded.flags?.header?.sensitive).toBe(true);
     expect(loaded.args?.credential?.sensitive).toBe(true);
 
@@ -188,9 +240,7 @@ describe("resolveEventCommandTarget", () => {
       { args: { file: { type: "string", sensitive: "yes" } } },
     ]) {
       const spec = Object.assign(makePluginSpec(), invalid);
-      const result = await Effect.runPromise(
-        Effect.result(loadPluginSpec(spec.id, "fixture", async () => spec)),
-      );
+      const result = await Effect.runPromise(Effect.result(loadSpec(spec)));
       expect(Result.isFailure(result) ? result.failure : undefined).toBeInstanceOf(
         PluginDescriptorMismatchError,
       );
@@ -419,7 +469,7 @@ describe("resolveEventCommandTarget", () => {
         "resultSchema=schema",
         "streamingMode=absent-or-live",
         "flags.yes=absent-or-optional-boolean-default-false",
-        "destructive=absent-or-true-with-yes-flag",
+        "module.destructive=absent",
       ]);
       expect(error.provided).toEqual([
         "id=db:ship",
@@ -428,7 +478,7 @@ describe("resolveEventCommandTarget", () => {
         "resultSchema=non-schema",
         "streamingMode=absent",
         "flags.yes=absent",
-        "destructive=absent",
+        "module.destructive=absent",
       ]);
     }
   });

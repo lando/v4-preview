@@ -40,7 +40,9 @@ export const source = {
       "drupal-cms-install": {
         service: "appserver",
         dir: "/app",
-        description: "Install Drupal CMS 2 using the drupal_cms_starter recipe.",
+        description:
+          "Install Drupal CMS 2 with the drupal_cms_starter recipe, replacing any existing site database.",
+        destructive: true,
         arguments: false,
         cmd: drupalCmsInstallCommand,
       },

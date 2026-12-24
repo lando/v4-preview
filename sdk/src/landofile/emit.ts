@@ -9,6 +9,7 @@ import { LandofileEmitError } from "./errors.ts";
 import { isLandofileOverride, isLandofileReset, isMergeDirective } from "./merge-directives.ts";
 
 const INDENT = "  ";
+const COMPACT_LIST_WIDTH = 80;
 
 export const LANDOFILE_LEADING_COMMENT_BLOCKS = {
   "editor-schema": [`# yaml-language-server: $schema=${LANDOFILE_EDITOR_SCHEMA_URL}`],
@@ -33,6 +34,8 @@ export interface EmitLandofileOptions {
    * `order` are read, in declaration order.
    */
   readonly sortKeys?: boolean;
+  /** Write short, untagged lists of strings, numbers, and booleans on one line. Defaults to block lists. */
+  readonly compactLists?: boolean;
   /**
    * Prepend exactly one fixed, named comment block, emitted but never parsed as
    * state. Free-form comments are deliberately not supported.
@@ -44,6 +47,7 @@ export interface EmitLandofileOptions {
 
 interface EmitState {
   readonly sortKeys: boolean;
+  readonly compactLists: boolean;
   readonly recipeOptionTypes: EmitLandofileOptions["recipeOptionTypes"];
   /** Maps whose key order is meaning, which `sortKeys` leaves as written. */
   readonly ordered: ReadonlySet<object>;
@@ -65,7 +69,7 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> => {
   return proto === Object.prototype || proto === null;
 };
 
-const emitScalar = (value: unknown, path: string): string => {
+const emitScalar = (value: unknown, path: string, style?: "flow"): string => {
   if (value === null) return "null";
   if (value === true) return "true";
   if (value === false) return "false";
@@ -80,7 +84,7 @@ const emitScalar = (value: unknown, path: string): string => {
   if (typeof value === "string") {
     if (!isWellFormedUtf16(value))
       throw new LandofileEmitError({ message: `Cannot emit malformed UTF-16 at ${path}.` });
-    return yamlScalarText(value);
+    return style === "flow" && value.startsWith(":") ? quoteYamlScalar(value) : yamlScalarText(value);
   }
   throw new LandofileEmitError({
     message: `Cannot emit value of type ${typeof value} at ${path} in a Landofile.`,
@@ -88,6 +92,18 @@ const emitScalar = (value: unknown, path: string): string => {
 };
 
 const childPath = (path: string, key: string): string => (path === "" ? key : `${path}.${key}`);
+
+const compactListLine = (items: readonly unknown[], prefix: string, path: string): string | undefined => {
+  let line = `${prefix} [`;
+  for (const [index, item] of items.entries()) {
+    // Config set can create a field beneath a null block item, but not beneath a null flow item.
+    if (typeof item !== "number" && typeof item !== "boolean" && typeof item !== "string") return undefined;
+    if (typeof item === "string" && /\p{White_Space}/u.test(item)) return undefined;
+    line += `${index === 0 ? "" : ", "}${emitScalar(item, `${path}[${index}]`, "flow")}`;
+    if (line.length >= COMPACT_LIST_WIDTH) return undefined;
+  }
+  return `${line}]`;
+};
 
 const withOptionChoices = (line: string, type: RecipeOptionType, path: string): string => {
   const option = type.kind === "optional" ? type.inner : type;
@@ -251,6 +267,7 @@ const emitMember = (
     readonly lines: string[];
     readonly state: EmitState;
     readonly option?: RecipeOptionType | undefined;
+    readonly tagged?: true;
   },
 ): void => {
   const { prefix, indent, path, lines, state } = context;
@@ -265,12 +282,17 @@ const emitMember = (
     if (isLandofileOverride(value)) {
       if (isMergeDirective(value.value))
         throw new LandofileEmitError({ message: `Nested merge directive at ${path}.` });
-      emitMember(value.value, { ...context, prefix: `${prefix} !override` });
+      emitMember(value.value, { ...context, prefix: `${prefix} !override`, tagged: true });
     } else lines.push(`${prefix} !reset`);
     state.seen.delete(value);
   } else if (Array.isArray(value)) {
-    lines.push(value.length === 0 ? `${prefix} []` : prefix);
-    if (value.length > 0) emitArrayItems(value, indent, lines, path, state);
+    if (value.length === 0) {
+      lines.push(`${prefix} []`);
+      return;
+    }
+    const compact = state.compactLists && !context.tagged ? compactListLine(value, prefix, path) : undefined;
+    lines.push(compact ?? prefix);
+    if (compact === undefined) emitArrayItems(value, indent, lines, path, state);
   } else if (isPlainObject(value)) {
     if (Object.keys(value).length === 0) {
       assertEmptyMapIsEmittable(value, path, state);
@@ -310,7 +332,7 @@ const emitArrayItems = (
 
 /**
  * Serialize a canonical Landofile object (or a `Partial<LandofileShape>`
- * fragment) to the block-style YAML subset that `parseLandofile` round-trips.
+ * fragment) to the YAML subset that `parseLandofile` round-trips.
  *
  * The input is native YAML authoring data: ordinary encoded field values with
  * branded merge directives. Decode transport wire envelopes to that native
@@ -340,6 +362,7 @@ export const emitLandofileYaml = (value: Record<string, unknown>, options?: Emit
   const sortKeys = options?.sortKeys ?? false;
   const state: EmitState = {
     sortKeys,
+    compactLists: options?.compactLists ?? false,
     recipeOptionTypes: options?.recipeOptionTypes,
     ordered: sortKeys ? orderedMaps(value) : new Set(),
     seen: new WeakSet(),

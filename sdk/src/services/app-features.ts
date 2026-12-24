@@ -10,6 +10,8 @@ import type { Effect, Schema } from "effect";
 
 import type { AppFeatureError } from "../errors/index.ts";
 import type {
+  AppFeatureActivation,
+  AppFeatureSelectors,
   CommandSpec,
   DatabaseConnection,
   EndpointDeclaration,
@@ -26,28 +28,7 @@ import type {
   ServiceMountIntent,
 } from "./features.ts";
 
-/**
- * Gates declarations and application against resolved service identities and
- * their complete declared feature sets. Application cannot change these facts.
- * A feature whose `activatedBy` does not match is a true no-op.
- */
-export interface AppFeatureActivation {
-  readonly services?: { readonly type?: string; readonly hasFeature?: string };
-}
-
-/**
- * Chooses resolved service drafts by immutable resolved facts shared by
- * declarations and application, never raw user config or the finalized
- * `AppPlan`. Used for both `selectors` (the services a feature may read) and
- * `mutates` (the subset of those it may write).
- */
-export interface AppFeatureSelectors {
-  readonly types?: ReadonlyArray<string>;
-  readonly framework?: ReadonlyArray<string>;
-  readonly hasFeature?: ReadonlyArray<string>;
-  readonly names?: ReadonlyArray<string>;
-  readonly fromConfig?: string;
-}
+export type { AppFeatureActivation, AppFeatureSelectors } from "../schema/app-feature-selection.ts";
 
 /**
  * Read-only identity of a single selected service draft. Carries the

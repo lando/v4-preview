@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { rm } from "node:fs/promises";
 import { withAppDiscovery } from "@lando/landofile/operation-discovery";
+import { makeMcpAllowPolicy } from "@lando/mcp/catalog";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { Effect, Layer, Result } from "effect";
 import { makeMcpAppGenerations } from "../../src/cli/commands/meta/mcp-app-generations";
@@ -30,7 +31,11 @@ test("generation projection and retry retain captured environment redaction", as
       Effect.scoped(
         Effect.gen(function* () {
           const host = yield* Layer.build(runtime.host);
-          const apps = yield* makeMcpAppGenerations({ runtime, host });
+          const apps = yield* makeMcpAppGenerations({
+            runtime,
+            host,
+            policy: makeMcpAllowPolicy({ defaults: [], allow: [`fixture:${secret}`] }),
+          });
           env.SESSION_API_TOKEN = "changed-after-construction";
           const first = yield* withAppDiscovery(app.root, apps.acquire(app.root));
           const repeated = yield* withAppDiscovery(app.root, apps.acquire(app.root));

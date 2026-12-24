@@ -87,6 +87,15 @@ const planned = {
   approval: { requirement: "exempt", trustReasons: [], items: [] },
 } as const;
 
+const secretFile = {
+  path: ".env.local",
+  action: "render",
+  mode: "0600",
+  replaced: false,
+  existed: false,
+  secret: true,
+} as const;
+
 const digest = `v1:${"c".repeat(64)}`;
 const plannedConsent = {
   ...planned,
@@ -154,6 +163,7 @@ describe("create result contract", () => {
     ],
     ["planned trust", plannedTrust],
     ["created", created],
+    ["created with a secret file", { ...created, files: [...plan.files, secretFile] }],
     ["created with --approve", { ...created, consent: "approved" }],
     [
       "add-mode planned with subfolder, existing merge, and omitted lando.app",
@@ -233,6 +243,9 @@ describe("create result contract", () => {
       { ...created, files: [{ ...plan.files[0], added: ["Welcome"] }] },
     ],
     ["a created result that started the app", { ...created, started: true }],
+    ["a secret file with a digest", { ...created, files: [{ ...secretFile, digest: "a".repeat(64) }] }],
+    ["a secret file with a size", { ...created, files: [{ ...secretFile, byteLength: 12 }] }],
+    ["an ordinary file without a digest", { ...created, files: [{ ...secretFile, secret: undefined }] }],
     ["local provenance with a commit", { ...planned, source: { kind: "local", commit: remote.commit } }],
     ["remote provenance without a commit", { ...planned, source: { kind: "git", url: remote.url } }],
     ["a merged file in a described inventory", { ...described, files: [{ path: "a", action: "merge" }] }],

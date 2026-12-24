@@ -92,7 +92,7 @@ test("turning a recipe option off in a later file changes only that option", () 
     expect(local?.content).not.toContain("services:");
     expect(
       result.diagnostics.filter(({ kind }) => kind === "needs-review").map(({ keyPath }) => keyPath),
-    ).toEqual([["recipe"], ["recipe"]]);
+    ).toEqual([["recipe"]]);
   }));
 
 test("comments each converted layer's options for its own recipe", () =>

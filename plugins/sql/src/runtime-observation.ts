@@ -116,6 +116,7 @@ export const observeDatabaseVersion = (input: {
       service: input.service,
       command: query,
       env: input.env,
+      deadline: "30 seconds",
     });
     yield* verifyRuntimeState(input.deps, input.service, input.runtime, true);
     const version = parseObservedVersion(input.family, result.stdout);

@@ -28,6 +28,24 @@ export const toolingInputError = (
     remediation: `Check the declared inputs for lando ${subject.name}.`,
   });
 
+/**
+ * Takes Lando's own `yes` off the named flags of a destructive target, which cannot declare one.
+ * Any other target keeps its flags: a `yes` there is the task's input, or unknown.
+ */
+export const takeNamedConsent = (
+  target: ToolingInputSubject & { readonly destructive: boolean },
+  flags: Readonly<Record<string, unknown>>,
+): Result.Result<
+  { readonly yes: boolean; readonly flags: Readonly<Record<string, unknown>> },
+  ToolingInputError
+> => {
+  if (!target.destructive || !Object.hasOwn(flags, "yes")) return Result.succeed({ yes: false, flags });
+  const { yes, ...declared } = flags;
+  return typeof yes === "boolean"
+    ? Result.succeed({ yes, flags: declared })
+    : Result.fail(toolingInputError(target, "Flag yes needs true or false.", "yes"));
+};
+
 export const validateToolingInputRevision = (
   subject: ToolingInputSubject,
   declaration: ToolingInputDeclaration,

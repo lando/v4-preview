@@ -1,6 +1,7 @@
 import type { StartAppOptions } from "@lando/sdk/app";
 import { type BuildOptions, StateStore } from "@lando/sdk/services";
 import { Effect } from "effect";
+import { StartAfterStop } from "../lifecycle/interrupted-restores.ts";
 import { prepareServiceCertificates } from "../lifecycle/service-certificates.ts";
 import { withLaunchVolumeCoordination } from "../lifecycle/volume-coordination.ts";
 import { prepareProvider } from "../providers/prepared.ts";
@@ -36,7 +37,10 @@ export const haltAndRelaunchApp = Effect.fn("AppOperation.haltAndRelaunch")(func
 
   const certificates =
     admitted.dataUpgrades.length === 0 ? undefined : (yield* prepareServiceCertificates(plan)).certificates;
-  yield* haltAppRuntime(target, admitted.prepareUpgrade.pipe(Effect.andThen(markStartMutation(plan))));
+  const { result: halted } = yield* haltAppRuntime(
+    target,
+    admitted.prepareUpgrade.pipe(Effect.andThen(markStartMutation(plan))),
+  );
   yield* managed?.onStopped ?? Effect.void;
 
   const provider = yield* prepareProvider(admitted.provider);
@@ -53,7 +57,9 @@ export const haltAndRelaunchApp = Effect.fn("AppOperation.haltAndRelaunch")(func
         ...(preparedTargets === undefined ? {} : { preparedTargets }),
       });
     }),
-  });
+  }).pipe(
+    Effect.provideService(StartAfterStop, halted.servicesStopped.length > 0 ? "lando start" : undefined),
+  );
   return {
     ...result,
     servicesRemoved: mergeRemovedServices(admitted.removedByResume, result.servicesRemoved),

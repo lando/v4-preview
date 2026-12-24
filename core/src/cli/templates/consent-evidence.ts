@@ -43,7 +43,7 @@ export interface RemotePlannedRun {
   readonly children: ReadonlyMap<string, unknown>;
 }
 
-const unadmitted = () =>
+export const unadmitted = () =>
   new TemplatePolicyError({
     message: "The Git template plan includes actions that its files-only admission does not allow.",
     remediation: "Use a Git template whose manifest declares only questions and one files step.",
@@ -86,6 +86,7 @@ export const remoteConsentScope = (
         output.landoOrigin !== undefined ||
         output.mode !== undefined ||
         output.replaced !== undefined ||
+        output.secret !== undefined ||
         output.action === "merge",
     ) ||
     !Bun.deepEquals(

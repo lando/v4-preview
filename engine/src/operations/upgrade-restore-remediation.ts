@@ -2,6 +2,7 @@ import { dataVersionRemediation } from "@lando/container-runtime/data-version-di
 import { ServiceDataVersionError } from "@lando/sdk/errors";
 import {
   type AppPlanBase,
+  type ServiceDataVersion,
   type ServiceDataVersionFinding,
   type ServiceName,
   type ServicePlan,
@@ -13,9 +14,27 @@ import {
 } from "@lando/sdk/schema";
 import { DataMover } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 
 export const restoreCommand = (id: SnapshotId, service: ServiceName) =>
   `lando db:restore ${id} --service ${service}`;
+
+export const warnDatabaseVersionUnverified = Effect.fnUntraced(function* (
+  service: ServiceName,
+  reason: string,
+  warned?: Set<ServiceName>,
+) {
+  if (warned?.has(service)) return;
+  warned?.add(service);
+  yield* publishCommandWarnings([
+    {
+      code: "LANDO_DATABASE_VERSION_UNVERIFIED",
+      message: `The database version for ${service} could not be verified: ${reason}.`,
+      remediation: `Check that the existing data matches the version selected in \`services.${service}.type\`.`,
+      context: { service: String(service), reason },
+    },
+  ]);
+});
 
 const upgradeRestoreRemediation = Effect.fnUntraced(function* (input: {
   readonly plan: AppPlanBase;
@@ -25,10 +44,10 @@ const upgradeRestoreRemediation = Effect.fnUntraced(function* (input: {
   readonly depth: 1 | 2;
   readonly series: string;
   readonly family: string | undefined;
-  readonly generation: string;
+  readonly generation: string | undefined;
 }) {
   const mover = yield* Effect.serviceOption(DataMover);
-  if (Option.isNone(mover) || input.family === undefined) return undefined;
+  if (Option.isNone(mover) || input.family === undefined || input.generation === undefined) return undefined;
   const owner = planAppIdentity(input.plan);
   const snapshots = yield* mover.value
     .listSnapshots({
@@ -52,42 +71,52 @@ const upgradeRestoreRemediation = Effect.fnUntraced(function* (input: {
     : `To roll back, run \`${restoreCommand(match.id, input.service)}\`, then \`lando start\`.`;
 });
 
+const containerUnchangedText = (state: "running" | "stopped" | "absent"): string => {
+  switch (state) {
+    case "running":
+      return "the previous container is still running unchanged";
+    case "stopped":
+      return "the previous container was not replaced";
+    case "absent":
+      return "no container was created or replaced";
+    default:
+      return state satisfies never;
+  }
+};
+
 export const refuseDataVersion = Effect.fnUntraced(function* (input: {
   readonly desired: AppPlanBase;
-  readonly appliedPlan: AppPlanBase;
-  readonly service: ServicePlan;
+  readonly appliedPlan?: AppPlanBase | undefined;
+  readonly service: ServicePlan & { readonly dataVersion: ServiceDataVersion };
   readonly mount: VolumeMountPlan;
-  readonly label: string;
-  readonly depth: 1 | 2;
   readonly providerId: string;
   readonly finding: ServiceDataVersionFinding & { readonly imageVersion: string };
-  readonly generation: string;
-  readonly stopped?: boolean;
+  readonly generation: string | undefined;
+  readonly containerState: "running" | "stopped" | "absent";
 }) {
-  const { desired, appliedPlan, service, mount, label, depth, providerId, finding, generation } = input;
+  const { desired, appliedPlan, service, mount, providerId, finding, generation } = input;
+  const { label, series } = service.dataVersion;
   const { dataVersion: from, imageVersion: to } = finding;
-  const applied = appliedPlan.services[service.name];
+  const lookupPlan = appliedPlan ?? desired;
+  const applied = appliedPlan?.services[service.name];
   const data =
     finding.evidence === "running-image"
       ? `data last opened by ${label} ${from}`
       : `data with recorded ${label} version ${from}`;
   const restore =
-    finding.direction === "downgrade"
+    finding.direction === "downgrade" && series !== undefined
       ? yield* upgradeRestoreRemediation({
-          plan: appliedPlan,
+          plan: lookupPlan,
           service: service.name,
           store: mount.store,
           label,
-          depth,
+          depth: series.depth,
           series: to,
           family: service.connection?.family,
           generation,
         })
       : undefined;
-  const unchanged =
-    input.stopped === true
-      ? "the previous container was not replaced"
-      : "the previous container is still running unchanged";
+  const unchanged = containerUnchangedText(input.containerState);
   return yield* new ServiceDataVersionError({
     app: desired.name,
     service: service.name,

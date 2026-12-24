@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import {
   CapabilityError,
+  CommandConfirmationError,
   ConfigExpressionError,
   GlobalAppError,
   GlobalAutoStartError,
@@ -834,5 +835,62 @@ describe("formatBugReport: dispatches on renderer mode", () => {
     expect(plain.includes("\n")).toBe(true);
     expect(lando).toBe(plain);
     expect(plain.includes(String.fromCharCode(27))).toBe(false);
+  });
+});
+
+describe("a refused confirmation in human output", () => {
+  const refused = (
+    reason: "declined" | "non-interactive",
+    steps: ReadonlyArray<string>,
+    rendererMode: "plain" | "lando" | "json" = "plain",
+  ) =>
+    formatBugReport({
+      error: new CommandConfirmationError({
+        commandId: "db:reset",
+        flag: "yes",
+        reason,
+        message: "This command requires confirmation.",
+        remediation: "Pass --yes.",
+        steps,
+      }),
+      context: ctx({ commandId: "db:reset" }),
+      rendererMode,
+      additionalErrors: [],
+    });
+
+  test.each(["plain", "lando"] as const)(
+    "%s output lists what would have happened between the message and the fix",
+    (mode) => {
+      const report = refused("non-interactive", ["Snapshot database", "Reset\ndatabase\u001b[2J"], mode);
+      expect(report.split("\n").slice(0, 5)).toEqual([
+        "This command requires confirmation.",
+        "This would:",
+        "  - Snapshot database",
+        "  - Reset database\\u001b[2J",
+        "  ↳ Pass --yes.",
+      ]);
+      expect(report).not.toContain("steps:");
+    },
+  );
+
+  test("a person who declined just read the steps, so they are not repeated", () => {
+    const report = refused("declined", ["Reset database"]);
+    expect(report).not.toContain("This would:");
+    expect(report).not.toContain("Reset database");
+  });
+
+  test("the list stays short however many steps the command names", () => {
+    const report = refused(
+      "non-interactive",
+      Array.from({ length: 50 }, () => "x".repeat(5_000)),
+    );
+    expect(report).toContain("  - and 30 more\n");
+    expect(report.length).toBeLessThan(8_000);
+  });
+
+  test("the json renderer keeps its steps field", () => {
+    expect(JSON.parse(refused("non-interactive", ["Reset database"], "json"))).toMatchObject({
+      steps: "Reset database",
+    });
   });
 });

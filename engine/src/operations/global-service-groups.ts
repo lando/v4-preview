@@ -141,6 +141,10 @@ export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(
                 provider: apply.provider,
                 plan: runtimePlan,
                 credentialPlan: plan,
+                alsoHandled: [
+                  ...apply.services.map(({ name }) => name),
+                  ...(apply.removals ?? []).map(({ observation }) => observation.service),
+                ],
                 previousPlan: apply.previousPlan,
                 ...(apply.volumeBaseline === undefined ? {} : { volumeBaseline: apply.volumeBaseline }),
                 certificates,

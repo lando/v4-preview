@@ -59,6 +59,7 @@ const STORE_WIRE_FIXTURES: Readonly<Record<string, unknown>> = {
   },
   "app-data-identity": {
     name: "demo",
+    appRoot: "/tmp/app",
   },
   "credential-convergence-failures": {
     services: ["database"],
@@ -108,6 +109,18 @@ const STORE_WIRE_FIXTURES: Readonly<Record<string, unknown>> = {
     appDrains: [],
   },
   "volume-initialization": null,
+  "volume-publication": {
+    state: "publishing",
+    coordinationKey: '["endpoint:unix:///run/podman.sock","lando-demo--database--data"]',
+    nativeName: "lando-demo--database--data",
+    generation: "gen-1",
+    ownerRoot: "/tmp/app",
+    providerId: "lando",
+    transactionId: UUID,
+    operation: "restore-archive",
+    snapshotId: "snap-1",
+    startedAt: ISO_TIMESTAMP,
+  },
   "windows-sync-helper-receipt": {
     specDigest: SHA256_HEX,
     volumeNonce: "nonce-1",
@@ -130,6 +143,14 @@ const STORE_WIRE_FIXTURES: Readonly<Record<string, unknown>> = {
     digest: SHA256_HEX,
     sizeBytes: 1024,
     createdAt: ISO_TIMESTAMP,
+    metadata: {
+      capture: "offline-volume",
+      service: "database",
+      volumeInstanceId: "vol-1",
+      family: "mysql",
+      dataVersion: { label: "MySQL", series: "8.0", source: "record" },
+      recoveryReason: "upgrade",
+    },
   },
   "global-policy": {
     revision: 1,

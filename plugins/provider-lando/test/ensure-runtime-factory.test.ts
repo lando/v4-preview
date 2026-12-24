@@ -28,7 +28,7 @@ import {
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Duration, Effect, Stream } from "effect";
-import { LEGACY_NATIVE_INIT_BRIDGE_VERSION, catatonitFixture } from "./fixtures/catatonit.ts";
+import { catatonitFixture, installCatatonitFixture } from "./fixtures/catatonit.ts";
 import { decodeNetworkCreate } from "./network-fixture.ts";
 import { makeRuntimeProvider } from "./provider-fixture.ts";
 import { runScoped, runScopedExit } from "./scope-helpers.ts";
@@ -227,16 +227,17 @@ const withRuntimeProvider = async <A>(
       preexistingContainer,
     );
     const init = catatonitFixture();
-    await installLinuxRuntimeFixture(join(tempDir, "bin"), LEGACY_NATIVE_INIT_BRIDGE_VERSION);
+    await installLinuxRuntimeFixture(join(tempDir, "bin"));
+    await installCatatonitFixture(join(tempDir, "bin"), init);
     const provider = await Effect.runPromise(
       makeRuntimeProvider({
         sanitizeAppliedPlan: stripHostProxyRunLando,
         platform: "linux",
         arch: "x64",
         _catatonitPackage: init.pkg,
-        artifactDownload: (request) => {
+        artifactDownload: () => {
           events.push("artifact.download");
-          return init.download(request);
+          return Effect.die("native init helper ships in the bundle and is never downloaded");
         },
         podmanApi: api,
         ...supervisedExecFixtureOptions(api),
@@ -284,6 +285,8 @@ describe("provider-lando ensureRuntime factory wiring", () => {
       expect(await readdir(tempDir)).toEqual(["bin"]);
       expect((await readdir(join(tempDir, "bin"))).toSorted()).toEqual([
         ".runtime-installed-version",
+        "catatonit",
+        "licenses",
         "podman",
       ]);
     });
@@ -304,7 +307,7 @@ describe("provider-lando ensureRuntime factory wiring", () => {
       );
     });
 
-    expect(events.filter((event) => event === "artifact.download")).toHaveLength(2);
+    expect(events.filter((event) => event === "artifact.download")).toHaveLength(0);
     expect(events.filter((event) => event === "service.launch")).toHaveLength(1);
     expect(events.indexOf("service.launch")).toBeLessThan(
       events.findIndex((event) => event.startsWith("api.request")),
@@ -350,6 +353,8 @@ describe("provider-lando ensureRuntime factory wiring", () => {
         expect(await readdir(tempDir)).toEqual(["bin"]);
         expect((await readdir(join(tempDir, "bin"))).toSorted()).toEqual([
           ".runtime-installed-version",
+          "catatonit",
+          "licenses",
           "podman",
         ]);
       },
@@ -381,7 +386,7 @@ describe("provider-lando ensureRuntime factory wiring", () => {
       2,
     );
 
-    expect(events.filter((event) => event === "artifact.download")).toHaveLength(2);
+    expect(events.filter((event) => event === "artifact.download")).toHaveLength(0);
     expect(events.filter((event) => event === "service.launch")).toHaveLength(1);
     const launchIndex = events.indexOf("service.launch");
     expect(

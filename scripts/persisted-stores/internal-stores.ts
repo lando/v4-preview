@@ -28,7 +28,11 @@ import {
   PendingStart,
   pendingStartTransitions,
 } from "../../engine/src/operations/accelerated-start-record.ts";
-import { AppDataIdentityRecord, appDataIdentityTransitions } from "../../engine/src/planner/data-identity.ts";
+import {
+  APP_DATA_IDENTITY_VERSION,
+  AppDataIdentityRecord,
+  appDataIdentityTransitions,
+} from "../../engine/src/planner/data-identity.ts";
 import {
   HOST_APPROVAL_VERSION,
   HostApprovals,
@@ -90,6 +94,11 @@ import {
   transitions as volumeInitializationTransitions,
   rootTransitions as volumeRootInitializationTransitions,
 } from "../../state-store/src/volume-initialization.ts";
+import {
+  VOLUME_PUBLICATION_VERSION,
+  VolumePublicationRecord,
+  transitions as volumePublicationTransitions,
+} from "../../state-store/src/volume-publication.ts";
 
 /** A `defineTransitions` table: every state an edge leaves, enters, or settles in. */
 interface TransitionTable {
@@ -187,7 +196,7 @@ export const INTERNAL_PERSISTED_STORES = [
   {
     id: "app-data-identity",
     schema: AppDataIdentityRecord,
-    version: 1,
+    version: APP_DATA_IDENTITY_VERSION,
     source: { file: "engine/src/planner/data-identity.ts", schema: "AppDataIdentityRecord" },
     lifecycle: { presence: appDataIdentityTransitions },
   },
@@ -294,6 +303,16 @@ export const INTERNAL_PERSISTED_STORES = [
         root: volumeRootInitializationTransitions,
       },
     },
+  },
+  {
+    id: "volume-publication",
+    schema: Schema.NullOr(VolumePublicationRecord),
+    version: VOLUME_PUBLICATION_VERSION,
+    source: {
+      file: "state-store/src/volume-publication.ts",
+      schema: "Schema.NullOr(VolumePublicationRecord)",
+    },
+    lifecycle: volumePublicationTransitions,
   },
   {
     id: "windows-sync-helper-receipt",

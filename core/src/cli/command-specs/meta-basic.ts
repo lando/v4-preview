@@ -78,13 +78,14 @@ import {
   renderShellenv,
   shellenvDataRoot,
 } from "../commands/shellenv";
-import { renderSnapshotGcReport } from "../commands/snapshots-gc";
+import { renderSnapshotGcReport, snapshotPruneQuestion } from "../commands/snapshots-gc";
 import { renderSourceGcReport } from "../commands/sources-gc";
 import { renderUninstallResult } from "../commands/uninstall";
 import { makePluginUpdateRunner } from "../commands/update-plugins";
 import { type VersionResult, VersionResultSchema, version } from "../commands/version";
 import { execProcess } from "../process-lifecycle";
 import { type RenderContext, renderUiResult } from "../renderer-boundary";
+import { confirmCommand } from "../require-confirmation";
 import { extractSpecParsedArgv } from "../spec/command-boundary";
 import { EmptyResultSchema, type LandoCommandSpec, notImplementedErrorForMeta } from "../spec/command-spec";
 import { booleanFlag, specFlagsOf, stringArrayFlag, stringFlag } from "../spec/input-coercion";
@@ -189,7 +190,16 @@ export const failOnFailedProvider = (report: SnapshotGcReport) => {
 export const metaSnapshotsGcSpec: LandoCommandSpec<SnapshotGcReport> = {
   ...builtInMeta("meta:snapshots:gc"),
   resultSchema: SnapshotGcReportResultSchema,
-  run: (input) => snapshotGc(snapshotGcOptionsFromInput(input)).pipe(Effect.flatMap(failOnFailedProvider)),
+  run: (input) =>
+    snapshotGc({
+      ...snapshotGcOptionsFromInput(input),
+      ...(booleanFlag(specFlagsOf(input), "yes")
+        ? {}
+        : {
+            confirmPrune: (report) =>
+              confirmCommand(input, { commandId: "meta:snapshots:gc", ...snapshotPruneQuestion(report) }),
+          }),
+    }).pipe(Effect.flatMap(failOnFailedProvider)),
   render: (result, _input, ctx) => renderSnapshotGcReport(result, ctx),
 };
 

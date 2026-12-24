@@ -412,7 +412,7 @@ jobs:
       - name: Teardown managed Lando runtime
         if: ${{ always() && matrix.cell == 'lando-podman6-linux' }}
         run: |
-          dist/lando poweroff || true
+          dist/lando poweroff --yes || true
           LANDO_PODMAN="$LANDO_USER_DATA_ROOT/runtime/bin/podman"
           LANDO_PODMAN_ARGS=(--root "$LANDO_USER_DATA_ROOT/runtime/storage" --runroot "$LANDO_USER_DATA_ROOT/runtime/run" --config "$LANDO_USER_DATA_ROOT/runtime/config")
           if test -x "$LANDO_PODMAN"; then

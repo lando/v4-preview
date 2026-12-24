@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { StateStoreError } from "@lando/sdk/errors";
+import { ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
 import { ServiceName } from "@lando/sdk/schema";
 import type { StateStoreShape, VolumeArchiveImportSpec } from "@lando/sdk/services";
 import type { TestRuntimeProvider } from "@lando/sdk/test";
@@ -229,3 +229,105 @@ test("native restore refuses a target replaced after the snapshot was admitted",
     expect(applied).toBe(false);
   });
 });
+
+test.each(["copy", "native"] as const)(
+  "a caller beforeCommit failure after extraction blocks %s publication and surfaces unchanged",
+  (mode) =>
+    withCatalog(async (f) => {
+      const handle = await runScoped(
+        f.mover().snapshot(store, {
+          ...(mode === "native" ? { volumeSnapshot: "native" as const } : {}),
+        }),
+      );
+      let extracted = false;
+      let published = false;
+      const callerError = new ProviderUnavailableError({
+        providerId: "test",
+        operation: "volumeHolders",
+        message: "foreign holder appeared during extraction",
+        remediation: "Stop the holder and retry.",
+      });
+      const provider = f.provider({
+        importVolume: (spec) =>
+          Effect.gen(function* () {
+            yield* Stream.runDrain(spec.archive);
+            extracted = true;
+            yield* spec.beforeCommit;
+            published = true;
+          }),
+        restoreVolume: <E = never>(
+          _spec: Parameters<typeof TestRuntimeProvider.restoreVolume>[0],
+          options?: { readonly beforeCommit?: Effect.Effect<void, E> },
+        ) =>
+          Effect.gen(function* () {
+            extracted = true;
+            if (options?.beforeCommit !== undefined) yield* options.beforeCommit;
+            published = true;
+          }),
+      });
+
+      const result = await runScoped(
+        f
+          .mover(provider)
+          .restore(handle, store, {
+            beforeCommit: Effect.suspend(() => {
+              expect(extracted).toBe(true);
+              return Effect.fail(callerError);
+            }),
+          })
+          .pipe(Effect.result),
+      );
+
+      expect(result._tag).toBe("Failure");
+      if (result._tag === "Failure") expect(result.failure).toBe(callerError);
+      expect(extracted).toBe(true);
+      expect(published).toBe(false);
+    }),
+);
+
+test.each(["copy", "native"] as const)(
+  "a caller beforeCommit StateStoreError in %s restore surfaces unchanged instead of volume-lock DataTransferError",
+  (mode) =>
+    withCatalog(async (f) => {
+      const handle = await runScoped(
+        f.mover().snapshot(store, {
+          ...(mode === "native" ? { volumeSnapshot: "native" as const } : {}),
+        }),
+      );
+      let published = false;
+      const callerError = new StateStoreError({
+        reason: "lock",
+        operation: "verify-holders",
+        remediation: "Retry.",
+      });
+      const provider = f.provider({
+        importVolume: (spec) =>
+          Effect.gen(function* () {
+            yield* Stream.runDrain(spec.archive);
+            yield* spec.beforeCommit;
+            published = true;
+          }),
+        restoreVolume: <E = never>(
+          _spec: Parameters<typeof TestRuntimeProvider.restoreVolume>[0],
+          options?: { readonly beforeCommit?: Effect.Effect<void, E> },
+        ) =>
+          Effect.gen(function* () {
+            if (options?.beforeCommit !== undefined) yield* options.beforeCommit;
+            published = true;
+          }),
+      });
+
+      const result = await runScoped(
+        f
+          .mover(provider)
+          .restore(handle, store, {
+            beforeCommit: Effect.fail(callerError),
+          })
+          .pipe(Effect.result),
+      );
+
+      expect(result._tag).toBe("Failure");
+      if (result._tag === "Failure") expect(result.failure).toBe(callerError);
+      expect(published).toBe(false);
+    }),
+);

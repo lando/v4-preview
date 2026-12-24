@@ -85,7 +85,7 @@ import {
   removeAppliedPlan,
 } from "./applied-state.ts";
 import { declaredProviderLandoCapabilities } from "./capabilities.ts";
-import type { CatatonitPackage } from "./catatonit-provision.ts";
+import type { CatatonitPackage } from "./catatonit-pins.ts";
 import { type DelegatedScopeHost, systemDelegatedScopeHost } from "./delegated-scope.ts";
 import { managedConmonPath, reapLingeringExecConmons } from "./exec-conmon.ts";
 import { makeProviderHostMaintainer } from "./host-maintainer.ts";
@@ -561,7 +561,6 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
       : { runtimeGenerationStore: options.runtimeGenerationStore }),
     ...(options.readinessPolicy === undefined ? {} : { readinessPolicy: options.readinessPolicy }),
     ...(options.artifactDownload === undefined ? {} : { artifactDownload: options.artifactDownload }),
-    missingArtifactDownload,
     ...(options.nftCacheDir === undefined ? {} : { nftCacheDir: options.nftCacheDir }),
     ...(options._catatonitPackage === undefined ? {} : { _catatonitPackage: options._catatonitPackage }),
   };
@@ -800,6 +799,7 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
         : { runtimeBundleDownloader: options.runtimeBundleDownloader }),
       ...(options.artifactDownload === undefined ? {} : { artifactDownload: options.artifactDownload }),
       missingArtifactDownload,
+      ...(options._catatonitPackage === undefined ? {} : { _catatonitPackage: options._catatonitPackage }),
       ...(options.smokeRetryPolicy === undefined ? {} : { smokeRetryPolicy: options.smokeRetryPolicy }),
       ...(options.eventService === undefined ? {} : { eventService: options.eventService }),
       withLaunchLock: managedEnsure.withLaunchLock,

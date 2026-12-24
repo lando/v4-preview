@@ -24,9 +24,7 @@ services:
       artifact:
         - "apt-get update && apt-get install -y --no-install-recommends build-essential git libpq-dev libyaml-dev"
         - "gem install rails --no-document"
-    depends_on:
-      - cache
-      - database
+    depends_on: [cache, database]
     environment:
       PGHOST: database
       PGPASSWORD: "{{ services.database.creds.password }}"
@@ -46,21 +44,17 @@ services:
     restart: unless-stopped
 tooling:
   bundle:
-    cmds:
-      - bundle
+    cmds: [bundle]
     description: "Run Bundler inside the web service."
     service: web
     wrapper: true
   rails:
-    cmds:
-      - rails
+    cmds: [rails]
     description: "Run the Rails CLI inside the web service."
     service: web
     wrapper: true
   rake:
-    cmd:
-      - :ruby-local
-      - rake
+    cmd: [":ruby-local", rake]
     description: "Run Rake inside the web service."
     service: web
     wrapper: true

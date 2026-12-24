@@ -27,13 +27,13 @@ export const outputAdmission =
     readonly verifyOutput: typeof checkOutput;
     readonly existingFiles: ExistingFileReader;
   }) =>
-  (path: string) =>
+  (path: string, secret = false) =>
     options.verifyOutput(options.root, path, options.mode).pipe(
       Effect.as<OccupiedFile | undefined>(undefined),
       Effect.catchTag("TemplateConflictError", (occupied) =>
         options.mode === "new"
           ? Effect.fail(occupied)
-          : options.existingFiles(path).pipe(
+          : options.existingFiles(path, { secret }).pipe(
               mapFailures(() => occupied),
               Effect.flatMap((existing) =>
                 existing === undefined
@@ -55,11 +55,22 @@ const missingExecuteMode = (declared: number | undefined, current: number): numb
     ? current | ((declared ?? 0) & 0o111)
     : undefined;
 
+const octal = (mode: number) => mode.toString(8).padStart(4, "0");
+
+/** Say when a secret file already in place is less private, or less executable, than the template asks. */
+const secretModeMessages = (path: string, current: number, declared = 0o600): readonly string[] =>
+  process.platform !== "win32" &&
+  ((current & 0o077) !== 0 || missingExecuteMode(declared, current) !== undefined)
+    ? [
+        `${path} has mode ${octal(current)}, not the template's ${octal(declared)}. Lando leaves an existing secret file as it is, so change the mode yourself unless you set it on purpose.`,
+      ]
+    : [];
+
 /**
  * Split the finished plan into files to write and paths already in place. Refuse any other existing file.
  * An identical file that lost its execute permission is written again to restore it.
  */
-export const settleOutputs = Effect.fnUntraced(function* (outputs: Iterable<Output>) {
+export const settleOutputs = Effect.fnUntraced(function* (outputs: Iterable<Output>, preview = false) {
   const pending: Output[] = [];
   const applied: string[] = [];
   const messages: string[] = [];
@@ -69,7 +80,17 @@ export const settleOutputs = Effect.fnUntraced(function* (outputs: Iterable<Outp
       pending.push(output);
       continue;
     }
-    if (!isAlreadyApplied(output)) return yield* differentContent(output);
+    if (!(output.secret && preview) && !isAlreadyApplied(output)) return yield* differentContent(output);
+    // Rewriting a file records its digest, which a secret file never gets.
+    if (output.secret) {
+      applied.push(output.path);
+      if (preview)
+        messages.push(
+          `${output.path} already exists. A preview can't compare it with your answer. The real run leaves it alone if it matches, and stops if it doesn't.`,
+        );
+      messages.push(...secretModeMessages(output.path, occupied.mode, output.mode));
+      continue;
+    }
     const mode = missingExecuteMode(output.mode, occupied.mode);
     if (mode === undefined) {
       applied.push(output.path);

@@ -44,8 +44,6 @@ export interface LoadedPluginContribution extends DiscoveredPlugin {
   readonly packageRoot?: PluginPackageRoot;
   readonly implementation?: PluginImplementation;
   readonly implementationStable?: boolean;
-  /** Why this selected plugin's entry failed to import; only its own contributions fail. */
-  readonly loadFailure?: PluginLoadError;
 }
 
 export type CertificateAuthorityAcquisition =
