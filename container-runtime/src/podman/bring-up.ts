@@ -56,6 +56,7 @@ import type {
   ProviderError,
   ResolvedSecretFile,
   RuntimeProviderShape,
+  ServiceChange,
   ServiceChangePreview,
 } from "@lando/sdk/services";
 import {
@@ -77,6 +78,7 @@ import { serviceProcessIntent } from "../command-supervision.ts";
 import { prepareContainerHelperMounts, wantsServiceEnvironmentSnapshot } from "../container-helper-mount.ts";
 import { removeRuntimeContainer } from "../container-removal.ts";
 import { readOneContainerSecrets } from "../container-secrets.ts";
+import { changedCreateSettings } from "../create-fingerprint.ts";
 import type { ServiceRunCreate } from "../data-plane.ts";
 import { sharedNetworkLabels } from "../data-root-labels.ts";
 import { type AdoptionReceipt, dataRootRefusal, decideDataRootOwnership } from "../data-root-ownership.ts";
@@ -161,6 +163,8 @@ import {
   createAssignedHostPorts,
   isHostPortBindRejection,
   prepareCreatePublishEndpoints,
+  probeServicePublishBind,
+  publishTransport,
   shouldProbeServicePublishPort,
 } from "../service-publish-ports.ts";
 import {
@@ -679,6 +683,12 @@ const loweringStartFailure = (deps: BringUpDeps, service: ServicePlan, error: Se
   });
 
 /** What this apply decides from. Its plan has settled every fact, so no answer is undecided. */
+/** The ports a stopped container was created with; its network settings no longer list them. */
+const hostConfigOf = (body: unknown) =>
+  typeof body === "object" && body !== null && "HostConfig" in body
+    ? { HostConfig: body.HostConfig }
+    : undefined;
+
 const serviceChangeReads = (
   deps: BringUpDeps,
   plan: AppPlanBase,
@@ -696,6 +706,7 @@ const serviceChangeReads = (
       ),
     ),
   secretFilesChanged: (service, inspected) => secretFilesChanged(deps, service, inspected),
+  openStartFacts: () => Effect.succeed([]),
 });
 
 const ensureNetwork = (
@@ -1514,10 +1525,7 @@ const startService = Effect.fnUntraced(function* (
       ...(exclude === undefined ? {} : { exclude }),
     });
   let changed = false;
-  const inspectedBindings =
-    typeof inspected.body === "object" && inspected.body !== null && "HostConfig" in inspected.body
-      ? { HostConfig: inspected.body.HostConfig }
-      : undefined;
+  const inspectedBindings = hostConfigOf(inspected.body);
   let createEndpoints =
     before.exists && shouldProbeServicePublishPort(publishHost)
       ? copyInspectHostPorts(service.endpoints, inspectedBindings)
@@ -2113,17 +2121,57 @@ const readPlannedContainers = Effect.fnUntraced(function* (
 });
 
 /**
+ * Whether something else took a host port Lando chose for a container that is stopped. Its start would
+ * then fail to bind, and `bringUp` recovers by replacing the container.
+ */
+const assignedHostPortTaken = Effect.fnUntraced(function* (
+  { options }: BringUpDeps,
+  service: ServicePlan,
+  inspected: InspectedContainer,
+) {
+  const host = classifyServicePublishHost({
+    platform: options.platform ?? process.platform,
+    ...(options.daemonUrl === undefined ? {} : { daemonUrl: options.daemonUrl }),
+  });
+  // While the container runs, it holds its ports itself.
+  if (inspected.running || !shouldProbeServicePublishPort(host)) return false;
+  const probe = options.probeBind ?? probeServicePublishBind;
+  for (const [index, endpoint] of copyInspectHostPorts(
+    service.endpoints,
+    hostConfigOf(inspected.body),
+  ).entries()) {
+    const planned = service.endpoints[index];
+    if (planned?.kind !== "published" || planned.publication.hostPort !== undefined) continue;
+    if (endpoint.kind !== "published" || endpoint.publication.hostPort === undefined) continue;
+    const { bindAddress, hostPort } = endpoint.publication;
+    if (
+      (yield* probe(bindAddress ?? "127.0.0.1", hostPort, publishTransport(endpoint))).kind === "EADDRINUSE"
+    )
+      return true;
+  }
+  return false;
+});
+
+/**
  * What `bringUp` would do to each service's container, by the decision it makes itself. Private file
  * mounts are judged by content, so nothing is staged, and a read that fails leaves its fact open.
+ * `applied` and `sanitize` give the record of the last apply and a plan in the form it is recorded in.
  */
 export const previewBringUp = Effect.fn("RuntimeProvider.previewBringUp")(function* (
   logicalPlan: AppPlanBase,
-  options: Omit<BringUpOptions, "resolveSecretFiles">,
+  options: Omit<BringUpOptions, "resolveSecretFiles"> & {
+    readonly applied?: Effect.Effect<AppPlanBase | undefined, ProviderError>;
+    readonly sanitize?: ((plan: AppPlanBase) => AppPlanBase) | undefined;
+  },
   preview: Omit<PreviewApplyOptions, "reconcile">,
 ): Effect.fn.Return<Readonly<Record<string, ServiceChangePreview>>, ProviderError> {
   const { api } = options;
   if (api?.request === undefined) return yield* missingApi(options.ctx, "previewApply");
-  const plan = yield* prepareContainerHelperMounts(logicalPlan, options);
+  const { resolveContainerHelper, sanitize = (recorded) => recorded } = options;
+  const plan = yield* prepareContainerHelperMounts(logicalPlan, {
+    ...options,
+    resolveContainerHelper: resolveContainerHelper && ((target) => resolveContainerHelper(target, "locate")),
+  });
   const deps = bringUpDeps(api, options, plan);
   const { inspectPlanned } = yield* readPlannedContainers(deps, api, plan);
   const { afterStop = false, open = {}, resolveSecretFiles } = preview;
@@ -2172,12 +2220,36 @@ export const previewBringUp = Effect.fn("RuntimeProvider.previewBringUp")(functi
       },
       Effect.catch(() => Effect.succeed(undefined)),
     ),
+    openStartFacts: (service, inspected) =>
+      Effect.map(assignedHostPortTaken(deps, service, inspected), (taken) =>
+        taken ? (["host-port"] as const) : [],
+      ),
   });
+  const reconfigured = [...decided.values()].some(
+    ({ change }) => change.action === "replace" && change.reason === "config",
+  );
+  // The names only explain the answer, so an unreadable record costs nothing but them.
+  const applied = reconfigured
+    ? yield* (options.applied ?? Effect.succeed(undefined)).pipe(Effect.orElseSucceed(() => undefined))
+    : undefined;
+  const desired = applied === undefined ? undefined : sanitize(logicalPlan);
+  const changedSettings = (name: ServiceName, change: ServiceChange): ReadonlyArray<string> => {
+    const before = applied?.services[name];
+    const after = desired?.services[name];
+    return change.action === "replace" &&
+      change.reason === "config" &&
+      applied !== undefined &&
+      desired !== undefined &&
+      before !== undefined &&
+      after !== undefined
+      ? changedCreateSettings({ plan: applied, service: before }, { plan: desired, service: after })
+      : [];
+  };
   return Object.fromEntries(
-    [...decided].map(([name, { change, idle }]) => [
-      name,
-      { change, ...(idle === undefined ? {} : { idle }) },
-    ]),
+    [...decided].map(([name, { inspected: _inspected, ...decision }]) => {
+      const settings = changedSettings(name, decision.change);
+      return [name, { ...decision, ...(settings.length === 0 ? {} : { changedSettings: settings }) }];
+    }),
   );
 });
 

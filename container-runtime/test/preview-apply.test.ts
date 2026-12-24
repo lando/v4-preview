@@ -6,15 +6,17 @@ import {
   BUILD_PREPARE_JOB_EXTENSION_KEY,
   DEPENDENCY_ENVIRONMENT_EXTENSION_KEY,
   LANDO_DATA_ROOT_LABEL,
+  PortNumber,
   PortablePath,
   ProviderId,
   type SecretFilePlan,
   SecretReference,
+  type ServiceChangeFact,
   ServiceName,
   type ServicePlan,
   appIdentityKey,
 } from "@lando/sdk/schema";
-import type { PreviewApplyOptions, ServiceChange, ServiceChangeFact } from "@lando/sdk/services";
+import type { PreviewApplyOptions, ServiceChange } from "@lando/sdk/services";
 import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Redacted } from "effect";
 import { CREATE_CONFIG_LABEL, HOST_PROXY_TRANSPORT_EXTENSION_KEY } from "../src/labels.ts";
@@ -81,9 +83,12 @@ const preview = (
   plan: AppPlan,
   { api }: ReturnType<typeof engineFor>,
   options: Partial<PreviewApplyOptions> = {},
+  bringUpOptions: Partial<Parameters<typeof previewBringUp>[1]> = {},
 ) => {
   const { reconcile = false, ...rest } = options;
-  return Effect.runPromise(previewBringUp(plan, { ...fixtureHelperOptions, api, ctx, reconcile }, rest));
+  return Effect.runPromise(
+    previewBringUp(plan, { ...fixtureHelperOptions, api, ctx, reconcile, ...bringUpOptions }, rest),
+  );
 };
 
 const actionOf = (change: ServiceChange | undefined): unknown =>
@@ -260,6 +265,25 @@ describe("a one-shot job", () => {
     expect(result.changed).toBe(false);
   });
 
+  test("that needs a new container names what would make it run", async () => {
+    const earlier = service({ command: ["earlier"] });
+    const environmentJob = service({
+      name: ServiceName.make("deps"),
+      extensions: {
+        [DEPENDENCY_ENVIRONMENT_EXTENSION_KEY]: { kind: "node", consumers: [web] },
+      },
+    });
+    const app = appWith([planned, environmentJob]);
+    const answer = await preview(app, engineFor(app, [{ service: earlier }]), {
+      open: { web: ["image-build"] },
+    });
+    expect(answer.deps).toEqual({
+      change: { action: "create" },
+      idle: true,
+      idleUnless: ["image-build"],
+    });
+  });
+
   test("is undecided while its service is", async () => {
     const earlier = service({ command: ["earlier"] });
     const answer = await preview(plan, engineFor(plan, [{ service: earlier }, finished]), {
@@ -363,4 +387,107 @@ test("a secret reference is judged by its source, and is never asked for", async
   const plan = appWith([referenced]);
   const answer = await preview(plan, engineFor(plan, [{ service: referenced }]), { afterStop: true });
   expect(answer.web?.change).toEqual({ action: "start" });
+});
+
+describe("the settings that changed since the last start", () => {
+  const changesOf = async (before: Partial<ServicePlan>, after: Partial<ServicePlan>) => {
+    const [seeded, desired] = [service(before), service(after)];
+    const plan = appWith([desired]);
+    const answer = await preview(
+      plan,
+      engineFor(plan, [{ service: seeded }]),
+      { afterStop: true },
+      { applied: Effect.succeed(appWith([seeded])) },
+    );
+    expect(answer.web?.change).toEqual({ action: "replace", reason: "config" });
+    expect(JSON.stringify(answer)).not.toContain("hunter2");
+    return answer.web?.changedSettings;
+  };
+
+  test("are named without their values", async () => {
+    expect(
+      await changesOf(
+        { environment: { KEPT: "same", API_URL: "old", GONE: "hunter2" } },
+        { environment: { KEPT: "same", API_URL: "hunter2", ADDED: "hunter2" } },
+      ),
+    ).toEqual(["environment.API_URL", "environment.GONE", "environment.ADDED"]);
+    expect(await changesOf({}, { command: ["serve", "hunter2"] })).toEqual(["command"]);
+    expect(await changesOf({}, { artifact: { kind: "ref", ref: "other" } })).toEqual(["image"]);
+    expect(await changesOf({}, { user: "1000", workingDirectory: PortablePath.make("/srv") })).toEqual([
+      "user",
+      "working_dir",
+    ]);
+  });
+
+  test("are not guessed when the record already has them", async () => {
+    const plan = appWith([service({ command: ["new"] })]);
+    const fixture = engineFor(plan, [{ service: planned }]);
+    for (const applied of [Effect.succeed(plan), Effect.succeed(undefined)])
+      expect((await preview(plan, fixture, { afterStop: true }, { applied })).web).toEqual({
+        change: { action: "replace", reason: "config" },
+      });
+  });
+});
+
+describe("a host port Lando chose earlier", () => {
+  const published = service({
+    endpoints: [
+      {
+        port: PortNumber.make(80),
+        protocol: "tcp",
+        kind: "published",
+        publication: { bindAddress: "127.0.0.1" },
+      },
+    ],
+  });
+  const plan = appWith([published]);
+  const answerWith = async (status: Seed["status"], bound: "success" | "EADDRINUSE", afterStop = false) => {
+    const fixture = engineFor(plan, [{ service: published, status, exitCode: 0 }]);
+    const { request } = fixture.api;
+    Object.assign(fixture.api, {
+      request: (input: Parameters<NonNullable<typeof request>>[0]) =>
+        (request?.(input) ?? Effect.die("no request")).pipe(
+          Effect.map((response) =>
+            /^\/containers\/[^/]+\/json$/u.test(input.path) && response.status === 200
+              ? {
+                  ...response,
+                  body: JSON.stringify({
+                    ...JSON.parse(response.body),
+                    HostConfig: { PortBindings: { "80/tcp": [{ HostIp: "127.0.0.1", HostPort: "30123" }] } },
+                  }),
+                }
+              : response,
+          ),
+        ),
+    });
+    const probed: number[] = [];
+    const answer = await preview(
+      plan,
+      fixture,
+      { afterStop },
+      {
+        platform: "linux",
+        probeBind: (_host, port) => {
+          probed.push(port);
+          return Effect.succeed(bound === "success" ? { kind: bound } : { kind: bound, code: bound });
+        },
+      },
+    );
+    return { change: answer.web?.change, probed };
+  };
+
+  test("keeps a start open when something else took it", async () => {
+    expect(await answerWith("exited", "EADDRINUSE")).toEqual({
+      change: { action: "undecided", otherwise: "start", open: ["host-port"] },
+      probed: [30123],
+    });
+    expect((await answerWith("exited", "success")).change).toEqual({ action: "start" });
+  });
+
+  test("is not probed while the service itself still holds it", async () => {
+    expect(await answerWith("running", "EADDRINUSE", true)).toEqual({
+      change: { action: "start" },
+      probed: [],
+    });
+  });
 });

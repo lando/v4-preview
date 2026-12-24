@@ -2,10 +2,10 @@ import {
   AGENT_SOCKET_CONTAINER_DIR,
   type AppPlanBase,
   type BindMountPlan,
+  type ServiceChangeFact,
   type ServicePlan,
   landoServiceNetworkAttachments,
 } from "@lando/sdk/schema";
-import type { ServiceChangeFact } from "@lando/sdk/services";
 import { Result } from "effect";
 
 import { CREATE_CONFIG_LABEL } from "../create-fingerprint.ts";

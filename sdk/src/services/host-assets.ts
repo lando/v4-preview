@@ -11,8 +11,10 @@ import type { ContainerHelperArtifact, ContainerHelperTarget } from "../schema/c
 export class ContainerHelperAssets extends Context.Service<
   ContainerHelperAssets,
   {
+    /** `locate` names the artifact a normal resolve delivers, and writes nothing. */
     readonly resolve: (
       target: ContainerHelperTarget,
+      mode?: "locate",
     ) => Effect.Effect<ContainerHelperArtifact, ContainerHelperUnavailableError>;
   }
 >()("@lando/core/ContainerHelperAssets") {}

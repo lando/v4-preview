@@ -1,12 +1,11 @@
 import { oneShotJobConsumers } from "@lando/container-runtime/podman/service-change";
-import type { AppPlan, AppPlanBase, ServiceName, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlan, AppPlanBase, ServiceChangeFact, ServiceName, ServicePlan } from "@lando/sdk/schema";
 import {
   EnvironmentValueResolver,
   type EnvironmentValueResolverSession,
   PathsService,
   type ProviderError,
   type RuntimeProviderShape,
-  type ServiceChangeFact,
   type ServiceChangePreview,
   StateStore,
 } from "@lando/sdk/services";

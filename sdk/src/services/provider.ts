@@ -61,6 +61,7 @@ import type {
   ReclaimableStorageItem,
   ReclaimableStorageRemoval,
   RetainedFileSyncQuiescence,
+  ServiceChangeFact,
   ServiceContainerChange,
   ServiceCopyInSpec,
   ServiceCopyOutSpec,
@@ -301,19 +302,6 @@ export interface ApplyOptions {
   ) => Effect.Effect<void, ProviderError>;
 }
 
-/**
- * Something `apply` can still settle in more than one way, so whether it replaces the container is not
- * known yet: the image a build gives, the host-proxy or agent session a container binds, the public
- * URLs in its environment, the private copies of mounted files, or the content of its secret files.
- */
-export type ServiceChangeFact =
-  | "image-build"
-  | "host-proxy"
-  | "agent-forwarding"
-  | "route-urls"
-  | "private-file-copies"
-  | "secret-files";
-
 /** What `apply` would do to one service's container. `otherwise` holds when no open fact changed. */
 export type ServiceChange =
   | { readonly action: "keep" | "start" | "create" }
@@ -328,6 +316,13 @@ export interface ServiceChangePreview {
   readonly change: ServiceChange;
   /** A one-shot job this apply may leave alone, because no service that uses it needs it to run. */
   readonly idle?: true;
+  /** For an `idle` job that has to be created or replaced to run: the facts that can still make it run. */
+  readonly idleUnless?: readonly [ServiceChangeFact, ...ServiceChangeFact[]];
+  /**
+   * With `replace` for `config`: names of the settings whose create config differs from the service
+   * the provider last applied. Never values, and absent without a record or a named difference.
+   */
+  readonly changedSettings?: ReadonlyArray<string>;
 }
 
 export interface PreviewApplyOptions {

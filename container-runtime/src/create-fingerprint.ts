@@ -10,7 +10,7 @@ import {
   isCoreServiceEnvKey,
   landoServiceNetworkAttachments,
 } from "@lando/sdk/schema";
-import { Result, Schema } from "effect";
+import { Predicate, Result, Schema } from "effect";
 import { processOwnedKnobs, serviceProcessIdentity, serviceProcessIntent } from "./command-supervision.ts";
 import { acceleratedMountVolume } from "./container-mounts.ts";
 import { containerHealthcheck } from "./create-values.ts";
@@ -103,11 +103,12 @@ const agentEnvironment: Readonly<Record<string, string>> = {
   LANDO_GPG_AGENT_SOCKET: `${AGENT_SOCKET_CONTAINER_DIR.gpg}/${GPG_AGENT_SOCKET_NAME}`,
   LANDO_GPG_KEYRING: "/run/lando/gpg-agent-keys",
 };
-export const createConfigFingerprint = (
+/** Everything a container is created with that makes it this container and not another. */
+const createConfigProjection = (
   plan: AppPlanBase,
   service: ServicePlan,
   labels: Readonly<Record<string, string>>,
-): Result.Result<string, ServiceLoweringError> =>
+) =>
   Result.gen(function* () {
     const process = yield* serviceProcessIntent(service, "prepared");
     const parked = process.entrypoint.source === "parked";
@@ -138,7 +139,7 @@ export const createConfigFingerprint = (
       service.projectUser !== undefined &&
       serviceProjectUserMapping(service) === "image-renumber" &&
       /^[0-9]+$/u.test(service.projectUser.name);
-    const projection = {
+    return {
       artifactProvenance: createArtifactIdentity(service),
       artifact: artifactIdentity(service.artifact),
       // Supervision and parking change the create request's entrypoint and stop contract;
@@ -271,5 +272,104 @@ export const createConfigFingerprint = (
       ),
       knobs,
     };
-    return `v4:${sha256Hex(canonicalJson(projection))}`;
   });
+
+export const createConfigFingerprint = (
+  plan: AppPlanBase,
+  service: ServicePlan,
+  labels: Readonly<Record<string, string>>,
+): Result.Result<string, ServiceLoweringError> =>
+  Result.map(
+    createConfigProjection(plan, service, labels),
+    (projection) => `v4:${sha256Hex(canonicalJson(projection))}`,
+  );
+
+const same = (left: unknown, right: unknown): boolean =>
+  canonicalJson(left ?? null) === canonicalJson(right ?? null);
+
+const changedKeys = (left: unknown, right: unknown): ReadonlyArray<string> => {
+  const entries = (value: unknown) => new Map(Object.entries(Predicate.isObject(value) ? value : {}));
+  const [before, after] = [entries(left), entries(right)];
+  return [...new Set([...before.keys(), ...after.keys()])].filter(
+    (key) => !same(before.get(key), after.get(key)),
+  );
+};
+
+const byName = <T>(items: ReadonlyArray<T> | undefined, name: (item: T) => string) =>
+  Object.fromEntries((items ?? []).map((item) => [name(item), item]));
+
+const isBuilt = ({ artifact }: ServicePlan) =>
+  artifact?.kind === "build" || (artifact?.kind === "ref" && artifact.origin === "build");
+
+const isUserMount = (service: ServicePlan) => {
+  const lando = new Set(
+    service.mounts.flatMap(({ origin, target }) =>
+      origin === undefined || origin === "authored" ? [] : [target],
+    ),
+  );
+  return ({ target }: { readonly target: ServicePlan["mounts"][number]["target"] }) => !lando.has(target);
+};
+
+interface PlannedService {
+  readonly plan: AppPlanBase;
+  readonly service: ServicePlan;
+}
+
+/**
+ * The Landofile settings whose create config differs between two plans of one service, by name only.
+ * Labels, mounts, and variables that Lando adds have no setting to name, so they are left out.
+ */
+export const changedCreateSettings = (
+  previous: PlannedService,
+  desired: PlannedService,
+): ReadonlyArray<string> =>
+  Result.gen(function* () {
+    const before = yield* createConfigProjection(previous.plan, previous.service, {});
+    const after = yield* createConfigProjection(desired.plan, desired.service, {});
+    const differs = (...keys: ReadonlyArray<keyof typeof before>) =>
+      keys.some((key) => !same(before[key], after[key]));
+    const [oldMounts, newMounts] = [isUserMount(previous.service), isUserMount(desired.service)];
+    const image =
+      differs("artifact") && !(isBuilt(previous.service) && isBuilt(desired.service)) ? "image" : "build";
+    return [
+      ...(differs("artifact", "artifactProvenance") ? [image] : []),
+      ...("command" in before && "command" in after
+        ? [
+            ...(same(before.command, after.command) ? [] : ["command"]),
+            ...(same(before.entrypoint, after.entrypoint) ? [] : ["entrypoint"]),
+            ...(before.supervision === undefined || after.supervision === undefined
+              ? []
+              : [
+                  ...(before.supervision.stopSignal === after.supervision.stopSignal ? [] : ["stop_signal"]),
+                  ...(before.supervision.stopTimeout === after.supervision.stopTimeout
+                    ? []
+                    : ["stop_grace_period"]),
+                ]),
+          ]
+        : []),
+      ...(differs("init") ? ["init"] : []),
+      ...(differs("prepare") ? ["build.prepare"] : []),
+      ...(differs("user") ? ["user"] : []),
+      ...(differs("projectUser") ? ["projectUser"] : []),
+      ...(differs("workingDirectory") ? ["working_dir"] : []),
+      ...changedKeys(before.dotenv?.values, after.dotenv?.values).map((key) => `dotenv.${key}`),
+      ...(before.dotenv?.file === after.dotenv?.file ? [] : ["dotenv.file"]),
+      ...changedKeys(before.environment, after.environment)
+        .filter((key) => !isCoreServiceEnvKey(key))
+        .map((key) => `environment.${key}`),
+      ...changedKeys(
+        byName(before.mounts.filter(oldMounts), ({ target }) => target),
+        byName(after.mounts.filter(newMounts), ({ target }) => target),
+      ).map((target) => `mounts.${target}`),
+      ...changedKeys(
+        byName(before.secretFiles, ({ name }) => name),
+        byName(after.secretFiles, ({ name }) => name),
+      ).map((name) => `secrets.${name}`),
+      ...(differs("healthcheck") ? ["healthcheck"] : []),
+      ...(differs("readiness") ? ["readiness"] : []),
+      ...(differs("exposedPorts", "publications") ? ["endpoints"] : []),
+      ...(differs("hostAliases") ? ["extra_hosts"] : []),
+      ...(differs("networks") ? ["networks"] : []),
+      ...changedKeys(before.knobs, after.knobs),
+    ];
+  }).pipe(Result.getOrElse((): ReadonlyArray<string> => []));

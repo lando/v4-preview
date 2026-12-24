@@ -64,8 +64,8 @@ export const providerHostInputs = Effect.gen(function* () {
     resolveContainerHelper:
       hostEnv === undefined
         ? assets.resolve
-        : (target: Parameters<typeof assets.resolve>[0]) =>
-            assets.resolve(target).pipe(Effect.provideService(HostEnvironment, hostEnv)),
+        : (...args: Parameters<typeof assets.resolve>) =>
+            assets.resolve(...args).pipe(Effect.provideService(HostEnvironment, hostEnv)),
     sanitizeAppliedPlan: appPlanSanitizer.sanitizeForPersistence,
     ...Option.match(eventService, { onNone: () => ({}), onSome: (eventService) => ({ eventService }) }),
   };

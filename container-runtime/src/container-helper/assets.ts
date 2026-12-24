@@ -65,14 +65,17 @@ const verifiedFiles = new Map<
 const fromFileIfPresent = async (
   target: ContainerHelperTarget,
   path: string,
+  mode?: "locate",
 ): Promise<ContainerHelperArtifact | undefined> => {
   const info = await stat(path, { bigint: true }).catch((cause: unknown) => {
     if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return undefined;
     throw cause;
   });
   if (info === undefined) return undefined;
-  await chmod(dirname(path), 0o755);
-  if ((Number(info.mode) & 0o777) !== 0o755) await chmod(path, 0o755);
+  if (mode !== "locate") {
+    await chmod(dirname(path), 0o755);
+    if ((Number(info.mode) & 0o777) !== 0o755) await chmod(path, 0o755);
+  }
   const identity = `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
   const cached = verifiedFiles.get(path);
   if (cached?.identity === identity) return { ...cached.artifact, target };
@@ -83,8 +86,12 @@ const fromFileIfPresent = async (
   return value;
 };
 
-const fromFile = async (target: ContainerHelperTarget, path: string): Promise<ContainerHelperArtifact> => {
-  const value = await fromFileIfPresent(target, path);
+const fromFile = async (
+  target: ContainerHelperTarget,
+  path: string,
+  mode?: "locate",
+): Promise<ContainerHelperArtifact> => {
+  const value = await fromFileIfPresent(target, path, mode);
   if (value === undefined) throw new HelperResolveFailure(`Container helper not found: ${path}`);
   return value;
 };
@@ -99,8 +106,10 @@ const deliverFromCache = async (
   cacheRoot: string,
   digest: string,
   load: () => Promise<Uint8Array>,
+  mode?: "locate",
 ): Promise<ContainerHelperArtifact> => {
   const path = join(cacheRoot, `linux-${target.arch}`, digest, CONTAINER_HELPER_FILE);
+  if (mode === "locate") return { target, digest, path: AbsolutePath.make(path) };
   const cached = await fromFileIfPresent(target, path);
   if (cached?.digest === digest) {
     await chmod(dirname(dirname(path)), 0o755);
@@ -129,15 +138,20 @@ const deliverFromCache = async (
 const deliverContainerHelperFile = (
   input: ContainerHelperArtifact,
   cacheRoot: string,
+  mode?: "locate",
 ): Promise<ContainerHelperArtifact> =>
   deliverFromCache(
     input.target,
     cacheRoot,
     input.digest,
     async () => new Uint8Array(await readFile(input.path)),
+    mode,
   );
 
-const fromSourceBuild = async (target: ContainerHelperTarget): Promise<ContainerHelperArtifact> => {
+const fromSourceBuild = async (
+  target: ContainerHelperTarget,
+  mode?: "locate",
+): Promise<ContainerHelperArtifact> => {
   await containerHelperNotices(join(CONTAINER_HELPER_SOURCE_ROOT, "dist"));
   const recorded = await readIfPresent(CONTAINER_HELPER_SOURCE_DIGEST_PATH);
   if (
@@ -145,7 +159,7 @@ const fromSourceBuild = async (target: ContainerHelperTarget): Promise<Container
     new TextDecoder().decode(recorded).trim() !== (await containerHelperSourceDigest())
   )
     throw new HelperResolveFailure("The built container helper is missing or older than its sources.");
-  return fromFile(target, containerHelperDistPath(target.arch));
+  return fromFile(target, containerHelperDistPath(target.arch), mode);
 };
 
 const embeddedPattern = (target: ContainerHelperTarget): RegExp =>
@@ -156,6 +170,7 @@ export const extractEmbeddedContainerHelper = async (input: {
   readonly target: ContainerHelperTarget;
   readonly files: ReadonlyArray<EmbeddedHelperFile>;
   readonly cacheRoot: string;
+  readonly mode?: "locate" | undefined;
 }): Promise<ContainerHelperArtifact> => {
   const pattern = embeddedPattern(input.target);
   const matches = input.files.flatMap((file) => {
@@ -165,12 +180,18 @@ export const extractEmbeddedContainerHelper = async (input: {
   const match = matches[0];
   if (matches.length !== 1 || match === undefined)
     throw new HelperResolveFailure("Expected exactly one embedded container helper for this architecture.");
-  return deliverFromCache(input.target, input.cacheRoot, match.digest, async () => {
-    const bytes = gunzipSync(new Uint8Array(await match.file.arrayBuffer()));
-    if (sha256Hex(bytes) !== match.digest)
-      throw new HelperResolveFailure("Embedded container helper failed its checksum.");
-    return bytes;
-  });
+  return deliverFromCache(
+    input.target,
+    input.cacheRoot,
+    match.digest,
+    async () => {
+      const bytes = gunzipSync(new Uint8Array(await match.file.arrayBuffer()));
+      if (sha256Hex(bytes) !== match.digest)
+        throw new HelperResolveFailure("Embedded container helper failed its checksum.");
+      return bytes;
+    },
+    input.mode,
+  );
 };
 
 const publishContainerHelperCommand = async (helper: ContainerHelperArtifact): Promise<void> => {
@@ -275,7 +296,8 @@ const unavailable = (target: ContainerHelperTarget, cause: unknown, standalone: 
  * `LANDO_CONTAINER_HELPER_DIR/linux-<arch>/lando-container-helper` when set, the
  * embedded copy in a compiled binary, otherwise the source build in
  * `core/container-helper/dist` (which must match the current sources). Every
- * source is delivered from the digest-addressed cache under `cacheRoot`.
+ * source is delivered from the digest-addressed cache under `cacheRoot`. `locate` names that
+ * artifact without delivering it.
  */
 export const resolveContainerHelper = (
   target: ContainerHelperTarget,
@@ -285,6 +307,7 @@ export const resolveContainerHelper = (
     readonly embeddedFiles?: ReadonlyArray<EmbeddedHelperFile>;
     readonly cacheRoot?: string;
   } = {},
+  mode?: "locate",
 ): Effect.Effect<ContainerHelperArtifact, ContainerHelperUnavailableError> => {
   const standalone = input.standalone ?? Bun.isStandaloneExecutable;
   return Effect.tryPromise({
@@ -296,18 +319,20 @@ export const resolveContainerHelper = (
         const built = await fromFile(
           target,
           resolve(override, `linux-${target.arch}`, CONTAINER_HELPER_FILE),
+          mode,
         );
-        artifact = await deliverContainerHelperFile(built, cacheRoot);
+        artifact = await deliverContainerHelperFile(built, cacheRoot, mode);
       } else if (standalone) {
         artifact = await extractEmbeddedContainerHelper({
           target,
           files: input.embeddedFiles ?? embeddedFiles(),
           cacheRoot,
+          mode,
         });
       } else {
-        artifact = await deliverContainerHelperFile(await fromSourceBuild(target), cacheRoot);
+        artifact = await deliverContainerHelperFile(await fromSourceBuild(target, mode), cacheRoot, mode);
       }
-      await publishContainerHelperCommand(artifact);
+      if (mode !== "locate") await publishContainerHelperCommand(artifact);
       return artifact;
     },
     catch: (cause) => unavailable(target, cause, standalone),
@@ -320,19 +345,18 @@ export const layerWith = (input: Parameters<typeof resolveContainerHelper>[1] = 
     Effect.gen(function* () {
       const paths = yield* PathsService;
       return ContainerHelperAssets.of({
-        resolve: (target) =>
-          input.env !== undefined
-            ? resolveContainerHelper(target, {
+        resolve: (target, mode) =>
+          Effect.flatMap(input.env === undefined ? HostEnvironment : Effect.succeed(input.env), (env) =>
+            resolveContainerHelper(
+              target,
+              {
                 ...input,
+                ...(env === undefined ? {} : { env }),
                 cacheRoot: paths.toolDownloadsDir("container-helper"),
-              })
-            : Effect.flatMap(HostEnvironment, (hostEnv) =>
-                resolveContainerHelper(target, {
-                  ...input,
-                  ...(hostEnv === undefined ? {} : { env: hostEnv }),
-                  cacheRoot: paths.toolDownloadsDir("container-helper"),
-                }),
-              ),
+              },
+              mode,
+            ),
+          ),
       });
     }),
   );

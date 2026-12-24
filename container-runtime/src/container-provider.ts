@@ -476,6 +476,14 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
           ctx,
           ...execHelper,
           reconcile,
+          applied: appliedPlans
+            .resolvePlan(plan.id)
+            .pipe(
+              Effect.flatMap((applied) =>
+                applied === undefined ? Effect.succeed(undefined) : transformPlan(applied),
+              ),
+            ),
+          sanitize: appliedState.sanitize,
         },
         preview,
       );
