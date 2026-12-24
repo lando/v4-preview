@@ -17,6 +17,23 @@ export const rejectedEnvIssues = (stack: readonly ConfigLayer[]): ValidationIssu
     layer.layer === "env" ? layer.rejected.map(rejectedEnvSettingIssue) : [],
   );
 
+/** The variables that set `path`: the nearest one at or above it, otherwise every one below it. */
+export const envVariablesAt = (
+  layer: Extract<ConfigLayer, { layer: "env" }>,
+  path: ReadonlyArray<string | number>,
+): { readonly names: readonly string[]; readonly within: ReadonlyArray<string | number> } => {
+  for (let length = path.length; length >= 0; length -= 1) {
+    const found = layer.variables.get(JSON.stringify(path.slice(0, length)));
+    if (found !== undefined) return { names: [found], within: path.slice(length) };
+  }
+  // `["network"` also starts `["network","proxy"]`, and no other key's path.
+  const below = `${JSON.stringify(path).slice(0, -1)},`;
+  return {
+    names: [...layer.variables].flatMap(([key, name]) => (key.startsWith(below) ? [name] : [])),
+    within: [],
+  };
+};
+
 export const attributeConfigIssue = (issue: ValidationIssue, origin: ConfigOrigin): ValidationIssue => {
   const { layer } = origin;
   const path = origin.path;
@@ -43,22 +60,14 @@ export const attributeConfigIssue = (issue: ValidationIssue, origin: ConfigOrigi
       fix = unknown ? `Edit ${layer.file} and remove ${key}.` : `Edit ${layer.file}.`;
       break;
     case "env": {
-      let variable = "LANDO_CONFIG__";
-      let within = "";
-      for (let length = path.length; length >= 0; length -= 1) {
-        const found = layer.variables.get(JSON.stringify(path.slice(0, length)));
-        if (found !== undefined) {
-          variable = found;
-          within = formatValidationIssuePath(path.slice(length));
-          break;
-        }
-      }
+      const { names, within } = envVariablesAt(layer, path);
+      const [variable = "LANDO_CONFIG__"] = names;
       source = { layer: "env", variable, path };
       fix = !unknown
         ? `Unset ${variable} or set it to a valid value.`
-        : within === ""
-          ? `Unset ${variable}.`
-          : `Remove ${within} from the JSON in ${variable}.`;
+        : within.length === 0
+          ? `Unset ${names.join(" and ")}.`
+          : `Remove ${formatValidationIssuePath(within)} from the JSON in ${variable}.`;
       if (
         variable === "LANDO_SERVICE_DEFAULTS_TLS_CA_INHERIT" ||
         variable === "LANDO_SERVICE_DEFAULTS_OUTBOUND_PROXY_INHERIT"

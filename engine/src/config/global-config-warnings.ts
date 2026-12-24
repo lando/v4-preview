@@ -5,6 +5,7 @@ import {
   validationIssuesFromCause,
 } from "@lando/sdk/schema";
 import type { Schema, SchemaIssue } from "effect";
+import { envVariablesAt } from "./global-config-errors.ts";
 
 const excessPaths = (issue: SchemaIssue.Issue, path: readonly PropertyKey[] = []): readonly string[] => {
   switch (issue._tag) {
@@ -74,10 +75,14 @@ export const unknownKeyWarnings = (
     if (!paths.has(JSON.stringify(issue.path))) return [];
     const origin = merged.originAt(issue.path).layer;
     const path = formatValidationIssuePath(issue.path);
+    const setBy =
+      origin.layer === "env"
+        ? ` It is set by ${envVariablesAt(origin, issue.path).names.join(" and ")}.`
+        : "";
     return [
       {
         code: "LANDO_CONFIG_UNKNOWN_KEY",
-        message: `Unknown ${sourceLabel(origin)} key "${path}".`,
+        message: `Unknown ${sourceLabel(origin)} key "${path}".${setBy}`,
         ...(issue.suggestion === undefined ? {} : { remediation: issue.suggestion }),
         context: sourceContext(origin, path),
       } satisfies LandoCommandWarning,

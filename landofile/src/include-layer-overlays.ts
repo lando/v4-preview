@@ -2,12 +2,21 @@ import { LANDOFILE_MERGE_DIRECTIVE, isPlainRecord, mergeLandofiles } from "@land
 import { LandofileShape } from "@lando/sdk/schema";
 import { Predicate, Schema } from "effect";
 
+export const ACQUISITION_KEYS = ["includes", "lando"] as const;
+
 const AcquisitionShape = Schema.Struct({
   includes: LandofileShape.schema.fields.includes,
   lando: Schema.optionalKey(Schema.String),
 });
 const strict = { onExcessProperty: "error", errors: "all" } as const;
 export const decodeIncludeAcquisition = Schema.decodeUnknownResult(AcquisitionShape, strict);
+
+/** The part of a document that decides what it includes, as authored. */
+export const acquisitionProjection = (overlay: Record<string, unknown>): Record<string, unknown> =>
+  Object.fromEntries(
+    ACQUISITION_KEYS.flatMap((key) => (Object.hasOwn(overlay, key) ? [[key, overlay[key]]] : [])),
+  );
+
 const containsDirective = (value: unknown): boolean => {
   if (Predicate.hasProperty(value, LANDOFILE_MERGE_DIRECTIVE)) return true;
   if (Array.isArray(value)) return value.some(containsDirective);
@@ -22,9 +31,7 @@ const containsDirective = (value: unknown): boolean => {
  * provenance, because authored paths survive the projection.
  */
 export const includeAcquisitionView = (overlay: Record<string, unknown>) => {
-  const projection = Object.fromEntries(
-    ["includes", "lando"].flatMap((key) => (Object.hasOwn(overlay, key) ? [[key, overlay[key]]] : [])),
-  );
+  const projection = acquisitionProjection(overlay);
   return Schema.decodeUnknownSync(AcquisitionShape)(
     containsDirective(projection) ? mergeLandofiles([projection]) : projection,
     strict,

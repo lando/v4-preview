@@ -3090,8 +3090,8 @@ merges:
           expect((yield* runAdd(1, ["create", badTpl, "--add"])).error._tag).toBe("TemplatePolicyError");
         }
 
-        // A merge into a file the configuration reaches indirectly is refused: a tooling include, a nested
-        // include and a linked include behind a fragment, and files a templated or TypeScript layer names without being evaluated.
+        // A merge into a file the configuration reaches indirectly is refused: a tooling include, a nested include,
+        // a linked include and a Compose file's own include behind a fragment, and files a templated or TypeScript layer names without being evaluated.
         const nestedProj = join(context.testDir, "nested-inc-proj");
         const nestedMergeTpl = join(context.testDir, "nested-merge-tpl");
         yield* Effect.promise(async () => {
@@ -3102,8 +3102,10 @@ merges:
           );
           await writeFile(
             join(nestedProj, ".lando", "frag.yml"),
-            "includes:\n  - sub/deep.yml\n  - linked/real.yml\n  - source: ./ops.yml\n    kind: tooling\n    namespace: ops\n",
+            "includes:\n  - sub/deep.yml\n  - linked/real.yml\n  - source: ./ops.yml\n    kind: tooling\n    namespace: ops\n  - source: ./compose.yml\n    kind: compose\n",
           );
+          await writeFile(join(nestedProj, ".lando", "compose.yml"), "include:\n  - ./compose.db.yml\n");
+          await writeFile(join(nestedProj, ".lando", "compose.db.yml"), "volumes:\n  data: {}\n");
           await writeFile(
             join(nestedProj, ".lando", "ops.yml"),
             "hello:\n  service: appserver\n  cmd: echo hi\n",
@@ -3132,6 +3134,7 @@ merges:
         for (const [label, targetPath, original] of [
           ["tooling-inc", ".lando/ops.yml", "hello:\n  service: appserver\n  cmd: echo hi\n"],
           ["deep-frag", ".lando/sub/deep.yml", "agentEnv:\n  enabled: false\n"],
+          ["compose-inc", ".lando/compose.db.yml", "volumes:\n  data: {}\n"],
           ["ts-named", ".lando/local.yml", "agentEnv:\n  enabled: false\n"],
           ["template-named", ".lando/dist.yml", "agentEnv:\n  enabled: false\n"],
           ["template-named-odd", ".lando/sub/my größe.YML", "agentEnv:\n  enabled: false\n"],

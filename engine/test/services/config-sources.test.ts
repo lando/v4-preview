@@ -236,6 +236,38 @@ test("load warns on nested excess keys even without a close spelling", () => {
   ]);
 });
 
+test("an unknown section from the environment names every variable that sets part of it", () => {
+  // Given two variables below a section that no longer exists, and one below a section that does.
+  const inputs = fixture();
+  const http = "LANDO_CONFIG__NETWORK__PROXY__HTTP";
+  const https = "LANDO_CONFIG__NETWORK__PROXY__HTTPS";
+  const stack = readGlobalConfigSources({
+    ...inputs,
+    env: {
+      [http]: "http://proxy:3128",
+      [https]: "http://proxy:3128",
+      LANDO_CONFIG__ROUTER__HTTP_PORT: "8081",
+    },
+  });
+  // When decoding under both policies.
+  const soft = decodeGlobalConfigSources(stack, { excessKeys: "warn" });
+  const strict = failure(stack, "error");
+  // Then the warning and the fix name what the user has to unset.
+  expect(Result.isSuccess(soft) && soft.success.warnings).toMatchObject([
+    {
+      message: expect.stringContaining(`${http} and ${https}`),
+      context: { path: "network", layer: "env" },
+    },
+  ]);
+  expect(strict.issues).toMatchObject([
+    {
+      path: ["network"],
+      source: { layer: "env", variable: http },
+      suggestion: expect.stringContaining(`Unset ${http} and ${https}.`),
+    },
+  ]);
+});
+
 test("drop-in values are validated and repaired in the actual drop-in file", () => {
   // Given invalid values in a drop-in.
   const input = fixture();

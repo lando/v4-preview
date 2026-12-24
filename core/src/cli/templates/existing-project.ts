@@ -84,6 +84,9 @@ const extractLiteralLocalIncludes = (
       else if (isPlainRecord(item)) recordSource(item.source);
     }
   }
+  // A Compose fragment lists the files it loads under `include`.
+  const composeIncludes = unwrapOverride(value.include);
+  if (Array.isArray(composeIncludes)) composeIncludes.forEach(recordSource);
   return found;
 };
 

@@ -11,21 +11,25 @@ import {
 import { LandofileShape } from "@lando/sdk/schema";
 import { Result } from "effect";
 import { attributeIncludeError } from "./include-guard.ts";
-import { decodeIncludeAcquisition, includeAcquisitionView } from "./include-layer-overlays.ts";
+import {
+  ACQUISITION_KEYS,
+  acquisitionProjection,
+  decodeIncludeAcquisition,
+  includeAcquisitionView,
+} from "./include-layer-overlays.ts";
 import { type LoadFailureRecorder, loadPathBlocked } from "./load-failures.ts";
 import type { AuthoredDocument, AuthoredOrigin } from "./provenance.ts";
 import { assertCompatibleIncludeFields } from "./tooling-include-entries.ts";
 import { validationErrorFromCause } from "./validation.ts";
-
-const ACQUISITION_KEYS = ["includes", "lando"] as const;
 
 export const prepareIncludeAcquisition = (
   document: AuthoredDocument,
   context: { readonly recorder: LoadFailureRecorder; readonly source: AuthoredOrigin },
 ): AuthoredDocument => {
   if (ACQUISITION_KEYS.every((key) => document.value[key] === undefined)) return document;
+  const authored = acquisitionProjection(document.value);
   if (context.recorder.blocked.length === 0) {
-    const acquisition = decodeIncludeAcquisition(document.value);
+    const acquisition = decodeIncludeAcquisition(authored);
     if (Result.isSuccess(acquisition) && assertCompatibleIncludeFields(acquisition.success) === undefined)
       return document;
   }
@@ -37,11 +41,7 @@ export const prepareIncludeAcquisition = (
     LandofileShape,
     withValueOrigins({}, () => origins.source),
     {
-      value: Object.fromEntries(
-        ACQUISITION_KEYS.flatMap((key) =>
-          Object.hasOwn(document.value, key) ? [[key, document.value[key]]] : [],
-        ),
-      ),
+      value: authored,
       origins: {
         ...origins,
         children: new Map(
