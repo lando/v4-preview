@@ -14,14 +14,30 @@ const refusal = {
 
 const appIn = (context: Parameters<GuideCase["run"]>[0], root = context.testDir) => {
   const path = (file: string) => join(root, file);
+  const write = (content: string, file = ".lando.yml") =>
+    Effect.promise(() => Bun.write(path(file), content));
+  const run = Effect.fnUntraced(function* (exitCode: number, command: string, args: readonly string[] = []) {
+    const argv = ["lando", ...`app:config${command}`.split(" "), ...args, "--format=json"];
+    const result = yield* context.runCli(argv, { cwd: root });
+    expect(result.exitCode, result.stdout + result.stderr).toBe(exitCode);
+    return JSON.parse(result.stdout);
+  });
   return {
     path,
     read: (file = ".lando.yml") => Effect.promise(() => Bun.file(path(file)).text()),
-    write: (content: string, file = ".lando.yml") => Effect.promise(() => Bun.write(path(file), content)),
-    run: Effect.fnUntraced(function* (exitCode: number, command: string) {
-      const result = yield* context.runCli(`lando app:config${command} --format=json`, { cwd: root });
-      expect(result.exitCode, result.stdout + result.stderr).toBe(exitCode);
-      return JSON.parse(result.stdout);
+    write,
+    run,
+    /** Edits with an editor that renames the app, after running the statement `first`. */
+    editName: Effect.fnUntraced(function* (exitCode: number, name: string, first = "") {
+      yield* write(
+        `import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+${first}
+const file = process.argv.at(-1);
+writeFileSync(file, readFileSync(file, "utf8").replace(/^name: .*/m, "name: ${name}"));
+`,
+        "editor.mjs",
+      );
+      return yield* run(exitCode, " edit", ["--editor", `'${process.execPath}' '${path("editor.mjs")}'`]);
     }),
   };
 };
@@ -44,9 +60,7 @@ export const cases: readonly GuideCase[] = [
         });
         for (const command of [" set name global", " set name global --dry-run"])
           expect((yield* app.run(1, command)).error).toMatchObject(refusal);
-        yield* app.write(`#!/bin/sh\nsed -i.bak 's/^name: .*/name: global/' "$1"\n`, "rename.sh");
-        yield* Effect.promise(() => Bun.$`chmod +x ${app.path("rename.sh")}`.quiet());
-        const edited = yield* app.run(1, ` edit --editor ${app.path("rename.sh")}`);
+        const edited = yield* app.editName(1, "global");
         expect(edited.error).toMatchObject(refusal);
         expect(yield* app.read()).toBe(before);
       }),
@@ -114,9 +128,7 @@ export const cases: readonly GuideCase[] = [
         );
         yield* app.run(0, " set services.web.environment.MODE test");
         expect((yield* app.run(1, " set name global")).error).toMatchObject(refusal);
-        yield* app.write(`#!/bin/sh\nsed -i.bak 's/^name: .*/name: facade/' "$1"\n`, "rename.sh");
-        yield* Effect.promise(() => Bun.$`chmod +x ${app.path("rename.sh")}`.quiet());
-        yield* app.run(0, ` edit --editor ${app.path("rename.sh")}`);
+        yield* app.editName(0, "facade");
         expect(yield* app.read()).toContain("name: facade");
         yield* app.write(`name: Scratch Old Facade\n${services}`);
         yield* app.run(0, " set name old-facade");
@@ -152,12 +164,10 @@ export const cases: readonly GuideCase[] = [
         const app = appIn(context);
         yield* app.write(`name: shop\nruntime: 4\n${services}`);
         // The editor renames the app while another program adds a service to the file on disk.
-        yield* app.write(
-          `#!/bin/sh\nprintf '  other:\\n    type: node:22\\n' >> '${app.path(".lando.yml")}'\nsed -i.bak 's/^name: .*/name: global/' "$1"\n`,
-          "rename.sh",
+        const append = [app.path(".lando.yml"), "  other:\n    type: node:22\n"].map((text) =>
+          JSON.stringify(text),
         );
-        yield* Effect.promise(() => Bun.$`chmod +x ${app.path("rename.sh")}`.quiet());
-        const refused = yield* app.run(1, ` edit --editor ${app.path("rename.sh")}`);
+        const refused = yield* app.editName(1, "global", `appendFileSync(${append.join(", ")});`);
         expect(refused.error).toMatchObject({
           _tag: "ConfigWriteConflictError",
           issues: refusal.issues,
