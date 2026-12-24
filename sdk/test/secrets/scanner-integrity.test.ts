@@ -302,6 +302,7 @@ describe("linear reading of escaped text", () => {
     ["a run of backslashes", `password=${"\\".repeat(200_000)}"x"`],
     ["repeated encoded assignments", `"${"a\\npassword='b' ".repeat(12_000)}"`],
     ["repeated shell words", `password='abc'"def" `.repeat(10_000)],
+    ["repeated quoted messages on one line", `"password: 'x'" `.repeat(100_000)],
     ["repeated YAML apostrophes", `password: 'a${"''b\n".repeat(50_000)}`],
   ])("masks %s in linear time", (_, input) => {
     const started = performance.now();

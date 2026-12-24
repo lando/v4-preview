@@ -123,7 +123,42 @@ describe("line continuation: a released Bearer introducer", () => {
   });
 });
 
+describe("line continuation: a quote right after another secret's name", () => {
+  const released = (first: string) => {
+    const time = clock();
+    const stream = createLineStreamRedactor(createRedactor("secrets"), { timeBound: time.timeBound });
+    expect(stream.push(first)).toEqual([]);
+    time.advance(500);
+    return { stream, expired: stream.expire() };
+  };
+
+  test("opens that secret's value when text follows it, so both values stay hidden", () => {
+    // Given a value whose closer never came, released at the time bound.
+    const { stream, expired } = released("password: 'abc");
+    expect(expired).toEqual(["password: '[redacted]'"]);
+    // When the next quote belongs to another assignment, that value is masked too.
+    expect(stream.push("API_TOKEN='hunter2' ok")).toEqual(["API_TOKEN=[redacted] ok"]);
+    expect(stream.push("public")).toEqual(["public"]);
+  });
+
+  test("closes the value when nothing follows it, so later output still prints", () => {
+    // Given a value whose own last line ends like an assignment.
+    const { stream, expired } = released('DB_PASSWORD="line1');
+    expect(expired).toEqual(["DB_PASSWORD=[redacted]"]);
+    expect(stream.push('MySecret="')).toEqual([]);
+    expect(stream.push("public")).toEqual(["public"]);
+  });
+});
+
 describe("line continuation: a cut piece that opens a value", () => {
+  test("holds a value whose name a mask before it would hide from a second look", () => {
+    // Given a cut piece whose first mask ends in a quote that pairs with the second value's opener.
+    const stream = createLineStreamRedactor(createRedactor("secrets"));
+    expect(stream.releaseFragment(`?sig=x1'x1/secret='hunter2`)).toBe("?sig=[redacted]'x1/secret=[redacted]");
+    // Then the pieces that follow are still inside that value.
+    expect(stream.releaseFragment("tail' next")).toBe(" next");
+  });
+
   test("a real line boundary consumes the trailing backslash, so the next quote closes", () => {
     // Given a released value whose continuation ends a line with a backslash.
     const time = clock();

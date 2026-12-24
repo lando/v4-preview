@@ -139,16 +139,15 @@ interface Pass {
   readonly unsettled: boolean;
 }
 
-/**
- * A mask that takes a backslash, a line break or an unpaired quote with it changes how the text around it
- * pairs up.
- */
+/** Bare text or one plain quoted string: swapping one for the other leaves the quotes around it paired as before. */
+const PAIRS_ALONE = /^(["']?)[^"'\\\r\n]*\1$/u;
+
+/** True when a mask may change how the quotes around it pair up. */
 const changesPairing = (text: string, span: SecretSpan): boolean => {
   const narrowed = narrowSpan(text, span);
-  if (narrowed === undefined) return false;
-  const dropped = text.slice(narrowed.start, narrowed.end);
   return (
-    /[\\\r\n]/u.test(dropped) || dropped.split('"').length % 2 === 0 || dropped.split("'").length % 2 === 0
+    narrowed !== undefined &&
+    !(PAIRS_ALONE.test(text.slice(narrowed.start, narrowed.end)) && PAIRS_ALONE.test(narrowed.replacement))
   );
 };
 
@@ -200,12 +199,6 @@ export interface RedactedPrefix {
   readonly open: OpenSecretConstruct | undefined;
 }
 
-/** True when both texts leave the same construct open, or neither leaves one. */
-const holdSame = (left: RedactedPrefix, right: RedactedPrefix): boolean => {
-  if (left.open === undefined || right.open === undefined) return left.open === right.open;
-  return left.text.slice(left.open.start) === right.text.slice(right.open.start);
-};
-
 /**
  * Mask every secret construct in a prefix. Its open construct is held as written, so no pass touches the
  * text from there on, and only the text before it settles.
@@ -224,22 +217,12 @@ export const redactSecretsPrefix = (text: string, onLineMerge?: LineMergeObserve
     const spans = held > 0 ? nextScan.spans.filter((span) => span.end <= limit) : nextScan.spans;
     return readPass(next, nextScan, spans, limit);
   };
-  const reopen = (output: string): RedactedPrefix => ({
-    text: output,
-    open: output === staged ? open : findOpenSecretConstruct(output),
-  });
-  const plainOutput = renderSecretSpans(staged, floor);
   const settled = settle(readPass(staged, scan, floor, openStart), readAgain);
-  let result = reopen(settled?.output ?? plainOutput);
-  let passes = settled?.passes;
-  // With nothing held yet, the plain scan's output still decides whether a stream waits for more.
-  if (held === 0 && result.text !== plainOutput) {
-    const plain = reopen(plainOutput);
-    if (!holdSame(plain, result)) [result, passes] = [plain, undefined];
-  }
   if (onLineMerge !== undefined)
-    for (const pass of passes ?? [{ staged, spans: floor }])
+    for (const pass of settled?.passes ?? [{ staged, spans: floor }])
       for (const span of [...pass.spans].reverse()) observeLineMerge(pass.staged, span, onLineMerge);
+  const output = settled?.output ?? renderSecretSpans(staged, floor);
+  const result = { text: output, open: output === staged ? open : findOpenSecretConstruct(output) };
   if (open === undefined || held === 0) return result;
   const moved = moveOpenConstruct(open, result.text.length - held - openStart);
   return result.open !== undefined && result.open.start < moved.start ? result : { ...result, open: moved };

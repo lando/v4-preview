@@ -86,6 +86,13 @@ describe("the construct a prefix leaves open", () => {
     expect(open('RUN sh -c "mysql --password=secret"')).toBeUndefined();
   });
 
+  test("keeps an introducer held open as written, whatever a second look at the text finds", () => {
+    const text = String.raw`log\nBearer Bearer `;
+    const prefix = redactor.redactPrefix(text);
+    expect(prefix.text).toBe(text);
+    expect(prefix.open?.start).toBeLessThan(text.length);
+  });
+
   test("reports a bearer introducer followed only by whitespace", () => {
     expect(open("Authorization: Bearer ")).toEqual({
       start: 15,

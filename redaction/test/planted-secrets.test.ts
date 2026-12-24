@@ -62,6 +62,20 @@ describe("a planted secret", () => {
     expect(seen.size).toBe(PLANTED_FORMS.length * 4);
   });
 
+  test("leaves the construct a prefix holds open exactly as written, wherever the text is cut", () => {
+    let held = 0;
+    for (let seed = 0; seed < SEEDS; seed += 1) {
+      const rng = makeRng(seed);
+      const { text: whole } = plantSecret(rng, seed % 2);
+      const prefix = whole.slice(0, 1 + rng.int(whole.length));
+      const { text, open } = scope.redactor.redactPrefix(prefix);
+      if (open === undefined) continue;
+      held += 1;
+      expect(prefix.endsWith(text.slice(open.start)), `seed ${seed}: ${prefix}\n=> ${text}`).toBe(true);
+    }
+    expect(held).toBeGreaterThan(SEEDS / 10);
+  });
+
   test("leaves one stable output when the quotes around it are mis-paired", () => {
     for (let seed = 0; seed < SEEDS; seed += 1) {
       const planted = plantSecret(makeRng(seed), 1);

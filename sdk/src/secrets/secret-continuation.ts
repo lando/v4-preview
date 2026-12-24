@@ -133,6 +133,10 @@ const isSpaceOnly = (content: string): boolean => {
   return true;
 };
 
+/** True when text follows the quote at `quoteAt` directly, as it does an opener; a closer mostly ends its word. */
+const opensValue = (content: string, quoteAt: number): boolean =>
+  quoteAt + 1 < content.length && !isAssignmentStop(content.charCodeAt(quoteAt + 1));
+
 /** Read the token a released `Bearer` introducer introduced on this line or fragment. */
 const continueBearer = (
   state: BearerContinuation,
@@ -206,7 +210,7 @@ export const continueSecretValue = (
       if (innerQuote === -1) innerQuote = index;
     } else if (code === quote && (quote !== QUOTE_DOUBLE || state.escapeRun > 0 || backslashes % 2 === 0)) {
       // A value whose closer never came runs on to the opener of the next one, so read that one as well.
-      const next = introducerBefore(content, index);
+      const next = opensValue(content, index) ? introducerBefore(content, index) : undefined;
       if (next !== undefined)
         return { state: { ...state, backslashes: 0 }, closedAt: next, replacement: "", prose: false };
       closer =

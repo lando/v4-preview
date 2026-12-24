@@ -198,7 +198,7 @@ describe("live channel continuation suppression", () => {
       String.raw`lorem ipsum dolor amet yy, {"data":"password: hunter2\nhost: db token=abcdef12"} end`,
       ["amet", "host", "end"],
     ],
-    [String.raw`ab api_key="x\nb"'cd'z\nstep 2 of 5\nBearer\n   abcdef123456 "next`, ["ab", "step", "next"]],
+    [String.raw`"x\tapi_key="b"'step 2 of 5\nBearer\n 5\"`, ["step"]],
   ])("text after a masked value is delivered once wherever the piece cap cuts %s", (line, words) => {
     for (let maxPieceBytes = 24; maxPieceBytes < 100; maxPieceBytes += 1) {
       const channel = createLiveChannel({

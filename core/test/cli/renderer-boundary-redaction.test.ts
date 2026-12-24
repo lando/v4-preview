@@ -343,6 +343,22 @@ describe("runWithRendererHandling redaction", () => {
     );
   });
 
+  test("masks a value that a field leaves open behind a value that spans lines", async () => {
+    // Given one field whose first mask changes how the quotes after it pair up.
+    const field = `token: "a\nb" "/secret="hunter2`;
+    const io = createBufferedRendererIO();
+    await runWithRendererHandling(Effect.succeed({ field, next: "ok" }), {
+      runtime: RedactionService.layer,
+      rendererMode: "plain",
+      io,
+      render: (result) => `log: ${result.field}\nnext: ${result.next}`,
+      formatError: ({ error }) => String(error),
+      setExitCode: () => undefined,
+    });
+    // Then no part of the open value prints, and the next field does.
+    expect(io.stdout()).toBe('log: token: "[redacted]" "/secret=[redacted]\nnext: ok\n');
+  });
+
   test("masks a result token that spans two rendered lines", async () => {
     // Given a registered value that the renderer splits across two result lines.
     const io = createBufferedRendererIO();

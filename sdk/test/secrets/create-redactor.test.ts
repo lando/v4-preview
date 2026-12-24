@@ -891,6 +891,7 @@ describe("redaction idempotence and bounded equivalence (R7)", () => {
     String.raw`"\\\\?\u0041TOKEN=\,"`,
     String.raw`"secret=\ 'password: \"x\""`,
     String.raw`'"\nprivate_key: "x"\ttoken="`,
+    String.raw`password: \""password\"::`,
   ] as const;
 
   test("secrets output is a fixed point, including a registered quoted sentinel", () => {

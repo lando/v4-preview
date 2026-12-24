@@ -253,6 +253,7 @@ const shellWordCases = [
   ["double-quoted part after a double-quoted part", `password="abc""hunter2"`, `password=${REDACTED}`],
   ["quoted part after a bare suffix", `password='abc'def"hunter2"`, `password=${REDACTED}`],
   ["unterminated double-quoted part", `password='abc'"hunter2`, `password=${REDACTED}`],
+  ["cut-off part that holds another assignment", `password='x'"host=db`, `password=${REDACTED}"host=db`],
   [
     "apostrophe of the prose after a value",
     `password="x"'s value isn't set`,

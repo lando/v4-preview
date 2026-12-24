@@ -94,10 +94,11 @@ export const enclosingQuoteAt = (
     // resets cleanly to the start of `position`'s line.
     cursor = text.lastIndexOf("\n", position - 1) + 1;
     open = undefined;
-  } else if (position > cursor) {
-    const lineStart = text.lastIndexOf("\n", position - 1) + 1;
-    if (lineStart > cursor) {
-      cursor = lineStart;
+  } else {
+    // Look for the line break only in the text not walked yet, so a long line costs one walk.
+    const lineBreak = text.slice(cursor, position).lastIndexOf("\n");
+    if (lineBreak !== -1) {
+      cursor += lineBreak + 1;
       open = undefined;
     }
   }
