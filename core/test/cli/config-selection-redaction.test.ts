@@ -1,0 +1,378 @@
+import { expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import * as ConfigLayer from "@lando/engine/services/config";
+import * as FileSystemLayer from "@lando/engine/services/file-system";
+import { RedactionService, makeRedactionService } from "@lando/redaction/service";
+import { stripAnsi } from "@lando/renderer/console-layout";
+import { createBufferedRendererIO } from "@lando/renderer/io";
+import { redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-result";
+import { emitLandofileYaml } from "@lando/sdk/landofile";
+import { formatValidationIssuePath } from "@lando/sdk/schema";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { Arbitrary, Effect, Layer, Schema } from "effect";
+import {
+  appConfigMcpSpecs,
+  appConfigSetSpec,
+  appConfigSpec,
+} from "../../src/cli/command-specs/app-config.ts";
+import { metaConfigSpec } from "../../src/cli/command-specs/meta-basic.ts";
+import { metaGlobalConfigSetSpec, metaGlobalConfigSpec } from "../../src/cli/command-specs/meta-global.ts";
+import { appConfig } from "../../src/cli/commands/app-config.ts";
+import { renderBuiltInHumanResult } from "../../src/cli/human-result-render.ts";
+import { type RenderContext, renderUiResult } from "../../src/cli/renderer-boundary.ts";
+import type { LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
+import { CliInvocation } from "../../src/runtime/invocation-context.ts";
+import { globalConfigLayer } from "../_support/global-config-layer.ts";
+import { layer as landofileLayer, testStateStoreLayer } from "../_support/landofile-layer.ts";
+import { withCwd } from "../_support/temp-cwd.ts";
+
+type Input = { readonly args?: Record<string, unknown>; readonly flags?: Record<string, unknown> };
+type Path = ReadonlyArray<string | number>;
+type Redaction = ReturnType<typeof makeRedactionService>;
+
+const mcpSpec = (id: string): LandoCommandSpec => {
+  const spec: LandoCommandSpec | undefined = appConfigMcpSpecs.find((entry) => entry.id === id);
+  if (spec === undefined) throw new Error(`Missing ${id}.`);
+  return spec;
+};
+
+/** Runs a command as the CLI does, inside a root that holds an app, its global app, and a config.yml. */
+const execute = (root: string, service: Redaction, spec: LandoCommandSpec, input: Input) =>
+  withCwd(root, () =>
+    Effect.runPromise(
+      spec.run({ args: {}, flags: {}, ...input }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            globalConfigLayer(join(root, "global")),
+            testStateStoreLayer,
+            landofileLayer,
+            ConfigLayer.layer,
+            FileSystemLayer.layer,
+            Layer.succeed(ConfigLayer.GlobalConfigSources, {
+              env: { LANDO_USER_CONF_ROOT: join(root, "conf") },
+              host: {},
+              sources: { user: true, env: false },
+            }),
+            PrivateFileAccessService.layer,
+            Layer.succeed(RedactionService, service),
+            Layer.succeed(CliInvocation, {
+              cwd: root,
+              env: { LANDO_USER_CONF_ROOT: join(root, "conf") },
+              io: createBufferedRendererIO(),
+              setExitCode: () => undefined,
+            }),
+          ),
+        ),
+      ) as Effect.Effect<unknown>,
+    ),
+  );
+
+const redactionTokens = (spec: LandoCommandSpec, value: unknown) => spec.redactionTokens?.(value) ?? [];
+
+/** The `result` of the machine envelope, which JSON, YAML and MCP all serialize. */
+const envelope = async (root: string, service: Redaction, spec: LandoCommandSpec, input: Input) => {
+  const value = await execute(root, service, spec, input);
+  const redactor = await Effect.runPromise(
+    service.forProfile("secrets", { redactionTokens: redactionTokens(spec, value) }),
+  );
+  return redactValueWithPolicy(
+    redactor,
+    structuralRedaction(spec.resultSchema),
+    Schema.encodeUnknownSync(spec.resultSchema)(value),
+  ) as Record<string, unknown>;
+};
+
+/** What a person sees, on a terminal and piped. */
+const texts = async (root: string, service: Redaction, spec: LandoCommandSpec, input: Input) => {
+  const value = await execute(root, service, spec, input);
+  const contexts: ReadonlyArray<RenderContext> = [
+    { mode: "lando", format: "text", columns: 400, isTTY: true, colorMode: "always" },
+    { mode: "plain", format: "text", columns: undefined, isTTY: false, colorMode: "never" },
+  ];
+  return contexts.map((ctx) => {
+    const write = Effect.runSync(
+      renderBuiltInHumanResult<unknown>({
+        value,
+        resultSchema: spec.resultSchema,
+        render: (result, context) =>
+          spec.render?.(result as never, { args: {}, flags: {}, ...input } as never, context),
+        renderContext: ctx,
+        hostEnv: {},
+        redactionTokens: redactionTokens(spec, value),
+      }).pipe(Effect.provideService(RedactionService, service)),
+    );
+    if (write === undefined) return "";
+    return stripAnsi(
+      write.channel === "document"
+        ? renderUiResult(write.doc, ctx, ctx.isTTY ? undefined : write.plain)
+        : String(write.text),
+    );
+  });
+};
+
+/** The masked document at a path; below a field the view masks whole, that mask is the answer. */
+const at = (document: unknown, path: Path): unknown => {
+  let node = document;
+  for (const segment of path) {
+    if (typeof node !== "object" || node === null) return node;
+    node = Reflect.get(node, segment);
+  }
+  return node;
+};
+
+const pathsOf = (node: unknown, path: Path = []): ReadonlyArray<Path> => [
+  ...(path.length === 0 ? [] : [path]),
+  ...(Array.isArray(node)
+    ? node.flatMap((item, index) => pathsOf(item, [...path, index]))
+    : typeof node === "object" && node !== null
+      ? Object.entries(node).flatMap(([key, item]) => pathsOf(item, [...path, key]))
+      : []),
+];
+
+const layerDocument = (layers: unknown) =>
+  Array.isArray(layers) ? (layers[0] as { readonly document?: unknown }).document : undefined;
+
+/** Every way to read one selected value, beside the whole-document view it must agree with. */
+const reads: ReadonlyArray<{
+  readonly name: string;
+  readonly spec: LandoCommandSpec;
+  /** Shows the whole document; `spec` does unless it can only select. */
+  readonly documentSpec?: LandoCommandSpec;
+  readonly document: Input;
+  readonly select: (path: string) => Input;
+  readonly documentOf: (result: Record<string, unknown>) => unknown;
+  readonly valueOf: (result: Record<string, unknown>) => unknown;
+}> = [
+  ...(["raw", "merged", "resolved"] as const).flatMap((source) => {
+    const app = {
+      document: { flags: { source } },
+      documentOf: (result: Record<string, unknown>) =>
+        source === "raw" ? layerDocument(result.layers) : result.landofile,
+    };
+    const selected = (field: "layers" | "value") => (result: Record<string, unknown>) =>
+      source === "raw" ? layerDocument(result[field]) : result.value;
+    const get = (path: string) => ({ args: { subcommand: "get", key: path }, flags: { source } });
+    const view = (path: string) => ({ flags: { source, path } });
+    return [
+      {
+        ...app,
+        name: `app:config get ${source}`,
+        spec: appConfigSpec,
+        select: get,
+        valueOf: selected("value"),
+      },
+      {
+        ...app,
+        name: `app:config --path ${source}`,
+        spec: appConfigSpec,
+        select: view,
+        valueOf: selected("layers"),
+      },
+      {
+        ...app,
+        name: `MCP app:config:get ${source}`,
+        spec: mcpSpec("app:config:get"),
+        documentSpec: mcpSpec("app:config:view"),
+        select: get,
+        valueOf: selected("value"),
+      },
+      {
+        ...app,
+        name: `MCP app:config:view ${source}`,
+        spec: mcpSpec("app:config:view"),
+        select: view,
+        valueOf: selected("layers"),
+      },
+    ];
+  }),
+  ...(["get", "view"] as const).flatMap((verb) => [
+    {
+      name: `meta:global:config ${verb}`,
+      spec: metaGlobalConfigSpec,
+      document: {},
+      select: (path: string) =>
+        verb === "get" ? { args: { subcommand: "get", key: path } } : { flags: { path } },
+      documentOf: (result: Record<string, unknown>) => result.landofile,
+      valueOf: (result: Record<string, unknown>) => result.value,
+    },
+    {
+      name: `meta:config ${verb} raw`,
+      spec: metaConfigSpec,
+      document: { flags: { source: "raw" } },
+      select: (path: string) => ({
+        args: verb === "get" ? { subcommand: "get", key: path } : {},
+        flags: { source: "raw", ...(verb === "get" ? {} : { path }) },
+      }),
+      documentOf: (result: Record<string, unknown>) => result.raw,
+      valueOf: (result: Record<string, unknown>) => result.value,
+    },
+  ]),
+];
+
+const withRoot = async (run: (root: string) => Promise<void>) => {
+  const root = await mkdtemp(join(tmpdir(), "lando-config-selection-"));
+  try {
+    await mkdir(join(root, "global"));
+    await mkdir(join(root, "conf"));
+    await run(root);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+};
+const writeDocument = async (root: string, document: Record<string, unknown>) => {
+  await writeFile(join(root, ".lando.yml"), emitLandofileYaml({ name: "selection", ...document }));
+  await writeFile(join(root, "global/.lando.dist.yml"), emitLandofileYaml({ name: "global", runtime: 4 }));
+  await writeFile(join(root, "global/.lando.yml"), emitLandofileYaml(document));
+  await writeFile(join(root, "conf/config.yml"), emitLandofileYaml(document));
+};
+
+const secretNames = ["DB_PASSWORD", "api_token", "clientSecret", "tokens", "DB_PASSWORD_HINT", "a.password"];
+
+test("a selected value is masked as the whole-document view masks it, at every path", async () => {
+  const names = Schema.Literals([...secretNames, "plain", "notes"]);
+  const leaf = Schema.Literals(["text", "secret text", "number", "true", "false", "null", "public"]);
+  const entry = Arbitrary.schema(
+    Schema.Struct({
+      name: names,
+      inner: names,
+      branch: Schema.Literals(["scalar", "list", "map", "secret map"]),
+      first: leaf,
+      second: leaf,
+    }),
+  );
+  let masked = 0;
+  await withRoot(async (root) => {
+    const samples = Effect.runSync(
+      Arbitrary.sampleEffect(Arbitrary.array(entry, { minLength: 2, maxLength: 4 }), {
+        seed: 4242,
+        count: 12,
+      }),
+    );
+    for (const entries of samples) {
+      let count = 0;
+      const value = (kind: typeof leaf.Type): unknown => {
+        count += 1;
+        switch (kind) {
+          case "text":
+            return `planted${count}x`;
+          case "secret text":
+            return `export API_TOKEN=planted${count}x\nnpm run seed\n`;
+          case "number":
+            return 80_000_000 + count;
+          case "public":
+            return "lando";
+          case "null":
+            return null;
+          default:
+            return kind === "true";
+        }
+      };
+      const data = Object.fromEntries(
+        entries.map(({ name, inner, branch: shape, first, second }, index) => {
+          const [one, two] = [value(first), value(second)];
+          const shapes = {
+            scalar: one,
+            list: [one, { [inner]: two }],
+            map: { note: one, other: [two] },
+            "secret map": { [inner]: one, plain: { [inner]: two } },
+          };
+          return [index === 0 ? name : `${name}${index}`, shapes[shape]];
+        }),
+      );
+      const document = { "x-data": data };
+      await writeDocument(root, document);
+      const service = makeRedactionService();
+      for (const read of reads) {
+        const whole = read.documentOf(
+          await envelope(root, service, read.documentSpec ?? read.spec, read.document),
+        );
+        for (const path of pathsOf(document)) {
+          const selector = formatValidationIssuePath(path);
+          const input = read.select(selector);
+          const selected = read.valueOf(await envelope(root, service, read.spec, input));
+          const expected = at(whole, path);
+          expect(selected, `${read.name} ${selector}`).toEqual(expected);
+          const original = at(document, path);
+          if (typeof original !== "number" || expected !== "[redacted]") continue;
+          masked += 1;
+          for (const text of await texts(root, service, read.spec, input))
+            expect(text, `${read.name} ${selector}`).not.toContain(String(original));
+        }
+      }
+    }
+  });
+  expect(masked).toBeGreaterThan(100);
+}, 120_000);
+
+test.each([
+  ["app:config:set", appConfigSetSpec],
+  ["meta:global:config:set", metaGlobalConfigSetSpec],
+])("%s masks a number it wrote under a secret-named key in every format", async (_, spec) => {
+  await withRoot(async (root) => {
+    await writeDocument(root, { "x-data": { plain: "kept" } });
+    const service = makeRedactionService();
+    const input = { args: { key: "x-data.api_token", value: "80000001" }, flags: { type: "number" } };
+    expect(await envelope(root, service, spec, input)).toMatchObject({
+      key: "x-data.api_token",
+      value: "[redacted]",
+      changed: true,
+    });
+    const other = { args: { key: "x-data.other_token", value: "80000002" }, flags: { type: "number" } };
+    for (const text of await texts(root, service, spec, other)) {
+      expect(text).toContain("x-data.other_token");
+      expect(text).toContain("[redacted]");
+      expect(text).not.toContain("80000002");
+    }
+    const plain = { args: { key: "x-data.port", value: "80000003" }, flags: { type: "number" } };
+    expect(await envelope(root, service, spec, plain)).toMatchObject({ value: 80_000_003 });
+  });
+});
+
+test("list selectors, secret references and published defaults select what the document shows", async () => {
+  await withRoot(async (root) => {
+    await writeDocument(root, {
+      services: {
+        web: {
+          type: "node:22",
+          environment: { DB_PASSWORD: 80_000_001, REF_TOKEN: "${secret:VAULT_REF}" },
+        },
+      },
+      "x-data": { items: [{ name: "one", api_token: 80_000_002 }], list_password: [80_000_003] },
+    });
+    const service = makeRedactionService();
+    const select = async (key: string, source = "resolved") =>
+      (await envelope(root, service, appConfigSpec, { args: { subcommand: "get", key }, flags: { source } }))
+        .value;
+    expect(await select("services.web.environment.DB_PASSWORD")).toBe("[redacted]");
+    expect(await select("services.web.environment.REF_TOKEN")).toEqual({
+      _tag: "SecretRef",
+      reference: "VAULT_REF",
+    });
+    expect(await select("services.web.environment.REF_TOKEN.reference")).toBe("VAULT_REF");
+    expect(await select("x-data.items[name=one].api_token", "merged")).toBe("[redacted]");
+    expect(await select("x-data.items[name=one].name", "merged")).toBe("one");
+    expect(await select("x-data.list_password.0", "merged")).toBe("[redacted]");
+  });
+});
+
+test("the library result keeps the selected value, which a host uses as data", async () => {
+  await withRoot(async (root) => {
+    await writeDocument(root, { "x-data": { api_token: 80_000_001 } });
+    const layer = Layer.mergeAll(
+      testStateStoreLayer,
+      landofileLayer,
+      PrivateFileAccessService.layer,
+      Layer.succeed(RedactionService, makeRedactionService()),
+    );
+    const result = await withCwd(root, () =>
+      Effect.runPromise(
+        appConfig({ subcommand: "get", key: "x-data.api_token" }).pipe(
+          Effect.provide(layer),
+        ) as Effect.Effect<unknown>,
+      ),
+    );
+    expect(result).toMatchObject({ value: 80_000_001 });
+  });
+});

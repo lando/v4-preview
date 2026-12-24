@@ -36,7 +36,6 @@ import { renderIncludesVerifyResult } from "../../src/cli/commands/app-includes-
 import { renderAppsGcReport } from "../../src/cli/commands/apps-gc.ts";
 import { renderConfigResult } from "../../src/cli/commands/config.ts";
 import { renderConfigKeyDescription } from "../../src/cli/commands/config-key-render.ts";
-import { renderConfigWriteResult } from "../../src/cli/commands/config-write-render.ts";
 import { formatConfigValueYaml } from "../../src/cli/commands/config-yaml.ts";
 import { renderCreateResult } from "../../src/cli/commands/create.ts";
 import { renderDestroyAppResult } from "../../src/cli/commands/destroy.ts";
@@ -97,6 +96,7 @@ import {
 import { withRunOutput } from "../../src/cli/run-output.ts";
 import { makeTerminalCommitter } from "../../src/cli/terminal-document.ts";
 import { CliInvocation } from "../../src/runtime/invocation-context.ts";
+import { renderConfigWriteResult } from "../_support/config-write-text.ts";
 import { renderedText } from "../_support/rendered-text.ts";
 
 const ESC = "\u001b";

@@ -6,6 +6,7 @@ import * as Writes from "@lando/engine/operations/app-config-write";
 import { collectAuthoredRedactionTokens } from "@lando/engine/services/app-plan-redaction";
 import { findAppRoot } from "@lando/landofile/discovery";
 import { discoveryCwd } from "@lando/landofile/operation-discovery";
+import { structuralRedaction } from "@lando/sdk/command-result";
 import { isPlainRecord } from "@lando/sdk/landofile";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { LandofileShape, LandofileSourceValue } from "@lando/sdk/schema";
@@ -29,7 +30,7 @@ import { CliInvocation } from "../../runtime/invocation-context";
 import type { ResultDocument, ResultUiDocument } from "../diagnostic-report";
 import { type RenderContext, type UiDocumentResult, uiDocumentResult } from "../renderer-boundary";
 import { presentConfigKeyDescription } from "./config-key-render";
-import { configRedactionTokens } from "./config-redaction";
+import { configRedactionTokens, maskSelectedValue } from "./config-redaction";
 import {
   type ConfigPresentation,
   presentConfigValue,
@@ -52,12 +53,17 @@ export interface AppConfigOptions extends AppConfigViewOptions, Writes.AppConfig
 export const appConfigRedactionTokens = (result: unknown): readonly string[] => {
   if (result === null || typeof result !== "object") return [];
   // Command-result tokens stay substring-only; whole-token was registered during view.
-  if ("redactionTokens" in result && Array.isArray(result.redactionTokens))
-    return result.redactionTokens.filter((token): token is string => typeof token === "string");
-  if ("landofile" in result && Schema.is(LandofileShape)(result.landofile))
+  if (!("redactionTokens" in result) && "landofile" in result && Schema.is(LandofileShape)(result.landofile))
     return collectAuthoredRedactionTokens(result.landofile, undefined).substring;
   return configRedactionTokens(result);
 };
+
+/** The resolved view is the decoded schema's; authored sources are free data. */
+export const maskAppConfigSelection = (result: AppConfigResult): AppConfigResult =>
+  maskSelectedValue(
+    result,
+    "source" in result && result.source === "resolved" ? structuralRedaction(LandofileShape) : undefined,
+  );
 
 /** Describes a Landofile key from the Landofile schema; needs no app. */
 export const describeAppConfig = (options: Pick<AppConfigOptions, "key" | "path">) =>
@@ -330,13 +336,16 @@ export const renderAppConfigResult = (
   result: AppConfigResult,
   format: "json" | "yaml" | "table" = "table",
   ctx?: RenderContext,
-): string =>
-  renderConfigPresentation(
-    presentAppConfigResult(result, format, false, panelRedactor(ctx)),
+): string => {
+  const masked = maskAppConfigSelection(result);
+  return renderConfigPresentation(
+    presentAppConfigResult(masked, format, false, panelRedactor(ctx)),
     AppConfigResultSchema,
-    result,
+    masked,
     ctx,
+    appConfigRedactionTokens(masked),
   );
+};
 
 export const appConfig = Effect.fn("AppConfig.run")(function* (options: AppConfigOptions = {}) {
   const subcommand = options.subcommand ?? "view";

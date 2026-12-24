@@ -1,10 +1,16 @@
+import { collectSecretEnvValues, collectSecretStructuralValues } from "@lando/redaction/service";
 import {
-  collectSecretEnvValues,
-  collectSecretStructuralValues,
-  createStandaloneRedactor,
-} from "@lando/redaction/service";
-import { redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-result";
-import { type ValidationIssuePath, parseValidationIssuePath } from "@lando/sdk/schema";
+  type StructuralRedactionNode,
+  redactValueWithPolicy,
+  structuralRedaction,
+} from "@lando/sdk/command-result";
+import { isPlainRecord } from "@lando/sdk/landofile";
+import {
+  type ConfigSelectorSegment,
+  type ValidationIssuePath,
+  parseConfigSelector,
+  parseValidationIssuePath,
+} from "@lando/sdk/schema";
 import { isSecretStructuralName } from "@lando/sdk/secrets";
 import { Schema } from "effect";
 
@@ -31,6 +37,8 @@ const collectConfigValues = (
 
 export const configRedactionTokens = (result: unknown): readonly string[] => {
   if (typeof result !== "object" || result === null) return [];
+  if ("redactionTokens" in result && Array.isArray(result.redactionTokens))
+    return result.redactionTokens.filter((token): token is string => typeof token === "string");
   const path =
     "key" in result && typeof result.key === "string" ? parseValidationIssuePath(result.key) : undefined;
   const paths = [path];
@@ -51,20 +59,69 @@ export const configRedactionTokens = (result: unknown): readonly string[] => {
   ];
 };
 
+/** The published reference shapes a path can select into. Their tag is what tells the schema they hold no secret. */
+const referenceTags: Readonly<Record<string, string>> = { reference: "SecretRef", parts: "BoundText" };
+
+const containerOf = (segment: ConfigSelectorSegment, child: unknown): unknown => {
+  if (segment._tag !== "Key") return [child];
+  const tag = Object.hasOwn(referenceTags, segment.key) ? referenceTags[segment.key] : undefined;
+  return { ...(tag === undefined ? {} : { _tag: tag }), [segment.key]: child };
+};
+
 /**
- * A result that carries a value beside its key path hides the secret-named field the boundary masks by, so the
- * path applies that rule here. Any other value is returned unmasked.
+ * A result that carries a value beside its key path hides the secret-named field the boundary masks by, so this
+ * applies that one rule to the value where its document holds it. `policy` describes the whole document. The
+ * boundary still masks secrets inside text. A value below a field the document view masks whole is masked whole.
  */
-export const maskNamedValue = <A>(path: string, value: A): A => {
-  const name = parseValidationIssuePath(path)?.find(
-    (part) => typeof part === "string" && isSecretStructuralName(part),
+export const maskNamedValue = <A>(
+  path: string,
+  value: A,
+  policy: StructuralRedactionNode = structuralRedaction(Schema.Unknown),
+): A => {
+  const segments = parseConfigSelector(path);
+  if (segments === undefined) return value;
+  let masked: unknown = redactValueWithPolicy(
+    { redactString: (text) => text },
+    policy,
+    segments.reduceRight((child: unknown, segment) => containerOf(segment, child), value),
   );
-  if (name === undefined) return value;
-  const field = String(name);
-  const masked = redactValueWithPolicy(
-    createStandaloneRedactor("secrets"),
-    structuralRedaction(Schema.Unknown),
-    { [field]: value },
-  ) as Record<string, A>;
-  return masked[field] as A;
+  for (const segment of segments) {
+    if (typeof masked !== "object" || masked === null) return masked as A;
+    masked = segment._tag === "Key" ? Reflect.get(masked, segment.key) : Reflect.get(masked, 0);
+  }
+  return masked as A;
+};
+
+/**
+ * Masks the value a command result selects by `key` or `path`, once, before any output format sees it. The
+ * redaction tokens are read first, so the boundary still masks other copies of the value.
+ */
+export const maskSelectedValue = <A extends object>(result: A, policy?: StructuralRedactionNode): A => {
+  const path =
+    "key" in result && typeof result.key === "string"
+      ? result.key
+      : "path" in result && typeof result.path === "string"
+        ? result.path
+        : undefined;
+  if (path === undefined) return result;
+  const layers = (entries: ReadonlyArray<unknown>) =>
+    entries.map((entry) =>
+      isPlainRecord(entry) && Object.hasOwn(entry, "document")
+        ? { ...entry, document: maskNamedValue(path, entry.document, policy) }
+        : entry,
+    );
+  const raw = "source" in result && result.source === "raw";
+  return {
+    ...result,
+    ...("value" in result && result.value !== undefined
+      ? {
+          value:
+            raw && Array.isArray(result.value)
+              ? layers(result.value)
+              : maskNamedValue(path, result.value, policy),
+        }
+      : {}),
+    ...("layers" in result && Array.isArray(result.layers) ? { layers: layers(result.layers) } : {}),
+    redactionTokens: configRedactionTokens(result),
+  };
 };

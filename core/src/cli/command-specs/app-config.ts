@@ -15,6 +15,7 @@ import {
   appConfig,
   appConfigRedactionTokens,
   describeAppConfig,
+  maskAppConfigSelection,
   presentAppConfigResult,
 } from "../commands/app-config";
 import {
@@ -61,7 +62,7 @@ export const appConfigOptionsFromInput = (input: unknown): AppConfigOptions => {
 export const appConfigSpec: LandoCommandSpec<AppConfigResult> = {
   ...builtInMeta("app:config"),
   resultSchema: AppConfigResultSchema,
-  run: (input) => runAppConfig(appConfigOptionsFromInput(input)),
+  run: (input) => runAppConfig(appConfigOptionsFromInput(input)).pipe(Effect.map(maskAppConfigSelection)),
   documentOutput: {
     format: "yaml",
     reason:
@@ -103,7 +104,10 @@ export const appConfigMcpSpecs: ReadonlyArray<
   {
     ...appConfigMcpMeta("app:config:get"),
     resultSchema: AppConfigResultSchema,
-    run: (input) => appConfig({ ...appConfigOptionsFromInput(input), subcommand: "get" }),
+    run: (input) =>
+      appConfig({ ...appConfigOptionsFromInput(input), subcommand: "get" }).pipe(
+        Effect.map(maskAppConfigSelection),
+      ),
     redactionTokens: appConfigRedactionTokens,
     render: (result, input, ctx) =>
       presentAppConfigResult(
@@ -116,7 +120,10 @@ export const appConfigMcpSpecs: ReadonlyArray<
   {
     ...appConfigMcpMeta("app:config:view"),
     resultSchema: AppConfigResultSchema,
-    run: (input) => appConfig({ ...appConfigOptionsFromInput(input), subcommand: "view" }),
+    run: (input) =>
+      appConfig({ ...appConfigOptionsFromInput(input), subcommand: "view" }).pipe(
+        Effect.map(maskAppConfigSelection),
+      ),
     redactionTokens: appConfigRedactionTokens,
     render: (result, input, ctx) =>
       presentAppConfigResult(
@@ -241,7 +248,10 @@ const makeAppConfigVerbSpec = (
   ...builtInMeta(`app:config:${subcommand}`),
   resultSchema: AppConfigResultSchema,
   redactionTokens: appConfigRedactionTokens,
-  run: (input) => runAppConfig({ ...appConfigOptionsFromInput(input), subcommand }),
+  run: (input) =>
+    runAppConfig({ ...appConfigOptionsFromInput(input), subcommand }).pipe(
+      Effect.map(maskAppConfigSelection),
+    ),
   render: (result, input, ctx) =>
     presentAppConfigResult(
       result,

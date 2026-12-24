@@ -49,6 +49,7 @@ import { panelRedactor } from "../commands/config-yaml";
 import {
   type GlobalConfigOptions,
   describeGlobalConfig,
+  maskGlobalConfigSelection,
   presentGlobalConfigResult,
 } from "../commands/meta/global-config";
 import { type GlobalConfigResult, GlobalConfigResultSchema } from "../commands/meta/global-config-result";
@@ -129,7 +130,8 @@ export const metaGlobalConfigSpec: LandoCommandSpec<GlobalConfigResult> = {
   ...builtInMeta("meta:global:config"),
   resultSchema: GlobalConfigResultSchema,
   redactionTokens: configRedactionTokens,
-  run: (input) => runGlobalConfig(globalConfigOptionsFromInput(input)),
+  run: (input) =>
+    runGlobalConfig(globalConfigOptionsFromInput(input)).pipe(Effect.map(maskGlobalConfigSelection)),
   render: (result, input, ctx) =>
     presentGlobalConfigResult(result, globalConfigFormatFromInput(input), panelRedactor(ctx)),
 };
@@ -151,7 +153,10 @@ const makeGlobalConfigVerbSpec = (
   ...builtInMeta(`meta:global:config:${subcommand}`),
   resultSchema: GlobalConfigResultSchema,
   redactionTokens: configRedactionTokens,
-  run: (input) => runGlobalConfig({ ...globalConfigOptionsFromInput(input), subcommand }),
+  run: (input) =>
+    runGlobalConfig({ ...globalConfigOptionsFromInput(input), subcommand }).pipe(
+      Effect.map(maskGlobalConfigSelection),
+    ),
   render: (result, input, ctx) =>
     presentGlobalConfigResult(result, globalConfigFormatFromInput(input), panelRedactor(ctx)),
 });

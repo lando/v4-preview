@@ -26,7 +26,6 @@ import {
   metaGlobalConfigSpec,
   metaGlobalInfoSpec,
 } from "../../src/cli/command-specs/meta-global.ts";
-import { renderConfigWriteResult } from "../../src/cli/commands/config-write-render.ts";
 import { presentEventCommandResult } from "../../src/cli/event-command-presentation.ts";
 import { renderBuiltInHumanResult } from "../../src/cli/human-result-render.ts";
 import {
@@ -443,24 +442,6 @@ describe("config set", () => {
         String.raw`"export API_TOKEN=[redacted]\nnpm run seed\necho done\n" (text)`,
       );
       expect(print(second)).toContain(String.raw`"export API_TOKEN=[redacted]\nPASSWORD=[redacted]" (text)`);
-    }
-  });
-
-  test("masks a number under a secret-named key", () => {
-    const value = { ...written, filePath: "/app/.lando.yml", key: "services.web.environment.API_TOKEN" };
-    for (const ctx of [terminal, piped]) {
-      const text = renderConfigWriteResult(
-        {
-          file: value.filePath,
-          subcommand: "set",
-          key: value.key,
-          value: 8675309,
-          editSavedLabel: "Landofile",
-        },
-        ctx,
-      );
-      expect(text).toContain("[redacted]");
-      expect(text).not.toContain("8675309");
     }
   });
 

@@ -1,3 +1,5 @@
+import { createStandaloneRedactor } from "@lando/redaction/service";
+import { redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-result";
 import { isPlainRecord } from "@lando/sdk/landofile";
 import type { UiDocument } from "@lando/sdk/ui";
 import { Schema } from "effect";
@@ -31,25 +33,24 @@ export const presentConfigValue = (
     : String(value);
 };
 
-/** Text for a host that renders a config result without the output boundary, which masks it. */
+/** Text for a host that renders a config result without the output boundary, so it masks the result here. */
 export const renderConfigPresentation = (
   presented: ConfigPresentation,
   schema: Schema.Codec<unknown, unknown>,
   result: unknown,
   ctx: RenderContext | undefined,
+  redactionTokens: readonly string[],
 ): string => {
-  const encoded = () => Schema.encodeUnknownSync(schema)(result);
-  const serialize = (document: ResultDocument) => document.serialize(encoded(), (text) => text);
+  const redactor = createStandaloneRedactor("secrets", { redactionTokens });
+  const encoded = () =>
+    redactValueWithPolicy(redactor, structuralRedaction(schema), Schema.encodeUnknownSync(schema)(result));
+  const serialize = (document: ResultDocument) => document.serialize(encoded(), redactor.redactString);
   if (typeof presented === "string") return presented;
   if (presented._tag === "ResultDocument") {
     const { doc } = presented;
     return doc === undefined
       ? serialize(presented)
-      : renderUiResult(
-          doc(encoded(), (text) => text),
-          ctx,
-          () => serialize(presented),
-        );
+      : renderUiResult(doc(encoded(), redactor.redactString), ctx, () => serialize(presented));
   }
   const { plain } = presented;
   return renderUiResult(presented.doc, ctx, typeof plain === "object" ? () => serialize(plain) : plain);

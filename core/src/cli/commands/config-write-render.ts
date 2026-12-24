@@ -1,15 +1,7 @@
-import { createStandaloneRedactor } from "@lando/redaction/service";
 import { type UiDiffEntry, type UiKvItem, uiCallout, uiVerdict } from "@lando/sdk/ui";
-import { Schema } from "effect";
 import type { RedactComponent, ResultDocument } from "../diagnostic-report";
-import {
-  type RenderContext,
-  type UiDocumentResult,
-  renderDocumentOrText,
-  uiDocumentResult,
-} from "../renderer-boundary";
-import { configRedactionTokens, maskNamedValue } from "./config-redaction";
-import { renderConfigPresentation, resultValue } from "./config-text";
+import { type UiDocumentResult, renderDocumentOrText, uiDocumentResult } from "../renderer-boundary";
+import { resultValue } from "./config-text";
 
 const displayValue = (value: unknown): string => {
   const kind =
@@ -182,30 +174,17 @@ export const presentConfigWriteResult = (
   input: ConfigWriteRenderInput,
 ): UiDocumentResult | ResultDocument | undefined => {
   if (input.subcommand !== "set") return composeConfigWriteResult(input);
-  const redactor = createStandaloneRedactor("secrets", { redactionTokens: configRedactionTokens(input) });
-  const compose = (result: unknown, redact: RedactComponent) => {
-    const value = redactor.redactValue(resultValue(result));
-    return composeSetResult({
+  const compose = (result: unknown, redact: RedactComponent) =>
+    composeSetResult({
       ...input,
       file: redact(input.file),
       key: input.key === undefined ? undefined : redact(input.key),
       affectedPaths: input.affectedPaths?.map(redact),
-      value: input.key === undefined ? value : maskNamedValue(input.key, value),
+      value: resultValue(result),
     });
-  };
   return {
     _tag: "ResultDocument",
     serialize: (result, redact) => renderDocumentOrText(compose(result, redact)),
     doc: (result, redact) => compose(result, redact).doc,
   };
-};
-
-export const renderConfigWriteResult = (
-  input: ConfigWriteRenderInput,
-  ctx?: RenderContext,
-): string | undefined => {
-  const presented = presentConfigWriteResult(input);
-  return presented === undefined
-    ? undefined
-    : renderConfigPresentation(presented, Schema.Unknown, { value: input.value }, ctx);
 };
