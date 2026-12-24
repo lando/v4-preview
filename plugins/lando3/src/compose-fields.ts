@@ -79,6 +79,16 @@ export const lowerComposeFields = (
     // Compose reads an empty setting as one the file never set.
     if (input === null) {
       cursor.acceptNoOp(relative);
+      // Lando 3 cleared only what earlier `overrides` set, which a converted file no longer tells apart.
+      if (ctx.inheritedFromRecipe !== true && ctx.inherited?.[key] !== undefined)
+        diagnostics.push(
+          needsReviewServiceKey({
+            ctx,
+            relative,
+            message: `An empty ${key} cleared what earlier files set under overrides. An earlier file is already converted, so its ${key} stays.`,
+            remediation: `Remove what you don't want from ${key} in the earlier file.`,
+          }),
+        );
       continue;
     }
     const disposition = dispositionOf(key);
