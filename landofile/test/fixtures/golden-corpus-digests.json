@@ -1417,6 +1417,10 @@
       "digest": "7a9fb91ab0023bac0648956ec7bd5c08d1694319d34e3f417038362492b516c2"
     },
     {
+      "fixture": "docs/guides/mysql/fixtures/mysql-exact-release",
+      "digest": "2866877fb00d8263687aaf720e46bba88e514bc80a414490ceee88be17f033c9"
+    },
+    {
       "fixture": "docs/guides/mysql/fixtures/mysql-triggers",
       "digest": "c882011e17b4271c51fbe3e902f58aacc8eddb183f662878ae9d6e2ba55cebd2"
     },

@@ -1,6 +1,7 @@
-import { type ServiceConfig, sameImageReference } from "@lando/sdk/schema";
+import type { ServiceConfig } from "@lando/sdk/schema";
 import type { LauncherCommandOptions } from "@lando/sdk/services";
 import { absurd } from "effect";
+import { type Repository, hasKnownLauncher } from "./_data-version.ts";
 
 export type ExtraArgsOffending = {
   readonly index: number;
@@ -120,28 +121,17 @@ export const MYSQL_FAMILY_EXTRA_ARGS = extraArgsCommandOptions([
   },
 ]);
 
-/** True when the author replaced the catalog image or used a contextual Compose build. */
-export const isNonCatalogArtifact = (
-  service: Pick<ServiceConfig, "image" | "build">,
-  catalogImages: readonly string[],
-): boolean => {
-  if (service.build !== undefined && "context" in service.build) return true;
-  const image = service.image?.trim();
-  if (image === undefined || image.length === 0) return false;
-  return !catalogImages.some((catalog) => sameImageReference(image, catalog));
-};
-
 export const CUSTOM_DB_EXTRA_ARGS_REMEDIATION =
-  "extraArgs requires the catalog image so Lando can forward CMD to the daemon. Remove image: or build.context, or put the flags in command:.";
+  "extraArgs requires the official image so Lando can forward CMD to the daemon. Remove image: or build.context, or put the flags in command:.";
 
-export const catalogDbExtraArgsRemediation =
-  (catalogImages: readonly string[], idleRemediation: string) =>
+export const databaseExtraArgsRemediation =
+  (repository: Repository, idleRemediation: string) =>
   (config: ServiceConfig): string =>
-    isNonCatalogArtifact(config, catalogImages) ? CUSTOM_DB_EXTRA_ARGS_REMEDIATION : idleRemediation;
+    hasKnownLauncher(config, repository) ? idleRemediation : CUSTOM_DB_EXTRA_ARGS_REMEDIATION;
 
-export const configFileDbExtraArgsRemediation = (catalogImages: readonly string[], daemon: string) =>
-  catalogDbExtraArgsRemediation(
-    catalogImages,
+export const configFileDbExtraArgsRemediation = (repository: Repository, daemon: string) =>
+  databaseExtraArgsRemediation(
+    repository,
     `Put ${daemon} flags in command:, set config.server for a config file, or remove extraArgs.`,
   );
 

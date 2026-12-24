@@ -266,7 +266,7 @@ your list. Set `port:` or `config.server` rather than passing `--port`, `-P`,
 or `--defaults-*`. `--datadir` is also reserved: keep the default data directory
 or use `command:` for a custom launcher. With `config.server`, Lando still
 reads the database version from `/var/lib/mysql`, the default data directory.
-Custom images and Compose builds reject `extraArgs:`.
+Images other than the official `mysql` one and Compose builds reject `extraArgs:`.
 
 ## Know which setting wins
 
@@ -286,7 +286,7 @@ lando exec db -- cat /etc/mysql/lando/my.cnf
 
 ## Create triggers and stored functions
 
-Lando starts the catalog MySQL images with binary logging off, so `lando db:import` and app migrations can create triggers and stored functions as the `lando` app user. Run this command from the app directory:
+Lando starts the official MySQL images with binary logging off, so `lando db:import` and app migrations can create triggers and stored functions as the `lando` app user. Run this command from the app directory:
 
 ```sh
 lando mysql -N -e 'SELECT @@log_bin'
@@ -403,7 +403,31 @@ services:
     type: "mysql:8.4"
 ```
 
-Use unversioned `type: mysql` for an image outside the catalog. Lando can [check the configured login](../tooling/db-creds-apply.mdx#check-credentials-for-a-custom-image-or-launcher), but it doesn't apply credential changes to that image. A versioned type can only use its catalog image.
+To run an exact release, add `image:`. The image decides which version runs, and Lando starts it the same way as its own:
+
+```yaml fixture="mysql-exact-release/.lando.yml"
+name: mysql-exact-release
+services:
+  db:
+    type: "mysql:8.0"
+    image: mysql:8.0.36
+```
+
+Any tag or digest of the official `mysql` image works this way, with every setting on this page. With another image, Lando leaves the image's own command alone and rejects `cnf:` and `extraArgs:`.
+
+Whichever image you set, Lando can [check the configured login](../tooling/db-creds-apply.mdx#check-credentials-for-a-custom-image-or-launcher), but it doesn't apply credential changes to it.
+
+  <Scenario id="exact-release" render={false} reason="A versioned type with an exact official tag runs that image with Lando's own launcher (issue 4130)">
+    <Step name="scaffold-exact-release">
+      <UseFixture name="mysql-exact-release" />
+    </Step>
+    <Step name="lint-exact-release">
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+    </Step>
+    <Step name="cleanup-exact-release">
+      <Cleanup />
+    </Step>
+  </Scenario>
 
 Each MySQL service keeps its data in its own `lando-<data-name>--<service>--mysql-data` volume, independent of the server version. The data-name slug stays fixed when you rename the app.
 

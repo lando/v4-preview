@@ -6,7 +6,6 @@ import {
   CUSTOM_DB_EXTRA_ARGS_REMEDIATION,
   PORT_EXTRA_ARGS_REMEDIATION,
   firstReservedExtraArg,
-  isNonCatalogArtifact,
 } from "../src/services/_extra-args.ts";
 import { memcachedServiceFeature } from "../src/services/memcached.ts";
 import { minioServiceFeature } from "../src/services/minio.ts";
@@ -275,10 +274,6 @@ describe("database extraArgs launchers", () => {
   });
 
   test("custom database images get a typed remediation and do not mark a launcher", async () => {
-    expect(isNonCatalogArtifact({ image: "custom/postgres:16" }, ["postgres:16"])).toBe(true);
-    expect(isNonCatalogArtifact({ image: "postgres:16" }, ["postgres:16"])).toBe(false);
-    expect(isNonCatalogArtifact({ build: { context: "./db" } }, ["postgres:16"])).toBe(true);
-
     const advice = postgresServiceType.extraArgsRemediation;
     expect(typeof advice).toBe("function");
     expect(

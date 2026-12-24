@@ -258,8 +258,8 @@ describe("PHP dbClient option", () => {
 
   test("Given duplicate families at different versions, when detecting, then it keeps the highest supported version", () => {
     const detected = detectPhpDbClients([
-      viewOf({ serviceName: "old", serviceType: "mariadb:10.11" }),
-      viewOf({ serviceName: "new", serviceType: "mariadb:11.4" }),
+      viewOf({ serviceName: "old", serviceType: "mariadb", image: "mariadb:10.11" }),
+      viewOf({ serviceName: "new", serviceType: "mariadb", image: "mariadb:11.4" }),
     ]);
     expect(detected).toEqual([{ family: "mariadb", version: "11.4" }]);
   });
@@ -549,7 +549,7 @@ describe("PHP dbClient option", () => {
     expect(phpDbClientFeature.activatedBy).toEqual({ services: { hasFeature: PHP_FEATURE_ID } });
     expect(phpDbClientFeature.selectors).toEqual({
       hasFeature: [PHP_FEATURE_ID],
-      types: ["mariadb", "mongodb", "mysql", "mysql:8.0", "mysql:8.4", "mysql:9.7", "postgres"],
+      types: ["mariadb", "mongodb", "mysql", "postgres"],
     });
   });
 });

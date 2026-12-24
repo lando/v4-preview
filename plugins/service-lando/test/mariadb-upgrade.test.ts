@@ -81,9 +81,17 @@ test.each(["--port=3307", "-P3307", "--defaults-file=/tmp/my.cnf"])(
   },
 );
 
-test("rejects extraArgs for an official noncatalog tag", async () => {
-  await expect(
+test("adds extraArgs to the launcher of an official tag outside the catalog", async () => {
+  const [tuned, plain] = await Promise.all([
     planMariadb({ image: "mariadb:10.6", extraArgs: ["--max-connections=10"] }),
+    planMariadb({ image: "mariadb:10.6" }),
+  ]);
+  expect(tuned.command).toEqual([...(plain.command ?? []), "--max-connections=10"]);
+});
+
+test("rejects extraArgs for a custom image", async () => {
+  await expect(
+    planMariadb({ image: "example/mariadb:10.6", extraArgs: ["--max-connections=10"] }),
   ).rejects.toMatchObject({
     _tag: "LandofileValidationError",
     issues: [expect.objectContaining({ path: ["services", "db", "extraArgs"] })],

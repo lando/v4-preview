@@ -10,6 +10,7 @@ import {
   applyDatabaseVersion,
   databaseClientVersionMetadata,
   databaseVersionFeature,
+  hasKnownLauncher,
 } from "./_data-version.ts";
 import {
   DATA_DIRECTORY_EXTRA_ARGS_REMEDIATION,
@@ -17,7 +18,6 @@ import {
   RESERVED_LONG_PORT,
   configFileDbExtraArgsRemediation,
   extraArgsCommandOptions,
-  isNonCatalogArtifact,
 } from "./_extra-args.ts";
 import {
   addEnvRecord,
@@ -89,8 +89,7 @@ const applyPostgresFeature = (ctx: ServiceFeatureContext): void => {
     ),
   );
 
-  const catalogImages = Object.values(ARTIFACTS);
-  const custom = isNonCatalogArtifact(service, catalogImages);
+  const custom = !hasKnownLauncher(service, "postgres");
   const processOwned = service.command !== undefined || service.entrypoint !== undefined;
   const serverConfig = addServerConfigMount(ctx, POSTGRES_CONFIG_TARGET);
   const hasExtraArgs = (service.extraArgs?.length ?? 0) > 0;
@@ -184,7 +183,7 @@ export const postgresServiceType: ServiceType = {
   name: "postgres",
   base: "lando",
   plannedPort: selectPort,
-  extraArgsRemediation: configFileDbExtraArgsRemediation(Object.values(ARTIFACTS), "Postgres"),
+  extraArgsRemediation: configFileDbExtraArgsRemediation("postgres", "Postgres"),
   versions: POSTGRES_VERSIONS,
   artifacts: ARTIFACTS,
   identity: rootIdentity(),

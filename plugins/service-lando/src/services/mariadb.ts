@@ -26,14 +26,11 @@ import {
   applyDatabaseVersion,
   databaseClientVersionMetadata,
   databaseVersionFeature,
+  hasKnownLauncher,
   stockDatabaseImage,
 } from "./_data-version.ts";
 import { applyDatabaseCnf, claimsCredsAndCnf, validateDatabaseCnf } from "./_database-cnf.ts";
-import {
-  MYSQL_FAMILY_EXTRA_ARGS,
-  configFileDbExtraArgsRemediation,
-  isNonCatalogArtifact,
-} from "./_extra-args.ts";
+import { MYSQL_FAMILY_EXTRA_ARGS, configFileDbExtraArgsRemediation } from "./_extra-args.ts";
 import {
   addEnvRecord,
   commandHealthcheck,
@@ -52,7 +49,6 @@ const ARTIFACTS = {
   "11.8": "mariadb:11.8",
 } as const;
 const DEFAULT_IMAGE = ARTIFACTS["11.4"];
-const CATALOG_IMAGES = Object.values(ARTIFACTS);
 export const MARIADB_LISTENER = {
   port: 3306,
   variables: ["MYSQL_TCP_PORT"],
@@ -159,7 +155,7 @@ const applyMariadbFeature = (ctx: ServiceFeatureContext): void => {
   const serverConfig = addServerConfigMount(ctx, MARIADB_CONFIG_TARGET);
   applyDatabaseCnf(ctx, "mariadb");
   if (!processOwned) {
-    const custom = isNonCatalogArtifact(service, CATALOG_IMAGES);
+    const custom = !hasKnownLauncher(service, "mariadb");
     const official = stockDatabaseImage(service, image, "mariadb") !== undefined;
     const listen = `--port=${port}`;
     const commandOptions = custom ? undefined : MYSQL_FAMILY_EXTRA_ARGS;
@@ -216,7 +212,7 @@ export const mariadbServiceType: ServiceType = {
   name: "mariadb",
   base: "lando",
   plannedPort: selectPort,
-  extraArgsRemediation: configFileDbExtraArgsRemediation(CATALOG_IMAGES, "MariaDB"),
+  extraArgsRemediation: configFileDbExtraArgsRemediation("mariadb", "MariaDB"),
   versions: MARIADB_VERSIONS,
   artifacts: ARTIFACTS,
   identity: rootIdentity(),

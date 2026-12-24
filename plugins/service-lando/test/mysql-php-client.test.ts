@@ -87,12 +87,14 @@ describe("MySQL PHP client selection", () => {
   });
 
   test.each([
-    ["mysql:8.0.36", "8.0"],
-    ["docker.io/library/mysql:8.4.3-oraclelinux9", "8.4"],
-  ])("Given the official image %s, when planning, then PHP gets the %s client", async (image, version) => {
+    ["mysql", "mysql:8.0.36", "8.0"],
+    ["mysql", "docker.io/library/mysql:8.4.3-oraclelinux9", "8.4"],
+    ["mysql:8.0", "mysql:8.4.3", "8.4"],
+    ["mysql:8.4", "example/mysql:latest", "8.4"],
+  ])("Given %s running %s, when planning, then PHP gets the %s client", async (type, image, version) => {
     const plan = await planMysqlApp({
       [ServiceName.make("app")]: { type: "php:8.3" },
-      [ServiceName.make("db")]: { type: "mysql", image },
+      [ServiceName.make("db")]: { type, image, home: false },
     });
     const app = plan.services[ServiceName.make("app")];
     if (app === undefined) throw new Error("PHP app service missing");

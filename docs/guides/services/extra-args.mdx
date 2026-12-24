@@ -110,7 +110,7 @@ These catalog types accept a non-empty `extraArgs:` list on a Lando-owned launch
 | `mariadb` | planned port, `config.server`, `cnf:`, `--datadir` | same as MySQL |
 | `mongodb` | planned port, `config.server` | `--wiredTigerCacheSizeGB`, `0.5` |
 
-The catalog database launchers preserve the image entrypoint, pin the planned port, and keep any `config.server` flag. MariaDB's launcher also [refuses a downgrade](./mariadb.mdx#go-back-to-the-old-version) before the server starts. Custom images and Compose builds of these types reject `extraArgs:`.
+The catalog database launchers preserve the image entrypoint, pin the planned port, and keep any `config.server` flag. MariaDB's launcher also [refuses a downgrade](./mariadb.mdx#go-back-to-the-old-version) before the server starts. Each launcher works with any tag of the official image. The `postgres` launcher also works with `pgvector/pgvector` and `postgis/postgis`, which start their server the same way. Other images and Compose builds of these types reject `extraArgs:`.
 
 To change a MySQL or MariaDB server setting, use `cnf:` first: [MySQL](./mysql.mdx#change-server-settings), [MariaDB](./mariadb.mdx#change-server-settings). It takes the option name and value without flag syntax, and lint checks it. A flag in `extraArgs:` wins over the same option in `cnf:` and in `config.server`.
 

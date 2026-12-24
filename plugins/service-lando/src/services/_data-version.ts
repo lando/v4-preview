@@ -79,20 +79,34 @@ const contracts = {
   },
 } satisfies Record<string, ServiceDataVersion>;
 
-type Repository = keyof typeof contracts;
+export type Repository = keyof typeof contracts;
+
+const imageRepository = (image: string): string => canonicalImageReference(image).replace(/[:@][^/]*$/u, "");
 
 /** Whether a reference names Docker's official image of that repository, at any tag or digest. */
 export const isOfficialImage = (image: string, repository: Repository): boolean =>
-  canonicalImageReference(image).replace(/[:@][^/]*$/u, "") === `docker.io/library/${repository}`;
+  imageRepository(image) === `docker.io/library/${repository}`;
 
-/** Whether a service runs an official image as published or with script-only build steps on top. */
-export const runsOfficialImage = (
-  service: ServiceConfig,
-  defaultImage: string,
+/** Images built on an official one that keep its entrypoint and default command. */
+const SAME_LAUNCHER_REPOSITORIES: Partial<Record<Repository, ReadonlyArray<string>>> = {
+  postgres: ["docker.io/pgvector/pgvector", "docker.io/postgis/postgis"],
+};
+
+/**
+ * Whether Lando knows how the service's image starts its server: the official image at any tag
+ * or digest, or one that keeps its launcher, as published or with script-only build steps on top.
+ */
+export const hasKnownLauncher = (
+  service: Pick<ServiceConfig, "build" | "image">,
   repository: Repository,
-): boolean =>
-  !(service.build !== undefined && "context" in service.build) &&
-  isOfficialImage(service.image ?? defaultImage, repository);
+): boolean => {
+  if (service.build !== undefined && "context" in service.build) return false;
+  if (service.image === undefined) return true;
+  return (
+    isOfficialImage(service.image, repository) ||
+    SAME_LAUNCHER_REPOSITORIES[repository]?.includes(imageRepository(service.image)) === true
+  );
+};
 
 export const officialImageSeries = (
   image: string,

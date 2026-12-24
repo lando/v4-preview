@@ -194,7 +194,7 @@ describe("mysql launcher and environment", () => {
   });
 
   test.each(["mysql:8.0.36", "mysql:5.7", "docker.io/library/mysql:lts"])(
-    "add only the option check to the image defaults of %s",
+    "check the options on the official image %s and keep everything else as it is without cnf",
     async (image) => {
       // Given / When
       const [tuned, plain, empty] = await Promise.all(
@@ -203,12 +203,14 @@ describe("mysql launcher and environment", () => {
         ),
       );
       // Then: the port still reaches the server through its environment, not a flag.
-      expect(tuned?.command).toEqual([...CHECKED_MYSQLD_LAUNCHER]);
+      const [server, ...options] = plain?.command ?? [];
+      expect(server).toBe("mysqld");
+      expect(options).toContain("--skip-log-bin");
+      expect(tuned?.command).toEqual([...CHECKED_MYSQLD_LAUNCHER, ...options]);
       expect(tuned?.environment).toEqual({ ...plain?.environment, MYSQL_HOME: "/etc/mysql/lando" });
       expect(tuned?.environment.MYSQL_TCP_PORT).toBe("4306");
       expect(tuned?.endpoints).toEqual(plain?.endpoints);
       expect(tuned?.healthcheck).toEqual(plain?.healthcheck);
-      expect(plain?.command).toBeUndefined();
       expect(tuned?.dataVersion).toEqual(plain?.dataVersion);
       expect({ ...empty, metadata: undefined }).toEqual({ ...plain, metadata: undefined });
     },

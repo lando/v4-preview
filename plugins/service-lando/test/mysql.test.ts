@@ -3,9 +3,9 @@ import { LandofileShape, PortablePath, ServiceName } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 
 import {
-  MYSQL_CATALOG_SOCKET,
   MYSQL_CONFIG_TARGET,
   MYSQL_FEATURE_ID,
+  MYSQL_IMAGE_SOCKET,
   mysqlServiceFeature,
   mysqlServiceType,
 } from "../src/services/mysql.ts";
@@ -18,7 +18,7 @@ nativeListenPortSuite({
   variable: "MYSQL_TCP_PORT",
   defaultPort: 3306,
   optionFileLauncher: CHECKED_MYSQLD_LAUNCHER,
-  idleCommand: ["mysqld", `--socket=${MYSQL_CATALOG_SOCKET}`, "--skip-log-bin"],
+  idleCommand: ["mysqld", `--socket=${MYSQL_IMAGE_SOCKET}`, "--skip-log-bin"],
   reservedPorts: [33060],
 });
 
@@ -238,7 +238,7 @@ describe("mysql ServiceType", () => {
     const defaultPlan = await planMysqlApp({ [db]: { type: "mysql:8.4" } });
     expect(defaultPlan.services[db]?.command).toEqual([
       "mysqld",
-      `--socket=${MYSQL_CATALOG_SOCKET}`,
+      `--socket=${MYSQL_IMAGE_SOCKET}`,
       "--skip-log-bin",
     ]);
 
@@ -248,7 +248,7 @@ describe("mysql ServiceType", () => {
     expect(extraArgsPlan.services[db]?.command).toEqual([
       ...CHECKED_MYSQLD_LAUNCHER,
       "--port=3306",
-      `--socket=${MYSQL_CATALOG_SOCKET}`,
+      `--socket=${MYSQL_IMAGE_SOCKET}`,
       "--skip-log-bin",
       "--log-bin",
     ]);

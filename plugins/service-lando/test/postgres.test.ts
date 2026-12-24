@@ -123,21 +123,17 @@ describe("postgres ServiceType", () => {
     expect(plan.artifact).toEqual({ kind: "ref", ref: "postgres:16" });
   });
 
-  test("treats postgres:19 as a catalog image for extraArgs", async () => {
-    const plan = await planPostgres({
-      type: "postgres",
-      image: "postgres:19",
-      extraArgs: ["-c", "max_connections=200"],
-    });
-    const customPlan = await planPostgres({
-      type: "postgres",
-      image: "postgres:14",
-      extraArgs: ["-c", "max_connections=200"],
-    });
+  test("owns the launcher for extraArgs on an official image, but not on a custom one", async () => {
+    const [plan, pinned, custom] = await Promise.all(
+      ["postgres:19", "postgres:16.4-alpine", "example/postgres:16"].map((image) =>
+        planPostgres({ type: "postgres", image, extraArgs: ["-c", "max_connections=200"] }),
+      ),
+    );
 
-    expect(plan.artifact).toEqual({ kind: "ref", ref: "postgres:19" });
-    expect(plan.command).toEqual(["postgres", "-c", "port=5432"]);
-    expect(customPlan.command).toBeUndefined();
+    expect(plan?.artifact).toEqual({ kind: "ref", ref: "postgres:19" });
+    expect(plan?.command).toEqual(["postgres", "-c", "port=5432"]);
+    expect(pinned?.command).toEqual(plan?.command);
+    expect(custom?.command).toBeUndefined();
   });
 
   test.each(["postgres:18", "postgres:19"] as const)(

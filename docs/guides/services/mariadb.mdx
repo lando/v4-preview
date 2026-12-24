@@ -236,7 +236,7 @@ your list. Set `port:` or `config.server` rather than passing `--port`, `-P`,
 or `--defaults-*`. `--datadir` is also reserved: keep the default data directory
 or use `command:` for a custom launcher. With `config.server`, Lando still
 reads the database version from `/var/lib/mysql`, the default data directory.
-Custom images and Compose builds reject `extraArgs:`.
+Images other than the official `mariadb` one and Compose builds reject `extraArgs:`.
 
 ## Know which setting wins
 

@@ -2,7 +2,7 @@ import type { MysqlFamily } from "@lando/sdk/database-creds";
 import type { ServiceConfig } from "@lando/sdk/schema";
 import type { ServiceFeatureContext } from "@lando/sdk/services";
 import { type SettingsScalar, mysqlCnfDialect, renderSettings } from "@lando/sdk/settings";
-import { runsOfficialImage } from "./_data-version.ts";
+import { hasKnownLauncher } from "./_data-version.ts";
 import {
   ServiceConfigIssue,
   type ServiceConfigWarning,
@@ -80,7 +80,7 @@ const unprovenRuntimeIssues = (
   family: MysqlFamily,
 ): ReadonlyArray<ServiceConfigIssue> => {
   const { label } = DATABASES[family];
-  if (runsOfficialImage(service, family, family)) return [];
+  if (hasKnownLauncher(service, family)) return [];
   const builds = service.build !== undefined && "context" in service.build;
   return [
     new ServiceConfigIssue(

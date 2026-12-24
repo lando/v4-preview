@@ -103,11 +103,9 @@ const resolvedVersionFor = (family: PhpDbClientFamily, view: AppFeatureServiceVi
 };
 
 const familyFromService = (view: AppFeatureServiceView): ClientDetection | undefined => {
-  const serviceType = view.serviceType;
-  const separator = serviceType.indexOf(":");
-  const family = separator <= 0 ? serviceType : serviceType.slice(0, separator);
+  const family = view.serviceType;
   if (!isFamily(family)) return undefined;
-  const version = separator <= 0 ? resolvedVersionFor(family, view) : serviceType.slice(separator + 1);
+  const version = resolvedVersionFor(family, view);
   if (version !== undefined && versionsFor(family).includes(version)) {
     return { kind: "known", install: { family, version } };
   }
@@ -117,9 +115,7 @@ const familyFromService = (view: AppFeatureServiceView): ClientDetection | undef
   if (family === "mysql" && view.normalizedConfig.image !== undefined) {
     return { kind: "unknown-mysql", serviceName: view.serviceName };
   }
-  return separator <= 0
-    ? { kind: "known", install: { family, version: PHP_DB_CLIENT_DEFAULTS[family] } }
-    : undefined;
+  return { kind: "known", install: { family, version: PHP_DB_CLIENT_DEFAULTS[family] } };
 };
 
 export const detectPhpDbClients = (
@@ -252,13 +248,7 @@ export const phpDbClientFeature: AppFeatureDefinition = {
   activatedBy: { services: { hasFeature: PHP_FEATURE_ID } },
   selectors: {
     hasFeature: [PHP_FEATURE_ID],
-    types: [
-      "mariadb",
-      "mongodb",
-      "mysql",
-      ...MYSQL_VERSIONS.map((version) => `mysql:${version}`),
-      "postgres",
-    ],
+    types: [...PHP_DB_CLIENT_FAMILIES],
   },
   mutates: { hasFeature: [PHP_FEATURE_ID] },
   apply: applyPhpDbClient,
