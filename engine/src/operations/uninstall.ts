@@ -80,6 +80,7 @@ import {
   executeHostUninstallContribution,
   planHostUninstallContributions,
 } from "./uninstall-contributions";
+
 import { GIT_IGNORE_STEP, gitIgnoreUninstallStep, removeGitIgnoreBlock } from "./uninstall-git-ignore.ts";
 import {
   type UninstallUndoNeedsPurgeError,
@@ -91,6 +92,7 @@ import {
   unreadableReceiptsStep,
   validateUndoSelection,
 } from "./uninstall-host-changes.ts";
+import { stopMutagenDaemon } from "./uninstall-mutagen.ts";
 import {
   type PurgeProtection,
   type ResolvedProtectedPath,
@@ -1564,6 +1566,8 @@ const executeUninstall = async (
         }
         await terminateRuntimeBinProcesses(step.target);
       }
+      if (step.id === "mutagen-binary" && execution.runner !== undefined && exists(step.target))
+        await Effect.runPromise(stopMutagenDaemon(execution.runner, step.target, paths.fileSyncSessionsDir));
       if (step.id === "managed-provider-machines") {
         // The target is a machine NAME, not a filesystem path: tear it down via the
         // provider-machine seam and never fall through to remove(step.target).

@@ -1319,6 +1319,24 @@ describe("prepared Windows Mutagen transport", () => {
     expect(process.env.PATH).toBe(inheritedPath);
   });
 
+  test("starts Mutagen outside the directory Lando runs in, because its daemon keeps that directory", async () => {
+    const directories: Array<string | undefined> = [];
+    const client = await Effect.runPromise(
+      makePreparedWindowsMutagenProcessClient({
+        ...makeOptions(() => Effect.succeed(alias), []),
+        runner: {
+          run: ({ cwd }: { cwd?: string }) =>
+            Effect.sync(() => {
+              directories.push(cwd);
+              return { exitCode: 0, stdout: "Mutagen version 0.18.1", stderr: "" };
+            }),
+        },
+      }),
+    );
+    await Effect.runPromise(client.version);
+    expect(directories).toEqual(["C:\\Lando\\bin"]);
+  });
+
   test("fails before spawning when preparation is missing, redirected, or later changes", async () => {
     const calls: Array<Readonly<Record<string, string>>> = [];
     for (const badPath of ["docker.exe", "C:\\Lando\\runtime\\podman.exe"]) {
