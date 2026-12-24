@@ -16,6 +16,7 @@
  */
 
 import { REDACTED as SENTINEL } from "./redactor.ts";
+import { isSecretFieldName } from "./secret-names.ts";
 
 export { SENTINEL };
 
@@ -52,6 +53,9 @@ export const nameRunEnd = (text: string, at: number): number => {
 };
 
 export const isBlank = (code: number): boolean => code === SPACE || code === TAB;
+
+/** The letter of an encoded newline, carriage return, or tab. */
+const isLineBreakLetter = (code: number): boolean => code === 110 || code === 114 || code === 116;
 
 /** `[A-Za-z0-9_]`, the word characters `\b` uses. */
 export const isWordCode = (code: number): boolean =>
@@ -116,8 +120,15 @@ export interface EnclosingQuote {
   readonly run: number;
 }
 
-/** A quoted value read: closed, open (its closer never arrives), or not a quote. */
-type QuoteRead = ClosedValue | { readonly open: true } | undefined;
+/** A quoted value whose closer never arrives. */
+export interface OpenValue {
+  readonly open: true;
+  /** A more deeply escaped quote sits in the value, so its opener can't be another string's closer. */
+  readonly holdsQuote?: true;
+}
+
+/** A quoted value read: closed, open, or not a quote. */
+type QuoteRead = ClosedValue | OpenValue | undefined;
 
 export const isQuoteCode = (code: number): boolean => code === QUOTE_DOUBLE || code === QUOTE_SINGLE;
 
@@ -212,19 +223,23 @@ export const readQuoted = (text: string, at: number, enclosingQuote?: EnclosingQ
     return { end: masked ? first + 1 : singleQuotedEnd(text, first) };
   }
   if (quote === QUOTE_DOUBLE && backslashes % 2 === 1) {
+    let holdsQuote = false;
     for (let index = contentStart; index < text.length; index += 1) {
       if (text.charCodeAt(index) !== QUOTE_DOUBLE) continue;
       let preceding = 0;
       while (index - preceding > contentStart && text.charCodeAt(index - 1 - preceding) === BACKSLASH)
         preceding += 1;
-      if (isEncodedInnerQuote(backslashes, preceding)) continue;
+      if (isEncodedInnerQuote(backslashes, preceding)) {
+        holdsQuote = true;
+        continue;
+      }
       // An escaped quote (`\"`) closes the embedded value; an unescaped `"`
       // closes the enclosing string, so stop before it to preserve JSON syntax.
       const enclosingClose =
         preceding % 2 === 0 && enclosingQuote?.quote === QUOTE_DOUBLE && enclosingQuote.run === 0;
       return { end: enclosingClose ? index : index + 1 };
     }
-    return { open: true };
+    return holdsQuote ? { open: true, holdsQuote } : { open: true };
   }
   const closer = text.indexOf(quote === QUOTE_DOUBLE ? '"' : "'", contentStart);
   return closer === -1 ? { open: true } : { end: closer + 1 };
@@ -269,6 +284,37 @@ export const plainValueEnd = (text: string, at: number, isStop: StopCode): numbe
 };
 
 /**
+ * End of the unquoted part of a shell word. In encoded text a line break is an
+ * escape such as `\n`, so the next line reads as more of the word. End before
+ * the break when that line names another secret: hiding the name would leave
+ * its value readable. Any other text stays in the word.
+ */
+const wordSuffixEnd = (text: string, from: number, isStop: StopCode): number => {
+  const end = plainValueEnd(text, from, isStop);
+  let lineBreak = -1;
+  let nameStart = from;
+  for (let at = from; at < end; at += 1) {
+    const code = text.charCodeAt(at);
+    if (isNameCode(code)) continue;
+    if (code === BACKSLASH) {
+      const letter = at + countBackslashes(text, at);
+      if (isLineBreakLetter(text.charCodeAt(letter))) lineBreak = at;
+      at = letter;
+    } else if (lineBreak !== -1 && isSecretSeparator(text, nameStart, at)) return lineBreak;
+    nameStart = at + 1;
+  }
+  if (lineBreak === -1) return end;
+  let separator = end;
+  while (isBlank(text.charCodeAt(separator))) separator += 1;
+  return isSecretSeparator(text, nameStart, separator, end) ? lineBreak : end;
+};
+
+/** True when `at` holds the `=` or `:` after a secret's name. */
+const isSecretSeparator = (text: string, nameStart: number, at: number, nameEnd = at): boolean =>
+  (text.charCodeAt(at) === EQUALS || text.charCodeAt(at) === COLON) &&
+  isSecretFieldName(text.slice(nameStart, nameEnd));
+
+/**
  * Read a quoted shell word: the quoted value plus every character the grammar
  * does not stop on (`password="x"suffix` is one word). An unterminated opener
  * propagates as open.
@@ -283,11 +329,7 @@ export const readQuotedWord = (
   if (quoted === undefined || "open" in quoted) return quoted;
   // A masked value inside the suffix is one opaque unit, exactly as in the
   // unquoted reader, so `password="a"left[redacted]right` stays one shell word.
-  const end = plainValueEnd(text, quoted.end, isStop);
-  if (enclosingQuote?.quote !== QUOTE_DOUBLE) return { end };
-  // In encoded text a line break is `\n`, and the next line is not part of this word.
-  const lineBreak = text.slice(quoted.end, end).search(/\\+[nrt]/u);
-  return { end: lineBreak === -1 ? end : quoted.end + lineBreak };
+  return { end: wordSuffixEnd(text, quoted.end, isStop) };
 };
 
 /**

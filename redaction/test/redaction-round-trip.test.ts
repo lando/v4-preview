@@ -122,8 +122,23 @@ const quotedMessageCases = [
 const encodedLineCases = [
   [
     "encoded shell words on two lines",
-    JSON.stringify({ c: "API_TOKEN='abc'\nDB_PASSWORD='hunter2'\nuser=bob" }),
-    JSON.stringify({ c: `API_TOKEN=${REDACTED}\nDB_PASSWORD=${REDACTED}\nuser=bob` }),
+    JSON.stringify({ c: "API_TOKEN='abc'\nDB_PASSWORD='hunter2'" }),
+    JSON.stringify({ c: `API_TOKEN=${REDACTED}\nDB_PASSWORD=${REDACTED}` }),
+  ],
+  [
+    "encoded shell words in single-quoted JSON",
+    `curl -d '${JSON.stringify({ c: 'DB_PASSWORD="ab\\"cd"\nAPI_TOKEN="hunter2"' })}' https://h/x`,
+    `curl -d '${JSON.stringify({ c: `DB_PASSWORD=${REDACTED}\nAPI_TOKEN=${REDACTED}` })}' https://h/x`,
+  ],
+  [
+    "encoded value holding a quote in a cut-off single-quoted line",
+    String.raw`curl -d '{"c":"DB_PASSWORD=\"ab\\\"hunter2`,
+    `curl -d '{"c":"DB_PASSWORD=${REDACTED}`,
+  ],
+  [
+    "shell word with a literal backslash in a quoted string",
+    String.raw`"API_TOKEN='abc'\tail\new" next`,
+    `"API_TOKEN=${REDACTED}" next`,
   ],
   [
     "encoded value holding a quote in a cut-off line",

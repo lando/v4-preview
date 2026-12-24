@@ -155,7 +155,12 @@ export const signedQuery = (text: string, at: number, context?: ScanContext): Se
     if (closesEnclosingQuote(text, valueStart, quoted, enclosing)) return undefined;
     if ("open" in quoted) {
       const quote = text.charAt(valueQuoteAt);
-      if (at > 0 && text.charAt(at - 1) === quote && !isEncodedInside(text, valueStart, enclosing))
+      if (
+        at > 0 &&
+        text.charAt(at - 1) === quote &&
+        !quoted.holdsQuote &&
+        !isEncodedInside(text, at, valueStart)
+      )
         return undefined;
       return openQuotedConstruct(text, at, valueStart, false);
     }
