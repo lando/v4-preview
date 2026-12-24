@@ -327,6 +327,57 @@ test.each([
   expect(published).toEqual(ports);
 });
 
+const LTS = serviceTypeFacts().node?.lts;
+test.each([
+  ["php", "php:8.4", "PHP 7.4 to 8.4"],
+  ["node", "node:lts", `Node.js 14 to ${LTS} (lts)`],
+  ["python", "python:3.12", "Python 3.7 to 3.12"],
+  ["ruby", "ruby:3.3", "Ruby 2.7 to 3.3"],
+  ["go", "go:1.23", "Go 1.26 to 1.23"],
+  ["mysql", "mysql:8.0", "MySQL 5.7 to 8.0"],
+  ["tomcat", "tomcat:11", "Tomcat 8 to 11"],
+])("type: %s without a version moves to %s and says so", async (type, converted, change) => {
+  const { type: written, notes } = await service(`services: {web: {type: ${type}}}`, "web");
+  expect(written).toBe(converted);
+  expect(notes.filter((note) => note.includes("version"))).toEqual([
+    `needs-review: Lando 4 doesn't have every version this app ran in Lando 3, so these change: ${change}.`,
+  ]);
+});
+
+test("one note names every version an app's services move to, whichever file has them", async () => {
+  const { diagnostics } = await convert({
+    ".lando.yml": "name: app\nrecipe: lamp\nservices: {worker: {type: php}, js: {type: node}}\n",
+    ".lando.local.yml": "services: {db: {type: postgres}}\n",
+  });
+  const about = diagnostics.filter(({ message }) => message.includes("version"));
+  expect(about.map(({ message }) => message)).toEqual([
+    `Lando 4 doesn't have every version this app ran in Lando 3, so these change: PHP 7.4 to 8.4, MySQL 5.7 to 8.0, Node.js 14 to ${LTS} (lts), and PostgreSQL 10 to 16.`,
+  ]);
+  for (const setting of [
+    "recipe.options.php",
+    "services.worker.type",
+    "services.js.type",
+    "services.db.type",
+  ])
+    expect(about[0]?.remediation).toContain(setting);
+});
+
+test.each(["image: 'my/image:1'", "overrides: {image: 'my/image:1'}", "overrides: {build: ./docker}"])(
+  "an app's own image decides the version, so nothing is said about one: %s",
+  async (own) => {
+    for (const [type, converted] of [
+      // Lando 4 has no php type without a version, and reads project files for a bare node one.
+      ["php", "php:8.4"],
+      ["node", "node:lts"],
+      ["mysql", "mysql"],
+    ]) {
+      const { type: written, notes } = await service(`services: {web: {type: ${type}, ${own}}}`, "web");
+      expect(written).toBe(converted);
+      expect(notes.filter((note) => /version|Lando 3 used/u.test(note))).toEqual([]);
+    }
+  },
+);
+
 test("a database without a recipe is published only when asked", async () => {
   expect(await service('services: {database: {type: "mysql:8.0"}}', "database")).not.toHaveProperty("ports");
 });

@@ -17,7 +17,7 @@ import { keptPort, lando3ReachedPort } from "./lower-listen-port.ts";
 import { routedPorts } from "./lower-proxy.ts";
 import { type V4Wire, mapping } from "./lowering-contract.ts";
 import { classifyRecipe, configOption } from "./recipe-options.ts";
-import { type VersionChange, settleVersions, versionNote } from "./recipe-versions.ts";
+import { type VersionChange, serviceVersionChanges, settleVersions, versionNote } from "./recipe-versions.ts";
 
 interface Setting {
   readonly path: readonly string[];
@@ -334,7 +334,6 @@ export const withLando3Versions = (
   const recipeId = lastRecipe(folded, below.recipeId);
   const databaseType = mapping(mapping(below.settings.services).database).type;
   const snapshot = recipeId === undefined ? undefined : ports.recipeOptions.get(recipeId);
-  if (recipeId === undefined || snapshot === undefined) return { views: folded, diagnostics: [] };
   const changes = new Map<string, VersionChange>();
   let noteAt: LegacyOccurrence | undefined;
   // A later file can pick the version, but a local one does so for one person only.
@@ -342,11 +341,29 @@ export const withLando3Versions = (
     ({ targetLayer }) => landofileLayerRank(targetLayer) <= landofileLayerRank("canonical"),
   );
   const views = folded.map((view) => {
+    const isEffective = view === shared || view === folded.at(-1);
+    const note = (change: VersionChange, at: LegacyOccurrence | undefined) => {
+      if (!isEffective) return;
+      changes.set(`${change.setting} ${change.text}`, change);
+      noteAt ??= at;
+    };
+    const noteServices = (hasRecipe: boolean) => {
+      const { services } = mapping(mergedToPlain(view.merged));
+      for (const change of serviceVersionChanges(mapping(services), ports.serviceFacts, hasRecipe))
+        note(change, occurrencesAt(view.merged, ["services", change.service, "type"]).at(-1));
+    };
+    if (recipeId === undefined || snapshot === undefined) {
+      noteServices(false);
+      return view;
+    }
     const fallback =
       occurrencesAt(view.recipe, []).at(-1) ??
       occurrencesAt(view.config, []).at(-1) ??
       occurrencesAt(view.merged, ["services", "database", "type"]).at(-1);
-    if (fallback === undefined || view.config?.kind === "tagged") return view;
+    if (fallback === undefined || view.config?.kind === "tagged") {
+      noteServices(false);
+      return view;
+    }
     const authored = view.config?.kind === "mapping" ? view.config : undefined;
     const settled = settleVersions(
       recipeId,
@@ -360,11 +377,8 @@ export const withLando3Versions = (
       },
       { snapshot, serviceFacts: ports.serviceFacts },
     );
-    if (view === shared || view === folded.at(-1))
-      for (const change of settled.changes) {
-        changes.set(change.text, change);
-        noteAt ??= fallback;
-      }
+    for (const change of settled.changes) note(change, fallback);
+    noteServices(true);
     const entries = new Map(authored?.entries);
     const at = (key: string) => occurrencesAt(view.config, [key]).at(-1) ?? fallback;
     const database = at("database");
@@ -394,7 +408,7 @@ export const withLando3Versions = (
   });
   const naming = folded.findLast(({ recipe }) => recipe !== undefined);
   const namedAt = recipeId === below.recipeId ? undefined : occurrencesAt(naming?.recipe, []).at(-1);
-  const notes = namedAt === undefined ? [] : (RECIPE_NOTES[recipeId] ?? []);
+  const notes = namedAt === undefined || recipeId === undefined ? [] : (RECIPE_NOTES[recipeId] ?? []);
   return {
     views,
     diagnostics: [

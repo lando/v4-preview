@@ -1031,22 +1031,6 @@
     "reason": "Translation emitted the exact blocking diagnostics recorded here; lint is deliberately not attempted. Catalog-version rejections include known hand-copied catalog drift, not just genuine unavailable versions."
   },
   {
-    "fixture": "go/examples/custom",
-    "outcome": {
-      "stage": "unsupported",
-      "diagnostics": [
-        {
-          "sourceId": "go/examples/custom/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "custom", "type"],
-          "message": "No go version was set, so Lando 3 used go 1.26, which Lando 4 does not ship."
-        }
-      ]
-    },
-    "category": "unsupported-diagnostics",
-    "reason": "Translation emitted the exact blocking diagnostics recorded here; lint is deliberately not attempted. Catalog-version rejections include known hand-copied catalog drift, not just genuine unavailable versions."
-  },
-  {
     "fixture": "joomla/examples/joomla-custom",
     "outcome": {
       "stage": "translate",
@@ -1171,22 +1155,6 @@
     },
     "category": "unsupported-diagnostics",
     "reason": "config.database set the Lando 3 database service's type, and Lando 4 has no MySQL 5.7."
-  },
-  {
-    "fixture": "mailhog/examples/mailhog",
-    "outcome": {
-      "stage": "unsupported",
-      "diagnostics": [
-        {
-          "sourceId": "mailhog/examples/mailhog/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "php", "type"],
-          "message": "No php version was set, so Lando 3 used php 7.4, which Lando 4 does not ship."
-        }
-      ]
-    },
-    "category": "unsupported-diagnostics",
-    "reason": "Translation emitted the exact blocking diagnostics recorded here; lint is deliberately not attempted. Catalog-version rejections include known hand-copied catalog drift, not just genuine unavailable versions."
   },
   {
     "fixture": "mailpit/examples/advanced",
@@ -2403,22 +2371,6 @@
     "reason": "Translation emitted the exact blocking diagnostics recorded here; lint is deliberately not attempted. Catalog-version rejections include known hand-copied catalog drift, not just genuine unavailable versions."
   },
   {
-    "fixture": "node/examples/22",
-    "outcome": {
-      "stage": "lint",
-      "valid": false,
-      "violations": [
-        {
-          "rule": "landofile.service",
-          "path": ["services", "cli"],
-          "message": "Node inference found neither .nvmrc nor package.json."
-        }
-      ]
-    },
-    "category": "missing-external-context",
-    "reason": "The Landofile-only corpus omits .nvmrc and package.json engines.node required to infer the version of the unversioned Node service. No project version metadata is fabricated."
-  },
-  {
     "fixture": "node/examples/23",
     "outcome": {
       "stage": "unsupported",
@@ -2453,22 +2405,6 @@
     "reason": "Translation emitted the exact blocking diagnostics recorded here; lint is deliberately not attempted. Catalog-version rejections include known hand-copied catalog drift, not just genuine unavailable versions."
   },
   {
-    "fixture": "node/examples/24",
-    "outcome": {
-      "stage": "lint",
-      "valid": false,
-      "violations": [
-        {
-          "rule": "landofile.service",
-          "path": ["services", "cli"],
-          "message": "Node inference found neither .nvmrc nor package.json."
-        }
-      ]
-    },
-    "category": "missing-external-context",
-    "reason": "The Landofile-only corpus omits .nvmrc and package.json engines.node required to infer the version of the unversioned Node service. No project version metadata is fabricated."
-  },
-  {
     "fixture": "node/examples/25",
     "outcome": {
       "stage": "unsupported",
@@ -2501,22 +2437,6 @@
     },
     "category": "unsupported-diagnostics",
     "reason": "Translation emitted the exact blocking diagnostics recorded here; lint is deliberately not attempted. Catalog-version rejections include known hand-copied catalog drift, not just genuine unavailable versions."
-  },
-  {
-    "fixture": "node/examples/26",
-    "outcome": {
-      "stage": "lint",
-      "valid": false,
-      "violations": [
-        {
-          "rule": "landofile.service",
-          "path": ["services", "cli"],
-          "message": "Node inference found neither .nvmrc nor package.json."
-        }
-      ]
-    },
-    "category": "missing-external-context",
-    "reason": "The Landofile-only corpus omits .nvmrc and package.json engines.node required to infer the version of the unversioned Node service. No project version metadata is fabricated."
   },
   {
     "fixture": "pantheon/examples/frontend-build",
@@ -2876,12 +2796,6 @@
           "kind": "unsupported",
           "keyPath": ["services", "composer1ver", "composer_version"],
           "message": "Lando 4 cannot convert this Composer version \"1.10.26\". Supported Composer majors: 2."
-        },
-        {
-          "sourceId": "php/examples/composer/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "composer22latest", "type"],
-          "message": "No php version was set, so Lando 3 used php 7.4, which Lando 4 does not ship."
         }
       ]
     },
@@ -2968,30 +2882,6 @@
           "kind": "unsupported",
           "keyPath": ["services", "xdebug2", "type"],
           "message": "php version 5.6 is not available in Lando 4."
-        },
-        {
-          "sourceId": "php/examples/xdebug/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "xdebug3on", "type"],
-          "message": "No php version was set, so Lando 3 used php 7.4, which Lando 4 does not ship."
-        },
-        {
-          "sourceId": "php/examples/xdebug/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "xdebug3off", "type"],
-          "message": "No php version was set, so Lando 3 used php 7.4, which Lando 4 does not ship."
-        },
-        {
-          "sourceId": "php/examples/xdebug/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "xdebug3", "type"],
-          "message": "No php version was set, so Lando 3 used php 7.4, which Lando 4 does not ship."
-        },
-        {
-          "sourceId": "php/examples/xdebug/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "manual", "type"],
-          "message": "No php version was set, so Lando 3 used php 7.4, which Lando 4 does not ship."
         }
       ]
     },
@@ -3216,20 +3106,8 @@
         {
           "sourceId": "python/examples/3.x/.lando.yml",
           "kind": "unsupported",
-          "keyPath": ["services", "defaults", "type"],
-          "message": "No python version was set, so Lando 3 used python 3.7, which Lando 4 does not ship."
-        },
-        {
-          "sourceId": "python/examples/3.x/.lando.yml",
-          "kind": "unsupported",
           "keyPath": ["services", "patch", "type"],
           "message": "python version 3.10.1 is not available in Lando 4."
-        },
-        {
-          "sourceId": "python/examples/3.x/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "cli", "type"],
-          "message": "No python version was set, so Lando 3 used python 3.7, which Lando 4 does not ship."
         }
       ]
     },
@@ -3246,12 +3124,6 @@
           "kind": "unsupported",
           "keyPath": ["services", "custom", "type"],
           "message": "python version 3.6 is not available in Lando 4."
-        },
-        {
-          "sourceId": "python/examples/custom/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "customssl", "type"],
-          "message": "No python version was set, so Lando 3 used python 3.7, which Lando 4 does not ship."
         }
       ]
     },
@@ -3406,20 +3278,8 @@
         {
           "sourceId": "ruby/examples/2.x/.lando.yml",
           "kind": "unsupported",
-          "keyPath": ["services", "defaults", "type"],
-          "message": "No ruby version was set, so Lando 3 used ruby 2.7, which Lando 4 does not ship."
-        },
-        {
-          "sourceId": "ruby/examples/2.x/.lando.yml",
-          "kind": "unsupported",
           "keyPath": ["services", "patch", "type"],
           "message": "ruby version 2.7.7 is not available in Lando 4."
-        },
-        {
-          "sourceId": "ruby/examples/2.x/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "cli", "type"],
-          "message": "No ruby version was set, so Lando 3 used ruby 2.7, which Lando 4 does not ship."
         }
       ]
     },
@@ -3504,12 +3364,6 @@
           "kind": "unsupported",
           "keyPath": ["services", "patch", "type"],
           "message": "solr version 10.0 is not available in Lando 4."
-        },
-        {
-          "sourceId": "solr/examples/10.x/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "helper", "type"],
-          "message": "No php version was set, so Lando 3 used php 7.4, which Lando 4 does not ship."
         }
       ]
     },
@@ -3526,12 +3380,6 @@
           "kind": "unsupported",
           "keyPath": ["services", "legacy3", "type"],
           "message": "solr version 3 is not available in Lando 4."
-        },
-        {
-          "sourceId": "solr/examples/3.x/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "helper", "type"],
-          "message": "No php version was set, so Lando 3 used php 7.4, which Lando 4 does not ship."
         }
       ]
     },
@@ -3548,12 +3396,6 @@
           "kind": "unsupported",
           "keyPath": ["services", "legacy4", "type"],
           "message": "solr version 4 is not available in Lando 4."
-        },
-        {
-          "sourceId": "solr/examples/4.x/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "helper", "type"],
-          "message": "No php version was set, so Lando 3 used php 7.4, which Lando 4 does not ship."
         }
       ]
     },
@@ -3576,12 +3418,6 @@
           "kind": "unsupported",
           "keyPath": ["services", "patch", "type"],
           "message": "solr version 5.5.5 is not available in Lando 4."
-        },
-        {
-          "sourceId": "solr/examples/5.x/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "helper", "type"],
-          "message": "No php version was set, so Lando 3 used php 7.4, which Lando 4 does not ship."
         }
       ]
     },
@@ -3598,12 +3434,6 @@
           "kind": "unsupported",
           "keyPath": ["services", "defaults", "type"],
           "message": "solr version 6 is not available in Lando 4."
-        },
-        {
-          "sourceId": "solr/examples/6.x/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "helper", "type"],
-          "message": "No php version was set, so Lando 3 used php 7.4, which Lando 4 does not ship."
         }
       ]
     },
@@ -3620,12 +3450,6 @@
           "kind": "unsupported",
           "keyPath": ["services", "custom", "type"],
           "message": "solr version 7.7 is not available in Lando 4."
-        },
-        {
-          "sourceId": "solr/examples/7.x/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "helper", "type"],
-          "message": "No php version was set, so Lando 3 used php 7.4, which Lando 4 does not ship."
         }
       ]
     },
@@ -3648,12 +3472,6 @@
           "kind": "unsupported",
           "keyPath": ["services", "patch", "type"],
           "message": "solr version 8.6 is not available in Lando 4."
-        },
-        {
-          "sourceId": "solr/examples/8.x/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "helper", "type"],
-          "message": "No php version was set, so Lando 3 used php 7.4, which Lando 4 does not ship."
         }
       ]
     },
@@ -3663,18 +3481,18 @@
   {
     "fixture": "solr/examples/9.x",
     "outcome": {
-      "stage": "unsupported",
-      "diagnostics": [
+      "stage": "lint",
+      "valid": false,
+      "violations": [
         {
-          "sourceId": "solr/examples/9.x/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "helper", "type"],
-          "message": "No php version was set, so Lando 3 used php 7.4, which Lando 4 does not ship."
+          "rule": "landofile.validation",
+          "path": ["services", "defaults", "config", "dir"],
+          "message": "path 9.x-conf is missing, unreadable, or a dangling symlink. Create a readable source inside the app and repair any broken symlinks."
         }
       ]
     },
-    "category": "unsupported-diagnostics",
-    "reason": "Translation emitted the exact blocking diagnostics recorded here; lint is deliberately not attempted. Catalog-version rejections include known hand-copied catalog drift, not just genuine unavailable versions."
+    "category": "missing-external-context",
+    "reason": "The Landofile mounts a Solr configset folder that is not part of the Landofile-only corpus."
   },
   {
     "fixture": "symfony/examples/symfony-custom",
@@ -3842,22 +3660,6 @@
           "kind": "unsupported",
           "keyPath": ["services", "defaults", "type"],
           "message": "varnish version 4 is not available in Lando 4."
-        }
-      ]
-    },
-    "category": "unsupported-diagnostics",
-    "reason": "Translation emitted the exact blocking diagnostics recorded here; lint is deliberately not attempted. Catalog-version rejections include known hand-copied catalog drift, not just genuine unavailable versions."
-  },
-  {
-    "fixture": "varnish/examples/custom",
-    "outcome": {
-      "stage": "unsupported",
-      "diagnostics": [
-        {
-          "sourceId": "varnish/examples/custom/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "backend2", "type"],
-          "message": "No python version was set, so Lando 3 used python 3.7, which Lando 4 does not ship."
         }
       ]
     },

@@ -506,8 +506,8 @@ describe("lowerCatalogCommon", () => {
     expect(result.diagnostics[0]?.message).toContain("mongodb");
   });
 
-  test.each(["memcached:1.6", "php"])("blocks %s when its version is unavailable", (type) => {
-    // Given an unsupported or missing required version.
+  test.each(["memcached:1.6", "php:7.4"])("blocks %s when its version is unavailable", (type) => {
+    // Given an unsupported version.
     const service = { type };
     // When lowered.
     const result = lowerCatalogCommon(service, ctx);
@@ -516,8 +516,8 @@ describe("lowerCatalogCommon", () => {
     expect(result.patch).toEqual({});
     expect(result.diagnostics).toHaveLength(1);
     expect(result.diagnostics[0]?.kind).toBe("unsupported");
-    expect(result.diagnostics[0]?.message).toContain(type === "php" ? "Lando 3 used php 7.4" : "1.6");
-    if (type === "php") expect(result.diagnostics[0]?.remediation).toContain("8.3");
+    expect(result.diagnostics[0]?.message).toContain(type.split(":")[1]);
+    if (type === "php:7.4") expect(result.diagnostics[0]?.remediation).toContain("8.3");
   });
 
   test("exposes unknown resolution when the orchestrator must decide image fallback", () => {

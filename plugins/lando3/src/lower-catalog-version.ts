@@ -1,12 +1,7 @@
 import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
-import type { CatalogResolution } from "./catalog.ts";
+import { type CatalogResolution, isVersionChange } from "./catalog.ts";
 import type { ServiceLoweringContext } from "./lowering-contract.ts";
-import {
-  needsReviewServiceKey,
-  rewrittenServiceKey,
-  unsupportedServiceKey,
-  unsupportedVersion,
-} from "./service-diagnostics.ts";
+import { needsReviewServiceKey, rewrittenServiceKey, unsupportedVersion } from "./service-diagnostics.ts";
 
 const versionChoice = (id: string, supported: readonly string[]): string =>
   supported.length === 0
@@ -19,12 +14,9 @@ export const catalogVersionDiagnostics = (
   {
     supported,
     inheritedType,
-    hasImage,
   }: {
     readonly supported: readonly string[];
     readonly inheritedType: string | undefined;
-    /** The file names an image, which decides the version in both. */
-    readonly hasImage: boolean;
   },
 ): readonly ConfigTranslateDiagnostic[] => {
   const relative = ["type"];
@@ -41,16 +33,7 @@ export const catalogVersionDiagnostics = (
             remediation: "Review this overlay against the established service before starting the app.",
           }),
         ];
-      return [
-        resolution.lando3Default === undefined
-          ? unsupportedVersion({ ctx, relative, ...resolution, type: resolution.id })
-          : unsupportedServiceKey({
-              ctx,
-              relative,
-              message: `No ${resolution.id} version was set, so Lando 3 used ${resolution.id} ${resolution.lando3Default}, which Lando 4 does not ship.`,
-              remediation: `${versionChoice(resolution.id, supported)} Set it in the Lando 3 file, then convert again.`,
-            }),
-      ];
+      return [unsupportedVersion({ ctx, relative, ...resolution, type: resolution.id })];
     case "resolved": {
       const { id, version, v4Type, narrowedFrom, lando3Default } = resolution;
       if (narrowedFrom !== undefined && version !== undefined)
@@ -63,7 +46,8 @@ export const catalogVersionDiagnostics = (
           }),
         ];
       // A type that publishes no versions has one image in each release; there is nothing to compare.
-      if (lando3Default === undefined || supported.length === 0 || hasImage) return [];
+      // One note for the whole app names the versions that changed (recipe-versions.ts).
+      if (lando3Default === undefined || version === undefined || isVersionChange(resolution)) return [];
       if (version === lando3Default)
         return [
           rewrittenServiceKey({
@@ -77,10 +61,7 @@ export const catalogVersionDiagnostics = (
         needsReviewServiceKey({
           ctx,
           relative,
-          message:
-            version === undefined
-              ? `No ${id} version was set, so Lando 3 used ${id} ${lando3Default}. Lando 4 does not ship it and will choose the ${id} version itself${id === "node" ? " from .nvmrc or package.json engines.node" : ""}.`
-              : `No ${id} version was set, so Lando 3 used ${id} ${lando3Default}. Lando 4 ships ${id} ${version}, so this converted to ${v4Type}, which tracks the newest ${version}.x release.`,
+          message: `No ${id} version was set, so Lando 3 used ${id} ${lando3Default}. Lando 4 ships ${id} ${version}, so this converted to ${v4Type}, which tracks the newest ${version}.x release.`,
           remediation: `${versionChoice(id, supported)} Pin the one that matches the app and its data, or keep the app on Lando 3.`,
         }),
       ];

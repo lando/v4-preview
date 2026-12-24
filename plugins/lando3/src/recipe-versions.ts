@@ -6,10 +6,10 @@
  */
 import { optionValueMatchesDescriptor } from "@lando/sdk/recipes";
 import type { RecipeOptionType, RecipeSnapshot } from "@lando/sdk/schema";
-import { CATALOG, resolveCatalogType } from "./catalog.ts";
+import { CATALOG, isVersionChange, resolveCatalogType } from "./catalog.ts";
 import type { Lando3TranslatorPorts } from "./contract.ts";
 import { LANDO3_RECIPES } from "./lando3-defaults.ts";
-import { type V4Wire, mapping } from "./lowering-contract.ts";
+import { type V4Wire, hasOwnImage, mapping } from "./lowering-contract.ts";
 import { lando3Webroot } from "./unmounted-app.ts";
 
 const DATABASES: Readonly<Record<string, string>> = {
@@ -18,6 +18,45 @@ const DATABASES: Readonly<Record<string, string>> = {
   postgres: "PostgreSQL",
   mongodb: "MongoDB",
 };
+const NAMES: Readonly<Record<string, string>> = {
+  ...DATABASES,
+  dotnet: ".NET",
+  mssql: "SQL Server",
+  node: "Node.js",
+  php: "PHP",
+};
+const nameOf = (id: string): string => NAMES[id] ?? `${id.charAt(0).toUpperCase()}${id.slice(1)}`;
+
+type ServiceFacts = Lando3TranslatorPorts["serviceFacts"];
+/** `lts` alone does not say which release the app moves to. */
+const nameVersion = (serviceFacts: ServiceFacts, id: string, version: string): string => {
+  const lts = serviceFacts[id]?.lts;
+  return version === "lts" && lts !== undefined ? `${lts} (lts)` : version;
+};
+
+/** The version changes of the services whose type names no version, where a recipe does not settle them. */
+export const serviceVersionChanges = (
+  services: V4Wire,
+  serviceFacts: ServiceFacts,
+  /** The recipe's own database is settled with its option. */
+  hasRecipe: boolean,
+): readonly (VersionChange & { readonly service: string })[] =>
+  Object.entries(services).flatMap(([service, value]) => {
+    const settings = mapping(value);
+    if (typeof settings.type !== "string") return [];
+    const resolution = resolveCatalogType(settings.type, serviceFacts, "legacy", hasOwnImage(settings));
+    if (settings.api === 4 || !isVersionChange(resolution)) return [];
+    const { id, lando3Default, version } = resolution;
+    if (hasRecipe && service === "database" && Object.hasOwn(DATABASES, id)) return [];
+    return [
+      {
+        service,
+        setting: `services.${service}.type`,
+        text: `${nameOf(id)} ${lando3Default} to ${nameVersion(serviceFacts, id, version)}`,
+        isDatabase: Object.hasOwn(DATABASES, id) || id === "mssql",
+      },
+    ];
+  });
 
 export interface VersionChange {
   /** The setting that picks the version in the converted file. */
@@ -68,24 +107,16 @@ export const settleVersions = (
     const { type, image, overrides } = mapping(service);
     return [type, image, mapping(overrides).image].some((own) => own !== undefined) || service === false;
   };
-  // `lts` alone does not say which release the app moves to.
-  const nameVersion = (key: string, version: string): string => {
-    const lts = ports.serviceFacts[key]?.lts;
-    return version === "lts" && lts !== undefined ? `${lts} (lts)` : version;
-  };
   const isUnset = (key: string): boolean => app.isNamed && !Object.hasOwn(app.config, key);
 
-  for (const [key, label] of [
-    ["php", "PHP"],
-    ["node", "Node.js"],
-  ] as const) {
+  for (const key of ["php", "node"] as const) {
     const from = lando3[key];
     if (from === undefined || !isUnset(key)) continue;
     if (accepts(key, from)) config[key] = from;
     else if (!decides("appserver"))
       changes.push({
         setting: `recipe.options.${key}`,
-        text: `${label} ${from} to ${nameVersion(key, String(defaults[key]))}`,
+        text: `${nameOf(key)} ${from} to ${nameVersion(ports.serviceFacts, key, String(defaults[key]))}`,
         isDatabase: false,
       });
   }
@@ -169,7 +200,7 @@ export const versionNote = (
   const missing = changes.find(({ notOffered }) => notOffered !== undefined)?.notOffered;
   return {
     message: `Lando 4 doesn't have every version this app ran in Lando 3, so these change: ${list(
-      changes.map(({ text }) => text),
+      [...new Set(changes.map(({ text }) => text))],
       "and",
     )}.`,
     remediation: [

@@ -1,4 +1,4 @@
-import type { Lando3TranslatorPorts } from "./contract.ts";
+import type { Lando3ServiceFacts, Lando3TranslatorPorts } from "./contract.ts";
 
 export interface CatalogEntry {
   readonly configKeys?: Readonly<Record<string, "server" | "dir" | "drop">>;
@@ -108,16 +108,35 @@ export type CatalogResolution =
       readonly id: string;
       readonly version: string;
       readonly supported: readonly string[];
-      readonly lando3Default?: string;
     }
   | { readonly _tag: "unknown-type"; readonly id: string };
 
-const VERSION_REQUIRED: ReadonlySet<string> = new Set(["php", "go", "python", "ruby"]);
+/** The types Lando 4 needs a version for, also beside an image that decides it. */
+const VERSION_REQUIRED: ReadonlySet<string> = new Set(["php", "node", "go", "python", "ruby"]);
+
+/** What Lando 4 runs where a file leaves the version out: the default it declares, or its newest. */
+const lando4Default = ({ defaultVersion, lts, versions }: Lando3ServiceFacts): string | undefined =>
+  lts === undefined
+    ? (defaultVersion ??
+      versions.toSorted((left, right) => left.localeCompare(right, "en", { numeric: true })).at(-1))
+    : "lts";
+
+/** Whether an app has to run another version than the one Lando 3 used for a type that named none. */
+export const isVersionChange = (
+  resolution: CatalogResolution,
+): resolution is Extract<CatalogResolution, { _tag: "resolved" }> &
+  Required<Pick<Extract<CatalogResolution, { _tag: "resolved" }>, "version" | "lando3Default">> =>
+  resolution._tag === "resolved" &&
+  resolution.version !== undefined &&
+  resolution.lando3Default !== undefined &&
+  `${resolution.lando3Default}.`.startsWith(`${resolution.version}.`) === false;
 
 export const resolveCatalogType = (
   legacyType: string,
   serviceFacts: Lando3TranslatorPorts["serviceFacts"],
   source: "legacy" | "established" = "legacy",
+  /** An image the file names decides the version. */
+  hasImage = false,
 ): CatalogResolution => {
   const separator = legacyType.indexOf(":");
   const legacyId = separator === -1 ? legacyType : legacyType.slice(0, separator);
@@ -125,13 +144,23 @@ export const resolveCatalogType = (
   const entry = Object.hasOwn(CATALOG, id) && Object.hasOwn(serviceFacts, id) ? serviceFacts[id] : undefined;
   if (entry === undefined) return { _tag: "unknown-type", id };
   const authored = separator === -1 ? undefined : legacyType.slice(separator + 1);
+  if (authored === undefined && hasImage) {
+    const version = VERSION_REQUIRED.has(id) ? lando4Default(entry) : undefined;
+    return {
+      _tag: "resolved",
+      id,
+      v4Type: version === undefined ? id : `${id}:${version}`,
+      ...(version === undefined ? {} : { version }),
+      ...(id === legacyId ? {} : { renamedFrom: legacyId }),
+    };
+  }
   const lando3Default =
     source === "legacy" && authored === undefined && entry.versions.length > 0
       ? CATALOG[id]?.lando3Default
       : undefined;
   const requested = authored ?? lando3Default;
   // An exact Lando 3 release such as 24.7.0 maps to the longest shipped line it belongs to.
-  const version =
+  const shipped =
     requested === undefined || entry.versions.includes(requested)
       ? requested
       : source === "established"
@@ -142,19 +171,9 @@ export const resolveCatalogType = (
                 requested.startsWith(`${line}.`) && /^\d+(?:\.\d+)*$/.test(requested.slice(line.length + 1)),
             )
             .sort((left, right) => right.length - left.length)[0];
-  const defaulted = lando3Default === undefined ? {} : { lando3Default };
-  if (
-    version === undefined &&
-    (authored !== undefined || (source === "legacy" && VERSION_REQUIRED.has(id)))
-  ) {
-    return {
-      _tag: "unsupported-version",
-      id,
-      version: authored ?? "",
-      supported: entry.versions,
-      ...defaulted,
-    };
-  }
+  if (shipped === undefined && authored !== undefined)
+    return { _tag: "unsupported-version", id, version: authored, supported: entry.versions };
+  const version = shipped ?? (lando3Default === undefined ? undefined : lando4Default(entry));
   return {
     _tag: "resolved",
     id,
@@ -162,6 +181,6 @@ export const resolveCatalogType = (
     v4Type: version === undefined ? id : `${id}:${version}`,
     ...(id === legacyId ? {} : { renamedFrom: legacyId }),
     ...(authored === undefined || authored === version ? {} : { narrowedFrom: authored }),
-    ...defaulted,
+    ...(lando3Default === undefined ? {} : { lando3Default }),
   };
 };

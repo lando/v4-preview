@@ -22,10 +22,10 @@ import { lowerTomcatWebroot } from "./lower-tomcat-webroot.ts";
 import {
   type LoweringPatch,
   type ServiceLoweringContext,
+  hasOwnImage,
   hasPlainObjectPrototype,
   isAppMountDisabled,
   isInheritedServiceOverlay,
-  mapping,
 } from "./lowering-contract.ts";
 import {
   droppedMoreHttpPorts,
@@ -54,6 +54,7 @@ export const lowerCatalogCommon = (
     typeof service.type === "string" ? service.type : (inheritedType ?? ""),
     ctx.serviceFacts,
     inheritedType === undefined ? "legacy" : "established",
+    hasOwnImage(service),
   );
   const patch: Record<string, unknown> = {};
   const diagnostics: ConfigTranslateDiagnostic[] = [];
@@ -108,7 +109,6 @@ export const lowerCatalogCommon = (
       ...catalogVersionDiagnostics(resolution, ctx, {
         supported: facts?.versions ?? [],
         inheritedType,
-        hasImage: mapping(service.overrides).image !== undefined,
       }),
     );
 

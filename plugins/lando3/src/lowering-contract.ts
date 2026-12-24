@@ -80,6 +80,12 @@ export const hasPlainObjectPrototype = (value: unknown): value is Record<string,
   return prototype === Object.prototype || prototype === null;
 };
 
+/** Whether a Lando 3 service runs an image the app names or builds, not the one its type picks. */
+export const hasOwnImage = ({ image, overrides }: V4Wire): boolean =>
+  [image, mapping(overrides).image, mapping(overrides).build].some(
+    (own) => own !== undefined && own !== null,
+  );
+
 export const asList = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
 
 export const asStringArray = (value: unknown): ReadonlyArray<string> | undefined => {

@@ -337,7 +337,9 @@ Converted `build` hooks run the same way where file sync accelerates the service
 
 An exact release such as `node:24.7.0` converts to the version line Lando 4 ships that contains it, here `node:24`, which tracks the newest 24.x release. The `needs-review` note tells you to check the app on that line.
 
-When a Lando 3 service names no version, Lando 3 used its plugin's default, such as `mysql` 5.7, `postgres` 10, or `node` 14. Conversion keeps that version when Lando 4 ships it. When Lando 4 doesn't, the service stays unversioned and a `needs-review` note explains that Lando 4 will choose the version itself (for `node`, from `.nvmrc` or `package.json` `engines.node`). Pin the version that matches your data before you start the app. `php`, `go`, `python`, and `ruby` always need a version in Lando 4, so an unversioned one is `unsupported` until you set it in the Lando 3 file.
+When a Lando 3 service names no version, Lando 3 used its plugin's default, such as `mysql` 5.7, `postgres` 10, or `node` 14. Conversion keeps that version when Lando 4 ships it. When Lando 4 doesn't, the service moves to Lando 4's own default version of the same software, such as `mysql:8.0`, `php:8.4`, or `node:lts`. One `needs-review` note lists every version that changed and the setting that picks it. Export a database from Lando 3 before you start the app in Lando 4. If your file names an image, the image decides the version, so no note mentions it.
+
+A version your file does name, such as `php:7.4`, is `unsupported` when Lando 4 doesn't ship it.
 
 ## What works differently
 

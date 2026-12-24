@@ -185,12 +185,22 @@ const convertFiles = Effect.fnUntraced(function* (
   return { outputs, diagnostics, deletions, expectations };
 });
 
+/** Lando 4's php type has no default version of its own. The recipes' default is the one Lando 4 suggests. */
+const withPhpDefault = (ports: Lando3TranslatorPorts): Lando3TranslatorPorts => {
+  const { php } = ports.serviceFacts;
+  const defaultVersion = ports.recipeOptions.get("lamp")?.defaults.php;
+  return php === undefined || typeof defaultVersion !== "string"
+    ? ports
+    : { ...ports, serviceFacts: { ...ports.serviceFacts, php: { ...php, defaultVersion } } };
+};
+
 /**
  * Builds the frontend over host-supplied ports. Recipe decomposition arrives
  * this way so the package never grows a second recipe expansion, and redaction
  * arrives this way so a host can widen it with values only the host knows.
  */
-export const makeLando3ConfigTranslator = (ports: Lando3TranslatorPorts): ConfigTranslatorShape => {
+export const makeLando3ConfigTranslator = (host: Lando3TranslatorPorts): ConfigTranslatorShape => {
+  const ports = withPhpDefault(host);
   return {
     id: LANDO3_TRANSLATOR_ID,
     summary: "Lando 3 Landofile set decoder.",
