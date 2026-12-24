@@ -229,6 +229,22 @@ const buildSecretInput = (
 // Only what reaches the provider build is hashed here. Environment, command, entrypoint, working
 // directory, and mounts are applied when the container is created, so two apps that differ only there
 // share one image.
+const serviceBuildInput = (
+  service: ServicePlan,
+  artifact: unknown,
+  appRoot: string | undefined,
+): StableBuildInput["service"] => ({
+  name: String(service.name),
+  type: service.type,
+  artifact,
+  user: service.user,
+  buildSteps: artifactBuildStepsFor(service),
+  configSources: configSourcesFor(service),
+  ...(service.buildSecrets === undefined
+    ? {}
+    : { buildSecrets: service.buildSecrets.map((secret) => buildSecretInput(secret, appRoot)) }),
+});
+
 const stableBuildInput = (
   provider: RuntimeProviderShape,
   service: ServicePlan,
@@ -238,19 +254,16 @@ const stableBuildInput = (
     Effect.map((artifact) => ({
       landoVersion: CORE_VERSION,
       provider: { id: provider.id, version: provider.version, platform: provider.platform },
-      service: {
-        name: String(service.name),
-        type: service.type,
-        artifact,
-        user: service.user,
-        buildSteps: artifactBuildStepsFor(service),
-        configSources: configSourcesFor(service),
-        ...(service.buildSecrets === undefined
-          ? {}
-          : { buildSecrets: service.buildSecrets.map((secret) => buildSecretInput(secret, appRoot)) }),
-      },
+      service: serviceBuildInput(service, artifact, appRoot),
     })),
   );
+
+/** Whether two services of one app differ in nothing but their name for the artifact build. */
+export const sameArtifactBuild = (left: ServicePlan, right: ServicePlan): boolean => {
+  const inputs = ({ name: _name, ...service }: ServicePlan) =>
+    stableHash(serviceBuildInput({ ...service, name: left.name }, service.artifact, undefined));
+  return left.pullPolicy === right.pullPolicy && inputs(left) === inputs(right);
+};
 
 export const buildKeyForService = (
   provider: RuntimeProviderShape,

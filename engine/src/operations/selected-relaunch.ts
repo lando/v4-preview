@@ -20,7 +20,7 @@ import { StartAfterStop } from "../lifecycle/interrupted-restores.ts";
 import { prepareRouteUrlBindings } from "../lifecycle/route-url-bindings.ts";
 import { prepareServiceCertificates } from "../lifecycle/service-certificates.ts";
 import { resolveAppPlacement } from "../providers/app-placement.ts";
-import { withBuildProvider } from "../services/build-orchestrator.ts";
+import { withAppServices, withBuildProvider } from "../services/build-orchestrator.ts";
 import { activateUserServices } from "./activate-user-services.ts";
 import type { AdmittedServices } from "./app-activation.ts";
 import { bringDownSelectedServices } from "./bring-down-services.ts";
@@ -133,7 +133,10 @@ export const relaunchSelectedServices = Effect.fnUntraced(function* (
     use: Effect.fnUntraced(function* (applyPlan: AppPlan, prepareGpgHome) {
       // Overlays first, then build, so build keys and cache hits match start.
       const { plan: builtPlan, artifacts } = yield* withBuildProvider(
-        builds.build(applyPlan, operation === "rebuild" ? { refresh: true } : undefined),
+        withAppServices(
+          builds.build(applyPlan, operation === "rebuild" ? { refresh: true } : undefined),
+          target.plan.services,
+        ),
         provider,
       );
       const runtimePlan = projectDebuggerOverlay(builtPlan, preparedOverlays);
