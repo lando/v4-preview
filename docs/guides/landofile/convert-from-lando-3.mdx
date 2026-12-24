@@ -142,8 +142,7 @@ recipe:
     webserver: nginx # apache or nginx
 services:
   database:
-    ports:
-      - 3307:3306
+    ports: [3307:3306]
     type: "{{ recipe.database }}"
 variants:
   - when: '{{ eq(recipe.webserver, "nginx") }}'
@@ -576,7 +575,7 @@ Every `lando` app command (`info`, `start`, `exec`, `app:config:lint`) fails the
       <Run command="lando app:config:translate --from lando3 --write --format=json" />
       <Verify file=".lando.yml" expect={{ regex: "    database: mysql:8\\.0 # mariadb:11\\.4, mysql:8\\.0, postgres:16 or postgres:18\n" }} />
       <Verify file=".lando.yml" expect={{ regex: "    webroot: web\n    webserver: nginx # apache or nginx\n" }} />
-      <Verify file=".lando.yml" expect={{ regex: "  database:\n    ports:\n      - 3307:3306\n    type: \"\\{\\{ recipe\\.database \\}\\}\"\n" }} />
+      <Verify file=".lando.yml" expect={{ regex: "  database:\n    ports: \\[3307:3306\\]\n    type: \"\\{\\{ recipe\\.database \\}\\}\"\n" }} />
       <Verify file=".lando.yml" expect={{ regex: "  - when: '\\{\\{ eq\\(recipe\\.webserver, \"nginx\"\\) \\}\\}'\n    config:\n      tooling:\n        reload:\n          cmd: \"nginx -s reload\"\n          service: edge\n          wrapper: true\n" }} />
       <Verify command="lando app:config:lint --format=json --jq '.result.valid'" expect={{ stdout: "true\n" }} />
       <Verify command={`lando app:config --format=json --jq '.result.landofile | [(.services | keys), (.tooling | has("reload"))]'`} expect={{ stdout: "[[\"appserver\",\"database\",\"edge\"],true]\n" }} />
