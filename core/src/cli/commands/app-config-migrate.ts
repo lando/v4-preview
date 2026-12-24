@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { lando3Failure } from "@lando/landofile/legacy-load-failure";
 import { parseLandofile } from "@lando/landofile/parser";
 import type {
   CommandConfirmationError,
@@ -110,11 +111,18 @@ export const appConfigMigrate = Effect.fn("AppConfigMigrate.migrate")(
     }).pipe(Effect.result);
     if (Result.isFailure(originalBytes))
       return blocked("invalid-provenance", "Canonical YAML is unreadable.");
-    const parsed = yield* parseLandofile({
-      file: landofilePath,
-      content: new TextDecoder().decode(originalBytes.success),
-      cwd: appRoot,
-    }).pipe(Effect.result);
+    const content = new TextDecoder().decode(originalBytes.success);
+    const lando3 = yield* lando3Failure(landofilePath, content);
+    if (lando3 !== undefined)
+      return {
+        ...blocked("invalid-provenance", lando3.message),
+        blocked: {
+          reason: "invalid-provenance",
+          detail: lando3.message,
+          remediation: lando3.remediation,
+        },
+      };
+    const parsed = yield* parseLandofile({ file: landofilePath, content, cwd: appRoot }).pipe(Effect.result);
     if (Result.isFailure(parsed)) return blocked("invalid-provenance", "Canonical YAML is unreadable.");
     const document: Record<string, unknown> = yield* Schema.decodeUnknownEffect(
       Schema.Record(Schema.String, Schema.Unknown),

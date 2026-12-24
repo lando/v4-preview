@@ -2,8 +2,14 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { getAtPath } from "@lando/engine/config-write/dot-path";
 import { collectRecipeSites } from "@lando/engine/landofile/recipe-sites";
+import { lando3Failure } from "@lando/landofile/legacy-load-failure";
 import { parseLandofile } from "@lando/landofile/parser";
-import { type LandofileNotFoundError, LandofileParseError } from "@lando/sdk/errors";
+import { mapFailures } from "@lando/sdk/command-result";
+import {
+  type Lando3LandofileDetected,
+  type LandofileNotFoundError,
+  LandofileParseError,
+} from "@lando/sdk/errors";
 import { validateLandofileRecipeProvenance } from "@lando/sdk/recipes";
 import type { LandofileRecipeProvenance, RecipeOptionValue, RecipeSnapshot } from "@lando/sdk/schema";
 import { sameRecipeVersion } from "@lando/sdk/schema";
@@ -40,7 +46,7 @@ export interface AppConfigExplainOptions {
   readonly cwd?: string;
 }
 
-export type AppConfigExplainError = LandofileNotFoundError | LandofileParseError;
+export type AppConfigExplainError = LandofileNotFoundError | LandofileParseError | Lando3LandofileDetected;
 
 type ExplainComparison = AppConfigExplainResult["comparison"];
 type ExplainReference = AppConfigExplainResult["options"][number]["references"][number];
@@ -194,6 +200,7 @@ const compareAgainstSnapshot = (
 
 const readProvenance = (
   raw: unknown,
+  lando3: Lando3LandofileDetected | undefined,
 ): {
   readonly form: AppConfigExplainResult["form"];
   readonly recipe: AppConfigExplainResult["recipe"];
@@ -222,7 +229,10 @@ const readProvenance = (
             ? { id: (raw as { readonly id: string }).id }
             : undefined,
       ...(facts === undefined ? {} : { provenance: facts }),
-      blockedComparison: blocked(reason, validated.failure.message),
+      blockedComparison:
+        lando3 === undefined
+          ? blocked(reason, validated.failure.message)
+          : { status: "blocked", reason, detail: lando3.message, remediation: lando3.remediation },
     };
   }
   const provenance = validated.success;
@@ -294,12 +304,15 @@ export const appConfigExplain = Effect.fn("AppConfigExplain.explain")(function* 
     );
   }
   const content = new TextDecoder().decode(bytes);
-  const parsed = yield* parseLandofile({ file: landofilePath, content, cwd: appRoot });
+  const lando3 = yield* lando3Failure(landofilePath, content);
+  const parsed = yield* parseLandofile({ file: landofilePath, content, cwd: appRoot }).pipe(
+    mapFailures((error) => lando3 ?? error),
+  );
   const document = (typeof parsed === "object" && parsed !== null ? parsed : {}) as Record<string, unknown>;
 
   const { recipe: recipeField, ...authoring } = document;
   const { sites: currentSites } = collectRecipeSites(authoring, landofilePath);
-  const read = readProvenance(recipeField);
+  const read = readProvenance(recipeField, lando3);
 
   const includes = document.includes !== undefined;
   const skipSemantic = programmatic || includes || read.blockedComparison !== undefined;

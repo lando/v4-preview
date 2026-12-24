@@ -402,6 +402,23 @@ describe("appConfigExplain", () => {
     });
   });
 
+  it("sends a Lando 3 file to conversion, as loading it does", async () => {
+    const detail = expect.stringContaining(".lando.yml is written for Lando 3. Convert it");
+    const remediation = expect.stringContaining("lando app:config:translate --from lando3 --write");
+    await withApp("name: app\nrecipe: lamp\n", async (cwd) => {
+      expect((await explain(cwd)).comparison).toEqual({
+        status: "blocked",
+        reason: "invalid-provenance",
+        detail,
+        remediation,
+      });
+    });
+    // Lando 4 can't parse this one at all.
+    await withApp("name: app\nrecipe: lamp\nconfig: {php: '8.3'}\n", async (cwd) => {
+      await expect(explain(cwd)).rejects.toMatchObject({ message: detail, remediation });
+    });
+  });
+
   it("renders a blocked report with its remediation", async () => {
     await withApp(landofile({ recipeBlock: "recipe:\n  id: lamp" }), async (cwd) => {
       const text = renderAppConfigExplainResult(await explain(cwd));

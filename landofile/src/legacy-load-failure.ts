@@ -1,4 +1,4 @@
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import {
   Lando3LandofileDetected,
   LandofileDialectMixError,
@@ -86,6 +86,23 @@ export const inspectLegacyFailure = Effect.fnUntraced(function* (file: string, c
 const REMEDIATION =
   "Run `lando app:config:translate --from lando3 --write`. Leave out --write to preview the result first.";
 
+/** The error a load gives for the app's main file when it is written for Lando 3. */
+const lando3Detected = (appRoot: string, sourceFile: string) =>
+  new Lando3LandofileDetected({
+    appRoot,
+    sourceFile,
+    message: `${sourceFile} is written for Lando 3. Convert it before using this app with Lando 4.`,
+    remediation: REMEDIATION,
+  });
+
+/** That error, for commands that read the main file on their own instead of loading the app. */
+export const lando3Failure = Effect.fnUntraced(function* (sourceFile: string, content: string) {
+  const inspected = yield* inspectLegacyFailure(sourceFile, content);
+  return Option.isSome(inspected) && inspected.value.signals.length > 0
+    ? lando3Detected(dirname(sourceFile), sourceFile)
+    : undefined;
+});
+
 export const dialectMixError = (appRoot: string, canonicalFile: string, conflictingLayer: string) => {
   const layer = relative(appRoot, conflictingLayer);
   return new LandofileDialectMixError({
@@ -121,15 +138,7 @@ export const legacyLoadFailure = Effect.fnUntraced(function* (
         catch: () => original,
       })));
   if (!legacy) return yield* Effect.fail(original);
-  if (isWholeApp)
-    return yield* Effect.fail(
-      new Lando3LandofileDetected({
-        appRoot: source.appRoot,
-        sourceFile: source.sourceFile,
-        message: `${source.sourceFile} is written for Lando 3. Convert it before using this app with Lando 4.`,
-        remediation: REMEDIATION,
-      }),
-    );
+  if (isWholeApp) return yield* Effect.fail(lando3Detected(source.appRoot, source.sourceFile));
   if (source.validCanonicalFile !== undefined)
     return yield* Effect.fail(dialectMixError(source.appRoot, source.validCanonicalFile, source.sourceFile));
   return yield* Effect.fail(original);
