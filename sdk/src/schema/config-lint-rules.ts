@@ -397,7 +397,7 @@ export const CONFIG_LINT_RULES = {
       {
         id: "refused-command",
         summary:
-          "A `command` step names a command that exists but that Lando refuses here: one no event step can run, such as `db:creds:apply`, or one that starts the same event again, such as `app:start` in `post-start`.",
+          "A `command` step names a command that exists but that Lando refuses here: one no event step can run, such as `db:creds:apply`, or one that would start the event it runs in again, such as `app:start` or `app:restart` in `post-start`.",
       },
       {
         id: "container-step-unavailable",

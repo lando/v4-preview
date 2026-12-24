@@ -249,7 +249,7 @@ When a service type fails to resolve, lint reports that failure and skips the ev
 
 ## Read unknown service, task, and command names
 
-An event step or tooling task can be valid YAML and still name something that doesn't exist. Lint reports each name that a run would refuse, with its file and line. In this app, one tooling task and all six event steps are wrong:
+An event step or tooling task can be valid YAML and still name something that doesn't exist. Lint reports each name that a run would refuse, with its file and line. In this app, one tooling task and all seven event steps are wrong:
 
 ```yaml fixture="config-lint-unknown-targets/.lando.yml"
 name: config-lint-unknown-targets
@@ -275,6 +275,8 @@ events:
     - command: start
     - task: wipe
     - command: db:creds:apply
+    - command: app:restart
+  post-build:
     - command: app:rebuild
 ```
 
@@ -286,8 +288,12 @@ Match on `reason` in the JSON output. Event steps use the `landofile.event` rule
 | `unknown-task` | No tooling task or `.bun.sh` script has that name. | `events.post-start[1].task` names `biuld`. The fix suggests `build`. |
 | `unknown-command` | No command has that id. A `command:` step takes the full id, not an alias. | `events.post-start[2].command` says `start`. The fix suggests `app:start`. |
 | `disabled-task` | The step runs a task with `disabled: true`. | Not shown. |
-| `refused-command` | The command exists, but Lando won't run it here: either no event step can run it, such as `db:creds:apply` or `meta:setup`, or it starts the same event again, such as `app:start` in `post-start`. | `events.post-start[4].command` names `db:creds:apply`. The fix says to run it yourself. |
-| `needs-yes` | The step runs a task marked `destructive: true`, or a command that always asks first such as `app:rebuild`, without approving it. Set `flags.yes` to `true` on the step. | `events.post-start[3].task` runs `wipe`, and `events.post-start[5].command` runs `app:rebuild`. |
+| `refused-command` | The command exists, but Lando won't run it here: either no event step can run it, such as `db:creds:apply` or `meta:setup`, or it would start the event it runs in again. | `events.post-start[4].command` names `db:creds:apply`, and the fix says to run it yourself. `events.post-start[5].command` runs `app:restart`, which starts the app and so runs `post-start` again. |
+| `needs-yes` | The step runs a task marked `destructive: true`, or a command that always asks first such as `app:rebuild`, without approving it. Set `flags.yes` to `true` on the step. | `events.post-start[3].task` runs `wipe`, and `events.post-build[0].command` runs `app:rebuild`. |
+
+Lifecycle commands run more events than their names suggest. `app:restart` and `app:rebuild` stop and start the app, so they also run the stop and start events, and `app:destroy` runs the stop events. Lando refuses such a step before the command changes anything. With `flags.service`, `app:restart` and `app:rebuild` skip the stop and start events, so a `post-start` step can restart one service.
+
+A `task:` step can name a `.bun.sh` script by its name or its id, such as `hello` or `app:hello`. It names a tooling task without `app:`.
 
 If a [variant](./your-landofile.mdx#switch-images-with-a-variant) defines the missing service or task but its `when` is false, the finding says so. A wrong `toolingDefaults.service` is one finding at `toolingDefaults.service`, however many tasks inherit it.
 
@@ -825,7 +831,7 @@ expect(JSON.parse(run.stdout).error.issues).toContainEqual(expect.objectContaini
     <Step name="lint-unknown-targets">
       <UseFixture name="config-lint-unknown-targets" />
       <Run command="lando app:config:lint" expectExit={1} />
-      <Verify command={`lando app:config:lint --jq '[.result.violations[] | [.reason, .line, .suggestion]]'`} expectExit={1} expect={{ stdout: "[[\"unknown-service\",20,\"Did you mean \\\"web\\\"? Change events.post-start[0].service to one of: web.\"],[\"unknown-task\",21,\"Did you mean \\\"build\\\"?\"],[\"unknown-command\",22,\"Did you mean \\\"app:start\\\"?\"],[\"needs-yes\",23,\"Set flags.yes to true on this step to approve it.\"],[\"refused-command\",24,\"Remove this event step. Run `lando db:creds:apply` directly from the app directory while the database is running.\"],[\"needs-yes\",25,\"Set flags.yes to true on this step to approve it.\"],[\"unknown-service\",11,\"Did you mean \\\"web\\\"? Change tooling.docs.service to one of: web.\"]]\n" }} />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | [.reason, .line, .suggestion]]'`} expectExit={1} expect={{ stdout: "[[\"unknown-service\",20,\"Did you mean \\\"web\\\"? Change events.post-start[0].service to one of: web.\"],[\"unknown-task\",21,\"Did you mean \\\"build\\\"?\"],[\"unknown-command\",22,\"Did you mean \\\"app:start\\\"?\"],[\"needs-yes\",23,\"Set flags.yes to true on this step to approve it.\"],[\"refused-command\",24,\"Remove this event step. Run `lando db:creds:apply` directly from the app directory while the database is running.\"],[\"refused-command\",25,\"Remove the lifecycle command cycle or call a non-lifecycle command from this event.\"],[\"needs-yes\",27,\"Set flags.yes to true on this step to approve it.\"],[\"unknown-service\",11,\"Did you mean \\\"web\\\"? Change tooling.docs.service to one of: web.\"]]\n" }} />
     </Step>
     <Step name="refresh-warns-for-event-targets">
       <Run command="lando app:cache:refresh --format=json" />

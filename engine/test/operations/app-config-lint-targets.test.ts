@@ -28,6 +28,15 @@ const registryLayer = Layer.effect(
             ],
           },
         }),
+        // The first plugin to declare an id keeps it, so this policy never applies.
+        Schema.decodeUnknownSync(PluginManifest)({
+          name: PluginName.make("@lando/target-lint-shadowed"),
+          version: "1.0.0",
+          api: 4,
+          contributes: {
+            commands: [{ id: "fixture:export", summary: "Export fixture data.", destructive: true }],
+          },
+        }),
       ]),
     }),
   ),
@@ -222,8 +231,12 @@ test("reports the commands no event step can run, even in a step that never runs
 
 test("a command that always asks needs approval, wherever it comes from", async () => {
   const { summary, targets } = await lint({
-    ".lando.yml": `${WEB}events:
-  post-start:
+    ".lando.yml": `${WEB}tooling:
+  build:
+    service: web
+    cmd: make
+events:
+  post-build:
     - command: app:rebuild
     - command: app:destroy
       flags:
@@ -243,44 +256,121 @@ test("a command that always asks needs approval, wherever it comes from", async 
 `,
   });
   expect(summary).toEqual([
-    ["events.post-start[0].command", "needs-yes", "error", 7],
-    ["events.post-start[1].command", "needs-yes", "error", 8],
-    ["events.post-start[2].command", "needs-yes", "error", 11],
+    ["events.post-build[0].command", "needs-yes", "error", 11],
+    ["events.post-build[1].command", "needs-yes", "error", 12],
+    ["events.post-build[2].command", "needs-yes", "error", 15],
   ]);
   expect(targets[0]).toMatchObject({
     message:
-      "events.post-start[0].command runs app:rebuild, which is destructive, without approving it, so the step fails.",
+      "events.post-build[0].command runs app:rebuild, which is destructive, without approving it, so the step fails.",
     suggestion: "Set flags.yes to true on this step to approve it.",
   });
 });
 
-test("reports a command that starts the event it runs in", async () => {
-  const { summary, targets } = await lint({
+/** The lifecycle commands every run of the event refuses; every other pair can work. */
+const REENTERS: Record<string, string[]> = {
+  "pre-init": ["app:start", "app:restart", "app:rebuild"],
+  "post-init": ["app:start", "app:restart", "app:rebuild"],
+  "pre-start": ["app:start", "app:restart", "app:rebuild"],
+  "post-start": ["app:start", "app:restart", "app:rebuild"],
+  "pre-stop": ["app:stop", "app:restart", "app:rebuild", "app:destroy"],
+  "post-stop": [],
+  "pre-restart": ["app:restart"],
+  "post-restart": ["app:restart"],
+  "pre-rebuild": ["app:rebuild"],
+  "post-rebuild": ["app:rebuild"],
+  "pre-destroy": ["app:destroy"],
+  "post-destroy": [],
+};
+const LIFECYCLE = ["app:start", "app:stop", "app:restart", "app:rebuild", "app:destroy"];
+
+test("reports each lifecycle command that would start the event it runs in again", async () => {
+  // Given every lifecycle command, approved, in every lifecycle event
+  const step = (command: string) =>
+    `    - command: ${command}\n${/rebuild|destroy/u.test(command) ? "      flags:\n        yes: true\n" : ""}`;
+  const { targets } = await lint({
+    ".lando.yml": `${WEB}events:\n${Object.keys(REENTERS)
+      .map((event) => `  ${event}:\n${LIFECYCLE.map(step).join("")}`)
+      .join("")}`,
+  });
+  // Then
+  expect(targets.every(({ reason }) => reason === "refused-command")).toBe(true);
+  const reported = (event: string) =>
+    targets.flatMap(({ path }) => (path[1] === event ? [LIFECYCLE[Number(path[2])] ?? ""] : []));
+  expect(Object.fromEntries(Object.keys(REENTERS).map((event) => [event, reported(event)]))).toEqual(
+    REENTERS,
+  );
+  expect(targets.find(({ path }) => path[1] === "post-start")).toMatchObject({
+    message: "events.post-start[0].command runs app:start, which starts post-start again, so the step fails.",
+    suggestion: "Remove the lifecycle command cycle or call a non-lifecycle command from this event.",
+  });
+});
+
+test("reads a step's flags before saying a command starts its event again", async () => {
+  const { summary } = await lint({
     ".lando.yml": `${WEB}tooling:
   build:
     service: web
     cmd: make
 events:
-  pre-start:
-    - command: app:start
   post-start:
-    - command: app:stop
-  pre-build:
-    - command: app:build
-  post-destroy:
+    - command: app:restart
+      flags:
+        service:
+          - web
+    - command: app:start
+      flags:
+        service:
+          - web
+    - command: app:storage:reset
+      flags:
+        yes: true
+        service:
+          - web
+  pre-stop:
     - command: app:destroy
       flags:
         yes: true
+        root: ../other
+  pre-build:
+    - command: app:build
+    - command: fixture:export
 `,
   });
   expect(summary).toEqual([
-    ["events.pre-start[0].command", "refused-command", "error", 11],
-    ["events.pre-build[0].command", "refused-command", "error", 15],
+    ["events.post-start[1].command", "refused-command", "error", 15],
+    ["events.post-start[2].command", "refused-command", "error", 19],
+    ["events.pre-build[0].command", "refused-command", "error", 30],
   ]);
-  expect(targets[0]).toMatchObject({
-    message: "events.pre-start[0].command runs app:start, which starts pre-start again, so the step fails.",
-    suggestion: "Remove the lifecycle command cycle or call a non-lifecycle command from this event.",
+});
+
+test("a script answers to its id in a task step", async () => {
+  const script = (key: string) => `# ---\n# summary: Script\n${key}# ---\necho hi\n`;
+  const { summary, targets } = await lint({
+    ".lando/scripts/hello.bun.sh": script(""),
+    ".lando/scripts/clean.bun.sh": script("# destructive: true\n"),
+    ".lando/scripts/parked.bun.sh": script("# disabled: true\n"),
+    ".lando.yml": `${WEB}tooling:
+  build:
+    service: web
+    cmd: make
+events:
+  post-start:
+    - task: app:hello
+    - task: app:clean
+    - task: app:parked
+    - task: app:build
+`,
   });
+  expect(summary).toEqual([
+    ["events.post-start[1].task", "needs-yes", "error", 12],
+    ["events.post-start[2].task", "disabled-task", "error", 13],
+    ["events.post-start[3].task", "unknown-task", "error", 14],
+  ]);
+  expect(targets[1]?.message).toBe(
+    "events.post-start[2].task runs script parked, which is disabled, so the step fails.",
+  );
+  expect(targets[2]?.suggestion).toBe('Did you mean "build"?');
 });
 
 test("a destructive script needs approval like a destructive task", async () => {

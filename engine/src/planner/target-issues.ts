@@ -22,7 +22,7 @@ import {
   REENTRY_REMEDIATION,
   approveStepAdvice,
   eventCommandRefusal,
-  reentersOwnEvent,
+  reenteredEvent,
 } from "../commands/event-command-policy.ts";
 import { pluginCommandClaims } from "../commands/plugin-command-claims.ts";
 import { builtInCommandFacts, builtInEventCommands } from "../composition.ts";
@@ -74,8 +74,8 @@ interface TargetScope {
   /** False when a service type did not resolve, so the tasks it contributes are missing. */
   readonly tasksComplete: boolean;
   readonly commands: Omit<EventCommandClaims, "taskNames"> & {
-    /** Built-in and plugin commands that ask before every run. */
-    readonly asks: ReadonlySet<string>;
+    /** Plugin commands that ask before every run. */
+    readonly pluginAsks: ReadonlySet<string>;
   };
   readonly provenance: LandofileProvenance | undefined;
   readonly sites: readonly HostShellSite[];
@@ -103,14 +103,15 @@ const scriptTargets = (inspection: BunShellScriptInspection): TargetScope["scrip
 const commandTargets = (manifests: readonly PluginManifest[]): TargetScope["commands"] => ({
   builtIns: builtInCommandFacts(),
   plugins: pluginCommandClaims(manifests),
-  asks: new Set([
-    ...builtInEventCommands().asks,
-    ...manifests.flatMap((manifest) =>
-      (manifest.contributes?.commands ?? []).flatMap(({ id, destructive }) =>
-        destructive === true ? [id] : [],
+  pluginAsks: new Set(
+    // The first plugin to declare an id runs it.
+    [
+      ...Map.groupBy(
+        manifests.flatMap((manifest) => manifest.contributes?.commands ?? []),
+        ({ id }) => id,
       ),
-    ),
-  ]),
+    ].flatMap(([id, [winner]]) => (winner?.destructive === true ? [id] : [])),
+  ),
 });
 
 const serviceIssue = (
@@ -203,6 +204,18 @@ const toolingServiceIssues = (
   });
 };
 
+/** What `task:` runs: the tooling task with that exact name, else a script by its name or its id. */
+const taskTarget = (
+  scope: TargetScope,
+  task: string,
+): { readonly kind: "task" | "script"; readonly name: string; readonly known: TaskTarget } | undefined => {
+  const authored = Object.hasOwn(scope.tasks, task) ? scope.tasks[task] : undefined;
+  if (authored !== undefined) return { kind: "task", name: task, known: authored };
+  const name = task.replace(/^app:/u, "");
+  const script = scope.scripts?.get(name);
+  return script === undefined ? undefined : { kind: "script", name, known: script };
+};
+
 /** Whether a tooling bracket belongs to a disabled task, so its steps never start. */
 const bracketDisabled = (scope: TargetScope, event: string): boolean =>
   !RESERVED_EVENT_NAMES.has(event) && scope.tasks[event.replace(/^(?:pre|post)-/u, "")]?.disabled === true;
@@ -247,16 +260,18 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
           suggestion: approveStepAdvice(),
         });
   /** A known task or script the run still refuses. */
-  const refused = (field: "task" | "command", target: string, name: string): TargetIssue[] => {
-    const authored = scope.tasks[name];
-    const known = authored ?? scope.scripts?.get(name);
-    const label = `${authored === undefined ? "script" : "task"} ${name}`;
-    if (known?.disabled === true)
+  const refused = (
+    field: "task" | "command",
+    target: string,
+    { kind, name, known }: NonNullable<ReturnType<typeof taskTarget>>,
+  ): TargetIssue[] => {
+    const label = `${kind} ${name}`;
+    if (known.disabled === true)
       return issue("disabled-task", field, target, {
         message: `runs ${label}, which is disabled, so the step fails.`,
         suggestion: `Enable ${label}, or remove this step.`,
       });
-    return known?.destructive === true
+    return known.destructive === true
       ? needsApproval(field, target, `${label}, which is marked destructive: true,`)
       : [];
   };
@@ -281,8 +296,8 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
     case "task": {
       const { task } = leaf;
       if (!literal("task") || neverRuns(step)) return [];
-      if (Object.hasOwn(scope.tasks, task) || scope.scripts?.has(task) === true)
-        return refused("task", task, task);
+      const known = taskTarget(scope, task);
+      if (known !== undefined) return refused("task", task, known);
       if (!scope.tasksComplete || scope.scripts === undefined) return [];
       const names = [...new Set([...Object.keys(scope.tasks), ...scope.scripts.keys()])].sort();
       const bare = task.replace(/^app:/u, "");
@@ -316,13 +331,15 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
       // The run validates every command id before the first step, so a step that never runs counts too.
       if (owner !== undefined) {
         if (neverRuns(step)) return [];
-        if (reentersOwnEvent(command, event))
+        if (reenteredEvent({ command, flags: leaf.flags, tasks: scope.tasks }, [event]) !== undefined)
           return issue("refused-command", "command", command, {
             message: `runs ${command}, which starts ${event} again, so the step fails.`,
             suggestion: REENTRY_REMEDIATION,
           });
-        if (owner === "tooling") return refused("command", command, command.slice("app:".length));
-        return scope.commands.asks.has(command)
+        const known = owner === "tooling" ? taskTarget(scope, command.slice("app:".length)) : undefined;
+        if (known !== undefined) return refused("command", command, known);
+        const asks = owner === "plugin" ? scope.commands.pluginAsks : builtInEventCommands().asks;
+        return asks.has(command)
           ? needsApproval("command", command, `${command}, which is destructive,`)
           : [];
       }
