@@ -27,8 +27,19 @@ export interface DiagnosticReport {
   readonly compose: (redact: RedactComponent) => string;
 }
 
-/** A human result render: free text the boundary rescans, a diagnostic report, or a UI document. */
-export type RenderedResult = string | DiagnosticReport | UiDocumentResult | undefined;
+/**
+ * A document serialized from the command's own result. The boundary encodes the result, masks it value by
+ * value under the JSON envelope's policy, and does not rescan the text: read as free text, an escaped line
+ * break in a quoted scalar becomes part of the secret before it and takes the next word with it.
+ */
+export interface ResultDocument {
+  readonly _tag: "ResultDocument";
+  /** Receives the masked result in its encoded form. */
+  readonly serialize: (result: unknown) => string;
+}
+
+/** A human result render: free text the boundary rescans, a composed report or document, or a UI document. */
+export type RenderedResult = string | DiagnosticReport | ResultDocument | UiDocumentResult | undefined;
 
 export const formatDiagnosticPath = (value: unknown): string | undefined =>
   Schema.is(ValidationIssuePath)(value) ? formatValidationIssuePath(value) : undefined;

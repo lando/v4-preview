@@ -25,6 +25,7 @@ import {
 import { Effect, Schema } from "effect";
 import { createDefaultEditorRunner } from "../../recipes/prompts/editor-command";
 import { CliInvocation } from "../../runtime/invocation-context";
+import type { ResultDocument } from "../diagnostic-report";
 import {
   type RenderContext,
   type UiDocumentResult,
@@ -280,12 +281,21 @@ const tableRender = (result: AppConfigResult & LayerMetadata): string => {
   return lines.join("\n");
 };
 
+const resolvedLandofileDocument: ResultDocument = {
+  _tag: "ResultDocument",
+  serialize: (result) => {
+    if (!isPlainRecord(result) || !isPlainRecord(result.landofile))
+      throw new TypeError("Expected an encoded result with a resolved Landofile.");
+    return emitLandofileYaml(result.landofile);
+  },
+};
+
 export const presentAppConfigResult = (
   result: AppConfigResult & LayerMetadata,
   format: "json" | "yaml" | "table" = "table",
   summary = false,
   redact?: RenderContext["redact"],
-): UiDocumentResult | string => {
+): UiDocumentResult | ResultDocument | string => {
   if ("subcommand" in result && result.subcommand !== undefined) {
     if (result.subcommand === "describe") return presentConfigKeyDescription(result, "Landofile");
     if (result.subcommand === "get")
@@ -309,7 +319,7 @@ export const presentAppConfigResult = (
     );
   }
   if (format === "yaml" && result.source === "resolved" && "landofile" in result)
-    return emitLandofileYaml({ ...Schema.encodeSync(LandofileShape)(result.landofile) });
+    return resolvedLandofileDocument;
   if (format !== "table") return tableRender(result);
   if ("path" in result && !("layers" in result)) return "value" in result ? tableRender(result) : "";
   return presentAppConfigView(result, summary && !("path" in result), redact);
@@ -319,7 +329,12 @@ export const renderAppConfigResult = (
   result: AppConfigResult,
   format: "json" | "yaml" | "table" = "table",
   ctx?: RenderContext,
-): string => renderDocumentOrText(presentAppConfigResult(result, format), ctx);
+): string => {
+  const presented = presentAppConfigResult(result, format);
+  return typeof presented !== "string" && presented._tag === "ResultDocument"
+    ? presented.serialize(Schema.encodeSync(AppConfigResultSchema)(result))
+    : renderDocumentOrText(presented, ctx);
+};
 
 export const appConfig = Effect.fn("AppConfig.run")(function* (options: AppConfigOptions = {}) {
   const subcommand = options.subcommand ?? "view";

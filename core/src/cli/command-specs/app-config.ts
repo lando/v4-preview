@@ -16,7 +16,6 @@ import {
   appConfigRedactionTokens,
   describeAppConfig,
   presentAppConfigResult,
-  renderAppConfigResult,
 } from "../commands/app-config";
 import {
   type AppConfigExplainResult,
@@ -100,7 +99,7 @@ export const appConfigMcpSpecs: ReadonlyArray<
     run: (input) => appConfig({ ...appConfigOptionsFromInput(input), subcommand: "get" }),
     redactionTokens: appConfigRedactionTokens,
     render: (result, input) =>
-      renderAppConfigResult(result, appConfigOptionsFromInput(input).format ?? "table"),
+      presentAppConfigResult(result, appConfigOptionsFromInput(input).format ?? "table"),
   },
   {
     ...appConfigMcpMeta("app:config:view"),
@@ -108,7 +107,7 @@ export const appConfigMcpSpecs: ReadonlyArray<
     run: (input) => appConfig({ ...appConfigOptionsFromInput(input), subcommand: "view" }),
     redactionTokens: appConfigRedactionTokens,
     render: (result, input) =>
-      renderAppConfigResult(result, appConfigOptionsFromInput(input).format ?? "table"),
+      presentAppConfigResult(result, appConfigOptionsFromInput(input).format ?? "table"),
   },
 ];
 
