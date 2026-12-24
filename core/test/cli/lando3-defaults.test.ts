@@ -602,6 +602,18 @@ test.each(["image: 'my/image:1'", "overrides: {image: 'my/image:1'}", "overrides
   },
 );
 
+test.each(["laravel", "symfony", "drupal11"])(
+  "%s keeps its database option on the software of the app's own image",
+  async (recipe) => {
+    const { document, notes } = await convert({
+      ".lando.yml": `name: app\nrecipe: ${recipe}\nconfig: {database: postgres}\nservices: {database: {overrides: {image: "my/postgres:16"}}}\n`,
+    });
+    expect(mapping(mapping(document.recipe).options).database).toMatch(/^postgres:/u);
+    expect(mapping(document.services).database).toMatchObject({ type: "postgres", image: "my/postgres:16" });
+    expect(notes.filter((note) => note.includes("PostgreSQL"))).toEqual([]);
+  },
+);
+
 test("a database without a recipe is published only when asked", async () => {
   expect(await service('services: {database: {type: "mysql:8.0"}}', "database")).not.toHaveProperty("ports");
 });

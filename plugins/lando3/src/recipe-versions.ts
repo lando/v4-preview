@@ -153,7 +153,7 @@ export const settleVersions = (
   const isExact = requested !== lando3.database && named !== undefined;
   // An image the app picked has its own version, and a type with a version refuses it.
   if (mapping(mapping(app.services.database).overrides).image !== undefined && !isExact)
-    return { config: { ...config, database: undefined }, databaseType: id, changes };
+    return { config: { ...config, database: optionFor(id) }, databaseType: id, changes };
   const shipped = ports.serviceFacts[id]?.versions ?? [];
   const recipeDefault = typeof defaults.database === "string" ? defaults.database.split(":") : [];
   const to =
