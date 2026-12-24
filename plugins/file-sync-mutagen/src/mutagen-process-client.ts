@@ -339,6 +339,25 @@ const healthy = (session: InspectedSession): boolean =>
 const awaitingConnection = (session: InspectedSession): boolean =>
   !session.paused && (session.status === "disconnected" || session.status.startsWith("connecting-"));
 
+const HALT_REASONS: Readonly<Record<string, string>> = {
+  "halted-on-root-emptied": "the project folder was emptied, or its copy in the app's volume was",
+  "halted-on-root-deletion": "the project folder was deleted, or its copy in the app's volume was",
+  "halted-on-root-type-change":
+    "the project folder was replaced by something else, or its copy in the app's volume was",
+};
+
+/** Mutagen halts a session rather than copy the loss of a whole folder to the other side. */
+const haltedError = (session: InspectedSession, spec: FileSyncSessionSpec): FileSyncStartError | undefined =>
+  session.paused || HALT_REASONS[session.status] === undefined
+    ? undefined
+    : new FileSyncStartError({
+        engineId: ENGINE_ID,
+        sessionSpec: spec,
+        message: `File sync for service ${spec.service} stopped itself because ${HALT_REASONS[session.status]}. The app's volume may hold the only copy of some files.`,
+        remediation:
+          "If you need those files, don't delete the app's volumes or reset Lando. This version of Lando can't resume the sync by itself.",
+      });
+
 const safeRelativePath = (value: unknown): value is string =>
   typeof value === "string" &&
   value.length > 0 &&
@@ -757,7 +776,10 @@ export const makeMutagenProcessClient = (options: MutagenProcessClientOptions): 
    * 15 seconds later. `sync resume` reconnects at once, and does nothing to a connected session.
    */
   const reconnectOwned = Effect.fnUntraced(function* (owned: OwnedSession) {
-    if (!awaitingConnection(yield* inspectOwned(owned))) return;
+    const observed = yield* inspectOwned(owned);
+    const halted = haltedError(observed, owned.spec);
+    if (halted !== undefined) return yield* Effect.fail(halted);
+    if (!awaitingConnection(observed)) return;
     yield* run(["sync", "resume", owned.identifier]);
     const result = yield* runProbe(
       {
@@ -1395,7 +1417,20 @@ export const makeMutagenProcessClient = (options: MutagenProcessClientOptions): 
                 : Effect.fail(startError("App Mutagen disposal receipts disagree."));
             if (drain !== undefined && receipts.some((entry) => entry.phase !== "committed"))
               return Effect.fail(startError("App Mutagen session ownership is incomplete."));
-            return Effect.succeed(projectDisposalPhase(drain?.phase, true));
+            // Refuse here, before the caller stops or removes a container for a last sync that can't run.
+            return inspectAll.pipe(
+              Effect.flatMap((observed) => {
+                const halted = receipts
+                  .map((entry) => {
+                    const session = observed.find(({ identifier }) => identifier === entry.identifier);
+                    return session === undefined ? undefined : haltedError(session, entry.spec);
+                  })
+                  .find((error) => error !== undefined);
+                return halted === undefined
+                  ? Effect.succeed(projectDisposalPhase(drain?.phase, true))
+                  : Effect.fail(halted);
+              }),
+            );
           }),
         ),
       ),
@@ -1695,8 +1730,9 @@ export const makeMutagenProcessClient = (options: MutagenProcessClientOptions): 
           inspectAll.pipe(
             Effect.flatMap((listed) => validateInventory(current, listed)),
             Effect.map((live) =>
-              live.map(
-                ({ receipt, observed }): MutagenSessionRecord => ({
+              live.map(({ receipt, observed }): MutagenSessionRecord => {
+                const halted = haltedError(observed, receipt.spec);
+                return {
                   name: receipt.name,
                   spec: receipt.spec,
                   status: statusOf(observed),
@@ -1706,13 +1742,15 @@ export const makeMutagenProcessClient = (options: MutagenProcessClientOptions): 
                         conflictedPaths: safeConflictPaths(observed.conflicts ?? []),
                         detail: `Mutagen session "${receipt.name}" (${receipt.identifier}) has ${observed.conflicts?.length ?? 0} unresolved synchronization conflict(s). Preserve both versions before resolving them. Inspect session ${receipt.identifier} with the verified Mutagen CLI at "${binary}", isolated session data at "${options.dataDir}", helper "${receipt.target.containerId}", Docker CLI "${options.dockerCliPath}", and Docker config "${dockerConfigDir}".`,
                       }
-                    : observed.lastError !== undefined
-                      ? {
-                          detail: "Mutagen reported a synchronization error; inspect the isolated session.",
-                        }
-                      : {}),
-                }),
-              ),
+                    : halted !== undefined
+                      ? { detail: `${halted.message} ${halted.remediation}` }
+                      : observed.lastError !== undefined
+                        ? {
+                            detail: "Mutagen reported a synchronization error; inspect the isolated session.",
+                          }
+                        : {}),
+                };
+              }),
             ),
           ),
         ),

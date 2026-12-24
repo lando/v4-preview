@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { FileSyncStopError, ProviderUnavailableError } from "@lando/sdk/errors";
 import { PortablePath, ServiceName } from "@lando/sdk/schema";
 import { FileSyncEngine } from "@lando/sdk/services";
 import { Cause, Effect, Exit, Layer } from "effect";
@@ -188,6 +188,30 @@ test.each([...phases])("destroy disposes unfinished %s in writer-safe order", as
   ).toEqual(["drain", "dispose", "dispose-targets", "complete", "destroy:false"]);
   const { pending } = await Effect.runPromise(readJournal(app).pipe(Effect.provide(harness.layer)));
   expect(pending).toBeNull();
+});
+
+test("destroy removes nothing when the engine refuses the last sync up front", async () => {
+  const refused = new FileSyncStopError({
+    engineId: "mutagen",
+    sessionRef: String(app.id),
+    message: "File sync stopped itself.",
+    remediation: "Keep the app's volumes.",
+  });
+  const lifecycle = {
+    invalidateDrain: () => Effect.void,
+    drain: () => Effect.void,
+    dispose: () => Effect.void,
+    completeDisposal: () => Effect.void,
+    disposalPhase: () => Effect.fail(refused),
+  };
+  const harness = await Effect.runPromise(
+    recoveryHarness({ phase: "apply-intent", engineOverrides: { appLifecycle: lifecycle } }),
+  );
+  const failure = await Effect.runPromise(
+    Effect.flip(destroyApp({}, target)).pipe(Effect.provide(harness.layer)),
+  );
+  expect(failure).toBe(refused);
+  expect(harness.calls).toEqual([]);
 });
 
 for (const [name, operation] of [

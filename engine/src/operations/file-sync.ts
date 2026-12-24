@@ -198,7 +198,7 @@ export const preflightSelectedStopFileSync = Effect.fnUntraced(function* (
         engineId: engine.id,
         sessionRef: String(unhealthy.ref),
         message: `Cannot safely stop a file sync session that is ${unhealthy.status}.`,
-        remediation: "Repair or resume the file sync session, then retry the command.",
+        remediation: unhealthy.detail ?? "Repair or resume the file sync session, then retry the command.",
       }),
     );
   }

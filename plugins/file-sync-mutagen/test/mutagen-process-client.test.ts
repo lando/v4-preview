@@ -1077,12 +1077,31 @@ describe("Mutagen process client", () => {
     expect(mutagen.current()[0]?.paused).toBe(false);
   });
 
-  test("a drain does not resume a session Mutagen halted for safety", async () => {
+  test.each([
+    ["halted-on-root-emptied", "emptied"],
+    ["halted-on-root-deletion", "deleted"],
+    ["halted-on-root-type-change", "replaced"],
+  ])("a session Mutagen halted for safety (%s) says why and is left alone", async (status, reason) => {
     const mutagen = fake();
     await Effect.runPromise(mutagen.client.create({ name, spec }));
-    disconnect(mutagen, "halted-on-root-deletion");
-    expect(Exit.isFailure(await Effect.runPromiseExit(mutagen.client.drainApp(spec.app)))).toBe(true);
-    expect(mutagen.calls.some((call) => call.args[1] === "resume")).toBe(false);
+    disconnect(mutagen, status);
+    const before = mutagen.calls.length;
+    // Destroy and start read the disposal phase before they change anything; stop drains.
+    for (const operation of [
+      mutagen.client.disposalPhase(spec.app),
+      mutagen.client.flush(name),
+      mutagen.client.drainApp(spec.app),
+    ]) {
+      const failure = await Effect.runPromise(Effect.flip(operation));
+      expect(failure.message).toContain(reason);
+      expect(failure.message).toContain("only copy");
+      expect(failure.remediation).toContain("volumes");
+      expect(failure.remediation).not.toMatch(/mutagen|retry|try again/iu);
+    }
+    const [listed] = await Effect.runPromise(mutagen.client.list);
+    expect(listed?.status).toBe("errored");
+    expect(listed?.detail).toContain("only copy");
+    expect(new Set(mutagen.calls.slice(before).map((call) => call.args[1]))).toEqual(new Set(["list"]));
   });
 
   test("a pause interrupted after mutation leaves preparing state and a later drain retries", async () => {
