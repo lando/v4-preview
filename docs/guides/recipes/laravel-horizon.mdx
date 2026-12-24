@@ -20,12 +20,11 @@ cd horizon-demo
 
 `--answer=worker=true` adds a `worker` service that mounts the same project directory as `appserver`, `vendor` included. In an app you already initialized, set `recipe.options.worker` to `true` instead, as [Change recipe options after init](./recipe-options.mdx) shows.
 
-Before the first start, give both services the app's URL, turn on Apache's rewrite module, and run Horizon in the worker:
+Before the first start, give both services the app's URL and run Horizon in the worker:
 
 ```sh
 lando app:config:set services.appserver.environment.APP_URL '{{ services.appserver.url }}'
 lando app:config:set services.worker.environment.APP_URL '{{ services.appserver.url }}'
-lando app:config:set 'services.appserver.build.artifact[+]' '{run: a2enmod rewrite, user: root}' --type yaml
 lando app:config:set services.worker.command "php artisan horizon"
 ```
 
@@ -47,7 +46,7 @@ config:
 
 The worker keeps the recipe's `restart: unless-stopped`. `{{ services.appserver.url }}` is the URL the router publishes for `appserver`, the same one `lando info` prints, port included when the router isn't on 443. Lando fills it in when it creates the container, so `APP_URL` never needs editing by hand.
 
-Horizon supervises its own queue workers; don't run a second `queue:work` process. When `lando stop` signals Horizon, Horizon can finish in-flight jobs within the [stop grace period](../services/stop-cleanly.mdx#set-the-signal-and-grace-period). `unless-stopped` restarts it after `horizon:terminate`, and the health gates wait for Redis and MariaDB on cold starts. Apache needs `mod_rewrite` for Laravel's front controller, including `/horizon`.
+Horizon supervises its own queue workers; don't run a second `queue:work` process. When `lando stop` signals Horizon, Horizon can finish in-flight jobs within the [stop grace period](../services/stop-cleanly.mdx#set-the-signal-and-grace-period). `unless-stopped` restarts it after `horizon:terminate`, and the health gates wait for Redis and MariaDB on cold starts.
 
 Check the config:
 
@@ -195,7 +194,6 @@ lando artisan horizon:forget JOB_UUID
 
 | You see | Fix |
 | --- | --- |
-| `/horizon` and every route but `/` return 404 | `mod_rewrite` is off. Add the `a2enmod rewrite` build step and run `lando start`. |
 | `worker` stays `stopped` after `horizon:terminate` | The service has no `restart: unless-stopped`. Add it and run `lando start`. |
 | `No processes to terminate.` | You ran it on `appserver`. Use `lando exec worker -- php artisan horizon:terminate`. |
 | `horizon:status` says `Horizon is inactive.` | Run `lando start` if you haven't since installing Horizon. Otherwise check `lando logs -s worker` for the error Horizon exited with. |
@@ -218,7 +216,6 @@ lando destroy --keep-data
       <Step name="run-horizon">
         <Run command={`lando app:config:set services.appserver.environment.APP_URL '{{ services.appserver.url }}'`} />
         <Run command={`lando app:config:set services.worker.environment.APP_URL '{{ services.appserver.url }}'`} />
-        <Run command={`lando app:config:set 'services.appserver.build.artifact[+]' '{run: a2enmod rewrite, user: root}' --type yaml`} />
         <Run command={`lando app:config:set services.worker.command "php artisan horizon"`} />
         <Run command={`lando app:config:set 'variants[+]' '\nwhen: "{{ recipe.worker }}"\nconfig:\n  services:\n    worker:\n      depends_on:\n        database:\n          condition: service_healthy\n        cache:\n          condition: service_healthy\n' --type yaml`} />
       </Step>
@@ -229,7 +226,6 @@ lando destroy --keep-data
       <Verify command="lando app:config --jq .result.landofile.services.worker.command" expect={{ stdout: "php artisan horizon\n" }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"restart\":\\s*\"unless-stopped\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"APP_URL\":\\s*\"\\{\\{ services\\.appserver\\.url \\}\\}\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"run\":\\s*\"a2enmod rewrite\",\\s*\"user\":\\s*\"root\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"cache\":\\s*\\{[^}]*\"type\":\\s*\"redis\"" } }} />
       <Verify command={`lando app:config --jq '.result.landofile.services.worker.depends_on | [.cache.condition, .database.condition] | join(",")'`} expect={{ stdout: "service_healthy,service_healthy\n" }} />
     </Step>
@@ -242,12 +238,11 @@ lando destroy --keep-data
       <Run command="lando destroy -y" />
     </Step>
   </Scenario>
-  <Scenario id="runtime-horizon" layer="e2e" timeout={900000} render={false} reason="Check that the edited worker starts Horizon on Redis">
+  <Scenario id="runtime-horizon" layer="e2e" timeout={900000} render={false} reason="Check that the edited worker starts Horizon on Redis and Apache routes to its dashboard">
     <Step name="install-horizon">
       <Run command="lando init . --recipe laravel --name=laravel-horizon --yes --answer=worker=true" />
       <Run command={`lando app:config:set services.appserver.environment.APP_URL '{{ services.appserver.url }}'`} />
       <Run command={`lando app:config:set services.worker.environment.APP_URL '{{ services.appserver.url }}'`} />
-      <Run command={`lando app:config:set 'services.appserver.build.artifact[+]' '{run: a2enmod rewrite, user: root}' --type yaml`} />
       <Run command={`lando app:config:set services.worker.command "php artisan horizon"`} />
       <Run command={`lando app:config:set 'variants[+]' '\nwhen: "{{ recipe.worker }}"\nconfig:\n  services:\n    worker:\n      depends_on:\n        database:\n          condition: service_healthy\n        cache:\n          condition: service_healthy\n' --type yaml`} />
       <Verify command="lando app:config --jq .result.landofile.services.worker.command" expect={{ stdout: "php artisan horizon\n" }} />
@@ -259,6 +254,7 @@ lando destroy --keep-data
     <Step name="check-worker">
       <Run command="lando start --format=json" />
       <Verify command="lando exec worker -- php artisan horizon:status" expect={{ stdout: { regex: "Horizon is running" } }} />
+      <Verify command="lando exec appserver -- curl -s -o /dev/null -w '%{http_code}' http://localhost/horizon" expect={{ stdout: "200" }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
