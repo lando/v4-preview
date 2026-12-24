@@ -210,8 +210,8 @@ interface StepServiceRun {
 /**
  * The service each run of a `cmd` step names, without running anything: one entry per `for` item
  * whose condition lets it run. The step's own run reads the same values, so a service that can't be
- * resolved here can't be resolved then either. Only that run knows public route facts, so a service
- * that reads one is left out, and a condition that reads one counts as met.
+ * resolved here can't be resolved then either. Only that run knows public route facts, which a
+ * condition can read, so such a condition counts as met.
  */
 export const resolveStepServices = Effect.fnUntraced(function* (
   node: ToolingStepNode,
@@ -220,7 +220,6 @@ export const resolveStepServices = Effect.fnUntraced(function* (
   const leaf = node.kind === "for" ? node.body.leaf : node.leaf;
   if (leaf.kind !== "cmd") return [];
   const site = leaf.invocationSites?.find(isServiceSite);
-  if (site !== undefined && readsServiceUrl(site.template)) return [];
   const condition =
     typeof leaf.condition === "object" && readsServiceUrl(leaf.condition.template) ? true : leaf.condition;
   const context: ExpressionContext = event === undefined ? {} : { event };

@@ -1909,6 +1909,19 @@ describe("events that run while a service may be down", () => {
       ]);
     });
 
+    test("is skipped when that service is down and only the run can evaluate its condition", async () => {
+      const run = await runAuthored(
+        event,
+        { ...step, if: "{{ default(services.web.url, '') != '' }}" },
+        { payload: { target: "worker" }, down: true },
+      );
+      expect(run.failure).toBeUndefined();
+      expect(run.ran).toEqual([]);
+      expect(run.warnings.map(({ body }) => body)).toEqual([
+        `Skipped events.${event}[0]: service worker is not running (exited).`,
+      ]);
+    });
+
     test("is skipped as missing when the app has no such service", async () => {
       const run = await runAuthored(event, step, { payload: { target: "wrker" } });
       expect(run.failure).toBeUndefined();

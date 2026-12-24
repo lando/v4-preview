@@ -308,26 +308,6 @@ describe("event step service URLs", () => {
     expect(commands).toHaveLength(runs);
   });
 
-  test("runs a pre-stop step whose service depends on a route fact", async () => {
-    // When
-    const { result, commands } = await runEvent("pre-stop", {
-      "pre-stop": [
-        { cmd: "backup", service: "{{ services.web.scheme == 'https' ? 'web' : 'ghost' }}" },
-        {
-          cmd: "backup-each",
-          service: "{{ services.web.scheme == 'https' ? item : 'ghost' }}",
-          for: ["web"],
-        },
-      ],
-    });
-    // Then
-    expect(result._tag).toBe("Success");
-    expect(commandText(commands)).toEqual([
-      expect.stringContaining("backup"),
-      expect.stringContaining("backup-each"),
-    ]);
-  });
-
   test.each([
     { name: "a direct step", step: { cmd: "curl {{ services.web.url }}", ignoreError: true } },
     { name: "an inline task", step: { task: "site", ignoreError: true } },
