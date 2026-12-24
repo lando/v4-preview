@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mergeLandofiles } from "@lando/sdk/landofile";
+import { isPlainRecord, mergeLandofiles } from "@lando/sdk/landofile";
 import { Effect } from "effect";
 import { ClaimCursor, isResidualDiagnostic } from "../src/claims.ts";
 import { lowerApi4Service } from "../src/lower-api4.ts";
@@ -113,7 +113,9 @@ describe("php.ini for a PHP service that doesn't run Lando's image", () => {
     // When
     const result = await translate(...texts.map((fields) => `services: {web: {${fields}}}`));
     // Then
-    const web = mergeLandofiles(result.outputs.map(({ fragment }) => fragment)).services;
+    const web = mergeLandofiles(
+      result.outputs.map(({ fragment }) => fragment).filter(isPlainRecord),
+    ).services;
     expect(web).toMatchObject({
       web: {
         mounts: [
