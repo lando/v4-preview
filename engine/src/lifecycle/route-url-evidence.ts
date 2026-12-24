@@ -49,12 +49,11 @@ export const changedRouteFacts = (
 
 export const recordRouteUrlEvidence = <P extends AppPlanBase>(
   record: P,
-  activated: AppPlanBase,
   proof: PreparedRouteUrls | undefined,
 ): P => {
   if (proof === undefined) return record;
   const byConsumer = new Map<string, Map<string, string>>();
-  for (const { consumer, service } of routeUrlConsumers(activated)) {
+  for (const { consumer, service } of routeUrlConsumers(record)) {
     const url = proof.facts.get(service)?.url;
     if (url === undefined) continue;
     const evidence = byConsumer.get(consumer) ?? new Map<string, string>();

@@ -14,12 +14,13 @@ import { applyTreeId, startGlobalTreeId, startRoutesTreeId } from "./start-progr
 export const withApplyProgress = <A, E, R>(input: {
   readonly events: ProgressEmitter;
   readonly plan: { readonly id: string; readonly name: string };
+  readonly wave?: number;
   readonly services: ReadonlyArray<{ readonly name: unknown }>;
   readonly work: Effect.Effect<A, E, R>;
   readonly rows: (result: A) => ReadonlyArray<ServiceAddressObservation>;
 }): Effect.Effect<A, E, R> => {
   const tree = makeTaskTree(input.events, {
-    parentId: applyTreeId(String(input.plan.id)),
+    parentId: applyTreeId(input.wave ? `${input.plan.id}-wave-${input.wave + 1}` : input.plan.id),
     label: `Apply ${input.plan.name}`,
     children: input.services.map((service) => ({
       id: String(service.name),

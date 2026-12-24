@@ -339,6 +339,8 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "derived-services",
     guide: "docs/guides/services/derived-services.mdx",
     sources: [
+      "engine/src/lifecycle/activation-waves.ts",
+      "engine/src/operations/activate-user-services.ts",
       "engine/src/operations/service-config-owners.ts",
       "engine/src/planner/clone-draft.ts",
       "engine/src/planner/clone-image.ts",
