@@ -380,7 +380,13 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
       pattern: ["services", "*", key],
       disposition: "target",
       owner: "lower-catalog-common",
-      golden: [output(service(`type: mysql:8.0, ${key}: ${value}`), ["services", "s", target], expected)],
+      golden: [
+        output(
+          service(`type: ${key === "command" ? "node:22" : "mysql:8.0"}, ${key}: ${value}`),
+          ["services", "s", target],
+          expected,
+        ),
+      ],
     }),
   ),
   ...(

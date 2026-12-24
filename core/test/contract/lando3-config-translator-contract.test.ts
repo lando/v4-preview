@@ -838,11 +838,11 @@ test.each([
 
 test("preserves independent service settings and diagnoses an unavailable inherited version", async () => {
   const result = await convertOverlay(
-    "services:\n  database:\n    environment: {MODE: dev}\n    command: custom-db\n    portforward: true\n    authentication: mysql_native_password\n",
+    "services:\n  database:\n    environment: {MODE: dev}\n    overrides: {command: custom-db}\n    portforward: true\n    authentication: mysql_native_password\n",
     [{ layerId: "canonical", fragment: { services: { database: { type: "mysql:42.0" } } } }],
   );
   expect(result.outputs[0]?.fragment).toEqual({
-    services: { database: { environment: { MODE: "dev" }, command: "custom-db" } },
+    services: { database: { environment: { MODE: "dev" }, command: ["custom-db"] } },
   });
   expect(result.diagnostics).toEqual(
     expect.arrayContaining([

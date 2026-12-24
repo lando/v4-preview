@@ -395,7 +395,7 @@ describe("lowerCatalogCommon", () => {
     {
       name: "direct common fields",
       service: { type: "node:22", command: ["npm", "start"], port: "3001", webroot: "public", user: "node" },
-      patch: { type: "node:22", command: ["npm", "start"], port: 3001, webroot: "public", user: "node" },
+      patch: { type: "node:22", command: "npm && start", port: 3001, webroot: "public", user: "node" },
       kinds: [],
     },
     {

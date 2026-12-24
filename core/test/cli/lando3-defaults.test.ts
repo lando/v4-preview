@@ -391,3 +391,38 @@ test("routes to a PHP service reach the nginx service that answers for it", asyn
   expect(mapping(services.web).routes).toHaveLength(1);
   expect(diagnostics.filter(({ message }) => message.includes(moved))).toEqual([]);
 });
+
+test.each(["node:24", "python:3.12", "ruby:3.3", "go:1.23", "dotnet:8.0"])(
+  "a list of commands on %s runs one after the other in a shell",
+  async (type) => {
+    const run = (command: string) =>
+      service(`services: {web: {type: "${type}", command: ${command}}}`, "web");
+    expect(await run("[npm install, node server.js]")).toMatchObject({
+      command: "npm install && node server.js",
+    });
+    expect(await run("npm start | tee log")).toMatchObject({ command: "npm start | tee log" });
+  },
+);
+
+test("a MEAN app's commands run one after the other", async () => {
+  const { command } = await service("recipe: mean\nconfig: {command: [npm install, npm run dev]}", "api");
+  expect(command).toBe("npm install && npm run dev");
+});
+
+test("Compose split every other command into a program and its arguments", async () => {
+  const plain = await web(", overrides: {command: [node, server.js]}");
+  expect(plain.command).toEqual(["node", "server.js"]);
+  const cli = await php(", via: cli, command: php -S 0.0.0.0:80");
+  expect(cli.command).toEqual(["php", "-S", "0.0.0.0:80"]);
+  expect((await php(", via: cli, command: [php, worker.php]")).command).toEqual(["php", "worker.php"]);
+});
+
+test.each([
+  ['type: "php:8.3", via: nginx', "php"],
+  ['type: "redis:7"', "redis"],
+  ['type: "tomcat:10"', "tomcat"],
+])("a command Lando 3 ignored does not start to run: %s", async (settings, type) => {
+  const { command, notes } = await service(`services: {web: {${settings}, command: sleep 1}}`, "web");
+  expect(command).toBeUndefined();
+  expect(notes).toContain(`dropped: Lando 3 ignored command on ${type}.`);
+});

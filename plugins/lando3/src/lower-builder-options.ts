@@ -18,6 +18,10 @@ import {
 } from "./lowering-contract.ts";
 import { BUILDER_INTERNALS } from "./model.ts";
 
+/** Builders that ran `command` in a shell, and a list of them one after the other. */
+const SHELL_BUILDERS = ["node", "python", "ruby", "go", "dotnet", "solr"];
+/** Builders that gave `command` to Compose, which runs one program with its arguments. */
+const COMPOSE_BUILDERS = ["php", "phpmyadmin"];
 const APP_BUILDERS = ["php", "node", "python", "ruby", "dotnet"];
 
 /** Options only these builders read; every other catalog type ignored them. */
@@ -26,7 +30,14 @@ const READ_BY: Readonly<Record<string, readonly string[]>> = {
   image: ["php"],
   path: [...APP_BUILDERS, "mssql"],
   dataDir: ["solr"],
+  command: [...SHELL_BUILDERS, ...COMPOSE_BUILDERS],
 };
+
+/** `command` for the types whose Lando 4 setting takes it the way Lando 3 did, once a list is one script. */
+export const shellCommand = (type: string, command: unknown): unknown =>
+  SHELL_BUILDERS.includes(type) && Array.isArray(command) ? command.join(" && ") : command;
+export const isShellCommand = (type: string): boolean =>
+  SHELL_BUILDERS.includes(type) || !isLando3Builder(type);
 
 /** Whether a type Lando 3 shipped had no use for the option. */
 const ignoredByBuilder = (type: string, key: string): boolean =>
@@ -157,7 +168,11 @@ export const lowerBuilderOptions = (
   // The raw types declare app volumes with `volumes`, and their lowerer explains `image`.
   const has = (key: string) =>
     service[key] !== undefined && !(type.raw && (key === "volumes" || key === "image"));
-  const isIgnored = (key: string) => ignoredByBuilder(type.id, key);
+  // PHP behind nginx always ran PHP-FPM.
+  const isFpm =
+    type.id === "php" &&
+    (service.via === undefined ? ctx.inherited?.via === "fpm" : String(service.via).startsWith("nginx"));
+  const isIgnored = (key: string) => ignoredByBuilder(type.id, key) || (key === "command" && isFpm);
   const applies = (key: string) => has(key) && !isIgnored(key);
 
   for (const key of Object.keys(READ_BY))
@@ -204,13 +219,25 @@ export const lowerBuilderOptions = (
       );
   }
 
-  const compose = ["image", "entrypoint", "ports"].filter(applies);
+  const compose = [
+    "image",
+    "entrypoint",
+    "ports",
+    ...(COMPOSE_BUILDERS.includes(type.id) ? ["command"] : []),
+  ].filter(applies);
   const fields =
     compose.length === 0
       ? emptyPatch
-      : lowerComposeFields(Object.fromEntries(compose.map((key) => [key, service[key]])), ctx, {
-          basePath: [],
-        });
+      : lowerComposeFields(
+          Object.fromEntries(
+            compose.map((key) => {
+              const value = service[key];
+              return [key, key === "command" && type.id === "php" ? [value].flat().join(" ") : value];
+            }),
+          ),
+          ctx,
+          { basePath: [] },
+        );
   const ports = [
     ...asList(earlier.patch.ports),
     ...asList(fields.patch.ports),

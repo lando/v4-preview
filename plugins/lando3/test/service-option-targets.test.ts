@@ -52,9 +52,10 @@ test("uses the default memcached port when none is authored", () => {
 });
 test("keeps authored memcached command when mem also exists", () => {
   // Given / When
-  const result = lowerCatalogCommon({ type: "memcached", mem: 128, command: ["custom"] }, ctx);
-  // Then
-  expect(result.patch).toEqual({ type: "memcached", command: ["custom"] });
+  const service = { type: "memcached", mem: 128, overrides: { command: ["custom"] } };
+  const result = lowerCatalogCommon(service, ctx);
+  // Then: the caller adds the overrides.
+  expect(result.patch).toEqual({ type: "memcached" });
   expect(locations(result)).toEqual([diagnostic("dropped", "mem")]);
   expect(result.diagnostics[0]?.remediation).toContain("add -m 128 to command");
 });

@@ -4,6 +4,7 @@ import { serviceCursor } from "./claims.ts";
 import type { Lando3Path } from "./contract.ts";
 import { lowerAssignments } from "./environment.ts";
 import { withoutHostIpVariable } from "./host-reachability.ts";
+import { isShellCommand, shellCommand } from "./lower-builder-options.ts";
 import { lowerCatalogConfig } from "./lower-catalog-config.ts";
 import { catalogVersionDiagnostics } from "./lower-catalog-version.ts";
 import {
@@ -151,9 +152,9 @@ export const lowerCatalogCommon = (
     patch.environment = withoutHostIpVariable(environment.entries, ctx, diagnostics);
   }
 
-  for (const key of ["command", "user"] as const) {
-    if (service[key] !== undefined) patch[key] = cursor.mapTo([key]);
-  }
+  if (service.user !== undefined) patch.user = cursor.mapTo(["user"]);
+  if (service.command !== undefined && isShellCommand(resolution.id))
+    patch.command = shellCommand(resolution.id, cursor.mapTo(["command"]));
   if (service.creds !== undefined) {
     const creds = service.creds;
     if (hasPlainObjectPrototype(creds)) {
