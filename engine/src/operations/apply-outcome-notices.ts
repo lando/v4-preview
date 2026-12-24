@@ -6,7 +6,8 @@ import { DateTime, Effect } from "effect";
 const joinItems = (items: ReadonlyArray<string>): string =>
   `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 
-const replacementReason = (reason: ServiceContainerChange["reason"]): string => {
+/** Completes "Lando replaced web's container ...". */
+export const replacementReason = (reason: ServiceContainerChange["reason"]): string => {
   switch (reason) {
     case "config":
       return "because its configuration changed";

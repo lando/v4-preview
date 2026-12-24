@@ -1,0 +1,447 @@
+import { adoptionReceiptsFromSummary } from "@lando/container-runtime/native-ownership";
+import type { PreviewAppOptions } from "@lando/sdk/app";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
+import type {
+  AppPlan,
+  AppPlanBase,
+  AppliedAppPlan,
+  PreviewAppResult,
+  PreviewNote,
+  PreviewedService,
+  ServiceName,
+  ServicePlan,
+} from "@lando/sdk/schema";
+import {
+  EnvironmentValueResolver,
+  RouterService,
+  RuntimeProviderRegistry,
+  type RuntimeProviderShape,
+  type ServiceChangePreview,
+} from "@lando/sdk/services";
+import { Effect } from "effect";
+import { LIFECYCLE_COMMAND_EVENTS } from "../commands/event-command-policy.ts";
+import {
+  type DesiredAppTarget,
+  type ResolvedAppTarget,
+  reloadAppliedTargetAsDesired,
+  resolveDesiredAppTargetReadOnly,
+  withTargetPlan,
+} from "../landofile/app-resolution.ts";
+import { activationWaves } from "../lifecycle/activation-waves.ts";
+import { routeUrlRouterError } from "../lifecycle/route-url-bindings.ts";
+import { projectServiceCertificates } from "../lifecycle/service-certificates.ts";
+import { assertParkedServicesSupported } from "../planner/resource-capabilities.ts";
+import { ReserveProjectApprovalPrompt } from "../project-approval/authorize.ts";
+import { recheckProjectExposure } from "../project-approval/exposure.ts";
+import { ensureAppPlacementState, requireOwningEngine } from "../providers/app-placement.ts";
+import { observeRuntime } from "../providers/runtime-observation.ts";
+import { dispatchesArtifactBuild } from "../services/build-artifact-runner.ts";
+import { artifactBuildTargets } from "../services/build-artifact-sharing.ts";
+import {
+  type SecretNeed,
+  describeSecrets,
+  environmentStoreReferences,
+  readsOnlyHost,
+} from "../services/needed-secrets.ts";
+import { resolvePendingAcceleratedStart } from "./accelerated-start-journal.ts";
+import { recordedStartCommand } from "./accelerated-start-record.ts";
+import { reconcileDesiredDataIdentity } from "./data-identity-reconcile.ts";
+import { assessDataVersions } from "./data-version-admission.ts";
+import { validateDesiredFileSyncEngine } from "./file-sync-acquire.ts";
+import { fileSyncPriorIsCompatibleWithDesired, preflightSelectedStartFileSync } from "./file-sync-plan.ts";
+import { requireSelectableRouter } from "./global-consumer-admission.ts";
+import { mountedStoreNames } from "./mounted-stores.ts";
+import { ownedContainers } from "./owned-containers.ts";
+import { parkedServiceNames, selectParkedStartPlan } from "./parked-start.ts";
+import { containerNeed, hasBuildSecrets, usesSecrets } from "./secret-check.ts";
+import { preflightSelectedRelaunch } from "./selected-relaunch.ts";
+import { judgeServiceChanges, projectServiceImages } from "./service-change-judgment.ts";
+import { selectRebuildPlan, selectRestartPlan } from "./service-selection.ts";
+import { removedServiceContainers } from "./start-convergence.ts";
+import { prepareStartOverlays, projectStartOverlays } from "./start-overlays.ts";
+import { validateSelectedRename } from "./superseded-realizations.ts";
+
+type Previews = Readonly<Record<string, ServiceChangePreview>>;
+
+/** The preview never applies, so it plans with what Lando knows about the runtime without starting it. */
+const PLANNING = { capabilities: "available", purpose: "create", readOnly: true } as const;
+
+const selectPlan = (plan: AppPlan, { operation, services, park }: PreviewAppOptions) => {
+  if (operation === "restart") return selectRestartPlan(plan, services);
+  return operation === "start" && park === true
+    ? selectParkedStartPlan(plan, services)
+    : selectRebuildPlan(plan, services);
+};
+
+const previewedService = (
+  service: ServiceName,
+  preview: ServiceChangePreview | undefined,
+  rotated: boolean,
+): PreviewedService => {
+  if (preview === undefined) return { service, action: "unknown" };
+  const { change, idle, idleUnless, changedSettings } = preview;
+  if (rotated && change.action !== "create") return { service, action: "replace", reason: "file-sync" };
+  if (idleUnless !== undefined) return { service, action: "undecided", otherwise: "idle", open: idleUnless };
+  switch (change.action) {
+    case "keep":
+    case "start":
+    case "create":
+      return { service, action: idle === true ? "idle" : change.action };
+    case "replace":
+      return idle === true
+        ? { service, action: "idle" }
+        : {
+            service,
+            action: "replace",
+            reason: change.reason,
+            ...(changedSettings === undefined ? {} : { changedSettings }),
+          };
+    case "undecided":
+      return {
+        service,
+        action: "undecided",
+        otherwise: idle === true ? "idle" : change.otherwise,
+        open: change.open,
+      };
+    default:
+      return change satisfies never;
+  }
+};
+
+/** A whole-app operation retires every container when the app's accelerated file sync changed. */
+const rotatesFileSync = (plan: AppPlanBase, applied: AppPlanBase | undefined): boolean => {
+  const [prior] = applied?.fileSync ?? [];
+  return (
+    applied !== undefined &&
+    prior !== undefined &&
+    !(
+      plan.fileSync[0]?.engineId === prior.engineId &&
+      fileSyncPriorIsCompatibleWithDesired(
+        plan,
+        applied.fileSync.map(({ session }) => session),
+      )
+    )
+  );
+};
+
+/** The containers a whole-app operation removes. Without a running runtime, only the record names them. */
+const removedContainers = Effect.fnUntraced(function* (
+  plan: AppPlan,
+  provider: RuntimeProviderShape | undefined,
+  {
+    applied,
+    superseded,
+  }: { readonly applied: AppPlanBase | undefined; readonly superseded: readonly AppPlanBase[] },
+) {
+  if (provider === undefined)
+    return [
+      ...Object.keys(applied?.services ?? {})
+        .filter((service) => !Object.hasOwn(plan.services, service))
+        .map((service) => ({ service, observed: false })),
+      ...superseded.flatMap((old) =>
+        Object.keys(old.services).map((service) => ({ service, earlierApp: old.name, observed: false })),
+      ),
+    ];
+  const registry = yield* RuntimeProviderRegistry;
+  const current = yield* removedServiceContainers(
+    plan,
+    yield* provider.list({ app: plan.id, includeUnplanned: true }),
+    (registry.resourceOwnership?.(plan.provider, plan.root) ?? Effect.succeed(undefined)).pipe(
+      Effect.map(adoptionReceiptsFromSummary),
+    ),
+  );
+  const earlier = yield* Effect.forEach(superseded, (old) =>
+    Effect.map(provider.list({ app: old.id, includeUnplanned: true }), (observed) =>
+      ownedContainers(old, observed).map(({ service }) => ({
+        service: String(service),
+        earlierApp: old.name,
+        observed: true,
+      })),
+    ),
+  );
+  return [...current.map(({ service }) => ({ service: String(service), observed: true })), ...earlier.flat()];
+});
+
+const mountedDataVolumes = (plans: readonly AppPlanBase[]): ReadonlySet<string> =>
+  new Set(
+    plans.flatMap(({ services, stores }) => {
+      const mounted = mountedStoreNames(services);
+      return stores.flatMap(({ kind, name }) => (kind === "data" && mounted.has(name) ? [name] : []));
+    }),
+  );
+
+/** Services whose stored data an earlier version wrote; only the running container can tell which. */
+const uncheckedDataVersions = Effect.fnUntraced(function* (plan: AppPlan, applied: readonly AppPlanBase[]) {
+  const asked: string[] = [];
+  for (const service of Object.values(plan.services)) {
+    if (service.dataVersion === undefined) continue;
+    yield* assessDataVersions(
+      { ...plan, services: { [service.name]: service } },
+      applied,
+      Effect.suspend(() => {
+        asked.push(service.name);
+        return Effect.fail(
+          new ProviderUnavailableError({
+            providerId: String(plan.provider),
+            operation: "previewChanges",
+            message: "A preview does not read the data version.",
+            remediation: "Run the command to check it.",
+          }),
+        );
+      }),
+      new Set(),
+    ).pipe(
+      Effect.catchIf(
+        () => asked.at(-1) === service.name,
+        () => Effect.void,
+      ),
+    );
+  }
+  return asked;
+});
+
+const hasActiveStep = (plan: AppPlan, event: string): boolean =>
+  plan.events?.[event]?.some(({ status }) => status === "active") === true;
+
+/** A missing file is not certain to stay missing: something the operation runs first can write it. */
+const unwrittenFileNote = (
+  plan: AppPlan,
+  { operation }: PreviewAppOptions,
+  waves: number,
+  secrets: PreviewAppResult["secrets"],
+): ReadonlyArray<PreviewNote> => {
+  const files = secrets.flatMap(({ name, source, status }) =>
+    source === "host-file" && status === "missing" ? [name] : [],
+  );
+  const canWrite =
+    (operation === "start" && waves > 1) ||
+    (["pre-init", "post-init", `pre-${operation}`] as const).some((event) => hasActiveStep(plan, event));
+  return files.length === 0 || !canWrite
+    ? []
+    : [
+        {
+          code: "secret-file-can-appear",
+          message: `An event step or an earlier service's build can still write ${files.join(", ")}, so the command may not fail.`,
+        },
+      ];
+};
+
+const eventNote = (
+  plan: AppPlan,
+  { operation }: PreviewAppOptions,
+  scoped: boolean,
+): ReadonlyArray<PreviewNote> => {
+  const started = LIFECYCLE_COMMAND_EVENTS.get(`app:${operation}`)?.(scoped);
+  const events = [...(started?.always ?? []), ...(started?.whileStarted ?? [])].filter((event) =>
+    hasActiveStep(plan, event),
+  );
+  return events.length === 0
+    ? []
+    : [
+        {
+          code: "events-not-run",
+          message: `The app runs steps for ${events.join(", ")}. The preview does not run them, and they can change what happens.`,
+        },
+      ];
+};
+
+const secretNeeds = (
+  request: { readonly afterStop: boolean; readonly everything: boolean; readonly rebuild: boolean },
+  services: ReadonlyArray<ServicePlan>,
+  previews: Previews | undefined,
+  images: { readonly settled: ReadonlySet<ServiceName>; readonly builds: ReadonlyArray<ServicePlan> },
+) => {
+  const certain: SecretNeed[] = [];
+  const possible: SecretNeed[] = [];
+  const building = new Set(images.builds.map(({ name }) => name));
+  for (const service of services) {
+    const preview = previews?.[service.name];
+    const open =
+      preview === undefined || preview.change.action === "undecided" || preview.idleUnless !== undefined;
+    if (request.everything) certain.push({ service, environment: true, files: true });
+    else {
+      if (preview !== undefined) certain.push(containerNeed(service, preview, request.afterStop));
+      if (open) possible.push({ service, environment: true, files: true });
+    }
+    if (!hasBuildSecrets(service)) continue;
+    if (request.rebuild || building.has(service.name)) certain.push({ service, build: true });
+    else if (!images.settled.has(service.name)) possible.push({ service, build: true });
+  }
+  return { certain, possible };
+};
+
+/** One preview of an admitted plan: what is read from the runtime, and what the plan alone tells. */
+const previewTarget = Effect.fnUntraced(function* (options: PreviewAppOptions, target: DesiredAppTarget) {
+  const { operation } = options;
+  const { plan } = target;
+  const scoped = (options.services ?? []).length > 0;
+  const selected = yield* selectPlan(plan, options);
+  // Everything up to the certificates refuses as the real operation does, before it changes anything.
+  const waves = yield* activationWaves(selected);
+  yield* requireSelectableRouter(plan);
+  const routeError = routeUrlRouterError(plan, yield* RouterService);
+  if (routeError !== undefined) return yield* routeError;
+  const registry = yield* RuntimeProviderRegistry;
+  yield* registry.readAppliedPlanStrict(plan);
+  const placement = yield* ensureAppPlacementState(target.app, plan.provider);
+  const { superseded } = placement;
+  yield* validateSelectedRename(target, superseded, scoped);
+  const pending = superseded.length === 0 ? yield* resolvePendingAcceleratedStart(target.app, plan) : null;
+  const provider = yield* registry
+    .select(plan)
+    .pipe(Effect.catchTag("ProviderUnavailableError", () => Effect.succeed(undefined)));
+  const runtime = provider === undefined ? "unavailable" : (yield* observeRuntime(provider)).kind;
+  const live = runtime === "running" ? provider : undefined;
+  if (provider !== undefined) {
+    yield* assertParkedServicesSupported(
+      plan.provider,
+      provider.capabilities,
+      parkedServiceNames(selected).map(String),
+    );
+    yield* requireOwningEngine(provider, target.app.kind, [placement.plan, ...superseded]);
+  }
+  let applied: AppliedAppPlan | undefined = placement.plan;
+  if (scoped && operation === "start") yield* preflightSelectedStartFileSync(selected, applied);
+  yield* validateDesiredFileSyncEngine(operation === "start" ? selected : plan);
+  if (scoped && operation !== "start")
+    applied = yield* preflightSelectedRelaunch(target, selected, { operation, provider: live });
+  const appliedPlans = [...(applied === undefined ? [] : [applied]), ...superseded];
+  const versions = yield* uncheckedDataVersions(selected, appliedPlans);
+  const overlays =
+    provider === undefined
+      ? undefined
+      : yield* prepareStartOverlays(withTargetPlan(target, selected), provider);
+  const certificates = yield* projectServiceCertificates(selected);
+
+  const services = Object.values(selected.services);
+  const rebuild = operation === "rebuild";
+  const afterStop = operation !== "start";
+  const reconcile = rebuild || options.reconcile === true;
+  const rotated = !scoped && rotatesFileSync(plan, placement.plan);
+  const { defaultStore: _store, readable } = yield* environmentStoreReferences;
+  const secretUsers = services.filter(usesSecrets);
+  if (secretUsers.length > 0) yield* recheckProjectExposure(plan);
+  const session = yield* (yield* EnvironmentValueResolver).openSession();
+
+  let previews: Previews | undefined;
+  let images: Effect.Success<ReturnType<typeof projectServiceImages>> = {
+    plan: certificates.plan,
+    settled: new Set<ServiceName>(),
+    builds: [],
+  };
+  if (live !== undefined && overlays !== undefined) {
+    const projected = yield* projectStartOverlays(certificates.plan, target.app, overlays, live);
+    images = rebuild
+      ? { ...images, plan: projected.plan }
+      : yield* projectServiceImages({ provider: live, app: plan }, projected.plan, services);
+    previews = yield* judgeServiceChanges(live, {
+      images,
+      names: services.map(({ name }) => name),
+      reconcile,
+      afterStop,
+      open: projected.open,
+      resolveSecretFiles: (service) =>
+        readsOnlyHost(
+          (service.secretFiles ?? []).map(({ source }) => source),
+          readable,
+        )
+          ? session.resolveSecretFiles(plan, service).pipe(Effect.orElseSucceed(() => undefined))
+          : Effect.succeed(undefined),
+    });
+  }
+  const imageBuilds = rebuild
+    ? Object.values(artifactBuildTargets(selected.services, plan.services)).filter(dispatchesArtifactBuild)
+    : images.builds;
+
+  const remaining = scoped ? [{ ...plan, services: { ...applied?.services, ...selected.services } }] : [plan];
+  const stillMounted = new Set(remaining.flatMap(({ services: kept }) => [...mountedStoreNames(kept)]));
+  const removed = scoped ? [] : yield* removedContainers(plan, live, { applied: placement.plan, superseded });
+  const reported = services.map((service) =>
+    previewedService(service.name, previews?.[service.name], rotated),
+  );
+  const renewed = certificates.due.filter((name) =>
+    reported.some(({ service, action }) => service === name && action === "replace"),
+  );
+  const secrets =
+    secretUsers.length === 0
+      ? []
+      : yield* describeSecrets(
+          session,
+          plan,
+          secretNeeds(
+            { afterStop, everything: reconcile || rotated || superseded.length > 0, rebuild },
+            services,
+            previews,
+            images,
+          ),
+        );
+  const notes: PreviewNote[] = [
+    ...(live === undefined
+      ? [
+          {
+            code: "runtime-not-observed" as const,
+            message:
+              "The container runtime is not running, and the preview does not start it. Lando did not read any container or image.",
+          },
+        ]
+      : []),
+    ...(pending === null
+      ? []
+      : [
+          {
+            code: "unfinished-start" as const,
+            message: `Lando first finishes an earlier \`${recordedStartCommand(pending.record)}\`, which can change its services too.`,
+          },
+        ]),
+    ...(versions.length === 0
+      ? []
+      : [
+          {
+            code: "data-version-unchecked" as const,
+            message: `The version of ${versions.join(", ")} changed. Lando compares it with the stored data at the real command, and refuses if it cannot use that data.`,
+          },
+        ]),
+    ...(renewed.length === 0
+      ? []
+      : [
+          {
+            code: "certificate-renewal" as const,
+            message: `Lando issues a new certificate for ${renewed.join(", ")}.`,
+          },
+        ]),
+    ...eventNote(plan, options, scoped),
+    ...unwrittenFileNote(plan, options, waves.length, secrets),
+  ];
+  return {
+    dryRun: true,
+    app: plan.name,
+    operation,
+    runtime,
+    services: reported,
+    imageBuilds: imageBuilds.map(({ name }) => String(name)),
+    removed,
+    volumesLeftUnused: [...mountedDataVolumes(appliedPlans)].filter((name) => !stillMounted.has(name)).sort(),
+    secrets,
+    notes,
+  } satisfies PreviewAppResult;
+});
+
+/**
+ * What a start, restart, or rebuild would change, by the decisions the real operation makes. It reads
+ * the plan, Lando's records, and the containers of a runtime that already runs. It writes, starts,
+ * pulls, builds, issues, and asks nothing, and no secret store but the host's environment is read.
+ */
+export const previewAppChanges = Effect.fn("AppOperation.previewChanges")(
+  function* (options: PreviewAppOptions, resolved?: ResolvedAppTarget) {
+    const target =
+      resolved === undefined
+        ? yield* resolveDesiredAppTargetReadOnly(PLANNING.purpose)
+        : resolved.phase === "applied"
+          ? yield* reloadAppliedTargetAsDesired(resolved, PLANNING)
+          : resolved;
+    return yield* previewTarget(options, yield* reconcileDesiredDataIdentity(target, PLANNING));
+  },
+  Effect.scoped,
+  // An unapproved project fails as it does without a terminal: a preview never asks for approval.
+  Effect.provideService(ReserveProjectApprovalPrompt, () => false),
+);

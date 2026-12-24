@@ -1,6 +1,6 @@
 import type { GpgAgentTransportError } from "@lando/sdk/errors";
-import type { AppPlan, AppPlanBase, AppRef, ServicePlan } from "@lando/sdk/schema";
-import type { RuntimeProviderShape, ServiceChangeFact } from "@lando/sdk/services";
+import type { AppPlan, AppPlanBase, AppRef, ServiceChangeFact, ServicePlan } from "@lando/sdk/schema";
+import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect } from "effect";
 import type { DesiredAppTarget } from "../landofile/app-resolution.ts";
 import type { GpgAgentIntent } from "../subsystems/gpg-agent/intent.ts";
@@ -72,21 +72,21 @@ export const projectStartOverlays = Effect.fn("StartOverlays.project")(function*
   { capabilities }: RuntimeProviderShape,
 ) {
   const agents = yield* projectGpgAgentOverlay(plan, app, prepared.gpgIntent).pipe(
-    Effect.flatMap((gpgPlan) => projectSshAgentOverlay(gpgPlan, app, capabilities)),
-    Effect.orElseSucceed(() => plan),
+    Effect.flatMap((gpgPlan) => projectSshAgentOverlay(gpgPlan, app, capabilities, prepared.sshIntent)),
+    Effect.orElseSucceed(() => ({ plan, settled: false })),
   );
-  const proxied = yield* projectHostProxyOverlay(agents, app, capabilities);
+  const proxied = yield* projectHostProxyOverlay(agents.plan, app, capabilities);
   const open: Record<string, ServiceChangeFact[]> = {};
   const add = (services: ReadonlyArray<ServicePlan>, fact: ServiceChangeFact) => {
     for (const { name } of services) open[name] = [...(open[name] ?? []), fact];
   };
   const agentServices = new Set([
-    ...startOverlayRegistry.gpg.eligible(plan),
-    ...startOverlayRegistry.ssh.eligible(plan),
+    ...(prepared.gpgIntent.forward ? startOverlayRegistry.gpg.eligible(plan) : []),
+    ...(agents.settled ? [] : startOverlayRegistry.ssh.eligible(plan)),
   ]);
   if (capabilities.agentSocket !== undefined) add([...agentServices], "agent-forwarding");
   if (proxied === undefined) add(startOverlayRegistry.hostProxy.eligible(plan), "host-proxy");
-  return { plan: projectDebuggerOverlay(proxied ?? agents, prepared), open };
+  return { plan: projectDebuggerOverlay(proxied ?? agents.plan, prepared), open };
 });
 
 interface StartOverlayOptions<A, E, R> {

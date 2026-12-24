@@ -32,7 +32,11 @@ import {
   withSshAgentOverlay,
 } from "../subsystems/ssh-agent/overlay.ts";
 import type { AgentRelayUpstream } from "../subsystems/ssh-agent/relay.ts";
-import { type AgentRelaySession, runtimeSshAgentReady } from "../subsystems/ssh-agent/session.ts";
+import {
+  type AgentRelaySession,
+  runtimeSshAgentReady,
+  runtimeSshAgentRunning,
+} from "../subsystems/ssh-agent/session.ts";
 import type { AgentRelayCleanupIntent } from "../subsystems/ssh-agent/worker-state.ts";
 import { type PublishSession, withRetainedSession } from "./retained-session.ts";
 import { startSshAgentTreeId } from "./start-progress.ts";
@@ -296,22 +300,43 @@ export const withStartedSshAgent = Effect.fnUntraced(function* <A, E, R>(
   );
 });
 
-/** The plan as a start with a working agent gives it, except the socket mount that only a session has. */
+/** The volume every session mounts while the app's own runtime runs the sidecar, read without a session. */
+const sidecarVolume = Effect.fnUntraced(
+  function* (plan: AppPlanBase, intent: SshAgentIntent) {
+    const ssh = yield* Effect.serviceOption(SshService);
+    const globalApp = yield* Effect.serviceOption(GlobalAppService);
+    if (intent.mode !== "sidecar" || Option.isNone(ssh) || Option.isNone(globalApp)) return undefined;
+    if ((yield* globalApp.value.providerId) !== plan.provider) return undefined;
+    const { runtimeVolume } = yield* ssh.value.getAgentSocket(plan.id);
+    return runtimeVolume !== undefined && (yield* runtimeSshAgentRunning) ? runtimeVolume : undefined;
+  },
+  Effect.orElseSucceed(() => undefined),
+);
+
+/** The plan as a start with a working agent gives it. Unless `settled`, only a session has its socket mount. */
 export const projectSshAgentOverlay = Effect.fnUntraced(function* <P extends AppPlanBase>(
   plan: P,
   app: AppRef,
   capabilities: Capabilities,
+  intent: SshAgentIntent,
 ) {
-  if (app.kind === "global" || plan.id === "global" || !sshAgentWorkerNeeded(plan)) return plan;
-  if (capabilities.agentSocket === undefined) return stripSshAgentOverlay(plan);
+  if (app.kind === "global" || plan.id === "global" || !sshAgentWorkerNeeded(plan))
+    return { plan, settled: true };
+  if (capabilities.agentSocket === undefined) return { plan: stripSshAgentOverlay(plan), settled: true };
   const knownHosts = yield* hostKnownHostsFile(homedir());
-  return yield* withSshAgentOverlay(
+  const volume = yield* sidecarVolume(plan, intent);
+  const overlaid = yield* withSshAgentOverlay(
     plan,
-    { kind: "ssh", socketName: SSH_AGENT_SOCKET_NAME, mount: { _tag: "volume", volume: "unsettled" } },
+    {
+      kind: "ssh",
+      socketName: SSH_AGENT_SOCKET_NAME,
+      mount: { _tag: "volume", volume: volume ?? "unsettled" },
+    },
     knownHosts === undefined
       ? {}
       : { knownHostsFile: knownHosts.path, knownHostsSourceIdentity: knownHosts.sourceIdentity },
   );
+  return { plan: overlaid, settled: volume !== undefined };
 });
 
 /** Retires the recorded SSH agent relay when the whole desired plan no longer needs one. */

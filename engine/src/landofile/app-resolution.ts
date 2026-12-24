@@ -227,7 +227,7 @@ export const reloadAppTarget = (
  */
 export const reloadAppliedTargetAsDesired = (
   target: Extract<ResolvedAppTarget, { readonly phase: "applied" }>,
-  options: { readonly capabilities: PlanCapabilitySource; readonly purpose: AppPlanPurpose },
+  options: PlanLoadedOptions,
 ) =>
   reloadAppTarget(target, { readOnly: false, ...options }).pipe(
     Effect.flatMap((reloaded) => {

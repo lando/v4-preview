@@ -21,7 +21,11 @@ import {
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
-import { resolveSshAgentUpstream, withStartedSshAgent } from "../../src/operations/start-ssh-agent.ts";
+import {
+  projectSshAgentOverlay,
+  resolveSshAgentUpstream,
+  withStartedSshAgent,
+} from "../../src/operations/start-ssh-agent.ts";
 import { startSshSidecar } from "../../src/operations/start-ssh-sidecar.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
 import { globalPlanAt } from "../../src/testing/global-teardown.ts";
@@ -197,6 +201,42 @@ test.each(["win32", "linux", "darwin"] as const)(
     expect(setups).toBe(0);
     expect(selected).toEqual(["lando"]);
     expect(warnings).toEqual([]);
+  },
+);
+
+test.each(["running", "exited"] as const)(
+  "a preview knows the agent volume only while the sidecar is running, and starts nothing: %s",
+  async (state) => {
+    const base = registry(state, []);
+    const projected = await runWithPaths(
+      projectSshAgentOverlay(plan, app, capabilities, { mode: "sidecar" }).pipe(
+        Effect.provideService(SshService, {
+          ...ssh,
+          setup: () => Effect.die("the preview started the sidecar"),
+        }),
+        Effect.provideService(GlobalAppService, globalApp),
+        Effect.provideService(
+          RuntimeProviderRegistry,
+          makeTestRuntimeProviderRegistry({
+            base,
+            select: (input) =>
+              base.select(input).pipe(
+                Effect.map((provider) => ({
+                  ...provider,
+                  exec: () => Effect.die("the preview ran a command in the sidecar"),
+                })),
+              ),
+          }),
+        ),
+      ),
+    );
+    expect(projected.settled).toBe(state === "running");
+    expect(projected.plan.services[ServiceName.make("web")]?.mounts).toContainEqual(
+      expect.objectContaining({
+        type: "volume",
+        store: state === "running" ? "plugin-owned-agent" : "unsettled",
+      }),
+    );
   },
 );
 

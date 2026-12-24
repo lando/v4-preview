@@ -84,7 +84,8 @@ export const preflightSelectedRelaunch = Effect.fnUntraced(function* (
   selectedPlan: AppPlanBase,
   request: {
     readonly operation: SelectedRelaunchOperation;
-    readonly provider: Pick<RuntimeProviderShape, "inspect">;
+    /** `undefined` only for a preview that cannot read containers; it cannot see a parked one. */
+    readonly provider: Pick<RuntimeProviderShape, "inspect"> | undefined;
   },
 ) {
   const { operation, provider } = request;
@@ -100,7 +101,7 @@ export const preflightSelectedRelaunch = Effect.fnUntraced(function* (
     );
   }
   yield* requireUnchangedAcceleratedSessions(selectedPlan, appliedPlan, operation);
-  yield* refuseParkedDependencies(target.plan, selectedPlan, provider);
+  if (provider !== undefined) yield* refuseParkedDependencies(target.plan, selectedPlan, provider);
   return appliedPlan;
 });
 

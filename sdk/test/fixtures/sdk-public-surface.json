@@ -183,7 +183,7 @@
       "list:Effect.Effect<ReadonlyArray<ConfigTranslatorShape>,ConfigTranslatorConflictError|PluginDescriptorMismatchError|PluginLoadError,never>"
     ],
     "ContainerHelperAssets": [
-      "resolve:(target:ContainerHelperTarget) => Effect.Effect<ContainerHelperArtifact,ContainerHelperUnavailableError>"
+      "resolve:(target:ContainerHelperTarget,mode?:\"locate\") => Effect.Effect<ContainerHelperArtifact,ContainerHelperUnavailableError>"
     ],
     "DatabaseCredentialConvergence": [
       "reconcile:(request:DatabaseCredentialConvergenceRequest) => Effect.Effect<DatabaseCredentialConvergenceResult,DatabaseCredentialConvergenceError>"
@@ -611,6 +611,7 @@
       "SERVICE_LEAF_CERTIFICATE_DIR",
       "certificateIsCurrent",
       "certificatePairIsCurrent",
+      "currentCertificatePair",
       "prepareCertificatePair",
       "serviceLeafCertificatePaths"
     ],
@@ -2002,6 +2003,10 @@
       "PreGlobalRebuildEvent",
       "PreHttpCallEvent",
       "PreparedFileSyncTarget",
+      "PreviewAppResult",
+      "PreviewNote",
+      "PreviewedSecret",
+      "PreviewedService",
       "PrivilegeCredentialState",
       "PrivilegeCredentialStatus",
       "ProjectUserExplanation",
@@ -2156,6 +2161,7 @@
       "SecretRef",
       "SecretReference",
       "SecretStoreContribution",
+      "ServiceChangeFact",
       "ServiceConfig",
       "ServiceConfigInput",
       "ServiceConnection",
@@ -2196,6 +2202,7 @@
       "ServiceProcessUser",
       "ServiceProjectUser",
       "ServicePullPolicy",
+      "ServiceReplacementReason",
       "ServiceRoute",
       "ServiceRunObservation",
       "ServiceScopedLandofile",
