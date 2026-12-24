@@ -95,7 +95,7 @@ test.each([
   ["lagoon", "hoster"],
   ["acquia", "hoster"],
   ["drupal6", "no-v4-version"],
-  ["drupal12", "no-v4-version"],
+  ["drupal12", "unknown"],
   ["craft", "unknown"],
   ["nonsense", "unknown"],
   ["{name: lamp}", "non-string"],

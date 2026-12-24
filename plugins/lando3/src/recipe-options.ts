@@ -74,7 +74,7 @@ export const classifyRecipe = (recipe: MergedLegacyValue | undefined): RecipeCla
   if (HOSTER_RECIPE_IDS.has(legacyId)) return { _tag: "unsupported", legacyId, reason: "hoster" };
   const alias = LEGACY_RECIPE_ALIASES.get(legacyId);
   if (alias !== undefined) return { _tag: "supported", ...alias };
-  if (/^drupal[0-9]+$/.test(legacyId)) return { _tag: "unsupported", legacyId, reason: "no-v4-version" };
+  if (legacyId === "drupal6") return { _tag: "unsupported", legacyId, reason: "no-v4-version" };
   return LEGACY_RECIPE_IDS.has(legacyId)
     ? { _tag: "supported", recipeId: legacyId, lando3Id: legacyId, pinned: {} }
     : { _tag: "unsupported", legacyId, reason: "unknown" };
