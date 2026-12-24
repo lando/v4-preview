@@ -58,6 +58,12 @@ const decodeResult = (stdout: string) => {
   return Schema.decodeUnknownSync(AppConfigExplainResultSchema)(envelope.result);
 };
 
+const takenOver: Readonly<Record<string, string[][]>> = {
+  delete: [["variants[0].when", "(absent)"]],
+  // An app that already has its code gets no step that creates it. Two options choose that step.
+  convert: Array.from({ length: 2 }, () => ["services.appserver.build.app[0].run", "(absent)"]),
+};
+
 describe("lando app:config:explain CLI", () => {
   test.each(["rename", "delete", "insert", "reorder", "convert"] as const)(
     "matches Drupal snapshot sites after %s",
@@ -100,7 +106,7 @@ describe("lando app:config:explain CLI", () => {
         expect(report.comparison.status).toBe("matched");
         expect(
           report.options.flatMap((option) => option.takenOver.map((site) => [site.path, site.currentValue])),
-        ).toEqual(edit === "delete" ? [["variants[0].when", "(absent)"]] : []);
+        ).toEqual(takenOver[edit] ?? []);
         if (edit === "rename") {
           expect(report.services).toEqual([{ generated: "edge", current: "front" }]);
           expect(
