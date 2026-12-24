@@ -711,8 +711,16 @@ test("a file below the one naming the recipe can change the recipe's services an
     ),
   );
   expect(result.diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([]);
+  // What Lando 3 ran goes below everything the app sets, so it lands in the lowest file.
   expect(result.outputs[0]?.fragment).toEqual({
-    services: { appserver: { xdebug: true } },
+    services: {
+      appserver: {
+        xdebug: true,
+        ini: expect.objectContaining({ memory_limit: "1G" }),
+        environment: { PATH: expect.stringContaining("/app/vendor/bin") },
+      },
+      database: { creds: { user: "drupal11", password: "drupal11", database: "drupal11" }, ports: ["3306"] },
+    },
     tooling: { drush: { description: "Mine" } },
   });
 });
@@ -1289,7 +1297,9 @@ test("a removal that would also hide a recipe option's setting asks for review a
         }),
       ),
     );
-    return diagnostics.filter(({ kind }) => kind === "needs-review");
+    return diagnostics.filter(
+      ({ kind, sourceId }) => kind === "needs-review" && sourceId === "app:.lando.local.yml",
+    );
   };
   expect(await hidden("SIMPLETEST_DB")).toEqual([
     expect.objectContaining({
@@ -1510,7 +1520,9 @@ test.each([
   ["services: {appserver: {port: 8080, command: npm run dev}}\n", ["npm install"]],
 ])("a MEAN app keeps the Lando 3 defaults it relied on: %j", async (config, kept) => {
   const { diagnostics } = await convertRecipe("mean", config);
-  const notes = diagnostics.filter(({ message }) => message.startsWith("Kept "));
+  const notes = diagnostics.filter(
+    ({ kind, message }) => kind === "generated" && !message.includes("generated this layer"),
+  );
   expect(notes).toEqual(
     kept.map((text) =>
       expect.objectContaining({

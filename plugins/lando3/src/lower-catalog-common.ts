@@ -24,6 +24,7 @@ import {
   hasPlainObjectPrototype,
   isAppMountDisabled,
   isInheritedServiceOverlay,
+  mapping,
 } from "./lowering-contract.ts";
 import {
   droppedMoreHttpPorts,
@@ -102,7 +103,11 @@ export const lowerCatalogCommon = (
   }
   if (service.type !== undefined || inheritedType !== undefined)
     diagnostics.push(
-      ...catalogVersionDiagnostics(resolution, ctx, { supported: facts?.versions ?? [], inheritedType }),
+      ...catalogVersionDiagnostics(resolution, ctx, {
+        supported: facts?.versions ?? [],
+        inheritedType,
+        hasImage: mapping(service.overrides).image !== undefined,
+      }),
     );
 
   const entry = Object.hasOwn(CATALOG, resolution.id) ? CATALOG[resolution.id] : undefined;

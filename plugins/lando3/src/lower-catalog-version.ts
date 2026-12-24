@@ -19,7 +19,13 @@ export const catalogVersionDiagnostics = (
   {
     supported,
     inheritedType,
-  }: { readonly supported: readonly string[]; readonly inheritedType: string | undefined },
+    hasImage,
+  }: {
+    readonly supported: readonly string[];
+    readonly inheritedType: string | undefined;
+    /** The file names an image, which decides the version in both. */
+    readonly hasImage: boolean;
+  },
 ): readonly ConfigTranslateDiagnostic[] => {
   const relative = ["type"];
   switch (resolution._tag) {
@@ -57,7 +63,7 @@ export const catalogVersionDiagnostics = (
           }),
         ];
       // A type that publishes no versions has one image in each release; there is nothing to compare.
-      if (lando3Default === undefined || supported.length === 0) return [];
+      if (lando3Default === undefined || supported.length === 0 || hasImage) return [];
       if (version === lando3Default)
         return [
           rewrittenServiceKey({
