@@ -37,6 +37,54 @@ const HOOKS = [
   ["run", "app", false],
 ] as const;
 
+/** A command that names the app's folder, by path or by variable. */
+const READS_PROJECT = /(?<![\w./-])\/app(?![\w.-])|\bLANDO_(?:PROJECT_)?MOUNT\b|\bLANDO_WEBROOT\b/;
+
+/** Where the hooks that ran before the service started went, and what that changes. */
+const phaseNote = (went: {
+  readonly artifact: boolean;
+  readonly prepare: boolean;
+  /** Whether build hooks run in the service, because the app is not mounted in it. */
+  readonly movedToApp: boolean;
+  readonly movedRoot: readonly string[];
+}): { readonly message: string; readonly remediation: string } => {
+  const { movedRoot } = went;
+  const isMoved = went.movedToApp || movedRoot.length > 0;
+  return {
+    message: [
+      "Build hooks were split by phase.",
+      went.artifact
+        ? "build_as_root hooks became build.artifact steps, which run in the image build without the project mounted."
+        : [],
+      movedRoot.length > 0
+        ? `These build_as_root hooks became build.app steps, because they or one before them read the project: ${movedRoot.join(", ")}.`
+        : [],
+      went.prepare
+        ? "build hooks became build.prepare steps, which run once per build in a job before the service starts and keep only what they write to the project or volumes."
+        : [],
+      went.movedToApp
+        ? "The app isn't mounted in this service, so its build hooks became build.app steps, which keep what they write in the service's container."
+        : [],
+      isMoved
+        ? "build.app steps run after the service starts, not before it as in Lando 3, and run again when Lando replaces the container."
+        : [],
+    ]
+      .flat()
+      .join(" "),
+    remediation: [
+      isMoved
+        ? "If the service's own command needs what a build.app step makes, build it into the image instead: with build.artifact, or with a Dockerfile when it reads the project."
+        : [],
+      went.prepare
+        ? "Move a build hook whose work must stay outside the project or volumes to build.artifact or build.app."
+        : [],
+      went.artifact ? "Move a build_as_root hook that reads the project another way to build.app." : [],
+    ]
+      .flat()
+      .join(" "),
+  };
+};
+
 export const lowerBuildHooks = (
   service: Record<string, unknown>,
   ctx: ServiceLoweringContext,
@@ -77,15 +125,30 @@ export const lowerBuildHooks = (
     service[hook] !== undefined && ctx.occurrenceAt([hook])?.keyPath[0] !== "recipe";
   let preStartHooks = false;
   let movedToApp = false;
+  let imageRootSteps = false;
+  const movedRoot: string[] = [];
   for (const [hook, phase, root] of HOOKS) {
     if (hook === "build" && api4Build !== undefined) {
       steps.artifact.push(...lowerCommands(api4Build.image, ["build", "image"], meUser));
     } else {
       const lowered = lowerCommands(service[hook], [hook], root ? "root" : meUser);
-      preStartHooks ||= phase !== "app" && lowered.length > 0 && isAuthored(hook);
+      const isNoted = lowered.length > 0 && isAuthored(hook);
+      preStartHooks ||= phase !== "app" && isNoted;
+      if (phase === "artifact") {
+        // The image build has no project, and later steps can use what this one makes.
+        const first = lowered.findIndex(({ run }) => READS_PROJECT.test(run));
+        const inImage = first === -1 ? lowered : lowered.slice(0, first);
+        const moved = lowered.slice(inImage.length);
+        steps.artifact.push(...inImage);
+        steps.app.push(...moved);
+        if (isNoted) {
+          imageRootSteps ||= inImage.length > 0;
+          movedRoot.push(...moved.map(({ run }) => run));
+        }
+        continue;
+      }
       steps[phase === "prepare" && options.inContainer === true ? "app" : phase].push(...lowered);
-      movedToApp ||=
-        phase === "prepare" && options.inContainer === true && lowered.length > 0 && isAuthored(hook);
+      movedToApp ||= phase === "prepare" && options.inContainer === true && isNoted;
     }
   }
   if (api4Build !== undefined) {
@@ -107,26 +170,12 @@ export const lowerBuildHooks = (
   const hasSteps = steps.artifact.length > 0 || steps.prepare.length > 0 || steps.app.length > 0;
   const authored = ["build", ...HOOKS.map(([hook]) => hook)].find(isAuthored);
   const relative = [authored ?? "build"];
-  if (movedToApp) {
+  if (preStartHooks) {
     diagnostics.push(
       needsReviewServiceKey({
         ctx,
         relative,
-        message:
-          "The app isn't mounted in this service, so its build hooks became build.app steps, which keep what they write in the service's container. They run after the service starts, not before it as in Lando 3, and run again when Lando replaces the container. Any build_as_root hooks became build.artifact steps, which run in the image build.",
-        remediation:
-          "If the service's own command needs what a build hook creates, move that hook to build.artifact.",
-      }),
-    );
-  } else if (preStartHooks) {
-    diagnostics.push(
-      needsReviewServiceKey({
-        ctx,
-        relative,
-        message:
-          "Build hooks were split by phase: build_as_root hooks became build.artifact steps, which run in the image build without the project mounted, and build hooks became build.prepare steps, which run once per build in a job before the service starts and keep only what they write to the project or volumes. Run hooks became build.app steps.",
-        remediation:
-          "Move a build_as_root hook that reads the project to build.app, and a build hook whose work must stay outside the project or volumes to build.artifact or build.app.",
+        ...phaseNote({ artifact: imageRootSteps, prepare: steps.prepare.length > 0, movedToApp, movedRoot }),
       }),
     );
   } else if (hasSteps && authored !== undefined) {
