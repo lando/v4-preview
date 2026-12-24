@@ -10,7 +10,8 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import { makeAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
-import { Cause, Effect, Exit, Schema } from "effect";
+import { Cause, Effect, Exit, Fiber, Schema } from "effect";
+import { TestClock } from "effect/testing";
 import { COMMAND_SUPERVISION_EXTENSION_KEY } from "../src/command-supervision.ts";
 import { CREATE_CONFIG_LABEL } from "../src/create-fingerprint.ts";
 import type { EngineHttpRequest, EngineHttpResponse, PodmanApiClient } from "../src/engine-api.ts";
@@ -399,6 +400,54 @@ describe("Podman publish-port recreate", () => {
         .filter((call) => call.path.endsWith("/stop") || call.method === "DELETE")
         .map((call) => call.path),
     ).toEqual(["/containers/observed-owned-id/stop", "/containers/observed-owned-id?force=true&v=true"]);
+  });
+  test("fails without removing a predecessor whose stop outlasts its grace", async () => {
+    const fake = makeFakeApi({ deleteStatus: 204, existingNativeId: "observed-owned-id" });
+    const methods: string[] = [];
+    const inner = fake.api.request;
+    if (inner === undefined) throw new Error("Missing fake request");
+    const api: PodmanApiClient = {
+      ...fake.api,
+      request: (request) => {
+        if (request.path.includes("observed-owned-id") || request.path.startsWith("/containers/create"))
+          methods.push(`${request.method} ${request.path}`);
+        if (request.method === "POST" && request.path.endsWith("/stop")) return Effect.never;
+        return inner(request).pipe(
+          Effect.map((response) =>
+            request.path === `/containers/${containerName}/json` && response.status === 200
+              ? {
+                  ...response,
+                  body: JSON.stringify({
+                    ...JSON.parse(response.body),
+                    Config: { ...JSON.parse(response.body).Config, StopTimeout: 60 },
+                  }),
+                }
+              : response,
+          ),
+        );
+      },
+    };
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const child = yield* Effect.forkChild(
+          bringUp(planWithHostPort(38080), { api, ctx }).pipe(Effect.flip),
+        );
+        yield* TestClock.adjust("89 seconds");
+        const early = child.pollUnsafe();
+        yield* TestClock.adjust("1 second");
+        return { early, failure: yield* Fiber.join(child) };
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+
+    expect(result.early).toBeUndefined();
+    expect(result.failure).toMatchObject({ _tag: "ServiceStartError", operation: "bringUp.stop" });
+    expect(result.failure.message).toContain("did not stop within 90 seconds");
+    // One stop, one check that it did not take effect, and neither a removal nor a replacement.
+    expect(methods).toEqual([
+      "POST /containers/observed-owned-id/stop",
+      "GET /containers/observed-owned-id/json",
+    ]);
   });
   test("migrates a missing create-config label once without deleting named volumes", async () => {
     // Given an existing container from before create-config labels.

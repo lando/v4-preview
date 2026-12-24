@@ -152,20 +152,10 @@ export const writeFixture = (
   });
 
 /**
- * Starts an app and hands back an exec handle. Teardown is registered before
- * bring-up starts, so it runs on every exit path after that point: a failing
- * assertion, and a bring-up that fails partway after creating containers or
- * named volumes. It takes the named volumes with it: a leftover data volume
- * both blocks the next run that reuses the store and makes a database skip
- * initialization, which would let a later run pass on stale state, and a
- * volume from a failed bring-up under a random temp app root is never
- * reclaimed by a later run's clear step. Bringing down an app that was never
- * created is a no-op success, so registering teardown this early is safe when
- * bring-up fails before creating anything.
- *
- * A teardown failure is a defect rather than a swallowed warning, so a live
- * test can never leave provider resources behind quietly; the original
- * bring-up or body failure remains the primary error.
+ * Starts an app and hands back an exec handle. Teardown takes the named volumes
+ * with it: a leftover data volume makes a database skip initialization, which
+ * would let a later run pass on stale state. A teardown failure is a defect, so
+ * a live test can never leave provider resources behind quietly.
  */
 export const acquireLiveApp = (args: {
   readonly plan: AppPlan;
@@ -187,9 +177,7 @@ export const acquireLiveApp = (args: {
   };
   return Effect.gen(function* () {
     yield* lifecycle.clearPreviousRun(args.plan, api);
-    // Register teardown before bring-up, not as its release step: an
-    // acquireRelease release never registers when acquisition fails, which is
-    // exactly the partial bring-up that leaves volumes behind.
+    // Not `acquireRelease`: its release never runs when bring-up fails partway.
     yield* Effect.addFinalizer(() => Effect.orDie(lifecycle.bringDown(args.plan, api, { volumes: true })));
     yield* lifecycle.bringUp(args.plan, api);
     return app;

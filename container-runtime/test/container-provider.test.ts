@@ -413,6 +413,7 @@ describe("assembleContainerRuntimeProvider", () => {
       "beforeOperation:restart",
       "wrap:enter:global:restart",
       "beforeRestart:uncached",
+      "GET /containers/lando-global--proxy/json",
       "POST /containers/lando-global--proxy/restart",
       "afterRestart:global:proxy",
       "wrap:exit:global:restart",

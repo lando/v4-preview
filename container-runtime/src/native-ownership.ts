@@ -301,11 +301,7 @@ export const verifiedNativeId = Effect.fnUntraced(function* (
   return id;
 });
 
-/**
- * Inspects one owned container by name: its verified native id plus the effective shutdown
- * grace that same inspection reports, so stopping it needs no second inspection to bound
- * the stop request. `undefined` when no container carries the name.
- */
+/** One owned container's verified native id and stop grace, or `undefined` when nothing has the name. */
 export const inspectOwnedContainer = Effect.fn("NativeOwnership.inspectContainer")(function* <E>(
   api: {
     readonly request?: (request: EngineHttpRequest) => Effect.Effect<EngineHttpResponse, E>;
@@ -354,33 +350,16 @@ export const inspectOwnedNativeId = Effect.fn("NativeOwnership.inspect")(functio
   ctx: ProviderErrorContext,
 ) {
   if (api.request === undefined) return yield* Effect.fail(refused(ctx));
-  let path: `/containers/${string}/json` | `/networks/${string}`;
   switch (target.kind) {
     case "container":
-      path = `/containers/${encodeURIComponent(target.name)}/json`;
-      break;
-    case "network":
-      path = `/networks/${encodeURIComponent(target.name)}`;
-      break;
-    default: {
-      const unreachable: never = target;
-      return unreachable;
-    }
-  }
-  const response = yield* api.request({
-    method: "GET",
-    path,
-  });
-  if (response.status === 404) return undefined;
-  if (response.status !== 200) return yield* Effect.fail(refused(ctx));
-  switch (target.kind) {
-    case "container":
-      return yield* verifiedNativeId(response.body, target.labels, ctx, {
-        kind: "container",
-        name: target.name,
-        ...(target.receipts === undefined ? {} : { receipts: target.receipts }),
-      });
+      return (yield* inspectOwnedContainer(api, target, ctx))?.containerId;
     case "network": {
+      const response = yield* api.request({
+        method: "GET",
+        path: `/networks/${encodeURIComponent(target.name)}`,
+      });
+      if (response.status === 404) return undefined;
+      if (response.status !== 200) return yield* Effect.fail(refused(ctx));
       const decoded = Schema.decodeUnknownOption(Observations)(response.body);
       if (Option.isNone(decoded)) return yield* Effect.fail(refused(ctx));
       const observed = Array.isArray(decoded.value) ? decoded.value[0] : decoded.value;

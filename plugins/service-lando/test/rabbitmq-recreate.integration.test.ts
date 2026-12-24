@@ -79,9 +79,7 @@ describe("RabbitMQ data across container recreation", () => {
               identity: { appRoot: plan.root, ownerKey: appIdentityKey("owner", plan.root), dataName: slug },
             };
             yield* bringDown(plan, { api: app.api });
-            // Register teardown before bring-up: an acquireRelease release
-            // never registers when bring-up fails partway, leaking the
-            // reused data volume.
+            // Not `acquireRelease`: its release never runs when bring-up fails partway.
             yield* Effect.addFinalizer(() =>
               Effect.orDie(
                 bringDown(renamed, { api: app.api, volumes: true }).pipe(

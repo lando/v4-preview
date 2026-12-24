@@ -10,14 +10,11 @@ const StopInspect = Schema.Struct({
 });
 // Podman's compat inspect reports the signal as a decimal string, libpod as a number.
 const StopSignal = Schema.Union([Schema.String, Schema.Number.check(Schema.isInt())]);
-const StopTimeout = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0));
-const SignedStopTimeout = Schema.Number.check(Schema.isInt());
+const StopTimeout = Schema.Number.check(Schema.isInt());
 
 /**
- * The shutdown grace a container actually carries, as the stop transport deadline reads it.
- * `finite` includes an explicit zero, which kills immediately; a negative engine timeout is
- * the engines' spelling for no kill deadline, so it is `unlimited`, never a short grace.
- * `unknown` means inspection carried no usable value, so the engine default applies.
+ * The stop grace period a container actually carries. Engines spell "never kill" as a negative
+ * timeout. `unknown` means inspection carried no usable value.
  */
 export type StopGrace =
   | { readonly kind: "finite"; readonly seconds: number }
@@ -26,7 +23,7 @@ export type StopGrace =
 
 export const stopGraceFromInspect = (inspect: unknown): StopGrace => {
   const timeout = Schema.decodeUnknownOption(StopInspect)(inspect).pipe(
-    Option.flatMap(({ Config }) => Schema.decodeUnknownOption(SignedStopTimeout)(Config.StopTimeout)),
+    Option.flatMap(({ Config }) => Schema.decodeUnknownOption(StopTimeout)(Config.StopTimeout)),
   );
   if (Option.isNone(timeout)) return { kind: "unknown" };
   return timeout.value < 0 ? { kind: "unlimited" } : { kind: "finite", seconds: timeout.value };
@@ -49,12 +46,10 @@ export const stopObservationFromInspect = (inspect: unknown): ServiceStopObserva
     // A spelling Lando does not recognize is still what the container has, so it is kept as is.
     Option.map((value) => observedStopSignalName(value) ?? value),
   );
-  const grace = config.pipe(
-    Option.flatMap(({ StopTimeout: value }) => Schema.decodeUnknownOption(StopTimeout)(value)),
-  );
-  if (Option.isNone(signal) && Option.isNone(grace)) return undefined;
+  const grace = stopGraceFromInspect(inspect);
+  if (Option.isNone(signal) && grace.kind !== "finite") return undefined;
   return {
     ...(Option.isSome(signal) ? { signal: signal.value } : {}),
-    ...(Option.isSome(grace) ? { gracePeriodSeconds: grace.value } : {}),
+    ...(grace.kind === "finite" ? { gracePeriodSeconds: grace.seconds } : {}),
   };
 };
