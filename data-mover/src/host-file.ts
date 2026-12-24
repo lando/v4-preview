@@ -190,7 +190,10 @@ const resolveScopedFolder = async (
   await mkdir(created, { mode: 0o755 }).catch((cause: unknown) => {
     if (!isErrnoCode(cause, "EEXIST")) throw cause;
   });
-  return created;
+  // A link may have appeared there instead.
+  const real = await realpath(created);
+  await requireCovered(join(real, entry), scope, refuse);
+  return real;
 };
 
 /**

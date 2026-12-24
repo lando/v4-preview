@@ -117,6 +117,28 @@ test.each(["server", "SQLite"] as const)("a %s export refuses a link before it s
   expect(await readFile(target, "utf8")).toBe("keep");
 });
 
+test.each([
+  ["server", "dump.sql"],
+  ["server", "deep/er/dump.sql.gz"],
+  ["SQLite", "dump.sql"],
+] as const)("a %s export to %s under a folder link that leads nowhere names the link", async (kind, name) => {
+  const { root, deps, started } = await apps[kind]();
+  const target = join(outside, "missing");
+  const link = join(await realpath(root), "dumps");
+  await symlink(target, link, "junction");
+  for (const scope of [undefined, { root }]) {
+    expect(await run(deps, { action: "export", file: join(link, name) }, scope)).toMatchObject({
+      failure: {
+        _tag: "CommandInputValidationError",
+        message: `Export folder ${link} is a link to ${target}, which does not exist.`,
+        remediation: expect.stringContaining(`Create ${target}`),
+      },
+    });
+  }
+  expect(started()).toBe(false);
+  expect(await readdir(outside)).toEqual([]);
+});
+
 test.skipIf(process.platform === "win32").each([
   ["server", "dump.sql"],
   ["server", "dump.sql.gz"],
