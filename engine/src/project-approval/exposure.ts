@@ -105,7 +105,12 @@ const approvePlan = Effect.fnUntraced(function* (
     return [];
   }
   yield* verifyRoot;
-  const location = ({ kind, file, path }: Exposure) => ({ kind, file, path });
+  const location = ({ kind, file, path, detail }: Exposure) => ({
+    kind,
+    file,
+    path,
+    ...(detail === undefined ? {} : { detail }),
+  });
   const locations = [location(first), ...remaining.map(location)] as const;
   if (stateStore === undefined || items.some(({ unresolved }) => unresolved === true))
     return yield* refused(root, locations);

@@ -43,6 +43,7 @@ export interface Exposure {
   readonly path: ValidationIssuePath;
   readonly scope: string;
   readonly content: unknown;
+  readonly detail?: string;
   readonly unresolved?: true;
   readonly verifyUnchanged?: Effect.Effect<void, HostApprovalRequiredError>;
 }
@@ -56,10 +57,11 @@ export interface ExposureInput {
 }
 
 export const refused = (appRoot: string, [first, ...rest]: HostApprovalRequiredError["items"]) => {
-  const location = ({ kind, file, path }: HostApprovalRequiredError["items"][number]) => ({
+  const location = ({ kind, file, path, detail }: HostApprovalRequiredError["items"][number]) => ({
     kind,
     file,
     path,
+    ...(detail === undefined ? {} : { detail }),
   });
   return new HostApprovalRequiredError({
     appRoot,
@@ -116,32 +118,32 @@ const bindExposure = Effect.fnUntraced(function* (
   } satisfies Exposure;
 });
 
-const plannedSecretSources = (
+/** Every secret a service of the Landofile is given, by service. A `from:` service gets its parent's. */
+const authoredSecretGrants = (
   input: { readonly plan: AppPlanBase } | ExposureInput,
   root: string,
-): readonly (SecretFilePlan | BuildSecretPlan)[] => {
-  if (input.plan !== undefined)
-    return Object.values(input.plan.services).flatMap((service) => [
-      ...(service.secretFiles ?? []),
-      ...(service.buildSecrets ?? []),
-    ]);
+): readonly (readonly [service: string, SecretFilePlan | BuildSecretPlan])[] => {
   if (!("landofile" in input)) return [];
   const { services, secrets } = input.landofile.document;
-  return Object.entries(services ?? {}).flatMap(([serviceName, service]) => {
-    const files = compileSecretFiles({ appRoot: root, serviceName }, secrets, service.secrets);
-    const buildSecrets = compileBuildSecrets({ appRoot: root, serviceName }, secrets, service.build);
-    return [
-      ...(files instanceof LandofileValidationError ? [] : files.map(({ plan }) => plan)),
-      ...(buildSecrets instanceof LandofileValidationError ? [] : buildSecrets),
-    ];
-  });
+  return Object.entries(services ?? {})
+    .sort(([left], [right]) => (left < right ? -1 : 1))
+    .flatMap(([serviceName, authored]) => {
+      const service = authored.from === undefined ? authored : (services?.[authored.from] ?? authored);
+      const files = compileSecretFiles({ appRoot: root, serviceName }, secrets, service.secrets);
+      const buildSecrets = compileBuildSecrets({ appRoot: root, serviceName }, secrets, service.build);
+      return [
+        ...(files instanceof LandofileValidationError ? [] : files.map(({ plan }) => plan)),
+        ...(buildSecrets instanceof LandofileValidationError ? [] : buildSecrets),
+      ].map((grant) => [serviceName, grant] as const);
+    });
 };
 
 /**
  * The host files secrets are read from: the physical path of each one, and an exposure for each one
  * outside every project root. A file inside the project needs no review; its container could read it.
- * The review is of the secret, not of each service that gets it: a plan adds jobs and copies of a
- * service that no Landofile names, and the approval already covers the whole Landofile.
+ * There is one review per secret, and it covers the grants the Landofile gives when it is approved: a
+ * later grant to another service, path, owner, or mode is a new question. The grants come from the
+ * Landofile and not from the plan, whose jobs and copies no Landofile names.
  */
 export const collectSecretFileExposures = Effect.fnUntraced(function* (
   input: { readonly plan: AppPlanBase } | ExposureInput,
@@ -152,7 +154,15 @@ export const collectSecretFileExposures = Effect.fnUntraced(function* (
   const exposures: Exposure[] = [];
   const paths = new Set<string>();
   const seen = new Set<string>();
-  for (const { name, source } of plannedSecretSources(input, root)) {
+  const authored = authoredSecretGrants(input, root);
+  const granted =
+    input.plan === undefined
+      ? authored.map(([, grant]) => grant)
+      : Object.values(input.plan.services).flatMap((service) => [
+          ...(service.secretFiles ?? []),
+          ...(service.buildSecrets ?? []),
+        ]);
+  for (const { name, source } of granted) {
     if (source.kind !== "file") continue;
     const key = JSON.stringify([name, source.path]);
     if (seen.has(key)) continue;
@@ -163,10 +173,23 @@ export const collectSecretFileExposures = Effect.fnUntraced(function* (
     const reviewed = yield* physical;
     paths.add(reviewed);
     if (roots.some((candidate) => isPathWithin(candidate, reviewed))) continue;
+    const grants = authored.filter(([, grant]) => grant.name === name);
     exposures.push({
       ...item,
+      ...(grants.length === 0
+        ? {}
+        : { detail: `for ${[...new Set(grants.map(([service]) => service))].join(", ")}` }),
       scope: `secret-file:${name}`,
-      content: [reviewed],
+      content: [
+        reviewed,
+        ...grants.map(([service, { uid, gid, mode, ...grant }]) => [
+          service,
+          "target" in grant ? ["file", grant.target] : ["build", grant.id],
+          uid,
+          gid,
+          mode,
+        ]),
+      ],
       verifyUnchanged: Effect.flatMap(physical, (current) =>
         current === reviewed ? Effect.void : Effect.fail(failure()),
       ),

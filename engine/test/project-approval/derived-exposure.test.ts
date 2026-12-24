@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadLandofileFile } from "@lando/landofile/service";
+import { loadLandofileFile, loadLandofileLayers } from "@lando/landofile/service";
 import { type AppPlan, PortablePath, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import { StateStore } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
@@ -27,7 +27,7 @@ beforeEach(async () => {
 });
 afterEach(() => rm(temp, { recursive: true, force: true }));
 
-const app = async (services: string, file = landofile) => {
+const app = async (services: string, file = landofile, store = makeTestStateStore().service) => {
   await Bun.write(
     landofile,
     `name: derived-exposure\nservices:\n${services}`.replaceAll(
@@ -35,10 +35,11 @@ const app = async (services: string, file = landofile) => {
       JSON.stringify(join(temp, "outside")),
     ),
   );
-  const store = makeTestStateStore().service;
   const run = <A, E>(effect: Effect.Effect<A, E, StateStore>) =>
     Effect.runPromise(effect.pipe(Effect.provideService(StateStore, store)));
-  const loaded = await run(loadLandofileFile(file));
+  const loaded = await run(
+    file === landofile ? loadLandofileLayers(join(temp, "project"), file) : loadLandofileFile(file),
+  );
   const plan = await Effect.runPromise(
     planApp(
       {
@@ -277,6 +278,60 @@ secrets:
   ]);
   await trust();
   expect(await review(plan.services)).toEqual([]);
+});
+
+test("approving a secret covers the grants at that moment, not one another layer adds later", async () => {
+  await Bun.write(join(temp, "outside/token"), "a token");
+  const store = makeTestStateStore().service;
+  const layer = join(temp, "project/.lando.local.yml");
+  const secret = ["secrets.token.file"];
+  const load = async (extra: string) => {
+    await Bun.write(layer, `services:\n${extra}`);
+    return app(
+      `  web:
+    type: compose
+    image: alpine:3.22
+    command: sleep infinity
+    secrets: [token]
+    schedule:
+      - name: tick
+        every: "@hourly"
+        run: "true"
+  worker:
+    type: compose
+    image: alpine:3.22
+    command: sleep infinity
+secrets:
+  token:
+    file: ../outside/token
+`,
+      landofile,
+      store,
+    );
+  };
+  const worker = (fields: string) => `  worker:\n${fields}`;
+  const unchanged = worker("    environment:\n      A: b\n");
+  const first = await load(unchanged);
+  expect(await first.review(first.plan.services)).toEqual(secret);
+  await first.trust();
+  // Every derived job, and each part of a start, is covered by the one approval.
+  expect(await first.review(first.plan.services)).toEqual([]);
+  for (const [name, service] of Object.entries(first.plan.services))
+    expect(await first.review({ [name]: service })).toEqual([]);
+
+  for (const extra of [
+    worker("    secrets: [token]\n"),
+    worker("    secrets:\n      - source: token\n        target: other\n"),
+    worker("    secrets:\n      - source: token\n        mode: 0400\n"),
+    worker("    build:\n      secrets: [token]\n      artifact:\n        - 'true'\n"),
+    "  copy:\n    from: web\n    command: sleep 1\n",
+  ]) {
+    const changed = await load(extra);
+    expect(await changed.review(changed.plan.services)).toEqual(secret);
+  }
+
+  const again = await load(unchanged);
+  expect(await again.review(again.plan.services)).toEqual([]);
 });
 
 test("a secret whose path is broken does not hide an outside mount from lint", async () => {
