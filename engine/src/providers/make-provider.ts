@@ -1,4 +1,4 @@
-import { StartFailureLogRedactor } from "@lando/container-runtime/redact";
+import { type ContainerLogTokens, StartFailureLogRedactor } from "@lando/container-runtime/redact";
 import { planRedactionValues } from "@lando/redaction/plan-values";
 import { redactProviderError } from "@lando/redaction/provider-error";
 import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
@@ -146,8 +146,12 @@ export const makeProviderFactory = (services: ProviderRuntimeContext) => {
                   yield* redaction.value.registerValues(values.substring);
                   yield* redaction.value.registerValues(values.wholeToken, { match: "whole-token" });
                 }
-                const logRedactorFor = (authoritativeTokens: ReadonlyArray<string>) => {
-                  const profile = { ...redactorOptions, authoritativeTokens };
+                const logRedactorFor = (own: ContainerLogTokens) => {
+                  const profile = {
+                    ...redactorOptions,
+                    authoritativeTokens: own.authoritativeTokens,
+                    wholeTokenValues: [...values.wholeToken, ...own.wholeTokenValues],
+                  };
                   return redaction._tag === "Some"
                     ? redaction.value.forProfile("secrets", profile)
                     : Effect.sync(() => createStandaloneRedactor("secrets", profile));

@@ -35,7 +35,7 @@ import {
 } from "@lando/engine/services/build-artifact-results";
 import { BuildOwner } from "@lando/engine/services/build-results";
 import * as BunFileSystem from "@lando/engine/services/file-system";
-import { outputRegisteredTestProvider } from "@lando/engine/testing/output-provider";
+import { containerHolding, outputRegisteredTestProvider } from "@lando/engine/testing/output-provider";
 import { makeLandoPaths } from "@lando/paths";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { StreamFrame } from "@lando/sdk/schema";
@@ -46,7 +46,7 @@ import {
   makeServicePlanFixture,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
-import { Cause, Effect, Exit, Layer, Redacted, Schema, Stream, Struct } from "effect";
+import { Cause, Effect, Exit, Layer, Schema, Stream, Struct } from "effect";
 import { logsSpec } from "../../src/cli/command-specs/app-exec.ts";
 import { appsScratchLogsSpec } from "../../src/cli/command-specs/apps-scratch.ts";
 import { globalLogsSpec } from "../../src/cli/command-specs/meta-global.ts";
@@ -177,8 +177,7 @@ const makeLogsLayer = (
     bringDown: () =>
       Effect.succeed({ kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } }),
     bringDownObserved: (observed) => Effect.succeed({ service: observed.service, action: "absent" as const }),
-    readAppEnvironment: () =>
-      Effect.succeed((overrides.providerValues ?? []).map((value) => ({ value: Redacted.make(value) }))),
+    readContainerSecrets: () => Effect.succeed(containerHolding(overrides.providerValues ?? [])),
     exec: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
     execStream: () => Stream.die("not used"),
     run: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),

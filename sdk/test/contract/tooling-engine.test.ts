@@ -106,7 +106,7 @@ const makeRecordingProvider = (
     bringDown: () =>
       Effect.succeed({ kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } }),
     bringDownObserved: (observed) => Effect.succeed({ service: observed.service, action: "absent" as const }),
-    readAppEnvironment: () => Effect.succeed([]),
+    readContainerSecrets: () => Effect.succeed([]),
     exec: (_target, command) => {
       const index = calls.length;
       calls.push(command.command);

@@ -1,4 +1,5 @@
 import type { BoundText, SecretFileSource } from "@lando/sdk/schema";
+import { isPublicDefaultCredential, isUsableExactRedactionValue } from "@lando/sdk/secrets";
 
 /** Text to mask wherever it appears, and text to mask only as a whole word. */
 export interface SecretFileRedaction {
@@ -106,7 +107,7 @@ const decodeText = (content: Uint8Array): string | undefined => {
 };
 
 /** Registers every line, however large the file is: a delivered file is at most `SECRET_FILE_MAX_BYTES`. */
-const fileText = (raw: string): SecretFileRedaction => {
+export const fileText = (raw: string): SecretFileRedaction => {
   const text = raw.trim();
   if (!/[\r\n]/u.test(text)) {
     return text.length >= SUBSTRING_MIN
@@ -128,15 +129,37 @@ const referenceText = (raw: string): SecretFileRedaction => {
   return /[\r\n]/u.test(text) ? fileText(text) : { substring: text === "" ? [] : [text], wholeToken: [] };
 };
 
-const combined = (values: readonly SecretFileRedaction[]): SecretFileRedaction => ({
+export const combined = (values: readonly SecretFileRedaction[]): SecretFileRedaction => ({
   substring: values.flatMap(({ substring }) => substring),
   wholeToken: values.flatMap(({ wholeToken }) => wholeToken),
 });
 
+const AUTHORITY_USERINFO = /[a-z][a-z\d+.-]*:\/\/([^\s/?#]*)@/giu;
+
+/**
+ * The password in each URL of the text, as written and decoded: a program can print it without the
+ * URL around it. A name with no password can be a token, unless it is as short as `git`.
+ */
+export const urlPasswords = (text: string): SecretFileRedaction =>
+  combined(
+    [...text.matchAll(AUTHORITY_USERINFO)].flatMap(([, userinfo = ""]) => {
+      const colon = userinfo.indexOf(":");
+      const [name, password] =
+        colon === -1 ? [userinfo, ""] : [userinfo.slice(0, colon), userinfo.slice(colon + 1)];
+      const secret = password !== "" ? password : name.length < TOKEN_MIN ? "" : name;
+      return [...new Set([secret, decodeUriComponent(secret) ?? secret])]
+        .filter((value) => isUsableExactRedactionValue(value) && !isPublicDefaultCredential(value))
+        .map(fileText);
+    }),
+  );
+
+/** All of a text that nothing splits into secret and public parts. */
+const undividedText = (text: string): SecretFileRedaction => combined([fileText(text), urlPasswords(text)]);
+
 /** What to register for text composed in the plan: its secret parts, or all of it by shape. */
 export const boundTextRedaction = (parts: readonly Part[], text: string): SecretFileRedaction => {
   const secrets = alignBoundText(parts, text);
-  return secrets === undefined ? fileText(text) : combined(secrets.map(referenceText));
+  return secrets === undefined ? undividedText(text) : combined(secrets.map(referenceText));
 };
 
 /**
@@ -151,7 +174,7 @@ export const secretFileRedaction = (
 ): SecretFileRedaction => {
   const text = decodeText(content);
   if (text === undefined) return { substring: [], wholeToken: [] };
-  if (source?.kind !== "value") return fileText(text);
+  if (source?.kind !== "value") return undividedText(text);
   return source.value._tag === "SecretRef"
     ? referenceText(text)
     : boundTextRedaction(source.value.parts, text);

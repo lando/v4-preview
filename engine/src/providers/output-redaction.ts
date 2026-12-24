@@ -1,129 +1,92 @@
 import { exactSecretReference } from "@lando/landofile/secret-reference";
-import {
-  type SecretFileRedaction,
-  boundTextRedaction,
-  secretFileRedaction,
-} from "@lando/redaction/delivered-secrets";
+import { type PlannedSecrets, containerRedaction, plannedSecrets } from "@lando/redaction/container-values";
 import { RedactionService } from "@lando/redaction/service";
 import { SecretReferenceInvalidError } from "@lando/sdk/errors";
-import type { AppPlanBase, PortablePath, SecretFilePlan } from "@lando/sdk/schema";
-import { HOST_PROXY_CREDENTIAL_ENV_NAMES } from "@lando/sdk/secrets";
+import type { AppPlanBase } from "@lando/sdk/schema";
 import {
-  type AppEnvironmentValue,
   type AppSelector,
-  type LogTarget,
+  type ContainerSecrets,
   PathsService,
+  type ProviderError,
   type RuntimeProviderShape,
 } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Effect, Option, Redacted } from "effect";
+import { Effect, Option } from "effect";
 import { registerPlanRedaction } from "../services/plan-redaction.ts";
 import { isOwnerOnlyRecordFile } from "../subsystems/detached-worker/state-file.ts";
-import { serviceHasHostProxyFeature } from "../subsystems/host-proxy/worker-service-plan.ts";
 import { readWorkerRecordAt, workerStatePath } from "../subsystems/host-proxy/worker-state-file.ts";
 import { sshAgentSessionPaths } from "../subsystems/ssh-agent/session.ts";
 import { readAgentRelayWorkerRecord } from "../subsystems/ssh-agent/worker-state.ts";
 import type { OutputOrigin } from "./output-policy.ts";
 
-export const appOutputEnvironmentNames = (
-  plans: ReadonlyArray<AppPlanBase>,
-): Readonly<Record<string, ReadonlyArray<string>>> => {
-  const names = new Map<string, Set<string>>();
-  for (const plan of plans) {
-    for (const service of Object.values(plan.services)) {
-      const keys = names.get(service.name) ?? new Set<string>();
-      for (const [key, value] of Object.entries(service.environment)) {
-        if (typeof value !== "string") {
-          if (value._tag === "SecretRef" || value._tag === "BoundText") keys.add(key);
-          continue;
-        }
-        const reference = exactSecretReference(value);
-        if (reference !== undefined && !(reference instanceof SecretReferenceInvalidError)) keys.add(key);
-      }
-      if (serviceHasHostProxyFeature(service)) {
-        for (const key of HOST_PROXY_CREDENTIAL_ENV_NAMES) keys.add(key);
-      }
-      names.set(service.name, keys);
-    }
-  }
-  return Object.fromEntries([...names].map(([service, keys]) => [service, [...keys]]));
+const isExactReference = (value: string): boolean => {
+  const reference = exactSecretReference(value);
+  return reference !== undefined && !(reference instanceof SecretReferenceInvalidError);
 };
 
-/** What to mask of a value the plan composed, so output that prints one secret part alone is masked too. */
-const composedSecrets = (
-  plans: ReadonlyArray<AppPlanBase>,
-  variable: AppEnvironmentValue["variable"],
-  text: string,
-): ReadonlyArray<SecretFileRedaction> =>
-  variable === undefined
-    ? []
-    : plans.flatMap((plan) => {
-        const service = Object.values(plan.services).find(({ name }) => name === variable.service);
-        const planned = service?.environment[variable.name];
-        return typeof planned === "object" && planned._tag === "BoundText"
-          ? [boundTextRedaction(planned.parts, text)]
-          : [];
-      });
+const NOTHING_PLANNED = plannedSecrets([]);
 
-const registerDelivered = Effect.fnUntraced(function* ({ substring, wholeToken }: SecretFileRedaction) {
-  const redaction = yield* RedactionService;
-  yield* redaction.registerValues(substring);
-  yield* redaction.registerValues(wholeToken, { match: "whole-token" });
-});
+/** What the plans say about each service's secrets; a service without any is left out. */
+const plannedByService = (plans: ReadonlyArray<AppPlanBase>): ReadonlyMap<string, PlannedSecrets> => {
+  const services = Map.groupBy(
+    plans.flatMap((plan) => Object.values(plan.services)),
+    ({ name }) => String(name),
+  );
+  return new Map(
+    [...services]
+      .map(([name, planned]) => [name, plannedSecrets(planned, isExactReference)] as const)
+      .filter(([, { variables, files }]) => variables.size > 0 || files.size > 0),
+  );
+};
 
-/** Reads planned secret files back from the app's containers; no secret source has to be available. */
-const registerSecretFiles = Effect.fnUntraced(function* (
-  app: AppSelector["app"],
+/**
+ * Reads the containers that hold what this output can print. Every container whose labels name a
+ * secret is read anyway; the ones asked for here must be readable, or no output is shown.
+ */
+const readContainers = (
   provider: RuntimeProviderShape,
-  plans: ReadonlyArray<AppPlanBase>,
+  target: AppSelector,
   origin: OutputOrigin,
-) {
-  const planned = new Map<string, Map<PortablePath, SecretFilePlan[]>>();
-  for (const plan of plans)
-    for (const service of Object.values(plan.services))
-      for (const file of service.secretFiles ?? []) {
-        const targets = planned.get(service.name) ?? new Map<PortablePath, SecretFilePlan[]>();
-        targets.set(file.target, [...(targets.get(file.target) ?? []), file]);
-        planned.set(service.name, targets);
-      }
-  if (planned.size === 0 || provider.readSecretFiles === undefined) return;
-  const targetsOf = [...planned].map(([service, targets]) => [service, [...targets.keys()]] as const);
-  const read = provider.readSecretFiles({ app }, Object.fromEntries(targetsOf));
-  // A build can't print what a container holds. One the engine can't open must not stop the build
-  // that replaces it, so the others are then read one service at a time.
-  const files = yield* origin === "container"
-    ? read
-    : read.pipe(
-        Effect.catch(() =>
-          Effect.forEach(targetsOf, (entry) =>
-            (provider.readSecretFiles?.({ app }, Object.fromEntries([entry])) ?? Effect.succeed([])).pipe(
-              Effect.orElseSucceed(() => []),
-            ),
-          ).pipe(Effect.map((read) => read.flat())),
-        ),
-      );
-  for (const { service, target, content } of files)
-    for (const { source } of planned.get(service)?.get(target) ?? [])
-      yield* registerDelivered(secretFileRedaction(source, Redacted.value(content)));
-});
+  planned: ReadonlyArray<string>,
+): Effect.Effect<ReadonlyArray<ContainerSecrets>, ProviderError> => {
+  switch (origin.kind) {
+    case "container":
+      return provider.readContainerSecrets(target, {
+        services: [...new Set([...origin.services, ...planned])],
+        containerIds: origin.containerIds,
+      });
+    case "one-off":
+      return provider.readContainerSecrets(target, { services: planned });
+    case "build":
+      // A build can't print what a container holds. One the engine can't open must not stop the build
+      // that replaces it.
+      return planned.length === 0
+        ? Effect.succeed([])
+        : provider
+            .readContainerSecrets(target, { services: planned })
+            .pipe(Effect.catch(() => provider.readContainerSecrets(target, { services: [] })));
+    default:
+      return origin satisfies never;
+  }
+};
 
 export const registerProviderOutput = Effect.fnUntraced(function* (input: {
-  readonly target: AppSelector & Pick<LogTarget, "containerId">;
+  readonly target: AppSelector;
   readonly provider: RuntimeProviderShape;
   readonly appliedPlans: ReadonlyArray<AppPlanBase>;
-  readonly origin?: OutputOrigin;
+  readonly origin: OutputOrigin;
 }) {
-  const { target, provider } = input;
+  const { target, provider, origin } = input;
   const redaction = yield* RedactionService;
   const register = redaction.registerValues;
   const plans = [
     ...(target.plan === undefined ? [] : [target.plan]),
     ...input.appliedPlans.filter((plan) => plan.id === target.app),
   ];
-  const knownLiterals = new Set<string>();
+  const plannedLiterals = new Set<string>();
   for (const plan of plans) {
     const { wholeToken, publicValues } = yield* registerPlanRedaction(plan);
-    for (const value of [...wholeToken, ...publicValues]) knownLiterals.add(value);
+    for (const value of [...wholeToken, ...publicValues]) plannedLiterals.add(value);
   }
   const paths = yield* Effect.serviceOption(PathsService);
   const access = yield* Effect.serviceOption(PrivateFileAccessService);
@@ -161,21 +124,21 @@ export const registerProviderOutput = Effect.fnUntraced(function* (input: {
       }
     }
   }
-  const secrets = yield* provider.readAppEnvironment({ app: target.app }, appOutputEnvironmentNames(plans));
-  yield* register(secrets.map(({ value }) => Redacted.value(value)));
-  for (const { variable, value } of secrets)
-    for (const composed of composedSecrets(plans, variable, Redacted.value(value)))
-      yield* registerDelivered(composed);
-  yield* registerSecretFiles(target.app, provider, plans, input.origin ?? "container");
-  // No plan may describe a container read by id, so it also names its own secrets.
-  if (target.containerId === undefined) return;
-  const own = yield* provider.readAppEnvironment(
-    { app: target.app, containerId: target.containerId, knownLiterals },
-    {},
+  const planned = plannedByService(plans);
+  const [plan] = plans;
+  const containers = yield* readContainers(
+    provider,
+    { app: target.app, ...(plan === undefined ? {} : { plan }) },
+    origin,
+    [...planned.keys()],
   );
-  yield* register(own.map(({ value }) => Redacted.value(value)));
-  const files = yield* provider.readSecretFiles?.({ app: target.app, containerId: target.containerId }, {}) ??
-    Effect.succeed([]);
-  for (const { content } of files)
-    yield* registerDelivered(secretFileRedaction(undefined, Redacted.value(content)));
+  for (const container of containers) {
+    const own = containerRedaction(
+      container,
+      planned.get(container.service) ?? NOTHING_PLANNED,
+      plannedLiterals,
+    );
+    yield* register(own.substring);
+    yield* register(own.wholeToken, { match: "whole-token" });
+  }
 });

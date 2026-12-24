@@ -107,15 +107,17 @@ const run = async (
       list: Effect.succeed([]),
     },
     providerOverrides: {
-      readSecretFiles: () =>
+      readContainerSecrets: () =>
         Effect.succeed(
           options.held === undefined
             ? []
             : [
                 {
+                  containerId: "held",
                   service: web.name,
-                  target,
-                  content: Redacted.make(new TextEncoder().encode(options.held)),
+                  environment: {},
+                  secretVariables: [],
+                  files: [{ target, content: Redacted.make(new TextEncoder().encode(options.held)) }],
                 },
               ],
         ),

@@ -989,12 +989,12 @@ describe("bringUp start-failure log tail", () => {
   > = {
     "supplied by the engine": (secret, plan, api) =>
       bringUp(plan, { api, ctx, ...supervisedExecFixtureOptions(api) }).pipe(
-        Effect.provideService(StartFailureLogRedactor, (authoritativeTokens) =>
+        Effect.provideService(StartFailureLogRedactor, (own) =>
           Effect.succeed(
             createStandaloneRedactor("secrets", {
               redactionTokens: [secret],
-              wholeTokenValues: ["drupal"],
-              authoritativeTokens,
+              authoritativeTokens: own.authoritativeTokens,
+              wholeTokenValues: ["drupal", ...own.wholeTokenValues],
             }),
           ),
         ),

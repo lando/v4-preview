@@ -97,8 +97,8 @@ test("start supplies a canonical redactor with registered plan secrets to provid
     plannedApp,
     applyEffect: Effect.gen(function* () {
       const redactorFor = Option.getOrThrow(yield* Effect.serviceOption(StartFailureLogRedactor));
-      const redactor = yield* redactorFor(["log-pass"]);
-      captured = redactor.redactString(`failed with ${password}, log-pass`);
+      const redactor = yield* redactorFor({ authoritativeTokens: ["log-pass"], wholeTokenValues: ["short"] });
+      captured = redactor.redactString(`failed with ${password}, log-pass, short, shorter`);
       return { changed: true };
     }),
   });
@@ -114,7 +114,7 @@ test("start supplies a canonical redactor with registered plan secrets to provid
     ).pipe(Effect.provide(registryLayerFor(harness)), Effect.provide(harness.layer)),
   );
 
-  expect(captured).toBe("failed with [redacted], [redacted]");
+  expect(captured).toBe("failed with [redacted], [redacted], [redacted], shorter");
 });
 
 test("selected provider apply redacts new plan and resolved environment secrets without start", async () => {
@@ -124,8 +124,8 @@ test("selected provider apply redacts new plan and resolved environment secrets 
   const harness = makeHarness({
     applyEffect: Effect.gen(function* () {
       const redactorFor = Option.getOrThrow(yield* Effect.serviceOption(StartFailureLogRedactor));
-      const redactor = yield* redactorFor(["log-pass"]);
-      captured = redactor.redactString(`failed with ${password} and ${resolved}, log-pass`);
+      const redactor = yield* redactorFor({ authoritativeTokens: ["log-pass"], wholeTokenValues: ["short"] });
+      captured = redactor.redactString(`failed with ${password} and ${resolved}, log-pass, short, shorter`);
       return { changed: true };
     }),
   });
@@ -151,5 +151,5 @@ test("selected provider apply redacts new plan and resolved environment secrets 
     }).pipe(Effect.provide(registryLayerFor(harness)), Effect.provide(harness.layer)),
   );
 
-  expect(captured).toBe("failed with [redacted] and [redacted], [redacted]");
+  expect(captured).toBe("failed with [redacted] and [redacted], [redacted], [redacted], shorter");
 });
