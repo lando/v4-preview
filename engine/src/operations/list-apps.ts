@@ -277,6 +277,16 @@ const listAppsInternal = Effect.fnUntraced(function* <E, R>(
         });
       }
 
+      const unobservedWarnings = new Map<string, LandoCommandWarning>();
+      for (const { providerId, error } of inventory.unobservedHoldingsFailures) {
+        unobservedWarnings.set(String(providerId), {
+          code: "LANDO_PROVIDER_NOT_OBSERVED",
+          message: `Provider ${providerId}: ${causeMessage(error)}`,
+          remediation: "Run `lando doctor` to check the provider, then rerun `lando list`.",
+          context: { providerId: String(providerId) },
+        });
+      }
+
       const appliedStateIssues: AppsListPruneFailure[] = inventory.newerVersionIssues.map(
         ({ providerId, issue, error }) => ({
           reason: "newer-version",
@@ -405,7 +415,7 @@ const listAppsInternal = Effect.fnUntraced(function* <E, R>(
       );
       const visible =
         pruneCandidate === undefined ? filtered : filtered.filter((entry) => !pruned.includes(entry));
-      yield* publishCommandWarnings([...ownershipWarnings.values()]);
+      yield* publishCommandWarnings([...ownershipWarnings.values(), ...unobservedWarnings.values()]);
       return {
         apps: visible,
         ...(appliedStateIssues.length === 0 ? {} : { appliedStateIssues }),
