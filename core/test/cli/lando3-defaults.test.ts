@@ -204,6 +204,22 @@ test.each([
   ]);
 });
 
+test("a mail server tells every service it names, under its Lando 4 name", async () => {
+  const mail = { MAIL_HOST: "mail", MAIL_PORT: "1025" };
+  const mean = await convert({
+    ".lando.yml": "name: app\nrecipe: mean\nservices: {mail: {type: mailpit, mailFrom: [appserver]}}\n",
+  });
+  expect(mean.services).toMatchObject({ api: { environment: mail }, mail: { mailFrom: false } });
+  const mixed =
+    "web: {type: 'php:8.3'}, app: {type: 'node:24'}, mail: {type: mailpit, mailFrom: [web, app, gone]}";
+  const { services } = await convert({ ".lando.yml": `name: app\nservices: {${mixed}}\n` });
+  expect(services).toMatchObject({
+    web: { environment: mail },
+    app: { environment: mail },
+    mail: { mailFrom: ["web"] },
+  });
+});
+
 test("a later route or port keeps what an earlier file publishes on the same server", async () => {
   const search = (settings: string) => `name: app\nservices: {s: {type: "elasticsearch:8"${settings}}}\n`;
   const published = (port: number, protocol: string) => ({

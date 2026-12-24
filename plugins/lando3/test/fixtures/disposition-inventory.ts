@@ -632,7 +632,14 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
       pattern: ["services", "*", key],
       disposition: "target",
       owner: "lower-type-options",
-      golden: [output(service(`type: ${type}, ${key}: ${value}`), outputPath, expected)],
+      golden: [
+        output(
+          // mailFrom keeps only the PHP services of the app.
+          `${service(`type: ${type}, ${key}: ${value}`)}${key === "mailFrom" ? "  appserver: {type: 'php:8.3'}\n" : ""}`,
+          outputPath,
+          expected,
+        ),
+      ],
     }),
   ),
   {

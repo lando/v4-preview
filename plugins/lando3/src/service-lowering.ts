@@ -616,9 +616,28 @@ export const lowerServiceViews = (
     const listenerPort: Lando3World["listenerPort"] = (type) =>
       serviceFacts[type]?.listener?.port ?? serviceFacts[type]?.httpPort;
     const recipeBelow = spelledRecipe(establishedBelow?.recipeId, established.get("database") ?? {});
+    /**
+     * A mail server with every service it tells. Lando 3 told appserver by default. A converted file lists only
+     * the PHP services, and the others have the address.
+     */
+    const withSenders = ([name, service]: readonly [string, V4Wire], own?: V4Wire): [string, V4Wire] => {
+      const mailFrom = own?.mailFrom ?? service.mailFrom;
+      if (typeId(service.type) !== "mailpit" || own?.mailFrom === false) return [name, service];
+      const listed = asList(mailFrom ?? ["appserver"]).map((sender) => {
+        const written = String(sender);
+        return renames.get(written) ?? written;
+      });
+      const told =
+        own?.mailFrom === undefined
+          ? [...established].flatMap(([sender, { environment }]) =>
+              mapping(environment).MAIL_HOST === name ? [sender] : [],
+            )
+          : [];
+      return [name, { ...service, mailFrom: [...new Set([...listed, ...told])] }];
+    };
     const worldBelow: Lando3World = {
       recipe: recipeBelow,
-      services: established,
+      services: new Map([...established].map((entry) => withSenders(entry))),
       // Only what conversion wrote shows that something ran here.
       runsCommands: (service) => mapping(established.get(service)?.environment).PATH !== undefined,
       setsPortforward: () => false,
@@ -655,10 +674,9 @@ export const lowerServiceViews = (
     const world: Lando3World = {
       recipe: typeof recipeName === "string" ? recipeName : recipeBelow,
       services: new Map(
-        [...new Set([...converted.keys(), ...services.keys()])].map((name) => [
-          name,
-          mergeService(below(name), services.get(name) ?? {}),
-        ]),
+        [...new Set([...converted.keys(), ...services.keys()])].map((name) =>
+          withSenders([name, mergeService(below(name), services.get(name) ?? {})], services.get(name)),
+        ),
       ),
       runsCommands: (service) =>
         runsIn.includes(service) ||
@@ -698,6 +716,28 @@ export const lowerServiceViews = (
         },
       });
       if (withDefaults !== patch) services.set(name, withDefaults);
+    }
+    // Lando 4 only tells PHP services. The others got the address from the step above.
+    for (const [name, { type, mailFrom }] of world.services) {
+      const patch = services.get(name) ?? {};
+      const held = patch.mailFrom ?? below(name).mailFrom;
+      if (typeId(type) !== "mailpit" || held === undefined || patch.mailFrom === false) continue;
+      const php = asList(mailFrom).filter(
+        (sender) => typeId(world.services.get(String(sender))?.type) === "php",
+      );
+      const told = php.length === 0 ? false : php;
+      if (patch.mailFrom === undefined)
+        for (const [sender, { type: before }] of established) {
+          const isNewPhp = typeId(before) !== "php" && typeId(world.services.get(sender)?.type) === "php";
+          if (isNewPhp && !php.includes(sender))
+            report(
+              "needs-review",
+              ["services", legacyOf(sender), "type"],
+              `${sender} runs PHP now, and ${name} is not set up to catch its mail.`,
+              `If it should be, add ${sender} to services.${name}.mailFrom.`,
+            );
+        }
+      if (JSON.stringify(told) !== JSON.stringify(held)) services.set(name, { ...patch, mailFrom: told });
     }
     // Both read the ports that joining the files' settings left on a service.
     declareHttpListeners(routing, services, report, { external, serviceFacts });
