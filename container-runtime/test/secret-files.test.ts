@@ -50,6 +50,7 @@ interface FixtureOptions {
   readonly createConflict?: boolean;
   readonly createResponse?: { readonly status: number; readonly body: string };
   readonly imageVolume?: string;
+  readonly imageVolumeType?: string;
   readonly dialect?: LifecycleDialect;
   readonly reconcile?: boolean;
   readonly resolve?: ApplyOptions["resolveSecretFiles"];
@@ -109,7 +110,10 @@ const fixture = (options: FixtureOptions = {}) => {
           return response;
         const body = JSON.parse(response.body);
         return response.status === 200
-          ? json(200, { ...body, Mounts: [{ Type: "volume", Destination: options.imageVolume }] })
+          ? json(200, {
+              ...body,
+              Mounts: [{ Type: options.imageVolumeType ?? "volume", Destination: options.imageVolume }],
+            })
           : response;
       }),
     );
@@ -259,6 +263,8 @@ describe("delivering secret files", () => {
   test.each([
     ["/run", "above"],
     ["/run/secrets/token/data", "beneath"],
+    ["/var/run/secrets", "above by its other name"],
+    ["/var/run/secrets/token", "at by its other name"],
   ])("an image volume at %s, %s the file, is refused by name", async (imageVolume) => {
     const f = fixture({ imageVolume });
 
@@ -268,6 +274,26 @@ describe("delivering secret files", () => {
     expect(error.message).toContain(TOKEN.target);
     expect(f.secretUploads()).toEqual([]);
     expect(f.starts).toEqual([]);
+  });
+
+  test("an image volume covers a file whose target is spelled beneath /var/run", async () => {
+    const f = fixture({
+      imageVolume: "/run/secrets",
+      secretFiles: [secretFile("/var/run/secrets/token")],
+    });
+
+    const error = await Effect.runPromise(Effect.flip(f.apply()));
+
+    expect(error.message).toContain("/var/run/secrets/token");
+    expect(f.starts).toEqual([]);
+  });
+
+  test("the tmpfs an engine puts at /run/secrets keeps no secret and is accepted", async () => {
+    const f = fixture({ imageVolume: "/run/secrets", imageVolumeType: "tmpfs" });
+
+    await Effect.runPromise(f.apply());
+
+    expect(f.starts).toHaveLength(1);
   });
 
   test.each([400, 403, 500])(
@@ -455,6 +481,7 @@ describe("reading secret files back", () => {
     "dev.lando.service": name,
     "dev.lando.secret-files": JSON.stringify([TOKEN.target]),
   };
+  const text = (content: Redacted.Redacted<Uint8Array>) => new TextDecoder().decode(Redacted.value(content));
   const engineHolding = (options: {
     readonly startedAt?: () => string;
     readonly file?: () => Stream.Stream<Uint8Array, ProviderError>;
@@ -505,7 +532,6 @@ describe("reading secret files back", () => {
       return file.archive;
     });
   };
-  const text = (content: Redacted.Redacted<Uint8Array>) => new TextDecoder().decode(Redacted.value(content));
 
   test("returns what the container holds, once per start", async () => {
     let started = "one";
@@ -523,6 +549,25 @@ describe("reading secret files back", () => {
 
     started = "two";
     expect(await Effect.runPromise(read())).toEqual([{ ...first, content: "second" }]);
+  });
+
+  test("one container read by id gives up what its label names, unless another app owns it", async () => {
+    let started = "one";
+    let archive = await archived("first");
+    const { requests, readById } = engineHolding({
+      startedAt: () => started,
+      file: () => Stream.make(archive),
+    });
+    const first = { service: name, target: TOKEN.target, content: "first" };
+
+    expect(await Effect.runPromise(readById())).toEqual([first]);
+    expect(await Effect.runPromise(readById())).toEqual([first]);
+    expect(requests.filter((path) => path.includes("/archive"))).toHaveLength(1);
+
+    started = "two";
+    archive = await archived("second");
+    expect(await Effect.runPromise(readById())).toEqual([{ ...first, content: "second" }]);
+    expect(await Effect.runPromise(readById(AppId.make("another-app")))).toEqual([]);
   });
 
   test("reads only paths Lando wrote, and nothing when none are asked for", async () => {
@@ -559,22 +604,3 @@ describe("reading secret files back", () => {
     expect(JSON.stringify(error)).not.toContain(canary);
   });
 });
-  test("one container read by id gives up what its label names, unless another app owns it", async () => {
-    let started = "one";
-    let archive = await archived("first");
-    const { requests, readById } = engineHolding({
-      startedAt: () => started,
-      file: () => Stream.make(archive),
-    });
-    const first = { service: name, target: TOKEN.target, content: "first" };
-
-    expect(await Effect.runPromise(readById())).toEqual([first]);
-    expect(await Effect.runPromise(readById())).toEqual([first]);
-    expect(requests.filter((path) => path.includes("/archive"))).toHaveLength(1);
-
-    started = "two";
-    archive = await archived("second");
-    expect(await Effect.runPromise(readById())).toEqual([{ ...first, content: "second" }]);
-    expect(await Effect.runPromise(readById(AppId.make("another-app")))).toEqual([]);
-  });
-

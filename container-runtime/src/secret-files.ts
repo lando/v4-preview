@@ -1,8 +1,9 @@
 import { mapFailures } from "@lando/sdk/command-result";
-import { type ServicePlan, mountTargetCovers } from "@lando/sdk/schema";
+import type { ServicePlan } from "@lando/sdk/schema";
 import type { ResolvedSecretFile } from "@lando/sdk/services";
 import { Clock, Effect, Option, Redacted, Schema } from "effect";
 import { type EngineHttpApi, isSuccessStatus } from "./engine-api.ts";
+import { targetCovers } from "./secret-file-targets.ts";
 import { encodeUstarHeader, endOfArchive, padToBlock } from "./tar.ts";
 
 const InspectedMounts = Schema.fromJsonString(
@@ -66,7 +67,7 @@ export const writeSecretFiles = Effect.fnUntraced(function* <E>(options: {
   for (const { Type, Destination } of decoded.value.Mounts ?? []) {
     if (Destination === undefined || Type === "tmpfs") continue;
     const covered = files.find(
-      ({ target }) => mountTargetCovers(Destination, target) || mountTargetCovers(target, Destination),
+      ({ target }) => targetCovers(Destination, target) || targetCovers(target, Destination),
     );
     if (covered !== undefined)
       return yield* Effect.fail(
