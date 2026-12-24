@@ -471,7 +471,7 @@
       "quiesceForFileSync?:(target:AppSelector) => Effect.Effect<FileSyncQuiesceResult,ProviderError>",
       "quiesceRetainedFileSync?:(plan:AppPlanBase) => Effect.Effect<RetainedFileSyncQuiescence,ProviderError>",
       "readAppEnvironment:(target:AppSelector&Pick<LogTarget,\"containerId\">&{ readonly knownLiterals?:ReadonlySet<string> },names:Readonly<Record<string,ReadonlyArray<string>>>) => Effect.Effect<ReadonlyArray<AppEnvironmentValue>,ProviderError>",
-      "readSecretFiles?:(target:AppSelector,targets:Readonly<Record<string,ReadonlyArray<PortablePath>>>) => Effect.Effect<ReadonlyArray<SecretFileContent>,ProviderError>",
+      "readSecretFiles?:(target:AppSelector&Pick<LogTarget,\"containerId\">,targets:Readonly<Record<string,ReadonlyArray<PortablePath>>>) => Effect.Effect<ReadonlyArray<SecretFileContent>,ProviderError>",
       "reconcileAppNetworks?:(target:ServiceSelector,apps:ReadonlyArray<AppPlanBase>,aliases:ReadonlyArray<string>) => Effect.Effect<AppNetworkReconcile,ProviderError>",
       "removeArtifact:(request:ArtifactRemovalRequest) => Effect.Effect<ArtifactRemoval,ProviderError>",
       "removeDataRootResource?:(resource:DataRootResource,stillOrphaned:Effect.Effect<boolean>) => Effect.Effect<DataRootResourceRemoval,ProviderError>",
