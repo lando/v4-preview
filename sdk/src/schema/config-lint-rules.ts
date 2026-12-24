@@ -219,10 +219,17 @@ export const CONFIG_LINT_RULES = {
   },
   "landofile.route": {
     stages: ["resolve", "planning"],
-    severities: ["error"],
+    severities: ["error", "warning"],
     summary:
-      "Route syntax, final generated hostnames, authored HTTP endpoint selection, app and host router provider alignment, and HTTPS routes with a wildcard below the leftmost label or over a single-label domain, which no certificate can cover.",
+      "Route syntax, final generated hostnames, authored HTTP endpoint selection, app and host router provider alignment, and HTTPS routes with a wildcard below the leftmost label or over a single-label domain, which no certificate can cover. A warning flags two wildcard routes that match the same host with no rule to pick one.",
     examplePaths: ["services.web.routes[1]", "services.web.routes[0].hostname", "proxy.web[0]"],
+    reasons: [
+      {
+        id: "wildcard-tie",
+        summary:
+          "Two wildcard routes with the same scheme and path prefix match some of the same hosts but send them to different backends or through different filters, so which one answers is undefined. `related` names the other route. Change a hostname so they stop overlapping, or give one route a longer path prefix.",
+      },
+    ],
   },
   "landofile.network": {
     stages: ["resolve", "planning"],
@@ -361,9 +368,32 @@ export const CONFIG_LINT_RULES = {
     stages: ["resolve", "planning"],
     severities: ["error", "warning"],
     summary:
-      "Each key under `events:` is a lifecycle event or the `pre-` or `post-` bracket of a tooling task. An `ephemeral: true` step cannot target `:host` or run in `post-destroy`. A lint-only warning flags a container step in an event that runs while its service is down.",
-    examplePaths: ["events.pre-buidl", "events.pre-start[0]"],
+      "Each key under `events:` is a lifecycle event or the `pre-` or `post-` bracket of a tooling task. An `ephemeral: true` step cannot target `:host` or run in `post-destroy`. A lint-only warning flags a container step in an event that runs while its service is down. Lint-only target checks report a step whose service, task, or command does not exist or would be refused; planning does not fail on them.",
+    examplePaths: ["events.pre-buidl", "events.pre-start[0]", "events.post-start[0].service"],
     reasons: [
+      {
+        id: "unknown-service",
+        summary:
+          "A step's `service` names no service in the app. This is a warning when final planning did not run, because services that plugins add could not be checked.",
+      },
+      {
+        id: "unknown-task",
+        summary: "A step's `task` names no tooling task and no `.bun.sh` script in the app.",
+      },
+      {
+        id: "unknown-command",
+        summary:
+          "A step's `command` is not the full id of a built-in command, plugin command, tooling task, or script. Aliases such as `start` are not accepted; write `app:start`.",
+      },
+      {
+        id: "disabled-task",
+        summary: "A step runs a task or script that is disabled, which Lando refuses.",
+      },
+      {
+        id: "needs-yes",
+        summary:
+          "A step runs a `destructive: true` task without `flags: { yes: true }`, so Lando refuses it.",
+      },
       {
         id: "container-step-unavailable",
         summary:
@@ -378,6 +408,11 @@ export const CONFIG_LINT_RULES = {
       "No enabled tooling task takes `run`, `scratch`, a `scratch:*` name, `init`, or `create`, which belong to built-in commands, or a name whose `pre-` or `post-` events Lando reserves, such as `start` or `pull`; no `commandAliases` entry remaps or disables one of those built-in names or a fixed alias such as `start`, which always runs `app:start`. A task that does not answer to one of its spellings is a warning naming what runs instead and the spelling that still reaches the task. Lint-only declaration checks require valid flag aliases, defaults, positional ordering, wrappers, service selectors, and environments without reserved runtime keys. Lint-only invocation checks require declared flags/args references, safe raw argument placement, and var definitions and task placement independent of shell-computed vars.",
     examplePaths: ["tooling.run", "tooling.info"],
     reasons: [
+      {
+        id: "unknown-service",
+        summary:
+          "A task's `service`, a `cmds` entry's `service`, a computed var's `service`, or an inherited `toolingDefaults.service` names no service in the app, or a command reads a public URL value of a service that does not exist. For a `service` value this is a warning when final planning did not run, because services that plugins add could not be checked.",
+      },
       {
         id: "built-in-command-id",
         summary:

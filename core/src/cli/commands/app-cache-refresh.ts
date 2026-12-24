@@ -17,7 +17,9 @@ import {
   toolingSourceResolverForPlan,
 } from "@lando/engine/planner/effective-tooling";
 import { projectFileSnapshotFor } from "@lando/engine/planner/project-file-snapshot";
+import { eventTargetWarnings } from "@lando/engine/planner/target-issues";
 import { toolingNameShadowWarnings } from "@lando/engine/planner/tooling-name-shadows";
+import { wildcardRouteTieWarnings } from "@lando/engine/planner/wildcard-route-ties";
 import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
 import { registerPlanRedaction } from "@lando/engine/services/plan-redaction";
 import { type BunShellScriptDiscoveryError, inspectBunShellScripts } from "@lando/landofile/bun-sh-discovery";
@@ -204,10 +206,13 @@ export const refreshAppCache = Effect.fn("AppCacheRefresh.refresh")(function* (
   const aliasPolicy = yield* effectiveCommandAliasPolicy(landofile.document.commandAliases);
   yield* publishCommandWarnings(toolingNameShadowWarnings(plan, aliasPolicy, manifests));
 
+  yield* publishCommandWarnings(wildcardRouteTieWarnings(plan));
+
   const cwd = options.cwd ?? (yield* discoveryCwd());
   const inspection = yield* inspectBunShellScripts({ appRoot: plan.root });
   const io = inspection.problems.find((problem) => problem.io);
   if (io !== undefined) return yield* Effect.fail(io.error);
+  yield* publishCommandWarnings(eventTargetWarnings(plan, { landofile, manifests, scripts: inspection }));
   const redaction = yield* Effect.serviceOption(RedactionService);
   const planValues = yield* registerPlanRedaction(plan);
   const redactor = Option.isSome(redaction)

@@ -82,7 +82,10 @@ export const HostEventCmdStep = Schema.Struct({
 export type HostEventCmdStep = typeof HostEventCmdStep.Type;
 
 export const HostEventCommandStep = Schema.Struct({
-  command: Schema.String.annotate({ description: "Canonical Lando command id or alias." }),
+  command: Schema.String.annotate({
+    description:
+      "Full id of the Lando command to run, such as app:info. Aliases such as info are not accepted.",
+  }),
   cmd: forbidden("Rejected. Use cmd: only on a cmd step."),
   task: forbidden("Rejected. Host events do not run named tooling tasks."),
   defer: forbidden("Rejected. Host events do not support deferred steps."),

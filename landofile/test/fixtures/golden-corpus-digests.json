@@ -391,6 +391,10 @@
       }
     },
     {
+      "fixture": "docs/guides/config-lint/fixtures/config-lint-unknown-targets",
+      "digest": "2cda7f85105bce6643b8dd1f5dbee263065bf149072a1586ac45dee7dd83cf86"
+    },
+    {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-unreachable-tooling",
       "digest": "0c554860ab4b1cb7ff0c499c8c686fc3f81773f4e8c01394bca3ae55812660e1"
     },
@@ -1894,6 +1898,10 @@
     {
       "fixture": "docs/guides/route-shorthand/fixtures/route-shorthand-layered",
       "digest": "1f30ad6e0f6b17e4062d9ce062a5b188ff73d3340c4b084d3c4f0baf055916a1"
+    },
+    {
+      "fixture": "docs/guides/route-shorthand/fixtures/wildcard-tie",
+      "digest": "fd27311337096447e952ec5bdde3648d0ffa6cb739f68bafc426a84f1abfd3df"
     },
     {
       "fixture": "docs/guides/router-and-scanner/fixtures/check-script",

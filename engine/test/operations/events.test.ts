@@ -153,9 +153,9 @@ test("an event service template names the authored field and source of an unknow
   if (result._tag !== "Failure" || result.failure._tag !== "LandofileEventStepFailedError") return;
   expect({ ...result.failure }).toMatchObject({
     outputTail: expect.stringContaining("svc-nosuch"),
-    remediation: expect.stringContaining("events.post-start.0.service"),
+    remediation: expect.stringContaining("events.post-start[0].service"),
   });
-  expect(result.failure.outputTail).toContain("events.post-start.0.service");
+  expect(result.failure.outputTail).toContain("events.post-start[0].service");
   expect(result.failure.outputTail).toContain("event.target");
 });
 
@@ -1709,6 +1709,15 @@ describe("scoped start events", () => {
     expect(result.invocations).toHaveLength(1);
   });
 
+  test("a scoped lifecycle command says the app has no such service instead of that it is stopped", async () => {
+    const plan = twoServicePlan({ "post-start": [{ cmd: "echo worker", service: "wrker" }] });
+    const result = await runPostStart(plan, { wrker: "exited" }, ["web"]);
+    expect(result.notices).toContain(
+      'Skipped events.post-start[0]: this app has no service wrker. Did you mean "worker"? Change events.post-start[0].service to one of: web, worker.',
+    );
+    expect(result.invocations).toHaveLength(0);
+  });
+
   test("keeps the host-step location and status for a stopped host step outside the scope", async () => {
     const plan = twoServicePlan({}, { "post-start": [{ cmd: "echo worker", service: "worker" }] });
     const result = await runPostStart(plan, { worker: "exited" }, ["web"]);
@@ -1814,6 +1823,52 @@ describe("events that run while a service may be down", () => {
       expect(invocations.map((invocation) => invocation.service)).toEqual(["web"]);
     },
   );
+
+  const unselectable = Layer.succeed(
+    RuntimeProviderRegistry,
+    makeTestRuntimeProviderRegistry({
+      list: Effect.succeed([ProviderId.make("test")]),
+      select: () => Effect.die("a service the app does not have needs no provider"),
+    }),
+  );
+
+  test.each(["pre-stop", "pre-restart", "pre-rebuild", "pre-destroy"] as const)(
+    "%s skips a step whose service the app does not have, says so, and never suggests starting it",
+    async (event) => {
+      const plan = appWith({ [event]: [{ cmd: "backup", service: "wrker" }] });
+      const invocations: ToolingInvocation[] = [];
+      const warnings = await Effect.runPromise(
+        Effect.gen(function* () {
+          const events = yield* EventService;
+          yield* runAppEvent(plan, event);
+          return yield* events.query("message.warn");
+        }).pipe(Effect.provide(Layer.mergeAll(eventRuntime(invocations), unselectable))),
+      );
+      expect(warnings).toMatchObject([
+        {
+          code: "LANDO_EVENT_STEP_SKIPPED",
+          body: `Skipped events.${event}[0]: this app has no service wrker.`,
+          remediation: `Did you mean "worker"? Change events.${event}[0].service to one of: web, worker.`,
+          context: { event, index: "0", service: "wrker", status: "unknown-service" },
+        },
+      ]);
+      expect(invocations).toEqual([]);
+    },
+  );
+
+  test("pre-stop never calls the text of a templated service a missing service", async () => {
+    const plan = await compileAuthoredEventPlan(appWith({}), {
+      "pre-stop": [{ cmd: "backup", service: "{{ event.target }}" }],
+    });
+    const warnings = await Effect.runPromise(
+      Effect.gen(function* () {
+        const events = yield* EventService;
+        yield* runAppEvent(plan, "pre-stop", { target: "worker" });
+        return yield* events.query("message.warn");
+      }).pipe(Effect.provide(Layer.mergeAll(eventRuntime([]), registry(plan, {})))),
+    );
+    expect(warnings.map(({ body }) => body).join("\n")).not.toContain("this app has no service");
+  });
 
   test("pre-stop runs a container step whose service is running", async () => {
     const plan = appWith({ "pre-stop": [{ cmd: "backup", service: "worker" }] });

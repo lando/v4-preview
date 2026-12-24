@@ -47,8 +47,13 @@ export const routeExecutionKey = (route: RoutePlan): string =>
     (route.filters ?? []).map(filterSemantics),
   ]);
 
-const schemes = (scheme: RoutePlan["scheme"]): readonly ("http" | "https")[] =>
-  scheme === "both" ? ["http", "https"] : [scheme];
+/**
+ * The schemes one route publishes, HTTPS when it names none. `both` is an authoring shortcut for two
+ * independent plans; the planner never recombines them, because each half may select a different
+ * listener (plain or the generated TLS listener).
+ */
+export const routeSchemes = (scheme: RoutePlan["scheme"] | undefined): readonly ("http" | "https")[] =>
+  scheme === "both" ? ["http", "https"] : [scheme ?? "https"];
 
 /** One accumulator per plan; indexes remain stable for ServicePlan route references. */
 export const makeRouteAccumulator = () => {
@@ -66,7 +71,7 @@ export const makeRouteAccumulator = () => {
       const execution = routeExecutionKey(route);
       const refs: { readonly index: number }[] = [];
       const uncovered: ("http" | "https")[] = [];
-      for (const scheme of schemes(route.scheme)) {
+      for (const scheme of routeSchemes(route.scheme)) {
         // The router owns one listener per scheme. :port selects a backend, not a listener.
         const key = routeMatchKey({ ...route, scheme });
         const existing = matches.get(key);

@@ -15,7 +15,12 @@ import type {
   LandofileEventName,
   LandofileEventsOutcome,
 } from "@lando/sdk/schema";
-import { LANDO_HOST_EVENT_ENV, ServiceName, isDownRunStatus } from "@lando/sdk/schema";
+import {
+  LANDO_HOST_EVENT_ENV,
+  ServiceName,
+  formatValidationIssuePath,
+  isDownRunStatus,
+} from "@lando/sdk/schema";
 // allow: SIZE_OK - the lifecycle bracket owns admission, execution, and failure compensation as one scoped coordinator.
 import {
   BuildOrchestrator,
@@ -30,6 +35,7 @@ import {
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Option } from "effect";
 import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
+import { isDynamic } from "../planner/host-shell-issues.ts";
 import { invocationAuthorityForPlan, sitesUnder } from "../planner/invocation-authority.ts";
 import { missingEventApproval, requireProjectEvent } from "../project-approval/events.ts";
 import { admitRecordedApp, planAppKind } from "../providers/app-placement.ts";
@@ -41,6 +47,7 @@ import {
   isEventBoundaryError,
   isEventRuntimeError,
 } from "../tooling/event-errors.ts";
+import { serviceNames, unknownServiceText } from "../tooling/service-target.ts";
 import { EventStepCompileError, compileEventStepProgram } from "../tooling/step-compiler.ts";
 import type { ToolingCommandStepLeaf } from "../tooling/step-program.ts";
 import { runToolingStepProgram } from "../tooling/step-runner.ts";
@@ -121,13 +128,27 @@ const inspectHostContainer = Effect.fnUntraced(function* (
   );
 });
 
-/** A project step Lando skips because it runs before teardown and its service is already down. */
-export interface UnavailableTeardownStep {
+/** A project step Lando skips because it runs before teardown and has no running service to run in. */
+export type UnavailableTeardownStep = {
   readonly event: LandofileEventName;
   readonly index: number;
   readonly service: string;
-  readonly status: string;
-}
+} & (
+  | { readonly cause: "down"; readonly status: string }
+  /** The app has no such service, so starting the app would not help. */
+  | { readonly cause: "unknown-service"; readonly remediation: string }
+);
+
+/** The literal service an authored step names that the app does not have, with how to fix it. */
+const unknownStepService = (plan: AppPlan, event: LandofileEventName, entry: EventStepPlan) => {
+  const { step, sourceIndex } = entry;
+  if (typeof step === "string" || !("service" in step) || step.service === undefined) return undefined;
+  const names = serviceNames(plan.services);
+  const path = ["events", event, sourceIndex, "service"];
+  if (names.includes(step.service) || isDynamic(invocationAuthorityForPlan(plan)?.sites ?? [], path))
+    return undefined;
+  return unknownServiceText({ name: step.service, path: formatValidationIssuePath(path) }, names).remediation;
+};
 
 const resolveCompiledSteps = Effect.fnUntraced(function* (
   plan: AppPlan,
@@ -168,6 +189,18 @@ const resolveCompiledSteps = Effect.fnUntraced(function* (
       resolved.push(entry);
       continue;
     }
+    // A name the app doesn't have needs no provider to judge, and no start brings it up.
+    const unknown = entry.source === "host" ? undefined : unknownStepService(plan, event, entry);
+    if (unknown !== undefined && teardownGuard) {
+      unavailable.push({
+        event,
+        index: entry.sourceIndex,
+        service,
+        cause: "unknown-service",
+        remediation: unknown,
+      });
+      continue;
+    }
     const status = yield* Effect.gen(function* () {
       const selected = yield* provider;
       return selected === undefined ? undefined : yield* inspectHostContainer(plan, service, selected);
@@ -180,12 +213,14 @@ const resolveCompiledSteps = Effect.fnUntraced(function* (
     if (status !== undefined && isDownRunStatus(status)) {
       if (scopedGuard && entry.source !== "host") {
         yield* publishInfo(
-          `Skipped events.${event}[${entry.sourceIndex}]: service ${service} is not running.`,
+          unknown === undefined
+            ? `Skipped events.${event}[${entry.sourceIndex}]: service ${service} is not running.`
+            : `Skipped events.${event}[${entry.sourceIndex}]: this app has no service ${service}. ${unknown}`,
         );
         continue;
       }
       if (teardownGuard) {
-        unavailable.push({ event, index: entry.sourceIndex, service, status });
+        unavailable.push({ event, index: entry.sourceIndex, service, cause: "down", status });
         continue;
       }
       const reason =
@@ -225,12 +260,23 @@ export const unavailableTeardownSteps = Effect.fn("AppOperation.unavailableTeard
 
 const publishUnavailableTeardownSteps = (plan: AppPlan, steps: ReadonlyArray<UnavailableTeardownStep>) =>
   publishCommandWarnings(
-    steps.map(({ event, index, service, status }) => ({
-      code: "LANDO_EVENT_STEP_SKIPPED" as const,
-      message: `Skipped events.${event}[${index}]: service ${service} is not running${status === "absent" ? "" : ` (${status})`}.`,
-      remediation: `Run \`lando start -s ${service}\` first when this step must run, or set service: ":host" on it.`,
-      context: { app: String(plan.id), event, index: String(index), service, status },
-    })),
+    steps.map((step) => {
+      const { event, index, service } = step;
+      const context = { app: String(plan.id), event, index: String(index), service };
+      return step.cause === "unknown-service"
+        ? {
+            code: "LANDO_EVENT_STEP_SKIPPED" as const,
+            message: `Skipped events.${event}[${index}]: this app has no service ${service}.`,
+            remediation: step.remediation,
+            context: { ...context, status: step.cause },
+          }
+        : {
+            code: "LANDO_EVENT_STEP_SKIPPED" as const,
+            message: `Skipped events.${event}[${index}]: service ${service} is not running${step.status === "absent" ? "" : ` (${step.status})`}.`,
+            remediation: `Run \`lando start -s ${service}\` first when this step must run, or set service: ":host" on it.`,
+            context: { ...context, status: step.status },
+          };
+    }),
   );
 
 /**

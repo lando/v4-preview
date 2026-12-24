@@ -1,8 +1,7 @@
-import { dirname } from "node:path";
 import {
+  type BunShellScriptInspection,
   brokenScriptClaims,
   bunShellFrontMatterCoordinates,
-  inspectBunShellScripts,
 } from "@lando/landofile/bun-sh-discovery";
 import { projectHostScript } from "@lando/landofile/project-host-inventory";
 import type { ConfigLintViolation, LoadScopedLandofile } from "@lando/sdk/schema";
@@ -16,10 +15,9 @@ import { bunShellScriptIssue } from "../services/bun-shell-dialect.ts";
 import * as BunFileSystem from "../services/file-system.ts";
 
 export const lintBunShellScripts = Effect.fn("AppOperation.configLintScripts")(function* (
-  landofilePath: string,
+  inspection: BunShellScriptInspection,
   landofile: LoadScopedLandofile | undefined,
 ) {
-  const inspection = yield* inspectBunShellScripts({ appRoot: dirname(landofilePath) });
   const fileSystem = yield* Effect.serviceOption(FileSystem);
   const findings: ConfigLintViolation[] = inspection.problems.map(
     ({ file, path, reason, message, suggestion, line, column, duplicateKey }) => ({

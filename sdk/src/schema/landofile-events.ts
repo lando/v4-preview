@@ -107,7 +107,8 @@ export const EventCommandStep = Schema.Struct({
   cmd: Forbidden,
   task: Forbidden,
   command: executionSiteKey(Schema.String, "event-lando-command").annotateKey({
-    description: "Canonical Lando command id or alias to run for this step.",
+    description:
+      "Full id of the Lando command to run for this step, such as app:info. Aliases such as info are not accepted.",
   }),
   defer: Forbidden,
   for: Forbidden,

@@ -3,6 +3,7 @@ import { relative, resolve } from "node:path";
 import { firstGuideFixture } from "../../core/src/docs/guide-compiler/fixtures.ts";
 import { walkAllNodes } from "./editorial-lint.ts";
 import type { GuideFixtureInventoryEntry } from "./fixture-lint.ts";
+import { expectInvalidMarker } from "./fixture-marker.ts";
 import { type GuideLintDiagnostic, diagnostic } from "./lint-diagnostic.ts";
 import type { MdxNode } from "./mdx.ts";
 
@@ -106,7 +107,10 @@ export const lintFixtureSnippets = async (
       );
       continue;
     }
-    const fileBody = (await readFile(resolve(canonicalRoot, path), "utf8")).replace(/\r?\n$/, "");
+    const content = await readFile(resolve(canonicalRoot, path), "utf8");
+    // The marker speaks to lint, not to the reader, so the page does not repeat it.
+    const shown = expectInvalidMarker(content) === undefined ? content : content.replace(/^[^\n]*\n/, "");
+    const fileBody = shown.replace(/\r?\n$/, "");
     if (snippet.body === fileBody) continue;
     const fenceLines = snippet.body.split("\n");
     const fileLines = fileBody.split("\n");

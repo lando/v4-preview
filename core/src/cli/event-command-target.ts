@@ -1,6 +1,16 @@
+import {
+  type EventCommandClaims,
+  canonicalCommandIdPattern,
+  closestEventCommands,
+  eventCommandOwner,
+} from "@lando/engine/commands/event-command-owner";
+import { commandDescriptorAliases } from "@lando/engine/commands/plugin-command-claims";
 import { runEventToolingCommand } from "@lando/engine/operations/event-tooling-command";
 import { effectiveToolingForPlan } from "@lando/engine/planner/effective-tooling";
-import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
+import {
+  type GraphCommandCandidate,
+  PluginContributionGraph,
+} from "@lando/engine/plugins/contribution-graph";
 import { inlineScratchInvocation } from "@lando/engine/services/event-command-executor";
 import { takeNamedConsent } from "@lando/landofile/tooling-input";
 import { type NormalizedToolingTask, normalizeToolingTask } from "@lando/landofile/tooling-normalize";
@@ -22,16 +32,13 @@ import {
   type CommandContribution,
   CommandStreamingMode,
   type ToolingTaskShape,
-  closestKeys,
 } from "@lando/sdk/schema";
 import { Context, Effect, Option, Schema } from "effect";
 import type { BuiltInCommandEntry } from "./built-in-command-registry";
 import type { DestructivePolicy } from "./destructive-policy";
-import { eventCommandOwner } from "./event-command-owner";
 import { resolveEventScriptTarget } from "./event-script-target";
 import { resolvePluginCommandPolicy } from "./plugin-command-policy";
-import type { LandoCommandSpec } from "./spec/command-spec";
-import { commandTypoBudget } from "./unknown-command-error";
+import { type LandoCommandSpec, resolveTopLevelAliases } from "./spec/command-spec";
 
 const loaderCache = new WeakMap<ExecutableCommandLoader, Promise<ExecutableCommandSpec>>();
 const commandDeclaration = Schema.Struct({
@@ -53,7 +60,6 @@ const commandMetadata = Schema.Struct({
 const executableSpecRemediation =
   'Return a spec with a nonempty summary, a run function, valid flags/args, and id, namespace, bootstrap, and resultSchema matching the manifest declaration. Set streamingMode only to "live". Declare any `yes` flag as a plain boolean; the CLI owns --yes/-y.';
 
-const canonicalCommandIdPattern = /^[a-z][a-z0-9-]*(:[a-z][a-z0-9-]*)+$/u;
 /** A loaded command as every surface sees it: the manifest's summary and policy, and its effective flags. */
 export type ResolvedPluginCommandSpec = ExecutableCommandSpec & {
   readonly summary: string;
@@ -271,23 +277,34 @@ export type EventCommandTarget =
   | PluginEventCommandTarget
   | ToolingEventCommandTarget;
 
-const lookupFailure = (input: {
-  readonly command: string;
+/** The commands an event step can name, as claims the ownership resolver reads. */
+export const eventCommandClaims = (input: {
   readonly builtIns: ReadonlyArray<BuiltInCommandEntry>;
-  readonly graph: Option.Option<{ readonly commands: ReadonlyArray<{ readonly id: string }> }>;
-  readonly tooling: Readonly<Record<string, ToolingTaskShape>> | undefined;
-}): ToolingCommandLookupError => {
-  const candidates = [
-    ...input.builtIns.map((entry) => entry.id),
-    ...(Option.isSome(input.graph) ? input.graph.value.commands.map((candidate) => candidate.id) : []),
-    ...Object.keys(input.tooling ?? {}).map((name) => `app:${name}`),
-  ].filter((id) => canonicalCommandIdPattern.test(id));
-  const budget = commandTypoBudget(input.command);
-  const close = budget === 0 ? [] : closestKeys(input.command, [...new Set(candidates)], budget);
+  readonly plugins: ReadonlyArray<GraphCommandCandidate>;
+  readonly taskNames: ReadonlyArray<string>;
+}): EventCommandClaims => ({
+  builtIns: {
+    ids: input.builtIns.map((entry) => entry.id),
+    aliases: input.builtIns.flatMap((entry) =>
+      resolveTopLevelAliases(entry.meta).map((alias) => [alias, entry.id] as const),
+    ),
+    topics: [],
+  },
+  taskNames: input.taskNames,
+  plugins: input.plugins.map((candidate) => ({
+    id: candidate.id,
+    pluginName: candidate.pluginName,
+    provenance: candidate.source,
+    aliases: commandDescriptorAliases(candidate.descriptor),
+  })),
+});
+
+const lookupFailure = (command: string, claims: EventCommandClaims): ToolingCommandLookupError => {
+  const close = closestEventCommands(command, claims);
   return new ToolingCommandLookupError({
-    message: `Unknown canonical command ${input.command}.`,
-    target: input.command,
-    targetKind: lookupTargetKind(input.command),
+    message: `Unknown canonical command ${command}.`,
+    target: command,
+    targetKind: lookupTargetKind(command),
     remediation:
       close.length === 0
         ? "Use a registered built-in, plugin, or tooling canonical id."
@@ -312,8 +329,14 @@ const lookupEventCommandTarget = (
 > => {
   const graph = Context.getOption(runtimeContext, PluginContributionGraph);
   const tooling = plan === undefined ? undefined : effectiveToolingForPlan(plan);
+  const pluginCommands = Option.isSome(graph) ? graph.value.commands : [];
+  const claims = eventCommandClaims({
+    builtIns,
+    plugins: pluginCommands,
+    taskNames: Object.keys(tooling ?? {}),
+  });
   if (!canonicalCommandIdPattern.test(command)) {
-    return Effect.fail(lookupFailure({ command, builtIns, graph, tooling }));
+    return Effect.fail(lookupFailure(command, claims));
   }
   if (command === "db:creds:apply") {
     return Effect.fail(
@@ -325,12 +348,7 @@ const lookupEventCommandTarget = (
       }),
     );
   }
-  const pluginCommands = Option.isSome(graph) ? graph.value.commands : [];
-  const owner = eventCommandOwner(command, {
-    builtIns,
-    taskNames: Object.keys(tooling ?? {}),
-    plugins: pluginCommands,
-  });
+  const owner = eventCommandOwner(command, claims);
   // Other command owners can discover a different app or a script in the copied workspace.
   if (retained && owner !== "tooling")
     return Effect.fail(
@@ -369,10 +387,7 @@ const lookupEventCommandTarget = (
   const unclaimed: Effect.Effect<
     EventCommandTarget,
     PluginDescriptorMismatchError | PluginLoadError | ToolingCommandLookupError
-  > =
-    plugin === undefined
-      ? Effect.fail(lookupFailure({ command, builtIns, graph, tooling }))
-      : loadPlugin(plugin);
+  > = plugin === undefined ? Effect.fail(lookupFailure(command, claims)) : loadPlugin(plugin);
   // A script is tooling too, so it outranks a plugin command with the same id.
   if (plan !== undefined && toolingName !== undefined)
     return resolveEventScriptTarget(toolingName, plan).pipe(
