@@ -171,7 +171,7 @@ test("the creation time is read once until the machine is recreated", async () =
       {},
     );
     expect(
-      await Effect.runPromise(Effect.all(Array(20).fill(createdAt), { concurrency: "unbounded" })),
+      await Effect.runPromise(Effect.replicateEffect(createdAt, 20, { concurrency: "unbounded" })),
     ).toEqual(Array(20).fill("first"));
     expect(reads).toBe(1);
     // When the machine is recreated in the middle of the command, the very next read sees it.

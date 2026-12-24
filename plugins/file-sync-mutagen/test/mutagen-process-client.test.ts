@@ -1087,12 +1087,15 @@ describe("Mutagen process client", () => {
     disconnect(mutagen, status);
     const before = mutagen.calls.length;
     // Destroy and start read the disposal phase before they change anything; stop drains.
-    for (const operation of [
-      mutagen.client.disposalPhase(spec.app),
-      mutagen.client.flush(name),
-      mutagen.client.drainApp(spec.app),
-    ]) {
-      const failure = await Effect.runPromise(Effect.flip(operation));
+    const refusals: ReadonlyArray<
+      Effect.Effect<{ readonly message: string; readonly remediation: string }, unknown>
+    > = [
+      Effect.flip(mutagen.client.disposalPhase(spec.app)),
+      Effect.flip(mutagen.client.flush(name)),
+      Effect.flip(mutagen.client.drainApp(spec.app)),
+    ];
+    for (const refusal of refusals) {
+      const failure = await Effect.runPromise(refusal);
       expect(failure.message).toContain(reason);
       expect(failure.message).toContain("only copy");
       expect(failure.remediation).toContain("volumes");
