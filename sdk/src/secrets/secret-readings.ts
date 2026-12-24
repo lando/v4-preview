@@ -8,10 +8,10 @@
  * letter of the escape before it, and a key right after the opener of a message.
  */
 import { replacePatternsBounded, replaceSpansBounded, retainWithinBytes } from "./bounded-redaction.ts";
-import { encodeInLiteral, jsonLiterals } from "./json-literals.ts";
+import { type JsonLiteral, encodeInLiteral, jsonLiterals } from "./json-literals.ts";
 import { type LineMergeObserver, observeLineMerge } from "./line-merges.ts";
 import type { OpenSecretConstruct } from "./secret-constructs.ts";
-import { SENTINEL } from "./secret-lexeme.ts";
+import { SENTINEL, isAssignmentStop } from "./secret-lexeme.ts";
 import {
   type SecretScan,
   TRIGGER,
@@ -26,6 +26,7 @@ import {
   renderSecretSpans,
   uncoveredSpans,
 } from "./secret-spans.ts";
+import { keepsReference } from "./secret-value-mask.ts";
 import { shellWordSpans } from "./shell-word-spans.ts";
 import { URL_USERINFO_REPLACEMENTS, redactUrlUserinfo, urlUserinfoSpans } from "./url-userinfo.ts";
 
@@ -42,35 +43,49 @@ const MID_LINE = "\0";
 const maySpellTrigger = (source: string): boolean =>
   PLAIN_TRIGGER.test(source) || ESCAPED_TRIGGER.test(source);
 
-/** The letter of an encoded control character directly before a name: `\\nauth=`. */
-const ESCAPE_LETTER = /(?<=\\)[bfnrt](?=[A-Za-z])/gu;
+/** An encoded blank, whose letter runs into the name after it: `\\nauth=`. */
+const ENCODED_BLANK = /\\+[nrt]/gu;
 /** A quote directly before `name: ` when the value opens with the other quote. */
 const MESSAGE_OPENER = /(["'])(?=[\w.-]+:[ \t]+(?!\1)["'])/gu;
 
 /**
- * Spans found once `pattern`'s single characters no longer count as part of what
- * follows them. The respelled text has the same length, so its spans fit `text`.
- * It says nothing new about a value that `scan` kept, such as a reference.
+ * Spans found once each `pattern` match reads as `unit`s instead. The respelled
+ * text has the same length, so its spans fit `text`. It says nothing new about a
+ * value that `scan` kept, such as a reference.
  */
-const respelledSpans = (text: string, scan: SecretScan, pattern: RegExp): readonly SecretSpan[] => {
-  const respelled = text.replace(pattern, MID_LINE);
+const respelledSpans = (
+  text: string,
+  scan: SecretScan,
+  pattern: RegExp,
+  unit: string,
+): readonly SecretSpan[] => {
+  const respelled = text.replace(pattern, (match) => unit.repeat(match.length));
   return respelled === text ? [] : uncoveredSpans(scan.kept, scanSecretText(respelled).spans);
 };
 
-/** The value of a quoted message's key, closed on its own line and not itself a key. */
-const isMessageValue = (text: string, span: SecretSpan): boolean =>
-  /^["'][^\r\n]*$/u.test(text.slice(span.start, span.end)) && !/[:=]/u.test(text.charAt(span.end));
+/** The value of a quoted message's key: closed on its own line, not itself a key, and no reference. */
+const isMessageValue = (text: string, span: SecretSpan): boolean => {
+  const value = text.slice(span.start, span.end);
+  return (
+    /^["'][^\r\n]*$/u.test(value) &&
+    !/[:=]/u.test(text.charAt(span.end)) &&
+    !keepsReference(value, Number.NaN, isAssignmentStop)
+  );
+};
 
 /** Everything the other readings of `text` mask. */
 const addedSpans = (text: string, scan: SecretScan, depth: number): readonly SecretSpan[] => {
   const escaped = text.includes("\\");
-  const spans: SecretSpan[] = [];
-  if (scan.triggered) {
-    spans.push(...shellWordSpans(text, scan.spans));
-    if (escaped) spans.push(...respelledSpans(text, scan, ESCAPE_LETTER));
-    spans.push(...respelledSpans(text, scan, MESSAGE_OPENER).filter((span) => isMessageValue(text, span)));
-  }
-  if (escaped && (scan.triggered || ESCAPED_TRIGGER.test(text))) spans.push(...literalSpans(text, depth));
+  const literals =
+    depth > 0 && escaped && (scan.triggered || ESCAPED_TRIGGER.test(text))
+      ? jsonLiterals(text, maySpellTrigger)
+      : [];
+  const spans = literals.flatMap((literal) => literalSpans(literal, depth));
+  if (!scan.triggered) return spans;
+  const messages = respelledSpans(text, scan, MESSAGE_OPENER, MID_LINE);
+  spans.push(...shellWordSpans(text, scan.spans), ...messages.filter((span) => isMessageValue(text, span)));
+  // Inside a literal the decoded text says where each value ends, so this is for text cut off from its quotes.
+  if (escaped) spans.push(...uncoveredSpans(literals, respelledSpans(text, scan, ENCODED_BLANK, " ")));
   return spans;
 };
 
@@ -92,17 +107,13 @@ const readDecoded = (decoded: string, depth: number): readonly SecretSpan[] => {
   });
 };
 
-/** The ranges of `text` that hold a secret once its JSON string literals are decoded. */
-const literalSpans = (text: string, depth: number): readonly SecretSpan[] => {
-  if (depth === 0) return [];
-  return jsonLiterals(text, maySpellTrigger).flatMap(({ decoded, sourceOffset }) =>
-    readDecoded(decoded, depth).map((span) => ({
-      start: sourceOffset(span.start),
-      end: sourceOffset(span.end),
-      replacement: encodeInLiteral(span.replacement),
-    })),
-  );
-};
+/** The ranges that hold a secret once `literal` is decoded, in the text around it. */
+const literalSpans = ({ decoded, sourceOffset }: JsonLiteral, depth: number): SecretSpan[] =>
+  readDecoded(decoded, depth).map((span) => ({
+    start: sourceOffset(span.start),
+    end: sourceOffset(span.end),
+    replacement: encodeInLiteral(span.replacement),
+  }));
 
 interface Pass {
   readonly staged: string;

@@ -22,6 +22,9 @@ const SIMPLE_ESCAPES: Readonly<Record<string, string>> = {
 };
 
 export interface JsonLiteral {
+  /** Where its encoded content starts and ends in the containing text. */
+  readonly start: number;
+  readonly end: number;
   readonly decoded: string;
   /** The offset in the containing text where the decoded unit at `index` is written. */
   readonly sourceOffset: (index: number) => number;
@@ -66,6 +69,8 @@ const decodeLiteral = (text: string, start: number, end: number): JsonLiteral | 
   }
   parts.push(text.slice(cursor, end));
   return {
+    start,
+    end,
     decoded: parts.join(""),
     sourceOffset: (index) => {
       let low = 0;
