@@ -126,9 +126,12 @@ const readWorktree = Effect.fnUntraced(
     const gitPath = metadataPath(content.slice("gitdir:".length).trim(), windowsHost);
     if (gitPath === null) return null;
 
+    // `physicalPath` reads the host itself, so the service must first allow the path: linting a candidate refuses it.
+    const namedGitDir = host.resolve(givenRoot, gitPath);
+    yield* fileSystem.stat(namedGitDir);
     const physical = (candidate: string) => Effect.try(() => physicalPath(candidate));
     const appRoot = yield* physical(givenRoot);
-    const gitDir = yield* physical(host.resolve(givenRoot, gitPath));
+    const gitDir = yield* physical(namedGitDir);
     const worktrees = host.dirname(gitDir);
     const commonDir = host.dirname(worktrees);
     if (host.basename(worktrees) !== "worktrees" || host.parse(commonDir).root === commonDir) return null;
