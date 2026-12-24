@@ -35,6 +35,7 @@ import {
   LANDO_SHARED_CROSS_APP_NETWORK,
   type ListenerObservation,
   ProviderId,
+  type ServiceChangeFact,
   type ServiceContainerChange,
   type ServiceDataVersionFinding,
   ServiceName,
@@ -45,6 +46,7 @@ import {
   landoAppNetworkName,
   landoExternalNetworkNames,
   landoServiceNetworkAttachments,
+  orderMounts,
 } from "@lando/sdk/schema";
 import type {
   ApplyOptions,
@@ -56,7 +58,6 @@ import type {
   ProviderError,
   ResolvedSecretFile,
   RuntimeProviderShape,
-  ServiceChange,
   ServiceChangePreview,
 } from "@lando/sdk/services";
 import {
@@ -78,7 +79,7 @@ import { serviceProcessIntent } from "../command-supervision.ts";
 import { prepareContainerHelperMounts, wantsServiceEnvironmentSnapshot } from "../container-helper-mount.ts";
 import { removeRuntimeContainer } from "../container-removal.ts";
 import { readOneContainerSecrets } from "../container-secrets.ts";
-import { changedCreateSettings } from "../create-fingerprint.ts";
+import { CREATE_CONFIG_LABEL, changedCreateSettings, isSessionMountTarget } from "../create-fingerprint.ts";
 import type { ServiceRunCreate } from "../data-plane.ts";
 import { sharedNetworkLabels } from "../data-root-labels.ts";
 import { type AdoptionReceipt, dataRootRefusal, decideDataRootOwnership } from "../data-root-ownership.ts";
@@ -131,6 +132,7 @@ import {
 } from "../native-ownership.ts";
 import { parkedDependencyFinding } from "../parking.ts";
 import {
+  commonContainerLabels,
   fingerprintInspectPublishPorts,
   fingerprintPlannedPublishPorts,
   serviceContainerName,
@@ -209,8 +211,8 @@ import {
   preflightExternalNetwork,
 } from "./bring-up-networks.ts";
 import {
-  type BringUpRecreateReason,
   bringUpRecreateReasons,
+  hidesCreateConfig,
   inspectBindSources,
   inspectContainerLabels,
   inspectImageRef,
@@ -682,13 +684,13 @@ const loweringStartFailure = (deps: BringUpDeps, service: ServicePlan, error: Se
     details: { service: service.name, field: error.field, ...error.details },
   });
 
-/** What this apply decides from. Its plan has settled every fact, so no answer is undecided. */
 /** The ports a stopped container was created with; its network settings no longer list them. */
 const hostConfigOf = (body: unknown) =>
   typeof body === "object" && body !== null && "HostConfig" in body
     ? { HostConfig: body.HostConfig }
     : undefined;
 
+/** What this apply decides from. Its plan has settled every fact, so no answer is undecided. */
 const serviceChangeReads = (
   deps: BringUpDeps,
   plan: AppPlanBase,
@@ -2153,6 +2155,51 @@ const assignedHostPortTaken = Effect.fnUntraced(function* (
 });
 
 /**
+ * The plans that a container made from the record could come from. A record leaves out the mounts an
+ * integration such as agent forwarding adds, so the second plan takes them from the planned service.
+ */
+const recordedCreations = (applied: AppPlanBase, planned: ServicePlan): ReadonlyArray<AppPlanBase> => {
+  const recorded = applied.services[planned.name];
+  if (recorded === undefined) return [];
+  const added = planned.mounts.filter(
+    ({ origin, target }) =>
+      origin === "integration" &&
+      !isSessionMountTarget(target) &&
+      !recorded.mounts.some((mount) => mount.target === target),
+  );
+  const mounts = orderMounts([...recorded.mounts, ...added]);
+  return [
+    applied,
+    ...(added.length === 0
+      ? []
+      : [{ ...applied, services: { ...applied.services, [planned.name]: { ...recorded, mounts } } }]),
+  ];
+};
+
+const givesCreateConfig = (
+  plan: AppPlanBase,
+  { name }: ServicePlan,
+  { labels }: InspectedContainer,
+): boolean => {
+  const service = plan.services[name];
+  return (
+    service !== undefined &&
+    Result.match(commonContainerLabels(plan, service), {
+      onFailure: () => false,
+      onSuccess: (expected) =>
+        expected[CREATE_CONFIG_LABEL] !== undefined &&
+        expected[CREATE_CONFIG_LABEL] === labels?.[CREATE_CONFIG_LABEL],
+    })
+  );
+};
+
+/** Whether one of the open `facts` can still change the named setting. */
+const mayStillChange = (setting: string, facts: ReadonlySet<ServiceChangeFact>): boolean =>
+  (facts.has("image-build") && ["image", "build", "build.prepare"].includes(setting)) ||
+  (facts.has("route-urls") && setting.startsWith("environment.")) ||
+  (facts.has("private-file-copies") && setting.startsWith("mounts."));
+
+/**
  * What `bringUp` would do to each service's container, by the decision it makes itself. Private file
  * mounts are judged by content, so nothing is staged, and a read that fails leaves its fact open.
  * `applied` and `sanitize` give the record of the last apply and a plan in the form it is recorded in.
@@ -2168,19 +2215,36 @@ export const previewBringUp = Effect.fn("RuntimeProvider.previewBringUp")(functi
   const { api } = options;
   if (api?.request === undefined) return yield* missingApi(options.ctx, "previewApply");
   const { resolveContainerHelper, sanitize = (recorded) => recorded } = options;
-  const plan = yield* prepareContainerHelperMounts(logicalPlan, {
-    ...options,
-    resolveContainerHelper: resolveContainerHelper && ((target) => resolveContainerHelper(target, "locate")),
-  });
+  const withHelperMounts = (unmounted: AppPlanBase) =>
+    prepareContainerHelperMounts(unmounted, {
+      ...options,
+      resolveContainerHelper:
+        resolveContainerHelper && ((target) => resolveContainerHelper(target, "locate")),
+    });
+  const plan = yield* withHelperMounts(logicalPlan);
   const deps = bringUpDeps(api, options, plan);
   const { inspectPlanned } = yield* readPlannedContainers(deps, api, plan);
   const { afterStop = false, open = {}, resolveSecretFiles } = preview;
   const unread = new Set<ServiceName>();
+  const uncompared = new Set<ServiceName>();
   const openFacts = (service: ServicePlan) => [
     ...(open[service.name] ?? []),
     ...(unread.has(service.name) ? (["private-file-copies"] as const) : []),
+    ...(uncompared.has(service.name) ? (["other-settings"] as const) : []),
   ];
   const reads = serviceChangeReads(deps, plan, inspectPlanned);
+  // The record only explains or settles an answer, so an unreadable one costs nothing but that.
+  const readApplied = yield* Effect.cached(
+    (options.applied ?? Effect.succeed(undefined)).pipe(Effect.orElseSucceed(() => undefined)),
+  );
+  const desired = sanitize(logicalPlan);
+  const recordedChanges = (applied: AppPlanBase | undefined, name: ServiceName): ReadonlyArray<string> => {
+    const before = applied?.services[name];
+    const after = desired.services[name];
+    return applied === undefined || before === undefined || after === undefined
+      ? []
+      : changedCreateSettings({ plan: applied, service: before }, { plan: desired, service: after });
+  };
   const decided = yield* decideServiceChanges<ProviderError>({
     ...reads,
     afterStop,
@@ -2200,16 +2264,30 @@ export const previewBringUp = Effect.fn("RuntimeProvider.previewBringUp")(functi
         );
       return inspected;
     }),
-    recreateReasons: (service, inspected) =>
-      Effect.sync(() =>
-        Result.getOrElse(
-          bringUpRecreateReasons(plan, service, inspected, new Set(openFacts(service))),
-          (): ReadonlyArray<BringUpRecreateReason> => {
-            unread.add(service.name);
-            return [];
-          },
-        ),
-      ),
+    recreateReasons: Effect.fnUntraced(function* (service, inspected) {
+      const facts = new Set(openFacts(service));
+      const reasons = bringUpRecreateReasons(plan, service, inspected, facts);
+      if (Result.isFailure(reasons)) {
+        unread.add(service.name);
+        return [];
+      }
+      if (reasons.success.length > 0 || !hidesCreateConfig(facts)) return reasons.success;
+      // The open fact hides every other setting too. Only the record of this very container shows them.
+      const applied = yield* readApplied;
+      const creations = yield* Effect.forEach(
+        applied === undefined
+          ? []
+          : recordedCreations(applied, logicalPlan.services[service.name] ?? service),
+        withHelperMounts,
+      );
+      if (!creations.some((creation) => givesCreateConfig(creation, service, inspected))) {
+        uncompared.add(service.name);
+        return [];
+      }
+      return recordedChanges(applied, service.name).some((name) => !mayStillChange(name, facts))
+        ? ["config" as const]
+        : [];
+    }),
     secretFilesChanged: Effect.fnUntraced(
       function* (service, inspected) {
         if (!hasSecretFiles(service)) return false;
@@ -2225,29 +2303,16 @@ export const previewBringUp = Effect.fn("RuntimeProvider.previewBringUp")(functi
         taken ? (["host-port"] as const) : [],
       ),
   });
-  const reconfigured = [...decided.values()].some(
+  const applied = [...decided.values()].some(
     ({ change }) => change.action === "replace" && change.reason === "config",
-  );
-  // The names only explain the answer, so an unreadable record costs nothing but them.
-  const applied = reconfigured
-    ? yield* (options.applied ?? Effect.succeed(undefined)).pipe(Effect.orElseSucceed(() => undefined))
+  )
+    ? yield* readApplied
     : undefined;
-  const desired = applied === undefined ? undefined : sanitize(logicalPlan);
-  const changedSettings = (name: ServiceName, change: ServiceChange): ReadonlyArray<string> => {
-    const before = applied?.services[name];
-    const after = desired?.services[name];
-    return change.action === "replace" &&
-      change.reason === "config" &&
-      applied !== undefined &&
-      desired !== undefined &&
-      before !== undefined &&
-      after !== undefined
-      ? changedCreateSettings({ plan: applied, service: before }, { plan: desired, service: after })
-      : [];
-  };
   return Object.fromEntries(
     [...decided].map(([name, { inspected: _inspected, ...decision }]) => {
-      const settings = changedSettings(name, decision.change);
+      const { change } = decision;
+      const settings =
+        change.action === "replace" && change.reason === "config" ? recordedChanges(applied, name) : [];
       return [name, { ...decision, ...(settings.length === 0 ? {} : { changedSettings: settings }) }];
     }),
   );

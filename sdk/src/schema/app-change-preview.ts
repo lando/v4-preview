@@ -1,12 +1,14 @@
 import { Schema } from "effect";
 
+import { SchemaNotCredentialAnnotationId } from "./environment-value.ts";
 import { ServiceReplacementReason } from "./service-info.ts";
 
 /**
  * Something `apply` can still settle in more than one way, so whether it replaces the container is not
  * known yet: the image a build or pull gives, the host-proxy or agent session a container binds, the
  * public URLs in its environment, the private copies of mounted files, the content of its secret
- * files, or whether a host port Lando chose earlier is still free.
+ * files, or whether a host port Lando chose earlier is still free. `other-settings` accompanies such a
+ * fact when no record of the container tells whether its remaining settings changed.
  */
 export const ServiceChangeFact = Schema.Literals([
   "image-build",
@@ -16,6 +18,7 @@ export const ServiceChangeFact = Schema.Literals([
   "private-file-copies",
   "secret-files",
   "host-port",
+  "other-settings",
 ]);
 export type ServiceChangeFact = typeof ServiceChangeFact.Type;
 
@@ -94,6 +97,8 @@ export const PreviewNote = Schema.Struct({
     "events-not-run",
     "data-version-unchecked",
     "unfinished-start",
+    "certificate-renewal",
+    "secret-file-can-appear",
   ]).annotate({ description: "Stable code for the note." }),
   message: Schema.String.annotate({ description: "What the preview cannot tell." }),
 }).annotate({ description: "Something this preview leaves open." });
@@ -117,17 +122,25 @@ export const PreviewAppResult = Schema.Struct({
   }),
   removed: Schema.Array(
     Schema.Struct({
-      service: Schema.String.annotate({ description: "Service the app no longer has." }),
+      service: Schema.String.annotate({ description: "Service the container belongs to." }),
+      earlierApp: Schema.optionalKey(Schema.String).annotate({
+        description: "The app's earlier name, when the container still runs under it.",
+      }),
       observed: Schema.Boolean.annotate({
         description: "`false` when only Lando's record of the last start names it.",
       }),
     }),
-  ).annotate({ description: "Containers the command would remove because no planned service owns them." }),
+  ).annotate({
+    description: "Containers the command would remove because the app no longer has their service or name.",
+  }),
   volumesLeftUnused: Schema.Array(Schema.String).annotate({
     description:
       "Data volumes that the last start used and no service would use after the command. Lando keeps their data.",
   }),
-  secrets: Schema.Array(PreviewedSecret).annotate({ description: "Secrets the command needs." }),
+  secrets: Schema.Array(PreviewedSecret).annotate({
+    description: "Secrets the command needs, by name and never by value.",
+    [SchemaNotCredentialAnnotationId]: true,
+  }),
   notes: Schema.Array(PreviewNote).annotate({ description: "What the preview cannot tell." }),
 }).annotate({ description: "What start, restart, or rebuild would change; nothing was changed." });
 export type PreviewAppResult = typeof PreviewAppResult.Type;

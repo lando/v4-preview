@@ -198,6 +198,10 @@ const builtFromOtherInputs = (service: ServicePlan, inspected: BringUpInspectSna
   return current?.startsWith("lando-build-") === true && current !== planned;
 };
 
+/** Whether an open fact leaves the whole create-config fingerprint unknown. */
+export const hidesCreateConfig = (open: ReadonlySet<ServiceChangeFact>): boolean =>
+  open.has("image-build") || open.has("route-urls") || open.has("private-file-copies");
+
 /**
  * Whether an open fact can still change the create-config fingerprint this plan gives. An open image
  * cannot be judged by the one the container has: its inspect rewrites the name and gives no digest.
@@ -207,9 +211,7 @@ const fingerprintIsOpen = (
   inspected: BringUpInspectSnapshot,
   open: ReadonlySet<ServiceChangeFact>,
 ): boolean =>
-  open.has("image-build") ||
-  open.has("route-urls") ||
-  open.has("private-file-copies") ||
+  hidesCreateConfig(open) ||
   // Without an agent the service starts without the overlay's `known_hosts` mount.
   (open.has("agent-forwarding") &&
     expected[SSH_AGENT_OVERLAY_LABEL] !== undefined &&

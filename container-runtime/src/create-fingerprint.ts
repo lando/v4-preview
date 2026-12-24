@@ -97,12 +97,22 @@ export const retainCreateArtifactIdentity = (source: ServicePlan, realized: Serv
   },
 });
 
+const GPG_KEYRING_TARGET = "/run/lando/gpg-agent-keys";
+
 const agentEnvironment: Readonly<Record<string, string>> = {
   SSH_AUTH_SOCK: `${AGENT_SOCKET_CONTAINER_DIR.ssh}/${SSH_AGENT_SOCKET_NAME}`,
   GNUPGHOME: "/tmp/lando-gnupg",
   LANDO_GPG_AGENT_SOCKET: `${AGENT_SOCKET_CONTAINER_DIR.gpg}/${GPG_AGENT_SOCKET_NAME}`,
-  LANDO_GPG_KEYRING: "/run/lando/gpg-agent-keys",
+  LANDO_GPG_KEYRING: GPG_KEYRING_TARGET,
 };
+
+/** Mounts that a start session adds. They never enter the create config while their session is active. */
+export const isSessionMountTarget = (target: string): boolean =>
+  target === AGENT_SOCKET_CONTAINER_DIR.ssh ||
+  target === AGENT_SOCKET_CONTAINER_DIR.gpg ||
+  target === GPG_KEYRING_TARGET ||
+  HOST_PROXY_MOUNT_TARGETS.has(target);
+
 /** Everything a container is created with that makes it this container and not another. */
 const createConfigProjection = (
   plan: AppPlanBase,
@@ -125,7 +135,7 @@ const createConfigProjection = (
     }
     if (gpgAgentActive) {
       sessionMountTargets.add(AGENT_SOCKET_CONTAINER_DIR.gpg);
-      sessionMountTargets.add("/run/lando/gpg-agent-keys");
+      sessionMountTargets.add(GPG_KEYRING_TARGET);
     }
     if (integrationLabels[HOST_PROXY_CONTRACT_LABEL] !== undefined) {
       for (const target of HOST_PROXY_MOUNT_TARGETS) sessionMountTargets.add(target);

@@ -280,7 +280,7 @@ describe("a one-shot job", () => {
     expect(answer.deps).toEqual({
       change: { action: "create" },
       idle: true,
-      idleUnless: ["image-build"],
+      idleUnless: ["image-build", "other-settings"],
     });
   });
 
@@ -290,7 +290,7 @@ describe("a one-shot job", () => {
       open: { web: ["image-build"] },
     });
     expect(answer[job]).toEqual({
-      change: { action: "undecided", otherwise: "keep", open: ["image-build"] },
+      change: { action: "undecided", otherwise: "keep", open: ["image-build", "other-settings"] },
       idle: true,
     });
   });
@@ -306,7 +306,11 @@ describe("an unsettled fact", () => {
       const answer = await preview(plan, engineFor(plan, [{ service: planned }]), {
         open: { web: [fact] },
       });
-      expect(answer.web?.change).toEqual({ action: "undecided", otherwise: "keep", open: [fact] });
+      expect(answer.web?.change).toEqual({
+        action: "undecided",
+        otherwise: "keep",
+        open: [fact, "other-settings"],
+      });
     },
   );
 
@@ -389,6 +393,35 @@ test("a secret reference is judged by its source, and is never asked for", async
   expect(answer.web?.change).toEqual({ action: "start" });
 });
 
+describe("another setting that changed while the image is not known yet", () => {
+  const seeded = service({ environment: { API_URL: "hunter2-old" } });
+  const desired = service({ environment: { API_URL: "hunter2-new" } });
+  const plan = appWith([desired]);
+  const judge = (applied: AppPlan | undefined) =>
+    preview(
+      plan,
+      engineFor(plan, [{ service: seeded }]),
+      { open: { web: ["image-build"] } },
+      { applied: Effect.succeed(applied) },
+    );
+
+  test("settles a replacement when the record describes the container", async () => {
+    expect((await judge(appWith([seeded]))).web).toEqual({
+      change: { action: "replace", reason: "config" },
+      changedSettings: ["environment.API_URL"],
+    });
+  });
+
+  test.each([
+    ["no record", undefined],
+    ["a record of another container", appWith([service({ command: ["older"] })])],
+  ] as const)("stays open with %s", async (_label, applied) => {
+    expect((await judge(applied)).web).toEqual({
+      change: { action: "undecided", otherwise: "keep", open: ["image-build", "other-settings"] },
+    });
+  });
+});
+
 describe("the settings that changed since the last start", () => {
   const changesOf = async (before: Partial<ServicePlan>, after: Partial<ServicePlan>) => {
     const [seeded, desired] = [service(before), service(after)];
@@ -441,7 +474,11 @@ describe("a host port Lando chose earlier", () => {
     ],
   });
   const plan = appWith([published]);
-  const answerWith = async (status: Seed["status"], bound: "success" | "EADDRINUSE", afterStop = false) => {
+  const answerWith = async (
+    status: NonNullable<Seed["status"]>,
+    bound: "success" | "EADDRINUSE",
+    afterStop = false,
+  ) => {
     const fixture = engineFor(plan, [{ service: published, status, exitCode: 0 }]);
     const { request } = fixture.api;
     Object.assign(fixture.api, {

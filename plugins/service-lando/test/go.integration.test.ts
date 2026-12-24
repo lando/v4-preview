@@ -138,7 +138,7 @@ describe("go service type — live integration: minimal Go HTTP server + lando g
               makeProviderLayer({
                 platform: "linux",
                 podmanApi: api,
-                resolveContainerHelper,
+                resolveContainerHelper: (target) => resolveContainerHelper(target),
                 sanitizeAppliedPlan: stripHostProxyRunLando,
               }),
             ),
