@@ -194,7 +194,7 @@ A `build.artifact` step is part of the image. While its inputs are unchanged and
 
 Lando keeps the images of each service's five most recent image builds, so switching back to a recent version of a Dockerfile or build step reuses its image. Older ones are removed automatically after a build or a teardown. Lando never removes an image a container still uses, and it never removes images you pulled.
 
-On the `docker` provider, Docker keeps its own build cache after Lando removes an image, so the disk space isn't free right away. Your other Docker builds share that cache, so Lando leaves it alone. Docker Engine 28 and newer trims it as it grows. Older engines trim it only when `builder.gc` is enabled in the Docker daemon's configuration. `docker system df` shows its size, and `docker builder prune` empties it.
+On the `docker` provider, Docker keeps its own build cache after Lando removes an image, so the disk space isn't free right away. Your other Docker builds share that cache, so Lando leaves it alone. Docker Engine 28 and newer trims it as it grows. Older engines trim it only when `builder.gc` is enabled in the Docker daemon's configuration. `docker system df` shows its size, and `docker builder prune --all` clears it.
 
 Built images are shared. Another app whose service has the same build inputs reuses the image instead of building it again. So does a scratch fork, and so does the same app after you rename it.
 
