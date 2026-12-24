@@ -2,13 +2,14 @@ import { expect, test } from "bun:test";
 import { StartFailureLogRedactor } from "@lando/container-runtime/redact";
 import { makeTestManagedFileStore } from "@lando/managed-file/testing";
 import { RedactionService } from "@lando/redaction/service";
-import { PluginLoadError } from "@lando/sdk/errors";
+import { PluginLoadError, ServiceStartError } from "@lando/sdk/errors";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
 import { PluginManifest, appliedPlanRecord } from "@lando/sdk/schema";
 import {
   AppPlanSanitizer,
   ContainerHelperAssets,
   Downloader,
+  HostEnvironment,
   ManagedFileService,
   PluginRegistry,
   RuntimeProviderRegistry,
@@ -152,4 +153,47 @@ test("selected provider apply redacts new plan and resolved environment secrets 
   );
 
   expect(captured).toBe("failed with [redacted] and [redacted], [redacted], [redacted], shorter");
+});
+
+// The provider boundary redacts the finished error again, with the environment the provider was selected
+// under. A secret only that environment has must not reach it with a piece already replaced.
+test.each([
+  ["another environment", { ASSET_TOKEN: "walnut" }],
+  ["an environment without it", {}],
+])("a failed start under %s leaves no part of a secret the selection knew", async (_label, applyEnv) => {
+  const secret = "alpha-walnut-omega-7731";
+  const harness = makeHarness({
+    applyEffect: Effect.gen(function* () {
+      const redactorFor = Option.getOrThrow(yield* Effect.serviceOption(StartFailureLogRedactor));
+      const redactor = yield* redactorFor({ authoritativeTokens: ["omega"], wholeTokenValues: [] });
+      return yield* new ServiceStartError({
+        providerId: plan.provider,
+        service: web.name,
+        operation: "bringUp.start",
+        message: "The container start failed.",
+        remediation: "Fix it.",
+        logTail: {
+          service: web.name,
+          lines: [redactor.redactString(`got ${secret}, walnut`)],
+          truncated: false,
+        },
+      });
+    }),
+  });
+
+  const error = await Effect.runPromise(
+    Effect.gen(function* () {
+      const registry = yield* RuntimeProviderRegistry;
+      const provider = yield* registry
+        .select(plan)
+        .pipe(Effect.provideService(HostEnvironment, { DEPLOY_TOKEN: secret }));
+      return yield* Effect.scoped(provider.apply(plan, { reconcile: false })).pipe(
+        Effect.provideService(HostEnvironment, applyEnv),
+        Effect.flip,
+      );
+    }).pipe(Effect.provide(registryLayerFor(harness)), Effect.provide(harness.layer)),
+  );
+
+  expect(error).toMatchObject({ _tag: "ServiceStartError" });
+  expect(JSON.stringify(error)).not.toMatch(/alpha|7731/u);
 });

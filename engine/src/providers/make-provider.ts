@@ -1,7 +1,7 @@
 import { type ContainerLogTokens, StartFailureLogRedactor } from "@lando/container-runtime/redact";
 import { planRedactionValues } from "@lando/redaction/plan-values";
 import { redactProviderError } from "@lando/redaction/provider-error";
-import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
+import { RedactionService, collectSecretEnvValues, createStandaloneRedactor } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
 import {
   HealthcheckError,
@@ -45,6 +45,8 @@ interface ProviderRuntimeContext {
   readonly redaction: Option.Option<Context.Service.Shape<typeof RedactionService>>;
   readonly privateFileAccess: PrivateFileAccess;
   readonly errorRedactor: Redactor;
+  /** The host environment `errorRedactor` was built from. */
+  readonly errorRedactorEnv: Readonly<Record<string, string | undefined>>;
   readonly hostEnv?: Readonly<Record<string, string | undefined>>;
 }
 
@@ -65,12 +67,16 @@ export const makeProviderFactory = (services: ProviderRuntimeContext) => {
   ) =>
     Effect.gen(function* () {
       const effectiveEnv = yield* resolveScopedHostEnv(services.hostEnv);
-      const selectErrorRedactor =
+      const selectErrorEnv =
         effectiveEnv === undefined || effectiveEnv === services.hostEnv
+          ? services.errorRedactorEnv
+          : { ...effectiveEnv };
+      const selectErrorRedactor =
+        selectErrorEnv === services.errorRedactorEnv
           ? errorRedactor
           : redaction._tag === "Some"
-            ? yield* redaction.value.forProfile("secrets", { sourceEnv: { ...effectiveEnv } })
-            : createStandaloneRedactor("secrets", { sourceEnv: { ...effectiveEnv } });
+            ? yield* redaction.value.forProfile("secrets", { sourceEnv: selectErrorEnv })
+            : createStandaloneRedactor("secrets", { sourceEnv: selectErrorEnv });
       const envContainerHelperAssets =
         effectiveEnv === undefined
           ? containerHelperAssets
@@ -139,7 +145,9 @@ export const makeProviderFactory = (services: ProviderRuntimeContext) => {
                 const values = planRedactionValues(plan);
                 const redactorOptions = {
                   sourceEnv: { ...applyEnv },
-                  redactionTokens: values.substring,
+                  // `selectErrorRedactor` reads the log lines again. Everything it knows is masked here
+                  // too, or it could meet a secret with a piece already replaced and miss the rest.
+                  redactionTokens: [...values.substring, ...collectSecretEnvValues(selectErrorEnv)],
                   wholeTokenValues: values.wholeToken,
                 };
                 if (redaction._tag === "Some") {
