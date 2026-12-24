@@ -11,6 +11,7 @@ import {
   formatValidationIssuePath,
 } from "@lando/sdk/schema";
 import { Effect, Option, Result } from "effect";
+import { VERSION_REQUIRED } from "./catalog.ts";
 import {
   type Lando3Path,
   type Lando3SourceLayer,
@@ -52,14 +53,27 @@ const hasIgnoredImage = (service: V4Wire): boolean =>
  * Lando 4 settings that Lando 3 builders read too, though its docs only had them under `overrides`. Reading a
  * Lando 4 file as Lando 3 could change what it does: a relative volume source meant another directory.
  */
-const LANDO4_SETTINGS = ["entrypoint", "healthcheck", "image", "ports", "volumes", "working_dir"];
+const LANDO4_SETTINGS = ["entrypoint", "image", "ports", "volumes", "working_dir"];
 
 /** The ones a raw service had beside `services`. */
-const RAW_SETTINGS: ReadonlySet<string> = new Set(["healthcheck", "image", "volumes"]);
+const RAW_SETTINGS: ReadonlySet<string> = new Set(["image", "volumes"]);
+
+/** The members of a Lando 3 `healthcheck`. Its docs spelled `retry` as `retries`. */
+const LANDO3_HEALTHCHECK: ReadonlySet<string> = new Set([
+  "cmd",
+  "command",
+  "delay",
+  "retries",
+  "retry",
+  "user",
+]);
 
 const hasLando4Setting = (service: V4Wire): boolean =>
   (service.api === undefined || service.api === 3) &&
-  LANDO4_SETTINGS.some((key) => service[key] !== undefined && !(isRaw(service) && RAW_SETTINGS.has(key)));
+  // Lando 4 refuses such a service, so nobody runs the file there.
+  !VERSION_REQUIRED.has(String(service.type)) &&
+  (LANDO4_SETTINGS.some((key) => service[key] !== undefined && !(isRaw(service) && RAW_SETTINGS.has(key))) ||
+    Object.keys(mapping(service.healthcheck)).some((key) => !LANDO3_HEALTHCHECK.has(key)));
 
 /** Whether a valid Lando 4 file holds something no one would have written for Lando 3. */
 const isOnlyLando4 = (value: V4Wire, lower: ReadonlyMap<string, V4Wire>): boolean => {

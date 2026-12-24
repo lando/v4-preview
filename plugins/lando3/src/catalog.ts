@@ -135,7 +135,7 @@ export type CatalogResolution =
   | { readonly _tag: "unknown-type"; readonly id: string };
 
 /** The types Lando 4 needs a version for, also beside an image that decides it. */
-const VERSION_REQUIRED: ReadonlySet<string> = new Set(["php", "node", "go", "python", "ruby"]);
+export const VERSION_REQUIRED: ReadonlySet<string> = new Set(["php", "node", "go", "python", "ruby"]);
 
 /** What Lando 4 runs where a file leaves the version out: the default it declares, or its newest. */
 const lando4Default = ({ defaultVersion, lts, versions }: Lando3ServiceFacts): string | undefined =>

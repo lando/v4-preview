@@ -120,6 +120,25 @@ test("a file valid in both versions converts unless another file is Lando 4", as
   expect(beside.outcomes[2]).toMatchObject({ changed: [], notes: [] });
 });
 
+test("a service's healthcheck is Lando 3 unless it has the form only Lando 4 reads", async () => {
+  const check = (value: string) =>
+    `name: a\nservices:\n  db:\n    type: mysql:8.0\n    healthcheck: ${value}\n`;
+  for (const value of ["mysql -uroot", "[mysql, -uroot]", "false", "\n      command: mysql -uroot"])
+    expect((await translate({ [MAIN]: check(value) }, [])).changed).toEqual([MAIN]);
+  for (const value of ["\n      test: [CMD, mysql]", "\n      command: mysql\n      intervalSeconds: 5"])
+    expect((await translate({ [MAIN]: check(value) }, [])).text).toContain(NOTHING);
+  const beside = { [MAIN]: lando3Recipe, [LOCAL]: "services:\n  database:\n    healthcheck: false\n" };
+  expect((await translate(beside, [])).changed).toEqual([LOCAL, MAIN]);
+});
+
+test("an image doesn't make a file Lando 4 when Lando 4 needs a version its type lacks", async () => {
+  const app = (type: string) => `name: a\nservices:\n  web:\n    type: ${type}\n    image: my/image:1\n`;
+  for (const type of ["php", "node"])
+    expect((await translate({ [MAIN]: app(type) }, [])).changed).toEqual([MAIN]);
+  for (const type of ["php:8.4", "nginx"])
+    expect((await translate({ [MAIN]: app(type) }, [])).text).toContain(NOTHING);
+});
+
 test("selecting a Lando 4 file says what is left to convert", async () => {
   const { changed, notes } = await translate({ [MAIN]: lando4, [LOCAL]: lando3 }, [MAIN]);
   expect(changed).toEqual([]);
