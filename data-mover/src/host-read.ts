@@ -1,4 +1,4 @@
-import { type FileHandle, open, readlink, realpath, stat } from "node:fs/promises";
+import { type FileHandle, lstat, open, readlink, realpath } from "node:fs/promises";
 import { isPathWithin } from "@lando/paths";
 import { DataTransferError } from "@lando/sdk/errors";
 import { Context, Effect, Schema } from "effect";
@@ -42,7 +42,8 @@ const requireInScope = async (file: FileHandle, path: string, { root, approved }
     throw refuseRead(path, location);
   const [opened, found] = await Promise.all([
     file.stat({ bigint: true }),
-    stat(location, { bigint: true }).catch(() => undefined),
+    // Not `stat`: `location` holds no links, so one there now was swapped in after the lookup.
+    lstat(location, { bigint: true }).catch(() => undefined),
   ]);
   if (opened.dev !== found?.dev || opened.ino !== found.ino) throw refuseRead(path, path);
 };
