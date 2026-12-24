@@ -11,7 +11,7 @@ const absoluteWebroot = (webroot: string): string => {
   const expression = EXPRESSION.exec(webroot)?.[1];
   if (expression?.startsWith("path.resolve(") === true) return webroot;
   return expression === undefined
-    ? posix.join("/app", webroot).replace(/(?<=.)\/$/u, "")
+    ? posix.join("/app", webroot.replace(/^\/app(?=\/|$)/u, "")).replace(/(?<=.)\/$/u, "")
     : `{{ path.resolve("/app", ${expression}) }}`;
 };
 

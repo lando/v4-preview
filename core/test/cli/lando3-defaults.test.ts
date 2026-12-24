@@ -630,6 +630,11 @@ test.each([
   expect(notes.some((note) => note.includes("keeps that host port"))).toBe(value === "true");
 });
 
+test("a webroot that already names the app folder stays, also without the mount", async () => {
+  expect(await php(", webroot: /app/web, app_mount: false")).toMatchObject({ webroot: "/app/web" });
+  expect(await php(", webroot: /app, app_mount: false")).toMatchObject({ webroot: "/app" });
+});
+
 test("a database without a recipe is published only when asked", async () => {
   expect(await service('services: {database: {type: "mysql:8.0"}}', "database")).not.toHaveProperty("ports");
 });
