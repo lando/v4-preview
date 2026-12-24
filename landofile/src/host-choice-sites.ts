@@ -60,8 +60,10 @@ export const picksHostCommand = (site: HostChoiceSite, names: ReadonlySet<string
       if (segment.trimLeft) text = text.replace(/\s+$/u, "");
       if (readsAny(segment.expression, names)) {
         const at = shellContext(text.replace(STREAM_AMPERSAND, ""), "bun");
-        const assigns = /^[A-Za-z_][A-Za-z0-9_]*=/u.test(at.word ?? "");
-        if (!at.refused && (at.redirect || (!at.command && !assigns))) return true;
+        const word = at.word ?? "";
+        const assigns = /^[A-Za-z_][A-Za-z0-9_]*=/u.test(word);
+        // `PATH` decides which program every later name is.
+        if (!at.refused && (at.redirect || /^path=/iu.test(word) || (!at.command && !assigns))) return true;
         text += "x";
         continue;
       }

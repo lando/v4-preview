@@ -423,6 +423,9 @@ events:
       landofile,
       `${base}    env:
       USER: "{{ services.nope.creds.user }}"
+  deploy:
+    service: ":host"
+    cmd: echo deploy
 events:
   post-start:
     - for: [deploy]
@@ -432,6 +435,7 @@ ${importStep("../elsewhere/one.sql")}`,
     const { violations } = await lint();
     expect(violations).toContainEqual(expect.objectContaining({ rule: "landofile.expression" }));
     expect((await listed()).map(({ path }) => path)).toEqual([
+      ["tooling", "deploy", "cmd"],
       ["events", "post-start", 0],
       ["events", "post-start", 1],
     ]);

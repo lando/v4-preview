@@ -1,6 +1,6 @@
 import { HostFileScope } from "@lando/data-mover/host-file";
 import { bunShellScriptPaths } from "@lando/landofile/bun-sh-discovery";
-import { sitesUnder } from "@lando/landofile/compiled-sites";
+import { type InvocationProgram, sitesUnder } from "@lando/landofile/compiled-sites";
 import {
   type EventHostSite,
   type EventHostTargets,
@@ -28,13 +28,16 @@ export type ApproveHostEvent = (
 
 const siteGrant = (
   plan: AppPlan,
-  { tasks, outsideFiles }: Pick<EventHostTargets, "tasks" | "outsideFiles">,
+  {
+    tasks,
+    outsideFiles,
+    program,
+  }: Pick<EventHostTargets, "tasks" | "outsideFiles"> & { readonly program: InvocationProgram },
   site: EventHostSite,
 ): HostCodeGrant | undefined => {
-  const sites = invocationAuthorityForPlan(plan)?.sites ?? [];
   if (site.kind === "event")
     return eventGrant(
-      { ...site, sites: sitesUnder(sites, ["events", site.event, site.index]) },
+      { ...site, sites: sitesUnder(program, ["events", site.event, site.index]) },
       {
         file: eventStepFile("project", plan.metadata.source),
         path: ["events", site.event, site.index],
@@ -48,7 +51,7 @@ const siteGrant = (
     {
       name: site.name,
       task,
-      sites: sitesUnder(sites, ["tooling", site.name]),
+      sites: sitesUnder(program, ["tooling", site.name]),
       locate: (path) => {
         const origin = source.locate?.(path);
         return {
@@ -137,9 +140,10 @@ export const withHostStepApproval = Effect.fnUntraced(function* <
       )
     : approvedRun;
   if (sites.length === 0) return yield* scopedRun;
+  const program = invocationAuthorityForPlan(plan)?.sites ?? [];
   const grants = new Map(
     sites.flatMap((site) => {
-      const grant = siteGrant(plan, { tasks, outsideFiles }, site);
+      const grant = siteGrant(plan, { tasks, outsideFiles, program }, site);
       return grant === undefined ? [] : [[grant.scope, grant] as const];
     }),
   );

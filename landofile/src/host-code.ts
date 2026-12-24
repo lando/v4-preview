@@ -17,7 +17,13 @@ import { Result, Schema } from "effect";
 import { canonicalIdFromRelativePath } from "./bun-sh-identity.ts";
 import { type CommandApproval, EVENT_COMMAND_APPROVAL } from "./event-commands.ts";
 import { type HostChoiceSite, pathStartsWith, picksHostCommand, readsAny } from "./host-choice-sites.ts";
-import { type InvocationProgram, sitesUnder } from "./invocation-sites.ts";
+import {
+  type InvocationProgram,
+  authoredInvocationSites,
+  evaluateInvocationSite,
+  sitesUnder,
+} from "./invocation-sites.ts";
+import { matrixItems } from "./matrix-items.ts";
 import { applyToolingDefaults } from "./tooling-defaults.ts";
 
 /** `unresolved` means a template picks the target, so only a run can tell. Undefined is no host code. */
@@ -224,6 +230,30 @@ const commandNeedsApproval = (
     approval.outside !== undefined &&
     ((input.raw ?? []).length > 0 || mayLeaveProject(input.args?.[approval.outside], outsideFiles)));
 
+/** The items a written-out `for` repeats a step for. */
+const loopItems = (step: EventStep | ResolvedEventStep): readonly unknown[] | undefined => {
+  if (typeof step === "string" || !("for" in step) || step.for === undefined) return undefined;
+  if ("matrix" in step.for && step.for.matrix !== undefined)
+    return matrixItems(Object.entries(step.for.matrix));
+  return Array.isArray(step.for) ? step.for : undefined;
+};
+
+/**
+ * What a `task:` or `command:` written as an expression names, one for each item of the step's own loop.
+ * Undefined when those items don't settle it, so only planning or a run can.
+ */
+const namesOfItems = (
+  step: EventStep | ResolvedEventStep,
+  site: HostChoiceSite,
+): readonly string[] | undefined => {
+  const names = loopItems(step)?.map((item, key) =>
+    Result.try(() => evaluateInvocationSite({ ...site, id: "" }, { item, key })).pipe(Result.getOrUndefined),
+  );
+  return names?.every((name) => typeof name === "string" && !isTemplated(name)) === true
+    ? [...new Set(names.map(String))]
+    : undefined;
+};
+
 /**
  * Everything a project event step runs, or may run, on the host: its own command, the task or script it
  * names, and every hook that fires, in that order. The inventory, the approval grants, and the event
@@ -240,14 +270,17 @@ export const eventStepHostSites = (
   if (typeof step === "string") return [];
   if ("task" in step && step.task !== undefined) {
     const name = step.task;
-    if (isTemplated(name)) return [{ kind: "step", reach: "unresolved" }];
+    if (isTemplated(name)) return sitesOfItems(step, name, (task) => ({ task }), targets, visited);
     return Object.hasOwn(targets.tasks, name)
       ? taskSites(name, targets)
       : scriptSites(name.startsWith("app:") ? name : `app:${name}`, targets);
   }
   if ("command" in step && step.command !== undefined) {
     const id = step.command;
-    if (isTemplated(id)) return [{ kind: "step", reach: "unresolved" }];
+    if (isTemplated(id)) {
+      const { flags, args, raw } = step;
+      return sitesOfItems(step, id, (command) => ({ command, flags, args, raw }), targets, visited);
+    }
     const listed = commandApproval(id);
     if (listed !== undefined)
       return commandNeedsApproval(listed, step, targets.outsideFiles)
@@ -281,6 +314,23 @@ export const eventStepHostSites = (
   return reach === undefined ? [] : [{ kind: "step", reach }];
 };
 
+const sitesOfItems = (
+  step: EventStep | ResolvedEventStep,
+  text: string,
+  named: (name: string) => ResolvedEventStep,
+  targets: EventHostTargets,
+  visited: ReadonlySet<string>,
+): readonly EventHostSite[] => {
+  const [site] = Result.getOrElse(
+    Result.try(() => authoredInvocationSites(text, "")),
+    () => [],
+  );
+  const names = site === undefined ? undefined : namesOfItems(step, site);
+  return names === undefined
+    ? [{ kind: "step", reach: "unresolved" }]
+    : names.flatMap((name) => eventStepHostSites(named(name), targets, visited));
+};
+
 /** A field of a project event step that lets a run pick what the step runs on the host. */
 export interface EventHostChoice {
   readonly event: string;
@@ -300,10 +350,26 @@ export const HOST_BY_EXPRESSION =
   'An expression can\'t choose `":host"` when the step runs, because the project could change it without asking you.';
 export const HOST_AS_TEXT = 'Write `service: ":host"` as text, in a step of its own.';
 
+const NAME_BY_RUN =
+  "Lando can only tell what this step runs when it runs, so you can't review it before you approve it.";
+const NAME_AS_TEXT = "Write the name as text, or as `{{ item }}` with the names listed in `for`.";
+
 const AS_TEXT = "Write it as text. To choose between values, add one step for each and select it with `if`.";
 const DIR_FIX = "Write `dir` as text, and pass the `event.*` value to the command as an argument.";
+const PATH_FIX = "Write `PATH` as text, and pass the `event.*` value to the command as an argument.";
 const COMMAND_FIX =
-  "Write the program, and any file it redirects to, as text and put `event.*` values after them as arguments.";
+  "Write the program, its `PATH`, and any file it redirects to as text, and put `event.*` values after them as arguments.";
+
+/** The sites that set `PATH`, which picks the program a command names. `env` can be a map or a list. */
+const pathSites = (sites: readonly HostChoiceSite[], prefix: ValidationIssuePath = []) =>
+  sites.filter(({ path, template }) => {
+    if (!pathStartsWith(path, [...prefix, "env"])) return false;
+    const name = path[prefix.length + 1];
+    const [first] = template.segments;
+    return typeof name === "string"
+      ? name.toUpperCase() === "PATH"
+      : first?.kind === "LiteralSegment" && /^path=/iu.test(first.text);
+  });
 
 /** A script file, not a package script or a `bun` subcommand, which project files can point elsewhere. */
 const isScriptPath = (value: string | undefined): boolean =>
@@ -354,9 +420,19 @@ const taskChoice = (
     live.find((site) => pathStartsWith(site.path, path) && readsAny(site.template, names));
   for (const { kind, path, command, selector } of toolingHostSites(task)) {
     if (kind === "tooling-var" && overrides.has(String(path[1]))) continue;
+    const step = path[0] === "cmds" ? task.cmds?.[Number(path[1])] : undefined;
+    // A step's own `dir` replaces the task's, and a var with its own service doesn't get it.
+    const inheritsDir =
+      kind === "tooling-var" ? selector === undefined : typeof step !== "object" || step.dir === undefined;
     // Naming a service that can't be `:host` is not a choice between places, so it never gets here.
     const target =
-      reads(selector ?? ["service"]) ?? reads([...path, "dir"]) ?? reads(["dir"]) ?? reads([...command, 0]);
+      reads(selector ?? ["service"]) ??
+      reads([...path, "dir"]) ??
+      (inheritsDir ? reads(["dir"]) : undefined) ??
+      reads([...command, 0]) ??
+      [...pathSites(live, path), ...(kind === "tooling-var" ? [] : pathSites(live))].find((site) =>
+        readsAny(site.template, names),
+      );
     if (target !== undefined) return target.path;
     const text = live.find(
       (site) => site.path.length === command.length && pathStartsWith(site.path, command),
@@ -403,9 +479,25 @@ const fieldChoices = (
     });
   };
 
+  /** The choices of a step whose name is an expression: one judgement for each name its items give. */
+  const byName = (
+    field: "task" | "command",
+    named: (name: string) => EventStep,
+  ): readonly FieldChoice[] | undefined => {
+    const tainted = refuse(field, `the ${field}`, AS_TEXT);
+    if (tainted.length > 0) return tainted;
+    const site = sites.find(({ path }) => path.length === 1 && path[0] === field);
+    if (site === undefined || !isTemplated(site.expression)) return undefined;
+    const names = namesOfItems(step, site);
+    if (names === undefined) return [{ path: [field], message: NAME_BY_RUN, fix: NAME_AS_TEXT }];
+    const others = sites.filter((other) => other !== site);
+    const found = names.flatMap((name) => fieldChoices(named(name), others, tasks, taskSites));
+    return [...new Map(found.map((choice) => [JSON.stringify(choice.path), choice])).values()];
+  };
+
   if ("task" in step && step.task !== undefined) {
-    const named = refuse("task", "the task", AS_TEXT);
-    if (named.length > 0) return named;
+    const judged = byName("task", (task) => ({ ...step, task }));
+    if (judged !== undefined) return judged;
     const vars = new Set(Object.keys(step.vars ?? {}));
     // A task also sees the step's own `event`, `item` and `key`.
     const own = Object.hasOwn(tasks, step.task) ? tasks[step.task] : undefined;
@@ -428,8 +520,8 @@ const fieldChoices = (
   }
 
   if ("command" in step && step.command !== undefined) {
-    const named = refuse("command", "the command", AS_TEXT);
-    if (named.length > 0) return named;
+    const judged = byName("command", (command) => ({ ...step, command }));
+    if (judged !== undefined) return judged;
     const id = step.command;
     if (id.startsWith("app:") && commandApproval(id) === undefined)
       return throughTask(
@@ -461,7 +553,10 @@ const fieldChoices = (
     return listed ? [{ path: ["service"], message: HOST_BY_EXPRESSION, fix: HOST_AS_TEXT }] : [];
   }
   return [
-    ...refuse("dir", "the folder the command runs in", DIR_FIX),
+    ...refuse("dir", "the command's folder", DIR_FIX),
+    ...pathSites(sites)
+      .filter(({ template }) => readsAny(template, names))
+      .map(({ path }) => ({ path, picks: "where the command finds its program", fix: PATH_FIX })),
     ...sites
       .filter(({ path }) => (path[0] === "cmd" || path[0] === "defer") && path.length === 1)
       .filter((site) => picksHostCommand(site, names))
