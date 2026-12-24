@@ -219,6 +219,36 @@ test.each<[string, Record<string, string>, boolean]>([
   expect(report.skipped).toEqual(isLando3 ? {} : { "already-lando4": 1 });
 });
 
+test("converts the Lando 3 file of an app whose main file is already Lando 4", async () => {
+  const root = await fixture();
+  await writeFile(
+    join(root, ".lando.yml"),
+    "name: example\nruntime: 4\nservices:\n  web:\n    type: php:8.3\n",
+  );
+  await writeFile(
+    join(root, ".lando.local.yml"),
+    "services: {web: {overrides: {environment: {LOCAL: 'yes'}}}}\n",
+  );
+  const translator = await makeConfigTranslators(
+    await loadLando3TranslatorPorts(serviceTypeFacts, undefined, {}),
+  ).get("lando3")?.();
+  if (translator === undefined) throw new Error("missing lando3 translator");
+  const seen: unknown[] = [];
+  const { report } = await scanLando3Apps(
+    {
+      ...translator,
+      translate: (input) => {
+        if (input._tag === "landofile-document-set")
+          seen.push(...input.currentLowerV4Fragments.map(({ layerId }) => layerId));
+        return translator.translate(input);
+      },
+    },
+    { roots: [root], exclude: new Set(), lint: true, showPaths: false },
+  );
+  expect(seen).toEqual(["canonical"]);
+  expect(report).toMatchObject({ outcomes: { converted: 1 }, lint: { outcomes: { valid: 1 } } });
+});
+
 test("counts a Lando 3 app that sets runtime: 4", async () => {
   const root = await fixture();
   await writeFile(join(root, ".lando.yml"), `runtime: 4\n${legacy}`);
@@ -424,7 +454,7 @@ test("planning lint keeps a bad route invalid, but reports missing Node inferenc
   const root = await fixture();
   for (const [name, config] of [
     ["node", "services: {web: {api: 3, type: node}}\n"],
-    ["route", "services: {db: {type: mariadb:10.11}}\nproxy: {db: ['db.example.test:3306']}\n"],
+    ["route", "services: {web: {api: 3, type: nginx}}\nproxy: {gone: ['web.example.test']}\n"],
   ] as const) {
     await mkdir(join(root, name));
     await writeFile(join(root, name, ".lando.yml"), `name: example\n${config}`);
