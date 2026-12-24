@@ -47,9 +47,9 @@ import { detectLando3 } from "./detect.ts";
 import { dedupeDiagnostics, orderDiagnostics } from "./diagnostics.ts";
 import { foldToTargetLayers, legacyPrefixViews } from "./effective-views.ts";
 import { emptySectionDiagnostics } from "./empty-sections.ts";
-import { establishedRecipe } from "./established-recipe.ts";
 import { settingsNow } from "./established-variants.ts";
 import { readAppFiles } from "./file-dialects.ts";
+import { establishedAppRecipe } from "./lando3-defaults.ts";
 import { mergeLegacySources, mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
 import { legacyReferenceDiagnostics } from "./legacy-references.ts";
 import { lowerAppNames } from "./lower-top-level.ts";
@@ -58,6 +58,7 @@ import { decodeLando3Landofile } from "./model.ts";
 import { type SourceMoves, withSourceLayouts } from "./output-layout.ts";
 import { recipeLayerOutputs } from "./recipe-layer-outputs.ts";
 import { type EstablishedLayer, lowerRecipeViews } from "./recipe-lowering.ts";
+import { namedRecipe } from "./recipe-options.ts";
 import { recipePrefixFacts } from "./recipe-prefix-facts.ts";
 import { lowerServiceViews } from "./service-lowering.ts";
 import {
@@ -121,10 +122,11 @@ const convertFiles = Effect.fnUntraced(function* (
   const writable = new Set<LandofileLayer>(input.writableLayerIds);
   const merged = mergeLegacySources(sources);
   const prefixes = legacyPrefixViews(sources);
-  const establishedId = establishedRecipe(lower)?.provenance.id;
+  const targets = foldToTargetLayers(prefixes);
+  const recipeBelow = establishedAppRecipe(lower, namedRecipe(targets));
   const versioned = withLando3Versions(
-    foldToTargetLayers(prefixes),
-    { recipeId: establishedId, settings: settingsNow(established.map(({ fragment }) => fragment)) },
+    targets,
+    { recipe: recipeBelow, settings: settingsNow(established.map(({ fragment }) => fragment)) },
     ports,
   );
   const folded = versioned.views;
@@ -134,7 +136,7 @@ const convertFiles = Effect.fnUntraced(function* (
       (layer) => [layer, recipePrefixFacts(layer, established, lowered, ports.recipeOptions)] as const,
     ),
   );
-  const settled = withConfigSettings(folded, establishedId, ports.recipeOptions);
+  const settled = withConfigSettings(folded, recipeBelow, ports.recipeOptions);
   const authored = lowerServiceViews(settled.views, ports.serviceFacts, facts);
   const decoded = decodeLando3Landofile(mergedToPlain(merged));
 
@@ -145,7 +147,7 @@ const convertFiles = Effect.fnUntraced(function* (
     established,
     authored.prefixes,
   );
-  const recipePresent = establishedId !== undefined || folded.some((view) => view.recipe !== undefined);
+  const recipePresent = recipeBelow !== undefined || folded.some((view) => view.recipe !== undefined);
   const diagnostics = [
     ...topLevelDispositions(merged, fallback),
     ...legacyReferenceDiagnostics(merged, fallback),
@@ -201,7 +203,7 @@ const convertFiles = Effect.fnUntraced(function* (
     }
   const moves: SourceMoves = {
     webServers,
-    configSetting: configSettingOf(folded, establishedId, ports.recipeOptions),
+    configSetting: configSettingOf(folded, recipeBelow, ports.recipeOptions),
     renames: new Map(
       authored.prefixes.map(({ targetLayer, legacyNames }) => [
         targetLayer,

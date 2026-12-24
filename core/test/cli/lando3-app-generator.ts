@@ -33,6 +33,10 @@ export const RECIPES = [
   "joomla",
   "backdrop",
   "wordpress",
+  "drupal7",
+  "drupal8",
+  "drupal9",
+  "drupal10",
   "drupal11",
   "mean",
 ] as const;

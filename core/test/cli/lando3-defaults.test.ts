@@ -115,6 +115,8 @@ test.each([
   ["joomla", "joomla"],
   ["backdrop", "backdrop"],
   ["drupal", "drupal"],
+  ["drupal7", "drupal7"],
+  ["drupal10", "drupal10"],
   ["drupal11", "drupal11"],
 ])("recipe: %s keeps its own name as the database login", async (recipe, name) => {
   const { creds, notes } = await service(`recipe: ${recipe}`, "database");
@@ -684,6 +686,93 @@ test("lando yarn needs no Yarn in the image, which Node.js 26 leaves out", async
   expect(document).toHaveProperty("tooling.yarn.cmd", "npx --yes yarn");
 });
 
+/** Drupal 7 to 10 convert to the lamp recipe, because the Lando 4 Drupal recipe starts at 11. */
+test.each(["drupal7", "drupal9", "drupal10"])("%s runs the project's own Drush", async (recipe) => {
+  const { document } = await convert({ ".lando.yml": `name: app\nrecipe: ${recipe}\n` });
+  expect(document).toMatchObject({
+    recipe: { id: "lamp" },
+    tooling: { drush: { service: "appserver", cmd: [":drupal-local", "drush"], wrapper: true } },
+  });
+  for (const own of ["false", "{service: appserver, cmd: drush --root=/app/web}"]) {
+    const { outputs } = await convert({
+      ".lando.yml": `name: app\nrecipe: ${recipe}\ntooling: {drush: ${own}}\n`,
+    });
+    expect(JSON.stringify(outputs[0]?.fragment)).not.toContain(":drupal-local");
+  }
+});
+
+test("only an app that had Lando 3's own Drush hears about it, once, with the version it used", async () => {
+  const about = async (text: string) =>
+    (await convert({ ".lando.yml": `name: app\n${text}\n` })).diagnostics.filter(({ message }) =>
+      message.includes("Drush"),
+    );
+  expect(await about("recipe: drupal7")).toEqual([
+    expect.objectContaining({
+      kind: "needs-review",
+      remediation: expect.stringContaining("lando composer require --no-security-blocking drush/drush:~8.5"),
+    }),
+  ]);
+  expect(await about("recipe: drupal7\nconfig: {drush: 8.4.5}")).toEqual([
+    expect.objectContaining({ kind: "dropped", keyPath: ["config", "drush"] }),
+  ]);
+  expect(await about("recipe: drupal7\nconfig: {drush: false}")).toEqual([
+    expect.objectContaining({ kind: "dropped", message: expect.stringContaining("nothing is lost") }),
+  ]);
+  for (const recipe of ["drupal9", "drupal10", "drupal11"])
+    expect(await about(`recipe: ${recipe}`)).toEqual([]);
+});
+
+test.each([
+  ["drupal7", "7.92"],
+  ["drupal9", "9.4"],
+])("%s says which release its new PHP version needs, unless the app picked one", async (recipe, release) => {
+  const remediations = async (config: string) =>
+    (await convert({ ".lando.yml": `name: app\nrecipe: ${recipe}\n${config}` })).diagnostics
+      .map(({ remediation }) => remediation ?? "")
+      .filter((text) => text.includes(release));
+  expect(await remediations("")).toHaveLength(1);
+  expect(await remediations('config: {php: "8.1"}\n')).toEqual([]);
+});
+
+test("a later file over a converted Drupal app still means what it did in Lando 3", async () => {
+  const first = await convert({ ".lando.yml": "name: app\nrecipe: drupal10\n" });
+  const local = await convert(
+    {
+      ".lando.local.yml":
+        "recipe: drupal10\nconfig: {drush_uri: 'https://a.test', drush: 12}\nservices: {database: {type: postgres}}\n",
+    },
+    first.outputs,
+  );
+  expect(local.services).toMatchObject({
+    appserver: { environment: { DRUSH_OPTIONS_URI: "https://a.test" } },
+    database: { creds: { user: "postgres", database: "drupal10" } },
+  });
+  expect(local.document).toHaveProperty("tooling.drush.cmd", [":drupal-local", "drush"]);
+  expect(local.notes).toContainEqual(
+    expect.stringContaining("drupal10 recipe did nothing with config.drush"),
+  );
+});
+
+test("the last Drupal recipe an app names wins, and a converted app says it can't change", async () => {
+  for (const [below, above, id, php] of [
+    ["drupal9", "drupal10", "lamp", "8.1"],
+    ["drupal10", "drupal11", "drupal", "8.3"],
+    ["drupal11", "drupal10", "lamp", "8.1"],
+    ["lamp", "drupal10", "lamp", "8.1"],
+    ["drupal10", "lamp", "lamp", "8.4"],
+  ] as const) {
+    const base = { ".lando.yml": `name: app\nrecipe: ${below}\n` };
+    const local = { ".lando.local.yml": `recipe: ${above}\n` };
+    const { document, services } = await convert({ ...base, ...local });
+    expect(document).toMatchObject({ recipe: { id, options: { php } } });
+    expect(services.database).toMatchObject({ creds: { user: above, password: above, database: above } });
+    expect(mapping(document.tooling).drush === undefined).toBe(above === "lamp");
+    await expect(convert(local, (await convert(base)).outputs)).rejects.toThrow(
+      `can't switch the app from the ${below === "drupal11" ? "drupal" : below} recipe to ${id === "drupal" ? "drupal" : above}`,
+    );
+  }
+});
+
 /** Every build step of an app, whichever options are on. */
 const buildSteps = (value: unknown): readonly unknown[] =>
   isPlainRecord(value)
@@ -694,16 +783,25 @@ const buildSteps = (value: unknown): readonly unknown[] =>
       ? value.flatMap(buildSteps)
       : [];
 
-test.each(["lamp", "lemp", "laravel", "symfony", "wordpress", "backdrop", "joomla", "drupal11", "mean"])(
-  "recipe: %s never creates a project, also after an option changes",
-  async (recipe) => {
-    const files = { ".lando.yml": `name: app\nrecipe: ${recipe}\n` };
-    const first = await convert(files);
-    const later = await convert({ ".lando.local.yml": "config: {xdebug: true}\n" }, first.outputs);
-    for (const { outputs } of [first, later])
-      expect(outputs.flatMap(({ fragment }) => buildSteps(fragment))).toEqual([]);
-  },
-);
+test.each([
+  "lamp",
+  "lemp",
+  "laravel",
+  "symfony",
+  "wordpress",
+  "backdrop",
+  "joomla",
+  "drupal7",
+  "drupal10",
+  "drupal11",
+  "mean",
+])("recipe: %s never creates a project, also after an option changes", async (recipe) => {
+  const files = { ".lando.yml": `name: app\nrecipe: ${recipe}\n` };
+  const first = await convert(files);
+  const later = await convert({ ".lando.local.yml": "config: {xdebug: true}\n" }, first.outputs);
+  for (const { outputs } of [first, later])
+    expect(outputs.flatMap(({ fragment }) => buildSteps(fragment))).toEqual([]);
+});
 
 test("an app keeps its own build steps beside the one that goes", async () => {
   const { build } = await service(
@@ -870,6 +968,7 @@ test("a node service that uses /var/www gets a note, because Lando 4 does not ke
 test("recipes whose own files depend on Lando say so once, and only for a new app", async () => {
   for (const [recipe, text] of [
     ["drupal11", "settings.php"],
+    ["drupal10", "settings.php"],
     ["backdrop", "settings.php"],
     ["wordpress", "wp-config.php"],
     ["laravel", ".env file"],
@@ -1134,6 +1233,7 @@ test("phpMyAdmin still looks for the database that another file replaced", async
 
 test.each([
   ["drupal11", "drush"],
+  ["drupal10", "drush"],
   ["laravel", "artisan"],
   ["symfony", "console"],
 ])("a %s app whose appserver becomes node loses what only PHP runs", async (recipe, task) => {

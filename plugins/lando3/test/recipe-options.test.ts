@@ -94,10 +94,7 @@ test.each([
   ["upsun", "hoster"],
   ["lagoon", "hoster"],
   ["acquia", "hoster"],
-  ["drupal7", "no-v4-version"],
-  ["drupal8", "no-v4-version"],
-  ["drupal9", "no-v4-version"],
-  ["drupal10", "no-v4-version"],
+  ["drupal6", "no-v4-version"],
   ["drupal12", "no-v4-version"],
   ["craft", "unknown"],
   ["nonsense", "unknown"],
@@ -114,4 +111,21 @@ test.each([
     reason,
     keyPath: ["recipe"],
   });
+});
+
+test.each([
+  ["", true],
+  ['config: {php: "7.4"}\n', true],
+  ["services: {appserver: {type: 'php:7.4'}}\n", true],
+  ["services: {appserver: {type: php}}\n", true],
+  ["config: {php: 8.1}\n", false],
+  ["services: {appserver: {type: 'php:8.3'}}\n", false],
+  ["services: {appserver: {overrides: {image: 'php:7.4-apache'}}}\n", false],
+])("converts drupal8 only on a PHP version it already ran: %j", async (settings, isRefused) => {
+  const { diagnostics } = await Effect.runPromise(translate("drupal8", settings));
+  expect(diagnostics.filter(({ message }) => message.includes("Drupal 8 doesn't run on PHP 8"))).toEqual(
+    isRefused
+      ? [expect.objectContaining({ kind: "unsupported", keyPath: ["recipe"], span: expect.any(Object) })]
+      : [],
+  );
 });

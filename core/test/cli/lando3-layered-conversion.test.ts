@@ -193,7 +193,7 @@ const optionSnippets = (recipe: string, established: Conversion): readonly Snipp
 
 const SHARED: readonly Snippet[] = [
   at("recipe", "pantheon"),
-  at("recipe", "drupal7"),
+  at("recipe", "drupal6"),
   at("recipe", "null"),
   at("recipe", "[lamp]"),
   at("config", "null"),

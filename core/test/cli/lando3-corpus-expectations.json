@@ -811,7 +811,7 @@
     "outcome": {
       "stage": "translate",
       "tag": "ConfigTranslateError",
-      "reason": "recipe drupal10 targets a major version Lando 4 does not ship."
+      "reason": "config.database is not a supported value for the Lando 4 lamp recipe option database. Allowed values: mariadb:11.4, mariadb:11.8, mariadb:10.11, mysql:8.0, mysql:8.4, mysql:9.7."
     },
     "category": "expected-rejection",
     "reason": "The authored recipe or recipe-option value is outside the supported conversion policy. This is a tagged refusal, not an unhandled crash."
@@ -821,7 +821,7 @@
     "outcome": {
       "stage": "translate",
       "tag": "ConfigTranslateError",
-      "reason": "recipe drupal10 targets a major version Lando 4 does not ship."
+      "reason": "config.database is not a supported value for the Lando 4 lamp recipe option database. Allowed values: mariadb:11.4, mariadb:11.8, mariadb:10.11, mysql:8.0, mysql:8.4, mysql:9.7."
     },
     "category": "expected-rejection",
     "reason": "The authored recipe or recipe-option value is outside the supported conversion policy. This is a tagged refusal, not an unhandled crash."
@@ -831,7 +831,7 @@
     "outcome": {
       "stage": "translate",
       "tag": "ConfigTranslateError",
-      "reason": "recipe drupal10 targets a major version Lando 4 does not ship."
+      "reason": "config.database is not a supported value for the Lando 4 lamp recipe option database. Allowed values: mariadb:11.4, mariadb:11.8, mariadb:10.11, mysql:8.0, mysql:8.4, mysql:9.7."
     },
     "category": "expected-rejection",
     "reason": "The authored recipe or recipe-option value is outside the supported conversion policy. This is a tagged refusal, not an unhandled crash."
@@ -841,37 +841,7 @@
     "outcome": {
       "stage": "translate",
       "tag": "ConfigTranslateError",
-      "reason": "recipe drupal10 targets a major version Lando 4 does not ship."
-    },
-    "category": "expected-rejection",
-    "reason": "The authored recipe or recipe-option value is outside the supported conversion policy. This is a tagged refusal, not an unhandled crash."
-  },
-  {
-    "fixture": "drupal/examples/drupal-defaults",
-    "outcome": {
-      "stage": "translate",
-      "tag": "ConfigTranslateError",
-      "reason": "recipe drupal10 targets a major version Lando 4 does not ship."
-    },
-    "category": "expected-rejection",
-    "reason": "The authored recipe or recipe-option value is outside the supported conversion policy. This is a tagged refusal, not an unhandled crash."
-  },
-  {
-    "fixture": "drupal/examples/drupal-export",
-    "outcome": {
-      "stage": "translate",
-      "tag": "ConfigTranslateError",
-      "reason": "recipe drupal10 targets a major version Lando 4 does not ship."
-    },
-    "category": "expected-rejection",
-    "reason": "The authored recipe or recipe-option value is outside the supported conversion policy. This is a tagged refusal, not an unhandled crash."
-  },
-  {
-    "fixture": "drupal/examples/drupal-import",
-    "outcome": {
-      "stage": "translate",
-      "tag": "ConfigTranslateError",
-      "reason": "recipe drupal10 targets a major version Lando 4 does not ship."
+      "reason": "config.php is not a supported value for the Lando 4 lamp recipe option php. Allowed values: 8.1, 8.2, 8.3, 8.4, 8.5, 8.6."
     },
     "category": "expected-rejection",
     "reason": "The authored recipe or recipe-option value is outside the supported conversion policy. This is a tagged refusal, not an unhandled crash."

@@ -13,6 +13,7 @@ import {
 } from "./composer-version.ts";
 import type { Lando3TranslatorPorts, LegacyOccurrence, MergedLegacyValue } from "./contract.ts";
 import { type LegacyPrefixView, authoredAppserver } from "./effective-views.ts";
+import { type AppRecipe, LAMP_DRUPALS } from "./lando3-defaults.ts";
 import { mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
 import type { V4Wire } from "./lowering-contract.ts";
 import { spanOf } from "./service-diagnostics.ts";
@@ -35,17 +36,16 @@ const HOSTER_RECIPE_IDS: ReadonlySet<string> = new Set([
   "lagoon",
   "acquia",
 ]);
-const LEGACY_RECIPE_ALIASES: ReadonlyMap<
-  string,
-  { readonly recipeId: string; readonly pinned: Readonly<Record<string, RecipeOptionValue>> }
-> = new Map([["drupal11", { recipeId: "drupal", pinned: { drupal: "11" } }]]);
+interface RecipeAlias extends AppRecipe {
+  readonly pinned: Readonly<Record<string, RecipeOptionValue>>;
+}
+const LEGACY_RECIPE_ALIASES: ReadonlyMap<string, RecipeAlias> = new Map<string, RecipeAlias>([
+  ["drupal11", { recipeId: "drupal", lando3Id: "drupal", pinned: { drupal: "11" } }],
+  ...[...LAMP_DRUPALS].map((lando3Id) => [lando3Id, { recipeId: "lamp", lando3Id, pinned: {} }] as const),
+]);
 
 type RecipeClassification =
-  | {
-      readonly _tag: "supported";
-      readonly recipeId: string;
-      readonly pinned: Readonly<Record<string, RecipeOptionValue>>;
-    }
+  | ({ readonly _tag: "supported" } & RecipeAlias)
   | {
       readonly _tag: "unsupported";
       readonly legacyId: string;
@@ -76,8 +76,14 @@ export const classifyRecipe = (recipe: MergedLegacyValue | undefined): RecipeCla
   if (alias !== undefined) return { _tag: "supported", ...alias };
   if (/^drupal[0-9]+$/.test(legacyId)) return { _tag: "unsupported", legacyId, reason: "no-v4-version" };
   return LEGACY_RECIPE_IDS.has(legacyId)
-    ? { _tag: "supported", recipeId: legacyId, pinned: {} }
+    ? { _tag: "supported", recipeId: legacyId, lando3Id: legacyId, pinned: {} }
     : { _tag: "unsupported", legacyId, reason: "unknown" };
+};
+
+/** The Lando 3 recipe these files end up with, if one of them names it. */
+export const namedRecipe = (folded: readonly LegacyPrefixView[]): string | undefined => {
+  const named = classifyRecipe(folded.at(-1)?.recipe);
+  return named?._tag === "supported" ? named.lando3Id : undefined;
 };
 
 interface MappedConfigEntry {
