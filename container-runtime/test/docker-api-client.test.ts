@@ -306,6 +306,18 @@ describe("Docker API client", () => {
     },
   );
 
+  test.each([
+    ["before answering", ""],
+    ["partway through its answer", "HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n{"],
+  ])("an engine that closes the connection %s is unavailable", async (_when, response) => {
+    const request = requestOf(
+      makeSocketDockerApiClient("/var/run/docker.sock", ctx, undefined, async () => connection([], response)),
+    );
+    const error = await Effect.runPromise(request({ method: "GET", path: "/info" }).pipe(Effect.flip));
+    expect(error).toBeInstanceOf(ProviderUnavailableError);
+    expect(error.remediation).toBe(ctx.remediation);
+  });
+
   describe.skipIf(process.platform === "win32")("an engine that cannot be reached", () => {
     const failureFor = async (prepare: (path: string) => Promise<void>) => {
       const root = await mkdtemp(join(tmpdir(), "lando-docker-unreachable-"));

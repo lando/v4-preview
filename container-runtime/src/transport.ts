@@ -6,7 +6,6 @@ import { connect, readResponse } from "./transport-connection.ts";
 import { ContainerTransportError } from "./transport-error.ts";
 import {
   type ParsedHttpHead,
-  chunkedBodyCutOff,
   collectBytes,
   concatBytes,
   decodeChunkedBuffer,
@@ -15,6 +14,7 @@ import {
   indexOfBytes,
   parseHttpHead,
   readStreamErrorBody,
+  responseCutOff,
   socketResponse,
   textDecoder,
 } from "./transport-http.ts";
@@ -151,18 +151,14 @@ export const makeSocketHttpClient = (options: SocketHttpClientOptions): SocketHt
       }
       if (input.signal?.aborted) throw new DOMException("Socket request aborted.", "AbortError");
       if (parsed === undefined) {
-        throw fail("parse", operation, "Container runtime response ended before HTTP headers.");
+        throw responseCutOff(operation, input, "HTTP headers");
       }
       if (chunked) {
-        throw chunkedBodyCutOff(operation, input);
+        throw responseCutOff(operation, input, "the chunked body completed");
       }
       const body = concatBytes(bodyChunks);
       if (contentLength !== undefined && body.length < contentLength) {
-        throw fail(
-          "parse",
-          operation,
-          "Container runtime response ended before Content-Length bytes arrived.",
-        );
+        throw responseCutOff(operation, input, "Content-Length bytes arrived");
       }
       return socketResponse(parsed.status, textDecoder.decode(body), parsed.headers);
     } catch (cause) {
@@ -322,15 +318,12 @@ export const makeSocketHttpClient = (options: SocketHttpClientOptions): SocketHt
       }
 
       if (parsed === undefined) {
-        throw fail("parse", operation, "Container runtime stream response ended before HTTP headers.", {
-          method: input.method,
-          path: input.path,
-        });
+        throw responseCutOff(operation, input, "HTTP headers");
       }
       const settledStdinError = stdinFailureError();
       if (settledStdinError !== undefined) throw settledStdinError;
       if (input.signal?.aborted) throw new DOMException("Socket stream aborted.", "AbortError");
-      if (chunkedBody) throw chunkedBodyCutOff(operation, input);
+      if (chunkedBody) throw responseCutOff(operation, input, "the chunked body completed");
     } catch (cause) {
       // Socket implementations vary: abort may end iteration, throw a generic
       // close error, or throw AbortError. Give callers one cancellation signal.

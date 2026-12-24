@@ -53,8 +53,13 @@ export const fail = (
     ...(cause === undefined ? {} : { cause }),
   });
 
-export const chunkedBodyCutOff = (operation: string, request: SocketHttpRequest): ContainerTransportError =>
-  fail("read", operation, "Container runtime response ended before the chunked body completed.", {
+/** The engine closed the connection mid-response, so it is unavailable rather than answering wrongly. */
+export const responseCutOff = (
+  operation: string,
+  request: SocketHttpRequest,
+  missing: "HTTP headers" | "Content-Length bytes arrived" | "the chunked body completed",
+): ContainerTransportError =>
+  fail("read", operation, `Container runtime response ended before ${missing}.`, {
     method: request.method,
     path: request.path,
   });
