@@ -400,9 +400,17 @@ MCP exposure of both commands, and why, is set in §10.14.
 
 The bundled `@lando/service-lando` plugin contributes both commands at `app` bootstrap. They read the PHP profiles in the app's `xhgui` service (§6.12.5), so a person or an agent can find a slow function without a browser. Both only read. They MUST NOT start, stop, or change a service.
 
-`profile:list [--limit <n>]` returns `{ service, total, runs }`. `total` counts every stored run, and `runs` holds the newest `n` (default `20`), most recently stored first, each with `id`, `startedAt`, `url`, `wallMicroseconds`, `cpuMicroseconds`, `peakMemoryBytes`, and `method` when the profile records one. Listing MUST NOT parse a stored profile. An app with no stored run lists nothing and succeeds.
+`profile:list [--limit <n>]` returns `{ service, total, runs }`. `total` counts every stored run, and `runs` holds the newest `n` (default `20`), most recently stored first, each with `id`, `startedAt`, `url`, `wallMicroseconds`, `cpuMicroseconds`, `peakMemoryBytes`, and `method`. A PHP script has the method `CLI`, and in place of the URL its file name, with its command when the collector recorded one (§6.12.5). `method` is absent only for a run that something other than Lando's collector stored without one. Text output shows a script by its name, without `CLI`. Listing MUST NOT parse a stored profile. An app with no stored run lists nothing and succeeds.
 
-`profile:show [<id>] [--sort self|wall|cpu|memory|calls] [--limit <n>]` returns `{ service, run, sort, totalCalls, totalFunctions, functions }` for the named run, or for the newest one without an id. The totals cover the whole run, and `functions` holds the first `n` (default `25`). Each function carries `name`, `calls`, and a self and an inclusive value for wall time, CPU time, and memory. The inclusive value is the sum of the profile's `caller==>callee` edges into the function, and the self value subtracts the edges out of it. `self` (the default), `cpu`, and `memory` sort by self values, `wall` by inclusive wall time. Names stay as XHProf writes them, including `main()` and `f@1` for a second level of recursion. The commands do not add recursion levels together, because their inclusive values overlap.
+`profile:show [<id>] [--sort self|wall|cpu|memory|calls] [--limit <n>]` returns `{ service, run, sort, totalCalls, totalFunctions, functions }` for the named run, or for the newest one without an id. The totals cover the whole run, and `functions` holds the first `n` (default `25`). Each function carries `name`, `calls`, and a self and an inclusive value for wall time, CPU time, and memory. `self` (the default), `cpu`, and `memory` sort by self values, `wall` by inclusive wall time.
+
+A profile is a set of `caller==>callee` edges, in which XHProf names a call `f@N` while `N` calls of `f` are already running. The commands MUST merge these levels: a recursive function is one entry named `f`, and `totalFunctions` counts it once. Only a trailing `@` followed by digits is a level, so `class@anonymous` stays a name. For the merged `f`:
+
+- `calls` is the sum over all levels.
+- A self value is the sum of the edges into any level, minus the edges out of any level.
+- An inclusive value is the sum of the edges into the first level only. Every deeper level runs inside it, so nothing is counted twice.
+
+`profile:show [<id>] --function <name> [--limit <n>]` shows one function and answers who calls it. `functions` then holds only that function, and the result adds `callers` and `callees`, the first `n` of each by inclusive wall time, with `totalCallers` and `totalCallees` for all of them. These four fields are absent without `--function`. Each entry carries `name`, `calls`, and inclusive wall time, CPU time, and memory of the calls between the two functions, with levels merged as above. A function is never listed as its own caller or callee. One call of a pair can run inside another call of the same pair only when both functions are already running, so the inclusive values leave out an edge between two deeper levels. Nothing is counted twice; when such a call did not run inside another call of the pair, the profile cannot show that and the pair's time is understated. The name matches exactly, or else without regard to case, as PHP resolves function names. `--sort` with `--function` MUST be refused, because it would have no effect.
 
 Both limits take a whole number from `1` to `1000`. Machine output holds plain numbers with the unit in the field name. Text output keeps its columns aligned at 80 columns and escapes control and text-direction characters, because URLs and function names come from the app.
 
@@ -414,6 +422,8 @@ A profile can hold tens of thousands of functions and many megabytes, so it is a
 | The app was never started | `AppNotRunningError` (`not-started`), `lando start` |
 | The `xhgui` service is not running, or was added after the last start | `ProfilerNotRunningError`, `lando start -s <name>` or `lando start` |
 | XHGui is configured for storage other than a SQLite file | `ProfileStorageUnsupportedError`. It names the storage kind and MUST NOT repeat the DSN, which can hold a password |
+| `--function` names no function of the run | `ProfileFunctionNotFoundError`, with up to five names that contain the text, compared without case and without backslashes, which a shell removes from an unquoted name |
+| `--sort` together with `--function` | `CommandInputValidationError` |
 | Unknown id, or no stored run for `profile:show` | `ProfileNotFoundError`, `lando profile:list` or how to record a run |
 | The database cannot be read | `ProfileReadError`, `lando logs -s <name>` |
 

@@ -386,13 +386,11 @@
         "commands": [
           {
             "id": "profile:list",
-            "mcpAllowed": true,
-            "summary": "List the PHP requests XHProf profiled, newest first."
+            "summary": "List the PHP requests and scripts XHProf profiled, newest first."
           },
           {
             "id": "profile:show",
-            "mcpAllowed": true,
-            "summary": "Show which functions took the time in a profiled PHP request."
+            "summary": "Show which functions took the time in a PHP profile, and what called them."
           }
         ],
         "globalServices": [

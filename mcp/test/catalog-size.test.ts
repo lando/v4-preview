@@ -108,7 +108,7 @@ test("keeps the real default tools/list within discovery budgets and accepts doc
   const tools = Schema.decodeUnknownSync(
     Schema.Array(Schema.Struct({ name: Schema.String, outputSchema: Schema.JsonObject })),
   )(catalog?.tools);
-  expect(tools).toHaveLength(27);
+  expect(tools).toHaveLength(25);
   expect(tools.map((tool) => tool.name)).toContain("meta:templates:list");
   expect(tools.map((tool) => tool.name)).toContain("meta:templates:validate");
   expect(tools.map((tool) => tool.name)).not.toContain("meta:templates:describe");
@@ -116,8 +116,6 @@ test("keeps the real default tools/list within discovery budgets and accepts doc
   expect(tools.map((tool) => tool.name)).toContain("app:config:lint");
   expect(tools.map((tool) => tool.name)).toContain("db:snapshots");
   expect(tools.map((tool) => tool.name)).toContain("schedule:list");
-  expect(tools.map((tool) => tool.name)).toContain("profile:list");
-  expect(tools.map((tool) => tool.name)).toContain("profile:show");
   expect(tools.map((tool) => tool.name)).toContain("github-actions:plan");
   expect(tools.map((tool) => tool.name)).toContain("app:storage:list");
   // Every tool advertises the per-call appPath selector
@@ -134,9 +132,8 @@ test("keeps the real default tools/list within discovery budgets and accepts doc
   // bytes and stays explicit-only past the 9,000-byte per-tool pin (measured 115,031 bytes
   // before annotations), and each tool's destructive-hint annotations add about 105 bytes.
   // app:config:lint adds about 4.3 KB: its violations and skipped checks both carry a source location.
-  // profile:list and profile:show add about 7.4 KB together, most of it the two envelopes.
   // #2937 tracks the structural fix: stop repeating the shared result envelope in every tool.
-  expect(Buffer.byteLength(JSON.stringify({ jsonrpc: "2.0", id: 2, result: catalog }))).toBeLessThan(130_000);
+  expect(Buffer.byteLength(JSON.stringify({ jsonrpc: "2.0", id: 2, result: catalog }))).toBeLessThan(122_000);
   for (const tool of tools) {
     expect(Buffer.byteLength(JSON.stringify(tool.outputSchema)), tool.name).toBeLessThan(9_000);
   }

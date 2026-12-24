@@ -1,9 +1,15 @@
-import { type UiDocument, uiDocument, uiKv, uiTable } from "@lando/sdk/ui";
+import { type UiDocument, uiDocument, uiKv, uiSection, uiTable } from "@lando/sdk/ui";
 import { ByteSize, DateTime } from "effect";
 
 import { NO_PROFILES_HINT } from "./profiler.ts";
 import { safeText } from "./safe-text.ts";
-import type { ProfileListResult, ProfileRun, ProfileShowResult, ProfileSort } from "./schemas.ts";
+import type {
+  ProfileCall,
+  ProfileListResult,
+  ProfileRun,
+  ProfileShowResult,
+  ProfileSort,
+} from "./schemas.ts";
 
 const threeDigits = (value: number): string => (value >= 100 ? value.toFixed(0) : value.toPrecision(3));
 
@@ -31,8 +37,11 @@ const formatAge = (startedAt: string, nowMs: number): string => {
   return `${Math.floor(seconds / 86_400)}d`;
 };
 
-const requestText = ({ method, url }: ProfileRun): string =>
-  safeText(method === undefined ? url : `${method} ${url}`);
+/** The collector stores the method `CLI` for a script, whose name says enough. */
+const isScript = ({ method }: ProfileRun): boolean => method === "CLI";
+
+const requestText = (run: ProfileRun): string =>
+  safeText(isScript(run) || run.method === undefined ? run.url : `${run.method} ${run.url}`);
 
 const right = (label: string) => ({ label, align: "right" }) as const;
 
@@ -44,7 +53,7 @@ export const buildProfileListDocument = (result: ProfileListResult, nowMs: numbe
     tone: "info",
     blocks: [
       uiTable(
-        ["ID", right("AGE"), right("WALL"), right("CPU"), right("PEAK"), "REQUEST"],
+        ["ID", right("AGE"), right("WALL"), right("CPU"), right("PEAK"), "REQUEST OR SCRIPT"],
         result.runs.map((run) => [
           safeText(run.id),
           formatAge(run.startedAt, nowMs),
@@ -72,14 +81,22 @@ const SORT_TEXT = {
   calls: "calls",
 } as const satisfies Record<ProfileSort, string>;
 
+const callTable = (calls: ReadonlyArray<ProfileCall>, empty: string) =>
+  uiTable(
+    [right("WALL"), right("CALLS"), "FUNCTION"],
+    calls.map((call) => [formatMicroseconds(call.wallMicroseconds), String(call.calls), safeText(call.name)]),
+    { empty },
+  );
+
 export const buildProfileShowDocument = (result: ProfileShowResult, nowMs: number): UiDocument => {
-  const { run } = result;
+  const { run, callers, callees } = result;
+  const oneFunction = callers !== undefined && callees !== undefined;
   return uiDocument({
     title: `Profile ${safeText(run.id)}`,
     tone: "info",
     blocks: [
       uiKv([
-        { label: "Request", value: requestText(run) },
+        { label: isScript(run) ? "Script" : "Request", value: requestText(run) },
         { label: "Started", value: `${run.startedAt} (${formatAge(run.startedAt, nowMs)} ago)` },
         { label: "Wall time", value: formatMicroseconds(run.wallMicroseconds) },
         { label: "CPU time", value: formatMicroseconds(run.cpuMicroseconds) },
@@ -98,6 +115,17 @@ export const buildProfileShowDocument = (result: ProfileShowResult, nowMs: numbe
         ]),
       ),
     ],
-    footer: `${result.functions.length} of ${result.totalFunctions} functions, by ${SORT_TEXT[result.sort]}`,
+    ...(oneFunction
+      ? {
+          sections: [
+            uiSection("Called by", [callTable(callers, "Nothing. The run starts here.")]),
+            uiSection("Calls to", [callTable(callees, "No other function.")]),
+          ],
+          footer: `${callers.length} of ${result.totalCallers} callers and ${callees.length} of ${result.totalCallees} called functions, by wall time`,
+        }
+      : {
+          nextSteps: [`lando profile:show ${safeText(run.id)} --function '<name>'`],
+          footer: `${result.functions.length} of ${result.totalFunctions} functions, by ${SORT_TEXT[result.sort]}`,
+        }),
   });
 };

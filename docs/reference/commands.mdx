@@ -1873,7 +1873,7 @@ Arguments:
 
 ## `lando profile:list`
 
-List the PHP requests XHProf profiled, newest first.
+List the PHP requests and scripts XHProf profiled, newest first.
 
 Provided by `@lando/service-lando`.
 
@@ -1885,7 +1885,7 @@ Flags:
 
 ## `lando profile:show`
 
-Show which functions took the time in a profiled PHP request.
+Show which functions took the time in a PHP profile, and what called them.
 
 Provided by `@lando/service-lando`.
 
@@ -1899,8 +1899,9 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--limit` | Number of functions to show, 1 to 1000. |
-| `--sort` | Order of the functions: self wall time, wall time including called functions, self cpu time, self memory, or calls. (one of `self`, `wall`, `cpu`, `memory`, `calls`) |
+| `--function` | Show only this function, with the functions that call it and the functions it calls. |
+| `--limit` | Number of functions, callers, or callees to show, 1 to 1000. |
+| `--sort` | Order of the functions: self wall time (the default), wall time including called functions, self cpu time, self memory, or calls. (one of `self`, `wall`, `cpu`, `memory`, `calls`) |
 
 ## `lando schedule:list`
 

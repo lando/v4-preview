@@ -46,6 +46,7 @@ const storedRun = {
   peakMemoryBytes: 167_496,
   startedAtSeconds: 1_798_136_771.6724,
 };
+const totals = [{ totalCalls: 2468, totalFunctions: 16 }];
 const storedFunction = {
   name: "shop_page",
   calls: 1,
@@ -247,7 +248,7 @@ describe("reading the answer", () => {
         status: "read",
         total: 7,
         runs: [{ ...storedRun, method: null }],
-        functions: [{ ...storedFunction, totalCalls: 2468, totalFunctions: 16 }],
+        profile: { totals, functions: [storedFunction] },
       },
     });
 
@@ -269,6 +270,71 @@ describe("reading the answer", () => {
       totalFunctions: 16,
       functions: [storedFunction],
     });
+  });
+});
+
+describe("profile:show --function", () => {
+  const call = { calls: 3, wallMicroseconds: 700, cpuMicroseconds: 60, memoryBytes: 512 };
+  const answerWith = (profile: object) => ({
+    answer: { status: "read", total: 1, runs: [storedRun], profile: { totals, ...profile } },
+  });
+
+  test("returns the function with its callers and callees", async () => {
+    const app = makeApp(
+      answerWith({
+        functions: [storedFunction],
+        callers: [{ name: "main()", ...call, total: 4 }],
+        callees: [],
+        similar: [{ name: "shop_page" }],
+      }),
+    );
+
+    const shown = Schema.encodeSync(ProfileShowResult)(
+      await Effect.runPromise(app.show({}, { function: "shop_page", limit: 1 })),
+    );
+
+    expect(shown).toMatchObject({
+      sort: "wall",
+      functions: [storedFunction],
+      totalCallers: 4,
+      callers: [{ name: "main()", ...call }],
+      totalCallees: 0,
+      callees: [],
+    });
+  });
+
+  test.each([
+    {
+      similar: [{ name: "App\\Repo::load" }, { name: "App\\Repo::loadAll" }],
+      message: "App\\Repo::load, App\\Repo::loadAll",
+      remediation: `lando profile:show ${storedRun.id} --function 'App\\Repo::load'`,
+    },
+    // Neither name may reach the command: the quote would end the argument, the mark would not match.
+    ...["cache/a';touch pwned;'.php", "eval()'d code", "load\u202e"].map((name) => ({
+      similar: [{ name }],
+      message: name.replace("\u202e", "\\u{202e}"),
+      remediation: `\`lando profile:show ${storedRun.id} --function '<name>'\``,
+    })),
+    { similar: [], message: "AppRepo::load", remediation: `\`lando profile:show ${storedRun.id}\`` },
+  ])("fails for a function the run does not have, suggesting $similar", async (expected) => {
+    const app = makeApp(answerWith({ functions: [], callers: [], callees: [], similar: expected.similar }));
+
+    expect(await Effect.runPromise(Effect.flip(app.show({}, { function: "AppRepo::load" })))).toMatchObject({
+      _tag: "ProfileFunctionNotFoundError",
+      function: "AppRepo::load",
+      similar: expected.similar.map(({ name }) => name),
+      message: expect.stringContaining(expected.message),
+      remediation: expect.stringContaining(expected.remediation),
+    });
+  });
+
+  test("refuses --sort, which would have no effect", async () => {
+    const app = makeApp();
+
+    expect(
+      await Effect.runPromise(Effect.flip(app.show({}, { function: "shop_page", sort: "self" }))),
+    ).toMatchObject({ _tag: "CommandInputValidationError", field: "sort" });
+    expect(app.execs).toEqual([]);
   });
 });
 

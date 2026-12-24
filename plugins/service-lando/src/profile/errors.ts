@@ -38,6 +38,18 @@ export class ProfileNotFoundError extends Schema.TaggedError<ProfileNotFoundErro
   remediation: Remediation,
 }) {}
 
+export class ProfileFunctionNotFoundError extends Schema.TaggedError<ProfileFunctionNotFoundError>()(
+  "ProfileFunctionNotFoundError",
+  {
+    message: Schema.String,
+    id: Schema.String,
+    function: Schema.String,
+    /** Functions of the run whose name contains the requested text. */
+    similar: Schema.Array(Schema.String),
+    remediation: Remediation,
+  },
+) {}
+
 export class ProfileReadError extends Schema.TaggedError<ProfileReadError>()("ProfileReadError", {
   message: Schema.String,
   service: Schema.String,

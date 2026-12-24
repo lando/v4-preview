@@ -5,14 +5,16 @@ import { RuntimeProviderRegistry, UserAppResolver } from "@lando/sdk/services";
 import { DateTime, Effect, Schema } from "effect";
 
 import {
+  ProfileFunctionNotFoundError,
   ProfileNotFoundError,
   ProfileReadError,
   ProfileStorageUnsupportedError,
   ProfilerNotRunningError,
   ProfilerServiceError,
 } from "./errors.ts";
-import { type ReadRequest, ReaderAnswer, profileReaderCommand } from "./reader.ts";
-import type { ProfileListResult, ProfileRun, ProfileShowResult, ProfileSort, StoredRun } from "./schemas.ts";
+import { type ProfileView, type ReadRequest, ReaderAnswer, profileReaderCommand } from "./reader.ts";
+import { safeText } from "./safe-text.ts";
+import type { ProfileListResult, ProfileRun, ProfileShowResult, StoredRun } from "./schemas.ts";
 
 const TURN_ON =
   "Set `xhprof: true` on your PHP service and add a service with `type: xhgui` to your Landofile, then run `lando start`.";
@@ -131,14 +133,30 @@ export const listProfiles = Effect.fn("Profile.list")(function* (limit: number) 
   return result;
 });
 
+const functionNotFound = (id: string, name: string, similar: ReadonlyArray<string>) => {
+  const [first] = similar;
+  // The app chooses its function names, and this one ends up in a command that people and agents run.
+  const quotable = first !== undefined && !first.includes("'") && safeText(first) === first;
+  return new ProfileFunctionNotFoundError({
+    message: `Run ${id} has no function named ${safeText(name)}.${first === undefined ? "" : ` Similar names: ${similar.map(safeText).join(", ")}.`}`,
+    id,
+    function: name,
+    similar,
+    remediation:
+      first === undefined
+        ? `Run \`lando profile:show ${id}\` to see the functions of this run.`
+        : `Give the full name in quotes, as in \`lando profile:show ${id} --function '${quotable ? first : "<name>"}'\`.`,
+  });
+};
+
 export const showProfile = Effect.fn("Profile.show")(function* (input: {
   readonly id: string | undefined;
-  readonly sort: ProfileSort;
+  readonly view: ProfileView;
   readonly limit: number;
 }) {
-  const { service, runs, functions = [] } = yield* readProfiles({ kind: "show", ...input });
+  const { service, runs, profile } = yield* readProfiles({ kind: "show", ...input });
   const [run] = runs;
-  if (run === undefined) {
+  if (run === undefined || profile === undefined) {
     return yield* input.id === undefined
       ? new ProfileNotFoundError({
           message: `${service} has no profiles yet.`,
@@ -152,14 +170,35 @@ export const showProfile = Effect.fn("Profile.show")(function* (input: {
           remediation: "Run `lando profile:list` to see the ids.",
         });
   }
-  return {
-    service,
-    run: toRun(run),
-    sort: input.sort,
-    totalCalls: functions[0]?.totalCalls ?? 0,
-    totalFunctions: functions[0]?.totalFunctions ?? 0,
-    functions: functions.map(({ totalCalls: _calls, totalFunctions: _functions, ...entry }) => entry),
-  } satisfies ProfileShowResult;
+  const { view } = input;
+  const { functions, callers = [], callees = [], similar = [] } = profile;
+  const shown = { service, run: toRun(run), ...profile.totals[0], functions };
+  switch (view.by) {
+    case "sort": {
+      const result: ProfileShowResult = { ...shown, sort: view.sort };
+      return result;
+    }
+    case "function": {
+      if (functions.length === 0) {
+        return yield* functionNotFound(
+          run.id,
+          view.name,
+          similar.map(({ name }) => name),
+        );
+      }
+      const result: ProfileShowResult = {
+        ...shown,
+        sort: "wall",
+        totalCallers: callers[0]?.total ?? 0,
+        callers: callers.map(({ total: _total, ...call }) => call),
+        totalCallees: callees[0]?.total ?? 0,
+        callees: callees.map(({ total: _total, ...call }) => call),
+      };
+      return result;
+    }
+    default:
+      return view satisfies never;
+  }
 });
 
 export const NO_PROFILES_HINT =

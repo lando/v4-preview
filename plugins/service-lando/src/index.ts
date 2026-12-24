@@ -172,13 +172,11 @@ export const manifest = Schema.decodeSync(PluginManifest)({
     commands: [
       {
         id: "profile:list",
-        summary: "List the PHP requests XHProf profiled, newest first.",
-        mcpAllowed: true,
+        summary: "List the PHP requests and scripts XHProf profiled, newest first.",
       },
       {
         id: "profile:show",
-        summary: "Show which functions took the time in a profiled PHP request.",
-        mcpAllowed: true,
+        summary: "Show which functions took the time in a PHP profile, and what called them.",
       },
     ],
     globalServices: [

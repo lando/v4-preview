@@ -1,3 +1,4 @@
+import { CommandInputValidationError } from "@lando/sdk/errors";
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
 import { Renderer } from "@lando/sdk/services";
 import { Clock, Effect } from "effect";
@@ -18,19 +19,35 @@ export const spec = {
     sort: {
       type: "option",
       options: PROFILE_SORTS,
-      default: "self",
       description:
-        "Order of the functions: self wall time, wall time including called functions, self cpu time, self memory, or calls.",
+        "Order of the functions: self wall time (the default), wall time including called functions, self cpu time, self memory, or calls.",
     },
-    limit: limitFlag(25, "functions"),
+    function: {
+      type: "string",
+      description: "Show only this function, with the functions that call it and the functions it calls.",
+    },
+    limit: limitFlag(25, "functions, callers, or callees"),
   },
   resultSchema: ProfileShowResult,
-  run: (input) =>
-    showProfile({
+  run: Effect.fnUntraced(function* (input) {
+    const name = input.flags.function;
+    const sort = PROFILE_SORTS.find((option) => option === input.flags.sort);
+    if (typeof name === "string" && sort !== undefined) {
+      return yield* new CommandInputValidationError({
+        message: "--sort cannot be used with --function, which always lists the slowest calls first.",
+        target: "profile:show",
+        field: "sort",
+        kind: "flag",
+        reason: "constraint",
+        remediation: "Leave out --sort to see one function, or leave out --function to sort all of them.",
+      });
+    }
+    return yield* showProfile({
       id: typeof input.args.id === "string" ? input.args.id : undefined,
-      sort: PROFILE_SORTS.find((sort) => sort === input.flags.sort) ?? "self",
+      view: typeof name === "string" ? { by: "function", name } : { by: "sort", sort: sort ?? "self" },
       limit: Number(input.flags.limit),
-    }),
+    });
+  }),
   render: Effect.fnUntraced(function* ({ result }) {
     const renderer = yield* Renderer;
     yield* renderer.output.document(buildProfileShowDocument(result, yield* Clock.currentTimeMillis));

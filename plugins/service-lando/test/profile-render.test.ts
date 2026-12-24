@@ -6,7 +6,7 @@ import {
   buildProfileShowDocument,
   formatMicroseconds,
 } from "../src/profile/render.ts";
-import type { ProfileFunction, ProfileRun } from "../src/profile/schemas.ts";
+import type { ProfileCall, ProfileFunction, ProfileRun } from "../src/profile/schemas.ts";
 
 const now = Date.parse("2026-12-24T12:00:30Z");
 const run: ProfileRun = {
@@ -38,6 +38,24 @@ const show = (functions: ReadonlyArray<ProfileFunction>, shown: ProfileRun = run
       now,
     ),
   );
+const showOne = (callers: ReadonlyArray<ProfileCall>, callees: ReadonlyArray<ProfileCall>) =>
+  formatPlainUiDocument(
+    buildProfileShowDocument(
+      {
+        service: "profiler",
+        run,
+        sort: "wall",
+        totalCalls: 9,
+        totalFunctions: 5,
+        functions: [entry],
+        callers,
+        totalCallers: callers.length,
+        callees,
+        totalCallees: callees.length,
+      },
+      now,
+    ),
+  );
 const lineWith = (text: string, part: string) => text.split("\n").find((line) => line.includes(part)) ?? "";
 
 test.each([
@@ -62,6 +80,8 @@ describe("untrusted names", () => {
     ["a request path", () => list([{ ...run, url: hostile }])],
     ["a request path in one run", () => show([entry], { ...run, url: hostile })],
     ["a function", () => show([{ ...entry, name: hostile }])],
+    ["a caller", () => showOne([{ ...entry, name: hostile }], [])],
+    ["a called function", () => showOne([], [{ ...entry, name: hostile }])],
   ])("cannot control the terminal or split a line through %s", (_name, render) => {
     const text = render();
     expect(text).toContain(escaped);
@@ -89,4 +109,16 @@ test("leaves room for names in 80 columns, however large the numbers are", () =>
 
 test("an empty list says how to get a first profile", () => {
   expect(list([])).toContain("`lando xhprof status`");
+});
+
+test("a script is listed and shown by its name alone", () => {
+  const script = { ...run, method: "CLI", url: "artisan cache:clear" };
+  expect(lineWith(list([script]), "artisan")).toMatch(/KiB {2}artisan cache:clear$/u);
+  expect(show([entry], script)).toContain("Script: artisan cache:clear");
+});
+
+test("a run stored without a method is still a request", () => {
+  const { method: _method, ...unnamed } = run;
+  expect(lineWith(list([unnamed]), "/shop")).toMatch(/KiB {2}\/shop$/u);
+  expect(show([entry], unnamed)).toContain("Request: /shop");
 });

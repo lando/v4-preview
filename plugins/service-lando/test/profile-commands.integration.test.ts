@@ -5,7 +5,7 @@ import { RuntimeProviderRegistry, type RuntimeProviderShape, UserAppResolver } f
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 import { listProfiles, showProfile } from "../src/profile/profiler.ts";
-import type { ProfileSort } from "../src/profile/schemas.ts";
+import type { ProfileView } from "../src/profile/reader.ts";
 import { type ProfiledApp, startProfiledApp } from "./support/php-xhprof-live.ts";
 
 const socket = resolveLiveProviderSocket();
@@ -23,6 +23,15 @@ function quick_lookup($id) { return md5($id); }
 function render_page() { quick_lookup('a'); find_recommendations(); quick_lookup('b'); }
 render_page();
 echo 'slow';`,
+  // Deeper than 255 levels, where a small counter in the profiler would start again at zero.
+  "nested.php": `<?php
+function wait_for_api() { usleep(100000); }
+function pause_once() { usleep(1000); }
+function descend($n) { return $n === 0 ? wait_for_api() : descend($n - 1); }
+$job = new class { function run($n) { return $n === 0 ? pause_once() : $this->run($n - 1); } };
+descend(1500);
+$job->run(3);
+echo 'nested';`,
   "large.php": `<?php
 for ($c = 0; $c < 60000; $c += 2000) {
     $source = '';
@@ -75,8 +84,8 @@ describe.skipIf(socket === undefined)("profile commands — live provider", () =
     );
     return {
       list: (limit = 20) => listProfiles(limit).pipe(Effect.provide(layer)),
-      show: (id?: string, sort: ProfileSort = "self", limit = 25) =>
-        showProfile({ id, sort, limit }).pipe(Effect.provide(layer)),
+      show: (id?: string, view: ProfileView = { by: "sort", sort: "self" }, limit = 25) =>
+        showProfile({ id, view, limit }).pipe(Effect.provide(layer)),
     };
   };
 
@@ -121,7 +130,7 @@ describe.skipIf(socket === undefined)("profile commands — live provider", () =
 
     const { runs, total } = await Effect.runPromise(profiles().list(1));
     const newest = await Effect.runPromise(profiles().show());
-    const byId = await Effect.runPromise(profiles().show(runs[0]?.id, "wall", 2));
+    const byId = await Effect.runPromise(profiles().show(runs[0]?.id, { by: "sort", sort: "wall" }, 2));
 
     expect(total).toBe(2);
     expect(runs).toHaveLength(1);
@@ -136,6 +145,56 @@ describe.skipIf(socket === undefined)("profile commands — live provider", () =
     expect(await storage()).toBe(before);
     await request("/slow.php?again=1");
     expect((await Effect.runPromise(profiles().list(1))).runs[0]?.url).toBe("/slow.php?again=*");
+  }, 60_000);
+
+  test("names the app function behind a slow internal one, and shows recursion as one function", async () => {
+    expect(await request("/nested.php")).toBe("nested");
+
+    const { run, functions } = await Effect.runPromise(profiles().show());
+    const usleep = await Effect.runPromise(profiles().show(run.id, { by: "function", name: "USLEEP" }));
+    const descend = await Effect.runPromise(profiles().show(run.id, { by: "function", name: "descend" }));
+
+    expect(functions[0]).toMatchObject({ name: "usleep", calls: 2 });
+    expect(functions.map(({ name }) => name)).toContain("class@anonymous::run");
+    expect(functions.filter(({ name }) => /@[0-9]/u.test(name))).toEqual([]);
+    expect(usleep.functions).toEqual(functions.slice(0, 1));
+    expect(usleep.callers?.map(({ name, calls }) => [name, calls])).toEqual([
+      ["wait_for_api", 1],
+      ["pause_once", 1],
+    ]);
+    expect(descend.functions[0]).toMatchObject({ calls: 1501 });
+    expect(descend.functions[0]?.wallMicroseconds).toBeLessThanOrEqual(run.wallMicroseconds);
+    expect(descend.callers?.map(({ name }) => name)).toEqual(["main()"]);
+    expect(descend.callees?.map(({ name }) => name)).toEqual(["wait_for_api"]);
+
+    const unknown = profiles().show(run.id, { by: "function", name: "wait" });
+    expect(await Effect.runPromise(Effect.flip(unknown))).toMatchObject({
+      _tag: "ProfileFunctionNotFoundError",
+      similar: ["wait_for_api"],
+    });
+  }, 60_000);
+
+  test("shows a triggered script by its name and command, with recursion as one function", async () => {
+    const script = [
+      "env",
+      "XHPROF_TRIGGER=1",
+      "php",
+      "/app/nested.php",
+      "queue:work",
+      "--password=s3cr3t-value",
+    ];
+    expect(await app.exec("app", script)).toMatchObject({ exitCode: 0, stdout: "nested", stderr: "" });
+
+    const { runs } = await Effect.runPromise(profiles().list(1));
+    const { run, functions } = await Effect.runPromise(profiles().show());
+    const descend = await Effect.runPromise(profiles().show(run.id, { by: "function", name: "descend" }));
+
+    expect(runs).toEqual([run]);
+    expect(run).toMatchObject({ method: "CLI", url: "nested.php queue:work" });
+    expect(Math.abs(Date.now() - Date.parse(run.startedAt))).toBeLessThan(60_000);
+    expect(functions[0]).toMatchObject({ name: "usleep", calls: 2 });
+    expect(descend.functions[0]).toMatchObject({ calls: 1501 });
+    expect(descend.callers?.map(({ name }) => name)).toEqual(["main()"]);
   }, 60_000);
 
   test("returns only the functions asked for from a profile with tens of thousands", async () => {
