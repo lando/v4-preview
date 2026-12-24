@@ -172,6 +172,7 @@ test.each(["resolution", "exec"] as const)(
         plan: database,
         services: [{ name: "db", state: "ready" }],
         session: {
+          resolveSecretFiles: () => Effect.succeed([]),
           resolveEnvironment: () =>
             stage === "resolution"
               ? Effect.failCause(mergeFailure(Cause.fail(absent), Cause.interrupt(42), "cleanup"))

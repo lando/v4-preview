@@ -199,7 +199,11 @@ test("propagates wrong-store errors before dispatch", async () => {
     remediation: "Select the configured store.",
   });
   const environmentResolver = {
-    openSession: () => Effect.succeed({ resolveEnvironment: () => Effect.fail(error) }),
+    openSession: () =>
+      Effect.succeed({
+        resolveSecretFiles: () => Effect.succeed([]),
+        resolveEnvironment: () => Effect.fail(error),
+      }),
   };
   const exit = await Effect.runPromiseExit(
     Effect.scoped(

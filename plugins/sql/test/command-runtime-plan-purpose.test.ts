@@ -193,6 +193,7 @@ test("restore reads the desired series even when create planning would refuse th
     Layer.succeed(EnvironmentValueResolver, {
       openSession: () =>
         Effect.succeed({
+          resolveSecretFiles: () => Effect.succeed([]),
           resolveEnvironment: (environment: Readonly<Record<string, unknown>>) =>
             Effect.succeed(
               Object.fromEntries(Object.entries(environment).map(([key, value]) => [key, String(value)])),

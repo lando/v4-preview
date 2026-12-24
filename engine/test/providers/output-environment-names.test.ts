@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
-import { AbsolutePath, AppId, type AppPlan, ServiceName } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, type AppPlan, PortablePath, ServiceName } from "@lando/sdk/schema";
 import { HOST_PROXY_CREDENTIAL_ENV_NAMES } from "@lando/sdk/secrets";
 import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Redacted } from "effect";
@@ -90,7 +90,7 @@ test("registration filters applied plans by app and masks values for removed ref
             Effect.sync(() => {
               expect(_target.plan).toBeUndefined();
               requested.push(names);
-              return [Redacted.make("removed-applied-private")];
+              return [{ value: Redacted.make("removed-applied-private") }];
             }),
         },
       });
@@ -99,4 +99,65 @@ test("registration filters applied plans by app and masks values for removed ref
   );
   expect(requested).toEqual([{ web: ["CURRENT", "REMOVED"] }]);
   expect(output).toBe("[redacted]");
+});
+
+test("masks the secret part of a composed variable and what a container's secret files hold", async () => {
+  const target = PortablePath.make("/run/secrets/token");
+  const base = planWith({});
+  const web = base.services[ServiceName.make("web")];
+  if (web === undefined) throw new Error("Missing test service");
+  const plan: AppPlan = makeAppPlanFixture({
+    ...base,
+    services: {
+      [web.name]: makeServicePlanFixture({
+        ...web,
+        environment: {
+          DSN: {
+            _tag: "BoundText",
+            parts: ["postgres://app:", { reference: "PASSWORD", encoding: "raw" }, "@db/app"],
+          },
+        },
+        secretFiles: [
+          {
+            name: "token",
+            target,
+            uid: 0,
+            gid: 0,
+            mode: 0o444,
+            source: { kind: "environment", variable: "UNSET_HERE" },
+          },
+        ],
+      }),
+    },
+    primaryService: base.primaryService,
+  });
+  const requested: unknown[] = [];
+  const redaction = makeRedactionService();
+  const output = await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* registerProviderOutput({
+        target: { app: plan.id, plan },
+        appliedPlans: [],
+        provider: {
+          ...TestRuntimeProvider,
+          readAppEnvironment: () =>
+            Effect.succeed([
+              {
+                value: Redacted.make("postgres://app:composed-canary@db/app"),
+                variable: { service: web.name, name: "DSN" },
+              },
+            ]),
+          readSecretFiles: (_target, targets) =>
+            Effect.sync(() => {
+              requested.push(targets);
+              const content = Redacted.make(new TextEncoder().encode("container-canary\n"));
+              return [{ service: web.name, target, content }];
+            }),
+        },
+      });
+      return (yield* redaction.forProfile("secrets")).redactString("composed-canary then container-canary");
+    }).pipe(Effect.provideService(RedactionService, redaction)),
+  );
+  expect(requested).toEqual([{ web: [target] }]);
+  expect(output).toBe("[redacted] then [redacted]");
 });

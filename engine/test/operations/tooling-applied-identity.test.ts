@@ -102,7 +102,11 @@ test("tooling identity never borrows an enclosing app's project user", async () 
         Effect.provideService(
           EnvironmentValueResolver,
           EnvironmentValueResolver.of({
-            openSession: () => Effect.succeed({ resolveEnvironment: () => Effect.succeed({}) }),
+            openSession: () =>
+              Effect.succeed({
+                resolveEnvironment: () => Effect.succeed({}),
+                resolveSecretFiles: () => Effect.succeed([]),
+              }),
           }),
         ),
       ),
@@ -190,7 +194,11 @@ test.each([
             }),
         }),
         Effect.provideService(EnvironmentValueResolver, {
-          openSession: () => Effect.succeed({ resolveEnvironment: () => Effect.succeed({}) }),
+          openSession: () =>
+            Effect.succeed({
+              resolveEnvironment: () => Effect.succeed({}),
+              resolveSecretFiles: () => Effect.succeed([]),
+            }),
         }),
       ),
     ),

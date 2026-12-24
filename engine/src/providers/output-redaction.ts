@@ -1,9 +1,11 @@
 import { exactSecretReference } from "@lando/landofile/secret-reference";
+import { alignBoundText, secretFileRedaction } from "@lando/redaction/delivered-secrets";
 import { RedactionService } from "@lando/redaction/service";
 import { SecretReferenceInvalidError } from "@lando/sdk/errors";
-import type { AppPlanBase } from "@lando/sdk/schema";
+import type { AppPlanBase, PortablePath, SecretFilePlan } from "@lando/sdk/schema";
 import { HOST_PROXY_CREDENTIAL_ENV_NAMES } from "@lando/sdk/secrets";
 import {
+  type AppEnvironmentValue,
   type AppSelector,
   type LogTarget,
   PathsService,
@@ -41,6 +43,50 @@ export const appOutputEnvironmentNames = (
   }
   return Object.fromEntries([...names].map(([service, keys]) => [service, [...keys]]));
 };
+
+/** The secret parts of a value the plan composed, so output that prints one alone is masked too. */
+const composedSecretParts = (
+  plans: ReadonlyArray<AppPlanBase>,
+  variable: AppEnvironmentValue["variable"],
+  text: string,
+): ReadonlyArray<string> =>
+  variable === undefined
+    ? []
+    : plans.flatMap((plan) => {
+        const service = Object.values(plan.services).find(({ name }) => name === variable.service);
+        const planned = service?.environment[variable.name];
+        return typeof planned === "object" && planned._tag === "BoundText"
+          ? (alignBoundText(planned.parts, text) ?? [])
+          : [];
+      });
+
+/** Reads planned secret files back from the app's containers; no secret source has to be available. */
+const registerSecretFiles = Effect.fnUntraced(function* (
+  app: AppSelector["app"],
+  provider: RuntimeProviderShape,
+  plans: ReadonlyArray<AppPlanBase>,
+) {
+  const planned = new Map<string, Map<PortablePath, SecretFilePlan[]>>();
+  for (const plan of plans)
+    for (const service of Object.values(plan.services))
+      for (const file of service.secretFiles ?? []) {
+        const targets = planned.get(service.name) ?? new Map<PortablePath, SecretFilePlan[]>();
+        targets.set(file.target, [...(targets.get(file.target) ?? []), file]);
+        planned.set(service.name, targets);
+      }
+  if (planned.size === 0 || provider.readSecretFiles === undefined) return;
+  const redaction = yield* RedactionService;
+  const files = yield* provider.readSecretFiles(
+    { app },
+    Object.fromEntries([...planned].map(([service, targets]) => [service, [...targets.keys()]])),
+  );
+  for (const { service, target, content } of files)
+    for (const { source } of planned.get(service)?.get(target) ?? []) {
+      const { substring, wholeToken } = secretFileRedaction(source, Redacted.value(content));
+      yield* redaction.registerValues(substring);
+      yield* redaction.registerValues(wholeToken, { match: "whole-token" });
+    }
+});
 
 export const registerProviderOutput = Effect.fnUntraced(function* (input: {
   readonly target: AppSelector & Pick<LogTarget, "containerId">;
@@ -96,12 +142,18 @@ export const registerProviderOutput = Effect.fnUntraced(function* (input: {
     }
   }
   const secrets = yield* provider.readAppEnvironment({ app: target.app }, appOutputEnvironmentNames(plans));
-  yield* register(secrets.map((value) => Redacted.value(value)));
+  yield* register(
+    secrets.flatMap((entry) => {
+      const value = Redacted.value(entry.value);
+      return [value, ...composedSecretParts(plans, entry.variable, value)];
+    }),
+  );
+  yield* registerSecretFiles(target.app, provider, plans);
   // No plan may describe a container read by id, so it also names its own secrets.
   if (target.containerId === undefined) return;
   const own = yield* provider.readAppEnvironment(
     { app: target.app, containerId: target.containerId, knownLiterals },
     {},
   );
-  yield* register(own.map((value) => Redacted.value(value)));
+  yield* register(own.map(({ value }) => Redacted.value(value)));
 });

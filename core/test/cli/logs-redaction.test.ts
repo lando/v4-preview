@@ -132,7 +132,8 @@ const makeLayer = (
     bringDown: () =>
       Effect.succeed({ kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } }),
     bringDownObserved: (observed) => Effect.succeed({ service: observed.service, action: "absent" as const }),
-    readAppEnvironment: () => Effect.succeed(providerValues.map((value) => Redacted.make(value))),
+    readAppEnvironment: () =>
+      Effect.succeed(providerValues.map((value) => ({ value: Redacted.make(value) }))),
     exec: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
     execStream: () => Stream.die("not used"),
     run: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),

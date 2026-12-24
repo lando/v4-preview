@@ -557,7 +557,7 @@ describe("shellApp — shell modes", () => {
     let stdout = "";
     let stderr = "";
     const provider = fakeProvider({
-      readAppEnvironment: () => Effect.succeed([Redacted.make(secret)]),
+      readAppEnvironment: () => Effect.succeed([{ value: Redacted.make(secret) }]),
       execStream: () =>
         Stream.fromIterable([
           { kind: "stdout" as const, chunk: new TextEncoder().encode(secret.slice(0, 7)) },
@@ -591,7 +591,7 @@ describe("shellApp — shell modes", () => {
     const output = { stdout: [] as number[], stderr: [] as number[] };
     const encoder = new TextEncoder();
     const provider = fakeProvider({
-      readAppEnvironment: () => Effect.succeed([Redacted.make(secret)]),
+      readAppEnvironment: () => Effect.succeed([{ value: Redacted.make(secret) }]),
       execStream: () =>
         Stream.fromIterable([
           { kind: "stdout" as const, chunk: new Uint8Array([0xff, 0xc3, 0x28]) },
@@ -710,7 +710,7 @@ describe("shellApp — shell modes", () => {
       const payload = new TextEncoder().encode("held-prefix");
       let outputAtRelease: readonly number[] | undefined;
       const provider = fakeProvider({
-        readAppEnvironment: () => Effect.succeed([Redacted.make("held-prefix-of-secret")]),
+        readAppEnvironment: () => Effect.succeed([{ value: Redacted.make("held-prefix-of-secret") }]),
         execStream: () =>
           Stream.fromEffect(
             Effect.gen(function* () {

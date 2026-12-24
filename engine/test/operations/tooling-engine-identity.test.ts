@@ -105,7 +105,11 @@ const run = (input: {
         Effect.provideService(
           EnvironmentValueResolver,
           EnvironmentValueResolver.of({
-            openSession: () => Effect.succeed({ resolveEnvironment: () => Effect.succeed({}) }),
+            openSession: () =>
+              Effect.succeed({
+                resolveEnvironment: () => Effect.succeed({}),
+                resolveSecretFiles: () => Effect.succeed([]),
+              }),
           }),
         ),
       ),

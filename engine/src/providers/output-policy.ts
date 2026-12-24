@@ -69,6 +69,7 @@ export const providerMemberPolicy = {
   bringDownObserved: ["lifecycle", "effect"],
   quiesceForFileSync: ["lifecycle", "effect"],
   readAppEnvironment: ["environment-read", "effect"],
+  readSecretFiles: ["environment-read", "effect"],
   exec: ["app-output", "effect"],
   execStream: ["app-output", "stream"],
   runEphemeralService: ["app-output", "stream"],
