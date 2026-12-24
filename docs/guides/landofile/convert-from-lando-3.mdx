@@ -507,9 +507,11 @@ A recipe option your file changes becomes a `recipe.options` entry in that file.
 
 Lando writes nothing when a Lando 4 file sits between two Lando 3 files, or loads after one and already names the recipe. The error names the files and tells you what to move by hand.
 
+A Lando 4 file you keep has to load with the converted ones, so Lando also reads the local files it includes and stops if one is missing. It stops too when a Landofile is larger than 1 MiB or links outside the app, because it can't tell which version that file is for.
+
 Conversion never runs a TypeScript Landofile. If `.lando.local.ts` loads after the converted files, Lando prints a note asking you to check the app with `lando app:config:lint`.
 
-A small file can be valid in both versions, such as one that only sets a service's `type`. Beside a Lando 4 file, Lando leaves it alone and prints the `--file` command that converts it anyway:
+A small file can be valid in both versions, such as one that only sets a service's `type`. Beside a Lando 4 file, Lando leaves it alone. If the file can still be converted, Lando prints the command:
 
 ```sh
 lando app:config:translate --from lando3 --file .lando.local.yml --write

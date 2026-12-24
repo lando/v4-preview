@@ -114,7 +114,10 @@ const needsUnselected = (
       file.hasSettings &&
       (order(file) < highest || (file.layer === "recipe" && convert.some(({ layer }) => layer === "dist"))),
   );
-  const together = `Convert them together: ${PLAIN}`;
+  // A plain run leaves out a file that both versions can read, so that one has to be named.
+  const extra = convert.filter((file) => !convertible.includes(file));
+  const all = [...convertible, ...extra].toSorted((left, right) => order(left) - order(right));
+  const together = `Convert them together: ${extra.length === 0 ? PLAIN : convertCommand(all)}`;
   if (below !== undefined)
     return translateError(
       `${below.name} ${below.dialect === "both" ? "converts too" : "is still Lando 3"}, and ${list(convert)} can't convert without it.`,
@@ -130,6 +133,30 @@ const needsUnselected = (
         `${above.name} is still Lando 3 and names the recipe that ${list(convert)} ${convert.length > 1 ? "belong" : "belongs"} to.`,
         together,
       );
+};
+
+/** What a plain run says about a file both versions can read. The command it gives has to work. */
+const eitherNote = (
+  file: AppFile,
+  files: readonly AppFile[],
+  convert: readonly AppFile[],
+): ConfigTranslateDiagnostic => {
+  const converted = files.map(
+    (other): AppFile =>
+      convert.includes(other)
+        ? { ...other, dialect: "lando4", recipe: other.recipe && { ...other.recipe, isLando4: true } }
+        : other,
+  );
+  // The owner can run it on a preview, or after the other files are converted.
+  const canConvert = [files, converted].every((state) => blockedBy([file], state) === undefined);
+  return note(
+    file,
+    `${file.name} works in both Lando 3 and Lando 4, so it was left alone. ${
+      canConvert
+        ? `To convert it anyway, run: ${convertCommand([file])}`
+        : "Lando can't convert it below a Lando 4 recipe, so change it by hand if the app needs it."
+    }`,
+  );
 };
 
 export const conversionScope = (
@@ -169,18 +196,19 @@ export const conversionScope = (
     if (refusal !== undefined) return Effect.fail(refusal);
   }
   const left = convertible.filter((file) => !convert.includes(file));
+  const unchecked = convert.length === 0 ? [] : left.filter(({ dialect }) => dialect === "lando3");
   return Effect.succeed({
     convert,
     notes: kept.flatMap((file) => {
+      if (file === unchecked[0])
+        return [
+          note(
+            file,
+            `Still Lando 3, so not checked with the converted files: ${unchecked.map(({ name }) => name).join(", ")}. The app loads once every file is converted. To convert what is left, run: ${PLAIN}`,
+          ),
+        ];
       if (mode === "full")
-        return file.dialect === "both" && file.hasSettings
-          ? [
-              note(
-                file,
-                `${file.name} works in both Lando 3 and Lando 4, so it was left alone. To convert it anyway, run: ${convertCommand([file])}`,
-              ),
-            ]
-          : [];
+        return file.dialect === "both" && file.hasSettings ? [eitherNote(file, files, convert)] : [];
       return isSelected(file) && file.dialect === "lando4" && left.length > 0
         ? [
             note(

@@ -22,6 +22,7 @@ const LOCAL = ".lando.local.yml";
 const DIST = ".lando.dist.yml";
 const UPSTREAM = ".lando.upstream.yml";
 const RECIPE = ".lando.recipe.yml";
+const USER = ".lando.user.yml";
 
 /** Lando 3 ignored `ports` on a service. */
 const lando4 =
@@ -394,6 +395,36 @@ test("a Landofile linked from outside the app stops the conversion", async () =>
     },
     { [MAIN]: lando3Recipe },
   );
+});
+
+test("the files --file leaves as Lando 3 above are named once", async () => {
+  const files = { [MAIN]: lando3Recipe, [LOCAL]: lando3Appserver, [USER]: lando3Appserver };
+  const { changed, notes, outcomes } = await translate(files, [MAIN], []);
+  expect(changed).toEqual([MAIN]);
+  expect(notes.filter((text) => text.includes("Still Lando 3"))).toEqual([
+    expect.stringContaining(`${LOCAL}, ${USER}`),
+  ]);
+  expect(outcomes[1]?.changed).toEqual([LOCAL, USER]);
+});
+
+test("the note for a file valid in both only gives a command that works", async () => {
+  const redis = "services:\n  cache:\n    type: redis:7\n";
+  const recipe = (await translate({ [MAIN]: lando3Recipe }, [])).after[MAIN] ?? "";
+  // Before and after the recipe above it is converted.
+  for (const main of [recipe, lando3Recipe]) {
+    const files = { [DIST]: redis, [MAIN]: main, [LOCAL]: lando4.replace(/^name.*\n/u, "") };
+    const { notes } = await translate(files, []);
+    expect(notes.filter((text) => text.includes("works in both"))).toEqual([
+      expect.stringMatching(/change it by hand/u),
+    ]);
+  }
+});
+
+test("selecting a file valid in both names every file that has to convert with it", async () => {
+  const files = { [DIST]: lando3, [MAIN]: lando4, [LOCAL]: both };
+  const { changed, text } = await translate(files, [LOCAL]);
+  expect(changed).toEqual([]);
+  expect(text).toContain(`--file ${DIST} --file ${LOCAL} --write`);
 });
 
 test("a TypeScript file above the converted ones gets a note, because Lando does not run it", async () => {
