@@ -217,7 +217,7 @@ const presentAppConfigView = (
   if ("landofile" in result) {
     const yaml =
       result.source === "resolved"
-        ? formatResolvedLandofileYaml(result.landofile)
+        ? formatResolvedLandofileYaml(result.landofile, redact)
         : formatConfigValueYaml(result.landofile);
     if (yaml.length > 0) {
       lines = yaml.split("\n", 24).length;
@@ -286,7 +286,7 @@ const resolvedLandofileDocument: ResultDocument = {
   serialize: (result) => {
     if (!isPlainRecord(result) || !isPlainRecord(result.landofile))
       throw new TypeError("Expected an encoded result with a resolved Landofile.");
-    return emitLandofileYaml(result.landofile);
+    return emitLandofileYaml(result.landofile, { blockText: true });
   },
 };
 

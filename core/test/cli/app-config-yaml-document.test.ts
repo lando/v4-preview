@@ -1,9 +1,10 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type McpDispatchDeps, dispatchTool } from "@lando/mcp/dispatch";
 import { RedactionService, createStandaloneRedactor, makeRedactionService } from "@lando/redaction/service";
+import { stripAnsi } from "@lando/renderer/console-layout";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { layerPlainService } from "@lando/renderer/runtime";
 import { emitLandofileYaml } from "@lando/sdk/landofile";
@@ -11,12 +12,48 @@ import { LandofileShape } from "@lando/sdk/schema";
 import { Effect, Layer, Schema } from "effect";
 import { builtInEntryForSpec } from "../../src/cli/built-in-command-registry.ts";
 import { appConfigMcpSpecs, appConfigSpec } from "../../src/cli/command-specs/app-config.ts";
+import { metaGlobalConfigSpec } from "../../src/cli/command-specs/meta-global.ts";
 import { presentEventCommandResult } from "../../src/cli/event-command-presentation.ts";
-import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
+import { renderBuiltInHumanResult } from "../../src/cli/human-result-render.ts";
+import {
+  type RenderContext,
+  renderUiResult,
+  runWithRendererHandling,
+} from "../../src/cli/renderer-boundary.ts";
 import { CliInvocation } from "../../src/runtime/invocation-context.ts";
 import { runSource, sourceCliTestTimeout } from "./subprocess-support.ts";
 
 const pem = "-----BEGIN PRIVATE KEY-----\nMIIabc123\nxyz789==\n-----END PRIVATE KEY-----";
+
+const stored = String.raw`ab\"cd\\ef`;
+const cmd = "export API_TOKEN=abc123\nnpm run seed\necho done\n";
+/** Text the block style cannot always hold, so a careless emitter would change the value. */
+const layouts = {
+  TRAILING_SPACES: "first  \nsecond \n",
+  BLANK_LINE: "first\n  \nsecond\n",
+  NO_FINAL_NEWLINE: "first\nsecond",
+  LEADING_SPACE: " first\nsecond\n",
+  CRLF: "first\r\nsecond\r\n",
+  TAB_INDENT: "first\n\tsecond\n",
+};
+const environment = {
+  API_TOKEN: "literal-env-value",
+  CMS_PASSWORD: "drupal",
+  ABOUT: "drupal and drupal-seo",
+  NOTE: "a: 1\nsee --password=foo-value here\nservice: web\n",
+  CHAIN: `start\n${pem}\nend\n`,
+  PRINTED: 'start\nab"cd\\ef\nend\n',
+  REFERENCE: "$" + "{secret:REF}",
+  DB_PASSWORD: "$" + "{secret:DBPASS}",
+  DATABASE_URL: "postgres://app:$" + "{secret:DBPASS}@db/app",
+  ...layouts,
+};
+const unclosed = { OPEN: "PASSWORD='never closed\nnext line" };
+const landofileWith = (variables: Readonly<Record<string, string>>) => ({
+  name: "document",
+  services: { web: { type: "node:22", environment: variables }, canarykey: { type: "node:22" } },
+  tooling: { seed: { service: "web", cmd } },
+});
 
 test(
   "the resolved YAML document masks exactly what the JSON envelope masks",
@@ -25,38 +62,17 @@ test(
     const root = await mkdtemp(join(tmpdir(), "lando-config-document-"));
     try {
       await mkdir(join(root, "home"));
-      const landofile = {
-        name: "document",
-        services: {
-          web: {
-            type: "node:22",
-            environment: {
-              API_TOKEN: "literal-env-value",
-              CMS_PASSWORD: "drupal",
-              ABOUT: "drupal and drupal-seo",
-              NOTE: "a: 1\nsee --password=foo here\nservice: web\n",
-              CHAIN: `start\n${pem}\nend\n`,
-              PRINTED: 'start\nab"cd\\ef\nend\n',
-              OPEN: "PASSWORD='never closed\nnext line",
-              REFERENCE: "$" + "{secret:REF}",
-              DB_PASSWORD: "$" + "{secret:DBPASS}",
-              DATABASE_URL: "postgres://app:$" + "{secret:DBPASS}@db/app",
-            },
-          },
-          canarykey: { type: "node:22" },
-        },
-        tooling: {
-          seed: { service: "web", cmd: "export API_TOKEN=abc123\nnpm run seed\necho done\n" },
-        },
-      };
-      await writeFile(join(root, ".lando.yml"), emitLandofileYaml(landofile));
+      await writeFile(
+        join(root, ".lando.yml"),
+        emitLandofileYaml(landofileWith({ ...environment, ...unclosed })),
+      );
       const env = {
         ...process.env,
         LANDO_USER_CONF_ROOT: join(root, "home/conf"),
         LANDO_USER_DATA_ROOT: join(root, "home/data"),
         LANDO_USER_CACHE_ROOT: join(root, "home/cache"),
         LANDO_SECRET_PEM: pem,
-        LANDO_SECRET_STORED: String.raw`ab\"cd\\ef`,
+        LANDO_SECRET_STORED: stored,
         LANDO_SECRET_SERVICE: "canarykey",
       };
       // When
@@ -68,6 +84,9 @@ test(
       expect({ exitCode: yaml.exitCode, stderr: yaml.stderr }).toEqual({ exitCode: 0, stderr: "" });
       const document = Bun.YAML.parse(yaml.stdout);
       expect(document).toEqual(JSON.parse(json.stdout).result.landofile);
+      expect(yaml.stdout).toContain(
+        "    cmd: |\n      export API_TOKEN=[redacted]\n      npm run seed\n      echo done\n",
+      );
       expect(document).toMatchObject({
         name: "document",
         services: {
@@ -86,6 +105,7 @@ test(
                 _tag: "BoundText",
                 parts: ["postgres://app:", { reference: "DBPASS", encoding: "raw" }, "@db/app"],
               },
+              ...layouts,
             },
           },
           "[redacted]": { type: "node:22" },
@@ -98,6 +118,89 @@ test(
   },
   sourceCliTestTimeout(2),
 );
+
+describe("the terminal panel", () => {
+  const ctx: RenderContext = {
+    mode: "lando",
+    format: "text",
+    columns: 160,
+    isTTY: true,
+    colorMode: "always",
+  };
+  const views = {
+    "app:config": {
+      spec: appConfigSpec,
+      result: (landofile: LandofileShape) => ({ app: "document", source: "resolved", landofile }),
+    },
+    "meta:global:config": {
+      spec: metaGlobalConfigSpec,
+      result: (landofile: LandofileShape) => ({
+        app: "global",
+        materialized: true,
+        distLandofile: "/global/.lando.dist.yml",
+        userLandofile: "/global/.lando.yml",
+        landofile,
+      }),
+    },
+  };
+
+  test.each(["app:config", "meta:global:config"] as const)(
+    "%s keeps the lines after a masked token and shows no secret",
+    async (command) => {
+      const { spec, result } = views[command];
+      // Given: two values that each leave a quote open, so a scan of the whole text would pair them.
+      const landofile = Schema.decodeUnknownSync(LandofileShape)(
+        landofileWith({
+          ...unclosed,
+          FIRST: 'PASSWORD="first-value\n',
+          SECOND: 'PASSWORD="second-value\nlast-value\n',
+          ...environment,
+        }),
+      );
+      const service = makeRedactionService();
+      await Effect.runPromise(service.registerValues(["drupal"], { match: "whole-token" }));
+      // When
+      const write = await Effect.runPromise(
+        renderBuiltInHumanResult<unknown>({
+          value: result(landofile),
+          resultSchema: spec.resultSchema,
+          render: (value, context) => spec.render?.(value as never, { args: {}, flags: {} }, context),
+          renderContext: ctx,
+          hostEnv: {},
+          redactionTokens: [pem, stored, "canarykey"],
+        }).pipe(Effect.provideService(RedactionService, service)),
+      );
+      if (write?.channel !== "document") throw new Error("Expected the panel document.");
+      const text = stripAnsi(renderUiResult(write.doc, ctx));
+      // Then
+      const lines = text.split("\n").map((line) => line.replace(/^│\s*/u, "").trimEnd());
+      const start = lines.indexOf("cmd: |");
+      expect(start).toBeGreaterThan(0);
+      expect(lines.slice(start, start + 4)).toEqual([
+        "cmd: |",
+        "export API_TOKEN=[redacted]",
+        "npm run seed",
+        "echo done",
+      ]);
+      const secrets = [
+        "literal-env-value",
+        "abc123",
+        "foo-value",
+        "xyz789",
+        "PRIVATE KEY",
+        "canarykey",
+        "never closed",
+        "next line",
+        "first-value",
+        "second-value",
+        "last-value",
+        "cd\\ef",
+        "drupal ",
+      ];
+      expect(secrets.filter((secret) => text.includes(secret))).toEqual([]);
+    },
+  );
+});
 
 test("direct output, an event step and MCP publish the same resolved config", async () => {
   // Given

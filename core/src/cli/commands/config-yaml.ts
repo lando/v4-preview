@@ -1,3 +1,4 @@
+import { redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-result";
 import { emitLandofileYaml, isPlainRecord } from "@lando/sdk/landofile";
 import { LandofileShape } from "@lando/sdk/schema";
 import { emitYamlDocument } from "@lando/sdk/yaml";
@@ -47,17 +48,29 @@ export const formatConfigValueYaml = (value: unknown): string => {
   }
 };
 
-/** Format a resolved/merged Landofile shape as canonical Landofile YAML with safe fallback. */
-export const formatResolvedLandofileYaml = (landofile: LandofileShape): string => {
+/**
+ * Format a resolved Landofile shape as canonical Landofile YAML with safe fallback. A panel passes `redact` to
+ * mask each value as complete text first: its code block is scanned again as one text, where a quote one value
+ * leaves open would pair with a quote in the next value and expose what follows.
+ */
+export const formatResolvedLandofileYaml = (
+  landofile: LandofileShape,
+  redact?: (text: string) => string,
+): string => {
   const encoded = Schema.encodeUnknownResult(LandofileShape)(landofile);
-  const record =
+  const model =
     Result.isSuccess(encoded) && isPlainRecord(encoded.success)
       ? { ...encoded.success }
       : isPlainRecord(landofile)
         ? { ...landofile }
         : {};
+  const masked =
+    redact === undefined
+      ? model
+      : redactValueWithPolicy({ redactString: redact }, structuralRedaction(LandofileShape), model);
+  const record = isPlainRecord(masked) ? masked : {};
   try {
-    return emitLandofileYaml(record).trimEnd();
+    return emitLandofileYaml(record, { blockText: true }).trimEnd();
   } catch {
     return formatConfigValueYaml(record);
   }

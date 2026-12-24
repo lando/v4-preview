@@ -195,6 +195,7 @@ export const globalConfigEdit = Effect.fn("GlobalConfig.edit")(function* (
 export const presentGlobalConfigResult = (
   result: GlobalConfigResult,
   _format: "json" | "table" = "table",
+  redact?: RenderContext["redact"],
 ): UiDocumentResult | string => {
   void _format;
   if (result.subcommand === "describe") return presentConfigKeyDescription(result, "Global Landofile");
@@ -231,7 +232,7 @@ export const presentGlobalConfigResult = (
   ];
   const sections: UiSection[] = [];
   if (result.materialized) {
-    const yaml = formatResolvedLandofileYaml(result.landofile);
+    const yaml = formatResolvedLandofileYaml(result.landofile, redact);
     if (yaml.length > 0) sections.push(uiSection("Landofile", [uiCode(yaml, { language: "yaml" })]));
   }
   return uiDocumentResult(

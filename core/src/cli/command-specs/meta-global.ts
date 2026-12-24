@@ -128,7 +128,8 @@ export const metaGlobalConfigSpec: LandoCommandSpec<GlobalConfigResult> = {
   resultSchema: GlobalConfigResultSchema,
   redactionTokens: configRedactionTokens,
   run: (input) => runGlobalConfig(globalConfigOptionsFromInput(input)),
-  render: (result, input) => presentGlobalConfigResult(result, globalConfigFormatFromInput(input)),
+  render: (result, input, ctx) =>
+    presentGlobalConfigResult(result, globalConfigFormatFromInput(input), ctx?.redact),
 };
 
 export const metaGlobalConfigDescribeSpec: LandoCommandSpec<
