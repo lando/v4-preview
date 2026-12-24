@@ -274,6 +274,7 @@ test("activation opens and closes a lazy session around admission and provider a
         calls.push("open");
         yield* Effect.addFinalizer(() => Effect.sync(() => void calls.push("close")));
         return {
+          resolveSecretFiles: () => Effect.succeed([]),
           resolveEnvironment: () =>
             Effect.sync(() => {
               calls.push("resolve");

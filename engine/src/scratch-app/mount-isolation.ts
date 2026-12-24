@@ -3,11 +3,13 @@ import { posix, win32 } from "node:path";
 import { ScratchAppError } from "@lando/sdk/errors";
 import type { ExecutionPolicy } from "@lando/sdk/execution";
 import {
+  AbsolutePath,
   type AppPlan,
   type AppPlanBase,
   type BindMountPlan,
   type MountPlan,
   type PortablePath,
+  type ServicePlan,
   orderMounts,
 } from "@lando/sdk/schema";
 import { Effect } from "effect";
@@ -207,7 +209,18 @@ export const rebindScratchAppMounts = <P extends AppPlanBase>(
           realization: "passthrough" as const,
         };
       });
-      return [service.name, { ...service, mounts }];
+      const secretFiles = service.secretFiles?.map((file) =>
+        file.source.kind !== "file" || file.source.relativeTo !== "app"
+          ? file
+          : {
+              ...file,
+              source: {
+                ...file.source,
+                path: AbsolutePath.make(path.resolve(hostCwd, path.relative(projectRoot, file.source.path))),
+              },
+            },
+      );
+      return [service.name, { ...service, mounts, ...(secretFiles === undefined ? {} : { secretFiles }) }];
     }),
   );
   return {
@@ -266,13 +279,22 @@ export const assertScratchConfigBindSource = Effect.fnUntraced(function* (
 export const assertScratchConfigMounts = Effect.fnUntraced(function* (
   managedRoot: string,
   policy: Pick<ExecutionPolicy, "allowAbsoluteMounts" | "mountRoots">,
-  mounts: readonly MountPlan[],
+  services: readonly Pick<ServicePlan, "mounts" | "secretFiles">[],
 ) {
-  for (const mount of mounts) {
-    if (mount.type !== "bind") continue;
-    const roots =
-      mount.relativeTo === "app" ? [managedRoot] : policy.allowAbsoluteMounts ? policy.mountRoots : [];
-    yield* assertScratchConfigBindSource(mount.source, roots);
+  for (const { mounts, secretFiles } of services) {
+    const sources = [
+      ...mounts.flatMap((mount) =>
+        mount.type === "bind" ? [[mount.relativeTo, mount.source] as const] : [],
+      ),
+      ...(secretFiles ?? []).flatMap(({ source }) =>
+        source.kind === "file" ? [[source.relativeTo, source.path] as const] : [],
+      ),
+    ];
+    for (const [relativeTo, source] of sources) {
+      const roots =
+        relativeTo === "app" ? [managedRoot] : policy.allowAbsoluteMounts ? policy.mountRoots : [];
+      yield* assertScratchConfigBindSource(source, roots);
+    }
   }
 });
 

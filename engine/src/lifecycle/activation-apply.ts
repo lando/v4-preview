@@ -138,6 +138,7 @@ export const applyActivation = Effect.fn("Activation.apply")(
                 ...(request.completionPlan === undefined ? {} : { completionPlan: request.completionPlan }),
                 ...(request.signal === undefined ? {} : { signal: request.signal }),
                 resolveServiceEnvironment: (service) => session.resolveEnvironment(service.environment),
+                resolveSecretFiles: (service) => session.resolveSecretFiles(plan, service),
                 ...(credentials === undefined || request.provider.healthyDependencyContinuation !== true
                   ? {}
                   : { continueHealthyDependency: credentials.continueHealthyDependency }),

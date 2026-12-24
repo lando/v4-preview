@@ -121,7 +121,9 @@ const projectTemplateFacts = Effect.fnUntraced(function* (
       ({ kind, unresolved }) =>
         unresolved === true ||
         kind === "readiness-command" ||
-        !["bind-mount", "container-security", "router-bind", "agent-forwarding"].includes(kind),
+        !["bind-mount", "secret-file", "container-security", "router-bind", "agent-forwarding"].includes(
+          kind,
+        ),
     )
   )
     return yield* refusal;

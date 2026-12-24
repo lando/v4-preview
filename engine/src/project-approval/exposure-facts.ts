@@ -11,6 +11,7 @@ import {
   type BindMountPlan,
   type GlobalConfig,
   type LoadScopedLandofile,
+  type SecretFilePlan,
   type ValidationIssuePath,
   effectiveReadiness,
   parseShortVolume,
@@ -18,6 +19,7 @@ import {
 import { Effect } from "effect";
 import { bindSource } from "../planner/authored-mount-entry.ts";
 import { compileAuthoredMounts } from "../planner/authored-mounts.ts";
+import { compileSecretFiles } from "../planner/authored-secret-files.ts";
 import { resolveGpgAgentIntent } from "../subsystems/gpg-agent/intent.ts";
 import { gpgAgentEligibleServices } from "../subsystems/gpg-agent/overlay.ts";
 import { resolveSshAgentIntent } from "../subsystems/ssh/intent.ts";
@@ -106,6 +108,58 @@ const bindExposure = Effect.fnUntraced(function* (
   } satisfies Exposure;
 });
 
+const plannedSecretSources = (
+  input: { readonly plan: AppPlanBase } | ExposureInput,
+  root: string,
+): readonly SecretFilePlan[] => {
+  if (input.plan !== undefined)
+    return Object.values(input.plan.services).flatMap((service) => service.secretFiles ?? []);
+  if (!("landofile" in input)) return [];
+  const { services, secrets } = input.landofile.document;
+  return Object.entries(services ?? {}).flatMap(([serviceName, service]) => {
+    const files = compileSecretFiles({ appRoot: root, serviceName }, secrets, service.secrets);
+    return files instanceof LandofileValidationError ? [] : files.map(({ plan }) => plan);
+  });
+};
+
+/**
+ * The host files secrets are read from: the physical path of each one, and an exposure for each one
+ * outside every project root. A file inside the project needs no review; its container could read it.
+ * The review is of the secret, not of each service that gets it: a plan adds jobs and copies of a
+ * service that no Landofile names, and the approval already covers the whole Landofile.
+ */
+export const collectSecretFileExposures = Effect.fnUntraced(function* (
+  input: { readonly plan: AppPlanBase } | ExposureInput,
+  roots: readonly string[],
+  file: string,
+) {
+  const [root = ""] = roots;
+  const exposures: Exposure[] = [];
+  const paths = new Set<string>();
+  const seen = new Set<string>();
+  for (const { name, source } of plannedSecretSources(input, root)) {
+    if (source.kind !== "file") continue;
+    const key = JSON.stringify([name, source.path]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const item = { kind: "secret-file", file, path: ["secrets", name, "file"] };
+    const failure = () => refused(root, [item]);
+    const physical = Effect.tryPromise({ try: () => physicalBind(source.path), catch: failure });
+    const reviewed = yield* physical;
+    paths.add(reviewed);
+    if (roots.some((candidate) => isPathWithin(candidate, reviewed))) continue;
+    exposures.push({
+      ...item,
+      scope: `secret-file:${name}`,
+      content: [reviewed],
+      verifyUnchanged: Effect.flatMap(physical, (current) =>
+        current === reviewed ? Effect.void : Effect.fail(failure()),
+      ),
+    });
+  }
+  return { exposures, paths };
+});
+
 const atPath = (document: unknown, path: ValidationIssuePath): unknown =>
   path.reduce<unknown>(
     (value, part) => (typeof value === "object" && value !== null ? Reflect.get(value, part) : undefined),
@@ -116,9 +170,14 @@ const atPath = (document: unknown, path: ValidationIssuePath): unknown =>
 export const exposedValues = (document: unknown, { path, related = [] }: ProjectHostItem) =>
   [path, ...related.map((location) => location.path)].map((at) => atPath(document, at));
 
-/** The source of a bind the inventory reported. An include that reopens a shadowed path has none. */
+/** The source of a bind or secret file the inventory reported. An include that reopens a shadowed path has none. */
 const authoredBindSource = (document: unknown, { path, related }: ProjectHostItem): string | undefined => {
-  const at = path[2] === "configs" ? related?.[0]?.path : path.length === 4 ? path : undefined;
+  const at =
+    path[2] === "configs" || path[2] === "secrets"
+      ? related?.[0]?.path
+      : path.length === 4
+        ? path
+        : undefined;
   if (at === undefined) return undefined;
   const entry = atPath(document, at);
   const source = typeof entry === "string" && at === path ? parseShortVolume(entry).source : entry;

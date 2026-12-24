@@ -1023,11 +1023,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
                   "Shared global storage is not authorized for config acquisition.",
                   undefined,
                 );
-              yield* assertScratchConfigMounts(
-                root,
-                mounts,
-                Object.values(plan.services).flatMap((service) => service.mounts),
-              );
+              yield* assertScratchConfigMounts(root, mounts, Object.values(plan.services));
             }),
           })),
         ),

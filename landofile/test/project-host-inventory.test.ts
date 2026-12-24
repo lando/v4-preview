@@ -277,6 +277,39 @@ describe("project host inventory", () => {
     expect(inspect({ document }).every((item) => item.status === "unresolved")).toBe(true);
   });
 
+  test("reports secrets read from host files outside the project, and none that read no file", () => {
+    const document = authored({
+      secrets: {
+        inside: { file: "./token" },
+        outside: { file: "~/token" },
+        content: { content: "${secret:TOKEN}" },
+        variable: { environment: "TOKEN" },
+        unused: { file: "/other/unused" },
+      },
+      services: { app: { secrets: ["inside", { source: "outside" }, "content", "variable", "undeclared"] } },
+    });
+    const items = inspect({
+      document,
+      evidence: {
+        identity: "fixture-snapshot",
+        acquisition: "complete",
+        validation: "complete",
+        binds: {
+          canonicalAppRoot,
+          observations: new Map([
+            observation(["services", "app", "secrets", 0], "/fixture/project/token"),
+            observation(["services", "app", "secrets", 1], "/fixture/home/token"),
+          ]),
+        },
+      },
+    });
+    expect(items.map(({ kind, status, path }) => [kind, status, path])).toEqual([
+      ["secret-file", "effective", ["services", "app", "secrets", 1]],
+      ["secret-file", "unresolved", ["services", "app", "secrets", 4]],
+    ]);
+    expect(items[0]?.related?.[0]?.source.path).toEqual(["secrets", "outside", "file"]);
+  });
+
   test("reports non-exempt authority even for a contained project and inert files", () => {
     const items = inspect({
       document: authored({
