@@ -1,5 +1,5 @@
-import { expect, test } from "bun:test";
-import { chmod, lstat, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { expect, spyOn, test } from "bun:test";
+import { chmod, lstat, mkdtemp, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-store/private-file-access";
@@ -139,6 +139,132 @@ for (const [action, clear] of [
     },
   );
 }
+
+/** A Windows access worker that times out once: it says nothing about the directory. */
+const failingOnce = (operation: "enforce" | "verify"): PrivateFileAccess => {
+  let failed = false;
+  const fail = async () => {
+    if (failed) return;
+    failed = true;
+    throw new Error("access worker timed out");
+  };
+  return { ...access, [operation]: fail };
+};
+
+for (const operation of ["enforce", "verify"] as const) {
+  test.skipIf(process.platform === "win32")(
+    `an access ${operation} that fails once keeps the container-facing directory running containers bind`,
+    async () => {
+      // Given a sound run directory with a dead session's files.
+      const root = await mkdtemp(join(tmpdir(), "lando-host-proxy-run-"));
+      const runDir = join(root, "run");
+      try {
+        const containerDir = await ensureHostProxyContainerDirectory(runDir);
+        const { ino } = await lstat(containerDir);
+        const generation = await hostProxyContainerGeneration(runDir);
+        await writeFile(join(runDir, "worker.json"), "{}");
+        await writeFile(join(containerDir, "sock"), "dead socket");
+        await writeFile(join(containerDir, "credentials"), "{}");
+        // When it is cleared while the access check itself breaks.
+        await resetHostProxyRunDirectory(runDir, failingOnce(operation));
+        // Then the session is gone, and the bind source and its generation are unchanged.
+        expect(await readdir(runDir)).toEqual(["container"]);
+        expect(await readdir(containerDir)).toEqual([".generation"]);
+        expect((await lstat(containerDir)).ino).toBe(ino);
+        expect(await hostProxyContainerGeneration(runDir)).toBe(generation);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+}
+
+for (const damage of ["symlinked", "foreign-owned"] as const) {
+  test.skipIf(process.platform === "win32")(
+    `a ${damage} container-facing directory is removed even when the access check fails`,
+    async () => {
+      // Given a container-facing directory that is not ours to keep, and no working access check.
+      const root = await mkdtemp(join(tmpdir(), "lando-host-proxy-run-"));
+      const runDir = join(root, "run");
+      const outside = join(root, "outside");
+      const uid = process.getuid?.() ?? 0;
+      const owner = damage === "foreign-owned" ? spyOn(process, "getuid") : undefined;
+      try {
+        const containerDir = await ensureHostProxyContainerDirectory(runDir);
+        await hostProxyContainerGeneration(runDir);
+        switch (damage) {
+          case "symlinked":
+            await rename(containerDir, outside);
+            await symlink(outside, containerDir);
+            break;
+          case "foreign-owned":
+            owner?.mockReturnValue(uid + 1);
+            break;
+          default:
+            return damage satisfies never;
+        }
+        // When the run directory is cleared.
+        await resetHostProxyRunDirectory(runDir, failingOnce("enforce"));
+        // Then it is removed whole, without following a link out of it.
+        expect(await readdir(root)).toEqual(damage === "symlinked" ? ["outside"] : []);
+        if (damage === "symlinked") expect(await readdir(outside)).toEqual([".generation"]);
+      } finally {
+        owner?.mockRestore();
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+}
+
+test.skipIf(process.platform === "win32")(
+  "a container-facing directory that stays unreadable is never reported as cleared",
+  async () => {
+    // Given a container-facing directory its owner cannot read, and a repair that fails.
+    const root = await mkdtemp(join(tmpdir(), "lando-host-proxy-run-"));
+    const runDir = join(root, "run");
+    const containerDir = await ensureHostProxyContainerDirectory(runDir);
+    try {
+      await writeFile(join(containerDir, "credentials"), "{}");
+      await chmod(containerDir, 0);
+      // When the run directory is cleared, then removing it is attempted and its failure surfaces.
+      await expect(resetHostProxyRunDirectory(runDir, failingOnce("enforce"))).rejects.toThrow("EACCES");
+    } finally {
+      await chmod(containerDir, 0o711);
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test("a session is not published into a run directory whose access cannot be enforced", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-host-proxy-run-"));
+  const runDir = join(root, "run");
+  const credentials = { app: "demo", session: "session", token: "secret" };
+  const publish = (privateFileAccess: PrivateFileAccess) =>
+    Effect.runPromise(
+      writeHostProxyCredentials(runDir, credentials).pipe(
+        Effect.provideService(PrivateFileAccessService, privateFileAccess),
+        Effect.result,
+      ),
+    );
+  try {
+    // Given a run directory a reset kept although its access check failed.
+    await ensureHostProxyContainerDirectory(runDir);
+    await resetHostProxyRunDirectory(runDir, failingOnce("enforce"));
+    // When the next session publishes while access still cannot be verified, then once it can.
+    const refused = await publish(failingOnce("verify"));
+    const written = await Bun.file(join(runDir, "container", "credentials")).exists();
+    const accepted = await publish(access);
+    // Then nothing was written until the directory was proven private.
+    expect(refused).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "HostProxyTransportUnavailableError" },
+    });
+    expect(written).toBe(false);
+    expect(accepted._tag).toBe("Success");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test.skipIf(process.platform !== "win32")(
   "a session publishes again into a Windows run directory whose rule was not inherited",

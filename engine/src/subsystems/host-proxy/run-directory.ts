@@ -63,14 +63,18 @@ export const ensureHostProxyRunDirectory = async (
   await claimRunDirectory(runDir, access);
 };
 
+const removeRecursively = (directory: string): Promise<void> =>
+  rm(directory, { recursive: true, force: true });
+
 /** Removes the whole run directory, retiring its container-facing directory and generation. */
 export const removeHostProxyRunDirectory = async (
   runDir: string,
   access: PrivateFileAccess,
+  remove: (directory: string) => Promise<void> = removeRecursively,
 ): Promise<void> => {
   // A directory we cannot claim is still removed when the file system allows it.
   await claimRunDirectory(runDir, access).catch(() => undefined);
-  await rm(runDir, { recursive: true, force: true });
+  await remove(runDir);
 };
 
 /** The container-facing directory must be ours, real, and inside a private run directory. */
@@ -157,23 +161,27 @@ const removeEntries = async (directory: string, keep?: string): Promise<void> =>
  * Clears a run directory whose worker is gone without retiring the app's host-proxy: every
  * session file goes, but the container-facing directory itself and its generation stay so
  * containers that bind it see the next session. A run directory that is no longer private, or
- * whose container-facing directory or generation is not ours, is removed whole; the next session
- * recreates it privately under a new generation, which changes the container contract.
+ * whose container-facing directory or generation is not ours or cannot be read, is removed whole;
+ * the next session recreates it privately under a new generation, which changes the container
+ * contract.
  */
 export const resetHostProxyRunDirectory = async (
   runDir: string,
   access: PrivateFileAccess,
 ): Promise<void> => {
   const directory = hostProxyContainerDirectory(runDir);
-  const trusted = await claimRunDirectory(runDir, access)
-    .then(() => verifyHostProxyContainerDirectory(directory))
+  // A failed claim, such as a Windows access worker that timed out, says nothing about the directory.
+  // The checks below decide, and the next session claims it again before it publishes anything.
+  await claimRunDirectory(runDir, access).catch(() => undefined);
+  const trusted = await verifyHostProxyContainerDirectory(directory)
     .then(() => readGeneration(directory))
+    .then(() => readdir(directory))
     .then(
       () => true,
       () => false,
     );
   if (!trusted) {
-    await rm(runDir, { recursive: true, force: true });
+    await removeRecursively(runDir);
     return;
   }
   await removeEntries(runDir, HOST_PROXY_CONTAINER_DIRECTORY_NAME);
