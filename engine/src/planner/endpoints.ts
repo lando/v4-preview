@@ -52,7 +52,12 @@ import { endpointsForRoutes, resolveRoute } from "./endpoint-routes.ts";
 import { servicePlanFromDraft } from "./extensions.ts";
 import { collectFileSyncEntries, plannedFileSyncPolicy } from "./file-sync.ts";
 import { withGitAppMountTrust } from "./git-app-mount-trust.ts";
-import { type GitHostCheck, containerSeesGit, readGitDirectories, worktreeGitMounts } from "./git-host-checks.ts";
+import {
+  type GitHostCheck,
+  containerSeesGit,
+  readGitDirectories,
+  worktreeGitMounts,
+} from "./git-host-checks.ts";
 import { applyServiceHome, homeIntentForArtifact } from "./home.ts";
 import { withLocalCaTrust } from "./local-ca-trust.ts";
 import { deriveMountOverlays, prepareServiceMounts, realizeServiceMounts } from "./mounts.ts";
