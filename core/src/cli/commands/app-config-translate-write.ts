@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { readlink } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { withConfigRootResolution } from "@lando/engine/config/roots";
 import { landofileLayerPaths } from "@lando/landofile/layers";
@@ -99,6 +100,17 @@ export const writeTranslateTargets = Effect.fnUntraced(function* ({
           remediation: `Select it explicitly with --file ${unselected}.`,
         }),
       );
+  }
+  for (const path of [
+    ...preview.targets.map((target) => target.path),
+    ...preview.deletions.map(({ sourceId }) => join(appRoot, String(sourceId))),
+  ]) {
+    const target = yield* Effect.promise(() => readlink(path).catch(() => undefined));
+    if (target !== undefined)
+      return yield* new ConfigTranslateError({
+        message: `${relative(appRoot, path)} is a link to ${target}, and conversion doesn't write through a link.`,
+        remediation: `Replace ${relative(appRoot, path)} with a copy of the file it links to, then run the command again.`,
+      });
   }
   const expectedBefore = new Map(
     documents.map((document) => [

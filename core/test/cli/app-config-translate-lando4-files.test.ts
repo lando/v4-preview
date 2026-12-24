@@ -417,6 +417,20 @@ test("a Landofile linked from outside the app stops the conversion", async () =>
   );
 });
 
+test("a link inside the app is named, because conversion would replace the file behind it", async () => {
+  await withFixture(
+    async ({ root, run }) => {
+      await symlink("real.yml", join(root, MAIN));
+      const result = await Effect.runPromise(Effect.result(run({ write: true })));
+      if (Result.isSuccess(result)) throw new Error("Expected a refusal.");
+      expect(result.failure.message).toContain(`${MAIN} is a link to real.yml`);
+      expect(result.failure.remediation).toContain("copy of the file");
+      expect(await Bun.file(join(root, "real.yml")).text()).toBe(lando3Recipe);
+    },
+    { "real.yml": lando3Recipe },
+  );
+});
+
 test("a kept file's include is checked as a load checks it", async () => {
   const main = `${lando4}includes:\n  - ./part.yml\n`;
   const part = "services:\n  cache:\n    tpe: redis:7\n";
