@@ -328,8 +328,7 @@ test.each([
       ),
     );
 
-    expect(failure._tag).toBe(tag);
-    expect(failure.message).toContain(reason);
+    expect(failure).toMatchObject({ _tag: tag, message: expect.stringContaining(reason) });
   },
 );
 
