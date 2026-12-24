@@ -53,7 +53,8 @@ const serviceUses = (doc: V4Wire): readonly ServiceUse[] => {
     list(service.depends_on, [...path, "depends_on"]);
     for (const nested of ["overrides", "services"])
       list(mapping(service[nested]).depends_on, [...path, nested, "depends_on"]);
-    for (const key of ["backend", "backends"]) list(service[key], [...path, key]);
+    for (const key of ["backend", "backends", "hogfrom", "mailFrom", "sendFrom"])
+      list(service[key], [...path, key]);
   }
   for (const name of Object.keys(mapping(doc.proxy))) at(["proxy", name], name);
   for (const [name, value] of Object.entries(mapping(doc.tooling))) {

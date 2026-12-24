@@ -1318,3 +1318,26 @@ test("Elasticsearch on a port its own setting names keeps it without a note", as
   expect(web.port).toBe(9500);
   expect(web.notes.filter((note) => note.startsWith("dropped"))).toEqual([]);
 });
+
+test("MailHog follows the rules of Mailpit", async () => {
+  const { services, notes } = await convert({
+    [ONE]:
+      "name: app\nservices: {php: {type: 'php:8.3'}, n: {type: 'node:22'}, pit: {type: mailpit, mailFrom: [php]}, hog: {type: mailhog, hogfrom: [php, n]}}\n",
+  }).then(({ diagnostics, ...all }) => ({ ...all, notes: diagnostics.map(({ message }) => message) }));
+  for (const name of ["php", "n"])
+    expect(services[name]).toHaveProperty("environment", expect.objectContaining({ MAIL_HOST: "hog" }));
+  expect(services.pit).toMatchObject({ mailFrom: false });
+  expect(notes).toContainEqual(expect.stringContaining("Two mail servers catch the mail of php."));
+});
+
+test("a removed mail server says whose mail nothing catches now", async () => {
+  const { notes } = await oneByOne(
+    "name: app\nrecipe: lamp\nservices: {pit: {type: mailpit}, hog: {type: mailhog}}\n",
+    "services: {hog: false}\n",
+  );
+  expect(notes).toContainEqual(
+    expect.stringMatching(
+      /hog no longer catches the mail of services\.appserver.*add appserver to services\.pit\.mailFrom/u,
+    ),
+  );
+});

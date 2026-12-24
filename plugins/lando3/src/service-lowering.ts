@@ -37,6 +37,8 @@ import {
   LANDO3_RECIPE_SERVICES,
   type Lando3World,
   commandServices,
+  isMailServer,
+  isMysql,
   leftBehind,
   spelledRecipe,
   withLando3Defaults,
@@ -71,7 +73,7 @@ import {
   mapping,
   mergePatches,
 } from "./lowering-contract.ts";
-import { type DocumentLoweringContext, isLando3Default, makeReport } from "./lowering-report.ts";
+import { type DocumentLoweringContext, isLando3Default, list, makeReport } from "./lowering-report.ts";
 import { decodeLando3Landofile } from "./model.ts";
 import { slugifyAppName } from "./naming.ts";
 import {
@@ -867,7 +869,7 @@ export const lowerServiceViews = (
      */
     const withSenders = ([name, service]: readonly [string, V4Wire], own?: V4Wire): [string, V4Wire] => {
       const mailFrom = own?.mailFrom ?? service.mailFrom;
-      if (typeId(service.type) !== "mailpit" || own?.mailFrom === false) return [name, service];
+      if (!isMailServer(service) || own?.mailFrom === false) return [name, service];
       const listed = asList(mailFrom ?? ["appserver"]).map((sender) => {
         const written = String(sender);
         return renames.get(written) ?? written;
@@ -949,6 +951,10 @@ export const lowerServiceViews = (
       ...established.keys(),
       ...[...converted.keys()].filter((name) => runsIn.includes(name)),
       ...LANDO3_RECIPE_SERVICES.filter((name) => recipe?.recipeServices.has(name) === true),
+      ...[...world.services.values()]
+        .filter((server) => isMailServer(server))
+        .flatMap(({ mailFrom }) => asList(mailFrom).map(String))
+        .filter((name) => converted.has(name)),
     ])) {
       if (!services.has(name) && isAuthoredAway(name) && !isRecipeName(name)) continue;
       const patch = services.get(name) ?? {};
@@ -976,12 +982,45 @@ export const lowerServiceViews = (
       });
       if (withDefaults !== patch) services.set(name, withDefaults);
     }
+    for (const [name, { mailFrom }] of services) {
+      const isAdded =
+        Array.isArray(mailFrom) &&
+        !mailFrom.map((sender) => renames.get(String(sender)) ?? sender).includes("appserver") &&
+        asList(world.services.get(name)?.mailFrom).includes("appserver");
+      if (isAdded)
+        report(
+          "needs-review",
+          ["services", legacyOf(name)],
+          `An earlier file sends the mail of services.appserver to ${name}, as Lando 3 did when no file listed anything. If no earlier file lists appserver under mailFrom, Lando 3 told only the services listed here.`,
+          `Then take appserver out of services.${name}.mailFrom, and MAIL_HOST and MAIL_PORT out of services.appserver.environment.`,
+        );
+    }
+    const mailServers = [...world.services].filter(([, server]) => isMailServer(server));
+    for (const [name, server] of established) {
+      const [other] = mailServers.filter(([held]) => held !== name).at(-1) ?? [];
+      if (!isMailServer(server) || other === undefined) continue;
+      const senders = [...established].flatMap(([sender, { environment }]) =>
+        mapping(environment).MAIL_HOST === name &&
+        world.services.has(sender) &&
+        !mailServers.some(([, { mailFrom }]) => asList(mailFrom).includes(sender))
+          ? [sender]
+          : [],
+      );
+      if (senders.length > 0)
+        report(
+          "needs-review",
+          ["services", legacyOf(name)],
+          `${name} no longer catches the mail of ${list(senders.map((sender) => `services.${sender}`))}. An earlier file doesn't show whether another mail server listed ${senders.length === 1 ? "it" : "them"} too.`,
+          `If so, add ${list(senders)} to services.${other}.mailFrom.`,
+        );
+    }
     // Lando 4 only tells PHP services. The others got the address from the step above.
     const told = new Set<string>();
-    for (const [name, { type, mailFrom }] of [...world.services].toReversed()) {
+    for (const [name, server] of [...world.services].toReversed()) {
+      const { mailFrom } = server;
       const patch = services.get(name) ?? {};
       const held = patch.mailFrom ?? below(name).mailFrom;
-      if (typeId(type) !== "mailpit" || patch.mailFrom === false) continue;
+      if (!isMailServer(server) || patch.mailFrom === false) continue;
       const taken = asList(mailFrom)
         .map(String)
         .filter((sender) => told.has(sender));

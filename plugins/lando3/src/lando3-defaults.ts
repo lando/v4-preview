@@ -14,9 +14,17 @@ import { equal } from "./layer-delta-values.ts";
 import { LANDO3_PATH } from "./lower-builder-options.ts";
 import { numericPort, targetsPort } from "./lower-listen-port.ts";
 import { type V4Wire, asList, mapping } from "./lowering-contract.ts";
+import { list } from "./lowering-report.ts";
 
 /** The services every Lando 3 recipe had, under their Lando 4 names. MEAN calls its app server `api`. */
 export const LANDO3_RECIPE_SERVICES = ["appserver", "api", "database"] as const;
+
+/** The ones of one recipe, which it had whatever the app's files said. */
+export const recipeServices = (recipe: string | undefined): readonly string[] =>
+  recipe === undefined ? [] : [/^mean\d*$/u.test(recipe) ? "api" : "appserver", "database"];
+
+/** Whether the service catches the mail of the ones its `mailFrom` lists. */
+export const isMailServer = ({ type }: V4Wire): boolean => ["mailpit", "mailhog"].includes(typeId(type));
 
 interface RecipeDefaults {
   readonly php?: string;
@@ -172,7 +180,7 @@ const clientFor = ({ services, versionsOf }: Lando3World): string | undefined =>
   return version === undefined ? undefined : `${first.id}:${version}`;
 };
 
-const isMysql = ({ type }: V4Wire): boolean => ["mysql", "mariadb"].includes(typeId(type));
+export const isMysql = ({ type }: V4Wire): boolean => ["mysql", "mariadb"].includes(typeId(type));
 
 /** Lando 3's phpMyAdmin signed in as root, so it showed every database whatever the app's own login was. */
 const adminLogin = ({ hosts }: V4Wire, { services }: Lando3World): ServiceDefaults => {
@@ -220,10 +228,10 @@ const mailDefaults = (name: string, service: V4Wire, { services }: Lando3World) 
   if (service.type === undefined) return {};
   const [host, inbox] =
     [...services].findLast(
-      ([, { type, mailFrom }]) =>
-        typeId(type) === "mailpit" &&
-        mailFrom !== false &&
-        asList(mailFrom ?? ["appserver"])
+      ([, server]) =>
+        isMailServer(server) &&
+        server.mailFrom !== false &&
+        asList(server.mailFrom ?? ["appserver"])
           .map(String)
           .includes(name),
     ) ?? [];
@@ -310,7 +318,7 @@ const SETTING_OWNERS: Readonly<Record<string, readonly string[]>> = {
   framework: ["php"],
   globals: ["node"],
   cores: ["solr"],
-  mailFrom: ["mailpit"],
+  mailFrom: ["mailpit", "mailhog"],
   maxMessages: ["mailpit"],
   hosts: ["phpmyadmin"],
   backend: ["varnish"],
@@ -482,7 +490,8 @@ const reviewOtherType = (
 ): void => {
   // This file takes the service away.
   if (id === "") return;
-  const told = id === "mailpit" ? asList(effective.services.get(name)?.mailFrom) : [];
+  const server = effective.services.get(name) ?? {};
+  const told = isMailServer(server) ? asList(server.mailFrom) : [];
   const users = [...effective.services].flatMap(([other, { backend, environment, hosts }]) =>
     other !== name &&
     (told.includes(other) || [backend, mapping(environment).MAIL_HOST, ...asList(hosts)].includes(name))
