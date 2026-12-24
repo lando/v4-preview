@@ -635,6 +635,13 @@ test("a webroot that already names the app folder stays, also without the mount"
   expect(await php(", webroot: /app, app_mount: false")).toMatchObject({ webroot: "/app" });
 });
 
+test("a variable inside another one's default stays text, and says so", async () => {
+  const web = await php(', overrides: {environment: {A: "${X:-${Y}}"}}');
+  expect(web).toMatchObject({ environment: { A: "${X:-${Y}}" } });
+  expect(web.notes).toContainEqual(expect.stringContaining("needs-review: Lando 3 filled in ${X:-${Y}}"));
+  expect(web.notes).not.toContainEqual(expect.stringContaining("from env"));
+});
+
 test("a database without a recipe is published only when asked", async () => {
   expect(await service('services: {database: {type: "mysql:8.0"}}', "database")).not.toHaveProperty("ports");
 });

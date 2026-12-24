@@ -10,7 +10,7 @@ import { isLegacyTagged } from "@lando/sdk/landofile";
 import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
 import { withoutShellDirectory } from "./compose-volume-entries.ts";
 import { type ServiceLoweringContext, hasPlainObjectPrototype } from "./lowering-contract.ts";
-import { rewrittenServiceKey } from "./service-diagnostics.ts";
+import { needsReviewServiceKey, rewrittenServiceKey } from "./service-diagnostics.ts";
 
 /** The settings Lando 3 wrote to a Compose file. */
 const COMPOSE_SETTINGS: ReadonlySet<string> = new Set([
@@ -30,6 +30,8 @@ const COMPOSE_SETTINGS: ReadonlySet<string> = new Set([
 ]);
 
 const REFERENCE = /\$\$|\$\{([A-Za-z_]\w*)(?:(:?[-?])([^${}]*))?\}|\$([A-Za-z_]\w*)|[^$]+|\$/gu;
+
+const NESTED = /\$\{\w+:?[-?+][^{}]*\$\{[^{}]*\}[^{}]*\}/u;
 
 /** The text Compose made of a setting, with an expression for each variable it filled in. */
 const fromCompose = (text: string, names: Set<string>): string => {
@@ -111,8 +113,23 @@ export const lando4Text = (
   if (!hasPlainObjectPrototype(service) || isLegacyTagged(service)) return { service, diagnostics };
   const convert = (value: unknown, relative: readonly string[]): unknown => {
     const names = new Set<string>();
-    const change: Change = (text) => fromCompose(text, names);
+    const nested: string[] = [];
+    const change: Change = (text) => {
+      const [reference] = NESTED.exec(text) ?? [];
+      if (reference === undefined) return fromCompose(text, names);
+      nested.push(reference);
+      return encodeExpressionLiteral(text);
+    };
     const converted = relative.at(-1) === "volumes" ? mapVolumes(value, change) : mapText(value, change);
+    if (nested.length > 0)
+      diagnostics.push(
+        needsReviewServiceKey({
+          ctx,
+          relative,
+          message: `Lando 3 filled in ${nested.join(", ")} from your computer. Lando 4 can't read a variable inside another one's default, so this stays as written.`,
+          remediation: "Write the value itself, or name one variable.",
+        }),
+      );
     if (names.size > 0) {
       const list = [...names].map((name) => `$${name}`).join(", ");
       diagnostics.push(
