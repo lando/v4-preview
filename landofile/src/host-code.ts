@@ -72,7 +72,7 @@ const decodeTask = Schema.decodeUnknownResult(ToolingTaskInput);
 const decodeDefaults = Schema.decodeUnknownResult(ToolingDefaultsShape);
 const decodeEvent = Schema.decodeUnknownResult(EventStep);
 
-const isTemplated = (value: string) => value.includes("{{") || value.includes("${");
+export const isTemplated = (value: string) => value.includes("{{") || value.includes("${");
 
 const targetReach = (service: string | undefined): HostReach => {
   if (service === undefined) return undefined;

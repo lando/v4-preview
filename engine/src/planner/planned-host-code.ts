@@ -1,8 +1,6 @@
 import { normalizeHostPlatform } from "@lando/paths";
-import { mapFailures } from "@lando/sdk/command-result";
 import type { LoadScopedLandofile, ValidationIssuePath, ValidationIssueSource } from "@lando/sdk/schema";
-import { PluginRegistry } from "@lando/sdk/services";
-import { Effect, Option } from "effect";
+import { Effect, Result } from "effect";
 import { resolveAppIdentity } from "./app-identity.ts";
 import { declaredCapabilitiesFrom } from "./capability-source.ts";
 import { readAppDataIdentity } from "./data-identity.ts";
@@ -35,48 +33,67 @@ export const plannedHostCode = ({
       : undefined,
 });
 
-/** `unresolved` holds the paths whose content is unknown, and why, when the project cannot be resolved. */
+/**
+ * `unresolved` is set when the project's own content keeps part of it from resolving: the paths whose
+ * content is unknown, and why. The tasks that the affected service types add are missing then.
+ */
 interface ResolvedHostCode {
   readonly document: HostCodeDocument;
   readonly unresolved?: { readonly paths: readonly ValidationIssuePath[]; readonly reason: string };
 }
 
-/** Resolve a loaded project's host code exactly as planning does, without contacting a provider. */
-export const resolveHostCode = Effect.fnUntraced(function* (
-  landofile: LoadScopedLandofile,
-): Effect.fn.Return<ResolvedHostCode> {
-  const loaded = (reason: string): ResolvedHostCode => ({
-    document: { value: landofile.document },
-    unresolved: { paths: landofile.pendingSites.map(({ path }) => path), reason },
-  });
-  const registry = yield* Effect.serviceOption(PluginRegistry);
-  if (Option.isNone(registry)) return loaded("The plugin registry is not available.");
-  return yield* Effect.gen(function* () {
-    const services = yield* plannerServices;
-    const { appRoot } = landofile.context;
-    const recorded = yield* readAppDataIdentity(yield* resolveAppIdentity(appRoot));
-    const declared = declaredCapabilitiesFrom(
-      services.pluginRegistry,
-      services.pathsService?.platform ?? normalizeHostPlatform(),
-    );
-    const resolved = yield* resolveLandofileForLint({
-      ...services,
-      landofile,
-      ...(recorded?.name === undefined ? {} : { dataName: recorded.name }),
-      placement: (provider) => {
-        const capabilities = declared(provider);
-        return Effect.succeed(capabilities === undefined ? undefined : { provider, capabilities });
-      },
-    });
-    if (resolved._tag === "ExpressionAborted") return loaded(resolved.error.message);
-    const { blocked } = resolved.resolution;
-    const document = plannedHostCode(resolved.resolution);
-    return resolved._tag === "Resolved" || blocked === undefined
-      ? { document }
-      : { document, unresolved: { paths: blocked, reason: resolved.issues[0]?.message ?? "" } };
-  }).pipe(
-    Effect.provideService(PluginRegistry, registry.value),
-    mapFailures((error) => loaded(error.message)),
-    Effect.catch((fallback) => Effect.succeed(fallback)),
+const sentences = (messages: readonly string[]) => [...new Set(messages)].join(" ");
+
+/**
+ * Resolve a loaded project's host code exactly as planning does, without contacting a provider. Fails
+ * when something other than the project's content is wrong, since then nothing it holds can be trusted.
+ */
+export const resolveHostCode = Effect.fnUntraced(function* (landofile: LoadScopedLandofile) {
+  const services = yield* plannerServices;
+  const { appRoot } = landofile.context;
+  const recorded = yield* readAppDataIdentity(yield* resolveAppIdentity(appRoot));
+  const declared = declaredCapabilitiesFrom(
+    services.pluginRegistry,
+    services.pathsService?.platform ?? normalizeHostPlatform(),
   );
+  const loaded = (messages: readonly string[]): ResolvedHostCode => ({
+    document: { value: landofile.document },
+    unresolved: { paths: landofile.pendingSites.map(({ path }) => path), reason: sentences(messages) },
+  });
+  const resolved = yield* resolveLandofileForLint({
+    ...services,
+    landofile,
+    ...(recorded?.name === undefined ? {} : { dataName: recorded.name }),
+    placement: (provider) => {
+      const capabilities = declared(provider);
+      return Effect.succeed(capabilities === undefined ? undefined : { provider, capabilities });
+    },
+  }).pipe(
+    Effect.map(Result.succeed),
+    // An error that names no place in the project, such as a broken plugin, is not about its content.
+    Effect.catch((error) =>
+      error._tag === "LandofileValidationError" && error.issues.length === 0
+        ? Effect.fail(error)
+        : Effect.succeed(Result.fail(error)),
+    ),
+  );
+  if (Result.isFailure(resolved)) return loaded([resolved.failure.message]);
+  const outcome = resolved.success;
+  if (outcome._tag === "ExpressionAborted") return loaded([outcome.error.message]);
+  const { resolution } = outcome;
+  const document = plannedHostCode(resolution);
+  if (outcome._tag === "Resolved") return { document } satisfies ResolvedHostCode;
+  const known = new Set(resolution.services.map(({ name }) => name));
+  const complete = Object.entries(resolution.landofile.services ?? {}).every(([name, service]) =>
+    known.has(service.from ?? name),
+  );
+  if (complete && resolution.blocked === undefined) return { document } satisfies ResolvedHostCode;
+  const causes = [...resolution.unavailable.values()].flat();
+  return {
+    document,
+    unresolved: {
+      paths: resolution.blocked ?? [],
+      reason: sentences((causes.length > 0 ? causes : outcome.issues).map(({ message }) => message)),
+    },
+  } satisfies ResolvedHostCode;
 });

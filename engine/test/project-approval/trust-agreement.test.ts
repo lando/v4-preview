@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
-import type { HostApprovalRequiredError } from "@lando/sdk/errors";
+import { type HostApprovalRequiredError, PluginManifestError, StateStoreError } from "@lando/sdk/errors";
 import {
   GlobalConfig,
   type LandofileEventName,
@@ -34,7 +34,9 @@ import { effectiveToolingForPlan } from "../../src/planner/effective-tooling.ts"
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import { projectEventApprovalLayer } from "../../src/project-approval/events.ts";
 import { admitProjectHostCode } from "../../src/project-approval/host-code.ts";
+import { HostApprovals } from "../../src/project-approval/store.ts";
 import { projectToolingApprovalLayer } from "../../src/project-approval/tooling.ts";
+import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import { EventCommandExecutor } from "../../src/services/event-command-executor.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
 import { HostExecutionDefaults } from "../../src/services/host-execution-context.ts";
@@ -101,10 +103,41 @@ const registry = Effect.runSync(
 const config = Schema.decodeUnknownSync(GlobalConfig)({});
 
 /** One user's machine: the approvals it stored, and what it ran on the host. */
-const machine = () => {
-  const store = makeTestStateStore().service;
+const machine = (broken?: "data identity" | "plugin list") => {
+  const working = makeTestStateStore().service;
+  const store: typeof working =
+    broken === "data identity"
+      ? {
+          ...working,
+          open: (spec) =>
+            spec.namespace === "app-data-identity"
+              ? Effect.fail(
+                  new StateStoreError({
+                    reason: "io",
+                    message: "The record cannot be read.",
+                    operation: "read",
+                    remediation: "Restore it.",
+                  }),
+                )
+              : working.open(spec),
+        }
+      : working;
   const base = Layer.mergeAll(
-    Layer.succeed(PluginRegistry, registry),
+    Layer.succeed(
+      PluginRegistry,
+      broken === "plugin list"
+        ? {
+            ...registry,
+            list: Effect.fail(
+              new PluginManifestError({
+                message: "acme is broken",
+                issues: [],
+                remediation: "Reinstall it.",
+              }),
+            ),
+          }
+        : registry,
+    ),
     Layer.succeed(StateStore, store),
     Layer.succeed(ConfigService, { load: Effect.succeed(config), get: (key) => Effect.succeed(config[key]) }),
   );
@@ -216,6 +249,28 @@ const machine = () => {
         ),
       ),
     trust: () => inProject(Effect.flatMap(load, admitProjectHostCode)),
+    /** The warnings `trust` reports beside its result. */
+    trustWarnings: async () => {
+      const warnings = makeCommandWarnings();
+      await inProject(
+        Effect.flatMap(load, admitProjectHostCode).pipe(
+          Effect.provide(
+            LandoEventService.layer.pipe(
+              Layer.provide(testEnvironmentResolverLayerFor(makeRedactionService())),
+            ),
+          ),
+          Effect.provideService(CommandWarnings, warnings),
+        ),
+      );
+      return Effect.runPromise(warnings.list);
+    },
+    approved: () =>
+      inProject(
+        store.open({ root: "userConf", key: "host-approvals.json", version: 1, schema: HostApprovals }).pipe(
+          Effect.flatMap((bucket) => bucket.get),
+          Effect.map((stored) => (stored ?? []).map(({ scope }) => scope).sort()),
+        ),
+      ),
     start: (tasks: readonly string[] = []) =>
       inProject(Effect.flatMap(load, (loaded) => start(loaded, tasks))),
   };
@@ -476,8 +531,93 @@ describe("what app:trust approves is what a run accepts", () => {
     const content = `name: trust-probe\n${helper}${hostStep("echo {{ app.name }}")}`;
     await write({ ".lando.yml": content });
     const { trust, start } = machine();
-    expect(await trust()).toEqual([join(project, ".lando.yml")]);
+    expect(await trust()).toEqual({ files: [join(project, ".lando.yml")], outsideFiles: [] });
     await write({ ".lando.yml": content.replace(helper, "") });
     expect(await start()).toMatchObject({ host: ["echo trust-probe", "echo literal"], refused: [] });
+  });
+
+  const unknownType = "services:\n  helper:\n    type: nobody-has-this\n";
+  test.each([
+    [
+      "a service has an unknown type",
+      unknownType,
+      "nobody-has-this",
+      ["event:post-start:0", "event:post-start:1"],
+    ],
+    [
+      "an expression elsewhere has no value",
+      `${services}x-broken: "{{ services.nope.port }}"\n`,
+      "services.nope.port is not available",
+      ["event:post-start:0", "event:post-start:1"],
+    ],
+  ])("trust says its approval is incomplete when %s", async (_name, broken, reason, scopes) => {
+    await write({ ".lando.yml": `name: trust-probe\n${broken}${hostStep("echo first")}` });
+    const { trustWarnings, approved } = machine();
+    expect(await trustWarnings()).toEqual([
+      {
+        code: "LANDO_TRUST_INCOMPLETE",
+        message: expect.stringMatching(
+          new RegExp(`doesn't include tasks that service types add.*${reason}`, "u"),
+        ),
+        remediation: expect.stringMatching(/lando app:config:lint.*lando app:trust/u),
+        context: { appRoot: project, reason: expect.stringContaining(reason) },
+      },
+    ]);
+    expect(await approved()).toEqual(scopes);
+  });
+
+  test("trust has nothing to warn about when the error leaves every service resolved", async () => {
+    const route = "proxy:\n  gone:\n    - trust.lndo.site\n";
+    await write({ ".lando.yml": `name: trust-probe\n${services}${route}${hostStep("echo first")}` });
+    expect(await machine().trustWarnings()).toEqual([]);
+  });
+
+  test.each([
+    ["data identity", "AppDataIdentityError", "data identity could not be read", "Restore"],
+    ["plugin list", "LandofileValidationError", "acme is broken", "Repair the failing plugin"],
+  ] as const)(
+    "trust approves nothing when Lando cannot read the %s",
+    async (broken, _tag, message, remedy) => {
+      await write({ ".lando.yml": `name: trust-probe\n${services}${hostStep("echo first")}` });
+      const { trust, approved } = machine(broken);
+      await expect(trust()).rejects.toMatchObject({
+        _tag,
+        message: expect.stringContaining(message),
+        remediation: expect.stringContaining(remedy),
+      });
+      expect(await approved()).toEqual([]);
+    },
+  );
+
+  const importStep = (file: string) => `name: trust-probe
+${services}events:
+  post-start:
+    - command: db:import
+      for: [a, b]
+      args:
+        file: ${JSON.stringify(file)}
+`;
+  test.each([
+    "${LANDO_TEST_TRUST}/shop.sql",
+    "${LANDO_TEST_TRUST:-/backups}/shop.sql",
+    "${LANDO_TEST_TRUST}/{{ item }}.sql",
+    "${LANDO_TEST_TRUST:-/backups}/{{ item }}.sql",
+    "${LANDO_TEST_TRUST:-{{ item }}}/shop.sql",
+    "${UNSET_A:-${LANDO_TEST_TRUST:-/backups}}/{{ item }}.sql",
+    "${secret:TRUST}/{{ item }}.sql",
+  ])("%s is refused by trust and by a run alike", async (file) => {
+    await write({ ".lando.yml": importStep(file) });
+    const { trust, start, approved } = machine();
+    const refused = { _tag: "LandofileValidationError" };
+    await expect(start()).rejects.toMatchObject(refused);
+    await expect(trust()).rejects.toMatchObject(refused);
+    expect(await approved()).toEqual([]);
+  });
+
+  test("trust and a run accept the user's environment beside an item", async () => {
+    await write({ ".lando.yml": importStep("../{{ env.LANDO_TEST_TRUST }}/{{ item }}.sql") });
+    const { trust, start } = machine();
+    await trust();
+    expect(await start()).toMatchObject({ host: ["db:import", "db:import"], refused: [] });
   });
 });

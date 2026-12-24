@@ -128,7 +128,7 @@ describe("projectHostCodeGrants", () => {
       const stored = await Effect.runPromise(
         Effect.gen(function* () {
           const loaded = yield* loadLandofileFile(landofile);
-          expect(yield* admitProjectHostCode(loaded)).toEqual([landofile]);
+          expect(yield* admitProjectHostCode(loaded)).toEqual({ files: [landofile], outsideFiles: [] });
           const bucket = yield* store.open({
             root: "userConf",
             key: "host-approvals.json",
@@ -136,7 +136,7 @@ describe("projectHostCodeGrants", () => {
             schema: HostApprovals,
           });
           return yield* bucket.get;
-        }).pipe(Effect.provideService(StateStore, store)),
+        }).pipe(Effect.provide(PluginRegistryLayer.layer), Effect.provideService(StateStore, store)),
       );
       expect(stored).toEqual(
         (await grants(content)).map(({ scope, digest }) => ({ canonicalRoot: project, scope, digest })),

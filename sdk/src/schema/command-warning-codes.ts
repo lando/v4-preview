@@ -899,6 +899,13 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_TRUST_INCOMPLETE: {
+    summary:
+      "`lando app:trust` approved the project's own host code but could not resolve the whole project, so the approval lacks the tasks that service types add.",
+    remediation: "Run `lando app:config:lint`, fix the errors it lists, then run `lando app:trust` again.",
+    context: { appRoot: "Root of the approved project.", reason: "What Lando could not resolve." },
+    owner: "@lando/engine",
+  },
   LANDO_URL_UNREACHABLE: {
     summary: "Lando could not reach an app URL during its post-start scan.",
     remediation:
