@@ -19,6 +19,7 @@ import { resolveGpgAgentIntent } from "../subsystems/gpg-agent/intent.ts";
 import { SSH_AGENT_FEATURE_ID } from "../subsystems/ssh/api.ts";
 import { resolveSshAgentIntent } from "../subsystems/ssh/intent.ts";
 import { compileAuthoredMounts } from "./authored-mounts.ts";
+import { compileSecretFiles, plannedSecretFiles } from "./authored-secret-files.ts";
 import {
   type ProviderAlternative,
   appFeatureCapabilityError,
@@ -44,6 +45,7 @@ import {
   requiredLogSourceCapabilityError,
   serviceResourceCapabilityErrors,
 } from "./resource-capabilities.ts";
+import { secretFileCapabilityErrors } from "./secret-file-capabilities.ts";
 
 type CapabilityIssue = PlannerIssue & { readonly severity?: "error" | "warning" };
 
@@ -156,6 +158,16 @@ export const lintCapabilityIssues = Effect.fn("AppPlanner.lintCapabilities")(fun
       seed.service.storage,
     );
     const mounts = compiledMounts instanceof LandofileValidationError ? [] : compiledMounts.mounts;
+    const secretFiles = compileSecretFiles(
+      { appRoot: resolution.appRoot, serviceName: name },
+      landofile.secrets,
+      seed.service.secrets,
+    );
+    if (!(secretFiles instanceof LandofileValidationError))
+      for (const error of secretFileCapabilityErrors(context, {
+        [name]: { name, extensions: view.extensions, mounts, ...plannedSecretFiles(secretFiles) },
+      }))
+        record(error);
     const projection = resolution.endpointProjection.services.get(seed.name);
     const endpoints = projection?.endpoints;
     const publicationError = publicationCapabilityError(provider, capabilities, {
@@ -192,10 +204,8 @@ export const lintCapabilityIssues = Effect.fn("AppPlanner.lintCapabilities")(fun
     }))
       record(error);
   }
-  for (const key of ["configs", "secrets"] as const) {
-    if (landofile[key] !== undefined)
-      yield* check(assertComposeProjectFieldsSupported(context, { compose: { [key]: landofile[key] } }));
-  }
+  if (landofile.configs !== undefined)
+    yield* check(assertComposeProjectFieldsSupported(context, { compose: { configs: landofile.configs } }));
   const normalized = yield* normalizeNetworks({
     landofile,
     provenance: resolution.provenance,

@@ -1,5 +1,5 @@
 import { LandofileValidationError } from "@lando/sdk/errors";
-import { validationIssue } from "@lando/sdk/schema";
+import { type LandofileShape, validationIssue } from "@lando/sdk/schema";
 import type { ServiceTypeResolution } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
 import { mergeLogSources } from "../services/log-sources.ts";
@@ -11,6 +11,7 @@ import { SSH_AGENT_FEATURE_ID } from "../subsystems/ssh/api.ts";
 import { validateAuthoredAppMount } from "./authored.ts";
 import type { MountAuthoringContext } from "./authored-mount-entry.ts";
 import { validateAuthoredMounts } from "./authored-mounts.ts";
+import { validateSecretFiles } from "./authored-secret-files.ts";
 import { validateServicePullPolicy } from "./pull-policy.ts";
 import { declaredServiceFeatures } from "./service-feature-input.ts";
 import type { ResolvedServiceSeed } from "./service-seeds.ts";
@@ -24,6 +25,7 @@ export const validateServiceSeed = Effect.fnUntraced(function* (
   seed: ResolvedServiceSeed,
   context: MountAuthoringContext,
   landofilePath: string,
+  secrets: LandofileShape["secrets"],
 ) {
   const { appRoot } = context;
   const errors: LandofileValidationError[] = [];
@@ -81,5 +83,6 @@ export const validateServiceSeed = Effect.fnUntraced(function* (
     seed.service.appMount,
   );
   if (mounts !== undefined) errors.push(mounts);
+  errors.push(...validateSecretFiles(context, secrets, seed.service, seed.resolution.connection));
   return { errors, logSources: Result.isSuccess(logs) ? logs.success : [] };
 });

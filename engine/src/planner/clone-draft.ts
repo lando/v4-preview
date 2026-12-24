@@ -270,6 +270,7 @@ export const clonePlannedDraft = (
     logSources: { replace: [] },
     plannedPort: "drop",
     dotenv: "drop",
+    secretFiles: "inherit",
     routes: { replace: undefined },
     extensions: {
       replace:

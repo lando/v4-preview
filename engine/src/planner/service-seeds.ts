@@ -213,6 +213,7 @@ export const resolveServiceSeeds = Effect.fn("AppPlanner.resolveServices")(funct
       seed,
       { appRoot, appSlug, serviceName: name, configs: landofile.configs },
       input.landofilePath,
+      landofile.secrets,
     );
     for (const error of checked.errors) record(error);
     documents[key] = seed.authoredService;

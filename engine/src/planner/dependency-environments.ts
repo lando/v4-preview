@@ -23,6 +23,7 @@ import {
   validationIssue,
 } from "@lando/sdk/schema";
 import { Predicate, Schema } from "effect";
+import { coveredSecretFileError, plannedSecretFiles } from "./authored-secret-files.ts";
 import { buildPrepareJobConsumer } from "./build-prepare.ts";
 import { derivedServiceSource } from "./derived-source.ts";
 import { dnsNameClaims } from "./dns-name-validation.ts";
@@ -209,6 +210,14 @@ export const createDependencyEnvironments = (input: {
         jobMounts.push(volume(cache, intent.cache.target));
         environment[intent.cache.variable] = intent.cache.target;
       }
+      // The job reads the same registries and repositories the service does, so it gets its files.
+      const { secretFiles } = input.plannedServiceDrafts.find((draft) => draft.name === first) ?? {};
+      const covered = coveredSecretFileError(
+        { appRoot: input.appRoot, serviceName: first },
+        secretFiles ?? [],
+        jobMounts,
+      );
+      if (covered !== undefined) return covered;
       const platform = compose(representative).platform;
       const job: ServicePlan = {
         name,
@@ -228,6 +237,7 @@ export const createDependencyEnvironments = (input: {
           : { projectUser: representative.projectUser }),
         workingDirectory: app.target,
         mounts: orderMounts(jobMounts),
+        ...plannedSecretFiles(secretFiles),
         endpoints: [],
         routes: [],
         dependsOn: [],

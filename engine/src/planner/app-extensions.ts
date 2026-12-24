@@ -17,7 +17,6 @@ export const appPlanExtensions = (input: {
   const hostProxy = hostProxyExtensionForCapabilities(input.capabilities);
   const compose = {
     ...(landofile.configs === undefined ? {} : { configs: landofile.configs }),
-    ...(landofile.secrets === undefined ? {} : { secrets: landofile.secrets }),
     ...Object.fromEntries(Object.entries(landofile).filter(([key]) => key.startsWith("x-"))),
   };
   return {

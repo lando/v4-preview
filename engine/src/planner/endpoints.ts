@@ -37,6 +37,7 @@ import { validateServiceDependencies } from "../services/dependency-validation.t
 import { endpointValidationError, normalizeEndpointFacts } from "../services/endpoint-normalizer.ts";
 import { redirectLogSourceBuildSteps, runtimeFollowLogSources } from "../services/redirect-log-sources.ts";
 import { applyHostReachability } from "../subsystems/networking.ts";
+import { coveredSecretFileError, plannedSecretFiles } from "./authored-secret-files.ts";
 import { createBuildPrepareJobs } from "./build-prepare.ts";
 import { stampCommandSupervision } from "./command-supervision.ts";
 import {
@@ -410,6 +411,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       ...(logSources.length === 0 ? {} : { logSources }),
       ...(entry.plannedPort === undefined ? {} : { plannedPort: entry.plannedPort }),
       ...(entry.dotenv === undefined ? {} : { dotenv: entry.dotenv }),
+      ...plannedSecretFiles(entry.secretFiles),
     };
 
     const withArtifact = resolveServiceArtifact(servicePlan, entry, input.manifests);
@@ -429,6 +431,13 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       input.providerCapabilities,
       accelerate,
     );
+
+    const coveredSecret = coveredSecretFileError(
+      context,
+      entry.secretFiles ?? [],
+      servicePlanWithHome.mounts,
+    );
+    if (coveredSecret !== undefined) return yield* coveredSecret;
 
     const generatedCertificate = draft.normalizedConfig.certs === true;
     const tls = { certificate: draft.certs, generated: generatedCertificate };
