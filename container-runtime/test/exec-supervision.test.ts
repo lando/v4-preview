@@ -411,6 +411,7 @@ const execInspectAfterEof = {
     body: JSON.stringify({ message: "retrieving exec session: no such exec session" }),
   },
   "still running": { status: 200, body: JSON.stringify({ Running: true, ExitCode: 0 }) },
+  "still running on Docker": { status: 200, body: JSON.stringify({ Running: true, ExitCode: null }) },
 } as const;
 
 const restartFixture = (
