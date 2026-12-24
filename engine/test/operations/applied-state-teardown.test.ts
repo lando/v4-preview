@@ -2172,6 +2172,79 @@ describe("Landofile events on applied-state teardown", () => {
     });
   });
 
+  describe("destroy --volumes with a pre-stop step whose service cannot be resolved", () => {
+    const destroy = async (root: string, yes: boolean) => {
+      const executed: string[] = [];
+      const appliedPlan = withWeb(planAt(root));
+      const desiredPlan = await compileAuthoredEventPlan(appliedPlan, {
+        "pre-stop": [
+          { cmd: "bad", service: "{{ event.nope }}" },
+          { cmd: "backup", service: String(web.name) },
+        ],
+      });
+      const harness = makeLayer({ appliedPlan, desiredPlan, inspectStatus: "running" });
+      const exit = await Effect.runPromiseExit(
+        withResolvedCwd(
+          root,
+          destroyApp({ volumes: true, yes }).pipe(
+            Effect.provide(Layer.merge(eventRuntime(executed), harness.layer)),
+          ),
+        ),
+      );
+      return { executed, exit, harness };
+    };
+
+    test("asks first and changes nothing", async () => {
+      await withTempRoot(async (root) => {
+        const { executed, exit, harness } = await destroy(root, false);
+        expect(Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined).toMatchObject({
+          _tag: "LandofileEventsSkippedError",
+          reason: "Lando can't tell which service events.pre-stop[0] runs in: event.nope is not available",
+          remediation: `Change events.pre-stop[0].service to one of: ${web.name}, ":host", or to an expression Lando can resolve when pre-stop runs. Or rerun with --yes to remove the data without them.`,
+        });
+        expect(executed).toEqual([]);
+        expect(harness.destroyCalls).toEqual([]);
+      });
+    });
+
+    test("redacts the reason it asks with", async () => {
+      await withTempRoot(async (root) => {
+        const base = withWeb(planAt(root));
+        const secret = { ...web, environment: { DB_PASSWORD: "hunter2secret" } };
+        const appliedPlan = { ...base, services: { [web.name]: secret } };
+        const desiredPlan = await compileAuthoredEventPlan(appliedPlan, {
+          "pre-stop": [{ cmd: "backup", service: "{{ event.hunter2secret }}" }],
+        });
+        const harness = makeLayer({ appliedPlan, desiredPlan, inspectStatus: "running" });
+        const error = await Effect.runPromise(
+          withResolvedCwd(root, destroyApp({ volumes: true })).pipe(
+            Effect.provide(Layer.merge(eventRuntime([]), harness.layer)),
+            Effect.flip,
+          ),
+        );
+        expect(error).toMatchObject({
+          _tag: "LandofileEventsSkippedError",
+          reason: expect.stringContaining("Lando can't tell which service events.pre-stop[0] runs in"),
+        });
+        expect(JSON.stringify(error)).not.toContain("hunter2secret");
+      });
+    });
+
+    test("skips only that step under --yes", async () => {
+      await withTempRoot(async (root) => {
+        const { executed, exit, harness } = await destroy(root, true);
+        expect(Exit.isSuccess(exit)).toBe(true);
+        expect(executed).toEqual(["backup"]);
+        expect(
+          harness.published.flatMap((event) =>
+            event._tag === "message.warn" && event.code === "LANDO_EVENT_STEP_SKIPPED" ? [event.context] : [],
+          ),
+        ).toMatchObject([{ event: "pre-stop", index: "0", status: "unresolved-service" }]);
+        expect(harness.destroyCalls).toHaveLength(1);
+      });
+    });
+  });
+
   describe("destroy that removes data while a pre-destroy step's service is down", () => {
     const run = (
       root: string,

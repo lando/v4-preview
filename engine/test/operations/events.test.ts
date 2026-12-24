@@ -1921,10 +1921,57 @@ describe("events that run while a service may be down", () => {
       ]);
     });
 
-    test("that cannot be resolved fails as the step itself, not as a missing service", async () => {
+    test("is skipped with the reason when Lando can't tell which service it runs in", async () => {
       const run = await runAuthored(event, step);
-      expect(run.warnings).toEqual([]);
-      expect(run.failure).toMatchObject({ _tag: "LandofileEventStepFailedError", event, index: 0 });
+      expect(run).toEqual({
+        failure: undefined,
+        ran: [],
+        notices: [],
+        warnings: [
+          {
+            body: `Skipped events.${event}[0]: Lando can't tell which service it runs in. event.target is not available.`,
+            remediation: `Change events.${event}[0].service to one of: web, worker, ":host", or to an expression Lando can resolve when ${event} runs.`,
+          },
+        ],
+      });
+    });
+
+    test("skips only the loop items whose service can't be resolved", async () => {
+      const run = await runAuthored(event, {
+        cmd: "backup",
+        service: "{{ item == 'bad' ? event.target : item }}",
+        for: ["bad", "web", "bad", "worker"],
+      });
+      expect(run.failure).toBeUndefined();
+      expect(run.ran).toEqual(["web", "worker"]);
+      expect(run.warnings.map(({ body }) => body)).toEqual([
+        `Skipped part of events.${event}[0]: Lando can't tell which service it runs in. event.target is not available.`,
+      ]);
+    });
+
+    test("is skipped whole when its items can't be resolved", async () => {
+      const run = await runAuthored(event, {
+        cmd: "backup",
+        service: "{{ item }}",
+        for: ["{{ event.target }}", "web"],
+      });
+      expect(run.failure).toBeUndefined();
+      expect(run.ran).toEqual([]);
+      expect(run.warnings).toEqual([
+        {
+          body: `Skipped events.${event}[0]: Lando can't tell which service it runs in. event.target is not available.`,
+          remediation: `Change events.${event}[0].for to values Lando can resolve when ${event} runs.`,
+        },
+      ]);
+    });
+
+    test("says nothing about a service its own condition keeps it from needing", async () => {
+      const run = await runAuthored(
+        event,
+        { ...step, if: "{{ event.scope == 'service' }}" },
+        { payload: { scope: "app" } },
+      );
+      expect(run).toEqual({ failure: undefined, warnings: [], notices: [], ran: [] });
     });
 
     test("skips only the loop items whose service cannot run the step", async () => {
@@ -1956,6 +2003,20 @@ describe("events that run while a service may be down", () => {
       expect(run).toMatchObject({ failure: undefined, ran, notices });
     },
   );
+
+  test.each([
+    ["the whole app", {}],
+    ["selected services", { services: ["web"] }],
+  ])("pre-start of %s still fails a step whose service cannot be resolved", async (_, payload) => {
+    const run = await runAuthored("pre-start", { cmd: "warm", service: "{{ event.target }}" }, { payload });
+    expect(run.warnings).toEqual([]);
+    expect(run.ran).toEqual([]);
+    expect(run.failure).toMatchObject({
+      _tag: "LandofileEventStepFailedError",
+      event: "pre-start",
+      message: expect.stringContaining("event.target is not available."),
+    });
+  });
 
   test("pre-stop runs a container step whose service is running", async () => {
     const plan = appWith({ "pre-stop": [{ cmd: "backup", service: "worker" }] });
@@ -2323,7 +2384,7 @@ describe("ephemeral event steps", () => {
       withFixtureProcess(
         Effect.gen(function* () {
           const events = yield* EventService;
-          yield* runPostAppEvent(yield* skipEphemeralSteps(plan, "post-stop"), "post-stop");
+          yield* runPostAppEvent(yield* skipEphemeralSteps(plan, "post-stop", {}), "post-stop");
           return yield* events.query("message.warn");
         }).pipe(
           Effect.provide(Layer.mergeAll(run.layer, hostShellRunnerLayer, approvedToolingFixture(root))),
@@ -2341,6 +2402,34 @@ describe("ephemeral event steps", () => {
         context: { app: String(plan.id), event: "post-stop", index: "0", service: "web", status: "removed" },
       },
     ]);
+  });
+
+  test("destroy names the services a templated ephemeral post-stop step resolves to", async () => {
+    const ephemeral = { cmd: "cleanup", ephemeral: true };
+    const plan = await compileAuthoredEventPlan(appWith({}), {
+      "post-stop": [
+        { ...ephemeral, service: "{{ event.target }}" },
+        { ...ephemeral, service: "{{ item }}", for: ["web", "worker", "web"] },
+        { ...ephemeral, service: "{{ event.nope }}" },
+        { ...ephemeral, service: "{{ event.nope }}", if: "{{ event.target == 'web' }}" },
+      ],
+    });
+    const { skipped, warnings } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const events = yield* EventService;
+        const skipped = yield* skipEphemeralSteps(plan, "post-stop", { target: "worker" });
+        return { skipped, warnings: yield* events.query("message.warn") };
+      }).pipe(Effect.provide(harness().layer)),
+    );
+    const line = (index: number, of: string) =>
+      `Skipped events.post-stop[${index}]: lando destroy removed its service, so no one-off container${of} can run it.`;
+    expect(warnings.map(({ body, context }) => [body, context?.service])).toEqual([
+      [line(0, " of worker"), "worker"],
+      [line(1, " of web"), "web"],
+      [line(1, " of worker"), "worker"],
+      [line(2, ""), ""],
+    ]);
+    expect(skipped.events?.["post-stop"]?.map(({ status }) => status)).toEqual(Array(4).fill("skipped"));
   });
 });
 

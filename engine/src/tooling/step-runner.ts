@@ -13,7 +13,7 @@ import { isPlainRecord } from "@lando/sdk/landofile";
 import { shellDialectForService } from "@lando/sdk/landofile/execution-sites";
 import type { EnvironmentValue, PublicRouteFact } from "@lando/sdk/schema";
 import { Environment, EventForSelector, PortablePath } from "@lando/sdk/schema";
-import { Effect, Schema } from "effect";
+import { Effect, Result, Schema } from "effect";
 import { compileSelector } from "./step-compiler.ts";
 import { runToolingStepProgramWith, selectorIterations } from "./step-executor.ts";
 import type {
@@ -40,6 +40,7 @@ const ResolvedCmd = Schema.Struct({
   env: Schema.optionalKey(Environment),
   ephemeral: Schema.optionalKey(Schema.Literal(true)),
 });
+const ResolvedService = Schema.Struct({ service: Schema.String });
 const ResolvedTask = Schema.Struct({
   ...Base,
   kind: Schema.Literal("task"),
@@ -196,31 +197,79 @@ const resolveSelector = Effect.fnUntraced(function* (node: ToolingStepForNode, c
 const isServiceSite = (site: InvocationProgram[number]) =>
   site.path.length === 1 && site.path[0] === "service";
 
+/** One run of a `cmd` step: its `for` item, and the service it names or why Lando can't tell. */
+interface StepServiceRun {
+  readonly key?: string | number;
+  readonly site?: InvocationProgram[number] | undefined;
+  readonly service: Result.Result<
+    string | undefined,
+    { readonly field: "service" | "for"; readonly error: { readonly message: string } }
+  >;
+}
+
 /**
- * The service each run of a `cmd` step names, without running anything: one entry per `for` item.
- * Fails when a selector or the service reads a value that is not in `event`.
+ * The service each run of a `cmd` step names, without running anything: one entry per `for` item
+ * whose condition lets it run. The step's own run reads the same values, so a service that can't be
+ * resolved here can't be resolved then either.
  */
 export const resolveStepServices = Effect.fnUntraced(function* (
   node: ToolingStepNode,
   event: ExpressionContext["event"],
-) {
+): Effect.fn.Return<readonly StepServiceRun[]> {
   const leaf = node.kind === "for" ? node.body.leaf : node.leaf;
   if (leaf.kind !== "cmd") return [];
   const site = leaf.invocationSites?.find(isServiceSite);
-  if (site === undefined) return [{ service: leaf.service, site }];
   const context: ExpressionContext = event === undefined ? {} : { event };
-  const contexts =
-    node.kind === "for"
-      ? (yield* selectorIterations(yield* resolveSelector(node, context), context)).map(
-          (item) => item.context,
-        )
-      : [context];
-  return yield* Effect.forEach(contexts, (itemContext) =>
-    Effect.try({
-      try: () => Schema.decodeUnknownSync(Schema.String)(evaluateInvocationSite(site, itemContext)),
-      catch: (cause) => compiledValueError(cause, { filePath: "<tooling-step>", pendingSites: [site] }),
-    }).pipe(Effect.map((service) => ({ service, site }))),
+  let iterations: ReadonlyArray<{ readonly context: ExpressionContext; readonly key?: string | number }> = [
+    { context },
+  ];
+  if (node.kind === "for") {
+    const selector = yield* Effect.result(resolveSelector(node, context));
+    if (Result.isFailure(selector))
+      return [
+        {
+          service:
+            site === undefined
+              ? Result.succeed(leaf.service)
+              : Result.fail({ field: "for", error: selector.failure }),
+        },
+      ];
+    iterations = yield* selectorIterations(selector.success, context);
+  }
+  const runs = yield* Effect.forEach(
+    iterations,
+    Effect.fnUntraced(function* ({ context: itemContext, key }): Effect.fn.Return<readonly StepServiceRun[]> {
+      // A condition that fails to evaluate is the step's own failure to report, so the item still counts.
+      if (!(yield* conditionAllows(leaf.condition, itemContext).pipe(Effect.orElseSucceed(() => true))))
+        return [];
+      const item = key === undefined ? {} : { key };
+      if (site === undefined) return [{ ...item, service: Result.succeed(leaf.service) }];
+      const service = yield* instantiateInvocation({
+        value: { service: leaf.service },
+        sites: [site],
+        context: itemContext,
+      }).pipe(
+        Effect.flatMap((value) =>
+          Schema.decodeUnknownEffect(ResolvedService)(value).pipe(
+            mapFailures((cause) =>
+              compiledValueError(cause, { filePath: "<tooling-step>", value, pendingSites: [site] }),
+            ),
+          ),
+        ),
+        Effect.result,
+      );
+      return [
+        {
+          ...item,
+          site,
+          service: Result.isSuccess(service)
+            ? Result.succeed(service.success.service)
+            : Result.fail({ field: "service", error: service.failure }),
+        },
+      ];
+    }),
   );
+  return runs.flat();
 });
 
 export type {

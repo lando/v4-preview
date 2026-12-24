@@ -1,22 +1,32 @@
 import type { ExpressionContext } from "@lando/sdk/expressions";
-import type { AppPlan, EventStepPlan, LandofileEventName } from "@lando/sdk/schema";
-import { Effect } from "effect";
+import {
+  type AppPlan,
+  type EventStepPlan,
+  type LandofileEventName,
+  formatValidationIssuePath,
+} from "@lando/sdk/schema";
+import { Effect, Result } from "effect";
 import { invocationAuthorityForPlan, sitesUnder } from "../planner/invocation-authority.ts";
-import { unknownServiceError } from "../tooling/service-target.ts";
+import { serviceNames, unknownServiceError } from "../tooling/service-target.ts";
 import { compileEventStepProgram } from "../tooling/step-compiler.ts";
 import { resolveStepServices } from "../tooling/step-runner.ts";
 
-/** One service a step runs in. */
-export interface EventStepService {
-  /** Undefined when the step names none and the app has no primary service. */
-  readonly name: string | undefined;
-  /** How to fix the step, set only when it names a service the app does not have. */
-  readonly unknown?: string;
-}
+/** One service a step runs in, or why Lando can't tell which. */
+export type EventStepService =
+  /** `name` is undefined when the step names none and the app has no primary service. */
+  | { readonly kind: "known"; readonly name: string | undefined }
+  | { readonly kind: "unknown"; readonly name: string; readonly remediation: string }
+  /** The authored `service` text, and each different reason it can't be resolved. Neither is redacted. */
+  | {
+      readonly kind: "unresolved";
+      readonly expression: string;
+      readonly reasons: readonly string[];
+      readonly remediation: string;
+    };
 
 /**
- * Each different service a project `cmd` step runs in, resolved as the run resolves it: once per
- * `for` item. Undefined when a value it needs is not known yet, so only running the step can tell.
+ * Each different service a project `cmd` step runs in, resolved as the run resolves it, with the
+ * `for` items that run there. Undefined when the step doesn't compile, which its own run reports.
  */
 export const eventStepServices = Effect.fnUntraced(function* (
   plan: AppPlan,
@@ -33,27 +43,55 @@ export const eventStepServices = Effect.fnUntraced(function* (
     },
   ]).pipe(
     Effect.flatMap(({ nodes }) => Effect.forEach(nodes, (node) => resolveStepServices(node, payload))),
-    // The step reports its own failure when it runs.
     Effect.option,
   );
   if (resolved._tag === "None") return undefined;
-  return new Map(
-    resolved.value.flat().map(({ service, site }): [string | undefined, EventStepService] => {
-      const name = service ?? plan.primaryService;
-      if (
-        service === undefined ||
-        service === ":host" ||
-        Object.values(plan.services).some((candidate) => candidate.name === service)
-      )
-        return [name, { name }];
-      const { remediation } = unknownServiceError(
-        event,
-        { name: service, selection: { path: [...at, "service"], template: site?.template } },
-        plan.services,
-      );
-      return [name, { name, unknown: remediation }];
-    }),
-  )
-    .values()
-    .toArray();
+  const runs = resolved.value.flat();
+  const unresolved = runs.flatMap(({ key, service }) =>
+    Result.isFailure(service) ? [{ key, ...service.failure }] : [],
+  );
+  const [failure] = unresolved;
+  const services = new Map<
+    string | undefined,
+    { readonly target: EventStepService; readonly items: Set<unknown> }
+  >();
+  for (const { key, service, site } of runs) {
+    if (Result.isFailure(service)) continue;
+    const name = service.success ?? plan.primaryService;
+    const seen = services.get(name);
+    if (seen !== undefined) {
+      seen.items.add(key);
+      continue;
+    }
+    const target: EventStepService =
+      name === undefined ||
+      service.success === undefined ||
+      name === ":host" ||
+      Object.values(plan.services).some((candidate) => candidate.name === name)
+        ? { kind: "known", name }
+        : {
+            kind: "unknown",
+            name,
+            remediation: unknownServiceError(
+              event,
+              { name, selection: { path: [...at, "service"], template: site?.template } },
+              plan.services,
+            ).remediation,
+          };
+    services.set(name, { target, items: new Set([key]) });
+  }
+  if (failure === undefined) return [...services.values()];
+  const path = formatValidationIssuePath([...at, failure.field]);
+  const names = [...serviceNames(plan.services), '":host"'].join(", ");
+  const { step } = entry;
+  const target: EventStepService = {
+    kind: "unresolved",
+    expression: typeof step !== "string" && "service" in step ? (step.service ?? "") : "",
+    reasons: [...new Set(unresolved.map(({ error }) => error.message))],
+    remediation:
+      failure.field === "for"
+        ? `Change ${path} to values Lando can resolve when ${event} runs.`
+        : `Change ${path} to one of: ${names}, or to an expression Lando can resolve when ${event} runs.`,
+  };
+  return [...services.values(), { target, items: new Set<unknown>(unresolved.map(({ key }) => key)) }];
 });

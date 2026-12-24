@@ -418,14 +418,18 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
       );
     }),
   });
-  const failedPostStop =
-    teardownEvents === undefined
-      ? undefined
-      : yield* publishAndRunPostAppEvent(
-          yield* skipEphemeralSteps(teardownEvents.plan, "post-stop"),
-          "post-stop",
-          PostStopEvent.make({ scope: "app", app: teardownEvents.app, timestamp: DateTime.nowUnsafe() }),
-        );
+  const runPostStop = Effect.fnUntraced(function* ({
+    plan: appPlan,
+    app,
+  }: NonNullable<typeof teardownEvents>) {
+    const event = PostStopEvent.make({ scope: "app", app, timestamp: DateTime.nowUnsafe() });
+    return yield* publishAndRunPostAppEvent(
+      yield* skipEphemeralSteps(appPlan, "post-stop", event),
+      "post-stop",
+      event,
+    );
+  });
+  const failedPostStop = teardownEvents === undefined ? undefined : yield* runPostStop(teardownEvents);
   const builtImages = yield* buildOutput;
   const completion = yield* publishDestroyCompletion({ ...plan, evidence }, result);
   const [firstFailure, ...laterFailures] = [failedPostStop, completion].flatMap((outcome) =>

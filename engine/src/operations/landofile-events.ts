@@ -193,23 +193,28 @@ export const landofileEventsGap = (outcome: LandofileEventsOutcome): DestroyStep
       }
     : undefined;
 
-/** The gap left by teardown steps whose services are down or do not exist. */
+/** The gap left by teardown steps whose services are down, do not exist, or can't be resolved. */
 export const unavailableTeardownStepsGap = (
   steps: ReadonlyArray<UnavailableTeardownStep>,
 ): DestroyStepGap | undefined => {
   if (steps.length === 0) return undefined;
-  const fixes = new Set(
-    steps.flatMap((step) => (step.cause === "unknown-service" ? [step.remediation] : [])),
-  );
+  const fixes = new Set(steps.flatMap((step) => (step.cause === "down" ? [] : [step.remediation])));
   const rerun = "rerun with --yes to remove the data without them.";
   return {
     summary: "Some Landofile event steps cannot run",
     reason: steps
       .map((step) => {
-        const label = `events.${step.event}[${step.index}] needs service ${step.service}`;
-        return step.cause === "unknown-service"
-          ? `${label}, but this app has no such service`
-          : `${label}, which is not running`;
+        const label = `events.${step.event}[${step.index}]`;
+        switch (step.cause) {
+          case "unresolved-service":
+            return `Lando can't tell which service ${label} runs in: ${step.reason.replace(/\.$/u, "")}`;
+          case "unknown-service":
+            return `${label} needs service ${step.service}, but this app has no such service`;
+          case "down":
+            return `${label} needs service ${step.service}, which is not running`;
+          default:
+            return step satisfies never;
+        }
       })
       .join("; "),
     remediation: [
