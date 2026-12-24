@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type McpDispatchDeps, dispatchTool } from "@lando/mcp/dispatch";
@@ -16,11 +16,17 @@ import { builtInEntryForSpec } from "../../src/cli/built-in-command-registry.ts"
 import {
   appConfigExplainSpec,
   appConfigMcpSpecs,
+  appConfigSetSpec,
   appConfigSpec,
 } from "../../src/cli/command-specs/app-config.ts";
 import { infoSpec } from "../../src/cli/command-specs/app-lifecycle.ts";
 import { metaConfigSpec } from "../../src/cli/command-specs/meta-basic.ts";
-import { metaGlobalConfigSpec, metaGlobalInfoSpec } from "../../src/cli/command-specs/meta-global.ts";
+import {
+  metaGlobalConfigSetSpec,
+  metaGlobalConfigSpec,
+  metaGlobalInfoSpec,
+} from "../../src/cli/command-specs/meta-global.ts";
+import { renderConfigWriteResult } from "../../src/cli/commands/config-write-render.ts";
 import { presentEventCommandResult } from "../../src/cli/event-command-presentation.ts";
 import { renderBuiltInHumanResult } from "../../src/cli/human-result-render.ts";
 import {
@@ -286,11 +292,27 @@ const reports = {
     }),
   },
 };
+const written = { subcommand: "set", affectedPaths: ["x-app"], key: "x-app", changed: true, dryRun: false };
+const writes = {
+  "app:config set": {
+    spec: appConfigSetSpec,
+    result: (value: unknown) => ({ ...written, filePath: "/app/.lando.yml", value }),
+  },
+  "meta:config set": {
+    spec: metaConfigSpec,
+    result: (value: unknown) => ({ ...written, configPath: "/conf/config.yml", format: "table", value }),
+  },
+  "meta:global:config set": {
+    spec: metaGlobalConfigSetSpec,
+    result: (value: unknown) => ({ ...written, filePath: "/global/.lando.yml", value }),
+  },
+};
+const writeNames = Object.keys(writes) as ReadonlyArray<keyof typeof writes>;
 const infoCommands = {
   "app:info --create-config": { spec: infoSpec, result: infoWithCommand },
   "meta:global:info": { spec: metaGlobalInfoSpec, result: infoWithCommand },
 };
-const commands = { ...views, ...selections, ...reports, ...infoCommands };
+const commands = { ...views, ...selections, ...reports, ...infoCommands, ...writes };
 const commandNames = Object.keys(commands) as ReadonlyArray<keyof typeof commands>;
 
 /** What one command prints for a document: a terminal panel, piped text, or `--format=yaml`. */
@@ -410,6 +432,90 @@ describe("piped config text", () => {
     );
     expect(text).toMatchObject({ plain: "app\tdocument\nservices\t(none)\nlayers\t/[redacted]/.lando.yml" });
   });
+});
+
+describe("config set", () => {
+  test.each(writeNames)("%s prints the text after a masked secret", (command) => {
+    const second = "export API_TOKEN=abc\nPASSWORD='second-value\nlast-value";
+    for (const output of ["panel", "piped"] as const) {
+      const print = (value: unknown) => show(command, value, makeRedactionService(), [], output);
+      expect(print(cmd)).toContain(
+        String.raw`"export API_TOKEN=[redacted]\nnpm run seed\necho done\n" (text)`,
+      );
+      expect(print(second)).toContain(String.raw`"export API_TOKEN=[redacted]\nPASSWORD=[redacted]" (text)`);
+    }
+  });
+
+  test("masks a number under a secret-named key", () => {
+    const value = { ...written, filePath: "/app/.lando.yml", key: "services.web.environment.API_TOKEN" };
+    for (const ctx of [terminal, piped]) {
+      const text = renderConfigWriteResult(
+        {
+          file: value.filePath,
+          subcommand: "set",
+          key: value.key,
+          value: 8675309,
+          editSavedLabel: "Landofile",
+        },
+        ctx,
+      );
+      expect(text).toContain("[redacted]");
+      expect(text).not.toContain("8675309");
+    }
+  });
+
+  test(
+    "writes the exact value while printing it masked",
+    async () => {
+      const root = await mkdtemp(join(tmpdir(), "lando-config-set-"));
+      try {
+        const landofile = join(root, ".lando.yml");
+        const configFile = join(root, "home/conf/config.yml");
+        const globalFile = join(root, "home/data/global/.lando.yml");
+        const app = "name: document\nservices:\n  web:\n    type: node:22\n";
+        await mkdir(join(root, "home/conf"), { recursive: true });
+        await writeFile(landofile, app);
+        const env = {
+          ...process.env,
+          LANDO_USER_CONF_ROOT: join(root, "home/conf"),
+          LANDO_USER_DATA_ROOT: join(root, "home/data"),
+          LANDO_USER_CACHE_ROOT: join(root, "home/cache"),
+        };
+        const set = async (command: string, key: string, value: string, ...flags: string[]) => {
+          const args = [...command.split(" "), key, value, ...flags];
+          const { exitCode, stdout, stderr } = await runSource({ root, env }, args);
+          expect({ exitCode, stderr }).toEqual({ exitCode: 0, stderr: "" });
+          return stdout;
+        };
+        const printed = String.raw`"export API_TOKEN=[redacted]\nnpm run seed\necho done\n" (text)`;
+        // When
+        const key = "services.web.environment.NOTE";
+        expect(await set("app:config:set", key, cmd)).toContain(printed);
+        expect(await set("meta:global:config:set", key, cmd)).toContain(printed);
+        expect(await set("meta:config set", "serviceDefaults.environment.NOTE", cmd)).toContain(printed);
+        const json = await set(
+          "app:config:set",
+          "services.web.environment.API_TOKEN",
+          "abc123",
+          "--format=json",
+        );
+        // Then
+        const authored = String.raw`"export API_TOKEN=abc123\nnpm run seed\necho done\n"`;
+        expect(json).not.toContain("abc123");
+        expect(await readFile(landofile, "utf8")).toBe(
+          `${app}    environment:\n      NOTE: ${authored}\n      API_TOKEN: abc123\n`,
+        );
+        expect(await readFile(globalFile, "utf8")).toContain(`      NOTE: ${authored}\n`);
+        expect(await readFile(configFile, "utf8")).toContain(authored);
+        expect(Bun.YAML.parse(await readFile(configFile, "utf8"))).toEqual({
+          serviceDefaults: { environment: { NOTE: cmd } },
+        });
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+    sourceCliTestTimeout(4),
+  );
 });
 
 describe("lando info --create-config", () => {

@@ -240,6 +240,7 @@ const makeAppConfigVerbSpec = (
 ): LandoCommandSpec<AppConfigResult> => ({
   ...builtInMeta(`app:config:${subcommand}`),
   resultSchema: AppConfigResultSchema,
+  redactionTokens: appConfigRedactionTokens,
   run: (input) => runAppConfig({ ...appConfigOptionsFromInput(input), subcommand }),
   render: (result, input, ctx) =>
     presentAppConfigResult(

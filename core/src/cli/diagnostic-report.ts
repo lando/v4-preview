@@ -2,6 +2,7 @@ import type { CommandLoadError } from "@lando/engine/cache/command-index";
 import { boundedDiagnosticSummary, projectToolingDiagnostic } from "@lando/sdk/command-result";
 import { ValidationIssuePath, formatValidationIssuePath } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
+import type { UiDocument } from "@lando/sdk/ui";
 import { Schema } from "effect";
 import { isToolingDiagnostic } from "./tooling-unavailable";
 import type { RenderContext, UiDocumentResult } from "./ui-render";
@@ -36,6 +37,8 @@ export interface ResultDocument {
   readonly _tag: "ResultDocument";
   /** Receives the masked result in its encoded form, and the redactor for text the result schema omits. */
   readonly serialize: (result: unknown, redact: RedactComponent) => string;
+  /** The terminal panel, built from the same masked result; `serialize` is then its plain fallback. */
+  readonly doc?: (result: unknown, redact: RedactComponent) => UiDocument;
 }
 
 /** The text `render` builds from the masked result, for a schema whose encoded and decoded forms are the same. */

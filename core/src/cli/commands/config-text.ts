@@ -38,10 +38,19 @@ export const renderConfigPresentation = (
   result: unknown,
   ctx: RenderContext | undefined,
 ): string => {
-  const serialize = (document: ResultDocument) =>
-    document.serialize(Schema.encodeUnknownSync(schema)(result), (text) => text);
+  const encoded = () => Schema.encodeUnknownSync(schema)(result);
+  const serialize = (document: ResultDocument) => document.serialize(encoded(), (text) => text);
   if (typeof presented === "string") return presented;
-  if (presented._tag === "ResultDocument") return serialize(presented);
+  if (presented._tag === "ResultDocument") {
+    const { doc } = presented;
+    return doc === undefined
+      ? serialize(presented)
+      : renderUiResult(
+          doc(encoded(), (text) => text),
+          ctx,
+          () => serialize(presented),
+        );
+  }
   const { plain } = presented;
   return renderUiResult(presented.doc, ctx, typeof plain === "object" ? () => serialize(plain) : plain);
 };
