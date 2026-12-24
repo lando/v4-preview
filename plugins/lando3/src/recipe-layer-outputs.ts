@@ -3,6 +3,7 @@ import { ConfigTranslateError } from "@lando/sdk/errors";
 import {
   isLandofileOverride,
   isLandofileReset,
+  isMergeDirective,
   isPlainRecord,
   landofileLayerRank,
   mergeLandofiles,
@@ -21,6 +22,7 @@ import type { LegacyOccurrence, MergedLegacyValue } from "./contract.ts";
 import { dedupeDiagnostics, toolingOrderOverride } from "./diagnostics.ts";
 import type { LegacyPrefixView } from "./effective-views.ts";
 import { type ConvertedLayer, followEstablishedVariants, settingsNow } from "./established-variants.ts";
+import { lando3LoginOf } from "./lando3-defaults.ts";
 import { fragmentDelta, planLayerDeltas } from "./layer-delta.ts";
 import { type PlannedLayer, replayDecodedDeltas } from "./layer-delta-replay.ts";
 import { equal, record, sorted } from "./layer-delta-values.ts";
@@ -32,7 +34,7 @@ import {
   planLiveRecipeLayers,
   ungatedSettings,
 } from "./live-recipe-layers.ts";
-import { type V4Wire, mapping } from "./lowering-contract.ts";
+import { type V4Wire, asList, isRecipeExpression, mapping } from "./lowering-contract.ts";
 import type { EstablishedLayer, LoweredRecipes } from "./recipe-lowering.ts";
 import { spanOf } from "./service-diagnostics.ts";
 import type { LoweredServicePrefix } from "./service-lowering.ts";
@@ -76,6 +78,60 @@ const layerSettings = (
     return { layer, recipe, authored: user };
   });
 };
+
+/** What a file takes away, as `reset()` at each path that `below` has a value at. */
+const removalsFrom = (below: unknown, settings: unknown): V4Wire =>
+  Object.fromEntries(
+    Object.entries(mapping(settings)).flatMap(([key, value]) => {
+      const held = mapping(below)[key];
+      if (held === undefined) return [];
+      if (isLandofileReset(value)) return [[key, value]];
+      if (!isPlainRecord(value) || !isPlainRecord(held)) return [];
+      const nested = removalsFrom(held, value);
+      return Object.keys(nested).length === 0 ? [] : [[key, nested]];
+    }),
+  );
+
+/** The recipe has nothing at a setting that only an earlier Lando 4 file holds, so its removal is lost there. */
+const withEarlierRemovals = (
+  planned: readonly PlannedLayer[],
+  settings: readonly LayerSettings[],
+  established: ReadonlyArray<EstablishedLayer>,
+): readonly PlannedLayer[] => {
+  if (established.length === 0) return planned;
+  const base = mergeLandofiles(established.map(({ fragment }) => fragment));
+  let before: V4Wire = {};
+  return planned.map((entry) => {
+    const { authored } = settings.find(({ layer }) => layer === entry.layer) ?? {};
+    const removals = removalsFrom(base, authored);
+    if (Object.keys(removals).length === 0) return entry;
+    const added = fragmentDelta(before, removals);
+    before = removals;
+    return {
+      ...entry,
+      desired: withRemovals(entry.desired, removals),
+      ...(entry.source === undefined ? {} : { source: withRemovals(entry.source, removals) }),
+      fragment: withRemovals(entry.fragment, added),
+    };
+  });
+};
+
+/** A setting the recipe gives back stays. */
+const withRemovals = (fragment: V4Wire, removals: V4Wire): V4Wire => ({
+  ...fragment,
+  ...Object.fromEntries(
+    Object.entries(removals).flatMap(([key, value]) => {
+      const held = fragment[key];
+      if (held === undefined) return [[key, value]];
+      return isPlainRecord(held) &&
+        isPlainRecord(value) &&
+        !isMergeDirective(held) &&
+        !isMergeDirective(value)
+        ? [[key, withRemovals(held, value)]]
+        : [];
+    }),
+  ),
+});
 
 const BUILD_HOOKS = ["build", "build_as_root", "build_internal", "build_as_root_internal"];
 const RUN_HOOKS = ["run", "run_as_root", "run_internal", "run_as_root_internal"];
@@ -208,10 +264,29 @@ const replacedReviews = (
   );
   const valueAt = (value: unknown, path: readonly string[]) =>
     path.reduce<unknown>((current, key) => mapping(current)[key], value);
+  const held = mergeLandofiles(established.map(({ fragment }) => fragment));
+  const { id, options: optionsBelow } = mapping(held.recipe);
+  const databaseBelow = mapping(mapping(held.services).database);
+  const login = lando3LoginOf(
+    isRecipeExpression(databaseBelow.type)
+      ? { ...databaseBelow, type: mapping(optionsBelow).database }
+      : databaseBelow,
+    id,
+  );
+  /** Whether the recipe or conversion gave the earlier file this value, not its author. */
+  const isGiven = (path: readonly string[]): boolean => {
+    const value = valueAt(held, path);
+    const [section, name, key, member = ""] = path;
+    if (isRecipeExpression(value)) return true;
+    if (section !== "services" || name !== "database") return false;
+    return key === "ports"
+      ? asList(value).every((port) => /^\d+$/u.test(String(port)))
+      : key === "creds" && value === login[member];
+  };
   return written.flatMap(({ layer, fragment }) =>
     reviewSettings(
       conflicts(settings(settingsNow([fragment], options)), below, []).filter(
-        (path) => !equal(valueAt(below, path), valueAt(recipe, path), path),
+        (path) => !equal(valueAt(below, path), valueAt(recipe, path), path) && !isGiven(path),
       ),
       fileAt(layer),
       (setting) => ({
@@ -306,7 +381,11 @@ export const recipeLayerOutputs: (
   });
   const settings = lowered.live ? layerSettings(own, lowered, authored) : [];
   const replayed = lowered.live
-    ? yield* replayDecodedDeltas(planLiveRecipeLayers(settings), "select-variants", established)
+    ? yield* replayDecodedDeltas(
+        withEarlierRemovals(planLiveRecipeLayers(settings), settings, established),
+        "select-variants",
+        established,
+      )
     : yield* replayDecodedDeltas(
         planEstablishedLayers(own, established, lowered, authored),
         "fold",

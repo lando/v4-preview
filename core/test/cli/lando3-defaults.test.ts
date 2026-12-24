@@ -1162,3 +1162,24 @@ test("an address that one service lists twice goes to the port listed last", asy
     expect(services.appserver).not.toHaveProperty("routes");
   }
 });
+
+test.each([
+  ["mongodb:7", "Lando 4 always gives MongoDB one"],
+  ["postgres:16", "Kept the login Lando 3 gave database"],
+])(
+  "%s over a converted recipe says how its login changes, and takes no converted value for the author's",
+  async (type, login) => {
+    const { notes } = await oneByOne("name: app\nrecipe: lamp\n", `config: {database: '${type}'}\n`);
+    expect(notes).toContainEqual(expect.stringContaining(login));
+    expect(notes.join("\n")).not.toContain("An earlier file already sets");
+  },
+);
+
+test("a recipe above a converted file leaves the service that file set up as it is", async () => {
+  const { services } = await oneByOne(
+    "name: app\nservices: {appserver: {type: 'php:8.3', overrides: {command: serve}}}\n",
+    "recipe: symfony\n",
+  );
+  expect(services.appserver).toMatchObject({ type: "php:8.3", command: ["serve"] });
+  expect(services.appserver).not.toHaveProperty("allowOverride");
+});
