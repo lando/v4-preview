@@ -87,6 +87,8 @@ type FakeOptions = {
   readonly buildKitError?: string;
   /** Fails a build whose frontend is newer than the engine can hand a context to. */
   readonly singleContextRead?: boolean;
+  /** Paths the base holds as files, mapped to the path BuildKit resolves and names when it refuses one. */
+  readonly files?: Readonly<Record<string, string>>;
 };
 
 /**
@@ -126,13 +128,16 @@ const fakeEngine = (fake: FakeOptions = {}) => {
       }
       const platform = url.searchParams.get("platform") ?? "linux/amd64";
       const frontend = JSON.parse(url.searchParams.get("buildargs") ?? "{}").BUILDKIT_SYNTAX;
+      const refused = Object.entries(fake.files ?? {}).find(([path]) => body.includes(`"${path}/"]`));
       const error =
         fake.singleContextRead === true && body.includes("# syntax") && frontend === undefined
           ? 'failed to load cache key: Get "http://build-context-abc123": context not found'
           : from === "scratch" || (names.has(from) && platform === imagePlatform)
-            ? body.includes("RUN ")
-              ? fake.buildKitError
-              : undefined
+            ? refused !== undefined
+              ? `mkdir ${refused[1]}: not a directory`
+              : body.includes("RUN ")
+                ? fake.buildKitError
+                : undefined
             : `${from}: pull access denied, repository does not exist`;
       const progress = (fake.progress ?? []).map((line) => `${line}\n`).join("");
       if (error !== undefined) return { status: 200, body: `${progress}${JSON.stringify({ error })}\n` };
@@ -212,6 +217,37 @@ test.each([
     [artifactName, "sha256:derived-image"],
   ]);
   expect(images).toEqual(new Set([baseId, "sha256:derived-image"]));
+});
+
+test.each([
+  // Docker 26 and older name the path inside their own layer directory.
+  ["a file", { "/run/app.sock": "/var/lib/docker/overlay2/abc/merged/run/app.sock" }, ["/data"]],
+  ["two files", { "/data": "/data", "/run/app.sock": "/run/app.sock" }, []],
+  ["a link to a file", { "/run/app.sock": "/srv/real.sock" }, []],
+])("a Docker derived build works when a VOLUME path is %s", async (_, files, created) => {
+  const { build, builds, names } = run("docker", service(), {
+    volumes: { "/data": {}, "/run/app.sock": {} },
+    files,
+  });
+
+  expect(await Effect.runPromise(build)).toEqual({ providerId, ref: artifactName });
+
+  const last = builds.at(-1)?.body ?? "";
+  expect([...last.matchAll(/COPY \["\.lando-volume\/","(.+)\/"\]/gu)].map((match) => match[1])).toEqual(
+    created,
+  );
+  expect(last).toContain("RUN mkdir -p /data/sub\n");
+  expect([...names.keys()]).toEqual([baseName, artifactName]);
+});
+
+test("a build that fails for another reason is not tried again", async () => {
+  const { build, builds } = run("docker", service(), {
+    buildKitError: 'process "/bin/sh -c mkdir /a/b: not a directory" did not complete successfully',
+  });
+
+  await Effect.runPromise(Effect.flip(build));
+
+  expect(builds).toHaveLength(1);
 });
 
 test("a libpod derived build over the same base sends no BuildKit fields", async () => {

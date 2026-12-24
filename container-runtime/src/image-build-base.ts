@@ -29,6 +29,22 @@ export const volumeDirectories = (
   entries: volumes.length === 0 ? [] : [EMPTY_DIRECTORY],
 });
 
+/**
+ * The volumes to try again with after BuildKit refused to create a directory, or undefined when it
+ * failed for another reason. A declared volume can be a file, such as a socket the service mounts over.
+ * BuildKit names the path it resolved, so a link to a file matches no volume and drops them all.
+ */
+export const volumesWithoutRefused = (
+  volumes: ReadonlyArray<string>,
+  message: string,
+): ReadonlyArray<string> | undefined => {
+  if (volumes.length === 0 || !/(?:mkdir|lstat) \/.*: not a directory$/u.test(message)) return undefined;
+  const refused = volumes
+    .filter((path) => message.endsWith(`${path}: not a directory`))
+    .toSorted((a, b) => b.length - a.length)[0];
+  return refused === undefined ? [] : volumes.filter((path) => path !== refused);
+};
+
 type EngineRequest = NonNullable<ContainerBuildHttpApi["request"]>;
 
 /**

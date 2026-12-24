@@ -7,7 +7,12 @@ import type { ArtifactBuildRequest, ProviderArtifactRef } from "@lando/sdk/servi
 import { Effect } from "effect";
 
 import { type BuildContextEntry, packBuildContext, tarStream, tarText } from "./build-context.ts";
-import { tagBuildBase, volumeDirectories, withBuildBaseName } from "./image-build-base.ts";
+import {
+  tagBuildBase,
+  volumeDirectories,
+  volumesWithoutRefused,
+  withBuildBaseName,
+} from "./image-build-base.ts";
 import { type PreparedBuildStep, copyInstructions, prepareDerivedBuild } from "./image-build-ca.ts";
 import { type ContainerBuildOptions, requestContainerBuild } from "./image-build-http.ts";
 import { withBuildSession } from "./image-build-session.ts";
@@ -226,35 +231,45 @@ export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(functio
     const inheritedUser = needsInheritedUser
       ? yield* validateDockerfileUser(config?.user || "root", "inherited image user", options.providerId)
       : "root";
-    const directories = volumeDirectories(onDocker ? (config?.volumes ?? []) : []);
-    const dockerfile = yield* dockerfileForDerivedBuild({
-      providerId: options.providerId,
-      baseRef,
-      steps,
-      inheritedUser,
-      finalUser: service.user ?? inheritedUser,
-      setup: directories.instructions,
+    const buildWith = Effect.fnUntraced(function* (volumes: ReadonlyArray<string>) {
+      const directories = volumeDirectories(volumes);
+      const dockerfile = yield* dockerfileForDerivedBuild({
+        providerId: options.providerId,
+        baseRef,
+        steps,
+        inheritedUser,
+        finalUser: service.user ?? inheritedUser,
+        setup: directories.instructions,
+      });
+      const entries: ReadonlyArray<BuildContextEntry> = [
+        { kind: "file", name: "Dockerfile", mode: 0o644, content: tarText(dockerfile) },
+        ...directories.entries,
+        ...derivedEntries,
+      ];
+      return (yield* requestContainerBuild({
+        request,
+        ...streamOptions,
+        options,
+        ...outputOptions,
+        path: buildPath(input, tag, true, buildKit),
+        tag,
+        ownInstructions: dockerfile
+          .split("\n")
+          .slice(1 + directories.instructions.length)
+          .filter((line) => /^(?:COPY|RUN) /u.test(line)),
+        stdin: tarStream(entries),
+        secretValues,
+        proxyUrls,
+      })).digest;
     });
-    const entries: ReadonlyArray<BuildContextEntry> = [
-      { kind: "file", name: "Dockerfile", mode: 0o644, content: tarText(dockerfile) },
-      ...directories.entries,
-      ...derivedEntries,
-    ];
-    return (yield* requestContainerBuild({
-      request,
-      ...streamOptions,
-      options,
-      ...outputOptions,
-      path: buildPath(input, tag, true, buildKit),
-      tag,
-      ownInstructions: dockerfile
-        .split("\n")
-        .slice(1 + directories.instructions.length)
-        .filter((line) => /^(?:COPY|RUN) /u.test(line)),
-      stdin: tarStream(entries),
-      secretValues,
-      proxyUrls,
-    })).digest;
+    const buildFrom = (volumes: ReadonlyArray<string>): ReturnType<typeof buildWith> =>
+      buildWith(volumes).pipe(
+        Effect.catchTag("ArtifactBuildError", (error) => {
+          const accepted = volumesWithoutRefused(volumes, error.message);
+          return accepted === undefined ? Effect.fail(error) : buildFrom(accepted);
+        }),
+      );
+    return yield* buildFrom(onDocker ? (config?.volumes ?? []) : []);
   });
   const withSession = <A, E, R>(use: (session: BuildKitQuery) => Effect.Effect<A, E, R>) =>
     options.api.stream === undefined

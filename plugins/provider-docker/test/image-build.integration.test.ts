@@ -267,6 +267,26 @@ describe("docker image builds", () => {
   );
 
   test.skipIf(dockerHost === undefined)(
+    "a base that declares a VOLUME on a file still builds",
+    async () => {
+      const { provider, images } = await live();
+      const ref = `lando-build-test-${run}-file-volume`;
+      const artifact = await authoredBase(
+        'FROM alpine:3.20\nRUN echo hi > /app.sock\nVOLUME ["/app.sock", "/data"]\n',
+      );
+      const plan = planFor(
+        `build-file-volume-${run}`,
+        volumeService(artifact, "cat /app.sock && touch /data/new"),
+      );
+
+      await Effect.runPromise(buildArtifact(provider, plan, ref));
+
+      expect(await labeledNames(images, ref)).toEqual([`${ref}:latest`]);
+    },
+    240_000,
+  );
+
+  test.skipIf(dockerHost === undefined)(
     "overlapping and interrupted builds of one Dockerfile leave only finished images",
     async () => {
       const { provider, images } = await live();
