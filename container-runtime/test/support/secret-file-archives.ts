@@ -36,9 +36,12 @@ export const tarFiles = (archive: Uint8Array): ReadonlyArray<TarFile> => {
   return files;
 };
 
+// The contract fakes name containers by name, `<name>-id`, or `<name>-g<n>-id` after a recreation.
 const archivePath = (path: string) => {
   const url = new URL(path, "http://fake-engine");
-  return /^\/containers\/[^/]+\/archive$/u.test(url.pathname) ? url.searchParams.get("path") : null;
+  const container = /^\/containers\/([^/]+?)(?:(?:-g\d+)?-id)?\/archive$/u.exec(url.pathname)?.[1];
+  const target = url.searchParams.get("path");
+  return container === undefined || target === null ? undefined : { container, target };
 };
 
 /** Gives a hand-written fake engine what secret files need: archives written at `/`, and start times. */
@@ -46,36 +49,49 @@ export const installSecretFileArchives = (api: EngineHttpApi): void => {
   const { request, stream } = api;
   if (request === undefined || stream === undefined)
     throw new TypeError("Secret file archives require request and stream.");
-  const written = new Map<string, Uint8Array>();
+  const written = new Map<string, Map<string, Uint8Array>>();
+  /** Containers created here, by name, and their latest start; zero before the first. */
   const starts = new Map<string, number>();
   let started = 0;
   Object.assign(api, {
     request: (input: EngineHttpRequest) => {
-      if (input.method === "PUT" && archivePath(input.path) === "/" && input.stdin !== undefined) {
+      const upload = input.method === "PUT" ? archivePath(input.path) : undefined;
+      if (upload?.target === "/" && input.stdin !== undefined) {
         const { stdin } = input;
         return Effect.promise(async () => {
-          for (const file of tarFiles(await new Response(stdin).bytes()))
-            written.set(file.path, file.archive);
+          const files = written.get(upload.container) ?? new Map<string, Uint8Array>();
+          for (const file of tarFiles(await new Response(stdin).bytes())) files.set(file.path, file.archive);
+          written.set(upload.container, files);
           return { status: 200, body: "" };
         });
       }
-      const [, container, action] = /^\/containers\/([^/?]+?)(?:-id)?\/(start|json)$/u.exec(input.path) ?? [];
+      if (input.method === "POST" && input.path.startsWith("/containers/create?")) {
+        const name = new URL(input.path, "http://fake-engine").searchParams.get("name") ?? "";
+        starts.set(name, 0);
+        written.delete(name);
+      }
+      const [, container, action] =
+        /^\/containers\/([^/?]+?)(?:(?:-g\d+)?-id)?\/(start|json)$/u.exec(input.path) ?? [];
       if (container !== undefined && action === "start") starts.set(container, ++started);
       return request(input).pipe(
         Effect.map((response) => {
-          if (written.size === 0 || response.status !== 200 || container === undefined || action !== "json")
-            return response;
+          const start = starts.get(container ?? "");
+          if (start === undefined || response.status !== 200 || action !== "json") return response;
           const body = JSON.parse(response.body);
           const State = {
             ...body.State,
-            StartedAt: new Date(Date.UTC(2026, 0, 1, 0, 0, starts.get(container) ?? 0)).toISOString(),
+            StartedAt:
+              start === 0
+                ? "0001-01-01T00:00:00Z"
+                : new Date(Date.UTC(2026, 0, 1, 0, 0, start)).toISOString(),
           };
           return { ...response, body: JSON.stringify({ ...body, State }) };
         }),
       );
     },
     stream: (input: EngineHttpRequest) => {
-      const archive = input.method === "GET" ? written.get(archivePath(input.path) ?? "") : undefined;
+      const read = input.method === "GET" ? archivePath(input.path) : undefined;
+      const archive = read === undefined ? undefined : written.get(read.container)?.get(read.target);
       return archive === undefined ? stream(input) : Stream.make(archive);
     },
   });

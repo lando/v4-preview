@@ -17,6 +17,7 @@ import type { EngineHttpApi } from "../src/engine-api.ts";
 import { prepareEphemeralServiceRun } from "../src/podman/bring-up.ts";
 import { redactorFor } from "../src/redact.ts";
 import { readSecretFiles } from "../src/runtime-provider.ts";
+import { encodeUstarHeader, endOfArchive, padToBlock } from "../src/tar.ts";
 import { ownedNetworkInspection } from "./network-inspection-fixture.ts";
 import { fixtureHelperOptions } from "./support/exec-supervision.ts";
 import { FakeEngine } from "./support/fake-engine.ts";
@@ -47,6 +48,8 @@ interface FixtureOptions {
   readonly service?: Partial<ServicePlan>;
   readonly secretFiles?: ReadonlyArray<SecretFilePlan>;
   readonly seeded?: "created" | "running" | "exited";
+  /** What the seeded container's secret file holds; unset when it has none. */
+  readonly held?: string;
   readonly createConflict?: boolean;
   readonly createResponse?: { readonly status: number; readonly body: string };
   readonly imageVolume?: string;
@@ -82,8 +85,14 @@ const fixture = (options: FixtureOptions = {}) => {
     const container = engine.containers.get(containerName);
     if (container === undefined) throw new TypeError("Missing seeded container");
     container.status = status;
+    if (options.held !== undefined) container.archives.set("//seeded", tarOf(TOKEN.target, options.held));
   };
   if (options.seeded !== undefined && options.createConflict !== true) seed(options.seeded);
+  const seedAs = (name: string) => {
+    engine.seedContainer(name, { Image: "fixture", Labels: commonContainerLabels(plan, service) });
+    const container = engine.containers.get(name);
+    if (container !== undefined) container.status = "running";
+  };
   /** What the container held at each start, by path. */
   const starts: Array<ReturnType<typeof tarFiles>> = [];
   engine.observers.set("container.start", () => {
@@ -129,9 +138,28 @@ const fixture = (options: FixtureOptions = {}) => {
           content: Redacted.make(new TextEncoder().encode(canary)),
         }));
       }));
+  const stream: NonNullable<EngineHttpApi["stream"]> = (input) =>
+    Stream.suspend(() => {
+      const url = new URL(input.path, "http://engine");
+      const container = engine.containers.get(url.pathname.split("/")[2] ?? "");
+      const held = [...(container?.archives.values() ?? [])]
+        .flatMap(tarFiles)
+        .findLast(({ path }) => path === url.searchParams.get("path"));
+      return held === undefined
+        ? Stream.fail(
+            new ProviderUnavailableError({
+              providerId: provider,
+              operation: "archive",
+              message: "No such file.",
+              remediation: "Retry.",
+              details: { status: 404 },
+            }),
+          )
+        : Stream.make(held.archive);
+    });
   const apply = (hook: Pick<ApplyOptions, "resolveSecretFiles"> = { resolveSecretFiles }) =>
     bringUp(plan, {
-      api: { request },
+      api: { request, stream },
       ctx,
       ...hook,
       ...(options.dialect === undefined ? {} : { dialect: options.dialect }),
@@ -149,7 +177,30 @@ const fixture = (options: FixtureOptions = {}) => {
           readonly HostConfig: Record<string, unknown>;
         }
       | undefined;
-  return { engine, plan, request, apply, starts, resolved, secretUploads, createBody, resolveSecretFiles };
+  return {
+    engine,
+    plan,
+    request,
+    stream,
+    seedAs,
+    apply,
+    starts,
+    resolved,
+    secretUploads,
+    createBody,
+    resolveSecretFiles,
+  };
+};
+
+/** One written file, as the engine keeps it. */
+const tarOf = (path: string, content: string): Uint8Array => {
+  const bytes = new TextEncoder().encode(content);
+  return Buffer.concat([
+    encodeUstarHeader({ name: path.slice(1), typeflag: "0", size: bytes.byteLength, mode: 0o444 }),
+    bytes,
+    new Uint8Array(padToBlock(bytes.byteLength)),
+    endOfArchive(),
+  ]);
 };
 
 const deliveredAt = (start: ReturnType<typeof tarFiles> | undefined, path: string) =>
@@ -180,7 +231,6 @@ describe("delivering secret files", () => {
 
   test.each([
     ["created but never started", { seeded: "created" }],
-    ["stopped", { seeded: "exited" }],
     ["adopted after a create conflict", { seeded: "created", createConflict: true }],
     ["parked", { service: { parked: true } }],
     ["read-only", { service: { extensions: { compose: { read_only: true } } } }],
@@ -195,8 +245,73 @@ describe("delivering secret files", () => {
     },
   );
 
+  test("a stopped container that holds the current value starts as it is", async () => {
+    const f = fixture({ seeded: "exited", held: canary });
+
+    const result = await Effect.runPromise(f.apply());
+
+    expect(f.starts).toHaveLength(1);
+    expect(f.secretUploads()).toEqual([]);
+    expect(f.createBody()).toBeUndefined();
+    expect(result.services).toEqual({ web: { action: "started" } });
+    expect(f.resolved).toEqual(["web"]);
+  });
+
+  test.each([
+    ["another value", "an earlier value"],
+    ["a longer file", `${canary}!`],
+    ["no such file", undefined],
+  ])("a stopped container that holds %s is replaced, and never written to", async (_label, held) => {
+    const f = fixture({ seeded: "exited", ...(held === undefined ? {} : { held }) });
+
+    const result = await Effect.runPromise(f.apply());
+
+    expect(result.services).toEqual({ web: { action: "replaced", reason: "secret-file" } });
+    expect(f.starts.map((start) => start.filter(({ path }) => path === TOKEN.target))).toMatchObject([
+      [{ text: canary }],
+    ]);
+    expect(f.secretUploads().map(({ path }) => path.split("/")[2])).toEqual(["fake-container-2"]);
+    const created = JSON.stringify(f.createBody());
+    expect(created).not.toContain(canary);
+    expect(created).not.toContain(new Bun.CryptoHasher("sha256").update(canary).digest("hex"));
+  });
+
+  test("a container that appears during the create and ran with another value never starts", async () => {
+    const f = fixture({ seeded: "exited", held: "another value", createConflict: true });
+
+    const error = await Effect.runPromise(Effect.flip(f.apply()));
+
+    expect(error).toMatchObject({ _tag: "ServiceStartError", operation: "bringUp.secretFiles" });
+    expect(f.secretUploads()).toEqual([]);
+    expect(f.starts).toEqual([]);
+  });
+
+  test("a missing source leaves a container under an earlier name running", async () => {
+    const missing = new SecretNotFoundError({
+      secret: "token",
+      message: "TOKEN is not set.",
+      remediation: "Set TOKEN.",
+    });
+    const f = fixture({ resolve: () => Effect.fail(missing) });
+    f.seedAs("earlier-name");
+
+    expect(await Effect.runPromise(Effect.flip(f.apply()))).toBe(missing);
+    expect(f.engine.requests.filter(({ method }) => method !== "GET")).toEqual([]);
+    expect(f.engine.containers.get("earlier-name")?.status).toBe("running");
+  });
+
+  test("a container under an earlier name goes before its service gets a new one", async () => {
+    const f = fixture();
+    f.seedAs("earlier-name");
+
+    await Effect.runPromise(f.apply());
+
+    expect(f.engine.containers.get("earlier-name")).toBeUndefined();
+    expect(f.starts.map((start) => deliveredAt(start, TOKEN.target)?.text)).toEqual([canary]);
+  });
+
   test("a running container is left alone and no source is read", async () => {
-    const f = fixture({ seeded: "running" });
+    const f = fixture({ seeded: "running", held: "an earlier value" });
 
     await Effect.runPromise(f.apply());
 
@@ -315,7 +430,7 @@ describe("delivering secret files", () => {
   test.each([400, 403, 500])(
     "an upload answered with HTTP %d fails the start and keeps the answer out of the error",
     async (status) => {
-      const f = fixture({ seeded: "exited" });
+      const f = fixture({ seeded: "created" });
       f.engine.fail("archive.put", json(status, { message: canary }));
 
       const cause = await Effect.runPromise(f.apply().pipe(Effect.sandbox, Effect.flip));
@@ -327,7 +442,7 @@ describe("delivering secret files", () => {
   );
 
   test("a transport failure keeps its cause out of the error", async () => {
-    const f = fixture({ seeded: "exited" });
+    const f = fixture({ seeded: "created" });
     f.engine.fail(
       "archive.put",
       new ProviderUnavailableError({

@@ -22,7 +22,10 @@ const FILE: SecretFilePlan = {
   source: { kind: "value", value: { _tag: "SecretRef", reference: "CONTRACT" } },
 };
 
-/** A provider that declares `secretFiles` delivers each start's own value and can read it back. */
+/**
+ * A provider that declares `secretFiles` gives a new container the current value and never changes it:
+ * a later start keeps a container that holds that value and replaces one that holds another.
+ */
 export const checkSecretFiles = Effect.fnUntraced(function* (provider: RuntimeProviderShape, plan: AppPlan) {
   const declared = (provider.capabilities.secretFiles ?? "none") !== "none";
   const read = provider.readSecretFiles;
@@ -44,7 +47,7 @@ export const checkSecretFiles = Effect.fnUntraced(function* (provider: RuntimePr
         containers === "stop" ? { containers } : { containers, volumes: false },
       )
       .pipe(providerContractStep(`bringDown ${containers} around secret files`));
-  const start = (value: string) => {
+  const start = (value: string, reconcile = false) => {
     const file: ResolvedSecretFile = {
       target: FILE.target,
       uid: FILE.uid,
@@ -53,7 +56,7 @@ export const checkSecretFiles = Effect.fnUntraced(function* (provider: RuntimePr
       content: Redacted.make(utf8(value)),
     };
     return Effect.scoped(
-      provider.apply(secretPlan, { reconcile: true, resolveSecretFiles: () => Effect.succeed([file]) }),
+      provider.apply(secretPlan, { reconcile, resolveSecretFiles: () => Effect.succeed([file]) }),
     ).pipe(providerContractStep("apply succeeds with a secret file"));
   };
   const expectContent = Effect.fnUntraced(function* (value: string, step: string) {
@@ -80,7 +83,7 @@ export const checkSecretFiles = Effect.fnUntraced(function* (provider: RuntimePr
     Result.isFailure(unresolved),
     "apply refuses a service whose secret files were not resolved",
   );
-  yield* start("contract-secret-one");
+  yield* start("contract-secret-one", true);
   yield* waitForProviderFixture(provider, {
     app: TEST_APP_ID,
     service: TEST_SERVICE_NAME,
@@ -88,8 +91,20 @@ export const checkSecretFiles = Effect.fnUntraced(function* (provider: RuntimePr
   });
   yield* expectContent("contract-secret-one", "a started service holds its secret file");
   yield* bringDown("stop");
-  yield* start("contract-secret-two");
-  yield* expectContent("contract-secret-two", "starting a stopped service delivers the current value");
+  const kept = yield* start("contract-secret-one");
+  yield* requireContract(
+    kept.services === undefined || kept.services[TEST_SERVICE_NAME]?.action === "started",
+    "starting a stopped service keeps a container that holds the current value",
+  );
+  yield* expectContent("contract-secret-one", "a container that starts again keeps its secret file");
+  yield* bringDown("stop");
+  const rotated = yield* start("contract-secret-two");
+  const change = rotated.services?.[TEST_SERVICE_NAME];
+  yield* requireContract(
+    rotated.services === undefined || (change?.action === "replaced" && change.reason === "secret-file"),
+    "starting a stopped service replaces a container that holds an earlier value",
+  );
+  yield* expectContent("contract-secret-two", "the replacement holds the current value");
   const unwritten = yield* read(
     { app: TEST_APP_ID },
     { [TEST_SERVICE_NAME]: [Schema.decodeUnknownSync(PortablePath)("/run/secrets/unplanned")] },

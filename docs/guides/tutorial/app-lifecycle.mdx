@@ -263,7 +263,7 @@ lando start
 
 `lando stop` stops the app's containers and keeps them. The next `lando start` starts each one again in place, so files written inside a container, its anonymous volumes, and its `build.app` results are still there, and those steps report as cached. `lando start` also applies Landofile changes such as command, environment, image, and mounts: it replaces only a container whose settings changed, prints the reason, and names any anonymous volume the new container no longer uses. Bare `restart` is the same `stop` then `start` in one step, with the same replacement notices. Reach for `rebuild` when you need a forced image pull, fresh containers, or a forced rerun of build steps. `start` does not take `-y`.
 
-A service that reads [secret files](../config/secret-stores.mdx#when-lando-writes-the-file) gets them written again on every start, so starting a stopped app needs each secret's store, host file, or host variable to be available.
+A service that reads [secret files](../config/secret-stores.mdx#when-lando-writes-the-file) gets a new container when one of their values changed, so starting a stopped app needs each secret's store, host file, or host variable to be available.
 
 Because a stopped container stays in place, a service with a Compose `restart: always` policy can start again on its own when the container runtime or your machine restarts. Use `restart: unless-stopped` to keep a stopped app stopped.
 

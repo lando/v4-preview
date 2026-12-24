@@ -286,8 +286,9 @@ export interface ApplyOptions {
   ) => Effect.Effect<Readonly<Record<string, string>>, ProviderError>;
   /**
    * Resolves `service.secretFiles`. The provider resolves every service it is about to start before
-   * it changes anything, then writes the files before each start. A failure to write one fails the
-   * start: a service never runs without a secret it asked for.
+   * it changes anything, and writes the files only into a container that never started. One that ran
+   * before starts again only if it holds the same content; otherwise the provider replaces it. A
+   * failure to write one fails the start: a service never runs without a secret it asked for.
    */
   readonly resolveSecretFiles?: (
     service: ServicePlan,

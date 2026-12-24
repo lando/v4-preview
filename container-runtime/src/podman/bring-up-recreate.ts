@@ -16,7 +16,14 @@ import type { ServiceLoweringError } from "../service-lowering-error.ts";
 // Private SSH sidecar protocol: the optional POSIX host socket bind endpoint.
 const SSH_SIDECAR_HOST_SOCKET_DIRECTORY = "/ssh-auth";
 
-export type BringUpRecreateReason = "publish-port" | "bind-source" | "network" | "park" | "unpark" | "config";
+export type BringUpRecreateReason =
+  | "publish-port"
+  | "bind-source"
+  | "network"
+  | "park"
+  | "unpark"
+  | "config"
+  | "secret-file";
 
 export interface BringUpInspectSnapshot {
   readonly publishFingerprint?: string | undefined;

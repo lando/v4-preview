@@ -2,7 +2,12 @@ import { secretFileRedaction } from "@lando/redaction/delivered-secrets";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { PortablePath, SECRET_FILE_MAX_BYTES, type SecretFilePlan, planAppIdentity } from "@lando/sdk/schema";
-import type { ProviderError, RuntimeProviderShape, SecretFileContent } from "@lando/sdk/services";
+import type {
+  ProviderError,
+  ResolvedSecretFile,
+  RuntimeProviderShape,
+  SecretFileContent,
+} from "@lando/sdk/services";
 import { Effect, Redacted, Schema, Stream } from "effect";
 import { LabeledContainers, engineReader, malformedRead } from "./app-environment.ts";
 import type { EngineHttpApi, ProviderErrorContext } from "./engine-api.ts";
@@ -30,6 +35,7 @@ const readFile = Effect.fnUntraced(function* (
   ctx: ProviderErrorContext,
   container: string,
   target: string,
+  limit = SECRET_FILE_MAX_BYTES,
 ): Effect.fn.Return<Redacted.Redacted<Uint8Array> | undefined, ProviderError> {
   const stream = api.stream;
   if (stream === undefined) return yield* missingApi(ctx, READ.operation);
@@ -47,7 +53,7 @@ const readFile = Effect.fnUntraced(function* (
       Effect.sync(() => {
         chunks.push(chunk);
         size += chunk.byteLength;
-        return size < SECRET_FILE_MAX_BYTES;
+        return size < limit;
       }),
     ),
     Effect.as(true),
@@ -63,7 +69,26 @@ const readFile = Effect.fnUntraced(function* (
     ),
     Effect.catch((error) => (typeof error === "string" ? Effect.succeed(false) : Effect.fail(error))),
   );
-  return complete ? Redacted.make(Buffer.concat(chunks).subarray(0, SECRET_FILE_MAX_BYTES)) : undefined;
+  return complete ? Redacted.make(Buffer.concat(chunks).subarray(0, limit)) : undefined;
+});
+
+/** Whether a container has exactly this content at every path. Nothing about the comparison is recorded. */
+export const holdsSecretFiles = Effect.fnUntraced(function* (
+  api: EngineHttpApi,
+  ctx: ProviderErrorContext,
+  container: string,
+  files: ReadonlyArray<ResolvedSecretFile>,
+): Effect.fn.Return<boolean, ProviderError> {
+  const same = yield* Effect.forEach(
+    files,
+    Effect.fnUntraced(function* ({ target, content }) {
+      // One byte more than a secret can have shows a file the app extended.
+      const held = yield* readFile(api, ctx, container, target, SECRET_FILE_MAX_BYTES + 1);
+      return held !== undefined && Buffer.from(Redacted.value(content)).equals(Redacted.value(held));
+    }),
+    { concurrency: PARALLEL_READS },
+  );
+  return same.every(Boolean);
 });
 
 interface ContainerFiles {
@@ -73,7 +98,7 @@ interface ContainerFiles {
   readonly files: Map<string, Redacted.Redacted<Uint8Array> | undefined>;
 }
 
-// A start can deliver new content into the same container, so one start's files are read once.
+// Lando never changes a container's files, but its app can, so each start's files are read once.
 const incarnations = new Map<string, ContainerFiles>();
 
 const readContainerTargets = Effect.fnUntraced(function* (
