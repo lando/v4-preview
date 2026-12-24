@@ -20,6 +20,7 @@ import {
   staleReceiptHandles,
 } from "./windows-nft-receipt.ts";
 import { validIpv4Address, windowsSharedDnatClaims } from "./windows-publish-claims.ts";
+import { WslUnresponsiveError } from "./windows-wsl-calls.ts";
 
 export const compatNetworkIds = (value: unknown): ReadonlyArray<string> => {
   if (!Array.isArray(value)) throw new Error("Podman network list is not an array.");
@@ -302,7 +303,13 @@ export const makeWindowsPublishedRecovery = (deps: WindowsPublishedRecoveryDeps)
       )
       .pipe(
         mapFailures((cause) =>
-          failure("matchingPublishPorts", "Unable to validate an owned Windows published-port pair.", cause),
+          cause instanceof WslUnresponsiveError
+            ? cause
+            : failure(
+                "matchingPublishPorts",
+                "Unable to validate an owned Windows published-port pair.",
+                cause,
+              ),
         ),
       );
 
@@ -375,11 +382,13 @@ export const makeWindowsPublishedRecovery = (deps: WindowsPublishedRecoveryDeps)
       )
       .pipe(
         mapFailures((cause) =>
-          failure(
-            "reconcilePublishedPorts",
-            "Unable to reconcile the Lando-owned Windows port mapping.",
-            cause,
-          ),
+          cause instanceof WslUnresponsiveError
+            ? cause
+            : failure(
+                "reconcilePublishedPorts",
+                "Unable to reconcile the Lando-owned Windows port mapping.",
+                cause,
+              ),
         ),
       );
 
@@ -396,11 +405,13 @@ export const makeWindowsPublishedRecovery = (deps: WindowsPublishedRecoveryDeps)
       )
       .pipe(
         mapFailures((cause) =>
-          failure(
-            "forgetPublishedPorts",
-            "Unable to remove the record of a removed container's Windows ports.",
-            cause,
-          ),
+          cause instanceof WslUnresponsiveError
+            ? cause
+            : failure(
+                "forgetPublishedPorts",
+                "Unable to remove the record of a removed container's Windows ports.",
+                cause,
+              ),
         ),
       );
 

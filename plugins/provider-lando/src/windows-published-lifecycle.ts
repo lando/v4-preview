@@ -13,7 +13,7 @@ import {
 } from "@lando/sdk/schema";
 import type { ProviderError, RuntimeProviderShape } from "@lando/sdk/services";
 import { isNewerVersionStoreError, storeErrorRemediation } from "@lando/state-store";
-import { Clock, Duration, Effect, Semaphore } from "effect";
+import { Effect } from "effect";
 import type { PodmanMachineRunner } from "./setup.ts";
 import { windowsMachineNetworkPlan } from "./windows-machine-network.ts";
 import {
@@ -53,34 +53,13 @@ export interface WindowsPublishedLifecycle {
   ) => Effect.Effect<void, ProviderUnavailableError>;
 }
 
-/** Shorter than recreating a machine takes, so a new machine is never read as the old one. */
-const MACHINE_CREATED_TTL_MS = Duration.toMillis("15 seconds");
-
-/**
- * One command maps many plans, and each needs the machine's creation time. Callers share one read at
- * a time and its value for a short while; a failed read is never kept.
- */
-const sharedCreatedAt = <E>(read: Effect.Effect<string, E>): Effect.Effect<string, E> => {
-  let known: { readonly createdAt: string; readonly readAt: number } | undefined;
-  return Semaphore.makeUnsafe(1).withPermits(1)(
-    Effect.gen(function* () {
-      const now = yield* Clock.currentTimeMillis;
-      if (known !== undefined && now - known.readAt < MACHINE_CREATED_TTL_MS) return known.createdAt;
-      const createdAt = yield* read;
-      known = { createdAt, readAt: now };
-      return createdAt;
-    }),
-  );
-};
-
 export const makeWindowsPublishedLifecycle = (
   deps: WindowsPublishedLifecycleDeps,
 ): WindowsPublishedLifecycle => {
   const { providerId, platform, shouldManageRuntime, ctx, podmanApi, machineRunner, appliedPlanState } = deps;
   const family = hostPlatformFamily(platform);
   const apiOptions = podmanApi === undefined ? {} : { api: podmanApi };
-  const machineCreated =
-    machineRunner?.createdAt === undefined ? undefined : sharedCreatedAt(machineRunner.createdAt);
+  const machineCreated = machineRunner?.createdAt;
 
   const withWindowsPublishedLifecycle = <A, E>(
     operation: string,

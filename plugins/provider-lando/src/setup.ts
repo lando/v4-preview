@@ -1,5 +1,5 @@
 import { existsSync, statSync } from "node:fs";
-import { chmod, lstat, mkdtemp, readFile, rename, rm } from "node:fs/promises";
+import { chmod, lstat, mkdtemp, readFile, rename, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PodmanApiClient } from "@lando/container-runtime/engine-api";
@@ -16,7 +16,6 @@ import {
 import { redactDetails, redactString, standaloneSecretsRedactor } from "@lando/container-runtime/redact";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderUnavailableError, StateStoreError, isErrnoCode } from "@lando/sdk/errors";
-import { runProbeDetailed } from "@lando/sdk/probe";
 import {
   type HostPlatform,
   type HostPlatformFamily,
@@ -32,7 +31,7 @@ import {
 } from "@lando/sdk/task-progress";
 import { storeErrorRemediation } from "@lando/state-store";
 import { writeFileAtomic } from "@lando/state-store/atomic";
-import { Cause, Duration, Effect, Exit, Predicate, Result, Schema, Semaphore } from "effect";
+import { Cause, Clock, Effect, Exit, Predicate, Result, Schema, Semaphore } from "effect";
 import { rejectIntelMacHost } from "./host-support.ts";
 import {
   buildManagedMachineInitArgs,
@@ -58,6 +57,7 @@ import { type ArtifactDownload, ProviderBundleChecksumError } from "./runtime-bu
 import { writeManagedRuntimeContainersConf } from "./runtime-config.ts";
 import { installRuntimeBundle } from "./runtime-extract.ts";
 import { prepareWindowsDockerCli } from "./windows-docker-cli.ts";
+import { WslUnresponsiveError, isDroppedWslCall, makeWslQueryRetry } from "./windows-wsl-calls.ts";
 
 export { providerStatePath } from "./setup-machine-ownership.ts";
 
@@ -408,6 +408,7 @@ const machineFailure = (
   redactor: ReturnType<typeof standaloneSecretsRedactor>,
 ): ProviderUnavailableError => {
   const family = hostPlatformFamily(platform);
+  if (family === "win32" && isDroppedWslCall(cause)) return new WslUnresponsiveError(operation, cause);
   const output =
     typeof cause === "object" && cause !== null
       ? ["stdout" in cause ? cause.stdout : undefined, "stderr" in cause ? cause.stderr : undefined]
@@ -467,6 +468,7 @@ interface MachineProcess {
   readonly stdout: ReadableStream<Uint8Array> | number | null | undefined;
   readonly stderr: ReadableStream<Uint8Array> | number | null | undefined;
   readonly exited: Promise<number>;
+  readonly kill?: () => void;
 }
 
 export type MachineSpawn = (argv: ReadonlyArray<string>) => MachineProcess;
@@ -505,8 +507,10 @@ const runMachineCommand = (
   redactor: ReturnType<typeof standaloneSecretsRedactor>,
 ) =>
   Effect.tryPromise({
-    try: async () => {
-      const result = await readProcess(spawn([command, ...args]));
+    try: async (signal) => {
+      const child = spawn([command, ...args]);
+      signal.addEventListener("abort", () => child.kill?.(), { once: true });
+      const result = await readProcess(child);
       if (result.exitCode !== 0) {
         throw result;
       }
@@ -514,40 +518,6 @@ const runMachineCommand = (
     },
     catch: (cause) => machineFailure(operation, cause, platform, redactor),
   });
-
-/** Lando's own `podman machine` commands never overlap within a process. */
-const machineCommandGate = Semaphore.makeUnsafe(1);
-
-/**
- * Under load `wsl.exe` can wait 30 seconds for the WSL service, give up, and exit with -1 before the
- * guest command runs. Podman reports that exit in its own error output. A direct call prints the
- * service's timeout code in UTF-16, which reads here as text with NUL characters in between.
- */
-const PODMAN_WSL_CALL_DROPPED = /wsl\.exe.*exit status 0xffffffff/isu;
-const WSL_SERVICE_TIMEOUT = "0x8007274c";
-const droppedByWsl = ({ cause }: ProviderUnavailableError): boolean => {
-  if (!Predicate.isObject(cause)) return false;
-  const { stderr, stdout } = cause;
-  return (
-    (typeof stderr === "string" && PODMAN_WSL_CALL_DROPPED.test(stderr)) ||
-    (typeof stdout === "string" && stdout.replaceAll("\0", "").includes(WSL_SERVICE_TIMEOUT))
-  );
-};
-
-/** Runs a read-only command again when WSL dropped the call. Every other outcome is final. */
-const retryDroppedWslCall = Effect.fnUntraced(function* (
-  query: Effect.Effect<string, ProviderUnavailableError>,
-): Effect.fn.Return<string, ProviderUnavailableError> {
-  const { last } = yield* runProbeDetailed(
-    {
-      id: "provider-lando-wsl-query",
-      policy: { maxAttempts: 3, delay: Duration.millis(250) },
-      classify: (result) => (Result.isFailure(result) && droppedByWsl(result.failure) ? "red" : "green"),
-    },
-    Effect.result(query),
-  );
-  return last === undefined ? yield* query : yield* Effect.fromResult(last.value);
-});
 
 // WSL launches the guest's systemd in a separate PID and mount namespace. A
 // direct `wsl.exe --exec systemctl` cannot reach its bus, and `podman machine
@@ -569,6 +539,14 @@ done
 [ -n "$systemd_pid" ] || { echo 'Guest systemd process not found' >&2; exit 1; }
 exec nsenter --target "$systemd_pid" --mount --pid -- systemctl enable --now podman.socket
 `;
+
+const modifiedAt = (path: string): Effect.Effect<number | undefined> =>
+  Effect.promise(() =>
+    stat(path).then(
+      ({ mtimeMs }) => mtimeMs,
+      () => undefined,
+    ),
+  );
 
 const podmanMachineJson = (stdout: string, operation: string) =>
   Effect.try({
@@ -606,14 +584,14 @@ export const makeSystemPodmanMachineRunner = (
   const run = (bin: string, args: ReadonlyArray<string>, operation: string) =>
     runMachineCommand(spawn, bin, args, operation, platform, redactor);
   /** A command that may change something: it runs once. */
-  const runMachine = (args: ReadonlyArray<string>, operation: string) =>
-    machineCommandGate.withPermits(1)(run(command, args, operation));
-  /** Read-only commands, which can run again when WSL drops the call. */
-  const queryMachine = (args: ReadonlyArray<string>, operation: string) =>
-    retryDroppedWslCall(runMachine(args, operation));
-  const queryGuest = (args: ReadonlyArray<string>, operation: string) =>
-    retryDroppedWslCall(run("wsl.exe", args, operation));
+  const runMachine = (args: ReadonlyArray<string>, operation: string) => run(command, args, operation);
   const family = hostPlatformFamily(platform);
+  const retryDroppedCall = makeWslQueryRetry();
+  /** Read-only commands, which can run again when WSL drops the call. */
+  const query = (bin: string, args: ReadonlyArray<string>, operation: string) =>
+    family === "win32" ? retryDroppedCall(operation, run(bin, args, operation)) : run(bin, args, operation);
+  const queryMachine = (args: ReadonlyArray<string>, operation: string) => query(command, args, operation);
+  const queryGuest = (args: ReadonlyArray<string>, operation: string) => query("wsl.exe", args, operation);
   const activateApiSocket = Effect.gen(function* () {
     const info = yield* queryMachine(["machine", "info", "--format", "json"], "activateApiSocket").pipe(
       Effect.flatMap((stdout) => podmanMachineJson(stdout, "activateApiSocket")),
@@ -639,16 +617,17 @@ export const makeSystemPodmanMachineRunner = (
       ],
       "activateApiSocket",
     ).pipe(
-      mapFailures(
-        (cause) =>
-          new ProviderUnavailableError({
-            providerId: PROVIDER_ID,
-            operation: "setup",
-            message: "Could not activate the Lando Podman machine API socket.",
-            remediation:
-              "Check that the Lando-owned WSL Podman machine can start its systemd podman.socket, then rerun `lando setup`.",
-            cause,
-          }),
+      mapFailures((cause) =>
+        cause instanceof WslUnresponsiveError
+          ? cause
+          : new ProviderUnavailableError({
+              providerId: PROVIDER_ID,
+              operation: "setup",
+              message: "Could not activate the Lando Podman machine API socket.",
+              remediation:
+                "Check that the Lando-owned WSL Podman machine can start its systemd podman.socket, then rerun `lando setup`.",
+              cause,
+            }),
       ),
     );
   });
@@ -702,15 +681,16 @@ export const makeSystemPodmanMachineRunner = (
       for (const port of claims.keys()) if (candidates.has(port)) occupied.add(port);
       return ports.filter((port) => occupied.has(port));
     }).pipe(
-      mapFailures(
-        (cause) =>
-          new ProviderUnavailableError({
-            providerId: PROVIDER_ID,
-            operation: "occupiedPublishPorts",
-            message: "Could not inspect published TCP ports in the Lando-owned Podman machine.",
-            remediation: "Check guest `ss` and `nft` commands, then retry.",
-            cause,
-          }),
+      mapFailures((cause) =>
+        cause instanceof WslUnresponsiveError
+          ? cause
+          : new ProviderUnavailableError({
+              providerId: PROVIDER_ID,
+              operation: "occupiedPublishPorts",
+              message: "Could not inspect published TCP ports in the Lando-owned Podman machine.",
+              remediation: "Check guest `ss` and `nft` commands, then retry.",
+              cause,
+            }),
       ),
     );
 
@@ -869,6 +849,44 @@ ConvertTo-Json -InputObject $rows -Compress`;
       "deletePublishedRule",
     );
   });
+  let known: { readonly created: string; readonly configFile: string; readonly mtimeMs: number } | undefined;
+  /**
+   * Many plans in one command need this, so it is read once. Podman rewrites the machine's config file
+   * when it creates the machine, so an untouched file proves the value still holds.
+   */
+  const createdAt = Semaphore.makeUnsafe(1).withPermits(1)(
+    Effect.gen(function* () {
+      if (known !== undefined && (yield* modifiedAt(known.configFile)) === known.mtimeMs)
+        return known.created;
+      known = undefined;
+      const startedAt = yield* Clock.currentTimeMillis;
+      const value = yield* queryMachine(["machine", "inspect", machineName], "createdAt").pipe(
+        Effect.flatMap((stdout) => podmanMachineJson(stdout, "createdAt")),
+      );
+      const machine: unknown = Array.isArray(value) ? value[0] : value;
+      const created = Predicate.isObject(machine) ? machine.Created : undefined;
+      if (typeof created !== "string" || created.length === 0)
+        return yield* Effect.fail(
+          machineFailure(
+            "createdAt",
+            new Error("Podman machine creation identity is missing."),
+            platform,
+            redactor,
+          ),
+        );
+      const configDir =
+        Predicate.isObject(machine) && Predicate.isObject(machine.ConfigDir)
+          ? machine.ConfigDir.Path
+          : undefined;
+      if (typeof configDir === "string") {
+        const configFile = join(configDir, `${machineName}.json`);
+        const mtimeMs = yield* modifiedAt(configFile);
+        // A file written since the read began may already describe another machine.
+        if (mtimeMs !== undefined && mtimeMs < startedAt) known = { created, configFile, mtimeMs };
+      }
+      return created;
+    }),
+  );
   return {
     verifyNativeInit: (family === "win32"
       ? queryGuest(
@@ -898,26 +916,7 @@ ConvertTo-Json -InputObject $rows -Compress`;
           hostPortOwners,
         }
       : {}),
-    createdAt: queryMachine(["machine", "inspect", machineName], "createdAt").pipe(
-      Effect.flatMap((stdout) => podmanMachineJson(stdout, "createdAt")),
-      Effect.flatMap((value) => {
-        const machine = Array.isArray(value) ? value[0] : value;
-        const created =
-          typeof machine === "object" && machine !== null && "Created" in machine
-            ? machine.Created
-            : undefined;
-        return typeof created === "string" && created.length > 0
-          ? Effect.succeed(created)
-          : Effect.fail(
-              machineFailure(
-                "createdAt",
-                new Error("Podman machine creation identity is missing."),
-                platform,
-                redactor,
-              ),
-            );
-      }),
-    ),
+    createdAt,
     inspect: queryMachine(["machine", "inspect", machineName], "inspect").pipe(
       Effect.flatMap((stdout) => {
         const state = parseManagedMachineState(stdout);
