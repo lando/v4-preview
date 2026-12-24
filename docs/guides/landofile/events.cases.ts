@@ -382,4 +382,78 @@ events:
         );
       }),
   },
+  {
+    id: "approval-shows-outside-mounts",
+    reason:
+      "app:trust, a refused start, and lint must all name the folder a linked mount or secret leads to.",
+    tags: ["events", "approval"],
+    layer: "scenario",
+    timeout: 60000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const cwd = join(context.testDir, "project");
+        const folder = join(context.testDir, "private");
+        const landofile = join(cwd, ".lando.yml");
+        yield* write(context, "private/token", "a token");
+        yield* write(
+          context,
+          "project/.lando.yml",
+          `name: trust-mounts
+services:
+  web:
+    type: compose
+    image: alpine
+    mounts: ["./data:/data"]
+    secrets: [token]
+secrets:
+  token:
+    file: ./token
+`,
+        );
+        yield* Effect.promise(() => symlink(folder, join(cwd, "data")));
+        yield* Effect.promise(() => symlink(join(folder, "token"), join(cwd, "token")));
+        const mount = `data leads to ${folder}`;
+        const secret = `token leads to ${join(folder, "token")}`;
+
+        const refused = yield* context.runCli("lando start --format=json", { cwd });
+        expect(refused.exitCode, refused.stdout).toBe(1);
+        expect(refused.stdout).toContain("HostApprovalRequiredError");
+        for (const detail of [mount, `${secret} for web`]) expect(refused.stdout).toContain(detail);
+
+        const lint = yield* context.runCli("lando app:config:lint --format=json", { cwd });
+        const { violations } = JSON.parse(lint.stdout).result;
+        for (const [reason, leads] of [
+          ["bind-mount", mount],
+          ["secret-file", secret],
+        ])
+          expect(violations).toContainEqual(
+            expect.objectContaining({
+              rule: "landofile.host-access",
+              reason,
+              message: expect.stringContaining(`${leads}, outside the project`),
+            }),
+          );
+
+        const trust = yield* context.runCli("lando app:trust --format=json", { cwd });
+        expect(JSON.parse(trust.stdout).result).toMatchObject({
+          action: "approved",
+          files: [landofile],
+          outsideFiles: [
+            {
+              setting: { file: landofile, path: ["services", "web", "mounts"] },
+              path: "data",
+              leadsTo: { kind: "path", target: folder },
+            },
+            {
+              setting: { file: landofile, path: ["secrets", "token", "file"] },
+              path: "token",
+              leadsTo: { kind: "path", target: join(folder, "token") },
+            },
+          ],
+        });
+        const text = yield* context.runCli("lando app:trust", { cwd });
+        expect(text.stdout).toContain(`services.web.mounts: ${mount}, outside the project`);
+        expect(text.stdout).toContain(`secrets.token.file: ${secret}, outside the project`);
+      }),
+  },
 ];

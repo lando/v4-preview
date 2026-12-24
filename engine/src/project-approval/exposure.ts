@@ -31,6 +31,7 @@ import {
   refused,
 } from "./exposure-facts.ts";
 import { managedGlobalRootPin } from "./global-defaults.ts";
+import { type ApprovedOutsidePath, describeOutsideFile } from "./outside-files.ts";
 import { rememberReviewedSecretFiles } from "./reviewed-secret-files.ts";
 import { PendingProjectApprovals, makeHostApprovalStore } from "./store.ts";
 
@@ -102,7 +103,7 @@ const approvePlan = Effect.fnUntraced(function* (
   const [first, ...remaining] = items;
   if (first === undefined) {
     rememberSecretFiles();
-    return [];
+    return { files: [], outsideFiles: [] };
   }
   yield* verifyRoot;
   const location = ({ kind, file, path, detail }: Exposure) => ({
@@ -161,7 +162,20 @@ const approvePlan = Effect.fnUntraced(function* (
     );
   }
   rememberSecretFiles();
-  return [...new Set(items.map((item) => item.file))];
+  return {
+    files: [...new Set(items.map((item) => item.file))],
+    outsideFiles: items.flatMap(({ file, path, outside }): ApprovedOutsidePath[] =>
+      outside === undefined
+        ? []
+        : [
+            {
+              setting: { file, path },
+              path: outside.path,
+              leadsTo: { kind: "path", target: outside.target },
+            },
+          ],
+    ),
+  };
 });
 
 export const projectExposureApprovalLayer = (explicitRoot?: string, decide?: DecideProjectApproval) =>
@@ -174,6 +188,7 @@ export const projectExposureApprovalLayer = (explicitRoot?: string, decide?: Dec
     ),
   );
 
+/** Approve what the project exposes. Returns the files that declare it, and the paths outside the project it reaches. */
 export const admitProjectExposures = Effect.fnUntraced(function* (landofile: LoadScopedLandofile) {
   const config = yield* Effect.serviceOption(ConfigService);
   const globalConfig = Option.isSome(config) ? yield* config.value.load : undefined;
@@ -317,10 +332,7 @@ export const lintProjectHostAccess = Effect.fnUntraced(function* (
         reason: mount.kind,
         path: mount.path,
         source: { file: mount.file, layer: "canonical", path: mount.path },
-        message:
-          mount.kind === "secret-file"
-            ? "A secret reads a host file outside the project root."
-            : "A project bind mount resolves outside the project root.",
+        message: `${mount.outside === undefined ? "" : `${describeOutsideFile(mount.outside.path, { kind: "path", target: mount.outside.target })}. `}Project host access requires approval before it takes effect.`,
       }),
     );
   }

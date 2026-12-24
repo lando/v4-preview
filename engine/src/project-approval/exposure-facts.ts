@@ -37,6 +37,13 @@ import { generatedGlobalService } from "./global-defaults.ts";
 import { verifiedScratchInfrastructure } from "./scratch-infrastructure.ts";
 import { coveredContentDigest } from "./store.ts";
 
+export interface OutsidePath {
+  /** The path the setting gives, from the project's root when it starts inside the project. */
+  readonly path: string;
+  /** Where that path leads, after every link. */
+  readonly target: string;
+}
+
 export interface Exposure {
   readonly kind: string;
   readonly file: string;
@@ -44,6 +51,8 @@ export interface Exposure {
   readonly scope: string;
   readonly content: unknown;
   readonly detail?: string;
+  /** The path outside the project that this setting reaches, for whoever approves it to see. */
+  readonly outside?: OutsidePath;
   readonly unresolved?: true;
   readonly verifyUnchanged?: Effect.Effect<void, HostApprovalRequiredError>;
 }
@@ -96,6 +105,13 @@ export const physicalBind = async (source: string): Promise<string> => {
   }
 };
 
+const outsidePath = (root: string, source: string, target: string): OutsidePath => ({
+  path: isPathWithin(root, source) ? relative(root, source) || "." : source,
+  target,
+});
+
+const reaches = ({ path, target }: OutsidePath) => (path === target ? target : `${path} leads to ${target}`);
+
 const bindExposure = Effect.fnUntraced(function* (
   root: string,
   file: string,
@@ -108,9 +124,11 @@ const bindExposure = Effect.fnUntraced(function* (
   const physical = Effect.tryPromise({ try: () => physicalBind(mount.source), catch: failure });
   const source = yield* physical;
   if (isPathWithin(root, source)) return undefined;
+  const outside = outsidePath(root, mount.source, source);
   return {
     ...item,
-    detail: source,
+    detail: reaches(outside),
+    outside,
     scope: `bind:${service}:${mount.target}`,
     content: [mount.target, source, mount.readOnly],
     verifyUnchanged: Effect.flatMap(physical, (current) =>
@@ -176,9 +194,11 @@ export const collectSecretFileExposures = Effect.fnUntraced(function* (
     if (roots.some((candidate) => isPathWithin(candidate, reviewed))) continue;
     const grants = authored.filter(([, grant]) => grant.source.kind === "file" && grant.name === name);
     const services = [...new Set(grants.map(([service]) => service))].join(", ");
+    const outside = outsidePath(root, source.path, reviewed);
     exposures.push({
       ...item,
-      detail: services === "" ? reviewed : `${reviewed} for ${services}`,
+      detail: services === "" ? reaches(outside) : `${reaches(outside)} for ${services}`,
+      outside,
       scope: `secret-file:${name}`,
       content: [
         reviewed,
