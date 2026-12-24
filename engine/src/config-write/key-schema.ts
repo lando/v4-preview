@@ -6,6 +6,7 @@ import {
   formatValidationIssuePath,
   getJsonSchema,
   parseConfigSelector,
+  configKeyAcceptsBoolean as schemaAcceptsBoolean,
 } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
 import { parseConfigPath } from "./selector.ts";
@@ -86,6 +87,22 @@ export const describeConfigKey = Effect.fn("Config.describeKey")(function* (
 export const configKeySummary = (name: ConfigSchemaName, path: ValidationIssuePath): string | undefined => {
   const parsed = descriptionFor(name, path);
   return Result.isSuccess(parsed) ? parsed.success.summary : undefined;
+};
+
+/**
+ * Whether the document schema at `path` explicitly accepts the boolean
+ * `value`. Recipe options are excluded: their declared type, or the kind of
+ * the value already authored, governs interpretation instead. The traversal
+ * itself lives in the SDK beside the other config-key schema helpers.
+ */
+export const configKeyAcceptsBoolean = (
+  name: ConfigSchemaName,
+  path: ValidationIssuePath,
+  value: boolean,
+): boolean => {
+  if (name === "LandofileShape" && path[0] === "recipe" && path[1] === "options") return false;
+  const authored = name === "LandofileShape" && (path.length === 0 || path[0] === "variants");
+  return schemaAcceptsBoolean(documentFor(authored ? "LandofileAuthoringShape" : name), path, value);
 };
 
 export const isAppOnlyConfigKey = (key: string): boolean => {

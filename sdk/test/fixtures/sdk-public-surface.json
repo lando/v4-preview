@@ -2348,6 +2348,7 @@
       "clonedServiceParent",
       "closestKeys",
       "compareDataSeries",
+      "configKeyAcceptsBoolean",
       "containerDestinationRefusalMessage",
       "decodeGuideFrontmatter",
       "decodeGuideFrontmatterEither",

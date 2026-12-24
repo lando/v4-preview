@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { ConfigKeyDescription, describeJsonSchemaPath, getJsonSchema } from "@lando/sdk/schema";
+import {
+  ConfigKeyDescription,
+  configKeyAcceptsBoolean,
+  describeJsonSchemaPath,
+  getJsonSchema,
+} from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 
 const describePath = (
@@ -228,5 +233,68 @@ describe("config key schema navigation", () => {
       type: "array",
       items: { anyOf: expect.any(Array) },
     });
+  });
+});
+
+describe("configKeyAcceptsBoolean", () => {
+  const accepts = (node: unknown, value: boolean, defs: Record<string, unknown> = {}) =>
+    configKeyAcceptsBoolean(
+      { properties: { key: node }, $defs: defs } as Parameters<typeof configKeyAcceptsBoolean>[0],
+      ["key"],
+      value,
+    );
+
+  test.each([
+    [{ type: "boolean" }, false, true],
+    [{ type: ["boolean", "string"] }, true, true],
+    [{ type: "string" }, false, false],
+    [{ const: false }, false, true],
+    [{ const: false }, true, false],
+    [{ type: "boolean", enum: [false] }, false, true],
+    [{ type: "boolean", enum: [false] }, true, false],
+    [{ anyOf: [{ type: "string" }, { type: "boolean" }] }, true, true],
+    [{ oneOf: [{ type: "string" }, { type: "boolean" }] }, true, true],
+    // A second branch that could also accept the boolean makes `oneOf` reject it.
+    [{ oneOf: [{ type: "boolean" }, {}] }, true, false],
+    [{ oneOf: [{ type: "boolean" }, { type: "boolean" }] }, true, false],
+    [{ allOf: [{ type: "boolean" }, { description: "annotated" }] }, false, true],
+    [{ allOf: [{ type: "boolean" }, { type: "string" }] }, false, false],
+    // Sibling constraints this traversal cannot prove boolean-safe are conservative.
+    [{ type: "boolean", not: { const: true } }, false, false],
+    [{ const: false, type: "string" }, false, false],
+    [{ enum: [false], not: { const: false } }, false, false],
+    [{ enum: [false], pattern: "^false$" }, false, false],
+    [{ anyOf: [{ type: "boolean", not: {} }, { type: "string" }] }, false, false],
+    [{ anyOf: [{ type: "boolean" }], not: { const: false } }, false, false],
+    // Unconstrained and nested shapes never count as explicit acceptance.
+    [{}, false, false],
+    [true, false, false],
+    [{ properties: { nested: { type: "boolean" } } }, false, false],
+    [{ type: "array", items: { type: "boolean" } }, false, false],
+  ] as const)("schema %j accepts %s: %s", (node, value, expected) => {
+    expect(accepts(node, value)).toBe(expected);
+  });
+
+  test("an if/then sibling is conservative", () => {
+    // biome-ignore lint/suspicious/noThenProperty: `then` is the JSON Schema keyword under test.
+    const node = { type: "boolean", if: { type: "boolean" }, then: { const: true } };
+    expect(accepts(node, false)).toBe(false);
+  });
+
+  test("follows local references with JSON Pointer decoding", () => {
+    const defs = { "a/b~c": { type: "boolean" }, "sp ace": { enum: [false] } };
+    expect(accepts({ $ref: "#/$defs/a~1b~0c" }, true, defs)).toBe(true);
+    expect(accepts({ $ref: "#/$defs/sp%20ace" }, false, defs)).toBe(true);
+    expect(accepts({ $ref: "#/$defs/sp%20ace" }, true, defs)).toBe(false);
+    // A restrictive sibling beside the reference, and an unresolvable
+    // reference, are both conservative.
+    expect(accepts({ $ref: "#/$defs/a~1b~0c", not: { const: true } }, false, defs)).toBe(false);
+    expect(accepts({ $ref: "#/$defs/missing" }, false, defs)).toBe(false);
+    expect(accepts({ allOf: [{ type: "boolean" }, { $ref: "#/$defs/missing" }] }, false, defs)).toBe(false);
+  });
+
+  test("a recursive union branch does not hang or count", () => {
+    const defs = { loop: { anyOf: [{ $ref: "#/$defs/loop" }, { type: "string" }] } };
+    expect(accepts({ $ref: "#/$defs/loop" }, false, defs)).toBe(false);
   });
 });

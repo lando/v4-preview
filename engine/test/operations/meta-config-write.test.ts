@@ -87,6 +87,23 @@ describe("meta config set (S4)", () => {
     expect((await run(config({ subcommand: "validate", configPath: configPath() }))).valid).toBe(true);
   });
 
+  test("writes false as a boolean where the schema accepts one, text where it does not", async () => {
+    await seed("renderer: json\n");
+    const boolean = await run(
+      config({ subcommand: "set", key: "telemetry.enabled", value: "false", configPath: configPath() }),
+    );
+    expect(boolean.value).toBe(false);
+    const text = await run(
+      config({
+        subcommand: "set",
+        key: "serviceDefaults.environment.FLAG",
+        value: "false",
+        configPath: configPath(),
+      }),
+    );
+    expect(text.value).toBe("false");
+  });
+
   test("writes a scalar to config.yml", async () => {
     const result = await run(
       config({ subcommand: "set", key: "renderer", value: "json", configPath: configPath() }),

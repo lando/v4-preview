@@ -4,7 +4,7 @@ import { LANDOFILE_YAML_POLICY, type YamlReadPolicy } from "@lando/sdk/yaml";
 import { Result } from "effect";
 import { changedLocations, projectDefinitionEdit } from "./definition-edit";
 import { getAtPath, setAtPath, unsetAtPath } from "./dot-path";
-import type { ConfigSchemaName } from "./key-schema.ts";
+import { type ConfigSchemaName, configKeyAcceptsBoolean } from "./key-schema.ts";
 import { type Resolved, selectedEntryRefusal } from "./selected-entry";
 import { parseTypedValue, projectYamlPermissionModes } from "./value-parse";
 import { type ValueType, parseConfigValue, writeValidationErrorFromIssues } from "./write-core";
@@ -72,13 +72,17 @@ export const setCandidates = (
     readonly checkedValue?: unknown;
     readonly type?: ValueType | undefined;
     readonly schema?: ConfigSchemaName | undefined;
+    /** The raw text came from a file or stdin; parse failures must not echo it. */
+    readonly redactValue?: boolean | undefined;
   },
   selected: Resolved,
 ): Result.Result<readonly (WriteIntent & { readonly value: unknown })[], LandofileWriteValidationError> => {
   const inferred = input.type === undefined ? recipeOptionKind(input) : undefined;
   const value =
     input.checkedValue === undefined
-      ? parseConfigValue(input.raw, input.type ?? inferred ?? "string", input.file)
+      ? parseConfigValue(input.raw, input.type ?? inferred ?? "string", input.file, {
+          redactValue: input.redactValue === true,
+        })
       : Result.succeed(input.checkedValue);
   if (Result.isFailure(value) && inferred !== undefined) {
     const message = `${input.key} is a ${inferred}.`;
@@ -104,10 +108,30 @@ export const setCandidates = (
           },
         })
       : value;
-  const values = [
-    input.type === "yaml" || input.type === "number" ? modeValue(value.success) : value.success,
-  ];
-  if (input.checkedValue === undefined && input.type === undefined && inferred === undefined) {
+  // Inference is text-first, except that an exact `true`/`false` for a key
+  // whose schema explicitly accepts that boolean is tried as a boolean first:
+  // on a boolean-or-text key (composer, dbClient, xdebug, ini, and Landofile
+  // environment map values; the global config's serviceDefaults.environment
+  // map is text-only and stays text) the text spelling is either rejected by
+  // lint or means something else, while the boolean is what the author typed. Text stays as
+  // the fallback candidate, numbers and null never reorder (a version string
+  // must stay text), and an unresolvable schema keeps text-first.
+  const booleanFirst =
+    input.checkedValue === undefined &&
+    input.type === undefined &&
+    inferred === undefined &&
+    (input.raw === "true" || input.raw === "false") &&
+    input.schema !== undefined &&
+    configKeyAcceptsBoolean(input.schema, input.path, input.raw === "true");
+  const values = booleanFirst
+    ? [input.raw === "true", value.success]
+    : [input.type === "yaml" || input.type === "number" ? modeValue(value.success) : value.success];
+  if (
+    !booleanFirst &&
+    input.checkedValue === undefined &&
+    input.type === undefined &&
+    inferred === undefined
+  ) {
     const parsed = parseTypedValue(input.raw, "yaml");
     if (Result.isSuccess(parsed) && typeof parsed.success !== "string")
       values.push(modeValue(parsed.success));

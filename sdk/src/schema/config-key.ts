@@ -12,6 +12,8 @@ import { schemaSummary } from "./config-key-summary.ts";
 import { type ValidationIssuePath, formatValidationIssuePath } from "./validation-issue.ts";
 import { suggestionForUnknownKey } from "./validation-key-suggestion.ts";
 
+export { configKeyAcceptsBoolean } from "./config-key-boolean.ts";
+
 // ============================================================================
 // Schema-derived config key documentation
 // ============================================================================

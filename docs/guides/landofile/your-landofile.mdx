@@ -512,6 +512,17 @@ The first line says what the key takes, for example `` `services.web.port` takes
 
 Under `recipe.options`, `set` takes the type from the option when the recipe ships with Lando. For any other recipe, it keeps the type of the value already in `.lando.yml`: `lando app:config set recipe.options.testing true` changes `false` to `true`, but it changes `"false"` to `"true"`. There, use `--type boolean` to turn text into a boolean or to create a new switch.
 
+Elsewhere, `set` reads the key's schema before it guesses. On a key that accepts a boolean, such as `services.appserver.xdebug` or an `ini:` value, `true` and `false` are stored as booleans, not quoted text. A key that accepts only one boolean spelling stores only that one as a boolean: `services.appserver.composer false` stores the boolean, while `true` there stays text, like a version. On a text key they stay text, and a number-shaped value such as a version stays text on a key that also accepts text. Pass `--type string` to store the quoted spelling on a boolean key, or another `--type` to pick a different reading.
+
+For a value that is long, multiline, or awkward to quote, read it from a file instead of the argument. `--value-file <path>` reads that file, and `--value-file -` reads stdin:
+
+```sh
+printf 'name: nightly\nevery: 0 2 * * *\nrun: echo nightly\n' | lando app:config:set 'services.web.schedule[0]' --type yaml --value-file -
+lando app:config:set 'services.web.schedule[0]' --type yaml --value-file schedule.yml
+```
+
+The content goes through the same `--type` reading and the same refusals as an argument. One trailing newline is dropped, so a file written by `echo` or a heredoc means the same as the argument without it. End the file with a blank line when the value itself must end in a newline. Relative paths resolve against the directory you run the command from, and a path naming stdin itself, such as `/dev/stdin`, reads stdin just like `-`. Pass either the argument or `--value-file`, not both. The same flag works on `lando config set` and `lando global:config set`.
+
 ### Check and edit remotes
 
 Run `lando app:remote:list --format=json` to see your effective remotes with credentials masked. The list reflects your includes, matching variants, local layers, and expression values. All remote commands that use these settings see the same remotes. Pull and push also use the effective `sync` settings.
@@ -694,7 +705,7 @@ lando app:config set services.web.readiness "{kind: http, url: http://localhost:
 lando app:config get services.web.readiness --format=json
 ```
 
-`--type yaml` parses one YAML 1.2 document. Without `--type`, Lando tries text first except for [existing recipe options](#set-unset-and-edit-from-the-cli). The first command without `--type` would store the string `[:node-install-run, dev]`, not a list. [Write a structured value in any shell](../config/global-config.mdx#write-a-structured-value-in-any-shell) covers the quoting rules and the values Lando refuses.
+`--type yaml` parses one YAML 1.2 document. Without `--type`, Lando tries text first, except for `true` and `false` on a key that accepts a boolean and for [existing recipe options](#set-unset-and-edit-from-the-cli). The first command without `--type` would store the string `[:node-install-run, dev]`, not a list. [Write a structured value in any shell](../config/global-config.mdx#write-a-structured-value-in-any-shell) covers the quoting rules and the values Lando refuses.
 
 When `set` reads an argument as YAML, Compose permission modes follow the same octal rule as the Landofile, even inside a grant or a list. For example, `mode: 0644` sets the same permissions as decimal `420`.
 
