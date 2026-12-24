@@ -45,10 +45,21 @@ interface FakeContainer {
   /** The engine can't open it, as when a host file it mounts is gone. */
   readonly opens?: false;
   readonly inspects?: false;
+  readonly image?: string;
 }
 
 /** An app id of its own per harness: what a container was created with is remembered per process. */
-const harness = (containers: ReadonlyArray<FakeContainer>, { lists = true } = {}) => {
+const harness = (
+  containers: ReadonlyArray<FakeContainer>,
+  {
+    lists = true,
+    images = {},
+  }: {
+    readonly lists?: boolean;
+    /** Each image's own environment; `undefined` for one whose inspection fails. */
+    readonly images?: Readonly<Record<string, ReadonlyArray<string> | undefined>>;
+  } = {},
+) => {
   const id = AppId.make(`masked-${crypto.randomUUID().slice(0, 8)}`);
   const requests: string[] = [];
   const entries = containers.map((container) => ({
@@ -85,6 +96,12 @@ const harness = (containers: ReadonlyArray<FakeContainer>, { lists = true } = {}
             })),
           );
         }
+        const image = /^\/images\/([^/]+)\/json$/u.exec(path)?.[1];
+        if (image !== undefined) {
+          requests.push(`image ${image}`);
+          if (!(image in images)) return json(404, {});
+          return images[image] === undefined ? json(500, {}) : json(200, { Config: { Env: images[image] } });
+        }
         const entry = find(path);
         if (method === "HEAD") return json(entry?.opens === false ? 404 : 200, {});
         requests.push(`inspect ${entry?.id.replace(`-${id}`, "") ?? path}`);
@@ -92,6 +109,7 @@ const harness = (containers: ReadonlyArray<FakeContainer>, { lists = true } = {}
         return entry === undefined
           ? json(404, {})
           : json(200, {
+              ...(entry.image === undefined ? {} : { Image: `sha256:${entry.image}` }),
               Config: { Env: entry.env ?? [], Labels: entry.labels },
               State: { StartedAt: "2026-01-01T00:00:00Z" },
             });
@@ -752,5 +770,90 @@ describe("a one-off container on a first start, when no container exists to read
     for (const text of printed)
       expect(await h.shown("ephemeralStep", `got: ${text}`, { plan, store })).toBe("got: [redacted]");
     expect(new Set(h.requests)).toEqual(new Set(["list"]));
+  });
+});
+
+describe("a value the image itself ships", () => {
+  const PHP = ["GPG_KEYS=E60913E4DF209907D8E30D96659A97C9CF2A795A", "PHP_VERSION=8.4.1"];
+  const MINIO = ["MINIO_ACCESS_KEY_FILE=access_key", "MINIO_SECRET_KEY_FILE=secret_key"];
+  const printed = (env: ReadonlyArray<string>) => env.map((entry) => entry.split("=")[1]).join(" ");
+
+  test.each(containerReads)("%s shows it", async (member) => {
+    const h = harness(
+      [
+        { id: "own", service: "web", image: "php", env: PHP },
+        {
+          id: "store",
+          service: "store",
+          image: "minio",
+          env: [...MINIO, "SALUTE=x"],
+          secretVariables: ["SALUTE"],
+        },
+      ],
+      { images: { php: PHP, minio: MINIO } },
+    );
+    const plan = h.plan({ web: {}, store: {} });
+
+    expect(await h.shown(member, printed([...PHP, ...MINIO]), { plan })).toBe(printed([...PHP, ...MINIO]));
+    expect(h.requests.filter((request) => request.startsWith("image ")).sort()).toEqual([
+      "image minio",
+      "image php",
+    ]);
+  });
+
+  test("a value the container was given over the image's is masked", async () => {
+    const h = harness(
+      [{ id: "own", service: "web", image: "php", env: ["GPG_KEYS=walnut-harp-literal-2203"] }],
+      {
+        images: { php: PHP },
+      },
+    );
+
+    expect(await h.shown("logs", "walnut-harp-literal-2203", { plan: h.plan({ web: {} }) })).toBe(
+      "[redacted]",
+    );
+  });
+
+  test("a value a secret supplied is masked although it equals the image's", async () => {
+    const env = ["API_TOKEN=walnut-harp-2203", "DEPLOY_KEY=otter-lamp-55210"];
+    const h = harness([{ id: "own", service: "web", image: "app", env, secretVariables: ["API_TOKEN"] }], {
+      images: { app: env },
+    });
+    const plan = h.plan({ web: { environment: { DEPLOY_KEY: storeReference("KEY") } } });
+
+    expect(await h.shown("logs", printed(env), { plan })).toBe("[redacted] [redacted]");
+  });
+
+  test.each([
+    ["is gone", {}],
+    ["can't be inspected", { php: undefined }],
+  ])("everything is masked, and shown, when the image %s", async (_label, images) => {
+    const h = harness([{ id: "own", service: "web", image: "php", env: PHP }], { images });
+
+    expect(await h.shown("logs", printed(PHP), { plan: h.plan({ web: {} }) })).toBe("[redacted] 8.4.1");
+  });
+
+  test("an image is inspected once, and only for a literal under a secret name that no plan explains", async () => {
+    const services = ["s1", "s2", "s3"];
+    const run = async (env: ReadonlyArray<string>, service: Partial<ServicePlan> = {}) => {
+      const h = harness(
+        ["web", ...services].map((name) => ({
+          id: name,
+          service: name,
+          image: "shared",
+          env,
+          secretVariables: ["X"],
+        })),
+        { images: { shared: PHP } },
+      );
+      const plan = h.plan(Object.fromEntries(["web", ...services].map((name) => [name, service])));
+      await h.shown("logs", "x", { plan });
+      await h.shown("logs", "x", { plan });
+      return h.requests.filter((request) => request.startsWith("image "));
+    };
+
+    expect(await run(PHP)).toEqual(["image shared"]);
+    expect(await run(["X=walnut-harp-2203", "PHP_VERSION=8.4.1"])).toEqual([]);
+    expect(await run(["API_TOKEN=literal-0042"], { environment: { API_TOKEN: "literal-0042" } })).toEqual([]);
   });
 });

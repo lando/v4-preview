@@ -117,6 +117,7 @@ const run = async (
                   service: web.name,
                   environment: {},
                   secretVariables: [],
+                  imageDefaults: [],
                   files: [{ target, content: Redacted.make(new TextEncoder().encode(options.held)) }],
                 },
               ],

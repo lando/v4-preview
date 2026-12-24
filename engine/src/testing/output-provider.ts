@@ -29,6 +29,7 @@ export const containerHolding = (values: ReadonlyArray<string>): ReadonlyArray<C
       service: "web",
       environment,
       secretVariables: Object.keys(environment),
+      imageDefaults: [],
       files: [],
     },
   ];

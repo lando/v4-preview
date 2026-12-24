@@ -1,6 +1,13 @@
+import { maskedByName } from "@lando/redaction/container-values";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
-import { LANDO_DATA_ROOT_LABEL, PortablePath, planAppIdentity } from "@lando/sdk/schema";
+import {
+  type AppPlanBase,
+  LANDO_DATA_ROOT_LABEL,
+  PortablePath,
+  ServiceName,
+  planAppIdentity,
+} from "@lando/sdk/schema";
 import type {
   AppSelector,
   ContainerSecrets,
@@ -12,6 +19,7 @@ import { CONTAINER_SECRETS_READ, readSecretFile } from "./app-secret-files.ts";
 import { serviceContainerName } from "./container-name.ts";
 import type { EngineHttpApi, EngineHttpRequest, ProviderErrorContext } from "./engine-api.ts";
 import { missingApi } from "./engine-errors.ts";
+import { inspectImageConfig } from "./image-config.ts";
 import {
   APP_LABEL,
   APP_ROOT_LABEL,
@@ -37,6 +45,7 @@ const Inspected = Schema.Struct({
     Env: Schema.NullOr(Schema.Array(Schema.String)),
     Labels: Schema.optionalKey(Labels),
   }),
+  Image: Schema.optionalKey(Schema.String),
   State: Schema.optionalKey(Schema.Struct({ StartedAt: Schema.optionalKey(Schema.String) })),
 });
 const VariableNames = Schema.fromJsonString(Schema.Array(Schema.String));
@@ -52,7 +61,7 @@ const malformed = (ctx: ProviderErrorContext) =>
 
 /** Parsed body of one engine read, or `undefined` when the engine has no such object. */
 const engineGet = Effect.fnUntraced(function* (
-  api: EngineHttpApi | undefined,
+  api: EngineHttpApi,
   ctx: ProviderErrorContext,
   path: EngineHttpRequest["path"],
 ): Effect.fn.Return<unknown, ProviderError> {
@@ -63,7 +72,7 @@ const engineGet = Effect.fnUntraced(function* (
       message,
       remediation: ctx.remediation,
     });
-  if (api?.request === undefined) return yield* missingApi(ctx, CONTAINER_SECRETS_READ);
+  if (api.request === undefined) return yield* missingApi(ctx, CONTAINER_SECRETS_READ);
   const response = yield* api
     .request({ method: "GET", path })
     .pipe(mapFailures(() => unavailable("Could not read the app's containers from the container engine.")));
@@ -80,20 +89,22 @@ const engineGet = Effect.fnUntraced(function* (
 
 type FileContents = Map<string, Redacted.Redacted<Uint8Array> | undefined>;
 
-interface CreatedContainer extends Omit<ContainerSecrets, "files" | "containerId"> {
+interface CreatedContainer extends Pick<ContainerSecrets, "service" | "environment" | "secretVariables"> {
+  /** The id of the image it was created from. */
+  readonly image: string | undefined;
   readonly targets: ReadonlyArray<PortablePath>;
   readonly startedAt: string;
 }
 
 const inspectContainer = Effect.fnUntraced(function* (
-  api: EngineHttpApi | undefined,
+  api: EngineHttpApi,
   ctx: ProviderErrorContext,
   container: string,
 ): Effect.fn.Return<CreatedContainer | undefined, ProviderError> {
   const body = yield* engineGet(api, ctx, `/containers/${encodeURIComponent(container)}/json`);
   if (body === undefined) return undefined;
   return yield* Effect.gen(function* () {
-    const { Config, State } = yield* Schema.decodeUnknownEffect(Inspected)(body);
+    const { Config, Image, State } = yield* Schema.decodeUnknownEffect(Inspected)(body);
     const environment: Record<string, Redacted.Redacted<string>> = {};
     for (const entry of Config.Env ?? []) {
       const split = entry.indexOf("=");
@@ -103,6 +114,7 @@ const inspectContainer = Effect.fnUntraced(function* (
     return {
       service: Config.Labels?.[SERVICE_LABEL] ?? container,
       environment,
+      image: Image,
       secretVariables: yield* Schema.decodeEffect(VariableNames)(Config.Labels?.[REDACTED_ENV_LABEL] ?? "[]"),
       targets: yield* Schema.decodeEffect(FileTargets)(Config.Labels?.[SECRET_FILES_LABEL] ?? "[]"),
       startedAt: State?.StartedAt ?? "",
@@ -135,6 +147,82 @@ const readFiles = Effect.fnUntraced(function* (
   return files.flat();
 });
 
+interface KnownContainer {
+  readonly app: string;
+  readonly created: CreatedContainer;
+  readonly files: FileContents;
+}
+
+/**
+ * What one engine told this process. An engine never changes what a container was created with, nor what
+ * an image id stands for. An app can change its files, so those are read once per start. Each listing
+ * drops the containers that are gone.
+ */
+interface KnownToEngine {
+  readonly containers: Map<string, KnownContainer>;
+  readonly images: Map<string, ReadonlySet<string>>;
+}
+const engines = new WeakMap<EngineHttpApi, KnownToEngine>();
+const knownTo = (api: EngineHttpApi): KnownToEngine => {
+  const known = engines.get(api) ?? { containers: new Map(), images: new Map() };
+  engines.set(api, known);
+  return known;
+};
+
+type HeldByContainer = Omit<ContainerSecrets, "imageDefaults"> & Pick<CreatedContainer, "image">;
+
+/**
+ * Finds the secret-named variables that hold only what the image ships. An image is inspected only when
+ * such a name is left that neither the label nor the plan explains. One that is gone or can't be
+ * inspected explains nothing, so its values stay masked.
+ */
+const withImageDefaults = Effect.fnUntraced(function* (
+  api: EngineHttpApi,
+  ctx: ProviderErrorContext,
+  containers: ReadonlyArray<HeldByContainer>,
+  plan?: AppPlanBase,
+): Effect.fn.Return<ReadonlyArray<ContainerSecrets>> {
+  const { images } = knownTo(api);
+  const { request } = api;
+  const unexplained = containers.map((container) => {
+    const planned = plan?.services[ServiceName.make(container.service)]?.environment;
+    return maskedByName(container).filter((name) => {
+      const held = container.environment[name];
+      return held !== undefined && planned?.[name] !== Redacted.value(held);
+    });
+  });
+  const wanted = new Set(
+    containers.flatMap(({ image }, index) =>
+      image !== undefined && !images.has(image) && (unexplained[index]?.length ?? 0) > 0 ? [image] : [],
+    ),
+  );
+  if (request !== undefined)
+    yield* Effect.forEach(
+      wanted,
+      (image) =>
+        inspectImageConfig({
+          baseRef: image,
+          providerId: ctx.providerId,
+          operation: CONTAINER_SECRETS_READ,
+          request,
+        }).pipe(
+          Effect.map(({ environment }) => images.set(image, new Set(environment))),
+          Effect.ignore,
+        ),
+      { concurrency: PARALLEL_READS, discard: true },
+    );
+  return containers.map(({ image, ...container }, index) => {
+    const shipped = image === undefined ? undefined : images.get(image);
+    return {
+      ...container,
+      imageDefaults: (unexplained[index] ?? []).filter((name) => {
+        const held = container.environment[name];
+        return held !== undefined && shipped?.has(`${name}=${Redacted.value(held)}`) === true;
+      }),
+    };
+  });
+});
+
 /** What one container holds, by its id or name; `undefined` when it no longer exists. */
 export const readOneContainerSecrets = Effect.fnUntraced(function* (
   api: EngineHttpApi,
@@ -144,19 +232,10 @@ export const readOneContainerSecrets = Effect.fnUntraced(function* (
   const created = yield* inspectContainer(api, ctx, container);
   if (created === undefined) return undefined;
   const { targets: _targets, startedAt: _startedAt, ...held } = created;
-  return { ...held, containerId: container, files: yield* readFiles(api, ctx, container, created) };
+  const files = yield* readFiles(api, ctx, container, created);
+  const [read] = yield* withImageDefaults(api, ctx, [{ ...held, containerId: container, files }]);
+  return read;
 });
-
-interface KnownContainer {
-  readonly app: string;
-  readonly provider: string;
-  readonly created: CreatedContainer;
-  readonly files: FileContents;
-}
-
-// An engine never changes what a container was created with. An app can change its files, so those are
-// read once per start. Each listing drops the containers that are gone.
-const known = new Map<string, KnownContainer>();
 
 const namesSecrets = (labels: Labels) =>
   labels[REDACTED_ENV_LABEL] !== undefined || labels[SECRET_FILES_LABEL] !== undefined;
@@ -179,6 +258,8 @@ export const readContainerSecrets = Effect.fn("RuntimeProvider.readContainerSecr
   options: { readonly api: EngineHttpApi | undefined; readonly ctx: ProviderErrorContext },
 ): Effect.fn.Return<ReadonlyArray<ContainerSecrets>, ProviderError> {
   const { api, ctx } = options;
+  if (api === undefined) return yield* missingApi(ctx, CONTAINER_SECRETS_READ);
+  const { containers: known } = knownTo(api);
   const query = new URLSearchParams({
     all: "true",
     filters: JSON.stringify({ label: [`${APP_LABEL}=${app}`] }),
@@ -192,8 +273,7 @@ export const readContainerSecrets = Effect.fn("RuntimeProvider.readContainerSecr
       : [],
   );
   const ids = new Set(listed.map(({ id }) => id));
-  for (const [id, entry] of known)
-    if (entry.app === app && entry.provider === ctx.providerId && !ids.has(id)) known.delete(id);
+  for (const [id, entry] of known) if (entry.app === app && !ids.has(id)) known.delete(id);
 
   const shown = new Set(containerIds);
   const owners =
@@ -223,7 +303,7 @@ export const readContainerSecrets = Effect.fn("RuntimeProvider.readContainerSecr
   const read = Effect.fnUntraced(function* (
     id: string,
     required: boolean,
-  ): Effect.fn.Return<ReadonlyArray<ContainerSecrets>, ProviderError> {
+  ): Effect.fn.Return<ReadonlyArray<HeldByContainer>, ProviderError> {
     let entry = known.get(id);
     if (entry === undefined || entry.created.targets.length > 0) {
       const created = yield* inspectContainer(api, ctx, id);
@@ -232,14 +312,12 @@ export const readContainerSecrets = Effect.fn("RuntimeProvider.readContainerSecr
         return [];
       }
       const files = entry?.created.startedAt === created.startedAt ? entry.files : new Map();
-      entry = { app, provider: ctx.providerId, created, files };
+      entry = { app, created, files };
       known.set(id, entry);
     }
     const { targets, startedAt: _startedAt, ...held } = entry.created;
     const files =
-      api === undefined || targets.length === 0
-        ? []
-        : yield* readFiles(api, ctx, id, entry.created, entry.files, required);
+      targets.length === 0 ? [] : yield* readFiles(api, ctx, id, entry.created, entry.files, required);
     return [{ ...held, containerId: id, files }];
   });
   const found = yield* Effect.forEach(
@@ -248,5 +326,5 @@ export const readContainerSecrets = Effect.fn("RuntimeProvider.readContainerSecr
       required && !bestEffort ? read(id, true) : read(id, false).pipe(Effect.orElseSucceed(() => [])),
     { concurrency: PARALLEL_READS },
   );
-  return found.flat();
+  return yield* withImageDefaults(api, ctx, found.flat(), plan);
 });

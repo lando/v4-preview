@@ -64,6 +64,7 @@ test("returns what a container was created with, splitting each variable at its 
       service: "web",
       environment: { SALUTE: "a=b=c", PLAIN: "visible" },
       secretVariables: ["SALUTE", "GONE"],
+      imageDefaults: [],
       files: [],
     },
   ]);
@@ -145,6 +146,16 @@ test("inspects a container once while it exists, and again after it was gone", a
     "GET /containers/cache-next/json",
     "GET /containers/cache-first/json",
   ]);
+});
+
+test("what one engine answered is never taken for another engine's container", async () => {
+  const holding = (value: string) =>
+    engine(() => [{ Id: "same-id", Labels: labels }], { body: { Config: { Env: [`A=${value}`] } } });
+
+  for (const value of ["first", "second"])
+    expect(plain(await Effect.runPromise(holding(value).read()))).toMatchObject([
+      { environment: { A: value } },
+    ]);
 });
 
 const ownedPlan = (services: Readonly<Record<string, ServicePlan>> = {}) => {

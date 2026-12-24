@@ -316,6 +316,11 @@ export interface ContainerSecrets {
   readonly environment: Readonly<Record<string, Redacted.Redacted<string>>>;
   /** The variables whose value a secret supplied, as the container's creation label names them. */
   readonly secretVariables: ReadonlyArray<string>;
+  /**
+   * The other secret-named variables whose value is only what the container's image ships, so it is
+   * public. One the provider could not check is left out.
+   */
+  readonly imageDefaults: ReadonlyArray<string>;
   /** The secret files the container's creation label names and it still holds. */
   readonly files: ReadonlyArray<{
     readonly target: PortablePath;

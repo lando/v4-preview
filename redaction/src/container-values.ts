@@ -1,6 +1,11 @@
 import { SERVICE_LEAF_CERTIFICATE_DIR } from "@lando/sdk/certificates";
 import type { BoundText, SecretFileSource, ServicePlan } from "@lando/sdk/schema";
-import { HOST_PROXY_CREDENTIAL_ENV_NAMES } from "@lando/sdk/secrets";
+import {
+  HOST_PROXY_CREDENTIAL_ENV_NAMES,
+  isPublicDefaultCredential,
+  isSecretEnvName,
+  isUsableExactRedactionValue,
+} from "@lando/sdk/secrets";
 import type { ContainerSecrets } from "@lando/sdk/services";
 import { Redacted } from "effect";
 import {
@@ -43,17 +48,32 @@ export const plannedSecrets = (
 const isCertificatePath = (name: string, value: string) =>
   name === "LANDO_SERVICE_KEY" && value.startsWith(`${SERVICE_LEAF_CERTIFICATE_DIR}/`);
 
+/** The variables whose value would be masked only because of their name. The image may have shipped them. */
+export const maskedByName = ({
+  environment,
+  secretVariables,
+}: Pick<ContainerSecrets, "environment" | "secretVariables">): ReadonlyArray<string> => {
+  const explained = new Set([...secretVariables, ...HOST_PROXY_CREDENTIAL_ENV_NAMES]);
+  return Object.entries(environment).flatMap(([name, held]) => {
+    const value = Redacted.value(held);
+    return isSecretEnvName(name) &&
+      !explained.has(name) &&
+      !isCertificatePath(name, value) &&
+      !isPublicDefaultCredential(value) &&
+      isUsableExactRedactionValue(value)
+      ? [name]
+      : [];
+  });
+};
+
 /**
  * What to mask of everything one container holds. Its labels name what a secret supplied, and plans add
  * what they know: names for a container from before the labels, and how a value was composed. A literal
- * under a secret-named variable that no plan classifies is masked by its shape, as a file is.
+ * under a secret-named variable that no plan classifies is masked by its shape, as a file is, unless it is
+ * the image's own default.
  */
 export const containerRedaction = (
-  {
-    environment,
-    secretVariables,
-    files,
-  }: Pick<ContainerSecrets, "environment" | "secretVariables" | "files">,
+  { environment, secretVariables, imageDefaults, files }: Omit<ContainerSecrets, "containerId" | "service">,
   planned: PlannedSecrets,
   /** Literals a plan already registered, each with the match that plan gives it. */
   plannedLiterals: ReadonlySet<string>,
@@ -64,9 +84,12 @@ export const containerRedaction = (
     ...planned.variables.keys(),
     ...HOST_PROXY_CREDENTIAL_ENV_NAMES,
   ]);
+  const shipped = new Set(imageDefaults);
   const literals = classifyLoweredEnvRedaction(
     Object.fromEntries(
-      values.filter(([name, value]) => !secret.has(name) && !isCertificatePath(name, value)),
+      values.filter(
+        ([name, value]) => !secret.has(name) && !shipped.has(name) && !isCertificatePath(name, value),
+      ),
     ),
     { publicValues: plannedLiterals },
   );

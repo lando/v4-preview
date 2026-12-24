@@ -738,7 +738,7 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
             .filter(([, value]) => value.length > 0)
             .map(([name, value]) => [name, Redacted.make(value)] as const),
         );
-        return [{ containerId: read, service, environment, secretVariables, files }];
+        return [{ containerId: read, service, environment, secretVariables, imageDefaults: [], files }];
       });
     }),
     exec: (target, command) =>
