@@ -1,13 +1,14 @@
 /** Services Lando 3 ran without the app mounted. Everything it configured still pointed at `/app`. */
 import { posix } from "node:path";
+import { typeId } from "./catalog.ts";
 import { volumeTarget } from "./compose-volume-entries.ts";
-import { type V4Wire, asList, isAppMountDisabled } from "./lowering-contract.ts";
+import { type V4Wire, asList, definesService, isAppMountDisabled } from "./lowering-contract.ts";
 
 const SERVES_WEBROOT = /^(?:apache|nginx|php|tomcat)(?::|$)/u;
 const EXPRESSION = /^\{\{\s*((?:(?!\}\}).)+?)\s*\}\}$/u;
 
 /** Lando 4 reads a relative webroot from the app mount, so a service without one needs the whole path. */
-const absoluteWebroot = (webroot: string): string => {
+export const absoluteWebroot = (webroot: string): string => {
   const expression = EXPRESSION.exec(webroot)?.[1];
   if (expression?.startsWith("path.resolve(") === true) return webroot;
   return expression === undefined
@@ -34,6 +35,10 @@ export const unmountedWebroot = (patch: V4Wire, below: V4Wire): string | undefin
   const webroot = patch.webroot ?? below.webroot ?? ".";
   return typeof webroot === "string" ? absoluteWebroot(webroot) : undefined;
 };
+
+/** Lando 4 sets up Tomcat's web root only in its own image, so an unmounted one of the app's own takes none. */
+export const refusesWebroot = ({ type, appMount, image, build }: V4Wire): boolean =>
+  typeId(type) === "tomcat" && appMount === false && definesService({ image, build });
 
 /** Whether what a hook writes to `/app` stays in the container, because nothing is mounted there. */
 export const keepsAppInContainer = (

@@ -480,6 +480,8 @@ const reviewOtherType = (
   id: string,
   { established, effective, report }: DefaultsContext,
 ): void => {
+  // This file takes the service away.
+  if (id === "") return;
   const told = id === "mailpit" ? asList(effective.services.get(name)?.mailFrom) : [];
   const users = [...effective.services].flatMap(([other, { backend, environment, hosts }]) =>
     other !== name &&

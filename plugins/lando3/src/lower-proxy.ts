@@ -402,6 +402,18 @@ export const declareHttpListeners = (
  * has no served HTTP(S) listener, portless routes get `endpoint: 80`. Authored
  * selectors stay on the route.
  */
+/** The port that portless routes must name, because beside a route to another port Lando 4 can't tell. */
+export const sharedHttpPort = (
+  routes: readonly unknown[],
+  facts: Lando3TranslatorPorts["serviceFacts"][string] | undefined,
+): number | undefined => {
+  const httpPort = facts?.httpPort;
+  return httpPort !== facts?.listener?.port &&
+    routes.some((entry) => ![undefined, httpPort].includes(numericPort(mapping(entry).endpoint)))
+    ? httpPort
+    : undefined;
+};
+
 export const bindPortlessRouteDefaults = (
   fragment: V4Wire,
   services: Map<string, V4Wire>,
@@ -436,12 +448,8 @@ export const bindPortlessRouteDefaults = (
     const served = servedHttpPorts(service, options.serviceFacts);
     // Known HTTP(S) keeps portless selection on the catalog/authored default.
     if (served.size > 0) {
-      // Beside a route to another port, Lando 4 can't tell which one these mean.
-      const httpPort = facts?.httpPort;
-      const isShared =
-        httpPort !== facts?.listener?.port &&
-        routes.some((entry) => ![undefined, httpPort].includes(numericPort(mapping(entry).endpoint)));
-      if (isShared && httpPort !== undefined)
+      const httpPort = sharedHttpPort(routes, facts);
+      if (httpPort !== undefined)
         routes.forEach((entry, index) => {
           if (hasPlainObjectPrototype(entry) && entry.endpoint === undefined)
             routes[index] = { ...entry, endpoint: httpPort };

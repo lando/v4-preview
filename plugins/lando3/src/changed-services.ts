@@ -8,13 +8,13 @@
  */
 import { DATABASE_FAMILY_ENV_KEYS } from "@lando/sdk/database-creds";
 import { isMergeDirective, isPlainRecord, override, reset } from "@lando/sdk/landofile";
-import { isServer, typeId } from "./catalog.ts";
+import { CATALOG, isServer, typeId } from "./catalog.ts";
 import { isAppserverComposerTask } from "./composer-version.ts";
 import type { Lando3TranslatorPorts } from "./contract.ts";
 import { DEFAULT_HOSTNAME, followUrl } from "./frontend-move.ts";
 import { equal } from "./layer-delta-values.ts";
 import { LANDO3_DEFAULT_PORT, keptPort, lando3ReachedPort, numericPort } from "./lower-listen-port.ts";
-import { routedPorts, servedHttpPorts, tcpListener } from "./lower-proxy.ts";
+import { routedPorts, servedHttpPorts, sharedHttpPort, tcpListener } from "./lower-proxy.ts";
 import { type V4Wire, asList, mapping } from "./lowering-contract.ts";
 import type { Report } from "./lowering-report.ts";
 import { withStartedBackend } from "./recipe-conflicts.ts";
@@ -114,7 +114,19 @@ export const followChangedServices = (
   for (const name of names()) {
     const { type, backend, routes } = effective(name) ?? {};
     const service = typeof backend === "string" ? effective(backend) : undefined;
-    if (typeId(type) !== "nginx" || typeof backend !== "string" || service === undefined) continue;
+    if (typeId(type) !== "nginx" || typeof backend !== "string") continue;
+    if (service === undefined && isRemoved(backend)) {
+      removed.add(name);
+      services.delete(name);
+      report(
+        "needs-review",
+        settingOf(backend),
+        `Removed services.${name} too, the nginx in front of ${backend}.`,
+        `If something else uses ${name}, give it a backend this app has.`,
+      );
+      continue;
+    }
+    if (service === undefined) continue;
     if (service.type === undefined || runsPhp(service)) continue;
     removed.add(name);
     services.delete(name);
@@ -235,17 +247,31 @@ export const followChangedServices = (
               ? `Two routes under proxy.${name} share an address, and Lando 4 sends an address to one port. Removed ${addresses}.`
               : `Removed the route ${addresses} under proxy.${name}, because ${name} doesn't speak HTTP there.`,
           isShared
-            ? `If the app needs that port too, give it another hostname under proxy.${name}.`
+            ? `If the app needs that port too, give it another hostname under proxy.${name}.${
+                isServer(effective(name)?.type)
+                  ? ` Check that services.${name}.port is the one the app listens on.`
+                  : ""
+              }`
             : "Add the address to the service that serves the app's pages, if it needs one.",
         );
     }
     const isAppended = before.every((route, index) => kept[index] === route);
+    const isServed = servedHttpPorts(effective(name) ?? {}, serviceFacts).size > 0;
+    const port = isServed
+      ? sharedHttpPort(
+          // Port 80 there means the port that type has now.
+          CATALOG[typeId(effective(name)?.type)]?.movedFromPort80 === true
+            ? kept.filter((route) => portOf(route) !== LANDO3_DEFAULT_PORT)
+            : kept,
+          serviceFacts[typeId(effective(name)?.type)],
+        )
+      : LANDO3_DEFAULT_PORT;
     const settled = kept.map((route) =>
       (before.includes(route) || !isAppended) &&
+      port !== undefined &&
       portOf(route) === undefined &&
-      mapping(route).endpoint === undefined &&
-      servedHttpPorts(effective(name) ?? {}, serviceFacts).size === 0
-        ? { ...mapping(route), endpoint: LANDO3_DEFAULT_PORT }
+      mapping(route).endpoint === undefined
+        ? { ...mapping(route), endpoint: port }
         : route,
     );
     const isKept = before.every((route, index) => settled[index] === route);
@@ -265,7 +291,8 @@ export const followChangedServices = (
       return (
         (hostname === `${app.slug}.lndo.site` || hostname === DEFAULT_HOSTNAME) &&
         pathPrefix === undefined &&
-        (endpoint !== undefined || filters !== undefined)
+        ((endpoint !== undefined && !routes.some((own) => portOf(own) === numericPort(endpoint))) ||
+          filters !== undefined)
       );
     });
     const isTcp = tcpListener(name, views) !== undefined;

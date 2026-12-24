@@ -83,7 +83,7 @@ import { withoutApacheSettings, withoutUnusedSetting } from "./recipe-conflicts.
 import type { RecipePrefixFacts } from "./recipe-prefix-facts.ts";
 import { droppedServiceKey, needsReviewServiceKey, unsupportedServiceKey } from "./service-diagnostics.ts";
 import { lando4Text } from "./source-text.ts";
-import { keepsAppInContainer, unmountedWebroot } from "./unmounted-app.ts";
+import { absoluteWebroot, keepsAppInContainer, refusesWebroot, unmountedWebroot } from "./unmounted-app.ts";
 
 export interface LoweredServicePrefix {
   readonly targetLayer: LandofileLayer;
@@ -605,13 +605,16 @@ export const lowerServiceViews = (
           renames,
         ),
       );
+      // PHP without the app mount holds the full path, and its nginx a relative one.
+      const isSameFolder = (left: unknown, right: unknown) =>
+        absoluteWebroot(String(left ?? ".")) === absoluteWebroot(String(right ?? "."));
       const [webServer, ...others] = known?.nginxFrontends.get(serviceName) ?? [];
       if (
         patch.webroot !== undefined &&
         webServer !== undefined &&
         others.length === 0 &&
         !definesService(authored[webServer]) &&
-        equal(known?.services.get(webServer)?.webroot, known?.services.get(serviceName)?.webroot)
+        isSameFolder(known?.services.get(webServer)?.webroot, known?.services.get(serviceName)?.webroot)
       )
         webroots.set(webServer, patch.webroot);
       frontendMounts.push(...(lowered.frontendMounts ?? []));
@@ -663,14 +666,16 @@ export const lowerServiceViews = (
       if (type !== recipeType && services.get(name)?.type === undefined)
         services.set(name, { type, ...services.get(name) });
       if (typeId(type) !== typeId(recipeType)) kept.add(name);
-      else if (type !== recipeType) {
+      else {
         const held = established.get(name) ?? {};
         const own = Object.fromEntries(
           ["command", "composer", "port", "via", "webroot"].flatMap((key) =>
-            held[key] === undefined || equal(held[key], below(name)[key]) ? [] : [[key, held[key]]],
+            held[key] === undefined || equal(held[key], recipe?.services.get(name)?.[key])
+              ? []
+              : [[key, held[key]]],
           ),
         );
-        services.set(name, { ...own, ...services.get(name) });
+        if (Object.keys(own).length > 0) services.set(name, { ...own, ...services.get(name) });
       }
       const [frontend, ...others] = establishedBelow?.nginxFrontends.get(name) ?? [];
       if (frontend === undefined || others.length > 0 || established.get(name)?.via !== "fpm") continue;
@@ -695,6 +700,21 @@ export const lowerServiceViews = (
         (name) => [name, services.get(name) ?? {}, heldBelow(name)] as const,
       );
     for (const [name, patch, held] of affected()) {
+      if (refusesWebroot({ ...below(name), ...held, ...patch })) {
+        const { webroot, ...rest } = patch;
+        services.set(name, {
+          ...rest,
+          ...(below(name).webroot === undefined ? {} : { webroot: reset() }),
+        });
+        if (webroot !== undefined && provenance.occurrenceAt(["services", name, "webroot"]) !== undefined)
+          report(
+            "dropped",
+            ["services", name, "webroot"],
+            `The app isn't mounted in ${name} and it runs an image of your own, so nothing reads webroot there.`,
+            "Set the web root in the image.",
+          );
+        continue;
+      }
       const { appMount: _inherited, ...under } = below(name);
       const webroot = unmountedWebroot(
         { ...held, ...patch },

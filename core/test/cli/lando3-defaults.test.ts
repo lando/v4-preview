@@ -1184,6 +1184,47 @@ test("a recipe above a converted file leaves the service that file set up as it 
   expect(services.appserver).not.toHaveProperty("allowOverride");
 });
 
+test("a recipe above a converted file keeps the Composer version that file set", async () => {
+  const { services } = await oneByOne(
+    "name: app\nservices: {appserver: {type: 'php:8.3', composer_version: 2.7.7}}\n",
+    "recipe: laravel\n",
+  );
+  expect(services.appserver).toHaveProperty("composer", { version: "2.7.7" });
+});
+
+test("a route to another port gives the service's portless routes their own", async () => {
+  for (const { document } of await bothWays(
+    "name: app\nservices: {one: {type: mailpit}}\nproxy: {one: [one.lndo.site]}\n",
+    "proxy: {one: ['app.lndo.site:3000', '*.one.lndo.site']}\n",
+  ))
+    expect([...ports(document, "one")].sort()).toEqual([
+      "*.one.lndo.site:8025",
+      "app.lndo.site:3000",
+      "one.lndo.site:8025",
+    ]);
+});
+
+test.each([
+  [
+    "recipe: lamp\nservices: {appserver: {composer_version: false}}\n",
+    "services: {appserver: {composer: {drush/drush: '*'}}}\n",
+    "An earlier file turns Composer off",
+  ],
+  [
+    "services: {web: {type: node, app_mount: false, run: [make]}}\n",
+    "services: {web: {build: [npm ci]}}\n",
+    "Lando 3 ran build steps before run steps",
+  ],
+  [
+    "services: {database: {overrides: {image: 'mysql:8.0.35'}}}\n",
+    "recipe: lamp\n",
+    "this recipe gave services.database its type",
+  ],
+])("a file above a converted one says what that file can't show: %s", async (below, above, note) => {
+  const { notes } = await oneByOne(`name: app\n${below}`, above);
+  expect(notes).toContainEqual(expect.stringContaining(note));
+});
+
 test("settings for the nginx of a recipe whose appserver is node are refused where they were written", async () => {
   const { diagnostics } = await convert({
     [ONE]:
@@ -1192,4 +1233,29 @@ test("settings for the nginx of a recipe whose appserver is node are refused whe
   expect(diagnostics.find(({ kind }) => kind === "unsupported")).toMatchObject({
     keyPath: ["services", "appserver_nginx"],
   });
+});
+
+test("an unmounted Tomcat image of the app's own gets no web root", async () => {
+  const { services } = await convert({
+    [ONE]: "name: app\nservices: {web: {type: 'tomcat:10', overrides: {build: ./docker}}}\n",
+    [LOCAL]: "services: {web: {app_mount: false}}\n",
+  });
+  expect(services.web).toMatchObject({ appMount: false });
+  expect(services.web).not.toHaveProperty("webroot");
+});
+
+test("a web root set over a converted recipe reaches nginx, also without the app mount", async () => {
+  const { services } = await oneByOne(
+    "name: app\nrecipe: lemp\nservices: {appserver: {app_mount: false}}\n",
+    "services: {appserver: {webroot: web}}\n",
+  );
+  expect(services.web).toMatchObject({ webroot: "web" });
+});
+
+test("the nginx in front of a removed PHP service goes with it", async () => {
+  for (const { services } of await bothWays(
+    "name: app\nrecipe: lamp\nservices: {one: {type: 'php:8.3', via: nginx}}\n",
+    "services: {one: false}\n",
+  ))
+    expect(Object.keys(services).sort()).toEqual(["appserver", "database"]);
 });
