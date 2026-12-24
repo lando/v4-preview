@@ -394,7 +394,7 @@ const makeRuntimeProviderWithContext = (
     ...diagnosticCtx,
     unreachableRemediation: unreachableDockerRemediation(resolvedDockerHost, platform),
     ...(endpoint.success.transport.kind === "socket"
-      ? { socketAccessRemediation: dockerSocketAccessRemediation(platform) }
+      ? { socketAccessRemediation: dockerSocketAccessRemediation(resolvedDockerHost, platform) }
       : {}),
   };
   const dockerApi =

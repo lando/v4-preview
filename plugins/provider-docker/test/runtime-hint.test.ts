@@ -43,14 +43,27 @@ describe("unreachable Docker remediation", () => {
 
 describe("Docker socket access remediation", () => {
   test.each([
-    ["linux", "`docker` group"],
-    ["wsl", "`docker` group"],
-    ["win32", "`docker-users` group"],
-    ["darwin", "same user that runs Lando"],
-  ] as const)("tells a %s user how to get access", (platform, advice) => {
-    const remediation = dockerSocketAccessRemediation(platform);
+    ["/var/run/docker.sock", "linux", "`docker` group"],
+    ["/var/run/docker.sock", "wsl", "`docker` group"],
+    ["/tmp/custom.sock", "linux", "`docker` group"],
+    ["npipe://./pipe/docker_engine", "win32", "`docker-users` group"],
+    ["/var/run/docker.sock", "darwin", "same user that runs Lando"],
+  ] as const)("a user refused by %s on %s is told how to get access", (endpoint, platform, advice) => {
+    const remediation = dockerSocketAccessRemediation(endpoint, platform);
     expect(remediation).toContain(advice);
     expect(remediation).not.toContain("Start Docker Desktop or Docker Engine");
+  });
+
+  test.each([
+    ["unix:///run/user/1000/docker.sock", "linux", "rootless Docker"],
+    ["unix:///home/alice/.colima/default/docker.sock", "linux", "Colima"],
+    ["unix:///home/alice/.docker/desktop/docker.sock", "linux", "Docker Desktop"],
+    ["unix:///Users/alice/.orbstack/run/docker.sock", "darwin", "OrbStack"],
+  ] as const)("%s on %s belongs to one user, so no group is suggested", (endpoint, platform, runtime) => {
+    const remediation = dockerSocketAccessRemediation(endpoint, platform);
+    expect(remediation).toContain(`Run Lando as the user that started ${runtime}`);
+    expect(remediation).not.toContain("group");
+    expect(remediation).not.toContain("alice");
   });
 });
 

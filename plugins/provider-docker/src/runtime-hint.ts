@@ -9,6 +9,13 @@ export interface DockerRuntime {
   readonly startCommand?: string;
 }
 
+const DOCKER_ENGINE: DockerRuntime = {
+  name: "Docker Engine",
+  vmMediated: false,
+  hostGateway: false,
+  startCommand: "sudo systemctl start docker",
+};
+
 const socketPath = (endpoint: string): string =>
   (endpoint.startsWith("unix://") ? endpoint.slice("unix://".length) : endpoint).replaceAll("\\", "/");
 
@@ -55,12 +62,7 @@ export const dockerRuntimeForEndpoint = (
   }
   // On WSL this socket may be Docker Desktop's integration, so only native Linux names the engine.
   if (platform === "linux" && (path === "/var/run/docker.sock" || path === "/run/docker.sock")) {
-    return {
-      name: "Docker Engine",
-      vmMediated: false,
-      hostGateway: false,
-      startCommand: "sudo systemctl start docker",
-    };
+    return DOCKER_ENGINE;
   }
   return undefined;
 };
@@ -68,7 +70,12 @@ export const dockerRuntimeForEndpoint = (
 const DOCKER_DOCTOR = "Run `lando doctor --provider=docker` to see which endpoint Lando resolved and why.";
 
 /** For a running engine whose socket or named pipe refuses this user. */
-export const dockerSocketAccessRemediation = (platform: HostPlatform): string => {
+export const dockerSocketAccessRemediation = (endpoint: string, platform: HostPlatform): string => {
+  const runtime = dockerRuntimeForEndpoint(endpoint, platform);
+  // Every other runtime Lando recognizes gives each user a private socket, which no group opens.
+  if (runtime !== undefined && runtime !== DOCKER_ENGINE) {
+    return `Your user can't open the ${runtime.name} socket. Run Lando as the user that started ${runtime.name}, then retry. ${DOCKER_DOCTOR}`;
+  }
   switch (hostPlatformFamily(platform)) {
     case "linux":
       return `Your user can't open the Docker socket. Add it to the \`docker\` group (\`sudo usermod -aG docker "$USER"\`), sign out and back in, then retry. Or use a rootless Docker engine, which needs no group. ${DOCKER_DOCTOR}`;
