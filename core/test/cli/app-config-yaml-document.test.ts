@@ -13,7 +13,11 @@ import { LandofileShape } from "@lando/sdk/schema";
 import { Arbitrary, Effect, Layer, Schema } from "effect";
 import { checkProperty } from "../../../test/property.ts";
 import { builtInEntryForSpec } from "../../src/cli/built-in-command-registry.ts";
-import { appConfigMcpSpecs, appConfigSpec } from "../../src/cli/command-specs/app-config.ts";
+import {
+  appConfigExplainSpec,
+  appConfigMcpSpecs,
+  appConfigSpec,
+} from "../../src/cli/command-specs/app-config.ts";
 import { metaConfigSpec } from "../../src/cli/command-specs/meta-basic.ts";
 import { metaGlobalConfigSpec } from "../../src/cli/command-specs/meta-global.ts";
 import { presentEventCommandResult } from "../../src/cli/event-command-presentation.ts";
@@ -176,12 +180,28 @@ const views = {
     spec: metaGlobalConfigSpec,
     result: (document: unknown) => ({
       app: "global",
+      source: "global",
       materialized: true,
       distLandofile: "/global/.lando.dist.yml",
       userLandofile: "/global/.lando.yml",
+      paths: {
+        root: "/global",
+        distLandofile: "/global/.lando.dist.yml",
+        userLandofile: "/global/.lando.yml",
+      },
       landofile: resolved(document),
     }),
   },
+};
+/** Every text a document holds, under names no secret rule matches. */
+const flattenText = (value: unknown): Record<string, string> => {
+  const texts = (node: unknown): string[] =>
+    typeof node === "string"
+      ? [node]
+      : typeof node === "object" && node !== null
+        ? Object.values(node).flatMap(texts)
+        : [];
+  return Object.fromEntries(texts(value).map((text, index) => [`text${index}`, text]));
 };
 const viewNames = Object.keys(views) as ReadonlyArray<keyof typeof views>;
 
@@ -205,7 +225,29 @@ const selections = {
   },
 };
 const jsonSelections = ["app:config --path", "app:config get", "meta:global:config get"] as const;
-const commands = { ...views, ...selections };
+/** Reports that print values as JSON text beside other fields. */
+const reports = {
+  "app:config:explain": {
+    spec: appConfigExplainSpec,
+    result: (value: unknown) => ({
+      landofilePath: "/app/.lando.yml",
+      form: "declarative",
+      comparison: { status: "matched", snapshotVersion: "1.0.0" },
+      bounds: { _tag: "complete" },
+      services: [],
+      options: Object.entries(flattenText(value)).map(([name, text]) => ({
+        name,
+        value: text,
+        references: [],
+        takenOver: [
+          { path: `x-app.${name}`, generatedExpression: `{{ recipe.${name} }}`, currentValue: value },
+          { path: "x-gone", generatedExpression: `{{ recipe.${name} }}` },
+        ],
+      })),
+    }),
+  },
+};
+const commands = { ...views, ...selections, ...reports };
 const commandNames = Object.keys(commands) as ReadonlyArray<keyof typeof commands>;
 
 /** What one command prints for a document: a terminal panel, piped text, or `--format=yaml`. */
@@ -379,14 +421,23 @@ test("no view shows a secret the JSON envelope hides, whatever quotes the values
           "two words": [[seventh, "known-value"], 1],
         },
       };
+      const planted = Array.from({ length: count }, (_, index) => `planted${index + 1}x`).concat(
+        "known-value",
+      );
       const envelope = JSON.stringify(
         redactValueWithPolicy(redactor, structuralRedaction(LandofileShape), document),
       );
-      const hidden = Array.from({ length: count }, (_, index) => `planted${index + 1}x`)
-        .concat("known-value")
-        .filter((secret) => !envelope.includes(secret));
-      hiddenSecrets += hidden.length;
-      for (const command of commandNames)
+      for (const command of commandNames) {
+        const { spec, result } = commands[command];
+        const json = JSON.stringify(
+          redactValueWithPolicy(
+            redactor,
+            structuralRedaction(spec.resultSchema),
+            Schema.encodeUnknownSync(spec.resultSchema)(result(document)),
+          ),
+        );
+        const hidden = planted.filter((secret) => !json.includes(secret));
+        hiddenSecrets += hidden.length;
         for (const output of ["panel", "piped"] as const) {
           const shown = show(command, document, service, redactionTokens, output);
           expect(
@@ -394,6 +445,7 @@ test("no view shows a secret the JSON envelope hides, whatever quotes the values
             `${command} ${output}`,
           ).toEqual([]);
         }
+      }
       for (const command of jsonSelections)
         expect(JSON.parse(show(command, document, service, redactionTokens, "piped"))).toEqual(
           redactValueWithPolicy(redactor, structuralRedaction(Schema.Unknown), document),
@@ -403,7 +455,7 @@ test("no view shows a secret the JSON envelope hides, whatever quotes the values
       return undefined;
     },
   );
-  expect(hiddenSecrets).toBeGreaterThan(1000);
+  expect(hiddenSecrets).toBeGreaterThan(10_000);
 });
 
 test("direct output, an event step and MCP publish the same resolved config", async () => {

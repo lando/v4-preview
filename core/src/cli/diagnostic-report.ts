@@ -4,7 +4,7 @@ import { ValidationIssuePath, formatValidationIssuePath } from "@lando/sdk/schem
 import type { Redactor } from "@lando/sdk/secrets";
 import { Schema } from "effect";
 import { isToolingDiagnostic } from "./tooling-unavailable";
-import type { UiDocumentResult } from "./ui-render";
+import type { RenderContext, UiDocumentResult } from "./ui-render";
 
 /**
  * Human text for structured diagnostics, redacted one component at a time.
@@ -37,6 +37,19 @@ export interface ResultDocument {
   /** Receives the masked result in its encoded form, and the redactor for text the result schema omits. */
   readonly serialize: (result: unknown, redact: RedactComponent) => string;
 }
+
+/** The text `render` builds from the masked result, for a schema whose encoded and decoded forms are the same. */
+export const maskedResultText = <A>(
+  render: (result: A, ctx: RenderContext | undefined) => string,
+  ctx: RenderContext | undefined,
+): ResultDocument => ({
+  _tag: "ResultDocument",
+  serialize: (result) => {
+    if (ctx === undefined) return render(result as A, undefined);
+    const { redact: _alreadyMasked, ...paint } = ctx;
+    return render(result as A, paint);
+  },
+});
 
 /** A UI document whose plain fallback is serialized from the command's own result. */
 export type ResultUiDocument = Omit<UiDocumentResult, "plain"> & { readonly plain: ResultDocument };
