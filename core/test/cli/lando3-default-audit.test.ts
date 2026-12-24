@@ -50,6 +50,13 @@ const home: Fact = (plan) =>
   plan.home !== undefined && "target" in plan.home ? plan.home.target : "not kept";
 
 const NOT_PUBLISHED: Row = ["published to the computer", published, "no", false, "same"];
+const WEB_NOT_PUBLISHED: Row = [
+  "published to the computer",
+  published,
+  "a random port on 127.0.0.1",
+  false,
+  "no note: it changed at each start, and Lando 4 gives the service an address",
+];
 const serverRows = (port: number): readonly Row[] => [
   [
     "port",
@@ -59,12 +66,12 @@ const serverRows = (port: number): readonly Row[] => [
     "written: port, when anything reaches the service or it runs a command",
   ],
   ["command", idles, "none, the container idles", true, "same"],
-  NOT_PUBLISHED,
+  WEB_NOT_PUBLISHED,
 ];
 const webRows: readonly Row[] = [
   ["port", listens, "80", "http:80 https:443", "same"],
   ["web root", webroot, "/app", "/app", "same"],
-  NOT_PUBLISHED,
+  WEB_NOT_PUBLISHED,
 ];
 
 const SERVICES: Readonly<Record<string, readonly Row[]>> = {
@@ -133,7 +140,7 @@ const SERVICES: Readonly<Record<string, readonly Row[]>> = {
   nginx: [
     ["port", listens, "80", "http:80", "same"],
     ["web root", webroot, "/app", "/app", "same"],
-    NOT_PUBLISHED,
+    WEB_NOT_PUBLISHED,
     [
       "folder without an index file",
       (plan) => command(plan).includes("autoindex"),
@@ -145,7 +152,7 @@ const SERVICES: Readonly<Record<string, readonly Row[]>> = {
   "tomcat:10": [
     ["port", listens, "80", "http:8080", "written: routes and ports follow the server"],
     ["web root", webroot, "/app/webapps/ROOT", "/app", "written: webroot, and noted for other webapps"],
-    NOT_PUBLISHED,
+    WEB_NOT_PUBLISHED,
   ],
   "mysql:8.0": [
     ["port", listens, "3306", "tcp:3306", "same"],
@@ -242,7 +249,7 @@ const SERVICES: Readonly<Record<string, readonly Row[]>> = {
       "written: backend",
     ],
     ["memory", (plan) => command(plan).includes("malloc,${VARNISH_SIZE:-64m}"), "64m", true, "same"],
-    NOT_PUBLISHED,
+    WEB_NOT_PUBLISHED,
   ],
   phpmyadmin: [
     ["port", listens, "80", "http:80", "same"],
@@ -254,16 +261,16 @@ const SERVICES: Readonly<Record<string, readonly Row[]>> = {
       "512M",
       "no note: Lando 3's value was not a number, so PHP ignored it",
     ],
-    NOT_PUBLISHED,
+    WEB_NOT_PUBLISHED,
   ],
   mailhog: [
     ["ports", listens, "1025 80", "tcp:1025 http:8025", "written: routes and ports follow the server"],
-    NOT_PUBLISHED,
+    WEB_NOT_PUBLISHED,
   ],
   mailpit: [
     ["ports", listens, "1025 80", "tcp:1025 http:8025", "written: routes and ports follow the server"],
     ["messages kept", env("MP_MAX_MESSAGES"), "500", "unset", "same"],
-    NOT_PUBLISHED,
+    WEB_NOT_PUBLISHED,
   ],
 };
 
