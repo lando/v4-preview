@@ -111,7 +111,7 @@ Exclusions keep the selected Landofile layers and `.lando.lock.yml`, but the for
 
 ## Control scratch hostnames
 
-Lando adds `--<scratch-id>` to the label before the configured proxy domain. For a hostname outside that domain, it uses the label before the last two DNS labels. A default route already names the scratch, as in `web.<scratch-id>.lndo.site`, so it keeps that hostname.
+Lando adds `--<scratch-id>` to the label before the configured proxy domain. For a hostname outside that domain, it uses the label before the last two DNS labels. A default route already names the scratch, so it gets the shorter `s--<scratch-id>` instead, as in `web.s--<scratch-id>.lndo.site`.
 
 If the suffix would make a label longer than DNS allows, Lando shortens that label and adds a short hash; the label still ends in `--<scratch-id>`. Lando rejects a rewrite that can't fit or would give two different hostnames the same name. Keep every planned hostname with `--no-hostname-suffix`, or keep selected hostnames by repeating `--hostname`.
 

@@ -44,6 +44,8 @@ Service keys use dot-separated DNS labels of at most 63 letters, digits, hyphens
 
 Inside a container, `hostname` prints the container name, `lando-<app>--<service>`, such as `lando-service-dns-demo--database`. The double hyphen separates the app from the service, so app `foo` with service `bar-web` and app `foo-bar` with service `web` get different names. The name stays the same when Lando recreates the container, so software that ties its data to the hostname, such as RabbitMQ's node name, keeps it across `lando rebuild`. A service key that isn't lowercase letters and digits joined by single hyphens, or a name longer than 63 characters, gets a shortened form ending in a short hash, such as `lando-foo--web-1--07ea653d` for service `web_1` in app `foo`. Scratch apps take the hashed form too, with the scratch id in place of the app slug, so a scratch app and a user app named exactly like its id never share a container, network, or volume name. Connect with the names in the table, not the hostname.
 
+For a [scratch app](../scratch/fork-existing-app.mdx#what-stays-separate), the app part of the `.internal` name is `s--<scratch-id>`, as in `web.s--<scratch-id>.internal`.
+
 Every name a service answers to must be its own. Lando stops before anything starts when two services in one app claim the same name, such as a `hostnames:` entry that matches another service's key, or keys like `Web` and `web` that differ only in case, since DNS ignores case. `lando app:config:lint` reports these as `landofile.dns-name`, at the entry to rename. Names shaped like `lando-<app>--<service>` are reserved for Lando's containers.
 
 ## Connect with the service key
