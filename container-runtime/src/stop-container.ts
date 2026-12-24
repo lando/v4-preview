@@ -67,11 +67,17 @@ export const withServiceStopFailures = (
     notAttemptedServices,
     ...(notAttemptedOmitted > 0 ? { notAttemptedServicesOmitted: notAttemptedOmitted } : {}),
   } satisfies Record<string, unknown>;
+  // Counts name every failure, not the bounded slice: the primary plus the untruncated peers.
+  const others = [
+    ...(facts.failedServices.length > 0 ? [`${facts.failedServices.length} more failed`] : []),
+    ...(facts.notAttemptedServices.length > 0 ? [`${facts.notAttemptedServices.length} not attempted`] : []),
+  ];
+  const headline = `Service "${facts.service}" failed to shut down${others.length > 0 ? ` (${others.join(", ")})` : ""}.`;
   const fields = {
     providerId: error.providerId,
     operation: error.operation,
-    // Counts name every failure, not the bounded slice: the primary plus the untruncated peers.
-    message: `${redactor.redactString(`Service "${facts.service}": ${error.message}`)} (${facts.failedServices.length + 1} failed, ${facts.notAttemptedServices.length} not attempted)`,
+    // Kept as its own sentences: a report prints the cause again unless its sentences appear here unchanged.
+    message: redactor.redactString(`${headline} ${error.message}`),
     remediation: error.remediation,
     cause: error,
     details: redactDetails(details, redactor),
