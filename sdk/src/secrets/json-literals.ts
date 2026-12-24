@@ -88,20 +88,28 @@ const decodeLiteral = (text: string, start: number, end: number): JsonLiteral | 
 /**
  * Every single-line literal in `text` that holds an escape and passes `accepts`.
  * Each quote is tried as an opener, so a stray quote earlier on the line cannot
- * hide the literals after it.
+ * hide the literals after it. Only text around a backslash is read.
  */
 export const jsonLiterals = (text: string, accepts: (source: string) => boolean): JsonLiteral[] => {
   const literals: JsonLiteral[] = [];
-  let opener = nextQuote(text, 0);
-  while (opener !== -1) {
-    const closer = nextQuote(text, opener + 1);
+  let opener = -1;
+  let cursor = 0;
+  for (let slash = text.indexOf("\\"); slash !== -1; slash = text.indexOf("\\", cursor)) {
+    const quote = text.slice(cursor, slash).lastIndexOf('"');
+    if (quote !== -1) opener = cursor + quote;
+    if (opener === -1) {
+      cursor = slash + 2;
+      continue;
+    }
+    const closer = nextQuote(text, slash);
     if (closer === -1) break;
     const source = text.slice(opener + 1, closer);
-    if (source.includes("\\") && !LINE_BREAK.test(source) && accepts(source)) {
+    if (!LINE_BREAK.test(source) && accepts(source)) {
       const literal = decodeLiteral(text, opener + 1, closer);
       if (literal !== undefined) literals.push(literal);
     }
     opener = closer;
+    cursor = closer + 1;
   }
   return literals;
 };

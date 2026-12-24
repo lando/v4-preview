@@ -21,6 +21,7 @@ import {
 } from "./secret-scanner.ts";
 import {
   type SecretSpan,
+  type TextRange,
   mergeSecretSpans,
   narrowSpan,
   renderSecretSpans,
@@ -45,6 +46,7 @@ const maySpellTrigger = (source: string): boolean =>
 
 /** An encoded blank, whose letter runs into the name after it: `\\nauth=`. */
 const ENCODED_BLANK = /(?<!\\)\\+[nrt]/gu;
+const BLANK_BEFORE_NAME = new RegExp(String.raw`\\[nrt](?=[\w.-]*${TRIGGER.source})`, "giu");
 /** A quote directly before `name: ` when the value opens with the other quote. */
 const MESSAGE_OPENER = /(["'])(?=[\w.-]+:[ \t]+(?!\1)["'])/gu;
 
@@ -73,6 +75,16 @@ const isMessageValue = (text: string, span: SecretSpan): boolean => {
   );
 };
 
+/** True when a match lies outside every one of the ordered `ranges`. */
+const outsideOf = (ranges: readonly TextRange[], matches: Iterable<RegExpExecArray>): boolean => {
+  let index = 0;
+  for (const match of matches) {
+    while ((ranges[index]?.end ?? Number.POSITIVE_INFINITY) <= match.index) index += 1;
+    if ((ranges[index]?.start ?? Number.POSITIVE_INFINITY) > match.index) return true;
+  }
+  return false;
+};
+
 /** Everything the other readings of `text` mask. */
 const addedSpans = (text: string, scan: SecretScan, depth: number): readonly SecretSpan[] => {
   const escaped = text.includes("\\");
@@ -82,10 +94,14 @@ const addedSpans = (text: string, scan: SecretScan, depth: number): readonly Sec
       : [];
   const spans = literals.flatMap((literal) => literalSpans(literal, depth));
   if (!scan.triggered) return spans;
-  const messages = respelledSpans(text, scan, MESSAGE_OPENER, MID_LINE);
-  spans.push(...shellWordSpans(text, scan.spans), ...messages.filter((span) => isMessageValue(text, span)));
+  spans.push(...shellWordSpans(text, scan.spans));
+  if (scan.quotedKey)
+    spans.push(
+      ...respelledSpans(text, scan, MESSAGE_OPENER, MID_LINE).filter((span) => isMessageValue(text, span)),
+    );
   // Inside a literal the decoded text says where each value ends, so this is for text cut off from its quotes.
-  if (escaped) spans.push(...uncoveredSpans(literals, respelledSpans(text, scan, ENCODED_BLANK, " ")));
+  if (escaped && outsideOf(literals, text.matchAll(BLANK_BEFORE_NAME)))
+    spans.push(...uncoveredSpans(literals, respelledSpans(text, scan, ENCODED_BLANK, " ")));
   return spans;
 };
 

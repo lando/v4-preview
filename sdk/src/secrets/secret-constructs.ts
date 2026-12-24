@@ -68,6 +68,8 @@ const AMPERSAND = 38;
  * - `quoteCursor` / `quoteOpen` track the lazy forward quote-state cursor
  *   advanced by {@link enclosingQuoteAt} with zero closure allocations and no
  *   module-global text retention.
+ * - `quotedKey` reports a `name: "value"` left alone because a quote opens right
+ *   before the name.
  */
 export interface ScanContext {
   readonly text: string;
@@ -75,6 +77,7 @@ export interface ScanContext {
   lastSpanCode: number;
   quoteCursor: number;
   quoteOpen: EnclosingQuote | undefined;
+  quotedKey: boolean;
 }
 
 /** Lazily advance the per-scan quote cursor to `position` on its current line. */
@@ -401,7 +404,10 @@ export const matchAssignment = (
   const quote = text.charCodeAt(valueQuoteAt);
   if (!isQuoteCode(quote)) return undefined;
   const openerRun = valueQuoteAt - valueStart;
-  if (isQuoteCode(previous) && !isEncodedInside(text, runStart, valueStart)) return undefined;
+  if (isQuoteCode(previous) && !isEncodedInside(text, runStart, valueStart)) {
+    if (context !== undefined) context.quotedKey = true;
+    return undefined;
+  }
   const enclosing = enclosingQuoteAt(context, runStart);
   const value = readQuoted(text, valueStart, enclosing);
   if (value === undefined) return undefined;

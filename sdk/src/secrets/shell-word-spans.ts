@@ -42,10 +42,15 @@ const enclosingQuotes = (text: string): ((position: number) => ReadonlySet<numbe
   const open = new Set<number>();
   let index = 0;
   return (position) => {
+    const passed = text.slice(index, position);
+    const lineBreak = Math.max(passed.lastIndexOf("\n"), passed.lastIndexOf("\r"));
+    if (lineBreak !== -1) {
+      open.clear();
+      index += lineBreak + 1;
+    }
     for (; index < position; index += 1) {
       const code = text.charCodeAt(index);
-      if (isLineBreak(code)) open.clear();
-      else if (code === BACKSLASH) {
+      if (code === BACKSLASH) {
         const run = countBackslashes(text, index);
         index += run % 2 === 1 ? run : run - 1;
       } else if (isQuoteCode(code)) {
@@ -113,7 +118,7 @@ export const shellWordSpans = (text: string, spans: readonly SecretSpan[]): Secr
   const enclosingAt = enclosingQuotes(text);
   return spans.flatMap((span, index) => {
     if (span.replacement !== SENTINEL || !isQuoteCode(text.charCodeAt(span.start))) return [];
-    if (!followsEquals(text, span.start)) return [];
+    if (endsWord(text.charCodeAt(span.end)) || !followsEquals(text, span.start)) return [];
     const limit = spans[index + 1]?.start ?? text.length;
     const end = wordEnd(text, span.start, limit, enclosingAt(span.start));
     return end > span.end ? [{ start: span.start, end, replacement: SENTINEL }] : [];

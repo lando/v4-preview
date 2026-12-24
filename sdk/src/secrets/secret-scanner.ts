@@ -31,6 +31,8 @@ export interface SecretScan {
   readonly open: OpenSecretConstruct | undefined;
   /** Secret-named values shown on purpose: a reference, a published default, an empty value. */
   readonly kept: readonly TextRange[];
+  /** A quote right before a `name: "value"` kept it from being read as a construct. */
+  readonly quotedKey: boolean;
   /** The text holds a trigger, whether or not it starts a construct. */
   readonly triggered: boolean;
 }
@@ -85,13 +87,14 @@ export const scanSecretText = (text: string, collectSpans = true): SecretScan =>
   const kept: TextRange[] = [];
   let cursor = 0;
   let match = TRIGGER.exec(text);
-  if (match === null) return { spans, open, kept, triggered: false };
+  if (match === null) return { spans, open, kept, quotedKey: false, triggered: false };
   const context: ScanContext = {
     text,
     lastSpanEnd: -1,
     lastSpanCode: -1,
     quoteCursor: 0,
     quoteOpen: undefined,
+    quotedKey: false,
   };
   while (match !== null) {
     const index = match.index;
@@ -125,7 +128,7 @@ export const scanSecretText = (text: string, collectSpans = true): SecretScan =>
     if (cursor > index) TRIGGER.lastIndex = cursor;
     match = TRIGGER.exec(text);
   }
-  return { spans, open, kept, triggered: true };
+  return { spans, open, kept, quotedKey: context.quotedKey, triggered: true };
 };
 
 /** Spans plus the closing of an unproven value, in ascending order. */
