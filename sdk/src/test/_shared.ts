@@ -141,6 +141,7 @@ export const testCapabilities: ProviderCapabilities = {
   bindMounts: true,
   bindMountPerformance: "native",
   copyMounts: true,
+  secretFiles: "any-root",
   copyOnWriteAppRoot: false,
   volumeSnapshot: "native",
   volumeArchive: true,
@@ -249,6 +250,7 @@ export const OPTIONAL_CAPABILITY_KEYS = new Set<keyof typeof ProviderCapabilitie
   "fileSyncTargets",
   "hostProxy",
   "privateStorageReclaim",
+  "secretFiles",
   "serializesVolumeCopyUp",
   "volumeArchive",
 ]);

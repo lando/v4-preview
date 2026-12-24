@@ -2,6 +2,7 @@ import { Schema } from "effect";
 import { ServiceHomePlan } from "./app-plan.ts";
 import { ServiceCredsDisplay } from "./database-connection.ts";
 import { EndpointRef } from "./endpoint.ts";
+import { SchemaNotCredentialAnnotationId } from "./environment-value.ts";
 import { HealthcheckPlan } from "./healthcheck-plan.ts";
 import { ListenerAuthority } from "./listener.ts";
 import { LogSourceStream } from "./log-source.ts";
@@ -259,6 +260,21 @@ export const ServiceInfo = Schema.Struct({
   }),
   mounts: Schema.optionalKey(Schema.Array(ServiceInfoMount)).annotate({
     description: "Planned and runtime user mounts with explicit observation and storage lifetime evidence.",
+  }),
+  secretFiles: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        target: PortablePath.annotate({ description: "File path inside the container." }),
+        name: Schema.String.annotate({ description: "Top-level secrets entry the file comes from." }),
+        source: Schema.Literals(["content", "file", "environment"]).annotate({
+          description:
+            "Kind of source: text built from secret store references, a host file, or a host variable.",
+        }),
+      }),
+    ),
+  ).annotate({
+    description: "Secrets delivered to the service as files, never their values.",
+    [SchemaNotCredentialAnnotationId]: true,
   }),
   appMount: Schema.optionalKey(BindMountPlan).annotate({
     description: "Full resolved application source mount, absent when disabled.",

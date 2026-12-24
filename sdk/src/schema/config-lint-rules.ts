@@ -224,6 +224,13 @@ export const CONFIG_LINT_RULES = {
       "Route syntax, final generated hostnames, authored HTTP endpoint selection, app and host router provider alignment, and HTTPS routes with a wildcard below the leftmost label or over a single-label domain, which no certificate can cover.",
     examplePaths: ["services.web.routes[1]", "services.web.routes[0].hostname", "proxy.web[0]"],
   },
+  "landofile.secret": {
+    stages: ["resolve", "planning"],
+    severities: ["error"],
+    summary:
+      "A top-level `secrets:` entry has a usable name, is not `external`, sets exactly one of `content`, `file`, and `environment`, and has no literal `content`.",
+    examplePaths: ["secrets.api_key", "secrets.api_key.content"],
+  },
   "landofile.network": {
     stages: ["resolve", "planning"],
     severities: ["error"],

@@ -29,7 +29,14 @@ import {
   planDataId,
 } from "../schema/index.ts";
 import { isSecretEnvName } from "../secrets/index.ts";
-import type { AppSelector, ExecChunk, LogChunk, RuntimeProviderShape } from "../services/index.ts";
+import type {
+  AppEnvironmentValue,
+  AppSelector,
+  ExecChunk,
+  LogChunk,
+  ResolvedSecretFile,
+  RuntimeProviderShape,
+} from "../services/index.ts";
 import {
   CONTRACT_LONG_LINE,
   CONTRACT_SPLIT_LINE,
@@ -576,6 +583,7 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
   let testArtifactImportCount = 0;
   // Variable names whose values a reference supplied, as the real providers' creation label records.
   const testSecretNames = new Map<string, ReadonlySet<string>>();
+  const testSecretFiles = new Map<string, ReadonlyMap<string, ReadonlyArray<ResolvedSecretFile>>>();
   const testAppliedEnvironments = new Map<string, ReadonlyMap<string, Readonly<Record<string, string>>>>();
 
   const provider: RuntimeProviderShape = {
@@ -636,11 +644,26 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
                   ),
             ).pipe(Effect.map(Object.fromEntries))
           : options.resolveServiceEnvironment(service)
-        ).pipe(Effect.map((environment) => [service.name, environment] as const)),
+        ).pipe(
+          Effect.zip(
+            (service.secretFiles?.length ?? 0) === 0
+              ? Effect.succeed([])
+              : (options.resolveSecretFiles?.(service) ??
+                  Effect.fail(
+                    new EnvironmentValueResolutionError({
+                      message: "Secret files require resolution.",
+                      reason: "unresolved-binding",
+                      remediation: "Supply an operation-scoped secret file resolver.",
+                    }),
+                  )),
+          ),
+          Effect.map(([environment, files]) => [service.name, environment, files] as const),
+        ),
       ).pipe(
-        Effect.flatMap((environments) =>
+        Effect.flatMap((services) =>
           Effect.sync(() => {
-            const resolved = new Map(environments);
+            const resolved = new Map(services.map(([name, environment]) => [name, environment] as const));
+            testSecretFiles.set(plan.id, new Map(services.map(([name, , files]) => [name, files] as const)));
             testAppliedEnvironments.set(plan.id, resolved);
             for (const service of Object.values(plan.services)) {
               testSecretNames.set(
@@ -682,6 +705,7 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
       containers.bringDown(target, options).pipe(
         Effect.map((outcome) => {
           if (options.containers === "stop" || !testAppliedEnvironments.delete(target.app)) return outcome;
+          testSecretFiles.delete(target.app);
           return outcome.kind === "removed"
             ? outcome
             : { kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } };
@@ -693,6 +717,7 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
         const observed = yield* containers.list({ app: target.app });
         const applied = testAppliedEnvironments.get(target.app);
         const values = new Set<string>();
+        const requested: AppEnvironmentValue[] = [];
         if (target.containerId !== undefined) {
           const service = observed.find(({ containerId }) => containerId === target.containerId)?.service;
           if (service === undefined) return [];
@@ -704,18 +729,27 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
             )
               values.add(value);
           }
-          return [...values].map((value) => Redacted.make(value));
+          return [...values].map((value) => ({ value: Redacted.make(value) }));
         }
         for (const [service, keys] of Object.entries(names)) {
           if (!observed.some((container) => container.service === service)) continue;
           const environment = applied?.get(service);
           for (const key of keys) {
             const value = environment?.[key];
-            if (value !== undefined && value.length > 0) values.add(value);
+            if (value !== undefined && value.length > 0)
+              requested.push({ value: Redacted.make(value), variable: { service, name: key } });
           }
         }
-        return [...values].map((value) => Redacted.make(value));
+        return requested;
       }),
+    readSecretFiles: (target, targets) =>
+      Effect.sync(() =>
+        Object.entries(targets).flatMap(([service, paths]) =>
+          (testSecretFiles.get(target.app)?.get(service) ?? []).flatMap((file) =>
+            paths.includes(file.target) ? [{ service, target: file.target, content: file.content }] : [],
+          ),
+        ),
+      ),
     exec: (target, command) =>
       Effect.scoped(
         provider.execStream(target, command).pipe(

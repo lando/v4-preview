@@ -1,0 +1,102 @@
+import { Effect, Redacted, Result, Schema } from "effect";
+import { type AppPlan, PortablePath, ProviderId, type SecretFilePlan } from "../schema/index.ts";
+import type { ResolvedSecretFile, RuntimeProviderShape } from "../services/index.ts";
+import {
+  TEST_APP_ID,
+  TEST_SERVICE_NAME,
+  bytesEqual,
+  makeTestServicePlan,
+  requireContract,
+  utf8,
+} from "./_shared.ts";
+import { providerContractStep } from "./provider-contract-step.ts";
+import { waitForProviderFixture } from "./provider-fixture-logs.ts";
+
+const TARGET = Schema.decodeUnknownSync(PortablePath)("/run/secrets/contract");
+const FILE: SecretFilePlan = {
+  name: "contract",
+  target: TARGET,
+  uid: 0,
+  gid: 0,
+  mode: 0o444,
+  source: { kind: "value", value: { _tag: "SecretRef", reference: "CONTRACT" } },
+};
+
+/** A provider that declares `secretFiles` delivers each start's own value and can read it back. */
+export const checkSecretFiles = Effect.fnUntraced(function* (provider: RuntimeProviderShape, plan: AppPlan) {
+  const declared = (provider.capabilities.secretFiles ?? "none") !== "none";
+  const read = provider.readSecretFiles;
+  yield* requireContract(
+    declared === (read !== undefined),
+    "readSecretFiles is present exactly when secretFiles is declared",
+  );
+  if (!declared || read === undefined) return;
+  const secretPlan: AppPlan = {
+    ...plan,
+    services: {
+      [TEST_SERVICE_NAME]: { ...makeTestServicePlan(ProviderId.make(provider.id)), secretFiles: [FILE] },
+    },
+  };
+  const bringDown = (containers: "stop" | "remove") =>
+    provider
+      .bringDown(
+        { app: TEST_APP_ID },
+        containers === "stop" ? { containers } : { containers, volumes: false },
+      )
+      .pipe(providerContractStep(`bringDown ${containers} around secret files`));
+  const start = (value: string) => {
+    const file: ResolvedSecretFile = {
+      target: FILE.target,
+      uid: FILE.uid,
+      gid: FILE.gid,
+      mode: FILE.mode,
+      content: Redacted.make(utf8(value)),
+    };
+    return Effect.scoped(
+      provider.apply(secretPlan, { reconcile: true, resolveSecretFiles: () => Effect.succeed([file]) }),
+    ).pipe(providerContractStep("apply succeeds with a secret file"));
+  };
+  const expectContent = Effect.fnUntraced(function* (value: string, step: string) {
+    const files = yield* read({ app: TEST_APP_ID }, { [TEST_SERVICE_NAME]: [TARGET] }).pipe(
+      providerContractStep(step),
+    );
+    yield* requireContract(
+      files.length === 1 &&
+        files.every(
+          ({ service, target, content }) =>
+            service === TEST_SERVICE_NAME &&
+            target === TARGET &&
+            bytesEqual(Redacted.value(content), utf8(value)),
+        ),
+      step,
+    );
+  });
+
+  yield* bringDown("remove");
+  const unresolved = yield* Effect.scoped(provider.apply(secretPlan, { reconcile: true })).pipe(
+    Effect.result,
+  );
+  yield* requireContract(
+    Result.isFailure(unresolved),
+    "apply refuses a service whose secret files were not resolved",
+  );
+  yield* start("contract-secret-one");
+  yield* waitForProviderFixture(provider, {
+    app: TEST_APP_ID,
+    service: TEST_SERVICE_NAME,
+    plan: secretPlan,
+  });
+  yield* expectContent("contract-secret-one", "a started service holds its secret file");
+  yield* bringDown("stop");
+  yield* start("contract-secret-two");
+  yield* expectContent("contract-secret-two", "starting a stopped service delivers the current value");
+  const unwritten = yield* read(
+    { app: TEST_APP_ID },
+    { [TEST_SERVICE_NAME]: [Schema.decodeUnknownSync(PortablePath)("/run/secrets/unplanned")] },
+  ).pipe(providerContractStep("readSecretFiles accepts a path no container holds"));
+  yield* requireContract(
+    unwritten.length === 0,
+    "readSecretFiles returns nothing for a path Lando did not write",
+  );
+  yield* bringDown("remove");
+});

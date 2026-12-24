@@ -256,10 +256,43 @@ export interface ApplyOptions {
   readonly resolveServiceEnvironment?: (
     service: ServicePlan,
   ) => Effect.Effect<Readonly<Record<string, string>>, ProviderError>;
+  /**
+   * Resolves `service.secretFiles`. The provider resolves every service it is about to start before
+   * it changes anything, then writes the files before each start. A failure to write one fails the
+   * start: a service never runs without a secret it asked for.
+   */
+  readonly resolveSecretFiles?: (
+    service: ServicePlan,
+  ) => Effect.Effect<ReadonlyArray<ResolvedSecretFile>, ProviderError>;
   /** Await each verified creation before starting services; failure aborts apply. Never called for adoption. */
   readonly onVolumeCreated?: (
     fact: import("../schema/volume-initialization.ts").VolumeCreationFact,
   ) => Effect.Effect<void, ProviderError>;
+}
+
+/** One secret file ready to write; `target`, `uid`, `gid`, and `mode` are the planned ones. */
+export interface ResolvedSecretFile {
+  readonly target: PortablePath;
+  readonly uid: number;
+  readonly gid: number;
+  readonly mode: number;
+  readonly content: Redacted.Redacted<Uint8Array>;
+}
+
+/** One secret file as a service's container holds it. */
+export interface SecretFileContent {
+  readonly service: string;
+  readonly target: PortablePath;
+  readonly content: Redacted.Redacted<Uint8Array>;
+}
+
+/**
+ * One value from a container's environment. `variable` says which requested name of which service
+ * held it, and is absent when a container was read by id.
+ */
+export interface AppEnvironmentValue {
+  readonly value: Redacted.Redacted<string>;
+  readonly variable?: { readonly service: string; readonly name: string };
 }
 
 export interface ApplyResult {
@@ -311,6 +344,7 @@ export interface EphemeralServiceTarget extends ServiceSelector {
   readonly plan: AppPlanBase;
   readonly user?: string;
   readonly resolveServiceEnvironment?: ApplyOptions["resolveServiceEnvironment"];
+  readonly resolveSecretFiles?: ApplyOptions["resolveSecretFiles"];
   /** Awaited for each verified volume the run creates, before the command starts. */
   readonly onVolumeCreated?: ApplyOptions["onVolumeCreated"];
 }
@@ -880,7 +914,18 @@ export class RuntimeProvider extends Context.Service<
     readonly readAppEnvironment: (
       target: AppSelector & Pick<LogTarget, "containerId"> & { readonly knownLiterals?: ReadonlySet<string> },
       names: Readonly<Record<string, ReadonlyArray<string>>>,
-    ) => Effect.Effect<ReadonlyArray<Redacted.Redacted<string>>, ProviderError>;
+    ) => Effect.Effect<ReadonlyArray<AppEnvironmentValue>, ProviderError>;
+    /**
+     * Reads secret files back from the app's existing containers, so their text can be redacted from
+     * output when the source is not available. `targets` names planned paths per service; a container
+     * that Lando did not write a path into contributes nothing for it, and an app that asks for no
+     * path costs no engine request. Never starts a container or reads a secret source. Present
+     * exactly when `capabilities.secretFiles` is declared and not `none`.
+     */
+    readonly readSecretFiles?: (
+      target: AppSelector,
+      targets: Readonly<Record<string, ReadonlyArray<PortablePath>>>,
+    ) => Effect.Effect<ReadonlyArray<SecretFileContent>, ProviderError>;
     readonly exec: (target: ExecTarget, command: CommandSpec) => Effect.Effect<ExecResult, ProviderError>;
     readonly execStream: (
       target: ExecTarget,

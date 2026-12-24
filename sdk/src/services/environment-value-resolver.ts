@@ -1,12 +1,22 @@
 import { Context, type Effect, type Scope } from "effect";
 import type { EnvironmentValueResolutionError, SecretStoreError } from "../errors/index.ts";
+import type { AppPlanBase, ServicePlan } from "../schema/app-plan.ts";
 import type { Environment } from "../schema/environment-value.ts";
+import type { ResolvedSecretFile } from "./provider.ts";
 
 /** The enclosing operation Scope releases the memo; masking remains owned by the runtime through output drain. */
 export interface EnvironmentValueResolverSession {
   readonly resolveEnvironment: (
     environment: Environment,
   ) => Effect.Effect<Record<string, string>, SecretStoreError | EnvironmentValueResolutionError>;
+  /**
+   * Reads the service's planned secret files from their sources, at most 64 KiB each, and registers
+   * their text for redaction. A host file is read only at the physical path project approval reviewed.
+   */
+  readonly resolveSecretFiles: (
+    plan: Pick<AppPlanBase, "root" | "metadata">,
+    service: Pick<ServicePlan, "name" | "secretFiles">,
+  ) => Effect.Effect<ReadonlyArray<ResolvedSecretFile>, SecretStoreError | EnvironmentValueResolutionError>;
 }
 
 export class EnvironmentValueResolver extends Context.Service<

@@ -20,7 +20,7 @@ const configCapabilities: ProviderCapabilities = {
   ...TestRuntimeProvider.capabilities,
   composeProjectFields: { supported: ["configs"] },
   composeServiceFields: {
-    supported: ["configs", "secrets", "profiles", "labels"],
+    supported: ["configs", "profiles", "labels"],
   },
 };
 

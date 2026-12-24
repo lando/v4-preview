@@ -49,6 +49,7 @@ import { checkProviderFixtureLogs, waitForProviderFixture } from "./provider-fix
 import { checkHealthyDependencyContinuation } from "./provider-healthy-continuation.ts";
 import { checkHostChangeProposals } from "./provider-host-changes.ts";
 import { checkParkedServices } from "./provider-parked-services.ts";
+import { checkSecretFiles } from "./provider-secret-files.ts";
 import { checkProviderStartupDns } from "./provider-startup-dns.ts";
 
 export const CONTRACT_MATRIX_PLATFORMS: ReadonlyArray<HostPlatform> = ["darwin", "linux", "win32", "wsl"];
@@ -437,12 +438,18 @@ export const runProviderContract = Effect.fnUntraced(function* (
     .readAppEnvironment({ app: TEST_APP_ID }, { [TEST_SERVICE_NAME]: ["REQUESTED"] })
     .pipe(providerContractStep("readAppEnvironment resolves after apply"));
   yield* requireContract(
-    environment.length === 1 && environment.every(Redacted.isRedacted),
+    environment.length === 1 && environment.every(({ value }) => Redacted.isRedacted(value)),
     "readAppEnvironment returns exactly one Redacted requested value after apply",
   );
   yield* requireContract(
-    environment.map(Redacted.value).join() === "contract=requested",
+    environment.map(({ value }) => Redacted.value(value)).join() === "contract=requested",
     "readAppEnvironment returns the applied value without unrequested values",
+  );
+  yield* requireContract(
+    environment.every(
+      ({ variable }) => variable?.service === TEST_SERVICE_NAME && variable.name === "REQUESTED",
+    ),
+    "readAppEnvironment names the variable that held the value",
   );
   const missingEnvironment = yield* provider
     .readAppEnvironment({ app: TEST_APP_ID }, { [TEST_SERVICE_NAME]: ["MISSING"] })
@@ -630,6 +637,8 @@ export const runProviderContract = Effect.fnUntraced(function* (
       providerContractStep("remove configs realization fixture"),
     );
   }
+
+  yield* checkSecretFiles(provider, testAppPlan);
 
   const completingAppPlan = {
     ...testAppPlan,
