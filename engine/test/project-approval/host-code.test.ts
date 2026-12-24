@@ -45,7 +45,7 @@ const compose = async (content: string) => {
   );
 };
 const grants = async (content: string, scripts: readonly string[] = []) =>
-  projectHostCodeGrants({ document: await compose(content), file, scripts });
+  projectHostCodeGrants({ document: await compose(content), file, scripts, outsideFiles: new Map() });
 const scopes = async (...input: Parameters<typeof grants>) =>
   (await grants(...input)).map(({ scope }) => scope);
 

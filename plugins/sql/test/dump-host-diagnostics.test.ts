@@ -52,7 +52,6 @@ for (const compression of ["none", "gzip", "zstd"] as const) {
     `${compression} import preserves the source/read role and %s reason after admission`,
     async (code, reason) => {
       const path = join(root, "source.sql");
-      const file = Bun.file(path);
       const bytes = new TextEncoder().encode("select 1;");
       const prefix =
         compression === "gzip"
@@ -60,17 +59,13 @@ for (const compression of ["none", "gzip", "zstd"] as const) {
           : compression === "zstd"
             ? Bun.zstdCompressSync(bytes)
             : bytes;
+      await fs.writeFile(path, prefix);
+      const handle = await fs.open(path);
       let reads = 0;
-      const stream = spyOn(file, "stream").mockReturnValue(
-        new ReadableStream({
-          pull(controller) {
-            if (reads++ === 0) controller.enqueue(new Uint8Array(prefix.subarray(0, 4)));
-            else
-              controller.error(Object.assign(new Error("private SQL payload"), { code, secret: "password" }));
-          },
-        }),
-      );
-      const open = spyOn(Bun, "file").mockReturnValue(file);
+      const read = spyOn(Object.getPrototypeOf(handle), "read").mockImplementation(async () => {
+        if (reads++ === 0) return { bytesRead: 4, buffer: new Uint8Array(prefix.subarray(0, 4)) };
+        throw Object.assign(new Error("private SQL payload"), { code, secret: "password" });
+      });
       try {
         const error = failureOf(await Effect.runPromiseExit(Effect.scoped(prepare(path))));
         expect(error).toBeInstanceOf(DataTransferError);
@@ -80,11 +75,13 @@ for (const compression of ["none", "gzip", "zstd"] as const) {
           cause: { _tag: "FileIoError", operation: "read", reason, path },
         });
         expect(JSON.stringify(error)).not.toMatch(/private SQL payload|UNRECOGNIZED|password/u);
-        expect(await fs.readdir(root)).toEqual(compression === "none" ? [] : ["stage"]);
+        expect(await fs.readdir(root)).toEqual(
+          compression === "none" ? ["source.sql"] : ["source.sql", "stage"],
+        );
         if (compression !== "none") expect(await fs.readdir(join(root, "stage"))).toEqual([]);
       } finally {
-        open.mockRestore();
-        stream.mockRestore();
+        read.mockRestore();
+        await handle.close();
       }
     },
   );

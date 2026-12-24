@@ -7,8 +7,8 @@
  *   own, caches aside;
  * - change Lando itself, its plugins, or settings that every app shares.
  *
- * `flags` needs it when one of those flags is set, `outside` when that argument may name a path outside
- * the project, and `except` unless the subcommand is one of these.
+ * `flags` needs it when one of those flags is set, `outside` when that argument may name a file outside
+ * the project, directly or through a link, and `except` unless the subcommand is one of these.
  */
 export type CommandApproval =
   | "never"

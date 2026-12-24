@@ -1065,7 +1065,7 @@ expect(JSON.parse(lastRun.stdout).result.value).toEqual([":node-install-run", "s
       <Verify command="lando broken --format=json" expectExit={1} expect={{ stdout: { regex: "\"source\":\\s*\\{\\s*\"path\":\\s*\"[^\"]*\\.lando\\.yml\",\\s*\"task\":\\s*\"broken\"\\s*\\}" } }} />
     </Step>
     <Step name="lint-names-the-rule-and-skips-disabled">
-      <Verify command={`lando app:config:lint --format=json --jq '[.result.violations[] | {rule, reason, severity, path}]'`} expectExit={1} expect={{ stdout: "[{\"rule\":\"landofile.host-access\",\"reason\":\"tooling-command\",\"severity\":\"info\",\"path\":[\"tooling\",\"hello\",\"cmd\"]},{\"rule\":\"landofile.host-access\",\"reason\":\"tooling-command\",\"severity\":\"info\",\"path\":[\"tooling\",\"retired\",\"cmd\"]},{\"rule\":\"landofile.tooling\",\"reason\":\"alias-collision\",\"severity\":\"error\",\"path\":[\"tooling\",\"broken\",\"flags\",\"note\",\"alias\"]}]\n" }} />
+      <Verify command={`lando app:config:lint --format=json --jq '[.result.violations[] | {rule, reason, severity, path}]'`} expectExit={1} expect={{ stdout: "[{\"rule\":\"landofile.host-access\",\"reason\":\"tooling-command\",\"severity\":\"info\",\"path\":[\"tooling\",\"hello\",\"cmd\"]},{\"rule\":\"landofile.host-access\",\"reason\":\"tooling-command\",\"severity\":\"info\",\"path\":[\"tooling\",\"broken\",\"cmd\"]},{\"rule\":\"landofile.tooling\",\"reason\":\"alias-collision\",\"severity\":\"error\",\"path\":[\"tooling\",\"broken\",\"flags\",\"note\",\"alias\"]}]\n" }} />
     </Step>
     <Step name="refuse-malformed-task-help">
       <Run command="lando broken --help --format=json" expectExit={1} />

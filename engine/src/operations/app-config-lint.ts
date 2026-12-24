@@ -42,6 +42,7 @@ import { resolveAppIdentity } from "../planner/app-identity.ts";
 import { planResolvedApp } from "../planner/assemble.ts";
 import { declaredCapabilitiesFrom } from "../planner/capability-source.ts";
 import { providerAlternatives } from "../planner/compose-capabilities.ts";
+import { contributedTasks } from "../planner/contributed-tooling.ts";
 import { readAppDataIdentity } from "../planner/data-identity.ts";
 import { invalidServiceDnsNameReason } from "../planner/dns-name-validation.ts";
 import { eventContainerAvailabilityIssues } from "../planner/event-availability-issues.ts";
@@ -62,6 +63,7 @@ import { toolingAndEventIssues } from "../planner/tooling-event-issues.ts";
 import { toolingNameShadowIssues } from "../planner/tooling-name-shadows.ts";
 import { FileSyncPolicy, fileSyncMetadata, makeFileSyncPolicy } from "../plugins/file-sync-policy.ts";
 import { lintProjectHostAccess } from "../project-approval/exposure.ts";
+import { lintProjectHostCode } from "../project-approval/host-code-lint.ts";
 import { lintLandofileSnapshot } from "../services/landofile-live.ts";
 import { lintBunShellScripts } from "./app-config-lint-scripts.ts";
 import { makeCandidateReads } from "./candidate-file-system.ts";
@@ -207,6 +209,10 @@ const lintConfig = Effect.fnUntraced(function* (
     snapshot.resolved === undefined
       ? []
       : yield* lintProjectHostAccess(snapshot.resolved, snapshot.landofilePath);
+  const hostCodeFindings = (contributed?: ReturnType<typeof contributedTasks>) =>
+    snapshot.resolved === undefined
+      ? Effect.succeed([])
+      : lintProjectHostCode(snapshot.resolved, snapshot.landofilePath, contributed);
   const survivingTypeFindings: ConfigLintViolation[] = [];
   if (snapshot.survivingServiceTypes?.length) {
     const registry = yield* PluginRegistry;
@@ -368,6 +374,7 @@ const lintConfig = Effect.fnUntraced(function* (
     const pathUnavailable = overlapsUnavailable(path, unavailable);
     const abortedViolations = mergeLintFindings([
       ...result.violations,
+      ...(yield* hostCodeFindings()),
       ...envFindings,
       ...resolved.issues
         .filter((issue) => !overlapsUnavailable(issue.path, unavailable))
@@ -448,7 +455,8 @@ const lintConfig = Effect.fnUntraced(function* (
         ),
     )
     .map((issue) => attributeEffectiveLintIssue(landofile, issue));
-  const earlier = [...result.violations, ...envFindings, ...evaluated];
+  const hostCode = yield* hostCodeFindings(contributedTasks(resolution));
+  const earlier = [...result.violations, ...hostCode, ...envFindings, ...evaluated];
   const planningFindings: ConfigLintViolation[] = [];
   let skip: ConfigLintSkip | undefined;
   const { placement } = resolution;

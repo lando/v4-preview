@@ -1,6 +1,5 @@
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
-import { bunShellScriptPaths } from "@lando/landofile/bun-sh-discovery";
 import { provenanceOf } from "@lando/landofile/provenance";
 import { mapFailures } from "@lando/sdk/command-result";
 import type { HostApprovalRequiredError, LandofileValidationError } from "@lando/sdk/errors";
@@ -239,27 +238,25 @@ export const recheckProjectExposure = Effect.fnUntraced(function* (plan: AppPlan
   if (first !== undefined) return yield* refused(root, [first, ...rest]);
 });
 
-/** Location-only diagnostics. Lint does not grant approval or run an authored command. */
+/**
+ * Location-only diagnostics for everything but tooling and event steps, which `lintProjectHostCode`
+ * lists. Lint does not grant approval or run an authored command.
+ */
 export const lintProjectHostAccess = Effect.fnUntraced(function* (
   landofile: LoadScopedLandofile,
   file: string,
 ) {
   const appRoot = landofile.context.appRoot;
   const input = { landofile };
-  // The script lint reports the scripts, and a directory it cannot read. Here they only name event targets.
-  const scripts = yield* bunShellScriptPaths(appRoot).pipe(Effect.orElseSucceed(() => []));
-  const inventory = projectInventory(
-    input,
-    file,
-    scripts.map(({ absolutePath }) => ({ path: absolutePath })),
-  );
+  const inventory = projectInventory(input, file);
   const mounts = yield* Effect.tryPromise(() => realpath(appRoot)).pipe(
     Effect.flatMap((root) => collectBindExposures(input, root, file)),
     Effect.orElseSucceed(() => []),
   );
   const approvals: ConfigLintViolation[] = [];
   for (const item of inventory.items) {
-    if (["bind-mount", "script", "unavailable-authority"].includes(item.kind)) continue;
+    if (["bind-mount", "unavailable-authority"].includes(item.kind)) continue;
+    if (item.path[0] === "tooling" || item.path[0] === "events") continue;
     approvals.push({
       rule: "landofile.host-access",
       severity: "info",

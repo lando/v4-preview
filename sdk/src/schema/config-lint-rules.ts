@@ -426,12 +426,22 @@ export const CONFIG_LINT_RULES = {
     ],
   },
   "landofile.host-access": {
-    stages: ["script"],
+    stages: ["fragment", "resolve", "script"],
     severities: ["info"],
     summary:
-      "A project declares a host script under .lando/scripts. This finding reports its presence, not whether it will run.",
-    examplePaths: [".lando/scripts/example.bun.sh"],
-    reasons: [{ id: "script", summary: "Lando discovered a project Bun Shell script." }],
+      "The project reaches the host, so it needs approval with `lando app:trust`. Lint lists each entry that needs approval, whether or not you already approved it, and never whether it will run.",
+    examplePaths: ["tooling.deploy.cmd", "events.post-start[0]", ".lando/scripts/example.bun.sh"],
+    reasons: [
+      { id: "tooling-command", summary: "A tooling command runs on the host, or a run can send it there." },
+      {
+        id: "event-command",
+        summary:
+          "An event step reaches the host, another app's data, or a file outside the project, directly or through a link.",
+      },
+      { id: "script", summary: "Lando discovered a project Bun Shell script." },
+      { id: "typescript", summary: "A Landofile layer is TypeScript, which runs on the host." },
+      { id: "bind-mount", summary: "A mount's source is outside the project." },
+    ],
   },
   "landofile.host-shell": {
     stages: ["resolve", "planning", "global-config"],

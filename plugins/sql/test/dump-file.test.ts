@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { chmod, lstat, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { HostReadScope } from "@lando/data-mover/host-read";
 import {
   CommandInputValidationError,
   CommandStdioError,
@@ -66,6 +67,28 @@ describe("dump files", () => {
         ),
       ),
     );
+
+  test("a dump read under a project scope is copied, so a later swap cannot change what is imported", async () => {
+    const path = join(root, "dump.sql");
+    await writeFile(path, "select 1;\n");
+    const staged = await Effect.runPromise(
+      Effect.scoped(
+        prepareDumpFile({
+          file: path,
+          stagingDir: join(root, "staging"),
+          privateFileAccess: noPrivateAccess,
+        }).pipe(
+          Effect.flatMap((prepared) =>
+            Effect.promise(async () => {
+              await writeFile(path, "select 2;\n");
+              return { ...prepared, bytes: await readFile(prepared.path, "utf8") };
+            }),
+          ),
+        ),
+      ).pipe(Effect.provideService(HostReadScope, { root })),
+    );
+    expect(staged).toMatchObject({ digest: sha256("select 1;\n"), bytes: "select 1;\n" });
+  });
 
   describe("ensureDumpFile", () => {
     test("reports a missing file", async () => {

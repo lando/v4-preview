@@ -5,7 +5,16 @@ import { Effect, Option } from "effect";
 import { resolveAppIdentity } from "./app-identity.ts";
 import { declaredCapabilitiesFrom } from "./capability-source.ts";
 import { readAppDataIdentity } from "./data-identity.ts";
-import { plannerServices, resolveLandofileForLint } from "./event-set.ts";
+import { type ResolvedLandofile, plannerServices, resolveLandofileForLint } from "./event-set.ts";
+
+/** The tasks service types add to a resolved project, without the ones the project declares itself. */
+export const contributedTasks = ({
+  toolingResolution,
+  landofile,
+}: Pick<ResolvedLandofile, "toolingResolution" | "landofile">): Readonly<Record<string, ToolingTaskShape>> =>
+  Object.fromEntries(
+    Object.entries(toolingResolution.tasks).filter(([name]) => !Object.hasOwn(landofile.tooling ?? {}, name)),
+  );
 
 /**
  * The tasks a project's service types add, exactly as planning resolves them, without contacting a
@@ -33,13 +42,7 @@ export const contributedTooling = Effect.fnUntraced(function* (
         return Effect.succeed(capabilities === undefined ? undefined : { provider, capabilities });
       },
     });
-    if (resolved._tag !== "Resolved") return {};
-    const { toolingResolution, landofile: document } = resolved.resolution;
-    return Object.fromEntries(
-      Object.entries(toolingResolution.tasks).filter(
-        ([name]) => !Object.hasOwn(document.tooling ?? {}, name),
-      ),
-    );
+    return resolved._tag === "Resolved" ? contributedTasks(resolved.resolution) : {};
   }).pipe(
     Effect.provideService(PluginRegistry, registry.value),
     Effect.orElseSucceed(() => ({})),
