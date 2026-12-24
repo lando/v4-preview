@@ -284,7 +284,7 @@ export const cases: readonly GuideCase[] = [
       Effect.gen(function* () {
         for (const [recipe, reason] of [
           ["pantheon", "hoster"],
-          ["drupal10", "no-v4-version"],
+          ["drupal6", "no-v4-version"],
           ["unknown-recipe", "unknown"],
         ] as const) {
           yield* Effect.promise(() =>
@@ -300,6 +300,40 @@ export const cases: readonly GuideCase[] = [
             cause: { _tag: "Lando3UnsupportedRecipeError", reason, keyPath: ["recipe"] },
           });
         }
+      }),
+  },
+  {
+    id: "convert-older-drupal",
+    reason: "Drupal 7 to 10 convert to lamp with Drush, and Drupal 8 stops until the site runs on PHP 8.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const file = join(context.testDir, ".lando.yml");
+        for (const major of ["7", "9", "10"]) {
+          yield* Effect.promise(() => Bun.write(file, `name: my-site\nrecipe: drupal${major}\n`));
+          const written = yield* context.runCli(write);
+          expect(written.exitCode, written.stdout).toBe(0);
+          const config = yield* context.runCli("lando app:config --format=json");
+          expect(config.exitCode, config.stdout).toBe(0);
+          expect(JSON.parse(config.stdout).result.landofile).toMatchObject({
+            recipe: { id: "lamp", options: { php: "8.1", database: "mysql:8.0", webroot: "." } },
+            services: { database: { creds: { user: `drupal${major}`, database: `drupal${major}` } } },
+            tooling: { drush: { service: "appserver", cmd: [":drupal-local", "drush"] } },
+          });
+        }
+        const drupal8 = "name: my-site\nrecipe: drupal8\n";
+        yield* Effect.promise(() => Bun.write(file, drupal8));
+        const refused = yield* context.runCli(write);
+        expect(refused.exitCode, refused.stdout).toBe(1);
+        expect(JSON.parse(refused.stdout).error).toMatchObject({
+          _tag: "ConfigTranslateError",
+          message: expect.stringContaining("Drupal 8 doesn't run on PHP 8"),
+        });
+        expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(drupal8);
+        yield* Effect.promise(() => Bun.write(file, `${drupal8}config:\n  php: "8.1"\n`));
+        const upgraded = yield* context.runCli(write);
+        expect(upgraded.exitCode, upgraded.stdout).toBe(0);
       }),
   },
   {
