@@ -208,7 +208,7 @@ interface Fixture {
 const mount = (source: string, target: string) => ({ type: "bind", source, target, readOnly: true });
 const PHP_INI = mount("conf/php.ini", "/usr/local/etc/php/conf.d/zzz-lando-my-custom.ini");
 /** An app's own PHP settings file decides, so Lando 3's settings are not written over it. */
-const OWN_PHP_INI = { mounts: [PHP_INI], ini: reset(), environment: { PHP_MEMORY_LIMIT: "1G" } };
+const OWN_PHP_INI = { mounts: [PHP_INI], environment: { PHP_MEMORY_LIMIT: "1G" } };
 const PHP_PATH =
   "/app/vendor/bin:/app/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/var/www/.composer/vendor/bin";
 const NODE_PATH =
@@ -643,18 +643,10 @@ config: {webroot: web, php: "8.3", via: nginx, xdebug: true, config: {php: conf/
 
 /** What Lando 3 ran and Lando 4 would not, for a recipe with MySQL or MariaDB, or for the MEAN one. */
 const lando3Defaults = (name: string, app: Mapping): Mapping => {
-  const { appserver, database } = mapping(app.services);
+  const { database } = mapping(app.services);
   const [task, cmd] = name === "mean" ? ["yarn", "npx --yes yarn"] : ["php", "php"];
   return {
     services: {
-      ...when(appserver !== undefined, {
-        appserver: {
-          ini: {
-            memory_limit: "1G",
-            error_reporting: "E_ALL & ~E_DEPRECATED",
-          },
-        },
-      }),
       ...when(database !== undefined, {
         database:
           name === "mean"

@@ -264,13 +264,13 @@ test("the port is noted once, however many files change the service", async () =
 
 const php = (settings: string) => service(`services: {web: {type: "php:8.3"${settings}}}`, "web");
 
-test("PHP keeps the settings Lando 3 shipped, under the memory limit the app sets", async () => {
-  // Lando 4 ships the others itself.
-  expect((await php("")).ini).toEqual({ memory_limit: "1G", error_reporting: "E_ALL & ~E_DEPRECATED" });
-  expect(await php(", overrides: {environment: {PHP_MEMORY_LIMIT: 2G}}")).toMatchObject({
-    ini: { memory_limit: "2G" },
-  });
-  expect(await php(", overrides: {image: 'custom:1'}")).not.toHaveProperty("ini");
+test("PHP gets no settings, and a memory limit the app set by Lando 3's variable gets a note", async () => {
+  const plain = await php("");
+  expect(plain).not.toHaveProperty("ini");
+  expect(plain.notes).not.toContainEqual(expect.stringContaining("memory"));
+  const limited = await php(", overrides: {environment: {PHP_MEMORY_LIMIT: 2G}}");
+  expect(limited).not.toHaveProperty("ini");
+  expect(limited.notes).toContainEqual(expect.stringContaining("PHP_MEMORY_LIMIT on web"));
 });
 
 const PATHS = { php: "/app/vendor/bin:/app/bin:", node: "/app/node_modules/.bin:" };
@@ -330,12 +330,8 @@ test("a PATH a Lando 4 file sets stays", async () => {
 test("an app's own PHP settings file decides, also over an app that is already Lando 4", async () => {
   const own = "config: {php: my.ini}";
   const first = await php(`, ${own}`);
+  expect(first).toMatchObject({ environment: { PHP_MEMORY_LIMIT: "1G" } });
   expect(first).not.toHaveProperty("ini");
-  expect(first.notes).toContainEqual(expect.stringContaining("memory_limit = 1G"));
-  const files = { ".lando.yml": 'name: app\nservices: {web: {type: "php:8.3"}}\n' };
-  const below = await convert(files);
-  const above = await convert({ ".lando.local.yml": `services: {web: {${own}}}\n` }, below.outputs);
-  expect(above.services.web).not.toHaveProperty("ini");
   const theirs = established({
     name: "app",
     runtime: 4,

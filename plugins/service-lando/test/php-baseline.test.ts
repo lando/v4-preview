@@ -62,7 +62,7 @@ describe("PHP baseline ini", () => {
     const [header, ...lines] = baselineIni.split("\n");
     expect(header).toMatch(/^; /u);
     expect(lines).toEqual([
-      "memory_limit = 512M",
+      "memory_limit = 1G",
       "post_max_size = 128M",
       "upload_max_filesize = 100M",
       "opcache.revalidate_freq = 0",

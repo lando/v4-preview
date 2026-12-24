@@ -47,12 +47,6 @@ export const LANDO3_RECIPES: Readonly<Record<string, RecipeDefaults>> = {
   mean: { node: "18", database: "mongodb:7.0", tasks: { yarn: "npx --yes yarn" } },
 };
 
-/** The php.ini settings an app can notice where Lando 4 has another default. */
-export const LANDO3_PHP_INI = {
-  memory_limit: "1G",
-  error_reporting: "E_ALL & ~E_DEPRECATED",
-};
-
 export interface Lando3Login {
   readonly creds: Readonly<Record<string, string>>;
   readonly environment: Readonly<Record<string, string>>;
@@ -280,49 +274,29 @@ const withPath = (
 /** Where Lando 3 and Lando 4 mount an app's own PHP settings. */
 const PHP_INI_DIR = "/usr/local/etc/php/";
 
-const withPhpSettings = (
-  name: string,
-  patch: V4Wire,
-  { effective, established, report }: DefaultsContext,
-): V4Wire => {
-  const { image, build } = effective(name);
-  // Lando 4 refuses ini: for PHP it does not know, which reads the image's own files.
-  if (image !== undefined || mapping(build).context !== undefined) return patch;
-  const below = established(name);
+const withPhpSettings = (name: string, patch: V4Wire, { effective, report }: DefaultsContext): V4Wire => {
   const limit = mapping(patch.environment).PHP_MEMORY_LIMIT;
-  const ownFile = Array.isArray(patch.mounts)
-    ? patch.mounts.some((mount) => String(mapping(mount).target).startsWith(PHP_INI_DIR))
-    : false;
+  const { environment, ini } = effective(name);
+  const ownFile = asList(patch.mounts).some((mount) => String(mapping(mount).target).startsWith(PHP_INI_DIR));
   if (!ownFile) {
-    if (below !== undefined) return patch;
-    const memory = typeof limit === "string" && !limit.includes("$") ? { memory_limit: limit } : {};
-    return { ...patch, ini: { ...LANDO3_PHP_INI, ...memory } };
-  }
-  // Lando 4 reads ini: after every file, so what conversion wrote before has to go.
-  const replaces = below?.ini !== undefined && equal(below.ini, LANDO3_PHP_INI);
-  if (below !== undefined && !replaces) {
-    if (below.ini !== undefined)
+    if (limit !== undefined)
       report(
         "needs-review",
-        `An earlier file sets PHP settings under services.${name}.ini, which win over this app's own PHP settings file.`,
-        `Remove from services.${name}.ini what the file should decide.`,
+        `Lando 3's PHP settings read PHP_MEMORY_LIMIT on ${name}. Lando 4's don't, and its limit is 1G.`,
+        `If the app needs another limit, set memory_limit under services.${name}.ini, or in a PHP settings file.`,
       );
     return patch;
   }
-  report(
-    "needs-review",
-    `Lando 3 put these under this app's own PHP settings file, and Lando 4 has other defaults: ${Object.entries(
-      LANDO3_PHP_INI,
-    )
-      .map(([key, value]) => `${key} = ${value}`)
-      .join(", ")}.`,
-    "Add the ones the app needs to that file.",
-  );
-  return {
-    // A copy of Lando 3's own file reads this.
-    ...withEnvironment(patch, { PHP_MEMORY_LIMIT: LANDO3_PHP_INI.memory_limit }),
-    ...(replaces ? { ini: reset() } : {}),
-  };
+  if (ini !== undefined)
+    report(
+      "needs-review",
+      `An earlier file sets PHP settings under services.${name}.ini, which win over this app's own PHP settings file.`,
+      `Remove from services.${name}.ini what the file should decide.`,
+    );
+  // A copy of Lando 3's own file reads this.
+  return mapping(environment).PHP_MEMORY_LIMIT === undefined
+    ? withEnvironment(patch, { PHP_MEMORY_LIMIT: "1G" })
+    : patch;
 };
 
 const INSTALLS_PACKAGES =

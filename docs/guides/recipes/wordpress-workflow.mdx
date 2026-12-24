@@ -33,7 +33,7 @@ Keep that port when calling the site from a service. [Service DNS](../subsystems
 
 ## Confirm the tools
 
-`framework: wordpress` installs pinned WP-CLI on stock PHP services and sets `WP_CLI_ALLOW_ROOT=1`, so `lando wp` works with Lando's root tooling user. Like every stock PHP service, `appserver` also gets [Lando's PHP baseline](../services/php-customization.mdx#see-the-php-baseline): a 512M memory limit for WP-CLI and web requests, and uploads of up to 100 MB in the media library. Custom images supply their own tools and settings. Want different limits? Set them under `ini:` on `appserver`. See [Change PHP settings](../services/php-settings.mdx) and [Change upload size limits](../services/php-upload-limits.mdx).
+`framework: wordpress` installs pinned WP-CLI on stock PHP services and sets `WP_CLI_ALLOW_ROOT=1`, so `lando wp` works with Lando's root tooling user. Like every stock PHP service, `appserver` also gets [Lando's PHP baseline](../services/php-customization.mdx#see-the-php-baseline): a 1G memory limit for WP-CLI and web requests, and uploads of up to 100 MB in the media library. Custom images supply their own tools and settings. Want different limits? Set them under `ini:` on `appserver`. See [Change PHP settings](../services/php-settings.mdx) and [Change upload size limits](../services/php-upload-limits.mdx).
 
 ```sh
 lando wp --info

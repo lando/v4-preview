@@ -718,7 +718,6 @@ test("a file below the one naming the recipe can change the recipe's services an
     services: {
       appserver: {
         xdebug: true,
-        ini: expect.objectContaining({ memory_limit: "1G" }),
       },
       database: { creds: { user: "drupal11", password: "drupal11", database: "drupal11" }, ports: ["3306"] },
     },

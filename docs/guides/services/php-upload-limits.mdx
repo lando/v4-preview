@@ -111,9 +111,9 @@ If the first check still prints the old values, run `lando app:config` and confi
       <Run command="lando start" />
       <Verify command={`lando exec appserver -- php -r 'echo ini_get("upload_max_filesize"), " ", ini_get("post_max_size"), PHP_EOL;'`} expect={{ stdout: { regex: "(?:^|\\n)100M 128M\\r?\\n" } }} />
     </Step>
-    <Hidden reason="The stock baseline also carries the 512M memory limit that framework wordpress and the Drupal CMS recipe used to add themselves">
+    <Hidden reason="The stock baseline also carries the memory limit that framework wordpress and the Drupal CMS recipe used to add themselves">
       <Step name="baseline-memory">
-        <Verify command={`lando exec appserver -- php -r 'echo ini_get("memory_limit"), PHP_EOL;'`} expect={{ stdout: { regex: "(?:^|\\n)512M\\r?\\n" } }} />
+        <Verify command={`lando exec appserver -- php -r 'echo ini_get("memory_limit"), PHP_EOL;'`} expect={{ stdout: { regex: "(?:^|\\n)1G\\r?\\n" } }} />
       </Step>
     </Hidden>
     <Hidden reason="Install the page's upload probe from the fixture copy, and a copy as the front controller">

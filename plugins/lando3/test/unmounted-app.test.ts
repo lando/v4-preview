@@ -3,7 +3,7 @@ import { decodeLandofileSourceValue, isPlainRecord, mergeLandofiles } from "@lan
 import { createRedactor } from "@lando/sdk/secrets";
 import { Effect } from "effect";
 import { document, documentSet, fakeDecomposers } from "./fixtures/fake-decomposers.ts";
-import { LANDO3_PHP, LANDO3_PHP_APACHE, LANDO3_PHP_PATH } from "./fixtures/lando3-defaults.ts";
+import { LANDO3_PHP_APACHE, LANDO3_PHP_PATH } from "./fixtures/lando3-defaults.ts";
 import { makeTestTranslator } from "./fixtures/test-ports.ts";
 
 const translate = async (files: Readonly<Record<string, string>>) => {
@@ -55,7 +55,7 @@ describe("a service without the app mounted", () => {
       ".lando.yml": 'services: {web: {type: "php:8.3", via: nginx, webroot: web, app_mount: disabled}}',
     });
     expect(services).toEqual({
-      web: { type: "php:8.3", ...LANDO3_PHP, via: "fpm", appMount: false, webroot: "/app/web" },
+      web: { type: "php:8.3", via: "fpm", appMount: false, webroot: "/app/web" },
       "web-nginx": { type: "nginx", backend: "web", webroot: "web" },
     });
     expect(notes).toContainEqual(

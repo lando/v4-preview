@@ -4,7 +4,7 @@ import { LandofileAuthoringFragment } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import { Effect, Result, Schema } from "effect";
 import { document, documentSet, fakeDecomposers } from "./fixtures/fake-decomposers.ts";
-import { LANDO3_NODE_PATH, LANDO3_PHP, LANDO3_PHP_APACHE } from "./fixtures/lando3-defaults.ts";
+import { LANDO3_NODE_PATH, LANDO3_PHP_APACHE } from "./fixtures/lando3-defaults.ts";
 import { makeTestTranslator as makeLando3ConfigTranslator } from "./fixtures/test-ports.ts";
 
 const translate = (text: string) => {
@@ -434,7 +434,7 @@ test("keeps authored services when a generated PHP companion collides", async ()
   expect(result.outputs.map(({ fragment }) => fragment)).toEqual([
     {
       services: {
-        app: { type: "php:8.3", ...LANDO3_PHP, via: "fpm" },
+        app: { type: "php:8.3", via: "fpm" },
         "app-nginx": { type: "node:22" },
       },
     },
@@ -566,7 +566,7 @@ test("preserves app-relative webroots across a service and its companion", async
   expect(result.outputs.map(({ fragment }) => fragment)).toEqual([
     {
       services: {
-        appserver: { type: "php:8.3", ...LANDO3_PHP, via: "fpm", webroot: "web" },
+        appserver: { type: "php:8.3", via: "fpm", webroot: "web" },
         "appserver-nginx": { type: "nginx", backend: "appserver", webroot: "web" },
         legacy: { type: "apache", allowOverride: true, webroot: "./public/" },
       },

@@ -161,7 +161,7 @@ Lando writes `/usr/local/etc/php/conf.d/10-lando-baseline.ini` when building sto
 
 | Setting | Baseline | PHP's own default | Why |
 | --- | --- | --- | --- |
-| `memory_limit` | `512M` | `128M` | The Drupal CMS installer needs more than 128M, and so do Drush, WP-CLI, and resizing large uploaded images |
+| `memory_limit` | `1G` | `128M` | The Drupal CMS installer needs more than 128M, and so do Drush, WP-CLI, and resizing large uploaded images. It is a limit: PHP uses only the memory a request needs |
 | `upload_max_filesize` | `100M` | `2M` | Media libraries and import forms routinely take files larger than 2 MB |
 | `post_max_size` | `128M` | `8M` | It caps the whole request, so it has to sit above `upload_max_filesize` |
 | `opcache.revalidate_freq` | `0` | `2` seconds | PHP checks file modification times on every web request, so a save that changes the timestamp shows up on the next request |

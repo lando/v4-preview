@@ -64,7 +64,7 @@ ${publishedHttp}`,
             const limits = await fetch(`http://127.0.0.1:${port}/${service}-limits.php`, {
               signal: AbortSignal.timeout(5_000),
             });
-            expect(await limits.text(), service).toBe("512M 128M 100M 90 10000 4096  GP");
+            expect(await limits.text(), service).toBe("1G 128M 100M 90 10000 4096  GP");
           });
           yield* Effect.promise(async () => {
             await Bun.write(

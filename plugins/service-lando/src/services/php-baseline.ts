@@ -14,7 +14,7 @@ interface PhpIniSetting {
  * The last three are what php.ini-development ships; the official images install no php.ini.
  */
 export const PHP_DEVELOPMENT_DEFAULTS: ReadonlyArray<PhpIniSetting> = [
-  { setting: "memory_limit", value: "512M" },
+  { setting: "memory_limit", value: "1G" },
   { setting: "post_max_size", value: "128M" },
   { setting: "upload_max_filesize", value: "100M" },
   { setting: "opcache.revalidate_freq", value: "0" },

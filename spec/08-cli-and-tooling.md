@@ -1026,7 +1026,7 @@ Every routed recipe publishes an HTTPS-only route (`scheme` omitted), so plain H
 | `symfony` | Symfony, PHP, PostgreSQL (default: `postgres:16`), MariaDB or MySQL (`mysql:8.0`, `mysql:8.4`, `mysql:9.7`), Redis |
 | `backdrop` | Backdrop on `lamp`; appserver `uploadDirs: [files]` |
 | `joomla` | Joomla on `lamp`; appserver `uploadDirs: [images]` |
-| `craft` | Craft CMS 5 on `lamp`, PHP 8.2 or newer, webroot `web`; database settings kept in `.env` through `dotenv` with `CRAFT_DB_PASSWORD` a runtime binding and `PRIMARY_SITE_URL` the URL published for `appserver`; a 512M PHP memory limit drop-in; `craft` and prompt-free `craft-install` tasks; appserver `uploadDirs: [cpresources]` |
+| `craft` | Craft CMS 5 on `lamp`, PHP 8.2 or newer, webroot `web`; database settings kept in `.env` through `dotenv` with `CRAFT_DB_PASSWORD` a runtime binding and `PRIMARY_SITE_URL` the URL published for `appserver`; the baseline's 1G PHP memory limit (§6); `craft` and prompt-free `craft-install` tasks; appserver `uploadDirs: [cpresources]` |
 | `mean` | Node, MongoDB, optional Redis; starts the scaffolded server via `[:node-install-run, start]` |
 | `lamp` | Apache, PHP, MariaDB |
 | `lemp` | nginx, PHP-FPM, MariaDB |
