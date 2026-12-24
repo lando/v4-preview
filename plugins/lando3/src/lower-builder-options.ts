@@ -238,18 +238,14 @@ export const lowerBuilderOptions = (
           ctx,
           { basePath: [] },
         );
-  const ports = [
-    ...asList(earlier.patch.ports),
-    ...asList(fields.patch.ports),
-    ...asList(overrides.patch.ports),
-  ];
+  const added = [...asList(fields.patch.ports), ...asList(overrides.patch.ports)];
   return mergePatches(
     { patch: environment === undefined ? {} : { environment }, diagnostics },
     fields,
     overrides,
     applies("volumes") ? lowerVolumes(service, ctx, asList(overrides.patch.volumes)) : emptyPatch,
     {
-      patch: applies("ports") && service.ports !== null ? { ports: [...new Set(ports)] } : {},
+      patch: added.length > 0 ? { ports: [...new Set([...asList(earlier.patch.ports), ...added])] } : {},
       diagnostics: [],
     },
   );
