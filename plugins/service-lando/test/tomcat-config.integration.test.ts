@@ -37,7 +37,7 @@ describe("Tomcat paired catalog configuration live compatibility", () => {
                   service: {
                     type: serviceType.id,
                     webroot: "public",
-                    certs: false,
+                    tls: { cert: false },
                     ...(port === undefined ? {} : { port }),
                     entrypoint: [
                       "bash",

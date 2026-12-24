@@ -894,8 +894,8 @@ describe("ScenarioContextFactory", () => {
           (context) =>
             Effect.gen(function* () {
               yield* context.fixtures.use("app");
-              const run = yield* context.runCli(["config", "get", "defaultProviderId", "--format=json"], {
-                env: { LANDO_CONFIG__DEFAULT_PROVIDER_ID: "./docker-context" },
+              const run = yield* context.runCli(["config", "get", "defaultProvider", "--format=json"], {
+                env: { LANDO_CONFIG__DEFAULT_PROVIDER: "./docker-context" },
               });
               return {
                 value: JSON.parse(run.stdout).result.value,

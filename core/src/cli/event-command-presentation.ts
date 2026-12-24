@@ -1,4 +1,4 @@
-import { resolveProxyDefaultDomain } from "@lando/engine/config/proxy-default-domain";
+import { resolveRouterDefaultDomain } from "@lando/engine/config/router-default-domain";
 import type { ExecutableCommandInput } from "@lando/sdk/plugins";
 import { Renderer } from "@lando/sdk/services";
 import { Effect } from "effect";
@@ -39,7 +39,7 @@ export const presentEventCommandResult = Effect.fnUntraced(function* (
         },
         sourceEnv,
         redactionTokens,
-        proxyDefaultDomain: yield* resolveProxyDefaultDomain,
+        routerDefaultDomain: yield* resolveRouterDefaultDomain,
       });
       if (write === undefined) return;
       if (write.channel === "document") {

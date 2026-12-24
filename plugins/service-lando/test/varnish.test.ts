@@ -94,7 +94,7 @@ describe("varnish ServiceType", () => {
       test("resolves the backend and enables certs", async () => {
         const resolution = await resolveVarnishService(serviceType, { type: id, backend: "appserver" });
 
-        expect(resolution.normalizedConfig.certs).toBe(true);
+        expect(resolution.normalizedConfig.tls?.cert).toBe(true);
         expect(resolution.normalizedConfig.backend).toBe("appserver");
       });
 

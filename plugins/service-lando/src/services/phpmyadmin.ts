@@ -1,5 +1,5 @@
 import { AppFeatureSelectorMatchedNothingError, type PhpMyAdminHostsCredsError } from "@lando/sdk/errors";
-import { PortNumber, type ServiceConfig, ServiceName } from "@lando/sdk/schema";
+import { PortNumber, type ServiceConfig, ServiceName, withDefaultTlsCert } from "@lando/sdk/schema";
 import { PhpMyAdminServiceConfig } from "@lando/sdk/schema/services/phpmyadmin";
 import type {
   AppFeatureContext,
@@ -93,10 +93,9 @@ const makePhpMyAdminServiceType = (id: string, image: string): ServiceType => ({
       return {
         base: "lando",
         normalizedConfig: {
-          ...input.service,
+          ...withDefaultTlsCert(input.service),
           type: "phpmyadmin",
           image: input.service.image ?? image,
-          certs: input.service.certs ?? true,
         },
         features: [{ id: PHPMYADMIN_FEATURE_ID }],
       };

@@ -71,11 +71,6 @@ export const decodedPendingSites = (
         continue;
       }
       let destination: string | number = key;
-      if (
-        field === "security" &&
-        ["cas", "certificate-authority", "certificate-authorities"].includes(String(key))
-      )
-        destination = "ca";
       if (field === "build" && key === "dockerfile_inline") destination = "dockerfileInline";
       if ((field === "healthcheck" || field === "readiness") && key === "test") {
         destination = "command";

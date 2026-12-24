@@ -281,8 +281,8 @@ const cacheAwareLayer = (options: {
   readonly planCwds?: string[];
 }) => Layer.mergeAll(makeLayer(options), emptyPluginRegistry, AppCacheService.layer);
 
-const configLayer = (defaultProviderId: string | null) =>
-  configServiceLayer(Schema.decodeUnknownSync(GlobalConfig)({ defaultProviderId }));
+const configLayer = (defaultProvider: string | null) =>
+  configServiceLayer(Schema.decodeUnknownSync(GlobalConfig)({ defaultProvider }));
 
 const recordingEventLayer = (events: LandoEvent[]) =>
   Layer.effect(

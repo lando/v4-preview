@@ -425,7 +425,7 @@ export function makeTestRuntime(options: TestRuntimeOptions = {}): TestRuntime {
     record: () => Effect.void,
   });
 
-  const eventService = makeTestEventService(calls.events, config.events?.deliveryQueueCapacity);
+  const eventService = makeTestEventService(calls.events, config.eventDelivery?.queueCapacity);
 
   const deprecationService = DeprecationService.of({
     use: () => Effect.void,

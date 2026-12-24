@@ -126,20 +126,23 @@ test("native create sends only coarse completion data through the opted-in trans
     expect(await Bun.file(join(root, "rails-result", "Gemfile")).exists()).toBe(true);
     expect(await Bun.file(join(root, "rails-result", ".lando.yml")).exists()).toBe(true);
 
-    await writeFile(manifest, `${LOCAL_METADATA}lando:\n  fragment:\n    agentEnv: false\n`);
+    await writeFile(manifest, `${LOCAL_METADATA}lando:\n  fragment:\n    agentEnv:\n      enabled: false\n`);
     await run(true, "create", "./fixture", "composed-result");
     expect(await readFile(join(root, "composed-result", ".lando", "composed-result.yml"), "utf8")).toBe(
-      "agentEnv: false\n",
+      "agentEnv:\n  enabled: false\n",
     );
     expect(await readFile(join(root, "composed-result", "private-seed.txt"), "utf8")).toBe(
       "synthetic fixture content",
     );
 
     const skippedFiles = 'steps:\n  - files: {}\n    when: "{{ false }}"\n';
-    await writeFile(manifest, `${LOCAL_METADATA}${skippedFiles}lando:\n  fragment:\n    agentEnv: false\n`);
+    await writeFile(
+      manifest,
+      `${LOCAL_METADATA}${skippedFiles}lando:\n  fragment:\n    agentEnv:\n      enabled: false\n`,
+    );
     await run(true, "create", "./fixture", "fragment-result");
     expect(await readFile(join(root, "fragment-result", ".lando", "fragment-result.yml"), "utf8")).toBe(
-      "agentEnv: false\n",
+      "agentEnv:\n  enabled: false\n",
     );
     expect(await Bun.file(join(root, "fragment-result", "private-seed.txt")).exists()).toBe(false);
 

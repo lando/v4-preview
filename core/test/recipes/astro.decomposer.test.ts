@@ -59,7 +59,7 @@ describe("astro decomposition", () => {
           type: "node:{{ recipe.node }}",
           port: 4321,
           environment: { ASTRO_TELEMETRY_DISABLED: "1" },
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+          routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
         },
       },
       tooling: {

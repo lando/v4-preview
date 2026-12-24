@@ -51,10 +51,10 @@ Remote git and npm includes are pinned in `.lando.lock.yml` by resolved
 revision and SHA-256 content hash; local includes are not locked. See
 [Pin a remote include](#pin-a-remote-include).
 
-A whole Compose file can be included too, with Compose's own top-level
-`include:` key rather than `includes:`. Its services become `type: compose`
+A whole Compose file can be included too, with `kind: compose`. Its services become `type: compose`
 services of your app, and relative paths inside a local compose file resolve
-from that file's directory. See
+from that file's directory. The Compose file can use its own `include:` to name
+other Compose files. See
 [Fold the stack into your app](../config/networks.mdx#fold-the-stack-into-your-app).
 
 <Guide>
@@ -191,7 +191,7 @@ cannot declare `name`, `runtime`, or `recipe`, and cannot override reserved
 runtime environment identity.
 
 User profiles are not lockfile entries. Their content hashes participate in cache
-freshness. The separate `toolingIncludes:` shorthand does not accept `user:`.
+freshness. A `kind: tooling` entry does not accept `user:`.
 
   <Scenario id="user-profile-embedding" render={false} reason="Library fixture proof of profile opt-in and project precedence, not a provider transcript">
     <Step name="load-user-profile">

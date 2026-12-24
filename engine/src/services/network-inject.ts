@@ -1,11 +1,11 @@
 import { join, resolve } from "node:path";
-import { type LoadedCaPem, loadCaPems, resolveServiceNetworkInject } from "@lando/http-client/network-trust";
+import { type LoadedCaPem, loadCaPems, resolveServiceInherit } from "@lando/http-client/network-trust";
 import { assertUnderRoot } from "@lando/landofile/include-guard";
 import { mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
 import { LandofileValidationError } from "@lando/sdk/errors";
 import type { NetworkTrustPlan } from "@lando/sdk/network-trust";
-import type { NetworkConfig, ServiceConfig, StringImportRef } from "@lando/sdk/schema";
+import type { ServiceConfig, ServiceInheritDefaults, TrustedCaCert } from "@lando/sdk/schema";
 import { validationIssue } from "@lando/sdk/schema";
 import type { FileSystem, LandoPaths } from "@lando/sdk/services";
 import { type Context, Effect } from "effect";
@@ -29,8 +29,9 @@ interface ResolveSecurityFeatureInput {
   readonly appName: string;
   readonly appRoot: string;
   readonly serviceName: string;
-  readonly security?: ServiceConfig["security"] | undefined;
-  readonly network?: NetworkConfig | undefined;
+  readonly service: Pick<ServiceConfig, "tls" | "outboundProxy">;
+  /** The app-wide levels below the service's own keys, highest first. */
+  readonly serviceDefaults: readonly (ServiceInheritDefaults | undefined)[];
   readonly networkPlan: NetworkTrustPlan;
   readonly globalCas: ReadonlyArray<LoadedCaPem>;
   readonly fileSystem?: Context.Service.Shape<typeof FileSystem> | undefined;
@@ -40,13 +41,13 @@ interface ResolveSecurityFeatureInput {
 
 const validationError = (input: ResolveSecurityFeatureInput, message: string): LandofileValidationError =>
   new LandofileValidationError({
-    message: `Service ${input.serviceName} security.ca ${message}`,
-    remediation: "Use readable PEM certificate files for security.ca, or disable CA injection.",
+    message: `Service ${input.serviceName} tls.ca.certs ${message}`,
+    remediation: "Use readable PEM certificate files for tls.ca.certs, or disable CA injection.",
     file: input.appRoot,
     issues: [
       validationIssue(
-        ["services", input.serviceName, "security", "ca"],
-        `Service ${input.serviceName} security.ca ${message}`,
+        ["services", input.serviceName, "tls", "ca", "certs"],
+        `Service ${input.serviceName} tls.ca.certs ${message}`,
       ),
     ],
   });
@@ -86,7 +87,7 @@ export const loadGlobalSecurityCas = (
           file: appRoot,
           issues: [
             validationIssue(
-              ["network", "ca", "certs"],
+              ["tls", "ca", "certs"],
               `Global network CA could not be loaded: ${cause.message}. ${cause.remediation}`,
             ),
           ],
@@ -98,14 +99,13 @@ export const loadGlobalSecurityCas = (
           ? Effect.succeed(ca)
           : Effect.fail(
               new LandofileValidationError({
-                message: `Global network CA ${ca.path} must contain a valid PEM certificate. Point network.ca.certs or LANDO_NETWORK_CA_CERTS at a complete CERTIFICATE block.`,
-                remediation:
-                  "Point network.ca.certs or LANDO_NETWORK_CA_CERTS at a complete CERTIFICATE block.",
+                message: `Global network CA ${ca.path} must contain a valid PEM certificate. Point tls.ca.certs or LANDO_TLS_CA_CERTS at a complete CERTIFICATE block.`,
+                remediation: "Point tls.ca.certs or LANDO_TLS_CA_CERTS at a complete CERTIFICATE block.",
                 file: appRoot,
                 issues: [
                   validationIssue(
-                    ["network", "ca", "certs"],
-                    `Global network CA ${ca.path} must contain a valid PEM certificate. Point network.ca.certs or LANDO_NETWORK_CA_CERTS at a complete CERTIFICATE block.`,
+                    ["tls", "ca", "certs"],
+                    `Global network CA ${ca.path} must contain a valid PEM certificate. Point tls.ca.certs or LANDO_TLS_CA_CERTS at a complete CERTIFICATE block.`,
                   ),
                 ],
               }),
@@ -120,7 +120,7 @@ const isInlinePemInput = (value: string): boolean =>
 const loadProjectCas = (
   input: ResolveSecurityFeatureInput,
   cacheDirectory: string,
-  paths: ReadonlyArray<string | StringImportRef>,
+  paths: ReadonlyArray<TrustedCaCert>,
 ): Effect.Effect<ReadonlyArray<LoadedCaPem>, LandofileValidationError> =>
   Effect.forEach(paths, (entry) => {
     if (typeof entry !== "string") {
@@ -179,22 +179,19 @@ export const resolveSecurityFeature = Effect.fnUntraced(function* (
   { readonly id: typeof SECURITY_FEATURE_ID; readonly config: SecurityFeatureConfig },
   LandofileValidationError
 > {
-  const resolved = resolveServiceNetworkInject({
-    network: input.network,
-    security: input.security,
-    plan: input.networkPlan,
-  });
-  const landofileCaPaths = resolved.landofileCaPaths ?? [];
-  const hasCaInputs = resolved.caPaths.length > 0 || landofileCaPaths.length > 0;
-  const proxy = resolved.injectProxy
-    ? { proxy: { ...resolved.proxy, noProxy: input.routeTrust.noProxy } }
+  const inherit = resolveServiceInherit(input.service, ...input.serviceDefaults);
+  const landofileCaPaths = input.service.tls?.ca?.certs ?? [];
+  const hasCaInputs =
+    (inherit.tlsCa && input.networkPlan.caCertPaths.length > 0) || landofileCaPaths.length > 0;
+  const proxy = inherit.outboundProxy
+    ? { proxy: { ...input.networkPlan.proxy, noProxy: input.routeTrust.noProxy } }
     : {};
   if (!hasCaInputs) {
     return {
       id: SECURITY_FEATURE_ID,
       config: {
         injectCa: false,
-        injectProxy: resolved.injectProxy,
+        injectProxy: inherit.outboundProxy,
         localCaTrust: input.routeTrust.localCa,
         cas: [],
         ...proxy,
@@ -211,7 +208,7 @@ export const resolveSecurityFeature = Effect.fnUntraced(function* (
   }
 
   const cacheDirectory = join(input.paths.appCacheDir(input.appName, input.appRoot), "security");
-  const globalCas = resolved.injectCa ? input.globalCas : [];
+  const globalCas = inherit.tlsCa ? input.globalCas : [];
   const projectCas = yield* loadProjectCas(input, cacheDirectory, landofileCaPaths);
   const cas = dedupeCas([...globalCas, ...projectCas]);
   yield* input.fileSystem
@@ -232,7 +229,7 @@ export const resolveSecurityFeature = Effect.fnUntraced(function* (
     id: SECURITY_FEATURE_ID,
     config: {
       injectCa: cas.length > 0,
-      injectProxy: resolved.injectProxy,
+      injectProxy: inherit.outboundProxy,
       localCaTrust: input.routeTrust.localCa,
       cas: cas.map(({ path, digest }) => ({ path, digest })),
       ...proxy,

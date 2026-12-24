@@ -271,6 +271,7 @@ describe("ProviderExecToolingEngine.layer", () => {
         tool: "drush",
         service: "appserver",
         ...(cwd === undefined ? {} : { cwd }),
+        agentEnvAllowlist: AGENT_ENV_NAMES,
         tty: true,
         commands: [["drush", "status"]],
       };
@@ -1041,7 +1042,11 @@ describe("ProviderExecToolingEngine.layer", () => {
     test("forwards present host agent markers into the provider exec spec", async () => {
       const plan = makePlan([baseServicePlan("web")]);
       const provider = makeFakeProvider([{ exitCode: 0, stdout: "", stderr: "" }]);
-      const invocation: ToolingInvocation = { tool: "composer", commands: [["composer", "install"]] };
+      const invocation: ToolingInvocation = {
+        tool: "composer",
+        commands: [["composer", "install"]],
+        agentEnvAllowlist: AGENT_ENV_NAMES,
+      };
 
       await withHostEnv({ CLAUDECODE: "1", OPENCODE: undefined, CI: "true", AGENT: undefined }, () =>
         Effect.runPromise(runEngine(invocation, plan, provider)),
@@ -1050,12 +1055,24 @@ describe("ProviderExecToolingEngine.layer", () => {
       expect(provider.calls[0]?.command.env).toEqual({ CLAUDECODE: "1", CI: "true" });
     });
 
+    test("forwards nothing when the caller resolved no allowlist", async () => {
+      const plan = makePlan([baseServicePlan("web")]);
+      const provider = makeFakeProvider([{ exitCode: 0, stdout: "", stderr: "" }]);
+
+      await withHostEnv({ CLAUDECODE: "1" }, () =>
+        Effect.runPromise(runEngine({ tool: "composer", commands: [["composer"]] }, plan, provider)),
+      );
+
+      expect(provider.calls[0]?.command.env).toBeUndefined();
+    });
+
     test("declared task env wins over a forwarded agent value (precedence)", async () => {
       const plan = makePlan([baseServicePlan("web")]);
       const provider = makeFakeProvider([{ exitCode: 0, stdout: "", stderr: "" }]);
       const invocation: ToolingInvocation = {
         tool: "composer",
         commands: [["composer"]],
+        agentEnvAllowlist: AGENT_ENV_NAMES,
         env: { CI: "task" },
       };
 
@@ -1069,7 +1086,11 @@ describe("ProviderExecToolingEngine.layer", () => {
     test("declared service env wins over a forwarded agent value (precedence)", async () => {
       const plan = makePlan([baseServicePlan("web", { CI: "service" })]);
       const provider = makeFakeProvider([{ exitCode: 0, stdout: "", stderr: "" }]);
-      const invocation: ToolingInvocation = { tool: "composer", commands: [["composer"]] };
+      const invocation: ToolingInvocation = {
+        tool: "composer",
+        commands: [["composer"]],
+        agentEnvAllowlist: AGENT_ENV_NAMES,
+      };
 
       await withHostEnv({ CI: "host", CLAUDECODE: "1", OPENCODE: undefined, AGENT: undefined }, () =>
         Effect.runPromise(runEngine(invocation, plan, provider)),
@@ -1081,7 +1102,11 @@ describe("ProviderExecToolingEngine.layer", () => {
     test("omits the exec env when no host agent markers are present", async () => {
       const plan = makePlan([baseServicePlan("web")]);
       const provider = makeFakeProvider([{ exitCode: 0, stdout: "", stderr: "" }]);
-      const invocation: ToolingInvocation = { tool: "composer", commands: [["composer"]] };
+      const invocation: ToolingInvocation = {
+        tool: "composer",
+        commands: [["composer"]],
+        agentEnvAllowlist: AGENT_ENV_NAMES,
+      };
 
       await withHostEnv({ CLAUDECODE: undefined, OPENCODE: undefined, CI: undefined, AGENT: undefined }, () =>
         Effect.runPromise(runEngine(invocation, plan, provider)),

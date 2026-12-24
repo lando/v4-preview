@@ -1,10 +1,10 @@
-import { CaInput } from "@lando/sdk/schema";
+import { TrustedCaCert } from "@lando/sdk/schema";
 
 import type { NamedContractTable } from "./types.ts";
 
 export const table = {
-  name: "CaInput",
-  schema: CaInput,
+  name: "TrustedCaCert",
+  schema: TrustedCaCert,
   accepted: [
     { name: "path string", input: "./certs/corp-ca.pem", expected: "./certs/corp-ca.pem" },
     {

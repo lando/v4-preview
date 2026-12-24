@@ -1,6 +1,7 @@
 name: networks-include
-include:
-  - mailstack/compose.yaml
+includes:
+  - source: ./mailstack/compose.yaml
+    kind: compose
 services:
   web:
     type: compose

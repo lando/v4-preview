@@ -38,7 +38,7 @@ const SHIPPED_RECIPE_IDS = [
 
 const NO_PRIMARY_ROUTE_RECIPE_IDS = new Set(["toolbox", "empty"]);
 
-const PRIMARY_HOSTNAME = '"hostname":"{{ app.name }}.{{ proxy.defaultDomain }}"';
+const PRIMARY_HOSTNAME = '"hostname":"{{ app.name }}.{{ router.defaultDomain }}"';
 
 const recipesRoot = resolve(import.meta.dirname, "../../../recipes");
 

@@ -37,6 +37,11 @@ const movedPath = (
   if (section === "env_file") return { target: ["serviceDefaults", ...path], depth: 1 };
   if (section === "excludes" && mountedService !== undefined)
     return { target: ["services", mountedService, "appMount", ...path], depth: 1 };
+  if (section === "proxy")
+    return {
+      target: name === undefined ? ["services"] : ["services", name, "routes", ...path.slice(2)],
+      depth: Math.min(path.length, 2),
+    };
   if (section === "services" && name !== undefined && (key === "overrides" || key === "services"))
     return { target: [section, name, ...rest], depth: 3 };
   if (section === "tooling" && name !== undefined && input !== undefined)
@@ -67,7 +72,7 @@ const rewrittenItem = (path: Lando3Path, moved: Lando3Path, value: unknown): Rew
   if (typeof text !== "string") return undefined;
   switch (path[0]) {
     case "proxy":
-      return { scope: path.slice(0, 2), texts: [text.replace(/[:/].*$/su, "")], length: 3 };
+      return { scope: moved.slice(0, 3), texts: [text.replace(/[:/].*$/su, "")], length: 4 };
     case "excludes":
       return { scope: moved.slice(0, 3), texts: [text, text.replace(/^!?\/?/u, "")] };
     case "events":

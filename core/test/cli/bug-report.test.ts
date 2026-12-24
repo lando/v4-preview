@@ -73,10 +73,10 @@ describe("buildBugReport: envelope extraction", () => {
       "download advice followed by the managed artifact repair command",
       "Couldn't download runtime.tar.gz from https://update.test: the connection was reset.",
       "Couldn't download runtime.tar.gz from https://update.test: the connection was reset.",
-      "Check the network, VPN, or proxy (HTTPS_PROXY or network.proxy). Then run `lando setup` to finish installing the Lando runtime.",
-      "Check the network, VPN, or proxy (HTTPS_PROXY or network.proxy).",
+      "Check the network, VPN, or proxy (HTTPS_PROXY or outboundProxy). Then run `lando setup` to finish installing the Lando runtime.",
+      "Check the network, VPN, or proxy (HTTPS_PROXY or outboundProxy).",
       "Couldn't download runtime.tar.gz from https://update.test: the connection was reset.",
-      "Check the network, VPN, or proxy (HTTPS_PROXY or network.proxy). Then run `lando setup` to finish installing the Lando runtime.",
+      "Check the network, VPN, or proxy (HTTPS_PROXY or outboundProxy). Then run `lando setup` to finish installing the Lando runtime.",
     ],
   ])(
     "keeps outer-first failure text for %s",

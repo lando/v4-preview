@@ -66,7 +66,7 @@ describe("eleventy decomposition", () => {
           type: "static:nginx",
           appMount: { target: "/app" },
           webroot: "_site",
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+          routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
         },
       },
       tooling: {

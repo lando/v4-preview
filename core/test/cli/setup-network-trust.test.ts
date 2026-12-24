@@ -24,7 +24,7 @@ test.each([
     targetHost: "mirror.internal",
     message: "remote redirect to private address forbidden",
     remediation:
-      "If the private mirror is trusted, add its exact hostname to network.redirects.allowPrivateHosts; otherwise redirect to a public endpoint.",
+      "If the private mirror is trusted, add its exact hostname to outboundRedirects.allowPrivateHosts; otherwise redirect to a public endpoint.",
   },
   {
     reason: "loopback",
@@ -76,7 +76,7 @@ test("preserves a bare RedirectError cause without HTTP wrapping", () => {
     urlOrigin: "https://github.com",
     reason: "private",
     targetHost: "mirror.internal",
-    remediation: "Add the mirror host to network.redirects.allowPrivateHosts.",
+    remediation: "Add the mirror host to outboundRedirects.allowPrivateHosts.",
   });
 
   // When / Then: classification keeps the redirect's remedy and the original cause.
@@ -85,30 +85,30 @@ test("preserves a bare RedirectError cause without HTTP wrapping", () => {
   expect(error.cause).toBe(redirect);
 });
 
-test("threads network.redirects.allowPrivateHosts through setup trust resolution", async () => {
+test("threads outboundRedirects.allowPrivateHosts through setup trust resolution", async () => {
   // Given: global config permitting exact private redirect hosts.
   const config = Schema.decodeUnknownSync(GlobalConfig)({
-    network: { redirects: { allowPrivateHosts: ["mirror.internal", "10.0.0.5"] } },
+    outboundRedirects: { allowPrivateHosts: ["mirror.internal", "10.0.0.5"] },
   });
 
   // When: setup resolves its network trust.
   const resolved = await Effect.runPromise(resolveSetupNetworkTrust(config, {}));
 
   // Then: the allowlist reaches both the resolved setup trust and the client trust.
-  expect(resolved.redirects).toEqual({ allowPrivateHosts: ["mirror.internal", "10.0.0.5"] });
+  expect(resolved.outboundRedirects).toEqual({ allowPrivateHosts: ["mirror.internal", "10.0.0.5"] });
   expect(networkTrustFromResolved(resolved).redirects).toEqual({
     allowPrivateHosts: ["mirror.internal", "10.0.0.5"],
   });
 });
 
 test("omits redirects from setup trust when no private redirect hosts are configured", async () => {
-  // Given: global config with no network.redirects allowlist.
+  // Given: global config with no outboundRedirects allowlist.
   const config = Schema.decodeUnknownSync(GlobalConfig)({});
 
   // When: setup resolves its network trust.
   const resolved = await Effect.runPromise(resolveSetupNetworkTrust(config, {}));
 
   // Then: no empty redirect policy is carried onto either trust object.
-  expect(resolved.redirects).toBeUndefined();
+  expect(resolved.outboundRedirects).toBeUndefined();
   expect(networkTrustFromResolved(resolved).redirects).toBeUndefined();
 });

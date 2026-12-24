@@ -249,7 +249,7 @@
       "violations": [
         {
           "message": "path /certs/cert.crt must stay inside the app root.",
-          "path": ["services", "web3", "certs"],
+          "path": ["services", "web3", "tls", "cert"],
           "rule": "landofile.validation"
         }
       ]
@@ -634,7 +634,7 @@
       "violations": [
         {
           "message": "path /certs/cert.crt must stay inside the app root.",
-          "path": ["services", "web4", "certs"],
+          "path": ["services", "web4", "tls", "cert"],
           "rule": "landofile.validation"
         }
       ]
@@ -1278,7 +1278,7 @@
       "violations": [
         {
           "message": "Route for service defaults selects port 3306, which declares tcp, not HTTP.",
-          "path": ["proxy", "defaults", 0],
+          "path": ["services", "defaults", "routes", 0],
           "rule": "landofile.route"
         }
       ]
@@ -1558,7 +1558,7 @@
       "violations": [
         {
           "message": "Route for service database selects port 3306, which declares tcp, not HTTP.",
-          "path": ["proxy", "database", 0],
+          "path": ["services", "database", "routes", 0],
           "rule": "landofile.route"
         }
       ]
@@ -1640,7 +1640,7 @@
       "violations": [
         {
           "message": "Route for service database selects port 3306, which declares tcp, not HTTP.",
-          "path": ["proxy", "database", 0],
+          "path": ["services", "database", "routes", 0],
           "rule": "landofile.route"
         }
       ]

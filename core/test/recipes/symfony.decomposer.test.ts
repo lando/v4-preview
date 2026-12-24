@@ -36,7 +36,7 @@ const expected = {
         REDIS_URL: "{{ services.cache.connectionUrl }}",
       },
       depends_on: ["database", "cache"],
-      routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+      routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
     },
     database: { type: "{{ recipe.database }}" },
     cache: { type: "redis" },

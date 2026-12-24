@@ -52,9 +52,9 @@ test("follows only local service fragments inside each fixture, even across cycl
   try {
     await Bun.write(
       join(dir, ".lando.yml"),
-      `include:
-  - nested/compose.yaml
-includes:
+      `includes:
+  - source: nested/compose.yaml
+    kind: compose
   - source: ./cache.yml
     when: "{{ recipe.cache }}"
   - source: ./tasks.yml

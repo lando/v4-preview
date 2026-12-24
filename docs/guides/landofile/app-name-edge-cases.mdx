@@ -50,7 +50,7 @@ candidates from those completed answers. A normal initialization then continues
 without another approval prompt.
 
 URL candidates describe the authored configuration, not a running app. They use
-your configured `proxy.defaultDomain` and preferred router ports. Recipe-authored
+your configured `router.defaultDomain` and preferred router ports. Recipe-authored
 routes can use a hostname such as `my-app.lndo.test` without a service prefix.
 If routing is disabled or a URL cannot be determined yet, the summary explains
 that instead of inventing a hostname. After initialization, run `lando start` and
@@ -75,11 +75,11 @@ Runtime slugs are capped at 57 characters. The `lando-` prefix consumes six char
 
 Use dot-separated labels for service keys, with at most 63 characters per label and 253 overall. Labels can contain letters, digits, underscores, and hyphens, but cannot start or end with a hyphen. Your editor can flag an invalid key as you type. `lando app:config:lint` also checks that `<service>.<slug>.internal` fits within 253 characters. Both diagnostics point to `services.<name>`. Shorten the service key, or shorten the app name if only the full internal name is too long.
 
-Default routes use `<service-part>.<slug>.<domain>`, where `<domain>` is `proxy.defaultDomain` from global config (`lndo.site` unless you change it). Lando lowercases the key for the route. If it contains underscores, Lando makes a single web hostname label from it. For example, `pma_theme` in app `Demo` gets `pma-theme.demo.lndo.site`. The key peers use on the app network is still `pma_theme`.
+Default routes use `<service-part>.<slug>.<domain>`, where `<domain>` is `router.defaultDomain` from global config (`lndo.site` unless you change it). Lando lowercases the key for the route. If it contains underscores, Lando makes a single web hostname label from it. For example, `pma_theme` in app `Demo` gets `pma-theme.demo.lndo.site`. The key peers use on the app network is still `pma_theme`.
 
 This changes only the generated route. Authored routes, including recipe routes, keep their configured hostnames. Shared-network aliases still use `<service>.<slug>.internal`.
 
-Set `proxy.defaultDomain` to a plain DNS domain like `lndo.test`, without a scheme, port, path, or wildcard. `lando config set` rejects other values with an issue naming `proxy.defaultDomain`. See [Change the default domain](../subsystems/proxy-traefik.mdx#change-the-default-domain).
+Set `router.defaultDomain` to a plain DNS domain like `lndo.test`, without a scheme, port, path, or wildcard. `lando config set` rejects other values with an issue naming `router.defaultDomain`. See [Change the default domain](../subsystems/proxy-traefik.mdx#change-the-default-domain).
 
 A 100-character lowercase name is preserved in `lando app:config`, but its runtime slug is the first 57 characters. The network and route stay valid instead of producing an overlong label.
 

@@ -12,12 +12,12 @@ export const decodeLandofileAuthoringLayer = (
   input: unknown,
   lower: Readonly<Record<string, unknown>> = {},
 ) => {
-  const invalid = (cause: unknown) =>
+  const invalid = (input: unknown) => (cause: unknown) =>
     new LandofileValidationError({
       file,
       message: "Invalid Landofile authoring layer.",
       remediation: "Fix each listed authored value.",
-      issues: validationIssuesFromCause(cause),
+      issues: validationIssuesFromCause(cause, { input }),
     });
   return decodeLandofileLayer(file, input, (plain) =>
     Schema.decodeUnknownEffect(LandofileAuthoringFragmentNative)(plain, {
@@ -26,14 +26,15 @@ export const decodeLandofileAuthoringLayer = (
     }).pipe(
       Effect.flatMap(Schema.encodeEffect(LandofileAuthoringFragmentNative)),
       Effect.flatMap(Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Unknown))),
-      mapFailures(invalid),
+      mapFailures(invalid(plain)),
     ),
   ).pipe(
-    Effect.tap((layer) =>
-      Schema.decodeUnknownEffect(LandofileAuthoringShape)(mergeLandofiles([lower, layer]), {
+    Effect.tap((layer) => {
+      const merged = mergeLandofiles([lower, layer]);
+      return Schema.decodeUnknownEffect(LandofileAuthoringShape)(merged, {
         onExcessProperty: "error",
         errors: "all",
-      }).pipe(mapFailures(invalid)),
-    ),
+      }).pipe(mapFailures(invalid(merged)));
+    }),
   );
 };

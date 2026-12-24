@@ -11,7 +11,7 @@ recipe:
     webroot: public
     worker: false
   producer:
-    contentDigest: sha256:075ff2084e79a01bb425760373ec74d0725350456169a8f62eeb0704345ef11c
+    contentDigest: sha256:8a7358583dccf1067fe4cbc5332016baf6cb84a63df7beecd032d5fd9ef3a3a8
     manifestVersion: 0.1.0
     packageName: "@lando/recipe-laravel"
     recipeId: laravel
@@ -36,7 +36,7 @@ services:
       DB_PASSWORD: "{{ services.database.creds.password }}"
     port: 80
     routes:
-      - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
+      - hostname: "{{ app.name }}.{{ router.defaultDomain }}"
     type: "php:{{ recipe.php }}"
     uploadDirs: [storage]
     webroot: "{{ recipe.webroot }}"
@@ -52,7 +52,7 @@ services:
       DEV_SERVER_SCHEME: "{{ service.scheme }}"
     port: 5173
     routes:
-      - hostname: "vite.{{ app.name }}.{{ proxy.defaultDomain }}"
+      - hostname: "vite.{{ app.name }}.{{ router.defaultDomain }}"
     type: node:22
 tooling:
   artisan:

@@ -9,7 +9,7 @@ import type {
   ServicePlan,
 } from "@lando/sdk/schema";
 import type { ScanEndpoint, ScanFailureCause, ScanVerdict } from "@lando/sdk/services";
-import { DEFAULT_PROXY_DOMAIN } from "../planner/naming.ts";
+import { DEFAULT_ROUTER_DOMAIN } from "../planner/naming.ts";
 import { routerMarkerCause } from "../subsystems/scanner/classify.ts";
 
 export interface ScanTargetUrl {
@@ -83,8 +83,8 @@ const underDomain = (hostname: string, domain: string): boolean =>
 
 const dnsRemediation = (hostname: string, defaultDomain: string): string => {
   const underDefault = underDomain(hostname, defaultDomain);
-  if (underDomain(hostname, DEFAULT_PROXY_DOMAIN))
-    return `${DEFAULT_PROXY_DOMAIN} relies on public DNS, which fails when this machine is offline or its resolver drops loopback answers (DNS-rebinding protection). Add a local DNS rule (dnsmasq or your OS resolver) that resolves *.${DEFAULT_PROXY_DOMAIN} to 127.0.0.1, or a hosts entry for ${hostname}${underDefault ? "; `lando doctor` checks the default proxy domain" : ""}.`;
+  if (underDomain(hostname, DEFAULT_ROUTER_DOMAIN))
+    return `${DEFAULT_ROUTER_DOMAIN} relies on public DNS, which fails when this machine is offline or its resolver drops loopback answers (DNS-rebinding protection). Add a local DNS rule (dnsmasq or your OS resolver) that resolves *.${DEFAULT_ROUTER_DOMAIN} to 127.0.0.1, or a hosts entry for ${hostname}${underDefault ? "; `lando doctor` checks the default router domain" : ""}.`;
   if (underDefault)
     return `Lando does not configure DNS for ${defaultDomain}. Add a local DNS rule for *.${defaultDomain} (or hosts entries) that resolves ${hostname} to 127.0.0.1; \`lando doctor\` checks it.`;
   return `Add a hosts-file entry or local DNS rule that resolves ${hostname} to 127.0.0.1.`;
@@ -92,7 +92,7 @@ const dnsRemediation = (hostname: string, defaultDomain: string): string => {
 
 const proxyRemediation = (hostname: string, trustKind: ScanEndpoint["trustKind"]): string => {
   if (trustKind === undefined)
-    return `Lando could not reach ${hostname} through its network path. Check network.proxy / NO_PROXY, or allow the host through your firewall.`;
+    return `Lando could not reach ${hostname} through its network path. Check outboundProxy / NO_PROXY, or allow the host through your firewall.`;
   return trustRemediation(trustKind);
 };
 

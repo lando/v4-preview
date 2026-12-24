@@ -42,7 +42,15 @@ export interface LandofileReferencedFile {
   readonly sha256: LandofileSourceDigest;
 }
 
+/** One layer's authored value on its way into the fold. */
+export interface AuthoredOverlay extends ValueWithOrigins<AuthoredOrigin> {
+  /** Tooling includes this layer turns off; see `toolingIncludeIdentity`. */
+  readonly disabledTooling?: ReadonlySet<string> | undefined;
+}
+
 export interface LandofileProvenance {
+  /** Tooling includes a false `when` turned off in this document. */
+  readonly disabledTooling?: ReadonlySet<string> | undefined;
   /** Definitions unavailable to a partial service, without evaluating the skipped config. */
   readonly skippedServices?: readonly { readonly source: AuthoredOrigin; readonly when: string | false }[];
   readonly skippedTooling?: readonly string[];
@@ -52,7 +60,7 @@ export interface LandofileProvenance {
   readonly landofilePath?: string;
   readonly origins: ValueOrigins<AuthoredOrigin>;
   /** Authored overlays retained for a resolved include tree, in composition order. */
-  readonly overlays: readonly ValueWithOrigins<AuthoredOrigin>[];
+  readonly overlays: readonly AuthoredOverlay[];
   readonly documents: readonly SourceDocument[];
   readonly appRoot: string | undefined;
   readonly localIncludePaths: readonly string[];

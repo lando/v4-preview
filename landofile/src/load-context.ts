@@ -114,14 +114,7 @@ export const loadContext = Effect.fnUntraced(function* (
   const policy =
     config._tag === "None"
       ? DEFAULT_LANDOFILE_LOAD_POLICY
-      : yield* config.value.load.pipe(
-          Effect.map((value) => ({
-            allowOutsideRoot: value.allowLoadOutsideRoot,
-            maxFileBytes: value.loadMaxFileBytes,
-            maxFilesPerExpression: value.loadMaxFilesPerExpression,
-            maxRecursionDepth: value.loadMaxRecursionDepth,
-          })),
-        );
+      : yield* config.value.load.pipe(Effect.map((value) => value.landofileLoad));
   const captured = hostExpressionEnvironment(env);
   const environmentRecorder = recordEnvironment(captured);
   return {

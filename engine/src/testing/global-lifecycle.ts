@@ -136,7 +136,7 @@ export const makeGlobalLifecycleFixture = (
       ),
   });
   const config = Schema.decodeUnknownSync(GlobalConfig)({
-    defaultProviderId: "lando",
+    defaultProvider: "lando",
     userDataRoot: directory,
   });
   const configService = ConfigService.of({

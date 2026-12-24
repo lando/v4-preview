@@ -95,7 +95,7 @@ export const makeGlobalAdmissionFixture = (options: {
     fileSync: [],
     extensions: {},
   };
-  const config = Schema.decodeSync(GlobalConfig)({ ...paths.roots, defaultProviderId: template.provider });
+  const config = Schema.decodeSync(GlobalConfig)({ ...paths.roots, defaultProvider: template.provider });
   const dependencies = Layer.mergeAll(
     FileSystem.layer,
     PrivateFileAccessService.layer,

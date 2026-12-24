@@ -85,7 +85,7 @@ export const resolveRuntimeLogging = (
 ): RuntimeLogging => {
   const raw = options.logLevel ?? options.config?.logLevel;
   const logLevel = raw === undefined || !isLogLevel(raw) ? undefined : raw;
-  const rendererMode = normalizeLibraryRendererMode(options.renderer ?? options.config?.renderer);
+  const rendererMode = normalizeLibraryRendererMode(options.renderer ?? options.config?.defaultRenderer);
   const structured = rendererMode === "json" && logLevel !== undefined && logLevel !== "none";
   if (options.logger === "pretty" && (logLevel === undefined || logLevel === "none")) {
     return { loggerMode: "pretty", logLevel: undefined, structured: false };

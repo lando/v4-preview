@@ -126,8 +126,8 @@ tooling:
     "services.web.appMount.excludes": { above: ["# not in the container"] },
     "services.web.appMount.excludes.0": { above: ["# huge"] },
     "services.web.appMount.excludes.1": { inline: "# built here" },
-    "proxy.web.0": { above: ["# public"] },
-    "proxy.web.1": { inline: "# staff" },
+    "services.web.routes.0": { above: ["# public"] },
+    "services.web.routes.1": { inline: "# staff" },
     "services.web-proxy.image": { above: ["# pinned"] },
     "events.post-start.0": { above: ["# once"] },
     "events.post-start.1": { above: [""], inline: "# slow" },
@@ -191,8 +191,8 @@ proxy:
   expect(Object.fromEntries(comments)).toEqual({
     "services.web.appMount.excludes.0": { inline: "# theirs" },
     "services.web.appMount.excludes.1": { inline: "# ours" },
-    "proxy.web.0": { above: ["# plain"] },
-    "proxy.web.0.hostname": { inline: "# public" },
+    "services.web.routes.0": { above: ["# plain"] },
+    "services.web.routes.0.hostname": { inline: "# public" },
   });
 });
 

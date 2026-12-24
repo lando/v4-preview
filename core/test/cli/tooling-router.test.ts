@@ -1041,7 +1041,7 @@ test.each(["missing", "stale"] as const)(
           }),
         );
       // When / Then
-      expect(await route({ disabled: ["version"] })).toEqual({ _tag: "alias-disabled", token: "version" });
+      expect(await route({ excludes: ["version"] })).toEqual({ _tag: "alias-disabled", token: "version" });
       expect(await route({ custom: { version: "apps:list" } })).toMatchObject({
         _tag: "built-in",
         commandId: "apps:list",
@@ -1114,7 +1114,7 @@ test.each(["scratch", "run", "scratch:list", "start", "destroy", "share:list", "
   },
 );
 
-test.each([{ disabled: ["destroy"] }, { enabled: false }])(
+test.each([{ excludes: ["destroy"] }, { enabled: false }])(
   "Given an app whose alias policy %j would drop destroy, when routing it, then app:destroy answers without evaluating the app",
   async (commandAliases) => {
     await withApp(async (root, cacheRoot) => {

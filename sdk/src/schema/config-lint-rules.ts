@@ -56,7 +56,7 @@ export const CONFIG_LINT_RULES = {
       {
         id: "built-in-alias",
         summary:
-          "An active built-in top-level alias takes the script's name. Rename the script, bind the name with `commandAliases.custom`, or list it under `commandAliases.disabled`.",
+          "An active built-in top-level alias takes the script's name. Rename the script, bind the name with `commandAliases.custom`, or list it under `commandAliases.excludes`.",
       },
       {
         id: "reserved-token",
@@ -144,7 +144,7 @@ export const CONFIG_LINT_RULES = {
     severities: ["error"],
     summary:
       "Layer parse errors, failed load or recipe and env expressions, `${secret:...}` references where Lando takes none, invalid include conditions, include and tooling include failures, lock mismatches, and invalid `lando:` ranges. `reason` names the cause: a nested rule such as `unsupported-expression`, or the load failure's tag.",
-    examplePaths: ["includes[1].when", "toolingIncludes.docs", "lando"],
+    examplePaths: ["includes[1].when", "includes[0]", "lando"],
   },
   "landofile.expression": {
     stages: ["resolve", "planning"],
@@ -222,7 +222,7 @@ export const CONFIG_LINT_RULES = {
     severities: ["error", "warning"],
     summary:
       "Route syntax, final generated hostnames, authored HTTP endpoint selection, app and host router provider alignment, and HTTPS routes with a wildcard below the leftmost label or over a single-label domain, which no certificate can cover. A warning flags two wildcard routes that match the same host with no rule to pick one.",
-    examplePaths: ["services.web.routes[1]", "services.web.routes[0].hostname", "proxy.web[0]"],
+    examplePaths: ["services.web.routes[1]", "services.web.routes[0].hostname"],
     reasons: [
       {
         id: "wildcard-tie",
@@ -456,12 +456,12 @@ export const CONFIG_LINT_RULES = {
       {
         id: "reserved-alias",
         summary:
-          "A `commandAliases.custom` key or `commandAliases.disabled` entry names `run`, `scratch`, a `scratch:*` name, `init`, or `create`, which keep their built-in under every alias policy.",
+          "A `commandAliases.custom` key or `commandAliases.excludes` entry names `run`, `scratch`, a `scratch:*` name, `init`, or `create`, which keep their built-in under every alias policy.",
       },
       {
         id: "fixed-alias",
         summary:
-          "A `commandAliases.custom` key or `commandAliases.disabled` entry names a fixed alias: the short name of an `app:` built-in, such as `start`, `destroy`, or `share:list`, which always runs `app:<name>`.",
+          "A `commandAliases.custom` key or `commandAliases.excludes` entry names a fixed alias: the short name of an `app:` built-in, such as `start`, `destroy`, or `share:list`, which always runs `app:<name>`.",
       },
     ],
   },
@@ -525,19 +525,12 @@ export const CONFIG_LINT_RULES = {
       { id: "local-file-tracked", summary: "Git tracks the override, even if an ignore rule matches it." },
     ],
   },
-  "router.bind-address-global-only": {
-    stages: ["effective"],
-    severities: ["warning"],
-    summary:
-      "A Landofile `router.bindAddress` does not bind the shared router; the key is installation-wide.",
-    examplePaths: ["router.bindAddress"],
-  },
   "service.router-tls-termination": {
     stages: ["resolve"],
     severities: ["warning"],
     summary:
-      "Generated Apache serves HTTPS routes while native TLS is off because `certs: false`, custom certificate material, or a non-root `user:`; TLS terminates at the router and an app force-HTTPS rule redirects in a loop.",
-    examplePaths: ["services.appserver.certs", "services.appserver.user"],
+      "Generated Apache serves HTTPS routes while native TLS is off because `tls.cert: false`, custom certificate material, or a non-root `user:`; TLS terminates at the router and an app force-HTTPS rule redirects in a loop.",
+    examplePaths: ["services.appserver.tls.cert", "services.appserver.user"],
   },
   "healthcheck.bare-compose-marker": {
     stages: ["effective"],

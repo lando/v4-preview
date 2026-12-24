@@ -174,7 +174,7 @@ function* assemblePlan(
   const router = yield* resolvePlanRouter({
     enabled: routerEnabled,
     manifests,
-    configured: globalConfig?.defaultRouterService,
+    configured: globalConfig?.defaultRouter,
     platform: policyOwner.platform,
   });
   const { networkPlan, globalCas } = yield* planGlobalNetworkTrust(known, authoredLandofile.context.env);
@@ -257,8 +257,8 @@ function* assemblePlan(
             appName: appSlug,
             appRoot,
             serviceName: name,
-            security: pinnedService.security,
-            network: globalConfig?.network,
+            service: pinnedService,
+            serviceDefaults: [landofile.serviceDefaults, globalConfig?.serviceDefaults],
             networkPlan,
             globalCas,
             fileSystem,
@@ -272,7 +272,7 @@ function* assemblePlan(
             appName: appSlug,
             appRoot,
             serviceName: name,
-            certs: resolution.normalizedConfig.certs ?? pinnedService.certs,
+            cert: resolution.normalizedConfig.tls?.cert ?? pinnedService.tls?.cert,
             hostnames: pinnedService.hostnames ?? [],
             routes: routes ?? [],
             defaultRouteHostname:
@@ -374,7 +374,7 @@ function* assemblePlan(
               ),
               pendingSites: authoredLandofile.pendingSites,
               environment: environmentCacheInput(authoredLandofile),
-              networkTrust: networkTrustCacheInput(networkPlan, globalCas, globalConfig?.network),
+              networkTrust: networkTrustCacheInput(networkPlan, globalCas, landofile, globalConfig),
               invocationSites: executableSites,
               landofile: landofile.services ?? {},
               composition: {

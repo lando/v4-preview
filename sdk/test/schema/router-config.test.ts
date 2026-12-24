@@ -13,7 +13,6 @@ const decodeProxyStrict = Schema.decodeUnknownSync(ProxyConfig, { onExcessProper
 
 const fullRouter = {
   enabled: true,
-  bindAddress: "127.0.0.1",
   httpPort: 80,
   httpsPort: 443,
   httpFallbacks: [8080, 8000],
@@ -27,7 +26,6 @@ describe("RouterConfig", () => {
 
     // Then
     expect(decoded.enabled).toBeUndefined();
-    expect(decoded.bindAddress).toBeUndefined();
     expect(decoded.httpPort).toBeUndefined();
     expect(decoded.httpsPort).toBeUndefined();
     expect(decoded.httpFallbacks).toBeUndefined();
@@ -40,7 +38,6 @@ describe("RouterConfig", () => {
 
     // Then
     expect(decoded.enabled).toBe(true);
-    expect(decoded.bindAddress).toBe("127.0.0.1");
     expect(decoded.httpPort).toBe(80);
     expect(decoded.httpsPort).toBe(443);
     expect(decoded.httpFallbacks).toEqual([8080, 8000]);
@@ -165,21 +162,13 @@ describe("GlobalConfig.router", () => {
 });
 
 describe("LandofileShape.router", () => {
-  it("rejects installation port-helper policy in a Landofile", () => {
-    const result = Schema.decodeUnknownResult(LandofileShape, { onExcessProperty: "error" })({
-      name: "myapp",
-      router: { portHelper: false },
-    });
-    expect(Result.isFailure(result)).toBe(true);
-  });
-  it.each(["lndo.123", "1.2.3.4"])(
-    "rejects a global proxy defaultDomain in a Landofile: %s",
-    (defaultDomain) => {
-      const landofile = Schema.decodeUnknownResult(LandofileShape)({
-        name: "myapp",
-        proxy: { defaultDomain },
-      });
+  it.each([{ portHelper: false }, { bindAddress: "0.0.0.0" }, { defaultDomain: "example.test" }])(
+    "rejects a router setting only the installation owns: %j",
+    (router) => {
+      const input = { name: "myapp", router };
+      const landofile = Schema.decodeUnknownResult(LandofileShape, { onExcessProperty: "error" })(input);
       expect(Result.isFailure(landofile)).toBe(true);
+      expect(decodeGlobalStrict({ router }).router).toMatchObject(router);
     },
   );
 
@@ -204,14 +193,13 @@ describe("LandofileShape.router", () => {
     // Given — YAML `router:` becomes this object after parse
     const fromYaml = {
       name: "myapp",
-      router: { bindAddress: "127.0.0.1", httpPort: 80, httpsPort: 443 },
+      router: { httpPort: 80, httpsPort: 443 },
     };
 
     // When
     const decoded = decodeLandofileStrict(fromYaml);
 
     // Then
-    expect(decoded.router?.bindAddress).toBe("127.0.0.1");
     expect(decoded.router?.httpPort).toBe(80);
     expect(decoded.router?.httpsPort).toBe(443);
   });

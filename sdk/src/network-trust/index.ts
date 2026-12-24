@@ -13,7 +13,7 @@
  * {@link fetchInitForNetwork} turns into a Bun `fetch` init.
  */
 
-import type { NetworkConfig } from "../schema/config.ts";
+import type { OutboundProxyConfig, OutboundRedirectsConfig, TlsConfig } from "../schema/config.ts";
 import { matchesIpPattern } from "./ip-match.ts";
 
 export { type IpAddressClass, classifyIpLiteral, isLexicalLoopbackHost } from "./ip-match.ts";
@@ -28,7 +28,7 @@ export interface ResolvedNetworkTrust {
   /** Custom CA certificates as PEM strings (already read from disk). */
   readonly caPems: ReadonlyArray<string>;
   /**
-   * Whether the host default trust store is merged in (`network.ca.trustHost`).
+   * Whether the host default trust store is merged in (`tls.ca.trustHost`).
    * When `true`, `fetchInitForNetwork` prepends the injected host root PEMs so
    * both default roots and custom CAs are trusted. When `false`, only the custom
    * CAs apply (an empty list fails closed and trusts nothing).
@@ -53,24 +53,28 @@ export interface NetworkTrustPlan {
   };
   /** CA certificate file paths (config first, then env), to be read by the consumer. */
   readonly caCertPaths: ReadonlyArray<string>;
-  /** Whether the host trust store should also be trusted (`network.ca.trustHost`). */
+  /** Whether the host trust store should also be trusted (`tls.ca.trustHost`). */
   readonly trustHost: boolean;
-  /** Redirect target policy (`network.redirects`). */
+  /** Redirect target policy (`outboundRedirects`). */
   readonly redirects?: {
     readonly allowPrivateHosts: ReadonlyArray<string>;
   };
 }
 
-/** Subset of global config the resolver reads. */
+/** The global config settings that decide outbound network trust; a whole `GlobalConfig` fits. */
 export interface NetworkTrustConfigInput {
-  readonly network?: NetworkConfig | undefined;
+  readonly tls?: TlsConfig | undefined;
+  readonly outboundProxy?: OutboundProxyConfig | undefined;
+  readonly outboundRedirects?: OutboundRedirectsConfig | undefined;
 }
 
-/** Raised when `LANDO_NETWORK_CA_CERTS` is present but not a JSON array of paths. */
+/** Raised when an environment variable that adds trusted CA certificates cannot be used. */
 export class NetworkTrustResolutionError extends Error {
   readonly _tag = "NetworkTrustResolutionError";
-  constructor(message: string, options?: { cause?: unknown }) {
-    super(message, options);
+  readonly remediation: string;
+  constructor(message: string, options: { readonly remediation: string; readonly cause?: unknown }) {
+    super(message, "cause" in options ? { cause: options.cause } : {});
+    this.remediation = options.remediation;
     this.name = "NetworkTrustResolutionError";
   }
 }
@@ -147,8 +151,7 @@ const splitNoProxy = (value: string | undefined): ReadonlyArray<string> =>
         .map((item) => item.trim())
         .filter((item) => item.length > 0);
 
-const configProxyHasExplicitValue = (network: NetworkConfig | undefined): boolean => {
-  const candidate = network?.proxy;
+const configProxyHasExplicitValue = (candidate: OutboundProxyConfig | undefined): boolean => {
   if (candidate === undefined) return false;
   return (
     candidate.http === null ||
@@ -159,21 +162,25 @@ const configProxyHasExplicitValue = (network: NetworkConfig | undefined): boolea
   );
 };
 
-const parseEnvCaCertPaths = (raw: string | undefined): ReadonlyArray<string> => {
+const CA_CERTS_VARIABLE = "LANDO_TLS_CA_CERTS";
+const CA_CERTS_REMEDIATION = `Set ${CA_CERTS_VARIABLE} to a JSON array such as \`["/path/to/corp-root.pem"]\`, or set tls.ca.certs in the global config instead.`;
+
+const envCaCertPaths = (env: NodeJS.ProcessEnv): ReadonlyArray<string> => {
+  const raw = env[CA_CERTS_VARIABLE];
   if (raw === undefined || raw.trim() === "") return [];
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch (cause) {
     throw new NetworkTrustResolutionError(
-      "LANDO_NETWORK_CA_CERTS is not valid JSON; expected a JSON array of certificate paths.",
-      { cause },
+      `${CA_CERTS_VARIABLE} is not valid JSON; expected a JSON array of certificate paths.`,
+      { remediation: CA_CERTS_REMEDIATION, cause },
     );
   }
   if (!Array.isArray(parsed) || !parsed.every((entry) => typeof entry === "string")) {
-    throw new NetworkTrustResolutionError(
-      "LANDO_NETWORK_CA_CERTS must be a JSON array of certificate paths.",
-    );
+    throw new NetworkTrustResolutionError(`${CA_CERTS_VARIABLE} must be a JSON array of certificate paths.`, {
+      remediation: CA_CERTS_REMEDIATION,
+    });
   }
   return parsed;
 };
@@ -181,11 +188,11 @@ const parseEnvCaCertPaths = (raw: string | undefined): ReadonlyArray<string> => 
 /**
  * Resolve a {@link NetworkTrustPlan} from global config and the environment.
  *
- * Proxy precedence: an explicit `network.proxy` in config wins over the
+ * Proxy precedence: an explicit `outboundProxy` in config wins over the
  * `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` (and lowercase) environment variables.
  * In env mode each scheme falls back to `ALL_PROXY`/`all_proxy`.
  * A `null` config proxy value disables that proxy without falling back to env.
- * CA certificate paths are collected config-first then env (`LANDO_NETWORK_CA_CERTS`).
+ * CA certificate paths are collected config-first then env (`LANDO_TLS_CA_CERTS`).
  *
  * Pure: returns paths, never reads files. The consumer reads the PEMs and builds
  * a {@link ResolvedNetworkTrust}.
@@ -194,24 +201,24 @@ export const resolveNetworkTrustPlan = (
   config: NetworkTrustConfigInput,
   env: NodeJS.ProcessEnv = process.env,
 ): NetworkTrustPlan => {
-  const network = config.network;
-  const useConfigProxy = configProxyHasExplicitValue(network);
+  const { outboundProxy, outboundRedirects } = config;
+  const ca = config.tls?.ca;
+  const useConfigProxy = configProxyHasExplicitValue(outboundProxy);
   const http = useConfigProxy
-    ? network?.proxy?.http === null
+    ? outboundProxy?.http === null
       ? undefined
-      : network?.proxy?.http
+      : outboundProxy?.http
     : firstEnv(env, ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]);
   const https = useConfigProxy
-    ? network?.proxy?.https === null
+    ? outboundProxy?.https === null
       ? undefined
-      : network?.proxy?.https
+      : outboundProxy?.https
     : firstEnv(env, ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]);
   const noProxy = useConfigProxy
-    ? (network?.proxy?.noProxy ?? [])
+    ? (outboundProxy?.noProxy ?? [])
     : splitNoProxy(firstEnv(env, ["NO_PROXY", "no_proxy"]));
 
-  const envCertPaths = parseEnvCaCertPaths(env.LANDO_NETWORK_CA_CERTS);
-  const caCertPaths = [...(network?.ca?.certs ?? []), ...envCertPaths];
+  const caCertPaths = [...(ca?.certs ?? []), ...envCaCertPaths(env)];
 
   return {
     proxy: {
@@ -220,8 +227,8 @@ export const resolveNetworkTrustPlan = (
       noProxy,
     },
     caCertPaths,
-    trustHost: network?.ca?.trustHost ?? true,
-    redirects: { allowPrivateHosts: network?.redirects?.allowPrivateHosts ?? [] },
+    trustHost: ca?.trustHost ?? true,
+    redirects: { allowPrivateHosts: outboundRedirects?.allowPrivateHosts ?? [] },
   };
 };
 

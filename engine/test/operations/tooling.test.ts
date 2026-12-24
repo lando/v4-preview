@@ -328,7 +328,7 @@ test("container dynamic vars honor the app's agent env opt-out", async () => {
   const f = fixture(task, 0, undefined, { stdout: "value" });
   f.setLandofile(
     await Effect.runPromise(
-      compileTestLandofile({ name: "tooling-test", agentEnv: false, tooling: { custom: task } }),
+      compileTestLandofile({ name: "tooling-test", agentEnv: { enabled: false }, tooling: { custom: task } }),
     ),
   );
   const previous = process.env.CLAUDECODE;
@@ -461,7 +461,7 @@ test("fresh authored declaration errors retain both winning sources over cached 
 test("resolves app and proxy expressions in a freshly authored task", async () => {
   // Given a fresh declaration carrying deferred-scope expressions
   const f = fixture({
-    cmd: "echo {{ app.name }} {{ proxy.defaultDomain }} db=mysql://lando@database/{{ app.name }}",
+    cmd: "echo {{ app.name }} {{ router.defaultDomain }} db=mysql://lando@database/{{ app.name }}",
     service: "worker",
   });
   // When invoked

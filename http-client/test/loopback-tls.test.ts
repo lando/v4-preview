@@ -76,13 +76,11 @@ test.each(["config", "env", "missing"] as const)(
       tls: { cert, key },
       fetch: () => new Response("private-ca-ok"),
     });
-    const previous = process.env.LANDO_NETWORK_CA_CERTS;
-    if (mode === "env") process.env.LANDO_NETWORK_CA_CERTS = JSON.stringify([join(directory, "cert.pem")]);
-    else Reflect.deleteProperty(process.env, "LANDO_NETWORK_CA_CERTS");
+    const previous = process.env.LANDO_TLS_CA_CERTS;
+    if (mode === "env") process.env.LANDO_TLS_CA_CERTS = JSON.stringify([join(directory, "cert.pem")]);
+    else Reflect.deleteProperty(process.env, "LANDO_TLS_CA_CERTS");
     const config = Schema.decodeUnknownSync(GlobalConfig)({
-      network: {
-        ca: { certs: mode === "config" ? [join(directory, "cert.pem")] : [], trustHost: false },
-      },
+      tls: { ca: { certs: mode === "config" ? [join(directory, "cert.pem")] : [], trustHost: false } },
     });
     const load = Effect.succeed(config);
     try {
@@ -115,8 +113,8 @@ test.each(["config", "env", "missing"] as const)(
         expect(result).toMatchObject({ _tag: "Success", value: "private-ca-ok" });
       }
     } finally {
-      if (previous === undefined) Reflect.deleteProperty(process.env, "LANDO_NETWORK_CA_CERTS");
-      else process.env.LANDO_NETWORK_CA_CERTS = previous;
+      if (previous === undefined) Reflect.deleteProperty(process.env, "LANDO_TLS_CA_CERTS");
+      else process.env.LANDO_TLS_CA_CERTS = previous;
       server.stop(true);
     }
   },

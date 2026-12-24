@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { type ExpressionNode, evaluateTemplateEither } from "@lando/sdk/expressions";
-import { encodeLandofileSourceValue, reset } from "@lando/sdk/landofile";
 import { compileRecipeSource, renderCompiledRecipeSnapshot } from "@lando/sdk/recipes";
 import { AbsolutePath, RecipeSource } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
@@ -189,12 +188,16 @@ test.each([
   },
   {
     site: "a disabled tooling include's payload, which loading never reads",
-    config: { toolingIncludes: { off: { when: false, file: "{{ services.web.hostname }}" } } },
+    config: {
+      includes: [{ when: false, kind: "tooling", namespace: "off", source: "{{ services.web.hostname }}" }],
+    },
   },
   {
     site: "an enabled tooling include's payload",
-    config: { toolingIncludes: { on: { when: true, file: "{{ services.web.hostname }}" } } },
-    refusedAt: ["toolingIncludes", "on", "file"],
+    config: {
+      includes: [{ when: true, kind: "tooling", namespace: "on", source: "{{ services.web.hostname }}" }],
+    },
+    refusedAt: ["includes", 0, "source"],
   },
   {
     site: "a load() in an include whose when compilation cannot decide",
@@ -203,18 +206,22 @@ test.each([
   },
   {
     site: "an undeclared option in a disabled include's payload",
-    config: { toolingIncludes: { off: { when: false, file: "{{ recipe.missing }}.yml" } } },
-    refusedAt: ["toolingIncludes", "off", "file"],
+    config: {
+      includes: [{ when: false, kind: "tooling", namespace: "off", source: "{{ recipe.missing }}.yml" }],
+    },
+    refusedAt: ["includes", 0, "source"],
   },
   {
     site: "malformed text in a disabled include's payload",
-    config: { toolingIncludes: { off: { when: false, file: "{{" } } },
-    refusedAt: ["toolingIncludes", "off", "file"],
+    config: { includes: [{ when: false, kind: "tooling", namespace: "off", source: "{{" }] },
+    refusedAt: ["includes", 0, "source"],
   },
   {
     site: "a shell parameter in a disabled include's payload",
-    config: { toolingIncludes: { off: { when: false, file: "${HOME:-fallback}.yml" } } },
-    refusedAt: ["toolingIncludes", "off", "file"],
+    config: {
+      includes: [{ when: false, kind: "tooling", namespace: "off", source: "${HOME:-fallback}.yml" }],
+    },
+    refusedAt: ["includes", 0, "source"],
   },
   {
     site: "an unconditional include's payload",
@@ -266,11 +273,11 @@ test.each([
     read: "an unconditional",
     entry: {},
     value: "{{ service.url }}.yml",
-    message: "service.url is not supported at toolingIncludes.on.file.",
+    message: "service.url is not supported at includes.0.source.",
   },
 ] as const)("compilation and snapshot rendering agree on $value in $read include's payload", (row) => {
   // Given a self service read in a tooling include payload
-  const config = { toolingIncludes: { on: { ...row.entry, file: row.value } } };
+  const config = { includes: [{ ...row.entry, kind: "tooling", namespace: "on", source: row.value }] };
   // When
   const compiled = compileRecipeSource({ ...base, config }, context);
   const rendered = renderCompiledRecipeSnapshot(
@@ -297,7 +304,7 @@ test.each([
   }
   expect(compiled).toMatchObject({
     _tag: "Failure",
-    failure: { issues: [{ path: ["config", "toolingIncludes", "on", "file"], message: row.message }] },
+    failure: { issues: [{ path: ["config", "includes", 0, "source"], message: row.message }] },
   });
   expect(rendered).toMatchObject({ _tag: "Failure", failure: { message: row.message } });
 });
@@ -305,11 +312,11 @@ test.each([
 test.each([
   {
     value: "{{ services.web.hostname }}.yml",
-    message: "services.web.hostname is not supported at toolingIncludes.maybe.file.",
+    message: "services.web.hostname is not supported at includes.0.source.",
   },
   {
     value: "{{ service.url }}.yml",
-    message: "service.url is not supported at toolingIncludes.maybe.file.",
+    message: "service.url is not supported at includes.0.source.",
   },
   {
     value: "{{ service.port }}.yml",
@@ -318,7 +325,9 @@ test.each([
   },
 ])("refuses $value in an include whose when is an expression, as loading would once it is true", (row) => {
   // Given an include enabled by an option only init knows
-  const config = { toolingIncludes: { maybe: { when: "{{ recipe.on }}", file: row.value } } };
+  const config = {
+    includes: [{ when: "{{ recipe.on }}", kind: "tooling", namespace: "maybe", source: row.value }],
+  };
   // When
   const compiled = compileRecipeSource(
     { ...base, options: { on: { type: { kind: "boolean" }, default: false } }, config },
@@ -344,7 +353,7 @@ test.each([
   // Then both refuse with the loader's wording
   expect(compiled).toMatchObject({
     _tag: "Failure",
-    failure: { issues: [{ path: ["config", "toolingIncludes", "maybe", "file"], message: row.message }] },
+    failure: { issues: [{ path: ["config", "includes", 0, "source"], message: row.message }] },
   });
   expect(rendered).toMatchObject({ _tag: "Failure", failure: { message: row.message } });
 });
@@ -353,24 +362,17 @@ const route = "{{ services.web.hostname }}.yml";
 
 test.each([
   {
-    site: "a child include payload under an inherited when: false",
-    base: { toolingIncludes: { off: { when: false, file: "./unused.yml" } } },
-    variant: { toolingIncludes: { off: { file: route } } },
-    composed: { toolingIncludes: { off: { when: false, file: route } } },
+    site: "a child include list that turns the include off",
+    base: { includes: [{ when: true, source: "./used.yml" }] },
+    variant: { includes: [{ when: false, source: route }] },
+    composed: { includes: [{ when: false, source: route }] },
   },
   {
-    site: "a child include payload under an inherited when: true",
-    base: { toolingIncludes: { on: { when: true, file: "./used.yml" } } },
-    variant: { toolingIncludes: { on: { file: route } } },
-    composed: { toolingIncludes: { on: { when: true, file: route } } },
-    refusedAt: ["configLayers", 1, "config", "toolingIncludes", "on", "file"],
-  },
-  {
-    site: "a child include that resets the inherited when",
-    base: { toolingIncludes: { off: { when: false, file: "./unused.yml" } } },
-    variant: encodeLandofileSourceValue({ toolingIncludes: { off: { when: reset(), file: route } } }),
-    composed: { toolingIncludes: { off: { file: route } } },
-    refusedAt: ["configLayers", 1, "config", "toolingIncludes", "off", "file"],
+    site: "a child include list that replaces a disabled include",
+    base: { includes: [{ when: false, source: "./unused.yml" }] },
+    variant: { includes: [{ source: route }] },
+    composed: { includes: [{ source: route }] },
+    refusedAt: ["configLayers", 1, "config", "includes", 0, "source"],
   },
 ] as const)("compilation and snapshot rendering agree on $site", (row) => {
   // Given a child composed over the base config, and a snapshot of that composition
@@ -413,13 +415,15 @@ test.each([
 
 test("keeps a disabled include's payload expression as authored intent", () => {
   // Given
-  const config = { toolingIncludes: { off: { when: false, file: "{{ services.web.hostname }}.yml" } } };
+  const config = {
+    includes: [{ when: false, kind: "tooling", namespace: "off", source: "{{ services.web.hostname }}.yml" }],
+  };
   // When
   const manifest = Result.getOrThrow(compileRecipeSource({ ...base, config }, context));
   const compiled = Result.getOrThrow(renderCompiledRecipeSnapshot(manifest.snapshot, {}, renderContext));
   // Then
   expect(compiled.document).toEqual(config);
-  expect(compiled.pendingSites.map((site) => site.path)).toEqual([["toolingIncludes", "off", "file"]]);
+  expect(compiled.pendingSites.map((site) => site.path)).toEqual([["includes", 0, "source"]]);
 });
 
 test.each([

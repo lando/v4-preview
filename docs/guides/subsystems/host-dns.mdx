@@ -22,7 +22,7 @@ On another device, `127.0.0.1` points at that device, not your app host. To reac
 
 If the lookup fails, configure dnsmasq or an OS resolver rule so `*.lndo.site` resolves to `127.0.0.1`. Hosts files do not support wildcards; add an entry for each hostname you use instead.
 
-If you set `proxy.defaultDomain` to a custom domain such as `lndo.test`, configure the same local rule for that domain. `lando setup` does not change host DNS. DNS-rebinding protection can affect both default and custom domains. See [Reach an app from another device](./external-access.mdx).
+If you set `router.defaultDomain` to a custom domain such as `lndo.test`, configure the same local rule for that domain. `lando setup` does not change host DNS. DNS-rebinding protection can affect both default and custom domains. See [Reach an app from another device](./external-access.mdx).
 
 ## Verify
 
@@ -30,7 +30,7 @@ If you set `proxy.defaultDomain` to a custom domain such as `lndo.test`, configu
 lando doctor
 ```
 
-Doctor's `host-dns` check probes `lando-doctor-probe.<domain>` using your configured `proxy.defaultDomain` (default `lndo.site`). It passes when the answer is nonempty, includes `127.0.0.1`, and contains only loopback addresses (`127.0.0.1` or `::1`). If the probe resolves only to `::1`, Lando's default router binds `127.0.0.1`, so configure your OS resolver or hosts setup so the domain and `*.<domain>` also resolve to `127.0.0.1`, then run `lando doctor` again. If it fails for any other reason, add a local DNS rule for that domain and run `lando doctor` again.
+Doctor's `host-dns` check probes `lando-doctor-probe.<domain>` using your configured `router.defaultDomain` (default `lndo.site`). It passes when the answer is nonempty, includes `127.0.0.1`, and contains only loopback addresses (`127.0.0.1` or `::1`). If the probe resolves only to `::1`, Lando's default router binds `127.0.0.1`, so configure your OS resolver or hosts setup so the domain and `*.<domain>` also resolve to `127.0.0.1`, then run `lando doctor` again. If it fails for any other reason, add a local DNS rule for that domain and run `lando doctor` again.
 
 For a script, read the DNS observations in the JSON report instead of parsing terminal text. The `host-dns` check is the `result.checks` entry in section `subsystems`:
 

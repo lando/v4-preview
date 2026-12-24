@@ -51,7 +51,7 @@ lando psql
 
 `framework: symfony` makes Apache send any path that isn't a file to `index.php`, so your Symfony routes work without an `.htaccess`.
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pass `--answer=database=mariadb:11.4` when you want MariaDB instead. To change an answer after init, set it under `recipe.options` in `.lando.yml` and run `lando restart`; see [Change recipe options after init](./recipe-options.mdx).
+Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pass `--answer=database=mariadb:11.4` when you want MariaDB instead. To change an answer after init, set it under `recipe.options` in `.lando.yml` and run `lando restart`; see [Change recipe options after init](./recipe-options.mdx).
 
 ## Init, start, and tear down
 

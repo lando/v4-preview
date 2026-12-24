@@ -174,7 +174,7 @@ runServiceFeatureContract validates service feature requires entries, determinis
 
 runHttpClientContract accepts an optional timeout probe so HttpClient implementations prove timeoutMs aborts and reaps hung request or stream connections without leaking sockets.
 
-makeTestHttpClient records fetchInitForNetwork output with injected host roots so HttpClient contract tests can assert network.ca.trustHost merges default roots with custom CAs or fails closed when disabled.
+makeTestHttpClient records fetchInitForNetwork output with injected host roots so HttpClient contract tests can assert tls.ca.trustHost merges default roots with custom CAs or fails closed when disabled.
 
 ### Test an app feature
 

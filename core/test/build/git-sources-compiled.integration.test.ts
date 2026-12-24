@@ -224,7 +224,7 @@ includes:
             ...inheritedWithoutPath,
             HOME: root,
             PATH: bin,
-            LANDO_NETWORK_CA_CERTS: JSON.stringify([cert]),
+            LANDO_TLS_CA_CERTS: JSON.stringify([cert]),
             GIT_SSL_NO_VERIFY: "1",
             LANDO_USER_CACHE_ROOT: join(root, "cache"),
             LANDO_USER_CONF_ROOT: join(root, "conf"),

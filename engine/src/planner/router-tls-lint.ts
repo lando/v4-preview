@@ -13,20 +13,20 @@ export type RouterTlsTerminationIssue = ValidationIssue & {
 
 const reasonText: Record<
   GeneratedCertificateSuppression,
-  { readonly field: "certs" | "user"; readonly phrase: string; readonly suggestion: string }
+  { readonly field: readonly string[]; readonly phrase: string; readonly suggestion: string }
 > = {
-  "certs-disabled": {
-    field: "certs",
-    phrase: "certs: false disables the generated certificate",
-    suggestion: "Remove certs: false so Lando issues the service certificate.",
+  "cert-disabled": {
+    field: ["tls", "cert"],
+    phrase: "tls.cert: false disables the generated certificate",
+    suggestion: "Remove tls.cert: false so Lando issues the service certificate.",
   },
   "custom-certificate": {
-    field: "certs",
+    field: ["tls", "cert"],
     phrase: "custom certificate material replaces the generated certificate",
-    suggestion: "Use certs: true so Lando issues the certificate Apache's HTTPS listener serves.",
+    suggestion: "Use tls.cert: true so Lando issues the certificate Apache's HTTPS listener serves.",
   },
   "non-root-user": {
-    field: "user",
+    field: ["user"],
     phrase: "a non-root user: keeps Apache's parent process from reading the generated key",
     suggestion:
       "Remove the authored user: so Apache's parent can read the key while workers still drop privileges.",
@@ -58,7 +58,7 @@ export const routerTlsTerminationIssues = (input: {
       {
         rule: "service.router-tls-termination",
         severity: "warning",
-        path: ["services", name, reason.field],
+        path: ["services", name, ...reason.field],
         message: `Service ${name} serves HTTPS routes with generated Apache, but ${reason.phrase}, so Lando's router terminates TLS. PHP still sees HTTPS=on, Apache's own %{HTTPS} stays off, and a RewriteCond %{HTTPS} off force-HTTPS rule redirects in a loop.`,
         suggestion: reason.suggestion,
       },

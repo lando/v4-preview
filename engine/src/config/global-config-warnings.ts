@@ -70,7 +70,7 @@ export const unknownKeyWarnings = (
   merged: MergedConfigSources,
 ): LandoCommandWarning[] => {
   const paths = new Set(excessPaths(failure.issue));
-  return validationIssuesFromCause(failure, { input }).flatMap((issue) => {
+  return validationIssuesFromCause(failure, { input, renamedKeys: "config" }).flatMap((issue) => {
     if (!paths.has(JSON.stringify(issue.path))) return [];
     const origin = merged.originAt(issue.path).layer;
     const path = formatValidationIssuePath(issue.path);

@@ -82,10 +82,10 @@ export type DoctorProviderKind = typeof DoctorProviderKind.Type;
  * `DoctorFinding.details` can reuse it without a copy or an import cycle.
  */
 export const SshAgentPostureDetails = Schema.Struct({
-  mode: Schema.Literals(["sidecar", "host"]),
+  mode: Schema.Literals(["managed", "host"]),
   upstream: Schema.Struct({
     source: Schema.Literals([
-      "sidecar",
+      "managed",
       "explicit",
       "env",
       "1password",

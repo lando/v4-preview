@@ -5,8 +5,11 @@ import {
   rejectedEnvSettingIssue,
 } from "@lando/paths/config-sources";
 import { ROOT_ENV_VARIABLES } from "@lando/paths/overlay";
+import { shellArg } from "@lando/paths/shell-quote";
 import { ConfigError } from "@lando/sdk/errors";
 import { type ValidationIssue, formatValidationIssuePath } from "@lando/sdk/schema";
+
+const UNKNOWN_KEY_MESSAGE = "Not a config.yml key.";
 
 /** An issue for each variable the environment overlay refused, attributed to that variable. */
 export const rejectedEnvIssues = (stack: readonly ConfigLayer[]): ValidationIssue[] =>
@@ -18,6 +21,8 @@ export const attributeConfigIssue = (issue: ValidationIssue, origin: ConfigOrigi
   const { layer } = origin;
   const path = origin.path;
   const key = formatValidationIssuePath(issue.path);
+  // No value makes a key that does not exist valid.
+  const unknown = issue.kind === "unexpected";
   let source: NonNullable<ValidationIssue["source"]>;
   let fix: string;
   switch (layer.layer) {
@@ -28,27 +33,35 @@ export const attributeConfigIssue = (issue: ValidationIssue, origin: ConfigOrigi
         ? `Edit ${formatValidationIssuePath(definition.path)} at line ${definition.line} of ${layer.file} directly (YAML anchor or merge).`
         : path[0] === "hostEvents"
           ? "Edit hostEvents in config.yml directly or use `lando config edit`."
-          : `Run \`lando config unset ${key}\` or \`lando config set ${key} <value>\`.`;
+          : unknown
+            ? `Run \`lando config unset ${shellArg(key)}\`.`
+            : `Run \`lando config unset ${key}\` or \`lando config set ${key} <value>\`.`;
       break;
     }
     case "config-drop-in":
       source = { layer: layer.layer, file: layer.file, path };
-      fix = `Edit ${layer.file}.`;
+      fix = unknown ? `Edit ${layer.file} and remove ${key}.` : `Edit ${layer.file}.`;
       break;
     case "env": {
       let variable = "LANDO_CONFIG__";
+      let within = "";
       for (let length = path.length; length >= 0; length -= 1) {
         const found = layer.variables.get(JSON.stringify(path.slice(0, length)));
         if (found !== undefined) {
           variable = found;
+          within = formatValidationIssuePath(path.slice(length));
           break;
         }
       }
       source = { layer: "env", variable, path };
-      fix = `Unset ${variable} or set it to a valid value.`;
+      fix = !unknown
+        ? `Unset ${variable} or set it to a valid value.`
+        : within === ""
+          ? `Unset ${variable}.`
+          : `Remove ${within} from the JSON in ${variable}.`;
       if (
-        variable === "LANDO_NETWORK_CA_INJECT_INTO_SERVICES" ||
-        variable === "LANDO_NETWORK_PROXY_INJECT_INTO_SERVICES"
+        variable === "LANDO_SERVICE_DEFAULTS_TLS_CA_INHERIT" ||
+        variable === "LANDO_SERVICE_DEFAULTS_OUTBOUND_PROXY_INHERIT"
       ) {
         fix += ` Set ${variable} to "true" or "false", or unset it.`;
       }
@@ -56,21 +69,22 @@ export const attributeConfigIssue = (issue: ValidationIssue, origin: ConfigOrigi
     }
     case "host":
       source = { layer: "host", path };
-      fix = `Fix the \`${key}\` host config option.`;
+      fix = unknown ? `Remove \`${key}\` from the host config.` : `Fix the \`${key}\` host config option.`;
       break;
     case "default":
       source = { layer: "default", path };
       fix = `Fix the \`${key}\` default config option.`;
       break;
   }
-  return { ...issue, source, suggestion: [issue.suggestion, fix].filter(Boolean).join(" ") };
+  return {
+    ...issue,
+    ...(unknown && issue.path[0] !== "hostEvents" ? { message: UNKNOWN_KEY_MESSAGE } : {}),
+    source,
+    suggestion: [issue.suggestion, fix].filter(Boolean).join(" "),
+  };
 };
 
-export const globalConfigIssuesError = (
-  issues: readonly ValidationIssue[],
-  file: string,
-  cause?: unknown,
-): ConfigError => {
+export const globalConfigIssuesError = (issues: readonly ValidationIssue[], file: string): ConfigError => {
   const sources = [
     ...new Set(
       issues.map((issue) => {
@@ -117,6 +131,5 @@ export const globalConfigIssuesError = (
                 ]
               : []),
           ].join(" "),
-    ...(cause === undefined ? {} : { cause }),
   });
 };

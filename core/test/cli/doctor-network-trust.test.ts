@@ -56,9 +56,9 @@ describe("network-trust doctor status", () => {
         caCount: "0",
         caLoaded: "0",
         caTrustHost: "true",
-        caInjectIntoServices: "true",
+        caInherit: "true",
         proxyConfigured: "false",
-        proxyInjectIntoServices: "false",
+        proxyInherit: "false",
         noProxyCount: "0",
       },
       solutions: [],
@@ -72,7 +72,7 @@ describe("network-trust doctor status", () => {
     const pem = rootCertificates[0];
     if (pem === undefined) throw new Error("The runtime did not provide a root certificate fixture.");
     await writeFile(path, pem);
-    const config = makeConfig({ network: { ca: { certs: [path] } } });
+    const config = makeConfig({ tls: { ca: { certs: [path] } } });
 
     // When
     const result = await runStatus(config, EMPTY_ENV);
@@ -88,7 +88,7 @@ describe("network-trust doctor status", () => {
     const secret = "private-ca-path-secret";
     const path = `/unreadable/${secret}/corp-root.pem`;
     const redactedPath = "/unreadable/[redacted]/corp-root.pem";
-    const config = makeConfig({ network: { ca: { certs: [path] } } });
+    const config = makeConfig({ tls: { ca: { certs: [path] } } });
 
     // When
     const result = await runStatus(config, { LANDO_TEST_SECRET: secret });
@@ -111,7 +111,7 @@ describe("network-trust doctor status", () => {
   test("captures a malformed CA environment array as a diagnostic failure", async () => {
     // Given
     const config = makeConfig({});
-    const env: NodeJS.ProcessEnv = { LANDO_NETWORK_CA_CERTS: "not-json" };
+    const env: NodeJS.ProcessEnv = { LANDO_TLS_CA_CERTS: "not-json" };
 
     // When
     const result = await runStatus(config, env);
@@ -123,7 +123,7 @@ describe("network-trust doctor status", () => {
       context: { failure: "missing-custom-ca" },
       solutions: [{ kind: "manual", command: "lando setup" }],
     });
-    expect(JSON.stringify(result)).not.toContain(env.LANDO_NETWORK_CA_CERTS);
+    expect(JSON.stringify(result)).not.toContain(env.LANDO_TLS_CA_CERTS);
   });
 
   test("keeps configured CA trust informational when service injection is disabled", async () => {
@@ -134,7 +134,8 @@ describe("network-trust doctor status", () => {
     if (pem === undefined) throw new Error("The runtime did not provide a root certificate fixture.");
     await writeFile(path, pem);
     const config = makeConfig({
-      network: { ca: { certs: [path], injectIntoServices: false, trustHost: false } },
+      tls: { ca: { certs: [path], trustHost: false } },
+      serviceDefaults: { tls: { ca: { inherit: false } } },
     });
 
     // When
@@ -144,7 +145,7 @@ describe("network-trust doctor status", () => {
     expect(result).toMatchObject({
       status: "pass",
       severity: "info",
-      context: { caInjectIntoServices: "false", caTrustHost: "false" },
+      context: { caInherit: "false", caTrustHost: "false" },
     });
   });
 
@@ -153,14 +154,12 @@ describe("network-trust doctor status", () => {
     const secret = "proxy-password-secret";
     const proxyUrl = `http://proxy-user:${secret}@proxy.internal:8080`;
     const config = makeConfig({
-      network: {
-        proxy: {
-          http: proxyUrl,
-          https: proxyUrl,
-          noProxy: ["localhost", ".internal"],
-          injectIntoServices: true,
-        },
+      outboundProxy: {
+        http: proxyUrl,
+        https: proxyUrl,
+        noProxy: ["localhost", ".internal"],
       },
+      serviceDefaults: { outboundProxy: { inherit: true } },
     });
 
     // When
@@ -169,7 +168,7 @@ describe("network-trust doctor status", () => {
     // Then
     expect(result.context).toMatchObject({
       proxyConfigured: "true",
-      proxyInjectIntoServices: "true",
+      proxyInherit: "true",
       noProxyCount: "2",
     });
     const serialized = JSON.stringify(result);
@@ -203,10 +202,8 @@ describe("network-trust doctor status", () => {
     if (pem === undefined) throw new Error("The runtime did not provide a root certificate fixture.");
     await writeFile(path, pem);
     const config = makeConfig({
-      network: {
-        ca: { certs: [path] },
-        proxy: { https: "http://user:secret@proxy.internal", noProxy: ["localhost"] },
-      },
+      tls: { ca: { certs: [path] } },
+      outboundProxy: { https: "http://user:secret@proxy.internal", noProxy: ["localhost"] },
     });
 
     // When
@@ -218,9 +215,9 @@ describe("network-trust doctor status", () => {
       "caCount",
       "caLoaded",
       "caTrustHost",
-      "caInjectIntoServices",
+      "caInherit",
       "proxyConfigured",
-      "proxyInjectIntoServices",
+      "proxyInherit",
       "noProxyCount",
     ]);
     const serialized = JSON.stringify(result);

@@ -36,7 +36,7 @@ See [Compose service blocks](../guides/config/compose-service-block.mdx) and [Co
 | Key path | Disposition | Detail |
 | --- | --- | --- |
 | `configs` | preserved | Preserved losslessly in AppPlan.extensions.compose and capability-checked against composeProjectFields; creating a container fails with CapabilityError when the provider does not declare configs. |
-| `include` | normalized | Normalizes into Lando includes. |
+| `include` | normalized | Accepted only in a Compose fragment, where each path becomes a Lando includes entry with kind: compose. |
 | `jobs` | rejected | Remove jobs. Run on-demand commands as tooling: tasks. For setup that must finish before a service starts, use a service that exits when done and have the other service wait with depends_on and condition: service_completed_successfully. |
 | `models` | rejected | Remove models. |
 | `name` | normalized | Normalizes into AppPlan.name. |

@@ -108,7 +108,7 @@ const start = Effect.fnUntraced(function* (
         "runtime: 4",
         "provider: podman",
         "sshAgent:",
-        "  sidecar: true",
+        "  mode: managed",
         "services:",
         "  web:",
         "    type: nginx",

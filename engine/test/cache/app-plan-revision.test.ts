@@ -52,7 +52,7 @@ test("changes the cache key when the host provider changes", () => {
 
 test("changes the cache key when only the resolved proxy default domain changes", () => {
   // Given
-  const defaults = { sshAgentMode: "sidecar" as const, defaultDomain: "lndo.site" };
+  const defaults = { sshAgentMode: "managed" as const, defaultDomain: "lndo.site" };
   const original = deriveAppPlanCacheKey({
     ...runtimeLandofileInput,
     config: cacheInput(true, undefined, defaults),

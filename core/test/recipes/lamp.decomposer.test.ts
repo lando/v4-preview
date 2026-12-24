@@ -27,7 +27,7 @@ const expectedServices = {
     composer: "{{ recipe.composer }}",
     port: 80,
     depends_on: ["database"],
-    routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+    routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
   },
   database: { type: "{{ recipe.database }}" },
 };

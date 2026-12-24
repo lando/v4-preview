@@ -7,7 +7,7 @@ import { hasIncludeConditions } from "./include-condition-shape.ts";
 import { reserveConditionalSelectors } from "./include-conditional-selectors.ts";
 import { type IncludeMaterializationContext, materializeIncludeConditions } from "./include-conditions.ts";
 import type { ResolveContext, ResolveIncludesError } from "./include-context.ts";
-import { ownVersionConstraintEntries, withoutIncludeArrays } from "./include-fragment.ts";
+import { ownVersionConstraintEntries, withoutIncludes } from "./include-fragment.ts";
 import { attributeIncludeError, includeError } from "./include-guard.ts";
 import { includeAcquisitionView } from "./include-layer-overlays.ts";
 import { acquireIncludeRequest } from "./include-request.ts";
@@ -18,6 +18,7 @@ import { buildLandofileLoadScope, materializeLandofileLayer } from "./pipeline/m
 import {
   type AuthoredDocument,
   type AuthoredOrigin,
+  type AuthoredOverlay,
   type LandofileProvenance,
   combineProvenance,
   normalizeIncludeSources,
@@ -35,12 +36,13 @@ import type { VersionConstraintEntry } from "./version-constraint.ts";
 /** A resolved include tree: the effective document and the overlays that produced it. */
 export interface ResolvedTree {
   readonly document: AuthoredDocument;
-  readonly overlays: readonly ValueWithOrigins<AuthoredOrigin>[];
+  readonly overlays: readonly AuthoredOverlay[];
 }
 
-export const asOverlay = (document: AuthoredDocument): ValueWithOrigins<AuthoredOrigin> => ({
+export const asOverlay = (document: AuthoredDocument): AuthoredOverlay => ({
   value: document.value,
   origins: document.provenance.origins,
+  disabledTooling: document.provenance.disabledTooling,
 });
 
 export const resolveTree: (
@@ -88,7 +90,7 @@ export const resolveTree: (
         ...ctx.loadScope,
         recorder: ctx.recorder,
         pendingSites: ctx.pendingSites ?? ctx.loadScope.pendingSites ?? [],
-        siteFilter: (site) => site.path[0] === "includes" || site.path[0] === "include",
+        siteFilter: (site) => site.path[0] === "includes",
       });
     }
     if (ctx.recorder !== undefined)
@@ -112,7 +114,7 @@ export const resolveTree: (
       );
     const includes = authoredIncludeEntriesWithPaths(acquisition, sourced.provenance);
     const fragments: AuthoredDocument[] = [];
-    const fragmentRecords: ValueWithOrigins<AuthoredOrigin>[] = [];
+    const fragmentRecords: AuthoredOverlay[] = [];
     const localIncludePaths: string[] = [...sourced.provenance.localIncludePaths];
     const includeSources = [...sourced.provenance.includeSources];
     for (const { entry: rawEntry, path } of includes) {
@@ -177,7 +179,7 @@ export const resolveTree: (
       };
     }
     const toolingSources = [...fragmentRecords, asOverlay(sourced)];
-    const toolingEntries = composeToolingIncludeEntries(toolingSources);
+    const toolingEntries = composeToolingIncludeEntries(toolingSources, ctx.appRoot);
     const toolingIncludes = toolingEntries.map((entry) => entry.value);
     const replacesTooling = toolingSources.some(
       (value) => isPlainRecord(value.value) && isMergeDirective(value.value.includes),
@@ -200,10 +202,12 @@ export const resolveTree: (
         ]),
       },
     };
-    const overlays: ValueWithOrigins<AuthoredOrigin>[] = [
+    const overlays: AuthoredOverlay[] = [
       ...fragmentRecords,
-      withoutIncludeArrays(sourced),
-      ...(replacesTooling || toolingIncludes.length > 0 ? [toolingOverlay] : []),
+      withoutIncludes(sourced),
+      ...(replacesTooling || toolingIncludes.length > 0 || sourced.provenance.disabledTooling !== undefined
+        ? [toolingOverlay]
+        : []),
       ...selected.overlays,
     ];
     const provenance: LandofileProvenance = {

@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 const EXPECTED_RUNTIME_EXPORTS = [
   "AppPlanner",
   "layer",
-  "DEFAULT_PROXY_DOMAIN",
+  "DEFAULT_ROUTER_DOMAIN",
   "applyAuthoredDependencies",
   "applyAuthoredHealthcheck",
   "validateAuthoredAppMount",

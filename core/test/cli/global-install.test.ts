@@ -233,7 +233,7 @@ describe("global configuration reconciliation", () => {
     await withTempRoots(async (dataRoot) => {
       await writeFile(
         join(String(process.env.LANDO_USER_CONF_ROOT), "config.yml"),
-        "defaultProviderId: docker\n",
+        "defaultProvider: docker\n",
       );
       const selected: Array<string | undefined> = [];
       const dockerProvider = { ...TestRuntimeProvider, id: "docker" };

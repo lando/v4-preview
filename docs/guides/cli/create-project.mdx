@@ -645,7 +645,8 @@ lando:
     framework: "{{ answers.framework }}"
     database: none
   fragment:
-    agentEnv: false
+    agentEnv:
+      enabled: false
 ```
 
 From the directory containing the starter, preview the recipe, then create the project. Lando writes the selected recipe files and adds the template fragment to the new Landofile.
@@ -662,7 +663,7 @@ If the template gives containers access to your host, such as a mount from outsi
       <Verify file="api-composition/news-api/.lando.yml" expect={{ regex: "recipeId: node-api" }} />
       <Verify file="api-composition/news-api/.lando.yml" expect={{ regex: "framework: fastify" }} />
       <Verify file="api-composition/news-api/.lando.yml" expect={{ regex: "[.]lando/news-api[.]yml" }} />
-      <Verify file="api-composition/news-api/.lando/news-api.yml" expect={{ regex: "agentEnv: false" }} />
+      <Verify file="api-composition/news-api/.lando/news-api.yml" expect={{ regex: "agentEnv:\\n  enabled: false" }} />
     </Step>
   </Scenario>
 

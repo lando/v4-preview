@@ -158,7 +158,7 @@ If a template changes the YAML, the reported positions are in the rendered YAML,
 
 ## Add a hostname
 
-Choose a [DNS name for each service key](../subsystems/service-dns.mdx), even if you don't give the service a route. Most apps skip `routes:`. Lando joins the [service part and app slug](./app-name-edge-cases.mdx) with the proxy domain, giving a hostname like `app.your-landofile-demo.lndo.site`. Authored routes replace the default hostname, so list every name you want:
+Choose a [DNS name for each service key](../subsystems/service-dns.mdx), even if you don't give the service a route. Most apps skip `routes:`. Lando joins the [service part and app slug](./app-name-edge-cases.mdx) with the router domain, giving a hostname like `app.your-landofile-demo.lndo.site`. Authored routes replace the default hostname, so list every name you want:
 
 ```yaml
 services:
@@ -169,7 +169,7 @@ services:
         scheme: both
 ```
 
-Top-level `proxy:` is the other spelling: a map of service name to the same route list. Set `routes: []` to give a service no hostname at all.
+Set `routes: []` to give a service no hostname at all.
 
 ## Stop discovery at a directory
 
@@ -353,7 +353,7 @@ Lando applies settings in this order:
 
 Within one file, matching variants merge `environment`, `labels`, `build.args` and tooling environment entries by name, just like included fragments. If the file sets `A=1` and a variant sets `B=2`, you get both, whether you use lists or maps. Use `!override` to replace the whole value. The [root layer rules](#override-a-list-in-a-local-layer) still apply between files such as `.lando.yml` and `.lando.local.yml`.
 
-Keep `name`, `runtime`, `lando`, and `recipe` at the top level. Put another variant beside the first one, not inside `config`. To switch a separate file on or off, put [`when` on the include](./includes-and-lockfile.mdx#include-a-fragment-only-when-a-condition-holds) instead of putting `includes`, `include`, or `toolingIncludes` inside `config`.
+Keep `name`, `runtime`, `lando`, and `recipe` at the top level. Put another variant beside the first one, not inside `config`. To switch a separate file on or off, put [`when` on the include](./includes-and-lockfile.mdx#include-a-fragment-only-when-a-condition-holds) instead of putting `includes` inside `config`.
 
 Lando skips `load()` and `import()` in a `config` that doesn't apply. [Lint](./config-lint.mdx) still checks its fields and where expressions appear.
 
@@ -473,7 +473,7 @@ Where they go:
 - On a mapping key: `services.web: !reset`, `environment.DEBUG: !reset`, or a key inside a list item, such as `filters: !override []` inside a route object.
 - Not at the document root, not directly on a list item (`- !reset`), and not on a field that identifies a list entry: route `hostname`, `scheme`, and `pathPrefix`, dependency `service`, filter `name` and `type`, endpoint and port `name`, log `id` and `path`, scheduled job `name`. To drop one entry from such a list, `!override` the whole list.
 - Inside sequence entries only when the schema declares a keyed collection. Non-keyed sequences, such as tooling `cmds`, event steps, and mounts, do not accept directives inside their entries.
-- Not inside dependency-map entries or on security CA aliases (`cas`, `certificate-authority`, or `certificate-authorities`). CA directives use canonical `ca`.
+- Not inside dependency-map entries.
 - `!reset` ignores a scalar or empty payload, so the Compose spelling `!reset []` works too. `!override` needs a value: a bare `!override` with nothing indented below it fails.
 - `routes: !reset` deletes the key, so generated default hostnames come back. `routes: []` keeps the key and gives the service no hostname at all.
 - `!reset` on a key no lower layer set does nothing. A later plain value puts a reset key back.
@@ -1266,7 +1266,7 @@ const duplicateKey = {
 const sources = [
   { source: overlay },
   { source: join(context.testDir, "nested.yml"), includes: "includes:\n  - source: ./parent.yml\n" },
-  { source: join(context.testDir, "tasks.yml"), includes: "toolingIncludes:\n  tasks:\n    file: ./tasks.yml\n" },
+  { source: join(context.testDir, "tasks.yml"), includes: "includes:\n  - source: ./tasks.yml\n    kind: tooling\n    namespace: tasks\n" },
 ];
 for (const { source, includes } of sources) {
   if (includes !== undefined) yield* Effect.promise(() => Bun.write(overlay, includes));

@@ -10,7 +10,6 @@ import {
   type LandofileShape,
   RouteHostname,
   type RouteInput,
-  ServiceName,
   type ValidationIssue,
   type ValidationIssuePath,
   isLandoScopedSharedNetworkName,
@@ -224,21 +223,8 @@ export const validateResolvedLandofile = (input: {
           `Declare ${key} under top-level networks:, or remove the service attachment.`,
         );
     }
-    const proxy = isLoadBlocked(["proxy", name]) ? undefined : landofile.proxy?.[ServiceName.make(name)];
-    if (service.from !== undefined && proxy !== undefined && proxy.length > 0)
-      issues.push({
-        rule: "landofile.route",
-        reason: "derived-service.route",
-        path: ["proxy", name],
-        message: "A derived service does not publish routes.",
-        suggestion: "Remove the proxy entry or target an ordinary service instead.",
-      });
     const serviceRoutes = checkRoutes(service.routes, ["services", name, "routes"]);
-    const proxyRoutes = checkRoutes(proxy, ["proxy", name]);
-    routes.set(
-      name,
-      service.routes === undefined && proxy === undefined ? undefined : [...serviceRoutes, ...proxyRoutes],
-    );
+    routes.set(name, service.routes === undefined ? undefined : serviceRoutes);
     for (const [index, hostname] of (service.hostnames ?? []).entries()) {
       const path = ["services", name, "hostnames", index];
       if (isBlocked(path)) continue;
@@ -260,20 +246,6 @@ export const validateResolvedLandofile = (input: {
         scope: { hasDeferredSites: blocked !== undefined, isBlocked, isLoadBlocked },
       }),
     );
-  }
-  // Proxy entries need validation even when no service with that name was declared.
-  for (const [name, entries] of Object.entries(landofile.proxy ?? {})) {
-    if (routes.has(name) || isLoadBlocked(["proxy", name])) continue;
-    const normalized = checkRoutes(entries, ["proxy", name]);
-    routes.set(name, normalized);
-    for (const route of normalized) {
-      issues.push({
-        rule: "landofile.route",
-        path: route.source?.path ?? ["proxy", name],
-        message: `Proxy route ${route.hostname} targets undeclared service ${name}.`,
-        suggestion: `Declare service ${name} under services:, or change proxy.${name} to an existing service name.`,
-      });
-    }
   }
   return { routes, issues: issues.map((issue) => attributePlannerIssue(input.provenance, issue)) };
 };

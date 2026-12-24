@@ -54,6 +54,20 @@ test.each([false, true])(
   },
 );
 
+test("a request without a ConfigService ignores CA variables it never uses", async () => {
+  const fetchImpl: typeof fetch = Object.assign(async () => new Response(null, { status: 204 }), {
+    preconnect: fetch.preconnect,
+  });
+  const env = { LANDO_NETWORK_CA_CERTS: '["/corp.pem"]', LANDO_TLS_CA_CERTS: "/corp.pem" };
+  const response = await Effect.runPromise(
+    HttpClient.HttpClient.pipe(
+      Effect.flatMap((client) => client.get("https://remote.test/")),
+      Effect.provide(layerWith({ env, fetch: fetchImpl })),
+    ),
+  );
+  expect(response.status).toBe(204);
+});
+
 test("resolved empty proxy plan suppresses ambient proxy selection for remote URLs", async () => {
   // Given a resolved plan with no proxy and an injected fetch recorder.
   let captured: BunFetchRequestInit | undefined;

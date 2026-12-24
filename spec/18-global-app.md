@@ -40,7 +40,7 @@ User-authored Landofiles resolving to `global` or `global-<16 hex>`, including n
 
 ### 20.3 The global Landofile
 
-The global Landofile loads from `<userDataRoot>/global/` through the same root pipeline as user apps: all six §7.2 layers accept YAML or TypeScript, conflicting forms fail with `LandofileFormConflictError`, and each file resolves its includes before layer precedence using `<globalRoot>/.lando.lock.yml` under §7.7. `<userDataRoot>/global/.lando.dist.yml` remains the generated plugin layer; users MUST NOT edit it. `GlobalAppService.regenerateDist` is its single writer and atomically replaces managed content; a foreign file or manual edit fails with `GlobalDistConflictError`. A sibling `.lando.dist.ts` is a normal form conflict. The canonical `.lando.{yml,ts}` is user-editable, while local and user layers retain their standard override roles.
+The global Landofile loads from `<userDataRoot>/global/` through the same root pipeline as user apps: all six §7.2 layers accept YAML or TypeScript, conflicting forms fail with `LandofileFormConflictError`, and each file resolves its includes before layer precedence using `<globalRoot>/.lando.lock.yml` under §7.7. `<userDataRoot>/global/.lando.dist.yml` remains the generated plugin layer; users MUST NOT edit it. When a command that reads the global app without regenerating cannot load it, and the generated file is unedited but differs from what the running version generates, the command MUST load the running version's content in its place and MUST NOT write the file. An edited or foreign file reports its own error. `GlobalAppService.regenerateDist` is its single writer and atomically replaces managed content; a foreign file or manual edit fails with `GlobalDistConflictError`. A sibling `.lando.dist.ts` is a normal form conflict. The canonical `.lando.{yml,ts}` is user-editable, while local and user layers retain their standard override roles.
 
 After composition and before expression materialization, the runtime MUST impose `name: global` and the host provider (§20.2), replacing their authored origins and discarding pending expression sites at or below those fields. Literal values, `!reset`, and load- or planner-owned expressions MUST NOT change this identity. View and validate load a canonical `.lando.ts`; `global:config set|unset|edit` MUST refuse it with `NotImplementedError` and direct the user to edit the source, as for app config writes (§8.2.1).
 
@@ -295,7 +295,7 @@ Routed user and scratch apps MUST use the host provider. Nonempty routes with an
 
 The router's own `traefik` and `traefik-diagnostics` global services author `routes: []` (§6.6), so global ready output and `lando global:info` list Traefik's published host connections (§6.10) and never a generated default hostname (§6.6) the router does not serve. The router-owned dashboard keeps its own route above `ROUTE_PRIORITY_MAX` (§10.2).
 
-Alternative `RouterService` implementations MAY avoid `GlobalAppService`. Selection follows §4.3: global `defaultRouterService`, then a unique host-family `defaultFor.platform` match, then a sole installed implementation, with no Landofile implementation choice.
+Alternative `RouterService` implementations MAY avoid `GlobalAppService`. Selection follows §4.3: global `defaultRouter`, then a unique host-family `defaultFor.platform` match, then a sole installed implementation, with no Landofile implementation choice.
 
 #### 20.10.2 `CertificateAuthority` realization
 
@@ -315,7 +315,7 @@ Alternative `RouterService` implementations MAY avoid `GlobalAppService`. Select
 
 Bundled Mailpit and the SSH sidecar use functional startup checks. Mailpit uses its image's `/mailpit readyz` command; this is in-container readiness, not proof of cross-app SMTP or router reachability. The SSH sidecar uses the identities response check in §10.4, which proves the agent replies but does not require a particular key. Services without an enabled readiness probe retain process settling under §6.7.
 
-The bundled `@lando/service-mailpit` plugin is the reference pairing of a `ServiceType`, enabled `globalServices: mailpit` contribution, `AppFeature.requires.globalServices`, and plugin-owned tooling commands. Its feature projects Mailpit connection values into selected user services without requiring user Landofile changes. Its web route is `mailpit.{{ proxy.defaultDomain }}`, resolved during global planning; a domain change moves it when global routes are next published (§20.6.5).
+The bundled `@lando/service-mailpit` plugin is the reference pairing of a `ServiceType`, enabled `globalServices: mailpit` contribution, `AppFeature.requires.globalServices`, and plugin-owned tooling commands. Its feature projects Mailpit connection values into selected user services without requiring user Landofile changes. Its web route is `mailpit.{{ router.defaultDomain }}`, resolved during global planning; a domain change moves it when global routes are next published (§20.6.5).
 
 #### 20.11.2 Migration of `@lando/proxy-traefik`
 

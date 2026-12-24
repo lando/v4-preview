@@ -187,7 +187,7 @@ export const resolveLandofileLoadExpressions = (
               limit: options.policy.maxRecursionDepth,
               observed: depth,
               sourcePath: options.source.sourcePath,
-              remediation: "Raise loadMaxRecursionDepth or simplify the expression.",
+              remediation: "Raise landofileLoad.maxRecursionDepth in config.yml or simplify the expression.",
             });
           }
           const { text } = parsed;
@@ -216,8 +216,9 @@ export const resolveLandofileLoadExpressions = (
               message: `import() is not accepted at ${producedImportRefPath.join(".")}.`,
               sourcePath: options.source.sourcePath,
               configPath: producedImportRefPath.join("."),
-              acceptingPath: `services.${String(landofilePolicyPath(path)[1] ?? "<name>")}.security.ca`,
-              remediation: "Use load() for plain values or move import() under service security.ca.",
+              acceptingPath: `services.${String(landofilePolicyPath(path)[1] ?? "<name>")}.tls.ca.certs`,
+              remediation:
+                "Use load() for plain values, or move import() into the services.<name>.tls.ca.certs list.",
             });
           }
           return text === value

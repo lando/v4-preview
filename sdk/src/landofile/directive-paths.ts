@@ -87,11 +87,6 @@ export const directivePathProblem = (input: unknown, authored: DirectivePath): s
       }
       if (prefix.at(-1) === "depends_on" && !Array.isArray(current))
         return "Directive crosses the dependency-map decode boundary.";
-      if (
-        prefix.at(-1) === "security" &&
-        ["cas", "certificate-authority", "certificate-authorities"].includes(segment)
-      )
-        return "Directives on security CA aliases are unsupported; override security using canonical ca.";
       current = current[segment];
       if (isLandofileOverride(current)) current = current.value;
     }

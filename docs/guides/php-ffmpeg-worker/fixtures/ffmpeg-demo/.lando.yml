@@ -9,7 +9,7 @@ recipe:
     php: "8.4"
     webroot: public
   producer:
-    contentDigest: sha256:252c606997bba91dacca5c5cd4eea9dbebb9427ff76c008dc32114179fb050de
+    contentDigest: sha256:8c4dde1fd0aed2d89b56996f8f6cd38bed0d3494d650d029becc599fbaf2b58a
     manifestVersion: 0.1.0
     packageName: "@lando/recipe-symfony"
     recipeId: symfony
@@ -37,7 +37,7 @@ services:
       upload_max_filesize: 256M
     port: 80
     routes:
-      - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
+      - hostname: "{{ app.name }}.{{ router.defaultDomain }}"
     type: "php:{{ recipe.php }}"
     webroot: "{{ recipe.webroot }}"
   cache:

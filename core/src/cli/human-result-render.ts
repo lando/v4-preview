@@ -54,7 +54,7 @@ export const renderBuiltInHumanResult = Effect.fnUntraced(function* <A>(input: {
   readonly renderContext: RenderContext;
   readonly sourceEnv: Readonly<Record<string, string | undefined>>;
   readonly redactionTokens: ReadonlyArray<string>;
-  readonly proxyDefaultDomain?: string | undefined;
+  readonly routerDefaultDomain?: string | undefined;
   readonly onRedactor?: ((redactor: Redactor) => void) | undefined;
 }) {
   const scope = yield* resolveRedactionScope({
@@ -66,7 +66,7 @@ export const renderBuiltInHumanResult = Effect.fnUntraced(function* <A>(input: {
   input.onRedactor?.(redactor);
   const paintContext: RenderContext = {
     ...input.renderContext,
-    ...(input.proxyDefaultDomain === undefined ? {} : { proxyDefaultDomain: input.proxyDefaultDomain }),
+    ...(input.routerDefaultDomain === undefined ? {} : { routerDefaultDomain: input.routerDefaultDomain }),
     redact: (text) => redactor.redactString(text),
   };
   // The decoded value takes the type-side policy, so text and machine output apply one

@@ -18,7 +18,7 @@ const progressEvent = (bytesDownloaded: number): DownloadProgressEvent =>
 describe("EventService bounded delivery", () => {
   test("uses the delivery capacity from GlobalConfig", async () => {
     const loaded = Schema.decodeUnknownSync(GlobalConfig)({
-      events: { deliveryQueueCapacity: 1 },
+      eventDelivery: { queueCapacity: 1 },
     });
     const configService: Context.Service.Shape<typeof ConfigService> = ConfigService.of({
       load: Effect.succeed(loaded),

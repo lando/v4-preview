@@ -1,4 +1,4 @@
-import { PortablePath } from "@lando/sdk/schema";
+import { PortablePath, withDefaultTlsCert } from "@lando/sdk/schema";
 import { DotnetServiceConfig } from "@lando/sdk/schema/services/dotnet";
 import type { ServiceFeatureContext, ServiceFeatureDefinition, ServiceType } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
@@ -87,10 +87,9 @@ const makeDotnetServiceType = (id: string, image: string): ServiceType => ({
     return Effect.succeed({
       base: "lando",
       normalizedConfig: {
-        ...input.service,
+        ...withDefaultTlsCert(input.service),
         type: "dotnet",
         image: input.service.image ?? image,
-        certs: input.service.certs ?? true,
         storage: [...(input.service.storage ?? []), NUGET_CACHE],
       },
       features: [{ id: DOTNET_FEATURE_ID }, { id: "lando.app-mount", config: { target: APP_MOUNT_TARGET } }],

@@ -68,7 +68,7 @@ test.each([
           return { exitCode: scenario.exitCode, stdout: "", stderr: "" };
         }),
     };
-    const config = Schema.decodeUnknownSync(GlobalConfig)({ userDataRoot, defaultProviderId: "lando" });
+    const config = Schema.decodeUnknownSync(GlobalConfig)({ userDataRoot, defaultProvider: "lando" });
     const downloader = Effect.runSync(makeTestDownloader());
     const interaction = makeTestInteractionService();
     const ssh = makeTestSshService();

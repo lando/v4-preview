@@ -1,7 +1,8 @@
 name: committed-env-layers
 primary: app
-include:
-  - ./mail/compose.yaml
+includes:
+  - source: ./mail/compose.yaml
+    kind: compose
 services:
   app:
     type: "node:22"

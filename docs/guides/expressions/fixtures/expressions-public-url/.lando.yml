@@ -10,6 +10,5 @@ services:
       APP_ORIGIN: "{{ service.origin }}"
       APP_PORT: "{{ service.publicPort }}"
       APP_SCHEME: "{{ service.scheme }}"
-proxy:
-  web:
-    - public-url.lndo.site:3000
+    routes:
+      - public-url.lndo.site:3000

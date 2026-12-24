@@ -90,11 +90,11 @@ describe("lando init Drupal recipe", () => {
             Effect.provide(TestLandofileServiceLayer.layer),
           ),
         );
-        // App identity and proxy domain are bound later by the planner, not init.
+        // App identity and router domain are bound later by the planner, not init.
         expect(loaded.name).toBe("drupal-app");
         const appserver = loaded.services?.[ServiceName.make("appserver")];
         expect(appserver).toMatchObject({ type: "php:8.3", webroot: "web", allowOverride: true });
-        expect(appserver?.routes).toEqual([{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }]);
+        expect(appserver?.routes).toEqual([{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }]);
       } finally {
         process.chdir(previousCwd);
       }

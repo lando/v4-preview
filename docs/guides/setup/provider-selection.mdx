@@ -165,20 +165,20 @@ The engine must share this machine's files and loopback. A daemon on this machin
 `lando setup` (including `--yes`) picks the first of:
 
 ```
---provider > LANDO_PROVIDER > user-config defaultProviderId > interactive prompt > capability default (lando)
+--provider > LANDO_PROVIDER > user-config defaultProvider > interactive prompt > capability default (lando)
 ```
 
 Setup prompts for a provider only when nothing else chose one. `--yes` consents to confirmation and privileged host changes. It does not switch providers, and it skips the prompt. `--no-interactive` and `--skip-provider` skip the prompt too, but `--no-interactive` approves no privileged host change on its own.
 
 ## What persists
 
-After successful setup, Lando saves a provider selected in the interactive menu or with `--provider` as `defaultProviderId` in your config when the value changes. Later `lando doctor`, `lando start`, and bare `lando setup` use that saved choice unless another override takes precedence. You do not need to repeat the selection. A failed config write fails setup.
+After successful setup, Lando saves a provider selected in the interactive menu or with `--provider` as `defaultProvider` in your config when the value changes. Later `lando doctor`, `lando start`, and bare `lando setup` use that saved choice unless another override takes precedence. You do not need to repeat the selection. A failed config write fails setup.
 
-`lando setup` and `lando setup --yes` with no `--provider` keep the `defaultProviderId` already in your config. Setup never changes it on its own.
+`lando setup` and `lando setup --yes` with no `--provider` keep the `defaultProvider` already in your config. Setup never changes it on its own.
 
 `LANDO_PROVIDER` never persists. See the next section.
 
-Read or edit the value directly with `lando config get defaultProviderId`, `lando config set defaultProviderId <id>`, and `lando config unset defaultProviderId`. Setting it by hand does not move the global app; use [Switch providers](#switch-providers) for that.
+Read or edit the value directly with `lando config get defaultProvider`, `lando config set defaultProvider <id>`, and `lando config unset defaultProvider`. Setting it by hand does not move the global app; use [Switch providers](#switch-providers) for that.
 
 ## Override the provider for one command
 
@@ -202,7 +202,7 @@ On `lando setup` and `lando doctor`, `--provider` wins over `LANDO_PROVIDER` for
 `lando start` creates an app on the first of:
 
 ```
-Landofile provider: > LANDO_PROVIDER > user-config defaultProviderId > capability default (lando)
+Landofile provider: > LANDO_PROVIDER > user-config defaultProvider > capability default (lando)
 ```
 
 A Landofile `provider:` pins that app's desired provider, ahead of the environment and host default. It never moves an existing app. If another provider already holds the app's applied plan, start, rebuild, and restart fail with `AppPlacementError` before changing resources. Stop, destroy, info, and logs follow the existing realization even after the default changes. See [Recover an app left on another provider](#recover-an-app-left-on-another-provider).
@@ -211,7 +211,7 @@ Placement failures report `code: AppPlacementError` at the top level for start, 
 
 ## Where the global app runs
 
-The router, ssh-agent sidecar, Mailpit, and other global services run on the host provider: `LANDO_PROVIDER`, else `defaultProviderId`, else `lando`. Setup places them on the provider it selected, and every later command keeps them there. A Landofile `provider:` selects only that app's provider; it never moves the global app.
+The router, ssh-agent sidecar, Mailpit, and other global services run on the host provider: `LANDO_PROVIDER`, else `defaultProvider`, else `lando`. Setup places them on the provider it selected, and every later command keeps them there. A Landofile `provider:` selects only that app's provider; it never moves the global app.
 
 Only setup moves the global app. Start, restart, rebuild, and doctor never relocate it. `lando global:stop`, `global:destroy`, `global:status`, `global:info`, and `global:logs` always act on the provider where the global app actually runs, so they keep working while a mismatch exists.
 

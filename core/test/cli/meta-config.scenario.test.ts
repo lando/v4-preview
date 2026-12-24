@@ -184,8 +184,8 @@ describe("meta:config command", () => {
 
   test("--path resolves bracket array indices the same way write paths do", async () => {
     const result = await Effect.runPromise(
-      config({ path: "network.proxy.noProxy[1]", format: "json" }).pipe(
-        Effect.provide(fakeConfigService({ network: { proxy: { noProxy: ["a", "b"] } } })),
+      config({ path: "outboundProxy.noProxy[1]", format: "json" }).pipe(
+        Effect.provide(fakeConfigService({ outboundProxy: { noProxy: ["a", "b"] } })),
       ),
     );
     expect(result.value).toBe("b");
@@ -205,13 +205,13 @@ describe("meta:config command", () => {
     try {
       const path = join(dir, "config.yml");
       const result = await Effect.runPromise(
-        config({ subcommand: "set", key: "renderer", value: "json", configPath: path }).pipe(
+        config({ subcommand: "set", key: "defaultRenderer", value: "json", configPath: path }).pipe(
           Effect.provide(fakeConfigService({})),
         ),
       );
       expect(result.subcommand).toBe("set");
       expect(result.changed).toBe(true);
-      expect(await readFile(path, "utf8")).toContain("renderer");
+      expect(await readFile(path, "utf8")).toContain("defaultRenderer");
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

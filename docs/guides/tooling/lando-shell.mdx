@@ -59,9 +59,19 @@ GROK_AGENT, AI_AGENT, AGENT, CI
 
 Forwarded markers are the lowest-precedence layer. Configured service env and explicit command env always win.
 
-Set app `agentEnv: false`, global `agentEnv.enabled: false`, or `LANDO_AGENT_ENV=0` to veto automatic forwarding. Global policy is read through `ConfigService.get` at invocation time from the runtime's config snapshot: fresh for each CLI command, fixed for the life of an embedded runtime. Vetoes do not scrub explicit service or command env or revoke a running command.
+To stop forwarding for one app, set `agentEnv` in its Landofile. To hold back single variables instead, list their exact names under `deny`:
 
-Ordinary CLI commands discover current app configuration. An embedded App handle instead retains its captured Landofile for exec, deep info, and tooling. It does not observe a later app `agentEnv: false` edit. Re-resolve with `runtime.app(originalSelector)` or `resolveApp(originalSelector)` after edits; update an object selector too. The current process `LANDO_AGENT_ENV=0` remains an immediate veto for subsequent handle invocations.
+```yaml
+agentEnv:
+  deny:
+    - CI
+```
+
+Set `enabled: false` in place of `deny` to forward none of them. `agentEnv.enabled: false` in `config.yml` turns forwarding off for every app, and `LANDO_AGENT_ENV=0` turns it off for one command. An app can only forward less than `config.yml` allows: `enabled: true` in a Landofile does not turn forwarding back on, and names on either `deny` list are held back. To forward extra variables, add them to `agentEnv.allow` in `config.yml`. The same rules apply to `events` steps that run in a container.
+
+Global policy is read through `ConfigService.get` at invocation time from the runtime's config snapshot: fresh for each CLI command, fixed for the life of an embedded runtime. Vetoes do not scrub explicit service or command env or revoke a running command.
+
+Ordinary CLI commands discover current app configuration. An embedded App handle instead retains its captured Landofile for exec, deep info, and tooling. It does not observe a later app `agentEnv.enabled: false` edit. Re-resolve with `runtime.app(originalSelector)` or `resolveApp(originalSelector)` after edits; update an object selector too. The current process `LANDO_AGENT_ENV=0` remains an immediate veto for subsequent handle invocations.
 
 ## Drive an interactive service shell
 

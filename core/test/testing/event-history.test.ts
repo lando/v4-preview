@@ -29,7 +29,7 @@ test("TestRuntime snapshots bounded redacted history independently from its call
 
 test("TestRuntime tracks subscription drops and preserves the queue until scope release", async () => {
   const runtime = makeTestRuntime({
-    config: Schema.decodeUnknownSync(GlobalConfig)({ events: { deliveryQueueCapacity: 1 } }),
+    config: Schema.decodeUnknownSync(GlobalConfig)({ eventDelivery: { queueCapacity: 1 } }),
   });
   const outcome = await Effect.runPromise(
     Effect.gen(function* () {

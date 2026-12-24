@@ -339,7 +339,7 @@ jobs:
           curl --fail --max-time 5 --unix-socket /tmp/podman.sock http://localhost/_ping
           test "$(cat "/proc/$(cat /tmp/podman-service.pid)/oom_score_adj")" = 100
           echo "LANDO_TEST_PODMAN_SOCKET=/tmp/podman.sock" >> "$GITHUB_ENV"
-          echo "LANDO_CONFIG__default_provider_id=${{ matrix.provider }}" >> "$GITHUB_ENV"
+          echo "LANDO_CONFIG__default_provider=${{ matrix.provider }}" >> "$GITHUB_ENV"
 
       - name: Install unpinned Docker CE from Docker apt repo
         if: ${{ matrix.cell == 'docker-engine-linux-latest' }}
@@ -365,7 +365,7 @@ jobs:
         run: |
           test -S /var/run/docker.sock
           echo "LANDO_TEST_DOCKER_SOCKET=/var/run/docker.sock" >> "$GITHUB_ENV"
-          echo "LANDO_CONFIG__default_provider_id=${{ matrix.provider }}" >> "$GITHUB_ENV"
+          echo "LANDO_CONFIG__default_provider=${{ matrix.provider }}" >> "$GITHUB_ENV"
 
       - name: Pull live acceptance fixture images
         if: ${{ matrix['release-blocking'] == true || matrix.cell == 'docker-engine-linux-latest' }}
@@ -491,7 +491,7 @@ jobs:
         run: |
           test -S /var/run/docker.sock
           echo "LANDO_TEST_DOCKER_SOCKET=/var/run/docker.sock" >> "$GITHUB_ENV"
-          echo "LANDO_CONFIG__default_provider_id=${{ matrix.provider }}" >> "$GITHUB_ENV"
+          echo "LANDO_CONFIG__default_provider=${{ matrix.provider }}" >> "$GITHUB_ENV"
 
       - name: Pull live acceptance fixture images
         run: |

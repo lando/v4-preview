@@ -78,7 +78,7 @@ describe("craft decomposition", () => {
           allowOverride: true,
           port: 80,
           depends_on: ["database"],
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+          routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
           environment: {
             CRAFT_DB_PASSWORD: "{{ services.database.creds.password }}",
             PRIMARY_SITE_URL: "{{ service.url }}",

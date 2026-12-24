@@ -221,7 +221,9 @@ export const projectEndpoints = Effect.fnUntraced(function* (input: {
   // Bind exactly as planning will: only a service holding a generated certificate
   // can prefer its HTTPS listener, because only then can the router verify it.
   const generatedCertificates = new Set(
-    input.services.filter((seed) => seed.resolution.normalizedConfig.certs === true).map((seed) => seed.name),
+    input.services
+      .filter((seed) => seed.resolution.normalizedConfig.tls?.cert === true)
+      .map((seed) => seed.name),
   );
   const reported = new Set<ValidationIssue>();
   for (const [name, routes] of input.routes) {

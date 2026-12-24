@@ -24,10 +24,12 @@ export interface ResolveLandofileLoadExpressionsOptions {
 export const acceptsImport = (path: readonly (string | number)[]): boolean => {
   const site = landofilePolicyPath(path);
   return (
-    (site.length === 4 || (site.length === 5 && typeof site[4] === "number")) &&
+    site.length === 6 &&
     site[0] === "services" &&
-    site[2] === "security" &&
-    ["ca", "cas", "certificate-authority", "certificate-authorities"].includes(String(site[3]))
+    site[2] === "tls" &&
+    site[3] === "ca" &&
+    site[4] === "certs" &&
+    typeof site[5] === "number"
   );
 };
 

@@ -20,14 +20,14 @@ import {
 } from "../planner/authored.ts";
 import { declaredCapabilitiesFrom, planWithCapabilitySource } from "../planner/capability-source.ts";
 import { readAppDataIdentity } from "../planner/data-identity.ts";
-import { DEFAULT_APP_NAME, DEFAULT_PROXY_DOMAIN } from "../planner/naming.ts";
+import { DEFAULT_APP_NAME, DEFAULT_ROUTER_DOMAIN } from "../planner/naming.ts";
 import { FileSyncPolicy } from "../plugins/file-sync-policy.ts";
 import { pinProjectApprovalRoot } from "../project-approval/authorize.ts";
 import { isUnsafeScratchId, scratchPathsFor } from "../scratch-app/identity.ts";
 
 export { AppPlanner } from "@lando/sdk/services";
 export {
-  DEFAULT_PROXY_DOMAIN,
+  DEFAULT_ROUTER_DOMAIN,
   applyAuthoredDependencies,
   applyAuthoredHealthcheck,
   validateAuthoredAppMount,

@@ -543,7 +543,7 @@ contributes it. Omit `requires` or use an empty `globalServices` list when the
 router works without the global app. The bundled Traefik router declares
 `requires.globalServices: [traefik]`.
 
-Users select an installed router with `defaultRouterService` in `config.yml`.
+Users select an installed router with `defaultRouter` in `config.yml`.
 Without that choice, Lando selects one matching `defaultFor.platform` for the
 host family, then a sole installed router. When no router can be chosen, the
 plan records none and Lando keeps working without one: `lando info`, `lando
@@ -555,10 +555,10 @@ building images, or stopping a service, so a running app stays running. The same
 goes for `lando global:start`, `global:restart`, and `global:rebuild` when the
 global services they start have routes. The router step of `lando setup` reports
 the same reason.
-A `defaultRouterService` that names an uninstalled router reads `Router
+A `defaultRouter` that names an uninstalled router reads `Router
 service <id> is not installed` when other routers are installed; with none
 installed Lando says no router is selected, and an ambiguous choice says so.
-For a mistyped id, set `defaultRouterService` to an installed router id or
+For a mistyped id, set `defaultRouter` to an installed router id or
 remove the setting, then re-run the command.
 
 Teardown still cleans up routes. With no router selected, `lando stop` on an

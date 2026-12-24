@@ -1,5 +1,4 @@
-import { resolveProxyDefaultDomain } from "@lando/engine/config/proxy-default-domain";
-import { resolveRouterConfigForApp } from "@lando/engine/config/router-config";
+import type { resolveRouterConfigForApp } from "@lando/engine/config/router-config";
 import type { RouterFallbackReason, RouterPortSelection, RouterSchemeSelection } from "@lando/sdk/schema";
 import type { RouterService } from "@lando/sdk/services";
 import { Effect } from "effect";
@@ -77,14 +76,9 @@ export const specForMode = (
   }
 };
 
-export const resolveProxyRepairConfig = Effect.gen(function* () {
-  const defaultDomain = yield* resolveProxyDefaultDomain;
-  return { defaultDomain, ...(yield* resolveRouterConfigForApp()) };
-});
-
 export const planDoctorRouterHostChanges = (
   proxy: typeof RouterService.Service,
-  config: Effect.Success<typeof resolveProxyRepairConfig>,
+  config: Effect.Success<ReturnType<typeof resolveRouterConfigForApp>>,
 ) => {
   return (proxy.planHostChanges?.(config) ?? Effect.succeed([])).pipe(Effect.catch(() => Effect.succeed([])));
 };

@@ -1,6 +1,7 @@
 import { Effect, Schema, SchemaIssue, SchemaTransformation } from "effect";
 import { numberText } from "../yaml/index.ts";
 
+import { AppAgentEnvConfig } from "./agent-env.ts";
 import { GpgAgentConfig, SshAgentConfig } from "./agent-forwarding.ts";
 import { BuildBlock } from "./build-block.ts";
 import { CommandAliasesShape } from "./command-aliases.ts";
@@ -14,6 +15,7 @@ import {
   ComposeTmpfsServiceField,
 } from "./compose-service-knobs.ts";
 import { ComposeVolumesField } from "./compose-volumes.ts";
+import { ServiceInheritDefaults } from "./config.ts";
 import { ServiceCredsConfig } from "./database-connection.ts";
 import { DeprecationNotice } from "./deprecation.ts";
 import { ServiceDotenvConfig } from "./dotenv.ts";
@@ -28,13 +30,13 @@ import { executionSite, executionSiteKey } from "./execution-site.ts";
 import { HOST_ALIAS_NAME_PATTERN } from "./hostname.ts";
 import { ContainerImageReference } from "./image-reference.ts";
 import { LandofileEvents } from "./landofile-events.ts";
-import { IncludeEntry, ToolingIncludeShape } from "./landofile-includes.ts";
+import { IncludeEntry } from "./landofile-includes.ts";
 import { LandofileInertFields } from "./landofile-inert-fields.ts";
 import { isNpmSemverRange } from "./npm-semver-range.ts";
 import { admitsSecretReference } from "./secret-site-annotation.ts";
 import { INI_SETTINGS_DESCRIPTION, IniSettings } from "./settings.ts";
 
-export { IncludeEntry, ToolingIncludeShape } from "./landofile-includes.ts";
+export { IncludeEntry } from "./landofile-includes.ts";
 
 import { StringImportRef } from "./landofile-reference.ts";
 import { type LayerMergeRule, layerMerge } from "./layer-merge.ts";
@@ -90,7 +92,7 @@ export { BuildBlock } from "./build-block.ts";
 export { EndpointInput } from "./endpoint.ts";
 export { ServiceDependencyCondition } from "./service-dependency.ts";
 
-/** Route input as authored under `services.<name>.routes` (or top-level `proxy:`). */
+/** Route input as authored under `services.<name>.routes`. */
 export const RouteObjectInput = Schema.Struct({
   hostname: Schema.String.annotateKey({
     description: "Host pattern only, without a port or path; use endpoint and pathPrefix for those.",
@@ -343,11 +345,12 @@ const TopLevelEnvFileInput = Schema.Union([Schema.String, Schema.Array(Schema.St
 
 const LandofileServiceDefaults = Schema.Struct({
   env_file: Schema.optionalKey(TopLevelEnvFileInput),
+  ...ServiceInheritDefaults.fields,
 }).annotate({
   identifier: "LandofileServiceDefaults",
   title: "Landofile Service Defaults",
   description:
-    "Cross-service defaults in the Landofile. Keys use the same spelling as on a service; env_file applies below each service's own env_file and environment.",
+    "Cross-service defaults in the Landofile. Keys use the same spelling as on a service; a service's own value wins.",
 });
 
 const COMPOSE_DEPENDS_ON_DESCRIPTION =
@@ -490,133 +493,53 @@ const COMPOSE_CONFIGS_DESCRIPTION =
 const COMPOSE_SECRETS_DESCRIPTION =
   "Service secret grants as source-name strings or long entries; canonicalized to long entries, carried losslessly into ServicePlan.extensions.compose and capability-checked; no Lando-side activation.";
 
-const SERVICE_CERTS_DESCRIPTION =
-  "Leaf TLS certificate for this service: true issues one from the active certificate authority, false disables issuance, a path supplies a custom certificate, and an object supplies an explicit certificate and key. Separate from security.ca, which adds trusted certificate authorities.";
-
-/** Certs input — leaf TLS toggle, custom certificate path, or explicit certificate and key pair. */
-export const CertsInput = Schema.Union([
+/** Leaf certificate toggle or custom certificate and key, under `services.<name>.tls.cert`. */
+export const ServiceTlsCert = Schema.Union([
   Schema.Boolean,
-  Schema.String,
   Schema.Struct({
-    cert: Schema.String.annotate({
-      description: "Path to a custom leaf certificate for this service.",
+    file: Schema.String.annotate({
+      description: "Path to a custom certificate file under the app root.",
     }),
     key: Schema.String.annotate({
-      description: "Path to the private key matching the custom leaf certificate.",
+      description: "Path to the private key that matches the certificate file.",
     }),
   }),
-]).annotate({ description: SERVICE_CERTS_DESCRIPTION });
-export type CertsInput = typeof CertsInput.Type;
-
-const SERVICE_SECURITY_DESCRIPTION =
-  "Additional CA paths and per-service overrides for inheriting host network CA and proxy settings.";
-
-/** Trusted CA path or import reference used under `services.<name>.security.ca`. */
-export const CaInput = Schema.Union([Schema.String, StringImportRef]).annotate({
-  acceptsImportRef: true,
+]).annotate({
   description:
-    "Trusted CA certificate as a path string or an import reference for a service security.ca entry.",
+    "This service's own certificate: true issues one from the active certificate authority, false turns issuance off, and file with key supplies your own.",
 });
-export type CaInput = typeof CaInput.Type;
+export type ServiceTlsCert = typeof ServiceTlsCert.Type;
 
-const ServiceSecurity = Schema.Struct({
-  ca: Schema.optionalKey(layerMerge(Schema.Array(CaInput), REPLACE)).annotate({
-    description: "Additional CA certificate paths for this service.",
-  }),
-  inheritNetworkCa: Schema.optionalKey(Schema.Boolean).annotate({
-    description: "Override whether this service inherits host network CA certificates.",
-  }),
-  inheritNetworkProxy: Schema.optionalKey(Schema.Boolean).annotate({
-    description: "Override whether this service inherits host network proxy settings.",
-  }),
+/** Trusted CA path or import reference used under `services.<name>.tls.ca.certs`. */
+export const TrustedCaCert = Schema.Union([Schema.String, StringImportRef]).annotate({
+  acceptsImportRef: true,
+  description: "Trusted CA certificate as a path under the app root, PEM text, or an import() reference.",
 });
+export type TrustedCaCert = typeof TrustedCaCert.Type;
 
-const ServiceSecurityCaAlias = Schema.Union([CaInput, layerMerge(Schema.Array(CaInput), REPLACE)]);
-const Forbidden = Schema.optionalKey(Schema.Never);
+export const ServiceTlsConfig = Schema.Struct({
+  cert: Schema.optionalKey(ServiceTlsCert),
+  ca: Schema.optionalKey(
+    Schema.Struct({
+      certs: Schema.optionalKey(layerMerge(Schema.Array(TrustedCaCert), REPLACE)).annotate({
+        description: "CA certificates this service trusts in addition to the global tls.ca.certs.",
+      }),
+      inherit: Schema.optionalKey(Schema.Boolean).annotate({
+        description:
+          "Whether this service trusts the global tls.ca.certs. Overrides serviceDefaults.tls.ca.inherit.",
+      }),
+    }),
+  ).annotate({ description: "Certificate authorities this service trusts." }),
+}).annotate({ description: "This service's certificate and the certificate authorities it trusts." });
+export type ServiceTlsConfig = typeof ServiceTlsConfig.Type;
 
-const ServiceSecurityInput = Schema.Union([
-  Schema.Struct({
-    ca: Schema.optionalKey(layerMerge(Schema.Array(CaInput), REPLACE)).annotate({
-      description: "Additional CA certificate paths for this service.",
-    }),
-    cas: Forbidden,
-    "certificate-authority": Forbidden,
-    "certificate-authorities": Forbidden,
-    inheritNetworkCa: Schema.optionalKey(Schema.Boolean).annotate({
-      description: "Override whether this service inherits host network CA certificates.",
-    }),
-    inheritNetworkProxy: Schema.optionalKey(Schema.Boolean).annotate({
-      description: "Override whether this service inherits host network proxy settings.",
-    }),
+export const ServiceOutboundProxyConfig = Schema.Struct({
+  inherit: Schema.optionalKey(Schema.Boolean).annotate({
+    description:
+      "Whether this service gets the global outbound proxy as HTTP_PROXY, HTTPS_PROXY and NO_PROXY. Overrides serviceDefaults.outboundProxy.inherit.",
   }),
-  Schema.Struct({
-    ca: Forbidden,
-    cas: ServiceSecurityCaAlias.annotate({
-      description: "Additional CA certificate paths for this service (alias of ca).",
-    }),
-    "certificate-authority": Forbidden,
-    "certificate-authorities": Forbidden,
-    inheritNetworkCa: Schema.optionalKey(Schema.Boolean).annotate({
-      description: "Override whether this service inherits host network CA certificates.",
-    }),
-    inheritNetworkProxy: Schema.optionalKey(Schema.Boolean).annotate({
-      description: "Override whether this service inherits host network proxy settings.",
-    }),
-  }),
-  Schema.Struct({
-    ca: Forbidden,
-    cas: Forbidden,
-    "certificate-authority": ServiceSecurityCaAlias.annotate({
-      description: "Additional CA certificate paths for this service (alias of ca).",
-    }),
-    "certificate-authorities": Forbidden,
-    inheritNetworkCa: Schema.optionalKey(Schema.Boolean).annotate({
-      description: "Override whether this service inherits host network CA certificates.",
-    }),
-    inheritNetworkProxy: Schema.optionalKey(Schema.Boolean).annotate({
-      description: "Override whether this service inherits host network proxy settings.",
-    }),
-  }),
-  Schema.Struct({
-    ca: Forbidden,
-    cas: Forbidden,
-    "certificate-authority": Forbidden,
-    "certificate-authorities": ServiceSecurityCaAlias.annotate({
-      description: "Additional CA certificate paths for this service (alias of ca).",
-    }),
-    inheritNetworkCa: Schema.optionalKey(Schema.Boolean).annotate({
-      description: "Override whether this service inherits host network CA certificates.",
-    }),
-    inheritNetworkProxy: Schema.optionalKey(Schema.Boolean).annotate({
-      description: "Override whether this service inherits host network proxy settings.",
-    }),
-  }),
-]).annotate({ description: SERVICE_SECURITY_DESCRIPTION });
-
-const ServiceSecurityField = ServiceSecurityInput.pipe(
-  Schema.decodeTo(
-    ServiceSecurity,
-    SchemaTransformation.transform<typeof ServiceSecurity.Encoded, typeof ServiceSecurityInput.Type>({
-      decode: (input) => {
-        const {
-          ca,
-          cas,
-          "certificate-authority": certificateAuthority,
-          "certificate-authorities": certificateAuthorities,
-          inheritNetworkCa,
-          inheritNetworkProxy,
-        } = input;
-        const authoredCa = ca ?? cas ?? certificateAuthority ?? certificateAuthorities;
-        return {
-          ...(authoredCa === undefined ? {} : { ca: Array.isArray(authoredCa) ? authoredCa : [authoredCa] }),
-          ...(inheritNetworkCa === undefined ? {} : { inheritNetworkCa }),
-          ...(inheritNetworkProxy === undefined ? {} : { inheritNetworkProxy }),
-        };
-      },
-      encode: (security) => security,
-    }),
-  ),
-).annotate({ description: SERVICE_SECURITY_DESCRIPTION });
+}).annotate({ description: "How this service uses the global outbound proxy." });
+export type ServiceOutboundProxyConfig = typeof ServiceOutboundProxyConfig.Type;
 
 /**
  * Login credentials a catalog service may author under `services.<name>.creds`.
@@ -952,14 +875,12 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
       description:
         "Additional in-container log files to surface beside the native console stream; each entry is followed at runtime.",
     }),
-    certs: Schema.optionalKey(CertsInput).annotate({ description: SERVICE_CERTS_DESCRIPTION }),
+    tls: Schema.optionalKey(ServiceTlsConfig),
     hostnames: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
       description:
         "Extra provider-network aliases for this service. Other services use these names to reach this one.",
     }),
-    security: Schema.optionalKey(ServiceSecurityField).annotate({
-      description: SERVICE_SECURITY_DESCRIPTION,
-    }),
+    outboundProxy: Schema.optionalKey(ServiceOutboundProxyConfig),
     depends_on: Schema.optionalKey(ComposeDependsOnInput).annotate({
       description: COMPOSE_DEPENDS_ON_DESCRIPTION,
     }),
@@ -985,6 +906,12 @@ export const ServiceConfig = Object.assign(
   },
 );
 export type ServiceConfig = typeof ServiceConfig.Type;
+
+/** `config` with `tls.cert` on unless the app set it. Keeps the app's `tls.ca`, which a `tls` spread would drop. */
+export const withDefaultTlsCert = <C extends Pick<ServiceConfig, "tls">>(config: C) => ({
+  ...config,
+  tls: { ...config.tls, cert: config.tls?.cert ?? true },
+});
 
 const serviceConfigInputAnnotations = {
   identifier: "ServiceConfigInput",
@@ -1286,7 +1213,6 @@ export const COMPOSE_TOP_LEVEL_KEYS = [
   "networks",
   "configs",
   "secrets",
-  "include",
 ] as const;
 export const COMPOSE_DEPRECATED_TOP_LEVEL_KEYS = ["version"] as const;
 export const COMPOSE_EXTENSION_TOP_LEVEL_PATTERN = "x-*" as const;
@@ -1364,9 +1290,8 @@ const LandofileShapeBase = Schema.Struct({
     description:
       "Per-app top-level command alias remapping and disablement policy, layered over the global commandAliases.",
   }),
-  agentEnv: Schema.optionalKey(Schema.Boolean).annotateKey({
-    description:
-      "Set false to opt out of forwarding host agent environment variables to this app's exec and tooling commands.",
+  agentEnv: Schema.optionalKey(AppAgentEnvConfig).annotateKey({
+    description: "Which host agent environment variables this app's commands receive.",
   }),
   version: Schema.optionalKey(Schema.String).annotateKey({
     description:
@@ -1374,9 +1299,6 @@ const LandofileShapeBase = Schema.Struct({
   }),
   includes: Schema.optionalKey(layerMerge(Schema.Array(IncludeEntry), REPLACE)).annotateKey({
     description: "Local or pinned remote fragments to load and merge before this Landofile's own settings.",
-  }),
-  include: Schema.optionalKey(Schema.Array(Schema.String)).annotateKey({
-    description: "Compose shorthand: local paths or source strings for fragments to include during loading.",
   }),
   remotes: Schema.optionalKey(Schema.Record(Schema.String, RemoteConfig)).annotateKey({
     description: "Named data sources and destinations available to app data-transfer commands.",
@@ -1398,7 +1320,7 @@ const LandofileShapeBase = Schema.Struct({
   }),
   serviceDefaults: Schema.optionalKey(LandofileServiceDefaults).annotate({
     description:
-      "Cross-service defaults for this app. serviceDefaults.env_file loads app-root-relative env files into every service of this app, below each service's own env_file and environment.",
+      "Cross-service defaults for this app. serviceDefaults.env_file loads app-root-relative env files into every service of this app, below each service's own env_file and environment. tls.ca.inherit and outboundProxy.inherit apply to every type: lando service that does not set its own.",
   }),
   sshAgent: Schema.optionalKey(SshAgentConfig).annotate({
     description: "App SSH-agent forwarding policy, overriding global settings per field.",
@@ -1418,11 +1340,8 @@ const LandofileShapeBase = Schema.Struct({
       ),
     ),
   ).annotateKey({ description: "Services to build and run, keyed by service name." }),
-  proxy: Schema.optionalKey(
-    Schema.Record(ServiceName, layerMerge(Schema.Array(RouteInput), ROUTE_MERGE)),
-  ).annotateKey({ description: "Router routes keyed by the names of their target services." }),
   router: Schema.optionalKey(RouterConfig).annotate({
-    description: "App-authored shared-router bind address and port policy.",
+    description: "App policy for the shared router: whether to use it, and which host ports to prefer.",
   }),
   providers: Schema.optionalKey(ProviderExtensionConfig).annotateKey({
     description: "Provider-specific app settings, keyed by runtime provider id.",
@@ -1434,10 +1353,6 @@ const LandofileShapeBase = Schema.Struct({
     description: "Named app commands exposed through Lando's tooling dispatcher.",
   }),
   events: Schema.optionalKey(LandofileEvents),
-  toolingIncludes: Schema.optionalKey(Schema.Record(Schema.String, ToolingIncludeShape)).annotate({
-    description:
-      "Shorthand map of tooling-fragment includes keyed by include namespace; equivalent to includes: entries with kind: tooling.",
-  }),
 });
 
 export const LandofileShape = LandofileShapeBase.pipe((self) =>

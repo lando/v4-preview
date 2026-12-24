@@ -235,3 +235,21 @@ describe("diagnostics at secret-named paths (#3191)", () => {
       expect(output).not.toContain(secret);
   });
 });
+
+test("a refused template shows which SSH agent setting reaches the host", () => {
+  const text = renderPlainBugReport(
+    buildBugReport(
+      {
+        error: {
+          _tag: "TemplatePolicyError",
+          message: "The template exposes the host.",
+          hostExposures: ["agent-forwarding: sshAgent.mode"],
+        },
+        context: { commandId: "apps:create" },
+      },
+      true,
+    ),
+  );
+  expect(text).toContain("  - agent-forwarding: sshAgent.mode");
+  expect(text).not.toContain("omitted");
+});

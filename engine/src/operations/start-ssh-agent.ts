@@ -66,7 +66,7 @@ export const validateAgentSocketCapability = (capabilities: Capabilities, intent
           mode: intent.mode,
           reason: "capability-missing",
           remediation:
-            "Select a provider that advertises agentSocket delivery, or use best-effort sidecar mode.",
+            "Select a provider that advertises agentSocket delivery, or use best-effort managed mode.",
         }),
       )
     : Effect.succeed(capabilities.agentSocket.delivery);
@@ -82,12 +82,12 @@ export const resolveSshAgentUpstream = Effect.fnUntraced(function* (
   const unavailable = () =>
     new SshAgentUnavailableError({
       message: "No SSH agent sidecar service is installed.",
-      mode: "sidecar",
+      mode: "managed",
       reason: "sidecar-not-running",
       remediation: "Install and select the bundled SSH agent plugin, then restart this app.",
     });
   switch (input.intent.mode) {
-    case "sidecar": {
+    case "managed": {
       const ssh = yield* Effect.serviceOption(SshService);
       if (Option.isNone(ssh)) return yield* Effect.fail(unavailable());
       const globalApp = yield* Effect.serviceOption(GlobalAppService);
@@ -97,7 +97,7 @@ export const resolveSshAgentUpstream = Effect.fnUntraced(function* (
               (cause) =>
                 new SshAgentUnavailableError({
                   message: `Unable to resolve the global app provider for the SSH agent sidecar: ${cause.message}`,
-                  mode: "sidecar",
+                  mode: "managed",
                   reason: "sidecar-not-running",
                   remediation:
                     cause.remediation ??
@@ -260,7 +260,7 @@ export const withStartedSshAgent = Effect.fnUntraced(function* <A, E, R>(
       switch (intent.mode) {
         case "host":
           return Effect.fail(error);
-        case "sidecar":
+        case "managed":
           return Effect.gen(function* () {
             const reason = error._tag === "SshAgentUnavailableError" ? error.reason : error.stage;
             yield* publishCommandWarnings([

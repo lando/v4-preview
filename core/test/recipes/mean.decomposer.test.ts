@@ -63,7 +63,7 @@ describe("mean decomposition", () => {
             MONGO_URL: "{{ services.database.connectionUrl }}",
           },
           depends_on: ["database"],
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+          routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
         },
         database: { type: "mongodb" },
       },

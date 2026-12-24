@@ -192,8 +192,7 @@ const logTailField = (value: unknown): readonly [string, string] | undefined => 
 const hostExposureLocations = [
   /^bind-mount: services\.<redacted>\.(?:(?:volumes|mounts|configs)(?:\.\d+)?|(?:mounts\.\d+|appMount)\.includes(?:\.\d+)?|appMount)$/u,
   /^container-security: services\.<redacted>\.(?:privileged|cap_add|cap_drop|devices|security_opt|gpus|deploy(?:\.resources\.reservations\.devices)?)$/u,
-  /^agent-forwarding: (?:sshAgent(?:\.(?:socket|sidecar))?|gpgAgent(?:\.(?:socket|forward))?)$/u,
-  /^router-bind: router\.bindAddress$/u,
+  /^agent-forwarding: (?:sshAgent(?:\.(?:socket|mode))?|gpgAgent(?:\.(?:socket|forward))?)$/u,
   /^agent-sandbox: agent\.sandboxes\.<redacted>$/u,
 ];
 

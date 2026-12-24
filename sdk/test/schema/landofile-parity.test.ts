@@ -337,7 +337,7 @@ const inputInvalid = [
   },
   { id: "trailing-newline", input: { name: "demo", router: { httpPort: "{{ number(env.PORT) }}\n" } } },
   { id: "planner-boolean", input: { name: "demo", services: { web: { allowOverride: "{{ app.flag }}" } } } },
-  { id: "proxy-boolean", input: { name: "demo", services: { web: { allowOverride: "{{ proxy.flag }}" } } } },
+  { id: "proxy-boolean", input: { name: "demo", services: { web: { allowOverride: "{{ router.flag }}" } } } },
   {
     id: "services-boolean",
     input: { name: "demo", services: { web: { allowOverride: "{{ boolean(services.web.flag) }}" } } },

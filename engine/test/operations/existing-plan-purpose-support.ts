@@ -51,7 +51,7 @@ export const supervisedStopDocument = (input: {
   readonly remotes?: LandofileShape["remotes"];
 }): LandofileShape => ({
   name: input.name,
-  agentEnv: false,
+  agentEnv: { enabled: false },
   services: {
     [ServiceName.make("app")]: supervisedStopService,
     ...input.services,

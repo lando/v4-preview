@@ -202,7 +202,7 @@ On PostgreSQL, Django creates and destroys `test_<database>` for each run so you
 
 Existing Django checkouts whose settings package is not named `config` work without editing `.lando.yml`, and `pytest-django` honors its configured test settings module. Port `8000` is editable on `web`; keep your server bind in sync.
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. They reach Django only after you start its server.
+Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. They reach Django only after you start its server.
 
 ## Init, start, and tear down
 

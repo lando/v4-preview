@@ -28,8 +28,8 @@ Open `.lando.yml` and add a second route under the existing `appserver` service.
 services:
   appserver:
     routes:
-      - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
-      - hostname: "*.{{ app.name }}.{{ proxy.defaultDomain }}"
+      - hostname: "{{ app.name }}.{{ router.defaultDomain }}"
+      - hostname: "*.{{ app.name }}.{{ router.defaultDomain }}"
 ```
 
 Both routes default to HTTPS. Quote the wildcard hostname, because YAML reads a bare leading `*` as an alias. Public DNS answers every `*.lndo.site` name with `127.0.0.1`, subdomains of your app included.
@@ -122,8 +122,8 @@ lando destroy --keep-data
       <Run command="lando app:config:lint --format=json" />
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
       <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"hostname\":\\s*\"\\*\\.\\{\\{ app\\.name \\}\\}\\.\\{\\{ proxy\\.defaultDomain \\}\\}\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"hostname\":\\s*\"\\{\\{ app\\.name \\}\\}\\.\\{\\{ proxy\\.defaultDomain \\}\\}\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"hostname\":\\s*\"\\*\\.\\{\\{ app\\.name \\}\\}\\.\\{\\{ router\\.defaultDomain \\}\\}\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"hostname\":\\s*\"\\{\\{ app\\.name \\}\\}\\.\\{\\{ router\\.defaultDomain \\}\\}\"" } }} />
       <Verify command={`lando info --jq '[.result.services[] | .routes[] | select(.hostMatch == "pattern") | .host][0]'`} expect={{ stdout: { regex: "^\\s*\\*\\.[a-z0-9.-]+\\s*$" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"allowOverride\":\\s*true" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"framework\":\\s*\"wordpress\"" } }} />

@@ -30,7 +30,7 @@ import {
 } from "@lando/sdk/schema";
 import type { PluginRegistry } from "@lando/sdk/services";
 import { type Context, Effect, Result, Schema } from "effect";
-import { readProxyDefaultDomain } from "../config/proxy-default-domain.ts";
+import { readRouterDefaultDomain } from "../config/router-default-domain.ts";
 import {
   dormantEventCandidates,
   dormantEventNames,
@@ -46,7 +46,7 @@ export interface MaterializeLandofileScopesInput {
   readonly landofile: LoadScopedLandofile;
   readonly appRoot: string;
   readonly landofilePath: string;
-  readonly globalConfig: Readonly<{ readonly proxy?: GlobalConfig["proxy"] }> | undefined;
+  readonly globalConfig: Readonly<{ readonly router?: GlobalConfig["router"] }> | undefined;
   readonly deferredEvents?: ReadonlyMap<string, string> | undefined;
 }
 
@@ -68,7 +68,7 @@ export const materializeLandofileScopes = Effect.fn("Landofile.identityScope")(f
 ) {
   const compiled = input.landofile;
   const appSlug = normalizeAppSlug(compiled.document.name ?? "app", compiled.context.appRoot);
-  const defaultDomain = readProxyDefaultDomain(input.globalConfig ?? {});
+  const defaultDomain = readRouterDefaultDomain(input.globalConfig ?? {});
   const { deferredEvents } = input;
   // Wait for service-contributed task names before evaluating any candidate step in the planner.
   const deferred =
@@ -86,7 +86,7 @@ export const materializeLandofileScopes = Effect.fn("Landofile.identityScope")(f
       renderText: true,
       context: {
         app: { name: appSlug, slug: appSlug },
-        proxy: { defaultDomain },
+        router: { defaultDomain },
         env: compiled.context.env,
         recipe: recipeOptionScope(compiled.document),
       },
@@ -122,7 +122,7 @@ export const serviceScopeContext = (input: {
   readonly services: ServiceCredsScope;
 }): ExpressionContext => ({
   app: { name: input.appSlug, slug: input.appSlug },
-  proxy: { defaultDomain: input.defaultDomain },
+  router: { defaultDomain: input.defaultDomain },
   env: input.context.env,
   recipe: recipeOptionScope(input.landofile),
   services: input.services,

@@ -200,11 +200,13 @@ export const lowerServiceViews = (
         mounts: [...(Array.isArray(patch.mounts) ? patch.mounts : []), ...mounts],
       });
     }
-    bindPortlessRouteDefaults(proxy.fragment, services, report, {
+    const routes = bindPortlessRouteDefaults(proxy.routes, services, report, {
       serviceFacts,
       external: inherited?.services ?? new Map(),
     });
     const primary = lowerPrimary(primaryClaims, services, report);
+    // A recipe may supply the service, so a routed name need not be authored here.
+    for (const [name, list] of routes) services.set(name, { ...services.get(name), routes: list });
     prefixes.push({
       targetLayer: view.targetLayer,
       sourceIds: view.sourceIds,

@@ -78,7 +78,7 @@ const apacheDirectives = (plan: ServicePlan) => apacheLauncherDirectives(plan.co
 describe("generated Apache native TLS", () => {
   test("php via apache declares a plain and a generated HTTPS listener", async () => {
     // Given / When
-    const plan = await composePhp({ type: "php:8.3", via: "apache", certs: true });
+    const plan = await composePhp({ type: "php:8.3", via: "apache", tls: { cert: true } });
     // Then
     expect(plan.endpoints).toEqual([
       { kind: "internal", port: 80, protocol: "http", name: "web", primary: true },
@@ -88,7 +88,7 @@ describe("generated Apache native TLS", () => {
 
   test("php via apache renders one TLS virtual host and keeps SetEnvIf on the plain one", async () => {
     // Given
-    const plan = await composePhp({ type: "php:8.3", via: "apache", certs: true });
+    const plan = await composePhp({ type: "php:8.3", via: "apache", tls: { cert: true } });
     // When
     const directives = phpDirectives(plan);
     // Then
@@ -110,7 +110,9 @@ describe("generated Apache native TLS", () => {
 
   test("php via apache leaves the request-body limit to PHP on the plain and TLS listeners", async () => {
     // Given / When
-    const directives = phpDirectives(await composePhp({ type: "php:8.3", via: "apache", certs: true }));
+    const directives = phpDirectives(
+      await composePhp({ type: "php:8.3", via: "apache", tls: { cert: true } }),
+    );
     // Then: one server-config directive, ahead of both virtual hosts, so each inherits it.
     expect(directives.filter((directive) => directive.startsWith("LimitRequestBody"))).toEqual([
       "LimitRequestBody 0",
@@ -121,7 +123,7 @@ describe("generated Apache native TLS", () => {
 
   test("php via apache enables Debian ssl and retires ports.conf conditional listeners", async () => {
     // Given / When
-    const plan = await composePhp({ type: "php:8.3", via: "apache", certs: true });
+    const plan = await composePhp({ type: "php:8.3", via: "apache", tls: { cert: true } });
     const script = buildStepScript(plan, APACHE_SSL_PORTS_BUILD_STEP_ID);
     // Then
     expect(buildStepIds(plan)).toContain(APACHE_SSL_PORTS_BUILD_STEP_ID);
@@ -132,8 +134,8 @@ describe("generated Apache native TLS", () => {
 
   test("fpm and cli never gain a native TLS listener", async () => {
     // Given / When
-    const fpm = await composePhp({ type: "php:8.3", via: "fpm", certs: true });
-    const cli = await composePhp({ type: "php:8.3", via: "cli", certs: true });
+    const fpm = await composePhp({ type: "php:8.3", via: "fpm", tls: { cert: true } });
+    const cli = await composePhp({ type: "php:8.3", via: "cli", tls: { cert: true } });
     // Then
     expect(fpm.endpoints?.some((endpoint) => endpoint.protocol === "https")).toBe(false);
     expect(cli.endpoints).toEqual([]);
@@ -141,20 +143,32 @@ describe("generated Apache native TLS", () => {
   });
 
   test.each([
-    { label: "certs false", raw: { type: "php:8.3", via: "apache", certs: false } },
+    { label: "tls.cert false", raw: { type: "php:8.3", via: "apache", tls: { cert: false } } },
     {
       label: "custom certificate material",
-      raw: { type: "php:8.3", via: "apache", certs: "certs/site.crt" },
+      raw: {
+        type: "php:8.3",
+        via: "apache",
+        tls: { cert: { file: "certs/site.crt", key: "certs/site.key" } },
+      },
     },
-    { label: "non-root parent", raw: { type: "php:8.3", via: "apache", certs: true, user: "www-data" } },
+    {
+      label: "non-root parent",
+      raw: { type: "php:8.3", via: "apache", tls: { cert: true }, user: "www-data" },
+    },
     {
       label: "authored command",
-      raw: { type: "php:8.3", via: "apache", certs: true, command: ["start"] },
+      raw: { type: "php:8.3", via: "apache", tls: { cert: true }, command: ["start"] },
       launcher: false,
     },
     {
       label: "custom image",
-      raw: { type: "php:8.3", via: "apache", certs: true, image: "registry.example.com/php:8.3-custom" },
+      raw: {
+        type: "php:8.3",
+        via: "apache",
+        tls: { cert: true },
+        image: "registry.example.com/php:8.3-custom",
+      },
       launcher: false,
     },
   ] as const)("php keeps only the plain listener for $label", async ({ raw, launcher }) => {
@@ -172,7 +186,7 @@ describe("generated Apache native TLS", () => {
 
   test("a php plain listener on 443 moves native TLS to 8443", async () => {
     // Given / When
-    const plan = await composePhp({ type: "php:8.3", via: "apache", certs: true, port: 443 });
+    const plan = await composePhp({ type: "php:8.3", via: "apache", tls: { cert: true }, port: 443 });
     // Then
     expect(plan.endpoints).toContainEqual({
       kind: "internal",
@@ -190,7 +204,7 @@ describe("generated Apache native TLS", () => {
 
   test("standalone apache declares both listeners and loads its shipped SSL modules", async () => {
     // Given / When
-    const plan = await composeApache({ type: "apache", certs: true });
+    const plan = await composeApache({ type: "apache", tls: { cert: true } });
     // Then
     expect(plan.endpoints).toEqual([
       { kind: "internal", port: 80, protocol: "http", name: "web", primary: true },
@@ -211,7 +225,7 @@ describe("generated Apache native TLS", () => {
     // Given: additive image steps are not a replacement build.
     const plan = await composeApache({
       type: "apache",
-      certs: true,
+      tls: { cert: true },
       build: { artifact: ["echo extra > /tmp/extra"] },
     });
     // Then
@@ -257,7 +271,7 @@ describe("generated Apache certificate association", () => {
       const resolution = resolveService(serviceType, raw);
       // Then: the association is a capability, not a demand.
       expect(resolution.generatedCertificateEndpoint).toEqual({ port: 443 });
-      expect(resolution.normalizedConfig.certs).toBeUndefined();
+      expect(resolution.normalizedConfig.tls?.cert).toBeUndefined();
     },
   );
 
@@ -265,13 +279,13 @@ describe("generated Apache certificate association", () => {
     {
       label: "php via apache",
       serviceType: php83ServiceType,
-      raw: { type: "php:8.3", via: "apache", certs: true, user: "www-data" },
+      raw: { type: "php:8.3", via: "apache", tls: { cert: true }, user: "www-data" },
       compose: composePhp,
     },
     {
       label: "standalone apache",
       serviceType: apacheServiceType,
-      raw: { type: "apache", certs: true, user: "www-data" },
+      raw: { type: "apache", tls: { cert: true }, user: "www-data" },
       compose: composeApache,
     },
   ] as const)(

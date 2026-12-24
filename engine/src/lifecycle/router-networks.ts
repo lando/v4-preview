@@ -101,9 +101,7 @@ export const rejoinAppliedRouterAppNetworks = Effect.fn("Lifecycle.rejoinApplied
     const settings = yield* Effect.result(
       Effect.all({
         manifests: plugins.list,
-        configured: Option.isSome(config)
-          ? config.value.get("defaultRouterService")
-          : Effect.succeed(undefined),
+        configured: Option.isSome(config) ? config.value.get("defaultRouter") : Effect.succeed(undefined),
       }),
     );
     if (Result.isFailure(settings)) {

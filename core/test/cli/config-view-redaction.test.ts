@@ -26,7 +26,7 @@ const loaded = Schema.decodeUnknownSync(GlobalConfig)({
       "com.example.team": "platform-team",
     },
   },
-  network: { proxy: { https: "http://user:proxy-pass-626@proxy.invalid:3128" } },
+  outboundProxy: { https: "http://user:proxy-pass-626@proxy.invalid:3128" },
   tracing: {
     otlp: { headers: { "x-team": "opaque-otlp-header-669", authorization: "opaque-otlp-auth-669" } },
   },
@@ -42,7 +42,7 @@ test("config collection distinguishes env maps from structural metadata and scal
     defaultSecretStore: "env",
     tokenFile: "./token.txt",
     storage: { key: "storage-name" },
-    certs: { key: "./certs/server.key" },
+    tls: { cert: { key: "./certs/server.key" } },
     serviceDefaults: {
       environment: {
         stripeSecretKey: "sk_test_canary",
@@ -100,7 +100,7 @@ for (const rendererMode of ["lando", "plain", "verbose", "json"] as const) {
       "serviceDefaults.environment.API_TOKEN",
       'serviceDefaults.environment["API_TOKEN"]',
       "serviceDefaults.labels.API_KEY",
-      "network.proxy.https",
+      "outboundProxy.https",
       "tracing.otlp.headers",
       "tracing.otlp.headers.x-team",
       'tracing.otlp.headers["x-team"]',

@@ -47,7 +47,7 @@ lando global:info
 lando doctor
 ```
 
-The Traefik dashboard is at `traefik.lndo.site/dashboard/` over HTTP and HTTPS, and global Mailpit is at `https://mailpit.lndo.site`. Both follow global `proxy.defaultDomain`. Add the selected port when it is not 80 or 443.
+The Traefik dashboard is at `traefik.lndo.site/dashboard/` over HTTP and HTTPS, and global Mailpit is at `https://mailpit.lndo.site`. Both follow global `router.defaultDomain`. Add the selected port when it is not 80 or 443.
 
 ## Fallback ports
 
@@ -160,7 +160,7 @@ Renewal happens when routes are published, not in the background, and applies on
 
 The default domain is `lndo.site`. Public DNS answers every `*.lndo.site` name with `127.0.0.1`, so most hosts need no DNS setup. Offline hosts, and resolvers that drop loopback answers as DNS-rebinding protection, need a local rule; see [Resolve lndo.site on this machine](./host-dns.mdx). Other devices on the LAN get that same loopback answer, which points them at themselves. See [Reach an app from another device](./external-access.mdx).
 
-Most apps skip `routes:`. When Lando finds an HTTP(S) listener and the service has no `routes:` or `proxy.<name>` entry, it joins the [DNS-compatible service part and app slug](../landofile/app-name-edge-cases.mdx) with `proxy.defaultDomain`. For example, `pma_theme` in `demo` gets `pma-theme.demo.lndo.site`. Author routes and Lando serves exactly those instead, so list every name you want. Set `routes: []` (or `proxy.<name>: []`) to give a service no hostname at all; its published host ports still work.
+Most apps skip `routes:`. When Lando finds an HTTP(S) listener and the service has no `routes:`, it joins the [DNS-compatible service part and app slug](../landofile/app-name-edge-cases.mdx) with `router.defaultDomain`. For example, `pma_theme` in `demo` gets `pma-theme.demo.lndo.site`. Author routes and Lando serves exactly those instead, so list every name you want. Set `routes: []` to give a service no hostname at all; its published host ports still work.
 
 Interactive `lando init` shows configured URL candidates after you answer the
 recipe questions. These come from explicit authored routes, which can omit the
@@ -171,23 +171,23 @@ starting the app for its published URLs.
 
 ## Change the default domain
 
-Set `proxy.defaultDomain` in global config, then restart the app:
+Set `router.defaultDomain` in global config, then restart the app. `LANDO_ROUTER_DEFAULT_DOMAIN` sets the same value from the environment.
 
 ```sh
-lando config set proxy.defaultDomain lndo.test
+lando config set router.defaultDomain lndo.test
 lando restart
 lando info
 ```
 
-Use a plain DNS domain like `lndo.test` or `localhost`, with no scheme, port, path, or wildcard. Each label can have at most 63 characters, and the whole domain at most 253. The last label cannot be a number: browsers read `web.lndo.123` as an IPv4 address and reject or rewrite it, so `lndo.123` is refused. `lando config set` rejects other values with an issue naming `proxy.defaultDomain` and leaves the config file unchanged. Single-label domains such as `localhost` work for HTTPS: Lando issues the router's default certificate for `localhost` and `traefik.localhost` without a wildcard SAN, and each app gets certificates for its exact routes (such as `app.localhost` or `web.myapp.localhost`) and multi-label wildcards (such as `*.myapp.localhost`). Single-label wildcards such as `*.localhost` remain HTTP-only. Preview validation without writing with `--dry-run`:
+Use a plain DNS domain like `lndo.test` or `localhost`, with no scheme, port, path, or wildcard. Each label can have at most 63 characters, and the whole domain at most 253. The last label cannot be a number: browsers read `web.lndo.123` as an IPv4 address and reject or rewrite it, so `lndo.123` is refused. `lando config set` rejects other values with an issue naming `router.defaultDomain` and leaves the config file unchanged. Single-label domains such as `localhost` work for HTTPS: Lando issues the router's default certificate for `localhost` and `traefik.localhost` without a wildcard SAN, and each app gets certificates for its exact routes (such as `app.localhost` or `web.myapp.localhost`) and multi-label wildcards (such as `*.myapp.localhost`). Single-label wildcards such as `*.localhost` remain HTTP-only. Preview validation without writing with `--dry-run`:
 
 ```sh
-lando config set proxy.defaultDomain lndo.site:8080 --dry-run --format=json
+lando config set router.defaultDomain lndo.site:8080 --dry-run --format=json
 ```
 
-The full generated hostname also has a 253-character limit. If adding the service part and app slug exceeds it, lint reports `landofile.route` on the service. Shorten `proxy.defaultDomain` or set a shorter hostname in that service's `routes:`.
+The full generated hostname also has a 253-character limit. If adding the service part and app slug exceeds it, lint reports `landofile.route` on the service. Shorten `router.defaultDomain` or set a shorter hostname in that service's `routes:`.
 
-Default hostnames move to the new domain, like `web.myapp.lndo.test`, and so do recipe routes written as `{{ app.name }}.{{ proxy.defaultDomain }}`. Hostnames you spelled out in full under `routes:` stay as written. Restart each app to publish its new routes and issue certificates for the new names.
+Default hostnames move to the new domain, like `web.myapp.lndo.test`, and so do recipe routes written as `{{ app.name }}.{{ router.defaultDomain }}`. Hostnames you spelled out in full under `routes:` stay as written. Restart each app to publish its new routes and issue certificates for the new names.
 
 Restarting an app with routing enabled also moves the Traefik dashboard to `traefik.lndo.test/dashboard/`. Traefik picks up the change without recreating its container. Global services publish their routes when the global app starts, so run `lando global:restart` to move global Mailpit to `https://mailpit.lndo.test`.
 
@@ -232,7 +232,13 @@ With `--format=json`, the warning is in `warnings` with code `LANDO_ROUTER_PORTS
 
 ## Set the shared router bind
 
-The default `router.bindAddress` is `127.0.0.1`. To share the proxy on your LAN, set it to the host's LAN interface IP in the installation `config.yml`, or use `LANDO_ROUTER_BIND_ADDRESS`. A Landofile value is ignored and `lando app:config:lint` warns because one app cannot change the shared listener.
+The default `router.bindAddress` is `127.0.0.1`. To share the proxy on your LAN, set it to the host's LAN interface IP:
+
+```sh
+lando config set router.bindAddress 192.168.1.20
+```
+
+`LANDO_ROUTER_BIND_ADDRESS` sets the same value from the environment. Every app on this machine shares one router, so `bindAddress`, `defaultDomain`, and `portHelper` are settings for the machine, not for an app. Writing one of them under `router:` in a Landofile is an error that names the `lando config set` command to run instead.
 
 `0.0.0.0` and `::` bind on every interface, subject to the host firewall. `lando doctor` warns about those wildcard binds. A specific non-loopback IP is reported as intentional LAN sharing.
 
@@ -289,15 +295,15 @@ Lando starts the proxy. Do not launch Traefik yourself.
 <Guide>
   <Scenario id="reject-invalid-default-domain" render>
     <Step name="validate-domain-without-writing">
-      <Run command="lando config set proxy.defaultDomain lndo.site:8080 --dry-run --format=json" expectExit={1} />
-      <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "\\[\\W*proxy\\W+defaultDomain\\W*\\]" }} />
+      <Run command="lando config set router.defaultDomain lndo.site:8080 --dry-run --format=json" expectExit={1} />
+      <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "\\[\\W*router\\W+defaultDomain\\W*\\]" }} />
     </Step>
   </Scenario>
 
-  <Scenario id="accept-localhost-default-domain" render={false} reason="Verify single-label proxy.defaultDomain such as localhost validates cleanly">
+  <Scenario id="accept-localhost-default-domain" render={false} reason="Verify single-label router.defaultDomain such as localhost validates cleanly">
     <Step name="validate-localhost-without-writing">
-      <Run command="lando config set proxy.defaultDomain localhost --dry-run --format=json" />
-      <Verify command="lando config set proxy.defaultDomain localhost --dry-run --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
+      <Run command="lando config set router.defaultDomain localhost --dry-run --format=json" />
+      <Verify command="lando config set router.defaultDomain localhost --dry-run --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
     </Step>
   </Scenario>
 
@@ -337,7 +343,7 @@ Lando starts the proxy. Do not launch Traefik yourself.
     </Step>
   </Scenario>
 
-  <Scenario id="port-helper-opt-out" render={false} reason="The helper opt-out belongs to installation config and not the Landofile">
+  <Scenario id="port-helper-opt-out" render={false} reason="The helper opt-out is a setting for this machine and not the Landofile">
     <Step name="disable-the-port-helper">
       <Run command="lando config set router.portHelper false --format=json" />
       <Verify command="lando config get router.portHelper --format=json" expect={{ stdout: { regex: "\"value\":\\s*false\\s*[,}]" } }} />
@@ -349,6 +355,7 @@ Lando starts the proxy. Do not launch Traefik yourself.
       <UseFixture name="proxy-port-helper-landofile" />
       <Run command="lando app:config:lint --format=json" expectExit={1} />
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\\s*\"router\",\\s*\"portHelper\"" } }} />
+      <Verify command={`lando app:config:lint --format=json --jq '.error.issues[]?.suggestion, .result.violations[]?.suggestion'`} expectExit={1} expect={{ stdout: { regex: "lando config set router\\.portHelper false" } }} />
     </Step>
   </Scenario>
 

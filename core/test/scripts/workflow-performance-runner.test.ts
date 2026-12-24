@@ -45,7 +45,7 @@ const setupStdout = (fileSyncStatus?: "deferred" | "installed" | "satisfied" | "
       providerId: "lando",
       installDir: "/opt/lando",
       fileSyncStatus,
-      networkCaInjectionConfigured: false,
+      caInheritConfigured: false,
       hostChanges: [],
     },
     warnings: [],

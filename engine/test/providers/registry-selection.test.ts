@@ -83,7 +83,7 @@ test.each([
       ]),
     };
   });
-  const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProviderId: "configured-default" });
+  const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProvider: "configured-default" });
   const load = Effect.succeed(config);
   const unsupported = (name: string) =>
     Effect.fail(

@@ -54,16 +54,12 @@ const indexTransportFailure = (cause: unknown) => {
   const category = { reason, trustCause: trustKind };
   if (Schema.is(HttpTrustError)(cause)) {
     if (cause.cause instanceof NetworkTrustResolutionError)
-      return fetchIndexFailure(
-        category,
-        "LANDO_NETWORK_CA_CERTS is not valid JSON or is not an array of paths",
-        "Set LANDO_NETWORK_CA_CERTS to a JSON array of readable PEM certificate paths.",
-      );
+      return fetchIndexFailure(category, cause.cause.message.replace(/\.$/u, ""), cause.cause.remediation);
     if (cause.cause instanceof CaPemLoadError)
       return fetchIndexFailure(
         category,
         "a configured CA certificate could not be loaded",
-        "Check that network.ca.certs or LANDO_NETWORK_CA_CERTS names readable PEM certificate files.",
+        "Check that tls.ca.certs or LANDO_TLS_CA_CERTS names readable PEM certificate files.",
       );
   }
   return fetchIndexFailure(category);

@@ -34,7 +34,7 @@ const authoring = {
       type: "nginx",
       backend: "appserver",
       webroot: ".",
-      routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+      routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
     },
     appserver: {
       type: "php:{{ recipe.php }}",
@@ -73,7 +73,7 @@ describe("lemp decomposition", () => {
       type: "nginx",
       backend: "appserver",
       webroot: ".",
-      routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+      routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
     });
     expect(fragment.services?.web).not.toHaveProperty("uploadDirs");
     expect(fragment.services?.appserver).toMatchObject({ via: "fpm", webroot: "." });

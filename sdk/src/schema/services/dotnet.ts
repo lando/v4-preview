@@ -7,7 +7,6 @@ import { catalogServiceConfig, catalogServiceType } from "./_catalog.ts";
 // ============================================================================
 
 export const DotnetServiceConfig = catalogServiceConfig({
-  extraKeys: ["certs"],
   type: catalogServiceType(
     Schema.Literals(["dotnet", "dotnet:8.0", "dotnet:9.0"]),
     ".NET catalog service type and supported major-version aliases.",

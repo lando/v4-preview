@@ -54,7 +54,7 @@ export const startSshSidecar = Effect.fnUntraced(function* (
                 : createStandaloneRedactor("secrets", { sourceEnv: process.env });
               return yield* Effect.fail(
                 new SshAgentUnavailableError({
-                  mode: "sidecar",
+                  mode: "managed",
                   reason: "sidecar-not-running",
                   message: redactor.redactString(error.message),
                   remediation:
@@ -79,7 +79,7 @@ export const startSshSidecar = Effect.fnUntraced(function* (
         if (state !== "ready")
           return yield* Effect.fail(
             new SshAgentUnavailableError({
-              mode: "sidecar",
+              mode: "managed",
               reason: "sidecar-not-running",
               ...(detail === undefined ? {} : { detail }),
               message:

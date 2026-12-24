@@ -85,7 +85,7 @@ The appserver sets `uploadDirs: [wp-content/uploads]` to keep PHP out of uploade
 | `cache` (optional) | `type: redis` with `--answer=redis=true` |
 | Tooling | `lando wp`, `lando wp-config`, `lando wp-install`, `lando wp-replace-url`, `lando composer`, and `lando create-project` on `appserver`, `lando mariadb` from `database`, `lando redis-cli` when `cache` exists |
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. Pass `--answer=php=8.2` when you want PHP 8.2 instead. To change an answer after init, set it under `recipe.options` in `.lando.yml` and run `lando restart`; see [Change recipe options after init](./recipe-options.mdx).
+Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. Pass `--answer=php=8.2` when you want PHP 8.2 instead. To change an answer after init, set it under `recipe.options` in `.lando.yml` and run `lando restart`; see [Change recipe options after init](./recipe-options.mdx).
 
 ## Connect WordPress to MariaDB
 

@@ -292,9 +292,8 @@ describe("project host inventory", () => {
             deploy: { resources: { reservations: { devices: [{ capabilities: ["fixture"] }] } } },
           },
         },
-        sshAgent: { sidecar: false, socket: "fixture-agent-address" },
+        sshAgent: { mode: "host", socket: "fixture-agent-address" },
         gpgAgent: { forward: true },
-        router: { bindAddress: "0.0.0.0" },
         agent: {
           sandboxes: { example: { mount: "ro", egress: { credentials: [{ secret: "fixture-reference" }] } } },
         },
@@ -315,7 +314,6 @@ describe("project host inventory", () => {
       "container-security",
       "agent-forwarding",
       "agent-forwarding",
-      "router-bind",
       "agent-sandbox",
       "typescript",
       "script",
@@ -596,19 +594,17 @@ describe("project host inventory", () => {
   });
 
   test("ordinary container configuration and explicit managed or disabled agent modes stay quiet", () => {
-    for (const bindAddress of ["localhost", "127.12.34.56", "[0:0:0:0:0:0:0:1]", "::ffff:127.0.0.1"]) {
-      expect(
-        inspect({
-          document: authored({
-            tooling: { task: { service: "app", cmd: "fixture-data" } },
-            services: { app: { privileged: false, cap_add: [], devices: [], volumes: ["appdata:/data"] } },
-            router: { bindAddress },
-            sshAgent: { sidecar: true, socket: "unused" },
-            gpgAgent: { forward: false, socket: "unused" },
-          }),
+    expect(
+      inspect({
+        document: authored({
+          tooling: { task: { service: "app", cmd: "fixture-data" } },
+          services: { app: { privileged: false, cap_add: [], devices: [], volumes: ["appdata:/data"] } },
+          router: { enabled: false, httpPort: 8080 },
+          sshAgent: { mode: "managed", socket: "unused" },
+          gpgAgent: { forward: false, socket: "unused" },
         }),
-      ).toEqual([]);
-    }
+      }),
+    ).toEqual([]);
     expect(
       inspect({
         document: authored({ sshAgent: { socket: "fixture-address" } }),

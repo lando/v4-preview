@@ -100,7 +100,8 @@ export class LandofileFileSession {
         authoredPath,
         resolvedPath: absolutePath,
         appRoot: this.source.appRoot,
-        remediation: "Move the file under the app root or enable allowLoadOutsideRoot in global config.",
+        remediation:
+          "Move the file under the app root or run `lando config set landofileLoad.allowOutsideRoot true`.",
       });
     }
     if (inCandidate && mountedEntry(absolutePath) === undefined) {
@@ -124,7 +125,7 @@ export class LandofileFileSession {
         observed: this.#expressionPaths.size,
         sourcePath: this.source.sourcePath,
         authoredPath,
-        remediation: "Raise loadMaxFilesPerExpression or split the expression.",
+        remediation: "Raise landofileLoad.maxFilesPerExpression in config.yml or split the expression.",
       });
     }
     const cached = this.#loaded.get(absolutePath);
@@ -144,7 +145,7 @@ export class LandofileFileSession {
         observed: stat.size,
         sourcePath: this.source.sourcePath,
         authoredPath,
-        remediation: "Raise loadMaxFileBytes or use a smaller local file.",
+        remediation: "Raise landofileLoad.maxFileBytes in config.yml or use a smaller local file.",
       });
     }
     const bytes = observed?.read() ?? mounted ?? readFileSync(absolutePath);

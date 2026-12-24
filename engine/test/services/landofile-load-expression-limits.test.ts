@@ -20,13 +20,14 @@ test("enforces the configured recursion limit", async () => {
         "name: trust-app",
         "services:",
         "  web:",
-        "    security:",
+        "    tls:",
         "      ca:",
-        "        - \"{{ load(load('./corp.pem')) }}\"",
+        "        certs:",
+        "          - \"{{ load(load('./corp.pem')) }}\"",
         "",
       ].join("\n"),
     );
-    const config = Schema.decodeUnknownSync(GlobalConfig)({ loadMaxRecursionDepth: 1 });
+    const config = Schema.decodeUnknownSync(GlobalConfig)({ landofileLoad: { maxRecursionDepth: 1 } });
     const layer = Layer.merge(
       TestLandofileServiceLayer.layer,
       Layer.succeed(

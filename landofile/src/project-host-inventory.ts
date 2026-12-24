@@ -1,4 +1,3 @@
-import { isIP } from "node:net";
 import { isAbsolute, normalize } from "node:path";
 import { isPathWithin } from "@lando/paths";
 import { isPlainRecord, valueOriginAt } from "@lando/sdk/landofile";
@@ -42,7 +41,6 @@ export type ProjectHostItem = Location & {
     | "bind-mount"
     | "container-security"
     | "agent-forwarding"
-    | "router-bind"
     | "agent-sandbox"
     | "unavailable-authority";
   readonly status: "declared" | "effective" | "unresolved";
@@ -137,18 +135,6 @@ const mountKind = (entry: unknown, field: "mounts" | "volumes") => {
     if (cause instanceof SchemaIssue.InvalidValue) return undefined;
     throw cause;
   }
-};
-
-const isLoopback = (address: string): boolean => {
-  const host = address
-    .trim()
-    .toLowerCase()
-    .replace(/^\[(.*)\]$/u, "$1");
-  if (host === "localhost") return true;
-  if (isIP(host) === 4) return host.startsWith("127.");
-  if (isIP(host) !== 6 || host.includes("%")) return false;
-  const normalized = new URL(`http://[${host}]`).hostname;
-  return normalized === "[::1]" || /^\[::ffff:7f[\da-f]{2}:/u.test(normalized);
 };
 
 type Report = (
@@ -382,7 +368,7 @@ const exposureItems = (
   forwarding: ProjectHostEvidence["agentForwarding"],
 ) => {
   for (const [field, key, enabled] of [
-    ["sshAgent", "sidecar", false],
+    ["sshAgent", "mode", "host"],
     ["gpgAgent", "forward", true],
   ] as const) {
     const value = document[field];
@@ -409,11 +395,6 @@ const exposureItems = (
       );
     }
   }
-  const address = record(document.router).bindAddress;
-  if (address !== undefined && (typeof address !== "string" || hasTemplate(address)))
-    report("router-bind", ["router", "bindAddress"], [], "unresolved");
-  else if (typeof address === "string" && address.trim() !== "" && !isLoopback(address))
-    report("router-bind", ["router", "bindAddress"], [], "declared");
 };
 
 /** Classify supplied facts only. Paths and provenance are reported without authored payloads. */

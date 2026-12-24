@@ -245,7 +245,7 @@ export const generatedRecipeConfig = (
             : `A variant cannot declare ${key}.`,
           key === "variants"
             ? "Add a separate entry to the recipe's variants list."
-            : key === "includes" || key === "toolingIncludes" || key === "include"
+            : key === "includes"
               ? 'Declare the include in base config with when: "{{ recipe.<option> }}" on the entry.'
               : `Declare ${key} in base config; it cannot be conditional.`,
         ),

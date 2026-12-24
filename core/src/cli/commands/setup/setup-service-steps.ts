@@ -8,7 +8,6 @@
  */
 
 import { resolve } from "node:path";
-import { resolveProxyDefaultDomain } from "@lando/engine/config/proxy-default-domain";
 import { resolveRouterConfigForApp } from "@lando/engine/config/router-config";
 import {
   installShellProfileBlock,
@@ -72,13 +71,9 @@ export const runProxySetupStep = Effect.fn("SetupCommand.runProxySetupStep")(fun
   }
   const proxy = yield* Effect.serviceOption(RouterService);
   if (proxy._tag === "Some") {
-    const defaultDomain = yield* resolveProxyDefaultDomain;
     const config = yield* resolveRouterConfigForApp();
     yield* Effect.scoped(
-      proxy.value.setup(
-        { defaultDomain, ...config },
-        { intent: "configure", hostChanges, reacquirePorts: true },
-      ),
+      proxy.value.setup(config, { intent: "configure", hostChanges, reacquirePorts: true }),
     ).pipe(Effect.tapError((cause) => recorder.recordFailure("proxy", cause)));
     yield* recorder.record({ id: "proxy", status: "satisfied", evidence: "Router setup completed." });
   } else {
@@ -109,7 +104,7 @@ export const runShellServiceSetupStep = Effect.fn("SetupCommand.runShellServiceS
         if (state !== "ready") {
           return yield* Effect.fail(
             new SshAgentUnavailableError({
-              mode: "sidecar",
+              mode: "managed",
               reason: "sidecar-not-running",
               ...(detail === undefined ? {} : { detail }),
               message:

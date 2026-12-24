@@ -2100,7 +2100,8 @@ lando:
     framework: "{{ answers.framework }}"
     database: none
   fragment:
-    agentEnv: false
+    agentEnv:
+      enabled: false
     tooling:
       site-info:
         service: api
@@ -2140,7 +2141,8 @@ test("preserves valid create names in recipe roots and fragment filenames", asyn
   options:
     database: none
   fragment:
-    agentEnv: false
+    agentEnv:
+      enabled: false
 `);
   for (const [folder, name, flags] of [
     ["named-api", "2_API", ["--name", "2_API"]],
@@ -2201,7 +2203,8 @@ test("generates a minimal root for a fragment-only create", async () => {
   await site.manifest(`target: either
 lando:
   fragment:
-    agentEnv: false
+    agentEnv:
+      enabled: false
 `);
   const result = await site.run(0, "create", site.destination, "--name", "policy-one", "--yes");
   expect(result.result.lando).toEqual({
@@ -2215,7 +2218,7 @@ lando:
     includes: [".lando/policy-one.yml"],
   });
   expect(Bun.YAML.parse(await readFile(join(site.destination, ".lando/policy-one.yml"), "utf8"))).toEqual({
-    agentEnv: false,
+    agentEnv: { enabled: false },
   });
 }, 60_000);
 
@@ -2491,7 +2494,8 @@ description: Nested instance fixture
 version: 1.0.0
 lando:
   fragment:
-    agentEnv: false
+    agentEnv:
+      enabled: false
 `,
   );
   await writeFile(join(child, "files/instance.txt.tmpl"), "{{ instance }}\n");
@@ -2520,7 +2524,9 @@ lando:
   });
   for (const [file, name] of expected) {
     expect(await readFile(join(site.destination, file), "utf8")).toBe(`${name}\n`);
-    expect(await readFile(join(site.destination, ".lando", `${name}.yml`), "utf8")).toBe("agentEnv: false\n");
+    expect(await readFile(join(site.destination, ".lando", `${name}.yml`), "utf8")).toBe(
+      "agentEnv:\n  enabled: false\n",
+    );
   }
   const root = await readFile(join(site.destination, ".lando.yml"), "utf8");
   expect(root).toContain("name: chosen-parent");
@@ -2542,7 +2548,8 @@ description: Nested instance fixture
 version: 1.0.0
 lando:
   fragment:
-    agentEnv: false
+    agentEnv:
+      enabled: false
 `,
     );
     await site.manifest(`steps:
@@ -2589,7 +2596,7 @@ lando:
       for (const instance of [name, "Custom API.v2"]) {
         const fragment = `.lando/${instance}.yml`;
         expect(root).toContain(fragment);
-        expect(await readFile(join(destination, fragment), "utf8")).toBe("agentEnv: false\n");
+        expect(await readFile(join(destination, fragment), "utf8")).toBe("agentEnv:\n  enabled: false\n");
       }
     } finally {
       proc.terminal?.close();
@@ -2625,7 +2632,8 @@ version: 1.0.0
   await writeFile(join(child, "files/instance.txt.tmpl"), "{{ instance }}");
   await site.manifest(`lando:
   fragment:
-    agentEnv: false
+    agentEnv:
+      enabled: false
 steps:
   - lando: true
   - id: wrapper
@@ -2644,7 +2652,8 @@ steps:
     `${childManifest}
 lando:
   fragment:
-    agentEnv: false
+    agentEnv:
+      enabled: false
 `,
   );
   const other = join(site.root, "fragment-conflict");
@@ -2837,7 +2846,8 @@ lando:
   options:
     database: "{{ answers.storage }}"
   fragment:
-    agentEnv: false
+    agentEnv:
+      enabled: false
 `;
   await site.manifest(declaration);
   const description = await site.run(0, "templates:describe");
@@ -2917,14 +2927,17 @@ description: Add provider-free configuration.
 version: 1.0.0
 lando:
   fragment:
-    agentEnv: false
+    agentEnv:
+      enabled: false
 `,
   );
   await site.run(0, "create", site.destination, "--yes");
   const root = await readFile(join(site.destination, ".lando.yml"), "utf8");
   expect(root).toContain("recipeId: node-api");
   expect(root).toContain(".lando/require-1.yml");
-  expect(await readFile(join(site.destination, ".lando/require-1.yml"), "utf8")).toContain("agentEnv: false");
+  expect(await readFile(join(site.destination, ".lando/require-1.yml"), "utf8")).toContain(
+    "agentEnv:\n  enabled: false",
+  );
 }, 60_000);
 
 test("inherits requirement fields and resolves template lists at the declaring layer", async () => {
@@ -2983,7 +2996,8 @@ test("ordinary file steps cannot replace a generated Lando fragment", async () =
   await using site = await fixture();
   await site.manifest(`lando:
   fragment:
-    agentEnv: false
+    agentEnv:
+      enabled: false
 steps:
   - lando: true
   - files: {}

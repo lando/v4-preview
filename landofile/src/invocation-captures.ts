@@ -20,7 +20,7 @@ import { templateSource } from "./expression-source.ts";
 const STATIC_SCOPES = new Set([
   "env",
   "app",
-  "proxy",
+  "router",
   "recipe",
   "services",
   "secrets",

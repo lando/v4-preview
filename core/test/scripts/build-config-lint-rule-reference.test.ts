@@ -42,7 +42,7 @@ test("anchor ids replace dots with hyphens", () => {
   expect(configLintRuleAnchorId("landofile.hostname")).toBe("landofile-hostname");
   expect(configLintRuleAnchorId("healthcheck.bare-compose-marker")).toBe("healthcheck-bare-compose-marker");
   expect(configLintRuleAnchorId("env-file.read")).toBe("env-file-read");
-  expect(configLintRuleAnchorId("router.bind-address-global-only")).toBe("router-bind-address-global-only");
+  expect(configLintRuleAnchorId("service.router-tls-termination")).toBe("service-router-tls-termination");
 });
 
 test("renders one anchored table row per rule", () => {

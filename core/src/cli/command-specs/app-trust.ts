@@ -1,5 +1,7 @@
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
+import { readGlobalResolution } from "@lando/engine/global-app/resolution";
+import { loadPastOlderGlobalDist } from "@lando/engine/global-app/service";
 import {
   ProjectApprovalRootPin,
   missingProjectApproval,
@@ -18,7 +20,7 @@ import { presentLandofileLayers } from "@lando/landofile/layers";
 import { discoverForOperation } from "@lando/landofile/operation-discovery";
 import { LandofileNotFoundError } from "@lando/sdk/errors";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
-import { formatValidationIssuePath } from "@lando/sdk/schema";
+import { AbsolutePath, formatValidationIssuePath } from "@lando/sdk/schema";
 import { LandofileService, PathsService } from "@lando/sdk/services";
 import { uiVerdict } from "@lando/sdk/ui";
 import { Effect, Schema } from "effect";
@@ -76,13 +78,18 @@ const run = Effect.fn("AppTrustCommand.run")(function* (input: unknown) {
       yield* admitProjectTypeScript(root, files, () => Effect.succeed(true));
       const scripts = yield* admitProjectScripts(root, () => Effect.succeed(true));
       const gitFiles: string[] = [];
-      const authored = yield* (
-        managed
-          ? loadLandofileLayers(root, join(root, ".lando.yml"), { name: "global" })
-          : Effect.flatMap(LandofileService, (service) => service.discover).pipe(
-              Effect.provide(landofileLayer),
-            )
-      ).pipe(
+      const loadAuthored = Effect.gen(function* () {
+        if (!managed) return yield* (yield* LandofileService).discover;
+        const { composableServices } = yield* readGlobalResolution();
+        return yield* loadPastOlderGlobalDist(
+          AbsolutePath.make(join(root, ".lando.dist.yml")),
+          composableServices,
+          (generatedLayer) =>
+            loadLandofileLayers(root, join(root, ".lando.yml"), { name: "global", generatedLayer }),
+        );
+      });
+      const authored = yield* loadAuthored.pipe(
+        Effect.provide(landofileLayer),
         Effect.provide(
           projectGitApprovalLayer(root, undefined, (file) => {
             gitFiles.push(file);

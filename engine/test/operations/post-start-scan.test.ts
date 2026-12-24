@@ -100,7 +100,7 @@ const warningOf = (events: ReadonlyArray<LandoEvent>) =>
   events.find((event) => event._tag === "message.warn");
 
 const configFor = (defaultDomain: string) => {
-  const config = Schema.decodeUnknownSync(GlobalConfig)({ proxy: { defaultDomain } });
+  const config = Schema.decodeUnknownSync(GlobalConfig)({ router: { defaultDomain } });
   return ConfigService.of({
     load: Effect.succeed(config),
     get: <K extends keyof GlobalConfig>(key: K) => Effect.succeed(config[key]),
@@ -235,8 +235,8 @@ describe("runPostStartScan causes", () => {
     expect(observations).toBe(0);
     const warning = warningOf(events.published);
     if (warning?._tag !== "message.warn") throw new Error("Expected a warning");
-    expect(warning.remediation).toContain("network.ca.certs");
-    expect(warning.remediation).toContain("LANDO_NETWORK_CA_CERTS");
+    expect(warning.remediation).toContain("tls.ca.certs");
+    expect(warning.remediation).toContain("LANDO_TLS_CA_CERTS");
     expect(warning.remediation).toContain("If Lando issued this certificate");
     expect(warning.remediation).toContain("lando setup");
   });

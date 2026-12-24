@@ -215,7 +215,7 @@ test.each([
         // Then
         expect(error).toBeInstanceOf(CommandAliasConflictError);
         const remediation = error instanceof CommandAliasConflictError ? error.remediation : "";
-        expect(remediation.includes("commandAliases.disabled")).toBe(aliasFixes);
+        expect(remediation.includes("commandAliases.excludes")).toBe(aliasFixes);
         expect(remediation.includes("commandAliases.custom")).toBe(aliasFixes);
         expect(await Bun.file(cachePath).exists()).toBe(false);
         expect(await Bun.file(toolingCachePath).exists()).toBe(false);
@@ -319,7 +319,7 @@ test("valid nested scripts and Landofile precedence survive refresh", async () =
   );
 });
 
-test.each([{ enabled: false }, { disabled: ["version"] }, { custom: { version: "app:version" } }])(
+test.each([{ enabled: false }, { excludes: ["version"] }, { custom: { version: "app:version" } }])(
   "noncanonical script alias respects alias policy %j",
   async (policy) => {
     // Given
@@ -415,7 +415,7 @@ interface ShadowRow {
 
 const shadowRows: ShadowRow[] = [
   { label: "no global policy", global: undefined, expected: [{ task: "version", reason: "built-in-alias" }] },
-  { label: "a global disabled entry", global: { disabled: ["version"] }, expected: [] },
+  { label: "a global disabled entry", global: { excludes: ["version"] }, expected: [] },
   { label: "global aliases switched off", global: { enabled: false }, expected: [] },
 ];
 

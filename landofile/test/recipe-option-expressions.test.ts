@@ -312,7 +312,7 @@ describe("recipe option expressions in a loaded Landofile", () => {
           "  appserver:",
           '    type: "php:{{ recipe.php }}"',
           "    routes:",
-          '      - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"',
+          '      - hostname: "{{ app.name }}.{{ router.defaultDomain }}"',
           "        scheme: both",
           "",
         ].join("\n"),
@@ -325,7 +325,7 @@ describe("recipe option expressions in a loaded Landofile", () => {
         const services = landofile.services as Record<string, Record<string, unknown>>;
         const routes = services.appserver?.routes as ReadonlyArray<Record<string, unknown>>;
         expect(services.appserver?.type).toBe("php:8.3");
-        expect(routes[0]?.hostname).toBe("{{ app.name }}.{{ proxy.defaultDomain }}");
+        expect(routes[0]?.hostname).toBe("{{ app.name }}.{{ router.defaultDomain }}");
       },
     );
   });
@@ -547,7 +547,7 @@ describe("mixed recipe and env expressions in one Landofile", () => {
             "    environment:",
             '      API_FRAMEWORK: "{{ recipe.framework }}"',
             "    routes:",
-            '      - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"',
+            '      - hostname: "{{ app.name }}.{{ router.defaultDomain }}"',
             "        scheme: both",
             "",
           ].join("\n"),
@@ -562,7 +562,7 @@ describe("mixed recipe and env expressions in one Landofile", () => {
           const routes = services.web?.routes as ReadonlyArray<Record<string, unknown>>;
           expect(services.web?.image).toBe("node:20");
           expect(environment?.API_FRAMEWORK).toBe("express");
-          expect(routes[0]?.hostname).toBe("{{ app.name }}.{{ proxy.defaultDomain }}");
+          expect(routes[0]?.hostname).toBe("{{ app.name }}.{{ router.defaultDomain }}");
         },
       );
     });
@@ -580,7 +580,7 @@ describe("mixed recipe and env expressions in one Landofile", () => {
             "  appserver:",
             '    type: "php:{{ recipe.php }}"',
             "    routes:",
-            "      - hostname: \"{{ app.name }}-{{ default(env.LANDO_SUFFIX, 'main') }}.{{ proxy.defaultDomain }}\"",
+            "      - hostname: \"{{ app.name }}-{{ default(env.LANDO_SUFFIX, 'main') }}.{{ router.defaultDomain }}\"",
             "        scheme: both",
             "",
           ].join("\n"),
@@ -594,7 +594,7 @@ describe("mixed recipe and env expressions in one Landofile", () => {
           const routes = services.appserver?.routes as ReadonlyArray<Record<string, unknown>>;
           expect(services.appserver?.type).toBe("php:8.3");
           expect(routes[0]?.hostname).toBe(
-            "{{ app.name }}-{{ default(env.LANDO_SUFFIX, 'main') }}.{{ proxy.defaultDomain }}",
+            "{{ app.name }}-{{ default(env.LANDO_SUFFIX, 'main') }}.{{ router.defaultDomain }}",
           );
         },
       );
@@ -680,7 +680,7 @@ describe("shell parameter text alongside deferred-scope expressions", () => {
   });
 
   test("leaves a shell command that also reads a planner-owned scope untouched", async () => {
-    const cmd = ['curl "https://{{ app.name }}.{{ proxy.defaultDomain }}"', 'echo "$app_root"'].join("\n");
+    const cmd = ['curl "https://{{ app.name }}.{{ router.defaultDomain }}"', 'echo "$app_root"'].join("\n");
     await withApp({ ".lando.yml": withTooling(cmd, '    drupal: "11"') }, async (appRoot) => {
       // When
       const landofile = await Effect.runPromise(load(appRoot));

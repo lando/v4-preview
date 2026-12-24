@@ -309,7 +309,7 @@ export const runFileSyncSetupStep = Effect.fn("SetupCommand.runFileSyncSetupStep
   }
 
   if (fileSync._tag === "Some") {
-    yield* Effect.scoped(fileSync.value.setup({ force: false, network })).pipe(
+    yield* Effect.scoped(fileSync.value.setup({ force: false, ...network })).pipe(
       Effect.provideService(NetworkTrust, networkTrustFromResolved(network)),
       Effect.tapError((cause) => recorder.recordFailure("file-sync", cause)),
     );

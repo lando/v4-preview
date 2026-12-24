@@ -74,7 +74,7 @@ const routeByPolicy = Effect.fnUntraced(function* (
       break;
     }
     case "alias-disabled":
-      // Only the policy's own disabled entry is final: a `custom` binding of the token wins over it, and
+      // Only the policy's own `excludes` entry is final: a `custom` binding of the token wins over it, and
       // with aliases off a task keeps its own name, which the rebuilt index decides.
       if (aliasDisabledByPolicy(policy, token)) return { _tag: "alias-disabled", token } as const;
       break;

@@ -74,7 +74,7 @@ const makeRegistryLayer = (
       ]),
     },
   ];
-  const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProviderId: "podman" });
+  const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProvider: "podman" });
   const load = Effect.succeed(config);
   const unsupported = (name: string) =>
     Effect.fail(

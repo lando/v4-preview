@@ -97,10 +97,7 @@ const withFixture = async (
   process.env.LANDO_USER_CACHE_ROOT = join(root, "cache");
   try {
     await mkdir(join(root, "conf"), { recursive: true });
-    await writeFile(
-      join(root, "conf", "config.yml"),
-      "defaultProviderId: docker\nrouter:\n  enabled: false\n",
-    );
+    await writeFile(join(root, "conf", "config.yml"), "defaultProvider: docker\nrouter:\n  enabled: false\n");
     await body(await fixtureAt(root, modules, services));
   } finally {
     if (before.data === undefined) Reflect.deleteProperty(process.env, "LANDO_USER_DATA_ROOT");

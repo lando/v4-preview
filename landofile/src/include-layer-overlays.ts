@@ -4,11 +4,10 @@ import { Predicate, Schema } from "effect";
 
 const AcquisitionShape = Schema.Struct({
   includes: LandofileShape.schema.fields.includes,
-  include: LandofileShape.schema.fields.include,
-  toolingIncludes: LandofileShape.schema.fields.toolingIncludes,
   lando: Schema.optionalKey(Schema.String),
 });
-export const decodeIncludeAcquisition = Schema.decodeUnknownResult(AcquisitionShape);
+const strict = { onExcessProperty: "error", errors: "all" } as const;
+export const decodeIncludeAcquisition = Schema.decodeUnknownResult(AcquisitionShape, strict);
 const containsDirective = (value: unknown): boolean => {
   if (Predicate.hasProperty(value, LANDOFILE_MERGE_DIRECTIVE)) return true;
   if (Array.isArray(value)) return value.some(containsDirective);
@@ -24,12 +23,10 @@ const containsDirective = (value: unknown): boolean => {
  */
 export const includeAcquisitionView = (overlay: Record<string, unknown>) => {
   const projection = Object.fromEntries(
-    ["includes", "include", "toolingIncludes", "lando"].flatMap((key) =>
-      Object.hasOwn(overlay, key) ? [[key, overlay[key]]] : [],
-    ),
+    ["includes", "lando"].flatMap((key) => (Object.hasOwn(overlay, key) ? [[key, overlay[key]]] : [])),
   );
   return Schema.decodeUnknownSync(AcquisitionShape)(
     containsDirective(projection) ? mergeLandofiles([projection]) : projection,
-    { onExcessProperty: "error", errors: "all" },
+    strict,
   );
 };

@@ -98,7 +98,7 @@ test.each(runtimeOnly)("GlobalConfig runtime-only $id", async ({ input }) => {
 
 test("generated GlobalConfig leaves agree on both sides of strict input validation", async () => {
   // Sample constructive encoded leaves, not the whole config's custom filters and defaults.
-  const leaf = Schema.Struct({ loadMaxFileBytes: GlobalConfig.fields.loadMaxFileBytes });
+  const leaf = Schema.Struct({ landofileLoad: GlobalConfig.fields.landofileLoad });
   const samples = await Effect.runPromise(
     Arbitrary.sampleEffect(Arbitrary.schema(Schema.toEncoded(leaf)), { seed: 2199, count: 12 }),
   );

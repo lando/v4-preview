@@ -94,14 +94,26 @@ test.each([
     { depends_on: ["cache"] },
     { depends_on: [{ service: "db" }, { service: "cache" }] },
   ],
-])("merges Compose service keys before decoding (%#)", async (lower, higher, expected) => {
+  [
+    { tls: { cert: { file: "web.crt", key: "web.key" }, ca: { certs: ["lower.pem"], inherit: false } } },
+    { tls: { ca: { certs: ["higher.pem"] } }, outboundProxy: { inherit: true } },
+    {
+      tls: { cert: { file: "web.crt", key: "web.key" }, ca: { certs: ["higher.pem"], inherit: false } },
+      outboundProxy: { inherit: true },
+    },
+  ],
+  [
+    { tls: { cert: true, ca: { certs: ["lower.pem"] } }, outboundProxy: { inherit: true } },
+    { tls: { cert: false, ca: { inherit: false } } },
+    { tls: { cert: false, ca: { certs: ["lower.pem"], inherit: false } }, outboundProxy: { inherit: true } },
+  ],
+])("merges service keys before decoding (%#)", async (lower, higher, expected) => {
   const result = await Effect.runPromise(load(lower, higher));
   expect(result.document.services?.[ServiceName.make("web")]).toMatchObject(expected);
 });
 
 test.each([
   [{ build: { dockerfile_inline: "FROM scratch" } }, { build: { dockerfileInline: "FROM busybox" } }],
-  [{ security: { ca: ["root.pem"] } }, { security: { cas: ["other.pem"] } }],
   [{ networks: ["default"] }, { networks: null }],
 ])("does not repair conflicting spellings or null by decoding layers first (%#)", async (lower, higher) => {
   const error = await Effect.runPromise(load(lower, higher).pipe(Effect.flip));

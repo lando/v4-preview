@@ -141,7 +141,7 @@ test.each(["config.yml", "config.d/broken.yml"])(
 test("strict mode rejects excess keys while normal loading warns with a typo suggestion", () => {
   // Given a misspelled top-level key.
   const stack: readonly ConfigLayer[] = [
-    { layer: "config-file", file: "/config.yml", tree: { renderre: "plain" } },
+    { layer: "config-file", file: "/config.yml", tree: { defaultRendrer: "plain" } },
   ];
   // When decoding under both policies.
   const soft = decodeGlobalConfigSources(stack, { excessKeys: "warn" });
@@ -150,16 +150,16 @@ test("strict mode rejects excess keys while normal loading warns with a typo sug
   expect(Result.isSuccess(soft) && soft.success.warnings).toEqual([
     {
       code: "LANDO_CONFIG_UNKNOWN_KEY",
-      message: 'Unknown config.yml key "renderre".',
-      remediation: 'Did you mean "renderer"?',
-      context: { path: "renderre", file: "/config.yml" },
+      message: 'Unknown config.yml key "defaultRendrer".',
+      remediation: 'Did you mean "defaultRenderer"?',
+      context: { path: "defaultRendrer", file: "/config.yml" },
     },
   ]);
-  expect(strict.issues?.[0]?.suggestion).toContain('Did you mean "renderer"?');
+  expect(strict.issues?.[0]?.suggestion).toContain('Did you mean "defaultRenderer"?');
   expect(strict.issues?.[0]?.source).toEqual({
     layer: "config-file",
     file: "/config.yml",
-    path: ["renderre"],
+    path: ["defaultRendrer"],
   });
 });
 
@@ -168,7 +168,7 @@ test("keeps a drop-in finding distinct from config.yml and omits remediation wit
   const main = "/home/dev/.config/lando/config.yml";
   const dropIn = "/home/dev/.config/lando/config.d/10-team.yml";
   const stack: readonly ConfigLayer[] = [
-    { layer: "config-file", file: main, tree: { renderre: "plain" } },
+    { layer: "config-file", file: main, tree: { defaultRendrer: "plain" } },
     { layer: "config-drop-in", file: dropIn, tree: { zzzUnknown: "value" } },
   ];
   // When loading under the warning policy.
@@ -181,9 +181,9 @@ test("keeps a drop-in finding distinct from config.yml and omits remediation wit
     expect.arrayContaining([
       {
         code: "LANDO_CONFIG_UNKNOWN_KEY",
-        message: 'Unknown config.yml key "renderre".',
-        remediation: 'Did you mean "renderer"?',
-        context: { path: "renderre", file: main },
+        message: 'Unknown config.yml key "defaultRendrer".',
+        remediation: 'Did you mean "defaultRenderer"?',
+        context: { path: "defaultRendrer", file: main },
       },
       {
         code: "LANDO_CONFIG_UNKNOWN_KEY",
@@ -194,20 +194,20 @@ test("keeps a drop-in finding distinct from config.yml and omits remediation wit
   );
 });
 
-test("strict-only agentEnv policy keeps load permissive and attributes each exact-name issue", () => {
+test("agentEnv names must be exact, and each pattern is one issue at load and in strict validation", () => {
   // Given host-supplied wildcard agent names.
   const stack: readonly ConfigLayer[] = [
     { layer: "host", tree: { agentEnv: { allow: ["CLAUDE_*"], deny: ["CODEX_*"] } } },
   ];
-  // When applying the load and strict validation policies.
-  const soft = decodeGlobalConfigSources(stack, { excessKeys: "warn" });
-  const strict = failure(stack, "error");
-  // Then only strict validation fails, with a host origin on each entry.
-  expect(Result.isSuccess(soft)).toBe(true);
-  expect(strict.issues?.map((issue) => issue.source)).toEqual([
-    { layer: "host", path: ["agentEnv", "allow", 0] },
-    { layer: "host", path: ["agentEnv", "deny", 0] },
-  ]);
+  // Then both policies fail, with a host origin on each entry.
+  for (const policy of ["warn", "error"] as const)
+    expect(failure(stack, policy).issues).toMatchObject([
+      {
+        message: expect.stringContaining("exact"),
+        source: { layer: "host", path: ["agentEnv", "allow", 0] },
+      },
+      { message: expect.stringContaining("exact"), source: { layer: "host", path: ["agentEnv", "deny", 0] } },
+    ]);
 });
 
 test("load warns on nested excess keys even without a close spelling", () => {

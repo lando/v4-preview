@@ -13,8 +13,8 @@ const PUBLISHED_NAMED_CONTRACTS = [
   "AppMountInput",
   "MountInput",
   "StorageInput",
-  "CertsInput",
-  "CaInput",
+  "ServiceTlsCert",
+  "TrustedCaCert",
   "CommandSpec",
   "ContainerUser",
 ] as const;

@@ -91,7 +91,7 @@ test.each([
   [
     "{{ host.os }}",
     'Expression scope "host" is not available at this field.',
-    "Scopes this field can read: app, proxy, recipe, env, services, secrets.",
+    "Scopes this field can read: app, router, recipe, env, services, secrets.",
     "unsupported-expression",
   ],
 ] as const)("words a refused value expression by its cause: %s", async (NOTE, message, suggestion, rule) => {

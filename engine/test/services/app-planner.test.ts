@@ -314,7 +314,10 @@ test("gpg opt-in fails planning without agentSocket", async () => {
 
 test("seeds lando.ssh-agent with the resolved mode and records it in the plan extension", async () => {
   // Given
-  const landofile = { ...landofileFixture, sshAgent: { sidecar: false, socket: "/private/agent.sock" } };
+  const landofile = {
+    ...landofileFixture,
+    sshAgent: { mode: "host" as const, socket: "/private/agent.sock" },
+  };
   // When
   const result = await plan(landofile, {
     ...providerLandoCapabilities,
@@ -331,7 +334,7 @@ test("seeds lando.ssh-agent with the resolved mode and records it in the plan ex
 
 test("fails CapabilityError when host mode provider lacks agentSocket", async () => {
   // Given / When
-  const exit = await planExit({ ...landofileFixture, sshAgent: { sidecar: false } });
+  const exit = await planExit({ ...landofileFixture, sshAgent: { mode: "host" } });
   // Then
   expect(Exit.isFailure(exit)).toBe(true);
   if (Exit.isFailure(exit)) {
@@ -340,12 +343,12 @@ test("fails CapabilityError when host mode provider lacks agentSocket", async ()
       feature: "lando.ssh-agent",
       capability: "agentSocket",
       service: "web",
-      remediation: expect.stringContaining("sshAgent.sidecar"),
+      remediation: expect.stringContaining("sshAgent.mode"),
     });
   }
 });
 
-test("sidecar mode plans without agentSocket and retains intent", async () => {
+test("managed mode plans without agentSocket and keeps its recorded plan value", async () => {
   // Given / When
   const result = await plan(landofileFixture);
   // Then
@@ -366,8 +369,8 @@ const planWithFileSystem = (landofile: LandofileShape) =>
     ),
   );
 
-const configLayer = (defaultProviderId: ProviderId | null) => {
-  const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProviderId, telemetry: { enabled: false } });
+const configLayer = (defaultProvider: ProviderId | null) => {
+  const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProvider, telemetry: { enabled: false } });
   const load = Effect.succeed(config);
   return Layer.succeed(
     ConfigService,
@@ -381,7 +384,7 @@ const configLayer = (defaultProviderId: ProviderId | null) => {
 
 const planWithConfig = (
   landofile: LandofileShape,
-  defaultProviderId: ProviderId | null,
+  defaultProvider: ProviderId | null,
   providerCapabilities = providerLandoCapabilities,
 ) =>
   Effect.runPromise(
@@ -390,7 +393,7 @@ const planWithConfig = (
     ).pipe(
       Effect.provide(AppPlannerLayer.layer.pipe(Layer.provide(pathsServiceLayer()))),
       Effect.provide(PluginRegistryLayer.layer),
-      Effect.provide(configLayer(defaultProviderId)),
+      Effect.provide(configLayer(defaultProvider)),
     ),
   );
 
@@ -664,7 +667,7 @@ describe("AppPlannerLayer.layer", () => {
               : setting === "scanner"
                 ? { scanner: { path: "/global-ready" } }
                 : setting === "sshAgent"
-                  ? { sshAgent: { sidecar: false } }
+                  ? { sshAgent: { mode: "host" } }
                   : setting === "globalSocket"
                     ? { sshAgent: { socket: "/private/global.sock" } }
                     : {}),
@@ -2023,7 +2026,7 @@ describe("AppPlannerLayer.layer", () => {
     });
   });
 
-  test("uses config defaultProviderId when no Landofile or env provider is set", async () => {
+  test("uses config defaultProvider when no Landofile or env provider is set", async () => {
     const previous = process.env.LANDO_PROVIDER;
     Reflect.deleteProperty(process.env, "LANDO_PROVIDER");
     try {

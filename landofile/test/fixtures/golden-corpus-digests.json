@@ -70,7 +70,7 @@
     },
     {
       "fixture": "docs/guides/backdrop-workflow/fixtures/backdrop-dev",
-      "digest": "f55dcfda3f10ba8e06a74523c62473ba0adcceada2cc7200c09f9c0a42a83cad"
+      "digest": "4b238900c37311f5e5a1a379f50d2a5eeb4b7f51e513fb365c247ce23134f2c2"
     },
     {
       "fixture": "docs/guides/build-steps/fixtures/artifact-inputs",
@@ -142,7 +142,7 @@
     },
     {
       "fixture": "docs/guides/bun-shell-scripts/fixtures/alias-conflict-disabled",
-      "digest": "f9d3464426058740ff91a7998d78b7395b5f67becf4a982e56093ebd99a23589"
+      "digest": "df4eb98567df29ca0776448a0f4fdd8b91ad424ef6bb17ecffe005a572156a52"
     },
     {
       "fixture": "docs/guides/bun-shell-scripts/fixtures/alias-conflict-remapped",
@@ -214,11 +214,11 @@
     },
     {
       "fixture": "docs/guides/certificates-mkcert/fixtures/certificate-leaf",
-      "digest": "55da5d0ed17a9c39354106209538e27e41f2a48c4a0a16d88fb9f11e4403df20"
+      "digest": "ac6cf70aedb22d58bc606e07418b180482fafe06cb5fff0124a4bd6887b07f5a"
     },
     {
       "fixture": "docs/guides/certificates-mkcert/fixtures/certificate-routes",
-      "digest": "3fd3605fe40808c2ae675efc55460ca952591a8398b920424b8049dfc3b9e355"
+      "digest": "3fcedbf638068c60a8b0bdd026b513d51acf86c88bbfc4bd1217dc2d32ec94b5"
     },
     {
       "fixture": "docs/guides/certificates-mkcert/fixtures/invalid-certificate-route",
@@ -381,7 +381,7 @@
     },
     {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-shadowed-tooling-disabled",
-      "digest": "90e76971d066b72bd6a4e20743a9d8fdeed166cd1f7222c9358d20bd59845177"
+      "digest": "4197b2cb21976b844a9badf343edb21b95e595d032f8f68022381eaecc1cef16"
     },
     {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-shadowed-tooling-fixed",
@@ -501,7 +501,7 @@
     },
     {
       "fixture": "docs/guides/config-lint/fixtures/route-missing-http",
-      "digest": "5da1037523b53cad1736a6ee2ca182175c4407240b2a72c7ebde85ed68796916"
+      "digest": "c8e44be35d45c67067e20cd6a0b446430cab387e4866886d2466d6e38b4d88f3"
     },
     {
       "fixture": "docs/guides/config-lint/fixtures/secret-named-finding",
@@ -655,15 +655,15 @@
     },
     {
       "fixture": "docs/guides/corporate-network-trust/fixtures/ca-keeps-public-roots",
-      "digest": "54223ac7c648915dfc833b3bff23ff97763a4c435c76bd7d694fa393b830ed37"
+      "digest": "be870e4ab9d45ca0b5590008610fe755ec30d40a70dc4f72a81a0183e039a7ab"
     },
     {
       "fixture": "docs/guides/corporate-network-trust/fixtures/ca-opt-out",
-      "digest": "0266cae5a955153eca2ace5c0b8c137c878d42c9e5973fb40324260fc5e4b70c"
+      "digest": "1263750ca43a79d7df88bd08b736134c51169dda75889c8fac5e6077111ce571"
     },
     {
       "fixture": "docs/guides/corporate-network-trust/fixtures/local-ca-joins-bundle",
-      "digest": "5abda856ba577d0797d9a84a46a91a9882b78f8b08667615bd89c4ba37165aa0"
+      "digest": "d39045b1164a01de1c96064b80dd7ed2a7e34fadc850a8435d69b51a9cf000bf"
     },
     {
       "fixture": "docs/guides/create-project/fixtures/add-to-project/shop",
@@ -907,7 +907,7 @@
     },
     {
       "fixture": "docs/guides/expressions/fixtures/expressions-public-url",
-      "digest": "186f218664c4b95705419e8ec0e300868ceee0b523e9329d0089e9ac0b9fd828"
+      "digest": "e028fd3aface0ae4aff39eeb5aaf0d1a136cde2a1c6821adb0870c93cff19599"
     },
     {
       "fixture": "docs/guides/expressions/fixtures/expressions-refused-causes",
@@ -1005,7 +1005,7 @@
     },
     {
       "fixture": "docs/guides/fastapi-workflow/fixtures/venv-and-env",
-      "digest": "ebf760ab81b3c2482004c63e6ba749ba9d8c5e0c3337a5ec7092eef616d96bd7"
+      "digest": "bf3ccc3927e711baa5a85bcc54ad53d26672635edd8ee985ec5a2aeb4a29e925"
     },
     {
       "fixture": "docs/guides/file-ownership/fixtures/process-user-sources",
@@ -1204,7 +1204,7 @@
     },
     {
       "fixture": "docs/guides/jekyll-workflow/fixtures/serve-built-site",
-      "digest": "c66d221019705de4a457610aaf90fe0fbff3dbaa0e9b2b20484b89d7b332594a"
+      "digest": "d8bebd31d0f5c4ea0dfec68111925f6054c1c9a417ea2c83ae3344a81191be9a"
     },
     {
       "fixture": "docs/guides/keycloak/fixtures/keycloak-demo",
@@ -1220,7 +1220,7 @@
     },
     {
       "fixture": "docs/guides/laravel-vite/fixtures/laravel-vite",
-      "digest": "e5f50cf50de7491e6e7f93179808dcaa8449701ef566d9ea8b83f76e425c2350"
+      "digest": "9770f5221f9665e3f818d86af02a0914c8e1c20ceadd7f69fa3244029962856c"
     },
     {
       "fixture": "docs/guides/list-and-info/fixtures/scratch-info-web",
@@ -1515,7 +1515,7 @@
     },
     {
       "fixture": "docs/guides/node-theme-assets/fixtures/php-theme-drupal",
-      "digest": "77966182d84ade76ac26227b3ad6a013af72d6555d1bb0ab6041a892c45b4c5c"
+      "digest": "99daab08bad1fdaebff706d816ea2c1f1d60f734320a4c3cc239bfd6e981834d"
     },
     {
       "fixture": "docs/guides/node-theme-assets/fixtures/php-theme-infer",
@@ -1731,7 +1731,7 @@
     },
     {
       "fixture": "docs/guides/php-ffmpeg-worker/fixtures/ffmpeg-demo",
-      "digest": "fc1539b5c541394d40ab992a92ce6dd3d4ad29693af4c2142aac12eb16c2236e"
+      "digest": "97f3823b8d11ebeba6fe3bf4328e4f40bbb7a0c53cec729a25484b64b3adf063"
     },
     {
       "fixture": "docs/guides/php-security-updates/fixtures/php-patch-demo",
@@ -1782,7 +1782,7 @@
     },
     {
       "fixture": "docs/guides/php/fixtures/native-tls-off",
-      "digest": "c19a4052e391c72eaf704d9e2d7c37ceb32d78cd85ca09f896ed83d0a0c38411"
+      "digest": "8c3b9c76f6a84fea769612d91dd7f0a86ae33e861d838675ff1fea6a9a99aa04"
     },
     {
       "fixture": "docs/guides/php/fixtures/php-demo",
@@ -1881,7 +1881,7 @@
     },
     {
       "fixture": "docs/guides/rails-solid-queue/fixtures/rails-jobs",
-      "digest": "11e24736b1249de0ae6844e7e7f7a5da02d14533c9309ff22ba83f5a306ac32f"
+      "digest": "90d309d3af53ad80394b8bfe2caf08b4820259258771ed2ebe2af4a545e0890e"
     },
     {
       "fixture": "docs/guides/rails-testing/fixtures/rails-database-shadow",
@@ -1945,7 +1945,7 @@
     },
     {
       "fixture": "docs/guides/router-and-scanner/fixtures/router-and-scanner-disabled",
-      "digest": "113bfac9b72be418f53f291c546aab36d363ac1a238846859ac8dfb37640c707"
+      "digest": "c4b8e27900412714ba2e68f9b3d5749d0cdb797c34e1b5940651a34233a536de"
     },
     {
       "fixture": "docs/guides/router-and-scanner/fixtures/router-and-scanner-invalid",
@@ -2192,7 +2192,7 @@
     },
     {
       "fixture": "docs/guides/ssh-host-agent/fixtures/host-agent-1password",
-      "digest": "790c0297c418cbcfd8adf5ea9b29d84726fe0b53df87e401a2943b2c4943bcef"
+      "digest": "37c733fb5bea0c84b5658b76c3571fe02f083d1993212a0add1b83f0cbae5908"
     },
     {
       "fixture": "docs/guides/ssh-server/fixtures/ssh-demo",
@@ -2200,7 +2200,7 @@
     },
     {
       "fixture": "docs/guides/ssh-sidecar/fixtures/sidecar-default",
-      "digest": "7f06f7c6e390de4dcbbbfd774778ee6d8a4b33aec69b7a857ffa01d929fe9089"
+      "digest": "6517941e744e1b1c6240374cd4024195dfb915f948588ff408bc1034e9f02f29"
     },
     {
       "fixture": "docs/guides/ssh/fixtures/login-path",
@@ -2236,7 +2236,7 @@
     },
     {
       "fixture": "docs/guides/symfony-messenger/fixtures/symfony-messenger",
-      "digest": "9ed855e609a893cf089ccf4697fa2651151ef6a5a82c5b25be08ede0db0f7536"
+      "digest": "c29ba8eed6979ee17d92b87d22f4d85d761ebc36f6dc5f4c0ebd4df10662bbcc"
     },
     {
       "fixture": "docs/guides/task-events/fixtures/bracket-starts-target",
@@ -2431,11 +2431,11 @@
     },
     {
       "fixture": "docs/guides/wordpress-multisite/fixtures/wp-network",
-      "digest": "0777403e9b52a4daafdb2db0c946712fe0506ca431b356ac0cb18e7103f1fc55"
+      "digest": "f6143619a0e57df38e752c143e813a6fc0997ff3ac7994b71aa5f786a2a98c22"
     },
     {
       "fixture": "docs/guides/wordpress-vite/fixtures/wordpress-vite",
-      "digest": "a76f5306aad69b69152ef977d1656882315605a83b5dc2dda92cb01cf7fa35cb"
+      "digest": "4f9b1d1c081b8e03e92a24f7d9068466840d72008b0896f957cea7ddae59ad4d"
     },
     {
       "fixture": "docs/guides/xdebug-phpstorm/fixtures/xdebug-authored-task",

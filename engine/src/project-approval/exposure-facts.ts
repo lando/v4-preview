@@ -228,12 +228,7 @@ export const collectConfigurationExposures = (input: ExposureInput, file: string
     const { kind, status, path, source } = item;
     if (input.agent !== undefined && (kind !== "agent-forwarding" || path[0] !== `${input.agent}Agent`))
       return [];
-    if (
-      kind !== "container-security" &&
-      kind !== "router-bind" &&
-      kind !== "agent-forwarding" &&
-      kind !== "readiness-command"
-    )
+    if (kind !== "container-security" && kind !== "agent-forwarding" && kind !== "readiness-command")
       return [];
     if (
       kind === "readiness-command" &&
@@ -244,7 +239,7 @@ export const collectConfigurationExposures = (input: ExposureInput, file: string
       return [];
     // Bind selection is verified separately on the actual mount list. Disabled or
     // unselected grants do not become active merely because they have a declaration.
-    if (status === "declared" && kind !== "router-bind") return [];
+    if (status === "declared") return [];
     if (status === "unresolved" && input.plan === undefined) return [];
     return [
       {

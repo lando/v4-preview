@@ -5,10 +5,14 @@ import {
   inertLandofilePath,
   isLandofileOverride,
   isPlainRecord,
+  landofilePolicyPath,
 } from "@lando/sdk/landofile";
 import {
   COMPOSE_DEPRECATED_TOP_LEVEL_KEYS,
   COMPOSE_TOP_LEVEL_KEYS,
+  GlobalConfig,
+  InstallationRouterConfig,
+  LandofileShape,
   type SchemaIssueLeaf,
   ServiceConfig,
   type ValidationIssue,
@@ -115,6 +119,57 @@ const APP_STEP_SOURCES_SUGGESTION =
 const isServiceArtifactKey = (path: ValidationIssuePath): boolean =>
   path.length === 3 && path[0] === "services" && path[2] === "artifact";
 
+/** Only config.yml may widen what the host forwards. */
+const isAgentEnvAllow = (path: ValidationIssuePath): boolean => {
+  const [section, key, ...rest] = landofilePolicyPath(path);
+  return section === "agentEnv" && key === "allow" && rest.length === 0;
+};
+
+const AGENT_ENV_ALLOW_SUGGESTION =
+  "Remove allow. A Landofile can only hold variables back with deny. To forward more, set agentEnv.allow in config.yml.";
+
+/** The setting an unknown key names, when only config.yml holds it. Callers pass keys a Landofile refuses. */
+const machineSetting = (path: ValidationIssuePath): string | undefined => {
+  const [section, key, ...rest] = landofilePolicyPath(path);
+  if (typeof section !== "string" || rest.length > 0) return undefined;
+  if (key === undefined)
+    return Object.hasOwn(GlobalConfig.fields, section) &&
+      !Object.hasOwn(LandofileShape.schema.fields, section)
+      ? section
+      : undefined;
+  return section === "router" && Object.hasOwn(InstallationRouterConfig.fields, key)
+    ? `router.${key}`
+    : undefined;
+};
+
+const machineSettingSuggestion = (path: ValidationIssuePath, parsed: unknown): string | undefined => {
+  const setting = machineSetting(path);
+  if (setting === undefined) return undefined;
+  const target = isPlainRecord(valueAtPath(parsed, path)) ? `${setting}.<setting>` : setting;
+  return [
+    `Remove ${setting}. It is a setting for this machine, shared by every app. To change it, run \`lando config set ${target} <value>\`.`,
+    ...(Object.hasOwn(ServiceConfig.fields, setting)
+      ? [`To set it for one service, use services.<name>.${setting}.`]
+      : []),
+  ].join(" ");
+};
+
+/** What to write when one of a service's `tls` settings has the wrong form. */
+const SERVICE_TLS_FORMS: ReadonlyMap<string, string> = new Map([
+  [
+    "tls",
+    "Write tls as a block. Set tls.cert to true or false for this service's own certificate, and list CAs it trusts under tls.ca.certs.",
+  ],
+  ["tls.cert", "Set cert to true, false, or a block with file and key."],
+  ["tls.ca", "Write ca as a block, with the CA certificates this service trusts listed under certs."],
+  ["tls.ca.certs", "Write certs as a list with one entry for each CA certificate."],
+]);
+
+const serviceTlsSuggestion = (path: ValidationIssuePath): string | undefined => {
+  const [section, _name, ...setting] = landofilePolicyPath(path);
+  return section === "services" ? SERVICE_TLS_FORMS.get(setting.join(".")) : undefined;
+};
+
 const SERVICE_ARTIFACT_SUGGESTION =
   'Use image: for an existing image, build.context/build.dockerfile or build.dockerfile_inline to build from a Dockerfile, or build.artifact to add build steps. "artifact" is not a service-level key.';
 
@@ -220,6 +275,8 @@ const suggestionForLeaf = (
     case "Unexpected":
       return (
         (isAppStepSources(path) ? APP_STEP_SOURCES_SUGGESTION : undefined) ??
+        (isAgentEnvAllow(path) ? AGENT_ENV_ALLOW_SUGGESTION : undefined) ??
+        machineSettingSuggestion(path, parsed) ??
         (isServiceArtifactKey(path) ? SERVICE_ARTIFACT_SUGGESTION : undefined) ??
         serviceKeyHomeSuggestion(path, parsed) ??
         composeSuggestedFix(issue) ??
@@ -236,6 +293,7 @@ const suggestionForLeaf = (
         (issue.reason === "image.invalid-reference"
           ? 'Use a lowercase repository name with an optional :tag or @digest, such as "nginx:1.27" or "ghcr.io/org/app:latest".'
           : undefined) ??
+        serviceTlsSuggestion(path) ??
         (formatted === "sshAgent.socket"
           ? "Set sshAgent.socket to a string containing the host SSH-agent socket path, or omit it for automatic discovery."
           : undefined) ??
@@ -251,9 +309,7 @@ export const forbiddenVariantKey = (key: (typeof VARIANT_EXCLUDED_FIELDS)[number
   switch (key) {
     case "variants":
       return { message, suggestion: "Add a separate entry to the top-level variants list." };
-    case "include":
     case "includes":
-    case "toolingIncludes":
       return {
         message,
         suggestion: "Declare the include at the top level and put when on the include entry.",

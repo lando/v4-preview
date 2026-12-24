@@ -5,11 +5,11 @@ import {
   sshAgentPlanExtension,
 } from "../../../src/subsystems/ssh/intent.ts";
 
-test("landofile sidecar false overrides global sidecar true", () => {
+test("landofile host mode overrides global managed mode", () => {
   // Given / When
   const intent = resolveSshAgentIntent({
-    landofile: { sshAgent: { sidecar: false } },
-    globalConfig: { sshAgent: { sidecar: true } },
+    landofile: { sshAgent: { mode: "host" } },
+    globalConfig: { sshAgent: { mode: "managed" } },
   });
   // Then
   expect(intent).toEqual({ mode: "host" });
@@ -18,7 +18,7 @@ test("landofile sidecar false overrides global sidecar true", () => {
 test("global socket applies when the landofile omits it", () => {
   // Given / When
   const intent = resolveSshAgentIntent({
-    landofile: { sshAgent: { sidecar: false } },
+    landofile: { sshAgent: { mode: "host" } },
     globalConfig: { sshAgent: { socket: "/global/agent.sock" } },
   });
   // Then
@@ -29,15 +29,15 @@ test("landofile socket overrides global socket independently of mode", () => {
   // Given / When
   const intent = resolveSshAgentIntent({
     landofile: { sshAgent: { socket: "/app/agent.sock" } },
-    globalConfig: { sshAgent: { sidecar: false, socket: "/global/agent.sock" } },
+    globalConfig: { sshAgent: { mode: "host", socket: "/global/agent.sock" } },
   });
   // Then
   expect(intent).toEqual({ mode: "host", socket: "/app/agent.sock" });
 });
 
-test("defaults to sidecar", () => {
+test("defaults to managed", () => {
   // Given / When / Then
-  expect(resolveSshAgentIntent({ landofile: {} })).toEqual({ mode: "sidecar" });
+  expect(resolveSshAgentIntent({ landofile: {} })).toEqual({ mode: "managed" });
 });
 
 test("plan extension carries only the resolved mode", () => {
@@ -45,7 +45,19 @@ test("plan extension carries only the resolved mode", () => {
   const extension = sshAgentExtensionForIntent({ mode: "host", socket: "/private/agent.sock" });
   // Then
   expect(extension).toEqual({ mode: "host" });
-  expect(sshAgentPlanExtension({ extensions: { "@lando/core/ssh-agent": extension } })).toEqual(extension);
+  expect(sshAgentPlanExtension({ extensions: { "@lando/core/ssh-agent": extension } })).toEqual({
+    mode: "host",
+  });
+});
+
+test("managed mode keeps its recorded plan value and reads back as managed", () => {
+  // Given / When
+  const extension = sshAgentExtensionForIntent({ mode: "managed" });
+  // Then
+  expect(extension).toEqual({ mode: "sidecar" });
+  expect(sshAgentPlanExtension({ extensions: { "@lando/core/ssh-agent": extension } })).toEqual({
+    mode: "managed",
+  });
 });
 
 test("missing or malformed plan extensions are ignored", () => {

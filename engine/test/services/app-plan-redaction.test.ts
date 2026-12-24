@@ -108,7 +108,7 @@ test("authored collection separates env maps, sensitive leaves and non-secret me
         labels: { buildKey: "label-private" },
         extensions: { compose: { labels: { stripeSecretKey: "compose-private" } } },
         creds: { password: "credential-private", rootPassword: "root-private" },
-        certs: { key: "./certs/server.key" },
+        tls: { cert: { key: "./certs/server.key" } },
         storage: [{ key: "source-code" }],
         cacheKey: "cache-id",
         buildKey: "build-id",
