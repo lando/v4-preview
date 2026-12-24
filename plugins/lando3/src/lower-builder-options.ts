@@ -218,6 +218,9 @@ export const lowerBuilderOptions = (
     fields,
     overrides,
     applies("volumes") ? lowerVolumes(service, ctx, list(overrides.patch.volumes)) : emptyPatch,
-    { patch: applies("ports") ? { ports: [...new Set(ports)] } : {}, diagnostics: [] },
+    {
+      patch: applies("ports") && service.ports !== null ? { ports: [...new Set(ports)] } : {},
+      diagnostics: [],
+    },
   );
 };

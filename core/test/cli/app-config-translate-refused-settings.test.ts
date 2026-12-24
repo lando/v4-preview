@@ -126,3 +126,15 @@ test.each([
   expect(violations).toEqual([]);
   expect(converted).toHaveProperty("services.edge.depends_on", ["web"]);
 });
+
+test.each([
+  "{type: 'php:8.3', entrypoint: null, image: null, ports: null, volumes: null, healthcheck: null}",
+  "{type: 'php:8.3', overrides: {entrypoint: null, command: null, ports: null}}",
+  "{type: lando, api: 3, entrypoint: null, services: {image: 'nginx:1', command: nginx}}",
+  "{type: compose, services: {image: 'nginx:1', command: nginx, entrypoint: null, ports: null}}",
+])("a setting left empty stays unset, as in Compose: %s", async (service) => {
+  const { converted, violations } = await convert(`services: {web: ${service}}\n`);
+  expect(violations).toEqual([]);
+  for (const key of ["entrypoint", "ports", "volumes", "readiness"])
+    expect(converted).not.toHaveProperty(`services.web.${key}`);
+});

@@ -193,3 +193,16 @@ services:
     expect(own[0]?.message).not.toMatch(ignoredByLando3);
   });
 });
+
+describe("a Compose field written without a value", () => {
+  test.each([
+    "type: compose, entrypoint: null, services: {image: 'nginx:1', command: nginx}",
+    "type: compose, services: {image: 'nginx:1', command: nginx, entrypoint: null}",
+    "type: 'php:8.3', overrides: {entrypoint: null}",
+    "type: 'php:8.3', entrypoint: null",
+  ])("leaves the image's own: %s", async (service) => {
+    const { web } = await translate(`services: {web: {${service}}}`);
+    expect(web).toBeDefined();
+    expect(web).not.toHaveProperty("entrypoint");
+  });
+});

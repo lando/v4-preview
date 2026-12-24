@@ -76,6 +76,11 @@ export const lowerComposeFields = (
     const relative = [...options.basePath, key];
     const input = key === "extra_hosts" ? withoutHostAlias(authored, ctx, relative, diagnostics) : authored;
     if (input === undefined) continue;
+    // Compose reads an empty setting as one the file never set.
+    if (input === null) {
+      cursor.acceptNoOp(relative);
+      continue;
+    }
     const disposition = dispositionOf(key);
     switch (disposition) {
       case "rejected":
