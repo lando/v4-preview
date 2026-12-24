@@ -8,7 +8,7 @@
 import { typeId } from "./catalog.ts";
 import { LANDO3_DEFAULT_PORT } from "./lower-listen-port.ts";
 import { type V4Wire, asList, definesService, isRecipeExpression, mapping } from "./lowering-contract.ts";
-import type { Report } from "./lowering-report.ts";
+import { type Report, list } from "./lowering-report.ts";
 import type { RecipePrefixFacts } from "./recipe-prefix-facts.ts";
 
 /** The tasks and events that run in a service. */
@@ -78,7 +78,7 @@ export const reviewEarlierFiles = ({
     [...established.services, ...services].flatMap(([service, { type }]) =>
       typeId(type) === "phpmyadmin" ? [`services.${service}`] : [],
     );
-  const list = (names: readonly string[]) => [...new Set(names)].join(", ");
+  const unique = (names: readonly string[]) => list([...new Set(names)]);
   for (const [legacy, service] of Object.entries(authored)) {
     const name = newName(legacy);
     const below = established.services.get(name);
@@ -96,7 +96,7 @@ export const reviewEarlierFiles = ({
       report(
         "needs-review",
         ["services", legacy],
-        `In Lando 3 this undid what earlier files set for ${name} and left the recipe's. Here ${list(kept)} stay as an earlier file has them.`,
+        `In Lando 3 this undid what earlier files set for ${name} and left the recipe's. Here ${list(kept)} ${kept.length === 1 ? "stays as an earlier file has it" : "stay as an earlier file has them"}.`,
         `Remove from that file what the app doesn't need.${
           frontend !== undefined
             ? ` Without services.${frontend}, addresses go under proxy.${name}.`
@@ -130,7 +130,7 @@ export const reviewEarlierFiles = ({
       report(
         "needs-review",
         ["services", legacy, "via"],
-        `${list(ranInFrontend)} in an earlier file still use the web server that file had for ${name}, services.${frontendsOf(name).join(", services.")}. In Lando 3 this setting replaced it.`,
+        `${unique(ranInFrontend)} in an earlier file still use the web server that file had for ${name}, services.${frontendsOf(name).join(", services.")}. In Lando 3 this setting replaced it.`,
         "Check them, or remove them if nothing needs them.",
       );
     const hook = mapping(service).build !== undefined ? ["services", legacy, "build"] : ["config", "build"];
@@ -168,7 +168,7 @@ export const reviewEarlierFiles = ({
       report(
         "needs-review",
         isWritten(["config", "via"]) ? ["config", "via"] : ["services", backend],
-        `An earlier file set ${kept.map((key) => `services.${backend}.${key}`).join(" and ")} for Apache, and services.${name} doesn't have them.`,
+        `An earlier file set ${kept.map((key) => `services.${backend}.${key}`).join(" and ")}, and services.${name} doesn't have ${kept.length === 1 ? "it" : "them"}.`,
         `Move to services.${name}.mounts what nginx needs, and remove the rest.`,
       );
   }
@@ -181,7 +181,9 @@ export const reviewEarlierFiles = ({
       "needs-review",
       ["recipe"],
       "In Lando 3 this recipe gave services.database its type, login, and port, unless an earlier file set type: compose there. An earlier file already in Lando 4 form doesn't show whether it did, so the service stays type: compose.",
-      `If it didn't, set the type in services.database and recipe.options.database, and dbClient in services.${newName("appserver")}.`,
+      `If it didn't, set the type in services.database and recipe.options.database, and dbClient in services.${newName("appserver")}.${
+        adminsOf().length === 0 ? "" : ` Check the login in ${unique(adminsOf())} too.`
+      }`,
     );
   const name = newName("appserver");
   const below = established.services.get(name);
@@ -191,7 +193,14 @@ export const reviewEarlierFiles = ({
       "needs-review",
       ["config", "via"],
       `An earlier file is already in Lando 4 form, so this changes only what the recipe makes. If that file set via under services.${name}, it won over this in Lando 3. Routes it added for another web server don't move.`,
-      `Check ${list([`services.${name}`, ...[...frontends, ...frontendsOf(name)].flatMap((frontend) => [`services.${frontend}`, `proxy.${frontend}`, ...usersOf(established, frontend)]), `proxy.${name}`])}.`,
+      `Check ${unique([`services.${name}`, ...[...frontends, ...frontendsOf(name)].flatMap((frontend) => [`services.${frontend}`, `proxy.${frontend}`, ...usersOf(established, frontend)]), `proxy.${name}`])}.`,
+    );
+  if (config.command !== undefined && established.recipeId === "mean" && typeId(below.type) !== "node")
+    report(
+      "needs-review",
+      ["config", "command"],
+      `Lando 3 ran npm install before a MEAN app's command when config set no build. An earlier file runs ${name} as ${typeId(below.type)}, so nothing does here.`,
+      `If the command needs it, add npm install under services.${name}.build.prepare.`,
     );
   const [install] = asList(mapping(below.build).prepare);
   if (config.build !== undefined && mapping(install).run === "npm install")
@@ -200,6 +209,16 @@ export const reviewEarlierFiles = ({
       ["config", "build"],
       `In Lando 3 this replaced npm install, which the recipe ran when no file set build. An earlier file already has it under services.${name}.build.`,
       "Remove it from that file if the app installs its packages here.",
+    );
+  else if (
+    config.build !== undefined &&
+    asList(mapping(below.build).prepare).some((step) => !asList(config.build).includes(mapping(step).run))
+  )
+    report(
+      "needs-review",
+      ["config", "build"],
+      `Lando 3 ran these before the build steps of ${name}. An earlier file has steps under services.${name}.build.prepare, and they run first here.`,
+      "Change their order if these have to run before those.",
     );
   if (
     mapping(authored.appserver).composer_version !== undefined &&
@@ -223,6 +242,13 @@ export const reviewEarlierFiles = ({
       `An earlier file turns Composer off for ${name}, so Lando 3 installed none of these packages. Here services.${name}.composer turns it on again.`,
       `Remove services.${name}.composer from the converted file if Composer should stay off.`,
     );
+  if (typeof mapping(authored.appserver).composer_version === "string" && below.composer === false)
+    report(
+      "needs-review",
+      ["services", "appserver", "composer_version"],
+      `This turns Composer on again for ${name}. The packages an earlier file listed while it was off are not in the converted file.`,
+      `If there were any, list them under services.${name}.composer.packages.`,
+    );
   if (config.composer_version === false && mapping(below.composer).packages !== undefined)
     report(
       "needs-review",
@@ -236,7 +262,7 @@ export const reviewEarlierFiles = ({
       "needs-review",
       ["config", "database"],
       "If an earlier file set services.database.type, that won over this in Lando 3. An earlier file already in Lando 4 form doesn't show whether it did.",
-      `Then remove this setting and what the converted file sets for ${list([
+      `Then remove this setting and what the converted file sets for ${unique([
         "services.database",
         "recipe.options.database",
         ...adminsOf(),
@@ -254,6 +280,6 @@ export const reviewEarlierFiles = ({
       below.composer === false
         ? `An earlier file turns Composer off for ${name}. If it does so under services.${name}, that won over this in Lando 3.`
         : `If an earlier file set composer_version under services.${name}, that won over this in Lando 3. An earlier file already in Lando 4 form doesn't show whether it did.`,
-      `Then remove this setting, services.${name}.composer, and the Composer tasks under tooling, such as create-project, from the converted file.`,
+      `Then remove this setting, services.${name}.composer, and the recipe's Composer tasks, such as tooling.create-project, from the converted file.`,
     );
 };

@@ -1360,3 +1360,15 @@ test("a recipe brings no Composer task to an app that turned Composer off", asyn
   ))
     expect(mapping(mapping(document.tooling)["create-project"]).disabled ?? true).toBe(true);
 });
+
+test("via: cli that becomes nginx names the settings nginx doesn't have", async () => {
+  const { notes } = await oneByOne(
+    'name: app\nrecipe: lamp\nservices: {web: {type: "php:8.3", via: cli, command: serve, port: 8080}}\n',
+    "services: {web: {via: nginx}}\n",
+  );
+  expect(notes).toContainEqual(
+    expect.stringContaining(
+      "An earlier file set services.web.command and services.web.port, and services.web-nginx doesn't have them.",
+    ),
+  );
+});
