@@ -272,7 +272,7 @@ describe("docker image builds", () => {
       const { provider, images } = await live();
       const ref = `lando-build-test-${run}-file-volume`;
       const artifact = await authoredBase(
-        'FROM alpine:3.20\nRUN echo hi > /app.sock\nVOLUME ["/app.sock", "/data"]\n',
+        'FROM alpine:3.20\nRUN echo hi > /app.sock && ln -s /app.sock /link.sock\nVOLUME ["/app.sock", "/link.sock", "/data"]\n',
       );
       const plan = planFor(
         `build-file-volume-${run}`,

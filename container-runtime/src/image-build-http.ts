@@ -53,6 +53,8 @@ type BuildRequestInput = {
   readonly onOutput?: (text: string) => Effect.Effect<void, ProviderInternalError>;
   /** The `COPY` and `RUN` instructions of a Dockerfile Lando wrote, reported in place of BuildKit's text. */
   readonly ownInstructions?: ReadonlyArray<string>;
+  /** Receives BuildKit's text of an instruction that failed, before the build itself fails. */
+  readonly onInstructionFailed?: (text: string) => void;
 };
 
 type BuildFrameState = {
@@ -293,7 +295,7 @@ export const requestContainerBuild = (
       id: undefined,
       digest: undefined,
       sinkFailed: false,
-      trace: makeBuildKitTraceReader(input.ownInstructions),
+      trace: makeBuildKitTraceReader(input.ownInstructions, input.onInstructionFailed),
     };
     const flushTrace = Effect.suspend(() =>
       Effect.forEach(state.trace.end(), (text) => emitBuildOutput(text, input, state), { discard: true }),
@@ -320,15 +322,20 @@ export const requestContainerBuild = (
         yield* flushTrace;
       });
 
+      let readFailed = false;
       yield* input.stream({ method: "POST", path: input.path, headers, upload: input.stdin }).pipe(
         mapStreamFailures((cause) => mapBuildTransportError(input.options, redactor, cause)),
         Stream.runForEach(consume),
-        // Output read before the connection broke still arrives; the read failure stays the failure.
-        Effect.tapError(() => (state.sinkFailed ? Effect.void : Effect.ignore(finish))),
+        // Output read before the connection broke still arrives, unless its receiver already failed.
+        Effect.tapError(() => {
+          if (state.sinkFailed) return Effect.void;
+          readFailed = true;
+          return finish;
+        }),
         Effect.flatMap((): Effect.Effect<void, ProviderInternalError> => finish),
         mapFailures(
           (cause): BuildRequestError =>
-            state.sinkFailed || state.error === undefined
+            state.error === undefined || (state.sinkFailed && !readFailed)
               ? cause
               : artifactBuildFailure(input, redactor, state.error),
         ),

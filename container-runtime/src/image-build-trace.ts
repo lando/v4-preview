@@ -65,7 +65,7 @@ export interface BuildKitTraceReader {
 /**
  * Reads the output text of one BuildKit (`version=2`) build. Progress arrives as
  * `moby.buildkit.trace` frames whose `aux` is a base64 `StatusResponse`: `vertexes` = 1
- * (`digest` = 1, `name` = 3, `started` = 5, `completed` = 6) and `logs` = 3 (`vertex` = 1,
+ * (`digest` = 1, `name` = 3, `started` = 5, `completed` = 6, `error` = 7) and `logs` = 3 (`vertex` = 1,
  * `stream` = 3, `msg` = 4).
  *
  * Each instruction is reported once, when it starts. `ownInstructions` are the `COPY` and `RUN`
@@ -73,11 +73,16 @@ export interface BuildKitTraceReader {
  * environment, and nothing else in that build is reported. Their positions count from the end because
  * the instructions Lando or a base's `ONBUILD` adds come first.
  *
+ * `onInstructionFailed` receives BuildKit's own text of each instruction that failed.
+ *
  * BuildKit cuts log messages at arbitrary bytes and runs stages side by side, so each step's output is
  * held until its line is complete. Otherwise two steps could share a line, and a secret split across
  * messages could be separated by another step's text and escape masking.
  */
-export const makeBuildKitTraceReader = (ownInstructions?: ReadonlyArray<string>): BuildKitTraceReader => {
+export const makeBuildKitTraceReader = (
+  ownInstructions?: ReadonlyArray<string>,
+  onInstructionFailed?: (text: string) => void,
+): BuildKitTraceReader => {
   const utf8 = new TextDecoder();
   const announced = new Set<string>();
   const open = new Map<string, { readonly vertex: string; readonly decoder: TextDecoder; line: string }>();
@@ -119,7 +124,12 @@ export const makeBuildKitTraceReader = (ownInstructions?: ReadonlyArray<string>)
         name: utf8.decode(bytesOf(vertex, 3)),
         started: bytesOf(vertex, 5) !== undefined,
         completed: bytesOf(vertex, 6) !== undefined,
+        failed: bytesOf(vertex, 7) !== undefined,
       }));
+      for (const { name, failed } of vertexes) {
+        const text = failed ? INSTRUCTION.exec(name)?.groups?.text : undefined;
+        if (text !== undefined) onInstructionFailed?.(text);
+      }
       // One frame can start a step, carry its last output, and finish it.
       return [
         ...vertexes.flatMap(({ digest, name, started }) => (started ? announce(digest, name) : [])),

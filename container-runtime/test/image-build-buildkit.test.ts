@@ -50,8 +50,8 @@ const collect = async (input: AsyncIterable<Uint8Array> | undefined): Promise<st
   return new TextDecoder().decode(Buffer.concat(chunks));
 };
 
-// BuildKit `StatusResponse` protobuf: vertexes = 1 (digest 1, name 3, started 5, completed 6), logs = 3 (vertex 1,
-// stream 3, msg 4).
+// BuildKit `StatusResponse` protobuf: vertexes = 1 (digest 1, name 3, started 5, completed 6,
+// error 7), logs = 3 (vertex 1, stream 3, msg 4).
 const field = (number: number, value: string | Uint8Array): Uint8Array => {
   const bytes = typeof value === "string" ? new TextEncoder().encode(value) : value;
   const length = bytes.length < 128 ? [bytes.length] : [(bytes.length & 0x7f) | 0x80, bytes.length >> 7];
@@ -62,7 +62,11 @@ const trace = (...messages: ReadonlyArray<Uint8Array>): string =>
 const vertex = (
   digest: string,
   name: string,
-  { started = true, completed = false }: { readonly started?: boolean; readonly completed?: boolean } = {},
+  {
+    started = true,
+    completed = false,
+    error,
+  }: { readonly started?: boolean; readonly completed?: boolean; readonly error?: string } = {},
 ): Uint8Array =>
   field(
     1,
@@ -71,10 +75,13 @@ const vertex = (
       field(3, name),
       ...(started ? [field(5, "\u0008\u0001")] : []),
       ...(completed ? [field(6, "\u0008\u0001")] : []),
+      ...(error === undefined ? [] : [field(7, error)]),
     ]),
   );
 const log = (digest: string, stream: number, message: string | Uint8Array): Uint8Array =>
   field(3, Buffer.concat([field(1, digest), Uint8Array.of(3 << 3, stream), field(4, message)]));
+
+const notDirectory = (path: string) => `mkdir ${path}: not a directory`;
 
 type FakeOptions = {
   readonly volumes?: Readonly<Record<string, unknown>> | null;
@@ -130,16 +137,26 @@ const fakeEngine = (fake: FakeOptions = {}) => {
       const frontend = JSON.parse(url.searchParams.get("buildargs") ?? "{}").BUILDKIT_SYNTAX;
       const refused = Object.entries(fake.files ?? {}).find(([path]) => body.includes(`"${path}/"]`));
       const error =
-        fake.singleContextRead === true && body.includes("# syntax") && frontend === undefined
+        fake.singleContextRead === true && body.includes("docker/dockerfile") && frontend === undefined
           ? 'failed to load cache key: Get "http://build-context-abc123": context not found'
           : from === "scratch" || (names.has(from) && platform === imagePlatform)
             ? refused !== undefined
-              ? `mkdir ${refused[1]}: not a directory`
+              ? notDirectory(refused[1])
               : body.includes("RUN ")
                 ? fake.buildKitError
                 : undefined
             : `${from}: pull access denied, repository does not exist`;
-      const progress = (fake.progress ?? []).map((line) => `${line}\n`).join("");
+      const refusal =
+        refused === undefined
+          ? []
+          : [
+              trace(
+                vertex("sha256:refused", `[2/4] COPY [.lando-volume/,${refused[0]}/]`, {
+                  error: notDirectory(refused[1]),
+                }),
+              ),
+            ];
+      const progress = [...(fake.progress ?? []), ...refusal].map((line) => `${line}\n`).join("");
       if (error !== undefined) return { status: 200, body: `${progress}${JSON.stringify({ error })}\n` };
       const id = from === "scratch" ? "sha256:authored-image" : "sha256:derived-image";
       images.add(id);
@@ -223,7 +240,7 @@ test.each([
   // Docker 26 and older name the path inside their own layer directory.
   ["a file", { "/run/app.sock": "/var/lib/docker/overlay2/abc/merged/run/app.sock" }, ["/data"]],
   ["two files", { "/data": "/data", "/run/app.sock": "/run/app.sock" }, []],
-  ["a link to a file", { "/run/app.sock": "/srv/real.sock" }, []],
+  ["a link to a file", { "/run/app.sock": "/srv/real.sock" }, ["/data"]],
 ])("a Docker derived build works when a VOLUME path is %s", async (_, files, created) => {
   const { build, builds, names } = run("docker", service(), {
     volumes: { "/data": {}, "/run/app.sock": {} },
@@ -240,14 +257,22 @@ test.each([
   expect([...names.keys()]).toEqual([baseName, artifactName]);
 });
 
-test("a build that fails for another reason is not tried again", async () => {
-  const { build, builds } = run("docker", service(), {
-    buildKitError: 'process "/bin/sh -c mkdir /a/b: not a directory" did not complete successfully',
+test("a step that copies onto a file fails without running the steps before it again", async () => {
+  // The step's own COPY names the volume path, and its message has the same form.
+  const { build, builds, outputs } = run("docker", service(), {
+    progress: [
+      trace(vertex("sha256:volume", "[2/4] COPY [.lando-volume/,/data/]", { completed: true })),
+      trace(vertex("sha256:step", "[3/4] RUN mkdir -p /data/sub")),
+      trace(vertex("sha256:tool", "[4/4] COPY [tool,/data/]", { error: notDirectory("/data") })),
+    ],
+    buildKitError: notDirectory("/data"),
   });
 
-  await Effect.runPromise(Effect.flip(build));
+  const failure = await Effect.runPromise(Effect.flip(build));
 
+  expect(failure.message).toContain(notDirectory("/data"));
   expect(builds).toHaveLength(1);
+  expect(outputs).toHaveLength(1);
 });
 
 test("a libpod derived build over the same base sends no BuildKit fields", async () => {
@@ -317,29 +342,33 @@ test("a failed step on an authored Dockerfile leaves nothing", async () => {
 
 const plain = { extensions: {} };
 
-test.each(["# syntax=docker/dockerfile:1", "# syntax = docker.io/docker/dockerfile:1-labs"])(
-  "an engine that cannot serve the newest Docker frontend builds with an older one: %s",
-  async (line) => {
-    const { exit, builds } = await authoredBuild(
-      `${line}\nFROM scratch\n`,
-      { singleContextRead: true },
-      plain,
-    );
+test.each([
+  ["# syntax=docker/dockerfile:1\nFROM scratch\n", "docker/dockerfile:1.10"],
+  ["# syntax = docker.io/docker/dockerfile:1-labs\nFROM scratch\n", "docker.io/docker/dockerfile:1.10"],
+  [`# syntax=docker/dockerfile@sha256:${"a".repeat(64)}\nFROM scratch\n`, "docker/dockerfile:1.10"],
+  [
+    "# syntax=mirror.example:5000/hub/docker/dockerfile\nFROM scratch\n",
+    "mirror.example:5000/hub/docker/dockerfile:1.10",
+  ],
+  ["#!/usr/bin/env lando\n// syntax=docker/dockerfile:1\nFROM scratch\n", "docker/dockerfile:1.10"],
+])(
+  "an engine that cannot serve the newest Docker frontend builds with an older one: %j",
+  async (text, older) => {
+    const { exit, builds } = await authoredBuild(text, { singleContextRead: true }, plain);
 
     expect(Exit.isSuccess(exit)).toBe(true);
     expect(builds.map(({ query }) => query.get("buildargs"))).toEqual([
       null,
-      JSON.stringify({ BUILDKIT_SYNTAX: "docker/dockerfile:1.10" }),
+      JSON.stringify({ BUILDKIT_SYNTAX: older }),
     ]);
   },
 );
 
-test("another project's frontend is never replaced", async () => {
-  const { exit, builds } = await authoredBuild(
-    "# syntax=example/frontend:1\nFROM scratch\n",
-    { singleContextRead: true },
-    plain,
-  );
+test.each([
+  "# syntax=example/frontend:1\nFROM scratch\n# docker/dockerfile\n",
+  "FROM scratch\n# syntax=docker/dockerfile:1\n",
+])("a Dockerfile that does not run Docker's frontend release is not tried again: %j", async (text) => {
+  const { exit, builds } = await authoredBuild(text, { singleContextRead: true }, plain);
 
   expect(Exit.isFailure(exit)).toBe(true);
   expect(builds).toHaveLength(1);

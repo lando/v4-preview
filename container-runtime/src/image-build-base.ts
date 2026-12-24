@@ -6,16 +6,26 @@ import { type BuildContextEntry, tarStream } from "./build-context.ts";
 import { isSuccessStatus } from "./engine-api.ts";
 import type { ContainerBuildHttpApi } from "./image-build-http.ts";
 
+export const BUILT_ARTIFACT_PREFIX = "lando-build-";
+export const BUILT_ARTIFACT_STORE_LABEL = "dev.lando.build-store";
+
 const BUILD_BASE_TAG_PREFIX = "base-";
+/** The engine names what it builds `lando-build-<store>-...`, where the store key is eight hex digits. */
+const BUILD_BASE_NAME = new RegExp(
+  `^(?:docker\\.io/library/|localhost/)?${BUILT_ARTIFACT_PREFIX}[0-9a-f]{8}-[^/:@]+:${BUILD_BASE_TAG_PREFIX}`,
+  "u",
+);
 
 /** Matches, as an engine `reference` filter, the temporary base names of one build store. */
 export const buildBaseReference = (prefix: string): string => `${prefix}*:${BUILD_BASE_TAG_PREFIX}*`;
 
 /** Whether an image name is the temporary one a running build gives its base image. */
-export const isBuildBaseRef = (ref: string): boolean =>
-  ref.slice(ref.lastIndexOf("/") + 1).includes(`:${BUILD_BASE_TAG_PREFIX}`);
+export const isBuildBaseRef = (ref: string): boolean => BUILD_BASE_NAME.test(ref);
 
 const EMPTY_DIRECTORY: BuildContextEntry = { kind: "directory", name: ".lando-volume/", mode: 0o755 };
+
+const volumeInstruction = (path: string): string =>
+  `COPY ${JSON.stringify([EMPTY_DIRECTORY.name, `${path}/`])}`;
 
 /**
  * An image can declare a VOLUME path it does not contain, as MinIO images do. Buildah gives each step
@@ -25,25 +35,23 @@ const EMPTY_DIRECTORY: BuildContextEntry = { kind: "directory", name: ".lando-vo
 export const volumeDirectories = (
   volumes: ReadonlyArray<string>,
 ): { readonly instructions: ReadonlyArray<string>; readonly entries: ReadonlyArray<BuildContextEntry> } => ({
-  instructions: volumes.map((path) => `COPY ${JSON.stringify([EMPTY_DIRECTORY.name, `${path}/`])}`),
+  instructions: volumes.map(volumeInstruction),
   entries: volumes.length === 0 ? [] : [EMPTY_DIRECTORY],
 });
 
 /**
- * The volumes to try again with after BuildKit refused to create a directory, or undefined when it
- * failed for another reason. A declared volume can be a file, such as a socket the service mounts over.
- * BuildKit names the path it resolved, so a link to a file matches no volume and drops them all.
+ * The volume whose directory BuildKit refused to create because the path is a file, such as a socket
+ * the service mounts over. `failed` is BuildKit's text of the instruction that failed, which has no
+ * quotes and keeps the declared path; the message names the path a link resolves to.
  */
-export const volumesWithoutRefused = (
+export const refusedVolume = (
   volumes: ReadonlyArray<string>,
+  failed: string | undefined,
   message: string,
-): ReadonlyArray<string> | undefined => {
-  if (volumes.length === 0 || !/(?:mkdir|lstat) \/.*: not a directory$/u.test(message)) return undefined;
-  const refused = volumes
-    .filter((path) => message.endsWith(`${path}: not a directory`))
-    .toSorted((a, b) => b.length - a.length)[0];
-  return refused === undefined ? [] : volumes.filter((path) => path !== refused);
-};
+): string | undefined =>
+  message.endsWith(": not a directory")
+    ? volumes.find((path) => volumeInstruction(path).replaceAll('"', "") === failed)
+    : undefined;
 
 type EngineRequest = NonNullable<ContainerBuildHttpApi["request"]>;
 

@@ -7,12 +7,8 @@ import type { ArtifactBuildRequest, ProviderArtifactRef } from "@lando/sdk/servi
 import { Effect } from "effect";
 
 import { type BuildContextEntry, packBuildContext, tarStream, tarText } from "./build-context.ts";
-import {
-  tagBuildBase,
-  volumeDirectories,
-  volumesWithoutRefused,
-  withBuildBaseName,
-} from "./image-build-base.ts";
+import { dockerFrontendRepository, syntaxFrontend } from "./dockerfile-frontend.ts";
+import { refusedVolume, tagBuildBase, volumeDirectories, withBuildBaseName } from "./image-build-base.ts";
 import { type PreparedBuildStep, copyInstructions, prepareDerivedBuild } from "./image-build-ca.ts";
 import { type ContainerBuildOptions, requestContainerBuild } from "./image-build-http.ts";
 import { withBuildSession } from "./image-build-session.ts";
@@ -20,7 +16,7 @@ import { validateDockerfileUser } from "./image-build-user.ts";
 import { type ImageConfig, inspectImageConfig } from "./image-config.ts";
 
 export { buildContextContentDigest, packBuildContext } from "./build-context.ts";
-export { isBuildBaseRef } from "./image-build-base.ts";
+export { BUILT_ARTIFACT_PREFIX, BUILT_ARTIFACT_STORE_LABEL, isBuildBaseRef } from "./image-build-base.ts";
 export type {
   ContainerBuildHttpRequest,
   ContainerBuildHttpResponse,
@@ -97,9 +93,6 @@ const dockerfileForDerivedBuild = Effect.fnUntraced(function* (
   return [...instructions, ""].join("\n");
 });
 
-export const BUILT_ARTIFACT_PREFIX = "lando-build-";
-export const BUILT_ARTIFACT_STORE_LABEL = "dev.lando.build-store";
-
 const requireBuildId = (result: { readonly id?: string }, providerId: string) =>
   result.id === undefined
     ? Effect.fail(
@@ -165,11 +158,10 @@ const platformOf = ({ platform }: ImageConfig): Pick<BuildKitQuery, "platform"> 
 
 /**
  * Docker 26 and older hand an uploaded context to a frontend once, and newer releases of Docker's own
- * frontend ask for it twice. `docker/dockerfile:1.10` is the newest that works on all of them.
+ * frontend ask for it twice. Release 1.10 is the newest that works on all of them.
  */
-const SINGLE_READ_FRONTEND = "docker/dockerfile:1.10";
+const SINGLE_READ_RELEASE = "1.10";
 const CONTEXT_READ_TWICE = /build-context-\w+": context not found/u;
-const DOCKER_FRONTEND = /^#\s*syntax\s*=\s*(?:docker\.io\/)?docker\/dockerfile(?::|\s*$)/imu;
 
 export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(function* (
   input: ArtifactBuildRequest,
@@ -231,7 +223,10 @@ export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(functio
     const inheritedUser = needsInheritedUser
       ? yield* validateDockerfileUser(config?.user || "root", "inherited image user", options.providerId)
       : "root";
-    const buildWith = Effect.fnUntraced(function* (volumes: ReadonlyArray<string>) {
+    const buildWith = Effect.fnUntraced(function* (
+      volumes: ReadonlyArray<string>,
+      onInstructionFailed: (text: string) => void,
+    ) {
       const directories = volumeDirectories(volumes);
       const dockerfile = yield* dockerfileForDerivedBuild({
         providerId: options.providerId,
@@ -257,18 +252,25 @@ export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(functio
           .split("\n")
           .slice(1 + directories.instructions.length)
           .filter((line) => /^(?:COPY|RUN) /u.test(line)),
+        onInstructionFailed,
         stdin: tarStream(entries),
         secretValues,
         proxyUrls,
       })).digest;
     });
-    const buildFrom = (volumes: ReadonlyArray<string>): ReturnType<typeof buildWith> =>
-      buildWith(volumes).pipe(
+    const buildFrom = (volumes: ReadonlyArray<string>): ReturnType<typeof buildWith> => {
+      let failed: string | undefined;
+      return buildWith(volumes, (text) => {
+        failed = text;
+      }).pipe(
         Effect.catchTag("ArtifactBuildError", (error) => {
-          const accepted = volumesWithoutRefused(volumes, error.message);
-          return accepted === undefined ? Effect.fail(error) : buildFrom(accepted);
+          const refused = refusedVolume(volumes, failed, error.message);
+          return refused === undefined
+            ? Effect.fail(error)
+            : buildFrom(volumes.filter((path) => path !== refused));
         }),
       );
+    };
     return yield* buildFrom(onDocker ? (config?.volumes ?? []) : []);
   });
   const withSession = <A, E, R>(use: (session: BuildKitQuery) => Effect.Effect<A, E, R>) =>
@@ -314,21 +316,24 @@ export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(functio
         secretValues,
         proxyUrls,
       });
-    const namesDockerFrontend = () => {
+    /** The older release of the frontend the Dockerfile names, from the registry it names. */
+    const singleReadFrontend = () => {
       const name =
         artifact.specInline === undefined ? (artifact.spec ?? "Dockerfile") : INLINE_DOCKERFILE_NAME;
       const dockerfile = context.find((entry) => entry.name === posix.normalize(name));
-      return (
-        dockerfile?.kind === "file" && DOCKER_FRONTEND.test(new TextDecoder().decode(dockerfile.content))
-      );
+      if (dockerfile?.kind !== "file") return undefined;
+      const frontend = syntaxFrontend(new TextDecoder().decode(dockerfile.content));
+      const repository = frontend === undefined ? undefined : dockerFrontendRepository(frontend);
+      return repository === undefined ? undefined : `${repository}:${SINGLE_READ_RELEASE}`;
     };
     const buildAuthoredWithBuildKit = (baseTag: string, buildKit: BuildKitQuery) =>
       buildAuthored(baseTag, buildKit).pipe(
-        Effect.catchTag("ArtifactBuildError", (error) =>
-          CONTEXT_READ_TWICE.test(error.message) && namesDockerFrontend()
-            ? buildAuthored(baseTag, { ...buildKit, frontend: SINGLE_READ_FRONTEND })
-            : Effect.fail(error),
-        ),
+        Effect.catchTag("ArtifactBuildError", (error) => {
+          const frontend = CONTEXT_READ_TWICE.test(error.message) ? singleReadFrontend() : undefined;
+          return frontend === undefined
+            ? Effect.fail(error)
+            : buildAuthored(baseTag, { ...buildKit, frontend });
+        }),
       );
     if (onDocker) {
       digest = yield* withSession((session) =>
