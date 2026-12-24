@@ -69,7 +69,7 @@ env_file:
   expect(keys).toEqual(["", "services", "services.web", "services.web.type", "services.web.build"]);
 });
 
-test("the recipe layer's comments join the dist file, and a changed list item keeps its neighbours honest", async () => {
+test("comments from the recipe file join the dist output", async () => {
   const { comments } = await layoutOf(
     {
       ".lando.dist.yml": "name: shop\n# from dist\nservices:\n  cache:\n    type: redis:7\n",
@@ -79,9 +79,10 @@ test("the recipe layer's comments join the dist file, and a changed list item ke
     },
     "dist",
   );
-  expect(comments[0]?.[1]).toBeDefined();
-  expect(JSON.stringify(comments)).not.toContain("elsewhere");
-  expect(comments).toContainEqual(["services", { above: ["# from dist", "# from recipe"] }]);
+  expect(comments).toEqual([
+    ["services", { above: ["# from dist", "# from recipe"] }],
+    ["services.cache", { above: ["# not a number", "# any"] }],
+  ]);
 });
 
 test("lays out a near-limit file of comments and moved steps without a multi-second stall", () => {

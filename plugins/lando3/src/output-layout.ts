@@ -10,9 +10,6 @@ import { sourceLayerForDocument } from "./detect.ts";
 
 type LayoutEntry = NonNullable<ConfigTranslateOutput["layout"]>[number];
 
-const startsWith = (path: Lando3Path, prefix: Lando3Path): boolean =>
-  prefix.every((key, index) => key === path[index]);
-
 const WIRE_WRAPPERS: ReadonlySet<unknown> = new Set(["LandofileOverride", "LandofileLiteral"]);
 const unwrap = (value: unknown): unknown =>
   isPlainRecord(value) && WIRE_WRAPPERS.has(value._tag) && "value" in value ? value.value : value;
@@ -65,23 +62,11 @@ const textPaths = (root: unknown, rootPath: Lando3Path): ReadonlyMap<string, Lan
   return found;
 };
 
-const withBlocks = (
-  { path, inline }: LayoutEntry,
-  above: ReadonlyArray<string>,
-  below: ReadonlyArray<string>,
-): LayoutEntry => ({
-  path,
-  ...(above.length === 0 ? {} : { above }),
-  ...(inline === undefined ? {} : { inline }),
-  ...(below.length === 0 ? {} : { below }),
+const withoutBlankLines = ({ above = [], below = [], ...entry }: LayoutEntry): LayoutEntry => ({
+  ...entry,
+  above: above.filter((line) => line !== ""),
+  below: below.filter((line) => line !== ""),
 });
-
-const withoutBlankLines = (entry: LayoutEntry): LayoutEntry =>
-  withBlocks(
-    entry,
-    (entry.above ?? []).filter((line) => line !== ""),
-    (entry.below ?? []).filter((line) => line !== ""),
-  );
 
 /** One output's layout. Entries that only carry comments go before the document entry, so they place no key. */
 const makePlacements = (idOf: (path: Lando3Path) => object) => {
@@ -105,7 +90,12 @@ const makePlacements = (idOf: (path: Lando3Path) => object) => {
       (isAuthored || authored.has(id) ? authored : carried).set(id, held);
     },
     layout: (): LayoutEntry[] =>
-      [...carried.values(), ...authored.values()].map((held) => withBlocks(held, held.above, held.below)),
+      [...carried.values(), ...authored.values()].map(({ path, above, inline, below }) => ({
+        path,
+        ...(above.length === 0 ? {} : { above }),
+        ...(inline === undefined ? {} : { inline }),
+        ...(below.length === 0 ? {} : { below }),
+      })),
   };
 };
 
@@ -126,7 +116,9 @@ export const withSourceLayouts = (
     const claimed = new Set<object>();
     const claim = (path: Lando3Path): boolean => {
       const id = idOf(path);
-      return !claimed.has(id) && claimed.add(id) !== undefined;
+      if (claimed.has(id)) return false;
+      claimed.add(id);
+      return true;
     };
     const texts = new Map<object, ReadonlyMap<string, Lando3Path[]>>();
     const claimText = (scope: Lando3Path, text: string): Lando3Path | undefined => {
@@ -163,7 +155,7 @@ export const withSourceLayouts = (
       let isSameItem = false;
       for (const entry of legacyLandofileLayout(content, source)) {
         const { path } = entry;
-        if (droppedPath && startsWith(path, droppedPath)) continue;
+        if (droppedPath?.every((key, index) => key === path[index])) continue;
         if (dropped.has(idOf(path))) {
           droppedPath = path;
           continue;
@@ -172,7 +164,6 @@ export const withSourceLayouts = (
         const value = valueAt(source.value, path);
         const item = path.findIndex((key) => typeof key === "number");
         const isItem = item === path.length - 1 && item >= 0;
-        const list = target.slice(0, target.length - (path.length - item));
         const placed = valueAt(output.fragment, target);
         // An index only means the same item when the item is unchanged.
         if (isItem) isSameItem = JSON.stringify(value) === JSON.stringify(placed);
@@ -192,7 +183,7 @@ export const withSourceLayouts = (
         }
         const { above = [], inline, below = [] } = withoutBlankLines(entry);
         const leading = inline === undefined ? above : [...above, inline];
-        let ancestor = item < 0 ? target.slice(0, -1) : list;
+        let ancestor = target.slice(0, item < 0 ? -1 : item - path.length);
         while (ancestor.length > 0 && valueAt(output.fragment, ancestor) === undefined)
           ancestor = ancestor.slice(0, -1);
         if (leading.length > 0) add({ path: ancestor, above: leading }, false);

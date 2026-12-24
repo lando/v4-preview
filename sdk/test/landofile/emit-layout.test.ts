@@ -144,7 +144,7 @@ test("no generated layout changes a value or the order of an ordered map", () =>
       expect(text.split("\n").filter((line) => line.trim().startsWith("#"))).toHaveLength(
         comments.length + (hasDocumentInline ? 1 : 0),
       );
-      for (const line of rows.filter(([, , inline]) => inline !== "")) expect(text).toContain(line[2]);
+      for (const [, , inline] of rows) expect(text).toContain(inline);
       return undefined;
     },
   );

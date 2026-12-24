@@ -155,7 +155,8 @@ services:
 # last
 excludes: [a, b] # both
 `;
-  expect(placements(legacyLayout(content))).toEqual([
+  const layout = legacyLayout(content);
+  expect(placements(layout)).toEqual([
     "name above: # About the first key",
     "services.web.via above: # from the base",
     "services.web.via above: # shared",
@@ -173,7 +174,6 @@ excludes: [a, b] # both
     "excludes inline: # both",
   ]);
   // One blank line, from the two that `|` discards; the blank line inside `>+` is text.
-  const layout = legacyLayout(content);
   expect(layout.find(({ path }) => path.join(".") === "excludes")?.above).toEqual(["", "# last"]);
   expect(layout.find(({ path }) => path.at(-1) === "tail")).toEqual({ path: ["services", "cache", "tail"] });
 });
