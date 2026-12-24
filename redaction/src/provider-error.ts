@@ -122,7 +122,7 @@ export function redactProviderError(
           message: redactor.redactString(failure.message),
           remediation: redactor.redactString(failure.remediation),
           services: Arr.map(failure.services, redactor.redactString),
-          ...(failure.secret === undefined ? {} : { secret: redactor.redactString(failure.secret) }),
+          ...(failure.id === undefined ? {} : { id: redactor.redactString(failure.id) }),
           ...(failure.reference === undefined ? {} : { reference: redactor.redactString(failure.reference) }),
           ...(failure.storeId === undefined ? {} : { storeId: redactor.redactString(failure.storeId) }),
           ...(failure.reason === undefined ? {} : { reason: failure.reason }),

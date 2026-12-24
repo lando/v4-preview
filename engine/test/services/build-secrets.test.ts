@@ -248,12 +248,12 @@ test("a build names every secret that the images still to build cannot get", asy
     failures: [
       {
         _tag: "SecretNotFoundError",
-        secret: "FIRST",
+        id: "FIRST",
         services: ["web", "worker"],
         remediation: "Set FIRST.",
       },
-      { secret: "SECOND", services: ["worker"] },
-      { secret: "THIRD", services: ["api"] },
+      { id: "SECOND", services: ["worker"] },
+      { id: "THIRD", services: ["api"] },
     ],
   });
   expect(builds).toHaveLength(1);
@@ -307,7 +307,7 @@ test("an unavailable store is named once, for every service that needs it", asyn
         reason: "locked",
         services: ["web", "worker"],
       },
-      { secret: "FIRST", services: ["worker"] },
+      { id: "FIRST", services: ["worker"] },
     ],
   });
 });

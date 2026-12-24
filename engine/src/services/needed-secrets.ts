@@ -108,7 +108,7 @@ const failureEntry = (error: SecretStoreError, services: ReadonlySet<string>): S
   const entry = { _tag, message, remediation, services: [first, ...rest] as const };
   switch (error._tag) {
     case "SecretNotFoundError":
-      return { ...entry, secret: error.secret };
+      return { ...entry, id: error.secret };
     case "SecretStoreUnavailableError":
       return { ...entry, storeId: error.storeId, reason: error.reason };
     case "SecretReferenceInvalidError":

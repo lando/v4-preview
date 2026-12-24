@@ -44,7 +44,8 @@ const SecretFailureEntry = Schema.Struct({
   message: Schema.String,
   remediation: Schema.NonEmptyString,
   services: Schema.NonEmptyArray(Schema.String),
-  secret: Schema.optionalKey(Schema.String),
+  /** The secret's id. Output redaction masks a nested field called `secret`. */
+  id: Schema.optionalKey(Schema.String),
   reference: Schema.optionalKey(Schema.String),
   storeId: Schema.optionalKey(Schema.String),
   reason: Schema.optionalKey(SecretStoreUnavailableError.fields.reason),

@@ -512,8 +512,8 @@ test("a scratch start names every missing secret before it builds or applies", a
       expect(failure.cause).toMatchObject({
         _tag: "SecretsUnavailableError",
         failures: [
-          { _tag: "SecretNotFoundError", secret: "SCRATCH_A", services: ["web"] },
-          { _tag: "SecretNotFoundError", secret: "SCRATCH_B", services: ["web"] },
+          { _tag: "SecretNotFoundError", id: "SCRATCH_A", services: ["web"] },
+          { _tag: "SecretNotFoundError", id: "SCRATCH_B", services: ["web"] },
         ],
       });
       expect({ built, applied: fixture.applied }).toEqual({ built: [], applied: [] });

@@ -438,9 +438,9 @@ describe("a restart with a changed setting", () => {
     expect(failureOf(outcome)).toMatchObject({
       _tag: "SecretsUnavailableError",
       failures: [
-        { secret: "PASSWORD", services: ["web"] },
-        { secret: "TOKEN", services: ["web"] },
-        { secret: "token", services: ["web"] },
+        { id: "PASSWORD", services: ["web"] },
+        { id: "TOKEN", services: ["web"] },
+        { id: "token", services: ["web"] },
       ],
     });
     expect(actions).toEqual([]);
@@ -468,7 +468,7 @@ describe("a restart with a changed setting", () => {
       _tag: "SecretsUnavailableError",
       failures: [
         { _tag: "SecretStoreUnavailableError", storeId: "test", services: ["web"] },
-        { _tag: "SecretNotFoundError", secret: "token", services: ["web"] },
+        { _tag: "SecretNotFoundError", id: "token", services: ["web"] },
       ],
     });
   });
@@ -508,9 +508,9 @@ describe("a start", () => {
     expect(failureOf(outcome)).toMatchObject({
       _tag: "SecretsUnavailableError",
       failures: [
-        { secret: "PASSWORD", services: ["web"] },
-        { secret: "token", services: ["web"] },
-        { secret: "token", services: ["web"] },
+        { id: "PASSWORD", services: ["web"] },
+        { id: "token", services: ["web"] },
+        { id: "token", services: ["web"] },
       ],
     });
     expect(actions).toEqual([]);

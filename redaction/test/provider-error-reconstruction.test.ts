@@ -46,7 +46,7 @@ const errors = [
   new Errors.SecretsUnavailableError({
     ...text,
     failures: [
-      { ...text, _tag: "SecretNotFoundError", secret: canary, services: [canary] },
+      { ...text, _tag: "SecretNotFoundError", id: canary, services: [canary] },
       {
         ...text,
         _tag: "SecretStoreUnavailableError",

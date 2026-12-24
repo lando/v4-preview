@@ -102,7 +102,7 @@ const cases = {
       failures: [
         {
           _tag: "SecretNotFoundError",
-          secret: canary,
+          id: canary,
           message: errorFields.message,
           remediation: errorFields.remediation,
           services: [canary],
