@@ -112,7 +112,6 @@ test("worktree git binds have derived origin without app-relative source metadat
       containerGitDir: "/host/repo/.git/worktrees/app",
       containerCommonDir: "/host/repo/.git",
       gitFileContent: null,
-      commonDirFileContent: null,
     },
   );
   expect(mounts).toHaveLength(1);
