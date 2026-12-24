@@ -92,7 +92,7 @@ export const buildPoweroffDocument = (result: PoweroffResult): UiDocument => {
     const plural = result.keptScratchApps === 1 ? "" : "s";
     notes.push(`Kept ${result.keptScratchApps} scratch app${plural} running.`);
   }
-  if (result.runtimeServiceStopped) notes.push("Stopped Lando runtime service.");
+  if (result.runtimeServiceStopped) notes.push("Stopped Lando's background services.");
   const tone = rows.length === 0 ? "info" : worstUiTone(rows.map((row) => row.tone ?? "info"));
   return uiVerdict({
     title: "Poweroff",
@@ -141,7 +141,7 @@ export const renderPlainPoweroffResult = (result: PoweroffResult): string => {
     const plural = result.keptScratchApps === 1 ? "" : "s";
     lines.push(`kept ${result.keptScratchApps} scratch app${plural} running`);
   }
-  if (result.runtimeServiceStopped) lines.push("Stopped Lando runtime service");
+  if (result.runtimeServiceStopped) lines.push("Stopped Lando's background services");
   return lines.join("\n");
 };
 

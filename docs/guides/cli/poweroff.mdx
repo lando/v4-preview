@@ -118,6 +118,8 @@ On Linux and WSL, Lando records a shutdown receipt after confirming that contain
 Lando stops the managed runtime service only after all targeted apps stop and when no keep flag left an app running and no stop failed.
 Before it does, Lando removes containers that image builds left behind, so
 their storage helpers don't keep running.
+On Windows, `poweroff` also stops the file sync process at the same point.
+The next `lando start` brings sync back.
 If an app cannot stop, the command fails with that app's id and remediation
 instead of reporting it as powered off. The runtime stays available so you
 can resolve the failure and retry.

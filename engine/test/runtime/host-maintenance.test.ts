@@ -75,6 +75,17 @@ describe("teardownHostMaintainers", () => {
     expect(result).toEqual({ terminated: true, pid: 42 });
   });
 
+  test("reports the plugin whose process did not stop, even when another one did", async () => {
+    const maintainers = [
+      { id: "stopped", pluginId: "@lando/a", teardown: () => Effect.succeed({ terminated: true, pid: 1 }) },
+      { id: "stuck", pluginId: "@lando/b", teardown: () => Effect.succeed({ terminated: false, pid: 2 }) },
+    ];
+    const result = await Effect.runPromise(
+      teardownHostMaintainers({ maintainers }, { paths, platform: "linux", ...storage }),
+    );
+    expect(result).toEqual({ terminated: false, pid: 2, unstopped: "@lando/b" });
+  });
+
   test("returns terminated false when every maintainer omits teardown", async () => {
     const result = await Effect.runPromise(
       teardownHostMaintainers(

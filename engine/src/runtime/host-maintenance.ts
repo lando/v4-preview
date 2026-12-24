@@ -32,6 +32,11 @@ export const makeHostMaintenanceRegistryLayer = (
     }),
   );
 
+export interface HostMaintainersTeardown extends HostTeardownResult {
+  /** The plugin whose host process is still running; `pid` is that process. */
+  readonly unstopped?: string;
+}
+
 export const teardownHostMaintainers = (
   registry: HostMaintenanceRegistryShape,
   input: {
@@ -40,21 +45,27 @@ export const teardownHostMaintainers = (
     readonly stateStore: StateStoreShape;
     readonly privateFileAccess: PrivateFileAccess;
   },
-): Effect.Effect<HostTeardownResult> =>
+): Effect.Effect<HostMaintainersTeardown> =>
   Effect.forEach(registry.maintainers, (maintainer) =>
     maintainer.teardown === undefined
-      ? Effect.succeed({ terminated: false } satisfies HostTeardownResult)
-      : maintainer.teardown({
-          paths: input.paths,
-          platform: input.platform,
-          stateStore: makePluginStateStore(
-            input.stateStore,
-            AbsolutePath.make(input.paths.pluginStateDir(maintainer.pluginId)),
-            input.privateFileAccess,
-          ),
-        }),
+      ? Effect.succeed({ pluginId: maintainer.pluginId, terminated: false, pid: undefined })
+      : maintainer
+          .teardown({
+            paths: input.paths,
+            platform: input.platform,
+            stateStore: makePluginStateStore(
+              input.stateStore,
+              AbsolutePath.make(input.paths.pluginStateDir(maintainer.pluginId)),
+              input.privateFileAccess,
+            ),
+          })
+          .pipe(Effect.map(({ terminated, pid }) => ({ pluginId: maintainer.pluginId, terminated, pid }))),
   ).pipe(
     Effect.map((results) => {
+      // One process that would not stop is the result, whatever else stopped.
+      const unstopped = results.find((result) => !result.terminated && result.pid !== undefined);
+      if (unstopped?.pid !== undefined)
+        return { terminated: false, pid: unstopped.pid, unstopped: unstopped.pluginId };
       const resultWithPid = results.find((result) => result.pid !== undefined);
       return {
         terminated: results.some((result) => result.terminated),
