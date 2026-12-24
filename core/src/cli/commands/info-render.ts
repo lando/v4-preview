@@ -78,6 +78,12 @@ const listenerText = (authority: ListenerAuthority): string => {
   }
 };
 
+const SECRET_SOURCE_TEXT = {
+  content: "content",
+  file: "a host file",
+  environment: "a host variable",
+} as const;
+
 const planMetadataFields = (service: InfoAppService): ReadonlyArray<UiField> =>
   [
     ...(service.removedFromLandofile
@@ -97,6 +103,10 @@ const planMetadataFields = (service: InfoAppService): ReadonlyArray<UiField> =>
     ...(service.user === undefined ? [] : [{ label: "user", value: service.user }]),
     ...processUserField(service),
     ...projectUserField(service),
+    ...(service.secretFiles ?? []).map(({ target, name, source }) => ({
+      label: "secret file",
+      value: `${target} (${name}, from ${SECRET_SOURCE_TEXT[source]})`,
+    })),
     ...(service.listenerAuthority === undefined
       ? []
       : [{ label: "listener", value: listenerText(service.listenerAuthority) }]),
