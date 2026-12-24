@@ -124,7 +124,7 @@ tooling:
       vendor/bin/drush cache:rebuild
 ```
 
-Settings that conversion adds go next to yours. Here `allowOverride`, `PATH`, and `wrapper` keep what Lando 3 did for every PHP service and task. A comment follows its setting when the setting moves. If the setting has no exact match in the new file, the comment goes above the nearest setting that contained it.
+Settings that conversion adds go next to yours. Here `allowOverride` and `wrapper` keep what Lando 3 did for every PHP service and task, and `PATH` what it did where your tasks, events, or commands run. A comment follows its setting when the setting moves. If the setting has no exact match in the new file, the comment goes above the nearest setting that contained it.
 
 Two kinds of comments need a look before you delete the backups:
 
@@ -359,10 +359,11 @@ Nothing falls through silently. When a key has both a supported form and a rejec
 | `varnish` in front of a service without a health check | `depends_on` with that service, so Varnish waits only for it to start, as in Lando 3 | No |
 | `moreHttpPorts`, `plugins`, `pluginDirs`, and tooling `level`, `usage`, and `examples` | `dropped`, with where to set it by hand | No |
 | `PGPORT`, `MYSQL_TCP_PORT`, `MSSQL_TCP_PORT`, `RABBITMQ_NODE_PORT`, or `APACHE_PORT` on the service type that owns it | `port:`, with a `needs-review` note. See [Service ports](#service-ports) | No |
-| `port` on `solr` or `elasticsearch`, or `webroot` on a service that serves no files | `dropped`. Lando 3 did nothing with them there | No |
+| `port` on `solr` or `elasticsearch` without the server's own port variable, or `webroot` on a service that serves no files | `dropped`. Lando 3 did nothing with them there | No |
+| A service that a later file sets to `false` or `null` | Gone, with what names it: `depends_on`, `hosts`, routes, tasks, and event steps. Each one gets a `needs-review` note. The recipe's own services stay | No |
 | Your own MySQL image, as in `type: mysql:8.0` with `overrides.image` | `type: mysql` with that image. PHP services in the app get `dbClient`, with a `needs-review` note | No |
-| `persist: true` on `redis` beside your own `command` | Your command. `persist` was part of the one it replaces, so it goes with a `needs-review` note | No |
-| Two mail servers that catch the mail of one service | The last one gets it, as in Lando 3, with a `needs-review` note | No |
+| `persist: true` on `redis` beside your own `overrides.command` | Your command. `persist` was part of the one it replaces, so it goes with a `needs-review` note | No |
+| Two mail servers, Mailpit or MailHog, that catch the mail of one service | The last one gets it, as in Lando 3, with a `needs-review` note | No |
 | Two `proxy` routes of one service with the same address and different ports | The last one, with a `needs-review` note. Lando 4 sends an address to one port | No |
 | `ssl: true` on a catalog service | `certs: true`, plus a `needs-review` note when Lando 3 also published the HTTPS port | No |
 | `ssl: <port>` on a `node` service | `certs: true` and an HTTPS endpoint on that port, which the app serves as it did in Lando 3 | No |
@@ -521,6 +522,11 @@ services:
     port: 5433
     ports:
       - "5433"
+    creds:
+      user: postgres
+      database: database
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
 ```
 
 | Service type | Variable that becomes `port:` |
