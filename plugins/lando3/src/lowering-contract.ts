@@ -14,6 +14,8 @@ export interface ServiceLoweringContext {
   readonly serviceName: string;
   readonly inherited?: V4Wire;
   readonly inheritedNginxFrontend?: string;
+  /** Any file of the app, even a later one, replaces the service type's image. */
+  readonly hasOwnImage?: boolean;
   readonly appSlug?: string;
   readonly cursor?: ClaimCursor;
   readonly keyPath: Lando3Path;

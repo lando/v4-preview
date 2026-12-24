@@ -495,7 +495,7 @@ A variant `when` is checked when you validate the recipe:
 - It can't read a secret option.
 - An `optional` option with no default needs a fallback: `{{ default(recipe.<option>, false) }}`.
 
-A variant's `config` can set services, tooling, and the other keys a Landofile merges. It can't declare `name`, `runtime`, `lando`, `recipe`, `includes`, or `variants`. To include a file for some answers only, declare the include in the base `config` and put the condition on that entry, as in [Include a fragment only when a condition holds](../landofile/includes-and-lockfile.mdx#include-a-fragment-only-when-a-condition-holds).
+A variant's `config` can set services, tooling, and the other keys a Landofile merges. It can't declare `name`, `lando`, `recipe`, `includes`, or `variants`. To include a file for some answers only, declare the include in the base `config` and put the condition on that entry, as in [Include a fragment only when a condition holds](../landofile/includes-and-lockfile.mdx#include-a-fragment-only-when-a-condition-holds).
 
 Lando applies the base `config` first and then each matching variant in the order you list them, so a later variant wins. Add as many variants as the recipe needs.
 

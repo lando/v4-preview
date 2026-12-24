@@ -485,12 +485,10 @@ describe("lowerCatalogCommon", () => {
   });
 
   test.each([
-    { name: "a custom image", overrides: { image: "acme/php:1" }, php: "config/php.ini" },
-    { name: "a custom build", overrides: { build: "." }, php: "config/php.ini" },
-    { name: "a home file", overrides: {}, php: "~/php.ini" },
-    { name: "a file above the app", overrides: {}, php: "./../php.ini" },
-  ])("keeps php.ini a mount for $name, which configFiles.php refuses", ({ overrides, php }) => {
-    const result = lowerCatalogCommon({ type: "php:8.3", overrides, config: { php } }, ctx);
+    { name: "a home file", php: "~/php.ini" },
+    { name: "a file above the app", php: "./../php.ini" },
+  ])("keeps php.ini a mount for $name, which configFiles.php refuses", ({ php }) => {
+    const result = lowerCatalogCommon({ type: "php:8.3", config: { php } }, ctx);
     expect(result.patch.configFiles).toBeUndefined();
     expect(result.patch.mounts).toEqual([
       {

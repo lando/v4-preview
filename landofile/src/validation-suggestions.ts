@@ -344,9 +344,10 @@ export const excludedVariantField = (path: readonly PropertyKey[]) =>
 export const landofileIssuesFromSchema = (
   issue: SchemaIssue.Issue,
   parsed: unknown,
-  options: { readonly authoredValueAt?: AuthoredValueAt } = {},
+  options: { readonly authoredValueAt?: AuthoredValueAt; readonly renamedKeys?: "none" } = {},
 ): readonly ValidationIssue[] =>
   schemaIssueLeaves(issue, [], {
+    ...(options.renamedKeys === undefined ? {} : { renamedKeys: options.renamedKeys }),
     extraAllowedKeys: (path) => (path[0] === "services" && path.length >= 3 ? SERVICE_KEYS : []),
     input: parsed,
   }).map((leaf) => {

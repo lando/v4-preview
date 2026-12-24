@@ -2214,6 +2214,7 @@ lando:
   });
   expect(Bun.YAML.parse(await readFile(join(site.destination, ".lando.yml"), "utf8"))).toEqual({
     name: "policy-one",
+    lando: "^4",
     includes: [".lando/policy-one.yml"],
   });
   expect(Bun.YAML.parse(await readFile(join(site.destination, ".lando/policy-one.yml"), "utf8"))).toEqual({

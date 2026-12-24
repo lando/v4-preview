@@ -54,6 +54,7 @@ export const lowerCatalogConfig = (
         key,
         inheritedFrontend === undefined ? service : { ...service, via: "nginx" },
         value,
+        ctx.hasOwnImage === true,
       );
       const slot = catalog.entry?.configKeys?.[key];
       if (typeof value === "string" && mounted !== undefined) {

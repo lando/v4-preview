@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
+import { mergeLandofiles } from "@lando/sdk/landofile";
 import { Effect } from "effect";
 import { ClaimCursor, isResidualDiagnostic } from "../src/claims.ts";
 import { lowerApi4Service } from "../src/lower-api4.ts";
@@ -97,6 +98,36 @@ test.each([
   const localDiagnostics = result.diagnostics.filter(({ sourceId }) => sourceId === ".lando.local.yml");
   expect(localDiagnostics).toContainEqual(expect.objectContaining({ keyPath: path }));
   expect(localDiagnostics.some(({ keyPath }) => keyPath.at(-1) === 1)).toBe(false);
+});
+
+describe("php.ini for a PHP service that doesn't run Lando's image", () => {
+  const php = "config: {php: php.ini}";
+  const type = 'type: "php:8.3"';
+  test.each([
+    { name: "one file sets both", texts: [`${type}, overrides: {image: acme/php}, ${php}`] },
+    { name: "one file sets both with a build", texts: [`${type}, overrides: {build: .}, ${php}`] },
+    { name: "a later file sets php.ini", texts: [`${type}, overrides: {image: acme/php}`, php] },
+    { name: "a later file sets the image", texts: [`${type}, ${php}`, "overrides: {image: acme/php}"] },
+    { name: "a later file sets a build", texts: [`${type}, ${php}`, "overrides: {build: .}"] },
+  ])("stays a mount when $name", async ({ texts }) => {
+    // When
+    const result = await translate(...texts.map((fields) => `services: {web: {${fields}}}`));
+    // Then
+    const web = mergeLandofiles(result.outputs.map(({ fragment }) => fragment)).services;
+    expect(web).toMatchObject({
+      web: {
+        mounts: [
+          {
+            type: "bind",
+            source: "php.ini",
+            target: "/usr/local/etc/php/conf.d/zzz-lando-my-custom.ini",
+            readOnly: true,
+          },
+        ],
+      },
+    });
+    expect(web).not.toHaveProperty("web.configFiles");
+  });
 });
 
 test("blocks a tagged healthcheck without reading the referenced file", async () => {
