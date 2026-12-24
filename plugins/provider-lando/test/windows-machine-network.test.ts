@@ -1,8 +1,15 @@
 import { describe, expect, test } from "bun:test";
 
-import { type AppPlan, landoNetworkingPlan } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  type AppPlan,
+  LANDO_SHARED_CROSS_APP_NETWORK,
+  landoNetworkingPlan,
+  landoSharedCrossAppNetworkName,
+  planAppIdentity,
+} from "@lando/sdk/schema";
 
-import { windowsMachineNetworkPlan } from "../src/windows-machine-network.ts";
+import { isWindowsMachineNetworkName, windowsMachineNetworkPlan } from "../src/windows-machine-network.ts";
 
 const plan = {
   id: "site",
@@ -59,6 +66,37 @@ describe("Windows managed-machine physical network names", () => {
       plan.networking?.sharedNetworkMembership?.aliases,
     );
     expect(first.services).toBe(plan.services);
+  });
+
+  test("recognizes a scoped shared network under any machine generation, and no other data root's", () => {
+    // Given
+    const dataRoot = AbsolutePath.make("C:\\Users\\u\\AppData\\Local\\Lando");
+    const identity = { ...planAppIdentity({ root: AbsolutePath.make("C:\\site") }), dataRoot };
+    const { networking: _unplanned, ...bare } = plan;
+    const logical = landoSharedCrossAppNetworkName(dataRoot);
+    for (const createdAt of ["2026-09-22T08:16:19Z", "2026-09-23T08:16:19Z"]) {
+      // When
+      const physical =
+        windowsMachineNetworkPlan({ ...bare, identity }, createdAt).networking?.sharedNetworkMembership
+          ?.name ?? "";
+      // Then
+      expect(physical).not.toBe(logical);
+      expect(isWindowsMachineNetworkName(physical, logical)).toBe(true);
+      expect(isWindowsMachineNetworkName(physical, landoSharedCrossAppNetworkName("C:\\other"))).toBe(false);
+      expect(isWindowsMachineNetworkName(physical, LANDO_SHARED_CROSS_APP_NETWORK)).toBe(false);
+    }
+    expect(isWindowsMachineNetworkName(logical, logical)).toBe(false);
+  });
+
+  test("keeps the historical bridge recognizable in a scoped plan so bring-up still refuses it", () => {
+    const identity = {
+      ...planAppIdentity({ root: AbsolutePath.make("C:\\site") }),
+      dataRoot: AbsolutePath.make("C:\\data"),
+    };
+    expect(
+      windowsMachineNetworkPlan({ ...plan, identity }, "2026-09-22T08:16:19Z").networking
+        ?.sharedNetworkMembership?.name,
+    ).toBe(LANDO_SHARED_CROSS_APP_NETWORK);
   });
 
   test("global and app plans share one physical cross-app network", () => {

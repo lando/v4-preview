@@ -51,6 +51,9 @@ type CandidateRead = (
   absentOk?: boolean,
 ) => ReturnType<NonNullable<EngineHttpApi["request"]>>;
 
+/** Whether an engine network name realizes a planned one; a provider that renames networks supplies its own. */
+export type IsPhysicalNetworkName = (physical: string, logical: string) => boolean;
+
 export const makePurgeCandidates = (
   ownership: DataRootOwnershipContext,
   providerId: string,
@@ -58,6 +61,7 @@ export const makePurgeCandidates = (
     readonly read: CandidateRead;
     readonly invalid: (message: string) => ReturnType<typeof missingRequest>;
   },
+  isPhysicalNetworkName: IsPhysicalNetworkName = (physical, logical) => physical === logical,
 ) => {
   const { read, invalid } = engine;
   const { dataRoot, receipts } = ownership;
@@ -114,7 +118,8 @@ export const makePurgeCandidates = (
     };
   });
   type Resource = NonNullable<Effect.Success<ReturnType<typeof inspect>>>;
-  const shared = (resource: Resource) => resource.nativeName === landoSharedCrossAppNetworkName(dataRoot);
+  const shared = (resource: Resource) =>
+    isPhysicalNetworkName(resource.nativeName, landoSharedCrossAppNetworkName(dataRoot));
   const coherent = (resource: Resource) => {
     const { labels } = resource;
     // A Docker-compatible endpoint can expose objects realized through either host provider.
@@ -125,9 +130,9 @@ export const makePurgeCandidates = (
       case "container":
         return coherentContainerOwnership(labels, provider);
       case "network":
-        if (shared(resource)) return ownsSharedCrossAppNetwork(dataRoot, resource.nativeName, labels);
+        if (shared(resource)) return ownsSharedCrossAppNetwork(dataRoot, labels);
         return (
-          resource.nativeName !== LANDO_SHARED_CROSS_APP_NETWORK &&
+          !isPhysicalNetworkName(resource.nativeName, LANDO_SHARED_CROSS_APP_NETWORK) &&
           labels[LANDO_NETWORK_ROLE_LABEL] === undefined &&
           coherentPrivateNetworkOwnership(labels, provider)
         );
