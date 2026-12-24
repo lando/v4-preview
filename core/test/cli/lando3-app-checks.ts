@@ -114,10 +114,21 @@ const plainTask = (task: unknown): unknown => {
   const text = JSON.stringify([rest, cmds]);
   return {
     ...rest,
-    // Arguments go to the last command of several, and to the only one with wrapper.
-    ...(isOne ? { cmd: only, wrapper: true } : cmds === undefined ? {} : { cmds }),
+    // Arguments go to the last command of several, and to the only one with wrapper, which a task with flags
+    // of its own does without.
+    ...(isOne
+      ? { cmd: only, ...(flags === undefined ? { wrapper: true } : {}) }
+      : cmds === undefined
+        ? {}
+        : { cmds }),
     ...(flags === undefined || !/":\w+"|args\.|flags\./u.test(text) ? {} : { flags }),
   };
+};
+
+/** Whether no mount covers another one, so their order means nothing. */
+const hasOwnTargets = (mounts: unknown): boolean => {
+  const targets = Array.isArray(mounts) ? mounts.map((mount) => mapping(mount).target) : [];
+  return targets.every((target) => typeof target === "string") && new Set(targets).size === targets.length;
 };
 
 /** The order of these lists means nothing, nor does the version of a type beside an image of the app's own. */
@@ -137,12 +148,14 @@ const alike = (services: Readonly<Record<string, unknown>>, proxy: Readonly<Reco
           ...service,
           ...(isOwn ? { type: String(service.type).split(":")[0] } : {}),
           ...Object.fromEntries(
-            ["ports", "mailFrom", "volumes"].flatMap((key) => {
-              const entries = service[key];
-              return Array.isArray(entries)
-                ? [[key, [...new Set(entries.map((entry) => JSON.stringify(entry)))].sort()]]
-                : [];
-            }),
+            ["ports", "mailFrom", "volumes", ...(hasOwnTargets(service.mounts) ? ["mounts"] : [])].flatMap(
+              (key) => {
+                const entries = service[key];
+                return Array.isArray(entries)
+                  ? [[key, [...new Set(entries.map((entry) => JSON.stringify(entry)))].sort()]]
+                  : [];
+              },
+            ),
           ),
           ...(Array.isArray(service.command) && service.command[0] === "sh"
             ? { command: `sh -c '${service.command.at(-1)}'` }
