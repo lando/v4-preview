@@ -1,11 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { createRedactor, findOpenSecretConstruct } from "@lando/sdk/secrets";
+import { createRedactor } from "@lando/sdk/secrets";
 
 const redactor = createRedactor("secrets");
-/** The detector runs on the prefix-redacted held block, never complete text. */
-const open = (text: string) => findOpenSecretConstruct(redactor.redactPrefix(text));
+const open = (text: string) => redactor.redactPrefix(text).open;
 
-describe("findOpenSecretConstruct", () => {
+describe("the construct a prefix leaves open", () => {
   test("reports an unclosed quoted assignment value", () => {
     expect(open('password="first')).toEqual({
       start: 0,
@@ -77,7 +76,7 @@ describe("findOpenSecretConstruct", () => {
     const result = open('password=\\"first');
     // Then the detector reports the opener quote, and the held value starts at the backslash run.
     expect(result).toEqual({ start: 0, valueStart: 9, quote: '"', keepsValueQuoting: false });
-    expect(redactor.redactPrefix('password=\\"first')[result?.valueStart ?? 0]).toBe("\\");
+    expect(redactor.redactPrefix('password=\\"first').text[result?.valueStart ?? 0]).toBe("\\");
   });
 
   test("does not hold a value that a closing shell quote follows", () => {

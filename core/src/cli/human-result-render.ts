@@ -12,7 +12,7 @@ import { createLiveChannel } from "@lando/redaction/live-channel";
 import { RedactionService, createPayloadValues, createStandaloneRedactor } from "@lando/redaction/service";
 import { redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-result";
 import type { ExecutableCommandInput, ExecutableCommandSpec } from "@lando/sdk/plugins";
-import type { Redactor } from "@lando/sdk/secrets";
+import { type Redactor, findOpenSecretConstruct, maskOpenSecretConstruct } from "@lando/sdk/secrets";
 import { Renderer } from "@lando/sdk/services";
 import { redactUiDocument } from "@lando/sdk/ui";
 import { Effect, Schema } from "effect";
@@ -41,6 +41,19 @@ const resolveRedactionScope = Effect.fnUntraced(function* (input: {
     payloadValues: createPayloadValues([], scoped),
   };
 });
+
+/**
+ * Masks one field of a result whose plain text the line stream reads again as a
+ * whole. A construct the field leaves open stays as written for the stream to
+ * close, unless the masks before it would keep the stream from finding it.
+ */
+const fieldRedaction =
+  (redactor: Redactor) =>
+  (field: string): string => {
+    const { text, open } = redactor.redactPrefix(field);
+    if (open === undefined || findOpenSecretConstruct(text)?.start === open.start) return text;
+    return maskOpenSecretConstruct(text, open);
+  };
 
 /**
  * Plans and redacts one built-in command's human result text. Used identically by
@@ -124,7 +137,7 @@ export const renderBuiltInHumanResult = Effect.fnUntraced(function* <A>(input: {
     // A declarative UiDocument or plain string falls through to the prefix-preserving pass so
     // open multiline secret constructs stay intact for redactUiDocument / redactLineText.
   }
-  const rendered = renderWith({ redactString: redactor.redactPrefix });
+  const rendered = renderWith({ redactString: fieldRedaction(redactor) });
   if (rendered === undefined) return undefined;
   if (typeof rendered !== "string") {
     return rendered._tag === "UiDocument" ? yield* resolveDocument(rendered) : yield* compose(rendered);
@@ -157,7 +170,7 @@ export const renderPluginHumanResult = Effect.fnUntraced(function* <A, E, R>(inp
   });
   const { redactor } = scope;
   const safeResult = redactValueWithPolicy(
-    { redactString: redactor.redactPrefix },
+    { redactString: fieldRedaction(redactor) },
     structuralRedaction(input.spec.resultSchema ?? Schema.Unknown, "type"),
     input.value,
   ) as A;

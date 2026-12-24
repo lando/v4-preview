@@ -19,6 +19,7 @@ describe("@lando/sdk/secrets import boundary", () => {
       "./redactor.ts",
       "./secret-names.ts",
       "./secret-readings.ts",
+      "./secret-scanner.ts",
       "./transcript-redaction.ts",
       "./url-userinfo.ts",
       "./value-redaction.ts",

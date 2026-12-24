@@ -1,4 +1,5 @@
 import { type RedactionMatch, encodeUriComponent, isUsableExactRedactionValue } from "@lando/sdk/secrets";
+import { looksLikeCredential } from "./heuristic-values.ts";
 
 /**
  * Line endings a raw value may carry. A value registered from a Landofile or
@@ -13,13 +14,14 @@ const lineEndingVariants = (value: string): readonly string[] => {
 
 /**
  * A dotenv file or a JSON fragment stores a value with its escapes spelled out,
- * and the process that reads it prints the decoded text.
+ * and the process that reads it prints the decoded text. That spelling is a
+ * guess, so it has to look like a credential on its own.
  */
 const jsonDecoded = (value: string): string | undefined => {
   if (!value.includes("\\")) return undefined;
   try {
     const decoded: unknown = JSON.parse(`"${value}"`);
-    return typeof decoded === "string" ? decoded : undefined;
+    return typeof decoded === "string" && looksLikeCredential(decoded) ? decoded : undefined;
   } catch (error) {
     if (error instanceof SyntaxError) return undefined;
     throw error;

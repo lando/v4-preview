@@ -164,6 +164,19 @@ const opensAnotherValue = (text: string, quoteAt: number): boolean => {
   return isKeySeparator(text.charCodeAt(before));
 };
 
+/** Where the secret name starts whose `KEY=` or `key: ` stands right before the quote at `quoteAt`. */
+export const introducerBefore = (text: string, quoteAt: number): number | undefined => {
+  let end = quoteAt;
+  while (text.charCodeAt(end - 1) === BACKSLASH) end -= 1;
+  while (isBlank(text.charCodeAt(end - 1))) end -= 1;
+  if (!isKeySeparator(text.charCodeAt(end - 1))) return undefined;
+  end -= 1;
+  while (isBlank(text.charCodeAt(end - 1))) end -= 1;
+  let start = end;
+  while (start > 0 && isNameCode(text.charCodeAt(start - 1))) start -= 1;
+  return isSignedQueryName(text.slice(start, end)) ? start : undefined;
+};
+
 /**
  * True when the rest of a shell word from `at` ends in another secret's `KEY=`,
  * `key:`, or `Bearer`, as in encoded text where a line break is only `\n`. The

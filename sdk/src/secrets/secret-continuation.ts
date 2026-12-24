@@ -21,6 +21,7 @@ import type { OpenSecretConstruct } from "./secret-constructs.ts";
 import {
   SENTINEL,
   countBackslashes,
+  introducerBefore,
   isAssignmentStop,
   isBlank,
   isEncodedInnerQuote,
@@ -204,6 +205,10 @@ export const continueSecretValue = (
     if (code === QUOTE_DOUBLE && quote === code && isEncodedInnerQuote(state.escapeRun, backslashes)) {
       if (innerQuote === -1) innerQuote = index;
     } else if (code === quote && (quote !== QUOTE_DOUBLE || state.escapeRun > 0 || backslashes % 2 === 0)) {
+      // A value whose closer never came runs on to the opener of the next one, so read that one as well.
+      const next = introducerBefore(content, index);
+      if (next !== undefined)
+        return { state: { ...state, backslashes: 0 }, closedAt: next, replacement: "", prose: false };
       closer =
         quote === QUOTE_SINGLE && state.escapeRun === 0
           ? (singleQuotedEnd(content, index, isStop, state.startsLine) ?? -1)

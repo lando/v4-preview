@@ -34,23 +34,25 @@ const partCloser = (text: string, opener: number, lineEnd: number): number => {
   return -1;
 };
 
-/**
- * The quotes a string opened earlier on the line still holds open, not counting
- * `it's`. Positions must not decrease, so a whole text is walked once.
- */
-const enclosingQuotes = (text: string): ((position: number) => ReadonlySet<number>) => {
+interface Enclosing {
+  /** The quotes a string opened earlier on the line still holds open, not counting `it's`. */
+  readonly open: ReadonlySet<number>;
+  /** The lines above leave a double quote open, so the next one can close it. */
+  readonly doubleAbove: boolean;
+}
+
+/** What stands open at a position. Positions must not decrease, so a whole text is walked once. */
+const enclosingQuotes = (text: string): ((position: number) => Enclosing) => {
   const open = new Set<number>();
+  let doubleAbove = false;
   let index = 0;
   return (position) => {
-    const passed = text.slice(index, position);
-    const lineBreak = Math.max(passed.lastIndexOf("\n"), passed.lastIndexOf("\r"));
-    if (lineBreak !== -1) {
-      open.clear();
-      index += lineBreak + 1;
-    }
     for (; index < position; index += 1) {
       const code = text.charCodeAt(index);
-      if (code === BACKSLASH) {
+      if (isLineBreak(code)) {
+        if (open.has(DOUBLE)) doubleAbove = !doubleAbove;
+        open.clear();
+      } else if (code === BACKSLASH) {
         const run = countBackslashes(text, index);
         index += run % 2 === 1 ? run : run - 1;
       } else if (isQuoteCode(code)) {
@@ -59,12 +61,12 @@ const enclosingQuotes = (text: string): ((position: number) => ReadonlySet<numbe
         if (!apostrophe && !open.delete(code)) open.add(code);
       }
     }
-    return open;
+    return { open, doubleAbove };
   };
 };
 
 /** Where the shell word that starts with the quoted value at `start` ends, or `start` when it is unclear. */
-const wordEnd = (text: string, start: number, limit: number, enclosing: ReadonlySet<number>): number => {
+const wordEnd = (text: string, start: number, limit: number, { open, doubleAbove }: Enclosing): number => {
   let lineEnd = start;
   while (lineEnd < limit && !isLineBreak(text.charCodeAt(lineEnd))) lineEnd += 1;
   let cursor = start;
@@ -72,7 +74,7 @@ const wordEnd = (text: string, start: number, limit: number, enclosing: Readonly
   while (cursor < lineEnd) {
     const code = text.charCodeAt(cursor);
     if (code === BACKSLASH) {
-      if (text.charCodeAt(cursor + 1) !== SINGLE || enclosing.has(SINGLE)) break;
+      if (text.charCodeAt(cursor + 1) !== SINGLE || open.has(SINGLE)) break;
       closedBy = undefined;
       cursor += 2;
       continue;
@@ -89,12 +91,15 @@ const wordEnd = (text: string, start: number, limit: number, enclosing: Readonly
       cursor = end;
       continue;
     }
-    if (cursor !== start && (enclosing.has(code) || (code === SINGLE && closedBy === SINGLE))) break;
+    if (cursor !== start && (open.has(code) || (code === SINGLE && closedBy === SINGLE))) break;
     const closer = partCloser(text, cursor, lineEnd);
     if (closer === -1) {
-      if (cursor === start || code === SINGLE || endsWord(text.charCodeAt(cursor + 1))) break;
-      cursor += 1;
-      while (cursor < lineEnd && !endsWord(text.charCodeAt(cursor))) cursor += 1;
+      const cut = cursor !== start && code === DOUBLE && !doubleAbove;
+      if (!cut) break;
+      let end = cursor + 1;
+      while (end < lineEnd && !endsWord(text.charCodeAt(end))) end += 1;
+      const part = text.slice(cursor + 1, end);
+      if (part.length > 0 && !part.includes("=")) cursor = end;
       break;
     }
     if (cursor !== start && code === DOUBLE && JSON_SEPARATOR.test(text.slice(cursor + 1, closer))) break;

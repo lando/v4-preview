@@ -85,6 +85,16 @@ const decodeLiteral = (text: string, start: number, end: number): JsonLiteral | 
   };
 };
 
+const OPENS_AFTER = /[\s[{(,:=]/u;
+const CLOSES_BEFORE = /[\s\]}),:;.]/u;
+
+/** Text between two strings, `"a" like C:\\new "b"`: the quotes around it belong to the strings beside it. */
+const isBetweenStrings = (text: string, opener: number, closer: number): boolean =>
+  opener > 0 &&
+  closer + 1 < text.length &&
+  !OPENS_AFTER.test(text.charAt(opener - 1)) &&
+  !CLOSES_BEFORE.test(text.charAt(closer + 1));
+
 /**
  * Every single-line literal in `text` that holds an escape and passes `accepts`.
  * Each quote is tried as an opener, so a stray quote earlier on the line cannot
@@ -104,7 +114,7 @@ export const jsonLiterals = (text: string, accepts: (source: string) => boolean)
     const closer = nextQuote(text, slash);
     if (closer === -1) break;
     const source = text.slice(opener + 1, closer);
-    if (!LINE_BREAK.test(source) && accepts(source)) {
+    if (!isBetweenStrings(text, opener, closer) && !LINE_BREAK.test(source) && accepts(source)) {
       const literal = decodeLiteral(text, opener + 1, closer);
       if (literal !== undefined) literals.push(literal);
     }

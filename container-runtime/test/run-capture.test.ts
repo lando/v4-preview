@@ -18,7 +18,7 @@ test("runStream captures complete large output before log retention can discard 
     capabilities: { volumeSnapshot: "none" },
     redactor: {
       redactString: (value) => value,
-      redactPrefix: (value) => value,
+      redactPrefix: (value) => ({ text: value, open: undefined }),
       redactValue: (value) => value,
     },
     api: engine.api,

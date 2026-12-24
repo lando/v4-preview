@@ -132,6 +132,16 @@ const SPELLINGS: readonly Spelling[] = [
     write: (s, r) => `${r.pick(COLON_NAMES)}: 'abc\nit''s ${s}\nend'`,
   },
   {
+    name: "after-lines",
+    lineStart: false,
+    write: (s, r) => {
+      const first = r.pick(['"a\nb"', "'it''s\nb'", "'a\nb'"]);
+      const name = r.pick(ASSIGNMENT_NAMES);
+      const second = r.pick([`${name}="${s}"`, `${name}="${s}`, `"${name}="${s}"`, `"; ${name}="${s}"`]);
+      return `${r.pick([`${r.pick(COLON_NAMES)}: `, `${name}=`])}${first} ${second}`;
+    },
+  },
+  {
     name: "quoted-message",
     lineStart: false,
     write: (s, r) => {

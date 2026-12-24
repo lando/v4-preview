@@ -146,16 +146,32 @@ const stripEmittedPrefix = (text: string, prefix: string): string => {
 };
 
 /**
- * What `text`, the masked form of emitted context plus `fresh`, adds to the
- * output. A mask that ends inside the context changes only what is already out,
- * so `fresh` follows as written instead of after a second copy of that context.
+ * What `masked`, the masked form of `context` plus `fresh`, adds to the output
+ * when `emitted` is how that context printed.
+ *
+ * A mask can end inside the context and change what is already out. The text
+ * between masks is unchanged, so those parts are found in the raw text from its
+ * end until one of them, or the mask after it, holds the end of the context.
+ * Every result is a tail of `masked`.
  */
-const addedOutput = (text: string, emitted: string, fresh: string): string => {
-  const stripped = stripEmittedPrefix(text, emitted);
-  if (stripped.length <= fresh.length || !stripped.endsWith(fresh)) return stripped;
-  const freshStart = text.length - fresh.length;
-  const sentinel = text.lastIndexOf(REDACTED, freshStart);
-  return sentinel !== -1 && sentinel + REDACTED.length > freshStart ? stripped : fresh;
+const addedOutput = (masked: string, emitted: string, context: string, fresh: string): string => {
+  if (masked.startsWith(emitted)) return masked.slice(emitted.length);
+  const raw = `${context}${fresh}`;
+  let maskedEnd = masked.length;
+  let rawEnd = raw.length;
+  while (maskedEnd > 0) {
+    const mask = masked.slice(0, maskedEnd).lastIndexOf(REDACTED);
+    const partStart = mask === -1 ? 0 : mask + REDACTED.length;
+    // A `Bearer` mask also rewrites the blanks before it.
+    const part = masked.slice(partStart, maskedEnd).trimEnd();
+    const at = raw.slice(0, rawEnd).lastIndexOf(part);
+    if (at === -1) break;
+    if (at + part.length <= context.length) return masked.slice(maskedEnd);
+    if (at <= context.length) return masked.slice(partStart + context.length - at);
+    maskedEnd = Math.max(mask, 0);
+    rawEnd = at;
+  }
+  return stripEmittedPrefix(masked, emitted);
 };
 
 const encoder = new TextEncoder();
@@ -319,7 +335,7 @@ export const createBytesChannel = (
     // continuation, prefix-redact the rest, and fail closed into a new
     // suppression when the piece itself opens a construct.
     const safeCombined = lineHold.releaseFragment(combined, { final: isEnd });
-    const safe = addedOutput(safeCombined, prevEmitted, text);
+    const safe = addedOutput(safeCombined, prevEmitted, prevRaw, text);
     if (isEnd || lineHold.suppressing()) {
       clearPieceContext();
     } else if (safeCombined === combined) {
@@ -374,7 +390,9 @@ export const createBytesChannel = (
     }
     const [first = "", ...rest] = released;
     const adjusted = [
-      rest.length === 0 ? addedOutput(first, prevEmitted, line) : stripEmittedPrefix(first, prevEmitted),
+      rest.length === 0
+        ? addedOutput(first, prevEmitted, prevRaw, line)
+        : stripEmittedPrefix(first, prevEmitted),
       ...rest,
     ];
     releaseLines(adjusted, valueLayerChanged || adjusted.length !== 1 || adjusted[0] !== line);

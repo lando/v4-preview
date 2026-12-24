@@ -77,7 +77,8 @@ export const DEFAULT_SECRET_ENV_PREFIX = "LANDO_SECRET_";
 
 const PLAIN_WORD = /^(?:[a-z]+|[A-Z]+|[A-Z][a-z]+)$/u;
 
-const looksLikeCredential = (value: string): boolean => {
+/** For a value only guessed to be a secret: masking a short or common one would rewrite ordinary output. */
+export const looksLikeCredential = (value: string): boolean => {
   const text = value.trim();
   if (text.length < 6) return false;
   if (/^[0-9]+$/u.test(text)) return text.length >= 8;

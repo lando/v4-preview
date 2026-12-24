@@ -259,6 +259,15 @@ export interface OpenSecretConstruct {
   readonly maskReplacement?: string;
 }
 
+/** The construct as it stands once the text before it changed length by `offset`. */
+export const moveOpenConstruct = (open: OpenSecretConstruct, offset: number): OpenSecretConstruct => ({
+  ...open,
+  start: open.start + offset,
+  valueStart: open.valueStart + offset,
+  ...(open.maskStart === undefined ? {} : { maskStart: open.maskStart + offset }),
+  ...(open.maskEnd === undefined ? {} : { maskEnd: open.maskEnd + offset }),
+});
+
 /**
  * One recognized construct. `replacement` is `undefined` when the construct is
  * kept as written; `spanStart`..`spanEnd` is the value range it would replace.

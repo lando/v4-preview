@@ -414,7 +414,7 @@ describe("runWithRendererHandling redaction", () => {
         forProfile: () =>
           Effect.succeed({
             redactString: (text: string) => text.split("32").join("[redacted]"),
-            redactPrefix: (text: string) => text.split("32").join("[redacted]"),
+            redactPrefix: (text: string) => ({ text: text.split("32").join("[redacted]"), open: undefined }),
             redactValue: (value: unknown) => value,
           }),
       }),

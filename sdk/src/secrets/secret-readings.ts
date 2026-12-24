@@ -10,7 +10,7 @@
 import { replacePatternsBounded, replaceSpansBounded, retainWithinBytes } from "./bounded-redaction.ts";
 import { type JsonLiteral, encodeInLiteral, jsonLiterals } from "./json-literals.ts";
 import { type LineMergeObserver, observeLineMerge } from "./line-merges.ts";
-import type { OpenSecretConstruct } from "./secret-constructs.ts";
+import { type OpenSecretConstruct, moveOpenConstruct } from "./secret-constructs.ts";
 import { SENTINEL, isAssignmentStop } from "./secret-lexeme.ts";
 import {
   type SecretScan,
@@ -134,71 +134,115 @@ const literalSpans = ({ decoded, sourceOffset }: JsonLiteral, depth: number): Se
 
 interface Pass {
   readonly staged: string;
-  readonly open: OpenSecretConstruct | undefined;
-  readonly floor: readonly SecretSpan[];
-  readonly added: readonly SecretSpan[];
+  readonly spans: readonly SecretSpan[];
   /** Masking changed more than the masked bytes, so the output has to be read again. */
   readonly unsettled: boolean;
 }
 
-/** A value from an escaped opener to a plain quote took one side of another string's quotes with it. */
-const unpairsQuotes = (text: string, span: SecretSpan): boolean =>
-  text.charAt(span.start) === "\\" &&
-  /["']/u.test(text.charAt(span.end - 1)) &&
-  text.charAt(span.end - 2) !== "\\";
+/**
+ * A mask that takes a backslash, a line break or an unpaired quote with it changes how the text around it
+ * pairs up.
+ */
+const changesPairing = (text: string, span: SecretSpan): boolean => {
+  const narrowed = narrowSpan(text, span);
+  if (narrowed === undefined) return false;
+  const dropped = text.slice(narrowed.start, narrowed.end);
+  return (
+    /[\\\r\n]/u.test(dropped) || dropped.split('"').length % 2 === 0 || dropped.split("'").length % 2 === 0
+  );
+};
 
-/** In a prefix, a span that reaches past the open construct would take its opener away. */
-const readPass = (staged: string, close: boolean): Pass => {
-  const scan = scanSecretText(staged);
-  const { open } = scan;
-  const floor = close ? finalSpans(staged, scan) : scan.spans;
+const readPass = (staged: string, scan: SecretScan, floor: readonly SecretSpan[], limit: number): Pass => {
   const added = uncoveredSpans(floor, addedSpans(staged, scan, MAX_LITERAL_DEPTH));
-  const kept = close || open === undefined ? added : added.filter((span) => span.end <= open.start);
+  const kept = limit === staged.length ? added : added.filter((span) => span.end <= limit);
   return {
     staged,
-    open,
-    floor,
-    added: kept,
-    unsettled: kept.length > 0 || floor.some((span) => unpairsQuotes(staged, span)),
+    spans: kept.length === 0 ? floor : mergeSecretSpans([...floor, ...kept]),
+    unsettled: kept.length > 0 || floor.some((span) => changesPairing(staged, span)),
   };
 };
 
-const mergedSpans = (pass: Pass): readonly SecretSpan[] => mergeSecretSpans([...pass.floor, ...pass.added]);
-
-const holdsSameConstruct = (left: string, right: string): boolean => {
-  const [before, after] = [findOpenSecretConstruct(left), findOpenSecretConstruct(right)];
-  if (before === undefined || after === undefined) return before === after;
-  return left.slice(before.start) === right.slice(after.start);
+const readComplete = (text: string): Pass => {
+  const staged = redactUrlUserinfo(text);
+  const scan = scanSecretText(staged);
+  return readPass(staged, scan, finalSpans(staged, scan), staged.length);
 };
 
-/** Mask every secret construct in complete text (`close` true) or in a prefix. */
-export const redactSecrets = (text: string, close: boolean, onLineMerge?: LineMergeObserver): string => {
-  const first = readPass(redactUrlUserinfo(text), close);
-  const observe = (staged: string, spans: readonly SecretSpan[]): void => {
-    if (onLineMerge === undefined) return;
-    for (const span of [...spans].reverse()) observeLineMerge(staged, span, onLineMerge);
-  };
-  const floorOnly = (): string => {
-    observe(first.staged, first.floor);
-    return renderSecretSpans(first.staged, first.floor);
-  };
-  if (!first.unsettled) return floorOnly();
-  // Masking changes which quotes pair up, so the output is read again until it stops changing.
-  const passes = [{ staged: first.staged, spans: mergedSpans(first) }];
-  let output = renderSecretSpans(first.staged, mergedSpans(first));
-  while (true) {
-    const next = readPass(redactUrlUserinfo(output), close);
-    const spans = mergedSpans(next);
-    const rendered = renderSecretSpans(next.staged, spans);
+/** Read the output again until it stops changing, or `undefined` when it does not. */
+const settle = (
+  first: Pass,
+  read: (output: string) => Pass,
+): { readonly output: string; readonly passes: readonly Pass[] } | undefined => {
+  const passes = [first];
+  let output = renderSecretSpans(first.staged, first.spans);
+  while (first.unsettled) {
+    const next = read(output);
+    const rendered = renderSecretSpans(next.staged, next.spans);
     if (rendered === output) break;
-    if (passes.length === MAX_PASSES) return close ? SENTINEL : floorOnly();
-    passes.push({ staged: next.staged, spans });
+    if (passes.length === MAX_PASSES) return undefined;
+    passes.push(next);
     output = rendered;
   }
-  // A stream holds or releases a prefix by its open construct, which added spans must leave alone.
-  if (!close && !holdsSameConstruct(renderSecretSpans(first.staged, first.floor), output)) return floorOnly();
-  for (const pass of passes) observe(pass.staged, pass.spans);
-  return output;
+  return { output, passes };
+};
+
+/** Mask every secret construct in complete text. */
+export const redactSecrets = (text: string): string =>
+  settle(readComplete(text), readComplete)?.output ?? SENTINEL;
+
+/** The settled masking of a text that goes on. */
+export interface RedactedPrefix {
+  readonly text: string;
+  /**
+   * The leftmost construct later text could complete, at its place in `text`. Take it from here: masks
+   * before it change which quotes pair up, so reading `text` again can miss it.
+   */
+  readonly open: OpenSecretConstruct | undefined;
+}
+
+/** True when both texts leave the same construct open, or neither leaves one. */
+const holdSame = (left: RedactedPrefix, right: RedactedPrefix): boolean => {
+  if (left.open === undefined || right.open === undefined) return left.open === right.open;
+  return left.text.slice(left.open.start) === right.text.slice(right.open.start);
+};
+
+/**
+ * Mask every secret construct in a prefix. Its open construct is held as written, so no pass touches the
+ * text from there on, and only the text before it settles.
+ */
+export const redactSecretsPrefix = (text: string, onLineMerge?: LineMergeObserver): RedactedPrefix => {
+  const staged = redactUrlUserinfo(text);
+  const scan = scanSecretText(staged);
+  const { open, spans: floor } = scan;
+  const openStart = open === undefined ? staged.length : Math.min(open.start, open.maskStart ?? open.start);
+  const held = floor.every((span) => span.end <= openStart) ? staged.length - openStart : 0;
+  const readAgain = (output: string): Pass => {
+    const settledEnd = output.length - held;
+    const next = `${redactUrlUserinfo(output.slice(0, settledEnd))}${output.slice(settledEnd)}`;
+    const nextScan = scanSecretText(next);
+    const limit = held > 0 ? next.length - held : (nextScan.open?.start ?? next.length);
+    const spans = held > 0 ? nextScan.spans.filter((span) => span.end <= limit) : nextScan.spans;
+    return readPass(next, nextScan, spans, limit);
+  };
+  const reopen = (output: string): RedactedPrefix => ({
+    text: output,
+    open: output === staged ? open : findOpenSecretConstruct(output),
+  });
+  const plainOutput = renderSecretSpans(staged, floor);
+  const settled = settle(readPass(staged, scan, floor, openStart), readAgain);
+  let result = reopen(settled?.output ?? plainOutput);
+  let passes = settled?.passes;
+  // With nothing held yet, the plain scan's output still decides whether a stream waits for more.
+  if (held === 0 && result.text !== plainOutput) {
+    const plain = reopen(plainOutput);
+    if (!holdSame(plain, result)) [result, passes] = [plain, undefined];
+  }
+  if (onLineMerge !== undefined)
+    for (const pass of passes ?? [{ staged, spans: floor }])
+      for (const span of [...pass.spans].reverse()) observeLineMerge(pass.staged, span, onLineMerge);
+  if (open === undefined || held === 0) return result;
+  const moved = moveOpenConstruct(open, result.text.length - held - openStart);
+  return result.open !== undefined && result.open.start < moved.start ? result : { ...result, open: moved };
 };
 
 /** Bounded complete-text masking: exact, or `undefined` when the budget is exceeded. */
@@ -207,8 +251,9 @@ export const redactSecretsBounded = (text: string, maxBytes: number): string | u
   for (let count = 0; count <= MAX_PASSES; count += 1) {
     const staged = replacePatternsBounded(output, URL_USERINFO_REPLACEMENTS, maxBytes);
     if (staged === undefined) return undefined;
-    const pass = readPass(staged, true);
-    const rendered = replaceSpansBounded(staged, mergedSpans(pass), maxBytes);
+    const scan = scanSecretText(staged);
+    const pass = readPass(staged, scan, finalSpans(staged, scan), staged.length);
+    const rendered = replaceSpansBounded(staged, pass.spans, maxBytes);
     if (rendered === undefined) return undefined;
     if (rendered === output || (count === 0 && !pass.unsettled)) return rendered;
     output = rendered;

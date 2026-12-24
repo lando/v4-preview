@@ -302,7 +302,35 @@ const multiLineCases = [
     "password: 'x''\nfoo token: 'hunter2'",
     `password: '${REDACTED}''\nfoo token: '${REDACTED}'`,
   ],
+  [
+    "quoted key after a value that spans lines",
+    `token: "a\nb" "/secret="hunter2`,
+    `token: "${REDACTED}" "/secret=${REDACTED}`,
+  ],
+  [
+    "assignment after a value holding an apostrophe",
+    `password: 'it''s\nmine' "; export API_TOKEN="hunter2`,
+    `password: '${REDACTED}' "; export API_TOKEN=${REDACTED}`,
+  ],
+  [
+    "quoted key after a value that opens with a doubled quote",
+    `token: '''\n'"/secret="hunter2`,
+    `token: '${REDACTED}'"/secret=${REDACTED}`,
+  ],
+  [
+    "closer that starts its own line",
+    `password: "hunter2\n"\nnext line`,
+    `password: "${REDACTED}"\nnext line`,
+  ],
 ] as const;
+
+/** Text between two strings is not the inside of one. */
+const plainTextCases = (
+  [
+    ["path between two strings", String.raw`copied "a.txt" token: 12 files to C:\new\backup "ok"`],
+    ["reference between two strings", String.raw`say "hi" password: $DB_PASSWORD in C:\repo\new "quoted"`],
+  ] as const
+).map(([name, text]) => [name, text, text] as const);
 
 const referenceCases = [
   ["env", "$PASS", "\t", "x:\n  "],
@@ -319,6 +347,7 @@ for (const [name, input, expected] of [
   ...encodedReferenceCases,
   ...shellWordCases,
   ...multiLineCases,
+  ...plainTextCases,
   ...referenceCases.map(([name, value, terminator, prefix]) => {
     const input = encodedValue(prefix, value, terminator);
     return [name, input, input] as const;

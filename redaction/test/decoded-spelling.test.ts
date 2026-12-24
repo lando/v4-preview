@@ -77,7 +77,7 @@ test("a decoded spelling keeps whole-token matching", () => {
   expect(redactor.redactString('p"qrstu p"qrstu-seo')).toBe(`${REDACTED} p"qrstu-seo`);
 });
 
-test.each([String.raw`\n`, String.raw`\u0031\u0032`])(
+test.each([String.raw`\n`, String.raw`\u0031\u0032`, String.raw`se\u0063ond`])(
   "an unusable decoding of authoritative %s neither suppresses nor masks text",
   (value) => {
     const redactor = createStandaloneRedactor("secrets", { authoritativeTokens: [value] });
