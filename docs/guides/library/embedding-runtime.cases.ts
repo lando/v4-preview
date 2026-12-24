@@ -2,7 +2,7 @@ import { expect } from "bun:test";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { openLandoRuntime, resolveApp } from "@lando/core";
-import { ServiceName, type TunnelTarget } from "@lando/core/schema";
+import { type GlobalConfig, ServiceName, type TunnelTarget } from "@lando/core/schema";
 import {
   Dataset,
   InteractionService,
@@ -20,6 +20,7 @@ import {
   makeTestTunnelService,
   withService,
 } from "@lando/core/testing";
+import { testCaPem } from "@lando/sdk/test";
 import { Deferred, Effect, Exit, Fiber, type Layer, Stream } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 
@@ -33,6 +34,7 @@ const openTestApp = Effect.fnUntraced(function* (
       Layer.Layer<TunnelService> | Layer.Layer<RemoteSource> | Layer.Layer<Dataset>
     >;
     readonly webYaml?: string;
+    readonly network?: NonNullable<GlobalConfig["network"]>;
   },
 ) {
   const provider = options.provider ?? TestRuntimeProvider;
@@ -50,6 +52,7 @@ const openTestApp = Effect.fnUntraced(function* (
       userConfRoot: join(cwd, "conf"),
       userDataRoot: join(cwd, "data"),
       userCacheRoot: join(cwd, "cache"),
+      ...(options.network === undefined ? {} : { network: options.network }),
     },
     plugins: {
       policy: "bundled-only",
@@ -117,6 +120,49 @@ const checkForeground = Effect.fnUntraced(function* (cwd: string, end: "close" |
 });
 
 export const cases: readonly GuideCase[] = [
+  {
+    id: "trust-ignores-disabled-env",
+    reason:
+      "With environment sources off, proxy and CA variables in the host process reach no plan, while the host's own trust config does.",
+    tags: ["library", "network"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const ambient = {
+          HTTPS_PROXY: "http://ambient.example.test:3128",
+          no_proxy: "ambient.example.test",
+          LANDO_NETWORK_CA_CERTS: "not a list, so reading it would fail the plan",
+        };
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const before = Object.keys(ambient).map((name) => [name, process.env[name]] as const);
+            Object.assign(process.env, ambient);
+            return before;
+          }),
+          (before) =>
+            Effect.sync(() => {
+              for (const [name, value] of before) {
+                if (value === undefined) delete process.env[name];
+                else process.env[name] = value;
+              }
+            }),
+        );
+        const ca = join(context.testDir, "corp.pem");
+        yield* Effect.promise(() => Bun.write(ca, testCaPem(1)));
+        const { app } = yield* openTestApp(context.testDir, {
+          webYaml: "    type: node:22\nrouter:\n  enabled: false\n",
+          network: {
+            ca: { certs: [ca], trustHost: true, injectIntoServices: true },
+            proxy: { noProxy: [], injectIntoServices: true },
+          },
+        });
+        const web = (yield* app.plan).services[ServiceName.make("web")];
+        expect(web?.mounts).toContainEqual(expect.objectContaining({ type: "bind", source: ca }));
+        expect(web?.environment.SSL_CERT_FILE).toBe("/etc/lando/certs/ca-bundle.pem");
+        expect(web?.environment).not.toHaveProperty("HTTPS_PROXY");
+        expect(JSON.stringify(web?.environment)).not.toContain("ambient.example.test");
+      }),
+  },
   {
     id: "pending-remote-confirmation",
     reason: "A pending sync confirmation must not block remote listing or stopping the same app.",

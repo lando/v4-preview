@@ -39,6 +39,7 @@ import type { ExposureInput } from "../project-approval/exposure-facts.ts";
 import { planExposureGate } from "../project-approval/plan-exposure.ts";
 import { applyPreparedAppFeatures } from "../services/app-feature.ts";
 import { appFeatureCacheInput } from "../services/app-feature-preparation.ts";
+import { trustEnvironment } from "../services/config.ts";
 import { validateServiceDependencies } from "../services/dependency-validation.ts";
 import type { ApplicationConfig } from "../services/feature-preparation.ts";
 import { resolveSecurityFeature } from "../services/network-inject.ts";
@@ -177,9 +178,10 @@ function* assemblePlan(
     configured: globalConfig?.defaultRouterService,
     platform: policyOwner.platform,
   });
+  const trustEnv = yield* trustEnvironment(authoredLandofile.context.env);
   const { networkPlan, globalCas } = yield* planGlobalNetworkTrust({
     network: globalConfig?.network,
-    env: authoredLandofile.context.env,
+    env: trustEnv,
     appRoot,
     landofilePath,
   });
@@ -264,7 +266,6 @@ function* assemblePlan(
             serviceName: name,
             security: pinnedService.security,
             network: globalConfig?.network,
-            env: authoredLandofile.context.env,
             networkPlan,
             globalCas,
             fileSystem,

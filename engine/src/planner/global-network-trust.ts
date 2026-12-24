@@ -11,7 +11,7 @@ import { loadGlobalSecurityCas } from "../services/network-inject.ts";
  */
 export const planGlobalNetworkTrust = Effect.fnUntraced(function* (input: {
   readonly network: Parameters<typeof resolveNetworkTrustPlan>[0]["network"];
-  /** Captured invocation environment; proxy/CA env vars resolve from here, never ambient process.env. */
+  /** The invocation environment trust may read (`trustEnvironment`), never ambient process.env. */
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly appRoot: string;
   readonly landofilePath: string;
