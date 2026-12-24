@@ -330,3 +330,41 @@ test("an app keeps its own build steps beside the one that goes", async () => {
   );
   expect(build).toEqual({ prepare: [{ run: "composer install" }] });
 });
+
+test.each([
+  ["true", true, 0],
+  ["off", false, 0],
+  ["'false'", false, 0],
+  ["''", false, 0],
+  ["0", false, 0],
+  ["'debug, develop'", "debug,develop", 0],
+  ["'off,debug'", "debug", 0],
+  // Xdebug had no such mode, so it was off.
+  ["'true'", false, 1],
+  ["1", false, 1],
+  ["'debug,nope'", "debug", 1],
+])("xdebug: %s runs what Lando 3 ran", async (value, expected, reviews) => {
+  const { xdebug, notes } = await php(`, xdebug: ${value}`);
+  expect(xdebug).toBe(expected);
+  expect(notes.filter((note) => note.includes("to Xdebug"))).toHaveLength(reviews);
+});
+
+test("a tool the app told Lando 3 not to install is not missed", async () => {
+  const { diagnostics } = await convert({
+    ".lando.yml": "name: app\nrecipe: backdrop\nconfig: {backdrush: false, bee: false, drush: false}\n",
+  });
+  const dropped = diagnostics.filter(({ kind }) => kind === "dropped").map(({ message }) => message);
+  expect(dropped).toHaveLength(3);
+  for (const message of dropped) expect(message).toContain("not to install");
+});
+
+test("app_mount: true over a file that turns the mount off is a setting like any other", async () => {
+  const { diagnostics, services } = await convert({
+    ".lando.yml": 'name: app\nservices: {web: {type: "node:24", app_mount: disabled}}\n',
+    ".lando.local.yml": "services: {web: {app_mount: true}}\n",
+  });
+  expect(mapping(services.web).appMount).not.toBe(false);
+  expect(diagnostics.map(({ message }) => message).filter((message) => message.includes("no rule"))).toEqual(
+    [],
+  );
+});

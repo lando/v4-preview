@@ -227,6 +227,7 @@ export const lowerCatalogCommon = (
     drop(["port"], "This value is not a TCP port number; Lando 3 never ran a server there.");
   cursor.take(["port"]);
 
+  if (service.app_mount === true) cursor.take(["app_mount"]);
   if (appMountDisabled) {
     cursor.take(["app_mount"]);
     patch.appMount = false;

@@ -28,6 +28,8 @@ interface Setting {
 interface Lost {
   readonly message: string;
   readonly remediation: string;
+  /** What to say about `false`, where that told Lando 3 not to do it. */
+  readonly unwanted?: Pick<Lost, "message" | "remediation">;
 }
 type ConfigKeys = Readonly<Record<string, Setting | Lost>>;
 
@@ -85,6 +87,14 @@ const notInstalled = (tool: string): Lost => ({
   remediation: `If you need that ${tool} version, install it with a build step on services.appserver.`,
 });
 
+const optional = (tool: string): Lost => ({
+  ...notInstalled(tool),
+  unwanted: {
+    message: `This told Lando 3 not to install ${tool}, so nothing is lost.`,
+    remediation: "No action is needed.",
+  },
+});
+
 const SHARED: ConfigKeys = {
   database: to("services.database.type"),
   "config.database": to("services.database.config.database"),
@@ -126,9 +136,9 @@ const CONFIG_KEYS: Readonly<Record<string, ConfigKeys>> = {
   wordpress: { ...PHP, version: notInstalled("WP-CLI") },
   backdrop: {
     ...PHP,
-    bee: notInstalled("Bee"),
-    drush: notInstalled("Drush"),
-    backdrush: notInstalled("Backdrush"),
+    bee: optional("Bee"),
+    drush: optional("Drush"),
+    backdrush: optional("Backdrush"),
   },
   drupal: { ...PHP, drush_uri: to("services.appserver.overrides.environment.DRUSH_OPTIONS_URI") },
   mean: {
@@ -173,7 +183,11 @@ const settingsOf = (
     const setting = known !== undefined && "path" in known ? known : undefined;
     const converted = isEmpty(value) ? undefined : setting?.as === undefined ? value : setting.as(value);
     if (setting === undefined || converted === undefined) {
-      const lost = known === undefined || "path" in known ? unused(recipeId, path, value) : known;
+      const { unwanted, ...reported } =
+        known === undefined || "path" in known
+          ? { ...unused(recipeId, path, value), unwanted: undefined }
+          : known;
+      const lost = mergedToPlain(value) === false ? (unwanted ?? reported) : reported;
       for (const occurrence of locationsOf(value))
         diagnostics.push(recipeSetting({ kind: "dropped", ...lost, occurrence }));
       return;
