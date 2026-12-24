@@ -25,7 +25,6 @@ export { PHP_BASELINE_STEP_ID } from "./php-baseline.ts";
 export { PHP_COMPOSER_PACKAGES_STEP_ID } from "./php-composer-packages.ts";
 export { PHP_FEATURE_ID, phpServiceFeature } from "./php-feature.ts";
 export {
-  PHP_APT_PACKAGE_PINS,
   PHP_COMMON_EXTENSIONS,
   PHP_COMPOSER,
   PHP_COMPOSER_STEP_ID,

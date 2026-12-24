@@ -32,15 +32,15 @@ export type PhpComposerMajor = keyof typeof PHP_COMPOSER_MAJORS;
 
 export const PHP_COMPOSER: PhpComposerRelease = PHP_COMPOSER_RELEASES["2.10.2"];
 
-export const PHP_APT_PACKAGE_PINS = {
-  unzip: "6.0-28+deb12u1",
-  "libfreetype6-dev": "2.12.1+dfsg-5+deb12u4",
-  "libicu-dev": "72.1-3+deb12u1",
-  "libjpeg62-turbo-dev": "1:2.1.5-2",
-  "libpng-dev": "1.6.39-2+deb12u6",
-  "libpq-dev": "15.20-0+deb12u1",
-  "libzip-dev": "1.7.3-1+b1",
-} as const;
+const PHP_APT_PACKAGES = [
+  "libfreetype6-dev",
+  "libicu-dev",
+  "libjpeg62-turbo-dev",
+  "libpng-dev",
+  "libpq-dev",
+  "libzip-dev",
+  "unzip",
+] as const;
 
 export const PHP_COMMON_EXTENSIONS = [
   "bcmath",
@@ -75,20 +75,17 @@ const VERSIONS_WITHOUT_MBSTRING: ReadonlyArray<SupportedPhpVersion> = ["8.6"];
 const prerequisitesFor = (version: SupportedPhpVersion) =>
   VERSIONS_WITHOUT_MBSTRING.includes(version)
     ? {
-        aptPackages: { ...PHP_APT_PACKAGE_PINS, "libonig-dev": "6.9.8-1" },
+        aptPackages: [...PHP_APT_PACKAGES, "libonig-dev"].sort(),
         build: [...PHP_EXTENSIONS_TO_BUILD, "mbstring"],
       }
-    : { aptPackages: PHP_APT_PACKAGE_PINS, build: PHP_EXTENSIONS_TO_BUILD };
+    : { aptPackages: PHP_APT_PACKAGES, build: PHP_EXTENSIONS_TO_BUILD };
 
-// Exact direct-package pins and the resolved dpkg manifest bound cold builds within Debian's
-// retention window. The upstream php image and transitive apt closure remain mutable.
 export const phpPrerequisitesCommand = (version: SupportedPhpVersion): string => {
   const { aptPackages, build } = prerequisitesFor(version);
-  const packages = Object.entries(aptPackages).map(([name, pin]) => `${name}=${pin}`);
   return [
     "set -eux",
-    "apt-get update",
-    `apt-get install -y --no-install-recommends ${packages.join(" ")}`,
+    "apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update",
+    `apt-get -o Acquire::Retries=3 install -y --no-install-recommends ${aptPackages.join(" ")}`,
     "docker-php-ext-configure gd --with-freetype --with-jpeg",
     `docker-php-ext-install -j"$(nproc)" ${build.join(" ")}`,
     `mkdir -p ${PHP_APT_MANIFEST_PATH.slice(0, PHP_APT_MANIFEST_PATH.lastIndexOf("/"))}`,

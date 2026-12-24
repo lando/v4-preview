@@ -6,7 +6,6 @@ import { ServiceBuildAcquisition, type ServiceType } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Schema } from "effect";
 import {
-  PHP_APT_PACKAGE_PINS,
   PHP_BASELINE_STEP_ID,
   PHP_COMMON_EXTENSIONS,
   PHP_COMPOSER,
@@ -21,8 +20,6 @@ import {
   PHP_COMPOSER_RELEASES,
   PHP_PREREQUISITES_STEP_ID,
   phpPrerequisiteBuildSteps,
-  phpPrerequisitesBuildKeyInputs,
-  phpPrerequisitesCommand,
 } from "../src/services/php-prerequisites.ts";
 import { PHP_WP_CLI } from "../src/services/php-wp-cli.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
@@ -112,10 +109,10 @@ describe("stock PHP prerequisite plan", () => {
     const php86 = await prerequisites(php86ServiceType);
     // Then
     expect(php86?.command).toMatch(/docker-php-ext-install[^&]*\bmbstring\b/);
-    expect(php86?.command).toMatch(/apt-get install [^&]*\blibonig-dev=/);
-    expect(php86?.buildKeyInputs?.aptPackages).toHaveProperty("libonig-dev");
+    expect(php86?.command).toMatch(/apt-get [^&]*install [^&]*\blibonig-dev\b/);
+    expect(php86?.buildKeyInputs?.aptPackages).toContain("libonig-dev");
     expect(php85?.command).not.toMatch(/mbstring|libonig/);
-    expect(php85?.buildKeyInputs?.aptPackages).not.toHaveProperty("libonig-dev");
+    expect(php85?.buildKeyInputs?.aptPackages).not.toContain("libonig-dev");
   });
 
   test("installs verified WP-CLI and permits root when framework is wordpress", async () => {
@@ -251,11 +248,6 @@ describe("stock PHP prerequisite plan", () => {
       "service-lando.php:composer",
       "service-lando.php:apache-default-site",
     ]);
-    expect(steps[1]?.buildKeyInputs).toEqual({
-      aptPackages: PHP_APT_PACKAGE_PINS,
-      extensions: PHP_COMMON_EXTENSIONS,
-    });
-    expect(steps[1]?.command).toBe(phpPrerequisitesCommand("8.2"));
     expect(steps[1]?.user).toBe("root");
     expect("privileged" in (rawPrereq ?? {})).toBe(false);
     expect(steps[2]?.buildKeyInputs).toEqual({ composer: composerIdentity(PHP_COMPOSER) });
@@ -365,15 +357,17 @@ describe("PHP Composer compatibility", () => {
 });
 
 describe("PHP prerequisites build key", () => {
-  test("keeps planned step inputs on the apt pins and extensions", () => {
+  test("installs Debian packages by name and keys the build on them and the extensions", () => {
     const [step] = phpPrerequisiteBuildSteps("8.2", false);
+    const packages = (/apt-get [^&]*\binstall ([^&]*)/.exec(String(step?.command))?.[1] ?? "")
+      .trim()
+      .split(" ")
+      .filter((argument) => !argument.startsWith("-"));
 
-    expect(step?.id).toBe(PHP_PREREQUISITES_STEP_ID);
-    expect(step?.buildKeyInputs).toEqual(phpPrerequisitesBuildKeyInputs("8.2"));
-    expect(step?.buildKeyInputs).toEqual({
-      aptPackages: PHP_APT_PACKAGE_PINS,
-      extensions: PHP_COMMON_EXTENSIONS,
-    });
+    expect(packages).toContain("unzip");
+    // Debian deletes superseded versions, so an exact one would fail the next cold build.
+    expect(packages.filter((name) => name.includes("="))).toEqual([]);
+    expect(step?.buildKeyInputs).toEqual({ aptPackages: packages, extensions: PHP_COMMON_EXTENSIONS });
   });
 });
 
