@@ -48,17 +48,18 @@ export const checkBuildSecrets = Effect.fnUntraced(function* (provider: RuntimeP
       }),
     );
   };
-  const authoredStep: ArtifactFields = {
+  const authoredStep = (command: string): ArtifactFields => ({
     extensions: {
       ...base.extensions,
       "@lando/core/service-features": {
-        buildSteps: [{ id: "authored-artifact:contract", phase: "build", command: READ }],
+        buildSteps: [{ id: "authored-artifact:contract", phase: "build", command }],
       },
     },
-  };
+  });
 
   if (!provider.capabilities.buildSecrets) {
-    const refused = yield* Effect.result(build("refused", authoredStep, EXPECTED));
+    // The step passes without the secret, so only a refusal can fail this build.
+    const refused = yield* Effect.result(build("refused", authoredStep("true"), EXPECTED));
     yield* requireContract(
       Result.isFailure(refused),
       "buildArtifact refuses build secrets when buildSecrets is not declared",
@@ -77,7 +78,7 @@ export const checkBuildSecrets = Effect.fnUntraced(function* (provider: RuntimeP
   yield* Effect.gen(function* () {
     for (const [label, fields] of [
       ["dockerfile", dockerfile],
-      ["step", authoredStep],
+      ["step", authoredStep(READ)],
     ] as const) {
       const artifact = yield* build(label, fields, EXPECTED).pipe(
         providerContractStep(`a ${label} build reads its secret`),
