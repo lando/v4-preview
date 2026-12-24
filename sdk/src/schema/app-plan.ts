@@ -147,7 +147,7 @@ const ServicePlanFields = {
   }),
   secretFiles: Schema.optionalKey(Schema.Array(SecretFilePlan)).annotate({
     description:
-      "Secrets written into the container as files before each start; names where each value comes from, never the value.",
+      "Secrets written into the container as files before it first starts; names where each value comes from, never the value.",
     [SchemaNotCredentialAnnotationId]: true,
   }),
   buildSecrets: Schema.optionalKey(Schema.Array(BuildSecretPlan)).annotate({

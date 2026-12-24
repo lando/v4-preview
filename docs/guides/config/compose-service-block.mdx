@@ -138,7 +138,7 @@ These differ:
 
 - `external: true` fails lint. Lando doesn't read secrets from the container engine, so give the entry a `file`, an `environment`, or a `content`.
 - `content:` must hold a `${secret:...}` reference. Lando refuses plain text there, because it would have to store it.
-- Lando copies the value into the container before each start. It doesn't mount the host file, so run `lando restart` after you change it.
+- Lando copies the value into the container before the container first starts. It doesn't mount the host file, so run `lando restart` after you change it, and Lando replaces the container.
 - A secret holds at most 64 KiB, and its `target` can't be inside the app mount or a volume.
 - On the `docker` provider, a service with `read_only: true` can't have secret files.
 

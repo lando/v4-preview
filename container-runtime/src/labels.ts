@@ -48,8 +48,9 @@ export const HELPER_SOURCE_LABEL = "dev.lando.helper-source" as const;
  */
 export const REDACTED_ENV_LABEL = "dev.lando.redacted-env" as const;
 /**
- * JSON array naming the files Lando writes from secrets before each start, never their content. Only a
- * path named here is read back, so another file at a planned path is never taken for a secret.
+ * JSON array naming the files Lando wrote from secrets before the container first started, never their
+ * content. Only a path named here is read back, so another file at a planned path is never taken for a
+ * secret.
  */
 export const SECRET_FILES_LABEL = "dev.lando.secret-files" as const;
 /** Digest of the container-facing host-proxy contract a container was created with. */

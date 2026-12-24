@@ -201,7 +201,7 @@ replacement when Lando has one: `mem_limit`, for example, points you to
 `deploy.resources.limits.memory`.
 
 Compose `configs:` and `secrets:` both work. Lando delivers a secret as a
-file it copies into the container before each start; see
+file it copies into the container before the container first starts; see
 [Paste Compose secrets](../config/compose-service-block.mdx#paste-compose-secrets)
 for what differs from Compose.
 

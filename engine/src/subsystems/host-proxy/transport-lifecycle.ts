@@ -12,7 +12,8 @@ import type { HostProxySessionPaths } from "./transport-session.ts";
 
 /**
  * Ends the app's host-proxy worker. `stop` keeps what the app's stopped containers bind (the
- * container-facing directory, its generation, and the shim), so they can be read and start again; `retire` removes the whole run directory.
+ * container-facing directory, its generation, and the shim), so they can be read and start again;
+ * `retire` removes the whole run directory.
  */
 export const cleanupHostProxyRunLandoState = Effect.fnUntraced(
   function* (

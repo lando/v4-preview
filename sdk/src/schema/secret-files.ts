@@ -69,7 +69,7 @@ export const SecretFilePlan = Schema.Struct({
 }).annotate({
   identifier: "SecretFilePlan",
   description:
-    "One secret delivered to a service as a file, written into the container before each start and never mounted.",
+    "One secret delivered to a service as a file, written into its container before the container first starts and never mounted.",
 });
 export type SecretFilePlan = typeof SecretFilePlan.Type;
 

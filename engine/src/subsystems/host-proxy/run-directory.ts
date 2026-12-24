@@ -128,9 +128,10 @@ const removeEntries = async (directory: string, keep: ReadonlySet<string>): Prom
 /**
  * Clears a run directory whose worker is gone without retiring the app's host-proxy: every
  * session file goes, but the container-facing directory itself, its generation, and the shim stay so
- * containers that bind them can be opened while stopped and see the next session. A run directory that is no longer private, or
- * whose container-facing directory or generation is not ours, is removed whole; the next session
- * recreates it privately under a new generation, which changes the container contract.
+ * containers that bind them can be opened while stopped and see the next session. A run directory
+ * that is no longer private, or whose container-facing directory or generation is not ours, is
+ * removed whole; the next session recreates it privately under a new generation, which changes the
+ * container contract.
  */
 export const resetHostProxyRunDirectory = async (runDir: string): Promise<void> => {
   const directory = hostProxyContainerDirectory(runDir);

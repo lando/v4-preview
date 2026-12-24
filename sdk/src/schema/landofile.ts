@@ -461,7 +461,7 @@ const COMPOSE_CONFIGS_DESCRIPTION =
   "Service config grants as source-name strings or long entries; capability-checked and normalized into authored read-only file mounts in ServicePlan.mounts, honoring source, target (default /<name>), and numeric or octal-string mode. Lando mounts, storage, and tmpfs take precedence; duplicate Compose volume/config destinations are rejected.";
 
 const COMPOSE_SECRETS_DESCRIPTION =
-  "Secrets this service reads from files, as source-name strings or long entries; each becomes a file in the container, /run/secrets/<name> by default with mode 0444 and owner 0:0, written before every start and never put in the environment.";
+  "Secrets this service reads from files, as source-name strings or long entries; each becomes a file in the container, /run/secrets/<name> by default with mode 0444 and owner 0:0, written before the container first starts and never put in the environment.";
 
 const SERVICE_CERTS_DESCRIPTION =
   "Leaf TLS certificate for this service: true issues one from the active certificate authority, false disables issuance, a path supplies a custom certificate, and an object supplies an explicit certificate and key. Separate from security.ca, which adds trusted certificate authorities.";
