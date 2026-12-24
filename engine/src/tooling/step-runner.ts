@@ -10,7 +10,7 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { ConfigExpressionError, ToolingCompileError, ToolingStepConditionError } from "@lando/sdk/errors";
 import type { ExpressionContext } from "@lando/sdk/expressions";
 import { isPlainRecord } from "@lando/sdk/landofile";
-import { shellDialectForService } from "@lando/sdk/landofile/execution-sites";
+import { readsServiceUrl, shellDialectForService } from "@lando/sdk/landofile/execution-sites";
 import type { EnvironmentValue, PublicRouteFact } from "@lando/sdk/schema";
 import { Environment, EventForSelector, PortablePath } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
@@ -210,7 +210,8 @@ interface StepServiceRun {
 /**
  * The service each run of a `cmd` step names, without running anything: one entry per `for` item
  * whose condition lets it run. The step's own run reads the same values, so a service that can't be
- * resolved here can't be resolved then either.
+ * resolved here can't be resolved then either. Only that run knows public route facts, so a service
+ * that reads one is left out, and a condition that reads one counts as met.
  */
 export const resolveStepServices = Effect.fnUntraced(function* (
   node: ToolingStepNode,
@@ -219,6 +220,9 @@ export const resolveStepServices = Effect.fnUntraced(function* (
   const leaf = node.kind === "for" ? node.body.leaf : node.leaf;
   if (leaf.kind !== "cmd") return [];
   const site = leaf.invocationSites?.find(isServiceSite);
+  if (site !== undefined && readsServiceUrl(site.template)) return [];
+  const condition =
+    typeof leaf.condition === "object" && readsServiceUrl(leaf.condition.template) ? true : leaf.condition;
   const context: ExpressionContext = event === undefined ? {} : { event };
   let iterations: ReadonlyArray<{ readonly context: ExpressionContext; readonly key?: string | number }> = [
     { context },
@@ -240,8 +244,7 @@ export const resolveStepServices = Effect.fnUntraced(function* (
     iterations,
     Effect.fnUntraced(function* ({ context: itemContext, key }): Effect.fn.Return<readonly StepServiceRun[]> {
       // A condition that fails to evaluate is the step's own failure to report, so the item still counts.
-      if (!(yield* conditionAllows(leaf.condition, itemContext).pipe(Effect.orElseSucceed(() => true))))
-        return [];
+      if (!(yield* conditionAllows(condition, itemContext).pipe(Effect.orElseSucceed(() => true)))) return [];
       const item = key === undefined ? {} : { key };
       if (site === undefined) return [{ ...item, service: Result.succeed(leaf.service) }];
       const service = yield* instantiateInvocation({
