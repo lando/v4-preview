@@ -949,7 +949,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "service-ca-trust",
     guide: "docs/guides/config/corporate-network-trust.mdx",
-    sources: ["plugins/service-lando/src/features/security.ts"],
+    sources: [
+      "engine/src/planner/app-no-proxy.ts",
+      "engine/src/services/no-proxy.ts",
+      "plugins/service-lando/src/features/security.ts",
+    ],
   },
   {
     feature: "service-certs",

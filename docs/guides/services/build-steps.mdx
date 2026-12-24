@@ -66,6 +66,8 @@ services:
 
 The Dockerfile, the files in its build context, and every step are build inputs. Change the Dockerfile and the next `lando start` builds a new image, replaces the container, and runs the `build.app` steps again.
 
+If you configured a corporate proxy in Lando, the Dockerfile and the `build.artifact` steps both use it. Changing the proxy doesn't build a new image. See [Use the proxy in image builds](../config/corporate-network-trust.mdx#use-the-proxy-in-image-builds), which also covers a private CA.
+
 ## Choose where setup work runs
 
 A `build.app` step starts after the service's own command. Lando publishes the service's routes and waits for it to be ready only after the steps finish. That suits a service that keeps running while the step's work is missing, such as a PHP or static web server.
