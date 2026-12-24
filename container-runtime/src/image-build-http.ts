@@ -323,6 +323,8 @@ export const requestContainerBuild = (
       yield* input.stream({ method: "POST", path: input.path, headers, upload: input.stdin }).pipe(
         mapStreamFailures((cause) => mapBuildTransportError(input.options, redactor, cause)),
         Stream.runForEach(consume),
+        // Output read before the connection broke still arrives; the read failure stays the failure.
+        Effect.tapError(() => (state.sinkFailed ? Effect.void : Effect.ignore(finish))),
         Effect.flatMap((): Effect.Effect<void, ProviderInternalError> => finish),
         mapFailures(
           (cause): BuildRequestError =>

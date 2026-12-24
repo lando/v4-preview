@@ -276,6 +276,35 @@ test("keeps a remembered build error when reading the response then fails", asyn
   expect(buildFailure.details).toEqual(expect.objectContaining({ message: "build failed" }));
 });
 
+test("delivers output held for an unfinished line when the engine drops the connection", async () => {
+  // Given a BuildKit log message without a line end: logs (3) of vertex (1) on stream 1 (3) with text (4).
+  const text = encoder.encode("compiling 42%");
+  const message = Uint8Array.of(10, 1, 0x61, 24, 1, 34, text.length, ...text);
+  const aux = Buffer.from(Uint8Array.of(26, message.length, ...message)).toString("base64");
+  const dropped = new ProviderUnavailableError({
+    providerId: "docker",
+    operation: "buildArtifact",
+    message: "The engine closed the connection.",
+    remediation: "test",
+  });
+  const outputs: string[] = [];
+
+  // When
+  const failure = await Effect.runPromise(
+    Effect.flip(
+      runBuild({
+        stream: streamedApi([jsonFrame({ id: "moby.buildkit.trace", aux })], dropped),
+        onOutput: (output) => Effect.sync(() => void outputs.push(output)),
+      }),
+    ),
+  );
+
+  // Then
+  expect(outputs).toEqual(["compiling 42%\n"]);
+  expect(failure._tag).toBe("ProviderUnavailableError");
+  expect(failure.message).toBe("The engine closed the connection.");
+});
+
 test("appends a JSON reason to a streamed non-2xx build failure", async () => {
   // Given
   const failure = new ProviderUnavailableError({
