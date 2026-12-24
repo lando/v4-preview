@@ -244,6 +244,8 @@ export function makeAppliedPlanStore(
       if (!isScratchApp(app)) {
         if (read.status === "readable") return isScratchApp(read.plan) ? { status: "missing" } : read;
         if (read.status === "missing") return read;
+        // No scratch app is ever named `global`, so that file has one possible owner.
+        if (app.id === "global") return { ...read, kind: "user" };
         const own = yield* inspectFile({ id: app.id, kind: "scratch" });
         return own.status === "missing" ? bareFailure(read) : { ...read, kind: "user" };
       }
