@@ -1,46 +1,74 @@
-/** Where the collector and the ini file that loads it are mounted, inside PHP's own scan directory. */
-export const PHP_XHPROF_COLLECTOR_PATH = "/usr/local/etc/php/conf.d/zz-lando-xhprof.php";
-export const PHP_XHPROF_INI_PATH = "/usr/local/etc/php/conf.d/zz-lando-xhprof.ini";
+import { URL_CHECK_USER_AGENT } from "@lando/sdk/schema";
 
-/** While this file exists, web requests in this container are not profiled. */
-export const PHP_XHPROF_OFF_PATH = "/tmp/lando-xhprof-off";
+/**
+ * PHP's own scan directory. Everything XHProf reads in the container is here: PHP loads only `*.ini`
+ * from it, and no volume can cover it, so a file written here belongs to one container.
+ */
+export const PHP_XHPROF_DIRECTORY = "/usr/local/etc/php/conf.d";
+export const PHP_XHPROF_COLLECTOR_PATH = `${PHP_XHPROF_DIRECTORY}/zz-lando-xhprof.php`;
+export const PHP_XHPROF_INI_PATH = `${PHP_XHPROF_DIRECTORY}/zz-lando-xhprof.ini`;
+
+/** On profiles every web request. Off profiles only the requests that carry the trigger. */
+export type PhpXhprofState = "on" | "off";
+
+/**
+ * Files `lando xhprof on` and `lando xhprof off` leave in the running container. Without them the
+ * container is in the state its Landofile names, so a new container starts there.
+ */
+export const PHP_XHPROF_SWITCH_PATHS = {
+  on: `${PHP_XHPROF_DIRECTORY}/zz-lando-xhprof-on`,
+  off: `${PHP_XHPROF_DIRECTORY}/zz-lando-xhprof-off`,
+} as const satisfies Record<PhpXhprofState, string>;
+
+/** A web request with this query parameter, POST field, or cookie is profiled, and a script with this environment variable. */
+export const PHP_XHPROF_TRIGGER = "XHPROF_TRIGGER";
+
 /** A status check creates a file with this prefix and a random name, which its web request must quote. */
-export const PHP_XHPROF_PROBE_PREFIX = "/tmp/lando-xhprof-probe-";
+export const PHP_XHPROF_PROBE_PREFIX = `${PHP_XHPROF_DIRECTORY}/zz-lando-xhprof-probe-`;
 export const PHP_XHPROF_PROBE_HEADER = "X-Lando-Xhprof-Probe";
 export const PHP_XHPROF_PROBE_SERVER_KEY = "HTTP_X_LANDO_XHPROF_PROBE";
 
 /** Set by the app feature that finds the app's `xhgui` service. */
 export const PHP_XHPROF_URL_ENV = "LANDO_XHGUI_URL";
 
-export const phpXhprofIni = `; Lando writes this file because this service sets xhprof: true in the Landofile.
-; Switch profiling with lando xhprof on or off.
+export const phpXhprofIni = `; Lando writes this file because this service sets xhprof: in the Landofile.
 auto_prepend_file = "${PHP_XHPROF_COLLECTOR_PATH}"
 `;
 
 /**
- * Runs before every web request. It must never change a response, so it catches everything and does
- * its work after the app has finished.
+ * Runs before every web request and every PHP script. It must never change what they answer or print,
+ * so it catches everything and does its work after the app has finished.
  *
  * PHP ends a request by running shutdown functions, then object destructors, then flushing output.
  * The profile is sent from the last destructor: an app that prints or uses its session in a
  * destructor still can, and an exit() inside an app's shutdown function cannot skip it.
  */
-export const phpXhprofCollector = String.raw`<?php
-// Lando mounts this file because this service sets xhprof: true in the Landofile.
-// It profiles each web request and sends the result to the app's xhgui service.
+export const phpXhprofCollector = (start: PhpXhprofState): string => String.raw`<?php
+// Lando mounts this file because this service sets xhprof: in the Landofile.
+// It profiles web requests and scripts and sends the results to the app's xhgui service.
+// On: every web request. Off: only web requests that carry ${PHP_XHPROF_TRIGGER}.
+// Either way, a script is profiled only when its environment sets ${PHP_XHPROF_TRIGGER}.
 namespace Lando;
 
-if (\PHP_SAPI !== 'cli' && \PHP_SAPI !== 'phpdbg' && !\class_exists(XhprofCollector::class, false)) {
+if (
+    \PHP_SAPI !== 'phpdbg'
+    && (\PHP_SAPI !== 'cli' || (string) \getenv('${PHP_XHPROF_TRIGGER}') !== '')
+    && !\class_exists(XhprofCollector::class, false)
+) {
     final class XhprofCollector
     {
         private const SERVER_FIELDS = [
             'REQUEST_METHOD', 'SERVER_NAME', 'REQUEST_TIME', 'REQUEST_TIME_FLOAT', 'DOCUMENT_ROOT', 'SCRIPT_NAME',
         ];
+        /** A script's $_SERVER also holds its whole environment, so the other names could be anything there. */
+        private const SCRIPT_FIELDS = ['REQUEST_TIME', 'REQUEST_TIME_FLOAT', 'SCRIPT_NAME'];
 
         private static string $xhgui;
         private static float $started;
+        private static int $process;
         private static array $server;
-        private static string $uri;
+        /** Without and with the query parameter names. XHGui groups runs by the first. */
+        private static array $url;
         private static ?self $pending = null;
 
         private function __construct(private bool $last)
@@ -49,17 +77,69 @@ if (\PHP_SAPI !== 'cli' && \PHP_SAPI !== 'phpdbg' && !\class_exists(XhprofCollec
 
         public static function start(): void
         {
-            self::answerStatusCheck();
+            $script = \PHP_SAPI === 'cli';
+            if (!$script) {
+                self::answerStatusCheck();
+            }
+            if (!($script ? self::runsScriptFile() : self::wantsRequest())) {
+                return;
+            }
             self::$xhgui = (string) \getenv('${PHP_XHPROF_URL_ENV}');
-            if (self::$xhgui === '' || !\function_exists('xhprof_enable') || @\is_file('${PHP_XHPROF_OFF_PATH}')) {
+            if (self::$xhgui === '' || !\function_exists('xhprof_enable')) {
                 return;
             }
             self::$started = \microtime(true);
-            // Read now: apps rewrite $_SERVER. Nothing outside this list ever leaves the container.
-            self::$server = \array_intersect_key($_SERVER, \array_flip(self::SERVER_FIELDS));
-            self::$uri = (string) ($_SERVER['REQUEST_URI'] ?? '/');
+            self::$process = (int) \getmypid();
+            // Read now: apps rewrite $_SERVER. Nothing outside these lists ever leaves the container.
+            self::$server = $script
+                ? ['REQUEST_METHOD' => 'CLI'] + \array_intersect_key($_SERVER, \array_flip(self::SCRIPT_FIELDS))
+                : \array_intersect_key($_SERVER, \array_flip(self::SERVER_FIELDS));
+            self::$url = $script ? self::scriptName() : self::requestUrl();
             \register_shutdown_function([self::class, 'atShutdown']);
             \xhprof_enable(\XHPROF_FLAGS_CPU | \XHPROF_FLAGS_MEMORY);
+        }
+
+        private static function wantsRequest(): bool
+        {
+            if (isset($_GET['${PHP_XHPROF_TRIGGER}']) || isset($_POST['${PHP_XHPROF_TRIGGER}']) || isset($_COOKIE['${PHP_XHPROF_TRIGGER}'])) {
+                return true;
+            }
+            // Lando's own check of the app's URLs is not a request anyone wants to read about.
+            return ${start === "on" ? "!" : ""}@\is_file('${PHP_XHPROF_SWITCH_PATHS[start === "on" ? "off" : "on"]}')
+                && ($_SERVER['HTTP_USER_AGENT'] ?? '') !== '${URL_CHECK_USER_AGENT}';
+        }
+
+        /** Code from standard input or an interactive shell has no file, and so no name to show. */
+        private static function runsScriptFile(): bool
+        {
+            return ($_SERVER['SCRIPT_FILENAME'] ?? '') !== '';
+        }
+
+        /** The script, and its command when the first argument reads like one. Other arguments can hold secrets. */
+        private static function scriptName(): array
+        {
+            $command = (string) ($_SERVER['argv'][1] ?? '');
+            $name = \basename((string) $_SERVER['SCRIPT_FILENAME'])
+                . (\preg_match('/^[a-z]+(?:[:_-][a-z]+)*$/D', $command) === 1 ? " $command" : '');
+            return [$name, $name];
+        }
+
+        private static function requestUrl(): array
+        {
+            [$path, $query] = \explode('?', (string) ($_SERVER['REQUEST_URI'] ?? '/'), 2) + [1 => ''];
+            $path = (string) \preg_replace('~^[a-z][a-z0-9+.-]*://[^/]*~i', '', $path);
+            $path = $path === '' ? '/' : $path;
+            $names = [];
+            foreach ($query === '' ? [] : \explode('&', $query) as $pair) {
+                [$name, $value] = \explode('=', $pair, 2) + [1 => ''];
+                // PHP reads several spellings as one name, such as XHPROF.TRIGGER and XHPROF_TRIGGER[].
+                \parse_str($pair, $parsed);
+                if (!isset($parsed['${PHP_XHPROF_TRIGGER}'])) {
+                    // Without a value this could be a bare token rather than a name.
+                    $names[] = \trim($value, '=') === '' ? '*' : "$name=*";
+                }
+            }
+            return [$path, $path . ($names === [] ? '' : '?' . \implode('&', $names))];
         }
 
         /** Tells lando xhprof status that this file runs in web requests. */
@@ -88,13 +168,17 @@ if (\PHP_SAPI !== 'cli' && \PHP_SAPI !== 'phpdbg' && !\class_exists(XhprofCollec
                 self::$pending = new self(true);
                 return;
             }
+            // A forked child inherits this object. Only the process that started profiling sends the profile.
+            if (\getmypid() !== self::$process) {
+                return;
+            }
             try {
                 $problem = self::finish();
             } catch (\Throwable $error) {
                 $problem = $error->getMessage();
             }
             if ($problem !== null) {
-                \error_log("Lando did not save this request's profile to XHGui at " . self::$xhgui . ": $problem");
+                \error_log("Lando did not save this profile to XHGui at " . self::$xhgui . ": $problem");
             }
         }
 
@@ -104,11 +188,16 @@ if (\PHP_SAPI !== 'cli' && \PHP_SAPI !== 'phpdbg' && !\class_exists(XhprofCollec
             if (!\is_array($profile) || !isset($profile['main()'])) {
                 return 'the app stopped XHProf itself.';
             }
-            if (\function_exists('session_status') && \session_status() === \PHP_SESSION_ACTIVE) {
-                \session_write_close();
-            }
-            if (\function_exists('fastcgi_finish_request')) {
-                \fastcgi_finish_request();
+            // Free the session and the visitor before the upload. PHP ends open output buffers after
+            // this, and a callback on one can still write to the session or throw, so then both wait.
+            // PHP gives every buffer without a callback this one name.
+            if (\array_diff(\ob_list_handlers(), ['default output handler']) === []) {
+                if (\function_exists('session_status') && \session_status() === \PHP_SESSION_ACTIVE) {
+                    \session_write_close();
+                }
+                if (\function_exists('fastcgi_finish_request')) {
+                    \fastcgi_finish_request();
+                }
             }
             // The app's own error handler must not hear about anything below.
             \set_error_handler(static fn (): bool => true);
@@ -136,19 +225,11 @@ if (\PHP_SAPI !== 'cli' && \PHP_SAPI !== 'phpdbg' && !\class_exists(XhprofCollec
                     unset($profile[$call]);
                 }
             }
-            [$path, $query] = \explode('?', self::$uri, 2) + [1 => ''];
-            $path = (string) \preg_replace('~^[a-z][a-z0-9+.-]*://[^/]*~i', '', $path);
-            $path = $path === '' ? '/' : $path;
-            $names = $query === '' ? [] : \array_map(static function (string $pair): string {
-                [$name, $value] = \explode('=', $pair, 2) + [1 => ''];
-                // Without a value this could be a bare token rather than a name.
-                return \trim($value, '=') === '' ? '*' : "$name=*";
-            }, \explode('&', $query));
             $body = \json_encode([
                 'profile' => $profile,
                 'meta' => [
-                    'url' => $path . ($names === [] ? '' : '?' . \implode('&', $names)),
-                    'simple_url' => $path,
+                    'url' => self::$url[1],
+                    'simple_url' => self::$url[0],
                     'get' => new \stdClass(),
                     'env' => new \stdClass(),
                     'SERVER' => self::$server,

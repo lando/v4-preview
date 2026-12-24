@@ -411,7 +411,7 @@ services:
 
 - `extensions:` adds PHP extensions by name. See [Add a PHP extension](./php-customization.mdx#add-a-php-extension).
 - `xdebug:` installs Xdebug and gives you `lando xdebug on` and `off`. See [Debug PHP with Xdebug in PhpStorm](../tooling/xdebug-phpstorm.mdx).
-- `xhprof: true`, with a service of `type: xhgui`, profiles every web request. See [Profile PHP requests with XHProf and XHGui](../tooling/xhprof-xhgui.mdx).
+- `xhprof: true`, with a service of `type: xhgui`, profiles every web request, and `xhprof: trigger` only the requests you choose. Both profile scripts on request. See [Profile PHP requests with XHProf and XHGui](../tooling/xhprof-xhgui.mdx).
 
 All three need Lando's stock PHP image. A service with its own `image:` or Dockerfile installs them itself.
 

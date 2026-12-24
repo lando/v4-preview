@@ -195,7 +195,7 @@ export const projectEndpoints = Effect.fnUntraced(function* (input: {
           },
           xhprof: {
             message: `Service ${name} sets xhprof, but its type does not profile PHP.`,
-            remediation: "Set xhprof: true on the php service you want to profile, or remove it.",
+            remediation: "Set xhprof: on the php service you want to profile, or remove it.",
           },
           allowOverride: {
             message: `Service ${name} sets allowOverride, but Lando cannot configure Apache overrides on this service.`,

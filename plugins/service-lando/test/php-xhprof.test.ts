@@ -1,9 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { ServiceConfig, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
-import { PHP_EXTENSIONS_STEP_ID, php83ServiceType, phpServiceFeature } from "../src/services/php.ts";
+import { PHP_EXTENSIONS_STEP_ID, php83ServiceType } from "../src/services/php.ts";
 import { planMysqlApp as planApp } from "./support/mysql-planner.ts";
-import { serviceWarnings } from "./support/service-warnings.ts";
 
 const COLLECTOR = "/usr/local/etc/php/conf.d/zz-lando-xhprof.php";
 const COLLECTOR_INI = "/usr/local/etc/php/conf.d/zz-lando-xhprof.ini";
@@ -25,6 +24,11 @@ const xhgui = { type: "xhgui" };
 
 const planWeb = async (input: Authored): Promise<ServicePlan> =>
   service((await plan({ web: { type: "php:8.3", ...input }, xhgui })).services, "web");
+
+const inlineContent = (web: ServicePlan, target: string): string | undefined =>
+  web.mounts.flatMap((mount) =>
+    mount.type === "inline" && String(mount.target) === target ? [mount.content] : [],
+  )[0];
 
 const inlineTargets = (web: ServicePlan) =>
   web.mounts.flatMap((mount) => (mount.type === "inline" ? [String(mount.target)] : []));
@@ -65,17 +69,20 @@ const buildSteps = (web: ServicePlan) =>
 const extensionsCommand = (web: ServicePlan): string =>
   String(buildSteps(web).find(({ id }) => id === PHP_EXTENSIONS_STEP_ID)?.command ?? "");
 
-describe("xhprof: true", () => {
-  test("installs the extension once, mounts the collector and points it at the app's XHGui service", async () => {
-    const web = await planWeb({ xhprof: true });
+describe("xhprof:", () => {
+  test.each([true, "trigger"])(
+    "%p installs the extension once, mounts the collector and points it at the app's XHGui service",
+    async (xhprof) => {
+      const web = await planWeb({ xhprof });
 
-    expect(extensionsCommand(web)).toContain("xhprof");
-    expect(extensionsCommand(await planWeb({ xhprof: true, extensions: ["xhprof"] }))).toBe(
-      extensionsCommand(web),
-    );
-    expect(inlineTargets(web)).toEqual(expect.arrayContaining([COLLECTOR, COLLECTOR_INI]));
-    expect(web.environment.LANDO_XHGUI_URL).toBe("http://xhgui:80");
-  });
+      expect(extensionsCommand(web)).toContain("xhprof");
+      expect(extensionsCommand(await planWeb({ xhprof, extensions: ["xhprof"] }))).toBe(
+        extensionsCommand(web),
+      );
+      expect(inlineTargets(web)).toEqual(expect.arrayContaining([COLLECTOR, COLLECTOR_INI]));
+      expect(web.environment.LANDO_XHGUI_URL).toBe("http://xhgui:80");
+    },
+  );
 
   test("lets the site start and run without XHGui", async () => {
     const web = await planWeb({ xhprof: true });
@@ -111,13 +118,14 @@ describe("xhprof: true", () => {
 
   test("gives a worker that copies the service the same collector and optional dependency", async () => {
     const { services } = await plan({
-      web: { type: "php:8.3", xhprof: true },
+      web: { type: "php:8.3", xhprof: "trigger" },
       worker: { from: "web", command: "php worker.php" },
       xhgui,
     });
     const worker = service(services, "worker");
 
-    expect(inlineTargets(worker)).toEqual(expect.arrayContaining([COLLECTOR, COLLECTOR_INI]));
+    expect(inlineContent(worker, COLLECTOR)).toBe(inlineContent(service(services, "web"), COLLECTOR));
+    expect(inlineTargets(worker)).toContain(COLLECTOR_INI);
     expect(worker.environment.LANDO_XHGUI_URL).toBe("http://xhgui:80");
     expect(worker.dependsOn).toContainEqual(expect.objectContaining({ service: "xhgui", required: false }));
   });
@@ -169,12 +177,12 @@ describe("xhprof: true", () => {
   });
 });
 
-describe("refuses xhprof: true", () => {
+describe("refuses xhprof:", () => {
   test.each([
     ["with its own image", { image: "acme/php:1" }, "Remove image:"],
     ["with its own build", { build: { context: "." } }, "Remove the build context"],
   ])("%s", async (_case, input, fix) => {
-    const { issues } = await refusal({ web: { type: "php:8.3", xhprof: true, ...input }, xhgui });
+    const { issues } = await refusal({ web: { type: "php:8.3", xhprof: "trigger", ...input }, xhgui });
 
     expect(issues).toEqual([
       expect.objectContaining({
@@ -206,16 +214,16 @@ describe("refuses xhprof: true", () => {
       xhgui,
     });
 
-    const { issues } = await refusal(withBasedir("/app:/tmp"));
+    const { issues } = await refusal(withBasedir("/app"));
 
     expect(issues).toEqual([
       expect.objectContaining({
         path: "services.web.ini.open_basedir",
         reason: "xhprof.open-basedir",
-        text: expect.stringContaining('"/app:/tmp:/usr/local/etc/php/conf.d"'),
+        text: expect.stringContaining('"/app:/usr/local/etc/php/conf.d"'),
       }),
     ]);
-    await expect(plan(withBasedir("/app:/tmp:/usr/local/etc/php/conf.d"))).resolves.toBeDefined();
+    await expect(plan(withBasedir("/app:/usr/local/etc/php/conf.d/"))).resolves.toBeDefined();
   });
 
   test("when an authored mount would hide the collector", async () => {
@@ -236,7 +244,7 @@ describe("refuses xhprof: true", () => {
   test("without an XHGui service, and shows the lines to add", async () => {
     const { issues, remediation } = await refusal({
       web: { type: "php:8.3", xhprof: true },
-      api: { type: "php:8.4", xhprof: true },
+      api: { type: "php:8.4", xhprof: "trigger" },
     });
 
     expect(issues.map(({ path }) => path)).toEqual(["services.web.xhprof", "services.api.xhprof"]);
@@ -255,17 +263,6 @@ describe("refuses xhprof: true", () => {
   });
 });
 
-test("warns on a service that serves no web requests", async () => {
-  const reasons = async (input: Authored) =>
-    (
-      await serviceWarnings(php83ServiceType, phpServiceFeature, { type: "php:8.3", xhprof: true, ...input })
-    ).map(({ reason }) => reason);
-
-  expect(await reasons({ via: "cli" })).toContain("xhprof.no-web-requests");
-  expect(await reasons({ via: "cli", command: "php -S 0.0.0.0:80" })).not.toContain("xhprof.no-web-requests");
-  expect(await reasons({})).not.toContain("xhprof.no-web-requests");
-});
-
 test("adds lando xhprof commands only to a profiled service", async () => {
   const tooling = async (input: Authored) =>
     Object.keys(
@@ -282,6 +279,8 @@ test("adds lando xhprof commands only to a profiled service", async () => {
     ).filter((name) => name !== "composer");
 
   expect(await tooling({ xhprof: true })).toEqual(["xhprof", "xhprof:web"]);
+  expect(await tooling({ xhprof: "trigger" })).toEqual(["xhprof", "xhprof:web"]);
+  expect(await tooling({ xhprof: false })).toEqual([]);
   expect(await tooling({ xhprof: true, xdebug: true })).toEqual(
     expect.arrayContaining(["xdebug", "xhprof", "xhprof:web"]),
   );

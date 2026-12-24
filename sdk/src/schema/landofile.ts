@@ -856,9 +856,9 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
       description:
         "PHP services: extra PHP extensions to install in the service image, by name (soap, redis, imagick). A higher Landofile layer adds names to the inherited list; !override replaces it and an empty list clears it.",
     }),
-    xhprof: Schema.optionalKey(Schema.Boolean).annotate({
+    xhprof: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Literal("trigger")])).annotate({
       description:
-        "PHP services: profile web requests with XHProf and send them to this app's xhgui service. Turn it on and off with lando xhprof on|off.",
+        'PHP services: profile with XHProf and send the results to this app\'s xhgui service. true profiles every web request, "trigger" only requests with an XHPROF_TRIGGER query parameter, POST field, or cookie. Switch between the two with lando xhprof on|off.',
     }),
     schedule: Schema.optionalKey(ScheduleConfig).annotate({
       description:

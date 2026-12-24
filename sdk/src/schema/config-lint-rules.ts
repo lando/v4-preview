@@ -223,12 +223,12 @@ export const CONFIG_LINT_RULES = {
       {
         id: "xhprof.author-owned-runtime",
         summary:
-          "`xhprof: true` on a service with its own image or build. Lando sets up XHProf only in its own PHP image.",
+          "`xhprof:` on a service with its own image or build. Lando sets up XHProf only in its own PHP image.",
       },
       {
         id: "xhprof.open-basedir",
         summary:
-          "`ini.open_basedir` leaves out a directory PHP must read while `xhprof: true` is set, so every web request would fail.",
+          "`ini.open_basedir` leaves out a directory PHP must read while `xhprof:` is set, so every web request would fail.",
       },
     ],
   },
@@ -296,10 +296,6 @@ export const CONFIG_LINT_RULES = {
       {
         id: "settings.post-exceeds-memory",
         summary: "PHP `memory_limit` is below `post_max_size`, so a large request can exhaust memory.",
-      },
-      {
-        id: "xhprof.no-web-requests",
-        summary: "`xhprof: true` on a `via: cli` service, which serves no web requests to profile.",
       },
       {
         id: "settings.fixed-at-creation",

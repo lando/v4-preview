@@ -413,7 +413,7 @@ FPM startup, not a Lando-generated PHP launcher.
 For both custom images and contextual builds, Lando skips its PHP prerequisite
 packages, built-in extension compilation, Composer binary install, database
 clients, the PHP baseline, WordPress WP-CLI, and Xdebug extension install. It
-refuses `extensions:` and `xhprof: true` on such a service, because the image
+refuses `extensions:` and `xhprof:` on such a service, because the image
 owns its extensions: install them in your Dockerfile, as `pdo_mysql` is above. It also
 skips generated Apache, FPM, and CLI launchers. Your image's `CMD`/`ENTRYPOINT`
 runs unless you author `command:` or `entrypoint:`. For custom Apache, configure

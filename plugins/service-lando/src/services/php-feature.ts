@@ -42,7 +42,7 @@ import {
 } from "./php-via.ts";
 import { PHP_WP_CLI_APACHE_CONFIG, PHP_WP_CLI_STEP } from "./php-wp-cli.ts";
 import { phpXdebugBuildStep, phpXdebugConfigEnv, resolvePhpXdebug } from "./php-xdebug.ts";
-import { phpXhprofMounts, phpXhprofWarnings, resolvePhpXhprof } from "./php-xhprof.ts";
+import { phpXhprofMounts, phpXhprofStart, resolvePhpXhprof } from "./php-xhprof.ts";
 import { uploadDirWarnings } from "./upload-dirs.ts";
 
 export const PHP_FEATURE_ID = "service-lando.php";
@@ -104,8 +104,9 @@ const applyPhpFeature = (ctx: ServiceFeatureContext): void => {
   if (packages !== undefined) ctx.addBuildStep(packages);
   const iniMount = phpIniMount(service.ini, ctx.authoredMounts);
   if (iniMount !== undefined) ctx.addMount(iniMount);
-  if (service.xhprof === true) {
-    for (const mount of phpXhprofMounts(ctx.authoredMounts)) ctx.addMount(mount);
+  const xhprof = phpXhprofStart(service);
+  if (xhprof !== undefined) {
+    for (const mount of phpXhprofMounts(xhprof, ctx.authoredMounts)) ctx.addMount(mount);
   }
   if (xdebug !== false) {
     addEnvRecord(ctx, phpXdebugConfigEnv());
@@ -198,7 +199,6 @@ export const phpServiceFeature: ServiceFeatureDefinition = {
       warnings: [
         ...(via === "cli" ? [] : phpIniWarnings(service.ini, policy)),
         ...(protectsUploads ? uploadDirWarnings(service, webroot) : []),
-        ...phpXhprofWarnings(service, via),
       ],
     };
   }),

@@ -81,12 +81,18 @@ describe("extensions and xhprof", () => {
     expect<unknown>(Schema.decodeUnknownSync(PhpServiceConfig)(input, strict)).toEqual(input);
   });
 
+  test("xhprof also takes false and trigger", () => {
+    // Given / When / Then
+    expect(findings({ xhprof: false })).toEqual([]);
+    expect(findings({ xhprof: "trigger" })).toEqual([]);
+  });
+
   test.each(["", "redis@6", "redis.so", "a b", "$(id)", "7zip"])("refuse the extension name %j", (name) => {
     // Given / When / Then
     expect(findings({ extensions: ["soap", name] }).map(({ path }) => path)).toEqual([["extensions", 1]]);
   });
 
-  test("refuse a single name and a non-boolean switch", () => {
+  test("refuse a single extension name and another xhprof word", () => {
     // Given / When / Then
     expect(findings({ extensions: "soap", xhprof: "on" }).map(({ path }) => path)).toEqual([
       ["extensions"],

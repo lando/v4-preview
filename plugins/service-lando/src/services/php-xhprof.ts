@@ -1,27 +1,44 @@
 import {
   type MountPlan,
-  PortablePath,
   type ServiceConfig,
   type ToolingTaskShape,
   mountTargetCovers,
 } from "@lando/sdk/schema";
 import type { ServiceMountIntent } from "@lando/sdk/services";
-import { ServiceConfigIssue, type ServiceConfigWarning } from "./_feature-helpers.ts";
-import { throwAll } from "./_settings-file.ts";
+import { ServiceConfigIssue } from "./_feature-helpers.ts";
+import { settingsFileMount, throwAll } from "./_settings-file.ts";
 import {
   PHP_XHPROF_COLLECTOR_PATH,
+  PHP_XHPROF_DIRECTORY,
   PHP_XHPROF_INI_PATH,
-  PHP_XHPROF_OFF_PATH,
   PHP_XHPROF_PROBE_HEADER,
   PHP_XHPROF_PROBE_PREFIX,
   PHP_XHPROF_PROBE_SERVER_KEY,
+  PHP_XHPROF_SWITCH_PATHS,
+  PHP_XHPROF_TRIGGER,
   PHP_XHPROF_URL_ENV,
+  type PhpXhprofState,
   phpXhprofCollector,
   phpXhprofIni,
 } from "./_xhprof-collector.ts";
 import type { PhpVia } from "./default-images.ts";
 import type { PhpExtensionName } from "./php-extension-catalog.ts";
 import type { PhpRuntimePolicy } from "./php-runtime-policy.ts";
+
+/** The state a new container starts in, or undefined for a service that is never profiled. */
+export const phpXhprofStart = (service: Pick<ServiceConfig, "xhprof">): PhpXhprofState | undefined => {
+  switch (service.xhprof) {
+    case true:
+      return "on";
+    case "trigger":
+      return "off";
+    case false:
+    case undefined:
+      return undefined;
+    default:
+      return service.xhprof satisfies never;
+  }
+};
 
 const authorOwnedIssue = (policy: PhpRuntimePolicy): ServiceConfigIssue | undefined => {
   const issue = (runs: string, fix: string) =>
@@ -47,9 +64,6 @@ const authorOwnedIssue = (policy: PhpRuntimePolicy): ServiceConfigIssue | undefi
   }
 };
 
-const underDirectory = (path: string, directory: string): boolean =>
-  directory.length > 0 && (path === directory || path.startsWith(`${directory.replace(/\/+$/u, "")}/`));
-
 /** `ini` settings that would stop the collector from running, or stop the site because it cannot load. */
 const iniIssues = (ini: NonNullable<ServiceConfig["ini"]>): ReadonlyArray<ServiceConfigIssue> => {
   const issues: Array<ServiceConfigIssue> = [];
@@ -57,7 +71,7 @@ const iniIssues = (ini: NonNullable<ServiceConfig["ini"]>): ReadonlyArray<Servic
     issues.push(
       new ServiceConfigIssue(
         ["ini", "auto_prepend_file"],
-        "ini sets auto_prepend_file, which Lando manages while xhprof: is true.",
+        "ini sets auto_prepend_file, which Lando manages while xhprof: is set.",
         {
           reason: "settings.managed-key",
           suggestion:
@@ -67,18 +81,17 @@ const iniIssues = (ini: NonNullable<ServiceConfig["ini"]>): ReadonlyArray<Servic
     );
   }
   const allowed = String(ini.open_basedir ?? "");
-  const blocked = [PHP_XHPROF_COLLECTOR_PATH, PHP_XHPROF_OFF_PATH].filter(
-    (path) => !allowed.split(":").some((directory) => underDirectory(path, directory)),
-  );
-  if (allowed !== "" && blocked.length > 0) {
-    const missing = blocked.map((path) => path.slice(0, path.lastIndexOf("/")));
+  if (
+    allowed !== "" &&
+    !allowed.split(":").some((directory) => mountTargetCovers(directory, PHP_XHPROF_COLLECTOR_PATH))
+  ) {
     issues.push(
       new ServiceConfigIssue(
         ["ini", "open_basedir"],
-        `ini sets open_basedir without ${missing.join(" and ")}, which PHP must read while xhprof: is true. Every web request would fail.`,
+        `ini sets open_basedir without ${PHP_XHPROF_DIRECTORY}, which PHP must read while xhprof: is set. Every web request would fail.`,
         {
           reason: "xhprof.open-basedir",
-          suggestion: `Set open_basedir to ${JSON.stringify([allowed, ...missing].join(":"))}, or set xhprof: false.`,
+          suggestion: `Set open_basedir to ${JSON.stringify(`${allowed}:${PHP_XHPROF_DIRECTORY}`)}, or set xhprof: false.`,
         },
       ),
     );
@@ -91,7 +104,7 @@ export const resolvePhpXhprof = (
   service: Pick<ServiceConfig, "xhprof" | "ini">,
   policy: PhpRuntimePolicy,
 ): ReadonlyArray<PhpExtensionName> => {
-  if (service.xhprof !== true) return [];
+  if (phpXhprofStart(service) === undefined) return [];
   const authorOwned = authorOwnedIssue(policy);
   if (authorOwned !== undefined) throw authorOwned;
   throwAll(iniIssues(service.ini ?? {}));
@@ -100,69 +113,35 @@ export const resolvePhpXhprof = (
 
 /** The collector and the ini file that loads it, always together: PHP fails every request when one is missing. */
 export const phpXhprofMounts = (
+  start: PhpXhprofState,
   authoredMounts: ReadonlyArray<MountPlan>,
-): ReadonlyArray<ServiceMountIntent> => {
-  const files = [
-    { target: PHP_XHPROF_COLLECTOR_PATH, content: phpXhprofCollector },
+): ReadonlyArray<ServiceMountIntent> =>
+  [
+    { target: PHP_XHPROF_COLLECTOR_PATH, content: phpXhprofCollector(start) },
     { target: PHP_XHPROF_INI_PATH, content: phpXhprofIni },
-  ];
-  throwAll(
-    authoredMounts
-      .filter((mount) => files.some(({ target }) => mountTargetCovers(mount.target, target)))
-      .map(
-        (mount) =>
-          new ServiceConfigIssue(
-            ["xhprof"],
-            `An authored mount at ${mount.target} would replace files xhprof: needs in /usr/local/etc/php/conf.d.`,
-            {
-              reason: "settings.reserved-mount",
-              suggestion:
-                "Mount individual files into /usr/local/etc/php/conf.d instead of the directory, or remove xhprof:.",
-            },
-          ),
-      ),
+  ].map((file) =>
+    settingsFileMount({
+      ...file,
+      field: "xhprof",
+      authoredMounts,
+      reservedMountSuggestion: `Mount individual files into ${PHP_XHPROF_DIRECTORY} instead of the directory, or remove xhprof:.`,
+    }),
   );
-  return files.map(({ target, content }) => ({
-    type: "inline",
-    target: PortablePath.make(target),
-    content,
-    mode: 0o444,
-    readOnly: true,
-  }));
-};
-
-export const phpXhprofWarnings = (
-  service: Pick<ServiceConfig, "xhprof" | "command" | "entrypoint">,
-  via: PhpVia,
-): ReadonlyArray<ServiceConfigWarning> =>
-  service.xhprof === true &&
-  via === "cli" &&
-  service.command === undefined &&
-  service.entrypoint === undefined
-    ? [
-        {
-          reason: "xhprof.no-web-requests",
-          path: ["xhprof"],
-          message: "xhprof profiles web requests, and this service serves none with via: cli.",
-          suggestion: "Set xhprof: true on the PHP service that serves your site, and remove it here.",
-        },
-      ]
-    : [];
 
 /**
  * Asks the running web server whether the collector loads, because .user.ini, .htaccess and an FPM
  * pool can each replace auto_prepend_file for web requests without the command line showing it.
  */
 const statusScript = String.raw`
-[, $task, $service, $via, $port, $webroot, $check] = $argv;
+[, $task, $service, $start, $via, $port, $webroot, $check] = $argv;
 $collector = '${PHP_XHPROF_COLLECTOR_PATH}';
 $version = phpversion('xhprof');
 if ($version === false) {
     echo "XHProf not installed. Run lando rebuild to install it.\n";
     exit(1);
 }
-$off = is_file('${PHP_XHPROF_OFF_PATH}');
-echo "XHProf $version ", $off ? 'disabled' : 'enabled', "\n";
+$on = $start === 'on' ? !is_file('${PHP_XHPROF_SWITCH_PATHS.off}') : is_file('${PHP_XHPROF_SWITCH_PATHS.on}');
+echo "XHProf $version is ", $on ? 'on: every web request is profiled' : 'off: only web requests with ${PHP_XHPROF_TRIGGER} are profiled', ".\n";
 echo "Service: $service\n";
 
 $token = bin2hex(random_bytes(16));
@@ -230,7 +209,8 @@ $replacement = static function () use ($via, $webroot, $collector): ?array {
 };
 
 if ($via === 'cli') {
-    echo "Collector: installed. This service runs no web server, so nothing is profiled unless its own command serves web requests.\n";
+    echo "Collector: installed. Lando starts no web server in this service. Profile a script with:\n";
+    echo "  lando exec $service -- env ${PHP_XHPROF_TRIGGER}=1 php <script>\n";
 } else {
     $probe = "${PHP_XHPROF_PROBE_PREFIX}$token";
     touch($probe);
@@ -243,9 +223,10 @@ if ($via === 'cli') {
         echo "Collector: loaded in web requests\n";
     } elseif (($found = $replacement()) !== null) {
         [$where, $file] = $found;
-        $loads = $file === '' || strtolower($file) === 'none' ? 'turns auto_prepend_file off' : "sets auto_prepend_file to $file";
-        echo "Collector: not running, so nothing is profiled. $where $loads.\n";
-        echo $file === '' || strtolower($file) === 'none'
+        $empty = in_array(strtolower($file), ['', 'none'], true);
+        $loads = $empty ? 'turns auto_prepend_file off' : "sets auto_prepend_file to $file";
+        echo "Collector: not running, so no web request is profiled. $where $loads.\n";
+        echo $empty
             ? "Remove that setting to profile this service.\n"
             : "Remove that setting, or add this line to $file: require_once '$collector';\n";
     } else {
@@ -268,26 +249,30 @@ if ($check !== '') {
         echo "Start it with lando start -s $name, or see what went wrong with lando logs -s $name.\n";
     }
 }
-if ($off) {
-    echo "Turn profiling on with lando $task on. It is also on again after Lando recreates this container.\n";
+if (!$on) {
+    echo "Profile every web request with lando $task on.\n";
+}
+if ($on !== ($start === 'on')) {
+    echo "XHProf is $start again after Lando recreates this container.\n";
 }
 `.trim();
 
 const toolingScript = [
   "set -eu",
-  "report=$1 service=$2 via=$3 port=$4 webroot=$5 check=",
-  "shift 5",
+  "report=$1 service=$2 start=$3 via=$4 port=$5 webroot=$6 check=",
+  "shift 6",
   'case "${1:-status}" in',
-  `  on) rm -f ${PHP_XHPROF_OFF_PATH} ;;`,
-  `  off) touch ${PHP_XHPROF_OFF_PATH} ;;`,
+  `  on) touch ${PHP_XHPROF_SWITCH_PATHS.on}; rm -f ${PHP_XHPROF_SWITCH_PATHS.off} ;;`,
+  `  off) touch ${PHP_XHPROF_SWITCH_PATHS.off}; rm -f ${PHP_XHPROF_SWITCH_PATHS.on} ;;`,
   "  status) check=status ;;",
   '  *) echo "Use lando $0 on, lando $0 off, or lando $0 status."; exit 1 ;;',
   "esac",
-  'exec php -r "$report" -- "$0" "$service" "$via" "$port" "$webroot" "$check"',
+  'exec php -r "$report" -- "$0" "$service" "$start" "$via" "$port" "$webroot" "$check"',
 ].join("\n");
 
 export const phpXhprofTooling = (
   service: string,
+  start: PhpXhprofState,
   web: { readonly via: PhpVia; readonly port: number | undefined; readonly webroot: string },
 ): Readonly<Record<string, ToolingTaskShape>> => {
   const task = (name: string, description: string): ToolingTaskShape => ({
@@ -302,16 +287,20 @@ export const phpXhprofTooling = (
       name,
       statusScript,
       service,
+      start,
       web.via,
       String(web.port ?? ""),
       web.webroot,
     ],
   });
   return {
-    xhprof: task("xhprof", "Turn XHProf profiling on or off, or show its current status."),
+    xhprof: task(
+      "xhprof",
+      "Profile every web request (on) or only triggered ones (off), or show the current status.",
+    ),
     [`xhprof:${service}`]: task(
       `xhprof:${service}`,
-      `Turn XHProf profiling on or off in ${service}, or show its current status.`,
+      `Profile every web request to ${service} (on) or only triggered ones (off), or show the current status.`,
     ),
   };
 };

@@ -5,9 +5,10 @@ import { Effect } from "effect";
 
 import { PHP_XHPROF_URL_ENV } from "../services/_xhprof-collector.ts";
 import { PHP_FEATURE_ID } from "../services/php-feature.ts";
+import { phpXhprofStart } from "../services/php-xhprof.ts";
 import { XHGUI_FEATURE_ID, XHGUI_LISTENER } from "../services/xhgui.ts";
 
-/** Tells every PHP service with `xhprof: true` where to send its profiles. */
+/** Tells every PHP service with `xhprof:` where to send its profiles. */
 export const xhguiWireFeature: AppFeatureDefinition = {
   id: "service-lando.xhgui.wire",
   priority: 100,
@@ -19,23 +20,21 @@ export const xhguiWireFeature: AppFeatureDefinition = {
     const profiled = ctx.selected
       .filter(
         ({ featureIds, normalizedConfig }) =>
-          featureIds.includes(PHP_FEATURE_ID) && normalizedConfig.xhprof === true,
+          featureIds.includes(PHP_FEATURE_ID) && phpXhprofStart(normalizedConfig) !== undefined,
       )
       .map(({ serviceName }) => serviceName);
     if (profiled.length === 0) return;
-    const [xhgui, ...others] = ctx.selected.filter(({ featureIds }) => featureIds.includes(XHGUI_FEATURE_ID));
-    if (xhgui === undefined || others.length > 0) {
-      const found = [xhgui, ...others].flatMap((service) =>
-        service === undefined ? [] : [service.serviceName],
-      );
+    const servers = ctx.selected.filter(({ featureIds }) => featureIds.includes(XHGUI_FEATURE_ID));
+    const [xhgui, second] = servers;
+    if (xhgui === undefined || second !== undefined) {
       const [message, remediation] =
         xhgui === undefined
           ? [
-              "xhprof: true needs an XHGui service to send profiles to, and this app has none.",
+              "xhprof: needs an XHGui service to send profiles to, and this app has none.",
               "Add one under services: in your Landofile, with any name:\n  xhgui:\n    type: xhgui",
             ]
           : [
-              `xhprof: true cannot choose between this app's XHGui services: ${found.join(", ")}.`,
+              `xhprof: cannot choose between this app's XHGui services: ${servers.map(({ serviceName }) => serviceName).join(", ")}.`,
               "Keep one of them. One XHGui service shows the profiles of every PHP service in the app.",
             ];
       return yield* new ServiceFeatureError({

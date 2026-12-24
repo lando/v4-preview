@@ -4,6 +4,7 @@ import type { ServiceFeatureContext, ServiceFeatureDefinition, ServiceType } fro
 import { Effect } from "effect";
 import { IMAGE_DEFAULT_EXTRA_ARGS_REMEDIATION } from "./_extra-args.ts";
 import {
+  addEnvRecord,
   commandHealthcheck,
   rootIdentity,
   serviceFeatureApply,
@@ -32,7 +33,7 @@ export const XHGUI_LISTENER = {
   image: { setting: (port: number) => `listen ${port};`, file: NGINX_SITE_PATH },
 } as const satisfies ListenerContract;
 
-export const XHGUI_DATA_TARGET = "/var/lib/xhgui";
+const XHGUI_DATA_TARGET = "/var/lib/xhgui";
 const PHP_INI_DIR = "/usr/local/share/lando/php";
 
 /**
@@ -77,15 +78,12 @@ const applyXhguiFeature = (ctx: ServiceFeatureContext): void => {
   const service = ctx.normalizedConfig;
   const port = selectPort(service);
   ctx.setArtifact({ kind: "ref", ref: service.image ?? XHGUI_IMAGE });
-  const defaults = {
+  addEnvRecord(ctx, {
     XHGUI_SAVE_HANDLER: "pdo",
     XHGUI_PDO_DSN: `sqlite:${XHGUI_DATA_TARGET}/xhgui.sqlite`,
     // The leading colon keeps the image's own directory, whose name changes with its PHP version.
     PHP_INI_SCAN_DIR: `:${PHP_INI_DIR}`,
-  };
-  for (const [name, value] of Object.entries(defaults)) {
-    if (service.environment?.[name] === undefined) ctx.addEnv(name, value);
-  }
+  });
   // XHGui's PHP workers run as www-data while the container starts as root.
   ctx.addStorage(
     {
