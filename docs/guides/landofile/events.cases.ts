@@ -417,8 +417,10 @@ secrets:
 
         const refused = yield* context.runCli("lando start --format=json", { cwd });
         expect(refused.exitCode, refused.stdout).toBe(1);
-        expect(refused.stdout).toContain("HostApprovalRequiredError");
-        for (const detail of [mount, `${secret} for web`]) expect(refused.stdout).toContain(detail);
+        const { error } = startResult(refused.stdout);
+        expect(error._tag).toBe("HostApprovalRequiredError");
+        for (const detail of [mount, `${secret} for web`])
+          expect(error.items).toContainEqual(expect.objectContaining({ detail }));
 
         const lint = yield* context.runCli("lando app:config:lint --format=json", { cwd });
         const { violations } = JSON.parse(lint.stdout).result;
