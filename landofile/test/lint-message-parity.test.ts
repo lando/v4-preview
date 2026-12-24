@@ -78,6 +78,8 @@ test.each([
   ["router:\n  portHelper: false", ["router", "portHelper"], "router.portHelper false"],
   ["defaultProvider: docker", ["defaultProvider"], "defaultProvider <value>"],
   ["telemetry:\n  enabled: false", ["telemetry"], "telemetry.<setting> <value>"],
+  ["telemetry: false", ["telemetry"], "telemetry.<setting> <value>"],
+  ["defaultProvider: false", ["defaultProvider"], "defaultProvider <value>"],
   [
     "outboundProxy:\n  http: http://me:do-not-print@proxy.test",
     ["outboundProxy"],

@@ -21,7 +21,7 @@ import {
   schemaIssueLeaves,
 } from "@lando/sdk/schema";
 import { yamlMappingKeyText } from "@lando/sdk/yaml";
-import type { SchemaIssue } from "effect";
+import { Predicate, Schema, SchemaAST, type SchemaIssue } from "effect";
 import { bareShellParameterSuggestion, hostEnvMember } from "./host-env-suggestions.ts";
 import { deferredTemplateCause, planTimeTemplateSuggestion } from "./plan-time-template-issues.ts";
 import { exactSecretReferenceId } from "./secret-reference.ts";
@@ -128,29 +128,27 @@ const isAgentEnvAllow = (path: ValidationIssuePath): boolean => {
 const AGENT_ENV_ALLOW_SUGGESTION =
   "Remove allow. A Landofile can only hold variables back with deny. To forward more, set agentEnv.allow in config.yml.";
 
-/** The setting an unknown key names, when only config.yml holds it. Callers pass keys a Landofile refuses. */
-const machineSetting = (path: ValidationIssuePath): string | undefined => {
-  const [section, key, ...rest] = landofilePolicyPath(path);
-  if (typeof section !== "string" || rest.length > 0) return undefined;
-  if (key === undefined)
-    return Object.hasOwn(GlobalConfig.fields, section) &&
-      !Object.hasOwn(LandofileShape.schema.fields, section)
-      ? section
-      : undefined;
-  return section === "router" && Object.hasOwn(InstallationRouterConfig.fields, key)
-    ? `router.${key}`
-    : undefined;
-};
+/** Settings only config.yml holds, by dotted name. */
+const MACHINE_SETTINGS = new Map<string, Schema.Top>([
+  ...Object.entries(GlobalConfig.fields).filter(
+    ([name]) => !Object.hasOwn(LandofileShape.schema.fields, name),
+  ),
+  ...Object.entries(InstallationRouterConfig.fields).map(
+    ([name, schema]) => [`router.${name}`, schema] as const,
+  ),
+]);
 
+/** Callers pass keys a Landofile refuses. */
 const machineSettingSuggestion = (path: ValidationIssuePath, parsed: unknown): string | undefined => {
-  const setting = machineSetting(path);
-  if (setting === undefined) return undefined;
+  const setting = landofilePolicyPath(path).join(".");
+  const schema = MACHINE_SETTINGS.get(setting);
+  if (schema === undefined) return undefined;
   const authored = valueAtPath(parsed, path);
-  const target = isPlainRecord(authored) ? `${setting}.<setting>` : setting;
-  // Any other value could hold a secret, so only a boolean is repeated.
-  const value = typeof authored === "boolean" ? authored : "<value>";
+  const isBlock = SchemaAST.isObjects(schema.ast) || isPlainRecord(authored);
+  // Any other value could hold a secret, so only a boolean the setting takes is repeated.
+  const value = Predicate.isBoolean(authored) && Schema.is(schema)(authored) ? authored : "<value>";
   return [
-    `Remove ${setting}. It is a setting for this machine, shared by every app. To change it, run \`lando config set ${target} ${value}\`.`,
+    `Remove ${setting}. It is a setting for this machine, shared by every app. To change it, run \`lando config set ${isBlock ? `${setting}.<setting>` : setting} ${value}\`.`,
     ...(Object.hasOwn(ServiceConfig.fields, setting)
       ? [`To set it for one service, use services.<name>.${setting}.`]
       : []),
