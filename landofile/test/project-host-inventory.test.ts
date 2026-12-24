@@ -277,6 +277,23 @@ describe("project host inventory", () => {
     expect(inspect({ document }).every((item) => item.status === "unresolved")).toBe(true);
   });
 
+  test("text written in the Landofile exposes no host item", () => {
+    const items = inspect({
+      document: authored({
+        configs: { text: { content: "hello" }, both: { content: "hello", file: "/host/file" } },
+        services: {
+          app: {
+            mounts: [{ type: "inline", target: "/etc/a", content: "hello" }],
+            configs: ["text", { source: "both", target: "/both" }],
+          },
+        },
+      }),
+    });
+    expect(items.map(({ kind, path }) => [kind, path])).toEqual([
+      ["bind-mount", ["services", "app", "configs", 1]],
+    ]);
+  });
+
   test("reports non-exempt authority even for a contained project and inert files", () => {
     const items = inspect({
       document: authored({

@@ -6,6 +6,10 @@ import {
 } from "../subsystems/host-proxy/plan-extension.ts";
 import { SSH_AGENT_PLAN_EXTENSION_KEY, type SshAgentPlanExtension } from "../subsystems/ssh/intent.ts";
 
+/** A config's text belongs only to the inline mounts its grants plan, where redaction masks it. */
+const withoutContent = (configs: NonNullable<LandofileShape["configs"]>) =>
+  Object.fromEntries(Object.entries(configs).map(([name, { content: _content, ...rest }]) => [name, rest]));
+
 /** App-level provider extension intent: agent forwarding, host-proxy reachability, and Compose project keys. */
 export const appPlanExtensions = (input: {
   readonly landofile: LandofileShape;
@@ -16,7 +20,7 @@ export const appPlanExtensions = (input: {
   const { landofile } = input;
   const hostProxy = hostProxyExtensionForCapabilities(input.capabilities);
   const compose = {
-    ...(landofile.configs === undefined ? {} : { configs: landofile.configs }),
+    ...(landofile.configs === undefined ? {} : { configs: withoutContent(landofile.configs) }),
     ...(landofile.secrets === undefined ? {} : { secrets: landofile.secrets }),
     ...Object.fromEntries(Object.entries(landofile).filter(([key]) => key.startsWith("x-"))),
   };

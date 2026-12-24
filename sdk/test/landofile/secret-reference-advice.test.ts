@@ -360,3 +360,16 @@ test.each([
   // Then
   expect(suggestion).toStartWith("Set environment.TOKEN on the parent service named by from to the");
 });
+
+test.each([
+  [["configs", "demo", "content"]],
+  [["services", "app", "mounts", 0, "content"]],
+  [["variants", 0, "config", "services", "app", "mounts", 0, "content"]],
+])("a secret in inline file text at %j points at a file secret", (path) => {
+  const { suggestion } = unsupportedSecretReference({
+    path,
+    value: "${secret:TOKEN}",
+    references: ["TOKEN"],
+  });
+  expect(suggestion).toContain("secrets.<name>.content");
+});

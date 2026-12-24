@@ -118,6 +118,7 @@ const mountKind = (entry: unknown, field: "mounts" | "volumes") => {
   const mount = Result.getOrUndefined(decodeMount(entry, strict));
   if (mount === undefined) return undefined;
   if (typeof mount !== "string") {
+    if (mount.type === "inline") return mount.type;
     if (hasTemplate(mount.source) || ((mount.type === undefined || mount.type === "bind") && !mount.source))
       return undefined;
     return mount.type ?? "bind";
@@ -288,12 +289,15 @@ const serviceItems = (
       const grantPath = [...path, "configs", index];
       const configPath = name === undefined ? undefined : ["configs", name, "file"];
       const definition = name === undefined ? {} : record(valueAtPath(document, ["configs", name]));
+      const { content, file, external } = definition;
+      if (typeof content === "string" && file === undefined && external !== true) continue;
       if (
         configPath === undefined ||
-        definition.external === true ||
-        typeof definition.file !== "string" ||
-        definition.file.length === 0 ||
-        hasTemplate(definition.file)
+        external === true ||
+        content !== undefined ||
+        typeof file !== "string" ||
+        file.length === 0 ||
+        hasTemplate(file)
       )
         report("bind-mount", grantPath, configPath && [configPath], "unresolved");
       else bind(grantPath, [configPath]);

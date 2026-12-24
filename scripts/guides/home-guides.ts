@@ -230,6 +230,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/cli/color-selection.ts", "renderer/src/color.ts", "core/src/cli/help-style.ts"],
   },
   {
+    feature: "compose-configs",
+    guide: "docs/guides/config/compose-service-block.mdx",
+    sources: ["engine/src/planner/authored-config-mounts.ts", "engine/src/planner/config-definition.ts"],
+  },
+  {
     feature: "config-lint-system-database",
     guide: "docs/guides/tooling/db-creds-apply.mdx",
     sources: ["engine/src/operations/system-database-lint.ts"],

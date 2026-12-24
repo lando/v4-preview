@@ -35,8 +35,9 @@ export const landofileValueHooks = Object.freeze<LandofileValueHooks>({
     if (site[0] !== "services" || typeof site[1] !== "string" || typeof site[3] !== "number")
       return undefined;
     const grant = (site[2] === "configs" || site[2] === "secrets") && site.length === 5 && site[4] === "mode";
+    const inline = site[2] === "mounts" && site.length === 5 && site[4] === "mode";
     const tmpfs = site[2] === "volumes" && site[4] === "tmpfs" && site.length === 6 && site[5] === "mode";
-    return grant || tmpfs ? Number.parseInt(spelling, 8) : undefined;
+    return grant || inline || tmpfs ? Number.parseInt(spelling, 8) : undefined;
   },
 });
 

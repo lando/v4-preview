@@ -27,7 +27,7 @@ See [Compose service blocks](../guides/config/compose-service-block.mdx) and [Co
 
 | Scope | Normalized | Preserved | Rejected | Total |
 | --- | --- | --- | --- | --- |
-| Top-level keys | 6 | 3 | 2 | 11 |
+| Top-level keys | 7 | 3 | 3 | 13 |
 | Service keys | 58 | 74 | 112 | 244 |
 | YAML tags | 2 | 0 | 0 | 2 |
 
@@ -36,6 +36,8 @@ See [Compose service blocks](../guides/config/compose-service-block.mdx) and [Co
 | Key path | Disposition | Detail |
 | --- | --- | --- |
 | `configs` | preserved | Preserved losslessly in AppPlan.extensions.compose and capability-checked against composeProjectFields; creating a container fails with CapabilityError when the provider does not declare configs. |
+| `configs.*.content` | normalized | Each service grant mounts the text as a read-only file; the text is not kept in AppPlan.extensions.compose. |
+| `configs.*.environment` | rejected | Replace configs.*.environment with content: "&#123;&#123; env.NAME }}", where NAME is the host variable. |
 | `include` | normalized | Normalizes into Lando includes. |
 | `jobs` | rejected | Remove jobs. Run on-demand commands as tooling: tasks. For setup that must finish before a service starts, use a service that exits when done and have the other service wait with depends_on and condition: service_completed_successfully. |
 | `models` | rejected | Remove models. |
