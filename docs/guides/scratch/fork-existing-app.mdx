@@ -95,6 +95,17 @@ primary service. `--mount-cwd` never changes the isolation mode, and
 [Mount `$PWD` at a path](./mount-and-share-flags.mdx#mount-pwd-at-a-path) for
 the path rules.
 
+## Fork an app that uses files outside its folder
+
+If your Landofile mounts a folder from outside the app, or reads a [secret file](../config/secret-files.mdx) from there, approve the app once. Run this in the app you want to fork:
+
+```sh
+lando app:trust
+lando scratch --fork --detach
+```
+
+Forks use that approval in every isolation mode, so Lando doesn't ask again. The approval covers what you reviewed. If the copy asks for something else, or a link now leads to another folder, Lando asks about it. Without a terminal to ask in, the start fails with `HostApprovalRequiredError` and lists each item.
+
 ## Leave the same paths out of every fork
 
 Create `.lando/fork-ignore` in the app root, next to your Landofile, and list one pattern per line:

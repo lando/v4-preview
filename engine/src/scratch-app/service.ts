@@ -88,9 +88,13 @@ import { publishStartWarnings } from "../operations/start-warnings.ts";
 import { resolveAppIdentity } from "../planner/app-identity.ts";
 import { validateAppPlan } from "../planner/plan-decode.ts";
 import { PluginContributionGraph } from "../plugins/contribution-graph.ts";
-import { type RootPin, pinProjectApprovalRoot } from "../project-approval/authorize.ts";
+import {
+  type RootPin,
+  pinProjectApprovalRoot,
+  verifyNativeProjectRootPin,
+} from "../project-approval/authorize.ts";
 import { recheckProjectExposure } from "../project-approval/exposure.ts";
-import { DeferFullForkExposureCheck } from "../project-approval/plan-exposure.ts";
+import { type ForkApproval, ScratchForkApproval } from "../project-approval/scratch-fork.ts";
 import { rememberExplicitScratchCwd } from "../project-approval/scratch-infrastructure.ts";
 import { ensureAppPlacementState, requireOwningEngine } from "../providers/app-placement.ts";
 import { hostProviderId } from "../providers/host-provider.ts";
@@ -135,6 +139,7 @@ import {
 import { makeScratchLifecycleLock } from "./lifecycle-lock.ts";
 import {
   addScratchCwdMount,
+  assertForkSecretFiles,
   assertScratchConfigBindSource,
   assertScratchConfigMounts,
   isolateScratchMounts,
@@ -635,7 +640,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
     id: string,
     landofile: LoadScopedLandofile,
     cwd: string,
-    fullFork = false,
+    fork?: ForkApproval,
   ) {
     const named = scratchNamedLandofile(landofile, id);
     const placement = yield* placeScratch(named);
@@ -645,7 +650,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
         .plan(named, { kind: "scratch", purpose: "create", capabilities: { placed: placement } })
         .pipe(
           Effect.provideService(RuntimeProviderRegistry, providerRegistry),
-          Effect.provideService(DeferFullForkExposureCheck, fullFork),
+          Effect.provideService(ScratchForkApproval, fork),
         ),
     ).pipe(
       mapFailures((cause) =>
@@ -1045,6 +1050,21 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
     });
   });
 
+  const pinForkRoot = (path: string) =>
+    Effect.tryPromise({
+      try: async () => {
+        const pin = await pinProjectApprovalRoot(path);
+        return { root: (await verifyNativeProjectRootPin(pin, path)).root, pin };
+      },
+      catch: (cause) =>
+        scratchAppError(
+          "materialize",
+          `Unable to verify the directory ${path} for the fork.`,
+          cause,
+          "Check that the source app and Lando's data directory are readable, then retry.",
+        ),
+    });
+
   const acquireFork = Effect.fn("ScratchAppService.acquireFork")(function* (
     input: ScratchStartRequest,
     hostCwd: string,
@@ -1067,6 +1087,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
       admitted === undefined
         ? effect
         : effect.pipe(Effect.provideService(OperationDiscovery, admitted.discovery));
+    const sourcePin = yield* pinForkRoot(selection.appRoot);
     const sourceConfig =
       isolate === "full" ? undefined : yield* atSource(compileScratchForkRoot(selection, inputs, "defer"));
     const policy =
@@ -1098,6 +1119,12 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
         keepOnFailure: input.keepOnFailure === true,
       },
       Effect.gen(function* () {
+        const copyPin = yield* pinForkRoot(scratchPaths.root);
+        const fork: ForkApproval = {
+          source: sourcePin,
+          ...(isolate === "full" ? { copy: copyPin } : {}),
+          answered: new Set(),
+        };
         const landofile =
           sourceConfig ??
           (yield* materializeScratchFork(
@@ -1112,6 +1139,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
                 verify,
               },
               inputs,
+              pins: { source: sourcePin, copy: copyPin },
             },
             { mover: dataMover, runner: processRunner, events },
           ));
@@ -1120,9 +1148,13 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
           scratchId,
           landofile,
           landofile.context.appRoot,
-          isolate === "full",
+          fork,
         );
-        if (isolate !== "full") yield* verify;
+        if (isolate === "full")
+          yield* assertForkSecretFiles(forkPlan, sourcePin.root).pipe(
+            mapFailures((cause) => scratchAppError("start", cause.message, cause, cause.remediation)),
+          );
+        else yield* verify;
         const startPlan = yield* applyScratchStartFlags(
           forkPlan,
           input,

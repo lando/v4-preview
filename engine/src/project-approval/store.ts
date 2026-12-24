@@ -121,3 +121,5 @@ export const makeHostApprovalStore = Effect.fnUntraced(function* (store: StateSt
       change(canonicalRoot, "revoke", verify),
   };
 });
+
+export type HostApprovalStore = Effect.Success<ReturnType<typeof makeHostApprovalStore>>;

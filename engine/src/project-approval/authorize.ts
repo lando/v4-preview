@@ -4,9 +4,7 @@ import { HostApprovalRequiredError } from "@lando/sdk/errors";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { InteractionService, Renderer, StateStore } from "@lando/sdk/services";
 import { Context, Effect, Option } from "effect";
-import { PendingProjectApprovals, makeHostApprovalStore } from "./store.ts";
-
-type ApprovalStore = Effect.Success<ReturnType<typeof makeHostApprovalStore>>;
+import { type HostApprovalStore, PendingProjectApprovals, makeHostApprovalStore } from "./store.ts";
 
 export type ObserveProjectApprovalWrite = (approval: {
   readonly canonicalRoot: string;
@@ -140,7 +138,7 @@ export const confirmProjectHostApproval: DecideProjectApproval = ({ appRoot, ite
 
 /** Require consent for the exact covered snapshot before handing it to the next stage. */
 export const requireProjectApproval = Effect.fnUntraced(function* <E>(
-  store: ApprovalStore,
+  store: Pick<HostApprovalStore, "has" | "approve">,
   request: ProjectApprovalRequest<E>,
   decide?: DecideProjectApproval,
 ) {

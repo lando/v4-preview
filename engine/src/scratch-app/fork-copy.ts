@@ -11,7 +11,7 @@ import { DataTransferError, ScratchAppError } from "@lando/sdk/errors";
 import { AbsolutePath, type DataTransferSpec } from "@lando/sdk/schema";
 import type { DataMover, EventService, ProcessRunner } from "@lando/sdk/services";
 import { Effect } from "effect";
-import { pinProjectApprovalRoot } from "../project-approval/authorize.ts";
+import type { ForkApproval } from "../project-approval/scratch-fork.ts";
 import { withScratchTypeScriptApproval } from "../project-approval/scratch-typescript.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import type { AdmittedScratchConfigSource } from "./config-source.ts";
@@ -236,27 +236,15 @@ export const materializeScratchFork = Effect.fnUntraced(function* (
     readonly source: Effect.Success<ReturnType<typeof selectLandofileRoot>>;
     readonly copy: Parameters<typeof copyScratchFork>[1];
     readonly inputs: LandofileRuntimeInputs;
+    readonly pins: Record<"source" | "copy", ForkApproval["source"]>;
   },
   services: Parameters<typeof copyScratchFork>[2] & {
     readonly events: Pick<typeof EventService.Service, "publish">;
   },
 ) {
-  const { source, copy, inputs } = request;
+  const { source, copy, inputs, pins } = request;
   const sourceFiles = source.layers.flatMap(({ filePath }) => (filePath.endsWith(".ts") ? [filePath] : []));
   const runner = services.runner;
-  const pins =
-    sourceFiles.length === 0 || runner === undefined
-      ? undefined
-      : yield* Effect.tryPromise({
-          try: () => Promise.all([pinProjectApprovalRoot(source.appRoot), pinProjectApprovalRoot(copy.root)]),
-          catch: (cause) =>
-            new ScratchAppError({
-              operation: "materialize",
-              message: "Unable to verify both roots for the copied TypeScript configuration.",
-              remediation: "Check that the source and managed scratch workspace are readable.",
-              cause,
-            }),
-        });
   const { edges, copiedRelative, findRule, result } = yield* copyScratchFork(source, copy, services);
   yield* publishCommandWarnings(scratchForkCopyWarnings(result), { events: services.events });
   const copied = yield* selectCopiedScratchRoot({
@@ -269,14 +257,14 @@ export const materializeScratchFork = Effect.fnUntraced(function* (
     mapFailures((error) => explainExcludedForkInputs(error, copied.appRoot, findRule)),
   );
   const compile =
-    pins === undefined || runner === undefined
+    sourceFiles.length === 0 || runner === undefined
       ? compileCopied
       : withScratchTypeScriptApproval(
           {
             sourceRoot: source.appRoot,
             copiedRoot: copied.appRoot,
-            sourcePin: pins[0],
-            copiedPin: pins[1],
+            sourcePin: pins.source.pin,
+            copiedPin: pins.copy.pin,
             sourceFiles,
             ...(copiedRelative === undefined ? {} : { copiedRelative }),
             runner,

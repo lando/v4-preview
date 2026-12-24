@@ -1,0 +1,505 @@
+import { expect, setDefaultTimeout, test } from "bun:test";
+import { cpSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import * as DataMoverLive from "@lando/data-mover/service";
+import { RedactionService } from "@lando/redaction/service";
+import type { HostApprovalRequiredError } from "@lando/sdk/errors";
+import { type AppPlan, PortablePath, ServiceName } from "@lando/sdk/schema";
+import { ScratchAppService, StateStore } from "@lando/sdk/services";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { Cause, Effect, Exit, Layer } from "effect";
+import { HostMountPoints } from "../../src/lifecycle/host-mount-points.ts";
+import * as Plugins from "../../src/plugins/registry.ts";
+import {
+  admitProjectExposures,
+  projectExposureApprovalLayer,
+  recheckProjectExposure,
+} from "../../src/project-approval/exposure.ts";
+import { HostApprovals, makeHostApprovalStore } from "../../src/project-approval/store.ts";
+import * as Scratch from "../../src/scratch-app/service.ts";
+import * as FileSystem from "../../src/services/file-system.ts";
+import { HostExecutionDefaults } from "../../src/services/host-execution-context.ts";
+import { loadLandofileLayers } from "../../src/services/landofile-live.ts";
+import * as Planner from "../../src/services/planner.ts";
+import { pathsServiceLayer } from "../paths-service.ts";
+import { ownerOnlyFileAccess } from "../private-file-access.ts";
+import { withStartupFixture } from "./startup-fixture.ts";
+
+const planner = Planner.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(Plugins.layerWith({ user: false, app: false }), FileSystem.layer, pathsServiceLayer()),
+  ),
+  Layer.orDie,
+);
+setDefaultTimeout(30_000);
+const WEB = ServiceName.make("web");
+
+interface Fork {
+  readonly isolate?: "full" | "baked" | "cwd";
+  readonly noLocalOverrides?: boolean;
+  readonly cwdMountTarget?: string;
+  /** As `--trust-project` for the source app. */
+  readonly trust?: true;
+  /** The answer to a question about host access. Without one, a question refuses the fork. */
+  readonly answer?: true;
+  /** Runs after the start checked its approvals once and before the last check and the apply. */
+  readonly beforeApply?: () => unknown;
+  /** Runs with the started fork. */
+  readonly use?: (plan: AppPlan) => Effect.Effect<unknown, unknown, StateStore>;
+}
+
+/** An app at `source` that mounts `outside/shared`, and what a fork of it does. */
+const withApp = async (use: (app: Awaited<ReturnType<typeof makeApp>>) => Promise<void>) => {
+  const outside = await realpath(await mkdtemp(join(tmpdir(), "lando-fork-outside-")));
+  const copied: { edit?: (root: string) => void } = {};
+  try {
+    await withStartupFixture({}, async (f) => use(await makeApp(f, outside, copied)), {
+      planner,
+      onEvent: (event) => {
+        if (event._tag !== "post-data-transfer") return;
+        copied.edit?.(event.toEndpoint.slice(event.toEndpoint.indexOf("/")));
+      },
+    });
+  } finally {
+    await rm(outside, { recursive: true, force: true });
+  }
+};
+
+const makeApp = async (
+  f: Parameters<Parameters<typeof withStartupFixture>[1]>[0],
+  outside: string,
+  copied: { edit?: (root: string) => void },
+) => {
+  const root = await realpath(f.sourceRoot);
+  const landofile = join(root, ".lando.yml");
+  const shared = join(outside, "shared");
+  await mkdir(shared);
+  await mkdir(join(outside, "elsewhere"));
+  await writeFile(join(outside, "token"), "a token");
+  await writeFile(join(outside, "other-token"), "another token");
+  const text = (mounts: readonly string[], rest = "") => `name: source
+runtime: 4
+provider: test
+router:
+  enabled: false
+services:
+  web:
+    type: compose
+    image: alpine:3.22
+    home: false
+    certs: false
+    mounts: ${JSON.stringify(mounts)}
+${rest}`;
+  const write = (mounts: readonly string[], rest = "", file = ".lando.yml") =>
+    writeFile(join(root, file), text(mounts, rest));
+  await write([`${shared}:/shared`]);
+  const inStore = <A, E>(effect: Effect.Effect<A, E, StateStore>) =>
+    Effect.runPromise(effect.pipe(Effect.provide(f.dependencies)));
+  const mover = DataMoverLive.layerWithPrivateFileAccess.pipe(
+    Layer.provide(Layer.succeed(PrivateFileAccessService, ownerOnlyFileAccess)),
+    Layer.provide(RedactionService.layer),
+    Layer.provide(f.dependencies),
+  );
+  const scratch = Scratch.layer.pipe(Layer.provide(mover), Layer.provideMerge(f.dependencies));
+  const questions: Pick<HostApprovalRequiredError, "appRoot" | "items">[] = [];
+  return {
+    root,
+    outside,
+    shared,
+    landofile,
+    copied,
+    text,
+    write,
+    questions,
+    applied: f.applied,
+    /** Every approval saved for the source app or a scratch app. */
+    saved: () =>
+      inStore(
+        Effect.gen(function* () {
+          const bucket = yield* (yield* StateStore).open({
+            root: "userConf",
+            key: "host-approvals.json",
+            version: 1,
+            schema: HostApprovals,
+          });
+          return ((yield* bucket.get) ?? []).filter(({ canonicalRoot }) => canonicalRoot.startsWith(f.root));
+        }),
+      ),
+    trust: () => inStore(Effect.flatMap(loadLandofileLayers(root, landofile), admitProjectExposures)),
+    revoke: () =>
+      inStore(
+        Effect.gen(function* () {
+          yield* (yield* makeHostApprovalStore(yield* StateStore)).revoke(root);
+        }),
+      ),
+    fork: ({ trust, answer, beforeApply, use, ...options }: Fork = {}) =>
+      Effect.runPromiseExit(
+        Effect.gen(function* () {
+          const service = yield* ScratchAppService;
+          const before = f.applied.length;
+          yield* service.acquire({ source: { kind: "fork" }, detached: false, ...options });
+          const plan = f.applied[before];
+          if (plan === undefined) return yield* Effect.die("The fork applied no plan.");
+          if (use !== undefined) yield* use(plan);
+          return plan;
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(scratch),
+          Effect.provideService(HostMountPoints, {
+            prepare: () => Effect.promise(async () => void (await beforeApply?.())),
+          }),
+          Effect.provide(
+            projectExposureApprovalLayer(trust === true ? root : undefined, (question) =>
+              Effect.sync(() => {
+                questions.push(question);
+                return answer === true;
+              }),
+            ).pipe(Layer.provide(f.dependencies)),
+          ),
+          Effect.provideService(HostExecutionDefaults, { cwd: root, env: {}, platform: "linux" }),
+        ),
+      ),
+  };
+};
+
+const started = <E>(exit: Exit.Exit<AppPlan, E>) => {
+  if (Exit.isFailure(exit)) throw new Error(Cause.pretty(exit.cause));
+  return exit.value;
+};
+const sourcesAt = (plan: AppPlan, target: string) =>
+  plan.services[WEB]?.mounts.flatMap((mount) =>
+    mount.type === "bind" && mount.target === PortablePath.make(target) ? [String(mount.source)] : [],
+  );
+/** What a fork reports when a secret file is missing: a scratch failure that carries the reason. */
+const missingSecret = (details: object = {}) => ({
+  _tag: "ScratchAppError",
+  cause: { _tag: "SecretNotFoundError", secret: "token", ...details },
+});
+const failure = (exit: Exit.Exit<unknown, unknown>) =>
+  Exit.isSuccess(exit) ? undefined : Cause.squash(exit.cause);
+/** The approval refusal behind a failed fork. */
+const refusal = (exit: Exit.Exit<unknown, unknown>) => {
+  if (Exit.isSuccess(exit)) throw new Error("Expected the fork to be refused.");
+  let error: unknown = Cause.squash(exit.cause);
+  while (typeof error === "object" && error !== null && "cause" in error && error.cause !== undefined)
+    error = error.cause;
+  return error;
+};
+const needsApproval = { _tag: "HostApprovalRequiredError" };
+
+const SECRET = (file: string) => `    secrets: [token]
+secrets:
+  token:
+    file: ${JSON.stringify(file)}
+`;
+
+test.each(["full", "baked", "cwd"] as const)(
+  "an approved app forks without a question (%s)",
+  async (isolate) => {
+    await withApp(async (app) => {
+      await app.write(
+        [`${app.shared}:/shared`],
+        `    cap_add: [SYS_ADMIN]\n${SECRET(join(app.outside, "token"))}`,
+      );
+      await app.trust();
+      const saved = await app.saved();
+      const plan = started(await app.fork({ isolate }));
+      expect(sourcesAt(plan, "/shared")).toEqual([app.shared]);
+      expect(plan.services[WEB]?.secretFiles).toHaveLength(1);
+      expect(app.questions).toEqual([]);
+      expect(await app.saved()).toEqual(saved);
+    });
+  },
+);
+
+test("a refused fork names the source app, and approving that app fixes it", async () => {
+  await withApp(async (app) => {
+    const error = refusal(await app.fork());
+    expect(error).toMatchObject({
+      ...needsApproval,
+      appRoot: app.root,
+      message: expect.stringContaining(app.root),
+      remediation: expect.stringContaining(`\`lando app:trust\` in ${app.root}`),
+      items: [
+        { kind: "bind-mount", file: app.landofile, path: ["services", "web", "mounts"], detail: app.shared },
+      ],
+    });
+    expect(app.questions).toMatchObject([{ appRoot: app.root, items: [{ file: app.landofile }] }]);
+    expect(app.applied).toEqual([]);
+    await app.trust();
+    started(await app.fork());
+  });
+});
+
+test.each(["trust", "answer"] as const)(
+  "a fork approved by %s asks once and approves nothing else",
+  async (by) => {
+    await withApp(async (app) => {
+      const later = (plan: AppPlan) =>
+        recheckProjectExposure(plan).pipe(Effect.andThen(recheckProjectExposure(plan)));
+      started(await app.fork({ [by]: true, use: later }));
+      expect(app.questions).toHaveLength(by === "answer" ? 1 : 0);
+      expect(await app.saved()).toEqual([]);
+      expect(refusal(await app.fork())).toMatchObject(needsApproval);
+    });
+  },
+);
+
+test("later operations on a fork ask nothing, and stop when the approval or a link changes", async () => {
+  await withApp(async (app) => {
+    const link = join(app.outside, "current");
+    await symlink(app.shared, link);
+    await app.write([`${link}:/shared`]);
+    await app.trust();
+    started(
+      await app.fork({
+        use: (plan) =>
+          Effect.gen(function* () {
+            const start = recheckProjectExposure(plan);
+            const reuse = recheckProjectExposure(plan, "lookup-only");
+            yield* start;
+            yield* reuse;
+            const refused = Effect.gen(function* () {
+              expect(yield* Effect.flip(start)).toMatchObject({ ...needsApproval, appRoot: app.root });
+              expect(yield* Effect.flip(reuse)).toMatchObject(needsApproval);
+            });
+
+            yield* Effect.promise(async () => {
+              await rm(link);
+              await symlink(join(app.outside, "elsewhere"), link);
+            });
+            yield* refused;
+            yield* Effect.promise(async () => {
+              await rm(link);
+              await symlink(app.shared, link);
+            });
+            yield* start;
+
+            yield* Effect.promise(app.revoke);
+            yield* refused;
+          }),
+      }),
+    );
+  });
+});
+
+test("a fork may use a folder of its source app, which the app itself needs no approval for", async () => {
+  await withApp(async (app) => {
+    const assets = join(app.root, "assets");
+    await mkdir(assets);
+    await writeFile(join(app.root, "token"), "a token");
+    await app.write([`${assets}:/assets`], SECRET(join(app.root, "token")));
+    for (const isolate of ["full", "baked", "cwd"] as const)
+      expect(sourcesAt(started(await app.fork({ isolate })), "/assets")).toEqual([assets]);
+    // A link there that leaves the app is outside the app, for the fork too.
+    await rm(assets, { recursive: true });
+    await symlink(app.shared, assets);
+    expect(refusal(await app.fork())).toMatchObject(needsApproval);
+    await app.trust();
+    started(await app.fork());
+  });
+});
+
+test("a targeted cwd mount and the app's approval hold side by side", async () => {
+  await withApp(async (app) => {
+    expect(refusal(await app.fork({ cwdMountTarget: "/caller" }))).toMatchObject(needsApproval);
+    await app.trust();
+    const plan = started(await app.fork({ cwdMountTarget: "/caller" }));
+    expect(sourcesAt(plan, "/caller")).toEqual([app.root]);
+    expect(sourcesAt(plan, "/shared")).toEqual([app.shared]);
+  });
+});
+
+type App = Awaited<ReturnType<typeof makeApp>>;
+const relink = (link: string, target: string) => {
+  rmSync(link, { force: true });
+  symlinkSync(target, link);
+};
+
+/** Each row approves an app, then tries to give its fork a host path that approval does not cover. */
+const attacks: Record<string, (app: App) => Promise<Fork>> = {
+  "the copied Landofile gains a mount": async (app) => {
+    await app.trust();
+    app.copied.edit = (root) =>
+      writeFileSync(
+        join(root, ".lando.yml"),
+        app.text([`${app.shared}:/shared`, `${join(app.outside, "elsewhere")}:/more`]),
+      );
+    return {};
+  },
+  "the copied Landofile mounts another folder at the approved target": async (app) => {
+    await app.trust();
+    app.copied.edit = (root) =>
+      writeFileSync(join(root, ".lando.yml"), app.text([`${join(app.outside, "elsewhere")}:/shared`]));
+    return {};
+  },
+  "the copied Landofile makes a read-only mount writable": async (app) => {
+    await app.write([`${app.shared}:/shared:ro`]);
+    await app.trust();
+    app.copied.edit = (root) => writeFileSync(join(root, ".lando.yml"), app.text([`${app.shared}:/shared`]));
+    return {};
+  },
+  "the copied Landofile gains a capability": async (app) => {
+    await app.trust();
+    app.copied.edit = (root) =>
+      writeFileSync(
+        join(root, ".lando.yml"),
+        app.text([`${app.shared}:/shared`], "    cap_add: [SYS_ADMIN]\n"),
+      );
+    return {};
+  },
+  "the copied Landofile gives the secret to a new path": async (app) => {
+    const secret = SECRET(join(app.outside, "token"));
+    await app.write([], secret);
+    await app.trust();
+    app.copied.edit = (root) =>
+      writeFileSync(
+        join(root, ".lando.yml"),
+        app.text([], secret.replace("[token]", "\n      - source: token\n        target: other")),
+      );
+    return {};
+  },
+  "an override layer appears in the copy": async (app) => {
+    await app.trust();
+    app.copied.edit = (root) =>
+      writeFileSync(
+        join(root, ".lando.local.yml"),
+        `services:\n  web:\n    mounts: ["${join(app.outside, "elsewhere")}:/more"]\n`,
+      );
+    return {};
+  },
+  "leaving out local overrides uncovers another mount": async (app) => {
+    await app.write([`${join(app.outside, "elsewhere")}:/shared`]);
+    await writeFile(
+      join(app.root, ".lando.local.yml"),
+      `services:\n  web:\n    mounts: !override ["${app.shared}:/shared"]\n`,
+    );
+    await app.trust();
+    return { noLocalOverrides: true };
+  },
+  "the source Landofile changed after its approval": async (app) => {
+    await app.trust();
+    await app.write([`${app.shared}:/shared`, `${join(app.outside, "elsewhere")}:/more`]);
+    return {};
+  },
+  "the approval is revoked": async (app) => {
+    await app.trust();
+    await app.revoke();
+    return {};
+  },
+  "the approval is revoked while the fork starts": async (app) => {
+    await app.trust();
+    return { beforeApply: app.revoke };
+  },
+  "another directory replaces the source app while the fork starts": async (app) => {
+    await app.trust();
+    return {
+      beforeApply: () => {
+        renameSync(app.root, `${app.root}-approved`);
+        cpSync(`${app.root}-approved`, app.root, { recursive: true });
+      },
+    };
+  },
+  "another directory replaces the copy while the fork starts": async (app) => {
+    await app.trust();
+    let copy = "";
+    app.copied.edit = (root) => {
+      copy = root;
+    };
+    return {
+      beforeApply: () => {
+        renameSync(copy, `${copy}-reviewed`);
+        cpSync(`${copy}-reviewed`, copy, { recursive: true });
+      },
+    };
+  },
+  "a mounted link leads elsewhere since the approval": async (app) => {
+    const link = join(app.outside, "current");
+    relink(link, app.shared);
+    await app.write([`${link}:/shared`]);
+    await app.trust();
+    relink(link, join(app.outside, "elsewhere"));
+    return {};
+  },
+  "a mounted link leads elsewhere while the fork starts": async (app) => {
+    const link = join(app.outside, "current");
+    relink(link, app.shared);
+    await app.write([`${link}:/shared`]);
+    await app.trust();
+    return { beforeApply: () => relink(link, join(app.outside, "elsewhere")) };
+  },
+  "the project's secret link leads elsewhere since the approval": async (app) => {
+    relink(join(app.root, "token"), join(app.outside, "token"));
+    await app.write([], SECRET("./token"));
+    await app.trust();
+    relink(join(app.root, "token"), join(app.outside, "other-token"));
+    return {};
+  },
+  "the copied secret link leads elsewhere": async (app) => {
+    relink(join(app.root, "token"), join(app.outside, "token"));
+    await app.write([], SECRET("./token"));
+    await app.trust();
+    app.copied.edit = (root) => relink(join(root, "token"), join(app.outside, "other-token"));
+    return {};
+  },
+  "the copied include link leads elsewhere": async (app) => {
+    relink(join(app.root, "linked"), app.shared);
+    await app.write([], "    appMount:\n      target: /srv/app\n      includes: [./linked/]\n");
+    await app.trust();
+    app.copied.edit = (root) => relink(join(root, "linked"), join(app.outside, "elsewhere"));
+    return {};
+  },
+};
+
+test.each(Object.keys(attacks))("a fork is refused when %s", async (name) => {
+  await withApp(async (app) => {
+    const options = await attacks[name]?.(app);
+    const saved = await app.saved();
+    const exit = await app.fork(options);
+    if (name === "the copied secret link leads elsewhere")
+      expect(failure(exit)).toMatchObject(missingSecret());
+    else expect(refusal(exit)).toMatchObject({ ...needsApproval, appRoot: app.root });
+    expect(app.applied).toEqual([]);
+    for (const approval of await app.saved()) expect(saved).toContainEqual(approval);
+  });
+});
+
+test("an approved link inside the app gives the fork the same reviewed file and include", async () => {
+  await withApp(async (app) => {
+    relink(join(app.root, "token"), join(app.outside, "token"));
+    relink(join(app.root, "linked"), app.shared);
+    await app.write(
+      [],
+      `    appMount:\n      target: /srv/app\n      includes: [./linked/]\n${SECRET("./token")}`,
+    );
+    await app.trust();
+    started(await app.fork());
+    expect(app.questions).toEqual([]);
+  });
+});
+
+test("a relative path that leaves the copy never borrows the approval of the source", async () => {
+  await withApp(async (app) => {
+    const beside = join(app.root, "../beside");
+    await mkdir(beside);
+    await writeFile(join(beside, "token"), "a token");
+    await app.write(["../beside:/beside"]);
+    await app.trust();
+    expect(sourcesAt(started(await app.fork()), "/beside")).toEqual([]);
+
+    await app.write([], SECRET("../beside/token"));
+    await app.trust();
+    const applied = app.applied.length;
+    for (const options of [{}, { trust: true }] as const)
+      expect(failure(await app.fork(options))).toMatchObject(
+        missingSecret({
+          message: expect.stringContaining("../beside/token"),
+          remediation: expect.stringContaining(join(beside, "token")),
+        }),
+      );
+    expect(app.applied).toHaveLength(applied);
+    started(await app.fork({ isolate: "baked" }));
+  });
+});

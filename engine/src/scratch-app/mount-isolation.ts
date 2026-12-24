@@ -1,6 +1,6 @@
 import { lstat, realpath } from "node:fs/promises";
 import { posix, win32 } from "node:path";
-import { ScratchAppError } from "@lando/sdk/errors";
+import { ScratchAppError, SecretNotFoundError } from "@lando/sdk/errors";
 import type { ExecutionPolicy } from "@lando/sdk/execution";
 import {
   AbsolutePath,
@@ -14,6 +14,7 @@ import {
   orderMounts,
 } from "@lando/sdk/schema";
 import { Effect } from "effect";
+import { physicalBind } from "../project-approval/exposure-facts.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 
 const rootPathApi = (root: string) =>
@@ -304,6 +305,32 @@ export const assertScratchConfigMounts = Effect.fnUntraced(function* (
       const roots =
         relativeTo === "app" ? [managedRoot] : policy.allowAbsoluteMounts ? policy.mountRoots : [];
       yield* assertScratchConfigBindSource(source, roots);
+    }
+  }
+});
+
+/**
+ * Refuse a full fork whose copy reads a relative secret `file` from outside the copy, unless the source
+ * app reads the same file. The path would otherwise reach whatever is beside the managed copy.
+ */
+export const assertForkSecretFiles = Effect.fnUntraced(function* (plan: AppPlanBase, sourceRoot: string) {
+  const root = String(plan.root);
+  const physical = (path: string) =>
+    Effect.tryPromise(() => physicalBind(path)).pipe(Effect.orElseSucceed(() => undefined));
+  for (const { secretFiles = [], buildSecrets = [] } of Object.values(plan.services)) {
+    for (const { name, source } of [...secretFiles, ...buildSecrets]) {
+      if (source.kind !== "file" || source.relativeTo !== "app") continue;
+      const path = rootPathApi(root);
+      const authored = path.relative(root, source.path);
+      const reached = yield* physical(source.path);
+      if (reached !== undefined && contains(root, reached)) continue;
+      const original = path.resolve(sourceRoot, authored);
+      if (reached !== undefined && reached === (yield* physical(original))) continue;
+      return yield* new SecretNotFoundError({
+        secret: name,
+        message: `The fork can't read secret ${name}: ${authored} leads outside its copy of the app.`,
+        remediation: `Set secrets.${name}.file to the absolute path ${original}, or move the file into the app.`,
+      });
     }
   }
 });

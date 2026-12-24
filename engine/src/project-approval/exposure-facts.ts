@@ -34,6 +34,7 @@ import { resolveSshAgentIntent } from "../subsystems/ssh/intent.ts";
 import { sshAgentEligibleServices } from "../subsystems/ssh-agent/overlay.ts";
 import type { RootPin } from "./authorize.ts";
 import { generatedGlobalService } from "./global-defaults.ts";
+import type { ForkApproval } from "./scratch-fork.ts";
 import { verifiedScratchInfrastructure } from "./scratch-infrastructure.ts";
 import { coveredContentDigest } from "./store.ts";
 
@@ -63,6 +64,8 @@ export interface ExposureInput {
   readonly globalConfig?: GlobalConfig;
   readonly explicit?: true;
   readonly agent?: "ssh" | "gpg";
+  /** Set when the plan is a scratch fork, which uses the approvals of its source app. */
+  readonly fork?: ForkApproval;
 }
 
 export const refused = (appRoot: string, [first, ...rest]: HostApprovalRequiredError["items"]) => {
@@ -113,17 +116,18 @@ const outsidePath = (root: string, source: string, target: string): OutsidePath 
 const reaches = ({ path, target }: OutsidePath) => (path === target ? target : `${path} leads to ${target}`);
 
 const bindExposure = Effect.fnUntraced(function* (
-  root: string,
+  roots: readonly string[],
   file: string,
   service: string,
   mount: { readonly source: string; readonly target: string; readonly readOnly: boolean },
   path: ValidationIssuePath,
 ) {
+  const [root = ""] = roots;
   const item = { kind: "bind-mount", file, path };
   const failure = () => refused(root, [item]);
   const physical = Effect.tryPromise({ try: () => physicalBind(mount.source), catch: failure });
   const source = yield* physical;
-  if (isPathWithin(root, source)) return undefined;
+  if (roots.some((candidate) => isPathWithin(candidate, source))) return undefined;
   const outside = outsidePath(root, mount.source, source);
   return {
     ...item,
@@ -482,10 +486,10 @@ const landofileBinds = (
 const sameExposure = (left: Exposure) => (right: Exposure) =>
   left.scope === right.scope && Bun.deepEquals(left.content, right.content, true);
 
-/** What `mount` reaches outside `root`, for the service that a review of it names. */
+/** What `mount` reaches outside every project root, for the service that a review of it names. */
 const mountExposures = Effect.fnUntraced(function* (
   input: { readonly plan: AppPlanBase } | ExposureInput,
-  root: string,
+  roots: readonly string[],
   file: string,
   service: string,
   mount: BindMountPlan,
@@ -493,7 +497,7 @@ const mountExposures = Effect.fnUntraced(function* (
   if (mount.origin !== "authored" && mount.role !== "app") return [];
   const own =
     mount.origin === "authored"
-      ? yield* bindExposure(root, file, service, mount, ["services", service, "mounts"])
+      ? yield* bindExposure(roots, file, service, mount, ["services", service, "mounts"])
       : undefined;
   const authored =
     "landofile" in input
@@ -505,7 +509,7 @@ const mountExposures = Effect.fnUntraced(function* (
     mount.readOnly && (mount.role !== "app" || (typeof authored === "object" && authored.readOnly === true));
   const includes = yield* Effect.forEach(mount.includes ?? [], (include, index) =>
     bindExposure(
-      root,
+      roots,
       file,
       service,
       {
@@ -521,9 +525,10 @@ const mountExposures = Effect.fnUntraced(function* (
 
 export const collectBindExposures = Effect.fnUntraced(function* (
   input: { readonly plan: AppPlanBase } | ExposureInput,
-  root: string,
+  roots: readonly string[],
   file: string,
 ) {
+  const [root = ""] = roots;
   const bindings: Exposure[] = [];
   const collect = (exposures: readonly Exposure[]) => {
     for (const exposure of exposures) if (!bindings.some(sameExposure(exposure))) bindings.push(exposure);
@@ -535,7 +540,7 @@ export const collectBindExposures = Effect.fnUntraced(function* (
     const service = document.services?.[name];
     const binds = service === undefined ? [] : landofileBinds(document, root, name, service);
     if (binds instanceof LandofileValidationError) return yield* binds;
-    return (yield* Effect.forEach(binds, (mount) => mountExposures(input, root, file, name, mount))).flat();
+    return (yield* Effect.forEach(binds, (mount) => mountExposures(input, roots, file, name, mount))).flat();
   });
   if (input.plan !== undefined) {
     const infrastructure = yield* verifiedScratchInfrastructure(input.plan);
@@ -558,13 +563,13 @@ export const collectBindExposures = Effect.fnUntraced(function* (
           infrastructure?.some((entry) => entry.service === name && Bun.deepEquals(entry.mount, mount, true))
         )
           continue;
-        const own = yield* mountExposures(input, root, file, name, mount);
+        const own = yield* mountExposures(input, roots, file, name, mount);
         if (own.length === 0 || source === undefined || !("landofile" in input)) {
           collect(own);
           continue;
         }
         const reviewed = yield* reviewedFor(input.landofile.document, source);
-        const copied = yield* mountExposures(input, root, file, source, mount);
+        const copied = yield* mountExposures(input, roots, file, source, mount);
         collect(
           own.map((exposure, index) => reviewed.find(sameExposure(copied[index] ?? exposure)) ?? exposure),
         );

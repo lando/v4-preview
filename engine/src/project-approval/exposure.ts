@@ -33,6 +33,7 @@ import {
 import { managedGlobalRootPin } from "./global-defaults.ts";
 import { type ApprovedOutsidePath, describeOutsideFile } from "./outside-files.ts";
 import { rememberReviewedSecretFiles } from "./reviewed-secret-files.ts";
+import { forkApprovalStore, forkRefusal, forkSourceFile, verifyForkRoots } from "./scratch-fork.ts";
 import { PendingProjectApprovals, makeHostApprovalStore } from "./store.ts";
 
 export { rememberScratchInfrastructureMounts } from "./scratch-infrastructure.ts";
@@ -47,13 +48,14 @@ export const requireProjectExposure = Context.Reference<PlanExposureApproval | u
   { defaultValue: () => undefined },
 );
 
-const approvePlan = Effect.fnUntraced(function* (
+const approveExposures = Effect.fnUntraced(function* (
   stateStore: StateStoreShape | undefined,
   input: ExposureInput,
   explicitRoot?: string,
   decide: DecideProjectApproval = confirmProjectHostApproval,
 ) {
   const appRoot = input.landofile.context.appRoot;
+  const { fork } = input;
   const file = provenanceOf(input.landofile)?.landofilePath ?? join(appRoot, ".lando.yml");
   const root = yield* Effect.tryPromise({
     try: () => realpath(appRoot),
@@ -76,6 +78,7 @@ const approvePlan = Effect.fnUntraced(function* (
     try: async () => {
       if ((await realpath(appRoot)) !== root) throw new Error("Project root changed");
       if (globalPin !== undefined) await verifyNativeProjectRootPin(globalPin, appRoot);
+      if (fork !== undefined) await verifyForkRoots(fork);
       if (planRoot === undefined) return;
       if (scratchOwner !== undefined) {
         await verifyNativeProjectRootPin(scratchOwner.owner, planRoot);
@@ -86,14 +89,14 @@ const approvePlan = Effect.fnUntraced(function* (
     },
     catch: () => refused(root, [{ kind: "project-root", file, path: [] }]),
   });
-  if (globalPin !== undefined) yield* verifyRoot;
+  if (globalPin !== undefined || fork !== undefined) yield* verifyRoot;
+  // An app needs no approval for its own files, so its fork needs none for them either.
+  const roots = [...new Set([bindRoot, root, ...(fork === undefined ? [] : [fork.source.root])])];
   const secretFiles =
-    input.agent === undefined
-      ? yield* collectSecretFileExposures(input, [...new Set([bindRoot, root])], file)
-      : undefined;
+    input.agent === undefined ? yield* collectSecretFileExposures(input, roots, file) : undefined;
   const items = [
     ...collectConfigurationExposures(input, file),
-    ...(input.agent === undefined ? yield* collectBindExposures(input, bindRoot, file) : []),
+    ...(input.agent === undefined ? yield* collectBindExposures(input, roots, file) : []),
     ...(secretFiles?.exposures ?? []),
   ];
   const rememberSecretFiles = () => {
@@ -108,17 +111,20 @@ const approvePlan = Effect.fnUntraced(function* (
   yield* verifyRoot;
   const location = ({ kind, file, path, detail }: Exposure) => ({
     kind,
-    file,
+    file: fork === undefined ? file : forkSourceFile(fork, file),
     path,
     ...(detail === undefined ? {} : { detail }),
   });
   const locations = [location(first), ...remaining.map(location)] as const;
   if (stateStore === undefined || items.some(({ unresolved }) => unresolved === true))
     return yield* refused(root, locations);
-  const store = yield* makeHostApprovalStore(stateStore).pipe(
+  const saved = yield* makeHostApprovalStore(stateStore).pipe(
     mapFailures(() => refused(root, [{ kind: "approval-store", file, path: [] }])),
   );
-  const exposureRecord = (item: Exposure) => exposureGrant(root, input, item);
+  const store = fork === undefined ? saved : forkApprovalStore(saved, fork);
+  const approvalRoot = fork?.source.root ?? root;
+  const rootPin = fork?.source.pin ?? globalPin;
+  const exposureRecord = (item: Exposure) => exposureGrant(approvalRoot, input, item);
   const [firstUnapproved, ...otherUnapproved] = yield* Effect.filter(items, (item) =>
     store.has(exposureRecord(item)).pipe(
       Effect.map((approved) => !approved),
@@ -131,11 +137,11 @@ const approvePlan = Effect.fnUntraced(function* (
       : ([location(firstUnapproved), ...otherUnapproved.map(location)] as const);
   let answer: boolean | undefined;
   const decision: DecideProjectApproval =
-    explicitRoot === root || input.explicit === true
+    explicitRoot === approvalRoot || input.explicit === true
       ? () => Effect.succeed(true)
       : () =>
           Effect.gen(function* () {
-            answer ??= yield* decide({ appRoot: root, items: reviewLocations });
+            answer ??= yield* decide({ appRoot: approvalRoot, items: reviewLocations });
             return answer;
           });
   for (const item of items) {
@@ -150,9 +156,7 @@ const approvePlan = Effect.fnUntraced(function* (
       decision,
     );
     yield* (
-      globalPin === undefined
-        ? approval
-        : approval.pipe(Effect.provideService(ProjectApprovalRootPin, globalPin))
+      rootPin === undefined ? approval : approval.pipe(Effect.provideService(ProjectApprovalRootPin, rootPin))
     ).pipe(
       mapFailures((error) =>
         error._tag === "HostApprovalRequiredError"
@@ -177,6 +181,18 @@ const approvePlan = Effect.fnUntraced(function* (
     ),
   };
 });
+
+const approvePlan = (...request: Parameters<typeof approveExposures>) => {
+  const { fork } = request[1];
+  const approval = approveExposures(...request);
+  return fork === undefined
+    ? approval
+    : approval.pipe(
+        mapFailures((error) =>
+          error._tag === "HostApprovalRequiredError" ? forkRefusal(fork, error) : error,
+        ),
+      );
+};
 
 export const projectExposureApprovalLayer = (explicitRoot?: string, decide?: DecideProjectApproval) =>
   Layer.effect(
@@ -270,7 +286,7 @@ export const recheckProjectExposure = Effect.fnUntraced(function* (plan: AppPlan
     try: () => realpath(plan.root),
     catch: () => refused(plan.root, [{ kind: "project-root", file, path: [] }]),
   });
-  const [first, ...rest] = yield* collectBindExposures({ plan }, root, file).pipe(
+  const [first, ...rest] = yield* collectBindExposures({ plan }, [root], file).pipe(
     Effect.catchTag("LandofileValidationError", () =>
       Effect.fail(refused(root, [{ kind: "plan-exposure", file, path: [] }])),
     ),
@@ -297,7 +313,7 @@ export const lintProjectHostAccess = Effect.fnUntraced(function* (
   const mounts = yield* Effect.tryPromise(() => realpath(appRoot)).pipe(
     Effect.flatMap((root) =>
       Effect.zipWith(
-        collectBindExposures(input, root, file).pipe(Effect.orElseSucceed(() => [])),
+        collectBindExposures(input, [root], file).pipe(Effect.orElseSucceed(() => [])),
         collectSecretFileExposures(input, [root], file).pipe(
           Effect.map(({ exposures }) => exposures),
           Effect.orElseSucceed(() => []),
