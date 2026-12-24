@@ -444,7 +444,8 @@ const reviewPublishedPort = (
 };
 
 const reviewPhpSettings = (name: string, patch: V4Wire, { effective, report }: DefaultsContext): void => {
-  if (!hasOwnPhpSettings(patch)) {
+  const { ini, mounts } = mapping(effective.services.get(name));
+  if (!hasOwnPhpSettings({ mounts })) {
     if (mapping(patch.environment).PHP_MEMORY_LIMIT !== undefined)
       report(
         "needs-review",
@@ -452,7 +453,7 @@ const reviewPhpSettings = (name: string, patch: V4Wire, { effective, report }: D
         `Lando 3's PHP settings read PHP_MEMORY_LIMIT on ${name}. Lando 4's don't, and its limit is 1G.`,
         `If the app needs another limit, set memory_limit under services.${name}.ini, or in a PHP settings file.`,
       );
-  } else if (effective.services.get(name)?.ini !== undefined)
+  } else if (hasOwnPhpSettings(patch) && ini !== undefined)
     report(
       "needs-review",
       "volumes",

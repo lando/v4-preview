@@ -642,6 +642,22 @@ test("a variable inside another one's default stays text, and says so", async ()
   expect(web.notes).not.toContainEqual(expect.stringContaining("from env"));
 });
 
+test("a settings file in an earlier file still reads PHP_MEMORY_LIMIT", async () => {
+  const files = {
+    ".lando.yml": 'name: app\nservices: {web: {type: "php:8.3", config: {php: my.ini}}}\n',
+    ".lando.local.yml": "services: {web: {overrides: {environment: {PHP_MEMORY_LIMIT: 2G}}}}\n",
+  };
+  const { ".lando.yml": base, ".lando.local.yml": local } = files;
+  const first = await convert({ ".lando.yml": base });
+  for (const { notes, services } of [
+    await convert(files),
+    await convert({ ".lando.local.yml": local }, first.outputs),
+  ]) {
+    expect(services.web).toMatchObject({ environment: { PHP_MEMORY_LIMIT: "2G" } });
+    expect(notes.filter((note) => note.includes("PHP_MEMORY_LIMIT"))).toEqual([]);
+  }
+});
+
 test("a database without a recipe is published only when asked", async () => {
   expect(await service('services: {database: {type: "mysql:8.0"}}', "database")).not.toHaveProperty("ports");
 });
