@@ -1,5 +1,5 @@
 import { isLegacyTagged, mergeLandofiles, parseRouteHostname } from "@lando/sdk/landofile";
-import { EndpointInput, type RouteFilter, type RouteObjectInput } from "@lando/sdk/schema";
+import { EndpointInput, type RouteFilter, type RouteObjectInput, ServiceConfig } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 import { CATALOG, resolveCatalogType } from "./catalog.ts";
 import type { ClaimReporter } from "./claims.ts";
@@ -119,8 +119,7 @@ const emitRoutes = (group: RouteGroup, reporting: ClaimReporter): readonly Route
 export const lowerProxy = (
   value: unknown,
   reporting: ClaimReporter,
-  /** The port of a service that does not speak HTTP. */
-  tcpPortOf: (service: string) => number | undefined,
+  unroutableAt: (service: string) => UnroutablePort | undefined,
 ): { readonly fragment: V4Wire } => {
   const { cursor, report } = reporting;
   cursor.take(["proxy"]);
@@ -179,11 +178,14 @@ export const lowerProxy = (
         );
         return;
       }
-      if (route.endpoint !== undefined && route.endpoint === tcpPortOf(service)) {
+      const unroutable = unroutableAt(service);
+      if (unroutable !== undefined && route.endpoint === unroutable.port) {
         report(
           "dropped",
           path,
-          `The route ${route.hostname}:${route.endpoint} never worked: Lando 3 routes carried HTTP, and ${service} does not speak HTTP on port ${route.endpoint}.`,
+          unroutable.speaksHttp
+            ? `Lando 4 can't route ${route.hostname}:${route.endpoint} to ${service}, because it can't read the ports ${service} publishes.`
+            : `The route ${route.hostname}:${route.endpoint} never worked: Lando 3 routes carried HTTP, and ${service} does not speak HTTP on port ${route.endpoint}.`,
           `To reach ${service} from your computer, publish its port under services.${service}.ports; lando info shows the address.`,
         );
         return;
@@ -291,29 +293,45 @@ const tcpListener = (
   return { port, speaksHttp: CATALOG[resolution.id]?.speaksHttp === true, service };
 };
 
-/** An HTTP endpoint for a port, keeping how the service publishes it. `undefined` when it publishes others. */
-const httpEndpoint = (port: number, ports: unknown): unknown => {
-  if (ports === undefined) return `http:${port}`;
-  const [entry, ...rest] = Array.isArray(ports) ? ports : [];
-  const match = rest.length === 0 && /^(?:(\d+):)?(\d+)$/u.exec(String(entry));
-  if (!match || Number(match[2]) !== port) return undefined;
-  return {
-    kind: "published",
-    protocol: "http",
-    port,
-    publication: match[1] === undefined ? {} : { hostPort: Number(match[1]) },
-  };
+const decodePorts = Schema.decodeUnknownResult(ServiceConfig);
+
+/**
+ * Endpoints that declare a port as HTTP and keep every publication, since a list of them replaces what Lando
+ * reads from `ports`. `undefined` when Lando 4 does not take the ports as written.
+ */
+const httpEndpoints = (port: number, ports: unknown): readonly unknown[] | undefined => {
+  if (ports === undefined) return [`http:${port}`];
+  const decoded = decodePorts({ ports });
+  if (Result.isFailure(decoded)) return undefined;
+  const published = (decoded.success.ports ?? []).map(
+    ({ target, published: hostPort, hostIp, protocol }) => ({
+      kind: "published",
+      protocol: target === port && protocol === "tcp" ? "http" : protocol,
+      port: target,
+      publication: {
+        ...(hostIp === undefined ? {} : { bindAddress: hostIp }),
+        ...(hostPort === undefined ? {} : { hostPort }),
+      },
+    }),
+  );
+  return published.some(({ protocol }) => protocol === "http") ? published : [`http:${port}`, ...published];
 };
+
+export interface UnroutablePort {
+  readonly port: number;
+  /** Whether the server answers HTTP there, but Lando 4 cannot be told so. */
+  readonly speaksHttp: boolean;
+}
 
 /** The port on which a service cannot take a route, for `lowerProxy`. */
 export const unroutablePort =
   (views: ServiceViews) =>
-  (name: string): number | undefined => {
+  (name: string): UnroutablePort | undefined => {
     const listener = tcpListener(name, views);
     return listener === undefined ||
-      (listener.speaksHttp && httpEndpoint(listener.port, listener.service.ports) !== undefined)
+      (listener.speaksHttp && httpEndpoints(listener.port, listener.service.ports) !== undefined)
       ? undefined
-      : listener.port;
+      : listener;
   };
 
 /** Declare HTTP where a route reaches a server that speaks it on a port Lando 4 treats as TCP. */
@@ -328,7 +346,7 @@ export const declareHttpListeners = (
     if (listener?.speaksHttp !== true || !Array.isArray(routes)) continue;
     if (!routes.some((route: unknown) => mapping(route).endpoint === listener.port)) continue;
     const { ports: _published, ...service } = services.get(name) ?? {};
-    services.set(name, { ...service, endpoints: [httpEndpoint(listener.port, listener.service.ports)] });
+    services.set(name, { ...service, endpoints: httpEndpoints(listener.port, listener.service.ports) });
     report(
       "generated",
       ["proxy", name],

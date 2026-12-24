@@ -61,6 +61,30 @@ test.each([
     ", portforward: 9201",
     [{ kind: "published", protocol: "http", port: 9200, publication: { hostPort: 9201 } }],
   ],
+  [
+    ", overrides: {ports: ['9200:9200', '9300:9300']}",
+    [
+      { kind: "published", protocol: "http", port: 9200, publication: { hostPort: 9200 } },
+      { kind: "published", protocol: "tcp", port: 9300, publication: { hostPort: 9300 } },
+    ],
+  ],
+  [
+    ", overrides: {ports: ['127.0.0.1:9200:9200', {target: 9300, published: 9301, protocol: udp}]}",
+    [
+      {
+        kind: "published",
+        protocol: "http",
+        port: 9200,
+        publication: { hostPort: 9200, bindAddress: "127.0.0.1" },
+      },
+      { kind: "published", protocol: "udp", port: 9300, publication: { hostPort: 9301 } },
+    ],
+  ],
+  // The routed port is not published at all.
+  [
+    ", overrides: {ports: ['9300']}",
+    ["http:9200", { kind: "published", protocol: "tcp", port: 9300, publication: {} }],
+  ],
 ])("a route to a search server that speaks HTTP on its port keeps working%s", async (extra, endpoints) => {
   const { converted, notes, violations } = await convert(
     `${SEARCH}${extra}}}\nproxy: {search: ['search.example.test:9200']}\n`,
