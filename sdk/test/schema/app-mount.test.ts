@@ -323,7 +323,7 @@ test("plannedFileSyncSessions derives one session per accelerated bind", () => {
     realization: "passthrough",
   });
   const plan = {
-    name: "My App",
+    slug: "my-app",
     services: {
       web: {
         mounts: Schema.decodeUnknownSync(Schema.Array(MountPlan))([
@@ -341,7 +341,7 @@ test("plannedFileSyncSessions derives one session per accelerated bind", () => {
       mountKey: "app-mount",
       source: "/repo",
       targetPath: app.target,
-      volumeName: fileSyncVolumeName({ name: "My App" }, "web", "app-mount"),
+      volumeName: fileSyncVolumeName({ slug: "my-app" }, "web", "app-mount"),
       excludes: bindSyncIgnores(plan.services.web, app),
     },
     {
@@ -349,17 +349,17 @@ test("plannedFileSyncSessions derives one session per accelerated bind", () => {
       mountKey: "mount-deadbeef",
       source: "/repo/pkg",
       targetPath: extra.target,
-      volumeName: fileSyncVolumeName({ name: "My App" }, "web", "mount-deadbeef"),
+      volumeName: fileSyncVolumeName({ slug: "my-app" }, "web", "mount-deadbeef"),
       excludes: bindSyncIgnores(plan.services.web, extra),
     },
   ]);
-  expect(fileSyncVolumeName({ name: "My App" }, "web", "app-mount")).toBe("My-App-web-app-mount");
+  expect(fileSyncVolumeName({ slug: "my-app" }, "web", "app-mount")).toBe("my-app-web-app-mount");
 });
 
 test("plannedFileSyncSessions yields undefined when an accelerated bind omits mountKey", () => {
   const missingKey = appBind([], [], { realization: "accelerated" });
   const plan = {
-    name: "demo",
+    slug: "demo",
     services: { web: { mounts: [missingKey] } },
   };
   expect(plannedFileSyncSessions(plan)).toBeUndefined();
@@ -368,11 +368,11 @@ test("plannedFileSyncSessions yields undefined when an accelerated bind omits mo
 test("plannedFileSyncSessions gives a bind with a syncOwner no session of its own", () => {
   const app = appBind([], [], { mountKey: "app-mount" });
   const plan = {
-    name: "demo",
+    slug: "demo",
     services: { web: { mounts: [app] }, "web-prepare": { mounts: [{ ...app, syncOwner: "web" }] } },
   };
   expect(plannedFileSyncSessions(plan)?.map(({ service, volumeName }) => [service, volumeName])).toEqual([
-    ["web", fileSyncVolumeName({ name: "demo" }, "web", "app-mount")],
+    ["web", fileSyncVolumeName({ slug: "demo" }, "web", "app-mount")],
   ]);
 });
 
@@ -384,7 +384,7 @@ test.each([
 ])("plannedFileSyncSessions yields undefined when a syncOwner %s", (_label, owned) => {
   const app = appBind([], [], { mountKey: "app-mount" });
   const plan = {
-    name: "demo",
+    slug: "demo",
     services: {
       web: { mounts: [app] },
       db: { mounts: [] },
@@ -398,7 +398,7 @@ test.each(["excludes", "includes"] as const)("rejects negated %s at the entry pa
   // Given a negated entry at the authoring boundary.
   const input = {
     runtime: 4,
-    name: "demo",
+    slug: "demo",
     services: { web: { appMount: { target: "/app", [field]: ["!vendor"] } } },
   };
   // When decoding literal authoring input.

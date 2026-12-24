@@ -213,8 +213,8 @@ test("authored storage and excludes produce equivalent mount targets and sync ig
   expect(stored.mounts.map(({ type, target }) => ({ type, target }))).toEqual(
     excluded.mounts.map(({ type, target }) => ({ type, target })),
   );
-  expect(plannedFileSyncSessions({ name: "mountapp", services: { web: stored } })?.[0]?.excludes).toEqual(
-    plannedFileSyncSessions({ name: "mountapp", services: { web: excluded } })?.[0]?.excludes,
+  expect(plannedFileSyncSessions({ slug: "mountapp", services: { web: stored } })?.[0]?.excludes).toEqual(
+    plannedFileSyncSessions({ slug: "mountapp", services: { web: excluded } })?.[0]?.excludes,
   );
 });
 

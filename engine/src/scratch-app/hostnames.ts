@@ -1,10 +1,20 @@
 import { sha256Hex } from "@lando/sdk/digest";
 import { ScratchAppError } from "@lando/sdk/errors";
-import { type AppPlanBase, type RoutePlan, isWildcardHostname, landoNativeAppSlug } from "@lando/sdk/schema";
+import {
+  type AppPlanBase,
+  type RoutePlan,
+  type ServicePlan,
+  certificateNameForHostname,
+  defaultRouteHostname,
+  isWildcardHostname,
+  landoNativeAppSlug,
+  landoServiceNetworkAttachments,
+} from "@lando/sdk/schema";
 import type { ScratchAcquireInput } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { resolveProxyDefaultDomain } from "../config/proxy-default-domain.ts";
 import { refreshRouteHostnameEnv } from "../planner/route-hostname-env.ts";
+import { dedupeCertificateNames } from "../services/service-certs.ts";
 
 const DNS_LABEL_LIMIT = 63;
 const DNS_HOSTNAME_LIMIT = 253;
@@ -47,11 +57,47 @@ export const suffixScratchHostname = (
   return labels.join(".");
 };
 
+/**
+ * Moves a generated certificate from the planned route hostnames to the ones the scratch app
+ * publishes. A planned hostname stays only where the container answers to it itself (`hostnames:`).
+ */
+const withScratchCertificateNames = (
+  plan: AppPlanBase,
+  service: ServicePlan,
+  routes: ReadonlyArray<RoutePlan>,
+  proxyDefaultDomain: string,
+): ServicePlan => {
+  if (service.certs === undefined) return service;
+  const certificateNames = (published: ReadonlyArray<RoutePlan>) =>
+    published.flatMap((route) =>
+      route.service === service.name ? (certificateNameForHostname(route.hostname) ?? []) : [],
+    );
+  // Planning also names the default hostname when the service ends up with no route.
+  const planned = new Set(
+    [...certificateNames(plan.routes), defaultRouteHostname(service.name, plan.slug, proxyDefaultDomain)].map(
+      (name) => name.toLowerCase(),
+    ),
+  );
+  const answered = new Set(
+    landoServiceNetworkAttachments(plan, service).flatMap(({ aliases }) =>
+      aliases.map((alias) => alias.toLowerCase()),
+    ),
+  );
+  const kept = service.certs.sans.filter((name) => {
+    const key = name.toLowerCase();
+    return !planned.has(key) || answered.has(key);
+  });
+  return {
+    ...service,
+    certs: { ...service.certs, sans: dedupeCertificateNames([...kept, ...certificateNames(routes)]) },
+  };
+};
+
 export const applyScratchHostnames = Effect.fnUntraced(function* <P extends AppPlanBase>(
   plan: P,
   input: Pick<ScratchAcquireInput, "noHostnameSuffix" | "hostnames">,
 ) {
-  if (input.noHostnameSuffix === true || plan.routes.length === 0) return plan;
+  if (input.noHostnameSuffix === true) return plan;
   const domain = yield* resolveProxyDefaultDomain;
   const preserved = new Set(input.hostnames);
   const sources = new Map<string, string>();
@@ -76,5 +122,11 @@ export const applyScratchHostnames = Effect.fnUntraced(function* <P extends AppP
     sources.set(hostname.toLowerCase(), original.toLowerCase());
     routes.push({ ...route, hostname });
   }
-  return { ...plan, routes, services: refreshRouteHostnameEnv({ services: plan.services, routes }) };
+  const services = Object.fromEntries(
+    Object.entries(refreshRouteHostnameEnv({ services: plan.services, routes })).map(([name, service]) => [
+      name,
+      withScratchCertificateNames(plan, service, routes, domain),
+    ]),
+  );
+  return { ...plan, routes, services };
 });

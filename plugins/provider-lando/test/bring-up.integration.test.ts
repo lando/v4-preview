@@ -600,8 +600,8 @@ describe("provider-lando bringUp", () => {
     );
     const body = create?.body as CreateContainerBody | undefined;
     expect(body?.HostConfig?.Binds).toEqual([
-      "BringUp-App-node-app-mount:/app",
-      "BringUp-App-node-mount-cace0001:/cache:ro",
+      "bringupapp-node-app-mount:/app",
+      "bringupapp-node-mount-cace0001:/cache:ro",
       `${fixtureHelperMount.source}:/run/lando/helper:ro`,
       ...fixtureHelperCommandMounts.map((mount) => `${mount.source}:${mount.target}:ro`),
       fixtureHelperProfileStubBind,

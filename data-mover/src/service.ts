@@ -1757,6 +1757,20 @@ export const layerWithPrivateFileAccess: Layer.Layer<
           const inspectAppliedPlans = providerRegistry.appliedStateInventory;
           // The first provider that could not be inspected keeps its own tag and remediation.
           let uninspected: Effect.Error<ReturnType<typeof inspectAppliedPlans>> | undefined;
+          // A scratch and a user app may share a data id, on one provider or two; the one that plans
+          // this store holds it. Another provider's protected receipt for that id could hold it too.
+          const plansStore = (plan: AppPlanBase) => plan.stores.some(({ name }) => name === store);
+          let holder: AppPlanBase | undefined;
+          let fallback: AppPlanBase | undefined;
+          const claims: {
+            readonly provider: ProviderId;
+            readonly error: ReturnType<typeof protectedSlotError>;
+          }[] = [];
+          const providerOf = Effect.fnUntraced(function* (recorded: AppPlanBase) {
+            const provider = bound ?? (yield* providerRegistry.select(recorded));
+            yield* refuseForeignEngine(provider, recorded);
+            return provider;
+          });
           const scope = bound === undefined ? providerId : ProviderId.make(bound.id);
           for (const id of scope === undefined ? yield* providerRegistry.list : [scope]) {
             const inspected = yield* Effect.result(inspectAppliedPlans(id));
@@ -1767,27 +1781,35 @@ export const layerWithPrivateFileAccess: Layer.Layer<
             const candidates: ReadonlyArray<AppPlanBase> = inspected.success.plans.filter(
               (plan) => plan.provider === id && names(plan, app),
             );
-            // A scratch and a user app may share a data id; the one that plans this store holds it.
-            const plan =
-              candidates.find((plan) => plan.stores.some(({ name }) => name === store)) ?? candidates[0];
+            const plan = candidates.find(plansStore) ?? candidates[0];
             if (plan !== undefined) {
               const recorded: AppPlanBase | undefined = yield* providerRegistry.readAppliedPlanStrict(plan);
               if (recorded !== undefined && recorded.provider === id && names(recorded, app)) {
-                const provider = bound ?? (yield* providerRegistry.select(recorded));
-                yield* refuseForeignEngine(provider, recorded);
-                return provider;
+                if (!volume || bound !== undefined) return yield* providerOf(recorded);
+                if (plansStore(recorded)) holder ??= recorded;
+                else fallback ??= recorded;
               }
             }
+            const named = inspected.success.unreadable.find(
+              (entry) =>
+                inventoryProtectsApp(entry, { id: app, kind }) ||
+                (volume && inventoryProtectsApp(entry, { id: app, kind: "scratch" })),
+            );
+            if (named !== undefined)
+              claims.push({ provider: id, error: protectedSlotError(id, named, named.appId ?? app) });
             // A protected receipt can't reveal whether a renamed app still owns this data ID.
             const issue =
-              inspected.success.unreadable.find(
-                (entry) =>
-                  inventoryProtectsApp(entry, { id: app, kind }) ||
-                  (volume && inventoryProtectsApp(entry, { id: app, kind: "scratch" })),
-              ) ?? (volume && bound === undefined ? inspected.success.unreadable[0] : undefined);
+              named ?? (volume && bound === undefined ? inspected.success.unreadable[0] : undefined);
             if (issue !== undefined) uninspected ??= protectedSlotError(id, issue, issue.appId ?? app);
           }
+          if (holder !== undefined) {
+            const { provider } = holder;
+            const claim = claims.find((entry) => entry.provider !== provider);
+            if (claim !== undefined) return yield* Effect.fail(claim.error);
+            return yield* providerOf(holder);
+          }
           if (uninspected !== undefined) return yield* Effect.fail(uninspected);
+          if (fallback !== undefined) return yield* providerOf(fallback);
           if (bound !== undefined) return bound;
           return yield* Effect.fail(
             new ProviderUnavailableError({

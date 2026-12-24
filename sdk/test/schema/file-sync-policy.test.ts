@@ -41,7 +41,7 @@ test("exposes the global no-session policy", () => {
 
 const appId = AppId.make("coverage-app");
 const root = AbsolutePath.make("/repo");
-const volume = fileSyncVolumeName({ name: "coverage-app" }, "web", "app-mount");
+const volume = fileSyncVolumeName({ slug: "coverage-app" }, "web", "app-mount");
 
 const baseMounts = [
   {
@@ -100,7 +100,7 @@ const coveragePlan = (input: {
   readonly extraEntries?: FileSyncCoveragePlan["fileSync"];
 }): FileSyncCoveragePlan => {
   const derived = plannedFileSyncSessions({
-    name: "coverage-app",
+    slug: "coverage-app",
     services: { web: { mounts: baseMounts } },
   });
   if (derived?.[0] === undefined) throw new Error("expected planned session");
@@ -108,7 +108,7 @@ const coveragePlan = (input: {
   const session = sessionFor(excludes, input.sessionOverrides);
   return {
     id: appId,
-    name: "coverage-app",
+    slug: "coverage-app",
     root,
     extensions: {},
     services: { web: { mounts: baseMounts } },
@@ -123,7 +123,7 @@ const coveragePlan = (input: {
 
 test("requires exact transport patterns for historical coverage", () => {
   const derived = plannedFileSyncSessions({
-    name: "coverage-app",
+    slug: "coverage-app",
     services: { web: { mounts: baseMounts } },
   });
   expect(derived?.[0]?.excludes).toEqual(["node_modules", ".git"]);

@@ -4,12 +4,7 @@ import {
   type StateStoreError,
   appliedStateVersionError,
 } from "@lando/sdk/errors";
-import {
-  type AppCoordinate,
-  type AppliedAppPlan,
-  type UnreadableAppliedState,
-  isScratchApp,
-} from "@lando/sdk/schema";
+import type { AppCoordinate, AppliedAppPlan, UnreadableAppliedState } from "@lando/sdk/schema";
 import type { StateBucket } from "@lando/sdk/services";
 import { Effect, Schema, SchemaIssue } from "effect";
 import { APPLIED_STATE_VERSION } from "./applied-state-migrate.ts";
@@ -68,7 +63,8 @@ const appliedStateDecodeDetail = (
     : { foundVersion: null, expectedVersion, coordinate: "envelope" };
 };
 
-type AppliedPlanReadFailure =
+/** Absent `kind` means the file could hold the user app's record or the scratch app's. */
+export type AppliedPlanReadFailure = { readonly kind?: "user" | "scratch" } & (
   | { readonly status: "unreadable"; readonly path: string; readonly detail?: DecodeDetail }
   | {
       readonly status: "newer-version";
@@ -77,7 +73,8 @@ type AppliedPlanReadFailure =
       readonly supportedVersion: number;
       readonly writtenBy?: string;
       readonly remediation?: string;
-    };
+    }
+);
 
 export type AppliedPlanRead =
   | { readonly status: "missing" }
@@ -173,9 +170,8 @@ export const unreadableEntryFromRead = (
 ): UnreadableAppliedState => {
   const location = {
     path: read.path,
-    ...(app === undefined
-      ? {}
-      : { appId: app.id, ...(isScratchApp(app) ? { kind: "scratch" as const } : {}) }),
+    ...(app === undefined ? {} : { appId: app.id }),
+    ...(read.kind === undefined ? {} : { kind: read.kind }),
   };
   switch (read.status) {
     case "newer-version":

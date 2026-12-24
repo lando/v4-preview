@@ -99,7 +99,7 @@ const customMaterialError = (input: ResolveCertsFeatureInput, message: string, c
   validationError(input, { message, remediation: CUSTOM_MATERIAL_REMEDIATION, cause });
 
 /** Keep first occurrence; compare case-insensitively. */
-const dedupeCertificateNames = (names: ReadonlyArray<string>): ReadonlyArray<string> => {
+export const dedupeCertificateNames = (names: ReadonlyArray<string>): ReadonlyArray<string> => {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const name of names) {

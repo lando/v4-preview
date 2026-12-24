@@ -1328,8 +1328,8 @@ describe("provider-docker RuntimeProvider contract", () => {
       Entrypoint: ["docker-entrypoint.sh"],
       HostConfig: {
         Binds: [
-          "My-App-web-app-mount:/app",
-          "My-App-web-mount-cace0001:/cache:ro",
+          "myapp-web-app-mount:/app",
+          "myapp-web-mount-cace0001:/cache:ro",
           `${fixtureHelperMount.source}:/run/lando/helper:ro`,
           ...fixtureHelperCommandMounts.map((mount) => `${mount.source}:${mount.target}:ro`),
           fixtureHelperProfileStubBind,

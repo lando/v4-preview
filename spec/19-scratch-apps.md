@@ -212,7 +212,7 @@ The `scope: global` to `scope: app` rewrite is mandatory unless `--share-global-
 
 #### 21.9.1 DNS
 
-`<service>.s--<scratch-id>.internal` is the canonical internal address. It uses the scratch app's native slug (§10.1), so a user app named exactly like the scratch id, which answers to `<service>.<scratch-id>.internal`, never shares it. DNS aliases, router backends, and certificate names all take it from `serviceInternalAlias` in `@lando/sdk/schema`. Applied plans, routes, sync volumes, and every other durable record of the two apps are likewise keyed by `(kind, id)`: starting, reading, or destroying one MUST NOT touch the other. Providers with `sharedCrossAppNetwork` MAY expose that address from user apps, but committed config SHOULD NOT depend on a transient scratch app (§5.4, §10.1).
+`<service>.s--<scratch-id>.internal` is the canonical internal address. It uses the scratch app's native slug (§10.1), so a user app named exactly like the scratch id, which answers to `<service>.<scratch-id>.internal`, never shares it. DNS aliases, router backends, and certificate names all take it from `serviceInternalAlias` in `@lando/sdk/schema`. A generated service certificate also names the hostnames the scratch app publishes after renaming, not the planned hostnames they replace. No durable record of one app collides with the other's, whatever key each store uses: starting, reading, or destroying one MUST NOT touch the other. Providers with `sharedCrossAppNetwork` MAY expose that address from user apps, but committed config SHOULD NOT depend on a transient scratch app (§5.4, §10.1).
 
 #### 21.9.2 Route auto-suffix
 

@@ -63,7 +63,7 @@ const makePlan = (kind: "user" | "scratch"): AppPlan => {
           source: root,
           target: {
             _tag: "volume",
-            name: fileSyncVolumeName({ name: id, extensions }, web, "app-mount"),
+            name: fileSyncVolumeName({ slug: id, extensions }, web, "app-mount"),
             path: PortablePath.make("/app"),
           },
           mode: "two-way-safe",

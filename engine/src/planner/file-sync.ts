@@ -17,16 +17,16 @@ export const collectFileSyncEntries = (params: {
   readonly appId: ReturnType<typeof AppId.make>;
   readonly appKind?: LandoAppKind | undefined;
   readonly appRoot: string;
-  readonly appName: string;
+  readonly appSlug: string;
   readonly serviceName: string;
   readonly servicePlan: ServicePlan;
   readonly engineId: string;
 }): ReadonlyArray<FileSyncPlan> => {
-  const { appId, appRoot, appName, serviceName, servicePlan, engineId } = params;
+  const { appId, appRoot, appSlug, serviceName, servicePlan, engineId } = params;
   const app = { kind: params.appKind ?? "user", id: appId, root: AbsolutePath.make(appRoot) };
   return (
     plannedFileSyncSessions({
-      name: appName,
+      slug: appSlug,
       kind: params.appKind,
       services: { [serviceName]: servicePlan },
     }) ?? []

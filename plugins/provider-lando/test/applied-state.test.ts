@@ -33,7 +33,7 @@ describe("provider-lando applied plan inspection versioning", () => {
       open: (spec) =>
         Effect.succeed({
           path: AbsolutePath.make("/tmp/plugin-state/applied-plans/broken.json"),
-          exists: Effect.succeed(true),
+          exists: Effect.succeed(spec.key === "broken.json"),
           get: Effect.sync(() => {
             const migrate = spec.onVersionMismatch;
             if (typeof migrate !== "function") return null;
