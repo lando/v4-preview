@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { isWindowsMachineNetworkName } from "@lando/container-runtime/windows-machine-network-name";
 
 import {
   AbsolutePath,
@@ -9,7 +10,7 @@ import {
   planAppIdentity,
 } from "@lando/sdk/schema";
 
-import { isWindowsMachineNetworkName, windowsMachineNetworkPlan } from "../src/windows-machine-network.ts";
+import { windowsMachineNetworkPlan } from "../src/windows-machine-network.ts";
 
 const plan = {
   id: "site",

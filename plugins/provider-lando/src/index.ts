@@ -129,7 +129,6 @@ import {
 } from "./start-remediation.ts";
 import { type UserManagerHost, makeSystemUserManagerHost, resolveProcessUserName } from "./user-manager.ts";
 import { makeWindowsFileSyncOps } from "./windows-file-sync-ops.ts";
-import { isWindowsMachineNetworkName } from "./windows-machine-network.ts";
 import { makeWindowsPublishedLifecycle } from "./windows-published-lifecycle.ts";
 import { windowsStdinExec, windowsStdinExecStream } from "./windows-stdin-exec.ts";
 import { makeWslMountPropagationCheck } from "./wsl-mount-propagation.ts";
@@ -1034,7 +1033,6 @@ export const plugin = definePlugin({
             ...input,
             endpoint,
             pluginId: PLUGIN_NAME,
-            ...(input.platform === "win32" ? { isPhysicalNetworkName: isWindowsMachineNetworkName } : {}),
           });
         }),
         declaredCapabilities: (platform, arch) =>

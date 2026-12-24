@@ -21,6 +21,7 @@ import {
   ownsSharedCrossAppNetwork,
 } from "./native-ownership.ts";
 import { VOLUME_OWNER_LABEL, VOLUME_SELECTOR_LABEL, coherentVolumeOwnership } from "./volume-ownership.ts";
+import { isWindowsMachineNetworkName } from "./windows-machine-network-name.ts";
 
 export const purgeKinds = ["container", "network", "volume"] as const;
 type Kind = (typeof purgeKinds)[number];
@@ -51,8 +52,12 @@ type CandidateRead = (
   absentOk?: boolean,
 ) => ReturnType<NonNullable<EngineHttpApi["request"]>>;
 
-/** Whether an engine network name realizes a planned one; a provider that renames networks supplies its own. */
-export type IsPhysicalNetworkName = (physical: string, logical: string) => boolean;
+/**
+ * Whether an engine network name realizes a planned one. Any provider can meet a network the Lando machine
+ * renamed: on Windows, Podman also answers on Docker's named pipe when Docker is not running.
+ */
+const isPhysicalNetworkName = (physical: string, logical: string): boolean =>
+  physical === logical || isWindowsMachineNetworkName(physical, logical);
 
 export const makePurgeCandidates = (
   ownership: DataRootOwnershipContext,
@@ -61,7 +66,6 @@ export const makePurgeCandidates = (
     readonly read: CandidateRead;
     readonly invalid: (message: string) => ReturnType<typeof missingRequest>;
   },
-  isPhysicalNetworkName: IsPhysicalNetworkName = (physical, logical) => physical === logical,
 ) => {
   const { read, invalid } = engine;
   const { dataRoot, receipts } = ownership;

@@ -2,7 +2,7 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { engineEndpointDisplay } from "@lando/sdk/engine-placement";
 import { Effect, Result } from "effect";
 import { removeRuntimeContainer } from "./container-removal.ts";
-import { type IsPhysicalNetworkName, makePurgeCandidates, purgeKinds } from "./data-root-purge-candidates.ts";
+import { makePurgeCandidates, purgeKinds } from "./data-root-purge-candidates.ts";
 import { makeDataRootPurgeImages } from "./data-root-purge-images.ts";
 import type { EngineHttpApi, EngineHttpRequest, ProviderErrorContext } from "./engine-api.ts";
 import { isSuccessStatus } from "./engine-api.ts";
@@ -17,7 +17,6 @@ export type DataRootPurgeOptions = {
   readonly dataRoot: string;
   readonly buildStore: string;
   readonly pluginId: string;
-  readonly isPhysicalNetworkName?: IsPhysicalNetworkName;
 };
 
 /**
@@ -78,7 +77,6 @@ export const preflightDataRootPurge = Effect.fn("DataRootPurge.preflight")(funct
     ownership,
     ctx.providerId,
     { read, invalid },
-    options.isPhysicalNetworkName,
   );
   const imagePurge = makeDataRootPurgeImages(boundedApi, ctx, {
     buildStore: options.buildStore,

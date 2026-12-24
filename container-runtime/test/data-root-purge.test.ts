@@ -24,6 +24,7 @@ import { dockerEngineIdentity } from "../src/engine-identity.ts";
 import { volumeSelectorValue } from "../src/podman/volume-prune.ts";
 import { preflightRecordedPurge } from "../src/purge-placement.ts";
 import { makeResourceOwnershipStore } from "../src/resource-ownership.ts";
+import { windowsMachineNetworkName } from "../src/windows-machine-network-name.ts";
 import { plan } from "./fixtures/environment-values.ts";
 import { purgeImages } from "./fixtures/purge-images.ts";
 
@@ -207,22 +208,16 @@ test("deletes only this root's objects in dependency order, with owned images re
   expect([...containers.keys()]).toEqual(["peer"]);
 });
 
-test("removes a shared bridge the provider renamed, and retains one under a name nobody planned", async () => {
-  const bridgeName = "vm-shared";
-  const renamed = fixture({ bridgeName });
-  const isPhysicalNetworkName = (physical: string, logical: string) =>
-    physical === bridgeName && logical === bridge;
-  expect(await sweep(renamed.api, { ...options, isPhysicalNetworkName })).toMatchObject({
-    retained: [],
-    failed: [],
-  });
+test("removes a shared bridge the Windows machine renamed, and retains one under a name nobody planned", async () => {
+  const renamed = fixture({ bridgeName: windowsMachineNetworkName("2026-12-24T00:00:00Z", bridge) });
+  expect(await sweep(renamed.api)).toMatchObject({ retained: [], failed: [] });
   // The shared bridge goes last, after every private network that could still use it.
   expect(renamed.actions.filter((action) => action.startsWith("networks:"))).toEqual([
     "networks:private",
     "networks:bridge",
   ]);
 
-  const unplanned = fixture({ bridgeName });
+  const unplanned = fixture({ bridgeName: "vm-shared" });
   expect((await sweep(unplanned.api)).retained).toEqual(["network bridge: structural ownership unverified"]);
   expect(unplanned.actions).not.toContain("networks:bridge");
 });
