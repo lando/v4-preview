@@ -15,6 +15,7 @@ import {
   OWNER_ONLY_FILE_ACL_WORKER_SCRIPT,
   VERIFY_OWNER_ONLY_FILE_ACL_BODY,
 } from "../../src/private-file-worker.ts";
+import { applyEarlierDirectoryRule, windowsAccessRules } from "../../src/testing.ts";
 import { nativeProcessRunner } from "../private-file-access.ts";
 import { makeRecordingWorkerSpawn } from "../private-file-worker.ts";
 
@@ -418,6 +419,40 @@ test.skipIf(process.platform !== "win32")(
         );
         expect(widened.exitCode).toBe(0);
         await expect(access.verify(dir, "directory")).rejects.toEqual(new PrivateFileAccessError(dir));
+      });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  120_000,
+);
+
+test.skipIf(process.platform !== "win32")(
+  "a directory gets the inherited rule without being named one, and can be enforced again",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "lando-private-directory-"));
+    const dir = join(root, "run");
+    const child = join(dir, "container");
+    const rules = () => ({ dir: windowsAccessRules(dir), child: windowsAccessRules(child) });
+    try {
+      await mkdir(child, { recursive: true });
+      // Given the rule an earlier Lando gave directories.
+      applyEarlierDirectoryRule(dir);
+      await runWithAccess({ platform: "win32", env: process.env }, async (access) => {
+        const before = rules();
+        // Then it still counts as private, but not as a directory whose entries are.
+        await access.verify(dir);
+        await expect(access.verify(dir, "directory")).rejects.toEqual(new PrivateFileAccessError(dir));
+        // When it is enforced, and enforced again.
+        await access.enforce(dir);
+        await access.enforce(dir);
+        // Then its entries, which nobody could open, are usable again.
+        await access.verify(dir, "directory");
+        expect({ before, after: rules() }).toEqual({
+          before: { dir: [":(F)"], child: [] },
+          after: { dir: [":(OI)(CI)(F)"], child: [":(I)(OI)(CI)(F)"] },
+        });
+        await writeFile(join(child, "file"), "x");
       });
     } finally {
       await rm(root, { recursive: true, force: true });
