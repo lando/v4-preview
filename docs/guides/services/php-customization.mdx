@@ -165,8 +165,15 @@ Lando writes `/usr/local/etc/php/conf.d/10-lando-baseline.ini` when building sto
 | `upload_max_filesize` | `100M` | `2M` | Media libraries and import forms routinely take files larger than 2 MB |
 | `post_max_size` | `128M` | `8M` | It caps the whole request, so it has to sit above `upload_max_filesize` |
 | `opcache.revalidate_freq` | `0` | `2` seconds | PHP checks file modification times on every web request, so a save that changes the timestamp shows up on the next request |
+| `max_execution_time` | `90` | `30` seconds | A first uncached page or a debugging session often takes longer. Command-line PHP has no limit either way |
+| `max_input_vars` | `10000` | `1000` | PHP drops every form field past the limit, so a large menu or permissions form saves with fields missing |
+| `output_buffering` | `4096` | off | Code that sends a header after a little output works instead of failing with "headers already sent" |
+| `short_open_tag` | `Off` | `On` | With short tags on, `<?xml` in a template is a PHP parse error |
+| `request_order` | `GP` | same as `variables_order` | `$_REQUEST` holds query and form values, and a cookie can't override them |
 
-These are local development values, not a recommendation for production. To change one, set it under [`ini:`](./php-settings.mdx), which loads after the baseline. See [Change upload size limits](./php-upload-limits.mdx) to check your limits and test an upload.
+The last three are what PHP's own `php.ini-development` sets. The official PHP images don't install that file, so without the baseline you'd get PHP's built-in values.
+
+These are local development values, not a recommendation for production. If a page streams output, call `ob_flush()` before `flush()`, or set `output_buffering: 0`. To change a setting, put it under [`ini:`](./php-settings.mdx), which loads after the baseline. See [Change upload size limits](./php-upload-limits.mdx) to check your limits and test an upload.
 
 Restart long-running workers and services that preload PHP code to pick up edits. If checking every loaded file on a slow shared folder makes requests sluggish, set `opcache.revalidate_freq: 2` under `ini:` on your PHP service and run `lando restart`; web requests may then briefly serve the old code after a save.
 

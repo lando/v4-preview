@@ -9,12 +9,20 @@ interface PhpIniSetting {
   readonly value: string;
 }
 
-/** post_max_size exceeds upload_max_filesize to fit form fields; memory_limit exceeds post_max_size. */
+/**
+ * post_max_size exceeds upload_max_filesize to fit form fields; memory_limit exceeds post_max_size.
+ * The last three are what php.ini-development ships; the official images install no php.ini.
+ */
 export const PHP_DEVELOPMENT_DEFAULTS: ReadonlyArray<PhpIniSetting> = [
   { setting: "memory_limit", value: "512M" },
   { setting: "post_max_size", value: "128M" },
   { setting: "upload_max_filesize", value: "100M" },
   { setting: "opcache.revalidate_freq", value: "0" },
+  { setting: "max_execution_time", value: "90" },
+  { setting: "max_input_vars", value: "10000" },
+  { setting: "output_buffering", value: "4096" },
+  { setting: "short_open_tag", value: "Off" },
+  { setting: "request_order", value: "GP" },
 ];
 
 export interface PhpSecurityBaselineEntry extends PhpIniSetting {

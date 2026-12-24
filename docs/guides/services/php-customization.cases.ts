@@ -59,12 +59,12 @@ ${publishedHttp}`,
           yield* Effect.promise(async () => {
             await Bun.write(
               join(context.testDir, `${service}-limits.php`),
-              "<?php echo implode(' ', array_map('ini_get', ['memory_limit', 'post_max_size', 'upload_max_filesize']));\n",
+              "<?php echo implode(' ', array_map('ini_get', ['memory_limit', 'post_max_size', 'upload_max_filesize', 'max_execution_time', 'max_input_vars', 'output_buffering', 'short_open_tag', 'request_order']));\n",
             );
             const limits = await fetch(`http://127.0.0.1:${port}/${service}-limits.php`, {
               signal: AbortSignal.timeout(5_000),
             });
-            expect(await limits.text(), service).toBe("512M 128M 100M");
+            expect(await limits.text(), service).toBe("512M 128M 100M 90 10000 4096  GP");
           });
           yield* Effect.promise(async () => {
             await Bun.write(
