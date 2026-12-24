@@ -25,7 +25,7 @@ type LegacySignal =
   | "nested-services"
   | "tooling-options"
   | "tooling-service-commands"
-  | "proxy-string";
+  | "l337";
 
 const isMapping = (value: unknown): value is Readonly<Record<string, unknown>> =>
   isPlainRecord(value) && !isLegacyTagged(value);
@@ -44,16 +44,23 @@ const isServiceCommand = (value: unknown): boolean => {
   );
 };
 
-/** Inspect parsed structure, never resolving references or interpreting a tag. */
-export const legacyLandofileSignals = (
-  { value: root }: Pick<LegacyDocument, "value">,
-  mode: "translation" | "native-failure",
-): { readonly signals: readonly LegacySignal[]; readonly hasConfig: boolean } => {
+/**
+ * Inspect parsed structure, never resolving references or interpreting a tag. Every signal is something
+ * Lando 4 refuses, so a file Lando 4 can use never has one.
+ */
+export const legacyLandofileSignals = ({
+  value: root,
+}: Pick<LegacyDocument, "value">): {
+  readonly signals: readonly LegacySignal[];
+  readonly hasConfig: boolean;
+} => {
   if (!isMapping(root)) return { signals: [], hasConfig: false };
   const signals = new Set<LegacySignal>();
   const hasConfig = isMapping(root.config);
   for (const service of mappings(root.services)) {
     if (service.api === 3) signals.add("service-api-3");
+    // The schema takes any type name, but Lando 4 has no service type called l337.
+    if (service.type === "l337") signals.add("l337");
     // Omitted api defaults to 3 for these raw services. Explicit api 4 is not evidence.
     if (
       (service.api === 3 || !Object.hasOwn(service, "api")) &&
@@ -68,16 +75,6 @@ export const legacyLandofileSignals = (
     if (Array.isArray(tooling.cmd) && tooling.cmd.length > 0 && tooling.cmd.every(isServiceCommand))
       signals.add("tooling-service-commands");
   }
-  // Route shorthand is valid v4 input. It is useful for explicit translation,
-  // but must not turn an unrelated native failure into a dialect error.
-  if (
-    mode === "translation" &&
-    isMapping(root.proxy) &&
-    Object.values(root.proxy).some(
-      (routes) => Array.isArray(routes) && routes.some((route: unknown) => typeof route === "string"),
-    )
-  )
-    signals.add("proxy-string");
   for (const [key, signal] of ROOT_KEYS) if (Object.hasOwn(root, key)) signals.add(signal);
   // Lando 4 records a recipe as a mapping. Beside `runtime: 4` alone, the name is a mistake in a Lando 4 file.
   if (typeof root.recipe === "string" && (root.runtime !== 4 || hasConfig || signals.size > 0))
@@ -85,8 +82,9 @@ export const legacyLandofileSignals = (
   return { signals: [...signals], hasConfig };
 };
 
-export const isLando4WithRecipeName = (root: unknown): boolean =>
-  isMapping(root) &&
-  root.runtime === 4 &&
-  typeof root.recipe === "string" &&
-  !legacyLandofileSignals({ value: root }, "native-failure").signals.includes("recipe-name");
+/** `runtime: 4` with nothing from Lando 3 beside it. A plain recipe name there is a mistake, not Lando 3. */
+export const isLando4Runtime = (root: unknown): boolean => {
+  if (!isMapping(root) || root.runtime !== 4) return false;
+  const { signals, hasConfig } = legacyLandofileSignals({ value: root });
+  return !hasConfig && signals.length === 0;
+};

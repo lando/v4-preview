@@ -26,7 +26,7 @@ export const inspectLegacyFailure = Effect.fnUntraced(function* (file: string, c
   const parsed = yield* parseLegacyLandofile({ mode: "legacy", file, content }).pipe(Effect.option);
   // A file that says it is Lando 4 has an error in it, and conversion would refuse it.
   return Option.filter(parsed, (document) => !isMarkedLando4(content, document.value)).pipe(
-    Option.map((document) => legacyLandofileSignals(document, "native-failure")),
+    Option.map((document) => legacyLandofileSignals(document)),
   );
 });
 

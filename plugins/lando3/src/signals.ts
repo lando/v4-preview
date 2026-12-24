@@ -1,15 +1,11 @@
-import { isPlainRecord, legacyLandofileSignals, parseLegacyLandofile } from "@lando/sdk/landofile";
+import { legacyLandofileSignals, parseLegacyLandofile } from "@lando/sdk/landofile";
 import type { ConfigTranslateDocument } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
 import { LANDO3_LAYER_BASENAMES } from "./contract.ts";
-import { mapping } from "./lowering-contract.ts";
 import { documentBasename } from "./source-layers.ts";
 import { YAML_MEDIA_TYPES } from "./translator-source.ts";
 
-export type Lando3Signal =
-  | ReturnType<typeof legacyLandofileSignals>["signals"][number]
-  | "recipe-layer"
-  | "l337";
+export type Lando3Signal = ReturnType<typeof legacyLandofileSignals>["signals"][number] | "recipe-layer";
 
 /** Pure snapshot inspection: the synchronous legacy parser retains tags as data. */
 export const lando3Signals = (document: ConfigTranslateDocument): ReadonlyArray<Lando3Signal> => {
@@ -24,10 +20,7 @@ export const lando3Signals = (document: ConfigTranslateDocument): ReadonlyArray<
   );
   if (Result.isFailure(parsed)) return [];
 
-  const signals: Lando3Signal[] = [...legacyLandofileSignals(parsed.success, "translation").signals];
-  const { services } = mapping(parsed.success.value);
-  if (Object.values(mapping(services)).some((service) => isPlainRecord(service) && service.type === "l337"))
-    signals.push("l337");
+  const signals: Lando3Signal[] = [...legacyLandofileSignals(parsed.success).signals];
   const basename = documentBasename(document);
   if (LANDO3_LAYER_BASENAMES.some(([layer, stem]) => layer === "recipe" && basename === `${stem}.yml`)) {
     signals.push("recipe-layer");

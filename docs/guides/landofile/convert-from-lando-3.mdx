@@ -42,7 +42,7 @@ After the write, `lando app:config:lint` reports the result valid, and `lando st
 lando app:config:translate --detect --format=json
 ```
 
-`--detect` reports which translator matches your files without translating. A line like `recipe: lamp` is enough to match `lando3` with `exact` confidence, even if `config:` is in another file or absent. So are `portforward`, `overrides`, `api: 3`, and a `.lando.recipe.yml` file. A bare `lando app:config:translate` then picks the converter for you. If your file already declares `runtime: 4`, remove a hand-written recipe line instead: `lando init` writes the Lando 4 recipe block when it creates an app.
+`--detect` reports which translator matches your files without translating. A line like `recipe: lamp` is enough to match `lando3` with `exact` confidence, even if `config:` is in another file or absent. So are `portforward`, `overrides`, `api: 3`, and a `.lando.recipe.yml` file. A bare `lando app:config:translate` then picks the converter for you. A file that declares `runtime: 4` and has nothing only Lando 3 accepts is Lando 4. If it has a mistake, such as a misspelled setting or a hand-written recipe line, Lando names the mistake and converts nothing.
 
 The match lists the files `--from lando3` would convert. A Lando 3 file that is also valid Lando 4 (a `name`, a couple of services with only `type`) matches `lando3` as `possible` at most, and the bare command round-trips it as Lando 4. Pass `--from lando3` when you know where the file came from.
 

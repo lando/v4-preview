@@ -237,6 +237,28 @@ test("a Lando 4 file with an error is never converted as Lando 3", async () => {
   }
 });
 
+test("a string route is not Lando 3, so `runtime: 4` beside one stays", async () => {
+  const web = `${both}proxy:\n  web:\n    - a.lndo.site\n    - a.lndo.site:3000/api\n`;
+  const marked = `name: a\nruntime: 4\n${web}`;
+  expect(await detected({ [MAIN]: marked })).toEqual([]);
+  expect(await translate({ [MAIN]: marked }, [])).toMatchObject({ changed: [], notes: [] });
+  // Without `runtime: 4` both versions can read it.
+  expect(await detected({ [MAIN]: `name: a\n${web}` })).toEqual([["possible", [MAIN]]]);
+  const beside = await translate({ [MAIN]: lando4, [LOCAL]: web }, []);
+  expect(beside.changed).toEqual([]);
+  expect(beside.notes).toEqual([expect.stringContaining("works in both Lando 3 and Lando 4")]);
+});
+
+test("`runtime: 4` with a mistake is a broken Lando 4 file unless something in it is Lando 3", async () => {
+  const typo = "name: a\nruntime: 4\nservices:\n  web:\n    type: node:24\n    prot: 3000\n";
+  const { changed, notes, text } = await translate({ [MAIN]: typo }, []);
+  expect({ changed, notes }).toEqual({ changed: [], notes: ["failed"] });
+  expect(text).toContain(`${MAIN} is already Lando 4, but it has an error. services.web.prot: `);
+  expect(await detected({ [MAIN]: typo })).toEqual([]);
+  for (const legacy of ["    overrides: {environment: {A: b}}\n", "recipe: lamp\nconfig: {php: '8.3'}\n"])
+    expect((await translate({ [MAIN]: typo + legacy }, [])).changed).toEqual([MAIN]);
+});
+
 test("the refusal for a Lando 4 file with an error names the error, so fixing it is enough", async () => {
   const local = `${HEADER}config:\n  php: '8.2'\n`;
   const { changed, text } = await translate({ [MAIN]: lando3Recipe, [LOCAL]: local }, []);

@@ -294,9 +294,17 @@ The top-level wrappers `compose:` and `recipes:` are forbidden and fail with `La
 
 Conversion turns an app's Lando 3 files into Lando 4 ones, never changes a file that is already Lando 4, and either finishes or writes nothing. It MUST classify every Landofile in the app root first, and `--detect`, a plain run, and `--file` MUST use the same classification:
 
-- **Lando 4** is valid Lando 4 with something Lando 3 could not have meant: a `recipe` mapping, a key Lando 3 ignored or documented only under `overrides` (a raw service's `image` only in a file with no Lando 3 signal), `!reset` or `!override`, the editor-schema header Lando writes, or `runtime: 4` in a file with no Lando 3 signal. It MUST stay byte for byte. A file is marked as Lando 4 when it has that header, a recipe `id`, or `runtime: 4` with nothing from Lando 3 but a plain recipe name. A marked file that is not valid is a broken Lando 4 file: `--detect` skips it, and conversion refuses and names the error. For a plain recipe name, load and lint advise removing the `recipe` line.
-- **Lando 3** is every other file that has a Lando 3 signal or is not valid Lando 4. A `recipe` name written as a plain string is an exact signal by itself, whether or not Lando 4 has that recipe. `.lando.recipe.yml` is always Lando 3, because Lando 4 does not load it.
+- **Lando 4** is valid Lando 4 with something Lando 3 could not have meant: a `recipe` mapping, a key Lando 3 ignored or documented only under `overrides`, `!reset` or `!override`, the editor-schema header Lando writes, or `runtime: 4`. It MUST stay byte for byte. A file is marked as Lando 4 when it has that header, a recipe `id`, or `runtime: 4` without a Lando 3 signal. A marked file that is not valid, whether from a typo or a plain recipe name, is a broken Lando 4 file: `--detect` skips it, and conversion refuses and names the error. For a plain recipe name, load and lint advise removing the `recipe` line.
+- **Lando 3** is every other file that has a Lando 3 signal or is not valid Lando 4. `.lando.recipe.yml` is always Lando 3, because Lando 4 does not load it.
 - **Valid in both** converts like Lando 3, unless another file is Lando 4. Then it stays, with one note giving the `--file` command that converts it anyway.
+
+A Lando 3 signal is a setting Lando 4 refuses. A spelling Lando 4 accepts and reads the same way, such as a plain-text route, MUST NOT be one. The signals are:
+
+- on a service: `api: 3`, `type: l337`, `overrides`, `build_as_root`, `run_as_root`, `build_internal`, `run_internal`, `portforward`, or a nested `services` mapping on a `lando` or `compose` service without `api: 4`;
+- on a tooling command: `options`, or a `cmd` list whose entries all map one service to a command;
+- at the root: `compose`, `pluginDirs`, `plugins`, `excludes`, or a `recipe` name written as a plain string, whether or not Lando 4 has that recipe. Beside `runtime: 4`, the name counts only when the file also has `config` or another signal.
+
+A root `config` mapping is no signal by itself, but `runtime: 4` beside it does not mark a file as Lando 4.
 
 `--file` narrows the files to convert and MUST give the same result as a plain run for them. It refuses, pointing to the plain run, when a file the plain run would also convert holds settings or a recipe the selected ones depend on. Selecting a Lando 4 file succeeds, writes nothing, and names what is left to convert. A run with nothing to convert MUST succeed and write nothing.
 

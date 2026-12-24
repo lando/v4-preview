@@ -384,7 +384,7 @@ test("does not rewrite an already converted recipe service when proxy only adds 
   const fake = fakeDecomposers(false, true);
   const input = documentSet([
     document(".lando.dist.yml", "name: routes\nrecipe:\n  id: lamp\n"),
-    document(".lando.local.yml", "proxy:\n  appserver: ['extra.demo:8080']\n"),
+    document(".lando.local.yml", "proxy:\n  appserver: ['extra.demo:8080']\nexcludes: []\n"),
   ]);
   const result = await Effect.runPromise(
     makeLando3ConfigTranslator({

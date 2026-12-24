@@ -62,7 +62,7 @@ const hasLando4Setting = (service: V4Wire): boolean =>
   LANDO4_SETTINGS.some((key) => service[key] !== undefined && !(isRaw(service) && RAW_SETTINGS.has(key)));
 
 /** Whether a valid Lando 4 file holds something no one would have written for Lando 3. */
-const isOnlyLando4 = (value: V4Wire, lower: ReadonlyMap<string, V4Wire>, isLegacy: boolean): boolean => {
+const isOnlyLando4 = (value: V4Wire, lower: ReadonlyMap<string, V4Wire>): boolean => {
   const services = Object.entries(mapping(value.services)).map(([name, service]) => [
     name,
     // Which keys a service accepts depends on its api and type, which a lower file can set.
@@ -76,10 +76,8 @@ const isOnlyLando4 = (value: V4Wire, lower: ReadonlyMap<string, V4Wire>, isLegac
   return (
     isPlainRecord(value.recipe) ||
     services.some(
-      ([, service]) =>
-        isPlainRecord(service) && (hasLando4Setting(service) || (!isLegacy && hasIgnoredImage(service))),
+      ([, service]) => isPlainRecord(service) && (hasLando4Setting(service) || hasIgnoredImage(service)),
     ) ||
-    (value.runtime === 4 && !isLegacy) ||
     unknownKeys.some(isIgnored) ||
     tags.some(({ tag }) => DIRECTIVES.has(tag))
   );
@@ -128,8 +126,9 @@ export const readAppFiles = Effect.fnUntraced(function* (
       // Lando 4 never reads this file, whatever it holds.
       if (layer === "recipe") return "lando3";
       if (Result.isFailure(native)) return isMarkedLando4(content, value) ? "broken-lando4" : "lando3";
-      if (isMarkedLando4(content, value) || isOnlyLando4(value, lower, signals.length > 0)) return "lando4";
-      return signals.length > 0 ? "lando3" : "both";
+      if (isMarkedLando4(content, value)) return "lando4";
+      if (signals.length > 0) return "lando3";
+      return isOnlyLando4(value, lower) ? "lando4" : "both";
     };
     files.push({
       document,

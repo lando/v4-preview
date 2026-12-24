@@ -175,6 +175,7 @@ test.each([
   "x-note: |\n  recipe: lamp\n  config: {}\nunknown: true\n",
   "proxy:\n  web:\n    - web.lndo.site\nunknown: true\n",
   "config:\n  xdebug: true\n",
+  "runtime: 4\nservices:\n  web:\n    type: php:8.3\n    prot: 80\n",
 ])("preserves the v4 error when content is ambiguous: %s", async (content) => {
   // Given
   await writeFile(join(root, ".lando.yml"), content);
