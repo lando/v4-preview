@@ -6,6 +6,7 @@ import {
   APPLIED_STATE_VERSION,
   appliedPlanPath,
   appliedPlansDir,
+  inventoryProtectsApp,
   makeAppliedPlanStore,
   migrateAppliedPlan,
 } from "@lando/container-runtime/applied-state";
@@ -1073,6 +1074,71 @@ test("removes and prunes a scratch plan still stored under its bare id", async (
     await rm(removed.dir, { recursive: true, force: true });
     await rm(pruned.dir, { recursive: true, force: true });
   }
+});
+
+describe("an unreadable file under a scratch app's bare id", () => {
+  const id = AppId.make("scratch-shop-a1b2c3");
+  const user = { id, kind: "user" } as const;
+  const scratch = { id, kind: "scratch" } as const;
+  const other = { id: AppId.make("other"), kind: "scratch" } as const;
+  const store = makeAppliedPlanStore({ providerId: "lando", layout: "per-app" });
+  const either = { protects: [user, scratch], kind: undefined };
+  const usersOnly = { protects: [user], kind: "user" as const };
+  const cases = [
+    ["damaged", "{ truncated", false, either],
+    ["damaged", "{ truncated", true, usersOnly],
+    ["damaged v25", JSON.stringify({ version: 25, data: {} }), false, either],
+    ["damaged v25", JSON.stringify({ version: 25, data: {} }), true, usersOnly],
+    ["newer", JSON.stringify({ version: APPLIED_STATE_VERSION + 1, data: {} }), false, either],
+    ["newer", JSON.stringify({ version: APPLIED_STATE_VERSION + 1, data: {} }), true, usersOnly],
+    ["damaged current", JSON.stringify({ version: APPLIED_STATE_VERSION, data: {} }), false, usersOnly],
+    ["damaged current", JSON.stringify({ version: APPLIED_STATE_VERSION, data: {} }), true, usersOnly],
+  ] as const;
+
+  test.each(cases)("%s: %s, own scratch record %p", async (_label, bytes, own, expected) => {
+    const dir = await mkdtemp(join(tmpdir(), "lando-applied-bare-"));
+    try {
+      const access = { enforce: async () => undefined, verify: async () => undefined };
+      const state = makePluginStateStore(
+        makeStateStore({ privateFileAccess: access }),
+        AbsolutePath.make(dir),
+        access,
+      );
+      if (own)
+        await Effect.runPromise(
+          store.persistAppliedPlan(
+            state,
+            makeAppPlanFixture({
+              id,
+              root: AbsolutePath.make("/scratch"),
+              extensions: { [SCRATCH_PLAN_EXTENSION_KEY]: { id } },
+            }),
+          ),
+        );
+      const bare = appliedPlanPath(dir, user);
+      await mkdir(appliedPlansDir(dir), { recursive: true });
+      await writeFile(bare, bytes);
+
+      const inventory = await Effect.runPromise(store.listAppliedPlans(state, dir));
+      expect(inventory.plans.map((plan) => String(plan.root))).toEqual(own ? ["/scratch"] : []);
+      expect(inventory.unreadable).toHaveLength(1);
+      for (const app of [user, scratch, other]) {
+        const isProtected = expected.protects.some(({ kind }) => app.id === id && kind === app.kind);
+        expect(inventory.unreadable.some((entry) => inventoryProtectsApp(entry, app))).toBe(isProtected);
+        const scoped = await Effect.runPromise(store.listAppliedPlans(state, dir, { app }));
+        expect(scoped.unreadable).toEqual(isProtected ? inventory.unreadable : []);
+        const strict = await Effect.runPromiseExit(store.loadAppliedPlanStrict(state, app));
+        expect(strict._tag).toBe(isProtected ? "Failure" : "Success");
+      }
+      expect(inventory.unreadable[0]?.kind).toBe(expected.kind);
+
+      await Effect.runPromise(store.removeAppliedPlan(state, scratch));
+      expect(await Bun.file(appliedPlanPath(dir, scratch)).exists()).toBe(false);
+      expect(await Bun.file(bare).text()).toBe(bytes);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 test("reads a v24 plan that has no key-value endpoint", () => {

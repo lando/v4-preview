@@ -1,7 +1,8 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { access, lstat, mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { APPLIED_STATE_VERSION } from "@lando/container-runtime/applied-state";
 import { makeLandoPaths, privateMountsContainerDir, privateMountsOwnerDir } from "@lando/paths";
 import {
   AbsolutePath,
@@ -558,6 +559,64 @@ test.each(["app", "provider"] as const)(
     });
   },
 );
+
+const unreadableBareReceipts = [
+  ["damaged", "{ truncated", "ProviderUnavailableError"],
+  ["damaged older", JSON.stringify({ version: 25, data: {} }), "ProviderUnavailableError"],
+  ["newer", JSON.stringify({ version: APPLIED_STATE_VERSION + 1, data: {} }), "AppliedStateVersionError"],
+] as const;
+const cachedPlans = [
+  ["a cached plan", false],
+  ["no cached plan", true],
+] as const;
+
+describe.each(cachedPlans)("a scratch app with %s", (_plan, skipDesiredPlan) => {
+  test.each(unreadableBareReceipts)(
+    "is kept by destroy and gc while only a %s receipt sits under its bare id",
+    async (_label, bareReceipt, tag) => {
+      await withDestroyFixture({ bareReceipt, skipDesiredPlan }, async (f) => {
+        await expect(runDestroy(f)).rejects.toMatchObject({ _tag: "ScratchAppError", cause: { _tag: tag } });
+        const pruned = await Effect.runPromise(
+          Effect.flatMap(ScratchAppService, (s) => s.gc({ prune: true })).pipe(Effect.provide(f.layer)),
+        );
+        expect(pruned).toMatchObject({ reaped: [], errors: [expect.stringContaining(f.id)] });
+        await access(f.instanceRoot);
+        expect(f.entries.has(f.id)).toBe(true);
+        expect(await Bun.file(f.bareReceiptPath).text()).toBe(bareReceipt);
+        expect(f.events.map((event) => event._tag)).not.toContain("pre-scratch-destroy");
+      });
+    },
+  );
+
+  test.each(["destroy", "gc"] as const)(
+    "with its own receipt ignores an unreadable bare file on %s",
+    async (via) => {
+      for (const [, bareReceipt] of unreadableBareReceipts) {
+        await withDestroyFixture({ bareReceipt, ownReceipt: true, skipDesiredPlan }, async (f) => {
+          if (via === "destroy") await runDestroy(f);
+          else
+            expect(
+              await Effect.runPromise(
+                Effect.flatMap(ScratchAppService, (s) => s.gc({ prune: true })).pipe(Effect.provide(f.layer)),
+              ),
+            ).toMatchObject({ reaped: [f.id], errors: [] });
+          expect(f.entries.size).toBe(0);
+          expect(await Bun.file(f.ownReceiptPath).exists()).toBe(false);
+          expect(await Bun.file(f.bareReceiptPath).text()).toBe(bareReceipt);
+        });
+      }
+    },
+  );
+
+  test("is not held by a damaged receipt only a user app of that name can own", async () => {
+    const bareReceipt = JSON.stringify({ version: APPLIED_STATE_VERSION, data: {} });
+    await withDestroyFixture({ bareReceipt, skipDesiredPlan }, async (f) => {
+      await runDestroy(f);
+      expect(f.entries.size).toBe(0);
+      expect(await Bun.file(f.bareReceiptPath).text()).toBe(bareReceipt);
+    });
+  });
+});
 
 test("destroy falls back to orphan cleanup when desired and applied plans both miss", async () => {
   // Given no desired cache and no applied plan.

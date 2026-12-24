@@ -34,6 +34,7 @@ import {
 import {
   APPLIED_PLANS_KEY,
   type AppliedPlanRead,
+  type AppliedPlanReadFailure,
   appliedStateInspectError,
   classifyAppliedStateStoreError,
   inspectAppliedPlanBucket,
@@ -55,7 +56,7 @@ export type AppliedPlanStoreError = ProviderUnavailableError | AppliedStateVersi
 
 export const inventoryProtectsApp = (entry: UnreadableAppliedState, app: AppCoordinate): boolean =>
   entry.appId === undefined ||
-  appliedPlanKey({ id: entry.appId, kind: entry.kind ?? "user" }) === appliedPlanKey(app);
+  (entry.appId === app.id && (entry.kind === undefined || (entry.kind === "scratch") === isScratchApp(app)));
 
 export const protectedSlotError = (providerId: string, entry: UnreadableAppliedState, appId = entry.appId) =>
   appliedStateInspectError({
@@ -228,18 +229,31 @@ export function makeAppliedPlanStore(
       });
     // Before v26 a scratch plan was stored under its bare id, the key a user app of that name owns.
     const bareKeyApp = (app: AppCoordinate): AppCoordinate => ({ id: app.id, kind: "user" });
+    // Only a user app's record was ever written to the bare file at the current version.
+    const bareFailure = (read: AppliedPlanReadFailure): AppliedPlanReadFailure =>
+      read.status === "unreadable" && read.detail?.foundVersion === APPLIED_STATE_VERSION
+        ? { ...read, kind: "user" }
+        : read;
     const inspectAppliedPlan = Effect.fnUntraced(function* (
       stateStore: PluginStateStore,
       app: AppCoordinate,
     ): Effect.fn.Return<AppliedPlanRead> {
       const inspectFile = (file: AppCoordinate) =>
         inspectAppliedPlanBucket(open(stateStore, file), appliedPlanStorePath(file));
-      const scratch = isScratchApp(app);
       const read = yield* inspectFile(app);
-      if (read.status === "readable" && isScratchApp(read.plan) !== scratch) return { status: "missing" };
-      if (read.status !== "missing" || !scratch) return read;
+      if (!isScratchApp(app)) {
+        if (read.status === "readable") return isScratchApp(read.plan) ? { status: "missing" } : read;
+        if (read.status === "missing") return read;
+        const own = yield* inspectFile({ id: app.id, kind: "scratch" });
+        return own.status === "missing" ? bareFailure(read) : { ...read, kind: "user" };
+      }
+      if (read.status === "readable") return isScratchApp(read.plan) ? read : { status: "missing" };
+      if (read.status !== "missing") return { ...read, kind: "scratch" };
       const older = yield* inspectFile(bareKeyApp(app));
-      return older.status === "readable" && isScratchApp(older.plan) ? older : read;
+      if (older.status === "readable") return isScratchApp(older.plan) ? older : read;
+      if (older.status === "missing") return read;
+      const failure = bareFailure(older);
+      return failure.kind === "user" ? read : failure;
     });
     /** Moves a pre-v26 scratch record out of the bare file before a user app of that name takes it. */
     const releaseBareFile = (

@@ -1,8 +1,8 @@
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { makeAppliedPlanStore } from "@lando/container-runtime/applied-state";
+import { dirname, join } from "node:path";
+import { appliedPlanPath, makeAppliedPlanStore } from "@lando/container-runtime/applied-state";
 import { makeLandoPaths } from "@lando/paths";
 import {
   DataTransferError,
@@ -115,6 +115,13 @@ interface DestroyFixtureOptions {
   /** A newer receipt protects this scratch app, by name or as the provider's shared record. */
   readonly offlineNewerReceipt?: "app" | "provider";
   /**
+   * Raw bytes at the bare `<id>` applied-plan file, which a user app of that name owns and an older
+   * Lando also used for the scratch app. Receipts then come from the real per-app store.
+   */
+  readonly bareReceipt?: string;
+  /** With `bareReceipt`, the scratch app also has its own readable receipt. */
+  readonly ownReceipt?: boolean;
+  /**
    * The scratch survives only as a provider ownership inventory under its managed root, beside a
    * source app's inventory that also records a scratch id.
    */
@@ -168,6 +175,9 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
     services: {},
     root: planRoot,
     identity: planAppIdentity({ root: planRoot }),
+    ...(options.bareReceipt === undefined
+      ? {}
+      : { extensions: { [SCRATCH_PLAN_EXTENSION_KEY]: { id, projectRoot: planRoot } } }),
   });
   const calls: string[] = [];
   let routeFailures =
@@ -332,8 +342,10 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
                   remediation: "Install or start the `lando` provider and confirm it can perform `destroy`.",
                 }),
               )
-            : Effect.sync(() => {
+            : Effect.gen(function* () {
                 if (call === "forget" && applied?.id === target.app) applied = undefined;
+                if (call === "forget" && options.bareReceipt !== undefined)
+                  yield* planStore.removeAppliedPlan(planState, plan);
                 return {
                   kind: "removed" as const,
                   containers: [],
@@ -387,10 +399,21 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
       planStore.persistAppliedPlan(planState, { ...applied, routes: [options.appliedRoute] }),
     );
   }
+  const bareReceiptPath = appliedPlanPath(root, { id, kind: "user" });
+  if (options.bareReceipt !== undefined) {
+    if (options.ownReceipt === true) await Effect.runPromise(planStore.persistAppliedPlan(planState, plan));
+    await mkdir(dirname(bareReceiptPath), { recursive: true });
+    await writeFile(bareReceiptPath, options.bareReceipt);
+  }
   const providers = Layer.succeed(
     RuntimeProviderRegistry,
     makeTestRuntimeProviderRegistry({
-      readAppliedPlanStrict: ({ id, provider }) => {
+      readAppliedPlanStrict: (app) => {
+        const { id, provider } = app;
+        if (options.bareReceipt !== undefined)
+          return provider === plan.provider
+            ? planStore.loadAppliedPlanStrict(planState, app)
+            : Effect.succeed(undefined);
         const issue = unreadable.find(
           (entry) => (entry.appId === undefined || entry.appId === id) && provider === plan.provider,
         );
@@ -406,10 +429,12 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
             );
       },
       appliedStateInventory: (provider) =>
-        Effect.succeed({ plans: [], unreadable: provider === plan.provider ? unreadable : [] }),
+        options.bareReceipt !== undefined && provider === plan.provider
+          ? planStore.listAppliedPlans(planState, root)
+          : Effect.succeed({ plans: [], unreadable: provider === plan.provider ? unreadable : [] }),
       appliedPlansFor: () => Effect.sync(() => (applied === undefined ? [] : [applied])),
       appliedState: (lookupRoot, app) => {
-        if (options.appliedRoute !== undefined)
+        if (options.appliedRoute !== undefined || options.bareReceipt !== undefined)
           return resolveTeardownEvidence(
             lookupRoot,
             [
@@ -629,6 +654,8 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
     ownership: () => ownership,
     currentEngine,
     receipt: () => applied,
+    bareReceiptPath,
+    ownReceiptPath: appliedPlanPath(root, plan),
     layer: Scratch.layer.pipe(Layer.provideMerge(dependencies)),
   };
 };
