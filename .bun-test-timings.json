@@ -2995,7 +2995,6 @@
     "redaction/test/truncated-log-lines.test.ts": 1,
     "renderer/test/io-color.test.ts": 1,
     "renderer/test/palette.test.ts": 1,
-    "scripts/windows-managed-setup-acceptance.test.ts": 1,
     "sdk/test/abortable-promise.test.ts": 1,
     "sdk/test/certificates/certificate-is-current.test.ts": 1,
     "sdk/test/command-completion.test.ts": 1,

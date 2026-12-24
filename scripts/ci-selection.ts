@@ -4,25 +4,30 @@ import { TEST_SELECTIONS, selectionMatches } from "./test-selections.ts";
 export const PROFILES = ["docs", "guides", "runtime", "providers"] as const;
 export type CiProfile = (typeof PROFILES)[number];
 // "merge-queue" runs with the guides profile for merge groups or architecture-sensitive changes, plus broad runs.
-export type CiTier = CiProfile | "merge-queue" | "broad";
+// "windows-app" starts an app on Windows for pull requests that change what that takes, plus broad runs.
+export type CiTier = CiProfile | "merge-queue" | "windows-app" | "broad";
 export type CiPathSelection = {
   readonly profile: CiProfile;
   readonly broad: boolean;
   readonly reason: string;
   readonly providerChanges: boolean;
   readonly arm64PlanningChanges: boolean;
+  readonly windowsAppChanges: boolean;
 };
 export type CiSelection = Omit<CiPathSelection, "providerChanges"> & { readonly mergeQueue: boolean };
 export type CiRunSelection = CiPathSelection & Pick<CiSelection, "mergeQueue">;
 
-export const capMergeGroupSelection = (event: string, selection: CiPathSelection): CiPathSelection =>
-  event === "merge_group" && selection.profile === "providers" && !selection.broad
+export const capMergeGroupSelection = (event: string, selection: CiPathSelection): CiPathSelection => {
+  if (event !== "merge_group" || selection.broad) return selection;
+  const queued = { ...selection, windowsAppChanges: false };
+  return queued.profile === "providers"
     ? {
-        ...selection,
+        ...queued,
         profile: "runtime",
-        reason: `${selection.reason}; merge queue caps providers at runtime`,
+        reason: `${queued.reason}; merge queue caps providers at runtime`,
       }
-    : selection;
+    : queued;
+};
 
 // Job-level policy only. The guide tier includes the complete binary prerequisite closure.
 export const CI_JOB_TIERS: Readonly<Record<string, CiTier>> = {
@@ -41,7 +46,7 @@ export const CI_JOB_TIERS: Readonly<Record<string, CiTier>> = {
   "test-isolation-linux-x64": "runtime",
   "process-signal-tests-darwin": "runtime",
   "perf-budget-linux-x64": "runtime",
-  "runtime-bundle-win32-x64": "broad",
+  "runtime-bundle-win32-x64": "windows-app",
   "bun-install-isolated-experiment": "broad",
   ...Object.fromEntries(
     CI_PLATFORMS.filter(({ id }) => id !== "linux-x64")
@@ -51,6 +56,8 @@ export const CI_JOB_TIERS: Readonly<Record<string, CiTier>> = {
   "provider-integration-linux-x64-runner": "providers",
   "guide-scenarios-linux-arm64": "merge-queue",
   "guide-scenarios-windows-x64": "guides",
+  "build-windows-x64": "windows-app",
+  "provider-integration-windows-x64": "windows-app",
 };
 
 const affectsProviders = (path: string): boolean =>
@@ -128,6 +135,19 @@ export const arm64PlanningPaths: ReadonlySet<string> = new Set([
   "docs/guides/services/mssql.mdx",
 ]);
 
+const affectsWindowsApp = (path: string): boolean =>
+  /\/src\/.*(?:windows|win32)[^/]*\.ts$/u.test(path) ||
+  /^(?:container-runtime|engine\/src\/subsystems\/(?:detached-worker|host-proxy|proxy)|plugins\/(?:ca-mkcert|file-sync-mutagen|provider-lando|proxy-traefik))\/src\//u.test(
+    path,
+  ) ||
+  path.startsWith("core/container-helper/") ||
+  path.startsWith("plugins/provider-lando/runtime-bundle-") ||
+  /^state-store\/src\/private-file-[^/]+\.ts$/u.test(path) ||
+  path === "core/test/live/native-app-lifecycle-live.integration.test.ts" ||
+  path === "core/test/live/route-cli-live-support.ts" ||
+  path === ".github/workflows/ci.yml" ||
+  path === ".github/actions/setup-ci/action.yml";
+
 const affectsArm64Planning = (path: string): boolean =>
   arm64PlanningPaths.has(path) || path.startsWith("docs/guides/mssql/fixtures/");
 
@@ -184,7 +204,8 @@ const GUIDE_FIXTURE_DIGESTS_PATH = "landofile/test/fixtures/golden-corpus-digest
 export const selectPaths = (paths: readonly string[]): CiPathSelection => {
   const providerChanges = paths.some(affectsProviders);
   const arm64PlanningChanges = paths.some(affectsArm64Planning);
-  const changes = { providerChanges, arm64PlanningChanges };
+  const windowsAppChanges = paths.some(affectsWindowsApp);
+  const changes = { providerChanges, arm64PlanningChanges, windowsAppChanges };
   if (paths.includes(".bun-version"))
     return { profile: "runtime", broad: true, reason: "Bun toolchain change", ...changes };
   if (paths.some(affectsPlatformBuild))
@@ -210,7 +231,10 @@ export const selectPaths = (paths: readonly string[]): CiPathSelection => {
   return { profile, broad: false, reason: "changed paths", ...changes };
 };
 
-type SelectionState = Pick<CiSelection, "broad" | "profile" | "mergeQueue" | "arm64PlanningChanges">;
+type SelectionState = Pick<
+  CiSelection,
+  "broad" | "profile" | "mergeQueue" | "arm64PlanningChanges" | "windowsAppChanges"
+>;
 
 const profileSelected = (tier: CiProfile, profile: CiProfile): boolean =>
   PROFILES.indexOf(profile) >= PROFILES.indexOf(tier);
@@ -220,6 +244,8 @@ export const jobSelected = (tier: CiTier, selection: SelectionState): boolean =>
   switch (tier) {
     case "broad":
       return false;
+    case "windows-app":
+      return selection.windowsAppChanges;
     case "merge-queue":
       return (
         (selection.mergeQueue || selection.arm64PlanningChanges) &&

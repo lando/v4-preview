@@ -49,7 +49,13 @@ const setupElevationTerminal = [
   "core/test/live/root-ownership-repair-pty-live.integration.test.ts",
 ];
 const routerEngineRefusal = "core/test/live/router-engine-refusal-live.integration.test.ts";
-const separatelySelectedLiveTests = [mssqlActivation, routerEngineRefusal, ...setupElevationTerminal];
+const nativeAppLifecycle = "core/test/live/native-app-lifecycle-live.integration.test.ts";
+const separatelySelectedLiveTests = [
+  mssqlActivation,
+  routerEngineRefusal,
+  nativeAppLifecycle,
+  ...setupElevationTerminal,
+];
 // CI runs `core/test/live` in three matrix cells. Each cell runs a consecutive part of the order
 // the Ubuntu runner's directory walk gave the whole tree in one cell, because some suites still
 // depend on file order (#2231). The first two parts are fixed lists; new files join the third.
@@ -296,6 +302,14 @@ export const TEST_SELECTIONS = [
     paths: [mssqlActivation],
     jobs: live,
     needs: "Linux x64, live Podman socket, and compiled CLI",
+    liveProvider: true,
+  },
+  {
+    id: "native-app-lifecycle",
+    paths: [nativeAppLifecycle],
+    jobs: [{ workflow: "ci.yml", job: "provider-integration-windows-x64" }],
+    needs:
+      "LANDO_TEST_APP_LIFECYCLE=lando or docker, a compiled CLI, and lando setup already run in the same roots",
     liveProvider: true,
   },
   {
