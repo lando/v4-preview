@@ -376,14 +376,12 @@ export const matchAssignment = (
   const valueQuoteAt = valueStart + countBackslashes(text, valueStart);
   const quote = text.charCodeAt(valueQuoteAt);
   if (!isQuoteCode(quote)) return undefined;
+  const openerRun = valueQuoteAt - valueStart;
+  const escaped = quote === QUOTE_DOUBLE && openerRun % 2 === 1;
+  if (isQuoteCode(previous) && !escaped) return undefined;
   const enclosing = enclosingQuoteAt(context, runStart);
   // The value is text encoded inside the string around it when its quote is escaped more deeply.
-  const openerRun = valueQuoteAt - valueStart;
-  const encoded =
-    quote === QUOTE_DOUBLE &&
-    openerRun % 2 === 1 &&
-    enclosing?.quote === QUOTE_DOUBLE &&
-    enclosing.run < openerRun;
+  const encoded = escaped && enclosing?.quote === QUOTE_DOUBLE && enclosing.run < openerRun;
   if (isQuoteCode(previous) && !encoded) return undefined;
   const value = readQuoted(text, valueStart, enclosing);
   if (value === undefined) return undefined;
