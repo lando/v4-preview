@@ -32,12 +32,21 @@ const VERSIONS = Object.keys(VARNISH_IMAGES);
 export const VARNISH_FEATURE_ID = "service-lando.varnish";
 export const VARNISH_VCL_TARGET = VCL_TARGET;
 
-const suppliesVcl = (service: ServiceFeatureContext["normalizedConfig"]): boolean =>
-  (service.configs ?? []).some(({ target }) => target === VCL_TARGET) ||
-  (service.mounts ?? []).some((entry) => {
-    const mount = typeof entry === "string" ? parseShortVolume(entry) : entry;
-    return mount.target === VCL_TARGET && (mount.type === "inline" || mount.source !== undefined);
-  });
+/** Whether a mount puts a file at the VCL path. `mounts`, `storage` and `tmpfs` replace `volumes` and `configs` there. */
+const suppliesVcl = (service: ServiceFeatureContext["normalizedConfig"]): boolean => {
+  const mount = service.mounts
+    ?.map((entry) => (typeof entry === "string" ? parseShortVolume(entry) : entry))
+    .find(({ target }) => target === VCL_TARGET);
+  if (mount !== undefined) return mount.type === "inline" || mount.source !== undefined;
+  const replaced =
+    service.storage?.some((entry) => (typeof entry === "string" ? entry : entry.target) === VCL_TARGET) ||
+    service.tmpfs?.some((entry) => entry.split(":", 1)[0] === VCL_TARGET);
+  if (replaced) return false;
+  return (
+    (service.configs ?? []).some(({ target }) => target === VCL_TARGET) ||
+    (service.volumes ?? []).some(({ source, target }) => target === VCL_TARGET && source !== undefined)
+  );
+};
 
 const varnishdCommand = (vclFile: string, listenPort: number): string =>
   `exec varnishd -F -f ${vclFile} -a :${String(listenPort)} -T localhost:6082 -s malloc,\${VARNISH_SIZE:-64m} -j none`;
