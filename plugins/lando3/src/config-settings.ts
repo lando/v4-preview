@@ -17,6 +17,7 @@ import { mergeValue, mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
 import { keptPort, lando3ReachedPort } from "./lower-listen-port.ts";
 import { routedPorts } from "./lower-proxy.ts";
 import { type V4Wire, mapping } from "./lowering-contract.ts";
+import type { SourceMoves } from "./output-layout.ts";
 import { classifyRecipe, configOption } from "./recipe-options.ts";
 import { type VersionChange, serviceVersionChanges, settleVersions, versionNote } from "./recipe-versions.ts";
 
@@ -433,6 +434,27 @@ export const withLando3Versions = (
     ],
   };
 };
+
+/** The setting each `config` key of these files' recipe sets, in the Lando 3 spelling. */
+export const configSettingOf =
+  (
+    folded: readonly LegacyPrefixView[],
+    establishedId: string | undefined,
+    recipeOptions: Lando3TranslatorPorts["recipeOptions"],
+  ): SourceMoves["configSetting"] =>
+  ([_config, key, ...rest]) => {
+    const recipeId = lastRecipe(folded, establishedId);
+    if (recipeId === undefined || typeof key !== "string") return undefined;
+    const option = configOption(recipeId, key, recipeOptions.get(recipeId)?.optionTypes ?? {});
+    if (option !== undefined) return { target: ["recipe", "options", option, ...rest], depth: 1 };
+    const depth = key === "config" ? 3 : 2;
+    const name = key === "config" ? `config.${rest[0]}` : key;
+    const keys = CONFIG_KEYS[recipeId] ?? {};
+    const setting = Object.hasOwn(keys, name) ? keys[name] : undefined;
+    return setting !== undefined && "path" in setting
+      ? { target: [...setting.path, ...rest.slice(depth - 2)], depth }
+      : undefined;
+  };
 
 /** Each view with its recipe's `config` settings merged under the sections the author wrote. */
 export const withConfigSettings = (

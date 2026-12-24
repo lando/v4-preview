@@ -35,7 +35,7 @@ import type { ConfigTranslatorShape } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 
 import { completeLando3CommitSet } from "./commit-set.ts";
-import { withConfigSettings, withLando3Versions } from "./config-settings.ts";
+import { configSettingOf, withConfigSettings, withLando3Versions } from "./config-settings.ts";
 import {
   LANDO3_TRANSLATOR_ID,
   type Lando3Source,
@@ -54,7 +54,7 @@ import { mergeLegacySources, mergedToPlain, occurrencesAt } from "./legacy-merge
 import { legacyReferenceDiagnostics } from "./legacy-references.ts";
 import { lowerAppNames } from "./lower-top-level.ts";
 import { decodeLando3Landofile } from "./model.ts";
-import { withSourceLayouts } from "./output-layout.ts";
+import { type SourceMoves, withSourceLayouts } from "./output-layout.ts";
 import { recipeLayerOutputs } from "./recipe-layer-outputs.ts";
 import { type EstablishedLayer, lowerRecipeViews } from "./recipe-lowering.ts";
 import { recipePrefixFacts } from "./recipe-prefix-facts.ts";
@@ -77,7 +77,10 @@ const convertFiles = Effect.fnUntraced(function* (
   input: ConfigTranslateDocumentSetInput,
   sources: readonly Lando3Source[],
   fallback: ConfigTranslateSourceId,
-): Effect.fn.Return<ConfigTranslateResult, ConfigTranslateError> {
+): Effect.fn.Return<
+  { readonly result: ConfigTranslateResult; readonly moves: SourceMoves },
+  ConfigTranslateError
+> {
   let lower: Readonly<Record<string, unknown>> = {};
   const lowest = Math.min(...sources.map(({ layer }) => landofileLayerRank(lando3TargetLayer(layer))));
   const established = yield* Effect.forEach(
@@ -183,7 +186,18 @@ const convertFiles = Effect.fnUntraced(function* (
         service: ServiceName.make(name),
       })),
   ].filter(({ service }) => outputServices.has(service));
-  return { outputs, diagnostics, deletions, expectations };
+  const moves: SourceMoves = {
+    configSetting: configSettingOf(folded, establishedId, ports.recipeOptions),
+    renames: new Map(
+      authored.prefixes.map(({ targetLayer, legacyNames }) => [
+        targetLayer,
+        new Map(
+          [...legacyNames].flatMap(([name, [legacy]]) => (legacy === undefined ? [] : [[legacy, name]])),
+        ),
+      ]),
+    ),
+  };
+  return { result: { outputs, diagnostics, deletions, expectations }, moves };
 });
 
 /** Lando 4's php type has no default version of its own. The recipes' default is the one Lando 4 suggests. */
@@ -226,7 +240,7 @@ export const makeLando3ConfigTranslator = (host: Lando3TranslatorPorts): ConfigT
       const [first] = convert;
       if (first === undefined) return { outputs: [], diagnostics: notes, deletions: [] };
       const sources = yield* Effect.forEach(convert, ({ document }) => parseSource(ports)(document));
-      const result = yield* convertFiles(ports, input, sources, first.document.sourceId);
+      const { result, moves } = yield* convertFiles(ports, input, sources, first.document.sourceId);
       const ranks = new Map(files.map(({ document }, index) => [document.sourceId, index]));
       return {
         ...result,
@@ -234,6 +248,7 @@ export const makeLando3ConfigTranslator = (host: Lando3TranslatorPorts): ConfigT
           result.outputs,
           convert.map(({ document }) => document),
           result.diagnostics,
+          moves,
         ),
         diagnostics: orderDiagnostics(
           dedupeDiagnostics([...notes, ...result.diagnostics]),

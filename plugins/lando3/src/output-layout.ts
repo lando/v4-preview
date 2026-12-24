@@ -1,3 +1,4 @@
+import { encodeExpressionLiteral } from "@lando/sdk/expressions";
 import { isPlainRecord, legacyLandofileLayout, parseLegacyLandofile } from "@lando/sdk/landofile";
 import type {
   ConfigTranslateDiagnostic,
@@ -5,6 +6,7 @@ import type {
   ConfigTranslateOutput,
 } from "@lando/sdk/schema";
 import { Effect } from "effect";
+import { HOOK_KEYS } from "./build-hooks.ts";
 import { type Lando3Path, lando3SourceLayerOrder, lando3TargetLayer } from "./contract.ts";
 import { sourceLayerForDocument } from "./source-layers.ts";
 
@@ -21,19 +23,52 @@ const valueAt = (root: unknown, path: Lando3Path): unknown =>
     return isPlainRecord(value) && Object.hasOwn(value, key) ? unwrap(value[key]) : undefined;
   }, unwrap(root));
 
+/** `variants`, its index, `config`, and the section. */
+const SECTION_IN_VARIANT = 4;
+
 const TOOLING_INPUTS: ReadonlyMap<unknown, string> = new Map([
   ["options", "flags"],
   ["positionals", "args"],
 ]);
 
+/** What only the whole conversion knows about where settings went. */
+export interface SourceMoves {
+  /** Lando 3 names of services that Lando 4 calls something else, by output layer. */
+  readonly renames: ReadonlyMap<ConfigTranslateOutput["targetLayer"], ReadonlyMap<string, string>>;
+  /** The setting a recipe `config` key set, in the Lando 3 spelling, and how many keys of the path name it. */
+  readonly configSetting: (
+    path: Lando3Path,
+  ) => { readonly target: Lando3Path; readonly depth: number } | undefined;
+}
+
+const NO_MOVES: SourceMoves = { renames: new Map(), configSetting: () => undefined };
+
+interface OutputMoves extends Pick<SourceMoves, "configSetting"> {
+  readonly names: ReadonlyMap<string, string>;
+  readonly mountedService: string | undefined;
+}
+
 /** Where conversion always moves a setting, and how many leading keys name the setting that moved. */
 const movedPath = (
   path: Lando3Path,
-  mountedService: string | undefined,
+  moves: OutputMoves,
 ): { readonly target: Lando3Path; readonly depth: number } => {
+  const { mountedService, names } = moves;
   const [section, name, key, ...rest] = path;
   const input = TOOLING_INPUTS.get(key);
-  if (section === "config") return { target: ["recipe", "options", ...path.slice(1)], depth: 1 };
+  if (section === "config") {
+    const setting = path.length === 1 ? undefined : moves.configSetting(path);
+    if (setting === undefined) return { target: ["recipe", "options", ...path.slice(1)], depth: 1 };
+    return { target: movedPath(setting.target, moves).target, depth: setting.depth };
+  }
+  const renamed = typeof name === "string" ? names.get(name) : undefined;
+  if (renamed !== undefined && (section === "services" || section === "proxy"))
+    return movedPath([section, renamed, ...path.slice(2)], { ...moves, names: new Map() });
+  if (section === "services" && name !== undefined && key === "composer" && rest.length > 0)
+    return { target: [section, name, key, "packages", ...rest], depth: 3 };
+  // Compose's own healthcheck was under `overrides`, and keeps its name.
+  if (section === "services" && name !== undefined && key === "healthcheck")
+    return { target: [section, name, "readiness", ...rest], depth: 3 };
   if (section === "env_file") return { target: ["serviceDefaults", ...path], depth: 1 };
   if (section === "excludes" && mountedService !== undefined)
     return { target: ["services", mountedService, "appMount", ...path], depth: 1 };
@@ -45,8 +80,8 @@ const movedPath = (
 };
 
 interface RewrittenItem {
-  /** Where in the output to look for the item. */
-  readonly scope: Lando3Path;
+  /** Where in the output to look for the item, best first. */
+  readonly scopes: readonly Lando3Path[];
   /** The texts that identify it, best first. */
   readonly texts: readonly string[];
   /** Set when the item stays in its own list: how many keys of the found path name it. */
@@ -62,19 +97,28 @@ const itemText = (section: string | number | undefined, value: unknown): unknown
 };
 
 /** How to find a list item that conversion rewrote. */
-const rewrittenItem = (path: Lando3Path, moved: Lando3Path, value: unknown): RewrittenItem | undefined => {
-  const text = itemText(path[0], value);
+const rewrittenItem = (
+  path: Lando3Path,
+  moved: Lando3Path,
+  value: unknown,
+  names: OutputMoves["names"],
+): RewrittenItem | undefined => {
+  const section = path[0] === "config" ? moved[0] : path[0];
+  const text = itemText(section, value);
   if (typeof text !== "string") return undefined;
-  switch (path[0]) {
+  switch (section) {
     case "proxy":
-      return { scope: path.slice(0, 2), texts: [text.replace(/[:/].*$/su, "")], length: 3 };
+      return { scopes: [moved.slice(0, 2), ["proxy"]], texts: [text.replace(/[:/].*$/su, "")], length: 3 };
     case "excludes":
-      return { scope: moved.slice(0, 3), texts: [text, text.replace(/^!?\/?/u, "")] };
+      return { scopes: [moved.slice(0, 3)], texts: [text, text.replace(/^!?\/?/u, "")] };
     case "events":
-      return { scope: path.slice(0, 2), texts: [text], length: 3 };
+      return { scopes: [path.slice(0, 2)], texts: [text], length: 3 };
     case "services":
     case "tooling":
-      return { scope: path.slice(0, 2), texts: [text] };
+      return {
+        scopes: [moved.slice(0, 2)],
+        texts: [text, encodeExpressionLiteral(text), names.get(text) ?? text],
+      };
     default:
       return undefined;
   }
@@ -155,6 +199,7 @@ export const withSourceLayouts = (
   outputs: ReadonlyArray<ConfigTranslateOutput>,
   documents: ReadonlyArray<ConfigTranslateDocument>,
   diagnostics: ReadonlyArray<ConfigTranslateDiagnostic>,
+  { renames, configSetting }: SourceMoves = NO_MOVES,
 ): ReadonlyArray<ConfigTranslateOutput> => {
   const sources = documents
     .map((document) => ({ document, layer: sourceLayerForDocument(document) }))
@@ -171,19 +216,56 @@ export const withSourceLayouts = (
       claimed.add(id);
       return true;
     };
+    // A setting that needs a service only a variant defines is under that variant, after the recipe's own entries.
+    const variants = valueAt(output.fragment, ["variants"]);
+    const bases: readonly Lando3Path[] = [
+      [],
+      ...(Array.isArray(variants) ? [...variants.keys()].reverse() : []).map((index) => [
+        "variants",
+        index,
+        "config",
+      ]),
+    ];
+    const resolve = (path: Lando3Path): Lando3Path | undefined =>
+      bases.map((base) => [...base, ...path]).find((place) => valueAt(output.fragment, place) !== undefined);
+    const nearest = (path: Lando3Path): Lando3Path => {
+      for (let length = path.length; length > 0; length--) {
+        const found = resolve(path.slice(0, length));
+        if (found) return found;
+      }
+      return [];
+    };
     const pathsByText = new Map<object, ReadonlyMap<string, Lando3Path[]>>();
-    const claimText = (scope: Lando3Path, text: string): Lando3Path | undefined => {
+    const pathsOf = (scope: Lando3Path, text: string): Lando3Path[] => {
       const id = idOf(scope);
       const found = pathsByText.get(id) ?? textPaths(valueAt(output.fragment, scope), scope);
       pathsByText.set(id, found);
-      const paths = found.get(text) ?? [];
+      return found.get(text) ?? [];
+    };
+    const claimText = (scope: Lando3Path, text: string): Lando3Path | undefined => {
+      const paths = pathsOf(scope, text);
       for (let path = paths.pop(); path; path = paths.pop()) if (claim(path)) return path;
       return undefined;
     };
-    const claimRewritten = ({ scope, texts, length }: RewrittenItem): Lando3Path | undefined => {
-      for (const text of texts) {
+    const placesOf = ({ scopes, texts }: RewrittenItem) =>
+      scopes.flatMap((scope) =>
+        bases.flatMap((base) =>
+          texts.map((text) => ({ base: base.length, scope: [...base, ...scope], text })),
+        ),
+      );
+    const claimRewritten = (item: RewrittenItem): Lando3Path | undefined => {
+      for (const { base, scope, text } of placesOf(item)) {
         const found = claimText(scope, text);
-        if (found) return found.slice(0, length);
+        if (found) return found.slice(0, item.length === undefined ? undefined : base + item.length);
+      }
+      return undefined;
+    };
+    /** The list that the first of these items went to. */
+    const listHolding = (item: RewrittenItem | undefined): Lando3Path | undefined => {
+      for (const { scope, text } of item === undefined ? [] : placesOf(item)) {
+        const found = pathsOf(scope, text).findLast((path) => !claimed.has(idOf(path)));
+        const index = found?.findLastIndex((key) => typeof key === "number") ?? -1;
+        if (index >= 0) return found?.slice(0, index);
       }
       return undefined;
     };
@@ -191,6 +273,14 @@ export const withSourceLayouts = (
     const mountedService = isPlainRecord(services)
       ? Object.keys(services).find((name) => valueAt(services, [name, "appMount"]) !== undefined)
       : undefined;
+    const moves = { names: renames.get(output.targetLayer) ?? new Map(), configSetting, mountedService };
+    /** Where a list went that has no counterpart under its own name. */
+    const movedList = (path: Lando3Path, moved: Lando3Path, value: unknown): Lando3Path | undefined => {
+      const [first] = Array.isArray(value) ? value : [value];
+      const isHook = moved[0] === "services" && moved.length === 3 && HOOK_KEYS.has(moved[2]);
+      if (!isHook && !(moved[0] === "proxy" && moved.length === 2)) return undefined;
+      return listHolding(rewrittenItem([...path, 0], [...moved, 0], first, moves.names));
+    };
     const filled = new Map<unknown, boolean>();
     const canHoldBelow = (path: Lando3Path): boolean => {
       const value = valueAt(output.fragment, path);
@@ -218,34 +308,44 @@ export const withSourceLayouts = (
       let staysInList = false;
       for (const entry of legacyLandofileLayout(content, source)) {
         const { path } = entry;
+        // Recipe options go under `recipe`, which takes the place `config` had.
+        if (path[0] === "config" && path.length === 1 && resolve(["recipe"])) add({ path: ["recipe"] }, true);
         if (droppedPath?.every((key, index) => key === path[index])) continue;
         if (dropped.has(idOf(path))) {
           droppedPath = path;
           continue;
         }
-        const { target: moved, depth } = movedPath(path, mountedService);
+        const { target: moved, depth } = movedPath(path, moves);
         const item = path.findIndex((key) => typeof key === "number");
+        const value = valueAt(source.value, path);
+        const settled = resolve(moved);
         if (item >= 0 && item === path.length - 1) {
           // An index only means the same item when the item is unchanged: conversion can merge lists.
-          const value = valueAt(source.value, path);
-          const isSame =
-            JSON.stringify(value) === JSON.stringify(valueAt(output.fragment, moved)) && claim(moved);
-          const rewritten = isSame ? undefined : rewrittenItem(path, moved, value);
-          itemPath = isSame ? moved : rewritten && claimRewritten(rewritten);
-          staysInList = isSame || rewritten?.length !== undefined;
+          const same =
+            settled !== undefined &&
+            JSON.stringify(value) === JSON.stringify(valueAt(output.fragment, settled)) &&
+            claim(settled)
+              ? settled
+              : undefined;
+          const rewritten = same ? undefined : rewrittenItem(path, moved, value, moves.names);
+          itemPath = same ?? (rewritten && claimRewritten(rewritten));
+          staysInList = same !== undefined || rewritten?.length !== undefined;
         }
-        const target = item < 0 ? moved : itemPath && [...itemPath, ...path.slice(item + 1)];
+        const target = item < 0 ? settled : itemPath && [...itemPath, ...path.slice(item + 1)];
         if (target && valueAt(output.fragment, target) !== undefined) {
           // A setting that moved has new neighbors, so only what is inside it keeps its order and spacing.
           const keepsPlace = item < 0 ? depth === 0 || path.length !== depth : staysInList;
-          add({ ...(keepsPlace ? entry : withoutBlankLines(entry)), path: target }, keepsPlace);
+          const isSection = target[0] === "variants" && target.length <= SECTION_IN_VARIANT;
+          add({ ...(keepsPlace && !isSection ? entry : withoutBlankLines(entry)), path: target }, keepsPlace);
           continue;
         }
         const { above = [], inline, below = [] } = withoutBlankLines(entry);
         const leading = inline === undefined ? above : [...above, inline];
-        let ancestor = target?.slice(0, -1) ?? moved.slice(0, item - path.length);
-        while (ancestor.length > 0 && valueAt(output.fragment, ancestor) === undefined)
-          ancestor = ancestor.slice(0, -1);
+        let ancestor =
+          target === undefined
+            ? (movedList(path, moved, value) ??
+              nearest(item < 0 ? moved.slice(0, -1) : moved.slice(0, item - path.length)))
+            : nearest(target.slice(0, -1));
         if (leading.length > 0) add({ path: ancestor, above: leading }, false);
         while (ancestor.length > 0 && !canHoldBelow(ancestor)) ancestor = ancestor.slice(0, -1);
         if (below.length > 0) add({ path: ancestor, below }, false);

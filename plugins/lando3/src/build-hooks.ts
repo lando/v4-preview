@@ -38,6 +38,7 @@ const HOOKS = [
   ["run_internal", "app", false],
   ["run", "app", false],
 ] as const;
+export const HOOK_KEYS: ReadonlySet<unknown> = new Set(HOOKS.map(([hook]) => hook));
 
 /** A command that names the app's folder, by path or by variable. */
 const READS_PROJECT = /(?<![\w./-])\/app(?![\w.-])|\bLANDO_(?:PROJECT_)?MOUNT\b|\bLANDO_WEBROOT\b/;

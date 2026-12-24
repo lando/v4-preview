@@ -11,6 +11,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeConfigTranslators } from "@lando/lando3";
+import { configTranslators } from "@lando/lando4";
 import { loadLandofileLayers } from "@lando/landofile/service";
 import { isPlainRecord } from "@lando/sdk/landofile";
 import type {
@@ -36,6 +37,14 @@ const ports = await loadLando3TranslatorPorts(serviceTypeFacts, undefined, {});
 const loader = makeConfigTranslators(ports).get("lando3");
 if (loader === undefined) throw new Error("Missing production lando3 translator");
 const translator = await loader();
+
+const lando4 = await configTranslators.get("lando4")?.();
+const encodeOutput = lando4?.encode;
+if (encodeOutput === undefined) throw new Error("Missing the lando4 encoder.");
+const encode = ({ fragment, layout }: ConfigTranslateOutput): string =>
+  Effect.runSync(
+    encodeOutput({ context: { name: "app" }, fragment, ...(layout === undefined ? {} : { layout }) }),
+  ).text;
 
 let root = "";
 beforeAll(async () => {
@@ -570,6 +579,239 @@ test.each(WORLDS)(
         );
       });
       if (lost.length > 0) failed.push({ first, below, change, lost: lost.map((l) => l.join(": ")), notes });
+    }
+    expect(failed).toEqual([]);
+    expect(compared).toBeGreaterThan(CASES.length / 3);
+  },
+  60_000,
+);
+
+/** The file in block style with `# at <path>` above every key and item, which it names so a test can find it. */
+const annotated = (text: string): string => {
+  const block = (value: unknown, path: Path, indent: string): string => {
+    const entries: readonly (readonly [string | number, unknown])[] = Array.isArray(value)
+      ? [...value.entries()]
+      : Object.entries(mapping(value));
+    if (entries.length === 0) return ` ${JSON.stringify(value)}\n`;
+    return `\n${entries
+      .map(([key, child]) => {
+        const at = [...path, key];
+        const mark = typeof key === "number" ? "-" : `${JSON.stringify(key)}:`;
+        const nested = typeof child === "object" && child !== null;
+        return `${indent}# at ${JSON.stringify(at)}\n${indent}${mark}${
+          nested ? block(child, at, `${indent}  `) : ` ${JSON.stringify(child)}\n`
+        }`;
+      })
+      .join("")}`;
+  };
+  return block(Bun.YAML.parse(text), [], "").trimStart();
+};
+
+/** What each Lando 3 setting can be called after conversion, where that is not its own name. */
+const NEW_NAMES: Readonly<Record<string, readonly string[]>> = {
+  healthcheck: ["readiness"],
+  build_as_root: ["build"],
+  run: ["build"],
+  "config.build": ["build"],
+  "config.build_root": ["build"],
+  "config.composer_version": ["composer"],
+  "config.via": ["webserver", "via"],
+  "config.database": ["database", "type"],
+};
+const NEW_SERVICES: Readonly<Record<string, readonly string[]>> = {
+  appserver: ["api"],
+  appserver_nginx: ["appserver-nginx", "edge", "web"],
+};
+
+/** Whether a comment of the setting at `from` may be at `place`: on that setting, or on something that holds it. */
+const belongs = (from: Path, place: Path): boolean => {
+  const at = place[0] === "variants" ? place.slice(3) : place;
+  if (at.length < 2) return at.length === 0 || at[0] === from[0] || from[0] === "config";
+  const [section, name, ...rest] = from;
+  if (section === "config") {
+    const key = [name, ...rest].filter((part) => typeof part === "string");
+    if (key.length === 0) return at[0] === "recipe" || at.length === 1;
+    const names = [...key, ...(NEW_NAMES[`config.${name}`] ?? [])].map(String);
+    return (
+      (at[0] === "recipe" && at.length <= 2) ||
+      at.length === 2 ||
+      at.slice(2).some((part) => names.includes(String(part)))
+    );
+  }
+  if (section !== at[0]) return section === "excludes" || section === "env_file";
+  const service = String(name);
+  if (section !== "events" && ![service, ...(NEW_SERVICES[service] ?? [])].includes(String(at[1])))
+    return section === "proxy";
+  if (section !== "services" || at.length === 2) return true;
+  const own = rest[0] === "overrides" || rest[0] === "services" ? rest.slice(1) : rest;
+  return at[2] === own[0] || (NEW_NAMES[String(own[0])] ?? []).includes(String(at[2]));
+};
+
+const valueAt = (value: unknown, path: Path): unknown =>
+  path.reduce<unknown>((parent, key) => {
+    const { _tag, value: overriding } = mapping(parent);
+    const current = _tag === "LandofileOverride" ? overriding : parent;
+    return Array.isArray(current) ? current[Number(key)] : mapping(current)[key];
+  }, value);
+
+/** Whether the list item at `place` is the one the file wrote. Conversion can also put its comment on the list. */
+const isSameItem = (item: unknown, output: ConfigTranslateOutput | undefined, place: Path): boolean => {
+  const index = place.findLastIndex((key) => typeof key === "number");
+  if (typeof item !== "string" || index < (place[0] === "variants" ? 2 : 0)) return true;
+  const text = place[0] === "proxy" || place[3] === "proxy" ? item.replace(/\/.*/u, "") : item;
+  return JSON.stringify(valueAt(output?.fragment, place.slice(0, index + 1)) ?? null).includes(text);
+};
+
+/** The recipe option each `config` key of the test app sets, where there is one. */
+const OPTIONS: Readonly<Record<string, string>> = {
+  composer_version: "composer",
+  database: "database",
+  php: "php",
+  via: "webserver",
+  webroot: "webroot",
+};
+
+/** Where the setting at `from` is in the output under its own name, or undefined when it became something else. */
+const ownPlaces = (from: Path, output: ConfigTranslateOutput | undefined): readonly Path[] => {
+  const [section = "", name = "", field, ...rest] = from;
+  const own =
+    field === undefined ? [] : field === "overrides" || field === "services" ? rest : [field, ...rest];
+  const isRenamed = section === "services" || section === "proxy";
+  const paths: readonly Path[] =
+    section === "config"
+      ? [["recipe", "options", OPTIONS[name] ?? "none"]]
+      : from.length < 2 ||
+          typeof from.at(-1) === "number" ||
+          (isRenamed && field !== undefined && own.length === 0)
+        ? []
+        : isRenamed
+          ? [name, ...(NEW_SERVICES[name] ?? [])].map((service) => [section, service, ...own])
+          : [from];
+  const variants = mapping(output?.fragment).variants;
+  const bases: readonly Path[] = [
+    [],
+    ...(Array.isArray(variants) ? [...variants.keys()] : []).map((index) => ["variants", index, "config"]),
+  ];
+  return bases.flatMap((base) =>
+    paths.map((path) => [...base, ...path]).filter((path) => valueAt(output?.fragment, path) !== undefined),
+  );
+};
+
+const AT = /# at (\[.*\])$/u;
+/** Comments of `files` that an output lost, wrote twice, or put on another setting. */
+const misplacedComments = (files: Files, { outputs, diagnostics }: Conversion): readonly string[] =>
+  Object.entries(files).flatMap(([file, text]) => {
+    const output = outputs.find(
+      ({ targetLayer }) => convertedFileName(targetLayer) === file.replace(".recipe.", ".dist."),
+    );
+    const placed = (output?.layout ?? []).flatMap(({ path, above = [], inline, below = [] }) =>
+      [...above, ...(inline === undefined ? [] : [inline]), ...below].map((line) => ({ line, path })),
+    );
+    const written = output === undefined ? "" : encode(output);
+    return text.split("\n").flatMap((row) => {
+      const [line, json] = AT.exec(row) ?? [];
+      if (line === undefined || json === undefined) return [];
+      const from: Path = JSON.parse(json);
+      const isDropped = diagnostics.some(
+        ({ kind, sourceId, keyPath }) =>
+          kind === "dropped" &&
+          sourceId === file &&
+          keyPath.length > 0 &&
+          keyPath.every((key, index) => key === from[index]),
+      );
+      const item = valueAt(Bun.YAML.parse(text), from);
+      const own = ownPlaces(from, output);
+      const places = placed.filter((entry) => entry.line === line);
+      const count = written.split("\n").filter((other) => other.trim().endsWith(line)).length;
+      if (places.length === 0) return isDropped ? [] : [`${file} ${line}: lost`];
+      if (places.length > 1 || count !== 1) return [`${file} ${line}: ${count} times`];
+      return places.flatMap(({ path }) =>
+        (own.length === 0 || own.some((expected) => Bun.deepEquals(expected, path))) &&
+        belongs(from, path) &&
+        isSameItem(item, output, path)
+          ? []
+          : [`${file} ${line}: on ${JSON.stringify(path)}`],
+      );
+    });
+  });
+
+const FILE_OF_EVERYTHING = `name: app
+excludes: [node_modules]
+env_file: [.env]
+config:
+  via: nginx
+  php: "8.3"
+  webroot: web
+  xdebug: true
+  composer_version: "2"
+  database: "mariadb:11.4"
+  build_root: ["cp /app/tool /usr/bin"]
+  build: [composer install]
+  composer: {phpunit/phpunit: "*"}
+  config: {php: php.ini, database: my.cnf}
+services:
+  appserver:
+    build_as_root: ["apt-get update", "tool --setup"]
+    build: ["tool --user"]
+    run: [echo hi]
+    overrides: {environment: {A: b}, depends_on: [cache]}
+  appserver_nginx: {overrides: {environment: {C: d}}}
+  database: {portforward: 3307, creds: {user: bob}}
+  cache: {type: "redis:7", persist: true, healthcheck: redis-cli ping}
+proxy:
+  appserver: [app.lndo.site, "www.app.lndo.site/path"]
+  appserver_nginx: [two.lndo.site]
+events:
+  post-start: [{appserver: echo a}, {appserver_nginx: nginx -t}, {appserver: echo c}]
+tooling:
+  reload: {service: appserver_nginx, cmd: nginx -s reload}
+  both: {service: appserver, cmd: [echo 1, echo 2], options: {fast: {describe: Fast, alias: [f]}}}
+`;
+
+test.each(["lamp", "lemp", "laravel", "symfony", "joomla", "backdrop", "wordpress", "drupal11"])(
+  "every comment of a %s app stays with its setting, in one file, in layers, and over a converted one",
+  async (recipe) => {
+    const named = annotated(`recipe: ${recipe}\n`);
+    const all = annotated(FILE_OF_EVERYTHING);
+    const failed: unknown[] = [];
+    const check = (files: Files, result: Conversion | undefined, label: string) => {
+      if (result === undefined) failed.push({ label, refused: true });
+      else failed.push(...misplacedComments(files, result).map((problem) => ({ label, problem })));
+    };
+    const one = { ".lando.yml": annotated(`recipe: ${recipe}\n${FILE_OF_EVERYTHING}`) };
+    check(one, await convert(one), "one file");
+    const folded = { ".lando.recipe.yml": named, ".lando.dist.yml": all };
+    check(folded, await convert(folded), "recipe file");
+    const layered = { ".lando.yml": named, [LOCAL]: all };
+    check(layered, await convert(layered), "layers");
+    const reversed = { ".lando.base.yml": all, ".lando.yml": named };
+    check(reversed, await convert(reversed), "settings below the recipe");
+    const established = await convert({ ".lando.yml": named });
+    if (established === undefined) throw new Error(`${recipe} did not convert.`);
+    const over = { [LOCAL]: all };
+    check(over, await convert(over, established.outputs), "over a converted file");
+    expect(failed).toEqual([]);
+  },
+);
+
+test.each(WORLDS)(
+  "%s keeps every comment with its setting, whatever a file changes",
+  async (_label, { name, top, type: first, others }) => {
+    const failed: unknown[] = [];
+    let compared = 0;
+    for (const { below, type, setting } of CASES) {
+      const own = flow(first === "" ? "" : `type: "${first}"`, below);
+      const files = {
+        ".lando.yml": annotated(
+          `name: app\n${top}services: {${flow(own === "" ? "" : `${name}: {${own}}`, others)}}\n`,
+        ),
+        [LOCAL]: annotated(`services: {${name}: {${flow(type === "" ? "" : `type: "${type}"`, setting)}}}\n`),
+      };
+      const full = await convert(files);
+      if (full === undefined) continue;
+      compared += 1;
+      const lost = misplacedComments(files, full);
+      if (lost.length > 0) failed.push({ first, below, type, setting, lost });
     }
     expect(failed).toEqual([]);
     expect(compared).toBeGreaterThan(CASES.length / 3);
