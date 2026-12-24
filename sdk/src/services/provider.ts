@@ -299,6 +299,47 @@ export interface ApplyOptions {
   ) => Effect.Effect<void, ProviderError>;
 }
 
+/**
+ * Something `apply` can still settle in more than one way, so whether it replaces the container is not
+ * known yet: the image a build gives, the host-proxy or agent session a container binds, the public
+ * URLs in its environment, the private copies of mounted files, or the content of its secret files.
+ */
+export type ServiceChangeFact =
+  | "image-build"
+  | "host-proxy"
+  | "agent-forwarding"
+  | "route-urls"
+  | "private-file-copies"
+  | "secret-files";
+
+/** What `apply` would do to one service's container. `otherwise` holds when no open fact changed. */
+export type ServiceChange =
+  | { readonly action: "keep" | "start" | "create" }
+  | { readonly action: "replace"; readonly reason: NonNullable<ServiceContainerChange["reason"]> }
+  | {
+      readonly action: "undecided";
+      readonly otherwise: "keep" | "start";
+      readonly open: readonly [ServiceChangeFact, ...ServiceChangeFact[]];
+    };
+
+export interface ServiceChangePreview {
+  readonly change: ServiceChange;
+  /** A one-shot job this apply may leave alone, because no service that uses it needs it to run. */
+  readonly idle?: true;
+}
+
+export interface PreviewApplyOptions {
+  readonly reconcile: boolean;
+  /** Judge every running container as stopped, for an operation that stops the app first. */
+  readonly afterStop?: boolean;
+  /** Facts the caller has not settled in the plan, by service name. */
+  readonly open?: Readonly<Record<string, ReadonlyArray<ServiceChangeFact>>>;
+  /** Asked only for a container that would start again. `undefined` means the files are not known. */
+  readonly resolveSecretFiles?: (
+    service: ServicePlan,
+  ) => Effect.Effect<ReadonlyArray<ResolvedSecretFile> | undefined>;
+}
+
 /** One secret file ready to write; `target`, `uid`, `gid`, and `mode` are the planned ones. */
 export interface ResolvedSecretFile {
   readonly target: PortablePath;
@@ -883,6 +924,16 @@ export class RuntimeProvider extends Context.Service<
       plan: AppPlan,
       options: ApplyOptions,
     ) => Effect.Effect<ApplyResult, ProviderError, Scope.Scope>;
+    /**
+     * What `apply` would do to each service's container now, by the decision `apply` itself makes.
+     * Lists and inspects containers; never writes, pulls, builds, or starts a stopped runtime. An
+     * answer other than `undecided` MUST match what `apply` then does with the same plan. The one
+     * exception is a host port that something takes before `apply` publishes it (`host-port`).
+     */
+    readonly previewApply?: (
+      plan: AppPlan,
+      options: PreviewApplyOptions,
+    ) => Effect.Effect<Readonly<Record<string, ServiceChangePreview>>, ProviderError>;
     /**
      * Describe, without values, the container create request `apply` would send for one service of
      * an unprepared desired plan, or why it cannot be lowered. Pure: no engine calls, image reads,

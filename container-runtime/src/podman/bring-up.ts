@@ -52,9 +52,11 @@ import type {
   CommandSpec,
   EphemeralRunSpec,
   EventService,
+  PreviewApplyOptions,
   ProviderError,
   ResolvedSecretFile,
   RuntimeProviderShape,
+  ServiceChangePreview,
 } from "@lando/sdk/services";
 import {
   Cause,
@@ -201,12 +203,20 @@ import {
   bringUpRecreateReasons,
   inspectBindSources,
   inspectContainerLabels,
+  inspectImageRef,
   inspectNetworkNames,
 } from "./bring-up-recreate.ts";
 import { type ExecOptions, exec, execStream } from "./exec.ts";
 import { containerConsoleLogs } from "./logs.ts";
 import { isNetworkConnected, networkConnectRequest } from "./network-connect.ts";
 import { isUnstartedServiceContainer, seedServiceEnvironment } from "./seed-service-environment.ts";
+import {
+  type InspectedContainer,
+  type ServiceChangeReads,
+  decideServiceChange,
+  decideServiceChanges,
+  oneShotJobConsumers,
+} from "./service-change.ts";
 import {
   bringDownStaleServiceContainers,
   listLabeledServiceContainers,
@@ -264,23 +274,7 @@ export const dependencyGateRemediation = (plan: AppPlanBase, dependency: string)
   return `Run \`${logs}\` to diagnose dependency ${dependency}, fix it, then run \`lando start\`; it reuses what this attempt created.`;
 };
 
-/** A container from before data-root labels: `startService` replaces it. */
-const missingDataRootLabel = (plan: AppPlanBase, inspected: InspectResult): boolean =>
-  inspected.exists &&
-  plan.identity?.dataRoot !== undefined &&
-  inspected.labels?.[LANDO_DATA_ROOT_LABEL] === undefined;
-
-interface InspectResult {
-  readonly exists: boolean;
-  readonly running: boolean;
-  readonly publishFingerprint: string;
-  readonly bindSources: Readonly<Record<string, string>> | undefined;
-  readonly networkNames: ReadonlyArray<string> | undefined;
-  readonly labels?: Readonly<Record<string, string>>;
-  readonly body?: unknown;
-}
-
-const ABSENT: InspectResult = {
+const ABSENT: InspectedContainer = {
   exists: false,
   running: false,
   publishFingerprint: "",
@@ -464,7 +458,7 @@ const prepareSecretFiles = Effect.fnUntraced(function* (
 const secretFilesChanged = Effect.fnUntraced(function* (
   deps: BringUpDeps,
   service: ServicePlan,
-  inspected: InspectResult,
+  inspected: InspectedContainer,
 ): Effect.fn.Return<boolean, ProviderError> {
   if (!hasSecretFiles(service) || !inspected.exists || inspected.running) return false;
   if (isUnstartedServiceContainer(inspected.body)) return false;
@@ -616,7 +610,7 @@ const request = (
 const inspectContainer = Effect.fnUntraced(function* (
   deps: BringUpDeps,
   name: string,
-): Effect.fn.Return<InspectResult, ProviderUnavailableError | ProviderInternalError> {
+): Effect.fn.Return<InspectedContainer, ProviderUnavailableError | ProviderInternalError> {
   const response = yield* request(deps, {
     method: "GET",
     path: `/containers/${encodeURIComponent(name)}/json`,
@@ -662,6 +656,7 @@ const inspectContainer = Effect.fnUntraced(function* (
     bindSources: inspectBindSources(body),
     networkNames: inspectNetworkNames(body),
     labels: inspectContainerLabels(body),
+    imageRef: inspectImageRef(body),
     body,
   };
 });
@@ -676,29 +671,24 @@ const loweringStartFailure = (deps: BringUpDeps, service: ServicePlan, error: Se
     details: { service: service.name, field: error.field, ...error.details },
   });
 
-const recreateReasonsFor = (
+/** What this apply decides from. Its plan has settled every fact, so no answer is undecided. */
+const serviceChangeReads = (
   deps: BringUpDeps,
   plan: AppPlanBase,
-  service: ServicePlan,
-  inspected: InspectResult,
-): Effect.Effect<ReadonlyArray<BringUpRecreateReason>, ServiceStartError> =>
-  Effect.fromResult(
-    Result.mapError(bringUpRecreateReasons(plan, service, inspected), (error) =>
-      loweringStartFailure(deps, service, error),
+  inspect: (service: ServicePlan) => Effect.Effect<InspectedContainer, ProviderError>,
+): ServiceChangeReads<ProviderError> => ({
+  plan,
+  reconcile: deps.options.reconcile === true,
+  afterStop: false,
+  openFacts: () => [],
+  inspect,
+  recreateReasons: (service, inspected) =>
+    Effect.fromResult(
+      Result.mapError(bringUpRecreateReasons(plan, service, inspected), (error) =>
+        loweringStartFailure(deps, service, error),
+      ),
     ),
-  );
-
-/** Why this apply replaces a container it would otherwise start again. */
-const replacementReasonsFor = Effect.fnUntraced(function* (
-  deps: BringUpDeps,
-  plan: AppPlanBase,
-  service: ServicePlan,
-  inspected: InspectResult,
-): Effect.fn.Return<ReadonlyArray<BringUpRecreateReason>, ProviderError> {
-  const reasons = yield* recreateReasonsFor(deps, plan, service, inspected);
-  return reasons.length > 0 || !(yield* secretFilesChanged(deps, service, inspected))
-    ? reasons
-    : ["secret-file"];
+  secretFilesChanged: (service, inspected) => secretFilesChanged(deps, service, inspected),
 });
 
 const ensureNetwork = (
@@ -1391,7 +1381,7 @@ const startService = Effect.fnUntraced(function* (
   plan: AppPlanBase,
   service: ServicePlan,
   beforeStart: {
-    readonly inspected: InspectResult | undefined;
+    readonly inspected: InspectedContainer | undefined;
     /** Gates and continues dependencies before an actual start; a result means do not start. */
     readonly continueDependencies: Effect.Effect<StartResult | undefined, ProviderError>;
   },
@@ -1423,7 +1413,6 @@ const startService = Effect.fnUntraced(function* (
         },
       )
     : undefined;
-  const needsDataRootLabel = missingDataRootLabel(plan, inspected);
   const published = service.endpoints.flatMap((endpoint) =>
     endpoint.kind === "published" ? [endpoint] : [],
   );
@@ -1433,16 +1422,12 @@ const startService = Effect.fnUntraced(function* (
     inspected.publishFingerprint.length > 0 &&
     inspected.publishFingerprint !== plannedFingerprint;
   const existedBefore = inspected.exists;
-  const recreateReasons = !existedBefore
-    ? []
-    : yield* (deps.options.reconcile === true ? recreateReasonsFor : replacementReasonsFor)(
-        deps,
-        plan,
-        service,
-        inspected,
-      );
-  const replacing =
-    existedBefore && (needsDataRootLabel || deps.options.reconcile === true || recreateReasons.length > 0);
+  const change = yield* decideServiceChange(
+    serviceChangeReads(deps, plan, () => Effect.succeed(inspected)),
+    service,
+    inspected,
+  );
+  const replacing = change.action === "replace";
   if (!inspected.running || replacing) {
     const continuation = yield* Effect.exit(beforeStart.continueDependencies);
     if (Exit.isFailure(continuation)) return { changed: false, continuationCause: continuation.cause };
@@ -1472,7 +1457,7 @@ const startService = Effect.fnUntraced(function* (
       anonymousVolumes = yield* reviewPredecessorVolumes(deps, plan, service, inspected.body);
       yield* stopContainerSilent(deps, existingId);
       yield* removeContainer(deps, service, existingId);
-      replacedReason = deps.options.reconcile === true ? "reconcile" : recreateReasons[0];
+      replacedReason = change.reason;
     }
     before = ABSENT;
     startedIdentity = undefined;
@@ -2050,6 +2035,107 @@ const captureStartFailure = (
   );
 };
 
+const bringUpDeps = (api: EngineHttpApi, options: BringUpOptions, plan: AppPlanBase): BringUpDeps => ({
+  api,
+  options,
+  remediation: applyRemediationFor(plan),
+  creationEnvironments: new Map(),
+  secretFiles: new Map(),
+  secretFileChanges: new Map(),
+  changes: new Map(),
+  networkIds: new Map(),
+  startExits: new Map(),
+  redactor: redactorFor(options.ctx),
+  ensuredImages: new Set(),
+  warnedVolumes: new Set(),
+});
+
+/** The containers this apply removes, and an inspect that counts one holding a planned name as gone. */
+const readPlannedContainers = Effect.fnUntraced(function* (
+  deps: BringUpDeps,
+  api: EngineHttpApi,
+  plan: AppPlanBase,
+) {
+  const { ctx, adoptionReceipts } = deps.options;
+  const containers = yield* listLabeledServiceContainers(api, ctx, plan.id);
+  const stales = selectStaleServiceContainers(plan, ctx.providerId, containers, adoptionReceipts);
+  const staleIds = new Set(stales.map(({ containerId }) => containerId));
+  const inspectPlanned = Effect.fnUntraced(function* (service: ServicePlan) {
+    const inspected = yield* inspectContainer(deps, containerName(plan, service));
+    return staleIds.has(containerIdOf(inspected.body) ?? "") ? ABSENT : inspected;
+  });
+  return { stales, inspectPlanned };
+});
+
+/**
+ * What `bringUp` would do to each service's container, by the decision it makes itself. Private file
+ * mounts are judged by content, so nothing is staged, and a read that fails leaves its fact open.
+ */
+export const previewBringUp = Effect.fn("RuntimeProvider.previewBringUp")(function* (
+  logicalPlan: AppPlanBase,
+  options: Omit<BringUpOptions, "resolveSecretFiles">,
+  preview: Omit<PreviewApplyOptions, "reconcile">,
+): Effect.fn.Return<Readonly<Record<string, ServiceChangePreview>>, ProviderError> {
+  const { api } = options;
+  if (api?.request === undefined) return yield* missingApi(options.ctx, "previewApply");
+  const plan = yield* prepareContainerHelperMounts(logicalPlan, options);
+  const deps = bringUpDeps(api, options, plan);
+  const { inspectPlanned } = yield* readPlannedContainers(deps, api, plan);
+  const { afterStop = false, open = {}, resolveSecretFiles } = preview;
+  const unread = new Set<ServiceName>();
+  const openFacts = (service: ServicePlan) => [
+    ...(open[service.name] ?? []),
+    ...(unread.has(service.name) ? (["private-file-copies"] as const) : []),
+  ];
+  const reads = serviceChangeReads(deps, plan, inspectPlanned);
+  const decided = yield* decideServiceChanges<ProviderError>({
+    ...reads,
+    afterStop,
+    openFacts,
+    inspect: Effect.fnUntraced(function* (service) {
+      const inspected = yield* inspectPlanned(service);
+      if (inspected.exists)
+        yield* verifiedNativeId(
+          JSON.stringify(inspected.body),
+          containerOwnershipLabels(plan, service.name),
+          options.ctx,
+          {
+            kind: "container",
+            name: containerName(plan, service),
+            receipts: options.adoptionReceipts ?? [],
+          },
+        );
+      return inspected;
+    }),
+    recreateReasons: (service, inspected) =>
+      Effect.sync(() =>
+        Result.getOrElse(
+          bringUpRecreateReasons(plan, service, inspected, new Set(openFacts(service))),
+          (): ReadonlyArray<BringUpRecreateReason> => {
+            unread.add(service.name);
+            return [];
+          },
+        ),
+      ),
+    secretFilesChanged: Effect.fnUntraced(
+      function* (service, inspected) {
+        if (!hasSecretFiles(service)) return false;
+        const files = yield* resolveSecretFiles?.(service) ?? Effect.succeed(undefined);
+        if (files === undefined) return undefined;
+        deps.secretFiles.set(service.name, files);
+        return yield* secretFilesChanged(deps, service, inspected);
+      },
+      Effect.catch(() => Effect.succeed(undefined)),
+    ),
+  });
+  return Object.fromEntries(
+    [...decided].map(([name, { change, idle }]) => [
+      name,
+      { change, ...(idle === undefined ? {} : { idle }) },
+    ]),
+  );
+});
+
 export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
   logicalPlan: AppPlanBase,
   options: BringUpOptions,
@@ -2066,20 +2152,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
     options.userDataRoot,
   );
   const plan = yield* prepareContainerHelperMounts(prepared, options);
-  const deps: BringUpDeps = {
-    api,
-    options,
-    remediation: applyRemediationFor(plan),
-    creationEnvironments: new Map(),
-    secretFiles: new Map(),
-    secretFileChanges: new Map(),
-    changes: new Map(),
-    networkIds: new Map(),
-    startExits: new Map(),
-    redactor: redactorFor(options.ctx),
-    ensuredImages: new Set(),
-    warnedVolumes: new Set(),
-  };
+  const deps = bringUpDeps(api, options, plan);
 
   const networkNames = new Set(
     Object.values(plan.services).flatMap((service) =>
@@ -2101,82 +2174,20 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
     yield* preflightExternalNetwork(api, name, options.ctx, plan.identity?.dataRoot);
   }
 
-  const containers = yield* listLabeledServiceContainers(api, options.ctx, plan.id);
-  const stales = selectStaleServiceContainers(
-    plan,
-    options.ctx.providerId,
-    containers,
-    options.adoptionReceipts,
-  );
-  const staleIds = new Set(stales.map(({ containerId }) => containerId));
-  // Everything a start needs is resolved before the stale containers go, so one that still holds a
-  // planned name counts as gone already.
-  const inspectPlanned = Effect.fnUntraced(function* (service: ServicePlan) {
-    const inspected = yield* inspectContainer(deps, containerName(plan, service));
-    return staleIds.has(containerIdOf(inspected.body) ?? "") ? ABSENT : inspected;
-  });
-
-  const inspectedConsumers = new Map<ServiceName, InspectResult>();
+  const { stales, inspectPlanned } = yield* readPlannedContainers(deps, api, plan);
+  // Everything a start needs is resolved before the stale containers go.
+  const decided = yield* decideServiceChanges(serviceChangeReads(deps, plan, inspectPlanned));
+  const jobConsumers = new Set(Object.values(plan.services).flatMap(oneShotJobConsumers));
   const idleJobs = new Set<ServiceName>();
-  const inspectConsumer = Effect.fnUntraced(function* (consumer: ServicePlan) {
-    const inspected = inspectedConsumers.get(consumer.name) ?? (yield* inspectPlanned(consumer));
-    inspectedConsumers.set(consumer.name, inspected);
-    return inspected;
-  });
   for (const service of Object.values(plan.services)) {
-    const environmentJob = service.extensions[DEPENDENCY_ENVIRONMENT_EXTENSION_KEY];
-    const prepareJob = service.extensions[BUILD_PREPARE_JOB_EXTENSION_KEY];
-    let needed = false;
-    if (Schema.is(DependencyEnvironmentJob)(environmentJob)) {
-      // An environment job runs whenever a consumer starts.
-      for (const name of environmentJob.consumers) {
-        const consumer = plan.services[ServiceName.make(name)];
-        if (consumer === undefined) continue;
-        if (options.reconcile === true) {
-          needed = true;
-          break;
-        }
-        const inspected = yield* inspectConsumer(consumer);
-        if (!inspected.running || (yield* recreateReasonsFor(deps, plan, consumer, inspected)).length > 0) {
-          needed = true;
-          break;
-        }
-      }
-    } else if (Schema.is(BuildPrepareJob)(prepareJob)) {
-      // A prepare job runs once per build: when its service gets a new container, or when
-      // its own exited container is not the successful run of the current steps.
-      const consumer = plan.services[ServiceName.make(prepareJob.consumer)];
-      if (consumer !== undefined) {
-        const inspected = yield* inspectConsumer(consumer);
-        const own = yield* inspectPlanned(service);
-        const outcome = startObservation(own.body);
-        needed =
-          options.reconcile === true ||
-          !inspected.exists ||
-          missingDataRootLabel(plan, inspected) ||
-          (yield* replacementReasonsFor(deps, plan, consumer, inspected)).length > 0 ||
-          !own.exists ||
-          // A new secret value alone does not run a finished job again.
-          (yield* recreateReasonsFor(deps, plan, service, own)).length > 0 ||
-          outcome.status !== "exited" ||
-          outcome.exitCode !== 0;
-      }
-    } else continue;
-    if (!needed) idleJobs.add(service.name);
-  }
-  for (const service of Object.values(plan.services)) {
-    const inspected = yield* inspectPlanned(service);
-    const reasonsFor = idleJobs.has(service.name) ? recreateReasonsFor : replacementReasonsFor;
-    const replacing =
-      inspected.exists &&
-      (options.reconcile === true ||
-        missingDataRootLabel(plan, inspected) ||
-        (yield* reasonsFor(deps, plan, service, inspected)).length > 0);
-    if (!inspected.exists || replacing) {
-      yield* prepareCreationEnvironment(deps, plan, service);
+    const { change, idle } = decided.get(service.name) ?? { change: { action: "create" as const } };
+    if (idle === true) {
+      idleJobs.add(service.name);
+      continue;
     }
-    if (!idleJobs.has(service.name) && (!inspected.running || replacing))
-      yield* prepareSecretFiles(deps, service);
+    if (change.action === "create" || change.action === "replace")
+      yield* prepareCreationEnvironment(deps, plan, service);
+    if (change.action !== "keep") yield* prepareSecretFiles(deps, service);
   }
   const staleNameChanged = (yield* bringDownStaleServiceContainers(api, options.ctx, plan, {
     containers: stales,
@@ -2280,7 +2291,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
         return yield* Effect.interrupt;
       }
       const started = yield* startService(deps, plan, plan.services[service.name] ?? service, {
-        inspected: inspectedConsumers.get(service.name),
+        inspected: jobConsumers.has(service.name) ? decided.get(service.name)?.inspected : undefined,
         continueDependencies: interruptOnAbort(
           Effect.gen(function* (): Effect.fn.Return<StartResult | undefined, ProviderError> {
             const admission = yield* admit;

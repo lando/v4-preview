@@ -77,6 +77,7 @@ export const memberCalls = {
   prepareFileSyncTargets: (p) => required(p.prepareFileSyncTargets)(plan),
   quiesceRetainedFileSync: (p) => required(p.quiesceRetainedFileSync)(plan),
   disposeFileSyncTargets: (p) => required(p.disposeFileSyncTargets)(plan),
+  previewApply: (p) => required(p.previewApply)(plan, { reconcile: false }),
   apply: (p) => p.apply(plan, { reconcile: true }),
   restart: (p) => p.restart(target),
   reconcileAppNetworks: (p) => required(p.reconcileAppNetworks)(target, [plan], ["site.lndo.site"]),

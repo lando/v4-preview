@@ -22,6 +22,7 @@ import type {
   ExecResult,
   ExecTarget,
   LogChunk,
+  PreviewApplyOptions,
   ProviderError,
   RuntimeProviderShape,
   ServiceRuntimeInfo,
@@ -51,6 +52,7 @@ import {
   type BringUpOptions,
   bringUp,
   prepareEphemeralServiceRun,
+  previewBringUp,
   scratchLabelsForPlan,
 } from "./podman/bring-up.ts";
 import {
@@ -460,6 +462,24 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
         dialect.lifecycle ?? libpodLifecycleDialect,
         lifecycle?.transformPlan === undefined ? "plan" : "start",
       ),
+    previewApply: Effect.fn("RuntimeProvider.previewApply")(function* (
+      plan: AppPlanBase,
+      { reconcile, ...preview }: PreviewApplyOptions,
+    ) {
+      const physicalPlan = yield* transformPlan(plan);
+      return yield* previewBringUp(
+        physicalPlan,
+        {
+          adoptionReceipts: yield* planState.ownership.receiptsFor(physicalPlan),
+          ...apiOptions,
+          ...(dialect.lifecycle === undefined ? {} : { dialect: dialect.lifecycle }),
+          ctx,
+          ...execHelper,
+          reconcile,
+        },
+        preview,
+      );
+    }),
     apply: Effect.fn("RuntimeProvider.apply")(function* (
       plan: AppPlanBase,
       applyOptions: ApplyOptions,
@@ -662,6 +682,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
     | "adoptDataRoot"
     | "healthyDependencyContinuation"
     | "describeCreateConfig"
+    | "previewApply"
     | "apply"
     | "runEphemeralService"
     | "cleanupOwnedResources"
