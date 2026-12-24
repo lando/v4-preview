@@ -183,3 +183,19 @@ test("a repeated character costs one piece, and a value at the limit is not cut"
   const atLimit = textFrom(base64Text, LONGEST_MATCHED_VALUE);
   expect(cutLongValues([atLimit])).toEqual([atLimit]);
 });
+
+test("a long secret with line breaks does not hold back the end of an ordinary line", () => {
+  for (const newline of ["\n", "\r\n"])
+    for (let width = 1; width < 80; width += 1) {
+      const secret = Array(60)
+        .fill(`${"k".repeat(width)}${newline}${newline}`)
+        .join("")
+        .trim();
+      const payload = createPayloadRedactor(createPayloadValues([secret]));
+      // An ordinary line can end in the character the secret's lines end in.
+      const line = `${width < 8 ? "ready" : "desk"}${newline}`;
+      expect(Buffer.from(payload.write(new TextEncoder().encode(line))).toString(), `width ${width}`).toBe(
+        line,
+      );
+    }
+});
