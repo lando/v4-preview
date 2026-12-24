@@ -82,7 +82,8 @@ test.each([false, true])(
           ? [f.ref("unused")]
           : ["dangling", `${f.ref("claimed")}:base-1`, f.ref("unused"), f.ref("claimed")],
       );
-      expect(result.removed).toBe(live ? 1 : 4);
+      // Losing a temporary name leaves the image it was on.
+      expect(result.removed).toBe(live ? 1 : 3);
     } finally {
       await f.close();
     }

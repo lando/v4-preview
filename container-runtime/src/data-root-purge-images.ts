@@ -41,14 +41,10 @@ export const makeDataRootPurgeImages = (
 ) => {
   const { buildStore, read, listUsers } = input;
   const prefix = `${BUILT_ARTIFACT_PREFIX}${buildStore}-`;
-  const labeledImages = listImageSummaries(
-    api,
-    { labels: { [BUILT_ARTIFACT_STORE_LABEL]: buildStore } },
-    ctx,
-    { all: true },
-  );
+  const images = listImageSummaries(api, { labels: { [BUILT_ARTIFACT_STORE_LABEL]: buildStore } }, ctx, {
+    all: true,
+  });
   const buildBases = listBuildBaseNames(api, buildStore, ctx);
-  const images = Effect.zipWith(labeledImages, buildBases, (labeled, bases) => [...labeled, ...bases]);
   const inspect = Effect.fnUntraced(function* (ref: string) {
     const response = yield* read({ method: "GET", path: `/images/${encodeURIComponent(ref)}/json` }, true);
     if (response.status === 404) return undefined;
@@ -65,7 +61,8 @@ export const makeDataRootPurgeImages = (
     const removed: string[] = [];
     const retained: string[] = [];
     const failed: string[] = [];
-    const candidates = new Map((yield* labeledImages).map((image) => [bareImageId(image.Id), image]));
+    const temporaryNames = (yield* buildBases).flatMap(imageTags);
+    const candidates = new Map((yield* images).map((image) => [bareImageId(image.Id), image]));
     const children = new Map<string, Set<string>>();
     // Some engines remove the parent image record even if a child still uses its layers.
     // Inspect the daemon's dependency edges, but never use unscoped results as deletion candidates.
@@ -154,7 +151,7 @@ export const makeDataRootPurgeImages = (
         break;
       }
     }
-    for (const ref of (yield* buildBases).flatMap(imageTags)) {
+    for (const ref of temporaryNames) {
       const result = yield* Effect.result(
         removeContainerArtifact(
           api,
@@ -162,9 +159,10 @@ export const makeDataRootPurgeImages = (
           ctx,
         ),
       );
-      if (Result.isFailure(result)) failed.push(`image ${ref}: ${result.failure.message}`);
-      else if (result.success.kind === "removed") removed.push(`image ${ref}`);
-      else if (result.success.kind === "in-use") retained.push(`image ${ref}: ${result.success.reason}`);
+      if (Result.isFailure(result)) failed.push(`temporary image name ${ref}: ${result.failure.message}`);
+      else if (result.success.kind === "removed") removed.push(`temporary image name ${ref}`);
+      else if (result.success.kind === "in-use")
+        retained.push(`temporary image name ${ref}: ${result.success.reason}`);
     }
     return { removed, retained, failed };
   });

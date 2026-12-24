@@ -231,3 +231,23 @@ test("a temporary base name that is already gone is absent", async () => {
 
   expect(await Effect.runPromise(removal)).toEqual({ kind: "absent" });
 });
+
+test.each(["acme/app:base-2", "lando-build-tools:base-2", "acme/lando-build-0123abcd-web:base-2"])(
+  "removing %s, which no build named, sends only the removal",
+  async (name) => {
+    const requests: string[] = [];
+    await Effect.runPromise(
+      removeContainerArtifact(
+        {
+          request: ({ method }) => {
+            requests.push(method);
+            return Effect.succeed({ status: 200, body: "[]" });
+          },
+        },
+        { providerId: ProviderId.make("docker"), ref: name },
+        ctx,
+      ),
+    );
+    expect(requests).toEqual(["DELETE"]);
+  },
+);

@@ -789,7 +789,9 @@ export class RuntimeProvider extends Context.Service<
     ) => Effect.Effect<ArtifactRemoval, ProviderError>;
     /**
      * Lists images whose labels all match, like the engine's default image listing: tagged images and
-     * dangling untagged leaves, never parents that still have children. Never starts a runtime;
+     * dangling untagged leaves, never parents that still have children. A build store's label also
+     * selects an unlabeled image that still holds one of the store's temporary build names, listed with
+     * those names only. Never starts a runtime;
      * an unreachable runtime fails with ProviderUnavailableError.
      */
     readonly listArtifacts: (

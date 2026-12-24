@@ -65,7 +65,8 @@ export const sweepBuiltArtifacts = Effect.fn("BuiltArtifacts.sweep")(function* (
               for (const image of images) {
                 const key = bareId(image.id);
                 const refs = image.refs.map(normalizeImageRef);
-                // A record can name a pulled image's ID, but never the name a build gave it for a while.
+                // The name a build gave its base for a while. A record can name a pulled image's ID but never
+                // this name, and removing the name leaves a pulled image in place, so it counts for nothing.
                 const temporary = refs.length > 0 && refs.every(isBuildBaseRef);
                 if (
                   (namedIds.has(key) && !temporary) ||
@@ -107,7 +108,7 @@ export const sweepBuiltArtifacts = Effect.fn("BuiltArtifacts.sweep")(function* (
                 }
                 if (!inUse) {
                   madeProgress = true;
-                  if (removed && !counted.has(image.id)) {
+                  if (removed && !temporary && !counted.has(image.id)) {
                     counted.add(image.id);
                     result.removed += 1;
                   }

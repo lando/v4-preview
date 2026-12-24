@@ -96,9 +96,9 @@ test("removes a killed build's temporary name from an image the store does not o
   };
   const { engine, preflight } = await prepare([pulled]);
 
-  expect(preflight.counts.image).toBe(1);
+  expect(preflight.counts.image).toBe(0);
   expect(await Effect.runPromise(preflight.sweep())).toMatchObject({
-    removed: ["image lando-build-abcd1234-docker-web-key:base-1"],
+    removed: ["temporary image name lando-build-abcd1234-docker-web-key:base-1"],
     retained: [],
     failed: [],
   });
