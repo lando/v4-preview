@@ -34,6 +34,7 @@ import {
   rewrittenServiceKey,
   unsupportedServiceKey,
 } from "./service-diagnostics.ts";
+import { lando3Webroot } from "./unmounted-app.ts";
 
 export interface CatalogCommonResult extends LoweringPatch {
   readonly resolution: CatalogResolution;
@@ -212,7 +213,7 @@ export const lowerCatalogCommon = (
     const webroot = lowerTomcatWebroot(service, claimedContext);
     Object.assign(patch, webroot.patch);
     diagnostics.push(...webroot.diagnostics);
-  } else if (service.webroot !== undefined) patch.webroot = cursor.mapTo(["webroot"]);
+  } else if (service.webroot !== undefined) patch.webroot = lando3Webroot(cursor.mapTo(["webroot"]));
   const port = numericPort(service.port);
   if (port !== undefined) patch.port = port;
   else if (defaultPort !== undefined) {

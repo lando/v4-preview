@@ -126,7 +126,7 @@ Composer version settings follow the choices available in Lando 4. `composer_ver
 
 Conversion uses `recipe.options.composer` when the recipe offers it, and the PHP service's `composer.version` otherwise. If the PHP service already uses the selected version by default, no override is needed. An explicit `composer_version` on `services.appserver` takes precedence over the recipe setting.
 
-Relative Lando 3 webroots carry over unchanged: `webroot: web` stays `web`. Lando 4 resolves that path against the service's app mount, `/app` unless an authored `appMount` path such as `appMount: /site` moves it, when planning the service. Omit `webroot` or use `.` for the app root. Absolute container paths remain available for a specific layout; relative paths that escape the app mount are rejected during planning.
+Relative Lando 3 webroots carry over unchanged: `webroot: web` stays `web`. A leading slash meant the same folder in Lando 3, so `/web` becomes `web`. Lando 4 resolves that path against the service's app mount, `/app` unless an authored `appMount` path such as `appMount: /site` moves it, when planning the service. Omit `webroot` or use `.` for the app root. In a Lando 4 file you can still write a full container path for a specific layout; relative paths that escape the app mount are rejected during planning.
 
 For Tomcat, conversion sets Lando 4 `webroot` to `<webroot>/webapps/ROOT` (`webapps/ROOT` when Lando 3 used the default), matching the path Lando 3 served at `/`. It reports that other webapps or WAR files under `webapps/` are not deployed.
 

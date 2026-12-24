@@ -8,6 +8,7 @@ import {
   isInheritedServiceOverlay,
 } from "./lowering-contract.ts";
 import { droppedServiceKey, rewrittenServiceKey, unsupportedServiceKey } from "./service-diagnostics.ts";
+import { lando3Webroot } from "./unmounted-app.ts";
 
 /** Lower only catalog-specific options; shared service fields belong to other lowerers. */
 export const lowerTypeOptions = (
@@ -192,11 +193,11 @@ export const lowerTypeOptions = (
       break;
     }
     case "nginx":
-      if (typeof service.webroot === "string") patch.webroot = service.webroot;
+      if (typeof service.webroot === "string") patch.webroot = lando3Webroot(service.webroot);
       cursor.take(["webroot"]);
       break;
     case "apache":
-      if (typeof service.webroot === "string") patch.webroot = service.webroot;
+      if (typeof service.webroot === "string") patch.webroot = lando3Webroot(service.webroot);
       if (typeof service.allowOverride === "boolean") patch.allowOverride = service.allowOverride;
       cursor.take(["webroot"]);
       cursor.take(["allowOverride"]);

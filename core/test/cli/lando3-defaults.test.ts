@@ -426,3 +426,23 @@ test.each([
   expect(command).toBeUndefined();
   expect(notes).toContain(`dropped: Lando 3 ignored command on ${type}.`);
 });
+
+test("a webroot that starts with a slash is still a folder of the app", async () => {
+  expect(await php(", webroot: /web")).toMatchObject({ webroot: "web" });
+  expect(await php(", webroot: /web, app_mount: disabled")).toMatchObject({ webroot: "/app/web" });
+  const recipe = await service("recipe: lamp\nconfig: {webroot: /web}", "appserver");
+  expect(recipe).toMatchObject({ webroot: "web" });
+});
+
+test("a full webroot path in a Lando 4 file stays when a Lando 3 file turns the mount off", async () => {
+  const below = established({
+    name: "app",
+    runtime: 4,
+    services: { web: { type: "php:8.3", webroot: "/app/web" } },
+  });
+  const { services } = await convert(
+    { ".lando.local.yml": "services: {web: {app_mount: disabled}}\n" },
+    below,
+  );
+  expect(services.web).toMatchObject({ appMount: false, webroot: "/app/web" });
+});

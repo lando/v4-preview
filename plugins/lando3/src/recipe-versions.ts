@@ -10,6 +10,7 @@ import { CATALOG, resolveCatalogType } from "./catalog.ts";
 import type { Lando3TranslatorPorts } from "./contract.ts";
 import { LANDO3_RECIPES } from "./lando3-defaults.ts";
 import { type V4Wire, mapping } from "./lowering-contract.ts";
+import { lando3Webroot } from "./unmounted-app.ts";
 
 const DATABASES: Readonly<Record<string, string>> = {
   mysql: "MySQL",
@@ -90,6 +91,8 @@ export const settleVersions = (
   }
   // Every Lando 3 recipe served the app root unless `config` named a folder.
   if (hasOption("webroot") && isUnset("webroot")) config.webroot = ".";
+  if (hasOption("webroot") && typeof app.config.webroot === "string")
+    config.webroot = String(lando3Webroot(app.config.webroot));
 
   if (app.config.cache === "redis" && lando3.bare?.redis !== undefined) {
     const to = ports.serviceFacts.redis?.defaultVersion;

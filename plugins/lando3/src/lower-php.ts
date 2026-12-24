@@ -15,6 +15,7 @@ import {
   needsReviewServiceKey,
   serviceDiagnostic,
 } from "./service-diagnostics.ts";
+import { lando3Webroot } from "./unmounted-app.ts";
 
 export const lowerPhpOptions = (
   service: Record<string, unknown>,
@@ -41,7 +42,7 @@ export const lowerPhpOptions = (
   }
   let companions: Readonly<Record<string, V4Wire>> | undefined;
   const via = service.via;
-  const webroot = service.webroot ?? ctx.inherited?.webroot;
+  const webroot = lando3Webroot(service.webroot) ?? ctx.inherited?.webroot;
 
   if (Object.hasOwn(service, "via")) {
     if (via === "apache" || (typeof via === "string" && via.startsWith("apache:"))) {
@@ -100,7 +101,7 @@ export const lowerPhpOptions = (
     }
   }
 
-  if (Object.hasOwn(service, "webroot")) patch.webroot = cursor.mapTo(["webroot"]);
+  if (Object.hasOwn(service, "webroot")) patch.webroot = lando3Webroot(cursor.mapTo(["webroot"]));
 
   const composer = Object.hasOwn(service, "composer_version")
     ? translateComposerVersion(service.composer_version, ctx.serviceFacts.php?.composer, {
