@@ -194,12 +194,15 @@ const rewritePublishedPorts = (fixture: string, publishedPort: number): string =
 
 // The harness supplies node:22-alpine, whose default root user lives at /root.
 // Keep home persistence enabled without asking the planner to guess image metadata.
+// Upstream fixtures start with a Compose `version`, which a Landofile refuses.
 const makeRunnableLandofile = (name: string, fixture: string, publishedPort?: number): string => {
   const rewritten = publishedPort === undefined ? fixture : rewritePublishedPorts(fixture, publishedPort);
-  return `name: ${name}\nprovider: lando\n${rewritten.replace(
-    /^(\s*)image:.*$/gmu,
-    '$1type: compose\n$1image: node:22-alpine\n$1user: root\n$1home:\n$1  path: /root\n$1command: ["node", "-e", "setInterval(() => {}, 1000)"]',
-  )}`;
+  return `name: ${name}\nprovider: lando\n${rewritten
+    .replace(/^version:.*\n/mu, "")
+    .replace(
+      /^(\s*)image:.*$/gmu,
+      '$1type: compose\n$1image: node:22-alpine\n$1user: root\n$1home:\n$1  path: /root\n$1command: ["node", "-e", "setInterval(() => {}, 1000)"]',
+    )}`;
 };
 
 const runFixture = async (fixture: FixtureCase): Promise<void> => {
