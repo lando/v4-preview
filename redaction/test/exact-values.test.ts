@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
+import { LOG_LINE_TRUNCATED_MARKER } from "@lando/sdk/log-follow";
 import { REDACTED, createPayloadRedactor } from "@lando/sdk/secrets";
-import { expandRedactionValues } from "../src/exact-values.ts";
+import { LONGEST_MATCHED_VALUE, cutLongValues, expandRedactionValues } from "../src/exact-values.ts";
 import { createOutputLineRedactor } from "../src/line-stream.ts";
 import { createPayloadValues, createStandaloneRedactor } from "../src/service.ts";
 
@@ -75,4 +76,110 @@ test("a CRLF-registered multi-line value masks LF output end to end", () => {
 
   // Then neither half survives.
   expect(lines).toEqual(["before [redacted] after"]);
+});
+
+/** Repeatable numbers in [0, limit), so a failure names the split that caused it. */
+const numbers = (seed: number) => {
+  let state = seed;
+  return (limit: number) => {
+    state = (Math.imul(state, 1_103_515_245) + 12_345) >>> 0;
+    return Math.floor((state / 2 ** 32) * limit);
+  };
+};
+const textFrom = (alphabet: string, length: number): string => {
+  const next = numbers(length);
+  const characters = [...alphabet];
+  let text = "";
+  while (text.length < length) text += characters[next(characters.length)];
+  return text;
+};
+const base64Text = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+const longSecrets: ReadonlyArray<readonly [string, string]> = [
+  ["just over the limit", textFrom(base64Text, LONGEST_MATCHED_VALUE + 1)],
+  ["of key text", textFrom(base64Text, 5_000)],
+  ["of JSON text", textFrom('ab"\\[]{}:, ', 5_000)],
+  ["of two-unit characters", "😀".repeat(1_500)],
+  ["of mixed-width characters", textFrom("a€é😀", 5_000)],
+  ["just over the limit, starting with a two-unit character", `😀${textFrom("ab😀", LONGEST_MATCHED_VALUE)}`],
+  ["of one character", "a".repeat(5_000)],
+  ["of several lines", Array.from({ length: 60 }, (_, line) => textFrom(base64Text, 60 + line)).join("\n")],
+  ["with a long blank run", `start${" ".repeat(3_000)}end`],
+];
+
+/** What each output path shows: whole text, and a stream split at the given byte offsets. */
+const shown = (secret: string) => {
+  const redactor = createStandaloneRedactor("secrets", { redactionTokens: [secret] });
+  const values = createPayloadValues([secret]);
+  return {
+    whole: (text: string) => redactor.redactString(text),
+    split: (text: string, offsets: Iterable<number>) => {
+      const payload = createPayloadRedactor(values);
+      const bytes = new TextEncoder().encode(text);
+      const output: Uint8Array[] = [];
+      let start = 0;
+      for (const end of [...offsets, bytes.length]) {
+        output.push(payload.write(bytes.subarray(start, end)));
+        start = end;
+      }
+      return Buffer.concat([...output, payload.flush()]).toString();
+    },
+  };
+};
+
+test.each(longSecrets)("a long secret %s reads as one sentinel in every form", (_label, secret) => {
+  const { whole, split } = shown(secret);
+  for (const form of expandRedactionValues([secret])) {
+    expect(whole(`<${form}>`)).toBe(`<${REDACTED}>`);
+    expect(split(`<${form}>`, [])).toBe(`<${REDACTED}>`);
+  }
+});
+
+test.each(longSecrets)("a long secret %s stays masked however its output is split", (_label, secret) => {
+  const { split } = shown(secret);
+  const text = `<${secret}>`;
+  const { length } = new TextEncoder().encode(text);
+  const next = numbers(7);
+  for (let round = 0; round < 60; round += 1) {
+    const offsets = Array.from({ length: 1 + next(8) }, () => next(length)).sort((a, b) => a - b);
+    expect(split(text, offsets), `split at ${offsets}`).toBe(`<${REDACTED}>`);
+  }
+  // Around each cut, and one byte at a time.
+  for (let cut = LONGEST_MATCHED_VALUE - 3; cut < length; cut += LONGEST_MATCHED_VALUE - 1)
+    for (let offset = cut; offset < Math.min(cut + 6, length); offset += 1)
+      expect(split(text, [offset]), `split at ${offset}`).toBe(`<${REDACTED}>`);
+  expect(split(text, Array(length).keys())).toBe(`<${REDACTED}>`);
+});
+
+test("a line cut off inside a long secret stays masked", () => {
+  const secret = textFrom(base64Text, 5_000);
+  const { whole } = shown(secret);
+  for (const kept of [1, 1_022, 1_023, 1_024, 1_025, 3_000, 4_999])
+    expect(whole(`${secret.slice(0, kept)}${LOG_LINE_TRUNCATED_MARKER}`)).toBe(
+      `${REDACTED}${LOG_LINE_TRUNCATED_MARKER}`,
+    );
+});
+
+test("most of a long secret is masked when only a part of it is printed", () => {
+  const secret = textFrom(base64Text, 5_000);
+  const output = shown(secret).whole(secret.slice(100, 4_900));
+  expect(output).toContain(REDACTED);
+  expect(output.length).toBeLessThan(2 * LONGEST_MATCHED_VALUE);
+});
+
+test("a stream holds back at most one piece of a long secret", () => {
+  const secret = textFrom(base64Text, 64 * 1_024);
+  const payload = createPayloadRedactor(createPayloadValues([secret]));
+  let held = 0;
+  for (const byte of new TextEncoder().encode(secret)) {
+    payload.write(new Uint8Array([byte]));
+    held = Math.max(held, payload.retainedBytes());
+  }
+  expect(held).toBeLessThan(LONGEST_MATCHED_VALUE);
+});
+
+test("a repeated character costs one piece, and a value at the limit is not cut", () => {
+  expect(cutLongValues(["a".repeat(64 * 1_024)])).toEqual(["a".repeat(LONGEST_MATCHED_VALUE)]);
+  const atLimit = textFrom(base64Text, LONGEST_MATCHED_VALUE);
+  expect(cutLongValues([atLimit])).toEqual([atLimit]);
 });
