@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { prepareLocalInclude } from "@lando/engine/config-write/editor";
+import { reservedAppNameError } from "@lando/landofile/app-resolution";
 import type { PresentLandofileLayer } from "@lando/landofile/layers";
 import { type TemplateScopes, evaluate, invalidManifest } from "@lando/scaffold/template";
 import { mapFailures } from "@lando/sdk/command-result";
@@ -66,8 +67,21 @@ function encodeLiteralResult(value: unknown): unknown {
   return value;
 }
 
-const checkAppName = (appName: string, mode: "new" | "add") =>
-  literalLandoName.test(appName) && appName.trim() === appName
+const checkAppName = (appName: string, mode: "new" | "add") => {
+  const reserved = reservedAppNameError(appName);
+  if (reserved !== undefined) {
+    const example = reserved.suggested === undefined ? "" : ` (such as ${reserved.suggested})`;
+    return Effect.fail(
+      new TemplateTargetError({
+        message: reserved.message,
+        remediation:
+          mode === "add"
+            ? `Rename the project folder${example}, or create a .lando.yml with another name first (for example with \`lando init\`).`
+            : `Pass another --name${example}.`,
+      }),
+    );
+  }
+  return literalLandoName.test(appName) && appName.trim() === appName
     ? Effect.void
     : Effect.fail(
         new TemplateTargetError({
@@ -78,6 +92,7 @@ const checkAppName = (appName: string, mode: "new" | "add") =>
               : "Pass --name starting with a letter or digit and using only letters, digits, hyphens, or underscores.",
         }),
       );
+};
 
 export const manualIncludeMessage = (rootPath: string, fragmentPath: string, reason?: string): string => {
   const instruction = rootPath.endsWith(".ts")

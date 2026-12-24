@@ -69,6 +69,10 @@
       "digest": "a405b1cb3fd658d7c4e931719704002bdd2a02e25741f3ff034ec708a67e2358"
     },
     {
+      "fixture": "docs/guides/app-name-edge-cases/fixtures/scratch-id-name",
+      "digest": "3ba8427c557763ca5607a0284b30e9fab903dd4f074f183733e986a986cbb6e0"
+    },
+    {
       "fixture": "docs/guides/backdrop-workflow/fixtures/backdrop-dev",
       "digest": "f55dcfda3f10ba8e06a74523c62473ba0adcceada2cc7200c09f9c0a42a83cad"
     },

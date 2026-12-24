@@ -40,7 +40,35 @@ a URL before you finish choosing the recipe options.
       <Cleanup />
     </Step>
   </Scenario>
+
+  <Scenario id="reserved-app-names" render>
+    <Step name="init-refuses-a-scratch-id">
+      <Run command="lando init --recipe node-api --name scratch-old-facade --yes --format=json" expectExit={1} />
+      <Verify errorTag="AppIdReservedError" expect={{ regex: "used by scratch apps" }} />
+    </Step>
+    <Hidden reason="The reserved name global is refused the same way at init.">
+      <Step name="init-refuses-global">
+        <Run command="lando init --recipe node-api --name global --yes --format=json" expectExit={1} />
+        <Verify errorTag="AppIdReservedError" expect={{ regex: "reserved for the global Lando app" }} />
+      </Step>
+    </Hidden>
+    <Step name="landofile-refuses-a-scratch-id">
+      <UseFixture name="scratch-id-name" />
+      <Run command="lando start --format=json" expectExit={1} />
+      <Verify errorTag="AppIdReservedError" expect={{ regex: "used by scratch apps" }} />
+      <Verify command="lando app:config --format=json" expectExit={1} expect={{ stdout: { regex: "\"suggested\":\\s*\"old-facade\"" } }} />
+    </Step>
+  </Scenario>
 </Guide>
+
+## Avoid reserved names
+
+Two kinds of names belong to Lando, and an app that uses one fails with `AppIdReservedError`:
+
+- `global`, and `global-` followed by 16 hex digits, belong to the [global app](../global/install-and-bundled-services.mdx).
+- `scratch-<name>-<6 hex digits>` is how Lando names [scratch apps](../scratch/fork-existing-app.mdx). An app with the same name would share their containers and volumes.
+
+Lando checks the machine name, so `Scratch Old Facade` is refused too: it becomes `scratch-old-facade`, and `facade` happens to be six hex digits. The error suggests a name you can use, here `old-facade`. Other names that start with `scratch-`, such as `scratch-pad`, are fine.
 
 ## Read the initialization summary
 

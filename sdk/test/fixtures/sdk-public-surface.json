@@ -2405,6 +2405,7 @@
       "isIdleRunStatus",
       "isLandoGlobalNativeSlug",
       "isLandoScopedSharedNetworkName",
+      "isLandoScratchSlug",
       "isLifecycleCommandId",
       "isMappableEveryDurationMs",
       "isMergeDirectiveMemberAst",

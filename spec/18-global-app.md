@@ -36,7 +36,7 @@ Each canonical data root has one logical global app. Its id, name, and slug rema
 | Root | `<userDataRoot>/global/` |
 | Provider | Desired: host provider. Realized: exact-root applied-plan owner. Per-app `provider:` MUST NOT change global placement. |
 
-User-authored Landofiles resolving to `global` or `global-<16 hex>`, including normalized directory names, fail with `AppIdReservedError` and remediation to choose an explicit different name. Inside global services, `LANDO_APP_NAME` and `LANDO_PROJECT` are `global`; `LANDO_GLOBAL_*` is reserved for cross-app discovery.
+User-authored Landofiles resolving to `global`, `global-<16 hex>`, or a scratch id (§21.2), including normalized directory names, fail with `AppIdReservedError` and remediation to choose an explicit different name. Inside global services, `LANDO_APP_NAME` and `LANDO_PROJECT` are `global`; `LANDO_GLOBAL_*` is reserved for cross-app discovery.
 
 ### 20.3 The global Landofile
 
