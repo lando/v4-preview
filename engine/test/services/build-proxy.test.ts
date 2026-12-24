@@ -156,25 +156,27 @@ test("builds use the configured proxy although services do not take it, and its 
   expect(proxied.warnings).toEqual([]);
 });
 
-test.each(["localhost", "127.0.0.1", "[::1]"])(
-  "leaves out a proxy at %s, which a build cannot reach, and warns once",
-  async (host) => {
-    const { requests, warnings } = await build({
-      network: { proxy: { http: `http://user:${PASSWORD}@${host}:3128`, https: REMOTE } },
-    });
+test.each([
+  ["localhost", "http://"],
+  ["127.0.0.1", "http://"],
+  ["[::1]", "http://"],
+  ["127.0.0.1", ""],
+])("leaves out a proxy at %s, which a build cannot reach, and warns once", async (host, scheme) => {
+  const { requests, warnings } = await build({
+    network: { proxy: { http: `${scheme}user:${PASSWORD}@${host}:3128`, https: REMOTE } },
+  });
 
-    expect(requests.map(({ proxy }) => proxy)).toEqual([
-      expect.not.objectContaining({ http: expect.anything() }),
-      expect.objectContaining({ https: REMOTE }),
-    ]);
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toMatchObject({
-      code: "LANDO_BUILD_PROXY_UNREACHABLE",
-      context: { proxy: `${host}:3128` },
-    });
-    expect(JSON.stringify(warnings)).not.toContain(PASSWORD);
-  },
-);
+  expect(requests.map(({ proxy }) => proxy)).toEqual([
+    expect.not.objectContaining({ http: expect.anything() }),
+    expect.objectContaining({ https: REMOTE }),
+  ]);
+  expect(warnings).toHaveLength(1);
+  expect(warnings[0]).toMatchObject({
+    code: "LANDO_BUILD_PROXY_UNREACHABLE",
+    context: { proxy: `${host}:3128` },
+  });
+  expect(JSON.stringify(warnings)).not.toContain(PASSWORD);
+});
 
 test.each([
   [true, REMOTE],

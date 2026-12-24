@@ -3,7 +3,7 @@ import { connect } from "node:net";
 import { networkInterfaces } from "node:os";
 import { Effect } from "effect";
 
-/** This machine's first address a container can reach; loopback is a container's own. */
+/** This machine's first address beyond loopback, normally the default route's, which Podman containers share. */
 const reachableHostAddress = (): string => {
   const address = Object.values(networkInterfaces())
     .flatMap((entries) => entries ?? [])
@@ -45,7 +45,13 @@ export const acquireForwardProxy = Effect.acquireRelease(
     });
     const address = server.address();
     if (address === null || typeof address === "string") throw new Error("The forward proxy has no port.");
-    return { server, url: `http://${reachableHostAddress()}:${address.port}` };
+    return {
+      server,
+      /** For `network.proxy`: the address Lando and image builds use. */
+      url: `http://${reachableHostAddress()}:${address.port}`,
+      /** The same proxy as Lando addresses it for a service on rootless Podman. */
+      serviceUrl: `http://host.lando.internal:${address.port}`,
+    };
   }),
   ({ server }) =>
     Effect.promise(

@@ -136,7 +136,7 @@ describe.serial("bundled service listener matrix", () => {
               // Then: the actual subject-container sockets match the planned listener and only allowed secondaries.
               yield* observeMatrixListener(app, { contract, family, port });
               if (proxy !== undefined)
-                yield* observeInjectedTrust(app, { ca: testCaPem(1), proxy: proxy.url });
+                yield* observeInjectedTrust(app, { ca: testCaPem(1), proxy: proxy.serviceUrl });
             }).pipe(Effect.timeout("10 minutes")),
           ),
         );

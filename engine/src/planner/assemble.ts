@@ -177,12 +177,7 @@ function* assemblePlan(
     configured: globalConfig?.defaultRouterService,
     platform: policyOwner.platform,
   });
-  const { networkPlan, globalCas } = yield* planGlobalNetworkTrust({
-    network: globalConfig?.network,
-    env: authoredLandofile.context.env,
-    appRoot,
-    landofilePath,
-  });
+  const { networkPlan, globalCas } = yield* planGlobalNetworkTrust(known, authoredLandofile.context.env);
   const fileSyncPolicy = {
     platform: policyOwner.platform,
     bindMountPerformance:

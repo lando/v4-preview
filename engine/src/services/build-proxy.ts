@@ -8,6 +8,7 @@ import type { ConfigService } from "@lando/sdk/services";
 import { type Context, Effect } from "effect";
 import { hostConfigReadPolicy } from "./config.ts";
 import { containerNoProxy } from "./no-proxy.ts";
+import { parseProxyUrl } from "./service-proxy.ts";
 
 export interface BuildProxy {
   /** The proxy image builds use, or undefined when none is configured that a build can reach. */
@@ -35,8 +36,8 @@ export const resolveBuildProxy = Effect.fnUntraced(function* (
   for (const scheme of SCHEMES) {
     const url = proxy[scheme];
     if (url === undefined) continue;
-    const parsed = URL.canParse(url) ? new URL(url) : undefined;
-    if (parsed !== undefined && isLexicalLoopbackHost(parsed.hostname.replace(/^\[|\]$/gu, ""))) {
+    const parsed = parseProxyUrl(url);
+    if (parsed !== undefined && isLexicalLoopbackHost(parsed.hostname)) {
       unreachable.add(parsed.host);
     } else {
       reachable[scheme] = url;
@@ -52,8 +53,8 @@ export const resolveBuildProxy = Effect.fnUntraced(function* (
 
 export const buildProxyUnreachableWarning = (hosts: readonly string[]): LandoCommandWarning => ({
   code: "LANDO_BUILD_PROXY_UNREACHABLE",
-  message: `Image builds ran without the configured proxy at ${hosts.join(" and ")}, because that address reaches only this machine and not a build container.`,
+  message: `Image builds ran without the configured proxy at ${hosts.join(" and ")}, because a build container cannot be assumed to reach that address.`,
   remediation:
-    "Make the proxy listen on an address containers can reach, such as this machine's LAN address, and set `network.proxy.http` and `network.proxy.https` to it. If builds need no proxy, ignore this warning.",
+    "Make the proxy listen on this machine's LAN address or on all interfaces, not only on loopback, then set `network.proxy.http` and `network.proxy.https` to that LAN address. Builds use the address as it is, and Lando gives services one that reaches the same proxy. If builds need no proxy, ignore this warning.",
   context: { proxy: hosts.join(",") },
 });

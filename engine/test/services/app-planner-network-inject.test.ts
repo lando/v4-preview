@@ -12,6 +12,7 @@ import {
   GlobalConfig,
   LandofileShape,
   PortablePath,
+  type ProviderCapabilities,
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
@@ -38,6 +39,7 @@ import * as BuildOrchestratorLayer from "../../src/services/build-orchestrator.t
 import * as LandoEventService from "../../src/services/event-service.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import * as AppPlannerLayer from "../../src/services/planner.ts";
+import { ContainerSharedAddresses } from "../../src/services/service-proxy.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";
 
@@ -61,6 +63,9 @@ const planEffect = (input: {
   readonly config: GlobalConfig;
   readonly landofile: LandofileShape;
   readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly capabilities?: Partial<ProviderCapabilities>;
+  /** This machine's addresses that containers share. */
+  readonly sharedAddresses?: readonly string[];
 }) => {
   const dependencies = Layer.mergeAll(
     PluginRegistryLayer.layer,
@@ -77,10 +82,13 @@ const planEffect = (input: {
     ),
   );
   const planner = AppPlannerLayer.layer.pipe(Layer.provide(dependencies));
-  return planWithCapabilities(
-    literalTestLandofile(input.landofile, input.appRoot, undefined, input.env),
-    TestRuntimeProvider.capabilities,
-  ).pipe(Effect.provide(planner));
+  return planWithCapabilities(literalTestLandofile(input.landofile, input.appRoot, undefined, input.env), {
+    ...TestRuntimeProvider.capabilities,
+    ...input.capabilities,
+  }).pipe(
+    Effect.provide(planner),
+    Effect.provideService(ContainerSharedAddresses, Effect.succeed(input.sharedAddresses ?? [])),
+  );
 };
 
 const plan = (input: Parameters<typeof planEffect>[0]) => Effect.runPromise(planEffect(input));
@@ -240,6 +248,8 @@ const planApp = async (input: {
   readonly landofile: unknown;
   readonly env?: Readonly<Record<string, string>>;
   readonly files?: Readonly<Record<string, string>>;
+  readonly capabilities?: Partial<ProviderCapabilities>;
+  readonly sharedAddresses?: readonly string[];
 }): Promise<AppPlan> => {
   const root = await mkdtemp(join(tmpdir(), "lando-planner-network-app-"));
   try {
@@ -254,6 +264,8 @@ const planApp = async (input: {
       config: Schema.decodeUnknownSync(GlobalConfig)({ network: input.network }),
       landofile: Schema.decodeUnknownSync(LandofileShape)(input.landofile),
       ...(input.env === undefined ? {} : { env: input.env }),
+      ...(input.capabilities === undefined ? {} : { capabilities: input.capabilities }),
+      ...(input.sharedAddresses === undefined ? {} : { sharedAddresses: input.sharedAddresses }),
     });
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -336,6 +348,69 @@ test("keeps proxy variables the author sets in an env file", async () => {
   });
   expect(environment).not.toHaveProperty("HTTPS_PROXY");
   expect(environment).not.toHaveProperty("no_proxy");
+});
+
+const ROOTLESS_PODMAN = { projectUserMapping: "userns-keep-id" } as const;
+
+test.each([
+  ["http://127.0.0.1:3128", "http://host.lando.internal:3128"],
+  ["http://user:p%40ss@localhost:80", "http://user:p%40ss@host.lando.internal:80"],
+  ["https://[::1]:3128/", "https://host.lando.internal:3128/"],
+  ["127.0.0.1:3128", "host.lando.internal:3128"],
+  ["http://user:pw@198.51.100.7:3128", "http://user:pw@host.lando.internal:3128"],
+  // Containers reach the addresses they do not share directly.
+  ["http://198.51.100.8:3128", "http://198.51.100.8:3128"],
+  ["http://proxy.example.test:8080", "http://proxy.example.test:8080"],
+])("a service on rootless Podman gets the proxy %s as %s", async (configured, received) => {
+  const planned = await planApp({
+    network: { proxy: { http: configured, https: configured, injectIntoServices: true } },
+    capabilities: ROOTLESS_PODMAN,
+    sharedAddresses: ["198.51.100.7"],
+    landofile: { name: "local-proxy", runtime: 4, services: { web: { type: "node:22" } } },
+  });
+
+  const web = planned.services[ServiceName.make("web")];
+  expect(web?.environment).toMatchObject({
+    HTTP_PROXY: received,
+    http_proxy: received,
+    HTTPS_PROXY: received,
+    https_proxy: received,
+  });
+  expect(web?.hostAliases.map(({ hostname }) => String(hostname))).toContain("host.lando.internal");
+});
+
+test("a service keeps this machine's address where containers do not share it, and any address without a host alias", async () => {
+  const environment = async (https: string, capabilities: Partial<ProviderCapabilities>) => {
+    const planned = await planApp({
+      network: { proxy: { https, injectIntoServices: true } },
+      capabilities,
+      sharedAddresses: ["198.51.100.7"],
+      landofile: { name: "unshared-proxy", runtime: 4, services: { web: { type: "node:22" } } },
+    });
+    return planned.services[ServiceName.make("web")]?.environment.HTTPS_PROXY;
+  };
+  const own = "http://198.51.100.7:3128";
+  const loopback = "http://127.0.0.1:3128";
+
+  expect(await environment(own, { projectUserMapping: "unsupported" })).toBe(own);
+  expect(await environment(own, { ...ROOTLESS_PODMAN, hostReachability: "none" })).toBe(own);
+  expect(await environment(loopback, { hostReachability: "none" })).toBe(loopback);
+});
+
+test("a loopback proxy the author sets on a service stays as written", async () => {
+  const loopback = "http://127.0.0.1:3128";
+  const planned = await planApp({
+    network: { proxy: { http: loopback, https: loopback, injectIntoServices: true } },
+    landofile: {
+      name: "authored-local-proxy",
+      runtime: 4,
+      services: { web: { type: "node:22", environment: { HTTPS_PROXY: loopback } } },
+    },
+  });
+
+  const web = planned.services[ServiceName.make("web")]?.environment;
+  expect(web).toMatchObject({ HTTPS_PROXY: loopback, HTTP_PROXY: "http://host.lando.internal:3128" });
+  expect(web).not.toHaveProperty("https_proxy");
 });
 
 test("installs injected CAs before any image build step that could download", async () => {
