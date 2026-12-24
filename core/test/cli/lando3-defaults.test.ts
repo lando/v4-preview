@@ -348,6 +348,11 @@ test.each([
   expect(off.outputs[0]?.fragment).toHaveProperty(["tooling", task], false);
 });
 
+test("lando yarn needs no Yarn in the image, which Node.js 26 leaves out", async () => {
+  const { document } = await convert({ ".lando.yml": "name: app\nrecipe: mean\n" });
+  expect(document).toHaveProperty("tooling.yarn.cmd", "npx --yes yarn");
+});
+
 /** Every build step of an app, whichever options are on. */
 const buildSteps = (value: unknown): readonly unknown[] =>
   isPlainRecord(value)

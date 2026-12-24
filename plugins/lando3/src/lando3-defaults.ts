@@ -23,26 +23,28 @@ interface RecipeDefaults {
   readonly database: string;
   /** What a bare version name meant, where the recipe differs from the service type's own default. */
   readonly bare?: Readonly<Record<string, string>>;
-  /** Tasks the Lando 4 recipe does not have. Each runs the command it is named after. */
-  readonly tasks?: readonly string[];
+  /** The commands of tasks the Lando 4 recipe does not have. */
+  readonly tasks?: Readonly<Record<string, string>>;
 }
 
-// Lando 3.26.9.
+const PHP_TASK = { php: "php" };
+
+// Lando 3.26.9. npx runs the Yarn an image has, and fetches one for Node.js 26 and later, which have none.
 export const LANDO3_RECIPES: Readonly<Record<string, RecipeDefaults>> = {
   lamp: { php: "7.4", database: "mysql" },
   lemp: { php: "8.3", database: "mysql" },
-  laravel: { php: "8.3", database: "mysql", bare: { redis: "5" }, tasks: ["php"] },
-  symfony: { php: "8.2", database: "mysql", bare: { redis: "5" }, tasks: ["php"] },
-  wordpress: { php: "7.4", database: "mysql", tasks: ["php"] },
+  laravel: { php: "8.3", database: "mysql", bare: { redis: "5" }, tasks: PHP_TASK },
+  symfony: { php: "8.2", database: "mysql", bare: { redis: "5" }, tasks: PHP_TASK },
+  wordpress: { php: "7.4", database: "mysql", tasks: PHP_TASK },
   backdrop: { php: "8.2", database: "mariadb:10.6" },
   joomla: { php: "7.4", database: "mysql" },
   drupal: {
     php: "8.3",
     database: "mysql",
     bare: { mysql: "8.0", mariadb: "10.6", postgres: "16" },
-    tasks: ["php"],
+    tasks: PHP_TASK,
   },
-  mean: { node: "18", database: "mongodb:7.0", tasks: ["yarn"] },
+  mean: { node: "18", database: "mongodb:7.0", tasks: { yarn: "npx --yes yarn" } },
 };
 
 /** The php.ini settings an app can notice where Lando 4 has another default. */

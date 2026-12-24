@@ -644,7 +644,7 @@ config: {webroot: web, php: "8.3", via: nginx, xdebug: true, config: {php: conf/
 /** What Lando 3 ran and Lando 4 would not, for a recipe with MySQL or MariaDB, or for the MEAN one. */
 const lando3Defaults = (name: string, app: Mapping): Mapping => {
   const { appserver, database } = mapping(app.services);
-  const task = name === "mean" ? "yarn" : "php";
+  const [task, cmd] = name === "mean" ? ["yarn", "npx --yes yarn"] : ["php", "php"];
   return {
     services: {
       ...when(appserver !== undefined, {
@@ -664,7 +664,7 @@ const lando3Defaults = (name: string, app: Mapping): Mapping => {
     },
     // The other recipes have the task in Lando 4 too.
     ...when(["mean", "laravel", "symfony", "wordpress"].includes(name) || name.startsWith("drupal"), {
-      tooling: { [task]: { cmd: task, service: name === "mean" ? "api" : "appserver", wrapper: true } },
+      tooling: { [task]: { cmd, service: name === "mean" ? "api" : "appserver", wrapper: true } },
     }),
   };
 };

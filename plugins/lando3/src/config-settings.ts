@@ -234,9 +234,9 @@ const recipeDefaults = (
   const add = (path: readonly string[], value: string | number | boolean) => {
     defaults = mergeValue(defaults, nested(path, scalarAt(value, occurrence)));
   };
-  for (const command of LANDO3_RECIPES[recipeId]?.tasks ?? []) {
-    add(["tooling", command, "service"], "appserver");
-    add(["tooling", command, "cmd"], command);
+  for (const [task, command] of Object.entries(LANDO3_RECIPES[recipeId]?.tasks ?? {})) {
+    add(["tooling", task, "service"], "appserver");
+    add(["tooling", task, "cmd"], command);
   }
   if (recipeId !== "mean") return defaults;
   const { appserver } = mapping(app.services);

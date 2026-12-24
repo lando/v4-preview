@@ -349,7 +349,6 @@ A converted app starts on Lando 4's terms in a few places. Most need nothing fro
 | `lando mysql` logged in as `root` | It logs in as the app's user |
 | An app's `http://` address served pages | It redirects to `https://` |
 | `lando drush` in a `backdrop` app | Gone. Use `lando bee` |
-| `lando yarn` in a `mean` app on any Node.js version | Works up to Node.js 24. Later images don't include Yarn; add it under `globals` |
 | A web root with no index file listed its files | It returns an error |
 | `lando ssh` found commands from `vendor/bin` and `node_modules/.bin` by name | Type the path, such as `vendor/bin/phpunit`, unless the converted service has a `PATH` |
 | `php.ini` threw away mail from PHP | Lando 4 leaves mail to your app. Add a [mail catcher](../services/mailpit.mdx) to read it |
