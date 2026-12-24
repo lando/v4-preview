@@ -332,9 +332,11 @@ const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "app:config:lint",
     namespace: "app",
-    summary: "Check Landofile configuration, declared listeners, routes, and event names.",
+    summary:
+      "Check the app's Landofile without starting it; report every problem and every check that was skipped.",
     bootstrap: "plugins",
     topLevelAlias: false,
+    mcpAllowed: true,
   },
   {
     id: "app:config:migrate",
