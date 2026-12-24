@@ -216,6 +216,44 @@ describe("event steps that name a file", () => {
     expect(refusal(await start())).toHaveLength(1);
   });
 
+  test("app:trust reports each file its approval lets a step reach", async () => {
+    await link();
+    const missing = join(temp, "elsewhere/later.sql");
+    await symlink(missing, join(project, "dumps/dangling.sql"));
+    await symlink("loop.sql", join(project, "dumps/loop.sql"));
+    const direct = join(temp, "elsewhere/two.sql");
+    await writeFile(
+      landofile,
+      `${base}events:
+  post-start:
+${importStep("dumps/shop.sql")}${importStep("dumps/inside.sql")}${importStep(direct, "db:export")}    - command: db:import
+      for: [shop]
+      args:
+        file: "dumps/{{ item }}.sql"
+  pre-stop:
+${importStep("dumps/dangling.sql", "db:export")}${importStep("dumps/loop.sql")}`,
+    );
+    const at = (event: string, index: number) => ({ file: landofile, path: ["events", event, index] });
+    expect(await approvals().trust()).toEqual({
+      files: [landofile],
+      outsideFiles: [
+        {
+          step: at("post-start", 0),
+          path: "dumps/shop.sql",
+          leadsTo: { kind: "file", target: join(temp, "elsewhere/one.sql") },
+        },
+        { step: at("post-start", 2), path: direct, leadsTo: { kind: "file", target: direct } },
+        { step: at("post-start", 3), path: "dumps/{{ item }}.sql", leadsTo: { kind: "decided-at-run" } },
+        {
+          step: at("pre-stop", 0),
+          path: "dumps/dangling.sql",
+          leadsTo: { kind: "dangling", target: missing },
+        },
+        { step: at("pre-stop", 1), path: "dumps/loop.sql", leadsTo: { kind: "unreadable" } },
+      ],
+    });
+  });
+
   test.each([
     ["a file in the project", "dumps/inside.sql"],
     ["a missing file", "dumps/missing.sql"],

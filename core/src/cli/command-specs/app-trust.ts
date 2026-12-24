@@ -10,6 +10,7 @@ import {
 import { admitProjectExposures } from "@lando/engine/project-approval/exposure";
 import { projectGitApprovalLayer } from "@lando/engine/project-approval/git";
 import { admitProjectHostCode } from "@lando/engine/project-approval/host-code";
+import { ApprovedOutsideFile, describeOutsideFile } from "@lando/engine/project-approval/outside-files";
 import { admitProjectScripts } from "@lando/engine/project-approval/scripts";
 import { admitProjectTypeScript, revokeProjectHostApproval } from "@lando/engine/project-approval/typescript";
 import { layerDefault as landofileLayer, loadLandofileLayers } from "@lando/engine/services/landofile-live";
@@ -17,6 +18,7 @@ import { presentLandofileLayers } from "@lando/landofile/layers";
 import { discoverForOperation } from "@lando/landofile/operation-discovery";
 import { LandofileNotFoundError } from "@lando/sdk/errors";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
+import { formatValidationIssuePath } from "@lando/sdk/schema";
 import { LandofileService, PathsService } from "@lando/sdk/services";
 import { uiVerdict } from "@lando/sdk/ui";
 import { Effect, Schema } from "effect";
@@ -30,6 +32,9 @@ const AppTrustResult = Schema.Struct({
   appRoot: Schema.String,
   action: Schema.Literals(["approved", "revoked"]),
   files: Schema.Array(Schema.String),
+  outsideFiles: Schema.Array(ApprovedOutsideFile).annotate({
+    description: "Files outside the project that the approved event steps read or write.",
+  }),
 });
 
 const run = Effect.fn("AppTrustCommand.run")(function* (input: unknown) {
@@ -61,7 +66,7 @@ const run = Effect.fn("AppTrustCommand.run")(function* (input: unknown) {
   });
   if (booleanFlag(specFlagsOf(input), "revoke")) {
     yield* revokeProjectHostApproval(root, pin);
-    return { appRoot: root, action: "revoked" as const, files: [] };
+    return { appRoot: root, action: "revoked" as const, files: [], outsideFiles: [] };
   }
 
   return yield* withProjectApprovalTransaction(
@@ -90,7 +95,8 @@ const run = Effect.fn("AppTrustCommand.run")(function* (input: unknown) {
       return {
         appRoot: root,
         action: "approved" as const,
-        files: [...new Set([...files, ...scripts, ...gitFiles, ...hostCode, ...exposures])],
+        files: [...new Set([...files, ...scripts, ...gitFiles, ...hostCode.files, ...exposures])],
+        outsideFiles: hostCode.outsideFiles,
       };
     }),
   ).pipe(Effect.provideService(ProjectApprovalRootPin, pin));
@@ -100,7 +106,7 @@ export const appTrustSpec = {
   ...builtInMeta("app:trust"),
   resultSchema: AppTrustResult,
   run,
-  render: ({ appRoot, action, files }) => {
+  render: ({ appRoot, action, files, outsideFiles }) => {
     const root = escapeDiagnosticText(appRoot);
     if (action === "revoked") {
       return uiDocumentResult(
@@ -113,20 +119,31 @@ export const appTrustSpec = {
         `Revoked project host approvals for ${root}.`,
       );
     }
+    const outside = outsideFiles.map(({ step, path, leadsTo }) => ({
+      label: escapeDiagnosticText(formatValidationIssuePath(step.path)),
+      value: escapeDiagnosticText(describeOutsideFile(path, leadsTo)),
+    }));
     return uiDocumentResult(
       uiVerdict({
         title: files.length === 0 ? "No project host access to approve" : "Project host access approved",
         tone: files.length === 0 ? "info" : "ok",
         ...(files.length === 0 ? { variant: "compact" as const } : {}),
         subtitle: root,
-        rows: files.map((file) => ({ label: escapeDiagnosticText(file), tone: "ok" })),
+        rows: [
+          ...files.map((file) => ({ label: escapeDiagnosticText(file), tone: "ok" as const })),
+          ...outside.map((row) => ({ ...row, tone: "warn" as const })),
+        ],
         ...(files.length === 0
           ? {}
           : { footer: `${files.length} ${files.length === 1 ? "file" : "files"} approved` }),
       }),
       files.length === 0
         ? `No project host access to approve in ${root}.`
-        : [`Approved project host access for ${root}.`, ...files.map(escapeDiagnosticText)].join("\n"),
+        : [
+            `Approved project host access for ${root}.`,
+            ...files.map(escapeDiagnosticText),
+            ...outside.map(({ label, value }) => `${label}: ${value}`),
+          ].join("\n"),
     );
   },
 } satisfies LandoCommandSpec<typeof AppTrustResult.Type>;

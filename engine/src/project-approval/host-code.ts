@@ -7,6 +7,7 @@ import {
   eventOutsideFile,
   eventStepHostReach,
   isInactiveEventStep,
+  isTemplated,
   projectHostCode,
   toolingHostSites,
 } from "@lando/landofile/host-code";
@@ -19,12 +20,18 @@ import { StateStore, type StateStoreShape } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import { type HostCodeDocument, resolveHostCode } from "../planner/planned-host-code.ts";
 import { installedPluginCommands } from "../plugins/contribution-graph.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 import {
   type DecideProjectApproval,
   confirmProjectHostApproval,
   requireProjectApproval,
 } from "./authorize.ts";
-import { type CoveredFile, describeOutsideFile, findOutsideFiles } from "./outside-files.ts";
+import {
+  type ApprovedOutsideFile,
+  type CoveredFile,
+  describeOutsideFile,
+  findOutsideFiles,
+} from "./outside-files.ts";
 import { coveredContentDigest, makeHostApprovalStore } from "./store.ts";
 
 type HostCodeItems = HostApprovalRequiredError["items"];
@@ -36,6 +43,8 @@ export interface HostCodeGrant {
   readonly scope: string;
   readonly digest: string;
   readonly items: HostCodeItems;
+  /** What the approval covers beyond the listed Landofile, for whoever gives it to see. */
+  readonly outsideFile?: ApprovedOutsideFile;
 }
 
 const toolingContent = (name: string, task: unknown) => ({
@@ -88,6 +97,18 @@ export const eventGrant = (
   };
 };
 
+/** The file outside the project that a step names, or may name once its expression has a value. */
+const approvedOutsideFile = (
+  step: unknown,
+  location: HostCodeLocation,
+  file: CoveredFile | undefined,
+): ApprovedOutsideFile | undefined => {
+  const path = eventFilePath(step);
+  if (path === undefined) return undefined;
+  const leadsTo = file?.outside ?? (isTemplated(path) ? { kind: "decided-at-run" as const } : undefined);
+  return leadsTo && { step: location, path, leadsTo };
+};
+
 /**
  * Every tooling and event approval a composed document needs before its host code runs. An entry that
  * cannot be decoded, or whose target a template picks, needs one too. Script content and host exposure
@@ -129,15 +150,21 @@ export const projectHostCodeGrants = (input: {
           }
         : toolingGrant({ name, task, locate }, false),
     ),
-    ...events.map(({ event, index, entry, step }) =>
-      step !== undefined && (isInactiveEventStep(step) || eventStepHostReach(step, targets) === undefined)
-        ? undefined
-        : eventGrant(
-            { event, index, step: step ?? entry },
-            locate(["events", event, index]),
-            authoredOutsideFile(step ?? entry, input.outsideFiles),
-          ),
-    ),
+    ...events.map(({ event, index, entry, step }): HostCodeGrant | undefined => {
+      if (
+        step !== undefined &&
+        (isInactiveEventStep(step) || eventStepHostReach(step, targets) === undefined)
+      )
+        return undefined;
+      const declared = step ?? entry;
+      const location = locate(["events", event, index]);
+      const file = authoredOutsideFile(declared, input.outsideFiles);
+      const outsideFile = approvedOutsideFile(declared, location, file);
+      return {
+        ...eventGrant({ event, index, step: declared }, location, file),
+        ...(outsideFile === undefined ? {} : { outsideFile }),
+      };
+    }),
   ].filter((grant) => grant !== undefined);
 };
 
@@ -206,6 +233,9 @@ export const requireHostCodeGrants = Effect.fnUntraced(function* (
 
 const isRefusal = Schema.is(HostApprovalRequiredError);
 
+const RESOLVE_THEN_TRUST =
+  "Run `lando app:config:lint`, fix the errors it lists, then run `lando app:trust` again.";
+
 /** Whether an unresolved path is part of what `scope` covers. Every task inherits from `toolingDefaults`. */
 const coversPath = (scope: string, [section, name, index]: ValidationIssuePath): boolean =>
   section === "events"
@@ -215,8 +245,10 @@ const coversPath = (scope: string, [section, name, index]: ValidationIssuePath):
       : section === "toolingDefaults" && scope.startsWith("tooling:");
 
 /**
- * Approve everything a run of the project will ask for, and return the files it is in. Host code whose
- * content cannot be resolved is refused by name, and nothing is approved.
+ * Approve everything a run of the project will ask for. Returns the files that hold it, and the files
+ * outside the project it reaches. Host code whose content cannot be resolved is refused by name, and
+ * nothing is approved. When the problem is elsewhere in the project, the rest is approved and a warning
+ * says what the approval may lack.
  */
 export const admitProjectHostCode = Effect.fnUntraced(function* (landofile: LoadScopedLandofile) {
   const { appRoot } = landofile.context;
@@ -239,10 +271,21 @@ export const admitProjectHostCode = Effect.fnUntraced(function* (landofile: Load
         appRoot,
         items: [first, ...rest],
         message: `Lando can't tell what the listed host code runs, so it approved nothing. ${unresolved.reason}`,
-        remediation:
-          "Run `lando app:config:lint`, fix the errors it lists, then run `lando app:trust` again.",
+        remediation: RESOLVE_THEN_TRUST,
       });
   }
   yield* requireHostCodeGrants(yield* StateStore, appRoot, grants, { explicit: true });
-  return [...new Set(grants.flatMap(({ items }) => items.map(({ file }) => file)))];
+  if (unresolved !== undefined)
+    yield* publishCommandWarnings([
+      {
+        code: "LANDO_TRUST_INCOMPLETE",
+        message: `Lando couldn't resolve the whole project, so this approval doesn't include tasks that service types add. ${unresolved.reason}`,
+        remediation: RESOLVE_THEN_TRUST,
+        context: { appRoot, reason: unresolved.reason },
+      },
+    ]);
+  return {
+    files: [...new Set(grants.flatMap(({ items }) => items.map(({ file }) => file)))],
+    outsideFiles: grants.flatMap(({ outsideFile }) => outsideFile ?? []),
+  };
 });

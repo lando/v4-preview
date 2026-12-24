@@ -317,4 +317,69 @@ events:
         expect(yield* marker(context)).toBe(ran("trust-two"));
       }),
   },
+  {
+    id: "trust-shows-outside-files",
+    reason: "app:trust must show a file it approves that the Landofile's own text does not reveal.",
+    tags: ["events", "approval"],
+    layer: "scenario",
+    timeout: 60000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const cwd = join(context.testDir, "project");
+        const outside = join(context.testDir, "private.sql");
+        const step = (file: string) => `    - command: db:import
+      for: [shop]
+      args:
+        file: ${file}
+      flags:
+        yes: true
+`;
+        const events = `events:\n  post-start:\n${step("dumps/shop.sql")}${step('"dumps/{{ item }}.sql"')}`;
+        const app = (type: string) => `name: trust-shows\nservices:\n  web:\n    type: ${type}\n${events}`;
+        yield* write(context, "private.sql", cutShortDump);
+        yield* write(context, "project/dumps/inside.sql", cutShortDump);
+        yield* write(context, "project/.lando.yml", app("compose\n    image: alpine"));
+        yield* Effect.promise(() => symlink(outside, join(cwd, "dumps/shop.sql")));
+
+        const trust = Effect.map(context.runCli("lando app:trust --format=json", { cwd }), ({ stdout }) =>
+          JSON.parse(stdout),
+        );
+        const text = context.runCli("lando app:trust", { cwd });
+        const at = (index: number) => ({
+          file: join(cwd, ".lando.yml"),
+          path: ["events", "post-start", index],
+        });
+        const outsideFiles = [
+          { step: at(0), path: "dumps/shop.sql", leadsTo: { kind: "file", target: outside } },
+          { step: at(1), path: "dumps/{{ item }}.sql", leadsTo: { kind: "decided-at-run" } },
+        ];
+        expect(yield* trust).toMatchObject({
+          result: { files: [join(cwd, ".lando.yml")], outsideFiles },
+          warnings: [],
+        });
+        const { stdout } = yield* text;
+        expect(stdout).toContain(
+          `events.post-start[0]: dumps/shop.sql leads to ${outside}, outside the project\n`,
+        );
+        expect(stdout).toContain(
+          "events.post-start[1]: dumps/{{ item }}.sql may lead outside the project, which is decided when the step runs",
+        );
+
+        yield* write(context, "project/.lando.yml", app("nobody-has-this"));
+        expect(yield* trust).toMatchObject({
+          result: { action: "approved", outsideFiles },
+          warnings: [
+            {
+              code: "LANDO_TRUST_INCOMPLETE",
+              message: expect.stringMatching(/tasks that service types add.*nobody-has-this/u),
+              remediation: expect.stringMatching(/lando app:config:lint.*lando app:trust/u),
+            },
+          ],
+        });
+        const incomplete = yield* text;
+        expect(incomplete.stdout + incomplete.stderr).toContain(
+          "doesn't include tasks that service types add",
+        );
+      }),
+  },
 ];
