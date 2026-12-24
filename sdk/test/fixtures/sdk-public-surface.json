@@ -2124,6 +2124,7 @@
       "RouterServiceContribution",
       "RunProps",
       "SECRET_FILE_MAX_BYTES",
+      "SECRET_FILE_MAX_OWNER",
       "SECRET_FILE_NAME_PATTERN",
       "SNAPSHOT_INFO_VERSION",
       "SSH_AGENT_SOCKET_NAME",
