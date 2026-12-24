@@ -74,6 +74,7 @@ export const uncoveredSpans = (
   floor: readonly TextRange[],
   added: readonly SecretSpan[],
 ): readonly SecretSpan[] => {
+  if (added.length === 0) return added;
   const ordered = [...added].sort((left, right) => left.start - right.start);
   let index = 0;
   return ordered.filter((span) => {

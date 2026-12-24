@@ -88,6 +88,7 @@ const outsideOf = (ranges: readonly TextRange[], matches: Iterable<RegExpExecArr
 /** Everything the other readings of `text` mask. */
 const addedSpans = (text: string, scan: SecretScan, depth: number): readonly SecretSpan[] => {
   const escaped = text.includes("\\");
+  if (!escaped && !scan.triggered) return [];
   const literals =
     depth > 0 && escaped && (scan.triggered || ESCAPED_TRIGGER.test(text))
       ? jsonLiterals(text, maySpellTrigger)

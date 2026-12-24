@@ -95,7 +95,7 @@ export const jsonLiterals = (text: string, accepts: (source: string) => boolean)
   let opener = -1;
   let cursor = 0;
   for (let slash = text.indexOf("\\"); slash !== -1; slash = text.indexOf("\\", cursor)) {
-    const quote = text.slice(cursor, slash).lastIndexOf('"');
+    const quote = slash === cursor ? -1 : text.slice(cursor, slash).lastIndexOf('"');
     if (quote !== -1) opener = cursor + quote;
     if (opener === -1) {
       cursor = slash + 2;
