@@ -291,8 +291,8 @@ Known secrets and credential patterns are redacted before Lando picks and cuts l
     <Step name="read-json-line">
       <UseFixture name="json-log-line" />
       <Run command="lando start --format=json" />
-      <Verify command="lando logs" expect={{ stdout: { contains: '{"message":"retrying\\nDB_PASSWORD=[redacted]","user":"bob"}' } }} />
-      <Verify command="lando logs --format=json" expect={{ stdout: { not: { contains: "hunter2" } } }} />
+      <Verify command="lando logs" expect={{ stdout: { regex: '\\{"message":"retrying\\\\nDB_PASSWORD=\\[redacted\\]","user":"bob"\\}' } }} />
+      <Verify command="lando logs --format=json" expect={{ stdout: { not: { regex: "hunter2" } } }} />
     </Step>
     <Step name="cleanup-json-line">
       <Cleanup />

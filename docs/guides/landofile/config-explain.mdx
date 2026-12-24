@@ -157,6 +157,18 @@ No defaults, no statuses, just the `{{ recipe.* }}` sites that exist in the file
     </Step>
   </Scenario>
 
+  <Scenario id="masked-site" render={false} reason="A password in the value a taken-over site holds now is masked in text and JSON">
+    <Step name="take-over-with-a-password">
+      <Run command="lando init . --recipe drupal-contrib --name=explain-masked --yes" />
+      <Run command="lando app:config:set services.appserver.environment.SIMPLETEST_DB mysql://drupal:hunter2@database:3306/drupal" />
+      <Verify command={`lando app:config:explain --format=json --jq '.result.options[] | select(.name == "database") | .takenOver[] | [.path, .currentValue]'`} expect={{ stdout: "[\"services.appserver.environment.SIMPLETEST_DB\",\"mysql://[redacted]@database:3306/drupal\"]\n" }} />
+      <Verify command="lando app:config:explain" expect={{ stdout: { not: { regex: "hunter2" } } }} />
+    </Step>
+    <Step name="masked-cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
   <Scenario id="converted-from-lando-3" render={false} reason="A converted Lando 3 app has no variants, and nothing is reported as taken over until it is edited">
     <Step name="explain-converted">
       <UseFixture name="lando-3" />
