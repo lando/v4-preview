@@ -360,3 +360,30 @@ test.each([
   // Then
   expect(suggestion).toStartWith("Set environment.TOKEN on the parent service named by from to the");
 });
+
+test.each([
+  {
+    path: ["tooling", "task", "cmd"],
+    suggestion:
+      "Set tooling.task.env.TOKEN to {{ services.db.url }} and write $TOKEN in the command. The shell reads it when the task runs.",
+  },
+  {
+    path: ["events", "post-start", 0],
+    suggestion:
+      "Use the object form: set events.post-start[0].cmd to this command with $TOKEN in place of the expression, and events.post-start[0].env.TOKEN to {{ services.db.url }}. The shell reads it when the step runs.",
+  },
+])("advice for an expression that reads a secret quotes it at $path", ({ path, suggestion }) => {
+  const input = { path, references: ["TOKEN"], value: "", expression: "{{ services.db.url }}" };
+  expect(unsupportedSecretReference(input).suggestion).toBe(suggestion);
+});
+
+test("advice for an expression at a field with no alternative names no literal reference syntax", () => {
+  const { suggestion } = unsupportedSecretReference({
+    path: ["services", "app", "image"],
+    references: ["TOKEN"],
+    value: "",
+    expression: "{{ services.db.url }}",
+  });
+  expect(suggestion).toStartWith("Use a secret, or an expression that reads one, only in ");
+  expect(suggestion).not.toContain("${secret:");
+});

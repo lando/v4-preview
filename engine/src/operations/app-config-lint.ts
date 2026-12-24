@@ -54,6 +54,7 @@ import { lintCapabilityIssues } from "../planner/lint-capabilities.ts";
 import { planningLintFindings } from "../planner/lint-planning.ts";
 import { expressionPlannerIssue } from "../planner/resolved-validation.ts";
 import { routerTlsTerminationIssues } from "../planner/router-tls-lint.ts";
+import { secretCommandIssues } from "../planner/secret-command-issues.ts";
 import { serviceSettingsWarnings } from "../planner/service-settings-lint.ts";
 import { contributionId, unsupportedServiceType } from "../planner/service-types.ts";
 import { serviceUrlLintFacts, serviceUrlLintIssues } from "../planner/service-url-lint.ts";
@@ -423,6 +424,7 @@ const lintConfig = Effect.fnUntraced(function* (
     ...toolingDeclarationIssues(resolution),
     ...toolingDynamicIssues(resolution, invocationSites),
     ...hostShellIssues(resolution, invocationSites),
+    ...secretCommandIssues(resolution, invocationSites),
     ...serviceUrlLintIssues({
       sites: invocationSites,
       services: serviceUrlLintFacts(resolution),

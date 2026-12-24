@@ -1381,6 +1381,7 @@
       "resolvedToolingShellDialect",
       "routeReadRefusal",
       "scalarKindsAt",
+      "secretCommandBinding",
       "servicePortExpression",
       "servicePortRefusal",
       "serviceUrlReadPath",

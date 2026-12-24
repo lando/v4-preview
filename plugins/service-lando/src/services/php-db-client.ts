@@ -73,16 +73,18 @@ export const resolvePhpDbClient = (value: unknown): PhpDbClientSelection => {
 const compareVersions = (left: string, right: string): number =>
   left.localeCompare(right, undefined, { numeric: true });
 
-type UnsupportedMariaDb = {
-  readonly kind: "unsupported-mariadb";
-  readonly serviceName: string;
-  readonly version: string;
-};
+type DatabaseVersion = { readonly serviceName: string; readonly version: string };
 
-type ClientDetection =
-  | UnsupportedMariaDb
-  | { readonly kind: "known"; readonly install: ClientInstall }
+type UnresolvedDatabase =
+  | ({ readonly kind: "unsupported-mariadb" } & DatabaseVersion)
   | { readonly kind: "unknown-mysql"; readonly serviceName: string };
+
+/** Databases in the app for which no single client is the right automatic choice. */
+type UndecidedClient =
+  | UnresolvedDatabase
+  | { readonly kind: "mixed-mysql"; readonly databases: ReadonlyArray<DatabaseVersion> };
+
+type ClientDetection = UnresolvedDatabase | { readonly kind: "known"; readonly install: ClientInstall };
 
 const resolvedVersionFor = (family: PhpDbClientFamily, view: AppFeatureServiceView): string | undefined => {
   const recorded = view.resolutionMetadata?.[DATABASE_CLIENT_VERSION_KEY];
@@ -117,32 +119,19 @@ const familyFromService = (view: AppFeatureServiceView): ClientDetection | undef
 
 export const detectPhpDbClients = (
   views: ReadonlyArray<AppFeatureServiceView>,
-): ReadonlyArray<ClientInstall> | UnsupportedMariaDb => {
+): ReadonlyArray<ClientInstall> | UndecidedClient => {
   const highest = new Map<PhpDbClientFamily, string>();
+  const mysql: DatabaseVersion[] = [];
   for (const view of views) {
     const detection = familyFromService(view);
-    if (detection?.kind === "unsupported-mariadb") return detection;
-    if (detection?.kind === "unknown-mysql") {
-      throw new ServiceConfigIssue(
-        ["dbClient"],
-        `Service ${detection.serviceName} has unknown MySQL client compatibility.`,
-        "Set an explicit dbClient supported by that custom image, or set dbClient: false.",
-      );
-    }
-    const detected = detection?.install;
-    if (detected === undefined) continue;
-    const current = highest.get(detected.family);
-    if (detected.family === "mysql" && current !== undefined && current !== detected.version) {
-      throw new ServiceConfigIssue(
-        ["dbClient"],
-        `Cannot select dbClient: auto for mixed MySQL series ${current} and ${detected.version}.`,
-        "Set an explicit dbClient or set dbClient: false.",
-      );
-    }
-    if (current === undefined || compareVersions(detected.version, current) > 0) {
-      highest.set(detected.family, detected.version);
-    }
+    if (detection === undefined) continue;
+    if (detection.kind !== "known") return detection;
+    const { family, version } = detection.install;
+    if (family === "mysql") mysql.push({ serviceName: view.serviceName, version });
+    const current = highest.get(family);
+    if (current === undefined || compareVersions(version, current) > 0) highest.set(family, version);
   }
+  if (new Set(mysql.map(({ version }) => version)).size > 1) return { kind: "mixed-mysql", databases: mysql };
   return PHP_DB_CLIENT_FAMILIES.flatMap((family) => {
     const version = highest.get(family);
     return version === undefined ? [] : [{ family, version }];
@@ -165,6 +154,52 @@ const installsFor = (selection: PhpDbClientSelection, detected: ReadonlyArray<Cl
   }
 };
 
+const list = (type: "conjunction" | "disjunction", values: ReadonlyArray<string>) =>
+  new Intl.ListFormat("en", { type }).format(values);
+
+const clientChoices = (family: PhpDbClientFamily, versions: ReadonlyArray<string>) =>
+  list(
+    "disjunction",
+    versions.map((version) => `${family}:${version}`),
+  );
+
+/** What stopped automatic selection, and how to set `dbClient` instead. */
+const describeUndecidedClient = (
+  undecided: UndecidedClient,
+): { readonly failure: string; readonly fix: (target: string) => string } => {
+  switch (undecided.kind) {
+    case "unsupported-mariadb":
+      return {
+        failure: `for database service "${undecided.serviceName}" running MariaDB ${undecided.version}`,
+        fix: () =>
+          `Set dbClient: false on the PHP service or check compatibility before choosing one of ${versionsFor(
+            "mariadb",
+          )
+            .map((version) => `mariadb:${version}`)
+            .join(", ")}.`,
+      };
+    case "unknown-mysql":
+      return {
+        failure: `because ${undecided.serviceName} runs a custom image and Lando can't tell its MySQL version`,
+        fix: (target) =>
+          `Set ${target} to the version ${undecided.serviceName} runs (${clientChoices("mysql", versionsFor("mysql"))}), or false to install no client.`,
+      };
+    case "mixed-mysql": {
+      const running = undecided.databases.map(
+        ({ serviceName, version }) => `${serviceName} runs MySQL ${version}`,
+      );
+      const versions = uniqueVersions(undecided.databases.map(({ version }) => version));
+      return {
+        failure: `because ${list("conjunction", running)}`,
+        fix: (target) =>
+          `Set ${target} to ${clientChoices("mysql", versions)}, or false to install no client.`,
+      };
+    }
+    default:
+      return undecided satisfies never;
+  }
+};
+
 const applyPhpDbClient = Effect.fn("PhpDbClient.apply")(function* (ctx: AppFeatureContext) {
   const selections = new Map<string, PhpDbClientSelection>();
   for (const service of ctx.selected) {
@@ -178,16 +213,23 @@ const applyPhpDbClient = Effect.fn("PhpDbClient.apply")(function* (ctx: AppFeatu
     .map(([name]) => name);
   const detected = automatic.length > 0 ? detectPhpDbClients(ctx.selected) : [];
   if ("kind" in detected) {
-    const clients = versionsFor("mariadb")
-      .map((version) => `mariadb:${version}`)
-      .join(", ");
-    const message = `Automatic client selection on ${automatic.join(", ")} failed for database service "${detected.serviceName}" running MariaDB ${detected.version}.`;
+    const { failure, fix } = describeUndecidedClient(detected);
+    const message = `Automatic client selection on ${automatic.join(", ")} failed ${failure}.`;
+    const issues = automatic.map((name) => ({
+      path: ["services", name, "dbClient"],
+      message,
+      suggestion: fix(`services.${name}.dbClient`),
+    }));
     return yield* new ServiceFeatureError({
       feature: ctx.featureId,
       ...(automatic.length === 1 ? { service: automatic[0] } : {}),
       message,
-      remediation: `Set dbClient: false on the PHP service or check compatibility before choosing one of ${clients}.`,
-      issues: automatic.map((name) => ({ path: ["services", name, "dbClient"], message })),
+      remediation: fix(
+        automatic.length === 1
+          ? `services.${automatic[0]}.dbClient`
+          : `dbClient on ${list("conjunction", automatic)}`,
+      ),
+      issues,
     });
   }
   ctx.forEachMutable((mutator) => {

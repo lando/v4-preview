@@ -1,4 +1,5 @@
 import { expect } from "bun:test";
+import { join } from "node:path";
 import { Effect, Schema } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 
@@ -64,6 +65,62 @@ export const cases: readonly GuideCase[] = [
         expect(call.isError, JSON.stringify(call.structuredContent)).toBe(false);
         expect(call.structuredContent).toMatchObject({ command: toolName, ok: true });
         expect(call.structuredContent.result).toEqual(expected);
+        yield* child.closeInput;
+        expect(yield* child.result).toMatchObject({ exitCode: 0, stderr: "" });
+      }),
+  },
+  {
+    id: "lint-another-app",
+    reason: "app:config:lint over MCP returns the CLI's violations and skipped checks for the selected app",
+    tags: ["mcp", "lint"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const landofiles = {
+          ".": "name: here\nservices:\n  web:\n    type: node:22\n",
+          broken:
+            "name: broken\nservices:\n  app:\n    type: php:8.3\n    environment:\n      FILE: \"{{ load('./missing.txt') }}\"\n    colour: blue\n",
+        };
+        yield* Effect.promise(() =>
+          Promise.all(
+            Object.entries(landofiles).map(([name, text]) =>
+              Bun.write(join(context.testDir, name, ".lando.yml"), text),
+            ),
+          ),
+        );
+        const cli = yield* context.runCli("lando app:config:lint --format=json", {
+          cwd: join(context.testDir, "broken"),
+        });
+        expect(cli.exitCode, cli.stderr).toBe(1);
+        const expected = decodeFrame(cli.stdout);
+        expect(expected.result).toMatchObject({
+          valid: false,
+          violations: expect.arrayContaining([expect.objectContaining({ severity: "error" })]),
+          skipped: expect.arrayContaining([expect.objectContaining({ stage: "planning" })]),
+        });
+
+        const child = yield* context.startCli("lando mcp", { stdin: "pipe" });
+        const request = Effect.fnUntraced(function* (id: number, method: string, params: Schema.JsonObject) {
+          yield* child.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+          const line = yield* child.stdoutLine((text) => decodeFrame(text).id === id, { timeoutMs: 60_000 });
+          return decodeFrame(line).result;
+        });
+        yield* request(1, "initialize", {
+          protocolVersion: "2025-06-18",
+          capabilities: {},
+          clientInfo: { name: "guide", version: "1" },
+        });
+        yield* child.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
+        const lint = (id: number, args: Schema.JsonObject) =>
+          request(id, "tools/call", { name: "app:config:lint", arguments: args }).pipe(
+            Effect.map(decodeCall),
+          );
+        const broken = yield* lint(2, { appPath: "broken" });
+        expect(broken.isError).toBe(false);
+        expect(broken.structuredContent).toMatchObject({ command: "app:config:lint", ok: true });
+        expect(broken.structuredContent.result).toEqual(expected.result);
+        const here = yield* lint(3, {});
+        expect(here.structuredContent.result).toMatchObject({ app: "here", valid: true, violations: [] });
         yield* child.closeInput;
         expect(yield* child.result).toMatchObject({ exitCode: 0, stderr: "" });
       }),

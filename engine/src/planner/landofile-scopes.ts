@@ -60,7 +60,7 @@ export const configExpressionIssuePath = (error: ConfigExpressionError): Validat
 
 const decodeDocument = (document: unknown, filePath: string, pendingSites: readonly ParsedPendingSite[]) =>
   Schema.decodeUnknownEffect(Schema.toType(LandofileShape))(document, { onExcessProperty: "error" }).pipe(
-    mapFailures((cause) => compiledValueError(cause, { filePath, pendingSites })),
+    mapFailures((cause) => compiledValueError(cause, { filePath, value: document, pendingSites })),
   );
 
 export const materializeLandofileScopes = Effect.fn("Landofile.identityScope")(function* (

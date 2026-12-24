@@ -1670,6 +1670,10 @@
       "digest": "6239ba5e7b4ca46eaabc94ac84498c4d66ca9a223cbfd244453ace7fa08162ec"
     },
     {
+      "fixture": "docs/guides/php-customization/fixtures/db-client-mixed-mysql",
+      "digest": "15f591b30d3b4bada0ddc3c3ee96020a32e26c301a872911026ea3b8975972c7"
+    },
+    {
       "fixture": "docs/guides/php-customization/fixtures/extra-extension-pie",
       "digest": "5529f40e996f6f065ffa2d5f9fe444fe98c619c699612ff0c4fb26bdd1d84ae7"
     },
@@ -2031,6 +2035,10 @@
     {
       "fixture": "docs/guides/secret-stores/fixtures/secret-stores-committed-env",
       "digest": "32aab66b1ed4889c23c6fc6daaca1304d236f706d590ff019903845d848d89ea"
+    },
+    {
+      "fixture": "docs/guides/secret-stores/fixtures/secret-stores-database-command",
+      "digest": "30a2dfda041b8c7c698435072f2bdf05215660dcdffa97c3cdf98e350f5ac79c"
     },
     {
       "fixture": "docs/guides/secret-stores/fixtures/secret-stores-demo",

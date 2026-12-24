@@ -1,0 +1,16 @@
+name: secret-database-command
+primary: db
+services:
+  db:
+    type: "postgres:17"
+    creds:
+      password: '${secret:DB_PASSWORD}'
+tooling:
+  db-now:
+    service: db
+    cmd: 'PGPASSWORD={{ services.db.creds.password }} psql -h db -U lando -d secret-database-command -c "SELECT now()"'
+  db-ping:
+    service: db
+    cmd: 'pg_isready -d "$DATABASE_URL"'
+    env:
+      DATABASE_URL: "postgresql://lando:{{ url.encodeComponent(services.db.creds.password) }}@db:5432/secret-database-command"

@@ -110,7 +110,12 @@ export const resolveSeed = Effect.fnUntraced(function* (
     materialized.document,
   ).pipe(
     mapFailures((cause) =>
-      compiledValueError(cause, { filePath: input.landofilePath, pendingSites: sites, pathPrefix }),
+      compiledValueError(cause, {
+        filePath: input.landofilePath,
+        value: materialized.document,
+        pendingSites: sites,
+        pathPrefix,
+      }),
     ),
   );
   const { pluginRegistry, fileSystem, appRoot, appName, appDefaults, registeredServiceTypeIds } = input;
