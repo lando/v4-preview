@@ -614,6 +614,22 @@ test.each(["laravel", "symfony", "drupal11"])(
   },
 );
 
+test.each([
+  ["false", undefined],
+  ["true", [{ target: 3306, published: 3307, protocol: "tcp" }]],
+  ["3308", [{ target: 3306, published: 3308, protocol: "tcp" }]],
+])("portforward: %s over a converted file that picked a host port", async (value, ports) => {
+  const first = await convert({
+    ".lando.yml": 'name: app\nservices: {db: {type: "mysql:8.0", portforward: 3307}}\n',
+  });
+  const { services, notes } = await convert(
+    { ".lando.local.yml": `services: {db: {portforward: ${value}}}\n` },
+    first.outputs,
+  );
+  expect(mapping(services.db).ports).toEqual(ports);
+  expect(notes.some((note) => note.includes("keeps that host port"))).toBe(value === "true");
+});
+
 test("a database without a recipe is published only when asked", async () => {
   expect(await service('services: {database: {type: "mysql:8.0"}}', "database")).not.toHaveProperty("ports");
 });

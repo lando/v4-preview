@@ -544,6 +544,8 @@ const withoutSecondForward = (
   const isForward = (port: unknown) => targetsPort([port], forwarded);
   if (
     !asList(inherited.ports).some((port) => isForward(port) && namesHostPort(port)) ||
+    // Without a port of its own, this file takes the publication away.
+    !asList(ports).some(isForward) ||
     asList(ports).some((port) => isForward(port) && namesHostPort(port))
   )
     return undefined;
