@@ -14,6 +14,7 @@ import type {
   ProviderSetupUnsupportedHostError,
   ProviderUnavailableError,
   SecretStoreError,
+  SecretsUnavailableError,
   ServiceCopyError,
   ServiceExecError,
   ServiceNotFoundError,
@@ -108,6 +109,7 @@ export type ProviderError =
   | PlanReplanRequiredError
   | EnvironmentValueResolutionError
   | SecretStoreError
+  | SecretsUnavailableError
   | ArtifactBuildError
   | ProviderCapabilityError
   | ProviderConfigError

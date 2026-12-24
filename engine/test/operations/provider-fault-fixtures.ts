@@ -30,6 +30,10 @@ export const providerFaults = {
     storeId: "test-store",
     reason: "locked",
   }),
+  SecretsUnavailableError: new Errors.SecretsUnavailableError({
+    ...fields,
+    failures: [{ ...fields, _tag: "SecretNotFoundError", secret: "database-password", services: ["web"] }],
+  }),
   SecretReferenceInvalidError: new Errors.SecretReferenceInvalidError({ ...fields, reference: "secret:" }),
   ArtifactBuildError: new Errors.ArtifactBuildError(fields),
   ProviderCapabilityError: new Errors.ProviderCapabilityError({

@@ -15,6 +15,7 @@ import {
   SecretNotFoundError,
   SecretReferenceInvalidError,
   SecretStoreUnavailableError,
+  SecretsUnavailableError,
   ServiceCopyError,
   ServiceExecError,
   ServiceNotFoundError,
@@ -91,6 +92,22 @@ const cases = {
       storeId: canary,
       reason: "locked",
       message: errorFields.message,
+      remediation: errorFields.remediation,
+    }),
+  ),
+  SecretsUnavailableError: errorCase(
+    SecretsUnavailableError,
+    new SecretsUnavailableError({
+      message: errorFields.message,
+      failures: [
+        {
+          _tag: "SecretNotFoundError",
+          secret: canary,
+          message: errorFields.message,
+          remediation: errorFields.remediation,
+          services: [canary],
+        },
+      ],
       remediation: errorFields.remediation,
     }),
   ),

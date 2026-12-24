@@ -1,4 +1,5 @@
 import { serviceImagePlatform } from "@lando/container-runtime/image-ensure";
+import type { StateStoreError } from "@lando/sdk/errors";
 import type { ServicePlan } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
 import type {
@@ -12,6 +13,7 @@ import type {
 import { Context, DateTime, Effect } from "effect";
 import {
   acquireReferencedArtifact,
+  decideArtifactPull,
   openPullChecks,
   pullCheckKey,
   readArtifactRefreshAfterMs,
@@ -113,6 +115,12 @@ const warnRefreshFallback = Effect.fnUntraced(function* (
   );
 });
 
+const declaredArtifact = (
+  service: ServicePlan,
+  { ref, digest }: SourceRef,
+): ProviderArtifactRef | undefined =>
+  digest === undefined ? undefined : { providerId: service.provider, ref, digest };
+
 /** Acquires a service's source image ref according to its pull policy before any build runs. */
 export const resolveSourceArtifact = Effect.fnUntraced(function* (
   provider: RuntimeProviderShape,
@@ -127,6 +135,52 @@ export const resolveSourceArtifact = Effect.fnUntraced(function* (
   return acquired ?? (yield* acquireSourceArtifact(provider, service, options));
 });
 
+/**
+ * The source image an acquisition without `refresh` would give, read from the runtime only. `undefined`
+ * when a registry could still answer with another image.
+ */
+export const localSourceArtifact = Effect.fnUntraced(function* (
+  provider: RuntimeProviderShape,
+  service: ServicePlan,
+  stateStore: Context.Service.Shape<typeof StateStore>,
+): Effect.fn.Return<
+  { readonly source: ProviderArtifactRef | undefined } | undefined,
+  ProviderError | StateStoreError
+> {
+  const artifact = service.artifact;
+  if (artifact?.kind !== "ref") return { source: undefined };
+  if (!provider.capabilities.artifactPull) return { source: declaredArtifact(service, artifact) };
+  if (service.pullPolicy === "always") return undefined;
+  const refreshAfterMs =
+    service.pullPolicy === undefined ? readArtifactRefreshAfterMs(service.extensions) : undefined;
+  if (refreshAfterMs !== undefined) {
+    const checks = yield* (yield* openPullChecks(stateStore)).get;
+    const action = decideArtifactPull({
+      forced: false,
+      refreshAfterMs,
+      localPresent: true,
+      checkedAt: checks?.[sourcePullCheckKey(provider, artifact.ref)]?.checkedAt,
+      now: DateTime.toEpochMillis(yield* DateTime.now),
+    });
+    if (action !== "reuse-local") return undefined;
+  }
+  const platform = serviceImagePlatform(service);
+  return {
+    source: yield* provider.pullArtifact({
+      ref: artifact.ref,
+      policy: "never",
+      ...(platform === undefined ? {} : { platform }),
+    }),
+  };
+});
+
+const sourcePullCheckKey = (provider: RuntimeProviderShape, ref: string) =>
+  pullCheckKey({
+    runtimeId: provider.runtimeIdentity ?? `${provider.id}:${provider.platform}`,
+    platform: provider.platform,
+    ref,
+  });
+
 const acquireSourceArtifact = (
   provider: RuntimeProviderShape,
   service: ServicePlan,
@@ -135,11 +189,7 @@ const acquireSourceArtifact = (
   const artifact = service.artifact;
   if (artifact?.kind !== "ref") return Effect.succeed(undefined);
   if (!provider.capabilities.artifactPull) {
-    return Effect.succeed(
-      artifact.digest === undefined
-        ? undefined
-        : { providerId: service.provider, ref: artifact.ref, digest: artifact.digest },
-    );
+    return Effect.succeed(declaredArtifact(service, artifact));
   }
   const platform = serviceImagePlatform(service);
   const pull = (policy: ArtifactPullPolicy) =>
@@ -159,7 +209,7 @@ const acquireSourceArtifact = (
   const refreshAfterMs = readArtifactRefreshAfterMs(service.extensions);
   return Effect.gen(function* () {
     const runtimeId = provider.runtimeIdentity ?? `${provider.id}:${provider.platform}`;
-    const key = pullCheckKey({ runtimeId, platform: provider.platform, ref: artifact.ref });
+    const key = sourcePullCheckKey(provider, artifact.ref);
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     const checks = yield* openPullChecks(options.stateStore).pipe(
       Effect.flatMap((bucket) => bucket.get),

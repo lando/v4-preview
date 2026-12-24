@@ -14,6 +14,7 @@ import {
   SecretNotFoundError,
   SecretReferenceInvalidError,
   SecretStoreUnavailableError,
+  SecretsUnavailableError,
   ServiceCopyError,
   ServiceExecError,
   ServiceNotFoundError,
@@ -23,7 +24,7 @@ import {
 import { AbsolutePath, ProviderId } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
 import type { ProviderError } from "@lando/sdk/services";
-import { type Cause, Schema } from "effect";
+import { Array as Arr, type Cause, Schema } from "effect";
 
 import { redactProviderDetails } from "./provider-details.ts";
 
@@ -32,6 +33,7 @@ export const isProviderError = Schema.is(
     SecretNotFoundError,
     SecretReferenceInvalidError,
     SecretStoreUnavailableError,
+    SecretsUnavailableError,
     EnvironmentValueResolutionError,
     PlanReplanRequiredError,
     ProviderUnavailableError,
@@ -110,6 +112,21 @@ export function redactProviderError(
         reason: error.reason,
         message: redactor.redactString(error.message),
         storeId: redactor.redactString(error.storeId),
+        remediation: redactor.redactString(error.remediation),
+      });
+    case "SecretsUnavailableError":
+      return new SecretsUnavailableError({
+        message: redactor.redactString(error.message),
+        failures: Arr.map(error.failures, (failure) => ({
+          _tag: failure._tag,
+          message: redactor.redactString(failure.message),
+          remediation: redactor.redactString(failure.remediation),
+          services: Arr.map(failure.services, redactor.redactString),
+          ...(failure.secret === undefined ? {} : { secret: redactor.redactString(failure.secret) }),
+          ...(failure.reference === undefined ? {} : { reference: redactor.redactString(failure.reference) }),
+          ...(failure.storeId === undefined ? {} : { storeId: redactor.redactString(failure.storeId) }),
+          ...(failure.reason === undefined ? {} : { reason: failure.reason }),
+        })),
         remediation: redactor.redactString(error.remediation),
       });
     case "EnvironmentValueResolutionError":

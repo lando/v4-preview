@@ -120,6 +120,11 @@ const describe = (error: Readonly<Record<string, unknown>>, redact: Redact): Fai
       const member = fields(value);
       if (typeof member._tag !== "string" || typeof member.message !== "string") continue;
       const nested = describe(member, redact);
+      if (Array.isArray(member.services) && typeof member.remediation === "string") {
+        const services = member.services.filter((name) => typeof name === "string").join(", ");
+        failureLines.push(`${redact(services)}: ${nested.headline} ${redact(member.remediation)}`);
+        continue;
+      }
       const location = fields(member.source);
       const path =
         issuePathText(member.path) ??
