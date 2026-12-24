@@ -128,7 +128,7 @@ Two kinds of comments need a look before you delete the backups:
 - **Commented-out settings** stay as you wrote them, so `build_as_root` above is still Lando 3 syntax. Rewrite one for Lando 4 before you uncomment it.
 - **Comments on a `dropped` setting** leave with the setting. The backup still has both.
 
-Previews replace passwords and tokens in your comments with `[redacted]`. `--write` saves the comments as you wrote them.
+Previews hide the value after a name like `API_TOKEN` in your comments. A password with no name before it, as in `the password is hunter2`, still shows, so check a preview before you share it. `--write` saves the comments as you wrote them.
 
 ### Recipes
 

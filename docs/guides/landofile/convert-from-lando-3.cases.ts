@@ -361,7 +361,7 @@ export const cases: readonly GuideCase[] = [
         yield* Effect.promise(() =>
           Bun.write(
             file,
-            `# Orchard shop
+            `# Orchard shop. DB_PASSWORD: prosesecret
 # API_TOKEN: colonsecret
 
 services:
@@ -383,7 +383,7 @@ name: orchard
 `,
           ),
         );
-        const secrets = /colonsecret|equalsecret|inlinesecret/u;
+        const secrets = /(?:colon|equal|inline|prose)secret/u;
         const json = yield* succeed(preview);
         const human = yield* succeed("lando app:config:translate --from lando3");
         for (const shown of [json, human]) {
@@ -394,7 +394,7 @@ name: orchard
         expect(yield* succeed(`${preview} --write`)).not.toMatch(secrets);
         const written = yield* readFile;
         expect(Bun.YAML.parse(JSON.parse(json).result.content)).toEqual(Bun.YAML.parse(written));
-        expect(written.slice(written.indexOf("\n") + 1)).toBe(`# Orchard shop
+        expect(written.slice(written.indexOf("\n") + 1)).toBe(`# Orchard shop. DB_PASSWORD: prosesecret
 # API_TOKEN: colonsecret
 
 services:
