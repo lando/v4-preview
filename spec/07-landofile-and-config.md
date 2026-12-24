@@ -300,7 +300,7 @@ Conversion turns an app's Lando 3 files into Lando 4 ones, never changes a file 
 
 A Lando 3 signal is a setting Lando 4 refuses. A spelling Lando 4 accepts and reads the same way, such as a plain-text route, MUST NOT be one. The signals are:
 
-- on a service: `api: 3`, `type: l337`, `overrides`, `build_as_root`, `run_as_root`, `build_internal`, `run_internal`, `portforward`, or a nested `services` mapping on a `lando` or `compose` service without `api: 4`;
+- on a service: `api: 3`, `type: l337`, `overrides`, `build_as_root`, `run_as_root`, `build_internal`, `run_internal`, `portforward`, a nested `services` mapping on a `lando` or `compose` service without `api: 4`, or, without `runtime: 4`, a published port that names `http` or `https`, as in `8080/http`;
 - on a tooling command: `options`, or a `cmd` list whose entries all map one service to a command;
 - at the root: `compose`, `pluginDirs`, `plugins`, `excludes`, or a `recipe` name written as a plain string, whether or not Lando 4 has that recipe. Beside `runtime: 4`, the name counts only when the file also has `config` or another signal.
 

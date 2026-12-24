@@ -23,6 +23,7 @@ type LegacySignal =
   | "recipe-name"
   | "service-api-3"
   | "nested-services"
+  | "http-port"
   | "tooling-options"
   | "tooling-service-commands"
   | "l337";
@@ -68,6 +69,13 @@ export const legacyLandofileSignals = ({
       isMapping(service.services)
     )
       signals.add("nested-services");
+    // Lando 3 named the protocol a published port speaks. In a file marked as Lando 4 it is a mistake.
+    if (
+      root.runtime !== 4 &&
+      Array.isArray(service.ports) &&
+      service.ports.some((port) => typeof port === "string" && /\/https?$/u.test(port))
+    )
+      signals.add("http-port");
     for (const [key, signal] of SERVICE_KEYS) if (Object.hasOwn(service, key)) signals.add(signal);
   }
   for (const tooling of mappings(root.tooling)) {
