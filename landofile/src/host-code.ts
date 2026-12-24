@@ -263,15 +263,13 @@ const entries = (value: unknown) => (isPlainRecord(value) ? Object.entries(value
 
 /**
  * The tooling and event declarations of a composed document, decoded one by one. An entry without a
- * `task` or `step` could not be decoded, so nothing about where it runs is known. `known.contributed` holds
- * the tasks the project's service types add, when the caller has resolved them.
+ * `task` or `step` could not be decoded, so nothing about where it runs is known.
  */
 export const projectHostCode = (
   document: Readonly<Record<string, unknown>>,
   scripts: readonly string[],
   outsideFiles: OutsideFiles,
   known: {
-    readonly contributed?: Readonly<Record<string, ToolingTaskShape>> | undefined;
     readonly isPluginCommand?: EventHostTargets["isPluginCommand"] | undefined;
   } = {},
 ) => {
@@ -290,12 +288,9 @@ export const projectHostCode = (
       : [],
   );
   const targets: EventHostTargets = {
-    tasks: {
-      ...known.contributed,
-      ...Object.fromEntries(
-        tooling.flatMap(({ name, task }) => (task === undefined ? [] : [[name, task] as const])),
-      ),
-    },
+    tasks: Object.fromEntries(
+      tooling.flatMap(({ name, task }) => (task === undefined ? [] : [[name, task] as const])),
+    ),
     events: Object.fromEntries(
       [...Map.groupBy(events, ({ event }) => event)].map(([event, declared]) => [
         event,

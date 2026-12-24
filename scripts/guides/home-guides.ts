@@ -529,7 +529,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: [
       "data-mover/src/host-read.ts",
       "engine/src/operations/event-host-admission.ts",
-      "engine/src/planner/contributed-tooling.ts",
+      "engine/src/planner/planned-host-code.ts",
       "engine/src/project-approval/events.ts",
       "engine/src/project-approval/host-code-lint.ts",
       "engine/src/project-approval/host-code.ts",

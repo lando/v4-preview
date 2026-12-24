@@ -44,7 +44,6 @@ import { resolveAppIdentity } from "../planner/app-identity.ts";
 import { planResolvedApp } from "../planner/assemble.ts";
 import { declaredCapabilitiesFrom } from "../planner/capability-source.ts";
 import { providerAlternatives } from "../planner/compose-capabilities.ts";
-import { contributedTasks } from "../planner/contributed-tooling.ts";
 import { readAppDataIdentity } from "../planner/data-identity.ts";
 import { invalidServiceDnsNameReason } from "../planner/dns-name-validation.ts";
 import { eventContainerAvailabilityIssues } from "../planner/event-availability-issues.ts";
@@ -54,6 +53,7 @@ import { hostShellIssues } from "../planner/host-shell-issues.ts";
 import { PlanningInputs } from "../planner/input-availability.ts";
 import { lintCapabilityIssues } from "../planner/lint-capabilities.ts";
 import { planningLintFindings } from "../planner/lint-planning.ts";
+import { plannedHostCode } from "../planner/planned-host-code.ts";
 import { expressionPlannerIssue } from "../planner/resolved-validation.ts";
 import { routerTlsTerminationIssues } from "../planner/router-tls-lint.ts";
 import { secretCommandIssues } from "../planner/secret-command-issues.ts";
@@ -215,10 +215,10 @@ const lintConfig = Effect.fnUntraced(function* (
     snapshot.resolved === undefined
       ? []
       : yield* lintProjectHostAccess(snapshot.resolved, snapshot.landofilePath);
-  const hostCodeFindings = (contributed?: ReturnType<typeof contributedTasks>) =>
+  const hostCodeFindings = (planned?: ReturnType<typeof plannedHostCode>) =>
     snapshot.resolved === undefined
       ? Effect.succeed([])
-      : lintProjectHostCode(snapshot.resolved, snapshot.landofilePath, contributed);
+      : lintProjectHostCode(snapshot.resolved, snapshot.landofilePath, planned);
   const survivingTypeFindings: ConfigLintViolation[] = [];
   if (snapshot.survivingServiceTypes?.length) {
     const registry = yield* PluginRegistry;
@@ -462,7 +462,7 @@ const lintConfig = Effect.fnUntraced(function* (
         ),
     )
     .map((issue) => attributeEffectiveLintIssue(landofile, issue));
-  const hostCode = yield* hostCodeFindings(contributedTasks(resolution));
+  const hostCode = yield* hostCodeFindings(plannedHostCode(resolution));
   const earlier = [...result.violations, ...hostCode, ...envFindings, ...evaluated];
   const planningFindings: ConfigLintViolation[] = [];
   let skip: ConfigLintSkip | undefined;
