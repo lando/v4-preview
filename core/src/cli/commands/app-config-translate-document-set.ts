@@ -112,7 +112,7 @@ export const readLando4Layers: (args: {
     const document = documents.find((item) => String(item.path ?? item.sourceId) === file);
     const read: Effect.Effect<ConfigTranslateLayerFragment["fragment"], unknown> =
       document === undefined
-        ? Effect.fail("It is a TypeScript Landofile, or larger than 1 MiB.")
+        ? Effect.fail("It is a TypeScript Landofile.")
         : readLandofileFragment({
             file: filePath,
             content: new TextDecoder().decode(document.bytes),

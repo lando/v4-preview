@@ -1,5 +1,7 @@
 /** Which files `lando app:config:translate --from lando3` converts when some of them are already Lando 4. */
 import { expect, test } from "bun:test";
+import { rm, symlink } from "node:fs/promises";
+import { join } from "node:path";
 import { LANDOFILE_EDITOR_SCHEMA_URL } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
 import {
@@ -365,6 +367,33 @@ test("an include whose condition the converted recipe does not meet is not read"
   const local = "includes:\n  - source: ./absent.yml\n    when: '{{ eq(recipe.php, \"8.2\") }}'\n";
   const { changed, text } = await translate({ [MAIN]: lando3Recipe, [LOCAL]: local }, []);
   expect(changed, text).toEqual([MAIN]);
+});
+
+const BIG = `${lando3Recipe}# ${"x".repeat(1_048_576)}\n`;
+test.each([
+  ["the only file", { [MAIN]: BIG }],
+  ["above the converted files", { [MAIN]: lando3Recipe, [LOCAL]: BIG }],
+  ["below the converted files", { [DIST]: BIG, [MAIN]: lando3Recipe }],
+  [".lando.recipe.yml", { [RECIPE]: BIG, [MAIN]: lando3Recipe }],
+])("a Landofile too big to read stops detection and conversion: %s", async (_name, files) => {
+  const { changed, text } = await translate(files, []);
+  expect(changed).toEqual([]);
+  expect(text).toContain("larger than 1 MiB");
+  await expect(detected(files)).rejects.toThrow("larger than 1 MiB");
+});
+
+test("a Landofile linked from outside the app stops the conversion", async () => {
+  await withFixture(
+    async ({ root, run }) => {
+      const outside = `${root}-outside.yml`;
+      await Bun.write(outside, lando3Recipe);
+      await symlink(outside, join(root, LOCAL));
+      const result = await Effect.runPromise(Effect.result(run({ write: true })));
+      await rm(outside);
+      expect(String(Result.isFailure(result) && result.failure.message)).toContain(`${LOCAL} is a link`);
+    },
+    { [MAIN]: lando3Recipe },
+  );
 });
 
 test("a TypeScript file above the converted ones gets a note, because Lando does not run it", async () => {

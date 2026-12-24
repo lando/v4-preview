@@ -35,7 +35,7 @@ import { validateTranslatedIncludeTargets } from "./app-config-translate-include
 import { checkKeptIncludes } from "./app-config-translate-kept-includes.ts";
 import type { AppConfigTranslateResult } from "./app-config-translate-output.ts";
 import { renderTranslateTargets } from "./app-config-translate-output.ts";
-import { readTranslateDocuments } from "./app-config-translate-read.ts";
+import { readTranslateDocuments, rejectUnreadLandofiles } from "./app-config-translate-read.ts";
 import { resolveSecretsRedactor } from "./secrets-redactor";
 
 export { CONFIG_TRANSLATE_MAX_DOCUMENT_BYTES } from "./app-config-translate-read.ts";
@@ -138,7 +138,9 @@ export const appConfigTranslate = Effect.fn("AppConfigTranslate.translate")(func
         const discovered = yield* discoverSourceFiles(appRoot);
         yield* rejectUndiscoveredSources(appRoot, discovered, explicit);
         const paths = orderSourcePaths(discovered);
-        return yield* readTranslateDocuments(appRoot, paths, explicit);
+        const read = yield* readTranslateDocuments(appRoot, paths, explicit);
+        yield* rejectUnreadLandofiles(appRoot, read);
+        return read;
       }),
   ).pipe(
     mapFailures((cause) =>
