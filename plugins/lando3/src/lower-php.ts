@@ -6,6 +6,7 @@ import {
   type LoweringPatch,
   type ServiceLoweringContext,
   type V4Wire,
+  asStringArray,
   hasPlainObjectPrototype,
   isInheritedServiceOverlay,
 } from "./lowering-contract.ts";
@@ -136,7 +137,26 @@ export const lowerPhpOptions = (
     }
   }
 
-  const xdebug = service.xdebug;
+  // Lando 3 wrote a list into php.ini as its items with commas between them.
+  const modes = asStringArray(service.xdebug);
+  const xdebug = Array.isArray(service.xdebug) && modes !== undefined ? modes.join(",") : service.xdebug;
+  if (Array.isArray(service.xdebug)) {
+    if (modes === undefined) cursor.acceptNoOp(["xdebug"]);
+    diagnostics.push(
+      modes === undefined
+        ? needsReviewServiceKey({
+            ctx,
+            relative: ["xdebug"],
+            message: "This xdebug list holds something other than mode names, so it was left out.",
+            remediation: `Set services.${ctx.serviceName}.xdebug to true or to a mode such as debug.`,
+          })
+        : cursor.rewriteTree(
+            ["xdebug"],
+            "Joined the Xdebug modes into one value, as Lando 3 did.",
+            "Review the Xdebug mode in the generated service.",
+          ),
+    );
+  }
   if (typeof xdebug === "boolean") {
     patch.xdebug = xdebug;
   } else if (typeof xdebug === "string" || typeof xdebug === "number") {

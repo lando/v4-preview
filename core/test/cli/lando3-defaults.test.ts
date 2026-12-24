@@ -590,6 +590,8 @@ test.each([
   ["0", false, 0],
   ["'debug, develop'", "debug,develop", 0],
   ["'off,debug'", "debug", 0],
+  // Lando 3 joined a list with commas.
+  ["[debug, develop]", "debug,develop", 0],
   // Xdebug had no such mode, so it was off.
   ["'true'", false, 1],
   ["1", false, 1],
