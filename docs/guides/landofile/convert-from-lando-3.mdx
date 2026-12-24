@@ -559,7 +559,7 @@ Lando 4 refuses Lando 3 files with a tagged error instead of guessing:
 | `.lando.yml` is Lando 3 | `Lando3LandofileDetected` | `lando app:config:translate --from lando3 --write` |
 | `.lando.yml` is v4, another layer is Lando 3 | `LandofileDialectMixError` | `lando app:config:translate --from lando3 --write` |
 
-Every `lando` app command (`info`, `start`, `exec`, `app:config:lint`) fails the same way until you convert. Your saved Lando 3 executable can still use the original files before conversion, or after you restore the backups.
+Every `lando` app command (`info`, `start`, `exec`, `app:config:lint`) fails the same way until you convert. When Lando can't tell, for example because the file has only services and plain `proxy` addresses, you get the ordinary error for the setting Lando 4 refuses. Its last line says how to convert the file if it is from Lando 3. Your saved Lando 3 executable can still use the original files before conversion, or after you restore the backups.
 
 <Guide>
   <Scenario id="detect-lando3-layers" render>

@@ -2,9 +2,11 @@ import { join, relative } from "node:path";
 import {
   Lando3LandofileDetected,
   LandofileDialectMixError,
-  type LandofileParseError,
-  type LandofileValidationError,
+  LandofileParseError,
+  LandofileValidationError,
 } from "@lando/sdk/errors";
+import { isPlainRecord } from "@lando/sdk/landofile";
+import type { ConfigLintViolation } from "@lando/sdk/schema";
 import { Effect, Option } from "effect";
 
 export interface LegacyFailureSource {
@@ -19,6 +21,54 @@ export interface LegacyFailureSource {
 export const isDuplicateKeyFailure = (error: LandofileParseError | LandofileValidationError): boolean =>
   error._tag === "LandofileParseError" && error.duplicateKey !== undefined;
 
+/** A route as plain text, which both dialects take. `runtime: 4` leaves no doubt which one it is. */
+const namesTextRoute = (root: unknown): boolean =>
+  isPlainRecord(root) &&
+  root.runtime !== 4 &&
+  isPlainRecord(root.proxy) &&
+  Object.values(root.proxy).some(
+    (routes) => Array.isArray(routes) && routes.some((route) => typeof route === "string"),
+  );
+
+const LANDO3_HINT =
+  "If this file is from Lando 3, convert it with `lando app:config:translate --from lando3`.";
+
+/** Keep the error. Nothing in the file tells the dialects apart, so only say what to do if it is Lando 3. */
+export const withLando3Hint = (error: LandofileParseError | LandofileValidationError) => {
+  // Loading classifies a failure at each step it passes.
+  if (error.remediation.endsWith(LANDO3_HINT)) return error;
+  const remediation = `${error.remediation}\n${LANDO3_HINT}`;
+  const { message, cause } = error;
+  return error._tag === "LandofileParseError"
+    ? new LandofileParseError({
+        ...error,
+        message,
+        line: error.line,
+        column: error.column,
+        cause,
+        remediation,
+      })
+    : new LandofileValidationError({ ...error, message, cause, remediation });
+};
+
+/** Lint lists the values of a refused file one by one, so the last of them carries the hint. */
+export const hintedFindings = (
+  findings: readonly ConfigLintViolation[],
+  failure: { readonly _tag: string } | undefined,
+): readonly ConfigLintViolation[] => {
+  if (!(failure instanceof LandofileValidationError) || !failure.remediation.endsWith(LANDO3_HINT))
+    return findings;
+  const last = findings.findLast(
+    ({ severity, source }) =>
+      severity === "error" && source !== undefined && "file" in source && source.file === failure.file,
+  );
+  return findings.map((finding) =>
+    finding === last
+      ? { ...finding, suggestion: [finding.suggestion ?? [], LANDO3_HINT].flat().join("\n") }
+      : finding,
+  );
+};
+
 export const inspectLegacyFailure = Effect.fnUntraced(function* (file: string, content: string) {
   const { parseLegacyLandofile, legacyLandofileSignals, isMarkedLando4 } = yield* Effect.promise(
     () => import("@lando/sdk/landofile"),
@@ -26,7 +76,10 @@ export const inspectLegacyFailure = Effect.fnUntraced(function* (file: string, c
   const parsed = yield* parseLegacyLandofile({ mode: "legacy", file, content }).pipe(Effect.option);
   // A file that says it is Lando 4 has an error in it, and conversion would refuse it.
   return Option.filter(parsed, (document) => !isMarkedLando4(content, document.value)).pipe(
-    Option.map((document) => legacyLandofileSignals(document)),
+    Option.map((document) => ({
+      ...legacyLandofileSignals(document),
+      couldBeLando3: namesTextRoute(document.value),
+    })),
   );
 });
 

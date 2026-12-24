@@ -7,6 +7,7 @@ import { LANDOFILE_EDITOR_SCHEMA_URL } from "@lando/sdk/schema";
 import { LandofileService, StateStore } from "@lando/sdk/services";
 import { Cause, Effect, Layer, Result } from "effect";
 import { legacyLoadFailure } from "../src/legacy-load-failure.ts";
+import { lintLandofile } from "../src/lint.ts";
 import { composeLandofileRootLayers } from "../src/root-compile.ts";
 import { layer, loadLandofileLayers } from "../src/service.ts";
 import { snapshotBoundaryWithReadiness } from "./snapshot-boundary-fixture.ts";
@@ -338,6 +339,46 @@ test("detects legacy raw keys after a native syntax error", async () => {
   const result = await Effect.runPromise(Effect.result(load()));
   // Then
   expect(Result.isFailure(result) && result.failure._tag).toBe("Lando3LandofileDetected");
+});
+
+const TEXT_ROUTE = "proxy:\n  web:\n    - x.lndo.site\nservices:\n  web:\n    type: php:8.3\n    nope: 1\n";
+const HINT = "If this file is from Lando 3, convert it with `lando app:config:translate --from lando3`.";
+test("an invalid file that could be Lando 3 keeps its error and names the conversion", async () => {
+  for (const name of [".lando.yml", ".lando.local.yml"]) {
+    await writeFile(join(root, ".lando.yml"), "name: app\n");
+    await writeFile(join(root, name), TEXT_ROUTE);
+    const failure = await Effect.runPromise(load().pipe(Effect.flip));
+    expect(failure).toMatchObject({
+      _tag: "LandofileValidationError",
+      remediation: expect.stringMatching(/\S\nIf this file is from Lando 3/u),
+    });
+    expect("remediation" in failure && failure.remediation).toContain(HINT);
+    const { violations } = await Effect.runPromise(lintLandofile({ cwd: root }));
+    expect(violations.map(({ suggestion }) => suggestion)).toEqual([expect.stringContaining(HINT)]);
+    // A flow mapping, which Lando 4 does not read at all.
+    await writeFile(
+      join(root, name),
+      TEXT_ROUTE.replace("  web:\n    type: php:8.3\n    nope: 1", "  web: {type: php:8.3}"),
+    );
+    expect(await Effect.runPromise(load().pipe(Effect.flip))).toMatchObject({
+      _tag: "LandofileParseError",
+      remediation: expect.stringMatching(/type: php:8\.3\nIf this file [^\n]+$/u),
+    });
+    await rm(join(root, name));
+  }
+});
+
+test.each([
+  ["runtime: 4", `runtime: 4\n${TEXT_ROUTE}`],
+  ["runtime: 4 beside something of Lando 3", `runtime: 4\nconfig: {}\n${TEXT_ROUTE}`],
+  ["the header", `# yaml-language-server: $schema=${LANDOFILE_EDITOR_SCHEMA_URL}\n${TEXT_ROUTE}`],
+  ["a recipe mapping", nativeRecipe.replace("php:8.3", "php:8.3\n          nope: 1") + TEXT_ROUTE],
+  ["no text route", TEXT_ROUTE.replace("- x.lndo.site", "- hostname: x.lndo.site")],
+])("an invalid file with %s gets no hint about Lando 3", async (_name, text) => {
+  await writeFile(join(root, ".lando.yml"), text);
+  const failure = await Effect.runPromise(load().pipe(Effect.flip));
+  expect(failure._tag).toBe("LandofileValidationError");
+  expect(JSON.stringify(failure)).not.toContain("Lando 3");
 });
 
 test("preserves a syntax error without legacy evidence", async () => {

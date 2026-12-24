@@ -17,6 +17,7 @@ import { Effect, Result, type Scope } from "effect";
 import { checkCanonicalLandofile } from "./canonical-check.ts";
 import { createIncludeResolutionSession } from "./include-session.ts";
 import type { PresentLandofileLayer } from "./layers.ts";
+import { hintedFindings } from "./legacy-load-failure.ts";
 import { type LandofileLintDiagnostic, overlapsUnavailable } from "./lint-diagnostic.ts";
 import { fragmentIssues, isToolingRefusal, unreportedToolingRefusals } from "./lint-fragments.ts";
 import { healthcheckWarnings } from "./lint-healthcheck.ts";
@@ -341,15 +342,18 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
       : failure?._tag === "Lando3LandofileDetected"
         ? documents.filter(({ include }) => include === undefined).map((source) => source.file)
         : undefined;
-  const unique = mergeLoadFindings(
-    legacyFiles === undefined
-      ? violations
-      : violations.filter(
-          (violation) =>
-            !legacyFiles.some((source) => source === violationSourceFile(violation)) ||
-            violation.reason === failure?._tag ||
-            violation.severity !== "error",
-        ),
+  const unique = hintedFindings(
+    mergeLoadFindings(
+      legacyFiles === undefined
+        ? violations
+        : violations.filter(
+            (violation) =>
+              !legacyFiles.some((source) => source === violationSourceFile(violation)) ||
+              violation.reason === failure?._tag ||
+              violation.severity !== "error",
+          ),
+    ),
+    failure,
   );
   const app = Result.isSuccess(finalized)
     ? (finalized.success.document.name ?? "")
