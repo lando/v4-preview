@@ -80,14 +80,33 @@ const prerequisitesFor = (version: SupportedPhpVersion) =>
       }
     : { aptPackages: PHP_APT_PACKAGES, build: PHP_EXTENSIONS_TO_BUILD };
 
+/**
+ * Builds every extension at once from one shared source tree. `docker-php-ext-install` deletes that
+ * tree when its marker file is present, so the marker goes first and the tree goes last. A failure
+ * waits for every build, then ends the output with what failed, because Lando shows the last lines.
+ */
+const buildExtensionsCommand = (extensions: ReadonlyArray<string>): string =>
+  [
+    "docker-php-source extract",
+    "docker-php-ext-configure gd --with-freetype --with-jpeg",
+    "rm -f /usr/src/php/.docker-delete-me",
+    'logs="$(mktemp -d)"',
+    "builds=",
+    `for ext in ${extensions.join(" ")}; do docker-php-ext-install -j"$(nproc)" "$ext" > "$logs/$ext" 2>&1 & builds="$builds $ext:$!"; done`,
+    "failed=",
+    'for build in $builds; do wait "${build#*:}" || failed="$failed ${build%%:*}"; done',
+    'if [ -n "$failed" ]; then set +x; for ext in $failed; do cat "$logs/$ext" >&2; echo "Lando could not build the PHP extension $ext. The output above shows why." >&2; done; exit 1; fi',
+    'rm -rf "$logs"',
+    "docker-php-source delete",
+  ].join(" && ");
+
 export const phpPrerequisitesCommand = (version: SupportedPhpVersion): string => {
   const { aptPackages, build } = prerequisitesFor(version);
   return [
     "set -eux",
     "apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update",
     `apt-get -o Acquire::Retries=3 install -y --no-install-recommends ${aptPackages.join(" ")}`,
-    "docker-php-ext-configure gd --with-freetype --with-jpeg",
-    `docker-php-ext-install -j"$(nproc)" ${build.join(" ")}`,
+    buildExtensionsCommand(build),
     `mkdir -p ${PHP_APT_MANIFEST_PATH.slice(0, PHP_APT_MANIFEST_PATH.lastIndexOf("/"))}`,
     `dpkg-query -W -f='\${Package}=\${Version}\\n' | LC_ALL=C sort > ${PHP_APT_MANIFEST_PATH}`,
     "rm -rf /var/lib/apt/lists/*",
