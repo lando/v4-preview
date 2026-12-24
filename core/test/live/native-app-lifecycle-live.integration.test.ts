@@ -1,19 +1,11 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, open, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { isAddressedRoute } from "@lando/engine/operations/service-connections";
+import { ScenarioContextFactory } from "@lando/core/testing";
 import { makeLandoPaths } from "@lando/paths";
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 
-import {
-  binary,
-  decodeStart,
-  mkcertRootCertificatePath,
-  routeCli,
-  spawnRouteCommand,
-  succeeded,
-} from "./route-cli-live-support.ts";
+import { binary, spawnRouteCommand, succeeded } from "./route-cli-live-support.ts";
 
 // Setup must already have run on this host. Opting in makes a missing engine a failure, not a skip.
 const provider = Schema.decodeUnknownSync(Schema.UndefinedOr(Schema.Literals(["lando", "docker"])))(
@@ -45,93 +37,97 @@ const appResources = async (appName: string) => ({
 });
 
 test.skipIf(provider === undefined)(
-  "an app starts, serves its route, shares its files, restarts, and leaves nothing behind",
-  async () => {
-    if (provider === undefined) return;
-    const cli = routeCli(binary, { LANDO_PROVIDER: provider });
-    const exec = async (cwd: string, script: string) =>
-      succeeded(
-        await spawnRouteCommand(cwd, [binary, "exec", "web", "--", "sh", "-c", script], {
-          timeout: 60_000,
-          env: { LANDO_PROVIDER: provider },
-        }),
-      );
-    // Windows runners spell the temp directory with an 8.3 short name.
-    const root = await realpath(await mkdtemp(join(tmpdir(), "lando-native-app-")));
+  "an app starts, serves its route, shares its files, survives stop and poweroff, and leaves nothing behind",
+  () => {
     const name = `native-${crypto.randomUUID().slice(0, 12)}`;
-    const hostname = `${name}.lndo.site`;
-    const index = join(root, "public", "index.html");
-    let finished = false;
-    try {
-      await mkdir(join(root, "public"));
-      await Bun.write(index, "from the host");
-      await Bun.write(
-        join(root, ".lando.yml"),
-        [
-          `name: ${name}`,
-          "runtime: 4",
-          "services:",
-          "  web:",
-          "    type: nginx",
-          "    webroot: public",
-          "    storage:",
-          "      - store: data",
-          "        target: /data",
-          "    routes:",
-          `      - hostname: ${hostname}`,
-          "",
-        ].join("\n"),
-      );
-      const start = async () => {
-        const web = decodeStart(await cli(root, ["start"], 300_000)).servicesStarted.find(
-          (service) => service.name === "web",
-        );
-        const route = web?.routes
-          .filter(isAddressedRoute)
-          .find((row) => row.host === hostname && row.url.startsWith("https:"));
-        if (route === undefined) throw new Error(`start reported no HTTPS route for ${hostname}`);
-        return new URL(route.url);
-      };
-      const rootCertificate = await mkcertRootCertificatePath();
-      if (rootCertificate === undefined) throw new Error("lando setup created no root certificate");
-      const ca = await readFile(rootCertificate, "utf8");
-      const request = async (url: URL) => {
-        const response = await fetch(url, { tls: { ca }, signal: AbortSignal.timeout(10_000) });
-        return { status: response.status, body: await response.text() };
-      };
+    const e2eEnv = { ...process.env, LANDO_PROVIDER: provider, LANDO_SCENARIO_E2E_BINARY: binary };
+    return Effect.runPromise(
+      ScenarioContextFactory.e2e(
+        { guideId: "native-app-lifecycle-live", scenarioId: "app", render: false, e2eEnv },
+        (scenario) =>
+          Effect.gen(function* () {
+            const lando = (args: readonly string[], timeoutMs: number) =>
+              scenario.runCli(args, { timeoutMs }).pipe(
+                Effect.map((result) => {
+                  expect(result.exitCode, JSON.stringify(result)).toBe(0);
+                  return result.stdout;
+                }),
+              );
+            const exec = (script: string) => lando(["exec", "web", "--", "sh", "-c", script], 60_000);
+            const resources = Effect.promise(() => appResources(name));
+            const index = join(scenario.testDir, "public", "index.html");
+            const write = (content: string) => Effect.promise(() => Bun.write(index, content));
+            const page = Effect.promise(() => readFile(index, "utf8"));
+            const expectServed = Effect.fnUntraced(function* (content: string) {
+              const { status, body } = yield* scenario.fetch({ url: "{{route:web}}" });
+              expect({ status, body }).toEqual({ status: 200, body: content });
+            });
 
-      const url = await start();
-      expect(await request(url)).toEqual({ status: 200, body: "from the host" });
-      expect(await exec(root, "cat /app/public/index.html")).toContain("from the host");
-      await exec(root, "printf 'from the container' > /app/public/index.html && echo kept > /data/proof");
-      expect(await readFile(index, "utf8")).toBe("from the container");
-      expect(await request(url)).toEqual({ status: 200, body: "from the container" });
+            yield* Effect.promise(() => mkdir(join(scenario.testDir, "public")));
+            yield* write("from the host");
+            yield* Effect.promise(() =>
+              Bun.write(
+                join(scenario.testDir, ".lando.yml"),
+                [
+                  `name: ${name}`,
+                  "runtime: 4",
+                  "services:",
+                  "  web:",
+                  "    type: nginx",
+                  "    webroot: public",
+                  "    storage:",
+                  "      - store: data",
+                  "        target: /data",
+                  "    routes:",
+                  `      - hostname: ${name}.lndo.site`,
+                  "",
+                ].join("\n"),
+              ),
+            );
+            let destroyed = false;
+            yield* Effect.addFinalizer(() =>
+              destroyed ? Effect.void : Effect.ignore(lando(["destroy", "--yes"], 120_000)),
+            );
 
-      const running = await appResources(name);
-      expect(running.containers).not.toEqual([]);
-      expect(running.volumes).not.toEqual([]);
-      expect(running.networks).not.toEqual([]);
+            yield* lando(["start"], 300_000);
+            yield* expectServed("from the host");
+            expect(yield* exec("cat /app/public/index.html")).toContain("from the host");
+            yield* exec("printf 'from the container' > /app/public/index.html && echo kept > /data/proof");
+            expect(yield* page).toBe("from the container");
+            yield* expectServed("from the container");
 
-      await cli(root, ["stop"], 120_000);
-      // The file sync helper keeps running while an app is stopped.
-      const stillRunning = await engineRows(["ps"], "{{.Names}}", name);
-      expect(stillRunning.filter((row) => !row.startsWith("lando-sync-"))).toEqual([]);
+            const running = yield* resources;
+            expect(running.containers).not.toEqual([]);
+            expect(running.volumes).not.toEqual([]);
+            expect(running.networks).not.toEqual([]);
 
-      expect(await request(await start())).toEqual({ status: 200, body: "from the container" });
-      expect(await exec(root, "cat /data/proof")).toContain("kept");
+            yield* lando(["stop"], 120_000);
+            // The file sync helper keeps running while an app is stopped.
+            const stillRunning = yield* Effect.promise(() => engineRows(["ps"], "{{.Names}}", name));
+            expect(stillRunning.filter((row) => !row.startsWith("lando-sync-"))).toEqual([]);
+            yield* lando(["start"], 300_000);
+            yield* expectServed("from the container");
+            expect(yield* exec("cat /data/proof")).toContain("kept");
 
-      await cli(root, ["destroy", "--yes"], 120_000);
-      expect(await appResources(name)).toEqual({ containers: [], volumes: [], networks: [] });
-      expect(await readFile(index, "utf8")).toBe("from the container");
-      finished = true;
-    } finally {
-      if (!finished)
-        await spawnRouteCommand(root, [binary, "destroy", "--yes"], { env: { LANDO_PROVIDER: provider } });
-      // After destroy nothing may still hold the project directory. After a failure, report that failure.
-      await rm(root, { recursive: true, force: true }).catch((cause: unknown) => {
-        if (finished) throw cause;
-      });
-    }
+            yield* lando(["poweroff", "--yes"], 180_000);
+            // Windows opens the Mutagen program for writing only when no file sync daemon runs from it.
+            if (process.platform === "win32")
+              yield* Effect.promise(async () =>
+                (await open(join(makeLandoPaths().binDir, "mutagen.exe"), "r+")).close(),
+              );
+            yield* write("after poweroff");
+            yield* lando(["start"], 300_000);
+            yield* expectServed("after poweroff");
+            yield* exec("printf 'synced again' > /app/public/index.html");
+            expect(yield* page).toBe("synced again");
+
+            yield* lando(["destroy", "--yes"], 120_000);
+            destroyed = true;
+            expect(yield* resources).toEqual({ containers: [], volumes: [], networks: [] });
+            expect(yield* page).toBe("synced again");
+          }),
+      ),
+    );
   },
-  900_000,
+  1_200_000,
 );
