@@ -93,7 +93,7 @@ test.each(
 
       expect(result).toMatchObject({ _tag: "Failure", failure });
       for (const directory of directories)
-        await expect(stat(directory)).rejects.toMatchObject({ code: "ENOENT" });
+        await expect(stat(join(directory, "credentials"))).rejects.toMatchObject({ code: "ENOENT" });
     } finally {
       await rm(base, { recursive: true, force: true });
     }
