@@ -68,6 +68,7 @@ export interface ExposureInput {
   readonly fork?: ForkApproval;
 }
 
+/** The listed settings can use the host, and no approval of them could be confirmed. */
 export const refused = (appRoot: string, [first, ...rest]: HostApprovalRequiredError["items"]) => {
   const location = ({ kind, file, path, detail }: HostApprovalRequiredError["items"][number]) => ({
     kind,
@@ -78,11 +79,41 @@ export const refused = (appRoot: string, [first, ...rest]: HostApprovalRequiredE
   return new HostApprovalRequiredError({
     appRoot,
     items: [location(first), ...rest.map(location)],
-    message: "Lando could not verify project approval for the listed host access.",
+    message: "The listed settings can use the host, and Lando could not confirm that you approved them.",
     remediation:
-      "Review the listed settings and any link targets, then approve the current project configuration.",
+      "Review the listed settings and any link targets, then run the command again so that Lando reads the project and asks for approval.",
   });
 };
+
+/** A path can't be followed to its end, so nobody can say what it reaches. */
+const unfollowable = (appRoot: string, item: HostApprovalRequiredError["items"][number]) =>
+  new HostApprovalRequiredError({
+    appRoot,
+    items: [item],
+    message: "Lando can't tell where the path in the listed setting leads.",
+    remediation:
+      "Fix the path if it goes through a broken link, a file, or a folder you can't read, then run the command again.",
+  });
+
+/** `reviewed` is where the path led when its approval was checked. */
+const verifyLeadsTo = <E>(
+  physical: Effect.Effect<string, E>,
+  reviewed: string,
+  appRoot: string,
+  item: HostApprovalRequiredError["items"][number],
+) =>
+  Effect.flatMap(physical, (current) =>
+    current === reviewed
+      ? Effect.void
+      : Effect.fail(
+          new HostApprovalRequiredError({
+            appRoot,
+            items: [item],
+            message: "The path in the listed setting leads somewhere else than when Lando checked it.",
+            remediation: "Check where the path leads now, then run the command again.",
+          }),
+        ),
+  );
 
 /** Preserve normal missing in-project bind sources while refusing ambiguous dangling links. */
 export const physicalBind = async (source: string): Promise<string> => {
@@ -124,8 +155,10 @@ const bindExposure = Effect.fnUntraced(function* (
 ) {
   const [root = ""] = roots;
   const item = { kind: "bind-mount", file, path };
-  const failure = () => refused(root, [item]);
-  const physical = Effect.tryPromise({ try: () => physicalBind(mount.source), catch: failure });
+  const physical = Effect.tryPromise({
+    try: () => physicalBind(mount.source),
+    catch: () => unfollowable(root, item),
+  });
   const source = yield* physical;
   if (roots.some((candidate) => isPathWithin(candidate, source))) return undefined;
   const outside = outsidePath(root, mount.source, source);
@@ -135,9 +168,7 @@ const bindExposure = Effect.fnUntraced(function* (
     outside,
     scope: `bind:${service}:${mount.target}`,
     content: [mount.target, source, mount.readOnly],
-    verifyUnchanged: Effect.flatMap(physical, (current) =>
-      current === source ? Effect.void : Effect.fail(failure()),
-    ),
+    verifyUnchanged: verifyLeadsTo(physical, source, root, item),
   } satisfies Exposure;
 });
 
@@ -191,8 +222,10 @@ export const collectSecretFileExposures = Effect.fnUntraced(function* (
     if (seen.has(key)) continue;
     seen.add(key);
     const item = { kind: "secret-file", file, path: ["secrets", name, "file"] };
-    const failure = () => refused(root, [item]);
-    const physical = Effect.tryPromise({ try: () => physicalBind(source.path), catch: failure });
+    const physical = Effect.tryPromise({
+      try: () => physicalBind(source.path),
+      catch: () => unfollowable(root, item),
+    });
     const reviewed = yield* physical;
     paths.add(reviewed);
     if (roots.some((candidate) => isPathWithin(candidate, reviewed))) continue;
@@ -214,9 +247,7 @@ export const collectSecretFileExposures = Effect.fnUntraced(function* (
           mode,
         ]),
       ],
-      verifyUnchanged: Effect.flatMap(physical, (current) =>
-        current === reviewed ? Effect.void : Effect.fail(failure()),
-      ),
+      verifyUnchanged: verifyLeadsTo(physical, reviewed, root, item),
     });
   }
   return { exposures, paths };

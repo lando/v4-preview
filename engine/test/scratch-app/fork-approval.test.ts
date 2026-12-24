@@ -1,5 +1,5 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { cpSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -57,6 +57,8 @@ interface Fork {
   readonly trust?: true;
   /** The answer to a question about host access. Without one, a question refuses the fork. */
   readonly answer?: true;
+  /** Runs while the question is on screen. */
+  readonly beforeAnswer?: () => unknown;
   /** Runs after the start checked its approvals once and before the last check and the apply. */
   readonly beforeApply?: () => unknown;
   /** As `beforeApply`, within the fork's own acquisition. */
@@ -154,7 +156,7 @@ ${rest}`;
     fork: ({
       trust,
       answer,
-
+      beforeAnswer,
       beforeApply,
       duringStart = Effect.void,
       use,
@@ -183,7 +185,7 @@ ${rest}`;
             projectExposureApprovalLayer(undefined, (question) =>
               Effect.sync(() => {
                 questions.push(question);
-
+                beforeAnswer?.();
                 return answer === true;
               }),
             ).pipe(Layer.provide(f.dependencies)),
@@ -674,6 +676,95 @@ test.each(Object.keys(attacks))("a fork is refused when %s", async (name) => {
     for (const approval of await app.saved()) expect(saved).toContainEqual(approval);
   });
 });
+
+/** Each row makes a check of an approved or trusted fork fail for a reason that no approval changes. */
+const failedChecks: Record<
+  string,
+  (app: App) => {
+    readonly fork: Fork;
+    readonly says: RegExp;
+    readonly fix: RegExp;
+    readonly restore?: () => void;
+  }
+> = {
+  "the source app is replaced": (app) => ({
+    fork: {
+      trust: true,
+      beforeApply: () => {
+        renameSync(app.root, `${app.root}-approved`);
+        cpSync(`${app.root}-approved`, app.root, { recursive: true });
+      },
+    },
+    says: /project directory was moved, replaced/u,
+    fix: /run the command again/u,
+  }),
+  "the copy is replaced": (app) => {
+    let copy = "";
+    app.copied.edit = (root) => {
+      copy = root;
+    };
+    return {
+      fork: {
+        trust: true,
+        beforeApply: () => {
+          renameSync(copy, `${copy}-reviewed`);
+          cpSync(`${copy}-reviewed`, copy, { recursive: true });
+        },
+      },
+      says: /scratch app's directory was moved, replaced/u,
+      fix: /run the command again/u,
+    };
+  },
+  "a link changes while the question is open": (app) => {
+    const link = join(app.outside, "current");
+    relink(link, app.shared);
+    writeFileSync(app.landofile, app.text([`${link}:/shared`]));
+    return {
+      fork: { answer: true, beforeAnswer: () => relink(link, join(app.outside, "elsewhere")) },
+      says: /leads somewhere else/u,
+      fix: /run the command again/u,
+    };
+  },
+  "a link leads nowhere": (app) => {
+    const link = join(app.outside, "current");
+    relink(link, join(app.outside, "nowhere"));
+    writeFileSync(app.landofile, app.text([`${link}:/shared`]));
+    return { fork: { trust: true }, says: /can't tell where/u, fix: /broken link/u };
+  },
+  "the approval store cannot be read": () => {
+    const store = join(makeLandoPaths().roots.userConfRoot, "host-approvals.json");
+    rmSync(store, { force: true });
+    mkdirSync(store);
+    return {
+      fork: { trust: true },
+      says: /saved approvals/u,
+      fix: /host-approvals\.json/u,
+      restore: () => rmSync(store, { recursive: true }),
+    };
+  },
+};
+
+test.each(Object.keys(failedChecks))(
+  "a fork refused because %s says so, not that it needs approval",
+  async (name) => {
+    await withApp(async (app) => {
+      const row = failedChecks[name]?.(app);
+      if (row === undefined) throw new Error(name);
+      const error = refusal(await app.fork(row.fork).finally(row.restore));
+      expect(error).toMatchObject({
+        ...needsApproval,
+        appRoot: app.root,
+        message: expect.stringMatching(row.says),
+        remediation: expect.stringMatching(row.fix),
+        items: [{ file: app.landofile }],
+      });
+      const { message, remediation, items } = error as HostApprovalRequiredError;
+      expect(`${message} ${remediation}`).not.toMatch(/app:trust|--trust-project|needs approval/u);
+      expect(JSON.stringify([message, items])).not.toContain("scratch/");
+      expect(app.applied).toEqual([]);
+    });
+  },
+);
 
 test("an approved link inside the app gives the fork the same reviewed file and include", async () => {
   await withApp(async (app) => {

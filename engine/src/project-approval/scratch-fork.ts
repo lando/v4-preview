@@ -1,7 +1,8 @@
 import { join, relative } from "node:path";
 import { isPathWithin } from "@lando/paths";
+import { mapFailures } from "@lando/sdk/command-result";
 import { HostApprovalRequiredError } from "@lando/sdk/errors";
-import { Context } from "effect";
+import { Context, type Effect } from "effect";
 import type { RootPin } from "./authorize.ts";
 
 interface PinnedRoot {
@@ -42,7 +43,7 @@ export const forkCovers = ({ source, managed }: ForkApproval, canonicalRoot: str
   canonicalRoot === source.root || canonicalRoot === managed?.root;
 
 /** The path in the source app that `file` was copied from. */
-export const forkSourceFile = ({ source, managed }: ForkApproval, file: string): string => {
+const forkSourceFile = ({ source, managed }: ForkApproval, file: string): string => {
   const copy = [managed?.root, managed?.directory].find(
     (directory) => directory !== undefined && isPathWithin(directory, file),
   );
@@ -62,6 +63,22 @@ export const forkSubject = (
     items: [inSource(first), ...rest.map(inSource)],
   };
 };
+
+/** Report a failed check of the fork at its source app. The cause and its remediation stay as raised. */
+export const reportAtSource =
+  (fork: ForkApproval | undefined) =>
+  <A, E, R>(check: Effect.Effect<A, E | HostApprovalRequiredError, R>) =>
+    check.pipe(
+      mapFailures((error) =>
+        fork !== undefined && error instanceof HostApprovalRequiredError
+          ? new HostApprovalRequiredError({
+              ...forkSubject(fork, error),
+              message: error.message,
+              remediation: error.remediation,
+            })
+          : error,
+      ),
+    );
 
 /** Nobody approved `subject` for the fork. */
 export const forkRefusal = (fork: ForkApproval, subject: ApprovalSubject) => {
