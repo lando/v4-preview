@@ -407,6 +407,7 @@ The snapshot integration must stage ignored paths in Lando’s own write and mer
 | `TemplateManifestError` | Manifest missing, unparseable, or invalid, including inheritance and step-order violations; carries `issues` |
 | `TemplateRequirementError` | `requires`, `conflicts`, or `checks` not satisfied |
 | `TemplateTargetError` | Destination or mode does not match `target` |
+| `AppIdReservedError` | The Landofile a template would create would have a reserved app name (§7.4) |
 | `TemplatePolicyError` | Host code in the Lando part, a refused output path, or an unsafe secret file |
 | `TemplateConsentRequiredError` | Consent or trust missing, or `--approve` supplied a digest that does not match the recomputed plan (`reason: "plan-changed"`) or was used on a plan that issues no digest (`approve-not-needed`, `trust-required`); carries the trust reasons and never echoes a digest |
 | `TemplateConflictError` | A file or generated fragment path conflicts, or a merge cannot be applied to existing content (§23.6) |

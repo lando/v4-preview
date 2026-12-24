@@ -1261,7 +1261,7 @@ version: 1.0.0
         ] as const) {
           const refused = yield* run(1, ["create", starter, "site", "--name", name, "--yes"], root);
           expect(refused.error).toMatchObject({
-            _tag: "TemplateTargetError",
+            _tag: "AppIdReservedError",
             message: expect.stringContaining(reason),
             remediation: expect.stringContaining("--name"),
           });
@@ -1269,7 +1269,7 @@ version: 1.0.0
         yield* expectMissing(join(root, "site"));
         const added = yield* run(1, ["create", starter, "--add", "--yes"], folder);
         expect(added.error).toMatchObject({
-          _tag: "TemplateTargetError",
+          _tag: "AppIdReservedError",
           remediation: expect.stringContaining("Rename the project folder (such as shop-a1b2c3)"),
         });
         expect(yield* Effect.promise(() => readdir(folder))).toEqual([]);

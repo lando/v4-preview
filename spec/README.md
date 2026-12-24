@@ -334,6 +334,7 @@ If you are looking for a public surface or policy:
 | Transcripts, shared scenario compiler, source maps, and binding diagnostics | 17 | §19.6 + §19.7 + §19.10 |
 | Recipe scaffold README cells, skips, and single-mode library scenarios | 17 | §19.13 + §19.14 |
 | Guide acceptance and tabbed variants | 17 | §19.15 + §19.16 |
+| Reserved app names: shapes, and refusal at load, init, create, configuration writes, conversion, and lint | 07 + 08 + 18 + 19 + 21 | §7.4 + §8.8.16 + §20.2 + §21.2 + §23.16 |
 | Global-app identity, Landofile, and plugin contributions | 18 | §20.2 + §20.3 + §20.4 |
 | Global service, lifecycle, CLI, networking, and storage | 18 | §20.5 + §20.9 |
 | `GlobalAppService.publishEngine` and `observePublishPorts`: provider readiness and owned versus running publications | 18 | §20.5 |

@@ -4,7 +4,7 @@ import { reservedAppNameError } from "@lando/landofile/app-resolution";
 import type { PresentLandofileLayer } from "@lando/landofile/layers";
 import { type TemplateScopes, evaluate, invalidManifest } from "@lando/scaffold/template";
 import { mapFailures } from "@lando/sdk/command-result";
-import { TemplateTargetError } from "@lando/sdk/errors";
+import { AppIdReservedError, TemplateTargetError } from "@lando/sdk/errors";
 import {
   encodeExpressionLiteral,
   expressionScopeRoots,
@@ -70,10 +70,12 @@ function encodeLiteralResult(value: unknown): unknown {
 const checkAppName = (appName: string, mode: "new" | "add") => {
   const reserved = reservedAppNameError(appName);
   if (reserved !== undefined) {
-    const example = reserved.suggested === undefined ? "" : ` (such as ${reserved.suggested})`;
+    const { reserved: id, suggested } = reserved;
+    const example = suggested === undefined ? "" : ` (such as ${suggested})`;
     return Effect.fail(
-      new TemplateTargetError({
-        message: reserved.message,
+      new AppIdReservedError({
+        reserved: id,
+        ...(suggested === undefined ? {} : { suggested }),
         remediation:
           mode === "add"
             ? `Rename the project folder${example}, or create a .lando.yml with another name first (for example with \`lando init\`).`

@@ -23,7 +23,7 @@ A scratch app is not a Git worktree, a source-app extension, a persistent projec
 
 ### 21.2 Identity
 
-`AppRef.kind` discriminates `user`, `global`, and `scratch`. Cache keys, provider labels, environment, DNS, events, and persistent artifacts MUST use `(kind, id)` rather than id alone. Container, network, volume, and DNS names derive from the slug alone, so the scratch id shape `scratch-<base>-<6 hex>` is reserved: a user app whose slug matches it MUST fail with `AppIdReservedError` (§7.4) before planning. `isLandoScratchSlug` in `@lando/sdk/schema` is the only definition of that shape.
+`AppRef.kind` discriminates `user`, `global`, and `scratch`. Cache keys, provider labels, environment, events, and persistent artifacts MUST use `(kind, id)` rather than id alone. Physical names carry no kind: container, app network, and DNS names derive from the slug, and app volume names derive from the recorded data name (§7.4). The scratch id shape `scratch-<base>-<6 hex>` is therefore reserved: a user app whose slug matches it MUST fail with `AppIdReservedError` (§7.4) before planning. `isLandoScratchSlug` in `@lando/sdk/schema` is the only definition of that shape. A folder first started under such a name and later renamed keeps its recorded data name, so its volumes keep their old names and its data survives; volume ownership checks still apply.
 
 | Field | Contract |
 |---|---|

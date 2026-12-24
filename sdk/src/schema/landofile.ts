@@ -1334,7 +1334,7 @@ const LandofileShapeBase = Schema.Struct({
   name: Schema.optionalKey(
     Schema.String.annotate({
       description:
-        "User-facing app name. Runtime identity is a lowercase ASCII slug: non-alphanumeric runs become one hyphen, edge hyphens are removed, and the result is capped at 57 characters so the lando-<slug> network label stays within DNS's 63-character limit. Names with no ASCII alphanumeric characters use a stable app-root hash.",
+        "User-facing app name. Runtime identity is a lowercase ASCII slug: non-alphanumeric runs become one hyphen, edge hyphens are removed, and the result is capped at 57 characters so the lando-<slug> network label stays within DNS's 63-character limit. Names with no ASCII alphanumeric characters use a stable app-root hash. The slugs global, global-<16 hex digits>, and scratch-<name>-<6 hex digits> are reserved for Lando.",
     }),
   ),
   runtime: Schema.optionalKey(Schema.Literal(4)).annotateKey({
