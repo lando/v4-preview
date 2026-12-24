@@ -552,7 +552,7 @@ Every `lando` app command (`info`, `start`, `exec`, `app:config:lint`) fails the
     </Step>
     <Step name="write-dockerfile-hooks">
       <Run command="lando app:config:translate --from lando3 --write --format=json" />
-      <Verify file="lando3-dockerfile-hooks/.lando.yml" expect={{ regex: "app:\\n\\s+- run: \"php artisan migrate\"\\n\\s+user: www-data\\n\\s+artifact:\\n\\s+- run: \"apt-get -y update\"\\n\\s+user: root\\n\\s+context: ./php\\n\\s+prepare:\\n\\s+- run: \"composer install\"\\n\\s+user: www-data" }} />
+      <Verify file="lando3-dockerfile-hooks/.lando.yml" expect={{ regex: "context: ./php\\n\\s+app:\\n\\s+- run: \"php artisan migrate\"\\n\\s+user: www-data\\n\\s+artifact:\\n\\s+- run: \"apt-get -y update\"\\n\\s+user: root\\n\\s+prepare:\\n\\s+- run: \"composer install\"\\n\\s+user: www-data" }} />
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
     </Step>
     <Step name="dockerfile-hooks-cleanup">

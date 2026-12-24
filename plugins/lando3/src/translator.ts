@@ -47,6 +47,7 @@ import { mergeLegacySources, mergedToPlain, occurrencesAt } from "./legacy-merge
 import { legacyReferenceDiagnostics } from "./legacy-references.ts";
 import { lowerAppNames } from "./lower-top-level.ts";
 import { decodeLando3Landofile } from "./model.ts";
+import { withSourceLayouts } from "./output-layout.ts";
 import { recipeLayerOutputs } from "./recipe-layer-outputs.ts";
 import { type EstablishedLayer, lowerRecipeViews } from "./recipe-lowering.ts";
 import { recipePrefixFacts } from "./recipe-prefix-facts.ts";
@@ -222,7 +223,12 @@ export const makeLando3ConfigTranslator = (ports: Lando3TranslatorPorts): Config
             service: ServiceName.make(name),
           })),
       ].filter(({ service }) => outputServices.has(service));
-      return { outputs, diagnostics, deletions, expectations };
+      return {
+        outputs: withSourceLayouts(outputs, legacyLayers, diagnostics),
+        diagnostics,
+        deletions,
+        expectations,
+      };
     }),
   };
 };
