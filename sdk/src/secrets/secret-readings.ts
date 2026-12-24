@@ -44,7 +44,7 @@ const maySpellTrigger = (source: string): boolean =>
   PLAIN_TRIGGER.test(source) || ESCAPED_TRIGGER.test(source);
 
 /** An encoded blank, whose letter runs into the name after it: `\\nauth=`. */
-const ENCODED_BLANK = /\\+[nrt]/gu;
+const ENCODED_BLANK = /(?<!\\)\\+[nrt]/gu;
 /** A quote directly before `name: ` when the value opens with the other quote. */
 const MESSAGE_OPENER = /(["'])(?=[\w.-]+:[ \t]+(?!\1)["'])/gu;
 
