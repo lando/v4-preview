@@ -67,3 +67,17 @@ export const mergeSecretSpans = (spans: readonly SecretSpan[]): readonly SecretS
   }
   return merged;
 };
+
+/** The spans of `added` that mask something the ordered, disjoint spans of `floor` do not. */
+export const uncoveredSpans = (
+  floor: readonly SecretSpan[],
+  added: readonly SecretSpan[],
+): readonly SecretSpan[] => {
+  const ordered = [...added].sort((left, right) => left.start - right.start);
+  let index = 0;
+  return ordered.filter((span) => {
+    while (index < floor.length && (floor[index]?.end ?? 0) <= span.start) index += 1;
+    const cover = floor[index];
+    return cover === undefined || cover.start > span.start || cover.end < span.end;
+  });
+};

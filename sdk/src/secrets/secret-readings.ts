@@ -3,16 +3,30 @@
  *
  * The scan of the text as written is the floor: it runs unchanged, and other
  * readings only add masked ranges to it, so reading more can never show a byte
- * the plain scan hides. The other reading is each JSON string literal, decoded
- * and read as if it were printed on its own.
+ * the plain scan hides. They are each JSON string literal decoded and read as if
+ * it were printed on its own, the whole of a shell word, a name without the
+ * letter of the escape before it, and a key right after the opener of a message.
  */
 import { replacePatternsBounded, replaceSpansBounded, retainWithinBytes } from "./bounded-redaction.ts";
 import { encodeInLiteral, jsonLiterals } from "./json-literals.ts";
 import { type LineMergeObserver, observeLineMerge } from "./line-merges.ts";
 import type { OpenSecretConstruct } from "./secret-constructs.ts";
 import { SENTINEL } from "./secret-lexeme.ts";
-import { TRIGGER, finalSpans, findOpenSecretConstruct, scanSecretText } from "./secret-scanner.ts";
-import { type SecretSpan, mergeSecretSpans, narrowSpan, renderSecretSpans } from "./secret-spans.ts";
+import {
+  type SecretScan,
+  TRIGGER,
+  finalSpans,
+  findOpenSecretConstruct,
+  scanSecretText,
+} from "./secret-scanner.ts";
+import {
+  type SecretSpan,
+  mergeSecretSpans,
+  narrowSpan,
+  renderSecretSpans,
+  uncoveredSpans,
+} from "./secret-spans.ts";
+import { shellWordSpans } from "./shell-word-spans.ts";
 import { URL_USERINFO_REPLACEMENTS, redactUrlUserinfo, urlUserinfoSpans } from "./url-userinfo.ts";
 
 /** JSON inside JSON is read this many levels deep. */
@@ -28,14 +42,46 @@ const MID_LINE = "\0";
 const maySpellTrigger = (source: string): boolean =>
   PLAIN_TRIGGER.test(source) || ESCAPED_TRIGGER.test(source);
 
+/** The letter of an encoded control character directly before a name: `\\nauth=`. */
+const ESCAPE_LETTER = /(?<=\\)[bfnrt](?=[A-Za-z])/gu;
+/** A quote directly before `name: ` when the value opens with the other quote. */
+const MESSAGE_OPENER = /(["'])(?=[\w.-]+:[ \t]+(?!\1)["'])/gu;
+
+/**
+ * Spans found once `pattern`'s single characters no longer count as part of what
+ * follows them. The respelled text has the same length, so its spans fit `text`.
+ */
+const respelledSpans = (text: string, pattern: RegExp): readonly SecretSpan[] => {
+  const respelled = text.replace(pattern, MID_LINE);
+  return respelled === text ? [] : scanSecretText(respelled).spans;
+};
+
+/** The value of a quoted message's key, closed on its own line and not itself a key. */
+const isMessageValue = (text: string, span: SecretSpan): boolean =>
+  /^["'][^\r\n]*$/u.test(text.slice(span.start, span.end)) && !/[:=]/u.test(text.charAt(span.end));
+
+/** Everything the other readings of `text` mask. */
+const addedSpans = (text: string, scan: SecretScan, depth: number): readonly SecretSpan[] => {
+  const escaped = text.includes("\\");
+  const spans: SecretSpan[] = [];
+  if (scan.triggered) {
+    spans.push(...shellWordSpans(text, scan.spans));
+    if (escaped) spans.push(...respelledSpans(text, ESCAPE_LETTER));
+    spans.push(...respelledSpans(text, MESSAGE_OPENER).filter((span) => isMessageValue(text, span)));
+  }
+  if (escaped && (scan.triggered || ESCAPED_TRIGGER.test(text))) spans.push(...literalSpans(text, depth));
+  return spans;
+};
+
 /** A literal that holds line breaks is a document, so its first line can start a YAML key. */
 const readDecoded = (decoded: string, depth: number): readonly SecretSpan[] => {
   const lead = decoded.includes("\n") ? "" : MID_LINE;
   const text = `${lead}${decoded}`;
+  const scan = scanSecretText(text);
   const spans = mergeSecretSpans([
-    ...finalSpans(text, scanSecretText(text)),
+    ...finalSpans(text, scan),
     ...urlUserinfoSpans(text),
-    ...literalSpans(text, depth - 1),
+    ...addedSpans(text, scan, depth - 1),
   ]);
   return spans.flatMap((span) => {
     const narrowed = narrowSpan(text, span);
@@ -46,8 +92,8 @@ const readDecoded = (decoded: string, depth: number): readonly SecretSpan[] => {
 };
 
 /** The ranges of `text` that hold a secret once its JSON string literals are decoded. */
-const literalSpans = (text: string, depth = MAX_LITERAL_DEPTH): readonly SecretSpan[] => {
-  if (depth === 0 || !text.includes("\\")) return [];
+const literalSpans = (text: string, depth: number): readonly SecretSpan[] => {
+  if (depth === 0) return [];
   return jsonLiterals(text, maySpellTrigger).flatMap(({ decoded, sourceOffset }) =>
     readDecoded(decoded, depth).map((span) => ({
       start: sourceOffset(span.start),
@@ -62,18 +108,29 @@ interface Pass {
   readonly open: OpenSecretConstruct | undefined;
   readonly floor: readonly SecretSpan[];
   readonly added: readonly SecretSpan[];
+  /** Masking changed more than the masked bytes, so the output has to be read again. */
+  readonly unsettled: boolean;
 }
+
+/** A value from an escaped opener to a plain quote took one side of another string's quotes with it. */
+const unpairsQuotes = (text: string, span: SecretSpan): boolean =>
+  text.charAt(span.start) === "\\" &&
+  /["']/u.test(text.charAt(span.end - 1)) &&
+  text.charAt(span.end - 2) !== "\\";
 
 /** In a prefix, a span that reaches past the open construct would take its opener away. */
 const readPass = (staged: string, close: boolean): Pass => {
   const scan = scanSecretText(staged);
   const { open } = scan;
-  const added = scan.triggered || ESCAPED_TRIGGER.test(staged) ? literalSpans(staged) : [];
+  const floor = close ? finalSpans(staged, scan) : scan.spans;
+  const added = uncoveredSpans(floor, addedSpans(staged, scan, MAX_LITERAL_DEPTH));
+  const kept = close || open === undefined ? added : added.filter((span) => span.end <= open.start);
   return {
     staged,
     open,
-    floor: close ? finalSpans(staged, scan) : scan.spans,
-    added: close || open === undefined ? added : added.filter((span) => span.end <= open.start),
+    floor,
+    added: kept,
+    unsettled: kept.length > 0 || floor.some((span) => unpairsQuotes(staged, span)),
   };
 };
 
@@ -96,7 +153,7 @@ export const redactSecrets = (text: string, close: boolean, onLineMerge?: LineMe
     observe(first.staged, first.floor);
     return renderSecretSpans(first.staged, first.floor);
   };
-  if (first.added.length === 0) return floorOnly();
+  if (!first.unsettled) return floorOnly();
   // Masking changes which quotes pair up, so the output is read again until it stops changing.
   const passes = [{ staged: first.staged, spans: mergedSpans(first) }];
   let output = renderSecretSpans(first.staged, mergedSpans(first));
@@ -124,7 +181,7 @@ export const redactSecretsBounded = (text: string, maxBytes: number): string | u
     const pass = readPass(staged, true);
     const rendered = replaceSpansBounded(staged, mergedSpans(pass), maxBytes);
     if (rendered === undefined) return undefined;
-    if (rendered === output || (count === 0 && pass.added.length === 0)) return rendered;
+    if (rendered === output || (count === 0 && !pass.unsettled)) return rendered;
     output = rendered;
   }
   return retainWithinBytes(SENTINEL, maxBytes);
