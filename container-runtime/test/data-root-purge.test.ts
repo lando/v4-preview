@@ -50,6 +50,7 @@ const fixture = ({
   used = false,
   reachable = true,
   legacy = false,
+  bridgeName = bridge,
 } = {}) => {
   const containers = new Map<string, Readonly<Record<string, string>>>([
     ["owned", { ...appLabels, "dev.lando.service": "web" }],
@@ -58,7 +59,7 @@ const fixture = ({
   const networks = new Map<string, { Name: string; Labels: Readonly<Record<string, string>> }>([
     [
       "bridge",
-      { Name: bridge, Labels: { ...rootLabels, [LANDO_NETWORK_ROLE_LABEL]: LANDO_SHARED_NETWORK_ROLE } },
+      { Name: bridgeName, Labels: { ...rootLabels, [LANDO_NETWORK_ROLE_LABEL]: LANDO_SHARED_NETWORK_ROLE } },
     ],
     ["private", { Name: "web-private", Labels: appLabels }],
   ]);
@@ -204,6 +205,26 @@ test("deletes only this root's objects in dependency order, with owned images re
     ...tags.map((tag) => `images:${tag}`),
   ]);
   expect([...containers.keys()]).toEqual(["peer"]);
+});
+
+test("removes a shared bridge the provider renamed, and retains one under a name nobody planned", async () => {
+  const bridgeName = "vm-shared";
+  const renamed = fixture({ bridgeName });
+  const isPhysicalNetworkName = (physical: string, logical: string) =>
+    physical === bridgeName && logical === bridge;
+  expect(await sweep(renamed.api, { ...options, isPhysicalNetworkName })).toMatchObject({
+    retained: [],
+    failed: [],
+  });
+  // The shared bridge goes last, after every private network that could still use it.
+  expect(renamed.actions.filter((action) => action.startsWith("networks:"))).toEqual([
+    "networks:private",
+    "networks:bridge",
+  ]);
+
+  const unplanned = fixture({ bridgeName });
+  expect((await sweep(unplanned.api)).retained).toEqual(["network bridge: structural ownership unverified"]);
+  expect(unplanned.actions).not.toContain("networks:bridge");
 });
 
 const withInventory = async (run: (opts: typeof options, pluginRoot: string) => Promise<void>) => {
