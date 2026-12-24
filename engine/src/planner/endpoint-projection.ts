@@ -113,6 +113,7 @@ export const projectEndpoints = Effect.fnUntraced(function* (input: {
           .filter((feature) => !substituted.has(feature.id))
           .flatMap((feature) => feature.validation?.handledServiceFields ?? []),
       );
+      const family = resolution.connection?.family;
       for (const field of [
         "webroot",
         "consolePort",
@@ -121,6 +122,7 @@ export const projectEndpoints = Effect.fnUntraced(function* (input: {
         "creds",
         "ini",
         "cnf",
+        "conf",
         "allowOverride",
         "framework",
       ] as const) {
@@ -128,6 +130,7 @@ export const projectEndpoints = Effect.fnUntraced(function* (input: {
         if (field === "uploadDirs" && seed.authoredService.uploadDirs?.length === 0) continue;
         if (field === "ini" && Object.keys(seed.authoredService.ini ?? {}).length === 0) continue;
         if (field === "cnf" && Object.keys(seed.authoredService.cnf ?? {}).length === 0) continue;
+        if (field === "conf" && Object.keys(seed.authoredService.conf ?? {}).length === 0) continue;
         const { message, remediation } = {
           webroot: {
             message: `Service ${name} sets webroot, but nothing in this service uses it.`,
@@ -157,11 +160,28 @@ export const projectEndpoints = Effect.fnUntraced(function* (input: {
             message: `Service ${name} sets ini, but its type does not render INI settings.`,
             remediation: "Remove ini, or mount your own file with mounts:.",
           },
-          cnf: {
-            message: `Service ${name} sets cnf, but its type does not render MySQL or MariaDB server options.`,
-            remediation:
-              "Set cnf on a mysql or mariadb service. Otherwise remove it, or mount your own file with mounts:.",
-          },
+          cnf:
+            family === "postgres"
+              ? {
+                  message: `Service ${name} sets cnf, but cnf holds MySQL and MariaDB server options and this service runs PostgreSQL.`,
+                  remediation: "Set PostgreSQL settings under conf instead.",
+                }
+              : {
+                  message: `Service ${name} sets cnf, but its type does not render MySQL or MariaDB server options.`,
+                  remediation:
+                    "Set cnf on a mysql or mariadb service. Otherwise remove it, or mount your own file with mounts:.",
+                },
+          conf:
+            family === "mysql" || family === "mariadb"
+              ? {
+                  message: `Service ${name} sets conf, but conf holds PostgreSQL settings and this service runs ${family === "mysql" ? "MySQL" : "MariaDB"}.`,
+                  remediation: "Set server options under cnf instead.",
+                }
+              : {
+                  message: `Service ${name} sets conf, but its type does not take PostgreSQL settings.`,
+                  remediation:
+                    "Set conf on a postgres service. Otherwise remove it, or mount your own file with mounts:.",
+                },
           allowOverride: {
             message: `Service ${name} sets allowOverride, but Lando cannot configure Apache overrides on this service.`,
             remediation:

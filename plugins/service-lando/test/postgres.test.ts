@@ -9,6 +9,7 @@ import {
   postgresServiceType,
 } from "../src/services/postgres.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
+import { CHECKED_POSTGRES_LAUNCHER } from "./support/postgres-launcher.ts";
 
 const metadata = {
   resolvedAt: "2026-05-15T08:00:00Z",
@@ -131,7 +132,7 @@ describe("postgres ServiceType", () => {
     );
 
     expect(plan?.artifact).toEqual({ kind: "ref", ref: "postgres:19" });
-    expect(plan?.command).toEqual(["postgres", "-c", "port=5432"]);
+    expect(plan?.command).toEqual([...CHECKED_POSTGRES_LAUNCHER, "-c", "port=5432"]);
     expect(pinned?.command).toEqual(plan?.command);
     expect(custom?.command).toBeUndefined();
   });
@@ -282,7 +283,7 @@ describe("postgres ServiceType", () => {
     ]);
   });
 
-  test("mounts config.server read-only and sets postgres -c config_file when no authored command", async () => {
+  test("mounts config.server read-only and passes config_file when no authored command", async () => {
     const plan = await planPostgres({
       type: "postgres",
       config: { server: "config/postgresql.conf" },
@@ -298,7 +299,7 @@ describe("postgres ServiceType", () => {
       realization: "passthrough",
     });
     expect(plan.command).toEqual([
-      "postgres",
+      ...CHECKED_POSTGRES_LAUNCHER,
       "-c",
       "config_file=/etc/lando/postgresql.conf",
       "-c",
@@ -306,17 +307,20 @@ describe("postgres ServiceType", () => {
     ]);
   });
 
-  test("keeps an authored port ahead of config.server", async () => {
+  test("keeps an authored port ahead of config.server, with conf between them", async () => {
     const plan = await planPostgres({
       type: "postgres",
       port: 5433,
       config: { server: "config/postgresql.conf" },
+      conf: { max_connections: 50 },
     });
 
     expect(plan.command).toEqual([
-      "postgres",
+      ...CHECKED_POSTGRES_LAUNCHER,
       "-c",
       "config_file=/etc/lando/postgresql.conf",
+      "-c",
+      "max_connections=50",
       "-c",
       "port=5433",
     ]);

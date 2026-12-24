@@ -1098,7 +1098,10 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "service-postgres",
     guide: "docs/guides/services/postgres.mdx",
-    sources: ["plugins/service-lando/src/services/postgres.ts"],
+    sources: [
+      "plugins/service-lando/src/services/_postgres-conf.ts",
+      "plugins/service-lando/src/services/postgres.ts",
+    ],
   },
   {
     feature: "service-python",

@@ -80,3 +80,43 @@ describe("cnf", () => {
     expect(Result.isSuccess(result)).toBe(true);
   });
 });
+
+describe("conf", () => {
+  test("keeps flat text, number, and boolean values through a round trip", () => {
+    // Given
+    const input = {
+      type: "postgres:16",
+      conf: { max_connections: 50, jit: false, search_path: "", "auto_explain.log_min_duration": "250ms" },
+    };
+    // When / Then
+    expect<unknown>(
+      Schema.encodeSync(ServiceConfig)(Schema.decodeUnknownSync(ServiceConfig)(input, strict)),
+    ).toEqual(input);
+  });
+
+  test("tells the author to write a list as one text value", () => {
+    // Given / When
+    const [found] = issues({ conf: { shared_preload_libraries: ["pg_stat_statements", "auto_explain"] } });
+    // Then
+    expect(found).toMatchObject({ path: ["conf", "shared_preload_libraries"] });
+    expect(found?.message).toContain("comma-separated");
+  });
+
+  test.each(["max connections", "max-connections", "1x", "-c", "a=b", "a."])(
+    "refuses the setting name %j",
+    (key) => {
+      // Given / When / Then
+      expect(findings({ conf: { [key]: "x" } })).toEqual([{ path: ["conf", key], reason: "settings.key" }]);
+    },
+  );
+
+  test("names the dotted key when an extension's setting is nested", () => {
+    // Given / When
+    const [found] = issues({ conf: { auto_explain: { log_min_duration: 0 } } });
+    // Then
+    expect(found).toMatchObject({ path: ["conf", "auto_explain"], reason: "settings.nested-map" });
+    expect(found?.message).toContain(
+      `lando app:config:set 'services.<service>.conf["auto_explain.log_min_duration"]' <value>`,
+    );
+  });
+});

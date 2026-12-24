@@ -125,12 +125,12 @@ export const CONFIG_LINT_RULES = {
       {
         id: "settings.key",
         summary:
-          "A settings map such as `ini` or `cnf` has a key that is not a directive name of the target file.",
+          "A settings map (`ini`, `cnf`, or `conf`) has a key that is not a setting name of the target program.",
       },
       {
         id: "settings.nested-map",
         summary:
-          "A settings map such as `ini` or `cnf` nests a map under a key. Names are flat: write `date.timezone` as one key, and write MySQL options directly under `cnf` without a `[mysqld]` section.",
+          "A settings map (`ini`, `cnf`, or `conf`) nests a map under a key. Names are flat: write `date.timezone` as one key, and write MySQL options directly under `cnf` without a `[mysqld]` section.",
       },
     ],
   },
@@ -157,7 +157,7 @@ export const CONFIG_LINT_RULES = {
     stages: ["resolve", "planning"],
     severities: ["error"],
     summary:
-      "Service configuration: an unknown app primary service, native port variables, reserved ports, unsupported versions, storage scopes, duplicate log source ids, `appMount`, `webroot`, `ini`, or `cnf` on a type without support, settings a service type cannot render, and endpoint declarations.",
+      "Service configuration: an unknown app primary service, native port variables, reserved ports, unsupported versions, storage scopes, duplicate log source ids, `appMount`, `webroot`, `ini`, `cnf`, or `conf` on a type without support, settings a service type cannot render, and endpoint declarations.",
     examplePaths: [
       "services.db.environment.PGPORT",
       "services.web.endpoints",
@@ -186,7 +186,7 @@ export const CONFIG_LINT_RULES = {
       {
         id: "settings.not-repeatable",
         summary:
-          "A list for a directive that takes one value (for PHP only `extension` and `zend_extension` repeat), or one `cnf` option set under two spellings, with `-` and with `_`.",
+          "A list for a directive that takes one value (for PHP only `extension` and `zend_extension` repeat), or one database setting under two spellings: a `cnf` option with `-` and with `_`, or a `conf` setting in two letter cases.",
       },
       {
         id: "settings.managed-key",

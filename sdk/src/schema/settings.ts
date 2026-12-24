@@ -78,12 +78,14 @@ const IniValue = Schema.Union([SettingsScalar, IniList]).annotate({
   message: "An ini value must be text, a number, a boolean, or a non-empty list of those.",
 });
 
-/** The dotted spelling and CLI selector that replace a nested map under `ini`. */
-const nestedIniMessage = (key: string, value: object): string => {
-  const [first = key, ...rest] = leafPaths(value, key);
-  const others = rest.length === 0 ? "" : ` (and ${rest.join(", ")})`;
-  return `ini keys are flat php.ini directive names, so ${first} is one key, not a nested map. Write "${first}": <value>${others} under ini, or run: lando app:config:set 'services.<service>.ini["${first}"]' <value>`;
-};
+/** The dotted spelling and CLI selector that replace a nested map under `field`. */
+const nestedDottedMessage =
+  (field: string, names: string): NestedMapMessage =>
+  (key, value) => {
+    const [first = key, ...rest] = leafPaths(value, key);
+    const others = rest.length === 0 ? "" : ` (and ${rest.join(", ")})`;
+    return `${field} keys are flat ${names}, so ${first} is one key, not a nested map. Write "${first}": <value>${others} under ${field}, or run: lando app:config:set 'services.<service>.${field}["${first}"]' <value>`;
+  };
 
 export const IniSettings = flatSettingsMap(IniValue, {
   description: INI_SETTINGS_DESCRIPTION,
@@ -91,7 +93,7 @@ export const IniSettings = flatSettingsMap(IniValue, {
   keyPattern: INI_KEY_PATTERN,
   keyMessage: (key) =>
     `${JSON.stringify(key)} is not a php.ini directive name. Use the name exactly as php.ini spells it: letters, digits, _ and -, with dots between segments, such as date.timezone.`,
-  nestedMessage: nestedIniMessage,
+  nestedMessage: nestedDottedMessage("ini", "php.ini directive names"),
 });
 export type IniSettings = typeof IniSettings.Type;
 
@@ -131,3 +133,26 @@ export const CnfSettings = flatSettingsMap(
   },
 );
 export type CnfSettings = typeof CnfSettings.Type;
+
+// ==== PostgreSQL settings =====================================================
+
+export const CONF_SETTINGS_DESCRIPTION =
+  "PostgreSQL services: server settings, keyed by the setting name as postgresql.conf spells it (max_connections, auto_explain.log_min_duration). Values are text, numbers, or booleans. Lando passes them to the server on its command line, where they win over every configuration file, so changing them restarts the service without rebuilding its image.";
+
+const CONF_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_$]*(?:\.[A-Za-z_][A-Za-z0-9_$]*)*$/u;
+
+export const ConfSettings = flatSettingsMap(
+  SettingsScalar.annotate({
+    message:
+      "A conf value must be text, a number, or a boolean. Write a list as one comma-separated text value, such as pg_stat_statements,auto_explain.",
+  }),
+  {
+    description: CONF_SETTINGS_DESCRIPTION,
+    expected: "a map of PostgreSQL setting names to values",
+    keyPattern: CONF_KEY_PATTERN,
+    keyMessage: (key) =>
+      `${JSON.stringify(key)} is not a PostgreSQL setting name. Use the name as postgresql.conf spells it: start with a letter or _, then letters, digits, _ and $, with a dot only after an extension's name, such as max_connections or auto_explain.log_min_duration.`,
+    nestedMessage: nestedDottedMessage("conf", "postgresql.conf setting names"),
+  },
+);
+export type ConfSettings = typeof ConfSettings.Type;

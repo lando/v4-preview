@@ -29,7 +29,11 @@ const lint = async (service: string) => {
 
 describe("service tuning fields on a type that does not support them", () => {
   test.each([
-    { field: "cnf", type: "postgres:16", value: "\n      max_connections: 50", use: "mysql or mariadb" },
+    { field: "cnf", type: "postgres:16", value: "\n      max_connections: 50", use: "under conf" },
+    { field: "cnf", type: "node:22", value: "\n      max_connections: 50", use: "mysql or mariadb" },
+    { field: "conf", type: "mysql:8.4", value: "\n      max_connections: 50", use: "under cnf" },
+    { field: "conf", type: "mariadb:11.4", value: "\n      max_connections: 50", use: "under cnf" },
+    { field: "conf", type: "redis:7", value: "\n      max_connections: 50", use: "postgres" },
   ])("refuse $field on $type", async ({ field, type, value, use }) => {
     // Given / When
     const violations = await lint(`    type: ${type}\n    ${field}: ${value}\n`);
@@ -46,7 +50,7 @@ describe("service tuning fields on a type that does not support them", () => {
 
   test("accept values that ask for nothing", async () => {
     // Given / When / Then
-    expect(await lint("    type: node:22\n    cnf: {}\n")).toEqual([]);
+    expect(await lint("    type: node:22\n    cnf: {}\n    conf: {}\n")).toEqual([]);
   });
 });
 

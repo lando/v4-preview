@@ -248,7 +248,7 @@ Compare individual layers with `lando app:config --source raw --format=json`, or
 - Scheduled jobs match by `name`. See [Change a job in a local layer](../services/schedule.mdx#change-a-job-in-a-local-layer).
 - Every other list replaces, including scalar arrays, tooling `cmds`, event step lists, and opaque extension arrays. A step's `service` is where it runs, not a merge identity.
 
-The settings maps `ini` and `cnf` are maps, not lists, so they merge key by key like `environment`: a local layer changes the options it names and keeps the rest.
+The settings maps `ini`, `cnf`, and `conf` are maps, not lists, so they merge key by key like `environment`: a local layer changes the options it names and keeps the rest.
 
 Route identities with template expressions match by their literal text, including case. Untouched `both` entries stay authored; matching one of their schemes splits only that entry.
 

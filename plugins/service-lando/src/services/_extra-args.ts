@@ -31,9 +31,9 @@ export type ReservedArgRule =
       readonly remediation: string;
     }
   | {
-      /** Postgres-style `-c key=value` (key may be the next token). */
-      readonly form: "postgres-c";
-      readonly key: string;
+      /** A PostgreSQL setting, as `-c name=value` (the assignment may be the next token) or `--name=value`. */
+      readonly form: "postgres-setting";
+      readonly name: string;
       readonly remediation: string;
     };
 
@@ -75,14 +75,10 @@ export const firstReservedExtraArg = (
             return { index, remediation: rule.remediation };
           }
           break;
-        case "postgres-c": {
-          if (!token.startsWith("-c")) break;
-          const assignment = token === "-c" ? args[index + 1] : token.slice(2);
-          if (assignment !== undefined && assignmentStartsWithKey(assignment, rule.key)) {
+        case "postgres-setting":
+          if (postgresSettingOf(token, args[index + 1]) === rule.name)
             return { index, remediation: rule.remediation };
-          }
           break;
-        }
         default:
           return absurd(rule);
       }
@@ -91,9 +87,14 @@ export const firstReservedExtraArg = (
   return undefined;
 };
 
-const assignmentStartsWithKey = (assignment: string, key: string): boolean => {
-  if (assignment === key) return true;
-  return assignment.startsWith(`${key}=`) || assignment.startsWith(`${key} `);
+/** The setting an argument names, spelled as the server reads it: any letter case, `-` as `_`. */
+const postgresSettingOf = (token: string, next: string | undefined): string | undefined => {
+  const assignment = token.startsWith("--")
+    ? token.slice(2)
+    : token === "-c"
+      ? next
+      : /^-c(.+)$/su.exec(token)?.[1];
+  return assignment?.split("=", 1)[0]?.trim().toLowerCase().replaceAll("-", "_");
 };
 
 export const PORT_EXTRA_ARGS_REMEDIATION = "Set port: instead of overriding the listen port in extraArgs.";

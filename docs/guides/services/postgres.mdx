@@ -127,9 +127,127 @@ lando psql < dump.sql
 
 Piped input skips the live session: `psql` runs the file, reaches its end, and exits.
 
-## Use your own postgresql.conf
+## Change server settings
 
-Set `config.server` to an app-relative file when the stock config isn't enough:
+Set server settings under `conf:` on the service. Each key is the setting name as `postgresql.conf` spells it:
+
+```yaml
+services:
+  db:
+    type: postgres
+    conf:
+      max_connections: 200
+      shared_preload_libraries: pg_stat_statements,auto_explain
+      auto_explain.log_min_duration: 250ms
+```
+
+Or set one at a time from the app directory on your host. Quote a name that has a dot, so it stays one key:
+
+```sh
+lando app:config:set services.db.conf.max_connections 200
+lando app:config:set 'services.db.conf["auto_explain.log_min_duration"]' 250ms
+```
+
+Then restart the app. On an app you haven't started yet, run `lando start` instead.
+
+```sh
+lando restart
+```
+
+Lando recreates the `db` container with the new settings. It doesn't rebuild an image, and your data stays in its volume. Ask the server what it uses now:
+
+```sh
+lando psql -tA -c 'SHOW max_connections;'
+```
+
+Values are text, numbers, or `true` and `false`, which the server gets as `on` and `off`. Text arrives as you wrote it, without the quotes `postgresql.conf` needs. Write a list as one comma-separated text value. Settings aren't private, so Lando refuses a `${secret:...}` value here.
+
+A `.lando.local.yml` that sets `conf:` changes the settings it names and keeps the rest from `.lando.yml`. See [how layers merge](../landofile/your-landofile.mdx#override-a-list-in-a-local-layer).
+
+`conf:` works with any tag of the official `postgres` image, and with `pgvector/pgvector` and `postgis/postgis`, which start their server the same way.
+
+  <Scenario id="server-settings" layer="e2e" timeout={600000} render={false} reason="Set conf settings, read them from the running server, change one, and apply it with restart; a misspelled setting stops the first start without ruining the new database">
+    <Hidden reason="A misspelled setting fails the first start with the server's message, and the corrected app starts on the same volume">
+      <Step name="misspelled-setting">
+        <UseFixture name="postgres-demo" />
+        <Run command="lando app:config:set services.db.conf.max_conections 200" />
+        <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: "(?=[\\s\\S]*\"_tag\":\"ServiceNotReadyError\")(?=[\\s\\S]*unrecognized configuration parameter [\\\\\"]*max_conections)" } }} />
+        <Run command="lando app:config:unset services.db.conf.max_conections" />
+      </Step>
+    </Hidden>
+    <Step name="set-and-start">
+      <Run command="lando app:config:set services.db.conf.max_connections 200" />
+      <Run command="lando app:config:set services.db.conf.shared_preload_libraries pg_stat_statements,auto_explain" />
+      <Run command={`lando app:config:set 'services.db.conf["auto_explain.log_min_duration"]' 250ms`} />
+      <Run command="lando start" />
+      <Verify command={`lando psql -tA -c "SELECT current_setting('max_connections'), current_setting('shared_preload_libraries'), current_setting('auto_explain.log_min_duration')"`} expect={{ stdout: { regex: "^200\\|pg_stat_statements,auto_explain\\|250ms\\s*$" } }} />
+    </Step>
+    <Step name="change-and-restart">
+      <Run command={`lando psql -c "CREATE TABLE kept (id INT PRIMARY KEY); INSERT INTO kept VALUES (7);"`} />
+      <Run command="lando app:config:set services.db.conf.max_connections 60" />
+      <Run command="lando restart" />
+      <Verify command="lando psql -tA -c 'SHOW max_connections'" expect={{ stdout: { regex: "^60\\s*$" } }} />
+      <Verify command="lando psql -tA -c 'SELECT id FROM kept'" expect={{ stdout: { regex: "^7\\s*$" } }} />
+    </Step>
+    <Hidden reason="A setting in extraArgs wins over the same one in conf">
+      <Step name="extra-args-win">
+        <Run command={`lando app:config:set services.db.extraArgs '["-c","max_connections=70"]' --type json`} />
+        <Run command="lando restart" />
+        <Verify command="lando psql -tA -c 'SHOW max_connections'" expect={{ stdout: { regex: "^70\\s*$" } }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup"><Cleanup /><Run command="lando destroy -y --volumes" /></Step>
+  </Scenario>
+
+## Fix a setting Lando or the server refuses
+
+`lando app:config:lint` checks `conf:` without starting anything, and `lando start` makes the same checks. Each finding names the setting and the fix.
+
+| You wrote | What happens |
+| --- | --- |
+| `port`, `config_file`, `data_directory`, `listen_addresses`, `unix_socket_directories`, `hba_file`, or `ident_file` | Error. Lando manages these. Set `port:` on the service to move the listener and `config.server` to load your own file. |
+| One setting in two letter cases, such as `TimeZone` and `timezone` | Error. The server ignores letter case, so only one would apply. Keep one spelling in every Landofile layer. |
+| A list, or a map such as `auto_explain:` with settings under it | Error. Write a list as one comma-separated value, and an extension's setting as one dotted key. |
+| `conf:` together with `command:` or `entrypoint:` | Error. Your command starts the server, so pass each setting there as `-c name=value`. |
+| `conf:` together with another `image:`, or with a build context | Error. Lando can't tell how that image starts its server. If it runs its command the way the official image does, set `command: [postgres, -c, max_connections=200]` instead. |
+
+Lando doesn't know which settings your PostgreSQL version has. The server does. If it doesn't know a setting, or can't use its value, it stops, and `lando start` or `lando restart` fails with `ServiceNotReadyError` and the server's own message:
+
+```text
+FATAL:  unrecognized configuration parameter "max_conections"
+```
+
+Correct the setting and run the command again. Your data is safe either way. On a new database, Lando has the server check its settings from `conf:`, `config.server`, and `extraArgs:` before it creates the data directory. That adds about two seconds to that database's first start.
+
+  <Scenario id="conf-mistakes" render={false} reason="Lint refuses a setting Lando manages, one setting in two letter cases, conf beside an authored command, and cnf on PostgreSQL">
+    <Step name="managed-setting">
+      <UseFixture name="postgres-demo" />
+      <Run command="lando app:config:set services.db.conf.Port 5433" />
+      <Verify command={`lando app:config:lint --jq '.result.violations[] | select(.reason == "settings.managed-key") | [.severity, (.path | join(".")), .suggestion] | join("|")'`} expectExit={1} expect={{ stdout: "error|services.db.conf.Port|Remove it from conf and set port: on the service.\n" }} />
+      <Run command="lando app:config:unset services.db.conf.Port" />
+    </Step>
+    <Step name="two-letter-cases">
+      <Run command="lando app:config:set services.db.conf.TimeZone UTC" />
+      <Run command="lando app:config:set services.db.conf.timezone Europe/Paris" />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.reason == "settings.not-repeatable") | .path | join(".")] | join(",")'`} expectExit={1} expect={{ stdout: "services.db.conf.TimeZone,services.db.conf.timezone\n" }} />
+      <Run command="lando app:config:unset services.db.conf.timezone" />
+    </Step>
+    <Step name="own-command">
+      <Run command={`lando app:config:set services.db.command '["postgres"]' --type json`} />
+      <Verify command={`lando app:config:lint --jq '.result.violations[] | [.reason, (.path | join("."))] | join("|")'`} expectExit={1} expect={{ stdout: "settings.unproven-runtime|services.db.conf\n" }} />
+      <Run command="lando app:config:unset services.db.command" />
+    </Step>
+    <Step name="mysql-key">
+      <Run command="lando app:config:unset services.db.conf" />
+      <Run command="lando app:config:set services.db.cnf.max_connections 200" />
+      <Verify command={`lando app:config:lint --jq '.result.violations[] | [(.path | join(".")), .suggestion] | join("|")'`} expectExit={1} expect={{ stdout: "services.db.cnf|Set PostgreSQL settings under conf instead.\n" }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
+
+## Use a whole postgresql.conf
+
+Keep `conf:` for individual settings. Set `config.server` to an app-relative file when you already have a `postgresql.conf`:
 
 ```yaml
 services:
@@ -145,27 +263,36 @@ Lando's planned port, `port:` or the default, beats a port line in your config f
 
 The path has to stay inside the app root. Absolute paths, paths that climb out of the app root, and symlinks that point outside it are rejected when Lando plans the app, before anything starts.
 
-To add daemon flags without replacing Lando's launcher, use
-[`extraArgs:`](./extra-args.mdx):
+Lando replaces the image's file with yours, so set `listen_addresses = '*'` in it. Without that line, the server accepts connections only from inside its own container.
+
+With `config.server`, Lando still reads the database version from the default data directory, `/var/lib/postgresql/data`.
+
+If you also set `command:` or `entrypoint:` on the service, yours wins. Lando won't append the `-c config_file=...` flag to a command you wrote yourself, so pass it in your own command if you still want the file loaded.
+
+## Add daemon flags
+
+[`extraArgs:`](./extra-args.mdx) appends arguments to the `postgres` command line without replacing Lando's launcher. Use `conf:` for settings, and keep `extraArgs:` for a flag that isn't a setting or has to win:
 
 ```yaml
 services:
   db:
     type: postgres
     extraArgs:
-      - -c
-      - max_connections=200
+      - -d
+      - "2"
 ```
 
-Lando keeps the planned port and any `config.server` flag, then appends your
-list. Set `port:` or `config.server` rather than passing `-p`, `-c port=...`,
-or `-c config_file=...`. `-D` and `-c data_directory=...` are also reserved:
-keep the default data directory or use `command:` for a custom launcher.
-With `config.server`, Lando still reads the database version from the default
-data directory, `/var/lib/postgresql/data`. Custom images and Compose builds
-reject `extraArgs:`.
+Set `port:` or `config.server` rather than passing `-p`, `-c port=...`, or `-c config_file=...`. `-D` and `-c data_directory=...` are also reserved: keep the default data directory or use `command:` for a custom launcher. `extraArgs:` works with the same images as `conf:`.
 
-If you also set `command:` or `entrypoint:` on the service, yours wins. Lando won't append the `-c config_file=...` flag to a command you wrote yourself, so pass it in your own command if you still want the file loaded.
+## Know which setting wins
+
+When more than one place sets a setting, the later one in this list wins:
+
+1. The image's own defaults, or your `config.server` file in their place.
+2. A setting you saved with `ALTER SYSTEM`.
+3. `conf:`.
+4. The port Lando passes.
+5. `extraArgs:`.
 
 ## Change the port
 
