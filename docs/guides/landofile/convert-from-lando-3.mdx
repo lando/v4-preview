@@ -71,7 +71,7 @@ Each Lando 3 layer converts to the v4 layer of the same name:
 
 ### Recipes
 
-A Lando 3 recipe name becomes the matching bundled Lando 4 recipe block, and any `config:` settings become recipe options or service settings. The converted app is the app `lando init` would write for those options, with your Lando 3 settings added.
+A Lando 3 recipe name becomes the matching bundled Lando 4 recipe block, and any `config:` settings become recipe options or service settings. The converted app is the app `lando init` would write for those options, with your Lando 3 settings added. Your project already exists, so any build step that creates one, such as Drupal's, is left out.
 
 | Lando 3 recipe | Lando 4 recipe |
 | --- | --- |

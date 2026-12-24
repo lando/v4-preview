@@ -698,7 +698,11 @@ const expectFollowsOptions = async (
       decomposer.decompose({ producer: decomposer.producer, options, secrets: {} }),
     );
     const selected = Result.getOrThrow(selectRecipeVariants(generated.fragment, options));
-    const base = { name: "app", ...selected, recipe: generated.provenance };
+    // The app exists, so the recipe's step that creates one is gone. Only Drupal's PHP service has one.
+    const { appserver, ...others } = mapping(selected.services);
+    const { build: _creation, ...existing } = mapping(appserver);
+    const services = appserver === undefined ? others : { ...others, appserver: existing };
+    const base = { name: "app", ...selected, services, recipe: generated.provenance };
     const expected = mergeLandofiles([base, lando3Defaults(named, base), ...authored(options)]);
     expect({ changed, app: await load(edited(outputs, changed)) }).toEqual({
       changed,

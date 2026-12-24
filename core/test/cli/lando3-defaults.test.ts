@@ -301,3 +301,32 @@ test.each([
   const off = await convert({ ".lando.yml": `name: app\nrecipe: ${recipe}\ntooling: {${task}: false}\n` });
   expect(off.outputs[0]?.fragment).toHaveProperty(["tooling", task], false);
 });
+
+/** Every build step of an app, whichever options are on. */
+const buildSteps = (value: unknown): readonly unknown[] =>
+  isPlainRecord(value)
+    ? Object.entries(value).flatMap(([key, item]) =>
+        key === "build" ? Object.values(mapping(item)).flat() : buildSteps(item),
+      )
+    : Array.isArray(value)
+      ? value.flatMap(buildSteps)
+      : [];
+
+test.each(["lamp", "lemp", "laravel", "symfony", "wordpress", "backdrop", "joomla", "drupal11", "mean"])(
+  "recipe: %s never creates a project, also after an option changes",
+  async (recipe) => {
+    const files = { ".lando.yml": `name: app\nrecipe: ${recipe}\n` };
+    const first = await convert(files);
+    const later = await convert({ ".lando.local.yml": "config: {xdebug: true}\n" }, first.outputs);
+    for (const { outputs } of [first, later])
+      expect(outputs.flatMap(({ fragment }) => buildSteps(fragment))).toEqual([]);
+  },
+);
+
+test("an app keeps its own build steps beside the one that goes", async () => {
+  const { build } = await service(
+    "recipe: drupal11\nservices: {appserver: {build: [composer install]}}",
+    "appserver",
+  );
+  expect(build).toEqual({ prepare: [{ run: "composer install" }] });
+});

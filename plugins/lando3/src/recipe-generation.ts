@@ -95,6 +95,47 @@ export const recipeViewWithLiveVariants = (
   );
 };
 
+/** A command that starts a new project, and fails or overwrites files in an app that already has one. */
+const createsProject = (step: unknown): boolean =>
+  /^lando-(?:create-project|(?:[a-z]+-)*scaffold)(?:\s|$)/.test(
+    String(isPlainRecord(step) ? step.run : step),
+  );
+
+const withoutCreation = (build: V4Wire): V4Wire =>
+  Object.fromEntries(
+    Object.entries(build).flatMap(([phase, steps]) => {
+      if (!Array.isArray(steps)) return [[phase, steps]];
+      const kept = steps.filter((step) => !createsProject(step));
+      return kept.length === 0 ? [] : [[phase, kept]];
+    }),
+  );
+
+/** The recipe for an app that already exists: the same, without the build steps that create a project. */
+export const forExistingApp = (fragment: V4Wire): V4Wire => ({
+  ...fragment,
+  ...(isPlainRecord(fragment.services)
+    ? {
+        services: Object.fromEntries(
+          Object.entries(fragment.services).map(([name, service]) => {
+            if (!isPlainRecord(service) || !isPlainRecord(service.build)) return [name, service];
+            const { build, ...others } = service;
+            const kept = withoutCreation(service.build);
+            return [name, Object.keys(kept).length === 0 ? others : { ...others, build: kept }];
+          }),
+        ),
+      }
+    : {}),
+  ...(Array.isArray(fragment.variants)
+    ? {
+        variants: fragment.variants.map((variant: unknown) =>
+          isPlainRecord(variant) && isPlainRecord(variant.config)
+            ? { ...variant, config: forExistingApp(variant.config) }
+            : variant,
+        ),
+      }
+    : {}),
+});
+
 export const recipeGeneration = (ports: Lando3TranslatorPorts) => {
   const memo = new Map<string, RecipeView>();
   const generate = Effect.fnUntraced(function* (
@@ -141,7 +182,7 @@ export const recipeGeneration = (ports: Lando3TranslatorPorts) => {
         message: `The bundled ${recipeId} decomposer returned a non-mapping fragment.`,
         remediation: `Repair the bundled ${recipeId} decomposer to return an authoring mapping.`,
       });
-    const generated = { provenance: decomposed.provenance, fragment: decomposed.fragment };
+    const generated = { provenance: decomposed.provenance, fragment: forExistingApp(decomposed.fragment) };
     memo.set(key, generated);
     return generated;
   });
