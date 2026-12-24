@@ -110,6 +110,27 @@ test("the provider contract rejects a runtime that advertises parking but runs t
   });
 });
 
+test("the provider contract rejects a listing that mixes a scratch app with the user app of its id", async () => {
+  const provider = makeTestRuntimeProvider();
+  const error = await Effect.runPromise(
+    Effect.flip(
+      runProviderContract({
+        ...provider,
+        list: (filter) =>
+          provider
+            .list({})
+            .pipe(
+              Effect.map((rows) => rows.filter((row) => filter.app === undefined || row.app === filter.app)),
+            ),
+      }),
+    ),
+  );
+  expect(error).toMatchObject({
+    _tag: "ContractFailure",
+    assertion: "list reports only the user app's containers",
+  });
+});
+
 test("the provider contract rejects a runtime that advertises but ignores the continuation", async () => {
   const provider = makeTestRuntimeProvider();
   const error = await Effect.runPromise(
@@ -287,7 +308,7 @@ test("switching a service between parked and normal replaces its container; reap
         const first = yield* provider.inspect(target);
         yield* provider.apply(parked, { reconcile: true });
         const again = yield* provider.inspect(target);
-        const [listed] = yield* provider.list({ app: plan.id });
+        const [listed] = yield* provider.list({ app: plan.id, kind: "user" });
         yield* provider.bringDownObserved(again, "stop");
         const stopped = yield* provider.inspect(target);
         yield* provider.apply(plan, { reconcile: true });

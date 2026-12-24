@@ -70,6 +70,7 @@ import {
   makeAppPlanFixture,
   makeServicePlanFixture,
   makeTestRuntimeProviderRegistry,
+  matchesListFilter,
 } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, DateTime, Effect, Exit, Fiber, Layer, Queue, Schema, Stream } from "effect";
@@ -664,10 +665,8 @@ const makeStartLayer = (
                   : Effect.fail(options.inspectFailure))),
         ),
       ),
-    list: (filter = {}) =>
-      Effect.sync(() =>
-        [...observed.values()].filter((service) => filter.app === undefined || service.app === filter.app),
-      ),
+    list: (filter) =>
+      Effect.sync(() => [...observed.values()].filter((service) => matchesListFilter(filter, service))),
   };
 
   const layer = Layer.mergeAll(
@@ -964,10 +963,8 @@ const makeAutoStartLayer = async (options: {
           throw new Error(`Fixture service ${target.app}:${target.service} was not applied`);
         return runtime;
       }),
-    list: (filter = {}) =>
-      Effect.sync(() =>
-        [...observed.values()].filter((service) => filter.app === undefined || service.app === filter.app),
-      ),
+    list: (filter) =>
+      Effect.sync(() => [...observed.values()].filter((service) => matchesListFilter(filter, service))),
   };
   const manifest = Schema.decodeSync(PluginManifest)({
     name: "@lando/fake-start-global",

@@ -1,7 +1,13 @@
 import { ownsAppliedGlobalService } from "@lando/container-runtime/applied-global-service";
 import { mapFailures } from "@lando/sdk/command-result";
 import { type GlobalAppError, ProxyApplyError } from "@lando/sdk/errors";
-import { type AppPlanBase, type RoutePlan, type ServicePlan, isActiveRunStatus } from "@lando/sdk/schema";
+import {
+  type AppPlanBase,
+  type RoutePlan,
+  type ServicePlan,
+  isActiveRunStatus,
+  planAppKind,
+} from "@lando/sdk/schema";
 import {
   type ProviderError,
   RouterService,
@@ -126,7 +132,7 @@ export const publishGlobalRoutes = Effect.fn("GlobalRoutes.publish")(function* (
       }
       const { started } = outcome;
       const observed = plan.routes.some((route) => !started.has(route.service))
-        ? yield* provider.list({ app: plan.id })
+        ? yield* provider.list({ app: plan.id, kind: planAppKind(plan) })
         : [];
       const active = new Set(
         observed

@@ -15,7 +15,7 @@ import {
   planAppIdentity,
 } from "@lando/sdk/schema";
 import type { ApplyOptions, ListFilter, ServiceRuntimeInfo } from "@lando/sdk/services";
-import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeServicePlanFixture, matchesListFilter } from "@lando/sdk/test";
 import { Effect, Result } from "effect";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
@@ -103,7 +103,7 @@ const runningContainer = () => {
   const removed: string[] = [];
   const providerOverrides = {
     list: (filter: ListFilter) =>
-      Effect.succeed(containers.filter((entry) => filter.app === undefined || entry.app === filter.app)),
+      Effect.succeed(containers.filter((entry) => matchesListFilter(filter, entry))),
     bringDownObserved: (observation: ServiceRuntimeInfo) =>
       Effect.sync(() => {
         removed.push(String(observation.service));

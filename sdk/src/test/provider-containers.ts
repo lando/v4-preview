@@ -7,20 +7,26 @@ import {
 } from "../errors/index.ts";
 import {
   type AppPlan,
+  type AppliedPlanKey,
   type BringDownOutcome,
   type ContainerBringDownReceipt,
   LANDO_DATA_ROOT_LABEL,
+  type LandoAppKind,
   type ObservedBringDown,
   type ServiceName,
   type VolumeCreationFact,
   type VolumeIdentity,
+  appliedPlanKey,
   effectiveReadiness,
+  isScratchApp,
   landoNativeAppSlug,
   landoServiceContainerName,
   planDataId,
 } from "../schema/index.ts";
 import {
+  type AppSelector,
   type ApplyOptions,
+  type ListFilter,
   type RuntimeProviderShape,
   type ServiceRuntimeFields,
   type ServiceSelector,
@@ -29,6 +35,26 @@ import {
 import { TEST_PROVIDER_ID } from "./_shared.ts";
 import { orderedServices } from "./provider-service-graph.ts";
 import { type TestProviderVolumesOptions, makeTestProviderVolumes } from "./provider-volumes.ts";
+
+const SCRATCH_LABEL = "dev.lando.scratch";
+
+/** The app a selector names: a plan or `kind` says which app of the id, and neither means the user app. */
+export const selectorKind = ({ kind, plan }: Pick<AppSelector, "kind" | "plan">): LandoAppKind =>
+  isScratchApp({ kind, extensions: plan?.extensions }) ? "scratch" : "user";
+
+export const selectorKey = (target: AppSelector): AppliedPlanKey =>
+  appliedPlanKey({ id: target.app, kind: selectorKind(target) });
+
+const observedKind = ({ labels }: Pick<ServiceRuntimeFields, "labels">): LandoAppKind =>
+  labels?.[SCRATCH_LABEL] === "TRUE" ? "scratch" : "user";
+
+/** Whether `list` reports a container for `filter`, for a provider double that keeps its own rows. */
+export const matchesListFilter = (
+  filter: ListFilter,
+  row: Pick<ServiceRuntimeFields, "app" | "labels">,
+): boolean =>
+  filter.app === undefined ||
+  (row.app === filter.app && observedKind(row) === (filter.kind === "global" ? "user" : filter.kind));
 
 type ApplyTestProviderContainers = (
   plan: AppPlan,
@@ -50,7 +76,7 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
   const parkedContainers = new Set<string>();
   const containerNames = new Map<string, string>();
   let generation = 0;
-  const key = (target: ServiceSelector) => JSON.stringify([target.app, target.service]);
+  const key = (target: ServiceSelector) => JSON.stringify([selectorKey(target), target.service]);
   const observe = <C extends { readonly status: "running" | "exited"; readonly containerId: string }>(
     container: C,
   ) =>
@@ -137,7 +163,7 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
       const green = new Map<ServiceName, string>();
       for (const service of services) {
         if (options.signal?.aborted) return yield* Effect.interrupt;
-        const target = { app: plan.id, service: service.name };
+        const target = { app: plan.id, plan, service: service.name };
         const current = containers.get(key(target));
         if (current?.status !== "running") {
           for (const edge of service.dependsOn) {
@@ -146,7 +172,7 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
               options.activationServices?.includes(edge.service)
             ) {
               const dependency = options.completionPlan?.services[edge.service];
-              const earlier = containers.get(key({ app: plan.id, service: edge.service }));
+              const earlier = containers.get(key({ app: plan.id, plan, service: edge.service }));
               const parked = earlier !== undefined && parkedContainers.has(earlier.containerId);
               let passed = false;
               if (parked) passed = service.parked === true;
@@ -257,6 +283,7 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
             "dev.lando.app": plan.id,
             "dev.lando.app-root": plan.identity?.appRoot ?? plan.root,
             "dev.lando.service": service.name,
+            ...(isScratchApp(plan) ? { [SCRATCH_LABEL]: "TRUE", "dev.lando.scratch-id": plan.id } : {}),
           },
         });
         const probe = effectiveReadiness(service);
@@ -283,7 +310,7 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
     Effect.gen(function* () {
       const receipts: ContainerBringDownReceipt[] = [];
       for (const [id, container] of containers) {
-        if (container.app !== target.app) continue;
+        if (container.app !== target.app || observedKind(container) !== selectorKind(target)) continue;
         const receipt = { service: container.service, containerId: container.containerId };
         if (options.containers === "remove") {
           containers.delete(id);
@@ -319,7 +346,7 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
   // The observation only addresses a container: ownership is proven by what the double stored.
   const bringDownObserved: RuntimeProviderShape["bringDownObserved"] = (observed, disposition) =>
     Effect.suspend((): Effect.Effect<ObservedBringDown, ProviderUnavailableError> => {
-      const id = key(observed);
+      const id = key({ app: observed.app, service: observed.service, kind: observedKind(observed) });
       const current = containers.get(id);
       const service = observed.service;
       if (observed.containerId === undefined || current?.containerId !== observed.containerId)
@@ -402,9 +429,7 @@ export const makeTestProviderContainers = (options: TestProviderVolumesOptions =
     removeDataRootResource,
     list: (filter: Parameters<RuntimeProviderShape["list"]>[0]) =>
       Effect.sync(() =>
-        [...containers.values()]
-          .filter((container) => filter.app === undefined || container.app === filter.app)
-          .map(observe),
+        [...containers.values()].filter((container) => matchesListFilter(filter, container)).map(observe),
       ),
   };
 };

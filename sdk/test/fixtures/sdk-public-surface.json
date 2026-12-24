@@ -2744,6 +2744,7 @@
       "makeTestUrlScanner",
       "makeToolingEngineContractSuite",
       "makeTunnelServiceContractSuite",
+      "matchesListFilter",
       "planWithCapabilities",
       "printedDestroyCommands",
       "runAppFeatureContract",

@@ -23,6 +23,7 @@ import {
 import {
   inspectNamedVolumeBinds,
   makeVolumeArchiveFakeState,
+  selectListedContainers,
   volumeArchiveFakeReadsStdin,
   volumeArchiveFakeStart,
   volumeArchiveFakeStdin,
@@ -453,7 +454,7 @@ const makeFakeApi = () => {
               ...createdLabels(configs.get(name)),
             },
           }));
-          return { status: 200, body: JSON.stringify(containers) };
+          return { status: 200, body: JSON.stringify(selectListedContainers(request.path, containers)) };
         }
 
         if (request.method === "DELETE" && request.path.startsWith("/images/")) {

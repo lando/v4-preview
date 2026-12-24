@@ -135,7 +135,7 @@ export const globalRebuildTargets = Effect.fn("GlobalRebuild.targets")(function*
     provider: ProviderId.make(provider.id),
     identity: { appRoot: root, dataRoot: yield* currentDataRoot },
   };
-  const observed = yield* provider.list({ app: owner.id, includeUnplanned: true });
+  const observed = yield* provider.list({ app: owner.id, kind: "global", includeUnplanned: true });
   return [
     ...new Set(actionableContainers(owner, recorded, observed).map(({ service }) => String(service))),
   ].sort();

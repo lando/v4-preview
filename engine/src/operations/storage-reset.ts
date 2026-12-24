@@ -7,6 +7,7 @@ import {
   type DataStorePlan,
   LANDO_DATA_ROOT_LABEL,
   type VolumeRef,
+  planAppKind,
   planDataId,
 } from "@lando/sdk/schema";
 import {
@@ -106,7 +107,11 @@ export const preflightStorageReset = Effect.fn("StorageReset.preflight")(functio
     });
   }
   const stores = input.selection.reset.map((entry) => entry.store.name);
-  const observed = yield* input.provider.list({ app: input.plan.id, includeUnplanned: true });
+  const observed = yield* input.provider.list({
+    app: input.plan.id,
+    kind: planAppKind(input.plan),
+    includeUnplanned: true,
+  });
   const candidates = ownedContainers(input.plan, observed);
   const serviceRows = candidates.filter((row) => !isHelperRow(row));
   const registry = yield* Effect.serviceOption(RuntimeProviderRegistry);

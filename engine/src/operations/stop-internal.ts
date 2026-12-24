@@ -212,7 +212,10 @@ export const preflightStopApp = Effect.fnUntraced(function* (
       : [];
   const absentServices =
     runtimeState !== "idle" && appliedFileSync.status === "accelerated"
-      ? absentPlannedServices(plan, yield* provider.list({ app: plan.id, includeUnplanned: true }))
+      ? absentPlannedServices(
+          plan,
+          yield* provider.list({ app: plan.id, kind: planAppKind(plan), includeUnplanned: true }),
+        )
       : new Set<string>();
   // An idle runtime runs no writer and idle stop flushes and removes nothing, so the
   // proof that guards writer shutdown does not apply; providers may not observe volumes then.

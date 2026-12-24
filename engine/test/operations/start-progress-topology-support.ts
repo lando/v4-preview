@@ -3,6 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { scratchLabelsForPlan } from "@lando/container-runtime/labels";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import type { EventError, ProviderUnavailableError } from "@lando/sdk/errors";
 import { type LandoEvent, LandoEvent as LandoEventSchema } from "@lando/sdk/events";
@@ -46,6 +47,7 @@ import {
   makeExecutableAppPlanFixture,
   makeServicePlanFixture,
   makeTestRuntimeProviderRegistry,
+  matchesListFilter,
 } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Layer, Schema, Stream } from "effect";
@@ -317,7 +319,7 @@ export const makeHarness = (
       options.providerOverrides?.list ??
       ((filter) =>
         Effect.succeed(
-          filter.app !== undefined && filter.app !== plannedApp.id
+          !matchesListFilter(filter, { app: plannedApp.id, labels: scratchLabelsForPlan(plannedApp) })
             ? []
             : Object.values(plannedApp.services).map(
                 (service): ServiceRuntimeInfo => ({

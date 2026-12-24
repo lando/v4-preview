@@ -28,7 +28,7 @@ export const waitForProviderFixture = (provider: RuntimeProviderShape, target: L
 /** A caller that lists containers reads one no plan names by its id. */
 const checkContainerLogs = Effect.fnUntraced(function* (provider: RuntimeProviderShape, plan: AppPlan) {
   const rows = yield* provider
-    .list({ app: plan.id, includeUnplanned: true })
+    .list({ app: plan.id, kind: "user", includeUnplanned: true })
     .pipe(providerContractStep("list reports the running fixture"));
   yield* requireContract(Array.isArray(rows), "list returns an array of service runtime snapshots", rows);
   const containerId = rows.find((row) => row.service === TEST_SERVICE_NAME)?.containerId;

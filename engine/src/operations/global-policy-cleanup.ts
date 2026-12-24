@@ -101,7 +101,7 @@ export const cleanupDisabledGlobalResources = Effect.fn("GlobalPolicy.cleanupDis
       return { receipt, causes };
     }
     const inventory = yield* Effect.result(
-      resolved.provider.list({ app: AppId.make("global"), includeUnplanned: true }),
+      resolved.provider.list({ app: AppId.make("global"), kind: "global", includeUnplanned: true }),
     );
     if (inventory._tag === "Failure") {
       causes.push(inventory.failure);

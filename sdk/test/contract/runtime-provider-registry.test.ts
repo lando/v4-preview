@@ -18,7 +18,7 @@ test("a default test registry retains its own applied state without sharing it",
     slug: id,
     root: AbsolutePath.make(`/tmp/${id}`),
   };
-  const target = { app: plan.id };
+  const target = { app: plan.id, kind: "user" as const };
 
   const observed = await Effect.runPromise(
     Effect.scoped(

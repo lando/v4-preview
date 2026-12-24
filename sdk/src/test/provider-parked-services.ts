@@ -31,7 +31,7 @@ export const checkParkedServices = Effect.fnUntraced(function* (
       .inspect({ ...target, plan })
       .pipe(providerContractStep(`inspect the ${label} service`));
     const listed = (yield* provider
-      .list({ app: fixture.id })
+      .list({ app: fixture.id, kind: "user" })
       .pipe(providerContractStep(`list the app with a ${label} service`))).find(
       (entry: ServiceRuntimeInfo) => entry.service === TEST_SERVICE_NAME,
     );

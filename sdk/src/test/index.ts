@@ -43,6 +43,7 @@ export { planWithCapabilities } from "./plan-with-capabilities.ts";
  */
 export { type PluginContractInput, TestPluginManifest, runPluginContract } from "./plugin-contract.ts";
 export { type TestPrivilegeServiceOptions, makeTestPrivilegeService } from "./privilege-service.ts";
+export { matchesListFilter } from "./provider-containers.ts";
 export {
   type ContractMatrixCell,
   type ContractMatrixCellResult,

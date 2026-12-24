@@ -89,6 +89,7 @@ import {
   makeServicePlanFixture,
   makeTestRouterService,
   makeTestRuntimeProviderRegistry,
+  matchesListFilter,
 } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Layer, Queue, Schema, Stream } from "effect";
@@ -384,8 +385,8 @@ const makeHarness = async (
                     : ("running" as const),
                   publications: { status: "unknown" as const },
                 }));
-        return [...globalServices, ...(options.consumerObservations ?? [])].filter(
-          (service) => filter.app === undefined || service.app === filter.app,
+        return [...globalServices, ...(options.consumerObservations ?? [])].filter((service) =>
+          matchesListFilter(filter, service),
         );
       }),
     // This double's own containers, which the shared test provider does not know.
@@ -4299,7 +4300,7 @@ describe("meta:global command effects", () => {
     Effect.runPromise(
       RuntimeProviderRegistry.pipe(
         Effect.flatMap((registry) => registry.select()),
-        Effect.flatMap((provider) => provider.list({ app: AppId.make("global") })),
+        Effect.flatMap((provider) => provider.list({ app: AppId.make("global"), kind: "global" })),
         Effect.map((rows) => rows.map((row) => String(row.service)).sort()),
         Effect.provide(harness.layer),
       ),

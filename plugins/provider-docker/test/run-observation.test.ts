@@ -68,7 +68,7 @@ test.each([
   ["unrecognized", "unknown"],
 ] as const)("Docker list normalizes engine state %s to %s", async (raw, expected) => {
   const provider = await Effect.runPromise(providerFor({}, raw));
-  const rows = await Effect.runPromise(provider.list({ app: plan.id, includeUnplanned: true }));
+  const rows = await Effect.runPromise(provider.list({ app: plan.id, kind: "user", includeUnplanned: true }));
   expect(rows.map((row) => row.status)).toEqual([expected]);
   // The list endpoint carries neither a healthcheck verdict nor an exit code.
   expect(rows[0]).not.toHaveProperty("health");
@@ -79,7 +79,7 @@ test.each([
 
 test("Docker list reports a row without a state as unknown instead of stopped", async () => {
   const provider = await Effect.runPromise(providerFor({}));
-  const rows = await Effect.runPromise(provider.list({ app: plan.id, includeUnplanned: true }));
+  const rows = await Effect.runPromise(provider.list({ app: plan.id, kind: "user", includeUnplanned: true }));
   expect(rows.map((row) => row.status)).toEqual(["unknown"]);
 });
 
@@ -154,7 +154,9 @@ test("Docker list carries the mount table its inspection already read", async ()
     }),
   );
   // When its row is listed.
-  const [row] = await Effect.runPromise(provider.list({ app: plan.id, includeUnplanned: true }));
+  const [row] = await Effect.runPromise(
+    provider.list({ app: plan.id, kind: "user", includeUnplanned: true }),
+  );
   // Then the row proves what the container still mounts, so holder evidence need not guess.
   expect(row?.mounts).toEqual({
     status: "present",
@@ -172,7 +174,9 @@ test("Docker list inspects the listed container id, not its possibly reused name
     providerFor({}, undefined, 200, {}, { id: "cid-1", name: "/reused-name" }, paths),
   );
   // When its row is listed.
-  const [row] = await Effect.runPromise(provider.list({ app: plan.id, includeUnplanned: true }));
+  const [row] = await Effect.runPromise(
+    provider.list({ app: plan.id, kind: "user", includeUnplanned: true }),
+  );
   // Then the mount/publication inspection addressed the id the row reports.
   expect(row?.containerId).toBe("cid-1");
   expect(paths.at(-1)).toBe("/containers/cid-1/json");
@@ -196,7 +200,9 @@ test.each([
   const provider = await Effect.runPromise(
     makeRuntimeProvider({ platform: "linux", env: {}, dockerApi: api }),
   );
-  const [row] = await Effect.runPromise(provider.list({ app: plan.id, includeUnplanned: true }));
+  const [row] = await Effect.runPromise(
+    provider.list({ app: plan.id, kind: "user", includeUnplanned: true }),
+  );
   const inspected = await Effect.runPromise(provider.inspect({ app: plan.id, service: name, plan }));
   for (const observed of [row, inspected]) {
     expect(observed?.status).toBe(listState);

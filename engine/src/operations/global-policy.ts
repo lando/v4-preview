@@ -1,6 +1,12 @@
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { GlobalAppError } from "@lando/sdk/errors";
-import { type AppPlanBase, type ServiceConfig, ServicePlan, isActiveRunStatus } from "@lando/sdk/schema";
+import {
+  type AppPlanBase,
+  type ServiceConfig,
+  ServicePlan,
+  isActiveRunStatus,
+  planAppKind,
+} from "@lando/sdk/schema";
 import { GlobalAppService, RouterService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect, Result, Schema } from "effect";
 
@@ -310,7 +316,11 @@ const changePolicy = Effect.fn("GlobalPolicy.change")(function* (
     return yield* Effect.result(
       Effect.gen(function* () {
         if (!(yield* runtimeOnline(provider))) return undefined;
-        const observations = yield* provider.list({ app: applied.id, includeUnplanned: true });
+        const observations = yield* provider.list({
+          app: applied.id,
+          kind: planAppKind(applied),
+          includeUnplanned: true,
+        });
         const active = new Set(
           observations
             .filter(

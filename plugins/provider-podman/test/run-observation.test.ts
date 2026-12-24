@@ -103,7 +103,7 @@ test.each([
   ["stopping", "unknown"],
 ] as const)("Podman discovery maps engine state %s to %s", async (raw, expected) => {
   const provider = await Effect.runPromise(providerFor({ status: 404 }, raw));
-  const rows = await Effect.runPromise(provider.list({ app: plan.id, includeUnplanned: true }));
+  const rows = await Effect.runPromise(provider.list({ app: plan.id, kind: "user", includeUnplanned: true }));
   expect(rows.map((row) => row.status)).toEqual([expected]);
   expect(rows[0]).not.toHaveProperty("state");
   expect(rows[0]).not.toHaveProperty("health");

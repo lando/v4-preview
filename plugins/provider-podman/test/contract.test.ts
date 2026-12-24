@@ -17,6 +17,7 @@ import {
 import {
   inspectNamedVolumeBinds,
   makeVolumeArchiveFakeState,
+  selectListedContainers,
   volumeArchiveFakeReadsStdin,
   volumeArchiveFakeStart,
   volumeArchiveFakeStdin,
@@ -356,15 +357,18 @@ const makeFakeApi = () => {
           return {
             status: 200,
             body: JSON.stringify(
-              Array.from(existing).map((name) => ({
-                Id: containerIds.get(name) ?? `${name}-id`,
-                Names: [`/${name}`],
-                Mounts: inspectNamedVolumeBinds(configs.get(name), createdVolumes),
-                State: running.has(name) ? "running" : "exited",
-                Labels: Schema.decodeUnknownSync(
-                  Schema.Struct({ Labels: Schema.Record(Schema.String, Schema.String) }),
-                )(configs.get(name)).Labels,
-              })),
+              selectListedContainers(
+                request.path,
+                Array.from(existing).map((name) => ({
+                  Id: containerIds.get(name) ?? `${name}-id`,
+                  Names: [`/${name}`],
+                  Mounts: inspectNamedVolumeBinds(configs.get(name), createdVolumes),
+                  State: running.has(name) ? "running" : "exited",
+                  Labels: Schema.decodeUnknownSync(
+                    Schema.Struct({ Labels: Schema.Record(Schema.String, Schema.String) }),
+                  )(configs.get(name)).Labels,
+                })),
+              ),
             ),
           };
         }

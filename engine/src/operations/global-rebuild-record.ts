@@ -1,6 +1,6 @@
 import { ownsServiceContainer } from "@lando/container-runtime/native-ownership";
 import { withAuthoredNetworksOf } from "@lando/container-runtime/plan";
-import type { AppPlanBase } from "@lando/sdk/schema";
+import { type AppPlanBase, planAppKind } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { makeRouteAccumulator } from "../planner/route-identity.ts";
@@ -21,7 +21,10 @@ export const tearDownGlobalRealization = Effect.fn("GlobalApp.tearDownRealizatio
   desired: AppPlanBase,
   options: { readonly removeState: boolean },
 ) {
-  const observed = ownedContainers(plan, yield* provider.list({ app: plan.id, includeUnplanned: true }));
+  const observed = ownedContainers(
+    plan,
+    yield* provider.list({ app: plan.id, kind: planAppKind(plan), includeUnplanned: true }),
+  );
   for (const row of observed) {
     if (Object.hasOwn(plan.services, row.service) || !ownsServiceContainer(plan, row)) continue;
     yield* provider.bringDownObserved(row, "remove");

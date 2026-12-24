@@ -5,6 +5,7 @@ import {
   type AppPlan,
   LANDO_DATA_ROOT_LABEL,
   ProviderId,
+  SCRATCH_PLAN_EXTENSION_KEY,
   type VolumeIdentity,
   type VolumeLocator,
   appIdentityKey,
@@ -64,6 +65,11 @@ const otherIdentityPlan: AppPlan = makeAppPlanFixture({
   primaryService: plan.primaryService,
 });
 
+const scratchPlan: AppPlan = {
+  ...plan,
+  extensions: { ...plan.extensions, [SCRATCH_PLAN_EXTENSION_KEY]: { id: plan.id } },
+};
+
 const deviationCases: ReadonlyArray<{
   readonly name: string;
   readonly labels: Readonly<Record<string, string>>;
@@ -73,6 +79,7 @@ const deviationCases: ReadonlyArray<{
     labels: volumeCreationLabels({ ...plan, id: AppId.make("another") }, store),
   },
   { name: "another plan's owner root", labels: volumeCreationLabels(otherIdentityPlan, store) },
+  { name: "a scratch app with the same id and root", labels: volumeCreationLabels(scratchPlan, store) },
   { name: "another data id in its labels", labels: { ...labels, [APP_LABEL]: "another-app" } },
   { name: "another owner root in its labels", labels: { ...labels, [VOLUME_OWNER_LABEL]: otherRoot } },
   {
@@ -95,6 +102,12 @@ const deviationCases: ReadonlyArray<{
 
 test("planned store proof accepts the labels volumeCreationLabels wrote", () => {
   expect(plannedStoreVolumeMatcher(plan, store, [])(store.name, labels)).toBe(true);
+});
+
+test("planned store proof for a scratch app rejects the user app's volume of the same id and root", () => {
+  const matches = plannedStoreVolumeMatcher(scratchPlan, store, []);
+  expect(matches(store.name, volumeCreationLabels(scratchPlan, store))).toBe(true);
+  expect(matches(store.name, labels)).toBe(false);
 });
 
 test.each(deviationCases)("planned store proof rejects $name", ({ labels: candidate }) => {

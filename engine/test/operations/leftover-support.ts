@@ -8,7 +8,7 @@ import {
   appliedPlanRecord,
 } from "@lando/sdk/schema";
 import { LandofileService, type ServiceRuntimeInfo } from "@lando/sdk/services";
-import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeServicePlanFixture, matchesListFilter } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 import { plan as base, makeHarness, web } from "./start-progress-topology-support.ts";
 
@@ -33,9 +33,9 @@ export const desired: AppPlan = makeAppPlanFixture({
 /** A container of `applied`'s app as a provider lists it, labels included. */
 export const container = (
   service: string,
-  overrides: Partial<ServiceRuntimeInfo> & { readonly dataRoot?: string } = {},
+  overrides: Partial<ServiceRuntimeInfo> & { readonly dataRoot?: string; readonly scratch?: true } = {},
 ): ServiceRuntimeInfo => {
-  const { dataRoot = DATA_ROOT, ...fields } = overrides;
+  const { dataRoot = DATA_ROOT, scratch, ...fields } = overrides;
   const appRoot = fields.appRoot ?? AbsolutePath.make(applied.identity?.appRoot ?? applied.root);
   return {
     app: applied.id,
@@ -49,6 +49,7 @@ export const container = (
       "dev.lando.app-root": appRoot,
       "dev.lando.service": service,
       [LANDO_DATA_ROOT_LABEL]: dataRoot,
+      ...(scratch ? { "dev.lando.scratch": "TRUE", "dev.lando.scratch-id": String(applied.id) } : {}),
     },
     ...fields,
     appRoot,
@@ -106,7 +107,9 @@ export const leftoverHarness = (
       list: (filter) =>
         Effect.sync(() => {
           listed.push(filter);
-          return filter.includeUnplanned === true ? observed : [];
+          return filter.includeUnplanned === true
+            ? observed.filter((row) => matchesListFilter(filter, row))
+            : [];
         }),
       ...options.providerOverrides,
     },

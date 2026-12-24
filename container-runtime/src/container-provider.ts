@@ -689,12 +689,13 @@ export const makeAppliedPlanServiceList = (
   options: ListAppliedPlanServicesOptions,
 ): RuntimeProviderShape["list"] =>
   Effect.fn("RuntimeProvider.list")(function* (filter) {
-    const ofKind = (scratch: boolean) => filter.kind === undefined || scratch === (filter.kind === "scratch");
+    const wantsScratch =
+      filter.app === undefined ? filter.includeScratch === true : filter.kind === "scratch";
     const allPlans = yield* options.loadPlans;
     const inspected =
       filter.app === undefined
         ? allPlans
-        : allPlans.filter((plan) => plan.id === filter.app && ofKind(isScratchApp(plan)));
+        : allPlans.filter((plan) => plan.id === filter.app && isScratchApp(plan) === wantsScratch);
     const apiOptions = options.api === undefined ? {} : { api: options.api };
     const targets = inspected.flatMap((plan) =>
       Object.values(plan.services).map((service) => ({ plan, service })),
@@ -724,12 +725,14 @@ export const makeAppliedPlanServiceList = (
 
     // The engine filters by app far faster than it describes every container on the host.
     const discovered = yield* discoverLabeledContainers(options.api, options.ctx, filter.app);
-    const merged = mergeDiscoveredContainers(snapshots, discovered, filter.includeScratch === true);
+    const merged = mergeDiscoveredContainers(snapshots, discovered, wantsScratch);
     const plannedIds = new Set(snapshots.flatMap((snapshot) => snapshot.containerId ?? []));
     const scoped =
       filter.app === undefined
         ? merged
-        : merged.filter((snapshot) => snapshot.app === filter.app && ofKind(isScratchResource(snapshot)));
+        : merged.filter(
+            (snapshot) => snapshot.app === filter.app && isScratchResource(snapshot) === wantsScratch,
+          );
     return yield* Effect.forEach(
       scoped,
       (snapshot) => {

@@ -26,6 +26,7 @@ import {
   type VolumeMountPlan,
   type VolumeRef,
   type VolumeSnapshotRef,
+  appliedPlanKey,
   planDataId,
 } from "../schema/index.ts";
 import { isSecretEnvName } from "../secrets/index.ts";
@@ -57,7 +58,7 @@ import {
   testCapabilities,
   utf8,
 } from "./_shared.ts";
-import { makeTestProviderContainers } from "./provider-containers.ts";
+import { makeTestProviderContainers, selectorKey, selectorKind } from "./provider-containers.ts";
 import type { TestProviderVolumesOptions, makeTestProviderVolumes } from "./provider-volumes.ts";
 
 export interface ProviderDataPlaneContractInput {
@@ -641,10 +642,10 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
         Effect.flatMap((environments) =>
           Effect.sync(() => {
             const resolved = new Map(environments);
-            testAppliedEnvironments.set(plan.id, resolved);
+            testAppliedEnvironments.set(appliedPlanKey(plan), resolved);
             for (const service of Object.values(plan.services)) {
               testSecretNames.set(
-                `${plan.id}:${service.name}`,
+                `${appliedPlanKey(plan)}:${service.name}`,
                 new Set(
                   Object.entries(service.environment).flatMap(([name, value]) =>
                     typeof value !== "string" && value._tag !== "RouteText" ? [name] : [],
@@ -681,7 +682,8 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
     bringDown: (target, options) =>
       containers.bringDown(target, options).pipe(
         Effect.map((outcome) => {
-          if (options.containers === "stop" || !testAppliedEnvironments.delete(target.app)) return outcome;
+          if (options.containers === "stop" || !testAppliedEnvironments.delete(selectorKey(target)))
+            return outcome;
           return outcome.kind === "removed"
             ? outcome
             : { kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } };
@@ -690,13 +692,13 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
 
     readAppEnvironment: (target, names) =>
       Effect.gen(function* () {
-        const observed = yield* containers.list({ app: target.app });
-        const applied = testAppliedEnvironments.get(target.app);
+        const observed = yield* containers.list({ app: target.app, kind: selectorKind(target) });
+        const applied = testAppliedEnvironments.get(selectorKey(target));
         const values = new Set<string>();
         if (target.containerId !== undefined) {
           const service = observed.find(({ containerId }) => containerId === target.containerId)?.service;
           if (service === undefined) return [];
-          const secretNames = testSecretNames.get(`${target.app}:${service}`);
+          const secretNames = testSecretNames.get(`${selectorKey(target)}:${service}`);
           for (const [name, value] of Object.entries(applied?.get(service) ?? {})) {
             if (
               value.length > 0 &&
@@ -804,7 +806,7 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
       if (target.containerId !== undefined)
         return Stream.unwrap(
           containers
-            .list({ app: target.app })
+            .list({ app: target.app, kind: selectorKind(target) })
             .pipe(
               Effect.map((rows) =>
                 rows.some((row) => row.containerId === target.containerId)
@@ -842,7 +844,7 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
         planned === undefined
           ? containers.inspect(target, "logs").pipe(Effect.as(chunks))
           : containers
-              .list({ app: target.app })
+              .list({ app: target.app, kind: selectorKind(target) })
               .pipe(
                 Effect.map((rows) =>
                   rows.some((row) => row.service === target.service) ? chunks : Stream.empty,

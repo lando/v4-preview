@@ -22,6 +22,7 @@ import {
   makeAppPlanFixture,
   makeAppliedAppPlanFixture,
   makeServicePlanFixture,
+  matchesListFilter,
 } from "@lando/sdk/test";
 import { Effect } from "effect";
 
@@ -178,7 +179,7 @@ const runStart = (
       }),
     providerOverrides: {
       list: (filter: ListFilter) =>
-        Effect.succeed(containers.filter((entry) => filter.app === undefined || entry.app === filter.app)),
+        Effect.succeed(containers.filter((entry) => matchesListFilter(filter, entry))),
       bringDownObserved: (observation, disposition) =>
         Effect.sync(() => {
           if (disposition === "stop") {

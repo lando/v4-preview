@@ -72,7 +72,7 @@ const containerIds = (observation: Observation): ReadonlyMap<string, string | un
 
 const observe = (harness: Harness): Effect.Effect<Observation, ProviderError> =>
   Effect.gen(function* () {
-    const containers = yield* harness.provider.provider.list({ app: harness.appId });
+    const containers = yield* harness.provider.provider.list({ app: harness.appId, kind: "user" });
     const records = yield* harness.provider.appliedPlans;
     const record = records.find((candidate) => candidate.id === harness.appId);
     return {

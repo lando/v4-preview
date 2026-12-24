@@ -30,6 +30,7 @@ import {
   makeAppPlanFixture,
   makeServicePlanFixture,
   makeTestRuntimeProviderRegistry,
+  matchesListFilter,
 } from "@lando/sdk/test";
 import { Cause, DateTime, Effect, Schema } from "effect";
 
@@ -91,9 +92,9 @@ for (const failBuild of [false, true]) {
     const provider = {
       ...TestRuntimeProvider,
       id: "lando",
-      list: (filter?: Parameters<typeof TestRuntimeProvider.list>[0]) =>
+      list: (filter: Parameters<typeof TestRuntimeProvider.list>[0]) =>
         Effect.sync(() =>
-          (filter?.app === undefined || filter.app === globalPlan.id ? [...running] : []).map((service) => ({
+          (matchesListFilter(filter, { app: globalPlan.id }) ? [...running] : []).map((service) => ({
             app: globalPlan.id,
             appRoot: globalRoot,
             providerId: globalPlan.provider,

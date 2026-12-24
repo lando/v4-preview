@@ -363,7 +363,7 @@ describe("provider-podman applied state", () => {
       expect(all).toHaveLength(2);
       requests.length = 0;
 
-      const filtered = await Effect.runPromise(provider.list({ app: first.id }));
+      const filtered = await Effect.runPromise(provider.list({ app: first.id, kind: "user" }));
 
       expect(filtered.map((row) => row.app)).toEqual([first.id]);
       expect(requests).toHaveLength(1);

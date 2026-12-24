@@ -114,7 +114,9 @@ test.each(["pre-helper", "unmarked", "damaged"] as const)(
       expect(
         await Effect.runPromise(Stream.runCollect(provider.logs({ app, service, plan }, { follow: false }))),
       ).toBeDefined();
-      expect(await Effect.runPromise(provider.list({ app, includeUnplanned: true }))).toHaveLength(1);
+      expect(
+        await Effect.runPromise(provider.list({ app, kind: "user", includeUnplanned: true })),
+      ).toHaveLength(1);
       expect(
         await Effect.runPromise(provider.bringDown({ app, plan }, { containers: "stop" })),
       ).toMatchObject({

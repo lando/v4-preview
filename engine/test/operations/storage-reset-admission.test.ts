@@ -16,7 +16,7 @@ import {
   planDataId,
 } from "@lando/sdk/schema";
 import type { ServiceRuntimeInfo } from "@lando/sdk/services";
-import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { makeAppPlanFixture, makeServicePlanFixture, matchesListFilter } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { withStorageResetActivation } from "../../src/operations/app-activation.ts";
 import { previewAppStorageReset } from "../../src/operations/storage-reset-app.ts";
@@ -155,7 +155,7 @@ const setup = (
       list: (filter) =>
         Effect.sync(() => {
           calls.push("list");
-          if (filter.app !== undefined && filter.app !== desired.id) return [];
+          if (!matchesListFilter(filter, { app: desired.id })) return [];
           return [
             row(desired, dbName),
             sibling === "role"

@@ -19,6 +19,7 @@ import {
   type LoadScopedLandofile,
   type ServiceName,
   planAppIdentity,
+  planAppKind,
 } from "@lando/sdk/schema";
 import {
   ConfigService,
@@ -248,7 +249,11 @@ export const observeWarmGlobalServices = Effect.fnUntraced(
     provider: RuntimeProviderShape,
     services: ReadonlyArray<ServiceName>,
   ) {
-    const inventory = yield* provider.list({ app: record.plan.id, includeUnplanned: true });
+    const inventory = yield* provider.list({
+      app: record.plan.id,
+      kind: planAppKind(record.plan),
+      includeUnplanned: true,
+    });
     const ownerRoot = planAppIdentity(record.plan).appRoot;
     const observed = new Map<string, ServiceRuntimeInfo>();
     for (const service of services) {

@@ -21,6 +21,7 @@ import {
   StateStore,
   type StateStoreShape,
 } from "@lando/sdk/services";
+import { matchesListFilter } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { DateTime, Effect, Layer, Schema } from "effect";
@@ -172,7 +173,7 @@ export const makeGlobalAdmissionFixture = (options: {
         .pipe(
           Effect.map((rows) => [
             ...rows.filter((row) => row.app !== "global"),
-            ...[...observed.values()].filter((row) => filter?.app === undefined || row.app === filter.app),
+            ...[...observed.values()].filter((row) => matchesListFilter(filter, row)),
           ]),
         ),
     exec: (target, command) =>

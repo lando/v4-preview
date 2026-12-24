@@ -156,9 +156,10 @@ describe("provider-lando service lifecycle", () => {
       filter: { includeUnplanned: true, includeScratch: true },
       ids: ["planned", "untracked-planned-app", "orphan", "scratch"],
     },
-    { filter: { includeUnplanned: true, app: AppId.make("orphan") }, ids: ["orphan"] },
-    { filter: { includeUnplanned: true, app: AppId.make("scratch") }, ids: [] },
-  ] satisfies ReadonlyArray<{ readonly filter: ListFilter; readonly ids: ReadonlyArray<string> }>)(
+    { filter: { includeUnplanned: true, app: AppId.make("orphan"), kind: "user" }, ids: ["orphan"] },
+    { filter: { includeUnplanned: true, app: AppId.make("scratch"), kind: "user" }, ids: [] },
+    { filter: { includeUnplanned: true, app: AppId.make("scratch"), kind: "scratch" }, ids: ["scratch"] },
+  ] as ReadonlyArray<{ readonly filter: ListFilter; readonly ids: string[] }>)(
     "lists only opted-in unplanned containers: $filter",
     async ({ filter, ids }) => {
       const directory = await mkdtemp(join(tmpdir(), "lando-list-unplanned-"));

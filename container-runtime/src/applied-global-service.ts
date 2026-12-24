@@ -6,6 +6,7 @@ import {
   type AppPlanBase,
   type ServiceName,
   planAppIdentity,
+  planAppKind,
 } from "@lando/sdk/schema";
 import type { RuntimeProviderRegistry, ServiceRuntimeInfo } from "@lando/sdk/services";
 import { Effect } from "effect";
@@ -52,7 +53,7 @@ export const observeAppliedGlobalService = Effect.fn("GlobalApp.observeAppliedSe
     );
   }
   if ((yield* provider.getStatus).state === "idle") return undefined;
-  const observed = (yield* provider.list({ app: plan.id })).find(
+  const observed = (yield* provider.list({ app: plan.id, kind: planAppKind(plan) })).find(
     (row) => row.service === service && ownsAppliedGlobalService(plan, row),
   );
   return observed === undefined ? undefined : { plan, provider, observed };
