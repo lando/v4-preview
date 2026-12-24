@@ -1,7 +1,7 @@
 import { createStandaloneRedactor } from "@lando/redaction/service";
 import { redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-result";
 import { isPlainRecord } from "@lando/sdk/landofile";
-import type { UiDocument } from "@lando/sdk/ui";
+import { type UiDocument, redactUiDocument } from "@lando/sdk/ui";
 import { Schema } from "effect";
 import type { ResultDocument, ResultUiDocument } from "../diagnostic-report";
 import { type RenderContext, type UiDocumentResult, renderUiResult } from "../ui-render";
@@ -45,13 +45,19 @@ export const renderConfigPresentation = (
   const encoded = () =>
     redactValueWithPolicy(redactor, structuralRedaction(schema), Schema.encodeUnknownSync(schema)(result));
   const serialize = (document: ResultDocument) => document.serialize(encoded(), redactor.redactString);
-  if (typeof presented === "string") return presented;
-  if (presented._tag === "ResultDocument") {
-    const { doc } = presented;
-    return doc === undefined
+  if (typeof presented === "string") return redactor.redactString(presented);
+  if (presented._tag === "ResultDocument")
+    return presented.doc === undefined
       ? serialize(presented)
-      : renderUiResult(doc(encoded(), redactor.redactString), ctx, () => serialize(presented));
-  }
-  const { plain } = presented;
-  return renderUiResult(presented.doc, ctx, typeof plain === "object" ? () => serialize(plain) : plain);
+      : renderUiResult(presented.doc(encoded(), redactor.redactString), ctx, () => serialize(presented));
+  const { doc, plain } = presented;
+  const plainText = () => {
+    const text = typeof plain === "function" ? plain() : plain;
+    return typeof text === "object" ? serialize(text) : redactor.redactString(text ?? "");
+  };
+  return renderUiResult(
+    redactUiDocument(doc, redactor.redactString),
+    ctx,
+    plain === undefined ? undefined : plainText,
+  );
 };
