@@ -97,7 +97,8 @@ export const alignBoundText = (parts: readonly Part[], text: string): readonly s
 
 const decodeText = (content: Uint8Array): string | undefined => {
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(content);
+    // The read limit can cut a file inside its last character; streaming leaves out only that character.
+    return new TextDecoder("utf-8", { fatal: true }).decode(content, { stream: true });
   } catch {
     // Bytes that are not text cannot appear in text output, so there is nothing to register.
     return undefined;

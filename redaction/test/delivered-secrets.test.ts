@@ -168,6 +168,26 @@ describe("secret file output", () => {
     });
   });
 
+  test.each(["é", "€", "😀"])("masks a file that the read limit cut inside %s", async (character) => {
+    const bytes = new TextEncoder().encode(`first-line-long-enough\nsecond-line-long-enough-${character}`);
+    const width = new TextEncoder().encode(character).byteLength;
+    for (let missing = 1; missing < width; missing += 1)
+      expect(
+        await printed(
+          file,
+          bytes.slice(0, -missing),
+          `first-line-long-enough second-line-long-enough-${character}`,
+        ),
+      ).toBe(`[redacted] [redacted]${character}`);
+  });
+
+  test.each([
+    ["inside the text", [0x61, 0xe2, 0x82, 0x61]],
+    ["at its end", [0x61, 0x62, 0x63, 0xff]],
+  ])("registers nothing for text with bytes that are not UTF-8 %s", (_label, bytes) => {
+    expect(secretFileRedaction(file, new Uint8Array(bytes))).toEqual({ substring: [], wholeToken: [] });
+  });
+
   test("registers nothing for bytes that are not text", () => {
     expect(secretFileRedaction(file, new Uint8Array([0xff, 0xfe, 0x00, 0x80]))).toEqual({
       substring: [],
