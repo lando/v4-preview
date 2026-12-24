@@ -20,6 +20,7 @@ import {
   decodeNativeObservation,
   ownsSharedCrossAppNetwork,
 } from "./native-ownership.ts";
+import { stopGraceFromInspectBody } from "./podman/inspect-stop.ts";
 import { VOLUME_OWNER_LABEL, VOLUME_SELECTOR_LABEL, coherentVolumeOwnership } from "./volume-ownership.ts";
 
 export const purgeKinds = ["container", "network", "volume"] as const;
@@ -115,6 +116,7 @@ export const makePurgeCandidates = (
       volumeInstance: labels[VOLUME_INSTANCE_LABEL],
       labels,
       attached: Object.keys(observed.Containers ?? {}).length > 0,
+      stopGrace: stopGraceFromInspectBody(response.body),
     };
   });
   type Resource = NonNullable<Effect.Success<ReturnType<typeof inspect>>>;

@@ -10,6 +10,7 @@ import { apiResponseFailure, missingApi, missingRequest } from "./engine-errors.
 import { APP_LABEL, APP_ROOT_LABEL, VOLUME_INSTANCE_LABEL } from "./labels.ts";
 import { redactString, redactorFor } from "./redact.ts";
 import { readDataRootAdoptionReceipts } from "./resource-ownership-records.ts";
+import { stopTimedOutMessage, withinStopDeadline } from "./stop-container.ts";
 
 const operation = "uninstall.purge";
 export type DataRootPurgeOptions = {
@@ -145,10 +146,14 @@ export const preflightDataRootPurge = Effect.fn("DataRootPurge.preflight")(funct
               }
             }
             if (kind === "container") {
-              const stopped = yield* request({
-                method: "POST",
-                path: `/containers/${encodeURIComponent(ref)}/stop?t=10`,
-              });
+              // Sent without the flat request limit, which would cut off a longer grace period.
+              const outcome = yield* withinStopDeadline(
+                send({ method: "POST", path: `/containers/${encodeURIComponent(ref)}/stop` }),
+                found.stopGrace,
+              );
+              if (outcome._tag === "TimedOut")
+                return yield* invalid(`${stopTimedOutMessage(outcome.seconds)} It was not removed.`);
+              const stopped = outcome.value;
               if (stopped.status === 404) return;
               if (!isSuccessStatus(stopped.status) && stopped.status !== 304) {
                 return yield* apiResponseFailure(ctx, operation, stopped, `Cannot stop ${resource}.`);
