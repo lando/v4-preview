@@ -386,7 +386,7 @@ In the file above, `pre-clean` runs `wipe` as a step. `lando clean` fails before
 Event pre-clean step 1 did not run: app:wipe is destructive, and this step does not approve it.
 ```
 
-A step approves with its own `flags: { yes: true }`, as `pre-fresh` does, so `lando fresh` wipes the cache and then prints `fresh`. That works for `task:` and `command:` steps in a Landofile. A `hostEvents` step in your global config takes no flags, so it can't run a destructive task or command.
+A step approves by setting `flags.yes` to `true`, as `pre-fresh` does, so `lando fresh` wipes the cache and then prints `fresh`. That works for `task:` and `command:` steps in a Landofile. A `hostEvents` step in your global config takes no flags, so it can't run a destructive task or command.
 
 An MCP client approves with `flags.yes: true` in the call, or answers the question Lando sends it. A library call passes `yes: true`; see [Approve a destructive task or sync](../library/embedding-runtime.mdx#approve-a-destructive-task-or-sync).
 
@@ -592,7 +592,7 @@ tooling:
 
 A few positions cannot read a computed var: another var's definition (including its target) and the task-level `service`, `user`, and `dir`. Lando refuses the task with `ToolingCompileError` when you run it, and `lando app:config:lint` reports the same site as a `landofile.tooling` finding. Use a literal or a declared flag there, and read the computed value in commands or step-level overrides. Any var whose effective target is `:host` runs in Bun Shell, so lint also checks its syntax (`landofile.host-shell` at `tooling.<task>.vars.<name>.sh`) and `lando app:cache:refresh` warns about it. Other computed values appear in output normally; mark sensitive values explicitly. For a secret-store lookup, write `${secret:...}` in the var's `sh` command or in its `env`.
 
-`{ default: ... }` and `{ prompt: ... }` are not var forms. Lando rejects them at load with `NotImplementedError`. Write the value directly as `vars.<name>: <value>`; for a value the caller should supply, declare a flag or argument, which can [ask for it](#ask-for-a-missing-value), or compute it with `sh`.
+A var can't have a `default:` or `prompt:` key. Lando rejects them at load with `NotImplementedError`. Write the value directly as `vars.<name>: <value>`; for a value the caller should supply, declare a flag or argument, which can [ask for it](#ask-for-a-missing-value), or compute it with `sh`.
 
 ## Fix an unavailable task
 

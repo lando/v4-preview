@@ -11,6 +11,7 @@ import { StateStore } from "@lando/sdk/services";
 import { makeSourceStore } from "@lando/source-acquisition";
 import { Context, Effect, Layer } from "effect";
 import { BUILT_IN_COMMAND_FACTS } from "../cli/built-in-command-facts";
+import { BUILT_IN_EVENT_COMMANDS } from "../cli/built-in-event-commands";
 import { makeArchiveTransport } from "../recipes/archive-transport";
 import { defaultNpmRegistryClient } from "../recipes/npm-registry-client";
 import { npmRegistryConfigSnapshot } from "../recipes/npm-registry-config";
@@ -34,6 +35,7 @@ export const buildSourceStoreLayer = Layer.effect(
 export const baseEngineCompositionInputs: EngineCompositionInputs = {
   bundledPluginModules: [],
   builtInCommands: BUILT_IN_COMMAND_FACTS,
+  builtInEventCommands: BUILT_IN_EVENT_COMMANDS,
   landofileSourcePorts: (client, downloader, runtime) => {
     const archive = makeArchiveTransport(downloader, runtime?.requestContext);
     const npmClient = defaultNpmRegistryClient({

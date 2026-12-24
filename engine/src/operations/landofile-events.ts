@@ -193,23 +193,33 @@ export const landofileEventsGap = (outcome: LandofileEventsOutcome): DestroyStep
       }
     : undefined;
 
-/** The gap left by teardown steps whose services are already down. */
+/** The gap left by teardown steps whose services are down or do not exist. */
 export const unavailableTeardownStepsGap = (
   steps: ReadonlyArray<UnavailableTeardownStep>,
-): DestroyStepGap | undefined =>
-  steps.length === 0
-    ? undefined
-    : {
-        summary: "Some Landofile event steps cannot run",
-        reason: steps
-          .map(
-            ({ event, index, service }) =>
-              `events.${event}[${index}] needs service ${service}, which is not running`,
-          )
-          .join("; "),
-        remediation:
-          "Run `lando start` so those steps can run, or rerun with --yes to remove the data without them.",
-      };
+): DestroyStepGap | undefined => {
+  if (steps.length === 0) return undefined;
+  const fixes = new Set(
+    steps.flatMap((step) => (step.cause === "unknown-service" ? [step.remediation] : [])),
+  );
+  const rerun = "rerun with --yes to remove the data without them.";
+  return {
+    summary: "Some Landofile event steps cannot run",
+    reason: steps
+      .map((step) => {
+        const label = `events.${step.event}[${step.index}] needs service ${step.service}`;
+        return step.cause === "unknown-service"
+          ? `${label}, but this app has no such service`
+          : `${label}, which is not running`;
+      })
+      .join("; "),
+    remediation: [
+      ...fixes,
+      steps.some(({ cause }) => cause === "down")
+        ? `Run \`lando start\` so those steps can run, or ${rerun}`
+        : `Or ${rerun}`,
+    ].join(" "),
+  };
+};
 
 /**
  * When destroy would also remove data without some of its steps, that is a decision for the

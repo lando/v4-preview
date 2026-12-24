@@ -15,8 +15,13 @@ import type { EnvironmentValue, PublicRouteFact } from "@lando/sdk/schema";
 import { Environment, EventForSelector, PortablePath } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { compileSelector } from "./step-compiler.ts";
-import { runToolingStepProgramWith } from "./step-executor.ts";
-import type { ToolingStepForNode, ToolingStepLeaf, ToolingStepProgram } from "./step-program.ts";
+import { runToolingStepProgramWith, selectorIterations } from "./step-executor.ts";
+import type {
+  ToolingStepForNode,
+  ToolingStepLeaf,
+  ToolingStepNode,
+  ToolingStepProgram,
+} from "./step-program.ts";
 import type { ToolingStepRunners } from "./step-runner-types.ts";
 
 const Base = {
@@ -113,7 +118,7 @@ export const resolveLeaf = Effect.fnUntraced(function* (leaf: ToolingStepLeaf, c
   switch (leaf.kind) {
     case "cmd": {
       const resolved = yield* Schema.decodeUnknownEffect(ResolvedCmd)(value).pipe(mapFailures(locate));
-      const serviceSite = sites.find((site) => site.path.length === 1 && site.path[0] === "service");
+      const serviceSite = sites.find(isServiceSite);
       return {
         leaf: {
           ...resolved,
@@ -186,6 +191,36 @@ const resolveSelector = Effect.fnUntraced(function* (node: ToolingStepForNode, c
     compiledValueError(cause, { filePath: "<tooling-selector>", value: instantiated, pendingSites: sites });
   const decoded = yield* Schema.decodeUnknownEffect(EventForSelector)(instantiated).pipe(mapFailures(locate));
   return yield* compileSelector(decoded).pipe(mapFailures(locate));
+});
+
+const isServiceSite = (site: InvocationProgram[number]) =>
+  site.path.length === 1 && site.path[0] === "service";
+
+/**
+ * The service each run of a `cmd` step names, without running anything: one entry per `for` item.
+ * Fails when a selector or the service reads a value that is not in `event`.
+ */
+export const resolveStepServices = Effect.fnUntraced(function* (
+  node: ToolingStepNode,
+  event: ExpressionContext["event"],
+) {
+  const leaf = node.kind === "for" ? node.body.leaf : node.leaf;
+  if (leaf.kind !== "cmd") return [];
+  const site = leaf.invocationSites?.find(isServiceSite);
+  if (site === undefined) return [{ service: leaf.service, site }];
+  const context: ExpressionContext = event === undefined ? {} : { event };
+  const contexts =
+    node.kind === "for"
+      ? (yield* selectorIterations(yield* resolveSelector(node, context), context)).map(
+          (item) => item.context,
+        )
+      : [context];
+  return yield* Effect.forEach(contexts, (itemContext) =>
+    Effect.try({
+      try: () => Schema.decodeUnknownSync(Schema.String)(evaluateInvocationSite(site, itemContext)),
+      catch: (cause) => compiledValueError(cause, { filePath: "<tooling-step>", pendingSites: [site] }),
+    }).pipe(Effect.map((service) => ({ service, site }))),
+  );
 });
 
 export type {

@@ -5,6 +5,7 @@ import {
 } from "@lando/sdk/errors";
 import type { AppId, AppPlan, LandofileEventName } from "@lando/sdk/schema";
 import { Context, Effect, Option } from "effect";
+import { REENTRY_REMEDIATION } from "../commands/event-command-policy.ts";
 import { EventCommandExecutor } from "../services/event-command-executor.ts";
 import type { ResolvedToolingCommandStepLeaf } from "../tooling/step-runner.ts";
 import { eventStepFile } from "./event-step-identity.ts";
@@ -70,7 +71,7 @@ export const withinEventInvocation = Effect.fnUntraced(function* <A, E, R>(
         event: frame.event,
         command,
         chain,
-        remediation: "Remove the lifecycle command cycle or call a non-lifecycle command from this event.",
+        remediation: REENTRY_REMEDIATION,
       }),
     );
   }

@@ -84,6 +84,8 @@ interface EventRuntimeOptions {
   readonly event: LandofileEventName;
   /** Service a bare project `cmd` step inherits; undefined keeps the primary service. */
   readonly defaultService?: CompiledTooling["bracketService"];
+  /** By project step index: services whose loop items were already skipped with a warning. */
+  readonly skippedServices?: ReadonlyMap<number, ReadonlySet<string>>;
   /** Prepares an idle container target before each container step, as a task body does. */
   readonly prepareContainerStep?: PrepareContainerStep<unknown>;
   /** Builds the service image an ephemeral `cmd` step's one-off container is created from. */
@@ -455,7 +457,7 @@ const finish = (options: EventRuntimeOptions, execution: EventLeafResult) => {
 
 export const makeEventStepRunners = (
   options: EventRuntimeOptions,
-): ToolingStepRunners<EventLeafError, EventLeafResult> => {
+): ToolingStepRunners<EventLeafError, EventLeafResult | undefined> => {
   const checked = (
     leaf: ResolvedToolingStepLeaf,
     effect: Effect.Effect<EventLeafResult, unknown, EnvironmentValueResolver>,
@@ -482,6 +484,12 @@ export const makeEventStepRunners = (
     );
   return {
     runCmd: (leaf) => {
+      if (
+        leaf.source === "project" &&
+        leaf.service !== undefined &&
+        options.skippedServices?.get(leaf.authoredIndex)?.has(leaf.service) === true
+      )
+        return Effect.succeed(undefined);
       const inherited =
         leaf.service === undefined && leaf.source === "project" ? options.defaultService : undefined;
       if (inherited === undefined) return checked(leaf, runCmd(options, leaf));
@@ -529,7 +537,7 @@ export const makeEventStepRunners = (
           ),
         ),
       ),
-    present: (execution) => publish(options, execution.result),
+    present: ({ result }) => (result === undefined ? Effect.void : publish(options, result)),
     mapLeafError: (leaf, error) => (isEventRuntimeError(error) ? error : stepFailure(options, leaf, error)),
   };
 };

@@ -124,6 +124,7 @@ beforeEach(() => {
   const composition = {
     bundledPluginModules: [],
     builtInCommands: { ids: [], aliases: [], topics: [] },
+    builtInEventCommands: { refused: new Map(), asks: new Set() },
     landofileRuntimeInputs,
     landofileSourcePorts: () => landofileRuntimeInputs.ports,
     hostProxyWorkerEntry: () => ({

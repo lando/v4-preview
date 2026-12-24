@@ -44,7 +44,7 @@ const matrixItems = (axes: Extract<ToolingStepSelector, { readonly kind: "matrix
   return items;
 };
 
-const selectorIterations = (
+export const selectorIterations = (
   selector: ToolingStepSelector,
   context: ExpressionContext,
 ): Effect.Effect<ReadonlyArray<ToolingStepIteration>> => {

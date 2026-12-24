@@ -13,6 +13,7 @@ import {
   validationIssue,
 } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
+import { routeSchemes } from "./route-identity.ts";
 
 export const endpointsForRoutes = (endpoints: readonly EndpointPlan[]) => {
   let byPort: Map<number, EndpointPlan[]> | undefined;
@@ -35,14 +36,6 @@ type RouteBindingEvidence = {
   readonly conflict: ValidationIssue | undefined;
   readonly numericFacets: readonly EndpointPlan[] | undefined;
 };
-
-/**
- * The schemes one authored route publishes. `both` is an authoring shortcut for
- * two independent plans; the planner never recombines them, because each half
- * may select a different listener (plain or the generated TLS listener).
- */
-const routeSchemes = (scheme: NormalizedRoute["scheme"]): readonly HttpSchemePreference[] =>
-  scheme === "both" ? ["http", "https"] : [scheme ?? "https"];
 
 const unresolvedIssue = (
   serviceName: string,

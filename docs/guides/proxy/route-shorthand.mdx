@@ -108,7 +108,15 @@ See the [route object fields](../../reference/schemas/route-object-input.mdx) fo
 
 When Lando plans a route, an omitted `scheme` means HTTPS and an omitted `pathPrefix` matches every path. If you leave out `endpoint`, Lando selects the HTTP(S) listener marked `primary: true`, or the service's only HTTP(S) listener. Leave out `filters` if you don't need request or response tweaks.
 
-Shorthand and object routes live in the same list. `app.lndo.site:8080/admin` and `{hostname: app.lndo.site, endpoint: 8080, pathPrefix: /admin}` mean the same thing.
+Shorthand and object routes live in the same list. These two routes mean the same thing:
+
+```yaml
+routes:
+  - app.lndo.site:8080/admin
+  - hostname: app.lndo.site
+    endpoint: 8080
+    pathPrefix: /admin
+```
 
 Routes may use expressions such as `{{ app.name }}.{{ proxy.defaultDomain }}`. Lint, `lando start`, and `lando app:cache:refresh` all check `hostname`, `pathPrefix`, shorthand, and authored HTTP endpoint selection after the expression resolves, under rule `landofile.route`. Independent findings are reported together: lint lists them as violations, and start or refresh fails with one `LandofileValidationError` carrying the same issues. Load-time expression failures are reported together. When every load failure is a local isolable problem (for example an unset env value in another service), lint still runs effective route checks on unblocked routes; a missing include or other missing content keeps those checks behind a clean load. See [Lint a Landofile](../landofile/config-lint.mdx#what-lint-catches).
 
@@ -294,7 +302,8 @@ only from its own hostname specificity and path prefix length, never from how
 many routes an app declares or the order you declare them in. The diagnostic
 fallback always sits below every app route. Two routes of equal specificity have
 no defined winner, including the same hostname and path claimed by two running
-apps: Lando does not assign hostname ownership between apps.
+apps: Lando does not assign hostname ownership between apps. Within one app,
+[Lando warns about wildcard routes like that](#find-wildcard-routes-that-overlap).
 
 Equivalent declarations of one match dedupe. Different backends or ordered filter
 operations for the same match fail planning with `RouteInputError`, naming the
@@ -302,6 +311,36 @@ authored entries. `both` overlaps each individual scheme; it cannot hide a confl
 After layer merging, an omitted filter list equals an empty list for this conflict check. Filter `name` controls layer merging,
 not HTTP execution, so changing only that name does not create a distinct route.
 Layer precedence and filter merging happen before this check.
+
+## Find wildcard routes that overlap
+
+Every wildcard hostname ranks the same, however much text surrounds the `*`. So when two
+wildcard routes with the same path prefix can match one hostname and lead to different
+services or filters, either route can answer it. Here
+`docs-api.wildcard-tie.lndo.site` matches both:
+
+```yaml fixture="wildcard-tie/.lando.yml"
+name: wildcard-tie
+services:
+  web:
+    type: nginx
+    routes:
+      - "*.wildcard-tie.lndo.site"
+  docs:
+    type: nginx
+    routes:
+      - "docs-*.wildcard-tie.lndo.site"
+```
+
+`lando app:config:lint` reports the pair as a `landofile.route` warning with reason
+`wildcard-tie` and lists the second route under `related`. `lando start` and
+`lando app:cache:refresh` print the same warning, coded `LANDO_ROUTE_WILDCARD_TIE` in
+`--format=json`. The app still starts, and both routes keep working for the hosts only
+one of them matches.
+
+To remove the overlap, change one hostname, for example to `*.docs.wildcard-tie.lndo.site`,
+or give one route a longer path prefix. Lando doesn't compare your routes with those of
+other running apps.
 
 ## Open a hostname a wildcard matches
 
@@ -471,6 +510,18 @@ Skip lint and `lando start` reports the same entries, at the same paths, in one 
     <Step name="cleanup-route-identity">
       <Cleanup />
     </Step>
+  </Scenario>
+  <Scenario id="overlapping-wildcards" render>
+    <Step name="lint-wildcard-tie">
+      <UseFixture name="wildcard-tie" />
+      <Run command="lando app:config:lint" />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | {rule, reason, severity, path, related: [.related[].path]}]'`} expect={{ stdout: "[{\"rule\":\"landofile.route\",\"reason\":\"wildcard-tie\",\"severity\":\"warning\",\"path\":[\"services\",\"web\",\"routes\",0],\"related\":[[\"services\",\"docs\",\"routes\",0]]}]\n" }} />
+    </Step>
+    <Step name="start-warns-and-starts">
+      <Run command="lando app:cache:refresh" />
+      <Verify command={`lando start --format=json --jq '[.warnings[] | select(.code == "LANDO_ROUTE_WILDCARD_TIE") | [.context.hostname, .context.otherHostname]]'`} expect={{ stdout: "[[\"*.wildcard-tie.lndo.site\",\"docs-*.wildcard-tie.lndo.site\"]]\n" }} />
+    </Step>
+    <Step name="cleanup-wildcard-tie"><Cleanup /></Step>
   </Scenario>
   <Scenario id="shorthand-and-filters" render>
     <Step name="scaffold">

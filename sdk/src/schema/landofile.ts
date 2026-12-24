@@ -1001,7 +1001,7 @@ export type ServiceConfigInput = typeof ServiceConfigInput.Type;
 const ServiceConfigDecode = ServiceConfig.pipe(Schema.annotateEncoded(serviceConfigInputAnnotations));
 
 /**
- * ToolingVarSh — `vars.<name>: { sh: <command> }`. Captured once after input
+ * ToolingVarSh — `vars.<name>.sh`. Captured once after input
  * admission in the task target, unless caller vars supply the name. Shell
  * command interpolations bind its output as escaped data; results are never cached.
  */
@@ -1057,7 +1057,7 @@ export const ToolingStepShape = Schema.Struct({
 export type ToolingStepShape = typeof ToolingStepShape.Type;
 
 const DESTRUCTIVE_TOOLING_DESCRIPTION =
-  "Set to true when this can delete or overwrite something a person would miss. Lando then asks before every run and refuses where nobody can answer, unless the caller passes --yes (-y). Lando provides that flag, so none of the declared flags or args can be named yes. An event step approves its own run with flags: { yes: true }. Set false in a higher layer, such as .lando.local.yml, to turn it off.";
+  "Set to true when this can delete or overwrite something a person would miss. Lando then asks before every run and refuses where nobody can answer, unless the caller passes --yes (-y). Lando provides that flag, so none of the declared flags or args can be named yes. An event step approves its own run by setting flags.yes to true. Set false in a higher layer, such as .lando.local.yml, to turn it off.";
 
 /**
  * ToolingTaskShape — Landofile `tooling.<name>` task entry accepted by this

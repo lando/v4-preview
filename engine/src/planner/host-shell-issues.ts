@@ -49,7 +49,7 @@ export interface HostCommand {
 }
 
 /** True when a `{{ ... }}` site inside `path` will change the command text at invocation. */
-const isDynamic = (sites: readonly HostShellSite[], path: ValidationIssuePath): boolean =>
+export const isDynamic = (sites: readonly HostShellSite[], path: ValidationIssuePath): boolean =>
   sites.some(
     (site) =>
       pathsOverlap(path, site.path) &&

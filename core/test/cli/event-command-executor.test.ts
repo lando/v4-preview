@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { bundledPluginModules } from "@lando/engine/composition";
+import { builtInEventCommands, bundledPluginModules } from "@lando/engine/composition";
 import { runAppEvent } from "@lando/engine/operations/events";
 import { withProjectEvents } from "@lando/engine/planner/effective-events";
 import { attachEffectiveTooling } from "@lando/engine/planner/effective-tooling";
@@ -43,7 +43,11 @@ import { makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/
 import { prepareDumpFile } from "@lando/sql/dump-file";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, Context, Effect, Exit, Layer, Queue, Schema, Stream } from "effect";
-import { type BuiltInCommandEntry, builtInEntryForSpec } from "../../src/cli/built-in-command-registry.ts";
+import {
+  type BuiltInCommandEntry,
+  builtInCommandEntries,
+  builtInEntryForSpec,
+} from "../../src/cli/built-in-command-registry.ts";
 import { makeNestedCommandInvocation, runCommandLifecycle } from "../../src/cli/command-lifecycle.ts";
 import { metaBunSpec, metaXSpec } from "../../src/cli/command-specs/meta-basic.ts";
 import { metaRecipesValidateSpec } from "../../src/cli/command-specs/meta-recipes.ts";
@@ -195,6 +199,46 @@ describe("EventCommandExecutorLayer.layer", () => {
       });
     },
   );
+
+  test("an event step that names a native-only command says what to run instead", async () => {
+    const harness = makeHarness();
+    const plan = withProjectEvents(eventPlan(), { "post-start": [{ command: "meta:setup" }] });
+    const error = await Effect.runPromise(
+      Effect.flip(runAppEvent(plan, "post-start")).pipe(
+        Effect.provideService(
+          EventCommandExecutor,
+          makeEventCommandExecutor(harness.context, builtInCommandEntries),
+        ),
+        Effect.provide(harness.context),
+      ),
+    );
+    expect(error).toMatchObject({
+      _tag: "LandofileEventStepFailedError",
+      message: expect.stringContaining("Command meta:setup cannot run through an embedded command event."),
+      remediation: "Run `lando setup` through the native CLI.",
+    });
+  });
+
+  test("refuses each built-in that lint reports as refused, with the same text", async () => {
+    // Given
+    const executor = makeEventCommandExecutor(makeHarness().context, builtInCommandEntries);
+    const { refused } = builtInEventCommands();
+    expect([...refused.keys()]).toEqual(expect.arrayContaining(["meta:setup", "meta:events:follow"]));
+    for (const [command, refusal] of refused) {
+      const input = { command, flags: {}, args: {}, argv: [], cwd: "/workspace/demo" };
+      for (const attempt of [executor.validate, executor.run]) {
+        // When
+        const error = await Effect.runPromise(Effect.flip(attempt.call(executor, input)));
+        // Then
+        expect(error).toMatchObject({
+          _tag: "NotImplementedError",
+          commandId: command,
+          message: refusal.message,
+          remediation: refusal.remediation,
+        });
+      }
+    }
+  });
 
   test.each([
     { isTTY: true, columns: 37, colorMode: "never" as const },

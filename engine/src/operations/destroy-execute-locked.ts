@@ -2,6 +2,7 @@ import { PlanfulVolumeCoverage, hasExactVolumeTeardown } from "@lando/container-
 import type { DestroyAppError, DestroyAppResult } from "@lando/sdk/app";
 import { PostStopEvent, PreDestroyEvent, PreStopEvent } from "@lando/sdk/events";
 import {
+  type AppRef,
   type ContainerBringDownReceipt,
   type OwnedResourcesCleanupResult,
   type ServiceShutdownObservation,
@@ -149,6 +150,9 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
     applied !== undefined && authored !== undefined && fileSync?.resumed !== true
       ? { app: applied.app, plan: authored }
       : undefined;
+  const preDestroy = (app: AppRef) =>
+    PreDestroyEvent.make({ app, evidence, timestamp: DateTime.nowUnsafe() });
+  const preStop = (app: AppRef) => PreStopEvent.make({ scope: "app", app, timestamp: DateTime.nowUnsafe() });
   if (
     plan.options.yes !== true &&
     (plan.options.volumes === true ||
@@ -158,30 +162,22 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
     if (hooks?.skipLevel === "warn")
       yield* confirmDestroyWithoutSteps(landofileEventsGap(hooks.outcome), false);
     if (teardownEvents !== undefined) {
+      const { app, plan: eventPlan } = teardownEvents;
       const unavailable = [
-        ...(yield* unavailableTeardownSteps(teardownEvents.plan, "pre-destroy")),
-        ...(yield* unavailableTeardownSteps(teardownEvents.plan, "pre-stop")),
+        ...(yield* unavailableTeardownSteps(eventPlan, "pre-destroy", preDestroy(app))),
+        ...(yield* unavailableTeardownSteps(eventPlan, "pre-stop", preStop(app))),
       ];
       yield* confirmDestroyWithoutSteps(unavailableTeardownStepsGap(unavailable), false);
     }
   }
   if (authored !== undefined && fileSync?.resumed !== true) yield* runAppInitEvents(authored);
   for (const app of plan.refs) {
-    const pre = PreDestroyEvent.make({ app, evidence, timestamp: DateTime.nowUnsafe() });
-    yield* events.publish(pre);
+    yield* events.publish(preDestroy(app));
   }
   // Destroy brings the app down like stop does, so it runs the stop events inside its own.
   if (teardownEvents !== undefined) {
-    yield* runAppEvent(
-      teardownEvents.plan,
-      "pre-destroy",
-      PreDestroyEvent.make({ app: teardownEvents.app, evidence, timestamp: DateTime.nowUnsafe() }),
-    );
-    yield* publishAndRunAppEvent(
-      teardownEvents.plan,
-      "pre-stop",
-      PreStopEvent.make({ scope: "app", app: teardownEvents.app, timestamp: DateTime.nowUnsafe() }),
-    );
+    yield* runAppEvent(teardownEvents.plan, "pre-destroy", preDestroy(teardownEvents.app));
+    yield* publishAndRunAppEvent(teardownEvents.plan, "pre-stop", preStop(teardownEvents.app));
   }
   const hasProvider = target !== undefined || plan.groups.length > 0 || plan.inventory.length > 0;
   const workerOwners = destroyWorkerOwners(plan);

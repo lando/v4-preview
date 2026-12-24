@@ -391,6 +391,10 @@
       }
     },
     {
+      "fixture": "docs/guides/config-lint/fixtures/config-lint-unknown-targets",
+      "digest": "bf1e8efa71a89d03a2138797bcff83baf380cbd85c74158e21a2b76fed7ea8f6"
+    },
+    {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-unreachable-tooling",
       "digest": "0c554860ab4b1cb7ff0c499c8c686fc3f81773f4e8c01394bca3ae55812660e1"
     },
@@ -815,6 +819,10 @@
     {
       "fixture": "docs/guides/events/fixtures/events-stopped-service",
       "digest": "03608a2cc7244534b63cc881303b68c6faa73b5d2135710b30f9bf494ed0b7e3"
+    },
+    {
+      "fixture": "docs/guides/events/fixtures/events-teardown-services",
+      "digest": "a85c298e53ac4c86d3d2a14e423fd45c78622b4d6ace98268b46ebd60a51dc98"
     },
     {
       "fixture": "docs/guides/exec/fixtures/exec-demo",
@@ -1898,6 +1906,10 @@
     {
       "fixture": "docs/guides/route-shorthand/fixtures/route-shorthand-layered",
       "digest": "1f30ad6e0f6b17e4062d9ce062a5b188ff73d3340c4b084d3c4f0baf055916a1"
+    },
+    {
+      "fixture": "docs/guides/route-shorthand/fixtures/wildcard-tie",
+      "digest": "fd27311337096447e952ec5bdde3648d0ffa6cb739f68bafc426a84f1abfd3df"
     },
     {
       "fixture": "docs/guides/router-and-scanner/fixtures/check-script",
