@@ -28,15 +28,24 @@ export interface ToolingHostSite {
   readonly selector?: ValidationIssuePath;
 }
 
+/** A path a step gives a command that reads, writes or acts on what is there, as the step writes it. */
+export interface EventHostPath {
+  readonly kind: "file" | "folder";
+  readonly field: readonly ["args" | "flags", string];
+  readonly path: string;
+}
+
 /**
- * Where a file that an event step names really is, when that is not provably inside the project.
- * A `dangling` target does not exist yet, and nothing is known about an `unreadable` one.
+ * Where a path that an event step names really is, when that is not provably a file inside the project.
+ * A `dangling` target does not exist yet, and nothing is known about an `unreadable` one. Only a folder is
+ * ever `inside`, since a command acts on the app that is there and not on the project's own content.
  */
 export type OutsideFile =
   | { readonly kind: "file" | "dangling"; readonly target: string }
+  | { readonly kind: "inside"; readonly target: string }
   | { readonly kind: "unreadable" };
 
-/** Keyed by the path as the step writes it. A path without an entry stays inside the project. */
+/** One entry for a path, by `eventPathKey`. A file without an entry stays inside the project. */
 export type OutsideFiles = ReadonlyMap<string, OutsideFile>;
 
 /** What an event step's `task:` or `command:` can name, after tooling defaults apply. */
@@ -130,32 +139,34 @@ export const isInactiveEventStep = (step: EventStep): boolean => {
 const commandApproval = (id: string): CommandApproval | undefined =>
   Object.hasOwn(EVENT_COMMAND_APPROVAL, id) ? EVENT_COMMAND_APPROVAL[id] : undefined;
 
-/** The path a step gives a command that moves data to or from a file, as the step writes it. */
-export const eventFilePath = (step: unknown): string | undefined => {
-  if (!isPlainRecord(step) || typeof step.command !== "string" || !isPlainRecord(step.args)) return undefined;
+/** The paths a step gives its command that an approval has to cover. */
+export const eventHostPaths = (step: unknown): readonly EventHostPath[] => {
+  if (!isPlainRecord(step) || typeof step.command !== "string") return [];
   const approval = commandApproval(step.command);
-  const argument = typeof approval === "object" && "outside" in approval ? approval.outside : undefined;
-  const path = argument === undefined ? undefined : step.args[argument];
-  return typeof path === "string" ? path : undefined;
+  if (typeof approval !== "object" || "except" in approval) return [];
+  const named = (kind: EventHostPath["kind"], group: "args" | "flags", name: string | undefined) => {
+    const values = step[group];
+    const path = name === undefined || !isPlainRecord(values) ? undefined : values[name];
+    return name === undefined || typeof path !== "string"
+      ? []
+      : [{ kind, field: [group, name], path } as const];
+  };
+  return [...named("file", "args", approval.outside), ...named("folder", "flags", approval.folder)];
 };
+
+/** The same text can name a file for one command and a folder for another. */
+export const eventPathKey = ({ kind, path }: EventHostPath): string =>
+  kind === "file" ? path : JSON.stringify([kind, path]);
 
 /**
  * Whether nothing in the project can change which path an approved step's text produces. The `for` items
  * are part of that text, and `env` is the user's own environment. `event.*` holds the whole plan, so a
  * changed project file could name another path there without a new approval.
  */
-export const eventFileIsSettled = (step: unknown): boolean => {
-  const path = eventFilePath(step);
-  if (path === undefined || !isPlainRecord(step) || isTemplated(JSON.stringify(step.for ?? null)))
-    return false;
+export const eventPathIsSettled = (step: unknown, { path }: EventHostPath): boolean => {
+  if (!isPlainRecord(step) || isTemplated(JSON.stringify(step.for ?? null))) return false;
   const template = parseLandofileValueEither(path, { filePath: "" });
   return Result.isSuccess(template) && expressionTouchesOnlyScopes(template.success, ["item", "key", "env"]);
-};
-
-/** Where a step's file leaves the project. A template can name any file, so it has no one target. */
-export const eventOutsideFile = (step: unknown, outsideFiles: OutsideFiles): OutsideFile | undefined => {
-  const path = eventFilePath(step);
-  return path === undefined || isTemplated(path) ? undefined : outsideFiles.get(path);
 };
 
 /** A path outside the project, or one that may be. */

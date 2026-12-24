@@ -250,7 +250,7 @@ events:
                     sites: sitesUnder(planSites, ["events", "post-start", at]),
                     ...(reached === undefined ? {} : { reached }),
                   }),
-                Effect.void,
+                () => Effect.void,
               ).pipe(Effect.result);
             });
             return results.flatMap(({ _tag }, index) => (_tag === "Failure" ? [index] : []));

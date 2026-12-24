@@ -504,12 +504,8 @@ export const makeEventStepRunners = (
                 tool: options.event,
               }),
             )
-          : withHostStepApproval(
-              options.plan,
-              options.event,
-              leaf,
-              approveHostEvent(options),
-              runTask(options, leaf, context),
+          : withHostStepApproval(options.plan, options.event, leaf, approveHostEvent(options), (approved) =>
+              runTask(options, approved, context),
             ).pipe(Effect.provideService(ProcessRunner, options.processRunner)),
       ),
     runCommand: (leaf) =>
@@ -524,7 +520,7 @@ export const makeEventStepRunners = (
                   options.event,
                   leaf,
                   approveHostEvent(options),
-                  options.runCanonical(leaf, redactionTokens),
+                  (approved) => options.runCanonical(approved, redactionTokens),
                 ).pipe(
                   mapFailures((error) =>
                     isEventRuntimeError(error) ? error : stepFailure({ ...options, redactor }, leaf, error),

@@ -10,8 +10,8 @@ import { reviewProjectScript } from "./scripts.ts";
 
 /** What a step reaches beyond its own command. Each grant and script keeps its own approval. */
 export interface ReachedHostCode {
-  /** The outside file the step's own approval covers. */
-  readonly file?: CoveredFile | undefined;
+  /** The places the step's own approval covers. */
+  readonly files: readonly CoveredFile[];
   readonly grants: readonly HostCodeGrant[];
   readonly scripts: readonly { readonly file: string; readonly relativePath: string }[];
 }
@@ -54,7 +54,7 @@ export const projectEventApprovalLayer = (explicitRoot?: string, decide?: Decide
           const own = eventGrant(
             { event, index, step, sites },
             { file, path: ["events", event, index] },
-            reached?.file,
+            reached?.files ?? [],
           );
           const scripts = yield* Effect.forEach(reached?.scripts ?? [], (script) =>
             reviewProjectScript(appRoot, script.file, script.relativePath),

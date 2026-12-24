@@ -9,11 +9,12 @@
  *
  * `flags` needs it when one of those flags is set, `outside` when that argument may name a file outside
  * the project, directly or through a link, and `except` unless the subcommand is one of these.
+ * `folder` is the one of `flags` that names an app folder, whose real place the approval covers.
  */
 export type CommandApproval =
   | "never"
   | "always"
-  | { readonly flags?: readonly string[]; readonly outside?: string }
+  | { readonly flags?: readonly string[]; readonly folder?: string; readonly outside?: string }
   | { readonly except: readonly string[] };
 
 /**
@@ -38,7 +39,7 @@ export const EVENT_COMMAND_APPROVAL: Readonly<Record<string, CommandApproval>> =
   "app:config:unset": "never",
   "app:config:validate": "never",
   // `--root` cleans up another app.
-  "app:destroy": { flags: ["root"] },
+  "app:destroy": { flags: ["root"], folder: "root" },
   "app:exec": "never",
   "app:includes:update": "never",
   "app:includes:verify": "never",
@@ -129,10 +130,10 @@ export const EVENT_COMMAND_APPROVAL: Readonly<Record<string, CommandApproval>> =
   "db:import": { outside: "file" },
   "db:reset": "never",
   "db:restore": "never",
-  "db:seed": { flags: ["from-app", "from-path"], outside: "file" },
+  "db:seed": { flags: ["from-app", "from-path"], folder: "from-path", outside: "file" },
   "db:snapshot": "never",
   "db:snapshots": "never",
-  "db:snapshots:prune": { flags: ["from-app", "from-path"] },
+  "db:snapshots:prune": { flags: ["from-app", "from-path"], folder: "from-path" },
   "github-actions:list": "never",
   "github-actions:plan": "never",
   "schedule:list": "never",

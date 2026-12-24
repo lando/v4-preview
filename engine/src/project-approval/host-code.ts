@@ -4,8 +4,8 @@ import { bunShellScriptPaths } from "@lando/landofile/bun-sh-discovery";
 import { type InvocationProgram, sitesUnder } from "@lando/landofile/compiled-sites";
 import {
   type OutsideFiles,
-  eventFilePath,
-  eventOutsideFile,
+  eventHostPaths,
+  eventPathKey,
   eventStepHostReach,
   isInactiveEventStep,
   isTemplated,
@@ -33,6 +33,7 @@ import {
   type CoveredFile,
   describeOutsideFile,
   findOutsideFiles,
+  literalTargets,
 } from "./outside-files.ts";
 import { coveredContentDigest, makeHostApprovalStore } from "./store.ts";
 
@@ -46,7 +47,7 @@ export interface HostCodeGrant {
   readonly digest: string;
   readonly items: HostCodeItems;
   /** What the approval covers beyond the listed Landofile, for whoever gives it to see. */
-  readonly outsideFile?: ApprovedOutsideFile;
+  readonly outsideFiles?: readonly ApprovedOutsideFile[];
 }
 
 /**
@@ -95,12 +96,6 @@ export const toolingGrant = (
   return first === undefined ? undefined : { ...toolingContent(name, task, sites), items: [first, ...rest] };
 };
 
-/** The outside file an authored step names literally. A template has none until it runs. */
-export const authoredOutsideFile = (step: unknown, outsideFiles: OutsideFiles): CoveredFile | undefined => {
-  const outside = eventOutsideFile(step, outsideFiles);
-  return outside && { by: "target", outside };
-};
-
 /** One authored event step. `sites` are the step's own, relative to it. */
 interface EventGrantInput {
   readonly event: string;
@@ -110,40 +105,45 @@ interface EventGrantInput {
 }
 
 /**
- * The approval of one authored event step. A file outside the project that the step names literally is
- * part of what is approved, so a link that points somewhere else needs a new approval.
+ * The approval of one authored event step. A file outside the project or an app folder that the step names
+ * literally is part of what is approved, so a link that points somewhere else needs a new approval.
  */
 export const eventGrant = (
   { event, index, step, sites }: EventGrantInput,
   location: HostCodeLocation,
-  file: CoveredFile | undefined,
+  files: readonly CoveredFile[],
 ): HostCodeGrant => {
-  const outside = file?.by === "target" ? file.outside : undefined;
-  const detail = outside && describeOutsideFile(eventFilePath(step) ?? "", outside);
+  const targets = files.filter(({ by }) => by === "target");
+  const detail = targets
+    .flatMap(({ named, outside }) =>
+      outside.kind === "inside" ? [] : [describeOutsideFile(named.path, outside)],
+    )
+    .join(". ");
   return {
     scope: `event:${event}:${index}`,
     digest: coveredContentDigest("event-command", [
       event,
       index,
       step,
-      ...(outside === undefined ? [] : [outside]),
+      ...targets.map(({ outside }) => outside),
       ...coveredCaptures(sites),
     ]),
-    items: [{ kind: "event-command", ...location, ...(detail === undefined ? {} : { detail }) }],
+    items: [{ kind: "event-command", ...location, ...(detail === "" ? {} : { detail }) }],
   };
 };
 
-/** The file outside the project that a step names, or may name once its expression has a value. */
-const approvedOutsideFile = (
+/** The paths outside the project that a step names, or may name once an expression has a value. */
+const approvedOutsideFiles = (
   step: unknown,
   location: HostCodeLocation,
-  file: CoveredFile | undefined,
-): ApprovedOutsideFile | undefined => {
-  const path = eventFilePath(step);
-  if (path === undefined) return undefined;
-  const leadsTo = file?.outside ?? (isTemplated(path) ? { kind: "decided-at-run" as const } : undefined);
-  return leadsTo && { step: location, path, leadsTo };
-};
+  outsideFiles: OutsideFiles,
+): readonly ApprovedOutsideFile[] =>
+  eventHostPaths(step).flatMap((named): readonly ApprovedOutsideFile[] => {
+    const { path } = named;
+    if (isTemplated(path)) return [{ step: location, path, leadsTo: { kind: "decided-at-run" } }];
+    const leadsTo = outsideFiles.get(eventPathKey(named));
+    return leadsTo === undefined || leadsTo.kind === "inside" ? [] : [{ step: location, path, leadsTo }];
+  });
 
 /** One reason for each step that `projectHostCodeGrants` leaves out, since no approval covers what it runs. */
 const refusedSteps = ({ value, sites }: HostCodeDocument) => {
@@ -206,15 +206,14 @@ export const projectHostCodeGrants = (input: {
         return undefined;
       const declared = step ?? entry;
       const location = locate(["events", event, index]);
-      const file = authoredOutsideFile(declared, input.outsideFiles);
-      const outsideFile = approvedOutsideFile(declared, location, file);
+      const outside = approvedOutsideFiles(declared, location, input.outsideFiles);
       return {
         ...eventGrant(
           { event, index, step: declared, sites: sitesUnder(sites, ["events", event, index]) },
           location,
-          file,
+          literalTargets(declared, input.outsideFiles),
         ),
-        ...(outsideFile === undefined ? {} : { outsideFile }),
+        ...(outside.length === 0 ? {} : { outsideFiles: outside }),
       };
     }),
   ].filter((grant) => grant !== undefined);
@@ -342,6 +341,6 @@ export const admitProjectHostCode = Effect.fnUntraced(function* (landofile: Load
   ]);
   return {
     files: [...new Set(grants.flatMap(({ items }) => items.map(({ file }) => file)))],
-    outsideFiles: grants.flatMap(({ outsideFile }) => outsideFile ?? []),
+    outsideFiles: grants.flatMap(({ outsideFiles }) => outsideFiles ?? []),
   };
 });
