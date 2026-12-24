@@ -107,7 +107,18 @@ Two things about logins can't stay the same. Each gets a `needs-review` note:
 
 Postgres still lets the `postgres` user in without a password.
 
-A `mean` app keeps two Lando 3 defaults. If your file sets no port, its `api` service listens on port 80, where a new Lando 4 MEAN app uses 3000. If your file sets a `command` but no `build`, `npm install` still runs first. Each gets a `generated` note.
+Conversion also writes down these Lando 3 defaults, under anything your file sets:
+
+| Setting | What it keeps |
+| --- | --- |
+| `ports` on a recipe's `database` | Database apps on your computer can still connect |
+| `ini` on PHP services | Lando 3's PHP settings, such as `memory_limit: 1G` |
+| `PATH` on PHP and Node.js services | Commands your project installs, such as `phpunit` or `gulp`, still run by name |
+| `port` on Node.js, Python, Ruby, Go, and .NET services | Lando 3 used port 80 when your file named none. See [Service ports](#service-ports) |
+| `cores` on Solr and the memory of Elasticsearch | A core named `lando`, and 1025 MB |
+| `lando php`, and `lando yarn` for `mean` | Tasks the Lando 4 recipe leaves out |
+
+If your app has its own PHP settings file, that file decides, so conversion writes no `ini`. A `needs-review` note lists the Lando 3 settings you may want to add to the file. A `mean` app with a `command` but no `build` still runs `npm install` first, with a `generated` note.
 
 Any other value the Lando 4 option doesn't accept, such as a PHP version the recipe no longer ships or a `webroot` with spaces, stops the conversion with a `ConfigTranslateError` that names the accepted values.
 
@@ -414,7 +425,9 @@ services:
 | `rabbitmq` | `RABBITMQ_NODE_PORT` |
 | `phpmyadmin` | `APACHE_PORT` |
 
-Lando 3 never read `PORT`. It sent traffic to the service's `port`, or to 80 when you set none. If your app sets `PORT` to something else and a route, `portforward`, or the `mean` recipe reached it on the Lando 3 port, conversion keeps that port and removes `PORT`, with a `needs-review` note. A route or published port that names the `PORT` value moves it to `port:` instead.
+When a Node.js, Python, Ruby, Go, or .NET service sets no port, Lando 3 sent traffic to port 80, and Lando 4 picks another. Conversion writes the port Lando 3 used and says so in a `generated` note. If all the service's routes and published ports name one other port, such as `app.lndo.site:3000`, it writes that one. A service that runs no command and has no route or published port gets no `port:`.
+
+Lando 3 never read `PORT`. If your app sets `PORT` to a value that no route or published port names, and the service runs a command or something reaches it, conversion keeps the Lando 3 port and removes `PORT`, with a `needs-review` note. Otherwise the value becomes `port:`.
 
 The note is `needs-review` because this changes behavior. Lando 3 never read these variables, so its server kept the default port while clients in that container used the variable. If the variable only pointed those clients at another server, remove `port:` after converting and configure that connection instead. A `portforward` publishes the service's `port:`, as it did in Lando 3.
 

@@ -165,22 +165,20 @@ test("the corpus still supplies converted recipe apps", () => {
   expect(recipeSets.length).toBeGreaterThan(30);
 });
 
-/** The document with the database login of another, which conversion wrote and an option change keeps. */
-const withLoginOf = (converted: Mapping, app: Mapping): Mapping => {
+/** The document with the database settings of another, which conversion wrote and an option change keeps. */
+const withDatabaseOf = (converted: Mapping, app: Mapping): Mapping => {
   const services = mapping(app.services);
   if (!Object.hasOwn(services, "database")) return app;
-  const { creds: _creds, environment: _environment, ...database } = mapping(services.database);
-  const { creds, environment } = mapping(mapping(converted.services).database);
+  const { creds, environment, ports: published } = mapping(mapping(converted.services).database);
+  const kept = Object.entries({ creds, environment, ports: published }).filter(
+    ([, value]) => value !== undefined,
+  );
+  const others = Object.entries(mapping(services.database)).filter(
+    ([key]) => !["creds", "environment", "ports"].includes(key),
+  );
   return {
     ...app,
-    services: {
-      ...services,
-      database: {
-        ...database,
-        ...(creds === undefined ? {} : { creds }),
-        ...(environment === undefined ? {} : { environment }),
-      },
-    },
+    services: { ...services, database: Object.fromEntries([...others, ...kept]) },
   };
 };
 
@@ -191,7 +189,7 @@ test.each(recipeSets)("$id follows every recipe option it was converted with", a
     if (expected === undefined) throw new Error(`No expected document for ${JSON.stringify(changed)}`);
     expect({ changed, app: await load(edited(outputs, changed)) }).toEqual({
       changed,
-      app: withLoginOf(converted, await load(edited(expected, {}))),
+      app: withDatabaseOf(converted, await load(edited(expected, {}))),
     });
   }
 });
@@ -209,6 +207,13 @@ interface Fixture {
 
 const mount = (source: string, target: string) => ({ type: "bind", source, target, readOnly: true });
 const PHP_INI = mount("conf/php.ini", "/usr/local/etc/php/conf.d/zzz-lando-my-custom.ini");
+/** An app's own PHP settings file decides, so Lando 3's settings are not written over it. */
+const OWN_PHP_INI = { mounts: [PHP_INI], ini: reset(), environment: { PHP_MEMORY_LIMIT: "1G" } };
+const PHP_PATH =
+  "/app/vendor/bin:/app/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/var/www/.composer/vendor/bin";
+const NODE_PATH =
+  "/app/node_modules/.bin:/var/www/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+const NODE_WORKER = { type: "node:24", environment: { PATH: NODE_PATH } };
 const VHOST = mount("conf/site.conf", "/etc/nginx/conf.d/default.conf");
 const D11 = 'recipe: drupal11\nconfig: {webroot: web, php: "8.3"}\n';
 // The databases Lando 3 ran, for the recipes with no option for one.
@@ -228,7 +233,7 @@ events: {post-start: [{appserver_nginx: nginx -t}, {appserver: echo a}]}
 /** `EDGE_USES` in Lando 4: everything that names the companion comes and goes with nginx. */
 const edgeUses = ({ webserver }: Options): readonly Mapping[] => [
   {
-    services: { worker: { type: "node:24", depends_on: ["database"] } },
+    services: { worker: { ...NODE_WORKER, depends_on: ["database"] } },
     events: { "post-start": [{ service: "appserver", cmd: "echo a" }] },
   },
   when(webserver === "nginx", {
@@ -283,7 +288,7 @@ const fixtures: readonly Fixture[] = [
     },
     authored: ({ webserver }) => [
       {
-        services: { worker: { type: "node:24", depends_on: { database: { condition: "service_started" } } } },
+        services: { worker: { ...NODE_WORKER, depends_on: { database: { condition: "service_started" } } } },
       },
       when(webserver === "nginx", {
         services: { worker: { depends_on: { edge: { condition: "service_healthy" } } } },
@@ -387,7 +392,7 @@ events: {post-start: [{appserver_nginx: nginx -t}]}
     authored: ({ webserver }) => {
       const nginx = webserver === "nginx";
       return [
-        { services: { worker: { type: "node:24", depends_on: ["database"] } } },
+        { services: { worker: { ...NODE_WORKER, depends_on: ["database"] } } },
         when(nginx, {
           services: { edge: { environment: { FOO: "bar" } }, worker: { depends_on: ["edge"] } },
           proxy: { edge: [route("mine.lndo.site")] },
@@ -499,7 +504,7 @@ config: {webroot: web, database: "mysql:8.0", xdebug: true, config: {php: conf/p
     authored: () => [
       {
         services: {
-          appserver: { webroot: "web", xdebug: true, mounts: [PHP_INI] },
+          appserver: { webroot: "web", xdebug: true, ...OWN_PHP_INI },
           web: { webroot: "web", mounts: [VHOST] },
           database: { type: "mysql:8.0" },
         },
@@ -628,18 +633,45 @@ config: {webroot: web, php: "8.3", via: nginx, xdebug: true, config: {php: conf/
 `,
     },
     authored: ({ webserver }) => [
-      { services: { appserver: { xdebug: true, mounts: [PHP_INI] } } },
+      { services: { appserver: { xdebug: true, ...OWN_PHP_INI } } },
       when(webserver === "nginx", { services: { edge: { mounts: [VHOST] } } }),
     ],
   },
 ];
 
-/** What Lando 3 ran and Lando 4 would not: the recipe's name as the MySQL or MariaDB login. */
+/** What Lando 3 ran and Lando 4 would not, for a recipe with MySQL or MariaDB, or for the MEAN one. */
 const lando3Defaults = (name: string, app: Mapping): Mapping => {
-  const { type } = mapping(mapping(app.services).database);
-  return typeof type === "string" && type !== "mongodb"
-    ? { services: { database: { creds: { user: name, password: name, database: name } } } }
-    : {};
+  const { appserver, api, database } = mapping(app.services);
+  const task = name === "mean" ? "yarn" : "php";
+  return {
+    services: {
+      ...when(appserver !== undefined, {
+        appserver: {
+          ini: {
+            memory_limit: "1G",
+            max_execution_time: 90,
+            max_input_vars: 10_000,
+            output_buffering: 4096,
+            short_open_tag: false,
+            request_order: "GP",
+            error_reporting: "E_ALL & ~E_DEPRECATED",
+          },
+          environment: { PATH: PHP_PATH },
+        },
+      }),
+      ...when(api !== undefined, { api: { environment: { PATH: NODE_PATH } } }),
+      ...when(database !== undefined, {
+        database:
+          name === "mean"
+            ? { ports: ["27017"] }
+            : { ports: ["3306"], creds: { user: name, password: name, database: name } },
+      }),
+    },
+    // The other recipes have the task in Lando 4 too.
+    ...when(["mean", "laravel", "symfony", "wordpress"].includes(name) || name.startsWith("drupal"), {
+      tooling: { [task]: { cmd: task, service: name === "mean" ? "api" : "appserver", wrapper: true } },
+    }),
+  };
 };
 
 /** Change every option in the converted files and compare the loaded app with the recipe plus hand-written settings. */
@@ -705,7 +737,7 @@ events: {post-start: [{appserver_nginx: nginx -t}]}
 `,
     authored: ({ webserver }) => [
       {
-        services: { appserver: { xdebug: true }, worker: { type: "node:24", depends_on: ["database"] } },
+        services: { appserver: { xdebug: true }, worker: { ...NODE_WORKER, depends_on: ["database"] } },
       },
       when(webserver === "nginx", {
         services: {
@@ -836,7 +868,7 @@ services: {chrome: {overrides: {environment: {FOO: bar}}}}
     files: { ".lando.yml": NGINX },
     local: "config: {xdebug: true, config: {php: conf/php.ini, vhosts: conf/site.conf}}\n",
     authored: ({ webserver }) => [
-      { services: { appserver: { xdebug: true, mounts: [PHP_INI] } } },
+      { services: { appserver: { xdebug: true, ...OWN_PHP_INI } } },
       when(webserver === "nginx", { services: { edge: { mounts: [VHOST] } } }),
     ],
   },

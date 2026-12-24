@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { type ConfigTranslateResult, LandofileAuthoringFragment } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { document, documentSet } from "./fixtures/fake-decomposers.ts";
+import { LANDO3_NODE } from "./fixtures/lando3-defaults.ts";
 import { literalTextAt } from "./fixtures/literal-text.ts";
 import { makeTestTranslator } from "./fixtures/test-ports.ts";
 
@@ -9,7 +10,7 @@ const translate = (text: string) =>
   Effect.runPromise(makeTestTranslator().translate(documentSet([document(".lando.yml", text)])));
 
 /** Lando 3's own logins, which conversion writes beside the listener these tests are about. */
-const LOGINS: Readonly<Record<string, object>> = {
+const DEFAULTS: Readonly<Record<string, object>> = {
   mysql: { creds: { user: "mysql", password: "mysql", database: "database" } },
   mariadb: { creds: { user: "mariadb", password: "mariadb", database: "database" } },
   postgres: {
@@ -18,6 +19,8 @@ const LOGINS: Readonly<Record<string, object>> = {
   },
   mssql: { creds: { password: "he11oTHERE" } },
   phpmyadmin: { creds: { user: "root", password: "" } },
+  node: LANDO3_NODE,
+  elasticsearch: { environment: { ES_JAVA_OPTS: "-Xms1025m -Xmx1025m" } },
 };
 const besidesLogin = ({ diagnostics }: ConfigTranslateResult) =>
   diagnostics.filter(({ message }) => !message.startsWith("Kept the login"));
@@ -56,7 +59,7 @@ test.each([
   const fragment = Schema.decodeUnknownSync(LandofileAuthoringFragment, { onExcessProperty: "error" })(
     result.outputs[0]?.fragment,
   );
-  expect(fragment).toHaveProperty("services.server", { type, port, ...LOGINS[type.split(":")[0] ?? type] });
+  expect(fragment).toHaveProperty("services.server", { type, port, ...DEFAULTS[type.split(":")[0] ?? type] });
   expect(besidesLogin(result)).toEqual([
     expect.objectContaining({
       kind: "needs-review",
@@ -90,7 +93,7 @@ test.each([
     result.outputs[0]?.fragment,
   );
   expect(fragment).toHaveProperty("services.db", {
-    ...LOGINS.postgres,
+    ...DEFAULTS.postgres,
     type: "postgres:17",
     port: 5433,
     environment: { POSTGRES_HOST_AUTH_METHOD: "trust", ...retained },
@@ -107,7 +110,7 @@ test.each([1, 65535])("accepts TCP listener boundary %d without planner validati
   const result = await translate(text);
   // Then
   expect(result.outputs[0]?.fragment).toHaveProperty("services.db", {
-    ...LOGINS.postgres,
+    ...DEFAULTS.postgres,
     type: "postgres:17",
     port,
   });
@@ -223,7 +226,7 @@ test.each([
       `services: {web: {type: "${type}", environment: {PORT: 3000}${fields}}}\nproxy: {web: ${proxy}}`,
     );
     expect(result.outputs[0]?.fragment).toHaveProperty("services.web.port", port);
-    expect(result.outputs[0]?.fragment).not.toHaveProperty("services.web.environment");
+    expect(result.outputs[0]?.fragment).not.toHaveProperty("services.web.environment.PORT");
     expect(result.diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([]);
     expect(result.diagnostics.filter(({ keyPath }) => keyPath.at(-1) === "PORT")).toHaveLength(1);
     if (fields.includes("portforward: true") && port === 80)

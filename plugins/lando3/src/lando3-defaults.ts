@@ -1,15 +1,60 @@
 /**
- * The database logins Lando 3 ran when a file set none.
+ * What Lando 3 ran when a file left a setting out.
  *
- * An app's own settings name these users, passwords, and databases, and Lando 4's defaults differ, so
- * conversion writes them under whatever the app sets itself.
+ * An app relies on these without saying so, and Lando 4's defaults differ, so conversion writes them under
+ * whatever the app sets itself. A service type's default version is in the catalog. What a recipe left out
+ * joins the app's files before they convert (config-settings.ts); logins and PHP settings are added to the
+ * converted services here.
  */
 import { DATABASE_FAMILY_ENV_KEYS, type DatabaseFamily } from "@lando/sdk/database-creds";
 import { reset } from "@lando/sdk/landofile";
 import { DEFAULT_PASSWORD } from "@lando/sdk/secrets";
 import { catalogTypeId } from "./catalog.ts";
 import { equal } from "./layer-delta-values.ts";
-import { type V4Wire, mapping } from "./lowering-contract.ts";
+import { LANDO3_PATH } from "./lower-builder-options.ts";
+import { type V4Wire, asList, mapping } from "./lowering-contract.ts";
+
+/** The services every Lando 3 recipe had, under their Lando 4 names. MEAN calls its app server `api`. */
+export const LANDO3_RECIPE_SERVICES = ["appserver", "api", "database"] as const;
+
+interface RecipeDefaults {
+  readonly php?: string;
+  readonly node?: string;
+  readonly database: string;
+  /** What a bare version name meant, where the recipe differs from the service type's own default. */
+  readonly bare?: Readonly<Record<string, string>>;
+  /** Tasks the Lando 4 recipe does not have. Each runs the command it is named after. */
+  readonly tasks?: readonly string[];
+}
+
+// Lando 3.26.9.
+export const LANDO3_RECIPES: Readonly<Record<string, RecipeDefaults>> = {
+  lamp: { php: "7.4", database: "mysql" },
+  lemp: { php: "8.3", database: "mysql" },
+  laravel: { php: "8.3", database: "mysql", bare: { redis: "5" }, tasks: ["php"] },
+  symfony: { php: "8.2", database: "mysql", bare: { redis: "5" }, tasks: ["php"] },
+  wordpress: { php: "7.4", database: "mysql", tasks: ["php"] },
+  backdrop: { php: "8.2", database: "mariadb:10.6" },
+  joomla: { php: "7.4", database: "mysql" },
+  drupal: {
+    php: "8.3",
+    database: "mysql",
+    bare: { mysql: "8.0", mariadb: "10.6", postgres: "16" },
+    tasks: ["php"],
+  },
+  mean: { node: "18", database: "mongodb:7.0", tasks: ["yarn"] },
+};
+
+/** The php.ini settings an app can notice where Lando 4 or PHP itself defaults to something else. */
+export const LANDO3_PHP_INI: Readonly<Record<string, string | number | boolean>> = {
+  memory_limit: "1G",
+  max_execution_time: 90,
+  max_input_vars: 10_000,
+  output_buffering: 4096,
+  short_open_tag: false,
+  request_order: "GP",
+  error_reporting: "E_ALL & ~E_DEPRECATED",
+};
 
 export interface Lando3Login {
   readonly creds: Readonly<Record<string, string>>;
@@ -82,21 +127,41 @@ const replacedLogin = (established: V4Wire, family: DatabaseFamily) => {
   return undefined;
 };
 
-export interface LoginContext {
+export interface DefaultsContext {
   /** The recipe the Lando 3 files name, as they spell it. */
   readonly recipe: string | undefined;
   /** A service of the converted app, with the files below it. */
   readonly effective: (name: string) => V4Wire;
   /** What the Lando 4 files below hold for a service they define. */
   readonly established: (name: string) => V4Wire | undefined;
+  /** Whether the Lando 3 files say how to publish the service. */
+  readonly setsPortforward: (name: string) => boolean;
+  readonly listenerPort: (type: string) => number | undefined;
   readonly report: (kind: "generated" | "needs-review", message: string, remediation: string) => void;
 }
+
+/** Lando 3 published a recipe's own database, so database apps on the host could connect. */
+const withPublishedPort = (
+  name: string,
+  patch: V4Wire,
+  family: DatabaseFamily,
+  { recipe, established, listenerPort, setsPortforward }: DefaultsContext,
+): V4Wire => {
+  const port = patch.port ?? listenerPort(family);
+  return name !== "database" ||
+    recipe === undefined ||
+    established(name) !== undefined ||
+    setsPortforward(name) ||
+    port === undefined
+    ? patch
+    : { ...patch, ports: [String(port), ...asList(patch.ports)] };
+};
 
 const withDatabaseLogin = (
   name: string,
   patch: V4Wire,
   family: DatabaseFamily,
-  { recipe, established, report }: LoginContext,
+  { recipe, established, listenerPort, report }: DefaultsContext,
 ): V4Wire => {
   const below = established(name);
   if (below !== undefined) {
@@ -104,7 +169,9 @@ const withDatabaseLogin = (
     if (replaced === undefined) return patch;
     const { login, removed } = replaced;
     const environment = under(patch.environment, login.environment, removed.environment);
+    const published = [familyOf(below.type), family].map((id) => [String(id && listenerPort(id))]);
     return {
+      ...(equal(below.ports, published[0]) ? { ports: published[1] } : {}),
       ...patch,
       creds: under(patch.creds, login.creds, removed.creds),
       ...(Object.keys(environment).length === 0 ? {} : { environment }),
@@ -145,7 +212,7 @@ const withDatabaseLogin = (
 };
 
 /** Lando 3's phpMyAdmin signed in as root, so it showed every database whatever the app's own login was. */
-const withAdminLogin = (patch: V4Wire, { effective, established }: LoginContext): V4Wire => {
+const withAdminLogin = (patch: V4Wire, { effective, established }: DefaultsContext): V4Wire => {
   const hosts = patch.hosts === undefined ? ["database"] : [patch.hosts].flat();
   const names = hosts.filter((host): host is string => typeof host === "string");
   if (names.some((name) => established(name) !== undefined)) return patch;
@@ -159,12 +226,87 @@ const withAdminLogin = (patch: V4Wire, { effective, established }: LoginContext)
   return { ...patch, creds: { user: "root", password: passwords[0] ?? DEFAULT_PASSWORD } };
 };
 
-/** A service's settings with the login Lando 3 ran, under what the app sets. */
-export const withLando3Login = (name: string, patch: V4Wire, ctx: LoginContext): V4Wire => {
+const withEnvironment = (patch: V4Wire, defaults: Readonly<Record<string, string>>): V4Wire => ({
+  ...patch,
+  environment: { ...defaults, ...mapping(patch.environment) },
+});
+
+/** Commands the app's own packages install, such as phpunit or gulp, ran by name in Lando 3. */
+const withPath = (type: string, patch: V4Wire): V4Wire =>
+  withEnvironment(patch, {
+    // Lando 4 has no /helpers.
+    PATH: (LANDO3_PATH[type] ?? []).filter((directory) => directory !== "/helpers").join(":"),
+  });
+
+/** Where Lando 3 and Lando 4 mount an app's own PHP settings. */
+const PHP_INI_DIR = "/usr/local/etc/php/";
+
+const withPhpSettings = (
+  name: string,
+  patch: V4Wire,
+  { effective, established, report }: DefaultsContext,
+): V4Wire => {
+  const { image, build } = effective(name);
+  // Lando 4 refuses ini: for PHP it does not know, which reads the image's own files.
+  if (image !== undefined || mapping(build).context !== undefined) return patch;
+  const below = established(name);
+  const limit = mapping(patch.environment).PHP_MEMORY_LIMIT;
+  const ownFile = Array.isArray(patch.mounts)
+    ? patch.mounts.some((mount) => String(mapping(mount).target).startsWith(PHP_INI_DIR))
+    : false;
+  if (!ownFile) {
+    if (below !== undefined) return patch;
+    const memory = typeof limit === "string" && !limit.includes("$") ? { memory_limit: limit } : {};
+    return { ...patch, ini: { ...LANDO3_PHP_INI, ...memory } };
+  }
+  // Lando 4 reads ini: after every file, so what conversion wrote before has to go.
+  const replaces = below?.ini !== undefined && equal(below.ini, LANDO3_PHP_INI);
+  if (below !== undefined && !replaces) {
+    if (below.ini !== undefined)
+      report(
+        "needs-review",
+        `An earlier file sets PHP settings under services.${name}.ini, which win over this app's own PHP settings file.`,
+        `Remove from services.${name}.ini what the file should decide.`,
+      );
+    return patch;
+  }
+  report(
+    "needs-review",
+    `Lando 3 put these under this app's own PHP settings file, and Lando 4 has other defaults: ${Object.entries(
+      LANDO3_PHP_INI,
+    )
+      .map(([key, value]) => `${key} = ${value === false ? "Off" : value}`)
+      .join(", ")}.`,
+    "Add the ones the app needs to that file.",
+  );
+  return {
+    // A copy of Lando 3's own file reads this.
+    ...withEnvironment(patch, { PHP_MEMORY_LIMIT: String(LANDO3_PHP_INI.memory_limit) }),
+    ...(replaces ? { ini: reset() } : {}),
+  };
+};
+
+/** A service's settings with what Lando 3 ran, under what the app sets. */
+export const withLando3Defaults = (name: string, patch: V4Wire, ctx: DefaultsContext): V4Wire => {
   const type = patch.type ?? ctx.effective(name).type;
   const family = familyOf(type);
-  if (family !== undefined) return withDatabaseLogin(name, patch, family, ctx);
-  return typeId(type) === "phpmyadmin" && ctx.established(name) === undefined
-    ? withAdminLogin(patch, ctx)
-    : patch;
+  if (family !== undefined)
+    return withDatabaseLogin(name, withPublishedPort(name, patch, family, ctx), family, ctx);
+  const id = typeId(type);
+  const isNew = ctx.established(name) === undefined;
+  if (id === "php") return withPhpSettings(name, isNew ? withPath(id, patch) : patch, ctx);
+  if (!isNew) return patch;
+  switch (id) {
+    case "phpmyadmin":
+      return withAdminLogin(patch, ctx);
+    case "node":
+      return withPath(id, patch);
+    // Apps connect to this core.
+    case "solr":
+      return { cores: ["lando"], ...patch };
+    case "elasticsearch":
+      return withEnvironment(patch, { ES_JAVA_OPTS: "-Xms1025m -Xmx1025m" });
+    default:
+      return patch;
+  }
 };

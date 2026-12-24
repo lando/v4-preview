@@ -25,7 +25,7 @@ import { dedupeDiagnostics, recipeSetting } from "./diagnostics.ts";
 import type { LegacyPrefixView } from "./effective-views.ts";
 import { withoutUnsetSections } from "./empty-sections.ts";
 import { followUrl, moveToFrontend, movedDefaultRoute } from "./frontend-move.ts";
-import { withLando3Login } from "./lando3-defaults.ts";
+import { LANDO3_RECIPE_SERVICES, withLando3Defaults } from "./lando3-defaults.ts";
 import { equal } from "./layer-delta-values.ts";
 import { mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
 import { lowerApi4Service } from "./lower-api4.ts";
@@ -55,7 +55,7 @@ import {
   mapping,
   mergePatches,
 } from "./lowering-contract.ts";
-import { type DocumentLoweringContext, makeReport } from "./lowering-report.ts";
+import { type DocumentLoweringContext, isLando3Default, makeReport } from "./lowering-report.ts";
 import { decodeLando3Landofile } from "./model.ts";
 import { slugifyAppName } from "./naming.ts";
 import {
@@ -229,7 +229,7 @@ export const lowerServiceViews = (
   const prefixes: LoweredServicePrefix[] = [];
   const diagnostics: ConfigTranslateDiagnostic[] = [];
   const expectations = new Map<string, ConfigTranslateExpectation>();
-  const loginNotes = new Set<string>();
+  const defaultNotes = new Set<string>();
   // A later file can add the task an event brackets, so the last view decides.
   let unbracketed: ConfigTranslateDiagnostic[] = [];
   // Lando 3 put the recipe under every file, so a file below the one that names it can change it too.
@@ -278,7 +278,14 @@ export const lowerServiceViews = (
     const { companions, missing } = nginxCompanions(doc, recipe, report, elsewhere);
     const appserver = renamedAppserver(doc, recipe, report);
     const renames = new Map([...companions, ...appserver]);
-    const tooling = lowerTooling(doc.tooling, reporting, recipe?.runnableTasks);
+    const tooling = lowerTooling(
+      doc.tooling,
+      claimReporter(sections, (kind, path, ...text) => {
+        if (kind !== "generated" || !isLando3Default(provenance.occurrenceAt(path)))
+          report(kind, path, ...text);
+      }),
+      recipe?.runnableTasks,
+    );
     const tasks: Record<string, V4Wire | false> = Object.fromEntries(
       Object.entries(renameTasks(tooling.tooling, renames)).map(([name, task]) => [
         name,
@@ -318,8 +325,7 @@ export const lowerServiceViews = (
     );
     const events = renameEvents(loweredEvents, renames);
     reportCompanions(doc, events, renames, (kind, path, ...text) => {
-      // A Lando 3 default was never written in the file, so there is no use to report.
-      if (provenance.occurrenceAt(path)?.keyPath[0] !== "recipe") report(kind, path, ...text);
+      if (!isLando3Default(provenance.occurrenceAt(path))) report(kind, path, ...text);
     });
     const unknownKeys = decodeLando3Landofile(doc).ignoredKeys;
     const appSlug = slugifyAppName(typeof doc.name === "string" ? doc.name : "app");
@@ -583,23 +589,27 @@ export const lowerServiceViews = (
     const recipeName = mergedToPlain(recipeAbove);
     for (const name of new Set([
       ...services.keys(),
-      ...(recipe?.recipeServices ?? []),
-      ...(inherited?.establishedServices ?? []),
+      ...LANDO3_RECIPE_SERVICES.filter(
+        (name) =>
+          recipe?.recipeServices.has(name) === true || inherited?.establishedServices.has(name) === true,
+      ),
     ])) {
       if (!services.has(name) && Object.hasOwn(authored, name)) continue;
       const patch = services.get(name) ?? {};
-      const withLogin = withLando3Login(name, patch, {
+      const withDefaults = withLando3Defaults(name, patch, {
         recipe: typeof recipeName === "string" ? recipeName : undefined,
         effective: (service) => ({ ...below(service), ...services.get(service) }),
         established: (service) =>
           inherited?.establishedServices.has(service) === true
             ? (establishedBelow?.services.get(service) ?? {})
             : undefined,
+        setsPortforward: (service) => mapping(authored[service]).portforward !== undefined,
+        listenerPort: (type) => serviceFacts[type]?.listener?.port,
         report: (kind, ...text) => {
-          // Files above the one that sets the login up repeat it.
+          // Files above the one that sets the service up repeat it.
           const said = `${name} ${text[0]}`;
-          if (loginNotes.has(said)) return;
-          loginNotes.add(said);
+          if (defaultNotes.has(said)) return;
+          defaultNotes.add(said);
           const own = [
             ["services", name, "creds"],
             ["services", name],
@@ -612,7 +622,7 @@ export const lowerServiceViews = (
           }
         },
       });
-      if (withLogin !== patch) services.set(name, withLogin);
+      if (withDefaults !== patch) services.set(name, withDefaults);
     }
     const primary = lowerPrimary(primaryClaims, services, report);
     prefixes.push({

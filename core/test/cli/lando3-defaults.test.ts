@@ -179,3 +179,125 @@ test("the settings a recipe generates follow a recipe app's login", async () => 
     environment: { BACKDROP_SETTINGS: expect.stringContaining("services.database.creds.user") },
   });
 });
+
+const web = (settings: string, rest = "") =>
+  service(`services: {web: {type: "node:24"${settings}}}\n${rest}`, "web");
+const RUN = ", command: node server.js";
+test.each([
+  ["a command", RUN, "", 80],
+  ["a portless route", "", "proxy: {web: [x.lndo.site]}", 80],
+  ["portforward", ", portforward: true", "", 80],
+  ["routes that disagree", RUN, 'proxy: {web: [x.lndo.site, "y.lndo.site:3001"]}', 80],
+  ["a route to one other port", RUN, 'proxy: {web: ["x.lndo.site:3001"]}', 3001],
+  ["a published port", ', overrides: {ports: ["8080:3001"]}', "", 3001],
+  [
+    "a route to 80 and a published port",
+    ', overrides: {ports: ["8080:3001"]}',
+    "proxy: {web: [x.lndo.site]}",
+    80,
+  ],
+  ["its own port", ", port: 4000", "proxy: {web: [x.lndo.site]}", 4000],
+])("a service reached by %s listens where Lando 3 reached it", async (_name, settings, proxy, port) => {
+  const { port: written, notes } = await web(settings, proxy);
+  expect(written).toBe(port);
+  expect(notes.filter((note) => note.startsWith("generated: Set port"))).toHaveLength(port === 4000 ? 0 : 1);
+});
+
+test.each(["python:3.12", "ruby:3.3", "go:1.23", "dotnet:8.0"])("%s listens on port 80 too", async (type) => {
+  expect(
+    await service(`services: {web: {type: "${type}", command: serve, portforward: true}}`, "web"),
+  ).toMatchObject({ port: 80, ports: [{ target: 80 }] });
+});
+
+test("a service that only idles, or already runs on Lando 4's port, needs nothing", async () => {
+  expect(await web("")).toMatchObject({ type: "node:24", notes: [] });
+  expect(await web("")).not.toHaveProperty("port");
+  expect(await web(RUN, 'proxy: {web: ["x.lndo.site:3000"]}')).not.toHaveProperty("port");
+});
+
+test("PORT moves a service only when something reached that port, or nothing runs", async () => {
+  const env = ', overrides: {environment: {PORT: "3001"}}';
+  expect(await web(RUN + env)).toMatchObject({ port: 80 });
+  expect(await web(RUN + env, 'proxy: {web: ["x.lndo.site:3001"]}')).toMatchObject({ port: 3001 });
+  expect(await web(env)).toMatchObject({ port: 3001 });
+});
+
+test("the port is noted once, however many files change the service", async () => {
+  const { diagnostics } = await convert({
+    ".lando.yml": `name: app\nservices: {web: {type: "node:24"${RUN}}}\n`,
+    ".lando.local.yml": "services: {web: {overrides: {environment: {A: b}}}}\n",
+  });
+  expect(diagnostics.filter(({ message }) => message.startsWith("Set port"))).toHaveLength(1);
+});
+
+const php = (settings: string) => service(`services: {web: {type: "php:8.3"${settings}}}`, "web");
+
+test("PHP keeps the settings Lando 3 shipped, under the memory limit the app sets", async () => {
+  expect(await php("")).toMatchObject({
+    ini: {
+      memory_limit: "1G",
+      max_execution_time: 90,
+      max_input_vars: 10_000,
+      output_buffering: 4096,
+      short_open_tag: false,
+      request_order: "GP",
+      error_reporting: "E_ALL & ~E_DEPRECATED",
+    },
+  });
+  expect(await php(", overrides: {environment: {PHP_MEMORY_LIMIT: 2G}}")).toMatchObject({
+    ini: { memory_limit: "2G" },
+  });
+  expect(await php(", overrides: {image: 'custom:1'}")).not.toHaveProperty("ini");
+});
+
+test("an app's own PHP settings file decides, also over an app that is already Lando 4", async () => {
+  const own = "config: {php: my.ini}";
+  const first = await php(`, ${own}`);
+  expect(first).not.toHaveProperty("ini");
+  expect(first.notes).toContainEqual(expect.stringContaining("memory_limit = 1G"));
+  const files = { ".lando.yml": 'name: app\nservices: {web: {type: "php:8.3"}}\n' };
+  const below = await convert(files);
+  const above = await convert({ ".lando.local.yml": `services: {web: {${own}}}\n` }, below.outputs);
+  expect(above.services.web).not.toHaveProperty("ini");
+  const theirs = established({
+    name: "app",
+    runtime: 4,
+    services: { web: { type: "php:8.3", ini: { memory_limit: "3G" } } },
+  });
+  const kept = await convert({ ".lando.local.yml": `services: {web: {${own}}}\n` }, theirs);
+  expect(kept.services.web).toMatchObject({ ini: { memory_limit: "3G" } });
+  expect(kept.diagnostics.map(({ message }) => message)).toContainEqual(
+    expect.stringContaining("services.web.ini, which win over"),
+  );
+});
+
+test.each([
+  ["", [{ target: 3306, protocol: "tcp" }]],
+  ["services: {database: {portforward: false}}", undefined],
+  ["services: {database: {portforward: 13306}}", [{ target: 3306, published: 13306, protocol: "tcp" }]],
+  ["config: {database: 'postgres:16'}", [{ target: 5432, protocol: "tcp" }]],
+])("a recipe's database is published as it was in Lando 3: %s", async (settings, ports) => {
+  const { ports: published } = await service(`recipe: laravel\n${settings}`, "database");
+  expect(published).toEqual(ports);
+});
+
+test("a database without a recipe is published only when asked", async () => {
+  expect(await service('services: {database: {type: "mysql:8.0"}}', "database")).not.toHaveProperty("ports");
+});
+
+test.each([
+  ["laravel", "php"],
+  ["symfony", "php"],
+  ["wordpress", "php"],
+  ["drupal11", "php"],
+  ["lamp", "php"],
+  ["mean", "yarn"],
+])("recipe: %s keeps lando %s", async (recipe, task) => {
+  const { outputs } = await convert({ ".lando.yml": `name: app\nrecipe: ${recipe}\n` });
+  expect(outputs[0]?.fragment).toHaveProperty(
+    ["tooling", task, "service"],
+    recipe === "mean" ? "api" : "appserver",
+  );
+  const off = await convert({ ".lando.yml": `name: app\nrecipe: ${recipe}\ntooling: {${task}: false}\n` });
+  expect(off.outputs[0]?.fragment).toHaveProperty(["tooling", task], false);
+});

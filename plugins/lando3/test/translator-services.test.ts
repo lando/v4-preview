@@ -4,6 +4,7 @@ import { LandofileAuthoringFragment } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import { Effect, Result, Schema } from "effect";
 import { document, documentSet, fakeDecomposers } from "./fixtures/fake-decomposers.ts";
+import { LANDO3_NODE, LANDO3_PHP } from "./fixtures/lando3-defaults.ts";
 import { makeTestTranslator as makeLando3ConfigTranslator } from "./fixtures/test-ports.ts";
 
 const translate = (text: string) => {
@@ -190,7 +191,7 @@ test("lowers catalog services when a document declares database and node", async
           ports: ["3306"],
           creds: { user: "mysql", password: "mysql", database: "database" },
         },
-        node: { type: "node:22", globals: { pnpm: "latest-10" } },
+        node: { type: "node:22", ...LANDO3_NODE, globals: { pnpm: "latest-10" } },
       },
     },
   ]);
@@ -282,6 +283,7 @@ test("sends root build hooks to the image and user build hooks to the prepare jo
       services: {
         node: {
           type: "node:22",
+          ...LANDO3_NODE,
           build: { artifact: [{ run: "mkdir /cache", user: "root" }], prepare: [{ run: "npm install" }] },
         },
       },
@@ -344,7 +346,11 @@ test("moves Compose includes and excludes when top-level settings are authored",
     {
       includes: [{ source: "docker-compose.yml", kind: "compose" }],
       services: {
-        node: { type: "node:22", appMount: { target: "/app", excludes: ["vendor"], includes: [] } },
+        node: {
+          type: "node:22",
+          ...LANDO3_NODE,
+          appMount: { target: "/app", excludes: ["vendor"], includes: [] },
+        },
       },
     },
   ]);
@@ -366,6 +372,7 @@ test("overlays authored services while preserving recipe siblings", async () => 
     database: {
       type: "mysql:8.0",
       creds: { user: "wordpress", password: "wordpress", database: "wordpress" },
+      ports: ["3306"],
     },
     redis: { image: "redis:7" },
   });
@@ -426,7 +433,10 @@ test("keeps authored services when a generated PHP companion collides", async ()
   // Then
   expect(result.outputs.map(({ fragment }) => fragment)).toEqual([
     {
-      services: { app: { type: "php:8.3", via: "fpm" }, "app-nginx": { type: "node:22" } },
+      services: {
+        app: { type: "php:8.3", ...LANDO3_PHP, via: "fpm" },
+        "app-nginx": { type: "node:22", ...LANDO3_NODE },
+      },
     },
   ]);
   expect(result.diagnostics.map(({ kind, keyPath }) => ({ kind, keyPath }))).toEqual([
@@ -473,6 +483,7 @@ test("stamps top-level excludes only on app-mounted services", async () => {
       services: {
         appserver: {
           type: "php:8.3",
+          ...LANDO3_PHP,
           appMount: { target: "/app", excludes: ["vendor"], includes: ["vendor/keep"] },
         },
         database: { type: "mysql:8.0", creds: { user: "mysql", password: "mysql", database: "database" } },
@@ -555,7 +566,7 @@ test("preserves app-relative webroots across a service and its companion", async
   expect(result.outputs.map(({ fragment }) => fragment)).toEqual([
     {
       services: {
-        appserver: { type: "php:8.3", via: "fpm", webroot: "web" },
+        appserver: { type: "php:8.3", ...LANDO3_PHP, via: "fpm", webroot: "web" },
         "appserver-nginx": { type: "nginx", backend: "appserver", webroot: "web" },
         legacy: { type: "apache", webroot: "./public/" },
       },
@@ -575,7 +586,7 @@ test("keeps the preview when a catalog service authors scanner, home, and meUser
   );
   // Then
   expect(result.outputs.map(({ fragment }) => fragment)).toEqual([
-    { services: { appserver: { type: "php:8.3", user: "www-data", scanner: false } } },
+    { services: { appserver: { type: "php:8.3", ...LANDO3_PHP, user: "www-data", scanner: false } } },
   ]);
   expect(result.diagnostics.map(({ kind, keyPath }) => ({ kind, keyPath }))).toEqual([
     { kind: "dropped", keyPath: ["plugins"] },

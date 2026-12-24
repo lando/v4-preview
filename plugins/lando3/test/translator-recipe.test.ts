@@ -5,6 +5,7 @@ import { createRedactor } from "@lando/sdk/secrets";
 import { Effect, Schema } from "effect";
 import { mapping } from "../src/lowering-contract.ts";
 import { document, documentSet, fakeDecomposers } from "./fixtures/fake-decomposers.ts";
+import { LANDO3_PHP } from "./fixtures/lando3-defaults.ts";
 import { makeTestTranslator as makeLando3ConfigTranslator } from "./fixtures/test-ports.ts";
 
 /**
@@ -41,10 +42,13 @@ const wordpressApp = (
   return {
     recipe: recipe?.provenance,
     ...fragment,
+    tooling: { php: { cmd: "php", service: "appserver", wrapper: true } },
     services: {
       ...mapping(fragment.services),
+      appserver: mergeLandofiles([LANDO3_PHP, mapping(mapping(fragment.services).appserver)]),
       database: {
         type: "mysql:8.0",
+        ports: ["3306"],
         creds: { user: "wordpress", password: "wordpress", database: "wordpress" },
       },
     },

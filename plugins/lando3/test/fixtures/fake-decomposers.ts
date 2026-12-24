@@ -91,6 +91,7 @@ export const fakeDecomposers = (
                               }
                             : {}),
                         },
+                        ...(recipeId === "lamp" ? { database: { type: "{{ recipe.database }}" } } : {}),
                         ...(input.options.redis === true ? { redis: { image: "redis:7" } } : {}),
                       },
                     };

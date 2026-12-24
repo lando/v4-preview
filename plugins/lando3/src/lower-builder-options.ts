@@ -36,7 +36,7 @@ const ignoredByBuilder = (type: string, key: string): boolean =>
 
 const SYSTEM_PATH = ["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"];
 /** The PATH each builder set. An authored `path` replaced its entries by position. */
-const LANDO3_PATH: Readonly<Record<string, readonly string[]>> = {
+export const LANDO3_PATH: Readonly<Record<string, readonly string[]>> = {
   php: ["/app/vendor/bin", "/app/bin", ...SYSTEM_PATH, "/var/www/.composer/vendor/bin", "/helpers"],
   node: ["/app/node_modules/.bin", "/var/www/.npm-global/bin", ...SYSTEM_PATH],
   python: ["/var/www/.local/bin", ...SYSTEM_PATH],

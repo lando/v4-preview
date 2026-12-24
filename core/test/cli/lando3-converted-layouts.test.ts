@@ -65,7 +65,7 @@ const legacyText = (file: File, isRecipe: boolean): string => {
 services:
   appserver: {overrides: {environment: {FROM_${tag}: "1"}}}
   appserver_nginx: {overrides: {environment: {EDGE_${tag}: "1"}}}
-  worker: {type: "node:24", overrides: {environment: {FROM_${tag}: "1"}}}
+  worker: {type: "python:3.12", overrides: {environment: {FROM_${tag}: "1"}}}
 events: {post-start: [{appserver: echo ${tag}}]}
 tooling:
   task-${tag}: {service: appserver, cmd: echo ${tag}}
@@ -80,7 +80,7 @@ const lando4Text = (file: File): string => {
     environment:
       FROM_${tag}: "1"
   worker:
-    type: node:24
+    type: python:3.12
     environment:
       FROM_${tag}: "1"
     ports:

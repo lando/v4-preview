@@ -8,28 +8,8 @@ import { optionValueMatchesDescriptor } from "@lando/sdk/recipes";
 import type { RecipeOptionType, RecipeSnapshot } from "@lando/sdk/schema";
 import { CATALOG, resolveCatalogType } from "./catalog.ts";
 import type { Lando3TranslatorPorts } from "./contract.ts";
+import { LANDO3_RECIPES } from "./lando3-defaults.ts";
 import { type V4Wire, mapping } from "./lowering-contract.ts";
-
-interface RecipeVersions {
-  readonly php?: string;
-  readonly node?: string;
-  readonly database: string;
-  /** What a bare name meant, where the recipe differs from the service type's own default. */
-  readonly bare?: Readonly<Record<string, string>>;
-}
-
-// Lando 3.26.9.
-const LANDO3_VERSIONS: Readonly<Record<string, RecipeVersions>> = {
-  lamp: { php: "7.4", database: "mysql" },
-  lemp: { php: "8.3", database: "mysql" },
-  laravel: { php: "8.3", database: "mysql", bare: { redis: "5" } },
-  symfony: { php: "8.2", database: "mysql", bare: { redis: "5" } },
-  wordpress: { php: "7.4", database: "mysql" },
-  backdrop: { php: "8.2", database: "mariadb:10.6" },
-  joomla: { php: "7.4", database: "mysql" },
-  drupal: { php: "8.3", database: "mysql", bare: { mysql: "8.0", mariadb: "10.6", postgres: "16" } },
-  mean: { node: "18", database: "mongodb:7.0" },
-};
 
 const DATABASES: Readonly<Record<string, string>> = {
   mysql: "MySQL",
@@ -72,7 +52,7 @@ export const settleVersions = (
   },
 ): SettledVersions => {
   const { optionTypes, defaults } = ports.snapshot;
-  const lando3 = LANDO3_VERSIONS[recipeId];
+  const lando3 = LANDO3_RECIPES[recipeId];
   const config: Record<string, string | undefined> = {};
   const changes: VersionChange[] = [];
   if (lando3 === undefined) return { config, databaseType: undefined, changes };

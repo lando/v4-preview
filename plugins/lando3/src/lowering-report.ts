@@ -10,6 +10,10 @@ export interface DocumentLoweringContext {
   readonly occurrenceAt: (path: Lando3Path) => LegacyOccurrence | undefined;
 }
 
+/** Whether a setting is one Lando 3 added itself, located at the recipe that did. No file wrote it. */
+export const isLando3Default = (occurrence: LegacyOccurrence | undefined): boolean =>
+  occurrence?.keyPath[0] === "recipe";
+
 export type Report = (
   kind: ConfigTranslateDiagnostic["kind"],
   keyPath: Lando3Path,

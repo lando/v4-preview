@@ -11,7 +11,10 @@ import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
 import type { Lando3TranslatorPorts, LegacyOccurrence, MergedLegacyValue } from "./contract.ts";
 import { recipeSetting } from "./diagnostics.ts";
 import type { LegacyPrefixView } from "./effective-views.ts";
+import { LANDO3_RECIPES } from "./lando3-defaults.ts";
 import { mergeValue, mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
+import { keptPort, lando3ReachedPort } from "./lower-listen-port.ts";
+import { routedPorts } from "./lower-proxy.ts";
 import { type V4Wire, mapping } from "./lowering-contract.ts";
 import { classifyRecipe, configOption } from "./recipe-options.ts";
 import { type VersionChange, settleVersions, versionNote } from "./recipe-versions.ts";
@@ -201,13 +204,10 @@ const setsPort = (merged: MergedLegacyValue | undefined): boolean => {
   return names(environment) || names(mapping(overrides).environment);
 };
 
-/**
- * Lando 3's MEAN defaults that the Lando 4 recipe does not share. An app that kept them listens on port
- * 80, since Lando 3 never set `PORT`, and expects `npm install` to run before its own command. The Lando 4
- * recipe installs packages in its own command, so only an app that replaces that needs the build step.
- */
-const meanDefaults = (
+/** What a Lando 3 recipe set up without a word in the file, and the Lando 4 recipe does not. */
+const recipeDefaults = (
   view: LegacyPrefixView,
+  recipeId: string,
   diagnostics: ConfigTranslateDiagnostic[],
 ): MergedLegacyValue | undefined => {
   const { merged } = view;
@@ -215,25 +215,32 @@ const meanDefaults = (
   if (occurrence === undefined) return undefined;
   const has = (value: MergedLegacyValue | undefined, ...path: readonly string[]) =>
     occurrencesAt(value, path).length > 0;
+  const app = mapping(mergedToPlain(merged));
   let defaults: MergedLegacyValue | undefined;
-  const add = (path: string, value: MergedLegacyValue, message: string, remediation: string) => {
-    defaults = mergeValue(defaults, nested(["services", "appserver", path], value));
-    diagnostics.push(recipeSetting({ kind: "generated", message, remediation, occurrence }));
+  const add = (path: readonly string[], value: string | number | boolean) => {
+    defaults = mergeValue(defaults, nested(path, scalarAt(value, occurrence)));
   };
-  if (!has(merged, "services", "appserver", "port") && !setsPort(merged))
-    add(
-      "port",
-      scalarAt(80, occurrence),
-      "Kept port 80, where Lando 3 expected a MEAN app to listen when config set no port.",
-      "Lando 4 also passes the port to the app as PORT. Change services.api.port if the app listens elsewhere.",
-    );
-  if (has(merged, "services", "appserver", "command") && !has(view.config, "build"))
-    add(
-      "build_internal",
-      scalarAt("npm install", occurrence),
-      "Kept npm install, which Lando 3 ran before a MEAN app's command when config set no build.",
-      "Change the command under services.api.build if the app uses another package manager.",
-    );
+  for (const command of LANDO3_RECIPES[recipeId]?.tasks ?? []) {
+    add(["tooling", command, "service"], "appserver");
+    add(["tooling", command, "cmd"], command);
+  }
+  if (recipeId !== "mean") return defaults;
+  const { appserver } = mapping(app.services);
+  const note = (text: { readonly message: string; readonly remediation: string }) =>
+    diagnostics.push(recipeSetting({ kind: "generated", ...text, occurrence }));
+  if (!has(merged, "services", "appserver", "port") && !setsPort(merged)) {
+    const { port } = lando3ReachedPort(mapping(appserver), routedPorts(mapping(app.proxy).appserver, []));
+    add(["services", "appserver", "port"], port);
+    note(keptPort("api", port));
+  }
+  // The Lando 4 recipe installs packages in its own command, so only an app that replaces that needs this.
+  if (has(merged, "services", "appserver", "command") && !has(view.config, "build")) {
+    add(["services", "appserver", "build_internal"], "npm install");
+    note({
+      message: "Kept npm install, which Lando 3 ran before a MEAN app's command when config set no build.",
+      remediation: "Change the command under services.api.build if the app uses another package manager.",
+    });
+  }
   return defaults;
 };
 
@@ -384,9 +391,9 @@ export const withConfigSettings = (
     const under = (above: LegacyPrefixView, added: MergedLegacyValue | undefined): LegacyPrefixView =>
       added === undefined ? above : { ...above, merged: withSettings(above.merged, added) };
     const settled = under(view, settings);
-    // Over an app already on this recipe, its files hold the port and command, whatever they are.
-    return recipeId === "mean" && recipeId !== establishedId
-      ? under(settled, meanDefaults(settled, diagnostics))
+    // Over an app already on this recipe, its files hold all of this, whatever it is.
+    return recipeId !== establishedId
+      ? under(settled, recipeDefaults(settled, recipeId, diagnostics))
       : settled;
   });
   return { views, diagnostics };

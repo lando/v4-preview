@@ -5,15 +5,15 @@ export interface CatalogEntry {
   readonly configMounts?: Readonly<Record<string, string>>;
   /** The version the Lando 3 plugin used when the Landofile named none. */
   readonly lando3Default?: string;
-  /** The port Lando 3 routed and published for an app that set none, whatever `PORT` said. */
-  readonly lando3Port?: number;
+  /** Runs the app's own server, which Lando 3 reached on port 80 when the file named none. */
+  readonly isServer?: true;
   /** The server answers HTTP on its listener, which the Lando 4 type declares as plain TCP. */
   readonly speaksHttp?: true;
 }
 
 export const CATALOG: Readonly<Record<string, CatalogEntry>> = {
   php: { lando3Default: "7.4" },
-  node: { lando3Default: "14", lando3Port: 80 },
+  node: { lando3Default: "14", isServer: true },
   mysql: { configKeys: { database: "server" }, lando3Default: "5.7" },
   mariadb: { configKeys: { database: "server" }, lando3Default: "10.3" },
   postgres: { configKeys: { database: "server" }, lando3Default: "10" },
@@ -26,10 +26,10 @@ export const CATALOG: Readonly<Record<string, CatalogEntry>> = {
   phpmyadmin: { configMounts: { config: "/etc/phpmyadmin/config.user.inc.php" }, lando3Default: "5.1" },
   varnish: { configKeys: { vcl: "drop" }, lando3Default: "6.0" },
   tomcat: { lando3Default: "8" },
-  python: { lando3Default: "3.7", lando3Port: 80 },
-  ruby: { lando3Default: "2.7", lando3Port: 80 },
-  go: { lando3Default: "1.26", lando3Port: 80 },
-  dotnet: { lando3Default: "2.1" },
+  python: { lando3Default: "3.7", isServer: true },
+  ruby: { lando3Default: "2.7", isServer: true },
+  go: { lando3Default: "1.26", isServer: true },
+  dotnet: { lando3Default: "2.1", isServer: true },
   mssql: { lando3Default: "2017-latest" },
   rabbitmq: {},
   apache: {

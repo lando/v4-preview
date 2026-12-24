@@ -4,7 +4,9 @@ import { normalizeAssignments } from "./environment.ts";
 import {
   type LoweringPatch,
   type ServiceLoweringContext,
+  type V4Wire,
   hasPlainObjectPrototype,
+  mapping,
 } from "./lowering-contract.ts";
 import { needsReviewServiceKey, rewrittenServiceKey, unsupportedServiceKey } from "./service-diagnostics.ts";
 
@@ -25,21 +27,61 @@ export type ListenPortResolution = {
   | { readonly kind: "conflict"; readonly port: number; readonly authoredPort: unknown }
 );
 
-/** The container port of a Compose `ports` entry, or of a `moreHttpPorts` one. */
+/** The container ports of Compose `ports` entries, or of `moreHttpPorts` ones, as first and last. */
+const targetRanges = (entries: unknown): readonly (readonly [number, number])[] =>
+  Array.isArray(entries)
+    ? entries.flatMap((entry: unknown) => {
+        const target = hasPlainObjectPrototype(entry) ? entry.target : entry;
+        const [first, last = first] = (String(target).split("/")[0]?.split(":").at(-1) ?? "")
+          .split("-")
+          .map(Number);
+        return first === undefined || last === undefined ? [] : [[first, last] as const];
+      })
+    : [];
 const targets = (entries: unknown, port: number): boolean =>
-  Array.isArray(entries) &&
-  entries.some((entry: unknown) => {
-    const target = hasPlainObjectPrototype(entry) ? entry.target : entry;
-    const [first, last = first] = (String(target).split("/")[0]?.split(":").at(-1) ?? "")
-      .split("-")
-      .map(Number);
-    return first !== undefined && last !== undefined && first <= port && port <= last;
-  });
+  targetRanges(entries).some(([first, last]) => first <= port && port <= last);
+
+/** Where Lando 3 sent a route, or reached an app server, that named no port. */
+export const LANDO3_DEFAULT_PORT = 80;
+const IDLE_COMMAND = "tail -f /dev/null";
+/** Whether a type that idles by default runs a server here. */
+const runsCommand = (service: V4Wire): boolean =>
+  [service.command, mapping(service.overrides).command].some(
+    (command) =>
+      command !== undefined && command !== null && [command].flat().join(" && ").trim() !== IDLE_COMMAND,
+  );
+
+/**
+ * Where Lando 3 reached a service that names no port, for the types it sent to one by default. Every route and
+ * published port naming one other port shows that the app listens there instead.
+ */
+export const lando3ReachedPort = (
+  service: V4Wire,
+  routed: ReadonlySet<number | undefined>,
+): { readonly port: number; readonly isUsed: boolean } => {
+  const published = targetRanges(mapping(service.overrides).ports);
+  const isForwarded = service.portforward !== undefined && service.portforward !== false;
+  const named = new Set([...routed, ...published.flat(), ...(isForwarded ? [undefined] : [])]);
+  const [only] = named;
+  return {
+    port: named.size === 1 && only !== undefined ? only : LANDO3_DEFAULT_PORT,
+    isUsed: named.size > 0 || runsCommand(service),
+  };
+};
+
+/** What the note about a port the files left out says. */
+export const keptPort = (service: string, port: number, variable = "PORT") => ({
+  message:
+    port === LANDO3_DEFAULT_PORT
+      ? `Set port ${port} on ${service}, which Lando 3 used when a file named none.`
+      : `Set port ${port} on ${service}, the only port its routes and published ports name.`,
+  remediation: `Lando 4 also passes the port to the app as ${variable}. If the app listens elsewhere, change services.${service}.port.`,
+});
 
 /**
  * Where Lando 3 reached an app that sets `PORT` itself. It ignored `PORT` and used the service's port, or 80, so
  * adopting another value would move an app that never listened there. A route or published port at the value
- * shows that the app does, and with nothing at the service's port either, the value is the only evidence.
+ * shows that the app does, and for a service that only idles, the value is the only evidence.
  */
 const reachedElsewhere = (
   service: Readonly<Record<string, unknown>>,
@@ -48,6 +90,7 @@ const reachedElsewhere = (
     readonly ctx: ServiceLoweringContext;
     readonly lando3Port: number;
     readonly catalogPort: number | undefined;
+    readonly isUsed: boolean;
   },
 ): { readonly keeps: number; readonly port: number | undefined } | undefined => {
   const { ctx, lando3Port, catalogPort } = input;
@@ -66,6 +109,7 @@ const reachedElsewhere = (
   const isReached =
     authored !== undefined ||
     ctx.inheritedFromRecipe === true ||
+    (established === undefined && input.isUsed) ||
     ctx.routedPorts?.has(undefined) === true ||
     (service.portforward !== undefined && service.portforward !== false) ||
     reaches(keeps);
@@ -77,7 +121,13 @@ const reachedElsewhere = (
 export const resolveListenPort = (
   service: Readonly<Record<string, unknown>>,
   entry: Lando3ServiceFacts | undefined,
-  { ctx, lando3Port }: { readonly ctx: ServiceLoweringContext; readonly lando3Port: number | undefined },
+  {
+    ctx,
+    reached,
+  }: {
+    readonly ctx: ServiceLoweringContext;
+    readonly reached: ReturnType<typeof lando3ReachedPort> | undefined;
+  },
 ): ListenPortResolution | undefined => {
   const variable = entry?.listener?.variable;
   if (variable === undefined) return undefined;
@@ -100,9 +150,14 @@ export const resolveListenPort = (
       return { ...authored, kind: "malformed" };
     }
     const elsewhere =
-      lando3Port === undefined
+      reached === undefined
         ? undefined
-        : reachedElsewhere(service, port, { ctx, lando3Port, catalogPort: entry?.listener?.port });
+        : reachedElsewhere(service, port, {
+            ctx,
+            lando3Port: reached.port,
+            catalogPort: entry?.listener?.port,
+            isUsed: reached.isUsed,
+          });
     if (elsewhere !== undefined) return { ...authored, kind: "unused", ...elsewhere };
     if (service.port !== undefined && Number(service.port) !== port) {
       return { ...authored, kind: "conflict", port, authoredPort: service.port };

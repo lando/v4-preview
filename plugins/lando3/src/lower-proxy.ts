@@ -4,7 +4,7 @@ import { Result, Schema } from "effect";
 import { CATALOG, resolveCatalogType } from "./catalog.ts";
 import type { ClaimReporter } from "./claims.ts";
 import type { Lando3Path, Lando3TranslatorPorts } from "./contract.ts";
-import { numericPort } from "./lower-listen-port.ts";
+import { LANDO3_DEFAULT_PORT, numericPort } from "./lower-listen-port.ts";
 import { type V4Wire, hasPlainObjectPrototype, mapping } from "./lowering-contract.ts";
 import { type Report, lowerText } from "./lowering-report.ts";
 
@@ -238,7 +238,6 @@ export const lowerProxy = (
   return { fragment: proxy.size === 0 ? {} : { proxy: Object.fromEntries(proxy) } };
 };
 
-const LANDO3_DEFAULT_ROUTE_PORT = 80;
 const decodeEndpoint = Schema.decodeUnknownResult(EndpointInput, { onExcessProperty: "error" });
 
 const servedHttpPorts = (
@@ -374,7 +373,7 @@ export const bindPortlessRouteDefaults = (
     let defaulted = false;
     routes.forEach((entry, index) => {
       if (!hasPlainObjectPrototype(entry) || entry.endpoint !== undefined) return;
-      routes[index] = { ...entry, endpoint: LANDO3_DEFAULT_ROUTE_PORT };
+      routes[index] = { ...entry, endpoint: LANDO3_DEFAULT_PORT };
       defaulted = true;
     });
     // One diagnostic at the service proxy entry: split scheme halves share that owner,
@@ -383,7 +382,7 @@ export const bindPortlessRouteDefaults = (
       report(
         "generated",
         ["proxy", name],
-        `Set portless route endpoints to port ${LANDO3_DEFAULT_ROUTE_PORT} on ${name}; Lando 3 defaulted portless routes to container port 80.`,
+        `Set portless route endpoints to port ${LANDO3_DEFAULT_PORT} on ${name}; Lando 3 defaulted portless routes to container port 80.`,
         `Review proxy.${name} route endpoint values if the service listens on a different port.`,
       );
   }

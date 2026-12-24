@@ -8,6 +8,8 @@ import { lowerCatalogConfig } from "./lower-catalog-config.ts";
 import { catalogVersionDiagnostics } from "./lower-catalog-version.ts";
 import {
   type ListenPortResolution,
+  keptPort,
+  lando3ReachedPort,
   lowerPortforward,
   numericPort,
   resolveListenPort,
@@ -25,6 +27,7 @@ import {
 } from "./lowering-contract.ts";
 import {
   droppedMoreHttpPorts,
+  generatedService,
   rewrittenMeUser,
   rewrittenServiceKey,
   unsupportedServiceKey,
@@ -103,7 +106,18 @@ export const lowerCatalogCommon = (
     );
 
   const entry = Object.hasOwn(CATALOG, resolution.id) ? CATALOG[resolution.id] : undefined;
-  const listenPort = resolveListenPort(service, facts, { ctx, lando3Port: entry?.lando3Port });
+  const reached =
+    entry?.isServer === true ? lando3ReachedPort(service, ctx.routedPorts ?? new Set()) : undefined;
+  const listenPort = resolveListenPort(service, facts, { ctx, reached });
+  // An established file already holds the port, or leaves it to the service type.
+  const defaultPort =
+    reached?.isUsed === true &&
+    listenPort === undefined &&
+    !Object.hasOwn(service, "port") &&
+    ctx.inherited === undefined &&
+    reached.port !== facts?.listener?.port
+      ? reached.port
+      : undefined;
   const portforward = lowerPortforward(
     service,
     {
@@ -111,7 +125,7 @@ export const lowerCatalogCommon = (
       catalogPort:
         resolution._tag === "unsupported-version" && inheritedType !== undefined
           ? undefined
-          : facts?.listener?.port,
+          : (defaultPort ?? facts?.listener?.port),
     },
     claimedContext,
   );
@@ -195,7 +209,16 @@ export const lowerCatalogCommon = (
   } else if (service.webroot !== undefined) patch.webroot = cursor.mapTo(["webroot"]);
   const port = numericPort(service.port);
   if (port !== undefined) patch.port = port;
-  else if (Object.hasOwn(service, "port"))
+  else if (defaultPort !== undefined) {
+    patch.port = defaultPort;
+    diagnostics.push(
+      generatedService({
+        ctx,
+        relative: ["type"],
+        ...keptPort(ctx.serviceName, defaultPort, facts?.listener?.variable),
+      }),
+    );
+  } else if (Object.hasOwn(service, "port"))
     drop(["port"], "This value is not a TCP port number; Lando 3 never ran a server there.");
   cursor.take(["port"]);
 
