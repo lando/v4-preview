@@ -111,7 +111,25 @@ const quotedMessageCases = [
     JSON.stringify({ c: `a: 1\n'password=${REDACTED}'.`, user: "bob" }),
   ],
   ["doubled quote inside a quoted message", "'password='abc''hunter2' b'", `'password=${REDACTED} b'`],
+  [
+    "value ending a quoted message before a quoted path",
+    "'password='hunter2'' not found in '/etc/app.conf'",
+    `'password=${REDACTED}' not found in '/etc/app.conf'`,
+  ],
   ["masked value before a doubled quote", `password: '${REDACTED}''x' y`, `password: '${REDACTED}''x' y`],
+] as const;
+
+const encodedLineCases = [
+  [
+    "encoded shell words on two lines",
+    JSON.stringify({ c: "API_TOKEN='abc'\nDB_PASSWORD='hunter2'\nuser=bob" }),
+    JSON.stringify({ c: `API_TOKEN=${REDACTED}\nDB_PASSWORD=${REDACTED}\nuser=bob` }),
+  ],
+  [
+    "encoded value holding a quote in a cut-off line",
+    String.raw`{"c":"password=\"ab\\\"hunter2`,
+    `{"c":"password=${REDACTED}`,
+  ],
 ] as const;
 
 const referenceCases = [
@@ -124,6 +142,7 @@ const referenceCases = [
 for (const [name, input, expected] of [
   ...quotedCases,
   ...quotedMessageCases,
+  ...encodedLineCases,
   ...referenceCases.map(([name, value, terminator, prefix]) => {
     const input = encodedValue(prefix, value, terminator);
     return [name, input, input] as const;

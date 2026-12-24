@@ -170,7 +170,10 @@ export const singleQuotedEnd = (text: string, first: number): number => {
       if (Number.isNaN(code) || code === 10) return closer + 1;
       if (code === QUOTE_DOUBLE && opensAnotherValue(text, next)) return closer + 1;
     }
-    if (opensAnotherValue(text, next) || isWordCode(text.charCodeAt(next + 1))) return closer + 1;
+    const after = text.charCodeAt(next + 1);
+    // `in '/etc/app'` opens other text: a blank before the quote and none after it.
+    const opensText = isBlank(text.charCodeAt(next - 1)) && !Number.isNaN(after) && !isMemberStop(after);
+    if (opensText || isWordCode(after) || opensAnotherValue(text, next)) return closer + 1;
     closer = next;
   }
   return closer + 1;
@@ -280,7 +283,11 @@ export const readQuotedWord = (
   if (quoted === undefined || "open" in quoted) return quoted;
   // A masked value inside the suffix is one opaque unit, exactly as in the
   // unquoted reader, so `password="a"left[redacted]right` stays one shell word.
-  return { end: plainValueEnd(text, quoted.end, isStop) };
+  const end = plainValueEnd(text, quoted.end, isStop);
+  if (enclosingQuote?.quote !== QUOTE_DOUBLE) return { end };
+  // In encoded text a line break is `\n`, and the next line is not part of this word.
+  const lineBreak = text.slice(quoted.end, end).search(/\\+[nrt]/u);
+  return { end: lineBreak === -1 ? end : quoted.end + lineBreak };
 };
 
 /**

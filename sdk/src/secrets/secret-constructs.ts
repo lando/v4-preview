@@ -179,6 +179,24 @@ const isCloserFollowCode = (code: number): boolean =>
   code === COLON;
 
 /**
+ * True when the value at `valueStart` is text encoded inside the double-quoted
+ * string around it, because its own double quote is escaped more deeply.
+ */
+export const isEncodedInside = (
+  text: string,
+  valueStart: number,
+  enclosing: EnclosingQuote | undefined,
+): boolean => {
+  const run = countBackslashes(text, valueStart);
+  return (
+    run % 2 === 1 &&
+    text.charCodeAt(valueStart + run) === QUOTE_DOUBLE &&
+    enclosing?.quote === QUOTE_DOUBLE &&
+    enclosing.run < run
+  );
+};
+
+/**
  * True when the quote at `valueStart` closes an enclosing string that was
  * already open before the construct, rather than opening a quoted secret value.
  */
@@ -343,7 +361,8 @@ export const matchAssignment = (
       if (closesEnclosingQuote(text, valueStart, quoted, enclosing)) return undefined;
       if ("open" in quoted) {
         // `"token="` closes a shell string opened before the name; never hold it.
-        if (previous === text.charCodeAt(valueQuoteAt)) return undefined;
+        if (previous === text.charCodeAt(valueQuoteAt) && !isEncodedInside(text, valueStart, enclosing))
+          return undefined;
         return openQuotedConstruct(text, runStart, valueStart, false);
       }
       const raw = text.slice(valueStart, quoted.end);
@@ -377,11 +396,9 @@ export const matchAssignment = (
   const quote = text.charCodeAt(valueQuoteAt);
   if (!isQuoteCode(quote)) return undefined;
   const openerRun = valueQuoteAt - valueStart;
-  const escaped = quote === QUOTE_DOUBLE && openerRun % 2 === 1;
-  if (isQuoteCode(previous) && !escaped) return undefined;
+  if (isQuoteCode(previous) && openerRun === 0) return undefined;
   const enclosing = enclosingQuoteAt(context, runStart);
-  // The value is text encoded inside the string around it when its quote is escaped more deeply.
-  const encoded = escaped && enclosing?.quote === QUOTE_DOUBLE && enclosing.run < openerRun;
+  const encoded = isEncodedInside(text, valueStart, enclosing);
   if (isQuoteCode(previous) && !encoded) return undefined;
   const value = readQuoted(text, valueStart, enclosing);
   if (value === undefined) return undefined;
