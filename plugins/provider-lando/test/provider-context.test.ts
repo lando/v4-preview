@@ -11,7 +11,9 @@ test.each(["linux", "wsl"] as const)("on %s a stuck runtime is restarted by setu
 
 test.each([
   ["darwin", "/data/runtime/bin/podman", "`/data/runtime/bin/podman machine stop lando`"],
-  ["win32", "C:/My Data/bin/podman.exe", '`"C:/My Data/bin/podman.exe" machine stop lando`'],
+  ["darwin", "/My Data/bin/podman", '`"/My Data/bin/podman" machine stop lando`'],
+  ["win32", "C:\\Data\\podman.exe", "`C:\\Data\\podman.exe machine stop lando`"],
+  ["win32", "C:/My Data/bin/podman.exe", '`& "C:/My Data/bin/podman.exe" machine stop lando` in PowerShell'],
 ] as const)("on %s the running machine is stopped before setup starts it", (platform, bin, command) => {
   const text = advice(platform, bin);
   expect(text).toContain(command);

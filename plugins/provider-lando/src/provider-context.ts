@@ -16,10 +16,16 @@ export const managedSilentRemediation = (runtime: {
   readonly platform: HostPlatform;
   readonly podmanBin: string;
   readonly machineName: string;
-}): string =>
-  hostPlatformFamily(runtime.platform) === "linux"
-    ? "Run `lando setup` to restart the Lando runtime, then try again. If setup can't stop the stuck runtime, restart your computer first."
-    : `Stop the Lando runtime's virtual machine with \`${/\s/u.test(runtime.podmanBin) ? `"${runtime.podmanBin}"` : runtime.podmanBin} machine stop ${runtime.machineName}\`, then run \`lando setup\` to start it again. If the machine won't stop, restart your computer first.`;
+}): string => {
+  const family = hostPlatformFamily(runtime.platform);
+  if (family === "linux")
+    return "Run `lando setup` to restart the Lando runtime, then try again. If setup can't stop the stuck runtime, restart your computer first.";
+  const quoted = /\s/u.test(runtime.podmanBin);
+  // PowerShell prints a quoted path instead of running it unless `&` comes first; other shells reject that `&`.
+  const powershell = quoted && family === "win32";
+  const command = `${powershell ? "& " : ""}${quoted ? `"${runtime.podmanBin}"` : runtime.podmanBin} machine stop ${runtime.machineName}`;
+  return `Stop the Lando runtime's virtual machine with \`${command}\`${powershell ? " in PowerShell" : ""}, then run \`lando setup\` to start it again. If the machine won't stop, restart your computer first.`;
+};
 
 export const LANDO_CTX: ProviderErrorContext = { ...LANDO_CTX_BASE, env: {} };
 
