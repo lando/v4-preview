@@ -51,7 +51,7 @@ Save this as `.lando.local.yml` in the worktree. The committed Landofile stays u
 name: shop-feature
 ```
 
-The new name gives the worktree its own containers, volumes, database, and hostname. That's the only change a worktree needs. Git works at `/app` in the worktree's containers, as it does in the main checkout. [Keep Git metadata available](../setup/file-sync-excludes.mdx#keep-git-metadata-available) covers the few differences, such as pruning worktrees from the host.
+The new name gives the worktree its own containers, volumes, database, and hostname. That's the only change a worktree needs. Git works at `/app` in the worktree's containers, as it does in the main checkout. If Lando syncs your files with Mutagen, the default on Windows, add `includes: [.git]` to the app mount first, as [Keep Git metadata available](../setup/file-sync-excludes.mdx#keep-git-metadata-available) shows. That section also covers the few differences, such as pruning worktrees from the host.
 
 Check the layer took:
 

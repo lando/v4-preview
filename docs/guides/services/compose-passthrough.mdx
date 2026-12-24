@@ -218,9 +218,19 @@ another name that other services can use, add a `hostnames:` alias. See
 ## Know what Lando adds
 
 Lando injects none of its app identity or app-path `LANDO_*` variables into a
-compose service. The only one it adds is `LANDO_HOST_IP`, the host alias
-`host.lando.internal`, when the provider can reach your host. Set anything
-else the image needs with `environment:` or `env_file:`.
+compose service. It adds only these variables:
+
+- `LANDO_HOST_IP`, the host alias `host.lando.internal`, when the provider can
+  reach your host.
+- `LANDO_LOCAL_CA_CERT`, the path of the local Lando CA certificate, when the
+  app has an HTTPS route or a service with `certs: true`. See
+  [Trust the local CA inside services](../subsystems/certificates-mkcert.mdx#trust-the-local-ca-inside-services).
+- `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>`, and `GIT_CONFIG_VALUE_<n>`, when the
+  service mounts the app, so git works there as any user. Your own
+  `GIT_CONFIG_*` settings still apply. See
+  [Keep Git metadata available](../setup/file-sync-excludes.mdx#keep-git-metadata-available).
+
+Set anything else the image needs with `environment:` or `env_file:`.
 
 Lando still bind-mounts the app source at `/app`, or at `appMount.target`
 when you set one, and joins the service to the per-app network `lando-<slug>`
