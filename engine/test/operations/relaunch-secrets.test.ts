@@ -154,16 +154,19 @@ describe.each(["restart", "rebuild"] as const)("%s", (operation) => {
     expect(actions).toEqual([]);
   });
 
-  test.each(scopes)("of %s delivers the value it checked before the stop", async (_label, services) => {
-    const { outcome, delivered, actions } = await run(operation, appWith([withToken, other]), {
-      services,
-      held: "current",
-      onStop: () => rmSync(source, { force: true }),
-    });
-    expect(failureOf(outcome)).toBeUndefined();
-    expect(actions[0]).not.toBe("apply");
-    expect(delivered).toEqual(["current"]);
-  });
+  test.each(scopes)(
+    "of %s delivers a secret file that was written after the stop",
+    async (_label, services) => {
+      const { outcome, delivered, actions } = await run(operation, appWith([withToken, other]), {
+        services,
+        held: "current",
+        onStop: () => writeFileSync(source, "written by an event step"),
+      });
+      expect(failureOf(outcome)).toBeUndefined();
+      expect(actions[0]).not.toBe("apply");
+      expect(delivered).toEqual(["written by an event step"]);
+    },
+  );
 
   test("of a service does not need another service's secret file", async () => {
     unlinkSync(source);

@@ -142,14 +142,14 @@ describe("resolving secret files", () => {
     expect(await masked(`value: ${canary}`)).toBe("value: [redacted]");
   });
 
-  test("reads a host source once per session, so a later change is not delivered", async () => {
+  test("reads a host source on every call, so a file an event step writes in between is delivered", async () => {
     const path = inProject("once.txt");
     await writeFile(path, "checked");
     const { resolveTwice } = setup(hostFile(path));
 
     expect(await Effect.runPromise(resolveTwice(() => writeFile(path, "changed")))).toEqual([
       "checked",
-      "checked",
+      "changed",
     ]);
     expect(await Effect.runPromise(setup(hostFile(path)).resolve)).toEqual(delivered("changed"));
   });

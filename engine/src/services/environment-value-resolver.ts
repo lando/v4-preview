@@ -34,11 +34,7 @@ export const layer = Layer.effect(
               .get(reference)
               .pipe(Effect.tap((raw) => redaction.registerValues([raw, encodeUriComponent(raw)]))),
         });
-        // An operation checks a source before it stops anything, then delivers what it checked.
-        const hostSecrets = new Map<string, Uint8Array>();
-        yield* Effect.addFinalizer(() =>
-          Cache.invalidateAll(references).pipe(Effect.andThen(Effect.sync(() => hostSecrets.clear()))),
-        );
+        yield* Effect.addFinalizer(() => Cache.invalidateAll(references));
         const renderBoundText = Effect.fnUntraced(function* (value: BoundText) {
           const parts: string[] = [];
           for (const part of value.parts) {
@@ -63,14 +59,8 @@ export const layer = Layer.effect(
           plan: Pick<AppPlanBase, "root" | "metadata">,
           { name, source }: Pick<SecretFilePlan, "name" | "source">,
         ) {
-          if (source.kind !== "value") {
-            const key = JSON.stringify([plan.root, name, source]);
-            const known = hostSecrets.get(key);
-            if (known !== undefined) return known;
-            const read = yield* readHostSecret(plan, { name }, source);
-            hostSecrets.set(key, read);
-            return read;
-          }
+          // Never remembered: an event step can write the file after a relaunch checked that it is there.
+          if (source.kind !== "value") return yield* readHostSecret(plan, { name }, source);
           const text = yield* source.value._tag === "SecretRef"
             ? Cache.get(references, source.value.reference)
             : renderBoundText(source.value);

@@ -20,8 +20,9 @@ const resolvableEnvironment = (environment: Environment): Environment =>
 
 /**
  * Resolves what a relaunch needs from secret sources while the app still runs, so a missing source
- * stops nothing. `prepare` works once per activation, and applies through the session it opened read
- * no source again. Services that need nothing open no session.
+ * stops nothing. `prepare` works once per activation, and applies through the session it opened ask no
+ * secret store again. They do read host files again, because the operation's own events can write them.
+ * Services that need nothing open no session.
  */
 export const makeRelaunchSecrets = Effect.fnUntraced(function* (input: {
   readonly plan: AppPlanBase;
