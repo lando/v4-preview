@@ -1,7 +1,7 @@
 import { raceJoined, withDeadline } from "@lando/sdk/command-result";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { runProbeDetailed } from "@lando/sdk/probe";
-import { Clock, Duration, Effect, Ref } from "effect";
+import { Clock, Context, Deferred, Duration, Effect, Ref } from "effect";
 import type { EngineHttpRequest, EngineHttpResponse, ProviderErrorContext } from "./engine-api.ts";
 import { redactDetails, redactorFor } from "./redact.ts";
 
@@ -18,7 +18,10 @@ export const ENGINE_PING_REQUEST = { method: "GET", path: "/_ping" } as const;
 
 interface EngineLivenessOptions {
   readonly engine: "Docker" | "Podman";
-  /** Identifies the engine: a command builds several clients for one, and they share what is known of it. */
+  /**
+   * Identifies the engine: a command builds several clients for one, and they share what is known of it,
+   * as do a Docker and a Podman client on one socket.
+   */
   readonly endpoint: string;
   /** One ping on its own connection, aborted when the signal fires. */
   readonly ping: (signal: AbortSignal) => Promise<Pick<EngineHttpResponse, "status">>;
@@ -32,7 +35,7 @@ export interface EngineLiveness extends EngineLivenessOptions {
 const silences = new Map<string, EngineLiveness["silentAt"]>();
 
 export const makeEngineLiveness = (options: EngineLivenessOptions): EngineLiveness => {
-  const key = `${options.engine}\0${options.endpoint}`;
+  const key = options.endpoint.replace(/^unix:(?:\/\/)?(?=\/)/u, "");
   const silentAt = silences.get(key) ?? Ref.makeUnsafe<number | undefined>(undefined);
   silences.set(key, silentAt);
   return { ...options, silentAt };
@@ -88,13 +91,14 @@ const engineSilent = (
   engine: EngineLiveness["engine"],
   ctx: ProviderErrorContext,
   request: EngineHttpRequest,
+  message = `${engine} stopped answering: no reply for ${SILENCE_SECONDS} seconds while ${describeRequest(request)}.${
+    changesState(request) ? " The change may still have happened." : ""
+  }`,
 ) =>
   new ProviderUnavailableError({
     providerId: ctx.providerId,
     operation: LIVENESS_OPERATION,
-    message: `${engine} stopped answering: no reply for ${SILENCE_SECONDS} seconds while ${describeRequest(request)}.${
-      changesState(request) ? " The change may still have happened." : ""
-    }`,
+    message,
     details: redactDetails({ method: request.method, path: request.path }, redactorFor(ctx)),
     remediation:
       ctx.silentRemediation ??
@@ -103,6 +107,39 @@ const engineSilent = (
 
 export const isEngineSilent = (error: unknown): boolean =>
   error instanceof ProviderUnavailableError && error.operation === LIVENESS_OPERATION;
+
+/**
+ * How long a diagnosis gives an engine to answer one ping. It has no minute to spend on a silent engine,
+ * so while this is set, a request to an engine already found silent fails at once.
+ */
+export const EngineDiagnosisLimit = Context.Reference<Duration.Duration | undefined>(
+  "@lando/container-runtime/EngineDiagnosisLimit",
+  { defaultValue: () => undefined },
+);
+
+/** Takes the first request's ping instead of sending that request. */
+const PingHandover = Context.Reference<
+  Deferred.Deferred<Effect.Effect<ProviderUnavailableError | undefined>> | undefined
+>("@lando/container-runtime/PingHandover", { defaultValue: () => undefined });
+
+/**
+ * Ping the engine that `contact` would reach, once, and return the failure if no answer comes within
+ * `EngineDiagnosisLimit`. `contact` only leads to the engine: it is stopped at its first request, and
+ * finding nothing to ping, like a refused or closed ping, is not silence.
+ */
+export const findSilentEngine = Effect.fnUntraced(function* <A, E, R>(contact: Effect.Effect<A, E, R>) {
+  const limit = yield* EngineDiagnosisLimit;
+  if (limit === undefined) return undefined;
+  const handover = yield* Deferred.make<Effect.Effect<ProviderUnavailableError | undefined>>();
+  const reached = yield* withDeadline(
+    raceJoined(
+      contact.pipe(Effect.provideService(PingHandover, handover), Effect.exit, Effect.as(undefined)),
+      Deferred.await(handover),
+    ),
+    Duration.times(limit, 0.5),
+  );
+  return reached._tag === "Completed" && reached.value !== undefined ? yield* reached.value : undefined;
+});
 
 /**
  * Wait for `attempt` as long as the engine is alive. An attempt still unanswered after 30 seconds
@@ -134,10 +171,13 @@ export const whileEngineAnswers = <A, E>(
       },
       answered,
     );
-  const checked = Effect.gen(function* () {
+  const recentlySilent = Effect.gen(function* () {
     const silentAt = yield* Ref.get(liveness.silentAt);
     const age = silentAt === undefined ? undefined : (yield* Clock.currentTimeMillis) - silentAt;
-    const stillSilent = age !== undefined && age >= 0 && age < SILENCE_SECONDS * 1000;
+    return age !== undefined && age >= 0 && age < SILENCE_SECONDS * 1000;
+  });
+  const checked = Effect.gen(function* () {
+    const stillSilent = yield* recentlySilent;
     if (!stillSilent) yield* Effect.sleep(QUIET_BEFORE_PING);
     const { result } = yield* pinged(stillSilent ? 1 : PING_ATTEMPTS);
     const silent = result.outcome !== "green";
@@ -153,8 +193,34 @@ export const whileEngineAnswers = <A, E>(
     checked,
   ).pipe(Effect.andThen(Effect.suspend(() => Effect.fail(engineSilent(liveness.engine, ctx, request)))));
   // Both sides stay cancellable in an uninterruptible caller such as a finalizer, or neither could end.
-  return raceJoined(
+  const guarded = raceJoined(
     Effect.interruptible(attempt.pipe(Effect.tap(() => Ref.set(liveness.silentAt, undefined)))),
     Effect.interruptible(silence),
   );
+  return Effect.gen(function* () {
+    const limit = yield* EngineDiagnosisLimit;
+    if (limit === undefined) return yield* guarded;
+    const silent = engineSilent(
+      liveness.engine,
+      ctx,
+      request,
+      `${liveness.engine} did not answer within ${Duration.toSeconds(limit)} seconds.`,
+    );
+    const handover = yield* PingHandover;
+    if (handover !== undefined) {
+      const ping = withDeadline(Effect.ignore(Effect.tryPromise(liveness.ping)), limit).pipe(
+        Effect.flatMap(({ _tag }) =>
+          _tag === "Completed"
+            ? Effect.undefined
+            : Clock.currentTimeMillis.pipe(
+                Effect.flatMap((now) => Ref.set(liveness.silentAt, now)),
+                Effect.as(silent),
+              ),
+        ),
+      );
+      yield* Deferred.succeed(handover, ping);
+      return yield* Effect.never;
+    }
+    return yield* (yield* recentlySilent) ? Effect.fail(silent) : guarded;
+  });
 };

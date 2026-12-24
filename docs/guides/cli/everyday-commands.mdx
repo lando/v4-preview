@@ -208,7 +208,7 @@ A command can take a while when your container runtime is busy, for example whil
 Podman stopped answering: no reply for 60 seconds while listing containers.
 ```
 
-Follow the advice printed with the message. Docker or a Podman you installed yourself has to be restarted the way you normally start it. If you use the runtime Lando manages, the advice names the commands that restart it. Then run `lando doctor` to confirm it responds, and run your command again. If the message adds `The change may still have happened`, check your app with `lando info` first, because the runtime may have finished the work without telling Lando.
+Follow the advice printed with the message. Docker or a Podman you installed yourself has to be restarted the way you normally start it. If you use the runtime Lando manages, the advice names the commands that restart it. Then run `lando doctor` to confirm it responds, and run your command again. If the runtime is still silent, `lando doctor` says it `did not answer within 5 seconds` and repeats the advice. A very busy computer can cause that too, so run it once more before you restart anything. If the message adds `The change may still have happened`, check your app with `lando info` first, because the runtime may have finished the work without telling Lando.
 
 If a command waits longer than that with no message, the runtime itself still responds. One of its containers may be stuck.
 
