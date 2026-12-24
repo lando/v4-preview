@@ -410,6 +410,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       ...withLocalCaTrust(planned, input.localCaSource, draft.base),
       ...(logSources.length === 0 ? {} : { logSources }),
       ...(entry.plannedPort === undefined ? {} : { plannedPort: entry.plannedPort }),
+      ...(entry.keyValueEndpoint === undefined ? {} : { keyValueEndpoint: entry.keyValueEndpoint }),
       ...(entry.dotenv === undefined ? {} : { dotenv: entry.dotenv }),
       ...plannedSecretFiles(entry.secretFiles),
       ...(entry.buildSecrets === undefined ? {} : { buildSecrets: entry.buildSecrets }),

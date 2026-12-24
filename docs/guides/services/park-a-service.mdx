@@ -449,7 +449,7 @@ The error reads `Service db holds a database or versioned data, so it cannot be 
 
 ## When not to use `whenStopped: park`
 
-Declare `whenStopped: park` only on a task that has to work before the service's command does and needs nothing a normal start provides. Package managers and site generators fit: `lando bundle install`, `lando npm install`, `lando jekyll build`. The [Node service's](./node.mdx#run-your-package-manager-from-the-host) package-manager commands and the [Jekyll recipe's](../recipes/jekyll-workflow.mdx) `lando bundle` and `lando jekyll` already declare it.
+Declare `whenStopped: park` only on a task that has to work before the service's command does and needs nothing a normal start provides. Package managers and site generators fit: `lando bundle install`, `lando npm install`, `lando jekyll build`. The [Node service's](./node.mdx#run-your-package-manager-from-the-host) package-manager commands, the PHP service's [`lando composer`](../tooling/composer-php.mdx), and the [Jekyll recipe's](../recipes/jekyll-workflow.mdx) `lando bundle` and `lando jekyll` already declare it.
 
 Keep the default `start` for a task that:
 

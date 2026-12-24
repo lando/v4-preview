@@ -56,7 +56,7 @@ export const recoveryHarness = Effect.fnUntraced(function* (
     readonly replica?: boolean;
     readonly extraSession?: boolean;
     readonly failFlush?: boolean;
-    readonly phase?: "preparing" | "sessions-ready" | "apply-intent";
+    readonly phase?: "absent" | "preparing" | "sessions-ready" | "apply-intent";
     readonly appliedState?: "unknown";
     readonly changedVolume?: boolean;
     readonly preparedVolumeNames?: readonly string[];
@@ -256,20 +256,21 @@ export const recoveryHarness = Effect.fnUntraced(function* (
     fileSync: durableEngine,
     ...options.harnessOptions,
   });
-  yield* beginOrResumeAcceleratedStart(
-    options.attempt?.plan ?? acceleratedPlan,
-    app,
-    options.attempt?.services,
-  ).pipe(
-    Effect.flatMap((pending) => {
-      const phase = options.phase ?? "apply-intent";
-      if (phase === "preparing") return Effect.void;
-      const sessionsReady = pending.advance("record-sessions");
-      return phase === "sessions-ready"
-        ? sessionsReady
-        : sessionsReady.pipe(Effect.andThen(pending.advance("record-apply-intent")));
-    }),
-    Effect.provide(harness.layer),
-  );
+  if (options.phase !== "absent")
+    yield* beginOrResumeAcceleratedStart(
+      options.attempt?.plan ?? acceleratedPlan,
+      app,
+      options.attempt?.services,
+    ).pipe(
+      Effect.flatMap((pending) => {
+        const phase = options.phase ?? "apply-intent";
+        if (phase === "preparing") return Effect.void;
+        const sessionsReady = pending.advance("record-sessions");
+        return phase === "sessions-ready"
+          ? sessionsReady
+          : sessionsReady.pipe(Effect.andThen(pending.advance("record-apply-intent")));
+      }),
+      Effect.provide(harness.layer),
+    );
   return { ...harness, calls, sessions };
 });

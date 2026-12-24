@@ -38,6 +38,7 @@ const appCommandPayload = {
   schemaVersion: Number(COMMAND_INDEX_SCHEMA_VERSION),
   landoVersion: "0.0.0",
   appName: "fixture-app",
+  services: ["appserver"],
   sourceFile: "/workspace/fixture-app/.lando.yml",
   sourceProjectFiles: [],
   sourceEnvironment: {
@@ -158,8 +159,10 @@ describe("binary cache encoding policy", () => {
       name: "app-command",
       magic: APP_COMMAND_MAGIC,
       version: COMMAND_INDEX_SCHEMA_VERSION,
-      fixture: "app-command-v22.bin",
+      fixture: "app-command-v24.bin",
       previousFixtures: [
+        "app-command-v23.bin",
+        "app-command-v22.bin",
         "app-command-v21.bin",
         "app-command-v20.bin",
         "app-command-v19.bin",

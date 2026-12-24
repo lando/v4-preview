@@ -192,7 +192,7 @@ export const attemptActivationCredential = Effect.fn("Activation.attemptCredenti
       fact.nativeName === nativeName && fact.generation === generation && fact.ownerRoot === ownerRoot,
   );
   if (fresh || updated.outcome !== "applied" || updated.changedMembers.length === 0) {
-    return { kind: "verified" } satisfies CredentialAttempt;
+    return { kind: "verified", containerId: ready.containerId } satisfies CredentialAttempt;
   }
   if (updated.databaseCreation !== undefined) {
     const { otherDatabases, omittedCount } = updated.databaseCreation;
@@ -225,6 +225,7 @@ export const attemptActivationCredential = Effect.fn("Activation.attemptCredenti
       .pipe(Effect.catch(() => Effect.void));
   return {
     kind: "verified",
+    containerId: ready.containerId,
     change: { service: service.name, family: desired.family, changedMembers: updated.changedMembers },
   } satisfies CredentialAttempt;
 });

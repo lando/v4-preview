@@ -4,6 +4,7 @@ import { makeManagedFileBatches } from "@lando/managed-file/batch";
 import { managedStateDirForRoot } from "@lando/managed-file/publish";
 import {
   appRootFingerprint,
+  isPathWithin,
   makeLandoPaths,
   privateMountsOwnerDir,
   privateMountsProviderDir,
@@ -19,8 +20,10 @@ import {
 } from "@lando/sdk/schema";
 import { EventService, FileSystem, type LandoPaths, PathsService } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { DateTime, Effect, Option } from "effect";
+import { readJsonFrame } from "@lando/state-store/read-json";
+import { DateTime, Effect, Option, Predicate } from "effect";
 import { appToolingCompilationCachePath } from "../cache/paths.ts";
+import { PLUGIN_COMMAND_INPUTS_NAMESPACE } from "../plugins/plugin-package-root.ts";
 import { BuildOwner } from "../services/build-owner.ts";
 import { makeBuildTranscriptAppDir } from "../services/build-transcript.ts";
 import { removeUnclaimedRunDirectory } from "../subsystems/detached-worker/claim.ts";
@@ -115,6 +118,27 @@ const removeMatching = Effect.fnUntraced(function* (parent: string, matches: (en
   return yield* Effect.forEach(entries, (entry) => removeRecord(join(parent, entry)));
 });
 
+/** What the commands of plugins inside the folder accept. Each file names its plugin's folder only in its content. */
+const retirePluginCommandInputs = Effect.fnUntraced(function* (paths: LandoPaths, root: string) {
+  const directory = join(paths.roots.userCacheRoot, PLUGIN_COMMAND_INPUTS_NAMESPACE);
+  const entries = yield* matchingEntries(directory, (entry) => entry.endsWith(".json"));
+  if (entries === undefined) return [false];
+  const stored = yield* Effect.forEach(entries, (entry) => {
+    const path = join(directory, entry);
+    return Effect.tryPromise(() => Bun.file(path).bytes()).pipe(
+      Effect.flatMap((bytes) => Effect.try(() => readJsonFrame(bytes).data)),
+      // A file no Lando can read names no plugin, and the next write of its key replaces it.
+      Effect.orElseSucceed(() => undefined),
+      Effect.map((data) =>
+        Predicate.hasProperty(data, "root") && typeof data.root === "string" && isPathWithin(root, data.root)
+          ? [path]
+          : [],
+      ),
+    );
+  });
+  return yield* Effect.forEach(stored.flat(), removeRecord);
+});
+
 /** The owning package holds its lock and refuses a journal this build cannot read. */
 const retireManagedFiles = Effect.fnUntraced(function* (paths: LandoPaths, root: string) {
   const { userDataRoot } = paths.roots;
@@ -177,7 +201,7 @@ const retireRunDirectories = Effect.fnUntraced(function* (
   });
 });
 
-/** Their names end in a digest of the folder's path, so renames match and another folder's app never does. */
+/** Their names end in a digest of the folder's path or their content names it, so renames match and another folder's app never does. */
 const retireFolderRecords = Effect.fnUntraced(function* (
   paths: LandoPaths,
   root: string,
@@ -190,6 +214,7 @@ const retireFolderRecords = Effect.fnUntraced(function* (
     ...(yield* removeMatching(dirname(dirname(paths.shellHistoryFile("app", root))), (entry) =>
       entry.endsWith(suffix),
     )),
+    ...(yield* retirePluginCommandInputs(paths, root)),
     ...(yield* retireManagedFiles(paths, root)),
   ];
   for (const kind of RUN_DIRECTORY_KINDS)
@@ -257,7 +282,7 @@ export const leavesContainers = (skipped: OwnedResourcesCleanupResult["skipped"]
 
 /**
  * Retire every host-side record of an app after its teardown succeeded and its build output is gone.
- * Shell history, app caches, worker logs, and managed-file journals outlive a destroy while the app
+ * Shell history, app caches, plugin inputs, worker logs, and managed-file journals outlive a destroy while the app
  * folder exists; `true` means some of those went with a folder that is gone. A provider-scoped
  * teardown removes only that provider's private mount copies, because another provider's realization
  * may still use the rest. `meta:sources:gc` alone removes a gone folder's include root record.

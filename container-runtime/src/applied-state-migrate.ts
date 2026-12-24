@@ -28,10 +28,11 @@ import { PROJECT_USER_MAPPING_EXTENSION_KEY } from "./project-user-realization.t
  * v22 adds the required resolved main-process identity `ServicePlan.processUser`.
  * v23 adds optional `ServicePlan.documentRoot`.
  * v24 adds the `innodb-dictionary-header` union member on `ServiceDataVersionRecord`.
- * v25 adds optional `ServicePlan.secretFiles` and `ServicePlan.buildSecrets`: where each secret goes and
+ * v25 adds optional `ServicePlan.keyValueEndpoint`.
+ * v26 adds optional `ServicePlan.secretFiles` and `ServicePlan.buildSecrets`: where each secret goes and
  * what it is read from.
  */
-export const APPLIED_STATE_VERSION = 25;
+export const APPLIED_STATE_VERSION = 26;
 
 const APP_MOUNT_KEY = "app-mount";
 

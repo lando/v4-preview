@@ -39,7 +39,7 @@ bcmath, gd, intl, mbstring, mysqli, opcache, pcntl, pdo_mysql, pdo_pgsql, pdo_sq
 | `pdo_sqlite` | PDO driver for SQLite |
 | `zip` | ZIP archive support |
 
-Stock PHP services with `framework: wordpress` also install pinned, checksum-verified WP-CLI at `/usr/local/bin/wp` and set `WP_CLI_ALLOW_ROOT=1` for Lando tooling. Custom images and `build.context` builds supply their own WP-CLI and extensions.
+Stock PHP services with `framework: wordpress` also install pinned, checksum-verified WP-CLI at `/usr/local/bin/wp` and set `WP_CLI_ALLOW_ROOT=1` for Lando tooling. Custom images and `build.context` builds supply their own WP-CLI and extensions. `framework: symfony` installs nothing; it [routes requests to `index.php`](./php.mdx#set-the-webroot-yourself).
 
 Reverb and Horizon don't need a separate `build.artifact` step to install `pcntl` on a stock PHP service.
 

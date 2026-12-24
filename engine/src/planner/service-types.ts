@@ -214,6 +214,9 @@ export const resolvedServiceCacheInput = (entry: ResolvedService) => ({
   connectionClientNames: entry.resolution.connectionClientNames ?? [],
   ...(entry.resolution.connection === undefined ? {} : { connection: entry.resolution.connection }),
   ...(entry.resolution.nonSqlCreds === undefined ? {} : { nonSqlCreds: entry.resolution.nonSqlCreds }),
+  ...(entry.resolution.keyValueEndpoint === undefined
+    ? {}
+    : { keyValueEndpoint: entry.resolution.keyValueEndpoint }),
   ...(entry.resolution.generatedCertificateEndpoint === undefined
     ? {}
     : { generatedCertificateEndpoint: entry.resolution.generatedCertificateEndpoint }),
@@ -279,6 +282,7 @@ export type PlannedServiceDraft = {
   readonly cloneLocalUser?: string;
   readonly logSources: ReadonlyArray<LogSource>;
   readonly plannedPort?: ServicePlan["plannedPort"];
+  readonly keyValueEndpoint?: ServicePlan["keyValueEndpoint"];
   readonly dotenv?: ServicePlan["dotenv"];
   readonly secretFiles?: readonly AuthoredSecretFile[];
   readonly buildSecrets?: readonly BuildSecretPlan[];

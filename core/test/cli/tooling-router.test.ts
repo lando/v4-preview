@@ -19,9 +19,9 @@ import { resolveBuiltInCommand } from "../../src/cli/built-in-command-registry.t
 import { ownerPolicy } from "../../src/cli/invocation-owner.ts";
 import { splitCommandTokens } from "../../src/cli/invocation-parse.ts";
 import { createPluginCommandCatalog } from "../../src/cli/plugin-command-catalog.ts";
+import type { ToolingAvailability } from "../../src/cli/tooling-availability.ts";
 import {
   type NormalizedToolingRoute,
-  type ToolingAvailability,
   toolingCanBeWrapper,
   toolingName,
 } from "../../src/cli/tooling-route.ts";

@@ -85,6 +85,7 @@ type DraftExternalOptionalServicePlanKey =
   | "scanner"
   | "logSources"
   | "plannedPort"
+  | "keyValueEndpoint"
   | "dotenv"
   | "secretFiles"
   | "buildSecrets"

@@ -168,6 +168,7 @@ export const activation = (
   const stateStore = options.stateStore?.(testStore.service) ?? testStore.service;
   const withServices = <A, E, R>(effect: Effect.Effect<A, E, R>, suppliedStore = stateStore) =>
     effect.pipe(
+      Effect.scoped,
       Effect.provideService(PathsService, paths),
       Effect.provideService(RedactionService, options.redaction ?? makeRedactionService()),
       Effect.provideService(StateStore, suppliedStore),

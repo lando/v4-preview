@@ -20,7 +20,7 @@ import {
 } from "../planner/authored.ts";
 import { declaredCapabilitiesFrom, planWithCapabilitySource } from "../planner/capability-source.ts";
 import { readAppDataIdentity } from "../planner/data-identity.ts";
-import { DEFAULT_PROXY_DOMAIN } from "../planner/naming.ts";
+import { DEFAULT_APP_NAME, DEFAULT_PROXY_DOMAIN } from "../planner/naming.ts";
 import { FileSyncPolicy } from "../plugins/file-sync-policy.ts";
 import { pinProjectApprovalRoot } from "../project-approval/authorize.ts";
 import { isUnsafeScratchId, scratchPathsFor } from "../scratch-app/identity.ts";
@@ -88,7 +88,7 @@ export const layer = Layer.effect(
               });
         const record =
           kind === "user" ? yield* readAppDataIdentity(identity).pipe(Effect.provide(context)) : null;
-        const dataName = options.dataName ?? record?.name ?? landofile.document.name ?? "app";
+        const dataName = options.dataName ?? record?.name ?? landofile.document.name ?? DEFAULT_APP_NAME;
         const dataRoot = yield* canonicalMissingAppRoot(paths.roots.userDataRoot).pipe(
           mapFailures(
             () =>

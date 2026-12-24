@@ -1,5 +1,5 @@
 import type { RecipeConfigLayer, RecipeSourceOption } from "@lando/sdk/schema";
-import { composerTool, createProjectTool } from "./source-php.ts";
+import { createProjectTool } from "./source-php.ts";
 import { defaultRoutes, redisOption } from "./source-web.ts";
 
 export const wordpressOptions = {
@@ -46,7 +46,6 @@ export const wordpressTooling = {
       "--skip-columns=guid",
     ],
   },
-  composer: composerTool,
   "create-project": createProjectTool,
 } as const;
 

@@ -515,6 +515,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
               : { endpointNamespace: options.endpointNamespace }),
             ...(planState.dataPlane === undefined ? {} : { locateVolume: planState.dataPlane.locateVolume }),
             continueHealthyDependency: applyOptions.continueHealthyDependency,
+            activationServices: applyOptions.activationServices,
             completionPlan,
           });
           yield* planState.removeOrphanedNetworks(physicalPlan, previousPhysicalPlan);

@@ -39,10 +39,6 @@ events:
     - cmd: install -d -m 700 ~/.ssh && install -m 600 /app/.lando/ssh/authorized_keys ~/.ssh/authorized_keys
       service: sshd
 tooling:
-  composer:
-    service: appserver
-    cmd: composer
-    wrapper: true
   dep:
     service: appserver
     cmd: vendor/bin/dep

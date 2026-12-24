@@ -1,11 +1,5 @@
-import { concatenateEnvironmentValues, encodeEnvironmentComponent } from "@lando/sdk/expressions";
-import {
-  type EnvironmentValue,
-  PortablePath,
-  type ServiceConfig,
-  type ServiceCreds,
-  ServiceName,
-} from "@lando/sdk/schema";
+import { databaseClientEnvironment } from "@lando/sdk/database-creds";
+import { PortablePath, type ServiceConfig, type ServiceCreds, ServiceName } from "@lando/sdk/schema";
 import { DEFAULT_PASSWORD } from "@lando/sdk/secrets";
 import type { ServiceFeatureContext, ServiceFeatureDefinition, ServiceType } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
@@ -61,17 +55,6 @@ const credsFor = (
     defaults: { user: "lando", password: DEFAULT_PASSWORD },
   });
 };
-
-const mongoUri = (creds: ServiceCreds, port: number): EnvironmentValue =>
-  concatenateEnvironmentValues([
-    "mongodb://",
-    encodeEnvironmentComponent(creds.user),
-    ":",
-    encodeEnvironmentComponent(creds.password),
-    `@127.0.0.1:${port}/`,
-    encodeEnvironmentComponent(creds.database),
-    "?authSource=admin",
-  ]);
 
 const connectMongo =
   '(async () => { try { db=await connect(process.env.MONGO_URI); } catch (error) { if (error.code === 18 || error.codeName === "AuthenticationFailed") { error.message += " MongoDB rejected the configured credentials. Existing volumes retain their original users; restore the matching credentials or update the user with an authorized administrator. Your data has been retained."; } throw error; } })()';
@@ -163,7 +146,7 @@ const mongodbToolingForConnection: NonNullable<ServiceType["toolingForConnection
             "mongosh",
           ],
           wrapper: true,
-          env: { MONGO_URI: mongoUri(connection.creds, connection.port) },
+          env: databaseClientEnvironment("mongodb", { ...connection.creds, port: connection.port }),
         },
       };
 

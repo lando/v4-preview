@@ -1,10 +1,4 @@
-import type {
-  AppCommandIndexPayload,
-  CommandIndexEntry,
-  DisabledCommandIndexEntry,
-  ReadyCommandIndexEntry,
-  UnavailableCommandIndexEntry,
-} from "@lando/engine/cache/command-index";
+import type { AppCommandIndexPayload, CommandIndexEntry } from "@lando/engine/cache/command-index";
 import type { CommandAliasPolicy } from "@lando/engine/commands/alias-policy";
 import { resolveCommandNamespace } from "@lando/engine/commands/ownership";
 import { commandDescriptorAliases } from "@lando/engine/commands/plugin-command-claims";
@@ -15,6 +9,7 @@ import type { BuiltInCommandEntry } from "./built-in-command-registry";
 import type { TypeableName } from "./cold-help";
 import type { PluginCommandRow } from "./plugin-command-catalog";
 import type { HelpTokenResolution } from "./token-resolution";
+import { type ToolingAvailability, toolingAvailability } from "./tooling-availability";
 import type { ToolingMetadataStatus, ToolingRebuildFailure } from "./tooling-cache-status";
 
 /** The task a token names, if any task could hold it: a bare name, or `app:<name>`. */
@@ -66,14 +61,6 @@ export const spellingsRoutedWithoutIndex = (
   metadata?.status === "unavailable"
     ? tokens.filter((token) => indexDependentTaskId(token, plugins, policy) === undefined)
     : tokens;
-
-export type ToolingAvailability =
-  | Pick<
-      ReadyCommandIndexEntry,
-      "_tag" | "input" | "service" | "wrapper" | "runs" | "readsRouteFacts" | "destructive"
-    >
-  | Pick<DisabledCommandIndexEntry, "_tag" | "source">
-  | Pick<UnavailableCommandIndexEntry, "_tag" | "diagnostic">;
 
 type ToolingRouteMetadata = {
   readonly commandId: string;
@@ -152,27 +139,6 @@ export type BuiltInReach = Pick<
 >;
 
 export type NormalizedToolingRoute = Extract<ToolingRoute, { readonly _tag: "tooling" | "bun-script" }>;
-
-export const toolingAvailability = (entry: CommandIndexEntry): ToolingAvailability => {
-  switch (entry._tag) {
-    case "Ready":
-      return {
-        _tag: "Ready",
-        input: entry.input,
-        ...(entry.service === undefined ? {} : { service: entry.service }),
-        ...(entry.wrapper === undefined ? {} : { wrapper: entry.wrapper }),
-        ...(entry.runs === undefined ? {} : { runs: entry.runs }),
-        ...(entry.readsRouteFacts === undefined ? {} : { readsRouteFacts: entry.readsRouteFacts }),
-        ...(entry.destructive === undefined ? {} : { destructive: entry.destructive }),
-      };
-    case "Disabled":
-      return { _tag: "Disabled", source: entry.source };
-    case "Unavailable":
-      return { _tag: "Unavailable", diagnostic: entry.diagnostic };
-    default:
-      return entry satisfies never;
-  }
-};
 
 export const normalizedToolingRoute = (
   entry: CommandIndexEntry,

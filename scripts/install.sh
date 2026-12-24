@@ -135,26 +135,12 @@ posix_quote() {
   printf "'"
 }
 
-# Reproduces the shellenv renderer byte for byte; install-posix.test.ts pins the agreement.
 print_path_guidance() {
-  user_data_root=$(default_user_data_root)
-  bin_dir=$(dirname "$destination")
   printf '\nRun this command to add lando to PATH:\n'
   # Expansion belongs to the users shell when they run the printed command.
   # shellcheck disable=SC2016
   printf 'eval "$(%s shellenv)"\n' "$(posix_quote "$destination")"
-  printf 'The command prints:\n'
-  printf 'export LANDO_USER_DATA_ROOT=%s\n' "$(posix_quote "$user_data_root")"
-  # shellcheck disable=SC2016
-  printf '_lando_shellenv_tail="${PATH-}"\n'
-  printf '_lando_shellenv_path=%s\n' "$(posix_quote "$bin_dir")"
-  printf 'while :; do\n'
-  printf '  _lando_shellenv_entry=${_lando_shellenv_tail%%%%:*}\n'
-  printf '  if [ "$_lando_shellenv_entry" != %s ]; then _lando_shellenv_path="$_lando_shellenv_path:$_lando_shellenv_entry"; fi\n' "$(posix_quote "$bin_dir")"
-  printf '  case "$_lando_shellenv_tail" in *:*) _lando_shellenv_tail=${_lando_shellenv_tail#*:} ;; *) break ;; esac\n'
-  printf 'done\n'
-  printf 'export PATH="$_lando_shellenv_path"\n'
-  printf 'unset _lando_shellenv_tail _lando_shellenv_path _lando_shellenv_entry\n'
+  printf 'To keep lando on PATH in new terminals, add that line to your shell profile or run setup.\n'
 }
 
 print_setup_skipped() {

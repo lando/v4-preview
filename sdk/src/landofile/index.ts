@@ -46,6 +46,7 @@ export { type LandofileLayerValidator, decodeLandofileLayer } from "./layer-deco
 export { resolveLayerMergeRule } from "./layer-merge-rules.ts";
 export { assertLayerMergeCompleteness, listLayerMergeRules } from "./layer-merge-trie.ts";
 export { LANDOFILE_LAYER_ORDER, landofileLayerRank } from "./layer-order.ts";
+export { legacyLandofileLayout, readLandofileLayout } from "./layout.ts";
 export {
   LEGACY_TAGGED,
   type LegacyAliasNode,

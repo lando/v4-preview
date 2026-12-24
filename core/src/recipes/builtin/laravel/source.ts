@@ -1,13 +1,6 @@
 import type { RecipeSource } from "@lando/sdk/schema";
 import { mariaDatabases, mysqlDatabases, postgresDatabases } from "../source-database.ts";
-import {
-  composerOption,
-  composerTool,
-  createProjectTool,
-  phpAppserver,
-  phpOption,
-  webrootOption,
-} from "../source-php.ts";
+import { composerOption, createProjectTool, phpAppserver, phpOption, webrootOption } from "../source-php.ts";
 import { defaultRoutes } from "../source-web.ts";
 
 // Database settings live in the app's .env block, not the container environment,
@@ -75,7 +68,6 @@ export const source = {
         cmd: [":php-local", "artisan"],
         wrapper: true,
       },
-      composer: composerTool,
       "create-project": createProjectTool,
     },
   },

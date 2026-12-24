@@ -1,15 +1,16 @@
 const CANARY_MODULES = [
   { marker: "effect", filter: /node_modules[\\/]effect[\\/]dist[\\/].*\.js$/ },
   { marker: "@oclif/core", filter: /node_modules[\\/]@oclif[\\/].*\.js$/ },
-  { marker: "@lando/sdk", filter: /[\\/]sdk[\\/]src[\\/](?!yaml[\\/]).*\.ts$/ },
+  { marker: "@lando/sdk", filter: /[\\/]sdk[\\/]src[\\/](?!(?:digest|yaml)[\\/]).*\.ts$/ },
   {
     marker: "renderers",
     filter: /[\\/](?:plugins[\\/]renderer-lando|node_modules[\\/]@lando[\\/]renderer-lando)[\\/].*\.ts$/,
   },
   {
+    // The engine's own plugin readers live under a `plugins` directory too; they load no plugin.
     marker: "plugins",
     filter:
-      /[\\/](?:plugins[\\/](?!renderer-lando[\\/])|node_modules[\\/]@lando[\\/](?!sdk[\\/]|renderer-lando[\\/]|renderer[\\/]|core[\\/]|engine[\\/]|paths[\\/]|state-store[\\/]|container-runtime[\\/]|landofile[\\/]src[\\/]traversal-policy\.ts$)).*\.ts$/,
+      /(?<![\\/]engine[\\/]src)[\\/](?:plugins[\\/](?!renderer-lando[\\/])|node_modules[\\/]@lando[\\/](?!sdk[\\/]|renderer-lando[\\/]|renderer[\\/]|core[\\/]|engine[\\/]|paths[\\/]|state-store[\\/]|container-runtime[\\/]|landofile[\\/]src[\\/]traversal-policy\.ts$)).*\.ts$/,
   },
 ] as const satisfies readonly { readonly marker: string; readonly filter: RegExp }[];
 

@@ -43,6 +43,7 @@ export const app = {
   schemaVersion: Number(COMMAND_INDEX_SCHEMA_VERSION),
   landoVersion: "4.0.0",
   appName: "codec",
+  services: ["web"],
   sourceFile: "/app/.lando.yml",
   sourceEnvironment: { _tag: "Names" as const, names: ["ENVIRONMENT"], hash: sha256Hex("environment") },
   sourceProjectFiles: [],
@@ -56,7 +57,14 @@ export const app = {
       sha256: landofileSourceDigest(new TextEncoder().encode("value")),
     },
   ],
-  sourceScripts: [{ relativePath: ".lando/scripts/check.bun.sh", sha256: sha256Hex("metadata") }],
+  sourceScripts: [
+    {
+      relativePath: "check.bun.sh",
+      kind: "valid" as const,
+      contentDigest: sha256Hex("content"),
+      metadataDigest: sha256Hex("metadata"),
+    },
+  ],
   sourceMtimeMs: 10,
   sourceSize: 12,
   versionConstraints: [{ range: ">=4", source: "/app/.lando.yml", layer: "canonical", order: 3 }],

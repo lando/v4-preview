@@ -111,12 +111,6 @@ describe("wordpress decomposition", () => {
               "--skip-columns=guid",
             ],
           },
-          composer: {
-            service: "appserver",
-            description: "Run Composer inside the appserver service.",
-            cmds: ["composer"],
-            wrapper: true,
-          },
           "create-project": createProjectTool,
         },
       },

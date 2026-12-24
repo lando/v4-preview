@@ -216,6 +216,7 @@ export const apacheStartCommand = (
   mapWindowsWorker = true,
   uploadDirs: ReadonlyArray<string> = [],
   tls?: ApacheNativeTls,
+  frontController?: string,
 ): ReadonlyArray<string> => {
   const path = apacheDirectivePath(webroot);
   const site = (forwardedScheme: boolean) => [
@@ -224,6 +225,7 @@ export const apacheStartCommand = (
     "Options -Indexes +FollowSymLinks",
     `AllowOverride ${allowOverride ? "All" : "None"}`,
     "Require all granted",
+    ...(frontController === undefined ? [] : [`FallbackResource ${frontController}`]),
     "</Directory>",
     // The plain listener keeps header-based HTTPS for TLS-terminating clients and
     // explicitly selected HTTP backends. It is not evidence of native TLS, and

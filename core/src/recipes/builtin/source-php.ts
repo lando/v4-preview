@@ -24,13 +24,6 @@ export const webrootOption = (webroot: string) =>
     },
   }) as const satisfies RecipeSourceOption;
 
-export const composerTool = {
-  service: "appserver",
-  description: "Run Composer inside the appserver service.",
-  cmds: ["composer"],
-  wrapper: true,
-} as const;
-
 /**
  * Creates a Composer project in the mounted app root. The PHP image installs
  * `lando-create-project` whenever Composer is enabled, so the recipe only names
@@ -59,7 +52,7 @@ export const phpTool = {
   wrapper: true,
 } as const;
 
-export const phpAppserver = (framework?: "wordpress") => ({
+export const phpAppserver = (framework?: "wordpress" | "symfony") => ({
   type: "php:{{ recipe.php }}",
   ...(framework === undefined ? {} : { framework }),
   webroot: "{{ recipe.webroot }}",

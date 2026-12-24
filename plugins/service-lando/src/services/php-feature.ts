@@ -129,6 +129,7 @@ const applyPhpFeature = (ctx: ServiceFeatureContext): void => {
                   appRoot: ctx.appRoot,
                 })
               : undefined,
+            service.framework === "symfony" ? "/index.php" : undefined,
           ),
           ...(service.environment?.BACKDROP_SETTINGS === undefined
             ? []

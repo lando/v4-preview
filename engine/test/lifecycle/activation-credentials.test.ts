@@ -1583,6 +1583,77 @@ test("does not retry when the provider loses the response to a database write", 
   ]);
 });
 
+test.each([
+  { attempt: "an uncertain write", reason: "apply", mutation: "possible" },
+  { attempt: "slow reads", reason: "timeout", mutation: "none" },
+] as const)(
+  "a later gate continues the activation's credential work after $attempt",
+  async ({ reason, mutation }) => {
+    const fixture = activation("mssql");
+    const exec = mssqlExec({ databaseExists: mutation === "none", loseWriteResponse: true });
+    let calls = 0;
+    let answers = false;
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const running = yield* Effect.forkChild(
+          fixture.withServices(
+            Effect.gen(function* () {
+              const worker = yield* makeActivationCredentialWorker({
+                plan: fixture.target,
+                provider: {
+                  ...fixture.provider,
+                  // Each attempt is answered at once, which starts its budget; its later reads are slow.
+                  execStream: (target, options) => {
+                    calls++;
+                    const slow = answers && mutation === "none";
+                    answers = true;
+                    return slow
+                      ? Stream.unwrap(Effect.sleep("20 seconds").pipe(Effect.as(exec(target, options))))
+                      : exec(target, options);
+                  },
+                },
+                session: resolvingSession,
+              });
+              if (worker === undefined) throw new TypeError("Expected the activation credential worker");
+              yield* worker.finish({ changed: true, services: { [fixture.db.name]: { action: "started" } } });
+              answers = false;
+              const finished = { calls, at: yield* Clock.currentTimeMillis };
+              const refusal = yield* withPlanVolumeCoordination({
+                plan: fixture.target,
+                provider: fixture.provider,
+                stateStore: fixture.stateStore,
+                body: () =>
+                  worker.continueHealthyDependency({
+                    consumer: ServiceName.make("worker"),
+                    dependency: fixture.db.name,
+                    containerId: "native-db",
+                    createdVolumes: [],
+                  }),
+              });
+              return {
+                repeated: calls - finished.calls,
+                waitedMs: (yield* Clock.currentTimeMillis) - finished.at,
+                refusal,
+              };
+            }),
+          ),
+        );
+        for (let step = 0; step < 60 && running.pollUnsafe() === undefined; step++) {
+          yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 1)));
+          yield* TestClock.adjust("1 second");
+        }
+        const { repeated, waitedMs, refusal } = yield* Fiber.join(running);
+        if (mutation === "possible") expect(repeated).toBe(0);
+        expect(waitedMs).toBeLessThan(credentialBudgetMs("mssql") / 2);
+        expect(taggedErrorJson(refusal)).toMatchObject({
+          operation: "database-credential-convergence",
+          details: { dependency: fixture.db.name, reason, mutation },
+        });
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+  },
+);
+
 test("reports acknowledged changes when the database target changes after a write", async () => {
   const state = { databaseExists: false };
   const { runGated, db, warnings } = activation("mssql", {

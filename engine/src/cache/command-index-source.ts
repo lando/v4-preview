@@ -1,25 +1,16 @@
 import { createHash } from "node:crypto";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { findLandofilePath } from "@lando/landofile/discovery";
-import { presentLandofileLayers } from "@lando/landofile/layers";
-import type { LandofileProvenance } from "@lando/landofile/provenance";
+import type { PresentLandofileLayer } from "@lando/landofile/traversal-policy";
 import { isPathWithin } from "@lando/paths";
-import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
-import { CacheError } from "@lando/sdk/errors";
-import type { LandofileShape } from "@lando/sdk/schema";
-import type { LandoRoots } from "@lando/sdk/services";
-import { isGitSource } from "@lando/source-acquisition/locator";
-import { Effect } from "effect";
-import { resolveAppIdentity } from "../planner/app-identity.ts";
-import { readAppDataIdentity } from "../planner/data-identity.ts";
 
 export const isMissingFile = (cause: unknown): boolean =>
   typeof cause === "object" && cause !== null && "code" in cause && cause.code === "ENOENT";
 
 export interface AppCommandCacheSource {
-  readonly dataIdentityFingerprint: string;
+  /** The name this folder's data was claimed under, or null before the first claim. */
+  readonly recordedDataName: string | null;
   readonly filePath: string;
   readonly stats: { readonly mtimeMs: number; readonly size: number };
   readonly landofileSources: ReadonlyArray<{ readonly relativePath: string; readonly bytes: Uint8Array }>;
@@ -40,18 +31,14 @@ interface LocalIncludeSource {
   readonly bytes: Uint8Array | null;
 }
 
-const isRemoteInclude = (source: string): boolean => source.startsWith("npm:") || isGitSource(source);
-
-export const localIncludePathsForLandofile = (
-  landofile: LandofileShape,
-  provenance: LandofileProvenance | undefined,
-): ReadonlyArray<string> => {
-  const remembered = provenance?.localIncludePaths ?? [];
-  if (remembered.length > 0) return remembered;
-  return (landofile.includes ?? [])
-    .map((entry) => (typeof entry === "string" ? entry : entry.source))
-    .filter((source) => !isRemoteInclude(source));
-};
+export class LocalIncludeEscape extends Error {
+  constructor(
+    readonly path: string,
+    source: string,
+  ) {
+    super(`Local include ${source} resolves outside the app root.`);
+  }
+}
 
 const realpathIfPresent = async (path: string): Promise<string | undefined> => {
   try {
@@ -67,7 +54,6 @@ const localIncludePath = async (
   source: string,
   allowOutsideRoot: boolean,
 ): Promise<{ readonly filePath: string; readonly relativePath: string } | undefined> => {
-  if (isRemoteInclude(source)) return undefined;
   const candidate = isAbsolute(source) ? source : resolve(appRoot, source);
   if (!isPathWithin(appRoot, candidate)) {
     if (!allowOutsideRoot || !isAbsolute(source)) return undefined;
@@ -79,12 +65,7 @@ const localIncludePath = async (
   if (realCandidate === undefined)
     return { filePath: candidate, relativePath: relative(appRoot, candidate).split(sep).join("/") };
   if (!isPathWithin(realRoot, realCandidate)) {
-    throw new CacheError({
-      message: `Local include ${source} resolves outside the app root.`,
-      key: "app-command",
-      path: candidate,
-      remediation: "Update the local include path or symlink so its target stays inside the app root.",
-    });
+    throw new LocalIncludeEscape(candidate, source);
   }
   return { filePath: realCandidate, relativePath: relative(realRoot, realCandidate).split(sep).join("/") };
 };
@@ -131,60 +112,37 @@ const sourceHashFor = (
   return hash.digest("hex");
 };
 
-export const resolveAppCommandCacheSource = Effect.fnUntraced(function* (cwd?: string, roots?: LandoRoots) {
-  const filePath = yield* findLandofilePath(cwd);
-  if (filePath === undefined) return undefined;
+export const readAppCommandCacheSource = async (
+  filePath: string,
+  layers: readonly PresentLandofileLayer[],
+  recordedDataName: string | null,
+): Promise<AppCommandCacheSource> => {
   const appRoot = dirname(filePath);
-  const dataIdentityFingerprint = yield* readDataIdentityFingerprint(appRoot, roots);
-  const layers = yield* presentLandofileLayers(appRoot);
-  const [stats, landofileSources, includeLockfileBytes] = yield* Effect.tryPromise({
-    try: () =>
-      Promise.all([
-        stat(filePath),
-        Promise.all(
-          layers.map(async (layer) => ({
-            relativePath: relative(appRoot, layer.filePath).split(sep).join("/"),
-            bytes: await readFile(layer.filePath),
-          })),
-        ),
-        readOptionalFile(join(appRoot, ".lando.lock.yml")),
-      ]),
-    catch: (cause) =>
-      new CacheError({
-        message: "Failed to read app-command sources.",
-        key: "app-command",
-        cause,
-        remediation: "Ensure the app's Landofile layers and any .lando.lock.yml file exist and are readable.",
-      }),
-  });
-  return { filePath, stats, landofileSources, includeLockfileBytes, dataIdentityFingerprint };
-});
-
-export const readDataIdentityFingerprint = Effect.fnUntraced(function* (root: string, roots?: LandoRoots) {
-  const record = yield* resolveAppIdentity(root).pipe(
-    Effect.flatMap((identity) => readAppDataIdentity(identity, roots)),
-    mapFailures(
-      (cause) =>
-        new CacheError({
-          key: "app-command",
-          message: "Could not read the folder's data identity for tooling compilation.",
-          remediation: causeRemediation(cause) ?? "Check the data identity record's permissions and retry.",
-          cause,
-        }),
+  const [stats, landofileSources, includeLockfileBytes] = await Promise.all([
+    stat(filePath),
+    Promise.all(
+      layers.map(async (layer) => ({
+        relativePath: relative(appRoot, layer.filePath).split(sep).join("/"),
+        bytes: await readFile(layer.filePath),
+      })),
     ),
-  );
-  return record === null ? "absent" : sha256Hex(record.name);
-});
+    readOptionalFile(join(appRoot, ".lando.lock.yml")),
+  ]);
+  return { filePath, stats, landofileSources, includeLockfileBytes, recordedDataName };
+};
 
 export const sourceContentHash = async (
   source: AppCommandCacheSource,
+  appName: string,
   localIncludePaths: ReadonlyArray<string>,
   allowOutsideRoot = false,
 ): Promise<string> => {
-  const dataIdentity = source.dataIdentityFingerprint;
+  // Planning uses the app's own name until its data is claimed, so claiming that same name on the
+  // first start changes nothing these entries were compiled from.
+  const dataName = source.recordedDataName ?? appName;
   const sourceHash = sourceHashFor(
     source,
     await localIncludeSourcesFor(dirname(source.filePath), localIncludePaths, allowOutsideRoot),
   );
-  return sha256Hex(`${sourceHash}\0${dataIdentity}`);
+  return sha256Hex(`${sourceHash}\0${dataName}`);
 };

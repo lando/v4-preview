@@ -94,9 +94,7 @@ overlay:
     });
     expect(rendered.services.worker.command).toBe("php artisan queue:listen");
     expect(rendered.services.worker.depends_on).toEqual({ database: { condition: "service_healthy" } });
-    expect(Object.keys(rendered.tooling)).toEqual(
-      expect.arrayContaining(["artisan", "composer", "create-project"]),
-    );
+    expect(Object.keys(rendered.tooling)).toEqual(expect.arrayContaining(["artisan", "create-project"]));
     expect(node.endpoints).toBeUndefined();
     expect(node.port).toBe(5173);
   });

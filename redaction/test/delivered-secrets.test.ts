@@ -71,6 +71,17 @@ describe("secret file output", () => {
     );
   });
 
+  test.each([
+    ["alone", (value: string) => value],
+    ["as a shell assignment", (value: string) => `DB_PASSWORD='${value}'`],
+    ["as JSON", (value: string) => JSON.stringify({ password: value, user: "app" })],
+    ["as text encoded in JSON", (value: string) => JSON.stringify({ line: `password="${value}"` })],
+  ])("masks all of a secret that contains quotes when printed %s", async (_label, print) => {
+    const output = await printed(file, 'long-quoted"tail-of-it\n', print('long-quoted"tail-of-it'));
+    expect(output).toContain("[redacted]");
+    expect(output).not.toMatch(/long-quoted|tail-of-it/u);
+  });
+
   test("masks a short host secret as a word and leaves words that contain it", async () => {
     expect(await printed(file, "pass\n", "pass passwords")).toBe("[redacted] passwords");
   });

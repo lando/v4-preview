@@ -24,12 +24,6 @@ tooling:
     cmd:
       - :drupal-local
       - drush
-  composer:
-    service: appserver
-    description: Run Composer inside the appserver service.
-    wrapper: true
-    cmds:
-      - composer
   npm:
     service: node
     dir: /app/web/themes/contrib/bootstrap5

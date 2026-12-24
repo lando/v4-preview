@@ -14,6 +14,7 @@ import {
   AppPlan,
   AppliedAppPlan,
   MountPlan,
+  PortNumber,
   PortablePath,
   ProviderId,
   ServiceName,
@@ -647,7 +648,7 @@ describe("applied plan records", () => {
       layout === "per-app"
         ? Schema.decodeUnknownSync(AppliedPlan)(raw)
         : Schema.decodeUnknownSync(AppliedPlans)(raw)[plan.id];
-    expect(APPLIED_STATE_VERSION).toBe(25);
+    expect(APPLIED_STATE_VERSION).toBe(26);
     expect(decoded).toEqual(Schema.decodeUnknownSync(AppliedAppPlan)(historicalWriterValue));
     expect(decoded).toEqual(record);
   });
@@ -967,4 +968,50 @@ describe("applied state v22 process user migration", () => {
       expect(JSON.stringify(raw)).toBe(before);
     },
   );
+});
+
+test("reads a v25 plan as written, with its key-value endpoint and no secrets", () => {
+  const cache = ServiceName.make("cache");
+  const source = makeAppliedAppPlanFixture({
+    id: AppId.make("before-secrets"),
+    name: "Before Secrets",
+    slug: "before-secrets",
+    root: AbsolutePath.make("/tmp/before-secrets"),
+    provider: ProviderId.make("docker"),
+    services: {
+      [cache]: makeServicePlanFixture({
+        name: cache,
+        type: "redis",
+        plannedPort: 6379,
+        keyValueEndpoint: { scheme: "redis", port: PortNumber.make(6379) },
+      }),
+    },
+    primaryService: cache,
+  });
+  const migrated = migrateAppliedPlan(Schema.encodeSync(AppliedAppPlan)(source), 25);
+  expect(migrated).toEqual(source);
+  expect(migrated?.services[cache]).toHaveProperty("keyValueEndpoint");
+  expect(migrated?.services[cache]).not.toHaveProperty("secretFiles");
+  expect(migrated?.services[cache]).not.toHaveProperty("buildSecrets");
+});
+
+test("reads a v24 plan that has no key-value endpoint", () => {
+  const source = makeAppliedAppPlanFixture({
+    id: AppId.make("before-endpoint"),
+    name: "Before Endpoint",
+    slug: "before-endpoint",
+    root: AbsolutePath.make("/tmp/before-endpoint"),
+    provider: ProviderId.make("docker"),
+    services: {
+      [ServiceName.make("cache")]: makeServicePlanFixture({
+        name: ServiceName.make("cache"),
+        type: "redis",
+        plannedPort: 6379,
+      }),
+    },
+    primaryService: ServiceName.make("cache"),
+  });
+  const migrated = migrateAppliedPlan(Schema.encodeSync(AppliedAppPlan)(source), 24);
+  expect(migrated).toEqual(source);
+  expect(migrated?.services[ServiceName.make("cache")]).not.toHaveProperty("keyValueEndpoint");
 });

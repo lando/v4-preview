@@ -52,18 +52,12 @@ services:
       user: xhgui
       password: xhgui
       database: xhgui
-tooling:
-  composer:
-    service: app
-    cmd: [composer]
-    dir: /app
-    wrapper: true
 ```
 
 - `app` runs PHP 8.3 under Apache. The two `build.artifact` steps compile and enable XHProf when Lando builds the image, and `ini:` sets `auto_prepend_file` in Lando's managed PHP ini file.
 - `xhgui` runs the upstream XHGui image, which serves its UI on port 80 and forwards PHP requests to `xhgui:9000`, so keep the service key `xhgui`. `appMount: false` keeps your source out of it, and Lando plans no home store for this Landofile-supplied image. Keep `endpoints: [ui=http:80]` so Lando can proxy port 80 and give the UI its own `*.lndo.site` URL. The [inline mount](../config/compose-service-block.mdx#write-a-small-file-in-the-landofile) writes a one-line PHP ini file that removes Alpine PHP's `128M` memory cap, so XHGui can decode large profiles without failing on import. `memory_limit = -1` removes PHP's limit inside `xhgui`, not container or host memory limits; use this only for local profiling.
 - `profiles` is the Postgres store. XHGui creates its `results` and `watches` tables on first use. `depends_on` holds XHGui until Postgres is ready.
-- `composer` runs Composer inside `app`, with `wrapper: true` so flags like `--version` and `--help` reach Composer instead of Lando. The PHP service ships Composer, so there is nothing else to install.
+- `lando composer` runs Composer inside `app` without a tooling task, because [stock PHP services provide it](./composer-php.mdx).
 
 Save this as `xhgui-header.php` next to the Landofile:
 
@@ -182,7 +176,7 @@ These checks exercise the declared services, `ini:` setting, mount, and tooling.
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"image\":\\s*\"ghcr[.]io/perftools/xhgui:[^\"]+\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "/etc/php83/conf.d/zz-xhgui.ini" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"profiles\":\\s*\\{[^}]*\"type\":\\s*\"postgres\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"composer\":\\s*\\{[^}]*\"service\":\\s*\"app\"[^}]*\"wrapper\":\\s*true" } }} />
+      <Verify command="lando help composer --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"app\"[\\s\\S]*\"program\":\\s*\"composer\"" } }} />
     </Step>
     <Step name="plan">
       <Run command="lando app:cache:refresh --format=json" />

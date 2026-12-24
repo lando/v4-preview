@@ -114,6 +114,7 @@ class LegacyBlockParser extends LegacyInlineParser {
     s.depth(depth);
     const start = s.offset;
     const items: LegacyNode[] = [];
+    const markers: number[] = [];
     while (!s.done && !s.atDocumentMarker && s.position().column - 1 >= indent) {
       s.structural();
       if (s.position().column - 1 !== indent)
@@ -125,6 +126,7 @@ class LegacyBlockParser extends LegacyInlineParser {
       if (indentationless && !this.sequenceIndicator()) break;
       if (!this.sequenceIndicator())
         s.fail("Expected a YAML sequence item.", s.offset, "Begin each item at this indentation with '- '.");
+      markers.push(s.offset);
       s.offset += 1;
       items.push(this.value(depth + 1, { parentIndent: indent, layout: "compact" }));
     }
@@ -132,7 +134,7 @@ class LegacyBlockParser extends LegacyInlineParser {
       start: items[0]?.span.start ?? s.position(start),
       end: items.at(-1)?.span.end ?? s.position(start),
     };
-    return { kind: "sequence", items, span, tag: undefined, anchor: undefined };
+    return { kind: "sequence", items, markers, span, tag: undefined, anchor: undefined };
   }
 }
 

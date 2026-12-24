@@ -78,12 +78,6 @@ describe("joomla decomposition", () => {
           cmd: [":php-local", "cli/joomla.php"],
           wrapper: true,
         },
-        composer: {
-          service: "appserver",
-          description: "Run Composer inside the appserver service.",
-          cmds: ["composer"],
-          wrapper: true,
-        },
         "create-project": createProjectTool,
         php: {
           service: "appserver",

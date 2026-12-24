@@ -47,6 +47,8 @@ valkey://cache:6379
 redis://cache:6379
 ```
 
+Set `REDIS_URL: "{{ services.cache.connectionUrl }}"` in another service's `environment:` to pass it the `redis://` URL. It follows `port:`.
+
 Valkey publishes no host port by default, so there is no Host connection to open from this machine. Add a `ports:` entry when a desktop client needs one.
 
 ## Open the client

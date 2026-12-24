@@ -98,7 +98,7 @@ describe("rails decomposition", () => {
             PGPORT: "{{ services.database.port }}",
             PGUSER: "{{ services.database.creds.user }}",
             PGPASSWORD: "{{ services.database.creds.password }}",
-            REDIS_URL: "redis://cache:6379",
+            REDIS_URL: "{{ services.cache.connectionUrl }}",
           },
           build: {
             artifact: [

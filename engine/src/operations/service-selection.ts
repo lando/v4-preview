@@ -32,7 +32,7 @@ const unknownService = (
     remediation: chooseServiceRemediation(available),
   });
 
-const filteredPlan = <P extends AppPlanBase>(plan: P, orderedNames: ReadonlyArray<string>): P => {
+export const filteredPlan = <P extends AppPlanBase>(plan: P, orderedNames: ReadonlyArray<string>): P => {
   const services = Object.fromEntries(
     orderedNames.flatMap((name) => {
       const service = plan.services[ServiceName.make(name)];

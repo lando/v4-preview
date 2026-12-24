@@ -32,6 +32,10 @@ export const builtInCommandNamespace = (policy?: CommandAliasPolicy): CommandNam
   return resolved;
 };
 
+/** A plugin id cannot take a built-in id or alias, even if the app disables that alias. */
+export const hasNoBuiltInCollision = ({ id }: { readonly id: string }): boolean =>
+  builtInCommandNamespace().lookup(id).kind !== "command";
+
 let heads: ReadonlySet<string> | undefined;
 
 /** Whether `head` leads a built-in colon id or alias, such as `apps`, `share`, or `sources`. */

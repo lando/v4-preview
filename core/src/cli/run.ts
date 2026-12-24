@@ -37,6 +37,7 @@ import {
 } from "./dynamic-tooling";
 import {
   type InvocationFailureOutput,
+  failingCommandGlobals,
   inferFailurePayloadStdout,
   renderInvocationFailure,
   resolveFailureOutputMode,
@@ -284,7 +285,7 @@ const runCompiledCli = async (
     globalAliasPolicy: configGlobals.commandAliases,
     aliasPolicyFailure: configGlobals.aliasPolicyFailure,
   });
-  const inferStdout = async () => inferFailurePayloadStdout(rawArgv, head);
+  const inferStdout = () => inferFailurePayloadStdout(rawArgv, head, context);
   const owner = await resolveInvocationOwner({
     head,
     rawArgv,
@@ -301,7 +302,7 @@ const runCompiledCli = async (
         protocolStdout: false,
         commandAbsent: false,
         payloadStdout: inferStdout,
-        diagnosticOutputArgv: async () => staticCommandTailGlobals(rawArgv, head),
+        diagnosticOutputArgv: () => failingCommandGlobals(rawArgv, head, context),
       })) === "handled",
   });
   if (owner === "handled") return;

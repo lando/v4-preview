@@ -7,7 +7,7 @@ tags: [docs, tooling, php, composer]
 
 # Install Composer dependencies on start
 
-[Composer on PHP](composer-php.mdx) covers routing a `composer` tooling task. This guide makes `composer install` part of the build so you do not run it by hand after every `lando start`.
+[Run Composer on PHP](composer-php.mdx) covers the `lando composer` command that PHP services provide. This guide makes `composer install` part of the build so you do not run it by hand after every `lando start`.
 
 In a PHP project with `composer.json`, add the command under `services.appserver.build.app` in `.lando.yml`. Lando runs it after the project code is mounted, each time it creates the `appserver` container: on the first start, on the start after `lando destroy`, and on a start that replaces the container for a Landofile change. `lando stop` and `lando restart` keep the container, so the start that follows reports the step as cached, as does any `lando start` that keeps it. `lando rebuild` forces it to run again, for example after you change `composer.json`:
 
@@ -20,14 +20,6 @@ services:
     build:
       app:
         - "composer install --no-interaction --no-progress --no-dev"
-tooling:
-  composer:
-    service: appserver
-    cmd:
-      - sh
-      - -c
-      - composer "$@"
-      - composer
 ```
 
 Run `lando start` from the project directory to apply the configuration and install dependencies. `build.app` runs after the code is mounted, so Composer can read `composer.json`. Composer writes `vendor/` to your project directory, where your editor can read it; see [app mount excludes](../setup/file-sync-excludes.mdx) to give a service its own copy. The flags keep installation non-interactive and quiet, and `--no-dev` omits development dependencies. Remove that flag if your development workflow needs them.
@@ -168,7 +160,7 @@ During `lando start`, the download gets one attempt and fails if no data arrives
     <Step name="verify-config">
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"app\":\\s*\\[\\s*\"composer install --no-interaction --no-progress --no-dev\"\\s*\\]" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"composer\"" } }} />
+      <Verify command="lando help composer --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"appserver\"[\\s\\S]*\"program\":\\s*\"composer\"" } }} />
     </Step>
     <Step name="lint-config">
       <Run command="lando app:config:lint --format=json" />

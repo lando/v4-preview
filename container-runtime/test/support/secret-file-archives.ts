@@ -47,7 +47,8 @@ export const installSecretFileArchives = (api: EngineHttpApi): void => {
   if (request === undefined || stream === undefined)
     throw new TypeError("Secret file archives require request and stream.");
   const written = new Map<string, Uint8Array>();
-  let starts = 0;
+  const starts = new Map<string, number>();
+  let started = 0;
   Object.assign(api, {
     request: (input: EngineHttpRequest) => {
       if (input.method === "PUT" && archivePath(input.path) === "/" && input.stdin !== undefined) {
@@ -58,19 +59,16 @@ export const installSecretFileArchives = (api: EngineHttpApi): void => {
           return { status: 200, body: "" };
         });
       }
-      if (input.path.endsWith("/start")) starts += 1;
+      const [, container, action] = /^\/containers\/([^/?]+?)(?:-id)?\/(start|json)$/u.exec(input.path) ?? [];
+      if (container !== undefined && action === "start") starts.set(container, ++started);
       return request(input).pipe(
         Effect.map((response) => {
-          if (
-            written.size === 0 ||
-            response.status !== 200 ||
-            !/^\/containers\/[^/?]+\/json$/u.test(input.path)
-          )
+          if (written.size === 0 || response.status !== 200 || container === undefined || action !== "json")
             return response;
           const body = JSON.parse(response.body);
           const State = {
             ...body.State,
-            StartedAt: new Date(Date.UTC(2026, 0, 1, 0, 0, starts)).toISOString(),
+            StartedAt: new Date(Date.UTC(2026, 0, 1, 0, 0, starts.get(container) ?? 0)).toISOString(),
           };
           return { ...response, body: JSON.stringify({ ...body, State }) };
         }),

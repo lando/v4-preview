@@ -1,8 +1,8 @@
 import type { RecipeSource } from "@lando/sdk/schema";
 import { drupalContribPhpunitMessage, drupalVersionMessages } from "../drupal-majors.ts";
 import { drupalTestingConfig } from "../drupal-testing.ts";
-import { drupalTool } from "../drupal-tooling.ts";
-import { composerTool, drupalOptions, drupalWebVariantsFor, phpAppserver } from "../source-php.ts";
+import { drupalComposer, drupalTool } from "../drupal-tooling.ts";
+import { drupalOptions, drupalWebVariantsFor, phpAppserver } from "../source-php.ts";
 import { contribMountTarget, contribSyncArgv } from "./stack.ts";
 
 const contribDir = "/app";
@@ -81,7 +81,7 @@ export const source = {
         ...contribToolingDir,
       },
       composer: {
-        ...composerTool,
+        ...drupalComposer,
         description: "Run Composer for the scaffolded Drupal site in /app.",
         ...contribToolingDir,
       },

@@ -53,6 +53,12 @@
       "dependencyDashboardApproval": true
     },
     {
+      "description": "The SDK's parity test uses the js-yaml release shipped by Lando 3, not the latest release.",
+      "matchFileNames": ["sdk/package.json"],
+      "matchPackageNames": ["js-yaml"],
+      "enabled": false
+    },
+    {
       "description": "@opentui/core 0.8.1+ native packages statically link LGPL FFmpeg. Stay on 0.8.0 until https://github.com/anomalyco/opentui/issues/2088 ships a video-free build.",
       "matchPackageNames": ["@opentui/core"],
       "allowedVersions": "<0.8.1"

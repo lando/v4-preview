@@ -92,6 +92,12 @@ export const acquirePluginCommandMetadata = Effect.fnUntraced(function* (): Effe
           });
         return candidate.load();
       },
+      loadedImplementation: async () => {
+        const owner = (await graph)?.plugins.find(
+          (plugin) => plugin.manifest.name === command.pluginName && plugin.source === command.source,
+        );
+        return owner?.implementationStable === true ? owner.implementation : undefined;
+      },
     })),
   };
 });

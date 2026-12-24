@@ -182,6 +182,20 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/cli/commands/poweroff.ts", "engine/src/operations/poweroff.ts"],
   },
   {
+    feature: "cli-shell-completion",
+    guide: "docs/guides/cli/shell-completion.mdx",
+    sources: [
+      "core/src/cli/completion/*.ts",
+      "core/src/cli/config-key-candidates.ts",
+      "core/src/cli/plugin-command-inputs.ts",
+      "core/src/cli/plugin-command-inputs-file.ts",
+      "core/src/cli/plugin-command-inputs-refresh.ts",
+      "core/src/cli/plugin-command-inputs-store.ts",
+      "core/src/cli/plugin-command-inputs-worker.ts",
+      "engine/src/cache/command-index-cold.ts",
+    ],
+  },
+  {
     feature: "cli-shell-host-output",
     guide: "docs/guides/tooling/lando-shell.mdx",
     sources: [
@@ -330,6 +344,8 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "derived-services",
     guide: "docs/guides/services/derived-services.mdx",
     sources: [
+      "engine/src/lifecycle/activation-waves.ts",
+      "engine/src/operations/activate-user-services.ts",
       "engine/src/operations/service-config-owners.ts",
       "engine/src/planner/clone-draft.ts",
       "engine/src/planner/clone-image.ts",
@@ -401,6 +417,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     guide: "docs/guides/landofile/expressions.mdx",
     sources: [
       "landofile/src/plan-time-template-issues.ts",
+      "sdk/src/database-creds/connection-url.ts",
       "sdk/src/expressions/admission.ts",
       "sdk/src/expressions/cause-text.ts",
       "sdk/src/expressions/parser.ts",
@@ -639,6 +656,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "php-baseline",
     guide: "docs/guides/services/php-customization.mdx",
     sources: ["plugins/service-lando/src/services/php-baseline.ts"],
+  },
+  {
+    feature: "php-composer",
+    guide: "docs/guides/tooling/composer-php.mdx",
+    sources: ["plugins/service-lando/src/services/php-composer-tooling.ts"],
   },
   {
     feature: "php-composer-cache",

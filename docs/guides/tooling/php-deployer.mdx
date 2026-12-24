@@ -44,7 +44,7 @@ tooling:
 
 The root [build step](../services/build-steps.mdx) adds the SSH and Git clients. The `post-start` step creates the `~/.ssh` directory where Deployer keeps its SSH control socket. `wrapper: true` passes flags such as `--plan` and `--help` to Deployer instead of Lando.
 
-If `lando composer` isn't available in your app, add a `composer` task of the same shape with `cmd: composer`.
+`lando composer` comes with the PHP service. If your app turns Composer off or uses its own image or build, [declare a `composer` task](./composer-php.mdx#when-lando-composer-is-missing).
 
 ## Install Deployer v8
 
@@ -193,10 +193,6 @@ events:
     - cmd: install -d -m 700 ~/.ssh && install -m 600 /app/.lando/ssh/authorized_keys ~/.ssh/authorized_keys
       service: sshd
 tooling:
-  composer:
-    service: appserver
-    cmd: composer
-    wrapper: true
   dep:
     service: appserver
     cmd: vendor/bin/dep
@@ -372,7 +368,7 @@ lando exec appserver -- ssh-keygen -R sshd
     <Step name="lint">
       <UseFixture name="deployer-demo" />
       <Verify command="lando app:config:lint" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: '"composer":\\{[^{}]*"wrapper":true' } }} />
+      <Verify command="lando help composer --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"appserver\"[\\s\\S]*\"program\":\\s*\"composer\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: '"dep":\\{[^{}]*"wrapper":true' } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: '"deploy":\\{[^{}]*"wrapper":true' } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: '"rollback":\\{[^{}]*"wrapper":true' } }} />

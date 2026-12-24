@@ -2,7 +2,6 @@ import type { RecipeSource } from "@lando/sdk/schema";
 import { mysqlFamilyOption } from "../source-database.ts";
 import {
   composerOption,
-  composerTool,
   createProjectTool,
   phpAppserver,
   phpOption,
@@ -36,7 +35,7 @@ export const source = {
   variants: [
     {
       when: "{{ ne(recipe.composer, false) }}",
-      config: { tooling: { composer: composerTool, "create-project": createProjectTool } },
+      config: { tooling: { "create-project": createProjectTool } },
     },
   ],
   messages: [{ text: "Run 'lando start' inside the new app directory to bring the LAMP stack up." }],
