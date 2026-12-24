@@ -1644,14 +1644,38 @@ test.each([
   ["drupal11", "mysql", "mysql:8.0", undefined],
   ["drupal11", "mariadb", "mariadb:11.4", "MariaDB 10.6 to 11.4"],
   ["drupal11", "postgres", "postgres:16", undefined],
-  // Lando 4 ships it, whether or not the recipe's option offers it.
   ["symfony", "mysql:8.4", "mysql:8.4", undefined],
+  // Lando 4 ships these, and the recipe's option doesn't offer them.
+  ["drupal11", "mysql:8.4", "mysql:8.4", undefined],
+  ["drupal11", "postgres:17", "postgres:17", undefined],
 ])("config.database on %s: %s runs %s", async (recipe, database, type, change) => {
   const { diagnostics, outputs } = await convertRecipe(recipe, `config: {database: "${database}"}\n`);
   expect(serviceTypes(outputs[0]?.fragment)).toHaveProperty("database", type);
   const notes = diagnostics.filter(({ message }) => / \d[\d.]* to \d/u.test(message));
   expect(notes.some(({ message }) => message.includes(`${change}`))).toBe(change !== undefined);
   expect(notes.every(({ message }) => change !== undefined || !/SQL|MariaDB/u.test(message))).toBe(true);
+});
+
+test.each([
+  ["symfony", "", "mysql:8.0"],
+  ["symfony", 'config: {database: "mysql:8.4"}\n', "mysql:8.4"],
+  ["laravel", "", "mysql:8.0"],
+])("%s takes its MySQL from the recipe's option: %j", async (recipe, config, option) => {
+  const { outputs, diagnostics } = await convertRecipe(recipe, config);
+  const app = loadedSettings(outputs[0]?.fragment);
+  expect(app).toHaveProperty("recipe.options.database", option);
+  expect(app).toHaveProperty("services.database.type", "{{ recipe.database }}");
+  expect(diagnostics.some(({ remediation }) => remediation?.includes("services.database.type"))).toBe(false);
+});
+
+test.each([
+  ["mysql:8.4", "mysql:8.0"],
+  ["postgres:17", "postgres:16"],
+])("a Drupal database on %s keeps the connection settings of its own software", async (database, option) => {
+  const { outputs } = await convertRecipe("drupal11", `config: {database: "${database}"}\n`);
+  const app = loadedSettings(outputs[0]?.fragment);
+  expect(app).toHaveProperty("recipe.options.database", option);
+  expect(app).toHaveProperty("services.database.type", database);
 });
 
 test("a database version Lando 4 does not have is refused", async () => {

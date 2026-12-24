@@ -152,14 +152,8 @@ export const settleVersions = (
   const type = `${id}:${to}`;
   const isOffered = accepts("database", type);
   if (!hasOption("database") || isOffered) config.database = type;
-  // MariaDB's connection settings also reach MySQL.
-  else
-    config.database =
-      id === "mysql"
-        ? [String(defaults.database), ...enumValues(optionTypes.database)].find((value) =>
-            value.startsWith("mariadb:"),
-          )
-        : undefined;
+  // The option still picks the connection settings, so it names the same software.
+  else config.database = enumValues(optionTypes.database).find((value) => value.startsWith(`${id}:`));
   if (to !== from && !from.startsWith(`${to}.`) && !decides("database"))
     changes.push({
       setting: isOffered ? "recipe.options.database" : "services.database.type",
