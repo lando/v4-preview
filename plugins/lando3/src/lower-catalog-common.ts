@@ -212,7 +212,7 @@ export const lowerCatalogCommon = (
   }
   const appMountDisabled = isAppMountDisabled(service);
   if (resolution.id === "tomcat") {
-    const webroot = lowerTomcatWebroot(service, claimedContext, appMountDisabled);
+    const webroot = lowerTomcatWebroot(service, claimedContext);
     Object.assign(patch, webroot.patch);
     diagnostics.push(...webroot.diagnostics);
   } else if (service.webroot !== undefined) patch.webroot = cursor.mapTo(["webroot"]);

@@ -69,6 +69,7 @@ import {
 } from "./nginx-companion.ts";
 import type { RecipePrefixFacts } from "./recipe-prefix-facts.ts";
 import { droppedServiceKey, needsReviewServiceKey, unsupportedServiceKey } from "./service-diagnostics.ts";
+import { keepsAppInContainer, unmountedWebroot } from "./unmounted-app.ts";
 
 export interface LoweredServicePrefix {
   readonly targetLayer: LandofileLayer;
@@ -101,6 +102,8 @@ const replacedTaskFields = (task: V4Wire, inherited: ReadonlySet<string>): V4Wir
   );
 };
 
+const asList = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
+
 const mergeService = (service: V4Wire | undefined, patch: V4Wire): V4Wire => {
   const merged = mergeValues(ServiceConfig, service ?? {}, patch);
   return isPlainRecord(merged) ? merged : patch;
@@ -117,12 +120,27 @@ const staleSettings = (
     return resolved?._tag === "resolved" ? ctx.serviceFacts[resolved.id]?.listener?.port : undefined;
   };
   const [before, after] = [portOf(established.type), portOf(patch.type)];
+  const { prepare } = mapping(established.build);
   const publishes =
     Array.isArray(established.ports) &&
     established.ports.some((port: unknown) =>
       typeof port === "string" ? port.split("/")[0]?.endsWith(`:${before}`) : mapping(port).target === before,
     );
   return [
+    ...(patch.appMount === false &&
+    established.appMount !== false &&
+    Array.isArray(prepare) &&
+    prepare.length > 0 &&
+    keepsAppInContainer({ app_mount: false }, established, asList(patch.volumes))
+      ? [
+          needsReviewServiceKey({
+            ctx,
+            relative: ["app_mount"],
+            message: `An earlier file runs build.prepare steps for ${ctx.serviceName}. Without the app mounted, what they write to /app is lost.`,
+            remediation: `Move them to services.${ctx.serviceName}.build.app, which runs in the service's own container.`,
+          }),
+        ]
+      : []),
     ...(before !== undefined &&
     after !== undefined &&
     before !== after &&
@@ -186,11 +204,14 @@ const lowerService = (service: Record<string, unknown>, ctx: ServiceLoweringCont
   const nested = raw
     ? lowerComposeFields(service.services ?? {}, ctx, { basePath: ["services"] })
     : { patch: {}, diagnostics: [] };
-  const hooks = lowerBuildHooks(
-    service,
-    ctx,
-    typeof service.meUser === "string" ? { meUser: service.meUser } : {},
-  );
+  const hooks = lowerBuildHooks(service, ctx, {
+    ...(typeof service.meUser === "string" ? { meUser: service.meUser } : {}),
+    inContainer: keepsAppInContainer(
+      service,
+      ctx.inherited,
+      [overrides.patch.volumes, nested.patch.volumes].flat(),
+    ),
+  });
   if (service.api === 4) return mergePatches(lowerApi4Service(service, ctx), hooks, overrides);
   if (raw) {
     return mergePatches(lowerRawService(service, ctx, { nested, overrides }), hooks);
@@ -403,6 +424,20 @@ export const lowerServiceViews = (
           : masked;
       if (source?.establishedServices.has(serviceName) === true && inheritedService !== undefined)
         diagnostics.push(...staleSettings(inheritedService, patch, ctx));
+      if (
+        service.app_mount !== undefined &&
+        (frontends.length > 0 || lowered.companions !== undefined) &&
+        keepsAppInContainer(service, inheritedService, asList(patch.volumes))
+      )
+        diagnostics.push(
+          needsReviewServiceKey({
+            ctx,
+            relative: ["app_mount"],
+            message: `PHP runs here without the app mounted, behind nginx in another container. Lando 3's nginx passed every .php request on; Lando 4's answers 404 when it can't find the file itself, so pages that exist only in ${serviceName} are not served.`,
+            remediation:
+              "Mount one named volume at /app in both services, or serve the app from the PHP service with via: apache.",
+          }),
+        );
       const composerTasks =
         patch.composer === false
           ? [...(recipe?.tasks ?? [])].filter(([, task]) => isAppserverComposerTask(task))
@@ -466,6 +501,11 @@ export const lowerServiceViews = (
       });
     }
     for (const [service, webroot] of webroots) services.set(service, { webroot, ...services.get(service) });
+    const below = (name: string) => inherited?.services.get(name) ?? recipe?.services.get(name) ?? {};
+    for (const [name, patch] of services) {
+      const webroot = unmountedWebroot(patch, below(name));
+      if (webroot !== undefined) services.set(name, { ...patch, webroot });
+    }
     // A companion the current options leave out is still nginx when it comes back.
     const external = new Map<string, V4Wire>([
       ...[...companions.values()].map((name) => [name, { type: "nginx" }] as const),

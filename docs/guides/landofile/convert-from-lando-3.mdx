@@ -255,6 +255,7 @@ Nothing falls through silently. When a key has both a supported form and a rejec
 | `volumes` directly on a `php`, `node`, `python`, `ruby`, or `dotnet` service | The same mounts. Lando 3 read a relative source from its own directory under `~/.lando/compose`, not from your app, so a relative source is `dropped` | No |
 | `ports`, `entrypoint`, or a list of directories in `path`, directly on a catalog service | `ports`, `entrypoint`, and `PATH` under `environment` | No |
 | `scripts`, `working_dir`, `dataHome`, `refreshCerts`, and `info` on a service | `dropped`, with what each one did in Lando 3 | No |
+| `app_mount: disabled` on a service with a `webroot` | `appMount: false`, with the web root as a full path such as `/app/web` | No |
 | `moreHttpPorts`, `plugins`, `pluginDirs`, and tooling `level`, `usage`, and `examples` | `dropped`, with where to set it by hand | No |
 | `PGPORT`, `MYSQL_TCP_PORT`, `MSSQL_TCP_PORT`, `RABBITMQ_NODE_PORT`, or `APACHE_PORT` on the service type that owns it | `port:`, with a `needs-review` note. See [Service ports](#service-ports) | No |
 | `ssl: true` on a catalog service | `certs: true`, plus a `needs-review` note when Lando 3 also published the HTTPS port | No |
@@ -297,6 +298,8 @@ Two differences from Lando 3 get a `needs-review` note on services with `build` 
 
 - A `build_as_root` hook runs in the image build, so it can't read your project. Move one that does, for example a script under `/app`, to `build.app` with `user: root`.
 - A `build` hook runs in a one-off job container, so only what it writes to your project or to the service's volumes stays. `composer install` and `npm ci` write to the project and keep working. Move a hook that installs into the container's own filesystem to `build.artifact`. See [Run steps before the service starts](../services/build-steps.mdx#run-steps-before-the-service-starts).
+
+A service with `app_mount: disabled` is different: with nothing mounted at `/app`, a `build.prepare` job would throw away what it creates there. When no volume is mounted at `/app` or below it, `build` hooks become `build.app` steps instead. Their files stay in the service's container through `lando stop` and `lando start`, and the steps run again when Lando replaces the container. If nginx serves that PHP service from another container, a `needs-review` note says so, because Lando 4's nginx returns 404 for pages it can't find itself.
 
 Converted `build` hooks run the same way where file sync accelerates the service's app mount: the job writes to the service's synced copy of your project, and those writes reach your project before `lando start` finishes.
 

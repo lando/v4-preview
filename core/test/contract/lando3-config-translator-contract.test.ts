@@ -2073,3 +2073,53 @@ test.each(["", "config: {via: nginx}\n"])(
     expect(JSON.stringify(app.services)).not.toContain("proxy.defaultDomain");
   },
 );
+
+const LIVE_WEBROOT = '{{ path.resolve("/app", recipe.webroot) }}';
+
+test.each([
+  [{ ".lando.yml": `${NAMED}services: {appserver: {app_mount: disabled}}\n` }],
+  [{ ".lando.dist.yml": "services: {appserver: {app_mount: disabled}}\n", ".lando.yml": NAMED }],
+  [{ ".lando.dist.yml": NAMED, ".lando.yml": "services: {appserver: {app_mount: disabled}}\n" }],
+])("a recipe service without the app mounted keeps following the webroot option: %j", async (files) => {
+  const names = Object.keys(files);
+  const result = Result.getOrThrow(
+    await convertSelected(
+      files,
+      names.map((name) => `${name}`),
+    ),
+  );
+  const app = mergeLandofiles(result.outputs.map(({ fragment }) => fragment));
+  expect(app).toHaveProperty(
+    "services.appserver",
+    expect.objectContaining({ appMount: false, webroot: LIVE_WEBROOT }),
+  );
+});
+
+test("a local file can turn the mount off over a converted recipe", async () => {
+  const fragment = (await convertRecipe("drupal11", "services: {appserver: {build: [make site]}}\n"))
+    .outputs[0]?.fragment;
+  const { outputs, diagnostics } = await convertOverlay("services: {appserver: {app_mount: disabled}}\n", [
+    { layerId: "canonical", fragment },
+  ]);
+  expect(outputs[0]?.fragment).toEqual({
+    services: { appserver: { appMount: false, webroot: LIVE_WEBROOT } },
+  });
+  expect(diagnostics).toContainEqual(
+    expect.objectContaining({
+      kind: "needs-review",
+      keyPath: ["services", "appserver", "app_mount"],
+      message: expect.stringContaining("is lost"),
+    }),
+  );
+});
+
+test("the nginx in front of an unmounted lemp service keeps the app and its own webroot", async () => {
+  const { outputs } = await convertRecipe(
+    "lemp",
+    "config: {webroot: web}\nservices: {appserver: {app_mount: disabled}}\n",
+  );
+  const app = loadedSettings(outputs[0]?.fragment);
+  expect(app).toHaveProperty("services.appserver.webroot", "/app/web");
+  expect(app).toHaveProperty("services.web.webroot", "web");
+  expect(app).not.toHaveProperty("services.web.appMount");
+});

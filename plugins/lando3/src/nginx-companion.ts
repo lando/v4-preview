@@ -220,7 +220,7 @@ export const withoutFrontendVia = (
   return rest;
 };
 
-/** Lando 3 read only `overrides` from a companion's own entry. */
+/** Lando 3 read only `overrides` and `app_mount` from a companion's own entry. */
 export const companionOverrides = (
   legacy: string,
   service: V4Wire,
@@ -228,14 +228,16 @@ export const companionOverrides = (
   report: Report,
 ): Record<string, unknown> => {
   for (const key of Object.keys(service))
-    if (key !== "overrides")
+    if (key !== "overrides" && key !== "app_mount")
       report(
         "dropped",
         ["services", legacy, key],
-        `Lando 3 read only overrides here, so ${key} never applied to ${legacy}.`,
+        `Lando 3 read only overrides and app_mount here, so ${key} never applied to ${legacy}.`,
         `Set it on services.${target} if you want it to apply in Lando 4.`,
       );
-  return service.overrides === undefined ? {} : { overrides: service.overrides };
+  return Object.fromEntries(
+    ["overrides", "app_mount"].filter((key) => service[key] !== undefined).map((key) => [key, service[key]]),
+  );
 };
 
 const renamedKeys = (value: unknown, rename: (name: string) => string): unknown => {

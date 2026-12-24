@@ -16,6 +16,8 @@ import {
 
 export interface BuildHookOptions {
   readonly meUser?: string;
+  /** Nothing is mounted at `/app`, so only the service's own container keeps what a hook writes there. */
+  readonly inContainer?: boolean;
 }
 
 type HookStep = { readonly run: string; readonly user?: string };
@@ -74,13 +76,16 @@ export const lowerBuildHooks = (
   const isAuthored = (hook: string) =>
     service[hook] !== undefined && ctx.occurrenceAt([hook])?.keyPath[0] !== "recipe";
   let preStartHooks = false;
+  let movedToApp = false;
   for (const [hook, phase, root] of HOOKS) {
     if (hook === "build" && api4Build !== undefined) {
       steps.artifact.push(...lowerCommands(api4Build.image, ["build", "image"], meUser));
     } else {
       const lowered = lowerCommands(service[hook], [hook], root ? "root" : meUser);
       preStartHooks ||= phase !== "app" && lowered.length > 0 && isAuthored(hook);
-      steps[phase].push(...lowered);
+      steps[phase === "prepare" && options.inContainer === true ? "app" : phase].push(...lowered);
+      movedToApp ||=
+        phase === "prepare" && options.inContainer === true && lowered.length > 0 && isAuthored(hook);
     }
   }
   if (api4Build !== undefined) {
@@ -102,7 +107,18 @@ export const lowerBuildHooks = (
   const hasSteps = steps.artifact.length > 0 || steps.prepare.length > 0 || steps.app.length > 0;
   const authored = ["build", ...HOOKS.map(([hook]) => hook)].find(isAuthored);
   const relative = [authored ?? "build"];
-  if (preStartHooks) {
+  if (movedToApp) {
+    diagnostics.push(
+      needsReviewServiceKey({
+        ctx,
+        relative,
+        message:
+          "The app isn't mounted in this service, so its build hooks became build.app steps, which keep what they write in the service's container. They run after the service starts, not before it as in Lando 3, and run again when Lando replaces the container. Any build_as_root hooks became build.artifact steps, which run in the image build.",
+        remediation:
+          "If the service's own command needs what a build hook creates, move that hook to build.artifact.",
+      }),
+    );
+  } else if (preStartHooks) {
     diagnostics.push(
       needsReviewServiceKey({
         ctx,

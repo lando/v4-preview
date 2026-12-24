@@ -12,25 +12,10 @@ import { needsReviewServiceKey, unsupportedServiceKey } from "./service-diagnost
 export const lowerTomcatWebroot = (
   service: Readonly<Record<string, unknown>>,
   ctx: ServiceLoweringContext,
-  appMountDisabled: boolean,
 ): LoweringPatch => {
   const overlay = isInheritedServiceOverlay(service, ctx);
   if (overlay && !Object.hasOwn(service, "webroot")) return emptyPatch;
   serviceCursor(service, ctx).mapTo(["webroot"]);
-  if (appMountDisabled || (service.app_mount === undefined && ctx.inherited?.appMount === false)) {
-    return {
-      patch: {},
-      diagnostics: [
-        needsReviewServiceKey({
-          ctx,
-          relative: ["webroot"],
-          message: "Tomcat app_mount is disabled; no app-relative webroot was generated.",
-          remediation: "Set an absolute webroot to the ROOT webapp directory the image provides.",
-        }),
-      ],
-    };
-  }
-
   const webroot = Object.hasOwn(service, "webroot") ? service.webroot : ".";
   if (isLegacyTagged(webroot))
     return {
