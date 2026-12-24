@@ -139,7 +139,8 @@ test("uses options changed by the conversion to find tooling in init variants", 
   ]);
   expect(local).not.toHaveProperty("events");
   expect(local).not.toHaveProperty("tooling");
-  expect(local).not.toHaveProperty("services");
+  // The event runs a command in the PHP service, which finds the project's own by name.
+  expect(local).toHaveProperty("services", { appserver: { environment: { PATH: expect.any(String) } } });
 });
 
 test("counts tooling in a variant that needs environment input", async () => {
@@ -161,6 +162,7 @@ test("counts tooling in a variant that needs environment input", async () => {
     [{ layerId: "canonical", fragment }],
   );
   expect(result.outputs[0]?.fragment).toEqual({
+    services: { appserver: { environment: { PATH: expect.any(String) } } },
     variants: [
       {
         when: '{{ eq(env.ENABLE_PERSONAL_TOOL, "yes") }}',
@@ -717,7 +719,6 @@ test("a file below the one naming the recipe can change the recipe's services an
       appserver: {
         xdebug: true,
         ini: expect.objectContaining({ memory_limit: "1G" }),
-        environment: { PATH: expect.stringContaining("/app/vendor/bin") },
       },
       database: { creds: { user: "drupal11", password: "drupal11", database: "drupal11" }, ports: ["3306"] },
     },
@@ -1537,7 +1538,7 @@ test.each([
   expect(diagnostics.filter(({ kind }) => kind === "rewritten")).toHaveLength(config === "" ? 0 : 1);
 });
 
-test("a later MEAN file adds no Lando 3 defaults to an app already converted", async () => {
+test("a later MEAN file adds only the PATH its command needs to an app already converted", async () => {
   // As lando init writes it: the app listens on the recipe's own port.
   const lower = [
     {
@@ -1547,7 +1548,12 @@ test("a later MEAN file adds no Lando 3 defaults to an app already converted", a
   ] as const;
   for (const recipe of ["", "recipe: mean\n"]) {
     const { diagnostics, outputs } = await convertOverlay(`${recipe}config: {command: npm run dev}\n`, lower);
-    expect(outputs[0]?.fragment).toHaveProperty("services", { api: { command: "npm run dev" } });
+    expect(outputs[0]?.fragment).toHaveProperty("services", {
+      api: {
+        command: "npm run dev",
+        environment: { PATH: expect.stringContaining("/app/node_modules/.bin") },
+      },
+    });
     expect(diagnostics.filter(({ message }) => message.startsWith("Kept "))).toEqual([]);
   }
 });

@@ -129,6 +129,8 @@ export interface DefaultsContext {
   readonly effective: (name: string) => V4Wire;
   /** What the Lando 4 files below hold for a service they define. */
   readonly established: (name: string) => V4Wire | undefined;
+  /** Whether a task or event of the Lando 3 files runs a command in the service. */
+  readonly runsCommands: (name: string) => boolean;
   /** Whether the Lando 3 files say how to publish the service. */
   readonly setsPortforward: (name: string) => boolean;
   readonly listenerPort: (type: string) => number | undefined;
@@ -226,12 +228,52 @@ const withEnvironment = (patch: V4Wire, defaults: Readonly<Record<string, string
   environment: { ...defaults, ...mapping(patch.environment) },
 });
 
+/** The services tasks and events run in. A task can ask for one of them when it runs, so it can be any. */
+export const commandServices = ({
+  tasks,
+  events,
+  taskService,
+  fallback,
+  all,
+}: {
+  readonly tasks: readonly V4Wire[];
+  readonly events: V4Wire;
+  /** The service of the task an event surrounds, where a step that names none runs. */
+  readonly taskService: (task: string) => unknown;
+  readonly fallback: string;
+  readonly all: readonly string[];
+}): readonly string[] => {
+  const targets = [
+    ...tasks.flatMap(({ cmd, cmds, service }) => [
+      ...(cmd === undefined ? [] : [service]),
+      ...asList(cmds).map((step) => mapping(step).service ?? service),
+    ]),
+    ...Object.entries(events).flatMap(([event, steps]) =>
+      asList(steps).map((step) => mapping(step).service ?? taskService(event.replace(/^(?:pre|post)-/u, ""))),
+    ),
+  ].map((target) => String(target ?? fallback));
+  return targets.some((target) => target !== ":host" && target.startsWith(":")) ? all : targets;
+};
+
 /** Commands the app's own packages install, such as phpunit or gulp, ran by name in Lando 3. */
-const withPath = (type: string, patch: V4Wire): V4Wire =>
-  withEnvironment(patch, {
-    // Lando 4 has no /helpers.
-    PATH: (LANDO3_PATH[type] ?? []).filter((directory) => directory !== "/helpers").join(":"),
-  });
+const withPath = (
+  name: string,
+  type: string,
+  patch: V4Wire,
+  { established, runsCommands }: DefaultsContext,
+): V4Wire => {
+  const { app, artifact, prepare } = mapping(patch.build);
+  const runs =
+    runsCommands(name) ||
+    patch.command !== undefined ||
+    [app, artifact, prepare].some((steps) => asList(steps).length > 0);
+  return !runs || mapping(established(name)?.environment).PATH !== undefined
+    ? patch
+    : withEnvironment(patch, {
+        // Lando 4 has no /helpers.
+        PATH: (LANDO3_PATH[type] ?? []).filter((directory) => directory !== "/helpers").join(":"),
+      });
+};
 
 /** Where Lando 3 and Lando 4 mount an app's own PHP settings. */
 const PHP_INI_DIR = "/usr/local/etc/php/";
@@ -347,17 +389,20 @@ export const withLando3Defaults = (name: string, patch: V4Wire, ctx: DefaultsCon
     return withDatabaseLogin(name, withPublishedPort(name, patch, family, ctx), family, ctx);
   const id = typeId(type);
   const isNew = ctx.established(name) === undefined;
-  if (id === "php")
-    return withPhpSettings(name, isNew ? withHtaccess(name, withPath(id, patch), ctx) : patch, ctx);
+  if (id === "php") {
+    const reached = withPath(name, id, patch, ctx);
+    return withPhpSettings(name, isNew ? withHtaccess(name, reached, ctx) : reached, ctx);
+  }
+  if (id === "node") {
+    if (isNew) reviewNodeCommands(name, patch, ctx);
+    return withPath(name, id, patch, ctx);
+  }
   if (!isNew) return patch;
   switch (id) {
     case "apache":
       return withHtaccess(name, patch, ctx);
     case "phpmyadmin":
       return withAdminLogin(patch, ctx);
-    case "node":
-      reviewNodeCommands(name, patch, ctx);
-      return withPath(id, patch);
     // Apps connect to this core.
     case "solr":
       return { cores: ["lando"], ...patch };

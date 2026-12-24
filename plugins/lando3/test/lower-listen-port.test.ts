@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { type ConfigTranslateResult, LandofileAuthoringFragment } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { document, documentSet } from "./fixtures/fake-decomposers.ts";
-import { LANDO3_NODE } from "./fixtures/lando3-defaults.ts";
 import { literalTextAt } from "./fixtures/literal-text.ts";
 import { makeTestTranslator } from "./fixtures/test-ports.ts";
 
@@ -19,7 +18,6 @@ const DEFAULTS: Readonly<Record<string, object>> = {
   },
   mssql: { creds: { password: "he11oTHERE" } },
   phpmyadmin: { creds: { user: "root", password: "" } },
-  node: LANDO3_NODE,
   elasticsearch: { environment: { ES_JAVA_OPTS: "-Xms1025m -Xmx1025m" } },
 };
 const besidesLogin = ({ diagnostics }: ConfigTranslateResult) =>

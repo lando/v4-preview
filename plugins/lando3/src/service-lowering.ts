@@ -25,13 +25,18 @@ import { dedupeDiagnostics, recipeSetting } from "./diagnostics.ts";
 import type { LegacyPrefixView } from "./effective-views.ts";
 import { withoutUnsetSections } from "./empty-sections.ts";
 import { followUrl, moveToFrontend, movedDefaultRoute, routesToFrontend } from "./frontend-move.ts";
-import { LANDO3_RECIPE_SERVICES, mailpitSenders, withLando3Defaults } from "./lando3-defaults.ts";
+import {
+  LANDO3_RECIPE_SERVICES,
+  commandServices,
+  mailpitSenders,
+  withLando3Defaults,
+} from "./lando3-defaults.ts";
 import { equal } from "./layer-delta-values.ts";
 import { mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
 import { lowerApi4Service } from "./lower-api4.ts";
 import { lowerCatalogAppMountMasks } from "./lower-catalog-app-mount-masks.ts";
 import { lowerCatalogService } from "./lower-catalog-service.ts";
-import { lowerEvents } from "./lower-events.ts";
+import { type EventLoweringInput, defaultEventService, lowerEvents } from "./lower-events.ts";
 import { accountPrimary, legacyPrimaryClaims, lowerPrimary } from "./lower-primary.ts";
 import {
   bindPortlessRouteDefaults,
@@ -311,19 +316,15 @@ export const lowerServiceViews = (
     };
     const primaryClaims = legacyPrimaryClaims(authored);
     unbracketed = [];
-    const loweredEvents = lowerEvents(
-      doc.events,
-      {
-        services: authored,
-        primary: primaryClaims[0] ?? (inherited?.hasRecipe === false ? inherited.primary : undefined),
-        recipeServices: inherited?.hasRecipe === true ? [...inherited.services.keys()] : [],
-        tasks: tooling.tasks,
-        inheritedTools: inherited?.tools ?? new Set(),
-        below: inherited?.establishedEvents ?? {},
-      },
-      reporting,
-      makeReport(provenance, unbracketed),
-    );
+    const eventInput: EventLoweringInput = {
+      services: authored,
+      primary: primaryClaims[0] ?? (inherited?.hasRecipe === false ? inherited.primary : undefined),
+      recipeServices: inherited?.hasRecipe === true ? [...inherited.services.keys()] : [],
+      tasks: tooling.tasks,
+      inheritedTools: inherited?.tools ?? new Set(),
+      below: inherited?.establishedEvents ?? {},
+    };
+    const loweredEvents = lowerEvents(doc.events, eventInput, reporting, makeReport(provenance, unbracketed));
     const events = renameEvents(loweredEvents, renames);
     reportCompanions(doc, events, renames, (kind, path, ...text) => {
       if (!isLando3Default(provenance.occurrenceAt(path))) report(kind, path, ...text);
@@ -605,8 +606,20 @@ export const lowerServiceViews = (
     bindPortlessRouteDefaults(routing, services, report, { serviceFacts, external });
     const recipeAbove = view.recipe ?? lastRecipe;
     const recipeName = mergedToPlain(recipeAbove);
+    const defaultService = defaultEventService(eventInput);
+    const runsIn = commandServices({
+      tasks: Object.keys(mapping(doc.tooling)).flatMap((key) => {
+        const task = tasks[key.split(/\s/u)[0] ?? key];
+        return !task || isLando3Default(provenance.occurrenceAt(["tooling", key])) ? [] : [task];
+      }),
+      events,
+      taskService: (task) => mapping(tasks[task]).service ?? (inherited ?? recipe)?.tasks.get(task)?.service,
+      fallback: renames.get(defaultService) ?? defaultService,
+      all: [...converted.keys()],
+    });
     for (const name of new Set([
       ...services.keys(),
+      ...[...converted.keys()].filter((name) => runsIn.includes(name)),
       ...LANDO3_RECIPE_SERVICES.filter(
         (name) =>
           recipe?.recipeServices.has(name) === true || inherited?.establishedServices.has(name) === true,
@@ -621,6 +634,7 @@ export const lowerServiceViews = (
           inherited?.establishedServices.has(service) === true
             ? (establishedBelow?.services.get(service) ?? {})
             : undefined,
+        runsCommands: (service) => runsIn.includes(service),
         setsPortforward: (service) => mapping(authored[service]).portforward !== undefined,
         listenerPort: (type) => serviceFacts[type]?.listener?.port,
         report: (kind, ...text) => {

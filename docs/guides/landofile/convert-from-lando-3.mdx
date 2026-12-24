@@ -115,7 +115,7 @@ Conversion also writes down these Lando 3 defaults, under anything your file set
 | `ini` on PHP services | Lando 3's `memory_limit` of 1G, and no deprecation notices |
 | `allowOverride` on PHP and Apache services | Apache still reads your `.htaccess` files |
 | `MAIL_HOST` and `MAIL_PORT` on services that send to Mailpit | Apps that read them still find the inbox |
-| `PATH` on PHP and Node.js services | Commands your project installs, such as `phpunit` or `gulp`, still run by name |
+| `PATH` on PHP and Node.js services your tasks, events, `command`, or build steps run in | Commands your project installs, such as `phpunit` or `gulp`, still run there by name |
 | `port` on Node.js, Python, Ruby, Go, and .NET services | Lando 3 used port 80 when your file named none. See [Service ports](#service-ports) |
 | `cores` on Solr and the memory of Elasticsearch | A core named `lando`, and 1025 MB |
 | `lando php`, and `lando yarn` for `mean` | Tasks the Lando 4 recipe leaves out |
@@ -351,6 +351,7 @@ A converted app starts on Lando 4's terms in a few places. Most need nothing fro
 | `lando drush` in a `backdrop` app | Gone. Use `lando bee` |
 | `lando yarn` in a `mean` app on any Node.js version | Works up to Node.js 24. Later images don't include Yarn; add it under `globals` |
 | A web root with no index file listed its files | It returns an error |
+| `lando ssh` found commands from `vendor/bin` and `node_modules/.bin` by name | Type the path, such as `vendor/bin/phpunit`, unless the converted service has a `PATH` |
 | `php.ini` threw away mail from PHP | Lando 4 leaves mail to your app. Add a [mail catcher](../services/mailpit.mdx) to read it |
 
 These can need a change in your project:

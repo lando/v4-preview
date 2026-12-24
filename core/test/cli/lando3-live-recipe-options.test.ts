@@ -213,7 +213,7 @@ const PHP_PATH =
   "/app/vendor/bin:/app/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/var/www/.composer/vendor/bin";
 const NODE_PATH =
   "/app/node_modules/.bin:/var/www/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
-const NODE_WORKER = { type: "node:24", environment: { PATH: NODE_PATH } };
+const NODE_WORKER = { type: "node:24" };
 const VHOST = mount("conf/site.conf", "/etc/nginx/conf.d/default.conf");
 const D11 = 'recipe: drupal11\nconfig: {webroot: web, php: "8.3"}\n';
 // The databases Lando 3 ran, for the recipes with no option for one.
@@ -431,6 +431,8 @@ services: {chrome: {overrides: {environment: {FOO: bar}}}}
 `,
     },
     authored: ({ testing }) => [
+      // Unlike the event it serves, this stays when testing goes.
+      { services: { appserver: { environment: { PATH: PHP_PATH } } } },
       when(testing === true, {
         tooling: { phpunit: { description: "Mine" } },
         events: { "post-phpunit": [{ cmd: "echo done" }] },
@@ -641,7 +643,7 @@ config: {webroot: web, php: "8.3", via: nginx, xdebug: true, config: {php: conf/
 
 /** What Lando 3 ran and Lando 4 would not, for a recipe with MySQL or MariaDB, or for the MEAN one. */
 const lando3Defaults = (name: string, app: Mapping): Mapping => {
-  const { appserver, api, database } = mapping(app.services);
+  const { appserver, database } = mapping(app.services);
   const task = name === "mean" ? "yarn" : "php";
   return {
     services: {
@@ -651,10 +653,8 @@ const lando3Defaults = (name: string, app: Mapping): Mapping => {
             memory_limit: "1G",
             error_reporting: "E_ALL & ~E_DEPRECATED",
           },
-          environment: { PATH: PHP_PATH },
         },
       }),
-      ...when(api !== undefined, { api: { environment: { PATH: NODE_PATH } } }),
       ...when(database !== undefined, {
         database:
           name === "mean"
@@ -667,6 +667,27 @@ const lando3Defaults = (name: string, app: Mapping): Mapping => {
       tooling: { [task]: { cmd: task, service: name === "mean" ? "api" : "appserver", wrapper: true } },
     }),
   };
+};
+
+/** The PATH of each service the app's own tasks, events, hooks and command run in. */
+const commandPaths = (app: Mapping, authored: readonly Mapping[]): Mapping => {
+  const own = JSON.stringify(authored.map(({ tooling, events }) => [tooling, events]));
+  const services = Object.entries(mapping(app.services)).flatMap(([name, value]) => {
+    const { type } = mapping(value);
+    const path = /^php\b/u.test(String(type))
+      ? PHP_PATH
+      : /^node\b/u.test(String(type))
+        ? NODE_PATH
+        : undefined;
+    const runs =
+      own.includes(`"service":"${name}"`) ||
+      authored.some((entry) => {
+        const { build, command } = mapping(mapping(entry.services)[name]);
+        return build !== undefined || command !== undefined;
+      });
+    return path !== undefined && runs ? [[name, { environment: { PATH: path } }]] : [];
+  });
+  return { services: Object.fromEntries(services) };
 };
 
 /** Change every option in the converted files and compare the loaded app with the recipe plus hand-written settings. */
@@ -698,7 +719,10 @@ const expectFollowsOptions = async (
     const { build: _creation, ...existing } = mapping(appserver);
     const services = appserver === undefined ? others : { ...others, appserver: existing };
     const base = { name: "app", ...selected, services, recipe: generated.provenance };
-    const expected = mergeLandofiles([base, lando3Defaults(named, base), ...authored(options)]);
+    const settings = authored(options);
+    const whole = mergeLandofiles([base, ...settings]);
+    const paths = commandPaths(mapping(whole), settings);
+    const expected = mergeLandofiles([base, lando3Defaults(named, base), paths, ...settings]);
     expect({ changed, app: await load(edited(outputs, changed)) }).toEqual({
       changed,
       app: await load({ ".lando.yml": Result.getOrThrow(emitConverted(expected)) }),
@@ -782,6 +806,8 @@ events: {post-phpunit: [echo done]}
 services: {chrome: {overrides: {environment: {FOO: bar}}}}
 `,
     authored: ({ testing }) => [
+      // Unlike the event it serves, this stays when testing goes.
+      { services: { appserver: { environment: { PATH: PHP_PATH } } } },
       when(testing === true, {
         tooling: { phpunit: { description: "Mine" } },
         events: { "post-phpunit": [{ cmd: "echo done" }] },

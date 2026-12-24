@@ -4,7 +4,7 @@ import { LandofileAuthoringFragment } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import { Effect, Result, Schema } from "effect";
 import { document, documentSet, fakeDecomposers } from "./fixtures/fake-decomposers.ts";
-import { LANDO3_NODE, LANDO3_PHP, LANDO3_PHP_APACHE } from "./fixtures/lando3-defaults.ts";
+import { LANDO3_NODE_PATH, LANDO3_PHP, LANDO3_PHP_APACHE } from "./fixtures/lando3-defaults.ts";
 import { makeTestTranslator as makeLando3ConfigTranslator } from "./fixtures/test-ports.ts";
 
 const translate = (text: string) => {
@@ -191,7 +191,7 @@ test("lowers catalog services when a document declares database and node", async
           ports: ["3306"],
           creds: { user: "mysql", password: "mysql", database: "database" },
         },
-        node: { type: "node:22", ...LANDO3_NODE, globals: { pnpm: "latest-10" } },
+        node: { type: "node:22", globals: { pnpm: "latest-10" } },
       },
     },
   ]);
@@ -283,7 +283,7 @@ test("sends root build hooks to the image and user build hooks to the prepare jo
       services: {
         node: {
           type: "node:22",
-          ...LANDO3_NODE,
+          environment: { PATH: LANDO3_NODE_PATH },
           build: { artifact: [{ run: "mkdir /cache", user: "root" }], prepare: [{ run: "npm install" }] },
         },
       },
@@ -348,7 +348,6 @@ test("moves Compose includes and excludes when top-level settings are authored",
       services: {
         node: {
           type: "node:22",
-          ...LANDO3_NODE,
           appMount: { target: "/app", excludes: ["vendor"], includes: [] },
         },
       },
@@ -436,7 +435,7 @@ test("keeps authored services when a generated PHP companion collides", async ()
     {
       services: {
         app: { type: "php:8.3", ...LANDO3_PHP, via: "fpm" },
-        "app-nginx": { type: "node:22", ...LANDO3_NODE },
+        "app-nginx": { type: "node:22" },
       },
     },
   ]);

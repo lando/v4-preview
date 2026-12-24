@@ -219,7 +219,6 @@ test("translates memory and Xdebug targets into a decodable authoring fragment",
         ...LANDO3_PHP_APACHE,
         xdebug: true,
         environment: {
-          ...LANDO3_PHP_APACHE.environment,
           XDEBUG_CONFIG: "client_host=host.lando.internal client_port=9005",
         },
       },

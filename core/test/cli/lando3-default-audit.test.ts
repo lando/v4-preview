@@ -57,6 +57,7 @@ const WEB_NOT_PUBLISHED: Row = [
   false,
   "no note: it changed at each start, and Lando 4 gives the service an address",
 ];
+const PATH_WRITTEN = "written: environment, when the app runs commands in the service";
 const serverRows = (port: number): readonly Row[] => [
   [
     "port",
@@ -99,7 +100,7 @@ const SERVICES: Readonly<Record<string, readonly Row[]>> = {
     ["html_errors", ini("html_errors"), "Off", "PHP's own", "no note: only how an error looks"],
     ["realpath_cache_size", ini("realpath_cache_size"), "800K", "PHP's own", "no note: only speed"],
     ["sendmail_path", ini("sendmail_path"), "/bin/true", "PHP's own", "guide: mail is no longer thrown away"],
-    ["PATH", env("PATH"), "/app/vendor/bin first", "unset", "written: environment"],
+    ["PATH", env("PATH"), "/app/vendor/bin first", "unset", PATH_WRITTEN],
     [
       "Composer variables",
       env("COMPOSER_ALLOW_SUPERUSER", "COMPOSER_MEMORY_LIMIT"),
@@ -112,7 +113,7 @@ const SERVICES: Readonly<Record<string, readonly Row[]>> = {
   "node:24": [
     ...serverRows(3000),
     ["PORT", env("PORT"), "unset", "3000", "written: port, which PORT follows"],
-    ["PATH", env("PATH"), "/app/node_modules/.bin first", "unset", "written: environment"],
+    ["PATH", env("PATH"), "/app/node_modules/.bin first", "unset", PATH_WRITTEN],
     [
       "node_modules",
       ({ mounts }) => mounts.some(({ target }) => target === "/app/node_modules"),

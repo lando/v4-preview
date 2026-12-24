@@ -3,7 +3,7 @@ import { decodeLandofileSourceValue, isPlainRecord, mergeLandofiles } from "@lan
 import { createRedactor } from "@lando/sdk/secrets";
 import { Effect } from "effect";
 import { document, documentSet, fakeDecomposers } from "./fixtures/fake-decomposers.ts";
-import { LANDO3_PHP, LANDO3_PHP_APACHE } from "./fixtures/lando3-defaults.ts";
+import { LANDO3_PHP, LANDO3_PHP_APACHE, LANDO3_PHP_PATH } from "./fixtures/lando3-defaults.ts";
 import { makeTestTranslator } from "./fixtures/test-ports.ts";
 
 const translate = async (files: Readonly<Record<string, string>>) => {
@@ -103,6 +103,7 @@ describe("a service without the app mounted", () => {
         appMount: false,
         webroot: "/app",
         build: { app: [{ run: "make site" }] },
+        environment: { PATH: LANDO3_PHP_PATH },
       },
     });
   });

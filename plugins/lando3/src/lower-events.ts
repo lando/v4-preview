@@ -75,7 +75,8 @@ export interface EventLoweringInput {
   readonly below: V4Wire;
 }
 
-const defaultEventService = ({ services, primary, recipeServices }: EventLoweringInput): string => {
+/** Where Lando 3 ran a command that names no service. */
+export const defaultEventService = ({ services, primary, recipeServices }: EventLoweringInput): string => {
   if (primary !== undefined) return primary;
   const authored = hasPlainObjectPrototype(services)
     ? Object.entries(services).filter((entry): entry is [string, Record<string, unknown>] =>

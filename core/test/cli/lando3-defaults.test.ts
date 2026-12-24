@@ -242,6 +242,60 @@ test("PHP keeps the settings Lando 3 shipped, under the memory limit the app set
   expect(await php(", overrides: {image: 'custom:1'}")).not.toHaveProperty("ini");
 });
 
+const PATHS = { php: "/app/vendor/bin:/app/bin:", node: "/app/node_modules/.bin:" };
+test.each([
+  ["nothing", "", undefined],
+  ["a task", "tooling: {phpunit: {service: web}}", "web"],
+  ["one step of a task", "tooling: {t: {service: db, cmd: [a, {web: b}]}}", "web"],
+  ["a task that asks for the service", "tooling: {t: {service: ':s', options: {s: {default: web}}}}", "web"],
+  ["an event", "events: {post-start: [{web: phpunit}]}", "web"],
+  ["an event around a task", "tooling: {t: {service: web}}\nevents: {pre-t: [phpunit]}", "web"],
+  ["a task on another service", "tooling: {t: {service: db}}\nevents: {post-start: [{db: ls}]}", undefined],
+  ["a task the app turns off", "tooling: {phpunit: false}", undefined],
+])("PATH reaches the project's own commands where the app runs %s", async (_name, rest, target) => {
+  for (const [type, start] of Object.entries(PATHS)) {
+    const { environment } = await service(
+      `services: {web: {type: "${type}:22"}, db: {type: "redis:7"}}\n${rest}`.replace("php:22", "php:8.3"),
+      "web",
+    );
+    expect(mapping(environment).PATH).toEqual(
+      target === undefined ? undefined : expect.stringMatching(`^${start}`),
+    );
+  }
+});
+
+test.each(["build: [make]", "run_as_root: [make]", "overrides: {command: [make]}"])(
+  "PATH reaches a service's own commands: %s",
+  async (own) => {
+    expect(await service(`services: {web: {type: "node:24", ${own}}}`, "web")).toHaveProperty(
+      "environment.PATH",
+    );
+  },
+);
+
+test("a recipe's own tasks need no PATH, and a task a later file adds brings it", async () => {
+  for (const [recipe, name] of [
+    ["lamp", "appserver"],
+    ["drupal11", "appserver"],
+    ["mean", "api"],
+  ] as const) {
+    const first = await convert({ ".lando.yml": `name: app\nrecipe: ${recipe}\n` });
+    expect(mapping(mapping(first.services[name]).environment), recipe).not.toHaveProperty("PATH");
+    const local = { ".lando.local.yml": `tooling: {gulp: {service: ${name}}}\n` };
+    const later = await convert(local, first.outputs);
+    expect(mapping(mapping(later.services[name]).environment), recipe).toHaveProperty("PATH");
+  }
+});
+
+test("a PATH a Lando 4 file sets stays", async () => {
+  const web = { type: "php:8.3", environment: { PATH: "/mine" } };
+  const { services } = await convert(
+    { ".lando.local.yml": "tooling: {phpunit: {service: web}}\n" },
+    established({ name: "app", runtime: 4, services: { web } }),
+  );
+  expect(services.web).toEqual(web);
+});
+
 test("an app's own PHP settings file decides, also over an app that is already Lando 4", async () => {
   const own = "config: {php: my.ini}";
   const first = await php(`, ${own}`);
