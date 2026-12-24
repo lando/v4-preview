@@ -135,20 +135,39 @@ export const arm64PlanningPaths: ReadonlySet<string> = new Set([
   "docs/guides/services/mssql.mdx",
 ]);
 
-const affectsWindowsApp = (path: string): boolean =>
-  /\/src\/.*(?:windows|win32)[^/]*\.ts$/u.test(path) ||
-  /^(?:container-runtime|engine\/src\/subsystems\/(?:detached-worker|host-proxy|proxy)|plugins\/(?:ca-mkcert|file-sync-mutagen|provider-lando|proxy-traefik))\/src\//u.test(
-    path,
-  ) ||
-  path.startsWith("core/container-helper/") ||
-  path.startsWith("plugins/provider-lando/runtime-bundle-") ||
-  /^state-store\/src\/private-file-[^/]+\.ts$/u.test(path) ||
-  /^engine\/src\/operations\/uninstall[^/]*\.ts$/u.test(path) ||
-  /^scripts\/(?:(?:assemble|build)-runtime-bundle|runtime-bundle-[^/.]+)\.ts$/u.test(path) ||
-  path === "core/test/live/native-app-lifecycle-live.integration.test.ts" ||
-  path === "core/test/live/route-cli-live-support.ts" ||
-  path === ".github/workflows/ci.yml" ||
-  path === ".github/actions/setup-ci/action.yml";
+// One path per pattern, without alternation, so the selector test can prove that every one still matches a file.
+export const WINDOWS_APP_PATHS: readonly RegExp[] = [
+  /\/src\/(?:.*\/)?[^/]*windows[^/]*\.ts$/u,
+  /^container-runtime\/src\//u,
+  /^core\/container-helper\//u,
+  /^plugins\/ca-mkcert\/src\//u,
+  /^plugins\/file-sync-mutagen\/src\//u,
+  /^plugins\/provider-lando\/src\//u,
+  /^plugins\/provider-lando\/runtime-bundle-/u,
+  /^plugins\/proxy-traefik\/src\//u,
+  /^engine\/src\/subsystems\/detached-worker\//u,
+  /^engine\/src\/subsystems\/host-proxy\//u,
+  /^engine\/src\/subsystems\/proxy\//u,
+  /^engine\/src\/operations\/[^/]*file-sync[^/]*\.ts$/u,
+  /^engine\/src\/planner\/file-sync[^/]*\.ts$/u,
+  /^engine\/src\/plugins\/file-sync-[^/]+\.ts$/u,
+  /^engine\/src\/lifecycle\/service-certificate[^/]*\.ts$/u,
+  /^engine\/src\/plugins\/certificate-authority-resolver\.ts$/u,
+  /^engine\/src\/operations\/uninstall[^/]*\.ts$/u,
+  /^engine\/src\/operations\/poweroff[^/]*\.ts$/u,
+  /^engine\/src\/runtime\/host-maintenance\.ts$/u,
+  /^sdk\/src\/certificates\//u,
+  /^state-store\/src\/private-file-[^/]+\.ts$/u,
+  /^scripts\/assemble-runtime-bundle\.ts$/u,
+  /^scripts\/build-runtime-bundle\.ts$/u,
+  /^scripts\/runtime-bundle-[^/.]+\.ts$/u,
+  /^core\/test\/live\/native-app-lifecycle-live\.integration\.test\.ts$/u,
+  /^core\/test\/live\/route-cli-live-support\.ts$/u,
+  /^\.github\/workflows\/ci\.yml$/u,
+  /^\.github\/actions\/setup-ci\/action\.yml$/u,
+];
+
+const affectsWindowsApp = (path: string): boolean => WINDOWS_APP_PATHS.some((pattern) => pattern.test(path));
 
 const affectsArm64Planning = (path: string): boolean =>
   arm64PlanningPaths.has(path) || path.startsWith("docs/guides/mssql/fixtures/");

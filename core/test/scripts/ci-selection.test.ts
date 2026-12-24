@@ -7,6 +7,7 @@ import rootManifest from "../../../package.json";
 import { CI_PLATFORMS } from "../../../scripts/ci-platforms.ts";
 import {
   CI_JOB_TIERS,
+  WINDOWS_APP_PATHS,
   arm64PlanningPaths,
   capMergeGroupSelection,
   jobSelected,
@@ -136,7 +137,15 @@ describe("CI selection", () => {
     "plugins/ca-mkcert/src/root.ts",
     "core/container-helper/main.go",
     "engine/src/operations/uninstall.ts",
-    "engine/src/operations/uninstall-mutagen.ts",
+    "engine/src/subsystems/host-proxy/run-directory.ts",
+    "engine/src/subsystems/proxy/registry.ts",
+    "engine/src/subsystems/detached-worker/claim.ts",
+    "engine/src/operations/destroy-file-sync.ts",
+    "engine/src/planner/file-sync.ts",
+    "engine/src/plugins/file-sync-policy.ts",
+    "engine/src/lifecycle/service-certificates.ts",
+    "engine/src/operations/poweroff.ts",
+    "engine/src/update/windows.ts",
     "scripts/assemble-runtime-bundle.ts",
     "scripts/build-runtime-bundle.ts",
     "scripts/runtime-bundle-sources.ts",
@@ -147,6 +156,15 @@ describe("CI selection", () => {
     const queued = capMergeGroupSelection("merge_group", selectPaths([path]));
     expect(resultFailures(pullRequest([path]), windows)).not.toEqual([]);
     expect(resultFailures({ ...queued, mergeQueue: true }, windows)).toEqual([]);
+  });
+
+  test("names only paths that exist in the rule for starting an app on Windows", async () => {
+    const tracked = (await Bun.$`git ls-files`.cwd(TEST_ROOT).text()).split("\n");
+    const stale = WINDOWS_APP_PATHS.filter(
+      // An alternation could hide a branch that matches nothing.
+      (pattern) => pattern.source.includes("|") || !tracked.some((path) => pattern.test(path)),
+    );
+    expect(stale.map(String)).toEqual([]);
   });
 
   test("does not start an app on Windows for an unrelated change", () => {

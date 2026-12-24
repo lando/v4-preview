@@ -1579,7 +1579,7 @@ jobs:
         run: |
           RUNTIME_VERSION="$(bun -e 'import { readRuntimeBundleSources } from "./scripts/runtime-bundle-sources.ts"; process.stdout.write((await readRuntimeBundleSources()).runtimeVersion)')"
           bun run scripts/build-runtime-bundle.ts --local --platform win32-x64 --runtime-version "$RUNTIME_VERSION"
-      # The runner image starts IIS on port 80, which Lando's port check does not see on the IPv6 wildcard address.
+      # The runner image starts IIS on port 80, which Lando's port check does not see. Remove this step with #4182.
       - name: Stop IIS
         run: powershell.exe -NoProfile -Command 'Stop-Service W3SVC -Force'
       # Windows asks before it trusts a new root, and nobody can answer here, so the test trusts the root itself.

@@ -74,6 +74,7 @@ jobs:
         run: dist/lando setup --yes --no-interactive --provider=docker --skip-install-ca --skip-shell-integration
 
       # Traefik reloads routes on file events. Docker Desktop and OrbStack forward them from macOS; Lima does not.
+      # Remove this step with #4183.
       - name: Send route file events into the Lima VM
         if: ${{ inputs.cell == 'lima-macos' && runner.environment == 'github-hosted' }}
         run: |
