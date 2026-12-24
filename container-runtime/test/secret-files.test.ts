@@ -485,7 +485,15 @@ describe("reading secret files back", () => {
           files.map((file) => ({ ...file, content: new TextDecoder().decode(Redacted.value(file.content)) })),
         ),
       );
-    return { requests, read };
+    const readById = (owner = app) =>
+      readSecretFiles(
+        { app: owner, containerId: id },
+        { other: [decodeTarget("/etc/passwd")] },
+        { api, ctx },
+      ).pipe(
+        Effect.map((files) => files.map(({ content, ...file }) => ({ ...file, content: text(content) }))),
+      );
+    return { requests, read, readById };
   };
   const archived = (text: string) => {
     const f = fixture({
@@ -497,6 +505,7 @@ describe("reading secret files back", () => {
       return file.archive;
     });
   };
+  const text = (content: Redacted.Redacted<Uint8Array>) => new TextDecoder().decode(Redacted.value(content));
 
   test("returns what the container holds, once per start", async () => {
     let started = "one";
@@ -550,3 +559,22 @@ describe("reading secret files back", () => {
     expect(JSON.stringify(error)).not.toContain(canary);
   });
 });
+  test("one container read by id gives up what its label names, unless another app owns it", async () => {
+    let started = "one";
+    let archive = await archived("first");
+    const { requests, readById } = engineHolding({
+      startedAt: () => started,
+      file: () => Stream.make(archive),
+    });
+    const first = { service: name, target: TOKEN.target, content: "first" };
+
+    expect(await Effect.runPromise(readById())).toEqual([first]);
+    expect(await Effect.runPromise(readById())).toEqual([first]);
+    expect(requests.filter((path) => path.includes("/archive"))).toHaveLength(1);
+
+    started = "two";
+    archive = await archived("second");
+    expect(await Effect.runPromise(readById())).toEqual([{ ...first, content: "second" }]);
+    expect(await Effect.runPromise(readById(AppId.make("another-app")))).toEqual([]);
+  });
+

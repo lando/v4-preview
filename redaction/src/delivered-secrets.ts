@@ -105,12 +105,16 @@ const secretParts = (value: Extract<SecretFileSource, { readonly kind: "value" }
 /**
  * What to register for a secret file's content. Text composed in the plan gives up only its secret
  * parts; a host file or variable is all secret, tiered so a short or common line masks whole tokens
- * instead of every substring. Content that is not UTF-8 text yields nothing.
+ * instead of every substring. Content with no known source is judged the same way, because nothing
+ * says which part of it is secret. Content that is not UTF-8 text yields nothing.
  */
-export const secretFileRedaction = (source: SecretFileSource, content: Uint8Array): SecretFileRedaction => {
+export const secretFileRedaction = (
+  source: SecretFileSource | undefined,
+  content: Uint8Array,
+): SecretFileRedaction => {
   const text = decodeText(content);
   if (text === undefined) return { substring: [], wholeToken: [] };
-  const parts = source.kind === "value" ? secretParts(source.value, text) : undefined;
+  const parts = source?.kind === "value" ? secretParts(source.value, text) : undefined;
   const values = parts === undefined ? [fileText(text)] : parts.map(referenceText);
   return {
     substring: values.flatMap(({ substring }) => substring),

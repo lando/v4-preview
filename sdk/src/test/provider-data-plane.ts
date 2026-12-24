@@ -752,14 +752,23 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
         }
         return requested;
       }),
-    readSecretFiles: (target, targets) =>
-      Effect.sync(() =>
-        Object.entries(targets).flatMap(([service, paths]) =>
-          (testSecretFiles.get(target.app)?.get(service) ?? []).flatMap((file) =>
-            paths.includes(file.target) ? [{ service, target: file.target, content: file.content }] : [],
-          ),
+    readSecretFiles: Effect.fnUntraced(function* (target, targets) {
+      if (target.containerId !== undefined) {
+        const observed = yield* containers.list({ app: target.app });
+        const service = observed.find(({ containerId }) => containerId === target.containerId)?.service;
+        if (service === undefined) return [];
+        return (testSecretFiles.get(target.app)?.get(service) ?? []).map((file) => ({
+          service,
+          target: file.target,
+          content: file.content,
+        }));
+      }
+      return Object.entries(targets).flatMap(([service, paths]) =>
+        (testSecretFiles.get(target.app)?.get(service) ?? []).flatMap((file) =>
+          paths.includes(file.target) ? [{ service, target: file.target, content: file.content }] : [],
         ),
-      ),
+      );
+    }),
     exec: (target, command) =>
       Effect.scoped(
         provider.execStream(target, command).pipe(

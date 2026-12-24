@@ -948,11 +948,13 @@ export class RuntimeProvider extends Context.Service<
      * Reads secret files back from the app's existing containers, so their text can be redacted from
      * output when the source is not available. `targets` names planned paths per service; a container
      * that Lando did not write a path into contributes nothing for it, and an app that asks for no
-     * path costs no engine request. Never starts a container or reads a secret source. Present
-     * exactly when `capabilities.secretFiles` is declared and not `none`.
+     * path costs no engine request. Never starts a container or reads a secret source. With
+     * `containerId`, read that one container instead and ignore `targets`: return every file its
+     * creation label names, because no plan may describe it. A container of another app contributes
+     * nothing. Present exactly when `capabilities.secretFiles` is declared and not `none`.
      */
     readonly readSecretFiles?: (
-      target: AppSelector,
+      target: AppSelector & Pick<LogTarget, "containerId">,
       targets: Readonly<Record<string, ReadonlyArray<PortablePath>>>,
     ) => Effect.Effect<ReadonlyArray<SecretFileContent>, ProviderError>;
     readonly exec: (target: ExecTarget, command: CommandSpec) => Effect.Effect<ExecResult, ProviderError>;

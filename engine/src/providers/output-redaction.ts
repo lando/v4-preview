@@ -2,7 +2,7 @@ import { exactSecretReference } from "@lando/landofile/secret-reference";
 import { alignBoundText, secretFileRedaction } from "@lando/redaction/delivered-secrets";
 import { RedactionService } from "@lando/redaction/service";
 import { SecretReferenceInvalidError } from "@lando/sdk/errors";
-import type { AppPlanBase, PortablePath, SecretFilePlan } from "@lando/sdk/schema";
+import type { AppPlanBase, PortablePath, SecretFilePlan, SecretFileSource } from "@lando/sdk/schema";
 import { HOST_PROXY_CREDENTIAL_ENV_NAMES } from "@lando/sdk/secrets";
 import {
   type AppEnvironmentValue,
@@ -60,6 +60,16 @@ const composedSecretParts = (
           : [];
       });
 
+const registerSecretFile = Effect.fnUntraced(function* (
+  source: SecretFileSource | undefined,
+  content: Redacted.Redacted<Uint8Array>,
+) {
+  const redaction = yield* RedactionService;
+  const { substring, wholeToken } = secretFileRedaction(source, Redacted.value(content));
+  yield* redaction.registerValues(substring);
+  yield* redaction.registerValues(wholeToken, { match: "whole-token" });
+});
+
 /** Reads planned secret files back from the app's containers; no secret source has to be available. */
 const registerSecretFiles = Effect.fnUntraced(function* (
   app: AppSelector["app"],
@@ -75,16 +85,13 @@ const registerSecretFiles = Effect.fnUntraced(function* (
         planned.set(service.name, targets);
       }
   if (planned.size === 0 || provider.readSecretFiles === undefined) return;
-  const redaction = yield* RedactionService;
   const files = yield* provider.readSecretFiles(
     { app },
     Object.fromEntries([...planned].map(([service, targets]) => [service, [...targets.keys()]])),
   );
   for (const { service, target, content } of files)
     for (const { source } of planned.get(service)?.get(target) ?? []) {
-      const { substring, wholeToken } = secretFileRedaction(source, Redacted.value(content));
-      yield* redaction.registerValues(substring);
-      yield* redaction.registerValues(wholeToken, { match: "whole-token" });
+      yield* registerSecretFile(source, content);
     }
 });
 
@@ -156,4 +163,7 @@ export const registerProviderOutput = Effect.fnUntraced(function* (input: {
     {},
   );
   yield* register(own.map(({ value }) => Redacted.value(value)));
+  const files = yield* provider.readSecretFiles?.({ app: target.app, containerId: target.containerId }, {}) ??
+    Effect.succeed([]);
+  for (const { content } of files) yield* registerSecretFile(undefined, content);
 });

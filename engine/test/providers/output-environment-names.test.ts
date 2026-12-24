@@ -161,3 +161,35 @@ test("masks the secret part of a composed variable and what a container's secret
   expect(requested).toEqual([{ web: [target] }]);
   expect(output).toBe("[redacted] then [redacted]");
 });
+
+test("a container read by id adds its own secret files, which no plan describes", async () => {
+  const redaction = makeRedactionService();
+  const plan = planWith({});
+  const reads: unknown[] = [];
+  const output = await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* registerProviderOutput({
+        target: { app: plan.id, containerId: "leftover" },
+        appliedPlans: [plan],
+        provider: {
+          ...TestRuntimeProvider,
+          readAppEnvironment: () => Effect.succeed([]),
+          readSecretFiles: (target, targets) =>
+            Effect.sync(() => {
+              reads.push([target, targets]);
+              return [
+                {
+                  service: "removed",
+                  target: PortablePath.make("/run/secrets/old"),
+                  content: Redacted.make(new TextEncoder().encode("leftover-file-canary\n")),
+                },
+              ];
+            }),
+        },
+      });
+      return (yield* redaction.forProfile("secrets")).redactString("got leftover-file-canary");
+    }).pipe(Effect.provideService(RedactionService, redaction)),
+  );
+  expect(reads).toEqual([[{ app: plan.id, containerId: "leftover" }, {}]]);
+  expect(output).toBe("got [redacted]");
+});

@@ -1,12 +1,7 @@
 import { secretFileRedaction } from "@lando/redaction/delivered-secrets";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
-import {
-  type PortablePath,
-  SECRET_FILE_MAX_BYTES,
-  type SecretFilePlan,
-  planAppIdentity,
-} from "@lando/sdk/schema";
+import { PortablePath, SECRET_FILE_MAX_BYTES, type SecretFilePlan, planAppIdentity } from "@lando/sdk/schema";
 import type { ProviderError, RuntimeProviderShape, SecretFileContent } from "@lando/sdk/services";
 import { Effect, Redacted, Schema, Stream } from "effect";
 import { LabeledContainers, engineReader, malformedRead } from "./app-environment.ts";
@@ -25,7 +20,7 @@ const Incarnation = Schema.Struct({
   }),
   State: Schema.Struct({ StartedAt: Schema.optionalKey(Schema.String) }),
 });
-const WrittenTargets = Schema.fromJsonString(Schema.Array(Schema.String));
+const WrittenTargets = Schema.fromJsonString(Schema.Array(PortablePath));
 
 /** The file is gone, or the app put something else at its path. */
 const NOT_A_FILE = "not-a-file";
@@ -86,18 +81,19 @@ const readContainerTargets = Effect.fnUntraced(function* (
   ctx: ProviderErrorContext,
   app: string,
   container: string,
-  requested: ReadonlyArray<PortablePath>,
-): Effect.fn.Return<
-  ReadonlyArray<{ readonly target: PortablePath; readonly content: Redacted.Redacted<Uint8Array> }>,
-  ProviderError
-> {
+  /** The planned paths to read, or `undefined` for every path the container's label names. */
+  requested: ReadonlyArray<PortablePath> | undefined,
+): Effect.fn.Return<ReadonlyArray<SecretFileContent>, ProviderError> {
   const malformed = () => malformedRead(ctx, READ);
   const inspected = yield* engineReader(
     api.request,
     ctx,
     READ,
   )(`/containers/${encodeURIComponent(container)}/json`);
-  if (inspected === undefined) return [];
+  if (inspected === undefined) {
+    incarnations.delete(container);
+    return [];
+  }
   const { Config, State } = yield* Schema.decodeUnknownEffect(Incarnation)(inspected).pipe(
     mapFailures(malformed),
   );
@@ -106,6 +102,8 @@ const readContainerTargets = Effect.fnUntraced(function* (
       mapFailures(malformed),
     ),
   );
+  const service = Config.Labels?.[SERVICE_LABEL];
+  if (Config.Labels?.[APP_LABEL] !== app || service === undefined) return [];
   const startedAt = State.StartedAt ?? "";
   const known = incarnations.get(container);
   const cached =
@@ -114,11 +112,11 @@ const readContainerTargets = Effect.fnUntraced(function* (
       : { app, provider: ctx.providerId, startedAt, files: new Map<string, never>() };
   incarnations.set(container, cached);
   const found = yield* Effect.forEach(
-    new Set(requested.filter((target) => written.has(target))),
+    requested === undefined ? written : new Set(requested.filter((target) => written.has(target))),
     Effect.fnUntraced(function* (target) {
       if (!cached.files.has(target)) cached.files.set(target, yield* readFile(api, ctx, container, target));
       const content = cached.files.get(target);
-      return content === undefined ? [] : [{ target, content }];
+      return content === undefined ? [] : [{ service, target, content }];
     }),
     { concurrency: PARALLEL_READS },
   );
@@ -132,6 +130,16 @@ export const readSecretFiles = Effect.fn("RuntimeProvider.readSecretFiles")(func
   options: { readonly api: EngineHttpApi | undefined; readonly ctx: ProviderErrorContext },
 ): Effect.fn.Return<ReadonlyArray<SecretFileContent>, ProviderError> {
   const { api, ctx } = options;
+  if (target.containerId !== undefined) {
+    if (api?.request === undefined) return yield* missingApi(ctx, READ.operation);
+    return yield* readContainerTargets(
+      { ...api, request: api.request },
+      ctx,
+      target.app,
+      target.containerId,
+      undefined,
+    );
+  }
   const evict = (keep: ReadonlySet<string>) => {
     for (const [id, entry] of incarnations)
       if (entry.app === target.app && entry.provider === ctx.providerId && !keep.has(id))
@@ -163,8 +171,7 @@ export const readSecretFiles = Effect.fn("RuntimeProvider.readSecretFiles")(func
       if (service === undefined || !Object.hasOwn(targets, service)) return [];
       const requested = targets[service] ?? [];
       if (requested.length === 0) return [];
-      const files = yield* readContainerTargets({ ...api, request }, ctx, target.app, Id, requested);
-      return files.map((file) => ({ service, ...file }));
+      return yield* readContainerTargets({ ...api, request }, ctx, target.app, Id, requested);
     }),
     { concurrency: PARALLEL_READS },
   );

@@ -1,5 +1,5 @@
 import { Effect, Redacted, Result, Schema } from "effect";
-import { type AppPlan, PortablePath, ProviderId, type SecretFilePlan } from "../schema/index.ts";
+import { AppId, type AppPlan, PortablePath, ProviderId, type SecretFilePlan } from "../schema/index.ts";
 import type { ResolvedSecretFile, RuntimeProviderShape } from "../services/index.ts";
 import {
   TEST_APP_ID,
@@ -97,6 +97,33 @@ export const checkSecretFiles = Effect.fnUntraced(function* (provider: RuntimePr
   yield* requireContract(
     unwritten.length === 0,
     "readSecretFiles returns nothing for a path Lando did not write",
+  );
+  const listed = yield* provider
+    .list({ app: TEST_APP_ID })
+    .pipe(providerContractStep("list finds the container that holds secret files"));
+  const containerId = listed.find(({ service }) => service === TEST_SERVICE_NAME)?.containerId;
+  if (containerId === undefined)
+    return yield* requireContract(false, "list names the container that holds secret files");
+  const byId = yield* read(
+    { app: TEST_APP_ID, containerId },
+    { [TEST_SERVICE_NAME]: [Schema.decodeUnknownSync(PortablePath)("/run/secrets/unplanned")] },
+  ).pipe(providerContractStep("readSecretFiles reads one container by id"));
+  yield* requireContract(
+    byId.length === 1 &&
+      byId.every(
+        ({ service, target, content }) =>
+          service === TEST_SERVICE_NAME &&
+          target === TARGET &&
+          bytesEqual(Redacted.value(content), utf8("contract-secret-two")),
+      ),
+    "readSecretFiles by container id returns the files that container was created with",
+  );
+  const foreign = yield* read({ app: AppId.make("contract-another-app"), containerId }, {}).pipe(
+    providerContractStep("readSecretFiles accepts a container of another app"),
+  );
+  yield* requireContract(
+    foreign.length === 0,
+    "readSecretFiles returns nothing from a container of another app",
   );
   yield* bringDown("remove");
 });
