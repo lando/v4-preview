@@ -776,10 +776,13 @@ services:
   # the site
   worker:
     type: php:8.3 # password=inlinesecret
+    allowOverride: true
     # API_TOKEN=equalsecret
     build:
       prepare:
         - run: "composer install" # vendor
+    environment:
+      PATH: /app/vendor/bin:/app/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/var/www/.composer/vendor/bin
 
 tooling:
   reset:

@@ -106,11 +106,14 @@ services:
   # Same version as production
   worker:
     type: php:8.3
+    allowOverride: true
     # build_as_root:
     #   - apt-get install -y git
     build:
       prepare:
         - run: "composer install" # also runs in CI
+    environment:
+      PATH: /app/vendor/bin:/app/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/var/www/.composer/vendor/bin
 
 tooling:
   refresh:
@@ -121,7 +124,7 @@ tooling:
       vendor/bin/drush cache:rebuild
 ```
 
-Settings that conversion adds, such as `wrapper: true`, go next to yours. A comment follows its setting when the setting moves. If the setting has no exact match in the new file, the comment goes above the nearest setting that contained it.
+Settings that conversion adds go next to yours. Here `allowOverride`, `PATH`, and `wrapper` keep what Lando 3 did for every PHP service and task. A comment follows its setting when the setting moves. If the setting has no exact match in the new file, the comment goes above the nearest setting that contained it.
 
 Two kinds of comments need a look before you delete the backups:
 
@@ -704,9 +707,9 @@ Every `lando` app command (`info`, `start`, `exec`, `app:config:lint`) fails the
       <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "\"kind\":\\s*\"rewritten\"[\\s\\S]*Lando 3's appserver_nginx is the edge service in Lando 4" } }} />
       <Run command="lando app:config:translate --from lando3 --write --format=json" />
       <Verify file=".lando.yml" expect={{ regex: "    database: mysql:8\\.0 # mariadb:11\\.4, mysql:8\\.0, postgres:16 or postgres:18\n" }} />
-      <Verify file=".lando.yml" expect={{ regex: "    webroot: web\n    webserver: nginx # apache or nginx\n" }} />
-      <Verify file=".lando.yml" expect={{ regex: "  database:\n    creds:\n      database: drupal11\n      password: drupal11\n      user: drupal11\n    ports: \\[3307:3306\\]\n    type: \"\\{\\{ recipe\\.database \\}\\}\"\n" }} />
-      <Verify file=".lando.yml" expect={{ regex: "  - when: '\\{\\{ eq\\(recipe\\.webserver, \"nginx\"\\) \\}\\}'\n    config:\n      tooling:\n        reload:\n          cmd: \"nginx -s reload\"\n          service: edge\n          wrapper: true\n" }} />
+      <Verify file=".lando.yml" expect={{ regex: "    webserver: nginx # apache or nginx\n    webroot: web\n" }} />
+      <Verify file=".lando.yml" expect={{ regex: "  database:\n    type: \"\\{\\{ recipe\\.database \\}\\}\"\n    creds:\n      database: drupal11\n      password: drupal11\n      user: drupal11\n    ports: \\[3307:3306\\]\n" }} />
+      <Verify file=".lando.yml" expect={{ regex: "  - when: '\\{\\{ eq\\(recipe\\.webserver, \"nginx\"\\) \\}\\}'\n    config:\n      tooling:\n        reload:\n          service: edge\n          cmd: \"nginx -s reload\"\n          wrapper: true\n" }} />
       <Verify command="lando app:config:lint --format=json --jq '.result.valid'" expect={{ stdout: "true\n" }} />
       <Verify command={`lando app:config --format=json --jq '.result.landofile | [(.services | keys), (.tooling | has("reload"))]'`} expect={{ stdout: "[[\"appserver\",\"database\",\"edge\"],true]\n" }} />
     </Step>
