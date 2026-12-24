@@ -138,7 +138,7 @@ const buildOrder = (
   const planned = new Map<string, PlannedExtension>();
   const plan = (name: string): void => {
     if (!chosen.has(name) || planned.has(name) || !isPhpExtensionName(name)) return;
-    const { configure = [], integrates = {}, requires = [] } = PHP_EXTENSION_RECIPES[name];
+    const { configure, integrates = {}, requires = [] } = PHP_EXTENSION_RECIPES[name];
     const integrations = Object.keys(integrates).filter((other) => chosen.has(other));
     const earlier = [...requires.filter((other) => chosen.has(other)), ...integrations];
     for (const other of earlier) plan(other);
@@ -147,7 +147,10 @@ const buildOrder = (
     planned.set(name, {
       name,
       source,
-      configure: [...configure, ...integrations.flatMap((other) => integrates[other] ?? [])],
+      configure: [
+        ...(configure?.(version) ?? []),
+        ...integrations.flatMap((other) => integrates[other] ?? []),
+      ],
       // PHP loads extensions in ini file name order.
       ...(earlier.some((other) => other > name) ? { iniName: `docker-php-ext-zz-${name}.ini` } : {}),
     });
@@ -184,12 +187,10 @@ export const phpExtensionsBuildStep = (
   const buildCommands = (extension: PlannedExtension): ReadonlyArray<string> => {
     const { name, source, configure, iniName } = extension;
     if (source.kind === "core") return coreBuildCommands(extension);
-    const { sourceDir } = PHP_EXTENSION_RECIPES[name];
     return peclBuildCommands({
       name,
       version: source.release.version,
       configure,
-      ...(sourceDir === undefined ? {} : { sourceDir }),
       ...(iniName === undefined ? {} : { iniName }),
     });
   };
@@ -204,7 +205,7 @@ export const phpExtensionsBuildStep = (
             .filter(({ name }) => PHP_EXTENSION_RECIPES[name].apt !== undefined)
             .map(({ name }) => name)
             .join(", ")}'`,
-          "apt-get -o Acquire::Retries=3 update",
+          "apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update",
           `apt-get -o Acquire::Retries=3 install -y --no-install-recommends ${packages.join(" ")}`,
           "rm -rf /var/lib/apt/lists/*",
         ]),
@@ -225,13 +226,11 @@ export const phpExtensionsBuildStep = (
     buildKeyInputs: {
       extensions: {
         phpVersion: version,
-        installed: extensions
-          .map(({ name, source }) =>
-            source.kind === "core"
-              ? { name, source: source.kind }
-              : { name, source: source.kind, version: source.release.version, sha256: source.release.sha256 },
-          )
-          .sort((left, right) => (left.name < right.name ? -1 : 1)),
+        installed: extensions.map(({ name, source }) =>
+          source.kind === "core"
+            ? { name, source: source.kind }
+            : { name, source: source.kind, version: source.release.version, sha256: source.release.sha256 },
+        ),
       },
     },
     acquisitions: extensions.flatMap(({ name, source }) =>

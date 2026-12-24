@@ -64,7 +64,7 @@ const semver = (version: string): string => version.toLowerCase().replace(/(alph
 export const compareReleases = (left: string, right: string): number =>
   Bun.semver.order(semver(left), semver(right));
 
-/** Trimmed text of every element at `path`, a `/`-joined list of local names from the root. */
+/** Trimmed text of every element at each of `paths`, `/`-joined local names from the root. */
 export const xmlTexts = (
   xml: string,
   paths: ReadonlyArray<string>,

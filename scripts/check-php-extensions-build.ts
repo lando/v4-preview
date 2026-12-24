@@ -5,8 +5,8 @@ import {
   phpImageFor,
 } from "../plugins/service-lando/src/services/default-images.ts";
 import {
-  PHP_EXTENSION_NAMES,
   type PhpExtensionName,
+  installablePhpExtensions,
   isPhpExtensionName,
   phpExtensionSource,
   phpLoadedExtensions,
@@ -61,7 +61,7 @@ const checkFor = (argument: string): PhpBuildCheck => {
   const loaded = phpLoadedExtensions(php);
   const all = list === "all";
   const names = all
-    ? PHP_EXTENSION_NAMES.filter((name) => !loaded.has(name) && phpExtensionSource(name, php) !== undefined)
+    ? installablePhpExtensions(php)
     : list.split(",").map((name) => {
         if (!isPhpExtensionName(name)) throw new TypeError(`Unknown PHP extension: ${name}`);
         return name;

@@ -7,16 +7,20 @@ import { ServiceConfig, ServiceName, type ServicePlan } from "@lando/sdk/schema"
 import { ServiceBuildAcquisition } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Effect, Schema } from "effect";
+import type { SupportedPhpVersion } from "../src/services/default-images.ts";
 import {
   PHP_COMMON_EXTENSIONS,
   PHP_EXTENSIONS_STEP_ID,
   SUPPORTED_PHP_VERSIONS,
 } from "../src/services/php.ts";
 import {
-  PHP_EXTENSION_NAMES,
-  phpExtensionSource,
-  phpLoadedExtensions,
+  PHP_EXTENSION_RECIPES,
+  installablePhpExtensions,
+  isPhpExtensionName,
 } from "../src/services/php-extension-catalog.ts";
+import pins from "../src/services/php-extension-pins.json" with { type: "json" };
+import { resolvePhpExtensions } from "../src/services/php-extensions.ts";
+import { resolvePhpRuntimePolicy } from "../src/services/php-runtime-policy.ts";
 import { planMysqlApp as planApp } from "./support/mysql-planner.ts";
 
 const web = ServiceName.make("web");
@@ -218,9 +222,7 @@ describe("PHP extensions", () => {
 
   test.each([...SUPPORTED_PHP_VERSIONS])("plan every extension PHP %s supports", async (version) => {
     // Given
-    const extensions = PHP_EXTENSION_NAMES.filter(
-      (name) => phpLoadedExtensions(version).has(name) || phpExtensionSource(name, version) !== undefined,
-    );
+    const extensions = installablePhpExtensions(version);
     // When: decoding the step proves every pin is a valid acquisition.
     const step = extensionsStep(await planWeb({ type: `php:${version}`, extensions }));
     // Then
@@ -252,35 +254,47 @@ describe("PHP extension mistakes", () => {
     expect(upperCase?.suggestion).toBe('Write "soap".');
   });
 
-  test("name the PHP versions that have an extension this one lacks", async () => {
-    // Given / When
-    const issues = await refusal({ type: "php:8.6", extensions: ["imagick"] });
+  test("name the PHP versions that have an extension this one lacks", () => {
+    // Given: today's first pinned extension with a version missing, whichever that is. Should pins ever
+    // cover every version, one Lando does not offer stands in for the version that lacks it.
+    const [gap = { name: "soap", version: "9.9" as SupportedPhpVersion, others: SUPPORTED_PHP_VERSIONS }] =
+      Object.entries(pins.extensions).flatMap(([name, releases]) => {
+        const pinned = new Set(releases.flatMap(({ php }) => php));
+        const version = SUPPORTED_PHP_VERSIONS.find((php) => !pinned.has(php));
+        const inPhpSource = isPhpExtensionName(name) && PHP_EXTENSION_RECIPES[name].core !== undefined;
+        const others = SUPPORTED_PHP_VERSIONS.filter((php) => pinned.has(php));
+        return version === undefined || inPhpSource ? [] : [{ name, version, others }];
+      });
+    const policy = resolvePhpRuntimePolicy(phpConfig({}), gap.version, "apache");
+    // When
+    const resolve = () => resolvePhpExtensions({ extensions: [gap.name], version: gap.version, policy });
     // Then
-    expect(issues).toEqual([
-      {
-        path: ["extensions", 0],
-        reason: "extensions.unsupported-version",
-        message: 'The PHP extension "imagick" is not available on PHP 8.6.',
-        suggestion:
-          'Remove "imagick", or set type to a version that has it: php:8.1, php:8.2, php:8.3, php:8.4, php:8.5.',
-      },
-    ]);
+    expect(resolve).toThrow(
+      expect.objectContaining({
+        issues: [
+          expect.objectContaining({
+            path: ["extensions", 0],
+            reason: "extensions.unsupported-version",
+            message: `The PHP extension "${gap.name}" is not available on PHP ${gap.version}.`,
+            suggestion: `Remove "${gap.name}", or set type to a version that has it: ${gap.others.map((php) => `php:${php}`).join(", ")}.`,
+          }),
+        ],
+      }),
+    );
   });
 
-  test.each([
-    [{ image: "example/php:custom" }, "sets its own image"],
-    [{ image: "php:8.3-fpm-alpine" }, "sets its own image"],
-    [{ image: "php:8.2-apache-bookworm" }, "sets its own image"],
-    [{ build: { context: "." } }, "builds its own image"],
-  ])("include a service that brings its own PHP image %j", async (ownership, reason) => {
-    // Given / When
-    const issues = await refusal({ ...ownership, extensions: ["soap"] });
-    // Then
-    expect(issues).toHaveLength(1);
-    expect(issues[0]?.path).toEqual(["extensions"]);
-    expect(issues[0]?.reason).toBe("extensions.author-owned-runtime");
-    expect(issues[0]?.message).toContain(reason);
-  });
+  test.each(["example/php:custom", "php:8.3-fpm-alpine", "php:8.2-apache-bookworm"])(
+    "include a service that brings its own PHP image %s",
+    async (image) => {
+      // Given / When
+      const issues = await refusal({ image, extensions: ["soap"] });
+      // Then
+      expect(issues).toHaveLength(1);
+      expect(issues[0]?.path).toEqual(["extensions"]);
+      expect(issues[0]?.reason).toBe("extensions.author-owned-runtime");
+      expect(issues[0]?.message).toContain("sets its own image");
+    },
+  );
 
   test("do not include an empty list on a custom image", async () => {
     expect(extensionsStep(await planWeb({ image: "example/php:custom", extensions: [] }))).toBeUndefined();

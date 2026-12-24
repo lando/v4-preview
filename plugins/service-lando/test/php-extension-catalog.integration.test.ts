@@ -1,14 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
 import { serviceTypes } from "../src/index.ts";
-import { PHP_COMMON_EXTENSIONS, SUPPORTED_PHP_VERSIONS } from "../src/services/php.ts";
-import {
-  PHP_EXTENSION_NAMES,
-  phpExtensionSource,
-  phpLoadedExtensions,
-} from "../src/services/php-extension-catalog.ts";
+import { SUPPORTED_PHP_VERSIONS } from "../src/services/php.ts";
+import { installablePhpExtensions, phpLoadedExtensions } from "../src/services/php-extension-catalog.ts";
 import { buildServiceImage } from "./support/built-service-image.ts";
 import { loadedPhpModules } from "./support/php-modules.ts";
+import { runBuiltImage } from "./support/run-built-image.ts";
 
 const socket = resolveLiveProviderSocket();
 const DEFAULT_PHP_VERSION = "8.3";
@@ -17,12 +14,17 @@ const builtInFull = SUPPORTED_PHP_VERSIONS.filter(
 );
 const cases = SUPPORTED_PHP_VERSIONS.map((version) => ({
   version,
-  extensions: builtInFull.includes(version)
-    ? PHP_EXTENSION_NAMES.filter(
-        (name) => !phpLoadedExtensions(version).has(name) && phpExtensionSource(name, version) !== undefined,
-      )
-    : [],
+  extensions: builtInFull.includes(version) ? installablePhpExtensions(version) : [],
 }));
+
+/** Lines of `php --ri` for parts an extension silently compiles without when configured wrong. */
+const OPTIONAL_PARTS: Readonly<Record<string, string>> = {
+  event: "OpenSSL support => enabled",
+  ftp: "FTPS support => enabled",
+  imap: "SSL Support => enabled",
+  memcached: "SASL support => yes",
+  mongodb: "libmongoc SSL => enabled",
+};
 
 describe.skipIf(socket === undefined)("PHP extension catalog — live provider", () => {
   test.each(cases)(
@@ -42,8 +44,13 @@ describe.skipIf(socket === undefined)("PHP extension catalog — live provider",
         // When
         const loaded = await loadedPhpModules(socket.socketPath, built.ref);
         // Then: exactly what the image had before plus what was asked for.
-        expect(PHP_COMMON_EXTENSIONS.filter((name) => !loaded.has(name))).toEqual([]);
         expect([...loaded].sort()).toEqual([...phpLoadedExtensions(version), ...extensions].sort());
+        const parts = Object.entries(OPTIONAL_PARTS).filter(([name]) => loaded.has(name));
+        const info = await runBuiltImage(socket.socketPath, built.ref, [], {
+          offline: true,
+          script: `for name in ${parts.map(([name]) => name).join(" ")}; do php --ri $name; done`,
+        });
+        expect(parts.filter(([, line]) => !info.stdout.includes(line))).toEqual([]);
       } finally {
         expect(await built.remove()).toBe("removed");
       }

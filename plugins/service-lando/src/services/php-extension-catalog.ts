@@ -9,10 +9,8 @@ export interface PhpExtensionRecipe {
   readonly core?: ReadonlyArray<SupportedPhpVersion>;
   /** Debian packages with the headers and libraries it links against. Names only: Debian deletes old versions. */
   readonly apt?: ReadonlyArray<string>;
-  /** `./configure` arguments, as shell text. */
-  readonly configure?: ReadonlyArray<string>;
-  /** Directory in the PECL tarball that holds `config.m4`, when it is not the top one. */
-  readonly sourceDir?: string;
+  /** `./configure` arguments, as shell text. The official image's helper refuses one PHP doesn't know. */
+  readonly configure?: (version: SupportedPhpVersion) => ReadonlyArray<string>;
   /** Extensions it cannot load without. Lando installs them too. */
   readonly requires?: ReadonlyArray<string>;
   /** Extensions it can be compiled against, with the `./configure` argument that turns each one on. */
@@ -20,6 +18,7 @@ export interface PhpExtensionRecipe {
 }
 
 const ALL = SUPPORTED_PHP_VERSIONS;
+const BEFORE_8_4: ReadonlyArray<SupportedPhpVersion> = ["8.1", "8.2", "8.3"];
 
 const RECIPES = {
   amqp: { apt: ["librabbitmq-dev"] },
@@ -28,29 +27,34 @@ const RECIPES = {
   calendar: { core: ALL },
   event: { apt: ["libevent-dev", "libssl-dev"], requires: ["sockets"] },
   exif: { core: ALL },
-  ffi: { core: ALL, apt: ["libffi-dev"], configure: ["--with-ffi"] },
-  ftp: { core: ALL, apt: ["libssl-dev"] },
+  ffi: { core: ALL, apt: ["libffi-dev"], configure: () => ["--with-ffi"] },
+  ftp: {
+    core: ALL,
+    apt: ["libssl-dev"],
+    configure: (version) => [BEFORE_8_4.includes(version) ? "--with-openssl-dir" : "--with-ftp-ssl"],
+  },
   gettext: { core: ALL },
   gmp: { core: ALL, apt: ["libgmp-dev"] },
   igbinary: {},
   imagick: { apt: ["libmagickwand-dev"] },
   // PHP 8.4 moved imap out of its source tree.
   imap: {
-    core: ["8.1", "8.2", "8.3"],
+    core: BEFORE_8_4,
     apt: ["libc-client2007e-dev", "libkrb5-dev"],
-    configure: ["--with-kerberos", "--with-imap-ssl"],
+    configure: () => ["--with-kerberos", "--with-imap-ssl"],
   },
   ldap: {
     core: ALL,
     apt: ["libldap2-dev"],
-    configure: ['--with-libdir="lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH)"'],
+    configure: () => ['--with-libdir="lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH)"'],
   },
   mailparse: {},
   memcached: {
-    apt: ["libmemcached-dev", "libssl-dev", "zlib1g-dev"],
+    apt: ["libmemcached-dev", "zlib1g-dev"],
     integrates: { igbinary: "--enable-memcached-igbinary", msgpack: "--enable-memcached-msgpack" },
   },
-  mongodb: { apt: ["libssl-dev"] },
+  // It uses SASL and zstd whenever their headers are there, so another extension's packages must not decide.
+  mongodb: { apt: ["libsasl2-dev", "libssl-dev", "libzstd-dev"] },
   msgpack: {},
   pcov: {},
   pgsql: { core: ALL, apt: ["libpq-dev"] },
@@ -77,11 +81,11 @@ export type PhpExtensionName = keyof typeof RECIPES;
 
 export const PHP_EXTENSION_RECIPES: Readonly<Record<PhpExtensionName, PhpExtensionRecipe>> = RECIPES;
 
-export const PHP_EXTENSION_NAMES: ReadonlyArray<PhpExtensionName> = Object.keys(RECIPES)
-  .filter((name): name is PhpExtensionName => Object.hasOwn(RECIPES, name))
-  .sort();
-
 export const isPhpExtensionName = (name: string): name is PhpExtensionName => Object.hasOwn(RECIPES, name);
+
+export const PHP_EXTENSION_NAMES: ReadonlyArray<PhpExtensionName> = Object.keys(RECIPES)
+  .filter(isPhpExtensionName)
+  .sort();
 
 /**
  * Extensions Lando's PHP image loads before any `extensions:` are added, by lower-case name: what

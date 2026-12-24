@@ -7,6 +7,7 @@ import { PHP_COMPOSER_PHAR } from "../src/services/php-composer-cache.ts";
 import { PHP_COMPOSER, PHP_COMPOSER_RELEASES } from "../src/services/php-prerequisites.ts";
 import { PHP_WP_CLI } from "../src/services/php-wp-cli.ts";
 import { type BuiltServiceImage, buildServiceImage } from "./support/built-service-image.ts";
+import { loadedPhpModules } from "./support/php-modules.ts";
 import { runBuiltImage } from "./support/run-built-image.ts";
 
 const socket = resolveLiveProviderSocket();
@@ -36,23 +37,17 @@ describe.skipIf(socket === undefined)("stock PHP prerequisites — live provider
   }, 120_000);
 
   test("builds the stock image with the pinned Composer, unzip, and common extensions", async () => {
+    if (socket === undefined || built === undefined) throw new Error("stock PHP image was not built");
     // When
     const composer = await runOffline(["composer", "--version"]);
     const unzip = await runOffline(["unzip", "-v"]);
-    const modules = await runOffline(["php", "-m"]);
+    const loaded = await loadedPhpModules(socket.socketPath, built.ref);
 
     // Then
     expect(composer.exitCode, composer.stderr).toBe(0);
     expect(composer.stdout).toContain(`Composer version ${PHP_COMPOSER.version}`);
     expect(unzip.exitCode, unzip.stderr).toBe(0);
     expect(unzip.stdout).toContain("UnZip 6.00");
-    expect(modules.exitCode, modules.stderr).toBe(0);
-    const loaded = new Set(
-      modules.stdout
-        .split("\n")
-        .map((module) => module.trim().toLowerCase())
-        .map((module) => (module === "zend opcache" ? "opcache" : module)),
-    );
     for (const extension of PHP_COMMON_EXTENSIONS) expect(loaded.has(extension)).toBe(true);
   }, 60_000);
 
@@ -73,7 +68,12 @@ describe.skipIf(socket === undefined)("stock PHP prerequisites — live provider
       ];
       const project = (fields: Record<string, unknown>) => JSON.stringify({ repositories, ...fields });
       const kit = { "web/kit": "1.0.0" };
-      const cases = {
+      const buildStep = "env -u LANDO_SERVICE_NAME -u LANDO_SERVICE_FROM ";
+      const futurePhp = {
+        type: "package",
+        package: { name: "web/future", version: "1.0.0", type: "metapackage", require: { php: ">=99" } },
+      };
+      const cases: Readonly<Record<string, readonly [json: string, args: string, prefix?: string]>> = {
         spellings: [
           project({
             require: { "ext-REDIS": "*", "ext-zend-opcache": "*", "ext-ast": "*", "ext-soap": "*" },
@@ -87,6 +87,15 @@ describe.skipIf(socket === undefined)("stock PHP prerequisites — live provider
           "{}",
           `create-project web/kit made --add-repository --repository '${JSON.stringify(repositories[1])}'`,
         ],
+        createProjectOtherPhp: [
+          "{}",
+          `create-project web/future made --add-repository --repository '${JSON.stringify(futurePhp)}'`,
+        ],
+        imageBuild: [
+          project({ require: { "ext-ast": "*", "ext-redis": "*", "ext-soap": "*" } }),
+          "install",
+          buildStep,
+        ],
         succeeds: [project({ require: { "web/plain": "*" } }), "update"],
         polyfilled: [project({ require: kit, provide: { "ext-mongodb": "*" } }), "update"],
         platformConfig: [
@@ -97,17 +106,17 @@ describe.skipIf(socket === undefined)("stock PHP prerequisites — live provider
         otherFailure: [project({ require: { "web/plain": "^9" } }), "update"],
         wrongVersion: [project({ require: { "ext-pdo": "^99" } }), "update"],
         unknownPackage: [project({}), "require web/absent"],
-      } as const;
+      };
       const names = Object.keys(cases);
       // Each case runs the bare phar and then the launcher on the same project.
       const script = [
         `set -e; curl -fsSL '${url}' -o ${PHP_COMPOSER_PHAR}; echo '${sha256}  ${PHP_COMPOSER_PHAR}' | sha256sum -c - >/dev/null`,
         'cd "$(mktemp -d)"',
-        ...Object.values(cases).map(([json, args]) =>
+        ...Object.values(cases).map(([json, args, prefix = ""]) =>
           [
             `for composer in ${PHP_COMPOSER_PHAR} /usr/local/bin/composer; do rm -rf ./*`,
             `echo '${json}' > composer.json`,
-            `code=0; $composer ${args} >/tmp/out 2>/tmp/err || code=$?`,
+            `code=0; ${prefix}$composer ${args} >/tmp/out 2>/tmp/err || code=$?`,
             `php -r 'echo json_encode(["code" => (int) $argv[1], "stdout" => file_get_contents("/tmp/out"), "stderr" => file_get_contents("/tmp/err")]), PHP_EOL;' $code`,
             "done",
           ].join("; "),
@@ -141,23 +150,32 @@ describe.skipIf(socket === undefined)("stock PHP prerequisites — live provider
           expect(launched.stderr.slice(0, bare.stderr.length), name).toBe(bare.stderr);
           return [
             name,
-            [...(launched.stderr.slice(bare.stderr.length).match(/^ {2}lando .+$|https:\S+/gmu) ?? [])],
+            [
+              ...(launched.stderr
+                .slice(bare.stderr.length)
+                .match(/^Lando: if Composer says|^ {2}lando .+$|^Add .+$|https:\S+/gmu) ?? []),
+            ],
           ];
         }),
       );
       const add = (name: string) => `  lando app:config:set 'services.web.extensions[+]' ${name}`;
+      const buildStepGuide = expect.stringMatching(
+        /php-customization\/#install-an-extension-lando-doesnt-list$/u,
+      );
+      // Composer does not say which requirement a create-project missed, so this advice is conditional.
+      const unnamed = ["Lando: if Composer says", add("<extension>"), "  lando start"];
       const mongodb = [add("mongodb"), "  lando start"];
       expect(hints).toEqual({
-        spellings: [
-          expect.stringMatching(/php-customization\/#install-an-extension-lando-doesnt-list$/u),
-          add("redis"),
-          add("soap"),
-          "  lando start",
-        ],
+        spellings: [buildStepGuide, add("redis"), add("soap"), "  lando start"],
         package: mongodb,
         requireAnyVersion: mongodb,
         requireOneVersion: mongodb,
-        createProject: [add("<extension>"), "  lando start"],
+        createProject: unnamed,
+        createProjectOtherPhp: unnamed,
+        imageBuild: [
+          buildStepGuide,
+          "Add redis, soap to this service's extensions: in your Landofile, then run lando start.",
+        ],
         succeeds: [],
         polyfilled: [],
         platformConfig: [],

@@ -75,30 +75,39 @@ export const PHP_COMPOSER_EXTENSION_HINT = String.raw`(static function (): void 
             if ($missing === [] && !$unnamed) {
                 return;
             }
-            $service = getenv('LANDO_SERVICE_FROM') ?: getenv('LANDO_SERVICE_NAME') ?: '<service>';
-            $key = 'services' . (preg_match('/^[\w-]+$/', $service) === 1 ? ".$service" : "[\"$service\"]");
+            // Neither is set while an image builds, where no command would name the right service.
+            $service = getenv('LANDO_SERVICE_FROM') ?: getenv('LANDO_SERVICE_NAME');
+            $key = 'services' . (preg_match('/^[\w-]+$/', (string) $service) === 1 ? ".$service" : "[\"$service\"]");
             $add = static fn (string $name): string => "  lando app:config:set '$key.extensions[+]' $name";
             if ($missing === []) {
-                $lines = [
-                    'Lando: if Composer says above that a PHP extension is missing, add it on your host and run Composer again:',
-                    '',
-                    $add('<extension>'),
-                    '  lando start',
-                ];
+                $lines = $service
+                    ? ['Lando: if Composer says above that a PHP extension is missing, add it on your host and run Composer again:', '', $add('<extension>'), '  lando start']
+                    : ["Lando: if Composer says above that a PHP extension is missing, add it to this service's extensions: in your Landofile, then run lando start."];
             } else {
                 $installable = array_intersect($missing, explode(' ', LANDO_PHP_EXTENSIONS));
+                $xdebug = in_array('xdebug', $missing, true);
                 $other = array_diff($missing, $installable, ['xdebug']);
-                $commands = array_map($add, $installable);
-                if (in_array('xdebug', $missing, true)) {
-                    $commands[] = "  lando app:config:set '$key.xdebug' true --type boolean";
-                }
-                $lines = ['Lando: the ' . $service . ' service does not have ' . (count($missing) === 1 ? 'this PHP extension' : 'these PHP extensions') . ': ' . implode(', ', $missing) . '.'];
+                $lines = ['Lando: ' . ($service ? "the $service" : 'this') . ' service does not have ' . (count($missing) === 1 ? 'this PHP extension' : 'these PHP extensions') . ': ' . implode(', ', $missing) . '.'];
                 if ($other !== []) {
-                    $lines[] = 'Install ' . implode(', ', $other) . ' with a build step: ' . LANDO_PHP_EXTENSION_GUIDE;
+                    $lines[] = 'Install ' . implode(', ', $other) . ($service ? ' with a build step: ' : ' in a build.artifact step, and run this Composer command in one after it: ') . LANDO_PHP_EXTENSION_GUIDE;
                 }
-                if ($commands !== []) {
-                    array_push($lines, 'Run this on your host, then run Composer again:', '', ...$commands);
-                    $lines[] = '  lando start';
+                if ($service) {
+                    $commands = array_map($add, $installable);
+                    if ($xdebug) {
+                        $commands[] = "  lando app:config:set '$key.xdebug' true --type boolean";
+                    }
+                    if ($commands !== []) {
+                        array_push($lines, 'Run this on your host, then run Composer again:', '', ...$commands);
+                        $lines[] = '  lando start';
+                    }
+                } else {
+                    $edits = $installable === [] ? [] : ['add ' . implode(', ', $installable) . " to this service's extensions:"];
+                    if ($xdebug) {
+                        $edits[] = 'set xdebug: true on this service';
+                    }
+                    if ($edits !== []) {
+                        $lines[] = ucfirst(implode(' and ', $edits)) . ' in your Landofile, then run lando start.';
+                    }
                 }
             }
             fwrite(STDERR, PHP_EOL . implode(PHP_EOL, $lines) . PHP_EOL);

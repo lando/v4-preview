@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { quoteShellPath } from "@lando/paths/shell-quote";
 import type { ServiceBuildStepIntent } from "@lando/sdk/services";
 import {
   SUPPORTED_PHP_VERSIONS,
@@ -23,11 +24,9 @@ export interface PhpBuildCheck {
   readonly verify: string;
 }
 
-const quote = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`;
-
 const stepShell = ({ command }: ServiceBuildStepIntent): string => {
   if (typeof command === "string") return command;
-  if (Array.isArray(command)) return command.map(quote).join(" ");
+  if (Array.isArray(command)) return command.map(quoteShellPath).join(" ");
   throw new TypeError("The build check runs shell and argv steps only.");
 };
 
@@ -44,7 +43,7 @@ const runCheck = async (check: PhpBuildCheck): Promise<boolean> => {
       if (acquisition.kind !== "file") throw new TypeError(`Unsupported acquisition ${acquisition.kind}.`);
       await verifyPin(download, check.subject, acquisition);
       await Bun.write(join(directory, "files", String(index)), (await download(acquisition.url)).bytes);
-      copies.push(`cp ${MOUNT}/files/${index} ${quote(acquisition.path)}`);
+      copies.push(`cp ${MOUNT}/files/${index} ${quoteShellPath(acquisition.path)}`);
     }
     await Bun.write(
       join(directory, "run.sh"),
@@ -53,7 +52,7 @@ const runCheck = async (check: PhpBuildCheck): Promise<boolean> => {
         ...copies,
         ...(check.before === undefined ? [] : [`( ${check.before} )`]),
         // The step runs in its own shell, as an image build runs it.
-        `sh -c ${quote(stepShell(check.step))}`,
+        `sh -c ${quoteShellPath(stepShell(check.step))}`,
         `php ${MOUNT}/verify.php`,
         "",
       ].join("\n"),
