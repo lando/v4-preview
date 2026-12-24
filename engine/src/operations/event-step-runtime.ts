@@ -509,6 +509,7 @@ export const makeEventStepRunners = (
             )
           : withHostStepApproval(
               options.plan,
+              options.event,
               leaf,
               approveHostEvent(options),
               runTask(options, leaf, context),
@@ -523,6 +524,7 @@ export const makeEventStepRunners = (
               Effect.flatMap(({ redactor, redactionTokens, payloadValues }) =>
                 withHostStepApproval(
                   options.plan,
+                  options.event,
                   leaf,
                   approveHostEvent(options),
                   options.runCanonical(leaf, redactionTokens),

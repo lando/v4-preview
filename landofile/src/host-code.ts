@@ -1,4 +1,5 @@
 import { isAbsolute, win32 } from "node:path";
+import { expressionTouchesOnlyScopes, parseLandofileValueEither } from "@lando/sdk/expressions";
 import { isPlainRecord } from "@lando/sdk/landofile";
 import {
   EventStep,
@@ -135,6 +136,19 @@ export const eventFilePath = (step: unknown): string | undefined => {
   return typeof path === "string" ? path : undefined;
 };
 
+/**
+ * Whether nothing in the project can change which path an approved step's text produces. The `for` items
+ * are part of that text, and `env` is the user's own environment. `event.*` holds the whole plan, so a
+ * changed project file could name another path there without a new approval.
+ */
+export const eventFileIsSettled = (step: unknown): boolean => {
+  const path = eventFilePath(step);
+  if (path === undefined || !isPlainRecord(step) || isTemplated(JSON.stringify(step.for ?? null)))
+    return false;
+  const template = parseLandofileValueEither(path, { filePath: "" });
+  return Result.isSuccess(template) && expressionTouchesOnlyScopes(template.success, ["item", "key", "env"]);
+};
+
 /** Where a step's file leaves the project. A template can name any file, so it has no one target. */
 export const eventOutsideFile = (step: unknown, outsideFiles: OutsideFiles): OutsideFile | undefined => {
   const path = eventFilePath(step);
@@ -249,15 +263,13 @@ const entries = (value: unknown) => (isPlainRecord(value) ? Object.entries(value
 
 /**
  * The tooling and event declarations of a composed document, decoded one by one. An entry without a
- * `task` or `step` could not be decoded, so nothing about where it runs is known. `known.contributed` holds
- * the tasks the project's service types add, when the caller has resolved them.
+ * `task` or `step` could not be decoded, so nothing about where it runs is known.
  */
 export const projectHostCode = (
   document: Readonly<Record<string, unknown>>,
   scripts: readonly string[],
   outsideFiles: OutsideFiles,
   known: {
-    readonly contributed?: Readonly<Record<string, ToolingTaskShape>> | undefined;
     readonly isPluginCommand?: EventHostTargets["isPluginCommand"] | undefined;
   } = {},
 ) => {
@@ -276,12 +288,9 @@ export const projectHostCode = (
       : [],
   );
   const targets: EventHostTargets = {
-    tasks: {
-      ...known.contributed,
-      ...Object.fromEntries(
-        tooling.flatMap(({ name, task }) => (task === undefined ? [] : [[name, task] as const])),
-      ),
-    },
+    tasks: Object.fromEntries(
+      tooling.flatMap(({ name, task }) => (task === undefined ? [] : [[name, task] as const])),
+    ),
     events: Object.fromEntries(
       [...Map.groupBy(events, ({ event }) => event)].map(([event, declared]) => [
         event,

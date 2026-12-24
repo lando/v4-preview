@@ -41,6 +41,25 @@ const marker = (context: ScenarioContext) =>
   });
 const startResult = (stdout: string) => JSON.parse(stdout.trim().split("\n").at(-1) ?? "").envelope;
 
+/** A dump that stops early. Only reading it can show that, so its error proves which file was read. */
+const cutShortDump = "--\n-- PostgreSQL database dump\n--\n";
+
+const readCutShort = (name: string) => ({
+  error: undefined,
+  step: expect.stringMatching(new RegExp(`dumps[\\\\/]${name}\\.sql ends before its completion marker`, "u")),
+});
+
+/** Runs `lando start` in the project, and returns its error and the warning of a step that failed. */
+const startProject = (context: ScenarioContext, flags = "") =>
+  Effect.map(
+    context.runCli(`lando start${flags} --format=json`, { cwd: join(context.testDir, "project") }),
+    ({ stdout }) => {
+      const { error, warnings } = startResult(stdout);
+      const step = warnings?.find(({ code }: { code: string }) => code === "LANDO_EVENT_STEP_FAILED");
+      return { error, step: step?.message };
+    },
+  );
+
 /** Approve the project by hand, then add the event the way a teammate's commit would. */
 const addEventAfterApproval = Effect.fnUntraced(function* (
   context: ScenarioContext,
@@ -173,18 +192,15 @@ export const cases: readonly GuideCase[] = [
         const pointAt = (name: string) =>
           Effect.promise(async () => {
             const target = join(context.testDir, "outside", name);
-            await Bun.write(target, "select 1;\n");
+            await Bun.write(target, cutShortDump);
             await mkdir(join(link, ".."), { recursive: true });
             await rm(link, { force: true });
             await symlink(target, link);
           });
         const app = (file: string) =>
-          `name: linked-dump\nservices:\n  db:\n    type: postgres\nevents:\n${event("command: db:import")}      args:\n        file: ${file}\n`;
+          `name: linked-dump\nservices:\n  db:\n    type: postgres\nevents:\n${event("command: db:import")}      args:\n        file: ${file}\n      flags:\n        yes: true\n`;
         const step = { kind: "event-command", path: ["events", "post-start", 0] };
-        const start = Effect.map(context.runCli("lando start --format=json", { cwd }), ({ stdout }) => {
-          const { error } = startResult(stdout);
-          return error?._tag === "HostApprovalRequiredError" ? error.items : [];
-        });
+        const start = startProject(context);
         yield* context.runCli("lando app:trust --revoke --format=json", { cwd });
         yield* write(context, "project/.lando.yml", app("dumps/shop.sql"));
         for (const name of ["one.sql", "two.sql"]) {
@@ -200,14 +216,105 @@ export const cases: readonly GuideCase[] = [
               message: expect.stringContaining(name),
             }),
           );
-          expect(yield* start, name).toEqual([expect.objectContaining({ ...step, detail })]);
+          expect((yield* start).error, name).toMatchObject({
+            _tag: "HostApprovalRequiredError",
+            items: [{ ...step, detail }],
+          });
           const trusted = yield* context.runCli("lando app:trust --format=json", { cwd });
           expect(trusted.exitCode, trusted.stdout).toBe(0);
-          expect(yield* start, name).toEqual([]);
+          expect(yield* start, name).toEqual(readCutShort("shop"));
         }
-        yield* write(context, "project/dumps/inside.sql", "select 1;\n");
+        yield* write(context, "project/dumps/inside.sql", cutShortDump);
         yield* write(context, "project/.lando.yml", app("dumps/inside.sql"));
-        expect(yield* start).toEqual([]);
+        expect(yield* start).toEqual(readCutShort("inside"));
+      }),
+  },
+  {
+    id: "templated-dump-refuses-links",
+    reason:
+      "Approving an expression must not let a link in the project pick a host file for an event to read.",
+    tags: ["events", "approval"],
+    layer: "scenario",
+    timeout: 120000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const cwd = join(context.testDir, "project");
+        const dump = join(cwd, "dumps/shop.sql");
+        yield* write(
+          context,
+          "project/.lando.yml",
+          `name: templated-dump\nservices:\n  db:\n    type: postgres\nevents:\n${event("command: db:import")}      for: [shop]\n      args:\n        file: "dumps/{{ item }}.sql"\n      flags:\n        yes: true\n`,
+        );
+        yield* write(context, "project/dumps/shop.sql", cutShortDump);
+        yield* write(context, "secret.txt", cutShortDump);
+        const refused = {
+          error: undefined,
+          step: expect.stringMatching(/did not run: dumps\/shop\.sql leads to .*secret\.txt, outside/u),
+        };
+
+        const trusted = yield* context.runCli("lando app:trust --format=json", { cwd });
+        expect(trusted.exitCode, trusted.stdout).toBe(0);
+        expect(yield* startProject(context)).toEqual(readCutShort("shop"));
+
+        yield* Effect.promise(async () => {
+          await rm(dump);
+          await symlink(join(context.testDir, "secret.txt"), dump);
+        });
+        expect(yield* startProject(context)).toEqual(refused);
+        yield* context.runCli("lando app:trust --format=json", { cwd });
+        expect(yield* startProject(context)).toEqual(refused);
+        expect(yield* startProject(context, " --trust-project")).toEqual(refused);
+      }),
+  },
+  {
+    id: "trust-covers-expressions",
+    reason: "app:trust must approve the commands a run uses, or the run keeps asking for lando app:trust.",
+    tags: ["events", "approval"],
+    layer: "scenario",
+    timeout: 120000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const cwd = join(context.testDir, "project");
+        const app = (name: string) => `name: ${name}
+services:
+  web:
+    type: compose
+    image: alpine
+tooling:
+  hosty:
+    service: ":host"
+    cmd: echo task-{{ app.name }} >> ../marker.txt
+events:
+  post-start:
+    - cmd: echo direct-{{ app.name }} >> ../marker.txt
+      service: ":host"
+    - task: hosty
+    - command: app:hosty
+`;
+        const asks = { error: { _tag: "HostApprovalRequiredError" } };
+        const trust = Effect.gen(function* () {
+          const { exitCode, stdout } = yield* context.runCli("lando app:trust --format=json", { cwd });
+          expect(exitCode, stdout).toBe(0);
+        });
+        const ran = (name: string) => `direct-${name}\ntask-${name}\ntask-${name}\n`;
+
+        yield* write(context, "project/.lando.yml", app("trust-one"));
+        yield* context.runCli("lando app:trust --revoke --format=json", { cwd });
+        expect(yield* startProject(context)).toMatchObject(asks);
+        yield* trust;
+        expect(yield* startProject(context)).toEqual({ error: undefined, step: undefined });
+        expect(yield* marker(context)).toBe(ran("trust-one"));
+        const task = yield* context.runCli("lando hosty", { cwd });
+        expect(task.exitCode, task.stderr).toBe(0);
+        expect(yield* marker(context)).toBe(`${ran("trust-one")}task-trust-one\n`);
+
+        yield* write(context, "marker.txt", "");
+        yield* write(context, "project/.lando.yml", app("trust-two"));
+        expect(yield* startProject(context)).toMatchObject(asks);
+        expect(yield* marker(context)).toBe("");
+        yield* trust;
+        expect(yield* startProject(context)).toEqual({ error: undefined, step: undefined });
+        expect(yield* marker(context)).toBe(ran("trust-two"));
       }),
   },
 ];

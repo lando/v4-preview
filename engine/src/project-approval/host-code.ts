@@ -17,14 +17,14 @@ import { valueOriginAt } from "@lando/sdk/landofile";
 import type { LoadScopedLandofile, ToolingTaskShape, ValidationIssuePath } from "@lando/sdk/schema";
 import { StateStore, type StateStoreShape } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
-import { contributedTooling } from "../planner/contributed-tooling.ts";
+import { type HostCodeDocument, resolveHostCode } from "../planner/planned-host-code.ts";
 import { installedPluginCommands } from "../plugins/contribution-graph.ts";
 import {
   type DecideProjectApproval,
   confirmProjectHostApproval,
   requireProjectApproval,
 } from "./authorize.ts";
-import { describeOutsideFile, findOutsideFiles } from "./outside-files.ts";
+import { type CoveredFile, describeOutsideFile, findOutsideFiles } from "./outside-files.ts";
 import { coveredContentDigest, makeHostApprovalStore } from "./store.ts";
 
 type HostCodeItems = HostApprovalRequiredError["items"];
@@ -59,16 +59,22 @@ export const toolingGrant = (
   return first === undefined ? undefined : { ...toolingContent(name, task), items: [first, ...rest] };
 };
 
+/** The outside file an authored step names literally. A template has none until it runs. */
+export const authoredOutsideFile = (step: unknown, outsideFiles: OutsideFiles): CoveredFile | undefined => {
+  const outside = eventOutsideFile(step, outsideFiles);
+  return outside && { by: "target", outside };
+};
+
 /**
- * The approval of one authored event step. A file outside the project is part of what is approved, so
- * a link that points somewhere else needs a new approval.
+ * The approval of one authored event step. A file outside the project that the step names literally is
+ * part of what is approved, so a link that points somewhere else needs a new approval.
  */
 export const eventGrant = (
   { event, index, step }: { readonly event: string; readonly index: number; readonly step: unknown },
   location: HostCodeLocation,
-  outsideFiles: OutsideFiles,
+  file: CoveredFile | undefined,
 ): HostCodeGrant => {
-  const outside = eventOutsideFile(step, outsideFiles);
+  const outside = file?.by === "target" ? file.outside : undefined;
   const detail = outside && describeOutsideFile(eventFilePath(step) ?? "", outside);
   return {
     scope: `event:${event}:${index}`,
@@ -87,11 +93,11 @@ export const eventGrant = (
  * cannot be decoded, or whose target a template picks, needs one too. Script content and host exposure
  * have their own approvals.
  *
- * Compare digests only between documents at the same stage: loading replaces expressions such as
- * `${secret:NAME}`, so a composed document's digests can differ from the stored, loaded ones.
+ * Compare digests only between documents at the same stage: loading and planning replace expressions, so
+ * the digests a run asks for come only from the document `resolveHostCode` returns.
  */
 export const projectHostCodeGrants = (input: {
-  readonly document: Pick<AuthoredDocument, "value"> & {
+  readonly document: HostCodeDocument & {
     readonly provenance?: AuthoredDocument["provenance"] | undefined;
   };
   /** Reported for a declaration whose own file is unknown. */
@@ -100,18 +106,18 @@ export const projectHostCodeGrants = (input: {
   readonly scripts: readonly string[];
   /** From `findOutsideFiles`, for the document's event steps. */
   readonly outsideFiles: OutsideFiles;
-  /** Tasks the project's service types add. Without them, a host task among them gets no grant. */
-  readonly contributed?: Readonly<Record<string, ToolingTaskShape>>;
   /** Without them, an `app:<name>` that no task or script claims may be a plugin's, so it gets a grant. */
   readonly pluginCommands?: ReadonlySet<string> | undefined;
 }): readonly HostCodeGrant[] => {
-  const { value, provenance } = input.document;
+  const { value, originAt, provenance } = input.document;
   const locate: LocateHostCode = (path) => {
+    const planned = originAt?.(path);
+    if (planned !== undefined && "file" in planned && planned.file !== undefined)
+      return { file: planned.file, path: planned.path };
     const source = provenance && valueOriginAt(provenance.origins, path).source;
     return source === undefined ? { file: input.file, path } : { file: source.file, path: source.path };
   };
   const { tooling, events, targets } = projectHostCode(value, input.scripts, input.outsideFiles, {
-    contributed: input.contributed,
     isPluginCommand: (id) => input.pluginCommands?.has(id) ?? true,
   });
   return [
@@ -123,16 +129,13 @@ export const projectHostCodeGrants = (input: {
           }
         : toolingGrant({ name, task, locate }, false),
     ),
-    ...Object.entries(input.contributed ?? {})
-      .filter(([name]) => !tooling.some((declared) => declared.name === name))
-      .map(([name, task]) => toolingGrant({ name, task, locate }, false)),
     ...events.map(({ event, index, entry, step }) =>
       step !== undefined && (isInactiveEventStep(step) || eventStepHostReach(step, targets) === undefined)
         ? undefined
         : eventGrant(
             { event, index, step: step ?? entry },
             locate(["events", event, index]),
-            input.outsideFiles,
+            authoredOutsideFile(step ?? entry, input.outsideFiles),
           ),
     ),
   ].filter((grant) => grant !== undefined);
@@ -203,19 +206,43 @@ export const requireHostCodeGrants = Effect.fnUntraced(function* (
 
 const isRefusal = Schema.is(HostApprovalRequiredError);
 
-/** Approve everything `projectHostCodeGrants` finds in a loaded project, and return the files it is in. */
+/** Whether an unresolved path is part of what `scope` covers. Every task inherits from `toolingDefaults`. */
+const coversPath = (scope: string, [section, name, index]: ValidationIssuePath): boolean =>
+  section === "events"
+    ? scope === `event:${name}:${index}`
+    : section === "tooling"
+      ? scope === `tooling:${name}`
+      : section === "toolingDefaults" && scope.startsWith("tooling:");
+
+/**
+ * Approve everything a run of the project will ask for, and return the files it is in. Host code whose
+ * content cannot be resolved is refused by name, and nothing is approved.
+ */
 export const admitProjectHostCode = Effect.fnUntraced(function* (landofile: LoadScopedLandofile) {
   const { appRoot } = landofile.context;
   const provenance = provenanceOf(landofile);
   const scripts = yield* bunShellScriptPaths(appRoot);
+  const { document, unresolved } = yield* resolveHostCode(landofile);
   const grants = projectHostCodeGrants({
-    document: { value: landofile.document, provenance },
+    document: { ...document, provenance },
     file: provenance?.landofilePath ?? join(appRoot, ".lando.yml"),
     scripts: scripts.map(({ absolutePath }) => absolutePath),
-    outsideFiles: yield* findOutsideFiles(appRoot, Object.values(landofile.document.events ?? {}).flat()),
-    contributed: yield* contributedTooling(landofile),
+    outsideFiles: yield* findOutsideFiles(appRoot, Object.values(document.value.events ?? {}).flat()),
     pluginCommands: yield* installedPluginCommands,
   });
+  if (unresolved !== undefined) {
+    const [first, ...rest] = grants
+      .filter(({ scope }) => unresolved.paths.some((path) => coversPath(scope, path)))
+      .flatMap(({ items }) => items);
+    if (first !== undefined)
+      return yield* new HostApprovalRequiredError({
+        appRoot,
+        items: [first, ...rest],
+        message: `Lando can't tell what the listed host code runs, so it approved nothing. ${unresolved.reason}`,
+        remediation:
+          "Run `lando app:config:lint`, fix the errors it lists, then run `lando app:trust` again.",
+      });
+  }
   yield* requireHostCodeGrants(yield* StateStore, appRoot, grants, { explicit: true });
   return [...new Set(grants.flatMap(({ items }) => items.map(({ file }) => file)))];
 });

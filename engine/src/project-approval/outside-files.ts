@@ -1,11 +1,17 @@
 import { lstat, readlink, realpath } from "node:fs/promises";
-import { dirname, relative, resolve } from "node:path";
-import { type OutsideFile, type OutsideFiles, eventFilePath } from "@lando/landofile/host-code";
+import { dirname, isAbsolute, join, parse, relative, resolve } from "node:path";
+import {
+  type OutsideFile,
+  type OutsideFiles,
+  eventFileIsSettled,
+  eventFilePath,
+} from "@lando/landofile/host-code";
 import { isPathWithin } from "@lando/paths";
 import { resolveHostPath } from "@lando/paths/host-directory";
-import { isErrnoCode } from "@lando/sdk/errors";
+import { ToolingCompileError, isErrnoCode } from "@lando/sdk/errors";
 import { HostEnvironment } from "@lando/sdk/services";
 import { Effect } from "effect";
+import { markInvocationRefusal } from "../tooling/event-errors.ts";
 import { physicalBind } from "./exposure-facts.ts";
 
 /** As many links as Linux follows in one path. */
@@ -38,6 +44,9 @@ const physicalFile = async (
   }
 };
 
+const resolveEventFile = (root: string, path: string, env: Readonly<Record<string, string | undefined>>) =>
+  resolveHostPath({ requestedCwd: path, baseCwd: root, platform: process.platform, env });
+
 /**
  * Which files that event steps name are outside the project, following every link on the way. A file that
  * is missing without a link is inside; a dangling link or a path Lando cannot follow is not.
@@ -54,9 +63,7 @@ export const findOutsideFiles = Effect.fnUntraced(function* (
   const found = yield* Effect.forEach(paths, (path) =>
     Effect.tryPromise(async () => {
       const root = await physicalBind(appRoot);
-      const file = await physicalFile(
-        resolveHostPath({ requestedCwd: path, baseCwd: root, platform: process.platform, env }),
-      );
+      const file = await physicalFile(resolveEventFile(root, path, env));
       return file.kind === "file" && isPathWithin(root, file.target) ? undefined : file;
     }).pipe(
       Effect.orElseSucceed((): OutsideFile => ({ kind: "unreadable" })),
@@ -64,6 +71,105 @@ export const findOutsideFiles = Effect.fnUntraced(function* (
     ),
   );
   return new Map(found.flat());
+});
+
+/** The directories in `within` that a path goes through, following each link as the system would. */
+const directoriesOnPath = async (path: string, within: readonly string[]): Promise<readonly string[]> => {
+  const identity = async (entry: string) => {
+    const info = await lstat(entry, { bigint: true });
+    return { info, id: `${info.dev}:${info.ino}` };
+  };
+  const wanted = new Map(
+    await Promise.all(within.map(async (entry) => [(await identity(entry)).id, entry] as const)),
+  );
+  const found: string[] = [];
+  const parts = (text: string) => text.slice(parse(text).root.length).split(/[\\/]/u);
+  const pending = parts(path);
+  let at = parse(path).root;
+  let links = 0;
+  while (true) {
+    const part = pending.shift();
+    if (part === undefined) return found;
+    if (part === "" || part === ".") continue;
+    if (part === "..") {
+      at = dirname(at);
+      continue;
+    }
+    const next = join(at, part);
+    const entry = await identity(next).catch((error: unknown) => {
+      if (isErrnoCode(error, "ENOENT")) return undefined;
+      throw error;
+    });
+    if (entry === undefined) return found;
+    if (entry.info.isSymbolicLink()) {
+      links += 1;
+      if (links > MAX_LINKS) throw new Error(`Too many links in ${path}`);
+      const target = await readlink(next);
+      if (isAbsolute(target)) at = parse(target).root;
+      pending.unshift(...parts(target));
+      continue;
+    }
+    at = next;
+    const directory = wanted.get(entry.id);
+    if (directory !== undefined) found.push(directory);
+  }
+};
+
+/**
+ * A file outside the project that one approval covers: `target` when the approval holds the file itself,
+ * `text` when it holds only the expression that named it.
+ */
+export interface CoveredFile {
+  readonly by: "target" | "text";
+  readonly outside: OutsideFile;
+}
+
+/**
+ * The outside file that the approval of `authored` covers for a run whose file is `path`. Both the
+ * approval and what the command may read come from this one answer.
+ *
+ * An approved expression covers the path it produces, not a link that a container can replace. So the
+ * step is refused when its path goes through the project, or another folder the app can write, and ends
+ * up outside it. Whether it goes through one depends only on links that containers cannot reach, so no
+ * swap between this check and the lookup of the target can pass.
+ */
+export const coveredEventFile = Effect.fnUntraced(function* (input: {
+  readonly appRoot: string;
+  /** Host folders outside the project that the app's containers can write. */
+  readonly writable: readonly string[];
+  readonly authored: unknown;
+  readonly path: string;
+  readonly outsideFiles: OutsideFiles;
+}): Effect.fn.Return<CoveredFile | undefined, ToolingCompileError> {
+  const { appRoot, writable, authored, path } = input;
+  const outside = input.outsideFiles.get(path);
+  if (outside === undefined) return undefined;
+  const written = eventFilePath(authored);
+  if (written === path) return { by: "target", outside };
+  const env = (yield* HostEnvironment) ?? {};
+  const settled = eventFileIsSettled(authored);
+  const swappable = yield* Effect.tryPromise(async () => {
+    const root = await physicalBind(appRoot);
+    const folders = await Promise.all(writable.map((folder) => physicalBind(folder)));
+    const existing = await Promise.all(
+      folders.map((folder) =>
+        lstat(folder).then(
+          () => [folder],
+          () => [],
+        ),
+      ),
+    );
+    const crossed = await directoriesOnPath(resolveEventFile(root, path, env), [root, ...existing.flat()]);
+    return crossed.some((folder) => outside.kind === "unreadable" || !isPathWithin(folder, outside.target));
+  }).pipe(Effect.orElseSucceed(() => true));
+  if (settled && !swappable) return { by: "text", outside };
+  return yield* markInvocationRefusal(
+    new ToolingCompileError({
+      message: `${describeOutsideFile(path, outside)}, and approving ${JSON.stringify(written ?? path)} does not cover that file.`,
+      tool: "event step",
+      remediation: `${settled ? "" : "An expression can name a file outside the project only from the step's own `for` items and `env`. "}Write the path without an expression, or name the outside file directly, then review it and run \`lando app:trust\`.`,
+    }),
+  );
 });
 
 /** What someone deciding on an approval needs to know about the file. */

@@ -87,6 +87,7 @@ const approvals = () => {
             return yield* Effect.die("missing event step");
           return yield* withHostStepApproval(
             plan,
+            "post-start",
             {
               authoredIndex: 0,
               source: "project",

@@ -230,6 +230,7 @@ events:
                     };
               return withHostStepApproval(
                 plan,
+                "post-start",
                 leaf,
                 (at, reached) =>
                   authorize({
