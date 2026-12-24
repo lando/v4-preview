@@ -51,6 +51,8 @@ lando app:config:lint
 
 Resolve any lint errors and review the translation diagnostics before running `lando start`. A successful write confirms the files were saved, not that the app behaves the same as before.
 
+Lando checks the converted files together with the Lando 4 files that stay beside them. If a file that loads earlier isn't a valid Lando 4 YAML file of at most 1 MiB, or wouldn't load with the converted files, translation stops, names that file, and writes nothing. Fix it and translate again.
+
 Only the `lando4` target may write. Any other `--to` target is preview-only, and pairing it with `--write` fails with `Target <id> is preview-only.`
 
 ## Read the diagnostics
