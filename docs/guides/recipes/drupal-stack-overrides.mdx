@@ -193,16 +193,16 @@ With `cron: true`, the cron entry in `variants:` sets `DRUSH_OPTIONS_URI` too an
 
 ## Bind-mount PHP and database config
 
-To change individual PHP settings, set them under `ini:` on `appserver`. See [Change PHP settings](../services/php-settings.mdx). To use a whole `php.ini` or database config file, mount it from your project.
+To change individual PHP settings, set them under `ini:` on `appserver`. See [Change PHP settings](../services/php-settings.mdx). To use a whole `php.ini` or database config file, set `configFiles` to a file in your project.
 
-Create the files in your app's `config/` directory, then mount them:
+Create the files in your app's `config/` directory, then point each service at its file:
 
 ```sh
-lando app:config:set 'services.appserver.volumes[+]' ./config/custom-php.ini:/usr/local/etc/php/conf.d/zzz-custom.ini:ro
-lando app:config:set 'services.database.volumes[+]' ./config/custom-mariadb.cnf:/etc/mysql/conf.d/zzz-custom.cnf:ro
+lando app:config:set services.appserver.configFiles.php ./config/custom-php.ini
+lando app:config:set services.database.configFiles.server ./config/custom-mariadb.cnf
 ```
 
-To check the mounts before you start, run `lando app:cache:refresh`, then `lando info --format=json`, and look for each target under `services[].mounts`.
+Lando mounts each file read-only where the service reads it, and `ini:` settings win over your `php.ini`. To check the mounts before you start, run `lando app:cache:refresh`, then `lando info --format=json`, and look for each file under `services[].mounts`.
 
   <Scenario id="bind-mounted-config" render>
     <Hidden reason="The page starts from a generated app with both files in config/">
@@ -212,8 +212,8 @@ To check the mounts before you start, run `lando app:cache:refresh`, then `lando
       </Step>
     </Hidden>
     <Step name="mount">
-      <Run command="lando app:config:set 'services.appserver.volumes[+]' ./config/custom-php.ini:/usr/local/etc/php/conf.d/zzz-custom.ini:ro" />
-      <Run command="lando app:config:set 'services.database.volumes[+]' ./config/custom-mariadb.cnf:/etc/mysql/conf.d/zzz-custom.cnf:ro" />
+      <Run command="lando app:config:set services.appserver.configFiles.php ./config/custom-php.ini" />
+      <Run command="lando app:config:set services.database.configFiles.server ./config/custom-mariadb.cnf" />
     </Step>
     <Step name="lint">
       <Run command="lando app:config:lint --format=json" />
@@ -221,14 +221,14 @@ To check the mounts before you start, run `lando app:cache:refresh`, then `lando
     </Step>
     <Step name="inspect">
       <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{.*\"target\":\\s*\"/usr/local/etc/php/conf\\.d/zzz-custom\\.ini\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{.*\"target\":\\s*\"/etc/mysql/conf\\.d/zzz-custom\\.cnf\"" } }} />
+      <Verify command="lando app:config get services.appserver.configFiles.php" expect={{ stdout: "./config/custom-php.ini\n" }} />
+      <Verify command="lando app:config get services.database.configFiles.server" expect={{ stdout: "./config/custom-mariadb.cnf\n" }} />
     </Step>
     <Step name="plan">
       <Run command="lando app:cache:refresh" />
       <Run command="lando info --format=json" />
-      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"bind\",\\s*\"target\":\\s*\"/usr/local/etc/php/conf\\.d/zzz-custom\\.ini\",\\s*\"source\":\\s*\"[^\"]*(?:/|\\\\\\\\)bind-mounted-config(?:/|\\\\\\\\)config(?:/|\\\\\\\\)custom-php\\.ini\",\\s*\"readOnly\":\\s*true" } }} />
-      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"bind\",\\s*\"target\":\\s*\"/etc/mysql/conf\\.d/zzz-custom\\.cnf\",\\s*\"source\":\\s*\"[^\"]*(?:/|\\\\\\\\)bind-mounted-config(?:/|\\\\\\\\)config(?:/|\\\\\\\\)custom-mariadb\\.cnf\",\\s*\"readOnly\":\\s*true" } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"bind\",\\s*\"target\":\\s*\"/usr/local/etc/php/conf\\.d/zz-config-files\\.ini\",\\s*\"source\":\\s*\"[^\"]*(?:/|\\\\\\\\)bind-mounted-config(?:/|\\\\\\\\)config(?:/|\\\\\\\\)custom-php\\.ini\",\\s*\"readOnly\":\\s*true" } }} />
+      <Verify command="lando info --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"bind\",\\s*\"target\":\\s*\"/etc/mysql/conf\\.d/99-lando\\.cnf\",\\s*\"source\":\\s*\"[^\"]*(?:/|\\\\\\\\)bind-mounted-config(?:/|\\\\\\\\)config(?:/|\\\\\\\\)custom-mariadb\\.cnf\",\\s*\"readOnly\":\\s*true" } }} />
     </Step>
   </Scenario>
   <Scenario id="adopt-docroot" layer="e2e" timeout={600000} render={false} reason="Serve the existing front controller from the adopted docroot">

@@ -1,4 +1,4 @@
-import type { CatalogEntry } from "./catalog.ts";
+import type { CatalogEntry, ConfigFileSlot } from "./catalog.ts";
 import { serviceCursor } from "./claims.ts";
 import {
   type LoweringPatch,
@@ -17,7 +17,7 @@ export const lowerCatalogConfig = (
   const cursor = serviceCursor(service, ctx);
   const diagnostics: LoweringPatch["diagnostics"][number][] = [];
   const patch: Record<string, unknown> = {};
-  const config: { server?: string; dir?: string } = {};
+  const configFiles: { [slot in ConfigFileSlot]?: string } = {};
   const mounts: V4Wire[] = [];
   const companionMounts: V4Wire[] = [];
   const inheritedVia = service.via === undefined ? ctx.inherited?.via : undefined;
@@ -52,7 +52,8 @@ export const lowerCatalogConfig = (
       const mounted = serviceConfigMount(
         catalog,
         key,
-        inheritedFrontend === undefined ? service : { via: "nginx" },
+        inheritedFrontend === undefined ? service : { ...service, via: "nginx" },
+        value,
       );
       const slot = catalog.entry?.configKeys?.[key];
       if (typeof value === "string" && mounted !== undefined) {
@@ -60,14 +61,14 @@ export const lowerCatalogConfig = (
         const mount = { type: "bind", source: value, target: mounted.target, readOnly: true };
         (mounted.companion ? companionMounts : mounts).push(mount);
         rewrite(["config", key], `Mounted ${key} read-only at ${mounted.target}.`);
-      } else if (typeof value === "string" && (slot === "server" || slot === "dir")) {
+      } else if (typeof value === "string" && slot !== undefined && slot !== "drop") {
         cursor.take(["config", key]);
-        config[slot] = value;
+        configFiles[slot] = value;
       } else {
         diagnostics.push(
           cursor.dropTree(
             ["config", key],
-            mounted !== undefined || slot === "server" || slot === "dir"
+            mounted !== undefined || (slot !== undefined && slot !== "drop")
               ? "Config slot requires a host path string."
               : `Config slot ${key} has no Lando 4 mapping for ${catalog.id}.`,
             "Configure the equivalent behavior by hand in the generated service if needed.",
@@ -76,18 +77,17 @@ export const lowerCatalogConfig = (
       }
     }
   if (mounts.length > 0) patch.mounts = mounts;
-  if (Object.keys(config).length > 0) {
-    patch.config = config;
-    const destinations = Object.keys(config).flatMap((slot) => {
-      const targets = ctx.serviceFacts[catalog.id]?.configTargets;
-      const target = slot === "server" ? targets?.server : targets?.dir;
-      return target === undefined ? [] : [target];
-    });
+  if (Object.keys(configFiles).length > 0) {
+    patch.configFiles = configFiles;
+    const targets = ctx.serviceFacts[catalog.id]?.configTargets ?? {};
+    const destinations = Object.entries(targets).flatMap(([slot, target]) =>
+      Object.hasOwn(configFiles, slot) ? [target] : [],
+    );
     rewrite(
       ["config"],
       destinations.length === 0
-        ? `Rewrote config slots to the ${catalog.id} service's file configuration.`
-        : `Rewrote config slots to file configuration mounted at ${destinations.join(", ")}.`,
+        ? `Rewrote config slots to the ${catalog.id} service's configFiles.`
+        : `Rewrote config slots to configFiles, mounted at ${destinations.join(", ")}.`,
     );
   }
   return {

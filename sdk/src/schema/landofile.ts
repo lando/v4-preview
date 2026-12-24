@@ -549,7 +549,7 @@ export { ServiceCredsConfig } from "./database-connection.ts";
 
 /**
  * App-relative file-backed configuration a catalog service may author under
- * `services.<name>.config` (e.g. a MySQL server config file or a Solr conf directory).
+ * `services.<name>.configFiles` (e.g. a MySQL server config file, a Solr conf directory, or a php.ini).
  */
 export const ServiceFileConfig = Schema.Struct({
   server: Schema.optionalKey(Schema.NonEmptyString).annotate({
@@ -557,6 +557,10 @@ export const ServiceFileConfig = Schema.Struct({
   }),
   dir: Schema.optionalKey(Schema.NonEmptyString).annotate({
     description: "App-relative path to a directory mounted read-only as the service's config directory.",
+  }),
+  php: Schema.optionalKey(Schema.NonEmptyString).annotate({
+    description:
+      "App-relative path to a php.ini file a PHP service loads after the image's own settings. Settings under ini: win over it.",
   }),
 }).annotate({
   identifier: "ServiceFileConfig",
@@ -716,7 +720,7 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
     creds: Schema.optionalKey(ServiceCredsConfig).annotate({
       description: "Service login credentials used to provision or connect to the service.",
     }),
-    config: Schema.optionalKey(ServiceFileConfig).annotate({
+    configFiles: Schema.optionalKey(ServiceFileConfig).annotate({
       description: "App-relative file-backed service configuration mounted read-only into the container.",
     }),
     hosts: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])).annotate({

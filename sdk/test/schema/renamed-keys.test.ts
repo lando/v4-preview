@@ -74,6 +74,7 @@ test.each([
   ["services.web.volumes.0.subpath", "services.web.volumes.0.volume.subpath"],
   ["services.web.build.dockerfileInline", "services.web.build.dockerfile_inline"],
   ["services.web.db_client", "services.web.dbClient"],
+  ["services.web.config", "services.web.configFiles"],
   ["services.web.scanner.timeout", "services.web.scanner.timeoutMs"],
   ["services.web.healthcheck.startInterval", "services.web.healthcheck.startIntervalSeconds"],
   ["services.web.readiness.startInterval", "services.web.readiness.startIntervalSeconds"],

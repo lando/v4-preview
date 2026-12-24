@@ -105,6 +105,20 @@ const serviceKeyHomeSuggestion = (path: ValidationIssuePath, parsed: unknown): s
   return home === undefined ? undefined : `Use ${home[0]} instead: "${key}" is not a service-level key.`;
 };
 
+const CONFIGS_SUGGESTION =
+  "configs takes a list of Compose config names. To give the service its own server, dir, or php config file, use configFiles.";
+const CONFIG_FILES_SUGGESTION =
+  "configFiles takes server, dir, or php, each a path in your app. To mount a Compose config by name, use configs.";
+
+/** `configs` and `configFiles` differ by a few letters, so each one's shape error names the other. */
+const configFilesSuggestion = (path: ValidationIssuePath, parsed: unknown): string | undefined => {
+  if (path[0] !== "services") return undefined;
+  if (path[2] === "configFiles" && path.length <= 4) return CONFIG_FILES_SUGGESTION;
+  return path[2] === "configs" && path.length === 3 && isPlainRecord(valueAtPath(parsed, path))
+    ? CONFIGS_SUGGESTION
+    : undefined;
+};
+
 // `services.<name>.build.<app|prepare>.sources` or `services.<name>.build.<app|prepare>.<index>.sources`.
 const isAppStepSources = (path: ValidationIssuePath): boolean =>
   path[0] === "services" &&
@@ -280,6 +294,7 @@ const suggestionForLeaf = (
         machineSettingSuggestion(path, parsed) ??
         (isServiceArtifactKey(path) ? SERVICE_ARTIFACT_SUGGESTION : undefined) ??
         serviceKeyHomeSuggestion(path, parsed) ??
+        configFilesSuggestion(path, parsed) ??
         composeSuggestedFix(issue) ??
         issue.suggestion ??
         `Remove the unknown key${key === undefined ? "" : ` "${String(key)}"`}; it is not part of the canonical Landofile schema.`
@@ -294,6 +309,7 @@ const suggestionForLeaf = (
         (issue.reason === "image.invalid-reference"
           ? 'Use a lowercase repository name with an optional :tag or @digest, such as "nginx:1.27" or "ghcr.io/org/app:latest".'
           : undefined) ??
+        configFilesSuggestion(path, parsed) ??
         serviceTlsSuggestion(path) ??
         (formatted === "sshAgent.socket"
           ? "Set sshAgent.socket to a string containing the host SSH-agent socket path, or omit it for automatic discovery."

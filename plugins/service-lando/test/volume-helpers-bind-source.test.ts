@@ -44,7 +44,7 @@ describe.each([
     const { ctx, calls } = recordFeatureContext({
       serviceType,
       connection,
-      normalizedConfig: { config: server === undefined ? {} : { server } },
+      normalizedConfig: { configFiles: server === undefined ? {} : { server } },
       config: {},
     });
     // When
@@ -68,7 +68,7 @@ describe.each([
     const { ctx, calls } = recordFeatureContext({
       serviceType,
       connection,
-      normalizedConfig: { config: { server } },
+      normalizedConfig: { configFiles: { server } },
       config: {},
     });
     // When

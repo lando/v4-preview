@@ -129,13 +129,13 @@ lando mariadb < changes.sql
 
 ## Add server config
 
-Set `config.server` to an app-relative file when you need to tune the server:
+Set `configFiles.server` to an app-relative file when you need to tune the server:
 
 ```yaml
 services:
   db:
     type: mariadb
-    config:
+    configFiles:
       server: ./config/my.cnf
 ```
 
@@ -154,10 +154,10 @@ services:
       - --max-connections=77
 ```
 
-Lando keeps the planned port and any `config.server` handling, then appends
-your list. Set `port:` or `config.server` rather than passing `--port`, `-P`,
+Lando keeps the planned port and any `configFiles.server` handling, then appends
+your list. Set `port:` or `configFiles.server` rather than passing `--port`, `-P`,
 or `--defaults-*`. `--datadir` is also reserved: keep the default data directory
-or use `command:` for a custom launcher. With `config.server`, Lando still
+or use `command:` for a custom launcher. With `configFiles.server`, Lando still
 reads the database version from `/var/lib/mysql`, the default data directory.
 Custom images and Compose builds reject `extraArgs:`.
 

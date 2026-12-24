@@ -129,13 +129,13 @@ Piped input skips the live session: `psql` runs the file, reaches its end, and e
 
 ## Use your own postgresql.conf
 
-Set `config.server` to an app-relative file when the stock config isn't enough:
+Set `configFiles.server` to an app-relative file when the stock config isn't enough:
 
 ```yaml
 services:
   db:
     type: postgres
-    config:
+    configFiles:
       server: ./config/postgresql.conf
 ```
 
@@ -157,11 +157,11 @@ services:
       - max_connections=200
 ```
 
-Lando keeps the planned port and any `config.server` flag, then appends your
-list. Set `port:` or `config.server` rather than passing `-p`, `-c port=...`,
+Lando keeps the planned port and any `configFiles.server` flag, then appends your
+list. Set `port:` or `configFiles.server` rather than passing `-p`, `-c port=...`,
 or `-c config_file=...`. `-D` and `-c data_directory=...` are also reserved:
 keep the default data directory or use `command:` for a custom launcher.
-With `config.server`, Lando still reads the database version from the default
+With `configFiles.server`, Lando still reads the database version from the default
 data directory, `/var/lib/postgresql/data`. Custom images and Compose builds
 reject `extraArgs:`.
 
@@ -178,7 +178,7 @@ services:
     port: 5433
 ```
 
-Other services then connect to `db:5433`, and a `{{ services.db.port }}` expression in their config follows along. Lando sets `PGPORT` from `port:`. An authored `PGPORT` must match the planned port, or planning fails; `lando app:config:lint` reports the mismatch at `services.db.environment.PGPORT` with the `port:` value to set. With `config.server`, Lando pins `port:` or the default on its command line.
+Other services then connect to `db:5433`, and a `{{ services.db.port }}` expression in their config follows along. Lando sets `PGPORT` from `port:`. An authored `PGPORT` must match the planned port, or planning fails; `lando app:config:lint` reports the mismatch at `services.db.environment.PGPORT` with the `port:` value to set. With `configFiles.server`, Lando pins `port:` or the default on its command line.
 
 The service also exposes `LANDO_DB_PORT=5433`. The `psql` task and `lando db:*` commands pass the planned port explicitly, including for local socket connections. If you replace `command:` or `entrypoint:`, pass `-p "{{ service.port }}"` to `postgres`, including when you load your own config file. The [port expression](../landofile/expressions.mdx#your-services-own-port) supplies the value, not the flag.
 

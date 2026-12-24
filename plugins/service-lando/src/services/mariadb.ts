@@ -42,7 +42,7 @@ import {
 } from "./_feature-helpers.ts";
 import { assertListenerConfig, primaryPortSelector, servicePortEndpoints } from "./_port-helpers.ts";
 import { applyAuthoredProcessFields } from "./_process-helpers.ts";
-import { addServerConfigMount } from "./_volume-helpers.ts";
+import { addConfigFileMount } from "./_volume-helpers.ts";
 
 export const MARIADB_VERSIONS = ["10.11", "11.4", "11.8"] as const;
 const ARTIFACTS = {
@@ -155,7 +155,7 @@ const applyMariadbFeature = (ctx: ServiceFeatureContext): void => {
   applyAuthoredProcessFields(ctx);
 
   const processOwned = service.command !== undefined || service.entrypoint !== undefined;
-  const serverConfig = addServerConfigMount(ctx, MARIADB_CONFIG_TARGET);
+  const serverConfig = addConfigFileMount(ctx, "server", MARIADB_CONFIG_TARGET);
   if (!processOwned) {
     const custom = isNonCatalogArtifact(service, CATALOG_IMAGES);
     const official = stockDatabaseImage(service, image, "mariadb") !== undefined;
@@ -175,7 +175,7 @@ export const mariadbServiceFeature: ServiceFeatureDefinition = {
   id: MARIADB_FEATURE_ID,
   schema: Schema.Unknown,
   priority: 600,
-  validateEffective: claimsCreds(MARIADB_FEATURE_ID),
+  validateEffective: claimsCreds(MARIADB_FEATURE_ID, "configFiles.server"),
   declareEndpoints: (ctx) =>
     Effect.sync(() => servicePortEndpoints(ctx, { port: connectionFor(ctx).port, protocol: "tcp" })),
   apply: serviceFeatureApply(

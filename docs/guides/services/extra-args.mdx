@@ -105,12 +105,12 @@ These catalog types accept a non-empty `extraArgs:` list on a Lando-owned launch
 | `valkey` | port, append-only persistence | same style as Redis |
 | `memcached` | port | `-m`, `-c` |
 | `minio` | API and console bind addresses | server flags after the image entrypoint |
-| `postgres` | planned port, `config.server`, `-D`, `-c data_directory=...` | `-c max_connections=200` |
-| `mysql` | planned port, `config.server`, `--datadir` | `--max-connections=77` |
-| `mariadb` | planned port, `config.server`, `--datadir` | `--max-connections=77` |
-| `mongodb` | planned port, `config.server` | `--wiredTigerCacheSizeGB`, `0.5` |
+| `postgres` | planned port, `configFiles.server`, `-D`, `-c data_directory=...` | `-c max_connections=200` |
+| `mysql` | planned port, `configFiles.server`, `--datadir` | `--max-connections=77` |
+| `mariadb` | planned port, `configFiles.server`, `--datadir` | `--max-connections=77` |
+| `mongodb` | planned port, `configFiles.server` | `--wiredTigerCacheSizeGB`, `0.5` |
 
-The catalog database launchers preserve the image entrypoint, pin the planned port, and keep any `config.server` flag. MariaDB's launcher also [refuses a downgrade](./mariadb.mdx#go-back-to-the-old-version) before the server starts. Custom images and Compose builds of these types reject `extraArgs:`.
+The catalog database launchers preserve the image entrypoint, pin the planned port, and keep any `configFiles.server` flag. MariaDB's launcher also [refuses a downgrade](./mariadb.mdx#go-back-to-the-old-version) before the server starts. Custom images and Compose builds of these types reject `extraArgs:`.
 
 Everything else rejects a non-empty list at `services.<name>.extraArgs` with a located `LandofileValidationError` and type-specific remediation. That includes Solr, Varnish, nginx, Apache, PHP, language runtimes, raw `lando` and `compose`, and image-default env-configured types such as Elasticsearch, RabbitMQ, and Mailpit.
 

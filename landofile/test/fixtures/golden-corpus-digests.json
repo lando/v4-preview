@@ -993,11 +993,11 @@
     },
     {
       "fixture": "docs/guides/extra-args/fixtures/mysql-extra-args",
-      "digest": "6c66d2f51c6f4dfa627bf6bd5ea606820a81fe65443500016371ad4f463024ff"
+      "digest": "9a42c095d9040f8f720fbc7977f9ce530829fc98b9a8f157ff3c5e817913189a"
     },
     {
       "fixture": "docs/guides/extra-args/fixtures/postgres-extra-args",
-      "digest": "d955d358545cb42281a61013086b82abfa2c0a3df16a2dfb2a6cdbe5a3aae6ca"
+      "digest": "c1f6eb0750486157799229239e8611c81421810070843fac77e3d85fbad07f50"
     },
     {
       "fixture": "docs/guides/extra-args/fixtures/redis-extra-args",
@@ -1710,16 +1710,12 @@
       "digest": "86e0668fceebbf5a3a0ee38acbfa76d4be6ce3ae2c751e0b1c512318bb12eb53"
     },
     {
+      "fixture": "docs/guides/php-customization/fixtures/php-config-file",
+      "digest": "a680f1339e114019245a1e7cd24d473f91bd3ca3213af6b9e08a4ec3857371fe"
+    },
+    {
       "fixture": "docs/guides/php-customization/fixtures/php-customization-demo",
       "digest": "12a0a70f4dbfec4354f1cb13f05155452842b6bb63cba49214441a11552a12b8"
-    },
-    {
-      "fixture": "docs/guides/php-customization/fixtures/php-ini-configs",
-      "digest": "83246047c1507edd46a63fd1e87128a5f0e9ab1eab8ae1a6093811f007fea6ef"
-    },
-    {
-      "fixture": "docs/guides/php-customization/fixtures/php-ini-mount",
-      "digest": "c605104272705ebb2ddeb745fd7fa6da56515eebb8e240fe65ea3ec5105bcc7f"
     },
     {
       "fixture": "docs/guides/php-customization/fixtures/replacement-context",
@@ -1746,7 +1742,7 @@
     },
     {
       "fixture": "docs/guides/php-settings/fixtures/php-ini-build",
-      "digest": "9ba0e617d20f16f5c078c6cb1f5942a46c3fcce1990318dcee16f94b928ba841"
+      "digest": "ca974048c655a592cabdf1237f49bad6084853ac04a33676f008654157e9d01a"
     },
     {
       "fixture": "docs/guides/php-settings/fixtures/php-ini",

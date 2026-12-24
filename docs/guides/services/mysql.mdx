@@ -104,19 +104,19 @@ lando mysql < changes.sql
 
 ## Add server config
 
-Set `config.server` to an app-relative file when you need to tune the server:
+Set `configFiles.server` to an app-relative file when you need to tune the server:
 
 ```yaml
 services:
   db:
     type: mysql
-    config:
+    configFiles:
       server: ./config/my.cnf
 ```
 
 Lando mounts that file read-only at `/etc/mysql/my.cnf`. MySQL reads it directly on startup, after the image's `/etc/my.cnf`, without relying on that file's include directives. It has to be a regular file, not a directory.
 
-Without `config.server`, Lando starts the official image with `--socket=/var/run/mysqld/mysqld.sock` so `mysql` inside the container can connect even when the host blocks `/etc/my.cnf`. Your `config.server` file remains the socket source when you set one.
+Without `configFiles.server`, Lando starts the official image with `--socket=/var/run/mysqld/mysqld.sock` so `mysql` inside the container can connect even when the host blocks `/etc/my.cnf`. Your `configFiles.server` file remains the socket source when you set one.
 
 Lando's generated launcher gives the planned port, `port:` or the default, precedence over a port line in your config file. If you replace the launcher, see [Change the port](#change-the-port).
 
@@ -132,10 +132,10 @@ services:
 ```
 
 Lando keeps the planned port, the image socket when you have no
-`config.server`, and any `config.server` handling, then appends
-your list. Set `port:` or `config.server` rather than passing `--port`, `-P`,
+`configFiles.server`, and any `configFiles.server` handling, then appends
+your list. Set `port:` or `configFiles.server` rather than passing `--port`, `-P`,
 or `--defaults-*`. `--datadir` is also reserved: keep the default data directory
-or use `command:` for a custom launcher. With `config.server`, Lando still
+or use `command:` for a custom launcher. With `configFiles.server`, Lando still
 reads the database version from `/var/lib/mysql`, the default data directory.
 Custom images and Compose builds reject `extraArgs:`.
 
@@ -143,7 +143,7 @@ The path has to stay inside the app root. Absolute paths, paths that climb out o
 
 ## Create triggers and stored functions
 
-Without `config.server`, Lando starts the catalog MySQL images with binary logging off. The `lando` app user has no `SUPER` privilege, and MySQL rejects triggers and non-deterministic stored functions from that user while binary logging is on:
+Without `configFiles.server`, Lando starts the catalog MySQL images with binary logging off. The `lando` app user has no `SUPER` privilege, and MySQL rejects triggers and non-deterministic stored functions from that user while binary logging is on:
 
 ```text
 ERROR 1419 (HY000): You do not have the SUPER privilege and binary logging is enabled (you *might* want to use the less safe log_bin_trust_function_creators variable)
@@ -167,14 +167,14 @@ services:
       - --log-bin
 ```
 
-Alternatively, set `config.server` and enable binary logging in that file:
+Alternatively, set `configFiles.server` and enable binary logging in that file:
 
 ```ini
 [mysqld]
 log-bin = mysql-bin
 ```
 
-With `config.server`, your file supplies the server settings and Lando leaves `--skip-log-bin` off the launcher. The MySQL image default is on, so `log-bin` keeps it on and `skip-log-bin` turns it off. Replacing the launcher with `command:` or `entrypoint:` also starts from the image default.
+With `configFiles.server`, your file supplies the server settings and Lando leaves `--skip-log-bin` off the launcher. The MySQL image default is on, so `log-bin` keeps it on and `skip-log-bin` turns it off. Replacing the launcher with `command:` or `entrypoint:` also starts from the image default.
 
 Apply the change with `lando rebuild`, then run the check again. It prints `1`.
 

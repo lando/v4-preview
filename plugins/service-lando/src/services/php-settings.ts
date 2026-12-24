@@ -1,8 +1,9 @@
 import { posix } from "node:path";
-import { type MountPlan, PortablePath, type ServiceConfig } from "@lando/sdk/schema";
-import type { ServiceMountIntent } from "@lando/sdk/services";
+import { type MountPlan, PortablePath, type ServiceConfig, mountTargetCovers } from "@lando/sdk/schema";
+import type { ServiceFeatureContext, ServiceMountIntent } from "@lando/sdk/services";
 import { type SettingsIssue, phpIniDialect, renderSettings } from "@lando/sdk/settings";
 import { ServiceConfigIssue, ServiceConfigIssues, type ServiceConfigWarning } from "./_feature-helpers.ts";
+import { addConfigFileMount } from "./_volume-helpers.ts";
 import { PHP_DEVELOPMENT_DEFAULTS } from "./php-baseline.ts";
 import type { PhpRuntimePolicy } from "./php-runtime-policy.ts";
 import type { PhpXdebug } from "./php-xdebug.ts";
@@ -23,6 +24,13 @@ const XDEBUG_MANAGED_KEYS: ReadonlySet<string> = new Set([
   "xdebug.client_host",
   "xdebug.client_port",
 ]);
+
+/**
+ * The author's `configFiles.php`. It sorts after the image's own ini files and
+ * Lando's baseline, and before the `zz-lando-*.ini` drop-ins and `ini:`, so
+ * Lando's Xdebug and mail settings and `ini:` win over it.
+ */
+export const PHP_CONFIG_FILE_PATH = PortablePath.make("/usr/local/etc/php/conf.d/zz-config-files.ini");
 
 type PhpIni = NonNullable<ServiceConfig["ini"]>;
 
@@ -60,17 +68,21 @@ const renderedIni = (
   }
 };
 
-const unprovenRuntimeIssue = (policy: PhpRuntimePolicy): ServiceConfigIssue | undefined => {
+const unprovenRuntimeIssue = (
+  policy: PhpRuntimePolicy,
+  path: readonly ["ini"] | readonly ["configFiles", "php"],
+): ServiceConfigIssue | undefined => {
   const family = policy.baseFamily;
+  const subject = path[0] === "ini" ? "ini: settings" : "the configFiles.php file";
   switch (family.kind) {
     case "known":
       return undefined;
     case "unknown":
       return new ServiceConfigIssue(
-        ["ini"],
+        path,
         family.reason === "replacement-build"
-          ? "This PHP service builds its own image, so Lando cannot tell which directory its PHP reads ini files from and cannot apply ini: settings."
-          : "This PHP service runs an image Lando cannot prove is an official php:<version>-<variant>-<debian-suite> image, so Lando cannot tell which directory its PHP reads ini files from and cannot apply ini: settings.",
+          ? `This PHP service builds its own image, so Lando cannot tell which directory its PHP reads ini files from and cannot apply ${subject}.`
+          : `This PHP service runs an image Lando cannot prove is an official php:<version>-<variant>-<debian-suite> image, so Lando cannot tell which directory its PHP reads ini files from and cannot apply ${subject}.`,
         {
           reason: "settings.unproven-runtime",
           suggestion:
@@ -109,13 +121,23 @@ export const validatePhpIni = (input: {
 }): void => {
   const ini = authoredIni(input.ini);
   if (ini === undefined) return;
-  const runtime = unprovenRuntimeIssue(input.policy);
+  const runtime = unprovenRuntimeIssue(input.policy, ["ini"]);
   if (runtime !== undefined) throw runtime;
   const rendered = renderedIni(ini);
   throwAll([
     ...(rendered._tag === "Invalid" ? rendered.issues : []),
     ...managedXdebugIssues(ini, input.xdebug),
   ]);
+};
+
+/** Refuse a `configFiles.php` on an image whose PHP ini directory Lando does not know. */
+export const validatePhpConfigFile = (
+  configFiles: ServiceConfig["configFiles"],
+  policy: PhpRuntimePolicy,
+): void => {
+  if (configFiles?.php === undefined) return;
+  const runtime = unprovenRuntimeIssue(policy, ["configFiles", "php"]);
+  if (runtime !== undefined) throw runtime;
 };
 
 type PhpSizeKey = "memory_limit" | "post_max_size" | "upload_max_filesize";
@@ -195,12 +217,37 @@ export const phpIniWarnings = (
   ];
 };
 
-const hidesSettingsFile = (target: string): boolean => {
-  const normalized = posix.normalize(target).replace(/(?<=.)\/+$/u, "");
-  return (
-    normalized === PHP_SETTINGS_INI_PATH ||
-    PHP_SETTINGS_INI_PATH.startsWith(normalized === "/" ? "/" : `${normalized}/`)
+/** Refuse an authored mount that would replace a file Lando mounts, or the directory holding it. */
+const assertMountTargetFree = (
+  file: string,
+  authoredMounts: ReadonlyArray<MountPlan>,
+  slot: { readonly path: ReadonlyArray<string>; readonly holds: string; readonly alternative: string },
+): void =>
+  throwAll(
+    authoredMounts
+      .filter((mount) => mountTargetCovers(mount.target, file))
+      .map(
+        (mount) =>
+          new ServiceConfigIssue(
+            slot.path,
+            `An authored mount at ${mount.target} would replace ${file}, where Lando ${slot.holds}.`,
+            {
+              reason: "settings.reserved-mount",
+              suggestion: `Mount individual files into ${posix.dirname(file)} instead of the directory, or ${slot.alternative}.`,
+            },
+          ),
+      ),
   );
+
+/** Mount the author's `configFiles.php`, when set. */
+export const addPhpConfigFileMount = (ctx: ServiceFeatureContext): void => {
+  if (ctx.normalizedConfig.configFiles?.php === undefined) return;
+  assertMountTargetFree(PHP_CONFIG_FILE_PATH, ctx.authoredMounts, {
+    path: ["configFiles", "php"],
+    holds: "mounts this service's configFiles.php",
+    alternative: "remove configFiles.php and keep your own mount",
+  });
+  addConfigFileMount(ctx, "php", PHP_CONFIG_FILE_PATH);
 };
 
 /**
@@ -213,21 +260,11 @@ export const phpIniMount = (
 ): ServiceMountIntent | undefined => {
   const settings = authoredIni(ini);
   if (settings === undefined) return undefined;
-  throwAll(
-    authoredMounts
-      .filter((mount) => hidesSettingsFile(mount.target))
-      .map(
-        (mount) =>
-          new ServiceConfigIssue(
-            ["ini"],
-            `An authored mount at ${mount.target} would replace ${PHP_SETTINGS_INI_PATH}, where Lando writes this service's ini: settings.`,
-            {
-              reason: "settings.reserved-mount",
-              suggestion: `Mount individual files into ${posix.dirname(PHP_SETTINGS_INI_PATH)} instead of the directory, or move these settings into your own mounted file and remove ini:.`,
-            },
-          ),
-      ),
-  );
+  assertMountTargetFree(PHP_SETTINGS_INI_PATH, authoredMounts, {
+    path: ["ini"],
+    holds: "writes this service's ini: settings",
+    alternative: "move these settings into your own mounted file and remove ini:",
+  });
   const rendered = renderedIni(settings);
   if (rendered._tag === "Invalid") throw new ServiceConfigIssues(rendered.issues);
   return {

@@ -16,7 +16,7 @@ import { PHP_FEATURE_ID } from "./php-feature.ts";
 import { phpLocalLauncher } from "./php-local-launcher.ts";
 import { assertPhpComposerCompatible, resolvePhpComposer } from "./php-prerequisites.ts";
 import { PHP_RUNTIME_POLICY_KEY, resolvePhpRuntimePolicy } from "./php-runtime-policy.ts";
-import { validatePhpIni } from "./php-settings.ts";
+import { validatePhpConfigFile, validatePhpIni } from "./php-settings.ts";
 import { assertPhpViaKeys, phpListenPort, phpLogSources, phpPlannedPort, resolvePhpVia } from "./php-via.ts";
 import { phpXdebugTooling, resolvePhpXdebug } from "./php-xdebug.ts";
 
@@ -103,6 +103,7 @@ const makePhpServiceType = (version: SupportedPhpVersion): ServiceType => ({
       const allowOverride = input.service.allowOverride ?? false;
       const policy = resolvePhpRuntimePolicy(input.service, resolvedVersion, via);
       validatePhpIni({ ini: input.service.ini, policy, xdebug });
+      validatePhpConfigFile(input.service.configFiles, policy);
       const installsComposer = policy.artifactSource === "stock" && composer !== false;
       const owned = via === "apache" && policy.processAuthority === "lando";
       const generatedCertificateEndpoint = apacheGeneratedCertificateEndpoint({

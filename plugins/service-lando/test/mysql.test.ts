@@ -193,11 +193,11 @@ describe("mysql ServiceType", () => {
     });
   });
 
-  test("mounts config.server read-only and leaves its server flags, including binary logging, to the file", async () => {
+  test("mounts configFiles.server read-only and leaves its server flags, including binary logging, to the file", async () => {
     const baseline = await planMysqlService({ type: "mysql" });
     const plan = await planMysqlService({
       type: "mysql",
-      config: { server: "config/my.cnf" },
+      configFiles: { server: "config/my.cnf" },
     });
 
     expect(plan.mounts.filter((mount) => mount.type !== "volume")).toEqual([
@@ -216,7 +216,7 @@ describe("mysql ServiceType", () => {
     expect(plan.entrypoint).toEqual(baseline.entrypoint);
   });
 
-  test("omits the server config mount when config.server is absent", async () => {
+  test("omits the server config mount when configFiles.server is absent", async () => {
     const plan = await planMysqlService({ type: "mysql" });
 
     expect(plan.mounts.filter((mount) => mount.type !== "volume")).toEqual([]);
@@ -224,7 +224,7 @@ describe("mysql ServiceType", () => {
     expect(plan.entrypoint).toBeUndefined();
   });
 
-  test("leaves binary logging flags to config.server and lets later extraArgs override the default", async () => {
+  test("leaves binary logging flags to configFiles.server and lets later extraArgs override the default", async () => {
     const db = ServiceName.make("db");
     const defaultPlan = await planMysqlApp({ [db]: { type: "mysql:8.4" } });
     expect(defaultPlan.services[db]?.command).toEqual([

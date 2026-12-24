@@ -28,7 +28,7 @@ import {
 } from "./_feature-helpers.ts";
 import { assertListenerConfig, primaryPortSelector, servicePortEndpoints } from "./_port-helpers.ts";
 import { applyAuthoredProcessFields } from "./_process-helpers.ts";
-import { addServerConfigMount } from "./_volume-helpers.ts";
+import { addConfigFileMount } from "./_volume-helpers.ts";
 
 export const POSTGRES_VERSIONS = ["15", "16", "17", "18", "19"] as const;
 const ARTIFACTS = {
@@ -92,7 +92,7 @@ const applyPostgresFeature = (ctx: ServiceFeatureContext): void => {
   const catalogImages = Object.values(ARTIFACTS);
   const custom = isNonCatalogArtifact(service, catalogImages);
   const processOwned = service.command !== undefined || service.entrypoint !== undefined;
-  const serverConfig = addServerConfigMount(ctx, POSTGRES_CONFIG_TARGET);
+  const serverConfig = addConfigFileMount(ctx, "server", POSTGRES_CONFIG_TARGET);
   const hasExtraArgs = (service.extraArgs?.length ?? 0) > 0;
   if (!processOwned && (serverConfig || (!custom && hasExtraArgs))) {
     ctx.setCommand(
@@ -109,12 +109,12 @@ const applyPostgresFeature = (ctx: ServiceFeatureContext): void => {
             {
               form: "long",
               name: "config-file",
-              remediation: "Set config.server instead of --config-file in extraArgs.",
+              remediation: "Set configFiles.server instead of --config-file in extraArgs.",
             },
             {
               form: "long",
               name: "config_file",
-              remediation: "Set config.server instead of --config_file in extraArgs.",
+              remediation: "Set configFiles.server instead of --config_file in extraArgs.",
             },
             { form: "short", name: "p", remediation: PORT_EXTRA_ARGS_REMEDIATION, takesValue: true },
             {
@@ -132,7 +132,7 @@ const applyPostgresFeature = (ctx: ServiceFeatureContext): void => {
             {
               form: "postgres-c",
               key: "config_file",
-              remediation: "Set config.server instead of -c config_file= in extraArgs.",
+              remediation: "Set configFiles.server instead of -c config_file= in extraArgs.",
             },
           ]),
     );
@@ -146,7 +146,7 @@ export const postgresServiceFeature: ServiceFeatureDefinition = {
   id: POSTGRES_FEATURE_ID,
   schema: Schema.Unknown,
   priority: 600,
-  validateEffective: claimsCreds(POSTGRES_FEATURE_ID),
+  validateEffective: claimsCreds(POSTGRES_FEATURE_ID, "configFiles.server"),
   declareEndpoints: (ctx) =>
     Effect.sync(() => servicePortEndpoints(ctx, { port: connectionFor(ctx).port, protocol: "tcp" })),
   apply: serviceFeatureApply(

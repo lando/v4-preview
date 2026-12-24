@@ -48,6 +48,11 @@ const RENAMED_LANDOFILE_KEYS = [
   },
   { path: ["services", "*", "build", "dockerfileInline"], canonical: "dockerfile_inline" },
   { path: ["services", "*", "db_client"], canonical: "dbClient" },
+  {
+    path: ["services", "*", "config"],
+    canonical: "configFiles",
+    suggestion: "Rename config to configFiles. To mount a Compose config by name, use configs.",
+  },
   { path: ["services", "*", "scanner", "timeout"], canonical: "timeoutMs" },
   {
     path: ["services", "*", "certs"],

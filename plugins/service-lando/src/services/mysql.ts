@@ -36,7 +36,7 @@ import {
 } from "./_feature-helpers.ts";
 import { assertListenerConfig, primaryPortSelector, servicePortEndpoints } from "./_port-helpers.ts";
 import { applyAuthoredProcessFields } from "./_process-helpers.ts";
-import { addServerConfigMount } from "./_volume-helpers.ts";
+import { addConfigFileMount } from "./_volume-helpers.ts";
 
 export const MYSQL_VERSIONS = ["8.0", "8.4", "9.7"] as const;
 export const MYSQL_ARTIFACTS = {
@@ -58,7 +58,7 @@ export const MYSQL_FEATURE_ID = "service-lando.mysql";
 export const MYSQL_CONFIG_TARGET = PortablePath.make("/etc/mysql/my.cnf");
 // The image client dials this path from /etc/my.cnf. The same AppArmor denial
 // leaves mysqld on its compiled socket, so a catalog launcher Lando owns pins
-// this path unless the author supplied config.server.
+// this path unless the author supplied configFiles.server.
 export const MYSQL_CATALOG_SOCKET = "/var/run/mysqld/mysqld.sock";
 
 const LOCAL_CLIENT_ARGS = DATABASE_FAMILY_LOCAL_CLIENT_ARGS.mysql;
@@ -126,7 +126,7 @@ const applyMysqlFeature = (ctx: ServiceFeatureContext): void => {
   const catalogImages = Object.values(MYSQL_ARTIFACTS);
   const custom = isNonCatalogArtifact(service, catalogImages);
   const processOwned = service.command !== undefined || service.entrypoint !== undefined;
-  const serverConfig = addServerConfigMount(ctx, MYSQL_CONFIG_TARGET);
+  const serverConfig = addConfigFileMount(ctx, "server", MYSQL_CONFIG_TARGET);
   const hasExtraArgs = (service.extraArgs?.length ?? 0) > 0;
   // Official images get a launcher even with no server file and no extraArgs:
   // the socket flag is what makes the image client path exist when /etc/my.cnf
@@ -155,7 +155,7 @@ export const mysqlServiceFeature: ServiceFeatureDefinition = {
   id: MYSQL_FEATURE_ID,
   schema: Schema.Unknown,
   priority: 600,
-  validateEffective: claimsCreds(MYSQL_FEATURE_ID),
+  validateEffective: claimsCreds(MYSQL_FEATURE_ID, "configFiles.server"),
   declareEndpoints: (ctx) =>
     Effect.sync(() => servicePortEndpoints(ctx, { port: connectionFor(ctx).port, protocol: "tcp" })),
   apply: serviceFeatureApply(MYSQL_FEATURE_ID, "mysql service feature failed to apply", applyMysqlFeature),

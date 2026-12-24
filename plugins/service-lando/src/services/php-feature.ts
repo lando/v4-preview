@@ -30,7 +30,7 @@ import { PHP_COMPOSER_CACHE } from "./php-composer-cache.ts";
 import { phpComposerPackagesBuildStep, resolvePhpComposerPackages } from "./php-composer-packages.ts";
 import { PHP_COMPOSER_STEP_ID, phpPrerequisiteBuildSteps, resolvePhpComposer } from "./php-prerequisites.ts";
 import { PhpRuntimePolicy } from "./php-runtime-policy.ts";
-import { phpIniMount, phpIniWarnings } from "./php-settings.ts";
+import { addPhpConfigFileMount, phpIniMount, phpIniWarnings } from "./php-settings.ts";
 import {
   PHP_CLI_KEEP_ALIVE,
   PHP_LISTENERS,
@@ -94,6 +94,7 @@ const applyPhpFeature = (ctx: ServiceFeatureContext): void => {
     composerStepId: PHP_COMPOSER_STEP_ID,
   });
   if (packages !== undefined) ctx.addBuildStep(packages);
+  addPhpConfigFileMount(ctx);
   const iniMount = phpIniMount(service.ini, ctx.authoredMounts);
   if (iniMount !== undefined) ctx.addMount(iniMount);
   if (xdebug !== false) {
@@ -178,6 +179,7 @@ export const phpServiceFeature: ServiceFeatureDefinition = {
     return {
       handledServiceFields: [
         "ini",
+        "configFiles.php",
         "framework",
         ...(webroot.length > 0 ? ["webroot" as const] : []),
         ...(protectsUploads ? (["uploadDirs", "allowOverride"] as const) : []),

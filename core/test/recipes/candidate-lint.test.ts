@@ -257,18 +257,22 @@ test.each<{ name: string; files: string; findings: ValidationIssuePath[] }>([
       "files:\n  - src: my.cnf\n    dest: my.cnf\n  - src: solrconfig.xml\n    dest: config/solr/solrconfig.xml\n",
     findings: [],
   },
-  { name: "does not ship the server file", files: "", findings: [["services", "db", "config", "server"]] },
+  {
+    name: "does not ship the server file",
+    files: "",
+    findings: [["services", "db", "configFiles", "server"]],
+  },
   {
     name: "does not ship the config directory",
     files: "files:\n  - src: my.cnf\n    dest: my.cnf\n",
-    findings: [["services", "search", "config", "dir"]],
+    findings: [["services", "search", "configFiles", "dir"]],
   },
 ])(
-  "planning reads config.server and config.dir from the files: a recipe that $name",
+  "planning reads configFiles.server and configFiles.dir from the files: a recipe that $name",
   async ({ files, findings }) => {
     const path = await recipe(
       "configured",
-      `${files}config:\n  runtime: 4\n  services:\n    db:\n      type: mysql\n      config:\n        server: ./my.cnf\n    search:\n      type: solr\n      config:\n        dir: ./config/solr\n`,
+      `${files}config:\n  runtime: 4\n  services:\n    db:\n      type: mysql\n      configFiles:\n        server: ./my.cnf\n    search:\n      type: solr\n      configFiles:\n        dir: ./config/solr\n`,
       { "my.cnf": "[mysqld]\n", "solrconfig.xml": "<config/>\n" },
     );
     const destination = join(root, "app");

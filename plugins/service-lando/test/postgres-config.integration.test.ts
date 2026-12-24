@@ -37,7 +37,7 @@ describe("postgres service type — live integration: file-backed server config"
               slug: SLUG,
               serviceName: "db",
               appRoot,
-              service: { type: "postgres", config: { server: "config/postgresql.conf" } },
+              service: { type: "postgres", configFiles: { server: "config/postgresql.conf" } },
               source: "postgres-config.integration.test",
             });
 
