@@ -4,7 +4,7 @@ import type { ServiceShutdownObservation } from "@lando/sdk/schema";
 import { Effect, Option, Schema } from "effect";
 import type { EngineHttpApi, ProviderErrorContext } from "./engine-api.ts";
 import { missingApi } from "./engine-errors.ts";
-import { stopObservationFromInspect } from "./podman/inspect-stop.ts";
+import { type StopGrace, stopGraceFromInspect } from "./podman/inspect-stop.ts";
 import { redactorFor } from "./redact.ts";
 
 export type ShutdownIdentity = Pick<
@@ -27,7 +27,8 @@ const Inspect = Schema.fromJsonString(
 
 interface ShutdownInspection {
   readonly observation: ServiceShutdownObservation;
-  readonly gracePeriodSeconds?: number;
+  /** Effective grace from this inspection; `unknown` when it failed or carried no usable value. */
+  readonly stopGrace: StopGrace;
 }
 
 export const absentShutdown = (identity: ShutdownIdentity): ServiceShutdownObservation => ({
@@ -50,7 +51,8 @@ export const observeShutdown = Effect.fn("ShutdownObservation.inspect")(function
       method: "GET",
       path: `/containers/${encodeURIComponent(identity.containerId)}/json`,
     });
-    if (response.status === 404) return { observation: absentShutdown(identity) };
+    if (response.status === 404)
+      return { observation: absentShutdown(identity), stopGrace: { kind: "unknown" } };
     if (response.status !== 200)
       return yield* Effect.fail(
         new ProviderUnavailableError({
@@ -64,23 +66,22 @@ export const observeShutdown = Effect.fn("ShutdownObservation.inspect")(function
     const state = Option.getOrUndefined(
       Option.flatMap(decoded, ({ State: bodyState }) => Schema.decodeUnknownOption(State)(bodyState)),
     );
-    const gracePeriodSeconds = stopObservationFromInspect(Option.getOrUndefined(decoded))?.gracePeriodSeconds;
-    const grace = gracePeriodSeconds === undefined ? {} : { gracePeriodSeconds };
+    const stopGrace = stopGraceFromInspect(Option.getOrUndefined(decoded));
     const base = {
       ...identity,
       ...(typeof state?.OOMKilled === "boolean" ? { oomKilled: state.OOMKilled } : {}),
     };
     if (state === undefined || (state.Running !== true && typeof state.Status !== "string"))
-      return { ...grace, observation: { ...base, status: "unknown", reason: "state-unavailable" } };
+      return { stopGrace, observation: { ...base, status: "unknown", reason: "state-unavailable" } };
     // Created containers commonly report ExitCode=0 without ever having run.
     if (
       state.Running === true ||
       (state.Status !== "exited" && state.Status !== "stopped" && state.Status !== "dead")
     ) {
-      return { ...grace, observation: { ...base, status: "unknown", reason: "not-exited" } };
+      return { stopGrace, observation: { ...base, status: "unknown", reason: "not-exited" } };
     }
     return {
-      ...grace,
+      stopGrace,
       observation: {
         ...base,
         status: "exited",
@@ -108,6 +109,7 @@ export const observeShutdown = Effect.fn("ShutdownObservation.inspect")(function
       const redactor = redactorFor(options.ctx);
       // Only canonical identity/message/remediation cross this boundary, never transport details.
       return Effect.succeed({
+        stopGrace: { kind: "unknown" },
         observation: {
           ...identity,
           status: "unknown",
