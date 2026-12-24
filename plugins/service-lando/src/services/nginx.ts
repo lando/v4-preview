@@ -209,9 +209,8 @@ export const nginxServiceFeature: ServiceFeatureDefinition = {
   priority: NGINX_FEATURE_PRIORITY,
   validateEffective: serviceFeatureValidateEffective(NGINX_FEATURE_ID, (ctx) => {
     const service = ctx.normalizedConfig;
-    if (!usesGeneratedLauncher(service)) return { handledServiceFields: [] };
     const webroot = resolveWebroot("nginx", service.webroot, service.appMount);
-    return service.backend?.trim()
+    return usesGeneratedLauncher(service) && service.backend?.trim()
       ? { handledServiceFields: ["webroot", "uploadDirs"], warnings: uploadDirWarnings(service, webroot) }
       : { handledServiceFields: ["webroot"] };
   }),
