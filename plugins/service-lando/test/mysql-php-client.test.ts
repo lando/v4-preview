@@ -27,14 +27,14 @@ const expectRejects = async (promise: Promise<unknown>, pattern: RegExp): Promis
       rejected = true;
       const issue = Schema.decodeUnknownSync(
         Schema.Struct({
-          name: Schema.Literal("ServiceConfigIssue"),
-          path: Schema.Array(Schema.String),
+          _tag: Schema.Literal("LandofileValidationError"),
+          issues: Schema.Array(Schema.Struct({ path: Schema.Array(Schema.String) })),
           message: Schema.String,
-          suggestion: Schema.String,
+          remediation: Schema.String,
         }),
       )(error);
-      expect(issue.path).toEqual(["dbClient"]);
-      expect(`${issue.message} ${issue.suggestion}`).toMatch(pattern);
+      expect(issue).toMatchObject({ issues: [{ path: ["services", "app", "dbClient"] }] });
+      expect(`${issue.message} ${issue.remediation}`).toMatch(pattern);
     },
   );
   expect(rejected).toBe(true);

@@ -165,18 +165,43 @@ const installsFor = (selection: PhpDbClientSelection, detected: ReadonlyArray<Cl
   }
 };
 
+/** What an app's settings ask for that has no client is the app's mistake, not Lando's. */
+const attempt = <A>(feature: string, services: readonly string[], run: () => A) =>
+  Effect.try({
+    try: run,
+    catch: (cause) => {
+      if (!(cause instanceof ServiceConfigIssue)) throw cause;
+      const { message, suggestion = PHP_DB_CLIENT_REMEDIATION } = cause;
+      return new ServiceFeatureError({
+        feature,
+        ...(services.length === 1 ? { service: services[0] } : {}),
+        message,
+        remediation: suggestion,
+        issues: services.map((name) => ({ path: ["services", name, ...cause.path], message })),
+      });
+    },
+  });
+
 const applyPhpDbClient = Effect.fn("PhpDbClient.apply")(function* (ctx: AppFeatureContext) {
   const selections = new Map<string, PhpDbClientSelection>();
   for (const service of ctx.selected) {
     if (!service.featureIds.includes(PHP_FEATURE_ID)) continue;
     const policy = yield* readPhpRuntimePolicy(service, ctx.featureId);
     if (policy.artifactSource === "stock")
-      selections.set(service.serviceName, resolvePhpDbClient(service.normalizedConfig.dbClient));
+      selections.set(
+        service.serviceName,
+        yield* attempt(ctx.featureId, [service.serviceName], () =>
+          resolvePhpDbClient(service.normalizedConfig.dbClient),
+        ),
+      );
   }
   const automatic = [...selections]
     .filter(([, selection]) => selection.mode === "auto")
     .map(([name]) => name);
-  const detected = automatic.length > 0 ? detectPhpDbClients(ctx.selected) : [];
+  const detected =
+    automatic.length > 0
+      ? yield* attempt(ctx.featureId, automatic, () => detectPhpDbClients(ctx.selected))
+      : [];
   if ("kind" in detected) {
     const clients = versionsFor("mariadb")
       .map((version) => `mariadb:${version}`)
