@@ -4,6 +4,7 @@ import type {
   FileSyncPolicyReason,
   FileSyncServicePolicy,
   HostPlatform,
+  LandoAppKind,
   PluginManifest,
   ProviderCapabilities,
   FileSyncPolicy as RecordedFileSyncPolicy,
@@ -26,12 +27,16 @@ export interface FileSyncPolicyInput {
   readonly defaultEngine?: string | undefined;
 }
 
-export const fileSyncOrdinaryReason = (input: FileSyncPolicyInput): FileSyncPolicyReason =>
+export const fileSyncOrdinaryReason = (
+  input: FileSyncPolicyInput & { readonly appKind: LandoAppKind },
+): FileSyncPolicyReason =>
   input.defaultEngine === "passthrough"
     ? "global-passthrough"
     : input.capabilities.bindMountPerformance !== "slow"
       ? "native-provider"
-      : "no-compatible-engine";
+      : input.appKind === "scratch"
+        ? "scratch-app"
+        : "no-compatible-engine";
 
 export const serviceFileSyncPolicy = (input: {
   readonly mounted: boolean;

@@ -476,6 +476,7 @@ function* assemblePlan(
     metadata,
     selectFileSyncEngine,
     ordinaryFileSyncReason: fileSyncOrdinaryReason({
+      appKind: input.kind ?? "user",
       capabilities: providerCapabilities,
       defaultEngine: globalConfig?.defaultFileSyncEngine,
     }),

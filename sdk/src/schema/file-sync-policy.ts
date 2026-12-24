@@ -7,6 +7,7 @@ export const FileSyncPolicyReason = Schema.Literals([
   "native-provider",
   "global-passthrough",
   "no-compatible-engine",
+  "scratch-app",
   "absent-app-mount",
   "service-opt-out",
   "generated-job",
