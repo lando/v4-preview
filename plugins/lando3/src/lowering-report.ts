@@ -15,6 +15,12 @@ export interface DocumentLoweringContext {
 export const isLando3Default = (occurrence: LegacyOccurrence | undefined): boolean =>
   occurrence?.keyPath[0] === "recipe";
 
+/** `a`, `a and b`, or `a, b, and c`. */
+export const list = (items: readonly string[], word = "and"): string =>
+  items.length < 3
+    ? items.join(` ${word} `)
+    : `${items.slice(0, -1).join(", ")}, ${word} ${items.at(-1) ?? ""}`;
+
 export type Report = (
   kind: ConfigTranslateDiagnostic["kind"],
   keyPath: Lando3Path,

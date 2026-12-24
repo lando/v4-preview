@@ -1297,3 +1297,15 @@ test("conversion leaves lando composer to the PHP service, and keeps the app's o
   });
   expect(mapping(own.document.tooling).composer).toMatchObject({ cmd: "composer --ansi" });
 });
+
+test("nginx takes the route listed last for an address, and the other is named", async () => {
+  const { document, diagnostics } = await convert({
+    [ONE]:
+      'name: app\nservices: {web: {type: "php:8.3", via: nginx}}\nproxy: {web: [x.lndo.site, "x.lndo.site:3000", y.lndo.site]}\n',
+  });
+  expect(ports(document, "web")).toEqual(["x.lndo.site:3000"]);
+  expect(ports(document, "web-nginx")).toEqual(["y.lndo.site:undefined"]);
+  expect(diagnostics.map(({ message }) => message)).toContainEqual(
+    expect.stringMatching(/^Two routes under proxy\.web share an address.* Removed x\.lndo\.site\.$/u),
+  );
+});

@@ -26,7 +26,13 @@ import { dedupeDiagnostics, recipeSetting } from "./diagnostics.ts";
 import { reviewEarlierFiles } from "./earlier-files.ts";
 import type { LegacyPrefixView } from "./effective-views.ts";
 import { withoutUnsetSections } from "./empty-sections.ts";
-import { followUrl, moveToFrontend, movedDefaultRoute, routesToFrontend } from "./frontend-move.ts";
+import {
+  followUrl,
+  moveToFrontend,
+  movedDefaultRoute,
+  routesToFrontend,
+  sharedAddress,
+} from "./frontend-move.ts";
 import {
   LANDO3_RECIPE_SERVICES,
   type Lando3World,
@@ -787,6 +793,7 @@ export const lowerServiceViews = (
     const proxy = routesToFrontend(mapping(lowered.proxy), {
       services: converted,
       established: establishedBelow,
+      onReplaced: (name, routes) => report("needs-review", ["proxy", name], ...sharedAddress(name, routes)),
       onMove: (from, target) =>
         report(
           "rewritten",

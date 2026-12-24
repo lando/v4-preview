@@ -10,6 +10,7 @@ import { CATALOG, isVersionChange, resolveCatalogType } from "./catalog.ts";
 import type { Lando3TranslatorPorts } from "./contract.ts";
 import { LANDO3_RECIPES } from "./lando3-defaults.ts";
 import { type V4Wire, hasOwnImage, mapping } from "./lowering-contract.ts";
+import { list } from "./lowering-report.ts";
 import { lando3Webroot } from "./unmounted-app.ts";
 
 const DATABASES: Readonly<Record<string, string>> = {
@@ -205,11 +206,6 @@ export const settleVersions = (
     changes,
   };
 };
-
-const list = (items: readonly string[], word: string): string =>
-  items.length < 3
-    ? items.join(` ${word} `)
-    : `${items.slice(0, -1).join(", ")}, ${word} ${items.at(-1) ?? ""}`;
 
 /** One note for every version the app runs in Lando 4 that it did not run in Lando 3. */
 export const versionNote = (

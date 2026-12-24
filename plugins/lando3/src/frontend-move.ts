@@ -2,6 +2,7 @@ import { isLandofileOverride, isMergeDirective, override, reset } from "@lando/s
 import { PUBLIC_ROUTE_FACTS } from "@lando/sdk/schema";
 import { equal } from "./layer-delta-values.ts";
 import { type V4Wire, asList, hasPlainObjectPrototype, mapping } from "./lowering-contract.ts";
+import { list } from "./lowering-report.ts";
 import type { RecipePrefixFacts } from "./recipe-prefix-facts.ts";
 
 /** Settings only the service that answers HTTP can use, so they follow the frontend. */
@@ -73,6 +74,28 @@ const sameAddress = (left: unknown, right: unknown): boolean => {
   return one.hostname === other.hostname && one.pathPrefix === other.pathPrefix;
 };
 
+/** What to say when one of two routes to an address of `name` goes. */
+export const sharedAddress = (name: string, gone: readonly unknown[]): readonly [string, string] => [
+  `Two routes under proxy.${name} share an address, and Lando 4 sends an address to one port. Removed ${addressesOf(gone)}.`,
+  `If the app needs that port too, give it another hostname under proxy.${name}.`,
+];
+
+export const addressesOf = (routes: readonly unknown[]): string =>
+  list([
+    ...new Set(
+      routes
+        .map((route) => mapping(route))
+        .map(({ endpoint, hostname }) => `${hostname}${endpoint === undefined ? "" : `:${endpoint}`}`),
+    ),
+  ]);
+
+/** Lando 3 sent an address that one service lists twice to the port listed last. */
+const lastRoutes = (routes: readonly unknown[]): readonly unknown[] =>
+  routes.filter(
+    (route, index) =>
+      !routes.slice(index + 1).some((later) => isWeb(later) !== isWeb(route) && sameAddress(later, route)),
+  );
+
 /** Routes to the web port of a PHP-FPM service, sent to the nginx service in front of it. */
 export const routesToFrontend = (
   proxy: V4Wire,
@@ -80,25 +103,24 @@ export const routesToFrontend = (
     services,
     established,
     onMove,
+    onReplaced,
   }: {
     /** The whole converted app. */
     readonly services: ReadonlyMap<string, V4Wire>;
     /** The Lando 4 files below, whose routes have to follow when this file puts nginx in front. */
     readonly established: Pick<RecipePrefixFacts, "proxy" | "services"> | undefined;
     readonly onMove: (from: string, to: string) => void;
+    /** Another route of the service to the same address replaced these. */
+    readonly onReplaced: (name: string, routes: readonly unknown[]) => void;
   },
 ): V4Wire => {
   const moved: Record<string, unknown> = { ...proxy };
   for (const [name, routes] of Object.entries(proxy)) {
     const to = frontendOf(name, services);
     if (to === undefined || !Array.isArray(routes)) continue;
-    // Lando 3 sent an address that one service lists twice to the port listed last.
-    const last = routes.filter(
-      (route: unknown, index) =>
-        !routes
-          .slice(index + 1)
-          .some((later: unknown) => isWeb(later) !== isWeb(route) && sameAddress(later, route)),
-    );
+    const last = lastRoutes(routes);
+    const replaced = routes.filter((route: unknown) => !last.includes(route));
+    if (replaced.length > 0) onReplaced(name, replaced);
     const web = last.filter(isWeb);
     if (web.length === 0) continue;
     const others = last.filter((route: unknown) => !isWeb(route));
@@ -112,10 +134,13 @@ export const routesToFrontend = (
     const to = frontendOf(name, services);
     if (to === undefined || established?.services.get(name)?.via === "fpm" || !Array.isArray(routes))
       continue;
-    const web = routes.filter(isWeb);
+    const last = lastRoutes(routes);
+    const web = last.filter(isWeb);
     if (web.length === 0) continue;
+    const replaced = routes.filter((route: unknown) => !last.includes(route));
+    if (replaced.length > 0) onReplaced(name, replaced);
     // An appended list cannot take a route out, so the ones that stay are written again.
-    const kept = [...routes.filter((route: unknown) => !isWeb(route)), ...asList(moved[name])];
+    const kept = [...last.filter((route) => !isWeb(route)), ...asList(moved[name])];
     moved[name] = kept.length === 0 ? reset() : override(kept);
     moved[to] = [...web, ...asList(moved[to])];
     onMove(name, to);
