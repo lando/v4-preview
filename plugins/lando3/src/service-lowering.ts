@@ -1089,6 +1089,14 @@ export const lowerServiceViews = (
       newName: (legacy) => renames.get(legacy) ?? legacy,
       report,
     });
+    // An earlier file turned Composer off, and only this one brings the recipe's tasks that run it.
+    if (
+      establishedBelow?.recipeId === undefined &&
+      established.get("appserver")?.composer === false &&
+      (services.get("appserver")?.composer ?? false) === false
+    )
+      for (const [task, settings] of recipe?.tasks ?? [])
+        if (tasks[task] === undefined && isAppserverComposerTask(settings)) tasks[task] = false;
     const followed = followChangedServices({
       services,
       tasks,

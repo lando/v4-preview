@@ -1352,3 +1352,11 @@ test("phpMyAdmin's hosts from two files join, first one first", async () => {
       creds: { password: "lando" },
     });
 });
+
+test("a recipe brings no Composer task to an app that turned Composer off", async () => {
+  for (const { document } of await bothWays(
+    "name: app\nservices: {appserver: {type: 'php:8.4', composer_version: false}}\n",
+    "recipe: lamp\n",
+  ))
+    expect(mapping(mapping(document.tooling)["create-project"]).disabled ?? true).toBe(true);
+});
