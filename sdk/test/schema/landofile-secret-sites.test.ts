@@ -213,9 +213,9 @@ describe("per-site ${secret:...} authoring parity (#3663)", () => {
       input: { name: "demo", tooling: { ping: { cmd: "echo ok", dir: SECRET } } },
     },
     {
-      label: "events.<event>[0].command",
+      label: "events.<event>[0].lando",
       path: ["events", "post-start", 0, "lando"],
-      input: { name: "demo", events: { "post-start": [{ command: SECRET }] } },
+      input: { name: "demo", events: { "post-start": [{ lando: SECRET }] } },
     },
     {
       label: "top-level x-* extension",
@@ -240,6 +240,9 @@ describe("per-site ${secret:...} authoring parity (#3663)", () => {
       expect(secretReferenceSite(path)).toBeUndefined();
       expect(await authoringVerdicts(input)).toEqual(uniformAuthoring(false));
       expect(Result.isFailure(decodeFragment(input, parseOptions))).toBe(true);
+      // The secret alone is refused: the same input with plain text decodes.
+      const plain: unknown = JSON.parse(JSON.stringify(input).replaceAll(SECRET, "plain"));
+      expect(Result.isSuccess(decodeFragment(plain, parseOptions))).toBe(true);
     },
   );
 
