@@ -16,7 +16,7 @@ import {
   writeSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
-import { ScenarioContextFactory, type ScenarioRunResult } from "@lando/core/testing";
+import { type ScenarioContext, ScenarioContextFactory, type ScenarioRunResult } from "@lando/core/testing";
 import { makeLandoPaths } from "@lando/paths";
 import { Effect, Fiber, Option, Schema } from "effect";
 
@@ -131,6 +131,12 @@ const release = (dir: string) =>
     }
   });
 
+const destroyApp = (ctx: ScenarioContext, ...flags: readonly string[]) =>
+  ctx.runCli(["destroy", "-y", "--volumes", ...flags, "--format=json"]).pipe(
+    Effect.map((destroyed) => expect(destroyed.exitCode, destroyed.stdout + destroyed.stderr).toBe(0)),
+    Effect.orDie,
+  );
+
 /** The pid recorded by the exclusive holder of `app`'s mutation lock. */
 const appLockHolderPid = (app: string): number => {
   const dir = join(makeLandoPaths().roots.userDataRoot, "operation-locks");
@@ -155,12 +161,7 @@ describe.serial("live advisory app locks", () => {
             Effect.gen(function* () {
               const name = `lock-live-${crypto.randomUUID().slice(0, 8)}`;
               yield* parkedApp(ctx.testDir, name);
-              yield* Effect.addFinalizer(() =>
-                release(ctx.testDir).pipe(
-                  Effect.andThen(ctx.runCli(["destroy", "-y", "--volumes", "--format=json"])),
-                  Effect.ignore,
-                ),
-              );
+              yield* Effect.addFinalizer(() => release(ctx.testDir).pipe(Effect.andThen(destroyApp(ctx))));
 
               // Given a start parked in its build step, inside the app lock.
               const holder = yield* Effect.forkChild(ctx.runCli(["start", "--format=json"]));
@@ -227,16 +228,9 @@ describe.serial("live advisory app locks", () => {
                 Bun.write(join(beta.testDir, ".lando.yml"), landofile(`${cache}-beta`, cache)),
               );
               // Beta created the cache, so it purges it last, after alpha is gone.
+              yield* Effect.addFinalizer(() => destroyApp(beta, "--purge-caches"));
               yield* Effect.addFinalizer(() =>
-                beta
-                  .runCli(["destroy", "-y", "--volumes", "--purge-caches", "--format=json"])
-                  .pipe(Effect.ignore),
-              );
-              yield* Effect.addFinalizer(() =>
-                release(alpha.testDir).pipe(
-                  Effect.andThen(alpha.runCli(["destroy", "-y", "--volumes", "--format=json"])),
-                  Effect.ignore,
-                ),
+                release(alpha.testDir).pipe(Effect.andThen(destroyApp(alpha))),
               );
 
               // Given beta started first and created the shared cache.
@@ -277,17 +271,8 @@ describe.serial("live advisory app locks", () => {
               yield* Effect.promise(() =>
                 Bun.write(join(beta.testDir, ".lando.yml"), landofile(`${cache}-beta`, cache)),
               );
-              yield* Effect.addFinalizer(() =>
-                alpha
-                  .runCli(["destroy", "-y", "--volumes", "--purge-caches", "--format=json"])
-                  .pipe(Effect.ignore),
-              );
-              yield* Effect.addFinalizer(() =>
-                release(alpha.testDir).pipe(
-                  Effect.andThen(beta.runCli(["destroy", "-y", "--volumes", "--format=json"])),
-                  Effect.ignore,
-                ),
-              );
+              yield* Effect.addFinalizer(() => destroyApp(alpha, "--purge-caches"));
+              yield* Effect.addFinalizer(() => release(alpha.testDir).pipe(Effect.andThen(destroyApp(beta))));
 
               // Given alpha created the cache and is parked in its build step, after apply.
               const parked = yield* Effect.forkChild(alpha.runCli(["start", "--format=json"]));
@@ -337,11 +322,8 @@ describe.serial("live advisory app locks", () => {
                 yield* Effect.promise(() =>
                   Bun.write(join(ctx.testDir, ".lando.yml"), landofile(name, cache)),
                 );
-              yield* Effect.addFinalizer(() =>
-                alpha
-                  .runCli(["destroy", "-y", "--volumes", "--purge-caches", "--format=json"])
-                  .pipe(Effect.ignore),
-              );
+              yield* Effect.addFinalizer(() => destroyApp(beta, "--purge-caches"));
+              yield* Effect.addFinalizer(() => destroyApp(alpha, "--purge-caches"));
 
               // Given alpha created the cache and its container still uses it.
               const created = yield* alpha.runCli(["start", "--format=json"]);

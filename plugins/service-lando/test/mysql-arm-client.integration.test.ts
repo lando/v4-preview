@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, onTestFinished, test } from "bun:test";
 import { constants } from "node:fs";
 import { access, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -30,11 +30,6 @@ const run = async (podman: string, args: readonly string[]) => {
   return stdout.trim();
 };
 
-const discard = async (podman: string, args: readonly string[]): Promise<void> => {
-  const child = Bun.spawn([podman, ...args], { stdout: "pipe", stderr: "pipe", timeout: 60_000 });
-  await child.exited;
-};
-
 test.skipIf(podmanEnv === undefined).each([
   ["8.0", "8.0.46"],
   ["8.4", "8.4.11"],
@@ -49,85 +44,87 @@ test.skipIf(podmanEnv === undefined).each([
     const id = `lando-mysql-arm-${crypto.randomUUID()}`;
     const image = `localhost/${id}:test`;
     const [step] = phpDbClientBuildStepsForSources([{ family: "mysql", version: series }]);
-    try {
-      await Bun.write(
-        join(root, "Containerfile"),
-        `FROM php:8.3-apache-bookworm\nRUN ${String(step?.command)}\n`,
-      );
-      await run(podman, ["build", "-t", image, root]);
-      await run(podman, ["network", "create", id]);
-      await run(podman, [
-        "run",
-        "-d",
-        "--name",
-        id,
-        "--network",
-        id,
-        "--network-alias",
-        "db",
-        "-e",
-        "MYSQL_ROOT_PASSWORD=lando-test",
-        "-e",
-        "MYSQL_DATABASE=lando",
-        "-e",
-        "MYSQL_USER=lando",
-        "-e",
-        "MYSQL_PASSWORD=lando-test",
-        `mysql:${version}`,
-      ]);
-      // The managed runtime disables Podman's systemd healthcheck timers, so wait for MySQL
-      // inside the container over TCP instead; the entrypoint's initialization server is
-      // socket-only, so a successful connection proves the real server is serving.
-      await run(podman, [
-        "exec",
-        id,
-        "mysqladmin",
-        "--wait=120",
-        "-h",
-        "127.0.0.1",
-        "-u",
-        "root",
-        "-plando-test",
-        "ping",
-      ]);
-      const output = await run(podman, [
-        "run",
-        "--rm",
-        "--network",
-        id,
-        "-e",
-        "MYSQL_PWD=lando-test",
-        image,
-        "sh",
-        "-ec",
-        [
-          'test "$(uname -m)" = aarch64',
-          "command -v mysql mysqladmin mysqldump",
-          "mysql --version",
-          "mysqladmin --version",
-          "mysqldump --version",
-          "ldd /usr/bin/mysql",
-          "test -d /usr/lib64/mysql/plugin",
-          `mysql -h db -u root -Nse "SELECT plugin FROM mysql.user WHERE user='lando'"`,
-          `mysql --ssl-mode=DISABLED --get-server-public-key -h db -u lando lando -e "CREATE TABLE proof (id INT); INSERT INTO proof VALUES (957)"`,
-          series === "9.7"
-            ? "mysqldump -h db -u lando --single-transaction --set-gtid-purged=OFF --no-tablespaces --skip-masking-policies lando > /tmp/proof.sql"
-            : "mysqldump -h db -u lando --single-transaction --set-gtid-purged=OFF --no-tablespaces lando > /tmp/proof.sql",
-          "mysql -h db -u lando lando -e 'DROP TABLE proof'",
-          "mysql -h db -u lando lando < /tmp/proof.sql",
-          "mysql -h db -u lando -Nse 'SELECT id FROM lando.proof; SELECT VERSION()'",
-        ].join(" && "),
-      ]);
-      expect(output).toContain(version);
-      expect(output).toContain("caching_sha2_password");
-      expect(output.split("\n")).toContain("957");
-      expect(output).not.toContain("not found");
-    } finally {
-      await discard(podman, ["rm", "-f", "--volumes", id]);
-      await discard(podman, ["network", "rm", id]);
-      await discard(podman, ["rmi", "--force", image]);
-      await rm(root, { recursive: true, force: true });
-    }
+    onTestFinished(async () => {
+      try {
+        await run(podman, ["rm", "-f", "--volumes", id]);
+        await run(podman, ["network", "rm", "-f", id]);
+        await run(podman, ["rmi", "--force", image]);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    }, 120_000);
+    await Bun.write(
+      join(root, "Containerfile"),
+      `FROM php:8.3-apache-bookworm\nRUN ${String(step?.command)}\n`,
+    );
+    await run(podman, ["build", "-t", image, root]);
+    await run(podman, ["network", "create", id]);
+    await run(podman, [
+      "run",
+      "-d",
+      "--name",
+      id,
+      "--network",
+      id,
+      "--network-alias",
+      "db",
+      "-e",
+      "MYSQL_ROOT_PASSWORD=lando-test",
+      "-e",
+      "MYSQL_DATABASE=lando",
+      "-e",
+      "MYSQL_USER=lando",
+      "-e",
+      "MYSQL_PASSWORD=lando-test",
+      `mysql:${version}`,
+    ]);
+    // The managed runtime disables Podman's systemd healthcheck timers, so wait for MySQL
+    // inside the container over TCP instead; the entrypoint's initialization server is
+    // socket-only, so a successful connection proves the real server is serving.
+    await run(podman, [
+      "exec",
+      id,
+      "mysqladmin",
+      "--wait=120",
+      "-h",
+      "127.0.0.1",
+      "-u",
+      "root",
+      "-plando-test",
+      "ping",
+    ]);
+    const output = await run(podman, [
+      "run",
+      "--rm",
+      "--network",
+      id,
+      "-e",
+      "MYSQL_PWD=lando-test",
+      image,
+      "sh",
+      "-ec",
+      [
+        'test "$(uname -m)" = aarch64',
+        "command -v mysql mysqladmin mysqldump",
+        "mysql --version",
+        "mysqladmin --version",
+        "mysqldump --version",
+        "ldd /usr/bin/mysql",
+        "test -d /usr/lib64/mysql/plugin",
+        `mysql -h db -u root -Nse "SELECT plugin FROM mysql.user WHERE user='lando'"`,
+        `mysql --ssl-mode=DISABLED --get-server-public-key -h db -u lando lando -e "CREATE TABLE proof (id INT); INSERT INTO proof VALUES (957)"`,
+        series === "9.7"
+          ? "mysqldump -h db -u lando --single-transaction --set-gtid-purged=OFF --no-tablespaces --skip-masking-policies lando > /tmp/proof.sql"
+          : "mysqldump -h db -u lando --single-transaction --set-gtid-purged=OFF --no-tablespaces lando > /tmp/proof.sql",
+        "mysql -h db -u lando lando -e 'DROP TABLE proof'",
+        "mysql -h db -u lando lando < /tmp/proof.sql",
+        "mysql -h db -u lando -Nse 'SELECT id FROM lando.proof; SELECT VERSION()'",
+      ].join(" && "),
+    ]);
+    expect(output).toContain(version);
+    expect(output).toContain("caching_sha2_password");
+    expect(output.split("\n")).toContain("957");
+    expect(output).not.toContain("not found");
   },
   1_200_000,
 );
