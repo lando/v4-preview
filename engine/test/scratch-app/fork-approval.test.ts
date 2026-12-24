@@ -259,7 +259,7 @@ test("a refused fork names the source app, and approving that app fixes it", asy
         {
           kind: "bind-mount",
           file: app.landofile,
-          path: ["services", "web", "mounts"],
+          path: ["services", "web", "mounts", 0],
           detail: app.shared,
         },
       ],

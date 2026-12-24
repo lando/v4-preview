@@ -383,14 +383,21 @@ export const lintProjectHostAccess = Effect.fnUntraced(function* (
     );
   }
   for (const mount of mounts) {
-    approvals.push(
+    const at = (path: Exposure["path"]) =>
       report({
         reason: mount.kind,
-        path: mount.path,
-        source: { file: mount.file, layer: "canonical", path: mount.path },
+        path: mount.composedPath,
+        source: { file: mount.file, layer: mount.layer, path },
         message: `${mount.outside === undefined ? "" : `${describeOutsideFile(mount.outside.path, { kind: "path", target: mount.outside.target })}. `}Project host access requires approval before it takes effect.`,
-      }),
-    );
+      });
+    const finding = at(mount.path);
+    // An entry of an inline list has no line of its own, so point at the list.
+    const { line, column } = finding.line === undefined ? at(mount.path.slice(0, -1)) : finding;
+    approvals.push({
+      ...finding,
+      ...(line === undefined ? {} : { line }),
+      ...(column === undefined ? {} : { column }),
+    });
   }
   for (const source of inventory.provenance.documents) {
     if (source.form !== "typescript") continue;

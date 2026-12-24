@@ -440,7 +440,7 @@ secrets:
           files: [landofile],
           outsideFiles: [
             {
-              setting: { file: landofile, path: ["services", "web", "mounts"] },
+              setting: { file: landofile, path: ["services", "web", "mounts", 0] },
               path: "data",
               leadsTo: { kind: "path", target: folder },
             },
@@ -452,7 +452,7 @@ secrets:
           ],
         });
         const text = yield* context.runCli("lando app:trust", { cwd });
-        expect(text.stdout).toContain(`services.web.mounts: ${mount}, outside the project`);
+        expect(text.stdout).toContain(`services.web.mounts[0]: ${mount}, outside the project`);
         expect(text.stdout).toContain(`secrets.token.file: ${secret}, outside the project`);
       }),
   },

@@ -120,7 +120,7 @@ test.each([
 ])("approving a project covers %s", async (_label, derived, type, rest) => {
   const { plan, review, trust } = await app(WEB.replace("TYPE", type) + rest);
   expect(Object.keys(plan.services)).toContain(derived);
-  expect(await review(plan.services)).toEqual(["services.web.mounts"]);
+  expect(await review(plan.services)).toEqual(["services.web.mounts.0"]);
 
   await trust();
 
@@ -257,7 +257,7 @@ secrets:
   unused:
     file: ../outside/token
 `);
-  const finding = (reason: string, line: number, ...path: string[]) => ({
+  const finding = (reason: string, line: number, ...path: (string | number)[]) => ({
     severity: "info",
     rule: "landofile.host-access",
     reason,
@@ -269,14 +269,14 @@ secrets:
   const found = await findings();
   expect(found).toHaveLength(3);
   expect(found).toMatchObject([
-    finding("bind-mount", 7, "services", "web", "mounts"),
+    finding("bind-mount", 8, "services", "web", "mounts", 0),
     finding("secret-file", 17, "secrets", "runtime", "file"),
     finding("secret-file", 19, "secrets", "build_only", "file"),
   ]);
 
   const token = `${join(await realpath(temp), "outside/token")} for web`;
   expect(await asked(plan.services)).toEqual([
-    { setting: "services.web.mounts", detail: await realpath(join(temp, "outside")) },
+    { setting: "services.web.mounts.0", detail: await realpath(join(temp, "outside")) },
     { setting: "secrets.runtime.file", detail: token },
     { setting: "secrets.build_only.file", detail: token },
   ]);
@@ -362,7 +362,7 @@ secrets:
   token:
     file: ./dangling
 `);
-  expect(await lint()).toEqual(["services.web.mounts"]);
+  expect(await lint()).toEqual(["services.web.mounts.0"]);
 });
 
 test("the prompt, app:trust, and lint name where a link outside the project leads", async () => {
@@ -396,9 +396,9 @@ secrets:
     file: ./token
 `);
   const reached = [
-    { setting: "services.web.mounts", path: "data", target: outside },
-    { setting: "services.web.mounts", path: outside, target: outside },
-    { setting: "services.web.mounts", path: "app.conf", target: join(outside, "app.conf") },
+    { setting: "services.web.mounts.0", path: "data", target: outside },
+    { setting: "services.web.mounts.1", path: outside, target: outside },
+    { setting: "configs.settings.file", path: "app.conf", target: join(outside, "app.conf") },
     { setting: "services.web.appMount.includes.0", path: "data", target: outside },
     { setting: "secrets.token.file", path: "token", target: join(outside, "token") },
   ];
@@ -431,7 +431,7 @@ secrets:
     expect(outsideFiles).toContainEqual({
       setting: {
         file: landofile,
-        path: setting.split(".").map((part) => (part === "0" ? 0 : part)),
+        path: setting.split(".").map((part) => (/^\d+$/u.test(part) ? Number(part) : part)),
       },
       path,
       leadsTo: { kind: "path", target },
