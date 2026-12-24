@@ -11,6 +11,7 @@ import { Effect, Result } from "effect";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import {
   admitProjectExposures,
+  lintProjectHostAccess,
   projectExposureApprovalLayer,
   recheckProjectExposure,
   rememberProjectExposure,
@@ -43,7 +44,21 @@ const app = async (services: string, file = landofile) => {
       {
         purpose: "create",
         landofile: loaded,
-        providerCapabilities: { ...TestRuntimeProvider.capabilities, artifactBuild: true },
+        providerCapabilities: {
+          ...TestRuntimeProvider.capabilities,
+          artifactBuild: true,
+          composeKnobs: {
+            ...TestRuntimeProvider.capabilities.composeKnobs,
+            supported: [
+              "cap_add",
+              "privileged",
+              "devices",
+              "security_opt",
+              "gpus",
+              "deploy.resources.reservations.devices",
+            ],
+          },
+        },
       },
       PluginRegistryLayer.layer,
     ),
@@ -62,7 +77,10 @@ const app = async (services: string, file = landofile) => {
           : [result.failure.message],
     );
   };
-  return { plan, review, trust: () => run(admitProjectExposures(loaded)) };
+  /** The settings lint says need approval. */
+  const lint = () =>
+    run(lintProjectHostAccess(loaded, landofile)).then((found) => found.map(({ path }) => path.join(".")));
+  return { plan, review, lint, trust: () => run(admitProjectExposures(loaded)) };
 };
 
 const WEB = `  web:
@@ -142,4 +160,72 @@ test("a derived service answers for every mount its source does not have", async
     { ...mount, target: PortablePath.make("/other") },
   ])
     expect(await withMount(changed)).toEqual(["services.web-prepare.mounts"]);
+});
+
+const SECURED = (fields: string) => `  web:
+    type: compose
+    image: alpine:3.22
+    command: sleep infinity
+${fields}`;
+const SCHEDULE = `    schedule:
+      - name: tick
+        every: '@hourly'
+        run: 'true'
+`;
+const WORKER = `  worker:
+    from: web
+    command: sleep 1
+`;
+
+test.each([
+  ["cap_add", "    cap_add: [NET_BIND_SERVICE]\n"],
+  ["privileged", "    privileged: true\n"],
+  ["privileged text", '    privileged: "yes"\n'],
+  ["devices", "    devices: [/dev/null:/dev/fixture]\n"],
+  ["security_opt", "    security_opt: ['label=disable']\n"],
+  ["gpus", "    gpus: all\n"],
+  [
+    "deploy",
+    "    deploy:\n      resources:\n        reservations:\n          devices:\n            - capabilities: [gpu]\n",
+  ],
+])("approving %s covers the sidecar and clone that copy it, and nothing else", async (_label, fields) => {
+  const { plan, review, trust } = await app(SECURED(fields) + SCHEDULE + WORKER);
+  const names = ["web-schedule", "worker"].map((name) => ServiceName.make(name));
+  expect(await review(plan.services)).toHaveLength(1);
+
+  await trust();
+
+  expect(await review(plan.services)).toEqual([]);
+  for (const name of names) {
+    const service = plan.services[name];
+    if (service === undefined) throw new Error(`Expected ${name}.`);
+    expect(await review({ [name]: service })).toEqual([]);
+    const extensions = {
+      ...service.extensions,
+      compose: { ...Object(service.extensions.compose), cap_add: ["SYS_ADMIN"] },
+    };
+    expect(await review({ [name]: { ...service, extensions } })).toEqual([`services.${name}.cap_add`]);
+  }
+});
+
+test.each([
+  ["a writable app mount", "lando\n    image: alpine:3.22", ""],
+  ["an app mount its type makes read-only", "static", ""],
+  ["a read-only app mount", "lando\n    image: alpine:3.22", "      readOnly: true\n"],
+])("approving covers an include that leads outside the project from %s", async (_label, type, access) => {
+  const link = join(temp, "project/linked");
+  await symlink(join(temp, "outside"), link);
+  const { plan, review, trust, lint } = await app(
+    `  web:\n    type: ${type}\n    appMount:\n      target: /srv/app\n${access}      includes: [./linked/]\n${SCHEDULE}${WORKER}`,
+  );
+  const include = "services.web.appMount.includes.0";
+  expect(await review(plan.services)).toEqual([include]);
+  expect(await lint()).toEqual([include]);
+
+  await trust();
+  expect(await review(plan.services)).toEqual([]);
+
+  await rm(link);
+  await symlink(join(temp, "elsewhere"), link);
+  expect(await review(plan.services)).toEqual([include]);
 });
