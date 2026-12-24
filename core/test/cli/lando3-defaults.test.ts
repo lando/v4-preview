@@ -544,3 +544,25 @@ test.each(["tomcat:10", "mailpit", "mailhog"])(
     expect(mapping(document.proxy)).toEqual({ web: [{ hostname: "a.lndo.site", scheme: "both" }] });
   },
 );
+
+test("services that send to Mailpit still find it by the variables Lando 3 set", async () => {
+  const mail = { MAIL_HOST: "mail", MAIL_PORT: "1025" };
+  const php = 'name: app\nservices: {appserver: {type: "php:8.3"}, worker: {type: "php:8.3"}';
+  const inbox = "services: {mail: {type: mailpit}}\n";
+  const { services } = await convert({ ".lando.yml": `${php}, mail: {type: mailpit}}\n` });
+  expect(services.appserver).toMatchObject({ environment: mail });
+  expect(mapping(mapping(services.worker).environment)).not.toHaveProperty("MAIL_HOST");
+  const layered = await convert({ ".lando.yml": `${php}}\n`, ".lando.local.yml": inbox });
+  expect(layered.services.appserver).toMatchObject({ environment: mail });
+  const below = await convert({ ".lando.yml": "name: app\nrecipe: lamp\n", ".lando.local.yml": inbox });
+  expect(below.services.appserver).toMatchObject({ environment: mail });
+
+  const listed = await convert({ ".lando.yml": `${php}, mail: {type: mailpit, mailFrom: [worker]}}\n` });
+  expect(listed.services.worker).toMatchObject({ environment: mail });
+  expect(mapping(mapping(listed.services.appserver).environment)).not.toHaveProperty("MAIL_HOST");
+  const own = await convert({
+    ".lando.yml":
+      'name: app\nservices: {appserver: {type: "php:8.3", overrides: {environment: {MAIL_HOST: smtp.test}}}, mail: {type: mailpit}}\n',
+  });
+  expect(mapping(mapping(own.services.appserver).environment).MAIL_HOST).toBe("smtp.test");
+});

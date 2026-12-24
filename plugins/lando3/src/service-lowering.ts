@@ -25,7 +25,7 @@ import { dedupeDiagnostics, recipeSetting } from "./diagnostics.ts";
 import type { LegacyPrefixView } from "./effective-views.ts";
 import { withoutUnsetSections } from "./empty-sections.ts";
 import { followUrl, moveToFrontend, movedDefaultRoute, routesToFrontend } from "./frontend-move.ts";
-import { LANDO3_RECIPE_SERVICES, withLando3Defaults } from "./lando3-defaults.ts";
+import { LANDO3_RECIPE_SERVICES, mailpitSenders, withLando3Defaults } from "./lando3-defaults.ts";
 import { equal } from "./layer-delta-values.ts";
 import { mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
 import { lowerApi4Service } from "./lower-api4.ts";
@@ -230,6 +230,7 @@ export const lowerServiceViews = (
   const diagnostics: ConfigTranslateDiagnostic[] = [];
   const expectations = new Map<string, ConfigTranslateExpectation>();
   const defaultNotes = new Set<string>();
+  const inboxes = new Map<string, NonNullable<ReturnType<typeof mailpitSenders>>>();
   // A later file can add the task an event brackets, so the last view decides.
   let unbracketed: ConfigTranslateDiagnostic[] = [];
   // Lando 3 put the recipe under every file, so a file below the one that names it can change it too.
@@ -641,6 +642,18 @@ export const lowerServiceViews = (
       });
       if (withDefaults !== patch) services.set(name, withDefaults);
     }
+    for (const [name, service] of services) {
+      const inbox = mailpitSenders(name, service);
+      if (inbox !== undefined) inboxes.set(name, inbox);
+    }
+    for (const [inbox, { senders, environment }] of inboxes)
+      for (const sender of senders) {
+        const own = services.get(sender) ?? {};
+        const { environment: set, type } = { ...below(sender), ...own };
+        const isKnown = type !== undefined && (services.has(inbox) || services.has(sender));
+        if (!isKnown || mapping(set).MAIL_HOST !== undefined) continue;
+        services.set(sender, { ...own, environment: { ...environment, ...mapping(own.environment) } });
+      }
     const primary = lowerPrimary(primaryClaims, services, report);
     prefixes.push({
       targetLayer: view.targetLayer,

@@ -335,6 +335,15 @@ const withHtaccess = (name: string, patch: V4Wire, { effective }: DefaultsContex
     : { ...patch, allowOverride: true };
 };
 
+/** The services Lando 3's Mailpit told where to send mail, and the variables it told them with. */
+export const mailpitSenders = (name: string, { mailFrom, port, type }: V4Wire) =>
+  typeId(type) === "mailpit" && mailFrom !== false
+    ? {
+        senders: asList(mailFrom ?? ["appserver"]).map(String),
+        environment: { MAIL_HOST: name, MAIL_PORT: String(port ?? 1025) },
+      }
+    : undefined;
+
 /** A service's settings with what Lando 3 ran, under what the app sets. */
 export const withLando3Defaults = (name: string, patch: V4Wire, ctx: DefaultsContext): V4Wire => {
   const type = patch.type ?? ctx.effective(name).type;
