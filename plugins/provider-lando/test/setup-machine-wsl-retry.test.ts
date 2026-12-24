@@ -67,51 +67,92 @@ test("a dropped direct guest query runs again", async () => {
   expect(calls.map(([command]) => command)).toEqual(["wsl.exe", "wsl.exe"]);
 });
 
-test("a query that keeps being dropped names WSL, and later queries do not wait again", async () => {
-  // Given a WSL that drops every call after 30 seconds, as the real one does.
-  let calls = 0;
-  const elapsed: number[] = [];
-  const failures: unknown[] = [];
-  await Effect.runPromise(
+/** Runs `inspect` once per entry of `queries`, each call taking the scripted time on the test clock. */
+const timed = (
+  script: ReadonlyArray<{ readonly seconds: number; readonly answer: typeof INSPECTED }>,
+  queries: number,
+) =>
+  Effect.runPromise(
     Effect.gen(function* () {
+      const context = yield* Effect.context<never>();
+      let calls = 0;
       const runner = makeSystemPodmanMachineRunner(
         "podman",
         "lando",
         "win32",
         () => {
+          const next = script[Math.min(calls, script.length - 1)] ?? { seconds: 0, answer: INSPECTED };
           calls += 1;
           return {
-            stdout: new Blob([""]).stream(),
-            stderr: new Blob([DROPPED.stderr]).stream(),
-            exited: Effect.runPromise(Effect.sleep("30 seconds").pipe(Effect.provideContext(context))).then(
-              () => DROPPED.exitCode,
+            stdout: new Blob([next.answer.stdout]).stream(),
+            stderr: new Blob([next.answer.stderr]).stream(),
+            exited: Effect.runPromise(
+              Effect.sleep(`${next.seconds} seconds`).pipe(
+                Effect.as(next.answer.exitCode),
+                Effect.provideContext(context),
+              ),
             ),
           };
         },
         {},
       );
-      const context = yield* Effect.context<never>();
-      for (const query of [runner.inspect, runner.inspect, runner.createdAt ?? Effect.die("missing")]) {
-        const before = yield* Clock.currentTimeMillis;
-        const fiber = yield* Effect.forkChild(Effect.result(query));
+      const outcomes = [];
+      for (let query = 0; query < queries; query += 1) {
+        const before = { calls, at: yield* Clock.currentTimeMillis };
+        const fiber = yield* Effect.forkChild(Effect.result(runner.inspect));
         while (fiber.pollUnsafe() === undefined) {
           yield* Effect.promise(() => Bun.sleep(1));
           yield* TestClock.adjust("250 millis");
         }
         const result = yield* Fiber.join(fiber);
-        elapsed.push((yield* Clock.currentTimeMillis) - before);
-        if (Result.isFailure(result)) failures.push(result.failure);
+        const elapsed = (yield* Clock.currentTimeMillis) - before.at;
+        outcomes.push({ result, elapsed, calls: calls - before.calls });
       }
+      return outcomes;
     }).pipe(Effect.provide(TestClock.layer())),
   );
-  // Then the three queries together waited about 90 seconds and each one blames WSL.
-  expect(failures).toHaveLength(3);
-  for (const failure of failures) {
-    expect(failure).toMatchObject({ message: expect.stringContaining("(WSL) stopped answering") });
-    expect(failure).toMatchObject({ remediation: expect.stringContaining("not a problem with your app") });
+
+test("a healthy query still runs after earlier drops used up the wait", async () => {
+  // Given three queries that recovered from a drop, and a fourth drop that spends the last second.
+  const drop = (seconds: number) => ({ seconds, answer: DROPPED });
+  const healthy = { seconds: 1, answer: INSPECTED };
+  const outcomes = await timed(
+    [drop(30), healthy, drop(30), healthy, drop(29), healthy, drop(30), healthy],
+    5,
+  );
+  expect(outcomes.map(({ calls }) => calls)).toEqual([2, 2, 2, 1, 1]);
+  expect(outcomes.map(({ result }) => Result.isSuccess(result))).toEqual([true, true, true, false, true]);
+});
+
+test("a healthy query is not cut short by what is left of the wait", async () => {
+  // Given 89 of the 90 seconds lost, and a query that needs three.
+  const outcomes = await timed(
+    [
+      { seconds: 30, answer: DROPPED },
+      { seconds: 30, answer: DROPPED },
+      { seconds: 29, answer: DROPPED },
+      { seconds: 3, answer: INSPECTED },
+    ],
+    1,
+  );
+  expect(outcomes.map(({ result, calls }) => ({ result, calls }))).toEqual([
+    { result: Result.succeed("running"), calls: 4 },
+  ]);
+});
+
+test("with WSL dead, each query after the wait is used up tries once and names WSL", async () => {
+  const outcomes = await timed([{ seconds: 30, answer: DROPPED }], 4);
+  for (const { result } of outcomes) {
+    expect(Result.isFailure(result) && result.failure).toMatchObject({
+      message: expect.stringContaining("(WSL) stopped answering"),
+      remediation: expect.stringContaining("not a problem with your app"),
+    });
   }
-  expect(elapsed.reduce((sum, ms) => sum + ms, 0)).toBeLessThanOrEqual(91_000);
-  expect(calls).toBeLessThanOrEqual(4);
+  const [first, ...later] = outcomes;
+  expect(first?.calls).toBe(3);
+  expect(first?.elapsed).toBeLessThanOrEqual(92_000);
+  expect(later.map(({ calls }) => calls)).toEqual([1, 1, 1]);
+  for (const { elapsed } of later) expect(elapsed).toBeLessThanOrEqual(35_000);
 });
 
 test("a WSL call that never returns is stopped at the cap", async () => {

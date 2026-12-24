@@ -33,12 +33,17 @@ export const isDroppedWslCall = (cause: unknown): boolean => {
   );
 };
 
-/** The longest one command waits on WSL calls that go nowhere, over all its queries. */
+/** How much time WSL may lose, over all queries of one command, before a dropped query is final. */
 const WSL_WAIT_CAP_MS = Duration.toMillis("90 seconds");
+/** Every try gets at least this long, so WSL's own answer after 30 seconds arrives first. */
+const WSL_TRY_MIN_MS = Duration.toMillis("35 seconds");
 /** A long-lived process gets the full wait again once WSL has behaved for this long. */
 const WSL_WAIT_RESET_MS = Duration.toMillis("5 minutes");
 
-/** Runs read-only queries again when WSL drops them, until their shared wait is used up. */
+/**
+ * Runs read-only queries again when WSL drops them, until their shared wait is used up. The wait limits
+ * only the retries: every query still runs once, because WSL may be answering again.
+ */
 export const makeWslQueryRetry = () => {
   let lostMs = 0;
   let lostUntil = Number.NEGATIVE_INFINITY;
@@ -54,25 +59,28 @@ export const makeWslQueryRetry = () => {
   ): Effect.fn.Return<A, ProviderUnavailableError> {
     const startedAt = yield* Clock.currentTimeMillis;
     if (startedAt - lostUntil > WSL_WAIT_RESET_MS) lostMs = 0;
-    const remaining = WSL_WAIT_CAP_MS - lostMs;
-    if (remaining <= 0) return yield* Effect.fail(new WslUnresponsiveError(operation));
     const attempt = Effect.gen(function* () {
       const attemptedAt = yield* Clock.currentTimeMillis;
-      const result = yield* Effect.result(query);
+      const result = yield* query.pipe(
+        Effect.timeoutOrElse({
+          duration: Duration.millis(Math.max(WSL_WAIT_CAP_MS - lostMs, WSL_TRY_MIN_MS)),
+          orElse: () => Effect.fail(new WslUnresponsiveError(operation)),
+        }),
+        Effect.result,
+      );
       const dropped = Result.isFailure(result) && result.failure instanceof WslUnresponsiveError;
       if (dropped) yield* recordLost(attemptedAt);
-      return { result, dropped };
+      return { result, retry: dropped && lostMs < WSL_WAIT_CAP_MS };
     });
     const { last } = yield* runProbeDetailed(
       {
         id: "provider-lando-wsl-query",
-        policy: { maxAttempts: 10, delay: Duration.millis(250), timeout: Duration.millis(remaining) },
-        classify: ({ dropped }) => (dropped ? "red" : "green"),
+        policy: { maxAttempts: 10, delay: Duration.millis(250) },
+        classify: ({ retry }) => (retry ? "red" : "green"),
       },
       attempt,
     );
-    if (last !== undefined) return yield* Effect.fromResult(last.value.result);
-    yield* recordLost(startedAt);
-    return yield* Effect.fail(new WslUnresponsiveError(operation));
+    if (last === undefined) return yield* Effect.fail(new WslUnresponsiveError(operation));
+    return yield* Effect.fromResult(last.value.result);
   });
 };
