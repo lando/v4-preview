@@ -102,6 +102,23 @@ lando destroy --keep-data
 This removes the app's containers and networks and keeps your source files and named volumes. Omit `--keep-data` to delete the volumes too, including the `node_modules` volumes of `web` and `storybook`.
 
 <Guide>
+  <Scenario id="storybook-config" render={false} reason="Verify the fixture Landofile with the storybook service passes config lint and resolves the expected route and readiness settings">
+    <Step name="fixture-config">
+      <UseFixture name="nextjs-storybook" />
+      <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
+      <Verify command="lando app:config --jq .result.landofile.services.storybook.readiness.url" expect={{ stdout: "http://localhost:6006/index.json\n" }} />
+      <Verify command="lando app:config --jq '.result.landofile.services.storybook.routes[0].endpoint'" expect={{ stdout: "6006\n" }} />
+    </Step>
+  </Scenario>
+  <Scenario id="storybook-in-place-config" render={false} reason="Verify adding services.storybook in place after lando init stays in the app root and passes config lint">
+    <Step name="init-and-configure">
+      <Run command="lando init --recipe nextjs --name=nextjs-storybook --answer=database=none --yes ." />
+      <Run command={`lando app:config:set services.storybook '{"type":"node:{{ recipe.node }}","command":[":node-install-run","storybook","--host","0.0.0.0","--ci"],"routes":[{"hostname":"storybook.{{ app.name }}.{{ proxy.defaultDomain }}","endpoint":6006}],"readiness":{"kind":"http","url":"http://localhost:6006/index.json","intervalSeconds":2,"retries":60}}' --type json`} />
+      <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
+      <Verify command="lando app:config --jq .result.landofile.services.storybook.readiness.url" expect={{ stdout: "http://localhost:6006/index.json\n" }} />
+      <Verify command="lando app:config --jq '.result.landofile.services.storybook.routes[0].endpoint'" expect={{ stdout: "6006\n" }} />
+    </Step>
+  </Scenario>
   <Scenario id="storybook-beside-nextjs" layer="e2e" timeout={900000} render={false} reason="Scaffold Next.js, add Storybook, serve it from its own service through the router, and build the static site">
     <Step name="create-app">
       <Run command="lando init --recipe nextjs --name=nextjs-storybook --answer=database=none --yes ." />
@@ -113,9 +130,9 @@ This removes the app's containers and networks and keeps your source files and n
       <Verify command="lando exec web -- npx storybook --version" expect={{ stdout: { regex: "11[.]1[.]0" } }} />
       <Verify command={`lando exec web -- grep -c '\"storybook\": \"storybook dev -p 6006\"' package.json`} expect={{ stdout: "1\n" }} />
     </Step>
-    <Hidden reason="Apply the page's storybook service from the fixture Landofile">
+    <Hidden reason="Apply the page's storybook service to .lando.yml in the scaffolded app directory">
       <Step name="configure">
-        <UseFixture name="nextjs-storybook" />
+        <Run command={`lando app:config:set services.storybook '{"type":"node:{{ recipe.node }}","command":[":node-install-run","storybook","--host","0.0.0.0","--ci"],"routes":[{"hostname":"storybook.{{ app.name }}.{{ proxy.defaultDomain }}","endpoint":6006}],"readiness":{"kind":"http","url":"http://localhost:6006/index.json","intervalSeconds":2,"retries":60}}' --type json`} />
         <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
       </Step>
     </Hidden>
