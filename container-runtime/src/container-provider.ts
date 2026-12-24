@@ -383,6 +383,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
           : beforeArtifactWrite(
               buildContainerArtifact(spec, {
                 providerId: ctx.providerId,
+                engine: (dialect.lifecycle ?? libpodLifecycleDialect).engine,
                 api,
                 sourceEnv: ctx.env,
               }),

@@ -1,0 +1,93 @@
+import { randomUUID } from "node:crypto";
+import { type ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
+import { Effect } from "effect";
+
+import { type BuildContextEntry, tarStream } from "./build-context.ts";
+import { isSuccessStatus } from "./engine-api.ts";
+import type { ContainerBuildHttpApi } from "./image-build-http.ts";
+
+const BUILD_BASE_TAG_PREFIX = "base-";
+
+/** Whether an image name is the temporary one a running build gives its base image. */
+export const isBuildBaseRef = (ref: string): boolean =>
+  ref.slice(ref.lastIndexOf("/") + 1).includes(`:${BUILD_BASE_TAG_PREFIX}`);
+
+const EMPTY_DIRECTORY: BuildContextEntry = { kind: "directory", name: ".lando-volume/", mode: 0o755 };
+
+/**
+ * An image can declare a VOLUME path it does not contain, as MinIO images do. Buildah gives each step
+ * that directory; BuildKit does not. Copying an empty directory there creates a missing path and leaves
+ * an existing one with its contents, owner, and mode.
+ */
+export const volumeDirectories = (
+  volumes: ReadonlyArray<string>,
+): { readonly instructions: ReadonlyArray<string>; readonly entries: ReadonlyArray<BuildContextEntry> } => ({
+  instructions: volumes.map((path) => `COPY ${JSON.stringify([EMPTY_DIRECTORY.name, `${path}/`])}`),
+  entries: volumes.length === 0 ? [] : [EMPTY_DIRECTORY],
+});
+
+type EngineRequest = NonNullable<ContainerBuildHttpApi["request"]>;
+
+/**
+ * Runs `use` with a name only that build uses for its base image, and removes the name afterwards.
+ * BuildKit reads `FROM sha256:<id>` as a repository called `sha256` and asks a registry for it, so a
+ * base image needs a name.
+ *
+ * Deleting an image's last name deletes the image. That is right for a base this build made. A `shared`
+ * base can belong to the user, so its name first moves onto an empty image.
+ */
+export const withBuildBaseName = <A, E, R>(
+  input: {
+    readonly request: EngineRequest;
+    /** Repository that holds the name; the produced artifact's own name. */
+    readonly repository: string;
+    readonly shared: boolean;
+  },
+  use: (name: string) => Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> =>
+  Effect.suspend(() => {
+    const tag = `${BUILD_BASE_TAG_PREFIX}${randomUUID()}`;
+    const name = `${input.repository}:${tag}`;
+    const release = Effect.gen(function* () {
+      if (input.shared) {
+        const destination = new URLSearchParams({ repo: input.repository, tag }).toString();
+        const moved = yield* input.request({
+          method: "POST",
+          path: `/images/create?fromSrc=-&${destination}`,
+          headers: { "Content-Type": "application/x-tar" },
+          stdin: tarStream([]),
+        });
+        if (!isSuccessStatus(moved.status)) return;
+      }
+      yield* input.request({ method: "DELETE", path: `/images/${encodeURIComponent(name)}` });
+    });
+    // A spare name does no harm to the image, so failing to remove it never fails a finished build.
+    return use(name).pipe(Effect.ensuring(Effect.ignore(release)));
+  });
+
+export const tagBuildBase = Effect.fnUntraced(function* (input: {
+  readonly providerId: string;
+  readonly request: EngineRequest;
+  readonly baseRef: string;
+  readonly name: string;
+}): Effect.fn.Return<void, ProviderUnavailableError | ProviderInternalError> {
+  const separator = input.name.lastIndexOf(":");
+  const destination = new URLSearchParams({
+    repo: input.name.slice(0, separator),
+    tag: input.name.slice(separator + 1),
+  });
+  const response = yield* input.request({
+    method: "POST",
+    path: `/images/${encodeURIComponent(input.baseRef)}/tag?${destination.toString()}`,
+  });
+  if (isSuccessStatus(response.status)) return;
+  return yield* Effect.fail(
+    new ProviderUnavailableError({
+      providerId: input.providerId,
+      operation: "buildArtifact",
+      message: `Naming the base image ${input.baseRef} for its build failed with HTTP ${response.status}.`,
+      details: { status: response.status },
+      remediation: "Run the command again so Lando prepares the base image again.",
+    }),
+  );
+});

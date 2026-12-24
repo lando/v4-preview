@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import { collectProxyUrls } from "@lando/redaction/plan-values";
 import { type ArtifactBuildError, ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
 import type { ServicePlan } from "@lando/sdk/schema";
@@ -6,11 +7,15 @@ import type { ArtifactBuildRequest, ProviderArtifactRef } from "@lando/sdk/servi
 import { Effect } from "effect";
 
 import { type BuildContextEntry, packBuildContext, tarStream, tarText } from "./build-context.ts";
+import { tagBuildBase, volumeDirectories, withBuildBaseName } from "./image-build-base.ts";
 import { type PreparedBuildStep, copyInstructions, prepareDerivedBuild } from "./image-build-ca.ts";
 import { type ContainerBuildOptions, requestContainerBuild } from "./image-build-http.ts";
-import { inspectInheritedImageUser, validateDockerfileUser } from "./image-build-user.ts";
+import { withBuildSession } from "./image-build-session.ts";
+import { validateDockerfileUser } from "./image-build-user.ts";
+import { type ImageConfig, inspectImageConfig } from "./image-config.ts";
 
 export { buildContextContentDigest, packBuildContext } from "./build-context.ts";
+export { isBuildBaseRef } from "./image-build-base.ts";
 export type {
   ContainerBuildHttpRequest,
   ContainerBuildHttpResponse,
@@ -65,13 +70,15 @@ type DerivedDockerfileInput = {
   readonly steps: ReadonlyArray<PreparedBuildStep>;
   readonly inheritedUser: string;
   readonly finalUser: string;
+  /** Instructions Lando needs before the steps, which build output does not show. */
+  readonly setup?: ReadonlyArray<string>;
 };
 
 const dockerfileForDerivedBuild = Effect.fnUntraced(function* (
   input: DerivedDockerfileInput,
 ): Effect.fn.Return<string, ProviderInternalError> {
   yield* validateDockerfileToken(input.baseRef, "Base image reference", input.providerId);
-  const instructions = [`FROM ${input.baseRef}`];
+  const instructions = [`FROM ${input.baseRef}`, ...(input.setup ?? [])];
   let active = input.inheritedUser;
   for (const step of input.steps) {
     const target = step.user ?? input.finalUser;
@@ -106,7 +113,20 @@ const resolvedBaseRef = (artifact: Extract<ServicePlan["artifact"], { readonly k
     ? artifact.ref
     : `${artifact.ref}@${artifact.digest}`;
 
-const buildPath = (input: ArtifactBuildRequest, tag: string | undefined, derived: boolean): `/${string}` => {
+type BuildKitQuery = {
+  readonly session?: string;
+  /** BuildKit ignores a local base of another platform and asks a registry for it instead. */
+  readonly platform?: string;
+  /** Dockerfile frontend that replaces the one the Dockerfile's `# syntax=` line names. */
+  readonly frontend?: string;
+};
+
+const buildPath = (
+  input: ArtifactBuildRequest,
+  tag: string | undefined,
+  derived: boolean,
+  buildKit?: BuildKitQuery,
+): `/${string}` => {
   const params = new URLSearchParams();
   if (tag !== undefined) params.set("t", tag);
   if (!derived || tag !== undefined) params.set("labels", JSON.stringify(input.labels));
@@ -116,15 +136,35 @@ const buildPath = (input: ArtifactBuildRequest, tag: string | undefined, derived
       "dockerfile",
       artifact.specInline !== undefined ? INLINE_DOCKERFILE_NAME : (artifact.spec ?? "Dockerfile"),
     );
-    if (artifact.args !== undefined) params.set("buildargs", JSON.stringify(artifact.args));
+    const args = {
+      ...artifact.args,
+      ...(buildKit?.frontend === undefined ? {} : { BUILDKIT_SYNTAX: buildKit.frontend }),
+    };
+    if (Object.keys(args).length > 0) params.set("buildargs", JSON.stringify(args));
     if (artifact.target !== undefined) params.set("target", artifact.target);
   } else {
     params.set("dockerfile", "Dockerfile");
   }
   // Buildah keeps mounted stage containers after FROM-only, failed, or interrupted builds without forcerm.
   params.set("forcerm", "true");
+  if (buildKit !== undefined) {
+    params.set("version", "2");
+    if (buildKit.session !== undefined) params.set("session", buildKit.session);
+    if (buildKit.platform !== undefined) params.set("platform", buildKit.platform);
+  }
   return `/build?${params.toString()}`;
 };
+
+const platformOf = ({ platform }: ImageConfig): Pick<BuildKitQuery, "platform"> =>
+  platform === undefined ? {} : { platform };
+
+/**
+ * Docker 26 and older hand an uploaded context to a frontend once, and newer releases of Docker's own
+ * frontend ask for it twice. `docker/dockerfile:1.10` is the newest that works on all of them.
+ */
+const SINGLE_READ_FRONTEND = "docker/dockerfile:1.10";
+const CONTEXT_READ_TWICE = /build-context-\w+": context not found/u;
+const DOCKER_FRONTEND = /^#\s*syntax\s*=\s*(?:docker\.io\/)?docker\/dockerfile(?::|\s*$)/imu;
 
 export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(function* (
   input: ArtifactBuildRequest,
@@ -175,6 +215,53 @@ export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(functio
   const proxyUrls = artifact?.kind === "build" ? collectProxyUrls(artifact.args) : [];
   const streamOptions = options.api.stream === undefined ? {} : { stream: options.api.stream };
   const outputOptions = input.onOutput === undefined ? {} : { onOutput: input.onOutput };
+  const inspectBase = (baseRef: string) =>
+    inspectImageConfig({ baseRef, providerId: options.providerId, request, subject: "inherited image" });
+  const onDocker = options.engine === "docker";
+  const buildDerived = Effect.fnUntraced(function* (
+    baseRef: string,
+    config: ImageConfig | undefined,
+    buildKit?: BuildKitQuery,
+  ) {
+    const inheritedUser = needsInheritedUser
+      ? yield* validateDockerfileUser(config?.user || "root", "inherited image user", options.providerId)
+      : "root";
+    const directories = volumeDirectories(onDocker ? (config?.volumes ?? []) : []);
+    const dockerfile = yield* dockerfileForDerivedBuild({
+      providerId: options.providerId,
+      baseRef,
+      steps,
+      inheritedUser,
+      finalUser: service.user ?? inheritedUser,
+      setup: directories.instructions,
+    });
+    const entries: ReadonlyArray<BuildContextEntry> = [
+      { kind: "file", name: "Dockerfile", mode: 0o644, content: tarText(dockerfile) },
+      ...directories.entries,
+      ...derivedEntries,
+    ];
+    return (yield* requestContainerBuild({
+      request,
+      ...streamOptions,
+      options,
+      ...outputOptions,
+      path: buildPath(input, tag, true, buildKit),
+      tag,
+      ownInstructions: dockerfile
+        .split("\n")
+        .slice(1 + directories.instructions.length)
+        .filter((line) => /^(?:COPY|RUN) /u.test(line)),
+      stdin: tarStream(entries),
+      secretValues,
+      proxyUrls,
+    })).digest;
+  });
+  const withSession = <A, E, R>(use: (session: BuildKitQuery) => Effect.Effect<A, E, R>) =>
+    options.api.stream === undefined
+      ? use({})
+      : withBuildSession({ providerId: options.providerId, stream: options.api.stream }, (session) =>
+          use({ session }),
+        );
   if (artifact?.kind === "build") {
     const packed = yield* Effect.tryPromise({
       try: () => packBuildContext(artifact.context),
@@ -188,10 +275,10 @@ export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(functio
             "Re-run the command after checking provider logs; if it persists, report the internal provider error.",
         }),
     });
-    const stdin =
+    const context: ReadonlyArray<BuildContextEntry> =
       artifact.specInline === undefined
-        ? packed.tar
-        : tarStream([
+        ? packed.entries
+        : [
             ...packed.entries.filter((entry) => entry.name !== INLINE_DOCKERFILE_NAME),
             {
               kind: "file",
@@ -199,52 +286,67 @@ export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(functio
               mode: 0o644,
               content: tarText(artifact.specInline),
             },
-          ]);
-    const baseTag = steps.length === 0 ? tag : undefined;
-    const base = yield* requestContainerBuild({
-      request,
-      ...streamOptions,
-      options,
-      ...outputOptions,
-      path: buildPath(input, baseTag, false),
-      ...(baseTag === undefined ? {} : { tag: baseTag }),
-      stdin,
-      secretValues,
-      proxyUrls,
-    });
-    digest = base.digest;
-    if (steps.length > 0) {
-      const baseRef = yield* requireBuildId(base, options.providerId);
-      const inheritedUser = needsInheritedUser
-        ? yield* inspectInheritedImageUser({ baseRef, providerId: options.providerId, request })
-        : "root";
-      const dockerfile = yield* dockerfileForDerivedBuild({
-        providerId: options.providerId,
-        baseRef,
-        steps,
-        inheritedUser,
-        finalUser: service.user ?? inheritedUser,
-      });
-      const entries: ReadonlyArray<BuildContextEntry> = [
-        { kind: "file", name: "Dockerfile", mode: 0o644, content: tarText(dockerfile) },
-        ...derivedEntries,
-      ];
-      digest = (yield* requestContainerBuild({
+          ];
+    const buildAuthored = (baseTag: string | undefined, buildKit?: BuildKitQuery) =>
+      requestContainerBuild({
         request,
         ...streamOptions,
         options,
         ...outputOptions,
-        path: buildPath(input, tag, true),
-        tag,
-        stdin: tarStream(entries),
+        path: buildPath(input, baseTag, false, buildKit),
+        ...(baseTag === undefined ? {} : { tag: baseTag }),
+        stdin: tarStream(context),
         secretValues,
         proxyUrls,
-      })).digest;
+      });
+    const namesDockerFrontend = () => {
+      const name =
+        artifact.specInline === undefined ? (artifact.spec ?? "Dockerfile") : INLINE_DOCKERFILE_NAME;
+      const dockerfile = context.find((entry) => entry.name === posix.normalize(name));
+      return (
+        dockerfile?.kind === "file" && DOCKER_FRONTEND.test(new TextDecoder().decode(dockerfile.content))
+      );
+    };
+    const buildAuthoredWithBuildKit = (baseTag: string, buildKit: BuildKitQuery) =>
+      buildAuthored(baseTag, buildKit).pipe(
+        Effect.catchTag("ArtifactBuildError", (error) =>
+          CONTEXT_READ_TWICE.test(error.message) && namesDockerFrontend()
+            ? buildAuthored(baseTag, { ...buildKit, frontend: SINGLE_READ_FRONTEND })
+            : Effect.fail(error),
+        ),
+      );
+    if (onDocker) {
+      digest = yield* withSession((session) =>
+        steps.length === 0
+          ? buildAuthoredWithBuildKit(tag, session).pipe(Effect.map((built) => built.digest))
+          : withBuildBaseName({ request, repository: tag, shared: false }, (name) =>
+              Effect.gen(function* () {
+                yield* buildAuthoredWithBuildKit(name, session);
+                const config = yield* inspectBase(name);
+                return yield* buildDerived(name, config, { ...session, ...platformOf(config) });
+              }),
+            ),
+      );
+    } else {
+      const base = yield* buildAuthored(steps.length === 0 ? tag : undefined);
+      digest = base.digest;
+      if (steps.length > 0) {
+        const baseRef = yield* requireBuildId(base, options.providerId);
+        digest = yield* buildDerived(baseRef, needsInheritedUser ? yield* inspectBase(baseRef) : undefined);
+      }
     }
   } else if (artifact?.kind === "ref" && steps.length > 0) {
     const resolvedRef = resolvedBaseRef(artifact);
-    let baseRef = resolvedRef;
-    if (needsInheritedUser) {
+    if (onDocker) {
+      const config = yield* inspectBase(resolvedRef);
+      digest = yield* withSession((session) =>
+        withBuildBaseName({ request, repository: tag, shared: true }, (name) =>
+          tagBuildBase({ providerId: options.providerId, request, baseRef: resolvedRef, name }).pipe(
+            Effect.andThen(buildDerived(name, config, { ...session, ...platformOf(config) })),
+          ),
+        ),
+      );
+    } else if (needsInheritedUser) {
       const baseDockerfile = yield* dockerfileForDerivedBuild({
         providerId: options.providerId,
         baseRef: resolvedRef,
@@ -264,33 +366,11 @@ export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(functio
         secretValues,
         proxyUrls,
       });
-      baseRef = yield* requireBuildId(base, options.providerId);
+      const baseRef = yield* requireBuildId(base, options.providerId);
+      digest = yield* buildDerived(baseRef, yield* inspectBase(baseRef));
+    } else {
+      digest = yield* buildDerived(resolvedRef, undefined);
     }
-    const inheritedUser = needsInheritedUser
-      ? yield* inspectInheritedImageUser({ baseRef, providerId: options.providerId, request })
-      : "root";
-    const dockerfile = yield* dockerfileForDerivedBuild({
-      providerId: options.providerId,
-      baseRef,
-      steps,
-      inheritedUser,
-      finalUser: service.user ?? inheritedUser,
-    });
-    const entries: ReadonlyArray<BuildContextEntry> = [
-      { kind: "file", name: "Dockerfile", mode: 0o644, content: tarText(dockerfile) },
-      ...derivedEntries,
-    ];
-    digest = (yield* requestContainerBuild({
-      request,
-      ...streamOptions,
-      options,
-      ...outputOptions,
-      path: buildPath(input, tag, true),
-      tag,
-      stdin: tarStream(entries),
-      secretValues,
-      proxyUrls,
-    })).digest;
   } else {
     return yield* Effect.fail(
       new ProviderInternalError({
