@@ -280,7 +280,7 @@ lando app:config:lint
 ```
 
 Follow the Laravel creation steps above, skipping `lando mariadb`. Composer creates and migrates
-`database/database.sqlite`; Lando writes only `DB_CONNECTION=sqlite` to `.env` and
+`database/database.sqlite`; Lando writes `DB_CONNECTION=sqlite` and no other `DB_*` setting to `.env`, and
 declares that file on `appserver`. There is no database service. An optional queue worker
 uses the same file and connection. After the app is running and the file exists,
 these commands export, import, and snapshot it. **Import replaces the database's

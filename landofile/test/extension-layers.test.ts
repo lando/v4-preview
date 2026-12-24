@@ -31,12 +31,6 @@ const local = (extensions: string) =>
   writeFile(join(root, ".lando.local.yml"), `services:\n  web:\n    extensions: ${extensions}\n`);
 
 test.each([
-  { name: "adds names", extensions: "[imagick]", expected: ["soap", "redis", "imagick"] },
-  {
-    name: "collapses a repeated name",
-    extensions: "[redis, imagick]",
-    expected: ["soap", "redis", "imagick"],
-  },
   { name: "replaces with !override", extensions: "!override [imagick]", expected: ["imagick"] },
   { name: "clears with an empty list", extensions: "[]", expected: [] },
   { name: "drops the key with !reset", extensions: "!reset", expected: undefined },

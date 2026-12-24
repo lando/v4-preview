@@ -31,7 +31,7 @@ The first line of `lando xdebug status`, `lando xdebug on`, and `lando xdebug of
 
 `xdebug: true` enables mode `debug`. A string such as `xdebug: "debug,develop"` sets `xdebug.mode` to that list. `xdebug: false` (the default) installs nothing. Setting `XDEBUG_MODE` in `environment:` does not add the extension.
 
-Xdebug isn't an [`extensions:`](../services/php-customization.mdx#add-a-php-extension) entry: Lando refuses `extensions: [xdebug]` and tells you to set `xdebug:`. The two keys work together on one service. The Xdebug build also leaves PHP's compiler and headers in the image, so a `build.artifact` step that [compiles another extension](../services/php-customization.mdx#install-an-extension-lando-doesnt-list) still works.
+Xdebug isn't an [`extensions:`](../services/php-customization.mdx#add-a-php-extension) entry: Lando refuses `extensions: [xdebug]` and tells you to set `xdebug:`. The two keys work together on one service.
 
 If more than one PHP service enables Xdebug, `lando xdebug` uses the
 [primary service](../landofile/your-landofile.mdx#choose-the-default-service)

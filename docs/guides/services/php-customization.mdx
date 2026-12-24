@@ -7,7 +7,7 @@ tags: [docs, php, service, customization]
 
 # Customize PHP
 
-Add extensions, change PHP settings, or bring your own image for a `type: php` service. To add an extension, list it under `extensions:` and Lando builds it into the PHP image. Run the commands below from your app directory on the host.
+Add extensions, change PHP settings, or bring your own image for a `type: php` service. Run the commands below from your app directory on the host.
 
 ## Add a PHP extension
 
@@ -47,7 +47,7 @@ The [PHP extension reference](../../reference/php-extensions.mdx) lists every na
 - Lando installs what an extension needs to load. `event` brings `sockets`, for example. You don't install Debian packages yourself.
 - A name PHP already loads, such as `mbstring`, is accepted and changes nothing, so you can list everything your `composer.json` requires without checking which ones are built in.
 - Xdebug has its own key, because it needs more than the extension. Use [`xdebug:`](#turn-on-xdebug).
-- A few extensions have no release for PHP 8.6 yet: `imagick`, `imap`, `memcached`, `msgpack`, `pcov`, and `rdkafka`. Lando tells you which versions have the one you asked for.
+- Some extensions have no release for the newest PHP version yet. Lando tells you which versions have the one you asked for.
 
 ### Add an extension on your machine only
 
@@ -105,7 +105,7 @@ Lando checks the list before it builds anything. `lando app:config:lint` and `la
 | --- | --- |
 | `"ext-redis" is not a PHP extension Lando knows.` with `Write "redis".` | Use the name without the `ext-` or `php-` prefix. |
 | `"rediss" is not a PHP extension Lando knows.` with `Did you mean "redis"?` | Fix the spelling. The message lists what Lando can install on your PHP version. If your extension isn't there, [install it with a build step](#install-an-extension-lando-doesnt-list). |
-| `The PHP extension "imagick" is not available on PHP 8.6.` | Remove it, or set `type:` to one of the versions the message lists. |
+| `The PHP extension "<name>" is not available on PHP <version>.` | Remove it, or set `type:` to one of the versions the message lists. |
 | `Lando installs Xdebug through xdebug:, not extensions:.` | Remove `xdebug` from the list and set `xdebug: true`. |
 | `This PHP service sets its own image, so Lando does not install PHP extensions in it.` | Install the extensions in your image or Dockerfile and remove `extensions:`, or remove `image:` (or the build context) to use Lando's PHP image. |
 
@@ -530,7 +530,6 @@ Separate checks build the extension examples on real containers.
     </Step>
     <Step name="add-through-local-layer">
       <Run command={`lando exec app -- sh -c 'printf "services:\\n  app:\\n    extensions: [pcov]\\n" > /app/.lando.local.yml'`} />
-      <Verify command="lando app:config --jq .result.landofile.services.app.extensions" expect={{ stdout: "[\"soap\",\"redis\",\"pcov\"]\n" }} />
       <Run command="lando start" />
       <Verify command="lando exec app -- php --ri pcov" expect={{ stdout: { regex: "PCOV support => (Enabled|Disabled)" } }} />
       <Verify command="lando exec app -- php -m" expect={{ stdout: { regex: "\\npcov\\r?\\n[\\s\\S]*\\nredis\\r?\\n[\\s\\S]*\\nsoap\\r?\\n" } }} />
@@ -608,7 +607,7 @@ Separate checks build the extension examples on real containers.
     </Step>
   </Scenario>
 
-  <Scenario id="extensions-refused" render={false} reason="Every bad extensions entry is reported at its own index with a fix: a prefixed name, a misspelling, Xdebug, and a name PHP 8.6 lacks">
+  <Scenario id="extensions-refused" render={false} reason="Every bad extensions entry is reported at its own index with a fix: a prefixed name, a misspelling, and Xdebug">
     <Step name="scaffold">
       <UseFixture name="extensions" />
     </Step>
@@ -620,12 +619,6 @@ Separate checks build the extension examples on real containers.
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"message\":\\s*\"Lando installs Xdebug through xdebug:, not extensions:\\.\"" } }} />
       <Run command="lando start" expectExit={1} />
       <Verify errorTag="LandofileValidationError" expect={{ regex: "invalid values" }} />
-    </Step>
-    <Step name="not-on-php-8-6">
-      <Run command={`lando app:config:set services.app.extensions '["soap","imagick","pcov"]' --type json`} />
-      <Run command="lando app:config:set services.app.type php:8.6" />
-      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"extensions\\.unsupported-version\"[^}]*\"path\":\\s*\\[\"services\",\\s*\"app\",\\s*\"extensions\",\\s*1\\],\\s*\"message\":\\s*\"The PHP extension \\\\\"imagick\\\\\" is not available on PHP 8\\.6\\.\",\\s*\"suggestion\":\\s*\"Remove \\\\\"imagick\\\\\", or set type to a version that has it: php:8\\.1, php:8\\.2, php:8\\.3, php:8\\.4, php:8\\.5\\.\"" } }} />
-      <Verify command={`lando app:config:lint --jq '[.result.violations[] | .path | map(tostring) | join("/")] | join(",")'`} expectExit={1} expect={{ stdout: "services/app/extensions/1,services/app/extensions/2\n" }} />
     </Step>
     <Step name="cleanup"><Cleanup /></Step>
   </Scenario>

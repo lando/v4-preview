@@ -90,18 +90,18 @@ describe("extensions", () => {
     // Given / When / Then
     expect(findings({ extensions: "soap" }).map(({ path }) => path)).toEqual([["extensions"]]);
   });
+});
 
-  test("admit authored expressions", () => {
-    // Given
-    const services = {
-      db: { cnf: { max_allowed_packet: "{{ env.PACKET }}" } },
-      web: { extensions: ["{{ env.EXTENSION }}"] },
-    };
-    // When
-    const result = Schema.decodeUnknownResult(LandofileAuthoringFragment)({ services }, strict);
-    // Then
-    expect(Result.isSuccess(result)).toBe(true);
-  });
+test("cnf and extensions admit authored expressions", () => {
+  // Given
+  const services = {
+    db: { cnf: { max_allowed_packet: "{{ env.PACKET }}" } },
+    web: { extensions: ["{{ env.EXTENSION }}"] },
+  };
+  // When
+  const result = Schema.decodeUnknownResult(LandofileAuthoringFragment)({ services }, strict);
+  // Then
+  expect(Result.isSuccess(result)).toBe(true);
 });
 
 describe("conf", () => {
