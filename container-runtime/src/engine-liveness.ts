@@ -96,7 +96,9 @@ const engineSilent = (
       changesState(request) ? " The change may still have happened." : ""
     }`,
     details: redactDetails({ method: request.method, path: request.path }, redactorFor(ctx)),
-    remediation: `Check that ${engine} is running, and restart it if it is stuck. Then run \`lando doctor\` and try again.`,
+    remediation:
+      ctx.silentRemediation ??
+      `Check that ${engine} is running, and restart it if it is stuck. Then run \`lando doctor\` and try again.`,
   });
 
 export const isEngineSilent = (error: unknown): boolean =>

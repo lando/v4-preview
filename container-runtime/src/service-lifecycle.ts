@@ -19,6 +19,7 @@ import { Effect } from "effect";
 import { type AdoptionReceipt, dataRootRefusal, decideDataRootOwnership } from "./data-root-ownership.ts";
 import type { EngineHttpApi, EngineHttpResponse, ProviderErrorContext } from "./engine-api.ts";
 import { missingApi, missingService } from "./engine-errors.ts";
+import { isEngineSilent } from "./engine-liveness.ts";
 import { decodeNativeObservation, serviceContainerOwnershipProblem } from "./native-ownership.ts";
 import { serviceContainerName } from "./plan.ts";
 import { stopGraceFromInspectBody } from "./podman/inspect-stop.ts";
@@ -61,15 +62,16 @@ const lifecycleRequest = Effect.fnUntraced(function* (
       path: `/containers/${encodeURIComponent(input.container)}/${input.operation}`,
     }),
   ).pipe(
-    mapFailures(
-      (cause) =>
-        new ProviderUnavailableError({
-          providerId: ctx.providerId,
-          operation: input.operation,
-          message: `provider-${ctx.providerId} ${input.requestAction} request failed.`,
-          remediation: ctx.remediation,
-          cause,
-        }),
+    mapFailures((cause) =>
+      isEngineSilent(cause)
+        ? cause
+        : new ProviderUnavailableError({
+            providerId: ctx.providerId,
+            operation: input.operation,
+            message: `provider-${ctx.providerId} ${input.requestAction} request failed.`,
+            remediation: ctx.remediation,
+            cause,
+          }),
     ),
   );
   let response: EngineHttpResponse;

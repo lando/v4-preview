@@ -296,3 +296,25 @@ test("a restart whose inspection failed waits out the planned grace, or has no l
   expect(unplanned.early).toBeUndefined();
   expect(unplanned.result).toMatchObject({ _tag: "Success" });
 });
+
+test.each(["start", "stop", "restart"] as const)(
+  "a silent engine reaches the caller unchanged from %s",
+  async (action) => {
+    const silent = new ProviderUnavailableError({
+      providerId: "podman",
+      operation: "engine-liveness",
+      message: "Podman stopped answering: no reply for 60 seconds.",
+      remediation: "Restart it.",
+    });
+    const failure = await Effect.runPromise(
+      postServiceLifecycle(plan, target, action, {
+        api: {
+          request: (request) =>
+            request.method === "GET" ? Effect.succeed({ status: 200, body: "{}" }) : Effect.fail(silent),
+        },
+        ctx: { providerId: "podman", remediation: "repair", env: {} },
+      }).pipe(Effect.flip),
+    );
+    expect(failure).toBe(silent);
+  },
+);

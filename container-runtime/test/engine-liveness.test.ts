@@ -218,6 +218,22 @@ test("a hung request inside a finalizer is released", async () => {
   ]);
 });
 
+test("a provider's own advice replaces the general one", async () => {
+  const error = await onTestClock(
+    Effect.gen(function* () {
+      const fiber = yield* whileEngineAnswers(
+        Effect.never,
+        pings([undefined]).liveness,
+        { ...ctx, silentRemediation: "Run `lando setup`." },
+        listing,
+      ).pipe(Effect.flip, Effect.forkChild);
+      yield* TestClock.adjust("60 seconds");
+      return yield* Fiber.join(fiber);
+    }),
+  );
+  expect(error.remediation).toBe("Run `lando setup`.");
+});
+
 test.each([
   ["POST", "/containers/create?name=web", "creating a container", true],
   ["POST", "/libpod/containers/web/wait?condition=stopped", "waiting for a container to exit", false],
