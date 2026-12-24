@@ -39,11 +39,9 @@ import type { ExposureInput } from "../project-approval/exposure-facts.ts";
 import { planExposureGate } from "../project-approval/plan-exposure.ts";
 import { applyPreparedAppFeatures } from "../services/app-feature.ts";
 import { appFeatureCacheInput } from "../services/app-feature-preparation.ts";
-import { trustEnvironment } from "../services/config.ts";
 import { validateServiceDependencies } from "../services/dependency-validation.ts";
 import type { ApplicationConfig } from "../services/feature-preparation.ts";
 import { resolveSecurityFeature } from "../services/network-inject.ts";
-import { containerNoProxy } from "../services/no-proxy.ts";
 import { certificateLeafLocation, resolveCertsFeature } from "../services/service-certs.ts";
 import { resolveGpgAgentIntent } from "../subsystems/gpg-agent/intent.ts";
 import { SSH_AGENT_FEATURE_ID } from "../subsystems/ssh/api.ts";
@@ -179,10 +177,9 @@ function* assemblePlan(
     configured: globalConfig?.defaultRouterService,
     platform: policyOwner.platform,
   });
-  const trustEnv = yield* trustEnvironment(authoredLandofile.context.env);
   const { networkPlan, globalCas } = yield* planGlobalNetworkTrust({
     network: globalConfig?.network,
-    env: trustEnv,
+    env: authoredLandofile.context.env,
     appRoot,
     landofilePath,
   });
@@ -232,8 +229,7 @@ function* assemblePlan(
     fileSystem,
     capabilities: providerCapabilities,
   });
-  const trust = appRouteTrust(known, routerEnabled && router.selected !== undefined);
-  const serviceNoProxy = containerNoProxy([...networkPlan.proxy.noProxy, ...trust.noProxy]);
+  const trust = appRouteTrust(known, networkPlan, routerEnabled && router.selected !== undefined);
   const resolvedServices: ResolvedService[] = [];
   for (const seed of seeds) {
     const {
@@ -273,7 +269,6 @@ function* assemblePlan(
             fileSystem,
             paths: pathsService,
             routeTrust: trust,
-            serviceNoProxy,
           })
         : undefined;
     const certsFeature =
@@ -487,7 +482,7 @@ function* assemblePlan(
     }),
     fileSystem,
     localCaSource: localCaSource(trust, leafLocation),
-    serviceNoProxy,
+    serviceNoProxy: trust.noProxy,
   });
   if (primary !== undefined && !Object.hasOwn(finalized.services, primary))
     return yield* Effect.die(

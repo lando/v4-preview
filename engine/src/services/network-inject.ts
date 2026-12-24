@@ -36,8 +36,6 @@ interface ResolveSecurityFeatureInput {
   readonly fileSystem?: Context.Service.Shape<typeof FileSystem> | undefined;
   readonly paths?: LandoPaths | undefined;
   readonly routeTrust: RouteTrust;
-  /** The `NO_PROXY` entries every service of the app shares; planning adds the app's own names later. */
-  readonly serviceNoProxy: readonly string[];
 }
 
 const validationError = (input: ResolveSecurityFeatureInput, message: string): LandofileValidationError =>
@@ -188,7 +186,9 @@ export const resolveSecurityFeature = Effect.fnUntraced(function* (
   });
   const landofileCaPaths = resolved.landofileCaPaths ?? [];
   const hasCaInputs = resolved.caPaths.length > 0 || landofileCaPaths.length > 0;
-  const proxy = resolved.injectProxy ? { proxy: { ...resolved.proxy, noProxy: input.serviceNoProxy } } : {};
+  const proxy = resolved.injectProxy
+    ? { proxy: { ...resolved.proxy, noProxy: input.routeTrust.noProxy } }
+    : {};
   if (!hasCaInputs) {
     return {
       id: SECURITY_FEATURE_ID,
