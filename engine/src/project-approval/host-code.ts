@@ -24,7 +24,7 @@ import {
   confirmProjectHostApproval,
   requireProjectApproval,
 } from "./authorize.ts";
-import { describeOutsideFile, findOutsideFiles } from "./outside-files.ts";
+import { type CoveredFile, describeOutsideFile, findOutsideFiles } from "./outside-files.ts";
 import { coveredContentDigest, makeHostApprovalStore } from "./store.ts";
 
 type HostCodeItems = HostApprovalRequiredError["items"];
@@ -59,16 +59,22 @@ export const toolingGrant = (
   return first === undefined ? undefined : { ...toolingContent(name, task), items: [first, ...rest] };
 };
 
+/** The outside file an authored step names literally. A template has none until it runs. */
+export const authoredOutsideFile = (step: unknown, outsideFiles: OutsideFiles): CoveredFile | undefined => {
+  const outside = eventOutsideFile(step, outsideFiles);
+  return outside && { by: "target", outside };
+};
+
 /**
- * The approval of one authored event step. A file outside the project is part of what is approved, so
- * a link that points somewhere else needs a new approval.
+ * The approval of one authored event step. A file outside the project that the step names literally is
+ * part of what is approved, so a link that points somewhere else needs a new approval.
  */
 export const eventGrant = (
   { event, index, step }: { readonly event: string; readonly index: number; readonly step: unknown },
   location: HostCodeLocation,
-  outsideFiles: OutsideFiles,
+  file: CoveredFile | undefined,
 ): HostCodeGrant => {
-  const outside = eventOutsideFile(step, outsideFiles);
+  const outside = file?.by === "target" ? file.outside : undefined;
   const detail = outside && describeOutsideFile(eventFilePath(step) ?? "", outside);
   return {
     scope: `event:${event}:${index}`,
@@ -132,7 +138,7 @@ export const projectHostCodeGrants = (input: {
         : eventGrant(
             { event, index, step: step ?? entry },
             locate(["events", event, index]),
-            input.outsideFiles,
+            authoredOutsideFile(step ?? entry, input.outsideFiles),
           ),
     ),
   ].filter((grant) => grant !== undefined);

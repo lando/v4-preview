@@ -8,13 +8,18 @@ import {
   projectScriptId,
 } from "@lando/landofile/host-code";
 import type { HostApprovalRequiredError } from "@lando/sdk/errors";
-import type { AppPlan } from "@lando/sdk/schema";
+import type { AppPlan, LandofileEventName } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { effectiveToolingForPlan, toolingSourceResolverForPlan } from "../planner/effective-tooling.ts";
 import { installedPluginCommands } from "../plugins/contribution-graph.ts";
 import type { ReachedHostCode } from "../project-approval/events.ts";
-import { type HostCodeGrant, eventGrant, toolingGrant } from "../project-approval/host-code.ts";
-import { findOutsideFiles } from "../project-approval/outside-files.ts";
+import {
+  type HostCodeGrant,
+  authoredOutsideFile,
+  eventGrant,
+  toolingGrant,
+} from "../project-approval/host-code.ts";
+import { coveredEventFile, findOutsideFiles } from "../project-approval/outside-files.ts";
 import type { ResolvedToolingCommandStepLeaf, ResolvedToolingTaskStepLeaf } from "../tooling/step-runner.ts";
 import { eventStepFile } from "./event-step-identity.ts";
 
@@ -35,7 +40,7 @@ const siteGrant = (
         file: eventStepFile("project", plan.metadata.source),
         path: ["events", site.event, site.index],
       },
-      outsideFiles,
+      authoredOutsideFile(site.step, outsideFiles),
     );
   const task = site.kind === "task" ? tasks[site.name] : undefined;
   if (site.kind !== "task" || task === undefined) return undefined;
@@ -65,6 +70,7 @@ const siteGrant = (
  */
 export const withHostStepApproval = Effect.fnUntraced(function* <A, E, R>(
   plan: AppPlan,
+  event: LandofileEventName,
   leaf: ResolvedToolingTaskStepLeaf | ResolvedToolingCommandStepLeaf,
   approve: ApproveHostEvent,
   run: Effect.Effect<A, E, R>,
@@ -103,15 +109,26 @@ export const withHostStepApproval = Effect.fnUntraced(function* <A, E, R>(
     // Without the plugin list, a command nobody else claims may be one of theirs.
     isPluginCommand: (id) => pluginCommands?.has(id) ?? true,
   });
-  const file = eventFilePath(step);
-  const outside = file === undefined ? undefined : outsideFiles.get(file);
+  const path = eventFilePath(step);
+  const file =
+    path === undefined
+      ? undefined
+      : yield* coveredEventFile({
+          appRoot: String(plan.root),
+          writable: Object.values(plan.services).flatMap(({ mounts }) =>
+            mounts.flatMap((mount) => (mount.type === "bind" && !mount.readOnly ? [mount.source] : [])),
+          ),
+          authored: events[event]?.find(({ index }) => index === leaf.authoredIndex)?.step,
+          path,
+          outsideFiles,
+        });
   const scopedRun =
-    file === undefined
+    path === undefined
       ? run
       : run.pipe(
           Effect.provideService(HostReadScope, {
             root: String(plan.root),
-            ...(outside?.kind === "file" ? { approved: outside.target } : {}),
+            ...(file?.outside.kind === "file" ? { approved: file.outside.target } : {}),
           }),
         );
   if (sites.length === 0) return yield* scopedRun;
@@ -123,7 +140,7 @@ export const withHostStepApproval = Effect.fnUntraced(function* <A, E, R>(
   );
   const scriptIds = new Set(sites.flatMap((site) => (site.kind === "script" ? [site.id] : [])));
   yield* approve(leaf.authoredIndex, {
-    outsideFiles,
+    file,
     grants: [...grants.values()],
     scripts: [...scriptIds].flatMap((id) => scripts.get(id) ?? []),
   });

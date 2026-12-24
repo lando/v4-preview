@@ -1,4 +1,5 @@
 import { isAbsolute, win32 } from "node:path";
+import { expressionTouchesOnlyScopes, parseLandofileValueEither } from "@lando/sdk/expressions";
 import { isPlainRecord } from "@lando/sdk/landofile";
 import {
   EventStep,
@@ -133,6 +134,19 @@ export const eventFilePath = (step: unknown): string | undefined => {
   const argument = typeof approval === "object" && "outside" in approval ? approval.outside : undefined;
   const path = argument === undefined ? undefined : step.args[argument];
   return typeof path === "string" ? path : undefined;
+};
+
+/**
+ * Whether nothing in the project can change which path an approved step's text produces. The `for` items
+ * are part of that text, and `env` is the user's own environment. `event.*` holds the whole plan, so a
+ * changed project file could name another path there without a new approval.
+ */
+export const eventFileIsSettled = (step: unknown): boolean => {
+  const path = eventFilePath(step);
+  if (path === undefined || !isPlainRecord(step) || isTemplated(JSON.stringify(step.for ?? null)))
+    return false;
+  const template = parseLandofileValueEither(path, { filePath: "" });
+  return Result.isSuccess(template) && expressionTouchesOnlyScopes(template.success, ["item", "key", "env"]);
 };
 
 /** Where a step's file leaves the project. A template can name any file, so it has no one target. */
