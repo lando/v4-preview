@@ -151,8 +151,8 @@ A few things behave differently inside the container:
 - `git worktree list` marks the worktree as `prunable`, because the container can't see its host path. Don't run `git worktree prune` there: it drops the worktree's entry. Prune from the host. `git gc` is safe, since it only prunes worktrees idle for months.
 - A worktree you added with `--relative-paths` needs Git 2.48 or newer in the container, and so does its main checkout. Older versions stop with `unknown repository extension found: relativeworktrees`.
 - Git versions older than 2.38 can ignore the setting that makes the app mount safe, and stop with `detected dubious ownership in repository`.
-- If you moved the worktree's folder without `git worktree move`, `lando start` warns and git fails in the container. Run `git worktree repair` in the folder on the host, then `lando start` again.
-- In a checkout that is itself a Git submodule, run git on the host. Its Git config names a working tree the container doesn't have.
+- If you moved the worktree's folder without `git worktree move`, git fails in the container and `lando start` warns, naming the repository. If it's the right one, run `git worktree repair` in the folder on the host, then `lando start` again.
+- In a checkout that is itself a Git submodule, run git on the host. Its Git config names a working tree the container doesn't have. Do the same in a worktree of a submodule, because Lando doesn't mount a repository that sits inside another one.
 - A checkout made with `git init --separate-git-dir` or `git clone --separate-git-dir` needs its Git directory mounted at the same path. On Linux and macOS, add `mounts: ["/home/you/git/shop.git:/home/you/git/shop.git"]` to the service. Lando asks you to approve it, because the directory is outside your app.
 
 ## Verify

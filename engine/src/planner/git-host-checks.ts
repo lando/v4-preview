@@ -1,6 +1,7 @@
 import { realpathSync } from "node:fs";
 import { posix, win32 } from "node:path";
 
+import { FileNotFoundError } from "@lando/sdk/errors";
 import {
   type AppPlanBase,
   type BindMountPlan,
@@ -65,15 +66,44 @@ const nativePhysicalPath = (path: string): string => realpathSync.native(path);
 type ListedWorktree =
   | { readonly listed: true; readonly directories: GitDirectories }
   /** Everything matches except that the repository records this worktree somewhere else. */
-  | { readonly listed: false };
+  | { readonly listed: false; readonly commonDir: string };
+
+type HostPath = typeof posix;
+
+const isInside = (host: HostPath, folder: string, path: string): boolean => {
+  const relative = host.relative(folder, path);
+  return !host.isAbsolute(relative) && relative.split(host.sep)[0] !== "..";
+};
+
+/**
+ * Whether a directory lies inside another repository. A container that has that repository mounted can
+ * build or replace anything in it, `HEAD` included, but cannot rename the mounted folder itself.
+ */
+const isInsideRepository = Effect.fnUntraced(function* (
+  host: HostPath,
+  directory: string,
+  fileSystem: Context.Service.Shape<typeof FileSystem>,
+): Effect.fn.Return<boolean, FileSystemError> {
+  for (let folder = host.dirname(directory); ; folder = host.dirname(folder)) {
+    if (/\.git$/iu.test(folder)) return true;
+    const head = yield* fileSystem.stat(host.join(folder, "HEAD")).pipe(
+      Effect.catchIf(
+        (error) => error instanceof FileNotFoundError,
+        () => Effect.succeed(undefined),
+      ),
+    );
+    if (head?.isFile === true) return true;
+    if (host.dirname(folder) === folder) return false;
+  }
+});
 
 /**
  * Read an app root's gitfile and prove that its repository lists this app root as a worktree.
  *
  * A container can write the gitfile, so naming a repository there authorizes nothing. The proof is
  * `<common>/worktrees/<id>/gitdir`, which `git worktree add` writes on the repository's side. It counts
- * only when `<common>` is where that directory physically is, and is outside the app root, where a
- * container could have built the whole thing.
+ * only when `<common>` is where that directory physically is, and is in no folder the app's containers
+ * could have built it in: the app root, or another repository.
  */
 const readWorktree = Effect.fnUntraced(
   function* (
@@ -86,6 +116,7 @@ const readWorktree = Effect.fnUntraced(
     if (fileSystem === undefined || !(windowsHost || path.startsWith("/")) || !target.startsWith("/"))
       return null;
     const host = windowsHost ? win32 : posix;
+    const givenRoot = host.dirname(path);
     if (!(yield* fileSystem.stat(path)).isFile) return null;
     const content = yield* fileSystem.readText(path);
     if (!content.startsWith("gitdir:")) return null;
@@ -93,13 +124,12 @@ const readWorktree = Effect.fnUntraced(
     if (gitPath === null) return null;
 
     const physical = (candidate: string) => Effect.try(() => physicalPath(candidate));
-    const appRoot = yield* physical(host.dirname(path));
-    const gitDir = yield* physical(host.resolve(host.dirname(path), gitPath));
+    const appRoot = yield* physical(givenRoot);
+    const gitDir = yield* physical(host.resolve(givenRoot, gitPath));
     const worktrees = host.dirname(gitDir);
     const commonDir = host.dirname(worktrees);
     if (host.basename(worktrees) !== "worktrees" || host.parse(commonDir).root === commonDir) return null;
-    const fromAppRoot = host.relative(appRoot, gitDir);
-    if (!host.isAbsolute(fromAppRoot) && fromAppRoot.split(host.sep)[0] !== "..") return null;
+    if (isInside(host, appRoot, gitDir)) return null;
 
     const containerGitDir = containerPath(target, gitPath);
     const containerCommonDir = posix.resolve(containerGitDir, "../..");
@@ -114,15 +144,14 @@ const readWorktree = Effect.fnUntraced(
     const common = yield* read("commondir");
     if (common === null || host.isAbsolute(common) || host.resolve(gitDir, common) !== commonDir) return null;
     if (!(yield* fileSystem.stat(host.join(commonDir, "HEAD"))).isFile) return null;
+    if (yield* isInsideRepository(host, commonDir, fileSystem)) return null;
 
     const recorded = yield* read("gitdir");
     if (recorded === null) return null;
-    const worktree = host.resolve(gitDir, recorded);
-    // Compare folders, not `.git` files: a linked `.git` would pass as the worktree it links to.
-    const worktreeRoot = yield* physical(host.dirname(worktree)).pipe(
-      Effect.catch(() => Effect.succeed(null)),
-    );
-    if (host.basename(worktree) !== ".git" || worktreeRoot !== appRoot) return { listed: false };
+    // Compare the text. A container can put a link to this app in a folder another repository records.
+    const recordedPath = host.resolve(gitDir, recorded);
+    const recordsRoot = (root: string) => host.relative(host.join(root, ".git"), recordedPath) === "";
+    if (!recordsRoot(appRoot) && !recordsRoot(givenRoot)) return { listed: false, commonDir };
     return {
       listed: true,
       directories: {
@@ -162,9 +191,9 @@ export const unlistedWorktreeWarnings = Effect.fnUntraced(function* (
     if (worktree?.listed !== false) continue;
     warnings.push({
       code: "LANDO_GIT_WORKTREE_UNLISTED",
-      message: `Git won't work in this app's containers: its repository lists this worktree in a different folder than ${folder}.`,
-      remediation: `If you moved the folder, run \`git worktree repair\` in ${folder} on your computer, then run \`lando start\` again.`,
-      context: { app: String(plan.id), folder },
+      message: `Git won't work in this app's containers: ${folder} is a worktree of ${worktree.commonDir}, which lists it in a different folder.`,
+      remediation: `If that is the right repository and you moved the folder, run \`git worktree repair\` in ${folder} on your computer, then run \`lando start\` again.`,
+      context: { app: String(plan.id), folder, repository: worktree.commonDir },
     });
   }
   return warnings;

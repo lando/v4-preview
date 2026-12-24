@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rename, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FileIoError, FilePermissionError } from "@lando/sdk/errors";
+import { FileIoError, FileNotFoundError, FilePermissionError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
@@ -307,6 +307,67 @@ test.each<[string, (host: { app: string; own: string; victim: string; theirs: st
   }),
 );
 
+test.each(["stale record", "folder link"])(
+  "a link at the folder another repository records does not make the app that worktree (%s)",
+  (kind) =>
+    withFolder(async (root) => {
+      // Given another repository whose worktree was once in a folder a container can write.
+      const app = join(root, "app");
+      const theirs = await linkWorktree(join(root, "victim"), "wt", join(app, "tmp", "wt"));
+      await Bun.write(join(app, ".git"), `gitdir: ${theirs}\n`);
+      await rm(join(app, "tmp", "wt"), { recursive: true });
+      // When a container links that folder to the app root.
+      if (kind === "folder link") await symlink("..", join(app, "tmp", "wt"));
+      expect(await readFrom(app)).toBeNull();
+    }),
+);
+
+test.each<[string, (repository: string) => Promise<unknown>]>([
+  ["its repository", async () => {}],
+  // A container that has the repository mounted can delete files in it, but not rename the mounted folder.
+  ["a repository without its HEAD", (repository) => rm(join(repository, "HEAD"))],
+])("a repository built inside %s is not mounted", (_case, prepare) =>
+  withFolder(async (root) => {
+    // Given a listed worktree, so its containers can write the real repository.
+    const app = join(root, "app");
+    await linkWorktree(join(root, "repo"), "app", app);
+    const real = join(root, "repo", ".git");
+    // When one builds a second repository in there that lists the app too.
+    const fake = join(real, "x");
+    await Bun.write(join(fake, "HEAD"), "ref: refs/heads/main\n");
+    await Bun.write(join(fake, "worktrees/app/HEAD"), "ref: refs/heads/main\n");
+    await Bun.write(join(fake, "worktrees/app/commondir"), "../..\n");
+    await Bun.write(join(fake, "worktrees/app/gitdir"), `${join(app, ".git")}\n`);
+    await Bun.write(join(app, ".git"), `gitdir: ${fake}/worktrees/app\n`);
+    await prepare(real);
+    expect(await readFrom(app)).toBeNull();
+  }),
+);
+
+test("a repository inside a bare repository is not mounted", () =>
+  withFolder(async (root) => {
+    const app = join(root, "app");
+    await linkWorktree(join(root, "bare", "x"), "app", app);
+    expect(await readFrom(app)).not.toBeNull();
+    await Bun.write(join(root, "bare", "HEAD"), "ref: refs/heads/main\n");
+    expect(await readFrom(app)).toBeNull();
+  }));
+
+test("an app opened through a link matches a record of either spelling", () =>
+  withFolder(async (root) => {
+    // Given a worktree below a linked parent.
+    const app = join(root, "disk", "app");
+    const gitDir = await linkWorktree(join(root, "repo"), "app", app);
+    await symlink(join(root, "disk"), join(root, "home"));
+    const linked = join(root, "home", "app");
+    // Then the physical path git records matches, and so does the path Lando was given.
+    expect(await readFrom(linked)).not.toBeNull();
+    await Bun.write(join(gitDir, "gitdir"), `${join(linked, ".git")}\n`);
+    expect(await readFrom(linked)).not.toBeNull();
+    // Another spelling of the same folder counts as a different one until git repairs it.
+    expect(await readFrom(app)).toBeNull();
+  }));
+
 test("a Git directory built entirely in the app root is not mounted", () =>
   withFolder(async (root) => {
     const app = join(root, "app");
@@ -379,7 +440,7 @@ test("a worktree folder moved by hand warns until git worktree repair", () =>
       {
         code: "LANDO_GIT_WORKTREE_UNLISTED",
         remediation: expect.stringContaining("git worktree repair"),
-        context: { app: "moved", folder: moved },
+        context: { app: "moved", folder: moved, repository: join(repo, ".git") },
       },
     ]);
     await git(moved, "worktree", "repair");
@@ -400,7 +461,10 @@ const readWindowsWorktree = async (
       "/app",
       {
         ...fs,
-        stat: () => Effect.succeed({ size: 20, mtimeMs: 0, isFile: true, isDirectory: false }),
+        stat: (path) =>
+          path.endsWith("HEAD") && path !== "C:\\Users\\u\\repo\\.git\\HEAD"
+            ? Effect.fail(new FileNotFoundError({ path, message: "missing", remediation: "None." }))
+            : Effect.succeed({ size: 20, mtimeMs: 0, isFile: true, isDirectory: false }),
         readText: (path) =>
           Effect.succeed(
             path.endsWith("commondir") ? commonDir : path.endsWith("gitdir") ? recorded : gitFile,
