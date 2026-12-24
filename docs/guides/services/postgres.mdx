@@ -189,6 +189,12 @@ A `.lando.local.yml` that sets `conf:` changes the settings it names and keeps t
       <Verify command="lando psql -tA -c 'SHOW max_connections'" expect={{ stdout: { regex: "^60\\s*$" } }} />
       <Verify command="lando psql -tA -c 'SELECT id FROM kept'" expect={{ stdout: { regex: "^7\\s*$" } }} />
     </Step>
+    <Hidden reason="A changed password reaches the existing database through the launcher that conf adds">
+      <Step name="change-password">
+        <Run command="lando app:config:set services.db.creds.password changed-pass" />
+        <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"changedMembers\":\\s*\\[\\s*\"password\"\\s*\\]", not: { regex: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED" } } }} />
+      </Step>
+    </Hidden>
     <Hidden reason="A setting in extraArgs wins over the same one in conf">
       <Step name="extra-args-win">
         <Run command={`lando app:config:set services.db.extraArgs '["-c","max_connections=70"]' --type json`} />
@@ -211,13 +217,13 @@ A `.lando.local.yml` that sets `conf:` changes the settings it names and keeps t
 | `conf:` together with `command:` or `entrypoint:` | Error. Your command starts the server, so pass each setting there as `-c name=value`. |
 | `conf:` together with another `image:`, or with a build context | Error. Lando can't tell how that image starts its server. If it runs its command the way the official image does, set `command: [postgres, -c, max_connections=200]` instead. |
 
-Lando doesn't know which settings your PostgreSQL version has. The server does. If it doesn't know a setting, or can't use its value, it stops, and `lando start` or `lando restart` fails with `ServiceNotReadyError` and the server's own message:
+Lando doesn't know which settings your PostgreSQL version has. If the server doesn't know a setting, or can't use its value, it stops, and `lando start` or `lando restart` fails with `ServiceNotReadyError` and the server's own message:
 
 ```text
 FATAL:  unrecognized configuration parameter "max_conections"
 ```
 
-Correct the setting and run the command again. Your data is safe either way. On a new database, Lando has the server check its settings from `conf:`, `config.server`, and `extraArgs:` before it creates the data directory. That adds about two seconds to that database's first start.
+Correct the setting and run the command again. An existing database keeps its data. On a new database, Lando has the server check its settings from `conf:`, `config.server`, and `extraArgs:` before it creates the data directory. That adds about two seconds to that database's first start.
 
   <Scenario id="conf-mistakes" render={false} reason="Lint refuses a setting Lando manages, one setting in two letter cases, conf beside an authored command, and cnf on PostgreSQL">
     <Step name="managed-setting">

@@ -29,14 +29,14 @@ const lint = async (service: string) => {
 
 describe("service tuning fields on a type that does not support them", () => {
   test.each([
-    { field: "cnf", type: "postgres:16", value: "\n      max_connections: 50", use: "under conf" },
-    { field: "cnf", type: "node:22", value: "\n      max_connections: 50", use: "mysql or mariadb" },
-    { field: "conf", type: "mysql:8.4", value: "\n      max_connections: 50", use: "under cnf" },
-    { field: "conf", type: "mariadb:11.4", value: "\n      max_connections: 50", use: "under cnf" },
-    { field: "conf", type: "redis:7", value: "\n      max_connections: 50", use: "postgres" },
-  ])("refuse $field on $type", async ({ field, type, value, use }) => {
+    { field: "cnf", type: "postgres:16", use: "under conf" },
+    { field: "cnf", type: "node:22", use: "mysql or mariadb" },
+    { field: "conf", type: "mysql:8.4", use: "under cnf" },
+    { field: "conf", type: "mariadb:11.4", use: "under cnf" },
+    { field: "conf", type: "redis:7", use: "postgres" },
+  ])("refuse $field on $type", async ({ field, type, use }) => {
     // Given / When
-    const violations = await lint(`    type: ${type}\n    ${field}: ${value}\n`);
+    const violations = await lint(`    type: ${type}\n    ${field}:\n      max_connections: 50\n`);
     // Then
     expect(violations).toEqual([
       expect.objectContaining({

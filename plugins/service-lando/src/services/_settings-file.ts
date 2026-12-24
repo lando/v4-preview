@@ -3,8 +3,8 @@ import type { ServiceMountIntent } from "@lando/sdk/services";
 import type { SettingsIssue, SettingsRendering } from "@lando/sdk/settings";
 import { ServiceConfigIssue, ServiceConfigIssues } from "./_feature-helpers.ts";
 
-/** Landofile keys whose settings a service type writes to one file in the container. */
-export type SettingsField = "ini" | "cnf";
+/** Landofile keys that carry server or runtime settings. */
+export type SettingsField = "ini" | "cnf" | "conf";
 
 /** The authored map, or `undefined` when it sets nothing. */
 export const authoredSettings = <Settings extends object>(settings: Settings | undefined) =>
@@ -16,6 +16,39 @@ export const settingsHeader = (field: SettingsField): string =>
 export const throwAll = (issues: ReadonlyArray<ServiceConfigIssue>): void => {
   const [first, ...rest] = issues;
   if (first !== undefined) throw new ServiceConfigIssues([first, ...rest]);
+};
+
+/**
+ * What is wrong with a setting's name: Lando manages it, or another key in the map is the
+ * same setting to the server, whose names compare through `nameOf`.
+ */
+export const settingNameIssue = (input: {
+  readonly field: SettingsField;
+  readonly noun: "option" | "setting";
+  readonly settings: object;
+  readonly nameOf: (key: string) => string;
+  /** Managed names, and what to do instead of setting each. */
+  readonly managed: ReadonlyMap<string, string>;
+  readonly sameNameRule: string;
+}): ((key: string) => ServiceConfigIssue | undefined) => {
+  const { field, noun, nameOf } = input;
+  const spellings = Map.groupBy(Object.keys(input.settings).sort(), nameOf);
+  return (key) => {
+    const name = nameOf(key);
+    const issue = (message: string, reason: string, suggestion: string) =>
+      new ServiceConfigIssue([field, key], message, { reason, suggestion });
+    const managed = input.managed.get(name);
+    if (managed !== undefined)
+      return issue(`${field} sets ${key}, which Lando manages.`, "settings.managed-key", managed);
+    const names = spellings.get(name) ?? [];
+    return names.length < 2
+      ? undefined
+      : issue(
+          `${field} sets one ${noun} under ${names.length} names: ${names.join(" and ")}. ${input.sameNameRule}, so only one of them would apply.`,
+          "settings.not-repeatable",
+          `Keep one spelling, ${name}, in every Landofile that sets it.`,
+        );
+  };
 };
 
 const settingsIssue =

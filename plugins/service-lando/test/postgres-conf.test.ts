@@ -3,6 +3,7 @@ import { ServiceConfig, ServiceName, type ServicePlan } from "@lando/sdk/schema"
 import { Schema } from "effect";
 import { planMysqlApp } from "./support/mysql-planner.ts";
 import { CHECKED_POSTGRES_LAUNCHER } from "./support/postgres-launcher.ts";
+import { refusedIssues } from "./support/refused-plan.ts";
 
 const db = ServiceName.make("db");
 const conf = { max_connections: 50 };
@@ -16,22 +17,7 @@ const planDb = async (input: Readonly<Record<string, unknown>>): Promise<Service
   return service;
 };
 
-/** The issues a refused plan reports, below the service. */
-const refusal = async (input: Readonly<Record<string, unknown>>) => {
-  const error: unknown = await planDb(input).then(
-    () => undefined,
-    (cause: unknown) => cause,
-  );
-  if (!(typeof error === "object" && error !== null && "issues" in error && Array.isArray(error.issues)))
-    throw new Error(`expected planning to fail with issues, got ${String(error)}`);
-  return error.issues.map(
-    (issue: { path: ReadonlyArray<unknown>; reason?: unknown; suggestion?: unknown }) => ({
-      path: issue.path.slice(2),
-      reason: issue.reason,
-      suggestion: issue.suggestion,
-    }),
-  );
-};
+const refusal = (input: Readonly<Record<string, unknown>>) => refusedIssues(planDb(input));
 
 describe("postgres conf settings", () => {
   test("reach the server before the port and extraArgs", async () => {

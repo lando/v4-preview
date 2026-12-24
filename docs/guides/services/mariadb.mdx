@@ -163,9 +163,9 @@ The first column is `268435456`, which is 256M in bytes, and the second is empty
 
 Values are text, numbers, or `true` and `false`, which the server gets as `ON` and `OFF`. `lando app:config:set` stores a value as text unless you add `--type boolean` or `--type number`. A `.lando.local.yml` that sets `cnf:` changes the options it names and keeps the rest.
 
-`lando app:config:lint` and `lando start` refuse a `[mysqld]`-style section under `cnf:`, the options Lando manages (`port`, `socket`, `datadir`, `skip_networking`, `skip_grant_tables`), and one option under two spellings such as `max_allowed_packet` and `max-allowed-packet`. Lint also warns about options that have to keep the value the database was created with, such as `lower_case_table_names`. The MySQL guide lists [every check and its fix](./mysql.mdx#fix-a-setting-lando-or-the-server-refuses). They're the same here, except that MariaDB doesn't use `MYSQL_HOME`.
+`lando app:config:lint` and `lando start` refuse a `[mysqld]`-style section under `cnf:`, the options Lando manages (`port`, `socket`, `datadir`, `bind_address`, `skip_networking`, `skip_grant_tables`), and one option under two spellings such as `max_allowed_packet` and `max-allowed-packet`. Lint also warns about options that have to keep the value the database was created with, such as `lower_case_table_names`. The MySQL guide lists [every check and its fix](./mysql.mdx#fix-a-setting-lando-or-the-server-refuses). They're the same here, except that MariaDB doesn't use `MYSQL_HOME`.
 
-Lando doesn't know which options your MariaDB version has. If the server doesn't know an option, or can't use its value, it stops, and `lando start` or `lando restart` fails with `ServiceNotReadyError` and the server's own message, such as `unknown variable 'max_alowed_packet=256M'`. Correct the option and run it again. Your data is safe either way.
+Lando doesn't know which options your MariaDB version has. If the server doesn't know an option, or can't use its value, it stops, and `lando start` or `lando restart` fails with `ServiceNotReadyError` and the server's own message, such as `unknown variable 'max_alowed_packet=256M'`. Correct the option and run it again. An existing database keeps its data.
 
   <Scenario id="server-settings" layer="e2e" timeout={300000} render={false} reason="Set two cnf options, read them from the running server, change one, and apply it with restart without losing data">
     <Step name="set-and-start">
@@ -182,6 +182,12 @@ Lando doesn't know which options your MariaDB version has. If the server doesn't
       <Verify command="lando mariadb -N -e 'SELECT @@global.max_allowed_packet, @@global.sql_mode'" expect={{ stdout: { regex: "^67108864\\t\\s*$" } }} />
       <Verify command="lando mariadb -N -e 'SELECT id FROM kept'" expect={{ stdout: { regex: "^7\\s*$" } }} />
     </Step>
+    <Hidden reason="A changed password reaches the existing database through Lando's launcher with cnf set">
+      <Step name="change-password">
+        <Run command="lando app:config:set services.db.creds.password changed-pass" />
+        <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"changedMembers\":\\s*\\[\\s*\"password\"\\s*\\]", not: { regex: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED" } } }} />
+      </Step>
+    </Hidden>
     <Hidden reason="log_bin: true turns binary logging on, which MariaDB leaves off by default">
       <Step name="binary-logging">
         <Verify command="lando mariadb -N -e 'SELECT @@log_bin'" expect={{ stdout: { regex: "^0\\s*$" } }} />

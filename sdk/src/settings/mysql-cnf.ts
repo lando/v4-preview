@@ -1,4 +1,4 @@
-import { decimalNumberText } from "../yaml/scalar-codec.ts";
+import { numberText } from "../yaml/scalar-codec.ts";
 import type { SettingsDialect, SettingsScalar, SettingsValueText } from "./render.ts";
 
 // Spelling rules for one group of a MySQL or MariaDB option file. Every string reads
@@ -30,7 +30,7 @@ const scalarText = (key: string, value: SettingsScalar): SettingsValueText => {
           _tag: "Problem",
           problem: { reason: "settings.value", message: `${key} must be a finite number.` },
         };
-      return text(decimalNumberText(value === 0 ? 0 : value));
+      return text(numberText(value));
     case "string": {
       const written = stringText(value);
       return new TextEncoder().encode(line(key, written)).length > MAX_LINE_BYTES

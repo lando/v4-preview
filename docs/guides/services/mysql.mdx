@@ -163,6 +163,12 @@ A `.lando.local.yml` that sets `cnf:` changes the options it names and keeps the
       <Verify command="lando mysql -N -e 'SELECT id FROM kept'" expect={{ stdout: { regex: "^7\\s*$" } }} />
       <Verify command="lando exec db -- cat /etc/mysql/lando/my.cnf" expect={{ stdout: { regex: "^\\[mysqld\\]\\n(?:#.*\\n)*max_allowed_packet = 64M\\nsql_mode = \"\"\\s*$" } }} />
     </Step>
+    <Hidden reason="A changed password reaches the existing database through the launcher that cnf adds">
+      <Step name="change-password">
+        <Run command="lando app:config:set services.db.creds.password changed-pass" />
+        <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"changedMembers\":\\s*\\[\\s*\"password\"\\s*\\]", not: { regex: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED" } } }} />
+      </Step>
+    </Hidden>
     <Hidden reason="A flag in extraArgs wins over the same option in cnf">
       <Step name="extra-args-win">
         <Run command={`lando app:config:set services.db.extraArgs '["--max-allowed-packet=32M"]' --type json`} />
@@ -180,8 +186,8 @@ A `.lando.local.yml` that sets `cnf:` changes the options it names and keeps the
 | You wrote | What happens |
 | --- | --- |
 | A section such as `mysqld:` with options under it | Error. Options go directly under `cnf:`. |
-| `port`, `socket`, `datadir`, `skip_networking`, or `skip_grant_tables` | Error. Lando manages these. Set `port:` on the service to move the listener and `creds:` to change users and passwords. |
-| One option under two spellings, such as `max_allowed_packet` and `max-allowed-packet` | Error. The server reads `-` and `_` as the same character, so only one would apply. Keep one spelling in every Landofile layer. |
+| `port`, `socket`, `datadir`, `bind_address`, `skip_networking`, or `skip_grant_tables` | Error. Lando manages these. Set `port:` on the service to move the listener and `creds:` to change users and passwords. |
+| One option under two spellings, such as `max_allowed_packet` and `max-allowed-packet` or `loose_max_allowed_packet` | Error. The server reads `-` and `_` as the same character and ignores a `loose_` prefix, so only one would apply. Keep one spelling in every Landofile layer. |
 | `log_bin: "ON"`, `log_bin: 1`, `skip_log_bin`, or `disable_log_bin` | Error. Use `log_bin: true` or `log_bin: false`. See [Turn on binary logging](#turn-on-binary-logging). |
 | `cnf:` together with `image:` set to something other than an official `mysql` image, or with a build context | Error. Lando can't tell which option files that server reads. Mount your own file with `mounts:`. |
 | `cnf:` together with `MYSQL_HOME` in `environment:` | Error. Lando sets `MYSQL_HOME` so the server finds the `cnf:` file. |
@@ -189,13 +195,13 @@ A `.lando.local.yml` that sets `cnf:` changes the options it names and keeps the
 
 The options in the last row have to keep the value the database was created with. Set them before the first `lando start`. To change one on an existing database, export it with `lando db:export`, change the option, run `lando storage:reset -s db`, then import the dump with `lando db:import`. The reset deletes the service's data, so check the export first.
 
-Lando doesn't know which options your MySQL version has. The server does. If it doesn't know an option, or can't use its value, it stops, and `lando start` or `lando restart` fails with `ServiceNotReadyError` and the server's own message:
+Lando doesn't know which options your MySQL version has. If the server doesn't know an option, or can't use its value, it stops, and `lando start` or `lando restart` fails with `ServiceNotReadyError` and the server's own message:
 
 ```text
 [ERROR] [MY-000067] [Server] unknown variable 'max_alowed_packet=256M'.
 ```
 
-Correct the option and run the command again. Your data is safe either way. On a new database, Lando has the server check its options from `cnf:`, `config.server`, and `extraArgs:` before it creates the data directory, so a typo on the first start leaves nothing to clean up. That check needs MySQL 8.0.16 or later, so an older `image:` such as `mysql:5.7` doesn't get it. It doesn't cover options that belong to a server plugin, such as `validate_password_policy`.
+Correct the option and run the command again. An existing database keeps its data. On a new database, Lando has the server check its options from `cnf:`, `config.server`, and `extraArgs:` before it creates the data directory, so a typo on the first start leaves nothing to clean up. That check needs MySQL 8.0.16 or later, so an older `image:` such as `mysql:5.7` doesn't get it. It doesn't cover options that belong to a server plugin, such as `validate_password_policy`.
 
   <Scenario id="cnf-mistakes" render={false} reason="Lint refuses a [mysqld] section under cnf, an option Lando manages, and one option under two spellings, and warns about an option fixed when the database was created">
     <Step name="section">
@@ -415,7 +421,7 @@ services:
 
 Any tag or digest of the official `mysql` image works this way, with every setting on this page. With another image, Lando leaves the image's own command alone and rejects `cnf:` and `extraArgs:`.
 
-Whichever image you set, Lando can [check the configured login](../tooling/db-creds-apply.mdx#check-credentials-for-a-custom-image-or-launcher), but it doesn't apply credential changes to it.
+Lando applies changes under `creds:` to the database only when `image:` is absent or names one of Lando's own tags (`mysql:8.0`, `mysql:8.4`, or `mysql:9.7`). On an exact release such as `mysql:8.0.36`, it can only [check the configured login](../tooling/db-creds-apply.mdx#check-credentials-for-a-custom-image-or-launcher).
 
   <Scenario id="exact-release" render={false} reason="A versioned type with an exact official tag runs that image with Lando's own launcher (issue 4130)">
     <Step name="scaffold-exact-release">

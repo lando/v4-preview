@@ -181,7 +181,7 @@ const describeUndecidedClient = (
       };
     case "unknown-mysql":
       return {
-        failure: `because ${undecided.serviceName} runs a custom image and Lando can't tell its MySQL version`,
+        failure: `because Lando can't tell which MySQL version ${undecided.serviceName}'s image runs`,
         fix: (target) =>
           `Set ${target} to the version ${undecided.serviceName} runs (${clientChoices("mysql", versionsFor("mysql"))}), or false to install no client.`,
       };

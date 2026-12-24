@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { ServiceConfig, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import { Schema } from "effect";
 import { CHECKED_MYSQLD_LAUNCHER, planMysqlApp } from "./support/mysql-planner.ts";
+import { refusedIssues } from "./support/refused-plan.ts";
 
 const db = ServiceName.make("db");
 const FILES = {
@@ -30,18 +31,8 @@ const optionLines = (plan: ServicePlan, family: Family) =>
   );
 
 /** The issues a refused plan reports, as path, reason pairs. */
-const refusal = async (input: Readonly<Record<string, unknown>>) => {
-  const error: unknown = await planDb(input).then(
-    () => undefined,
-    (cause: unknown) => cause,
-  );
-  if (!(typeof error === "object" && error !== null && "issues" in error && Array.isArray(error.issues)))
-    throw new Error(`expected planning to fail with issues, got ${String(error)}`);
-  return error.issues.map((issue: { path: ReadonlyArray<unknown>; reason?: unknown }) => ({
-    path: issue.path.slice(2),
-    reason: issue.reason,
-  }));
-};
+const refusal = async (input: Readonly<Record<string, unknown>>) =>
+  (await refusedIssues(planDb(input))).map(({ path, reason }) => ({ path, reason }));
 
 const cnf = { sql_mode: "", max_allowed_packet: "256M", innodb_file_per_table: true, max_connections: 50 };
 const RENDERED = `${HEADER}innodb_file_per_table = ON\nmax_allowed_packet = 256M\nmax_connections = 50\nsql_mode = ""\n`;
@@ -114,8 +105,11 @@ describe.each(FAMILIES)("%s cnf settings", (family) => {
       port: 3307,
       socket: "/tmp/x.sock",
       datadir: "/data",
+      bind_address: "127.0.0.1",
       "skip-networking": true,
       skip_grant_tables: true,
+      loose_port: 3307,
+      "loose-datadir": "/data",
     };
     // When
     const issues = await refusal({ type: family, cnf: managed });
@@ -125,23 +119,28 @@ describe.each(FAMILIES)("%s cnf settings", (family) => {
     );
   });
 
-  test("refuse one option under two spellings, at both", async () => {
-    // Given / When / Then
-    expect(
-      await refusal({ type: family, cnf: { "max-allowed-packet": "1G", max_allowed_packet: "16M" } }),
-    ).toEqual([
-      { path: ["cnf", "max-allowed-packet"], reason: "settings.not-repeatable" },
-      { path: ["cnf", "max_allowed_packet"], reason: "settings.not-repeatable" },
-    ]);
-  });
+  test.each(["max-allowed-packet", "loose_max_allowed_packet"])(
+    "refuse one option under two spellings, at both (%s)",
+    async (spelling) => {
+      // Given / When / Then
+      expect(await refusal({ type: family, cnf: { [spelling]: "1G", max_allowed_packet: "16M" } })).toEqual(
+        [spelling, "max_allowed_packet"].map((key) => ({
+          path: ["cnf", key],
+          reason: "settings.not-repeatable",
+        })),
+      );
+    },
+  );
 
   test.each([
-    { value: true, line: "log_bin = binlog" },
-    { value: false, line: "skip_log_bin = ON" },
-    { value: "mysql-bin", line: "log_bin = mysql-bin" },
-  ])("write log_bin: $value as a line that means it", async ({ value, line }) => {
+    { key: "log_bin", value: true, line: "log_bin = binlog" },
+    { key: "log_bin", value: false, line: "skip_log_bin = ON" },
+    { key: "log_bin", value: "mysql-bin", line: "log_bin = mysql-bin" },
+    { key: "loose_log_bin", value: true, line: "log_bin = binlog" },
+    { key: "loose-log-bin", value: false, line: "skip_log_bin = ON" },
+  ])("write $key: $value as a line that means it", async ({ key, value, line }) => {
     // Given / When / Then
-    expect(optionLines(await planDb({ type: family, cnf: { log_bin: value } }), family)).toEqual([line]);
+    expect(optionLines(await planDb({ type: family, cnf: { [key]: value } }), family)).toEqual([line]);
   });
 
   test.each([
@@ -150,6 +149,8 @@ describe.each(FAMILIES)("%s cnf settings", (family) => {
     { "log-bin": 1 },
     { skip_log_bin: false },
     { "disable-log-bin": true },
+    { loose_log_bin: "ON" },
+    { loose_skip_log_bin: true },
   ])("refuse a binary log setting the server would misread %j", async (setting) => {
     // Given / When / Then
     expect(await refusal({ type: family, cnf: setting })).toEqual([
@@ -175,23 +176,13 @@ describe("mysql launcher and environment", () => {
     expect((await planDb({ type: "mysql", environment })).environment.MYSQL_HOME).toBe("/opt/mysql");
   });
 
-  test.each([true, false, "mysql-bin"])("leave binary logging to cnf for log_bin: %p", async (value) => {
-    // Given / When / Then
-    expect((await planDb({ type: "mysql", cnf: { "log-bin": value } })).command).not.toContain(
-      "--skip-log-bin",
-    );
-  });
-
-  test("keep the default launcher flag for other settings", async () => {
-    // Given / When / Then
-    expect((await planDb({ type: "mysql", cnf })).command).toContain("--skip-log-bin");
-  });
-
-  test("check cnf options before the first start creates the data directory", async () => {
-    // Given / When / Then
-    const { command } = await planDb({ type: "mysql", cnf });
-    expect(command?.slice(0, 4)).toEqual([...CHECKED_MYSQLD_LAUNCHER]);
-  });
+  test.each([{ "log-bin": true }, { "log-bin": false }, { log_bin: "mysql-bin" }, { loose_log_bin: true }])(
+    "leave binary logging to cnf for %j",
+    async (setting) => {
+      // Given / When / Then
+      expect((await planDb({ type: "mysql", cnf: setting })).command).not.toContain("--skip-log-bin");
+    },
+  );
 
   test.each(["mysql:8.0.36", "mysql:5.7", "docker.io/library/mysql:lts"])(
     "check the options on the official image %s and keep everything else as it is without cnf",

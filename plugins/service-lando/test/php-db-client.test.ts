@@ -499,6 +499,17 @@ describe("PHP dbClient option", () => {
     },
   );
 
+  test.each([
+    { type: "mariadb", image: "mariadb:latest", version: "11.4" },
+    { type: "mariadb", image: "mariadb:lts", version: "11.4" },
+    { type: "mariadb:11.8", image: "mariadb:lts", version: "11.8" },
+    { type: "mariadb:11.8", image: "example/custom:10.6", version: "11.8" },
+    { type: "mariadb:11.8", image: `mariadb@sha256:${"a".repeat(64)}`, version: "11.8" },
+  ])("auto installs the $version client for $type running $image", async ({ type, image, version }) => {
+    const step = await planPhpDbClientStep({ type, image }, "mariadb");
+    expect(String(step?.command)).toContain(`'mariadb-client=1:${version}.*'`);
+  });
+
   test("a custom MariaDB image without a recognized series retains the default client", async () => {
     const step = await planPhpDbClientStep({ type: "mariadb", image: "example/custom:10.6" }, "mariadb");
     expect(String(step?.command)).toContain("'mariadb-client=1:11.4.*'");

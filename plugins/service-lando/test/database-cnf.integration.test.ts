@@ -26,6 +26,12 @@ const SERVICE_TYPES = { mysql: mysqlServiceType, mariadb: mariadbServiceType } a
 /** A global text variable the server keeps as written and never runs outside replication. */
 const TEXT_VARIABLE = { mysql: "init_replica", mariadb: "init_slave" } as const;
 
+/** An option the image's own files set, and a value they do not use. */
+const IMAGE_DEFAULT = {
+  mysql: ["host_cache_size", 7],
+  mariadb: ["expire_logs_days", 3],
+} as const;
+
 /** The server ignores an unknown `loose_` option, so each can carry any text through its parser. */
 const corpusKey = (index: number) => `loose_lando_t${String(index).padStart(2, "0")}`;
 // The longest line an option file holds is 4094 bytes.
@@ -128,19 +134,27 @@ const live = describe.skipIf(resolveLiveProviderSocket() === undefined);
 
 live("cnf settings through real database servers", () => {
   test.each(DATABASES)(
-    "$family $version reads every value literally, after config.server",
+    "$family $version reads every value literally, after config.server and the image's own files",
     async (database) => {
       // Given: a server file that sets the same options and turns binary logging on.
       const variable = TEXT_VARIABLE[database.family];
+      const [imageOption, imageValue] = IMAGE_DEFAULT[database.family];
       // When
       const observed = await observe(database, {
-        cnf: { ...corpus, max_connections: 122, sql_mode: "", [variable]: TRICKY, log_bin: false },
+        cnf: {
+          ...corpus,
+          max_connections: 122,
+          sql_mode: "",
+          [variable]: TRICKY,
+          log_bin: false,
+          [imageOption]: imageValue,
+        },
         serverFile:
           "[mysqld]\nmax_connections = 111\nwait_timeout = 222\nsql_mode = ANSI\nlog_bin = from-file\n",
-        select: ["max_connections", "wait_timeout", "sql_mode", variable, "log_bin"],
+        select: ["max_connections", "wait_timeout", "sql_mode", variable, "log_bin", imageOption],
       });
       // Then: cnf wins where both set an option, and the file keeps the rest.
-      expect(observed.values).toEqual(["122", "222", "", TRICKY, "0"]);
+      expect(observed.values).toEqual(["122", "222", "", TRICKY, "0", String(imageValue)]);
       const written = CORPUS.map(([, expected], index) => `--${corpusKey(index)}=${expected}`).join(" ");
       expect(observed.defaults).toContain(` ${written} --max_connections=122 `);
     },
@@ -162,19 +176,21 @@ live("cnf settings through real database servers", () => {
     240_000,
   );
 
-  test.each([
-    { family: "mysql", version: "8.4" },
-    { family: "mariadb", version: "11.4" },
-  ] as const)(
-    "$family $version names the binary log after a text value",
-    async (database) => {
+  test.each(
+    [
+      { family: "mysql" as const, version: "8.4" },
+      { family: "mariadb" as const, version: "11.4" },
+    ].flatMap((database) => [
+      { ...database, cnf: { "log-bin": "audit" }, basename: "audit" },
+      { ...database, cnf: { loose_log_bin: true }, basename: "binlog" },
+    ]),
+  )(
+    "$family $version logs under the name $cnf means",
+    async ({ cnf, basename, ...database }) => {
       // Given / When
-      const observed = await observe(database, {
-        cnf: { "log-bin": "audit" },
-        select: ["log_bin", "log_bin_basename"],
-      });
+      const observed = await observe(database, { cnf, select: ["log_bin", "log_bin_basename"] });
       // Then
-      expect(observed.values).toEqual(["1", "/var/lib/mysql/audit"]);
+      expect(observed.values).toEqual(["1", `/var/lib/mysql/${basename}`]);
     },
     240_000,
   );

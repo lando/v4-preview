@@ -27,7 +27,6 @@ import {
   databaseClientVersionMetadata,
   databaseVersionFeature,
   hasKnownLauncher,
-  stockDatabaseImage,
 } from "./_data-version.ts";
 import { applyDatabaseCnf, claimsCredsAndCnf, validateDatabaseCnf } from "./_database-cnf.ts";
 import { MYSQL_FAMILY_EXTRA_ARGS, configFileDbExtraArgsRemediation } from "./_extra-args.ts";
@@ -155,15 +154,12 @@ const applyMariadbFeature = (ctx: ServiceFeatureContext): void => {
   const serverConfig = addServerConfigMount(ctx, MARIADB_CONFIG_TARGET);
   applyDatabaseCnf(ctx, "mariadb");
   if (!processOwned) {
-    const custom = !hasKnownLauncher(service, "mariadb");
-    const official = stockDatabaseImage(service, image, "mariadb") !== undefined;
     const listen = `--port=${port}`;
-    const commandOptions = custom ? undefined : MYSQL_FAMILY_EXTRA_ARGS;
-    if (official) {
+    if (hasKnownLauncher(service, "mariadb")) {
       // Options alone: the official entrypoint prepends the daemon name its own image ships.
-      ctx.setCommand(["sh", "-c", GUARD_SCRIPT, "lando-mariadb", listen], commandOptions);
-    } else if (serverConfig || (!custom && (service.extraArgs?.length ?? 0) > 0)) {
-      ctx.setCommand([mysqlFamilyToolNames("mariadb", "server")[0], listen], commandOptions);
+      ctx.setCommand(["sh", "-c", GUARD_SCRIPT, "lando-mariadb", listen], MYSQL_FAMILY_EXTRA_ARGS);
+    } else if (serverConfig) {
+      ctx.setCommand([mysqlFamilyToolNames("mariadb", "server")[0], listen]);
     }
   }
   applyDatabaseVersion(ctx);

@@ -108,19 +108,27 @@ export const hasKnownLauncher = (
   );
 };
 
+/** The tag of an official image, or `undefined` for another image or a digest. */
+const officialImageTag = (image: string, repository: Repository): string | undefined => {
+  const reference = canonicalImageReference(image);
+  if (!isOfficialImage(image, repository) || reference.includes("@")) return undefined;
+  return /:([^:@/]+)$/u.exec(reference)?.[1];
+};
+
 export const officialImageSeries = (
   image: string,
   repository: Repository,
   depth: number,
 ): string | undefined => {
-  const reference = canonicalImageReference(image);
-  if (!isOfficialImage(image, repository)) return undefined;
-  if (reference.includes("@")) return undefined;
-  const tag = /:([^:@/]+)$/u.exec(reference)?.[1];
+  const tag = officialImageTag(image, repository);
   const numericTag = /^(\d+(?:\.\d+)*)(?:-[\w.-]+)?$/u.exec(tag ?? "")?.[1];
   const parts = numericTag?.split(".");
   return parts !== undefined && parts.length >= depth ? parts.slice(0, depth).join(".") : undefined;
 };
+
+/** Whether an official MySQL tag, such as `lts` or `9`, leaves the series open. */
+const isMovingMysqlTag = (image: string): boolean =>
+  officialImageTag(image, "mysql") !== undefined && officialImageSeries(image, "mysql", 2) === undefined;
 
 export const databaseClientVersionMetadata = (
   repository: Repository,
@@ -131,6 +139,8 @@ export const databaseClientVersionMetadata = (
   const fromImage =
     service.image === undefined ? undefined : officialImageSeries(service.image, repository, depth);
   if (fromImage !== undefined) return { [DATABASE_CLIENT_VERSION_KEY]: fromImage };
+  if (repository === "mysql" && service.image !== undefined && isMovingMysqlTag(service.image))
+    return undefined;
   if (service.type === undefined) return undefined;
   const separator = service.type.indexOf(":");
   if (separator > 0) {

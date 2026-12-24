@@ -10,6 +10,7 @@ import {
 } from "./_feature-helpers.ts";
 import {
   authoredSettings,
+  settingNameIssue,
   settingsFileMount,
   settingsHeader,
   settingsRenderingIssues,
@@ -31,14 +32,21 @@ const DATABASES = {
   mariadb: { label: "MariaDB", target: "/etc/mysql/conf.d/zz-lando-settings.cnf" },
 } as const satisfies Record<MysqlFamily, { readonly label: string; readonly target: string }>;
 
-/** The server reads `-` and `_` in an option name as the same character. */
-const optionName = (key: string): string => key.replaceAll("-", "_");
+/**
+ * The option a name sets. The server reads `-` and `_` as the same character, and `loose_`
+ * only changes what happens when it does not know the option.
+ */
+const optionName = (key: string): string => key.replaceAll("-", "_").replace(/^loose_/u, "");
 
 /** Options that would break the parts of the service Lando runs, and what to do instead. */
 const MANAGED_OPTIONS: ReadonlyMap<string, string> = new Map([
   ["port", "Remove it from cnf and set port: on the service."],
   ["socket", "Remove it. Lando's own clients connect through the socket path the image sets."],
   ["datadir", "Remove it. Lando keeps the database volume at /var/lib/mysql."],
+  [
+    "bind_address",
+    "Remove it. Other services and Lando's health check connect over the network, on every address by default.",
+  ],
   ["skip_networking", "Remove it. Other services and Lando's health check connect over the network."],
   ["skip_grant_tables", "Remove it. To change the database user or passwords, set creds:."],
 ]);
@@ -75,49 +83,44 @@ const serverEntries = (cnf: Cnf): Readonly<Record<string, SettingsScalar>> => {
 const renderCnf = (cnf: Cnf) =>
   renderSettings(mysqlCnfDialect, { header: settingsHeader("cnf"), entries: serverEntries(cnf) });
 
-const unprovenRuntimeIssues = (
+const unprovenRuntimeIssue = (
   service: ServiceConfig,
   family: MysqlFamily,
-): ReadonlyArray<ServiceConfigIssue> => {
+): ServiceConfigIssue | undefined => {
   const { label } = DATABASES[family];
-  if (hasKnownLauncher(service, family)) return [];
+  if (hasKnownLauncher(service, family)) return undefined;
   const builds = service.build !== undefined && "context" in service.build;
-  return [
-    new ServiceConfigIssue(
-      ["cnf"],
-      `This ${label} service ${builds ? "builds its own image" : `runs an image Lando cannot prove is the official ${family} image`}, so Lando cannot tell which option files its server reads and cannot apply cnf: settings.`,
-      {
-        reason: "settings.unproven-runtime",
-        suggestion: `Mount your own option file where your image's server reads it with mounts:, or remove image: or the build context to use Lando's ${label} image.`,
-      },
-    ),
-  ];
+  return new ServiceConfigIssue(
+    ["cnf"],
+    `This ${label} service ${builds ? "builds its own image" : `runs an image Lando cannot prove is the official ${family} image`}, so Lando cannot tell which option files its server reads and cannot apply cnf: settings.`,
+    {
+      reason: "settings.unproven-runtime",
+      suggestion: `Mount your own option file where your image's server reads it with mounts:, or remove image: or the build context to use Lando's ${label} image.`,
+    },
+  );
 };
 
 const optionIssues = (cnf: Cnf): ReadonlyArray<ServiceConfigIssue> => {
-  const spellings = Map.groupBy(Object.keys(cnf).sort(), optionName);
+  const nameIssue = settingNameIssue({
+    field: "cnf",
+    noun: "option",
+    settings: cnf,
+    nameOf: optionName,
+    managed: MANAGED_OPTIONS,
+    sameNameRule: "The server reads - and _ as the same character and ignores a loose_ prefix",
+  });
   return Object.entries(cnf).flatMap(([key, value]) => {
     const name = optionName(key);
     const issue = (message: string, reason: string, suggestion: string) =>
       new ServiceConfigIssue(["cnf", key], message, { reason, suggestion });
-    const managed = MANAGED_OPTIONS.get(name);
-    if (managed !== undefined)
-      return [issue(`cnf sets ${key}, which Lando manages.`, "settings.managed-key", managed)];
+    const refusedName = nameIssue(key);
+    if (refusedName !== undefined) return [refusedName];
     if (LOG_BIN_OFF_OPTIONS.has(name))
       return [
         issue(
           `${key} turns binary logging off even when its value is false.`,
           "settings.value",
           `Remove ${key} and set log_bin: false to turn binary logging off, or log_bin: true to turn it on.`,
-        ),
-      ];
-    const names = spellings.get(name) ?? [];
-    if (names.length > 1)
-      return [
-        issue(
-          `cnf sets one option under ${names.length} names: ${names.join(" and ")}. The server reads - and _ as the same character, so only one of them would apply.`,
-          "settings.not-repeatable",
-          `Keep one spelling, ${name}, in every Landofile that sets it.`,
         ),
       ];
     if (
@@ -140,7 +143,8 @@ const optionIssues = (cnf: Cnf): ReadonlyArray<ServiceConfigIssue> => {
 export const validateDatabaseCnf = (service: ServiceConfig, family: MysqlFamily): void => {
   const cnf = authoredSettings(service.cnf);
   if (cnf === undefined) return;
-  throwAll(unprovenRuntimeIssues(service, family));
+  const unproven = unprovenRuntimeIssue(service, family);
+  if (unproven !== undefined) throwAll([unproven]);
   throwAll([
     ...settingsRenderingIssues("cnf", renderCnf(cnf)),
     ...optionIssues(cnf),

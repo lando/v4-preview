@@ -142,17 +142,16 @@ Lando reads a bare `yes` in a Landofile as text, so Xdebug gets the word `yes`.
 
 ## Change a setting on your machine only
 
-Landofile layers merge `ini:` by key. A higher layer, such as `.lando.local.yml`, changes the directives it names and keeps the rest. To raise one limit and show errors on your machine, save this as `.lando.local.yml` next to the Landofile above:
+Landofile layers merge `ini:` by key. A higher layer, such as `.lando.local.yml`, changes the directives it names and keeps the rest. To raise one limit on your machine, save this as `.lando.local.yml` next to the Landofile above:
 
 ```yaml fixture="php-ini-local/.lando.local.yml"
 services:
   appserver:
     ini:
-      display_errors: true
       post_max_size: 1G
 ```
 
-`upload_max_filesize` and `date.timezone` still come from `.lando.yml`. Run `lando restart` to apply the change.
+The other directives still come from `.lando.yml`. Run `lando restart` to apply the change.
 
 ## Use `ini:` with your own image
 

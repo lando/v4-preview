@@ -135,22 +135,19 @@ const applyMysqlFeature = (ctx: ServiceFeatureContext): void => {
 
   applyAuthoredProcessFields(ctx);
 
-  const official = hasKnownLauncher(service, "mysql");
+  const knownLauncher = hasKnownLauncher(service, "mysql");
   const processOwned = service.command !== undefined || service.entrypoint !== undefined;
   const serverConfig = addServerConfigMount(ctx, MYSQL_CONFIG_TARGET);
   const hasCnf = applyDatabaseCnf(ctx, "mysql");
   const hasExtraArgs = (service.extraArgs?.length ?? 0) > 0;
-  // Official images get a launcher even with no server file and no extraArgs:
-  // the socket flag is what makes the image client path exist when /etc/my.cnf
-  // is unreadable. An authored server file stays the socket source.
-  // Binary logging is off by default so the app user can create triggers and
-  // stored functions. A command-line flag would override an option file, so it
-  // is omitted when a server file or cnf decides about binary logging.
-  if (!processOwned && (serverConfig || official)) {
+  // The socket flag keeps the image client's path working when /etc/my.cnf is unreadable.
+  // Binary logging is off so the app user can create triggers and stored functions. A flag
+  // overrides option files, so each is left out when the author's file or cnf decides it.
+  if (!processOwned && (serverConfig || knownLauncher)) {
     const pinPort = serverConfig || hasExtraArgs;
-    const pinSocket = official && !serverConfig;
-    const checkOptions = official && (hasCnf || serverConfig || hasExtraArgs);
-    const disableBinaryLog = official && !serverConfig && !setsBinaryLog(service.cnf);
+    const pinSocket = knownLauncher && !serverConfig;
+    const checkOptions = knownLauncher && (hasCnf || serverConfig || hasExtraArgs);
+    const disableBinaryLog = knownLauncher && !serverConfig && !setsBinaryLog(service.cnf);
     ctx.setCommand(
       [
         ...(checkOptions
@@ -160,7 +157,7 @@ const applyMysqlFeature = (ctx: ServiceFeatureContext): void => {
         ...(pinSocket ? [`--socket=${MYSQL_IMAGE_SOCKET}`] : []),
         ...(disableBinaryLog ? ["--skip-log-bin"] : []),
       ],
-      official ? MYSQL_FAMILY_EXTRA_ARGS : undefined,
+      knownLauncher ? MYSQL_FAMILY_EXTRA_ARGS : undefined,
     );
   }
   applyDatabaseVersion(ctx);

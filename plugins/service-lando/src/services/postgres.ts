@@ -23,10 +23,11 @@ import {
   commandHealthcheck,
   rootIdentity,
   serviceFeatureApply,
+  serviceFeatureValidateEffective,
   serviceTypeResolve,
 } from "./_feature-helpers.ts";
 import { assertListenerConfig, primaryPortSelector, servicePortEndpoints } from "./_port-helpers.ts";
-import { claimsCredsAndConf, postgresConfArgs, validatePostgresConf } from "./_postgres-conf.ts";
+import { postgresConfArgs, validatePostgresConf } from "./_postgres-conf.ts";
 import { applyAuthoredProcessFields } from "./_process-helpers.ts";
 import { addServerConfigMount } from "./_volume-helpers.ts";
 
@@ -151,7 +152,9 @@ export const postgresServiceFeature: ServiceFeatureDefinition = {
   id: POSTGRES_FEATURE_ID,
   schema: Schema.Unknown,
   priority: 600,
-  validateEffective: claimsCredsAndConf(POSTGRES_FEATURE_ID),
+  validateEffective: serviceFeatureValidateEffective(POSTGRES_FEATURE_ID, () => ({
+    handledServiceFields: ["creds", "conf"],
+  })),
   declareEndpoints: (ctx) =>
     Effect.sync(() => servicePortEndpoints(ctx, { port: connectionFor(ctx).port, protocol: "tcp" })),
   apply: serviceFeatureApply(

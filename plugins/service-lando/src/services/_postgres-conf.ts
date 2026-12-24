@@ -1,9 +1,9 @@
 import type { ServiceConfig } from "@lando/sdk/schema";
 import type { SettingsScalar } from "@lando/sdk/settings";
-import { decimalNumberText } from "@lando/sdk/yaml";
+import { numberText } from "@lando/sdk/yaml";
 import { hasKnownLauncher } from "./_data-version.ts";
-import { ServiceConfigIssue, serviceFeatureValidateEffective } from "./_feature-helpers.ts";
-import { authoredSettings, throwAll } from "./_settings-file.ts";
+import { ServiceConfigIssue } from "./_feature-helpers.ts";
+import { authoredSettings, settingNameIssue, throwAll } from "./_settings-file.ts";
 
 type Conf = NonNullable<ServiceConfig["conf"]>;
 
@@ -32,7 +32,7 @@ const valueText = (value: SettingsScalar): string => {
     case "boolean":
       return value ? "on" : "off";
     case "number":
-      return decimalNumberText(value === 0 ? 0 : value);
+      return numberText(value);
     case "string":
       return value;
     default:
@@ -40,7 +40,7 @@ const valueText = (value: SettingsScalar): string => {
   }
 };
 
-const runtimeIssue = (service: ServiceConfig): ServiceConfigIssue | undefined => {
+const unprovenRuntimeIssue = (service: ServiceConfig): ServiceConfigIssue | undefined => {
   const unproven = (message: string, suggestion: string) =>
     new ServiceConfigIssue(["conf"], message, { reason: "settings.unproven-runtime", suggestion });
   if (!hasKnownLauncher(service, "postgres")) {
@@ -61,30 +61,27 @@ const runtimeIssue = (service: ServiceConfig): ServiceConfigIssue | undefined =>
 };
 
 const settingIssues = (conf: Conf): ReadonlyArray<ServiceConfigIssue> => {
-  const spellings = Map.groupBy(Object.keys(conf).sort(), settingName);
+  const nameIssue = settingNameIssue({
+    field: "conf",
+    noun: "setting",
+    settings: conf,
+    nameOf: settingName,
+    managed: MANAGED_SETTINGS,
+    sameNameRule: "The server ignores letter case",
+  });
   return Object.entries(conf).flatMap(([key, value]) => {
-    const name = settingName(key);
-    const issue = (message: string, reason: string, suggestion: string) =>
-      new ServiceConfigIssue(["conf", key], message, { reason, suggestion });
-    const managed = MANAGED_SETTINGS.get(name);
-    if (managed !== undefined)
-      return [issue(`conf sets ${key}, which Lando manages.`, "settings.managed-key", managed)];
-    const names = spellings.get(name) ?? [];
-    if (names.length > 1)
-      return [
-        issue(
-          `conf sets one setting under ${names.length} names: ${names.join(" and ")}. The server ignores letter case, so only one of them would apply.`,
-          "settings.not-repeatable",
-          `Keep one spelling, ${name}, in every Landofile that sets it.`,
-        ),
-      ];
+    const refusedName = nameIssue(key);
+    if (refusedName !== undefined) return [refusedName];
     // The official entrypoint quotes a control character in a way its first-start server misreads.
     if (typeof value === "string" && (/\p{Cc}/u.test(value) || !value.isWellFormed()))
       return [
-        issue(
+        new ServiceConfigIssue(
+          ["conf", key],
           `${key} contains a newline or another character that cannot be passed to the server.`,
-          "settings.unrepresentable",
-          `Remove control characters and unpaired surrogates from ${key}. For a value on several lines, load your own postgresql.conf with config.server.`,
+          {
+            reason: "settings.unrepresentable",
+            suggestion: `Remove control characters and unpaired surrogates from ${key}. For a value on several lines, load your own postgresql.conf with config.server.`,
+          },
         ),
       ];
     return [];
@@ -95,8 +92,8 @@ const settingIssues = (conf: Conf): ReadonlyArray<ServiceConfigIssue> => {
 export const validatePostgresConf = (service: ServiceConfig): void => {
   const conf = authoredSettings(service.conf);
   if (conf === undefined) return;
-  const runtime = runtimeIssue(service);
-  throwAll(runtime === undefined ? settingIssues(conf) : [runtime]);
+  const unproven = unprovenRuntimeIssue(service);
+  throwAll(unproven === undefined ? settingIssues(conf) : [unproven]);
 };
 
 /** The server arguments for `conf`, in a stable order. */
@@ -104,7 +101,3 @@ export const postgresConfArgs = (conf: ServiceConfig["conf"]): ReadonlyArray<str
   Object.entries(conf ?? {})
     .sort(([left], [right]) => (left < right ? -1 : 1))
     .flatMap(([key, value]) => ["-c", `${key}=${valueText(value)}`]);
-
-/** Effective validation for the PostgreSQL feature, which provisions `creds` and applies `conf`. */
-export const claimsCredsAndConf = (featureId: string) =>
-  serviceFeatureValidateEffective(featureId, () => ({ handledServiceFields: ["creds", "conf"] }));

@@ -280,6 +280,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/sql/src/mysql-sql-modes.ts",
       "plugins/sql/src/mysql-statement-scanner.ts",
       "plugins/sql/src/mysql-statement-tokens.ts",
+      "plugins/sql/src/packet-limit.ts",
       "plugins/sql/src/seed-source.ts",
       "plugins/sql/src/seed.ts",
       "plugins/sql/src/snapshot-source.ts",
