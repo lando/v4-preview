@@ -1,0 +1,105 @@
+/**
+ * JSON string literals inside free text, read as the text they encode.
+ *
+ * A log line often carries a document inside a JSON string, where a line break
+ * is `\n` and a quote is `\"`. The grammar reads the decoded text and maps each
+ * result back to the escapes it came from, so only the masked bytes change.
+ */
+
+const BACKSLASH = 92;
+const LOWER_U = 117;
+const LINE_BREAK = /[\r\n]/u;
+
+const SIMPLE_ESCAPES: Readonly<Record<string, string>> = {
+  '"': '"',
+  "\\": "\\",
+  "/": "/",
+  b: "\b",
+  f: "\f",
+  n: "\n",
+  r: "\r",
+  t: "\t",
+};
+
+export interface JsonLiteral {
+  readonly decoded: string;
+  /** The offset in the containing text where the decoded unit at `index` is written. */
+  readonly sourceOffset: (index: number) => number;
+}
+
+const isEscaped = (text: string, index: number, floor: number): boolean => {
+  let start = index;
+  while (start > floor && text.charCodeAt(start - 1) === BACKSLASH) start -= 1;
+  return (index - start) % 2 === 1;
+};
+
+const nextQuote = (text: string, from: number): number => {
+  let index = text.indexOf('"', from);
+  while (index !== -1 && isEscaped(text, index, from)) index = text.indexOf('"', index + 1);
+  return index;
+};
+
+const decodeLiteral = (text: string, start: number, end: number): JsonLiteral | undefined => {
+  const parts: string[] = [];
+  // One entry per escape: decoded units from `decodedAt[i]` on are written from `sourceAt[i]` on.
+  const decodedAt: number[] = [0];
+  const sourceAt: number[] = [start];
+  let length = 0;
+  let cursor = start;
+  for (let slash = text.indexOf("\\", start); slash !== -1 && slash < end; ) {
+    parts.push(text.slice(cursor, slash));
+    length += slash - cursor;
+    let unit = SIMPLE_ESCAPES[text.charAt(slash + 1)];
+    cursor = slash + 2;
+    if (unit === undefined) {
+      const digits = text.slice(cursor, cursor + 4);
+      if (text.charCodeAt(slash + 1) !== LOWER_U || !/^[0-9a-f]{4}$/iu.test(digits)) return undefined;
+      unit = String.fromCharCode(Number.parseInt(digits, 16));
+      cursor += 4;
+    }
+    if (cursor > end) return undefined;
+    parts.push(unit);
+    decodedAt.push(length, length + 1);
+    sourceAt.push(slash, cursor);
+    length += 1;
+    slash = text.indexOf("\\", cursor);
+  }
+  parts.push(text.slice(cursor, end));
+  return {
+    decoded: parts.join(""),
+    sourceOffset: (index) => {
+      let low = 0;
+      let high = decodedAt.length - 1;
+      while (low < high) {
+        const middle = (low + high + 1) >> 1;
+        if ((decodedAt[middle] ?? 0) <= index) low = middle;
+        else high = middle - 1;
+      }
+      return (sourceAt[low] ?? start) + index - (decodedAt[low] ?? 0);
+    },
+  };
+};
+
+/**
+ * Every single-line literal in `text` that holds an escape and passes `accepts`.
+ * Each quote is tried as an opener, so a stray quote earlier on the line cannot
+ * hide the literals after it.
+ */
+export const jsonLiterals = (text: string, accepts: (source: string) => boolean): JsonLiteral[] => {
+  const literals: JsonLiteral[] = [];
+  let opener = nextQuote(text, 0);
+  while (opener !== -1) {
+    const closer = nextQuote(text, opener + 1);
+    if (closer === -1) break;
+    const source = text.slice(opener + 1, closer);
+    if (source.includes("\\") && !LINE_BREAK.test(source) && accepts(source)) {
+      const literal = decodeLiteral(text, opener + 1, closer);
+      if (literal !== undefined) literals.push(literal);
+    }
+    opener = closer;
+  }
+  return literals;
+};
+
+/** Spell `text` as it is written inside a JSON string. */
+export const encodeInLiteral = (text: string): string => JSON.stringify(text).slice(1, -1);

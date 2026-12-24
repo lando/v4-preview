@@ -10,29 +10,27 @@
  * reads the separator and value once, and advances past everything it examined.
  * Text with no trigger costs one regex test.
  *
- * URL userinfo masks first as a regex stage, then the grammar forms, then
+ * `secret-readings.ts` masks URL userinfo first as a regex stage, then runs this
+ * scan, which applies the grammar forms, then
  * `Bearer`, then signed queries; the value-view module owns the two stages that
  * read a composed value. A construct that leaves a value domain keeps the
  * remaining replacement text, which is exactly what repeated whole-string
  * stages produce.
  */
-import {
-  type BoundedSpan as SecretSpan,
-  replacePatternsBounded,
-  replaceSpansBounded,
-} from "./bounded-redaction.ts";
 import { type LineMergeObserver, observeLineMerge } from "./line-merges.ts";
 import { BEARER_LENGTH, isBearerWord, matchBearer } from "./secret-bearer.ts";
 import type { OpenSecretConstruct, ScanContext, SecretConstruct } from "./secret-constructs.ts";
 import { grammarAt } from "./secret-grammar.ts";
 import { isNameCode, nameRunEnd } from "./secret-lexeme.ts";
+import type { SecretSpan } from "./secret-spans.ts";
 import { openConstructReplacement } from "./secret-value-mask.ts";
 import { signedQuery } from "./secret-value-view.ts";
-import { URL_USERINFO_REPLACEMENTS, redactUrlUserinfo } from "./url-userinfo.ts";
 
-interface SecretScan {
+export interface SecretScan {
   readonly spans: readonly SecretSpan[];
   readonly open: OpenSecretConstruct | undefined;
+  /** The text holds a trigger, whether or not it starts a construct. */
+  readonly triggered: boolean;
 }
 
 /**
@@ -41,7 +39,7 @@ interface SecretScan {
  * family); `key` covers structural names such as `private_key`; `[?&]` covers
  * signed queries; the URL scheme and its encoded spelling cover the regex stage.
  */
-const TRIGGER =
+export const TRIGGER =
   /(?:password|passwd|secret|token|credential|bearer|api[_-]?key|auth|signature|sig|key|[?&]|:\/\/|%3a%2f%2f)/giu;
 
 /** Find the construct a trigger position belongs to, if any. */
@@ -78,13 +76,13 @@ const constructAtTrigger = (
  * Scan `text` once. `collectSpans` is false for a caller that only needs the
  * open construct, so the trigger walk is the same code either way.
  */
-const scanSecretText = (text: string, collectSpans = true): SecretScan => {
+export const scanSecretText = (text: string, collectSpans = true): SecretScan => {
   TRIGGER.lastIndex = 0;
   const spans: SecretSpan[] = [];
   let open: OpenSecretConstruct | undefined;
   let cursor = 0;
   let match = TRIGGER.exec(text);
-  if (match === null) return { spans, open };
+  if (match === null) return { spans, open, triggered: false };
   const context: ScanContext = {
     text,
     lastSpanEnd: -1,
@@ -124,24 +122,11 @@ const scanSecretText = (text: string, collectSpans = true): SecretScan => {
     if (cursor > index) TRIGGER.lastIndex = cursor;
     match = TRIGGER.exec(text);
   }
-  return { spans, open };
-};
-
-const renderSecretSpans = (text: string, spans: readonly SecretSpan[]): string => {
-  if (spans.length === 0) return text;
-  const parts: string[] = [];
-  let cursor = 0;
-  for (const span of spans) {
-    if (span.start > cursor) parts.push(text.slice(cursor, span.start));
-    parts.push(span.replacement);
-    cursor = span.end;
-  }
-  if (cursor < text.length) parts.push(text.slice(cursor));
-  return parts.join("");
+  return { spans, open, triggered: true };
 };
 
 /** Spans plus the closing of an unproven value, in ascending order. */
-const finalSpans = (text: string, scan: SecretScan): readonly SecretSpan[] => {
+export const finalSpans = (text: string, scan: SecretScan): readonly SecretSpan[] => {
   const open = scan.open;
   if (open === undefined) return scan.spans;
   if (open.maskReplacement !== undefined) {
@@ -154,25 +139,6 @@ const finalSpans = (text: string, scan: SecretScan): readonly SecretSpan[] => {
   const before = scan.spans.filter((span) => span.end <= open.valueStart);
   const replacement = openConstructReplacement(text.slice(open.valueStart), open.keepsValueQuoting);
   return [...before, { start: open.valueStart, end: text.length, replacement }];
-};
-
-/** Mask every secret construct in complete text (`close` true) or in a prefix. */
-export const redactSecrets = (text: string, close: boolean, onLineMerge?: LineMergeObserver): string => {
-  const staged = redactUrlUserinfo(text);
-  const scan = scanSecretText(staged);
-  const spans = close ? finalSpans(staged, scan) : scan.spans;
-  if (onLineMerge !== undefined) {
-    for (const span of [...spans].reverse()) observeLineMerge(staged, span, onLineMerge);
-  }
-  return renderSecretSpans(staged, spans);
-};
-
-/** Bounded complete-text masking: exact, or `undefined` when the budget is exceeded. */
-export const redactSecretsBounded = (text: string, maxBytes: number): string | undefined => {
-  const staged = replacePatternsBounded(text, URL_USERINFO_REPLACEMENTS, maxBytes);
-  if (staged === undefined) return undefined;
-  const scan = scanSecretText(staged);
-  return replaceSpansBounded(staged, finalSpans(staged, scan), maxBytes);
 };
 
 /** The leftmost construct the grammar could still complete in already-redacted text. */

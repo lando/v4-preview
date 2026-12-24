@@ -50,7 +50,7 @@ import { redactedInspection } from "./inspection.ts";
 import { type LineMergeObserver, observeLineMerge } from "./line-merges.ts";
 import { REDACTED, createSecretRedactor } from "./redactor.ts";
 import { SECRET_FIELD_PATTERN, isSecretFieldName } from "./secret-names.ts";
-import { redactSecrets, redactSecretsBounded } from "./secret-scanner.ts";
+import { redactSecrets, redactSecretsBounded } from "./secret-readings.ts";
 import {
   TRANSCRIPT_PATTERN_CLASSES,
   type TranscriptRedactionEnv,
