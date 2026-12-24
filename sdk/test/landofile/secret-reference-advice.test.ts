@@ -387,10 +387,12 @@ test.each([
   [["services", "app", "mounts", 0, "content"]],
   [["variants", 0, "config", "services", "app", "mounts", 0, "content"]],
 ])("a secret in inline file text at %j points at a file secret", (path) => {
-  const { suggestion } = unsupportedSecretReference({
-    path,
-    value: "${secret:TOKEN}",
-    references: ["TOKEN"],
-  });
+  const input = { path, value: "${secret:TOKEN}", references: ["TOKEN"] };
+  const { suggestion } = unsupportedSecretReference(input);
   expect(suggestion).toContain("secrets.<name>.content");
+  expect(suggestion).toContain("$${secret:...}");
+  // An expression has no literal form to fall back to.
+  const expression = unsupportedSecretReference({ ...input, expression: "{{ services.db.creds.password }}" });
+  expect(expression.suggestion).toContain("secrets.<name>.content");
+  expect(expression.suggestion).not.toContain("${secret:");
 });

@@ -118,8 +118,7 @@ export const unsupportedSecretReference = (
     }
     if (isInlineFileContent(path))
       return {
-        suggestion:
-          "Declare a secret whose secrets.<name>.content is this text and list <name> under the service's secrets, or write $${secret:...} to keep the text literal.",
+        suggestion: `Declare this text as secrets.<name>.content, which can hold ${input.expression === undefined ? "a secret reference" : "the expression"}, and list <name> under the service's secrets: with the same target.${input.expression === undefined ? " Or write $${secret:...} to keep the text literal." : ""}`,
       };
     switch (site) {
       case undefined:

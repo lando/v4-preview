@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
-import { type MountPlan, ServiceName } from "@lando/sdk/schema";
+import { type MountPlan, ServiceName, formatValidationIssuePath } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
 import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
@@ -313,4 +313,68 @@ test("Varnish runs the VCL a config grant supplies", async () => {
   ]);
   const cache = (await plan()).services[ServiceName.make("cache")];
   expect([cache?.command ?? []].flat().join(" ")).toContain("-f /etc/varnish/default.vcl");
+});
+
+describe("text built from a secret-backed password", () => {
+  const text = 'content: "password={{ services.db.creds.password }}"';
+  const database = ["  db:", "    type: postgres:17", "    creds:", "      password: ${secret:DB_PASSWORD}"];
+
+  test.each([
+    {
+      field: "services.web.mounts[0].content",
+      lines: [
+        "services:",
+        ...database,
+        ...service(["mounts:", "  - type: inline", "    target: /etc/demo.conf", `    ${text}`]),
+      ],
+    },
+    {
+      field: "configs.demo.content",
+      lines: [
+        "configs:",
+        "  demo:",
+        `    ${text}`,
+        "services:",
+        ...database,
+        ...service(["configs:", "  - source: demo", "    target: /etc/demo.conf"]),
+      ],
+    },
+  ])("is refused at $field, which names the secret file to use", async ({ field, lines }) => {
+    await write(".lando.yml", ["name: secret-text", ...lines]);
+    const message = `This expression reads a secret, and ${field} can't hold one.`;
+
+    const { violations } = await lint();
+    expect(
+      violations
+        .filter(({ severity }) => severity === "error")
+        .map((issue) => [formatValidationIssuePath(issue.path), issue.message]),
+    ).toEqual([[field, message]]);
+    await expect(plan()).rejects.toMatchObject({
+      message,
+      remediation: expect.stringContaining("Declare this text as secrets.<name>.content"),
+    });
+  });
+
+  test("is delivered as a secret file that keeps the reference", async () => {
+    await write(".lando.yml", [
+      "name: secret-text",
+      "secrets:",
+      "  demo:",
+      `    ${text}`,
+      "services:",
+      ...database,
+      ...service(["secrets:", "  - source: demo", "    target: /etc/demo.conf"]),
+    ]);
+
+    expect((await lint()).violations).toEqual([]);
+    expect((await plan()).services[ServiceName.make("web")]?.secretFiles).toMatchObject([
+      {
+        target: "/etc/demo.conf",
+        source: {
+          kind: "value",
+          value: { _tag: "BoundText", parts: ["password=", { reference: "DB_PASSWORD", encoding: "raw" }] },
+        },
+      },
+    ]);
+  });
 });
