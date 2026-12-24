@@ -63,10 +63,11 @@ export const dumpAdjuster = (
  * `source`, `tee`, `pager`). `--loose-` makes a client too old for an option warn and go on.
  * They also send comments: a client that strips them takes a comment inside a version comment out up to
  * the next one, and with it the code between two comments in a dumped trigger.
+ * MariaDB's client otherwise prints the statement that failed, which can be megabytes of the user's data.
  */
 const IMPORT_CLIENT_OPTIONS = {
   mysql: ["--comments", "--loose-system-command=OFF", "--loose-commands=OFF"],
-  mariadb: ["--comments", "--loose-sandbox"],
+  mariadb: ["--comments", "--loose-sandbox", "--loose-print-query-on-error=OFF"],
 } as const satisfies Record<MysqlFamily, ReadonlyArray<string>>;
 
 export type SqlCommandCreds = {
@@ -175,6 +176,8 @@ export const dumpCommand = (
         ...DATABASE_FAMILY_LOCAL_CLIENT_ARGS[family],
         "--single-transaction",
         "--quick",
+        // mariadb-dump aborts on a row larger than its packet limit; 1G is the protocol maximum.
+        "--max-allowed-packet=1G",
         ...(family === "mysql" ? ["--set-gtid-purged=OFF"] : []),
         "--no-tablespaces",
         "--",

@@ -1,6 +1,7 @@
 import type { ServiceBuildStepIntent } from "@lando/sdk/services";
 import { Predicate } from "effect";
 import { ServiceConfigIssue } from "./_feature-helpers.ts";
+import type { SupportedPhpVersion } from "./default-images.ts";
 import {
   PHP_COMPOSER_LAUNCHER,
   PHP_COMPOSER_LAUNCHER_SOURCE,
@@ -67,22 +68,34 @@ const PHP_EXTENSIONS_TO_BUILD = [
 ] as const;
 const PHP_APT_MANIFEST_PATH = "/usr/local/share/lando/php-apt-manifest.txt";
 
-const aptPackageArguments = Object.entries(PHP_APT_PACKAGE_PINS).map(
-  ([name, version]) => `${name}=${version}`,
-);
+/** Versions whose official images are compiled without mbstring; PHP 8.5 and older carry it. */
+const VERSIONS_WITHOUT_MBSTRING: ReadonlyArray<SupportedPhpVersion> = ["8.6"];
+
+/** Debian packages and extensions Lando adds to the official image of one PHP version. */
+const prerequisitesFor = (version: SupportedPhpVersion) =>
+  VERSIONS_WITHOUT_MBSTRING.includes(version)
+    ? {
+        aptPackages: { ...PHP_APT_PACKAGE_PINS, "libonig-dev": "6.9.8-1" },
+        build: [...PHP_EXTENSIONS_TO_BUILD, "mbstring"],
+      }
+    : { aptPackages: PHP_APT_PACKAGE_PINS, build: PHP_EXTENSIONS_TO_BUILD };
 
 // Exact direct-package pins and the resolved dpkg manifest bound cold builds within Debian's
 // retention window. The upstream php image and transitive apt closure remain mutable.
-export const PHP_PREREQUISITES_COMMAND = [
-  "set -eux",
-  "apt-get update",
-  `apt-get install -y --no-install-recommends ${aptPackageArguments.join(" ")}`,
-  "docker-php-ext-configure gd --with-freetype --with-jpeg",
-  `docker-php-ext-install -j"$(nproc)" ${PHP_EXTENSIONS_TO_BUILD.join(" ")}`,
-  `mkdir -p ${PHP_APT_MANIFEST_PATH.slice(0, PHP_APT_MANIFEST_PATH.lastIndexOf("/"))}`,
-  `dpkg-query -W -f='\${Package}=\${Version}\\n' | LC_ALL=C sort > ${PHP_APT_MANIFEST_PATH}`,
-  "rm -rf /var/lib/apt/lists/*",
-].join(" && ");
+export const phpPrerequisitesCommand = (version: SupportedPhpVersion): string => {
+  const { aptPackages, build } = prerequisitesFor(version);
+  const packages = Object.entries(aptPackages).map(([name, pin]) => `${name}=${pin}`);
+  return [
+    "set -eux",
+    "apt-get update",
+    `apt-get install -y --no-install-recommends ${packages.join(" ")}`,
+    "docker-php-ext-configure gd --with-freetype --with-jpeg",
+    `docker-php-ext-install -j"$(nproc)" ${build.join(" ")}`,
+    `mkdir -p ${PHP_APT_MANIFEST_PATH.slice(0, PHP_APT_MANIFEST_PATH.lastIndexOf("/"))}`,
+    `dpkg-query -W -f='\${Package}=\${Version}\\n' | LC_ALL=C sort > ${PHP_APT_MANIFEST_PATH}`,
+    "rm -rf /var/lib/apt/lists/*",
+  ].join(" && ");
+};
 
 const isComposerMajor = (value: string): value is PhpComposerMajor =>
   Object.hasOwn(PHP_COMPOSER_MAJORS, value);
@@ -111,8 +124,8 @@ export const PHP_PREREQUISITES_STEP_ID = "service-lando.php:prerequisites" as co
 
 export const PHP_COMPOSER_STEP_ID = "service-lando.php:composer" as const;
 
-export const phpPrerequisitesBuildKeyInputs = () => ({
-  aptPackages: PHP_APT_PACKAGE_PINS,
+export const phpPrerequisitesBuildKeyInputs = (version: SupportedPhpVersion) => ({
+  aptPackages: prerequisitesFor(version).aptPackages,
   extensions: PHP_COMMON_EXTENSIONS,
 });
 
@@ -180,14 +193,15 @@ export const assertPhpComposerCompatible = (phpVersion: string, composerValue: u
 };
 
 export const phpPrerequisiteBuildSteps = (
+  version: SupportedPhpVersion,
   composer: unknown = undefined,
 ): ReadonlyArray<ServiceBuildStepIntent> => {
   const prerequisites: ServiceBuildStepIntent = {
     id: PHP_PREREQUISITES_STEP_ID,
     phase: "build",
-    command: PHP_PREREQUISITES_COMMAND,
+    command: phpPrerequisitesCommand(version),
     user: "root",
-    buildKeyInputs: phpPrerequisitesBuildKeyInputs(),
+    buildKeyInputs: phpPrerequisitesBuildKeyInputs(version),
   };
   const release = resolvePhpComposer(composer);
   if (release === false) return [prerequisites];

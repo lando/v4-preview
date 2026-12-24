@@ -29,7 +29,6 @@ export {
   PHP_COMMON_EXTENSIONS,
   PHP_COMPOSER,
   PHP_COMPOSER_STEP_ID,
-  PHP_PREREQUISITES_COMMAND,
 } from "./php-prerequisites.ts";
 export { PHP_LISTENER } from "./php-via.ts";
 export const APP_MOUNT_TARGET = "/app";

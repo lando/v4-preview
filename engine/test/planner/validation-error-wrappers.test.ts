@@ -14,14 +14,14 @@ const wrappers = [
   {
     name: "servicePlanError",
     wrap: (cause: unknown) => servicePlanError({ appRoot: "/app", serviceName: "web", cause }),
-    path: ["services", "web"],
+    located: { path: ["services", "web"], rule: "landofile.service" as const },
     fallback: "Invalid service web.",
     remediation: "Correct the configuration of service web.",
   },
   {
     name: "appFeatureError",
     wrap: (cause: unknown) => appFeatureError("/app", cause),
-    path: ["appFeatures"],
+    located: { path: ["appFeatures"] },
     fallback: "Invalid app-feature composition.",
     remediation: "Correct the app-feature configuration or remove the failing feature.",
   },
@@ -134,13 +134,24 @@ test("service type field issues are prefixed without losing their suggestions", 
     message: "Bad listener",
     issues: [
       { path: ["environment", "PGPORT"], message: "Use port", suggestion: "Set port: 5433" },
-      { path: ["port"], message: "Reserved port" },
+      { path: ["port"], message: "Reserved port", rule: "landofile.capability" },
     ],
     remediation: "Set port: 5433",
   });
+  // Then: an issue without a rule is a service finding.
   expect(servicePlanError({ appRoot: "/app", serviceName: "db", cause: error }).issues).toEqual([
-    { path: ["services", "db", "environment", "PGPORT"], message: "Use port", suggestion: "Set port: 5433" },
-    { path: ["services", "db", "port"], message: "Reserved port", suggestion: "Set port: 5433" },
+    {
+      path: ["services", "db", "environment", "PGPORT"],
+      message: "Use port",
+      suggestion: "Set port: 5433",
+      rule: "landofile.service",
+    },
+    {
+      path: ["services", "db", "port"],
+      message: "Reserved port",
+      suggestion: "Set port: 5433",
+      rule: "landofile.capability",
+    },
   ]);
 });
 
@@ -157,6 +168,7 @@ test.each([{ issues: undefined }, { issues: [] }])(
     expect(servicePlanError({ appRoot: "/app", serviceName: "db", cause: error }).issues).toEqual([
       {
         path: ["services", "db"],
+        rule: "landofile.service",
         message: "Bad service",
         suggestion:
           "Correct the `synthetic` service configuration in the Landofile (see the reported field path), then re-run.",
@@ -193,7 +205,7 @@ test.each(wrappers)("$name preserves structured validation errors by identity", 
   expect(result.issues[0]?.source).toBe(cause.issues[0]?.source);
 });
 
-test.each(wrappers)("$name wraps an unstructured Error", ({ wrap, path, remediation }) => {
+test.each(wrappers)("$name wraps an unstructured Error", ({ wrap, located, remediation }) => {
   // Given
   const cause = new Error("Plugin configuration failed.");
   // When
@@ -203,10 +215,10 @@ test.each(wrappers)("$name wraps an unstructured Error", ({ wrap, path, remediat
   expect(result.file).toBe("/app");
   expect(result.message).toBe(cause.message);
   expect(result.remediation).toBe(remediation);
-  expect(result.issues).toEqual([{ path, message: cause.message }]);
+  expect(result.issues).toEqual([{ ...located, message: cause.message }]);
 });
 
-test.each(wrappers)("$name wraps a non-Error cause", ({ wrap, path, fallback, remediation }) => {
+test.each(wrappers)("$name wraps a non-Error cause", ({ wrap, located, fallback, remediation }) => {
   // Given
   const cause = { detail: "not an Error" };
   // When
@@ -216,7 +228,7 @@ test.each(wrappers)("$name wraps a non-Error cause", ({ wrap, path, fallback, re
   expect(result.file).toBe("/app");
   expect(result.message).toBe(fallback);
   expect(result.remediation).toBe(remediation);
-  expect(result.issues).toEqual([{ path, message: fallback }]);
+  expect(result.issues).toEqual([{ ...located, message: fallback }]);
 });
 
 const projectFileError = (file: string) =>
@@ -252,6 +264,7 @@ test("attributes a service type issue to the project file the planner read", () 
   expect(result.issues).toEqual([
     {
       path: ["services", "web"],
+      rule: "landofile.service",
       message: '.nvmrc constraint "lts/*" conflicts with package.json engines.node "^24".',
       suggestion: "Make both project files describe compatible Node versions.",
       source: { layer: "project-file", file: "/app/.nvmrc", path: [] },

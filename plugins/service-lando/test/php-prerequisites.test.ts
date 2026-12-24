@@ -11,10 +11,10 @@ import {
   PHP_COMMON_EXTENSIONS,
   PHP_COMPOSER,
   PHP_FEATURE_ID,
-  PHP_PREREQUISITES_COMMAND,
   php82ServiceType,
   php84ServiceType,
   php85ServiceType,
+  php86ServiceType,
   phpServiceFeature,
 } from "../src/services/php.ts";
 import {
@@ -22,6 +22,7 @@ import {
   PHP_PREREQUISITES_STEP_ID,
   phpPrerequisiteBuildSteps,
   phpPrerequisitesBuildKeyInputs,
+  phpPrerequisitesCommand,
 } from "../src/services/php-prerequisites.ts";
 import { PHP_WP_CLI } from "../src/services/php-wp-cli.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
@@ -101,6 +102,20 @@ describe("stock PHP prerequisite plan", () => {
     // Then: the extension is installed and participates in the build cache key.
     expect(prerequisites?.command).toMatch(new RegExp(`docker-php-ext-install[^&]*\\b${extension}\\b`));
     expect(prerequisites?.buildKeyInputs?.extensions).toContain(extension);
+  });
+
+  test("builds mbstring only for the PHP version whose official image lacks it", async () => {
+    // Given / When
+    const prerequisites = async (serviceType: ServiceType) =>
+      buildStepsFor(await composePhpPlan({}, serviceType)).find(({ id }) => id === PHP_PREREQUISITES_STEP_ID);
+    const php85 = await prerequisites(php85ServiceType);
+    const php86 = await prerequisites(php86ServiceType);
+    // Then
+    expect(php86?.command).toMatch(/docker-php-ext-install[^&]*\bmbstring\b/);
+    expect(php86?.command).toMatch(/apt-get install [^&]*\blibonig-dev=/);
+    expect(php86?.buildKeyInputs?.aptPackages).toHaveProperty("libonig-dev");
+    expect(php85?.command).not.toMatch(/mbstring|libonig/);
+    expect(php85?.buildKeyInputs?.aptPackages).not.toHaveProperty("libonig-dev");
   });
 
   test("installs verified WP-CLI and permits root when framework is wordpress", async () => {
@@ -240,7 +255,7 @@ describe("stock PHP prerequisite plan", () => {
       aptPackages: PHP_APT_PACKAGE_PINS,
       extensions: PHP_COMMON_EXTENSIONS,
     });
-    expect(steps[1]?.command).toBe(PHP_PREREQUISITES_COMMAND);
+    expect(steps[1]?.command).toBe(phpPrerequisitesCommand("8.2"));
     expect(steps[1]?.user).toBe("root");
     expect("privileged" in (rawPrereq ?? {})).toBe(false);
     expect(steps[2]?.buildKeyInputs).toEqual({ composer: composerIdentity(PHP_COMPOSER) });
@@ -351,10 +366,10 @@ describe("PHP Composer compatibility", () => {
 
 describe("PHP prerequisites build key", () => {
   test("keeps planned step inputs on the apt pins and extensions", () => {
-    const [step] = phpPrerequisiteBuildSteps(false);
+    const [step] = phpPrerequisiteBuildSteps("8.2", false);
 
     expect(step?.id).toBe(PHP_PREREQUISITES_STEP_ID);
-    expect(step?.buildKeyInputs).toEqual(phpPrerequisitesBuildKeyInputs());
+    expect(step?.buildKeyInputs).toEqual(phpPrerequisitesBuildKeyInputs("8.2"));
     expect(step?.buildKeyInputs).toEqual({
       aptPackages: PHP_APT_PACKAGE_PINS,
       extensions: PHP_COMMON_EXTENSIONS,

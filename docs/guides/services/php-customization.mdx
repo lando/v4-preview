@@ -85,7 +85,7 @@ Set services.app.dbClient to mysql:8.4 or mysql:8.0, or false to install no clie
 
 Pick the series of the database your PHP code or scripts reach through the command-line client, or `false` if they don't use one. This choice doesn't affect PHP's own database extensions. When several PHP services use `dbClient: auto`, each one gets its own finding.
 
-Lando can't tell which MySQL version a custom image runs, so `dbClient: auto` stops there too. Set the version you know the image runs, such as `dbClient: "mysql:8.4"`.
+If you pin an official image such as `image: mysql:8.0.36`, Lando reads the series from the tag. It can't tell which MySQL version a custom image or a tag without a version, such as `mysql:lts`, runs, so `dbClient: auto` stops there too. Set the version you know the image runs, such as `dbClient: "mysql:8.4"`.
 
 ```yaml
 services:
@@ -508,6 +508,12 @@ configuration and planning; use the extension and HTTP checks above after start.
     <Step name="refuse-start">
       <Run command="lando start --format=json" expectExit={1} />
       <Verify errorTag="LandofileValidationError" expect={{ regex: "database runs MySQL 8\\.4 and legacy runs MySQL 8\\.0" }} />
+    </Step>
+    <Step name="series-from-the-image-tag">
+      <Run command="lando app:config:set services.legacy.type mysql" />
+      <Run command="lando app:config:set services.legacy.image mysql:8.0.36" />
+      <Run command="lando app:config:lint --format=json" expectExit={1} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "database runs MySQL 8\\.4 and legacy runs MySQL 8\\.0" } }} />
     </Step>
     <Step name="choose-each-client">
       <Run command="lando app:config:set services.app.dbClient mysql:8.4" />

@@ -144,6 +144,14 @@ reference, or a replacement `build:` takes over server configuration instead:
 Lando generates no Caddyfile for that service, so your configuration must serve the
 planned port.
 
+To change only the Caddyfile, mount yours at `/usr/share/lando/caddy/Caddyfile` or at a directory
+above it. Lando keeps its launcher and error pages and starts Caddy with your file. Your site address
+sets the port then, so make it match `port:`. `lando info` names the address to use:
+
+```text
+your configuration must set `Caddyfile site address http://:8080` in /usr/share/lando/caddy/Caddyfile
+```
+
 ## Pin a version
 
 Set `image:` to pin a specific nginx version. The generated nginx launcher still
@@ -224,6 +232,7 @@ services:
       <Run command="lando start" />
       <Verify command={`lando info --jq '.result.services[] | select(.service == "web") | .artifact.ref'`} expect={{ stdout: { regex: "caddy:2-alpine", not: { regex: "lando-build-" } } }} />
       <Fetch url="{{route:web}}/" expect={{ status: 200, body: { regex: "caddy override ok" } }} />
+      <Verify command={`lando info --jq '.result.services[] | select(.service == "web") | .listenerAuthority | [.owner, .setting, .file] | join("|")'`} expect={{ stdout: "image|Caddyfile site address http://:80|/usr/share/lando/caddy/Caddyfile\n" }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />

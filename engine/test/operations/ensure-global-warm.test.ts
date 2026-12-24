@@ -13,6 +13,7 @@ import {
   GlobalConfig,
   HOST_GATEWAY_TARGET,
   type PluginManifest,
+  PortablePath,
   ProviderId,
   ServiceName,
   appliedPlanRecord,
@@ -121,6 +122,23 @@ test.each(["running", "exited"] as const)(
   },
 );
 
+test("app ensure leaves the volumes of global services it does not start to those services", async () => {
+  await withFixture(async (f) => {
+    await writeFile(
+      f.paths.userLandofile,
+      "services:\n  app:\n    type: compose\n    image: app:v1\n  other:\n    type: compose\n    image: other:v1\n",
+    );
+    f.volumes.set("app", "app-data").set("other", "other-data");
+    const applied: string[][] = [];
+    f.onApply((plan) => Effect.sync(() => void applied.push(plan.stores.map(({ name }) => name))));
+
+    await f.ensure(["app"]);
+    await f.ensure(["app", "other"]);
+
+    expect(applied).toEqual([["app-data"], ["app-data", "other-data"]]);
+  });
+});
+
 test("nested app ensure refuses to recreate a sibling reserved by another consumer", async () => {
   await withFixture(async (f) => {
     await writeFile(
@@ -185,6 +203,8 @@ const makeFixture = async (directory: string) => {
   const events: LandoEvent[] = [];
   const runtimes = new Map<string, ServiceRuntimeInfo>();
   const removed: string[] = [];
+  /** The volume each service mounts at /data. */
+  const volumes = new Map<string, string>();
   let onEvent: ((event: LandoEvent) => Effect.Effect<void>) | undefined;
   let onApply: ((plan: AppPlan) => Effect.Effect<void, ServiceStartError>) | undefined;
   let applied: AppliedAppPlan | undefined;
@@ -340,6 +360,7 @@ const makeFixture = async (directory: string) => {
               provider: providerId,
               metadata,
               primaryService: undefined,
+              stores: [...new Set(volumes.values())].map((name) => ({ name, scope: "app", kind: "data" })),
               services: Object.fromEntries(
                 Object.entries(landofile.document.services ?? {}).map(([name, service]) => [
                   name,
@@ -348,6 +369,18 @@ const makeFixture = async (directory: string) => {
                     type: "compose",
                     provider: providerId,
                     artifact: { kind: "ref" as const, ref: service.image ?? "test:latest" },
+                    mounts: [volumes.get(name)].flatMap((store) =>
+                      store === undefined
+                        ? []
+                        : [
+                            {
+                              type: "volume" as const,
+                              store,
+                              target: PortablePath.make("/data"),
+                              readOnly: false,
+                            },
+                          ],
+                    ),
                     hostAliases:
                       debuggerHost === undefined
                         ? []
@@ -421,6 +454,7 @@ const makeFixture = async (directory: string) => {
     events,
     runtimes,
     removed,
+    volumes,
     ensure,
     registry,
     setUnreadable: () => {
