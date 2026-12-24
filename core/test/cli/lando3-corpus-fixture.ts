@@ -83,8 +83,8 @@ export const loadCorpusTranslator = async () => {
   return loader();
 };
 
-export const makeCorpusHarness = async () => {
-  const translator = await loadCorpusTranslator();
+/** `lando app:config:lint` for the apps of one test run. */
+export const makeLinter = () => {
   const runtime = ManagedRuntime.make(
     Layer.mergeAll(
       pluginRegistryLayer({ user: false, app: false }),
@@ -92,6 +92,15 @@ export const makeCorpusHarness = async () => {
       BunFileSystem.layer,
     ),
   );
+  return {
+    lint: (cwd: string) => runtime.runPromise(appConfigLint({ cwd }).pipe(Effect.result)),
+    dispose: () => runtime.dispose(),
+  };
+};
+
+export const makeCorpusHarness = async () => {
+  const translator = await loadCorpusTranslator();
+  const linter = makeLinter();
   /** How far an app's Lando 3 files get: refused, or converted and linted. */
   const runFiles = async (files: readonly LegacyFile[]) => {
     const input = legacyDocumentSet(files);
@@ -117,7 +126,7 @@ export const makeCorpusHarness = async () => {
           return { stage: "encode", tag: emitted.failure._tag, reason: emitted.failure.message };
         await Bun.write(join(root, convertedFileName(output.targetLayer)), emitted.success);
       }
-      const lint = await runtime.runPromise(appConfigLint({ cwd: root }).pipe(Effect.result));
+      const lint = await linter.lint(root);
       if (Result.isFailure(lint))
         return {
           stage: "lint",
@@ -137,5 +146,5 @@ export const makeCorpusHarness = async () => {
     }
   };
   const run = async (set: typeof CorpusSet.Type) => runFiles(await readCorpusFiles(set));
-  return { run, runFiles, dispose: () => runtime.dispose() };
+  return { run, runFiles, dispose: linter.dispose };
 };

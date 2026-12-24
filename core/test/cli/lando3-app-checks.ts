@@ -1,0 +1,531 @@
+/**
+ * What has to hold for every Lando 3 app that converts, whichever settings and files it has. Each app converts
+ * the way `lando app:config:translate --write` does it, all files at once and one file after the other.
+ */
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { configTranslators } from "@lando/lando4";
+import { loadLandofileLayers } from "@lando/landofile/service";
+import { isPlainRecord } from "@lando/sdk/landofile";
+import type { ConfigTranslateDiagnostic, ConfigTranslateOutput } from "@lando/sdk/schema";
+import { Effect, Result } from "effect";
+import { appConfigTranslate } from "../../src/cli/commands/app-config-translate.ts";
+import type { Files } from "./lando3-app-generator.ts";
+import { convertedFileName, loadCorpusTranslator, makeLinter } from "./lando3-corpus-fixture.ts";
+
+type Path = readonly (string | number)[];
+const mapping = (value: unknown): Readonly<Record<string, unknown>> => (isPlainRecord(value) ? value : {});
+
+const lando3 = await loadCorpusTranslator();
+const lando4 = await configTranslators.get("lando4")?.();
+if (lando4 === undefined) throw new Error("Missing production lando4 translator");
+
+interface Conversion {
+  readonly outputs: readonly ConfigTranslateOutput[];
+  readonly diagnostics: readonly ConfigTranslateDiagnostic[];
+  /** The converted files' text. */
+  readonly texts: Files;
+}
+/** Files an app's settings name, which lint looks for. */
+const PROJECT_FILES = ["php.ini", "my.cnf", "site.conf", "server.conf", "docker/Dockerfile"];
+
+/** Run `lando app:config:translate --from lando3 --write` in an app folder. A string says why it refused. */
+const runIn = async (app: string, files: readonly string[]): Promise<Conversion | string> => {
+  let outputs: readonly ConfigTranslateOutput[] = [];
+  const recording = {
+    ...lando3,
+    translate: (input: Parameters<typeof lando3.translate>[0]) =>
+      lando3.translate(input).pipe(
+        Effect.tap((result) =>
+          Effect.sync(() => {
+            outputs = result.outputs;
+          }),
+        ),
+      ),
+  };
+  const result = await Effect.runPromise(
+    appConfigTranslate({ cwd: app, from: "lando3", files, translators: [recording, lando4] }).pipe(
+      Effect.result,
+    ),
+  );
+  if (Result.isFailure(result)) return result.failure.message.replaceAll(app, "<app>");
+  if (result.success.mode !== "preview") throw new Error("Expected a preview.");
+  const { diagnostics, targets, deletions } = result.success;
+  if (diagnostics.some(({ kind }) => kind === "unsupported")) return { outputs: [], diagnostics, texts: {} };
+  await Promise.all(targets.map(({ path, content }) => Bun.write(path, content)));
+  await Promise.all(deletions.map(({ sourceId }) => rm(join(app, sourceId), { force: true })));
+  return {
+    outputs,
+    diagnostics,
+    texts: Object.fromEntries(targets.map(({ path, content }) => [path.slice(app.length + 1), content])),
+  };
+};
+
+/** Convert an app the way its notes say: a file both versions can read has to be named. */
+const convertIn = async (app: string): Promise<Conversion | string> => {
+  const first = await runIn(app, []);
+  if (typeof first === "string") return first;
+  const alone = first.diagnostics.filter(({ message }) => message.includes("was left alone"));
+  let all = { ...first, diagnostics: first.diagnostics.filter((diagnostic) => !alone.includes(diagnostic)) };
+  for (const { sourceId, message } of alone) {
+    if (!message.includes("--file")) continue;
+    const next = await runIn(app, [sourceId]);
+    if (typeof next === "string") return next;
+    all = {
+      outputs: [...all.outputs, ...next.outputs],
+      diagnostics: [...all.diagnostics, ...next.diagnostics],
+      texts: { ...all.texts, ...next.texts },
+    };
+  }
+  return all;
+};
+
+/** A route as the pair it stands for, with port 80 left out where that is the port the service serves. */
+const routesOf = (value: unknown, routes: unknown): unknown => {
+  if (!Array.isArray(routes)) return routes;
+  const service = mapping(value);
+  const { type, port = 80 } = service;
+  const isWeb = /^(?:php|apache|nginx)(?::|$)/u.test(String(type));
+  return routes
+    .flatMap((route) => {
+      const { scheme = "both", endpoint, ...rest } = mapping(route);
+      const reached = (isWeb || service.port !== undefined) && endpoint === port ? {} : { endpoint };
+      return (scheme === "both" ? ["http", "https"] : [scheme]).map((one) =>
+        JSON.stringify({ ...rest, ...reached, scheme: one }),
+      );
+    })
+    .sort();
+};
+
+/** Whether a route gives a service the app's default address, which its `routes` spell another way. */
+const hasDefaultAddress = (routes: unknown): boolean =>
+  Array.isArray(routes) &&
+  routes.some((route) => {
+    const { hostname, endpoint, pathPrefix } = mapping(route);
+    return hostname === "app.lndo.site" && endpoint === undefined && pathPrefix === undefined;
+  });
+
+/** A task with its one command as `cmd`, and without flags that nothing reads. */
+const plainTask = (task: unknown): unknown => {
+  const { cmds, flags, ...rest } = mapping(task);
+  const [only, ...others] = Array.isArray(cmds) ? cmds : [];
+  const isOne = typeof only === "string" && others.length === 0;
+  const text = JSON.stringify([rest, cmds]);
+  return {
+    ...rest,
+    // Arguments go to the last command of several, and to the only one with wrapper.
+    ...(isOne ? { cmd: only, wrapper: true } : cmds === undefined ? {} : { cmds }),
+    ...(flags === undefined || !/":\w+"|args\.|flags\./u.test(text) ? {} : { flags }),
+  };
+};
+
+/** The order of these lists means nothing, nor does the version of a type beside an image of the app's own. */
+const alike = (services: Readonly<Record<string, unknown>>, proxy: Readonly<Record<string, unknown>>) => {
+  const php = Object.entries(services).flatMap(([name, service]) =>
+    /^php\b/u.test(String(mapping(service).type)) ? [name] : [],
+  );
+  const tellsAll = (mailFrom: unknown) =>
+    Array.isArray(mailFrom) ? php.every((name) => mailFrom.includes(name)) : php.length === 0;
+  return Object.fromEntries(
+    Object.entries(services).map(([name, value]) => {
+      const service = mapping(value);
+      const isOwn = service.image !== undefined || mapping(service.build).context !== undefined;
+      return [
+        name,
+        {
+          ...service,
+          ...(isOwn ? { type: String(service.type).split(":")[0] } : {}),
+          ...Object.fromEntries(
+            ["ports", "mailFrom", "volumes"].flatMap((key) => {
+              const entries = service[key];
+              return Array.isArray(entries)
+                ? [[key, [...new Set(entries.map((entry) => JSON.stringify(entry)))].sort()]]
+                : [];
+            }),
+          ),
+          ...(Array.isArray(service.command) && service.command[0] === "sh"
+            ? { command: `sh -c '${service.command.at(-1)}'` }
+            : {}),
+          // nginx serves the app's folder by itself.
+          ...(service.type === "nginx" && ["/app", "."].includes(String(service.webroot))
+            ? { webroot: undefined }
+            : {}),
+          // All of them is what a mail server tells by itself.
+          ...(service.mailFrom !== undefined && tellsAll(service.mailFrom) ? { mailFrom: undefined } : {}),
+          // Nothing listens there.
+          ...(service.via === "cli" ? { port: undefined } : {}),
+          routes: hasDefaultAddress(proxy[name]) ? undefined : routesOf(service, service.routes),
+        },
+      ];
+    }),
+  );
+};
+
+/** Every setting two versions of a service disagree on, as `creds.user`. */
+const differences = (left: unknown, right: unknown, path = ""): readonly (readonly string[])[] =>
+  (isPlainRecord(left) || isPlainRecord(right)) &&
+  (path === "" || !path.includes(".") || (isPlainRecord(left) && isPlainRecord(right))) &&
+  [left, right].every((value) => value === undefined || isPlainRecord(value))
+    ? [...new Set([...Object.keys(mapping(left)), ...Object.keys(mapping(right))])].flatMap((key) =>
+        differences(mapping(left)[key], mapping(right)[key], path === "" ? key : `${path}.${key}`),
+      )
+    : Bun.deepEquals(left, right)
+      ? []
+      : [[path, `${JSON.stringify(left)} instead of ${JSON.stringify(right)}`]];
+
+/** The file in block style with `# at <path>` above every key and item, which it names so a test can find it. */
+const annotated = (file: unknown): string => {
+  const block = (value: unknown, path: Path, indent: string): string => {
+    const entries: readonly (readonly [string | number, unknown])[] = Array.isArray(value)
+      ? [...value.entries()]
+      : Object.entries(mapping(value));
+    if (entries.length === 0) return ` ${JSON.stringify(value)}\n`;
+    return `\n${entries
+      .map(([key, child]) => {
+        const at = [...path, key];
+        const mark = typeof key === "number" ? "-" : `${JSON.stringify(key)}:`;
+        const nested = typeof child === "object" && child !== null;
+        return `${indent}# at ${JSON.stringify(at)}\n${indent}${mark}${
+          nested ? block(child, at, `${indent}  `) : ` ${JSON.stringify(child)}\n`
+        }`;
+      })
+      .join("")}`;
+  };
+  return block(file, [], "").trimStart();
+};
+
+/** What each Lando 3 setting can be called after conversion, where that is not its own name. */
+const NEW_NAMES: Readonly<Record<string, readonly string[]>> = {
+  healthcheck: ["readiness"],
+  hogfrom: ["mailFrom"],
+  backends: ["backend"],
+  build_as_root: ["build"],
+  run: ["build"],
+  "config.build": ["build"],
+  "config.build_root": ["build"],
+  "config.composer_version": ["composer"],
+  "config.via": ["webserver", "via"],
+  "config.database": ["database", "type"],
+};
+const NEW_SERVICES: Readonly<Record<string, readonly string[]>> = {
+  appserver: ["api"],
+  appserver_nginx: ["appserver-nginx", "edge", "web"],
+};
+
+/** Whether a comment of the setting at `from` may be at `place`: on that setting, or on something that holds it. */
+const belongs = (from: Path, place: Path): boolean => {
+  const at = place[0] === "variants" ? place.slice(3) : place;
+  if (at.length < 2) return at.length === 0 || at[0] === from[0] || from[0] === "config";
+  const [section, name, ...rest] = from;
+  if (section === "config") {
+    const key = [name, ...rest].filter((part) => typeof part === "string");
+    if (key.length === 0) return at[0] === "recipe" || at.length === 1;
+    const names = [...key, ...(NEW_NAMES[`config.${name}`] ?? [])].map(String);
+    return (
+      (at[0] === "recipe" && at.length <= 2) ||
+      at.length === 2 ||
+      at.slice(2).some((part) => names.includes(String(part)))
+    );
+  }
+  if (section !== at[0]) return section === "excludes" || section === "env_file";
+  const service = String(name);
+  if (section !== "events" && ![service, ...(NEW_SERVICES[service] ?? [])].includes(String(at[1])))
+    return section === "proxy";
+  if (section !== "services" || at.length === 2) return true;
+  const own = rest[0] === "overrides" || rest[0] === "services" ? rest.slice(1) : rest;
+  return at[2] === own[0] || (NEW_NAMES[String(own[0])] ?? []).includes(String(at[2]));
+};
+
+const valueAt = (value: unknown, path: Path): unknown =>
+  path.reduce<unknown>((parent, key) => {
+    const { _tag, value: overriding } = mapping(parent);
+    const current = _tag === "LandofileOverride" ? overriding : parent;
+    return Array.isArray(current) ? current[Number(key)] : mapping(current)[key];
+  }, value);
+
+/** Whether the list item at `place` is the one the file wrote. Conversion can also put its comment on the list. */
+const isSameItem = (item: unknown, output: ConfigTranslateOutput | undefined, place: Path): boolean => {
+  const index = place.findLastIndex((key) => typeof key === "number");
+  // Another item can take the place of one that Lando 4 has no use for.
+  if (place.includes("mailFrom")) return true;
+  if (typeof item !== "string" || index < (place[0] === "variants" ? 2 : 0)) return true;
+  // Escaping can change the rest, and a route becomes a mapping.
+  const [text = ""] = /[\w.*-]+/u.exec(item) ?? [];
+  return JSON.stringify(valueAt(output?.fragment, place.slice(0, index + 1)) ?? null).includes(text);
+};
+
+/** The recipe option each `config` key of the test app sets, where there is one. */
+const OPTIONS: Readonly<Record<string, string>> = {
+  composer_version: "composer",
+  database: "database",
+  php: "php",
+  via: "webserver",
+  webroot: "webroot",
+};
+
+/** Where the setting at `from` is in the output under its own name, or undefined when it became something else. */
+const ownPlaces = (from: Path, output: ConfigTranslateOutput | undefined): readonly Path[] => {
+  const [section = "", name = "", field, ...rest] = from;
+  const own =
+    field === undefined ? [] : field === "overrides" || field === "services" ? rest : [field, ...rest];
+  const isRenamed = section === "services" || section === "proxy";
+  const paths: readonly Path[] =
+    section === "config"
+      ? [["recipe", "options", OPTIONS[name] ?? "none"]]
+      : from.length < 2 ||
+          typeof from.at(-1) === "number" ||
+          (isRenamed && field !== undefined && own.length === 0)
+        ? []
+        : isRenamed
+          ? (mapping(mapping(output?.fragment)[section])[name] === undefined
+              ? [name, ...(NEW_SERVICES[name] ?? [])]
+              : [name]
+            ).map((service) => [section, service, ...own])
+          : [from];
+  const variants = mapping(output?.fragment).variants;
+  const bases: readonly Path[] = [
+    [],
+    ...(Array.isArray(variants) ? [...variants.keys()] : []).map((index) => ["variants", index, "config"]),
+  ];
+  return bases.flatMap((base) =>
+    paths
+      .map((path) => [...base, ...path])
+      .filter((path) => {
+        const value = valueAt(output?.fragment, path);
+        return value !== undefined && mapping(value)._tag !== "LandofileReset";
+      }),
+  );
+};
+
+/** `undefined` for no value, and the kind of a merge directive. */
+const tagOf = (value: unknown): string | undefined =>
+  value === undefined ? undefined : String(mapping(value)._tag ?? "value");
+
+const AT = /# at (\[.*\])$/u;
+/** Comments of `files` that an output lost, wrote twice, or put on another setting. */
+const misplacedComments = (files: Files, { outputs, diagnostics, texts }: Conversion): readonly string[] =>
+  Object.entries(files).flatMap(([file, text]) => {
+    const output = outputs.find(
+      ({ targetLayer }) => convertedFileName(targetLayer) === file.replace(".recipe.", ".dist."),
+    );
+    const placed = (output?.layout ?? []).flatMap(({ path, above = [], inline, below = [] }) =>
+      [...above, ...(inline === undefined ? [] : [inline]), ...below].map((line) => ({ line, path })),
+    );
+    const written = output === undefined ? "" : (texts[convertedFileName(output.targetLayer)] ?? "");
+    return text.split("\n").flatMap((row) => {
+      const [line, json] = AT.exec(row) ?? [];
+      if (line === undefined || json === undefined) return [];
+      const from: Path = JSON.parse(json);
+      const isDropped = diagnostics.some(
+        ({ kind, sourceId, keyPath }) =>
+          kind === "dropped" &&
+          sourceId === file &&
+          keyPath.length > 0 &&
+          keyPath.every((key, index) => key === from[index]),
+      );
+      const item = valueAt(Bun.YAML.parse(text), from);
+      const own = ownPlaces(from, output);
+      const places = placed.filter((entry) => entry.line === line);
+      const count = written.split("\n").filter((other) => other.trim().endsWith(line)).length;
+      if (places.length === 0) return isDropped ? [] : [`${file} ${line}: lost`];
+      if (places.length > 1 || count !== 1) return [`${file} ${line}: ${count} times`];
+      return places.flatMap(({ path }) =>
+        // What conversion wrote for a variant, or for the service that took over, isn't the author's setting.
+        (path.length < 2 ||
+          own.length === 0 ||
+          [undefined, "LandofileReset"].includes(tagOf(valueAt(output?.fragment, path))) ||
+          own.some((expected) => Bun.deepEquals(expected, path))) &&
+        belongs(from, path) &&
+        isSameItem(item, output, path)
+          ? []
+          : [`${file} ${line}: on ${JSON.stringify(path)}`],
+      );
+    });
+  });
+
+const describe = ({ kind, keyPath, message }: ConfigTranslateDiagnostic): string =>
+  `[${kind}] ${keyPath.join(".")}: ${message}`;
+
+/** A refusal has to name something the author wrote. */
+const unclearRefusal = (files: Readonly<Record<string, unknown>>, result: Conversion | string) => {
+  if (typeof result === "string") {
+    const isAuthored = (word: string) =>
+      word.includes(".") && Object.values(files).some((file) => valueAt(file, word.split(".")) !== undefined);
+    return result.split(/[\s,]/u).some(isAuthored) ? [] : [`failed: ${result}`];
+  }
+  return result.diagnostics.flatMap((diagnostic) =>
+    diagnostic.kind === "unsupported" &&
+    (diagnostic.keyPath.length === 0 ||
+      valueAt(files[diagnostic.sourceId], diagnostic.keyPath.map(String)) === undefined)
+      ? [`refused without a key of the app: ${describe(diagnostic)}`]
+      : [],
+  );
+};
+const isRefused = (result: Conversion | string): result is string =>
+  typeof result === "string" || result.diagnostics.some(({ kind }) => kind === "unsupported");
+
+const linter = makeLinter();
+export const disposeChecks = linter.dispose;
+
+/** The app as Lando 4 reads it, and what lint finds wrong with it. */
+const evaluate = async (
+  app: string,
+): Promise<{ readonly document: unknown; readonly errors: readonly string[] }> => {
+  const lint = await linter.lint(app);
+  const errors = Result.isFailure(lint)
+    ? [lint.failure.message]
+    : lint.success.violations
+        .filter(({ severity }) => severity === "error")
+        .map(({ path, message }) => `${path.join(".")}: ${message}`);
+  const loaded = await Effect.runPromise(
+    loadLandofileLayers(app, join(app, ".lando.yml")).pipe(Effect.result),
+  );
+  const document = Result.isSuccess(loaded)
+    ? JSON.parse(
+        JSON.stringify(loaded.success.document)
+          .replaceAll(app, "<app>")
+          // Two spellings of one service.
+          .replaceAll(/services\[\\"(\w+)\\"\]/gu, "services.$1"),
+      )
+    : undefined;
+  return { document, errors: errors.map((error) => error.replaceAll(app, "<app>")) };
+};
+
+/** What two conversions of the same app may order differently without a difference. */
+const comparable = (document: unknown): unknown => {
+  const { services, proxy, tooling, recipe, ...rest } = mapping(document);
+  const database = String(mapping(mapping(services).database).type);
+  // The option means nothing beside a database the recipe doesn't offer.
+  const isUnread = /^(?:mongodb|mssql|compose)\b/u.test(database);
+  const { options, ...named } = mapping(recipe);
+  return {
+    ...rest,
+    recipe: { ...named, options: { ...mapping(options), ...(isUnread ? { database: undefined } : {}) } },
+    tooling: Object.fromEntries(
+      Object.entries(mapping(tooling))
+        .filter(([, task]) => mapping(task).disabled !== true)
+        .map(([name, task]) => [name, plainTask(task)]),
+    ),
+    services: alike(mapping(services), mapping(proxy)),
+    // Routes rank by hostname and path.
+    proxy: Object.fromEntries(
+      Object.entries(mapping(proxy)).map(([service, routes]) => [
+        service,
+        routesOf(mapping(services)[service], routes),
+      ]),
+    ),
+  };
+};
+
+/** Notes any service gets, which name it without saying what a file changed. */
+const ALWAYS_SAID = /home directory across rebuilds|^Build hooks were split/u;
+
+const isSameUrl = (values: string): boolean => {
+  const [left, right] = values
+    .replaceAll('services[\\"appserver-nginx\\"].url', "services.appserver.url")
+    .split(" instead of ");
+  return left === right;
+};
+
+/** Whether a note names the setting, or the service or task that has it. */
+const isNamed = (path: string, notes: readonly string[]): boolean => {
+  const [section, name, setting] = path.split(".");
+  // Lando 3 called a mean app's server appserver.
+  if (name === "api" && isNamed([section, "appserver", setting].join("."), notes)) return true;
+  // A web server that comes back with another file gets a name of its own.
+  if ((name === "web" || name === "edge") && isNamed([section, "appserver-nginx", setting].join("."), notes))
+    return true;
+  // Its `config` files became mounts.
+  if (setting === "mounts" && isNamed([section, name, "config"].join("."), notes)) return true;
+  const [whole, part] = [`${section}.${name}`, `${section}.${name}.${setting}`];
+  return notes.some((note) =>
+    note
+      .split(/[\s,]/u)
+      .map((word) => word.replace(/[.:]$/u, ""))
+      .some((word) =>
+        [whole, part].some(
+          (named, index) =>
+            word === named || ((index === 1 || setting === undefined) && word.startsWith(`${named}.`)),
+        ),
+      ),
+  );
+};
+
+/** Everything wrong with how an app converts. An app that is refused for a clear reason has nothing wrong. */
+export const checkApp = async (
+  app: Readonly<Record<string, unknown>>,
+): Promise<{ readonly converts: boolean; readonly problems: readonly string[] }> => {
+  const files: Files = Object.fromEntries(Object.entries(app).map(([name, file]) => [name, annotated(file)]));
+  const root = await mkdtemp(join(tmpdir(), "lando3-app-"));
+  const folder = async (name: string) => {
+    const path = join(root, name);
+    for (const file of PROJECT_FILES) {
+      await mkdir(dirname(join(path, file)), { recursive: true });
+      await Bun.write(join(path, file), "FROM scratch\n");
+    }
+    await Bun.write(join(path, ".env"), "A=b\n");
+    return path;
+  };
+  try {
+    const together = await folder("together");
+    await Promise.all(Object.entries(files).map(([name, text]) => Bun.write(join(together, name), text)));
+    const full = await convertIn(together);
+
+    const apart = await folder("apart");
+    const notes: string[] = [];
+    let refusal: Conversion | string | undefined;
+    // Conversion writes a recipe file and a dist file as one, so they go together.
+    const steps = Map.groupBy(Object.entries(files), ([name]) => name.replace(".recipe.", ".dist."));
+    for (const step of steps.values()) {
+      for (const [name, text] of step) await Bun.write(join(apart, name), text);
+      const converted = await convertIn(apart);
+      if (isRefused(converted)) {
+        refusal = converted;
+        break;
+      }
+      for (const { kind, keyPath, message, remediation } of (converted as Conversion).diagnostics)
+        if ((kind === "needs-review" || kind === "dropped") && !ALWAYS_SAID.test(message))
+          notes.push(`${keyPath.slice(0, 3).join(".")} ${message} ${remediation}`);
+    }
+
+    if (isRefused(full) || typeof full === "string")
+      return { converts: false, problems: unclearRefusal(app, full) };
+    const problems = [...misplacedComments(files, full).map((problem) => `comment: ${problem}`)];
+    const again = await convertIn(together);
+    if (typeof again === "string" || Object.keys(again.texts).length > 0)
+      problems.push(`second run: ${typeof again === "string" ? again : Object.keys(again.texts).join(", ")}`);
+    const whole = await evaluate(together);
+    problems.push(...whole.errors.map((error) => `lint: ${error}`));
+    // A file can need another one, such as the one that names the recipe.
+    if (refusal !== undefined)
+      problems.push(...unclearRefusal(app, refusal).map((reason) => `file by file: ${reason}`));
+    else {
+      const layered = await evaluate(apart);
+      problems.push(...layered.errors.map((error) => `lint file by file: ${error}`));
+      if (layered.document !== undefined && whole.document !== undefined)
+        problems.push(
+          ...differences(comparable(layered.document), comparable(whole.document))
+            .filter(
+              ([path = "", values = ""]) =>
+                !isNamed(path, notes) &&
+                // Tasks read the URL of the web server that a note says stays or goes.
+                !(notes.some((note) => note.includes("services.appserver-nginx")) && isSameUrl(values)) &&
+                // A step that a file dropped, with a note, needs no PATH.
+                !(
+                  path.includes(".environment") &&
+                  values.includes('"/app/') &&
+                  notes.some((note) => note.includes("brackets no tooling task"))
+                ) &&
+                // Where nothing runs a command, a PATH too many changes nothing.
+                !(path.endsWith(".environment.PATH") && values.endsWith("instead of undefined")) &&
+                !/^\{"PATH":"[^"]*"\} instead of undefined$/u.test(values),
+            )
+            .map((difference) => `file by file: ${difference.join(": ")}`),
+        );
+    }
+    return { converts: true, problems };
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+};
