@@ -296,6 +296,22 @@ describe("delivering secret files", () => {
     expect(f.starts).toHaveLength(1);
   });
 
+  test("an owner the engine does not map is named with a fix", async () => {
+    const f = fixture({
+      seeded: "created",
+      secretFiles: [secretFile(TOKEN.target, { uid: 1_126_400_123 })],
+    });
+    // The answer of Podman 6.0.1; Docker 29 says "lchownat run/secrets/token: invalid argument".
+    const answer = `copier: put: error setting ownership of "${TOKEN.target}": lchown ${TOKEN.target}: invalid argument ${canary}`;
+    f.engine.fail("archive.put", json(500, { message: answer }));
+
+    const error = await Effect.runPromise(Effect.flip(f.apply()));
+
+    expect(error.message).toContain("1126400123");
+    expect(error).toMatchObject({ remediation: expect.stringContaining("65535") });
+    expect(JSON.stringify(error)).not.toContain(canary);
+  });
+
   test.each([400, 403, 500])(
     "an upload answered with HTTP %d fails the start and keeps the answer out of the error",
     async (status) => {

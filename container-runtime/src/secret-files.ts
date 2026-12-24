@@ -21,6 +21,9 @@ const InspectedMounts = Schema.fromJsonString(
   }),
 );
 
+/** Every engine setup maps the ids up to here; a rootless one may map no others. */
+const MAX_COMMON_ID = 65_535;
+
 /** File entries only: a directory entry would change the owner and mode of a directory the image made. */
 const secretFilesArchive = (files: ReadonlyArray<ResolvedSecretFile>, mtime: number): Uint8Array => {
   const blocks = files.flatMap(({ target, uid, gid, mode, content }) => {
@@ -94,8 +97,17 @@ export const writeSecretFiles = Effect.fnUntraced(function* <E>(options: {
       yield archive;
     })(),
   }).pipe(mapFailures(() => failure("Lando could not write the service's secret files.")));
-  if (!isSuccessStatus(response.status))
+  if (isSuccessStatus(response.status)) return;
+  // A rootless engine maps a limited range of ids, usually up to 65536, and cannot give a file to others.
+  const owned = files.find(({ uid, gid }) => Math.max(uid, gid) > MAX_COMMON_ID);
+  if (owned !== undefined && /lchown[^"]*: invalid argument/iu.test(response.body))
     return yield* Effect.fail(
-      failure(`Lando could not write the service's secret files (HTTP ${response.status}).`),
+      failure(
+        `The container engine cannot give the secret file ${owned.target} to user ${owned.uid} and group ${owned.gid}, because it does not map those ids into containers.`,
+        `Set the secret's uid and gid to ids up to ${MAX_COMMON_ID}, or leave them out and let mode decide who can read the file.`,
+      ),
     );
+  return yield* Effect.fail(
+    failure(`Lando could not write the service's secret files (HTTP ${response.status}).`),
+  );
 });

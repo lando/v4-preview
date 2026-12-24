@@ -48,8 +48,8 @@ export const SecretFileSource = Schema.Union([
 });
 export type SecretFileSource = typeof SecretFileSource.Type;
 
-/** The largest user or group id a file delivered in a tar archive can have. */
-export const SECRET_FILE_MAX_OWNER = 0o7777777;
+/** The largest user or group id a Linux file can have; 4294967295 means "leave the owner unchanged". */
+export const SECRET_FILE_MAX_OWNER = 4_294_967_294;
 
 const ownerId = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: SECRET_FILE_MAX_OWNER }));
 const secretName = Schema.String.check(Schema.isPattern(SECRET_FILE_NAME_PATTERN));

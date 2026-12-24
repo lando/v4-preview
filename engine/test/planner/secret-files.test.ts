@@ -49,6 +49,7 @@ describe("secret files in a plan", () => {
     ["target: nested/key", { target: "/run/secrets/nested/key" }],
     ["target: /etc/app/key", { target: "/etc/app/key" }],
     ["uid: 33", { uid: 33 }],
+    ["uid: 1126400123", { uid: 1_126_400_123 }],
     ['uid: "33"', { uid: 33 }],
     ['gid: "1000"', { gid: 1000 }],
     ["mode: 0400", { mode: 0o400 }],
@@ -192,6 +193,12 @@ const refusals: ReadonlyArray<{
     yaml: `${DEFINITIONS}${web("secrets: [{source: api_key, target: ../key}]")}`,
     path: ["services", "web", "secrets", 0, "target"],
     advice: /absolute path/u,
+  },
+  {
+    label: "an owner id no file can have",
+    yaml: `${DEFINITIONS}${web("secrets: [{source: api_key, uid: 4294967295}]")}`,
+    path: ["services", "web", "secrets", 0, "uid"],
+    advice: /number/u,
   },
   {
     label: "a user name as owner",
