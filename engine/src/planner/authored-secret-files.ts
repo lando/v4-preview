@@ -294,7 +294,7 @@ export const coveredSecretFileError = (
     context,
     files.flatMap(({ plan, path }): readonly SecretIssue[] => {
       const { name, target } = plan;
-      const suggestion = `Leave the target out to use ${SECRET_FILES_DIRECTORY}/${name}, then point the program at that path with its own setting or environment variable, or link to it from build.app.`;
+      const suggestion = `Leave the target out to use ${SECRET_FILES_DIRECTORY}/${name}, then point the program at that path with its own setting or environment variable.`;
       const covering = mounts.find((mount) => mount.type !== "tmpfs" && targetCovers(mount.target, target));
       if (covering !== undefined)
         return [
@@ -340,7 +340,7 @@ export const credentialFileIssues = (
               {
                 path: ["services", service, "environment", `${key}_FILE`],
                 message: `${key}_FILE conflicts with ${key}, which Lando sets on service ${service}.`,
-                suggestion: `Remove ${key}_FILE and set services.${service}.${CREDENTIAL_ADVICE[field] ?? `creds.${field}`}. _FILE variables work on image-based and type: compose services.`,
+                suggestion: `Remove ${key}_FILE and set services.${service}.${CREDENTIAL_ADVICE[field] ?? `creds.${field}`}. _FILE variables work on services that are not one of Lando's database types.`,
               },
             ],
       ),

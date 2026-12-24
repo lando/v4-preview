@@ -1241,17 +1241,19 @@ export const ComposeSecretConfig = Schema.Struct({
   }),
   file: Schema.optionalKey(Schema.String).annotateKey({
     description:
-      "Host file supplying the secret contents, relative to the app root and read when a container starts.",
+      "Host file supplying the secret contents, relative to the app root and read when a container starts or an image is built.",
   }),
   environment: Schema.optionalKey(Schema.String).annotateKey({
-    description: "Host environment variable supplying the secret contents, read when a container starts.",
+    description:
+      "Host environment variable supplying the secret contents, read when a container starts or an image is built.",
   }),
   external: Schema.optionalKey(Schema.Boolean).annotateKey({
     description:
       "Compose's marker for a secret the container engine already holds. Lando does not read those and refuses true; set content, file, or environment instead.",
   }),
   name: Schema.optionalKey(Schema.String).annotateKey({
-    description: "Runtime secret name, independent of the key services use to reference it.",
+    description:
+      "Accepted for Compose compatibility and has no effect. Services and builds use the key of this entry.",
   }),
 }).annotate({ [SchemaNotCredentialAnnotationId]: true });
 export type ComposeSecretConfig = typeof ComposeSecretConfig.Type;
@@ -1303,7 +1305,7 @@ const ComposeConfigConfig = Schema.Struct({
       "Compose's marker for a config the container engine already holds. Lando does not read those and refuses true; set content or file instead.",
   }),
   name: Schema.optionalKey(Schema.String).annotateKey({
-    description: "Runtime config name, independent of the key services use to reference it.",
+    description: "Accepted for Compose compatibility and has no effect. Services use the key of this entry.",
   }),
 });
 
