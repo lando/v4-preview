@@ -122,7 +122,9 @@ If you replace an app-mount overlay with a different data volume at the same pat
 
 With `--format=json`, look for `LANDO_DATA_VOLUME_NOT_CARRIED` in `warnings`. Its `context` identifies the `service`, the `target` path, and the old volume as `store`.
 
-An overlay can only cover a directory. When an excluded path is a file on the host, Lando skips the overlay and the file remains visible through an ordinary bind. Every accelerated file-sync session leaves it out, along with every other path mounted beneath the app mount, including nested binds, because the engine receives the derived exclusion patterns.
+An overlay can only cover a directory. When an excluded path is a file on the host, Lando skips the overlay and the file remains visible through an ordinary bind. Every accelerated file-sync session leaves it out. The session also leaves out every other path mounted beneath the app mount, including nested binds.
+
+The two kinds of path match at different depths. An excluded name such as `node_modules`, like the default `.git`, stays out of sync in every folder. A mounted path stays out only where it is mounted: with a volume at `/app/data`, the host's `data/` folder doesn't sync, but `src/data/` does.
 
 Overlays and sync exclusions are two different things. Overlays decide what the container sees at each directory. Exclusion patterns decide what the engine copies. Every eligible accelerated engine must support exclusion patterns and `two-way-safe` synchronization; Lando does not substitute overlays for transport filtering. If automatic selection finds no compatible engine, it uses ordinary binds with directory overlays instead. Those binds do not hide excluded files or `.git`. An explicitly named incompatible engine fails selection rather than weakening exclusions.
 
@@ -148,7 +150,7 @@ A few things behave differently inside the container:
 
 - `git worktree list` marks the worktree as `prunable`, because the container can't see its host path. Don't run `git worktree prune` there: it drops the worktree's entry. Prune from the host. `git gc` is safe, since it only prunes worktrees idle for months.
 - A worktree you added with `--relative-paths` needs Git 2.48 or newer in the container, and so does its main checkout. Older versions stop with `unknown repository extension found: relativeworktrees`.
-- Git versions older than 2.38 can ignore the setting that makes the app mount safe, and stop with `detected dubious ownership in repository`. Lando's own service images have a newer Git.
+- Git versions older than 2.38 can ignore the setting that makes the app mount safe, and stop with `detected dubious ownership in repository`.
 - In a checkout that is itself a Git submodule, run git on the host. Its Git config names a working tree the container doesn't have.
 
 ## Verify

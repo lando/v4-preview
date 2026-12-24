@@ -301,6 +301,6 @@ test("sync leaves a gitfile to the copy mounted over it, and every verifier agre
     engineId: "mutagen",
   });
   // Then only the app mount syncs, without the file Lando replaces, and exact verification accepts it.
-  expect(fileSync.map(({ session }) => session.excludes)).toEqual([[".git"]]);
+  expect(fileSync.map(({ session }) => session.excludes)).toEqual([["/.git"]]);
   expect(hasStructuralFileSyncCoverage({ ...plan, services: { [web.name]: web }, fileSync })).toBe(true);
 });

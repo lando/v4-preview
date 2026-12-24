@@ -330,7 +330,7 @@ test.each([false, true])(
       const web = plan.services[ServiceName.make("web")];
       if (web === undefined) throw new Error("Expected planned web service");
       expect(plan.fileSync[0]?.session.excludes).toEqual(
-        overlay ? ["node_modules", "public/uploads", ".git"] : [".git"],
+        overlay ? ["/node_modules", "public/uploads", ".git"] : [".git"],
       );
       const bind = serviceAppMount(web);
       if (bind === undefined) throw new Error("Expected app bind");
@@ -419,7 +419,7 @@ test("a Git directory inside a synced project is mounted and left out of its syn
     const { plan, web, bind, additions } = await planWeb(root, { includes: [".git"] }, slowBinds);
     // Then the mounted directory and the sync session do not both own the same files.
     expect(additions).toEqual([gitBind(join(root, ".bare"), "/app/.bare")]);
-    expect(plan.fileSync.map(({ session }) => session.excludes)).toEqual([[".bare"]]);
+    expect(plan.fileSync.map(({ session }) => session.excludes)).toEqual([["/.bare"]]);
     expect(plan.fileSync[0]?.session.excludes).toEqual(bindSyncIgnores(web, bind));
     expect(hasStructuralFileSyncCoverage(plan)).toBe(true);
   } finally {
