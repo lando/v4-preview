@@ -23,6 +23,7 @@ import { verifyGlobalConsumerAdmission } from "./global-consumer-lease.ts";
 import type { prepareAcceleratedStart } from "./prepare-accelerated-start.ts";
 import { selectedAppliedRecord } from "./selected-relaunch-record.ts";
 import { filteredPlan } from "./service-selection.ts";
+import { warnStaleSecretFiles } from "./stale-secret-files.ts";
 import { flushFileSyncSessions } from "./start-file-sync.ts";
 import { withApplyProgress } from "./start-progress-phases.ts";
 import type { ResetApplyOptions } from "./storage-reset-execution.ts";
@@ -234,6 +235,7 @@ export const activateUserServices = Effect.fn("AppOperation.activateUserServices
         applied.services,
         last && input.notices.created ? outcomes : undefined,
       );
+    yield* warnStaleSecretFiles({ provider, plan: wave, changes: applied.services, environment });
     const completion = {
       ...(input.policy === "user-start"
         ? { policy: input.policy }

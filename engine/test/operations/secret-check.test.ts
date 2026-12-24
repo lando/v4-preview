@@ -8,7 +8,12 @@ import {
   fixtureHelperOptions,
 } from "@lando/container-runtime/testing/exec-supervision";
 import { type Seed, seededEngine } from "@lando/container-runtime/testing/seeded-engine";
-import { SecretNotFoundError, type SecretStoreError, SecretStoreUnavailableError } from "@lando/sdk/errors";
+import {
+  ProviderUnavailableError,
+  SecretNotFoundError,
+  type SecretStoreError,
+  SecretStoreUnavailableError,
+} from "@lando/sdk/errors";
 import {
   AbsolutePath,
   type AppPlan,
@@ -584,5 +589,82 @@ describe("a start", () => {
     const { outcome, actions } = await run("start", appWith([builder, worker]), { containers: [] });
     expect(actions.slice(0, 2)).toEqual(["build", "apply"]);
     expect(failureOf(outcome)).toMatchObject({ secret: "token" });
+  });
+});
+
+describe("a start that keeps a running service", () => {
+  const start = async (service: ServicePlan, overrides: Partial<RuntimeProviderShape> = {}) => {
+    const warnings: unknown[] = [];
+    const result = await run("start", appWith([service]), {
+      held: "earlier",
+      overrides,
+      onEvent: (event) => {
+        if (event._tag === "message.warn" && event.code === "LANDO_SECRET_FILE_STALE") warnings.push(event);
+      },
+      apply: () => Effect.succeed({ changed: false, services: { [web.name]: { action: "kept" } } }),
+    });
+    expect(failureOf(result.outcome)).toBeUndefined();
+    return { ...result, warnings };
+  };
+
+  test("warns once when its secret file differs from what it started with", async () => {
+    const { warnings, reads } = await start(withToken);
+    expect(warnings).toMatchObject([
+      {
+        remediation: "Run `lando restart -s web` to give it the current file.",
+        context: { service: "web", files: "token" },
+      },
+    ]);
+    expect(JSON.stringify(warnings)).not.toContain("earlier");
+    expect(reads).toEqual([]);
+  });
+
+  test("says nothing when the file is unchanged", async () => {
+    writeFileSync(source, "earlier");
+    expect((await start(withToken)).warnings).toEqual([]);
+  });
+
+  test("says nothing when the file is gone", async () => {
+    unlinkSync(source);
+    expect((await start(withToken)).warnings).toEqual([]);
+  });
+
+  test("says nothing when the container cannot be read", async () => {
+    const { warnings } = await start(withToken, {
+      readContainerSecrets: () =>
+        Effect.fail(
+          new ProviderUnavailableError({
+            providerId: "lando",
+            operation: "readContainerSecrets",
+            message: "The container cannot be read.",
+            remediation: "Retry.",
+          }),
+        ),
+    });
+    expect(warnings).toEqual([]);
+  });
+
+  test("reads no container for a secret from a store", async () => {
+    let read = 0;
+    const stored = makeServicePlanFixture({
+      ...web,
+      secretFiles: [
+        {
+          ...secretFile,
+          source: {
+            kind: "value",
+            value: { _tag: "SecretRef", reference: SecretReference.make("PASSWORD") },
+          },
+        },
+      ],
+    });
+    const { warnings } = await start(stored, {
+      readContainerSecrets: () =>
+        Effect.sync(() => {
+          read += 1;
+          return [];
+        }),
+    });
+    expect({ warnings, read }).toEqual({ warnings: [], read: 0 });
   });
 });
