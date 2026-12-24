@@ -46,7 +46,14 @@ test.each([
 
     if (result.mode !== "preview") throw new Error("Expected preview");
     expect(result.targets.map(({ layer }) => layer)).toEqual(["canonical"]);
-    expect(result.diagnostics.filter(({ kind }) => kind === "needs-review")).toEqual([]);
+    // A version Lando 4 doesn't have gets its own note.
+    expect(
+      result.diagnostics.filter(
+        ({ kind, message }) =>
+          kind === "needs-review" &&
+          !message.startsWith("Lando 4 doesn't have every version this app ran in Lando 3"),
+      ),
+    ).toEqual([]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
