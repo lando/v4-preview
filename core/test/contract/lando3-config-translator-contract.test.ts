@@ -1620,7 +1620,7 @@ test.each([
   ["backdrop", { php: "8.2", database: "mariadb:11.4", webroot: "." }, ["MariaDB 10.6 to 11.4"]],
   ["joomla", { php: "8.4", database: "mysql:8.0", webroot: "." }, ["PHP 7.4 to 8.4", "MySQL 5.7 to 8.0"]],
   ["drupal11", { php: "8.3", database: "mysql:8.0", webroot: "." }, []],
-  ["mean", { node: "lts", database: "mongodb:7" }, ["Node.js 18 to lts"]],
+  ["mean", { node: "lts", database: "mongodb:7" }, ["Node.js 18 to 26 (lts)"]],
 ] as const)("a bare %s app keeps what Lando 3 ran, or says what changes", async (recipe, runs, changes) => {
   const { diagnostics, outputs } = await convertRecipe(recipe);
   const services = Object.values(loadedSettings(outputs[0]?.fragment).services ?? {}).filter(isPlainRecord);

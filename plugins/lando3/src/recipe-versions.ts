@@ -67,6 +67,11 @@ export const settleVersions = (
     const { type, image, overrides } = mapping(service);
     return [type, image, mapping(overrides).image].some((own) => own !== undefined) || service === false;
   };
+  // `lts` alone does not say which release the app moves to.
+  const nameVersion = (key: string, version: string): string => {
+    const lts = ports.serviceFacts[key]?.lts;
+    return version === "lts" && lts !== undefined ? `${lts} (lts)` : version;
+  };
   const isUnset = (key: string): boolean => app.isNamed && !Object.hasOwn(app.config, key);
 
   for (const [key, label] of [
@@ -79,7 +84,7 @@ export const settleVersions = (
     else if (!decides("appserver"))
       changes.push({
         setting: `recipe.options.${key}`,
-        text: `${label} ${from} to ${String(defaults[key])}`,
+        text: `${label} ${from} to ${nameVersion(key, String(defaults[key]))}`,
         isDatabase: false,
       });
   }

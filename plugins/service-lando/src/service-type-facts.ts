@@ -8,6 +8,7 @@ import { APP_MOUNT_TARGET as COMPOSE_APP_MOUNT } from "./services/compose.ts";
 import { DESKTOP_LISTENER } from "./services/desktop.ts";
 import { APP_MOUNT_TARGET as DOTNET_APP_MOUNT, DOTNET_LISTENER } from "./services/dotnet.ts";
 import { ELASTICSEARCH_LISTENER } from "./services/elasticsearch.ts";
+import { NODE_RELEASES } from "./services/generated/node-releases.ts";
 import { GO_LISTENER } from "./services/go.ts";
 import { APP_MOUNT_TARGET as LANDO_APP_MOUNT } from "./services/lando.ts";
 import { LOCALSTACK_LISTENER } from "./services/localstack.ts";
@@ -92,6 +93,8 @@ export type ServiceTypeFacts = {
   readonly versions: readonly string[];
   /** The version an unversioned type runs. */
   readonly defaultVersion?: string;
+  /** The release `lts` runs. */
+  readonly lts?: string;
   readonly listener?: { readonly port: number; readonly variable?: string };
   readonly httpPort?: number;
   readonly appMountTarget?: string;
@@ -145,7 +148,11 @@ export const buildServiceTypeFacts = (
       configTargets: { server: MYSQL_CONFIG_TARGET },
     },
     nginx: { ...http(NGINX_LISTENER), appMountTarget: NGINX_APP_MOUNT },
-    node: { ...http(NODE_LISTENER), appMountTarget: NODE_APP_MOUNT },
+    node: {
+      ...http(NODE_LISTENER),
+      appMountTarget: NODE_APP_MOUNT,
+      lts: String(NODE_RELEASES.findLast(({ lts }) => lts !== null)?.major),
+    },
     opensearch: http(OPENSEARCH_LISTENER),
     php: { ...http(PHP_LISTENER), appMountTarget: PHP_APP_MOUNT, composer: phpComposerFacts },
     adminer: { listener: ADMINER_LISTENER, httpPort: ADMINER_LISTENER.port },
