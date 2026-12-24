@@ -279,7 +279,7 @@ After a stop, `lando info` and `lando exec` don't treat `143`, `137`, or 128 plu
 
 `lando stop` also shows how long each service took to stop, next to its grace period, for example `worker (exit 0, 6.3 s of 10 s grace)`. A service that used the whole grace period still had something running when it ended; give it more time with `stop_grace_period` or make sure your program handles the signal.
 
-If a command fails with a message like `The container did not stop within 40 seconds`, your container runtime stopped responding. Lando gives a service its whole grace period plus 30 more seconds before it gives up, so a long `stop_grace_period` is never cut short. The container is still there, even if you ran `lando destroy`. Run `lando doctor` to check the runtime, then run the same command again.
+If a command fails with a message like `The container did not stop within 40 seconds`, your container runtime could not stop the container in time. Lando gives a service its whole grace period plus 30 more seconds before it gives up, so a long `stop_grace_period` is never cut short. The container is still there, even if you ran `lando destroy`. Run `lando doctor` to check the runtime, then run the same command again.
 
 The code and the time tell you how the service ended, not whether your handler finished its work. To confirm that, have the handler write a log line or a file. See [Read what stop reports](../tutorial/app-lifecycle.mdx#read-what-stop-reports) for the other fields.
 

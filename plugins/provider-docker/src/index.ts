@@ -29,6 +29,7 @@ import {
 import { compareDockerApiVersion } from "@lando/container-runtime/docker/api-version";
 import type { ProviderErrorContext } from "@lando/container-runtime/engine-api";
 import { dockerEngineIdentity } from "@lando/container-runtime/engine-identity";
+import { isEngineSilent } from "@lando/container-runtime/engine-liveness";
 import { makeEnsureImage } from "@lando/container-runtime/image-ensure";
 import type { ResolveContainerHelper } from "@lando/container-runtime/log-source-binding";
 import {
@@ -476,7 +477,9 @@ const makeRuntimeProviderWithContext = (
       isAvailable: dockerApi.info.pipe(
         Effect.as(true),
         Effect.catch((error) =>
-          isDockerApiVersionError(error) ? Effect.fail(error) : Effect.succeed(false),
+          isDockerApiVersionError(error) || isEngineSilent(error)
+            ? Effect.fail(error)
+            : Effect.succeed(false),
         ),
       ),
       appliedPlans:

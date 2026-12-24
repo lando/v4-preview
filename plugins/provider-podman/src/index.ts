@@ -27,6 +27,7 @@ import {
 import { libpodPullDialect, libpodWaitDialect } from "@lando/container-runtime/dialect";
 import type { PodmanApiClient, ProviderErrorContext } from "@lando/container-runtime/engine-api";
 import { podmanEngineIdentity } from "@lando/container-runtime/engine-identity";
+import { isEngineSilent } from "@lando/container-runtime/engine-liveness";
 import type { ResolveContainerHelper } from "@lando/container-runtime/log-source-binding";
 import { makePodmanApiClient as makeRuntimePodmanApiClient } from "@lando/container-runtime/podman/api-client";
 import { type BringUpOptions, podmanVolumeCreationLabels } from "@lando/container-runtime/podman/bring-up";
@@ -734,6 +735,7 @@ const assembleRuntimeProvider = (
     mapFailures((cause) => {
       if (cause instanceof PodmanServerVersionUnsupportedError) return cause;
       if (cause instanceof ProviderUnavailableError) {
+        if (isEngineSilent(cause)) return cause;
         if ((family === "darwin" || family === "win32") && isLikelyMachineNotRunning(cause)) {
           return new PodmanMachineNotRunningError({
             platform: family,
@@ -810,7 +812,11 @@ const assembleRuntimeProvider = (
       ...agentBridge,
       isAvailable: podmanApi.info.pipe(
         Effect.as(true),
-        Effect.catch(() => Effect.succeed(false)),
+        Effect.catch((error) =>
+          error instanceof ProviderUnavailableError && isEngineSilent(error)
+            ? Effect.fail(error)
+            : Effect.succeed(false),
+        ),
       ),
       appliedPlans:
         options.appliedPlanState === undefined
@@ -820,7 +826,9 @@ const assembleRuntimeProvider = (
       getStatus: podmanApi.ping.pipe(
         Effect.as({ state: "running" as const, message: "ready", ...statusObservation }),
         mapFailures((error) =>
-          error instanceof ProviderUnavailableError ? unreachablePodman(error) : error,
+          error instanceof ProviderUnavailableError && !isEngineSilent(error)
+            ? unreachablePodman(error)
+            : error,
         ),
       ),
       getVersions: Effect.succeed({ provider: packageJson.version, runtime: serverVersion }),

@@ -200,6 +200,18 @@ User apps share a mutation lock by canonical (realpath) app root, so changing `n
 
 A `lando` command that a running mutation starts for the same app, such as a child `lando` launched from an [event step](../landofile/events.mdx), fails right away instead of waiting on its parent, which can't finish until the child does. Run that mutation after the parent finishes. In-process `command:` steps and SDK calls run inside the parent command and reuse its lock.
 
+## Fix a runtime that stops answering
+
+A command can take a while when your container runtime is busy, for example while it deletes a large volume. Lando waits as long as the runtime still responds. If it goes silent, the command fails after about a minute and says what it was doing:
+
+```text
+Podman stopped answering: no reply for 60 seconds while listing containers.
+```
+
+Check that the runtime is running, and restart it if it's stuck. Then run `lando doctor` to confirm it responds, and run your command again. If the message adds `The change may still have happened`, check your app with `lando info` first, because the runtime may have finished the work without telling Lando.
+
+If a command waits longer than that with no message, the runtime itself still responds. One of its containers may be stuck.
+
 ## Tear down
 
 **`lando destroy` deletes the named data volumes owned by the app and its services, including databases**, along with the containers and app-owned networks. Back up anything you need first. `--volumes` explicitly requests the same deletion. `-y` skips confirmation, not deletion.

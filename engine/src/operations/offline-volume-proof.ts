@@ -1,5 +1,9 @@
 import { provePlannedVolume } from "@lando/container-runtime/planned-volume-proof";
-import { matchesServiceContainer, observeBoundContainerVolume } from "@lando/container-runtime/quiet-volume";
+import {
+  matchesServiceContainer,
+  observeBoundContainerVolume,
+  observeWithinLimit,
+} from "@lando/container-runtime/quiet-volume";
 import { type AppPlanBase, type VolumeLocator, isIdleRunStatus } from "@lando/sdk/schema";
 import { Effect, Option } from "effect";
 import { planAdoptionReceipts } from "../lifecycle/volume-location.ts";
@@ -72,9 +76,10 @@ export const proveStoppedContainerVolume = Effect.fnUntraced(function* (
   expected: VolumeLocator,
   provider: PreparedRuntimeProvider,
 ): Effect.fn.Return<OfflineVolumeProof> {
-  const runtimeOption = yield* provider
-    .inspect({ app: appliedPlan.id, service: check.service, plan: appliedPlan })
-    .pipe(Effect.timeout("2 seconds"), Effect.option);
+  const runtimeOption = yield* observeWithinLimit(
+    provider.inspect({ app: appliedPlan.id, service: check.service, plan: appliedPlan }),
+    { providerId: provider.id, what: "the database container" },
+  ).pipe(Effect.option);
   if (Option.isNone(runtimeOption))
     return {
       kind: "unproven",
