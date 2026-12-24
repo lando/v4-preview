@@ -29,9 +29,14 @@ interface Setting {
 /** Something Lando 3 did with a key that Lando 4 has no setting for. */
 interface Lost {
   readonly message: string;
-  readonly remediation: string;
+  /** The app's own value decides some of them. */
+  readonly remediation: string | ((value: unknown) => string);
   /** What to say about `false`, where that told Lando 3 not to do it. */
-  readonly unwanted?: Pick<Lost, "message" | "remediation">;
+  readonly unwanted?: Note;
+}
+interface Note {
+  readonly message: string;
+  readonly remediation: string;
 }
 type ConfigKeys = Readonly<Record<string, Setting | Lost>>;
 
@@ -130,21 +135,39 @@ const DRUPAL: ConfigKeys = {
   ...PHP,
   drush_uri: to("services.appserver.overrides.environment.DRUSH_OPTIONS_URI"),
 };
-const lando3Drush = (remediation: string): Pick<Lost, "message" | "remediation"> => ({
+const lando3Drush = (command: string): Note => ({
   message: "Lando 3 installed Drush 8 for this app. Lando 4 runs the project's own, vendor/bin/drush.",
-  remediation: `If the project has none, start the app and run ${remediation}`,
+  remediation: `If the project has none, start the app and run ${command}`,
 });
-// Composer refuses the old Symfony packages Drush 8 needs, because of their security advisories.
-const DRUSH_8_INSTALL =
-  "lando composer require --no-security-blocking drush/drush:~8.5. Without that flag, Composer refuses the old packages Drush 8 needs.";
-const DRUSH_8: ConfigKeys = {
-  ...DRUPAL,
-  drush: {
-    ...optional("Drush"),
-    message:
-      "Lando 3 installed the Drush version this names. Lando 4 runs the project's own, vendor/bin/drush.",
-    remediation:
-      "If the project has none, start the app and add that version of drush/drush with lando composer.",
+/** The command that adds the Drush version `config` names, or the last Drush 8, which Lando 3 installed. */
+const installDrush = (named?: unknown): string => {
+  const text = String(named);
+  // Drush before 8.3.3 is a syntax error on PHP 8, and Composer reads a lone 8 as 8.0.0.
+  const isTooOld = /^v?(?:[0-7](?:\.[\d.]+)?|8(?:\.[0-2](?:\.\d+)?|\.3(?:\.[0-2])?)?)$/u.test(text);
+  const version = /^[\w.^~<>=|*, -]*\d[\w.^~<>=|*, -]*$/u.test(text) && !isTooOld ? text : "~8.5";
+  const requirement = `drush/drush:${version}`;
+  const quoted = /[^\w./:~-]/u.test(requirement) ? `"${requirement}"` : requirement;
+  // Composer refuses the packages these need, because of their security advisories.
+  return Number(/\d+/u.exec(version)?.[0]) > 10
+    ? `lando composer require ${quoted}.`
+    : `lando composer require --no-security-blocking ${quoted}. Without that flag, Composer refuses the old packages this Drush needs.`;
+};
+const DRUSH: Lost = {
+  message:
+    "Lando 3 installed the Drush version this names. Lando 4 runs the project's own, vendor/bin/drush.",
+  remediation: (value) => `If the project has none, start the app and run ${installDrush(value)}`,
+  unwanted: {
+    message: "This told Lando 3 not to install Drush, so nothing is lost.",
+    remediation: "No action is needed.",
+  },
+};
+const DRUSH_8: ConfigKeys = { ...DRUPAL, drush: DRUSH };
+const DRUPAL_CONSOLE: Lost = {
+  message: "Lando 3 used this to install Drupal Console. Lando 4 has no setting for it.",
+  remediation: "If the app still uses it, add drupal/console to the project with Composer.",
+  unwanted: {
+    message: "This told Lando 3 not to install Drupal Console, so nothing is lost.",
+    remediation: "No action is needed.",
   },
 };
 const CACHE: ConfigKeys = { cache: to("services.cache", cacheService) };
@@ -164,17 +187,7 @@ const CONFIG_KEYS: Readonly<Record<string, ConfigKeys>> = {
     backdrush: optional("Backdrush"),
   },
   drupal7: DRUSH_8,
-  drupal8: {
-    ...DRUSH_8,
-    drupal: {
-      message: "Lando 3 used this to install Drupal Console. Lando 4 has no setting for it.",
-      remediation: "If the app still uses it, add drupal/console to the project with Composer.",
-      unwanted: {
-        message: "This told Lando 3 not to install Drupal Console, so nothing is lost.",
-        remediation: "No action is needed.",
-      },
-    },
-  },
+  drupal8: { ...DRUSH_8, drupal: DRUPAL_CONSOLE },
   drupal9: DRUPAL,
   drupal10: DRUPAL,
   drupal: DRUPAL,
@@ -188,7 +201,7 @@ const CONFIG_KEYS: Readonly<Record<string, ConfigKeys>> = {
   },
 };
 
-const unused = (lando3Id: string, path: readonly string[], value: MergedLegacyValue): Lost => {
+const unused = (lando3Id: string, path: readonly string[], value: MergedLegacyValue): Note => {
   const key = ["config", ...path].join(".");
   if (value.kind === "tagged")
     return {
@@ -220,13 +233,19 @@ const settingsOf = (
     const setting = known !== undefined && "path" in known ? known : undefined;
     const converted = isEmpty(value) ? undefined : setting?.as === undefined ? value : setting.as(value);
     if (setting === undefined || converted === undefined) {
-      const { unwanted, ...reported } =
-        known === undefined || "path" in known
-          ? { ...unused(lando3Id, path, value), unwanted: undefined }
-          : known;
-      const lost = mergedToPlain(value) === false ? (unwanted ?? reported) : reported;
+      const lost = known === undefined || "path" in known ? unused(lando3Id, path, value) : known;
+      const plain = mergedToPlain(value);
+      const { message, remediation } =
+        (plain === false && "unwanted" in lost ? lost.unwanted : undefined) ?? lost;
       for (const occurrence of locationsOf(value))
-        diagnostics.push(recipeSetting({ kind: "dropped", ...lost, occurrence }));
+        diagnostics.push(
+          recipeSetting({
+            kind: "dropped",
+            message,
+            remediation: typeof remediation === "string" ? remediation : remediation(plain),
+            occurrence,
+          }),
+        );
       return;
     }
     settings = mergeValue(settings, nested(setting.path, converted));
@@ -347,9 +366,7 @@ const lando3Info = (file: string) => ({
     "If it does, write them there: host database, with the user, password, and name under services.database.creds.",
 });
 
-interface RecipeNote {
-  readonly message: string;
-  readonly remediation: string;
+interface RecipeNote extends Note {
   /** The `config` key that says it instead. */
   readonly unlessSet?: string;
 }
@@ -357,7 +374,7 @@ interface RecipeNote {
 /** What an app on this recipe can depend on in files that conversion never reads. */
 const RECIPE_NOTES: Readonly<Record<string, readonly RecipeNote[]>> = {
   backdrop: [lando3Info("settings.php")],
-  drupal7: [lando3Info("settings.php"), { ...lando3Drush(DRUSH_8_INSTALL), unlessSet: "drush" }],
+  drupal7: [lando3Info("settings.php"), { ...lando3Drush(installDrush()), unlessSet: "drush" }],
   drupal8: [
     lando3Info("settings.php"),
     { ...lando3Drush("lando composer require drush/drush."), unlessSet: "drush" },

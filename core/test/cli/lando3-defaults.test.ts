@@ -712,9 +712,24 @@ test("only an app that had Lando 3's own Drush hears about it, once, with the ve
       remediation: expect.stringContaining("lando composer require --no-security-blocking drush/drush:~8.5"),
     }),
   ]);
-  expect(await about("recipe: drupal7\nconfig: {drush: 8.4.5}")).toEqual([
-    expect.objectContaining({ kind: "dropped", keyPath: ["config", "drush"] }),
-  ]);
+  // Composer refuses what Drush 10 and older need, and Drush before 8.3.3 doesn't run on PHP 8.
+  for (const [version, command] of [
+    ["8.4.12", "--no-security-blocking drush/drush:8.4.12"],
+    ["8", "--no-security-blocking drush/drush:~8.5"],
+    ["8.0.5", "--no-security-blocking drush/drush:~8.5"],
+    ["true", "--no-security-blocking drush/drush:~8.5"],
+    ["^8", '--no-security-blocking "drush/drush:^8"'],
+    ["^10", '--no-security-blocking "drush/drush:^10"'],
+    ["^12", '"drush/drush:^12"'],
+    ["12.5.3", "drush/drush:12.5.3"],
+  ])
+    expect(await about(`recipe: drupal7\nconfig: {drush: ${version}}`)).toEqual([
+      expect.objectContaining({
+        kind: "dropped",
+        keyPath: ["config", "drush"],
+        remediation: expect.stringContaining(`lando composer require ${command}`),
+      }),
+    ]);
   expect(await about("recipe: drupal7\nconfig: {drush: false}")).toEqual([
     expect.objectContaining({ kind: "dropped", message: expect.stringContaining("nothing is lost") }),
   ]);

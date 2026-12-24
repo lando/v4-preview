@@ -219,7 +219,7 @@ lando composer require --no-security-blocking drush/drush:~8.5
 lando drush status
 ```
 
-Drush 8 is the last version for Drupal 7. It needs old Symfony packages with known security advisories, and Composer refuses to install those without `--no-security-blocking`. For an upgraded site, run `lando composer require drush/drush` instead.
+Drush 8 is the last version for Drupal 7. It needs old Symfony packages with known security advisories, and Composer refuses to install those without `--no-security-blocking`. For an upgraded site, run `lando composer require drush/drush` instead. If your file names a version under `config.drush`, the note gives the command for that one.
 
 ### Recipe options stay live
 
