@@ -916,6 +916,7 @@ describe("a template's host exposure in a human report", () => {
     "secret-file: services.<redacted>.build.secrets",
     "secret-file: services.<redacted>.build.secrets.0",
     "secret-file: secrets.<redacted>.file",
+    "bind-mount: configs.<redacted>.file",
   ])("names %s", (location) => {
     expect(report(location)).toContain(`  - ${location}`);
     expect(report(location)).not.toContain("Additional exposure locations omitted.");
@@ -923,6 +924,7 @@ describe("a template's host exposure in a human report", () => {
 
   test.each([
     "secret-file: secrets.deploy-key.file",
+    "bind-mount: configs.deploy-key.file",
     "secret-file: secrets.<redacted>.file.deploy-key",
     "secret-file: services.<redacted>.secrets.deploy-key",
     "secret-file: secrets.<redacted>.file: /home/me/deploy-key",

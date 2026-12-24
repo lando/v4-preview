@@ -190,7 +190,7 @@ const logTailField = (value: unknown): readonly [string, string] | undefined => 
 
 // Only inventory categories and schema locations may cross the human diagnostic boundary.
 const hostExposureLocations = [
-  /^bind-mount: services\.<redacted>\.(?:(?:volumes|mounts|configs)(?:\.\d+)?|(?:mounts\.\d+|appMount)\.includes(?:\.\d+)?|appMount)$/u,
+  /^bind-mount: (?:services\.<redacted>\.(?:(?:volumes|mounts|configs)(?:\.\d+)?|(?:mounts\.\d+|appMount)\.includes(?:\.\d+)?|appMount)|configs\.<redacted>\.file)$/u,
   /^secret-file: (?:services\.<redacted>\.(?:build\.)?secrets(?:\.\d+)?|secrets\.<redacted>\.file)$/u,
   /^container-security: services\.<redacted>\.(?:privileged|cap_add|cap_drop|devices|security_opt|gpus|deploy(?:\.resources\.reservations\.devices)?)$/u,
   /^agent-forwarding: (?:sshAgent(?:\.(?:socket|sidecar))?|gpgAgent(?:\.(?:socket|forward))?)$/u,
