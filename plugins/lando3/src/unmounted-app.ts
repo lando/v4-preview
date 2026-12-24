@@ -1,7 +1,7 @@
 /** Services Lando 3 ran without the app mounted. Everything it configured still pointed at `/app`. */
 import { posix } from "node:path";
 import { volumeTarget } from "./compose-volume-entries.ts";
-import { type V4Wire, isAppMountDisabled, mapping } from "./lowering-contract.ts";
+import { type V4Wire, asList, isAppMountDisabled } from "./lowering-contract.ts";
 
 const SERVES_WEBROOT = /^(?:apache|nginx|php|tomcat)(?::|$)/u;
 const EXPRESSION = /^\{\{\s*((?:(?!\}\}).)+?)\s*\}\}$/u;
@@ -41,8 +41,6 @@ export const keepsAppInContainer = (
     inherited?.volumes,
     inherited?.mounts,
     inherited?.storage,
-  ].flatMap((list) => (Array.isArray(list) ? (list as readonly unknown[]) : []));
-  return !mounts.some((entry) =>
-    /^\/app(?:\/|$)/u.test(volumeTarget(entry) || String(mapping(entry).target)),
-  );
+  ].flatMap(asList);
+  return !mounts.some((entry) => /^\/app(?:\/|$)/u.test(volumeTarget(entry)));
 };

@@ -48,6 +48,7 @@ import {
   type LoweringPatch,
   type ServiceLoweringContext,
   type V4Wire,
+  asList,
   definesService,
   hasPlainObjectPrototype,
   mapping,
@@ -102,8 +103,6 @@ const replacedTaskFields = (task: V4Wire, inherited: ReadonlySet<string>): V4Wir
     replaced.filter((key) => inherited.has(key) && task[key] === undefined).map((key) => [key, reset()]),
   );
 };
-
-const asList = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
 
 const mergeService = (service: V4Wire | undefined, patch: V4Wire): V4Wire => {
   const merged = mergeValues(ServiceConfig, service ?? {}, patch);

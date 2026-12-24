@@ -64,8 +64,8 @@ export const writeTranslateTargets = Effect.fnUntraced(function* ({
       }),
     );
   }
-  const nothing = { written: [], backups: [], removed: [] };
-  if (preview.targets.length === 0 && preview.deletions.length === 0) return written(nothing);
+  if (preview.targets.length === 0 && preview.deletions.length === 0)
+    return written({ written: [], backups: [], removed: [] });
   const writable = landofileLayerPaths(appRoot).filter((layer) =>
     shape.writableLayerIds.includes(layer.layer),
   );

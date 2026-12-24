@@ -16,6 +16,7 @@ import {
   type LoweringPatch,
   type ServiceLoweringContext,
   type V4Wire,
+  asList,
   hasPlainObjectPrototype,
 } from "./lowering-contract.ts";
 import { isApi4Key } from "./model.ts";
@@ -25,8 +26,6 @@ import {
   rewrittenServiceKey,
   unsupportedServiceKey,
 } from "./service-diagnostics.ts";
-
-const entries = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
 
 /** Pure API-4 authoring translation; sibling lowerers own hooks and Compose overrides. */
 export const lowerApi4Service = (
@@ -78,7 +77,7 @@ export const lowerApi4Service = (
   for (const key of ["command", "entrypoint"]) {
     const value = service[key];
     cursor.mapTo([key]);
-    if (isLegacyTagged(value) || entries(value).some(isLegacyTagged)) {
+    if (isLegacyTagged(value) || asList(value).some(isLegacyTagged)) {
       rejectTag([key]);
       blocked = true;
     } else if (service.type === "l337" && value !== undefined) {
@@ -184,7 +183,7 @@ export const lowerApi4Service = (
   const endpoints: V4Wire[] = [];
   cursor.mapTo(["ports"]);
   const ports: unknown[] = [];
-  for (const port of entries(service.ports)) {
+  for (const port of asList(service.ports)) {
     const published =
       typeof port === "string"
         ? /^(?:(?:([^:]+|\[[^\]]+\]):)?(\d*):)?(\d+)(?:\/(https?|tcp|udp))?$/.exec(port)

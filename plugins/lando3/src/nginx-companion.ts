@@ -77,8 +77,7 @@ const serviceUses = (doc: V4Wire): readonly ServiceUse[] => {
   return uses;
 };
 
-export const isNginxVia = (via: unknown): via is string =>
-  typeof via === "string" && /^nginx(?::|$)/u.test(via);
+const isNginxVia = (via: unknown): via is string => typeof via === "string" && /^nginx(?::|$)/u.test(via);
 
 const definesItself = (service: V4Wire): boolean => service.type !== undefined || service.api === 4;
 const hasOwnImage = (service: V4Wire): boolean =>

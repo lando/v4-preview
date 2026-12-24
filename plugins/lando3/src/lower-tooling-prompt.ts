@@ -35,7 +35,7 @@ const QUESTION_KINDS: Readonly<Record<string, QuestionKind>> = {
 
 const HANDLED_KEYS: ReadonlySet<string> = new Set(["type", "message", "default", "choices", "weight"]);
 
-const isScalar = (value: unknown): value is string | number | boolean =>
+export const isScalar = (value: unknown): value is string | number | boolean =>
   typeof value === "string" || typeof value === "number" || typeof value === "boolean";
 
 /** Inquirer choices are plain values or `{name, value}` entries; Lando 4 lists the values. */

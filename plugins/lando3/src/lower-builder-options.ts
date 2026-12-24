@@ -11,6 +11,7 @@ import {
   type LoweringPatch,
   type ServiceLoweringContext,
   type V4Wire,
+  asList,
   emptyPatch,
   isAppMountDisabled,
   mergePatches,
@@ -84,8 +85,6 @@ const DROPPED: Readonly<Record<string, readonly [string, string]>> = {
   ],
 };
 
-const list = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
-
 const isRelativeBind = (entry: unknown): boolean => {
   const source = volumeSource(entry);
   if (source === undefined) return false;
@@ -112,7 +111,7 @@ const lowerVolumes = (
     };
   const authored: readonly unknown[] = service.volumes;
   const lowered = lowerComposeFields({ volumes: authored }, ctx, { basePath: [] });
-  const entries = list(lowered.patch.volumes);
+  const entries = asList(lowered.patch.volumes);
   const diagnostics: ConfigTranslateDiagnostic[] = [];
   const kept = entries.filter((entry, index) => {
     const target = volumeTarget(entry);
@@ -212,12 +211,16 @@ export const lowerBuilderOptions = (
       : lowerComposeFields(Object.fromEntries(compose.map((key) => [key, service[key]])), ctx, {
           basePath: [],
         });
-  const ports = [...list(earlier.patch.ports), ...list(fields.patch.ports), ...list(overrides.patch.ports)];
+  const ports = [
+    ...asList(earlier.patch.ports),
+    ...asList(fields.patch.ports),
+    ...asList(overrides.patch.ports),
+  ];
   return mergePatches(
     { patch: environment === undefined ? {} : { environment }, diagnostics },
     fields,
     overrides,
-    applies("volumes") ? lowerVolumes(service, ctx, list(overrides.patch.volumes)) : emptyPatch,
+    applies("volumes") ? lowerVolumes(service, ctx, asList(overrides.patch.volumes)) : emptyPatch,
     {
       patch: applies("ports") && service.ports !== null ? { ports: [...new Set(ports)] } : {},
       diagnostics: [],

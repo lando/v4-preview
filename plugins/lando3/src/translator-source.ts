@@ -7,7 +7,12 @@ import { LANDO3_TRANSLATOR_ID, type Lando3Source, type Lando3TranslatorPorts } f
 import { toMergedValue } from "./legacy-merge.ts";
 import { sourceLayerForDocument } from "./source-layers.ts";
 
-const YAML_MEDIA_TYPES = new Set(["application/yaml", "application/x-yaml", "text/yaml", "text/x-yaml"]);
+export const YAML_MEDIA_TYPES = new Set([
+  "application/yaml",
+  "application/x-yaml",
+  "text/yaml",
+  "text/x-yaml",
+]);
 
 export const translateError = (message: string, remediation: string): ConfigTranslateError =>
   new ConfigTranslateError({ message, translator: LANDO3_TRANSLATOR_ID, remediation });

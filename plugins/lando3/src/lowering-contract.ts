@@ -80,6 +80,8 @@ export const hasPlainObjectPrototype = (value: unknown): value is Record<string,
   return prototype === Object.prototype || prototype === null;
 };
 
+export const asList = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
+
 export const asStringArray = (value: unknown): ReadonlyArray<string> | undefined => {
   if (typeof value === "string") return [value];
   if (Array.isArray(value) && value.every((item: unknown) => typeof item === "string")) return value;

@@ -10,16 +10,13 @@
 import { isLegacyTagged } from "@lando/sdk/landofile";
 import type { ClaimReporter } from "./claims.ts";
 import type { Lando3Path } from "./contract.ts";
-import { applyQuestion, readQuestion } from "./lower-tooling-prompt.ts";
+import { applyQuestion, isScalar, readQuestion } from "./lower-tooling-prompt.ts";
 import { type V4Wire, asStringArray, hasPlainObjectPrototype } from "./lowering-contract.ts";
 import { type Report, lowerText } from "./lowering-report.ts";
 
 const POSITIONAL_TOKEN = /\[([^\]\s]+)\]|<([^>\s]+)>/gu;
 /** A flag name an expression can read as `flags.<name>`; any other needs `flags["<name>"]`. */
 const FLAG_MEMBER = /^[A-Za-z_][A-Za-z0-9_]*$/u;
-
-const isScalar = (value: unknown): value is string | number | boolean =>
-  typeof value === "string" || typeof value === "number" || typeof value === "boolean";
 
 const scalarChoices = (value: unknown): ReadonlyArray<string> | undefined =>
   Array.isArray(value) && value.every(isScalar) ? value.map(String) : undefined;

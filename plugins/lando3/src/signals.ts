@@ -4,18 +4,13 @@ import { Effect, Result } from "effect";
 import { LANDO3_LAYER_BASENAMES } from "./contract.ts";
 import { mapping } from "./lowering-contract.ts";
 import { documentBasename } from "./source-layers.ts";
+import { YAML_MEDIA_TYPES } from "./translator-source.ts";
 
 export type Lando3Signal =
   | ReturnType<typeof legacyLandofileSignals>["signals"][number]
   | "recipe-layer"
   | "l337";
 
-const YAML_MEDIA_TYPES: ReadonlySet<string> = new Set([
-  "application/yaml",
-  "application/x-yaml",
-  "text/yaml",
-  "text/x-yaml",
-]);
 /** Pure snapshot inspection: the synchronous legacy parser retains tags as data. */
 export const lando3Signals = (document: ConfigTranslateDocument): ReadonlyArray<Lando3Signal> => {
   if (!YAML_MEDIA_TYPES.has(document.mediaType)) return [];

@@ -29,12 +29,6 @@ const baseImage = (value: string, explicitPath: boolean): BaseImage | undefined 
   return isValidImageReference(text) ? { kind: "image", text } : undefined;
 };
 
-const legacyDisabled = (value: unknown): boolean =>
-  value === false ||
-  value === 0 ||
-  value == null ||
-  (typeof value === "string" && /^(?:0|false|off|disable|disabled)$/iu.test(value));
-
 export const lowerApi4Image = (image: unknown, ctx: ServiceLoweringContext): LoweringPatch => {
   if (image === undefined) return emptyPatch;
   const cursor = serviceCursor(image, ctx, ["image"]);
@@ -137,7 +131,11 @@ export const lowerApi4Image = (image: unknown, ctx: ServiceLoweringContext): Low
         (Array.isArray(keys) ? keys.length > 0 : Boolean(keys))))
   ) {
     diagnostics.push(unsupportedBuildSsh({ ctx, relative: ["image", "ssh"] }));
-  } else if (ssh && !hasPlainObjectPrototype(ssh) && !legacyDisabled(ssh)) {
+  } else if (
+    ssh &&
+    !hasPlainObjectPrototype(ssh) &&
+    !(typeof ssh === "string" && /^(?:0|false|off|disabled?)$/iu.test(ssh))
+  ) {
     diagnostics.push(
       cursor.dropTree(
         ["image", "ssh"],
