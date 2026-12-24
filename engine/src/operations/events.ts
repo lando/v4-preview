@@ -4,7 +4,7 @@ import {
   createStandaloneRedactor,
 } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
-import { LandofileEventStepFailedError, ToolingCompileError } from "@lando/sdk/errors";
+import { LandofileEventStepFailedError, NotImplementedError, ToolingCompileError } from "@lando/sdk/errors";
 import { MessageInfoEvent, PostInitEvent, PreInitEvent } from "@lando/sdk/events";
 import type { ExpressionContext } from "@lando/sdk/expressions";
 import {
@@ -49,10 +49,11 @@ import type { ToolingCommandStepLeaf } from "../tooling/step-program.ts";
 import { runToolingStepProgram } from "../tooling/step-runner.ts";
 import type { ApproveHostEvent } from "./event-host-admission.ts";
 import { EventInvocationSignal, runCanonicalCommand, withinEventInvocation } from "./event-invocation.ts";
-import { containerCmdStepService, isEphemeralStep, isTeardownPreEvent } from "./event-step-availability.ts";
+import { isEphemeralStep, isTeardownPreEvent } from "./event-step-availability.ts";
 import { eventStepFailure, eventStepFailureSource, rememberEventStepSource } from "./event-step-failure.ts";
 import { eventStepFile, eventStepLabel } from "./event-step-identity.ts";
 import { type EventRedactionSources, makeEventStepRunners } from "./event-step-runtime.ts";
+import { type EventStepService, eventStepServices } from "./event-step-services.ts";
 import { resolveInvocationServiceUrls } from "./invocation-service-urls.ts";
 import type { CompiledTooling, PrepareContainerStep } from "./tooling-compile.ts";
 
@@ -124,21 +125,38 @@ const inspectHostContainer = Effect.fnUntraced(function* (
   );
 });
 
-/** A project step Lando skips because it runs before teardown and its service is already down. */
-export interface UnavailableTeardownStep {
+/** A project step Lando skips because it runs before teardown and has no running service to run in. */
+export type UnavailableTeardownStep = {
   readonly event: LandofileEventName;
   readonly index: number;
+  /** The service's name, or its authored expression when that can't be resolved. */
   readonly service: string;
-  readonly status: string;
-}
+  /** Only some of the step's loop items are skipped; its other items run. */
+  readonly partial?: true;
+} & (
+  | { readonly cause: "down"; readonly status: string }
+  /** The app has no such service, so starting the app would not help. */
+  | { readonly cause: "unknown-service"; readonly remediation: string }
+  /** The step's `service` can't be evaluated. `service` and `reason` are redacted. */
+  | { readonly cause: "unresolved-service"; readonly reason: string; readonly remediation: string }
+);
+
+const skippedStepLabel = (step: {
+  readonly event: LandofileEventName;
+  readonly index: number;
+  readonly partial?: boolean;
+}): string => `Skipped ${step.partial === true ? "part of " : ""}events.${step.event}[${step.index}]`;
 
 const resolveCompiledSteps = Effect.fnUntraced(function* (
   plan: AppPlan,
   event: LandofileEventName,
-  context: { readonly redactor: EventRedactor; readonly services?: readonly unknown[] },
+  context: { readonly redactor: EventRedactor; readonly payload: ExpressionContext["event"] },
 ) {
   const compiled = plan.events?.[event] ?? [];
   const primary = plan.primaryService;
+  const selection: readonly unknown[] | undefined = Array.isArray(context.payload?.services)
+    ? context.payload.services
+    : undefined;
   // A different engine's silence is not evidence that a service is down.
   const provider = yield* Effect.cached(
     Effect.gen(function* () {
@@ -149,56 +167,104 @@ const resolveCompiledSteps = Effect.fnUntraced(function* (
       return yield* admitRecordedApp(selected, planAppKind(plan), [applied]);
     }),
   );
+  /** The status that stops `entry` from running in `service`, or undefined when it can run. */
+  const downStatus = Effect.fnUntraced(
+    function* (_entry: EventStepPlan, service: string) {
+      const selected = yield* provider;
+      if (selected === undefined) return undefined;
+      const status = yield* inspectHostContainer(plan, service, selected);
+      return isDownRunStatus(status) ? status : undefined;
+    },
+    (effect, entry) =>
+      effect.pipe(
+        mapFailures((error) =>
+          eventError(error, event, entry.step, context.redactor, entry.source, entry.sourceIndex),
+        ),
+      ),
+  );
   const resolved: EventStepPlan[] = [];
   const unavailable: UnavailableTeardownStep[] = [];
+  /** The items of a looped step that are skipped, while its other items run. */
+  const skippedItems = new Map<number, ReadonlySet<unknown>>();
   for (const entry of compiled) {
-    // A one-off container needs neither a running service nor one in the selection.
-    if (entry.status !== "active" || isEphemeralStep(entry.step)) {
+    if (entry.status !== "active") {
       resolved.push(entry);
       continue;
     }
-    const service = hostStepService(entry.step, primary);
-    const scopedGuard =
-      context.services !== undefined &&
-      authoredStepKind(entry.step) === "cmd" &&
-      !context.services.includes(service);
-    const teardownGuard =
-      entry.source !== "host" &&
-      isTeardownPreEvent(event) &&
-      containerCmdStepService(entry.step, primary) !== undefined;
-    const inspect = entry.source === "host" || scopedGuard || teardownGuard;
-    if (service === undefined || service === ":host" || !inspect) {
-      resolved.push(entry);
-      continue;
-    }
-    const status = yield* Effect.gen(function* () {
-      const selected = yield* provider;
-      return selected === undefined ? undefined : yield* inspectHostContainer(plan, service, selected);
-    }).pipe(
-      mapFailures((error) =>
-        eventError(error, event, entry.step, context.redactor, entry.source, entry.sourceIndex),
-      ),
-    );
-    // A down container cannot run a step, so the step is skipped rather than failed.
-    if (status !== undefined && isDownRunStatus(status)) {
-      if (scopedGuard && entry.source !== "host") {
-        yield* publishInfo(
-          `Skipped events.${event}[${entry.sourceIndex}]: service ${service} is not running.`,
-        );
-        continue;
-      }
-      if (teardownGuard) {
-        unavailable.push({ event, index: entry.sourceIndex, service, status });
-        continue;
-      }
-      const reason =
+    if (entry.source === "host") {
+      const service = hostStepService(entry.step, primary);
+      const status =
+        service === undefined || service === ":host" ? undefined : yield* downStatus(entry, service);
+      const skipReason =
         status === "absent" ? `service ${service} is not running` : `service ${service} is ${status}`;
-      resolved.push({ ...entry, status: "skipped", skipReason: reason });
+      resolved.push(status === undefined ? entry : { ...entry, status: "skipped", skipReason });
       continue;
     }
-    resolved.push(entry);
+    const teardown = isTeardownPreEvent(event);
+    if (authoredStepKind(entry.step) !== "cmd" || (selection === undefined && !teardown)) {
+      resolved.push(entry);
+      continue;
+    }
+    const services = yield* eventStepServices(plan, event, entry, context.payload);
+    const skipped = new Set<EventStepService>();
+    const stepUnavailable: UnavailableTeardownStep[] = [];
+    const notices: string[] = [];
+    for (const { target } of services ?? []) {
+      const step = { event, index: entry.sourceIndex };
+      if (target.kind === "unresolved") {
+        // Teardown must not stop on a step that can never run; any other event reports its failure.
+        if (!teardown) continue;
+        skipped.add(target);
+        stepUnavailable.push({
+          ...step,
+          cause: "unresolved-service",
+          service: context.redactor.redactString(target.expression),
+          reason: context.redactor.redactString(target.reasons.join(" ")),
+          remediation: target.remediation,
+        });
+        continue;
+      }
+      const service = target.name;
+      if (service === undefined || service === ":host") continue;
+      // A name the app doesn't have needs no provider to judge, and no start brings it up.
+      if (target.kind === "unknown" && teardown) {
+        skipped.add(target);
+        stepUnavailable.push({
+          ...step,
+          service,
+          cause: "unknown-service",
+          remediation: target.remediation,
+        });
+        continue;
+      }
+      // A one-off container needs neither a running service nor one in the selection.
+      if (isEphemeralStep(entry.step)) continue;
+      const unselected = selection !== undefined && !selection.includes(service);
+      if (!unselected && !teardown) continue;
+      const status = yield* downStatus(entry, service);
+      if (status === undefined) continue;
+      // A down container cannot run a step, so the step is skipped rather than failed.
+      skipped.add(target);
+      if (unselected)
+        notices.push(
+          target.kind === "known"
+            ? `service ${service} is not running.`
+            : `this app has no service ${service}. ${target.remediation}`,
+        );
+      else stepUnavailable.push({ ...step, service, cause: "down", status });
+    }
+    const partial = skipped.size > 0 && skipped.size < (services?.length ?? 0);
+    const label = skippedStepLabel({ event, index: entry.sourceIndex, partial });
+    for (const notice of notices) yield* publishInfo(`${label}: ${notice}`);
+    unavailable.push(...stepUnavailable.map((step) => (partial ? { ...step, partial } : step)));
+    if (skipped.size === 0 || partial) resolved.push(entry);
+    if (partial)
+      skippedItems.set(
+        entry.sourceIndex,
+        new Set(services?.flatMap(({ target, items }) => (skipped.has(target) ? [...items] : []))),
+      );
   }
-  return { steps: resolved, unavailable };
+  return { steps: resolved, unavailable, skippedItems };
 });
 
 const inspectRedactorFor = Effect.fnUntraced(function* (plan: AppPlan) {
@@ -214,49 +280,90 @@ const inspectRedactorFor = Effect.fnUntraced(function* (plan: AppPlan) {
 });
 
 /**
- * The project steps of a teardown-side `pre-*` event that would be skipped because their
- * service is down, so a data-removing caller can decide before anything runs.
+ * The project steps of a teardown-side `pre-*` event that would be skipped because their service
+ * is down, missing, or can't be resolved, so a data-removing caller can decide before anything runs.
  */
 export const unavailableTeardownSteps = Effect.fn("AppOperation.unavailableTeardownSteps")(function* (
   plan: AppPlan,
   event: LandofileEventName,
+  payload: ExpressionContext["event"],
 ): Effect.fn.Return<ReadonlyArray<UnavailableTeardownStep>, EventRuntimeError> {
   if (!isTeardownPreEvent(event)) return [];
   const redactor = yield* inspectRedactorFor(plan);
-  return (yield* resolveCompiledSteps(plan, event, { redactor })).unavailable;
+  return (yield* resolveCompiledSteps(plan, event, { redactor, payload })).unavailable;
 });
 
 const publishUnavailableTeardownSteps = (plan: AppPlan, steps: ReadonlyArray<UnavailableTeardownStep>) =>
   publishCommandWarnings(
-    steps.map(({ event, index, service, status }) => ({
-      code: "LANDO_EVENT_STEP_SKIPPED" as const,
-      message: `Skipped events.${event}[${index}]: service ${service} is not running${status === "absent" ? "" : ` (${status})`}.`,
-      remediation: `Run \`lando start -s ${service}\` first when this step must run, or set service: ":host" on it.`,
-      context: { app: String(plan.id), event, index: String(index), service, status },
-    })),
+    steps.map((step): LandoCommandWarning => {
+      const { event, index, service } = step;
+      const context = { app: String(plan.id), event, index: String(index), service };
+      const code = "LANDO_EVENT_STEP_SKIPPED";
+      const label = skippedStepLabel(step);
+      switch (step.cause) {
+        case "unresolved-service":
+          return {
+            code,
+            message: `${label}: Lando can't tell which service it runs in. ${step.reason}`,
+            remediation: step.remediation,
+            context: { ...context, status: step.cause },
+          };
+        case "unknown-service":
+          return {
+            code,
+            message: `${label}: this app has no service ${service}.`,
+            remediation: step.remediation,
+            context: { ...context, status: step.cause },
+          };
+        case "down":
+          return {
+            code,
+            message: `${label}: service ${service} is not running${step.status === "absent" ? "" : ` (${step.status})`}.`,
+            remediation: `Run \`lando start -s ${service}\` first when this step must run, or set service: ":host" on it.`,
+            context: { ...context, status: step.status },
+          };
+        default:
+          return step satisfies never;
+      }
+    }),
   );
 
 /**
  * Destroy runs `post-stop` after it removed the app's containers and possibly its storage, so an
  * ephemeral step there has no service to copy and would recreate volumes. Skip each with a warning.
  */
-export const skipEphemeralSteps = Effect.fnUntraced(function* (plan: AppPlan, event: LandofileEventName) {
+export const skipEphemeralSteps = Effect.fnUntraced(function* (
+  plan: AppPlan,
+  event: LandofileEventName,
+  payload: ExpressionContext["event"],
+) {
   const steps = plan.events?.[event] ?? [];
   const skipped = new Set(steps.filter((entry) => entry.status === "active" && isEphemeralStep(entry.step)));
   if (skipped.size === 0) return plan;
   const reason = "lando destroy removed its service";
+  const targets = yield* Effect.forEach(
+    [...skipped],
+    Effect.fnUntraced(function* (entry) {
+      const services = yield* eventStepServices(plan, event, entry, payload);
+      // A step that doesn't compile names no service. One with no runs left has nothing to report.
+      if (services === undefined) return [{ entry, service: undefined }];
+      return services.map(({ target }) => ({
+        entry,
+        service: target.kind === "unresolved" ? undefined : target.name,
+      }));
+    }),
+  );
   yield* publishCommandWarnings(
-    [...skipped].map((entry) => {
-      const service = hostStepService(entry.step, plan.primaryService) ?? "";
+    targets.flat().map(({ entry, service }) => {
       return {
         code: "LANDO_EVENT_STEP_SKIPPED" as const,
-        message: `Skipped events.${event}[${entry.sourceIndex}]: ${reason}, so no one-off container of ${service} can run it.`,
+        message: `Skipped events.${event}[${entry.sourceIndex}]: ${reason}, so no one-off container${service === undefined ? "" : ` of ${service}`} can run it.`,
         remediation: "Move the step to pre-stop or pre-destroy to run it before Lando removes the app.",
         context: {
           app: String(plan.id),
           event,
           index: String(entry.sourceIndex),
-          service,
+          service: service ?? "",
           status: "removed",
         },
       };
@@ -289,7 +396,7 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
   const planValues = yield* registerPlanRedaction(plan);
   const resolution = yield* resolveCompiledSteps(plan, event, {
     redactor: yield* inspectRedactorFor(plan),
-    ...(Array.isArray(payload?.services) ? { services: payload.services } : {}),
+    payload,
   });
   yield* publishUnavailableTeardownSteps(plan, resolution.unavailable);
   const compiled = resolution.steps;
@@ -383,6 +490,13 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
               }).pipe(
                 mapFailures((cause) => {
                   if (cause instanceof ToolingCompileError) return cause;
+                  if (cause instanceof NotImplementedError)
+                    return new ToolingCompileError({
+                      message: cause.message,
+                      tool: leaf.command,
+                      remediation: cause.remediation,
+                      cause,
+                    });
                   const detail = cause instanceof Error ? cause.message : String(cause);
                   const remediation = (cause as { readonly remediation?: unknown } | null)?.remediation;
                   const suffix =
@@ -434,6 +548,7 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
         makeEventStepRunners({
           plan,
           event,
+          skippedItems: resolution.skippedItems,
           ...(options.defaultService === undefined ? {} : { defaultService: options.defaultService }),
           ...(options.prepareContainerStep === undefined
             ? {}

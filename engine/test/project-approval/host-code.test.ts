@@ -45,7 +45,7 @@ const compose = async (content: string) => {
   );
 };
 const grants = async (content: string, scripts: readonly string[] = []) =>
-  projectHostCodeGrants({ document: await compose(content), file, scripts });
+  projectHostCodeGrants({ document: await compose(content), file, scripts, outsideFiles: new Map() });
 const scopes = async (...input: Parameters<typeof grants>) =>
   (await grants(...input)).map(({ scope }) => scope);
 
@@ -128,7 +128,7 @@ describe("projectHostCodeGrants", () => {
       const stored = await Effect.runPromise(
         Effect.gen(function* () {
           const loaded = yield* loadLandofileFile(landofile);
-          expect(yield* admitProjectHostCode(loaded)).toEqual([landofile]);
+          expect(yield* admitProjectHostCode(loaded)).toEqual({ files: [landofile], outsideFiles: [] });
           const bucket = yield* store.open({
             root: "userConf",
             key: "host-approvals.json",
@@ -136,7 +136,7 @@ describe("projectHostCodeGrants", () => {
             schema: HostApprovals,
           });
           return yield* bucket.get;
-        }).pipe(Effect.provideService(StateStore, store)),
+        }).pipe(Effect.provide(PluginRegistryLayer.layer), Effect.provideService(StateStore, store)),
       );
       expect(stored).toEqual(
         (await grants(content)).map(({ scope, digest }) => ({ canonicalRoot: project, scope, digest })),
@@ -230,6 +230,7 @@ events:
                     };
               return withHostStepApproval(
                 plan,
+                "post-start",
                 leaf,
                 (at, reached) =>
                   authorize({

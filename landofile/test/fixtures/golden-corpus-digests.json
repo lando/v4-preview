@@ -403,6 +403,10 @@
       }
     },
     {
+      "fixture": "docs/guides/config-lint/fixtures/config-lint-unknown-targets",
+      "digest": "0a9a02c4e763b3cb03ecc5717cd24d01565d3ac5fc5f66a8362b4bea5b0dc57f"
+    },
+    {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-unreachable-tooling",
       "digest": "0c554860ab4b1cb7ff0c499c8c686fc3f81773f4e8c01394bca3ae55812660e1"
     },
@@ -827,6 +831,10 @@
     {
       "fixture": "docs/guides/events/fixtures/events-stopped-service",
       "digest": "03608a2cc7244534b63cc881303b68c6faa73b5d2135710b30f9bf494ed0b7e3"
+    },
+    {
+      "fixture": "docs/guides/events/fixtures/events-teardown-services",
+      "digest": "a85c298e53ac4c86d3d2a14e423fd45c78622b4d6ace98268b46ebd60a51dc98"
     },
     {
       "fixture": "docs/guides/exec/fixtures/exec-demo",
@@ -1686,6 +1694,10 @@
       "digest": "6239ba5e7b4ca46eaabc94ac84498c4d66ca9a223cbfd244453ace7fa08162ec"
     },
     {
+      "fixture": "docs/guides/php-customization/fixtures/db-client-mixed-mysql",
+      "digest": "15f591b30d3b4bada0ddc3c3ee96020a32e26c301a872911026ea3b8975972c7"
+    },
+    {
       "fixture": "docs/guides/php-customization/fixtures/extra-extension-pie",
       "digest": "5529f40e996f6f065ffa2d5f9fe444fe98c619c699612ff0c4fb26bdd1d84ae7"
     },
@@ -1912,6 +1924,10 @@
       "digest": "1f30ad6e0f6b17e4062d9ce062a5b188ff73d3340c4b084d3c4f0baf055916a1"
     },
     {
+      "fixture": "docs/guides/route-shorthand/fixtures/wildcard-tie",
+      "digest": "fd27311337096447e952ec5bdde3648d0ffa6cb739f68bafc426a84f1abfd3df"
+    },
+    {
       "fixture": "docs/guides/router-and-scanner/fixtures/check-script",
       "digest": "40c42ca7deeee9a14f0a5d5622e5a8bc89a0cbb80e390b681dc2c7cbdc37ea01"
     },
@@ -2047,6 +2063,10 @@
     {
       "fixture": "docs/guides/secret-stores/fixtures/secret-stores-committed-env",
       "digest": "32aab66b1ed4889c23c6fc6daaca1304d236f706d590ff019903845d848d89ea"
+    },
+    {
+      "fixture": "docs/guides/secret-stores/fixtures/secret-stores-database-command",
+      "digest": "e6579c69723266ea92effe2d9786f0ae2ab807df0d6eebdbf96b61f2751b9a47"
     },
     {
       "fixture": "docs/guides/secret-stores/fixtures/secret-stores-demo",

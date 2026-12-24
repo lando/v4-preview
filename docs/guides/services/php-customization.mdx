@@ -63,7 +63,29 @@ Oracle MySQL clients use Oracle's signed Bookworm APT repository on amd64. On Li
 
 The arm64 support policy covers the default `caching_sha2_password` authentication only. Live arm64 build, connection, and dump/restore verification is still pending; the pinned artifacts and generated commands are not proof of a working connection. LDAP/SASL authentication is not supported: Oracle's optional LDAP plugin requires `libsasl2.so.3`, which Bookworm does not provide.
 
-Automatic selection also stops when a custom MySQL image has unknown compatibility or when one app declares mixed MySQL series. Set an explicit `dbClient` only after verifying that client against your server, or set `dbClient: false`.
+A PHP container holds one MySQL client, so automatic selection stops when your app runs two MySQL series. In this Landofile, `database` runs 8.4 and `legacy` runs 8.0:
+
+```yaml
+name: php-db-client-mixed-mysql
+primary: app
+services:
+  app:
+    type: "php:8.3"
+  database:
+    type: "mysql:8.4"
+  legacy:
+    type: "mysql:8.0"
+```
+
+`lando start` stops with a `LandofileValidationError`, and `lando app:config:lint` reports `services.app.dbClient`. Both tell you what to set:
+
+```
+Set services.app.dbClient to mysql:8.4 or mysql:8.0, or false to install no client.
+```
+
+Pick the series of the database your PHP code or scripts reach through the command-line client, or `false` if they don't use one. This choice doesn't affect PHP's own database extensions. When several PHP services use `dbClient: auto`, each one gets its own finding.
+
+Lando can't tell which MySQL version a custom image runs, so `dbClient: auto` stops there too. Set the version you know the image runs, such as `dbClient: "mysql:8.4"`.
 
 ```yaml
 services:
@@ -467,6 +489,32 @@ configuration and planning; use the extension and HTTP checks above after start.
     <Step name="plan">
       <Run command="lando app:cache:refresh" />
       <Verify command="lando app:cache:refresh" expect={{ stdout: { regex: "refreshed: php-db-client-explicit" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="db-client-mixed-mysql" render={false} reason="Two MySQL series must name the dbClient choices in lint and at plan time, and each choice must plan (#4033).">
+    <Step name="scaffold">
+      <UseFixture name="db-client-mixed-mysql" />
+    </Step>
+    <Step name="lint">
+      <Run command="lando app:config:lint --format=json" expectExit={1} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\"services\",\\s*\"app\",\\s*\"dbClient\"\\]" } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "database runs MySQL 8\\.4 and legacy runs MySQL 8\\.0" } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "Set services\\.app\\.dbClient to mysql:8\\.4 or mysql:8\\.0, or false to install no client\\." } }} />
+    </Step>
+    <Step name="refuse-start">
+      <Run command="lando start --format=json" expectExit={1} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "database runs MySQL 8\\.4 and legacy runs MySQL 8\\.0" }} />
+    </Step>
+    <Step name="choose-each-client">
+      <Run command="lando app:config:set services.app.dbClient mysql:8.4" />
+      <Run command="lando app:cache:refresh" />
+      <Run command="lando app:config:set services.app.dbClient mysql:8.0" />
+      <Run command="lando app:cache:refresh" />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />

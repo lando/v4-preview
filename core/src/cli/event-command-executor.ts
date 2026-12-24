@@ -29,7 +29,6 @@ import { presentEventCommandResult } from "./event-command-presentation";
 import { resolveEventCommandTarget } from "./event-command-target";
 import { withPluginInvocationConsent } from "./plugin-invocation-consent";
 import { withRunOutput } from "./run-output";
-import { embeddingExemptErrorForMeta, notImplementedErrorForMeta } from "./spec/command-spec";
 
 /** A step's own flags are its only consent: no terminal, outer `--yes`, or MCP client answers for it. */
 const noConfirmationPrompt = ConfirmationPrompt.of({
@@ -96,12 +95,6 @@ export const makeEventCommandExecutor = (
         fixedEntries,
         resolved.plan,
       );
-      if (target.kind === "built-in" && target.builtIn.meta.unavailable !== undefined) {
-        return yield* Effect.fail(notImplementedErrorForMeta(target.builtIn.meta));
-      }
-      if (target.kind === "built-in" && target.builtIn.meta.embeddingExempt !== undefined) {
-        return yield* Effect.fail(embeddingExemptErrorForMeta(target.builtIn.meta));
-      }
       if (target.kind !== "tooling") {
         const tokens = sensitiveEventCommandTokens(resolved, target);
         if (tokens.length > 0) {
@@ -132,12 +125,6 @@ export const makeEventCommandExecutor = (
           fixedEntries,
           resolved.plan,
         );
-        if (target.kind === "built-in" && target.builtIn.meta.unavailable !== undefined) {
-          return yield* Effect.fail(notImplementedErrorForMeta(target.builtIn.meta));
-        }
-        if (target.kind === "built-in" && target.builtIn.meta.embeddingExempt !== undefined) {
-          return yield* Effect.fail(embeddingExemptErrorForMeta(target.builtIn.meta));
-        }
         const invocationFlagDefinitions =
           target.kind === "built-in"
             ? flagDefinitionsForCommand(target.builtIn.meta)

@@ -13,6 +13,7 @@ import {
   causeMessage,
 } from "@lando/sdk/errors";
 import { Predicate } from "effect";
+import { approveStepAdvice } from "../commands/event-command-policy.ts";
 import { markInvocationRefusal, preserveInvocationRefusal } from "../tooling/event-errors.ts";
 import {
   containerUnavailableAdvice,
@@ -167,7 +168,7 @@ export const eventStepFailure = (
         remediation:
           step.source === "host"
             ? `Remove ${step.label} and run the command yourself; hostEvents steps cannot approve a destructive command.`
-            : `Add \`flags: { ${error.flag}: true }\` to ${step.label} if it should always run. The outer command's --yes does not reach event steps.`,
+            : `${approveStepAdvice(error.flag)} The outer command's --yes does not reach event steps.`,
       }),
     );
   if (refusedBeforeStart(error))

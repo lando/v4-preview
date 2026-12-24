@@ -134,7 +134,7 @@ For the Landofile above, the database name comes back as `expressions-demo`.
 
 ## Plan-time service credentials
 
-`{{ services.<name>.connectionUrl }}` reads the URL another service in your app uses to connect. Use it wherever plan-time sites already work: `environment:` values, `dotenv.values`, service config, tooling `cmd` / `cmds` / `env`, and `x-` values. When the password comes from a secret store, neither the URL nor the password can go in a [`dotenv` value](../services/dotenv-files.mdx), which is written to a file in your app, or in a task's `cmd`. Pass it to the task through `env` instead.
+`{{ services.<name>.connectionUrl }}` reads the URL another service in your app uses to connect. Use it wherever plan-time sites already work: `environment:` values, `dotenv.values`, service config, tooling `cmd` / `cmds` / `env`, and `x-` values. When the password comes from a secret store, neither the URL nor the password can go in a [`dotenv` value](../services/dotenv-files.mdx), which is written to a file in your app. The URL can't go in a task's `cmd` either, so pass it through the task's `env`. The password on its own can go in `cmd`.
 
 ```yaml
 name: Creds Demo
@@ -198,7 +198,7 @@ Lando recognizes the password through the database service's `POSTGRES_PASSWORD`
 
 ### A password from a secret store stays a reference
 
-When `creds.password` is a `${secret:...}` reference, every `{{ services.<name>.creds.password }}` or `connectionUrl` that reads it carries the reference along instead of a value. Lando resolves it from the store when it creates the consuming container, not when it builds the plan, so the plan and its cache never hold the secret. Three operations preserve that: copying the value whole, concatenating it with text or other values, and `url.encodeComponent()`.
+When `creds.password` is a `${secret:...}` reference, every `{{ services.<name>.creds.password }}` or `connectionUrl` that reads it carries the reference along instead of a value. Lando resolves it from the store when it creates the consuming container, not when it builds the plan, so the plan and its cache never hold the secret. Three operations preserve that: copying the value whole, concatenating it with text or other values, and `url.encodeComponent()`. A task or event command can copy the password whole, but not a `connectionUrl` that holds one; see [Use a database password in a command](../config/secret-stores.mdx#use-a-database-password-in-a-command).
 
 Anything else needs the bytes at plan time, so `{{ upper(services.database.creds.password) }}` or `{{ length(services.database.creds.password) }}` fails the plan with `ConfigExpressionError` at that site, and the remediation names the three supported operations. Lint reports the same site with its path:
 
@@ -446,7 +446,7 @@ A `service: ":host"` command is the exception. It runs in Lando's Bun Shell, whi
 
 Lando never expands a bare `$NAME` in a Landofile value. `command: echo $HOME` reaches the service shell as written, and that shell expands it. At a field that takes a boolean or a number, the text is still text: `init: $INIT` is the string `$INIT`, not your host's `INIT`, so validation fails at `services.web.init`. `lando app:config:lint` reports it once, with the suggestion `Lando reads $INIT as literal text. Write "{{ boolean(env.INIT) }}" to read the host value.` Read a host variable into a typed field with `"{{ boolean(env.INIT) }}"` or `"{{ number(env.PORT) }}"`, quoted so YAML reads the expression as text.
 
-At a text field the text stays as written. When the field rejects it, the fix rewrites the whole value: `ports: ["$PORT:80"]` fails with `Write "{{ env.PORT }}:80" to read the host value.`, and `image: node:$NODE_VERSION` fails with `Write "node:{{ env.NODE_VERSION }}" to read the host value.` When the field accepts the string, as in `environment: {DB_HOST: $DB_HOST}`, lint warns instead. See [Bare variables copied from Compose](./config-lint.mdx#bare-variables-copied-from-compose) for the fields it checks.
+At a text field the text stays as written. When the field rejects it, the fix rewrites the whole value: `ports: ["$PORT:80"]` fails with `Write "{{ env.PORT }}:80" to read the host value.`, and `image: node:$NODE_VERSION` fails with `Write "node:{{ env.NODE_VERSION }}" to read the host value.` When the field accepts the string, as when `environment` sets `DB_HOST: $DB_HOST`, lint warns instead. See [Bare variables copied from Compose](./config-lint.mdx#bare-variables-copied-from-compose) for the fields it checks.
 
 ## Write text inside an expression
 

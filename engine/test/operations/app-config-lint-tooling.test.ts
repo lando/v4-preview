@@ -453,6 +453,91 @@ test("lint reports route-fact reads that cannot resolve at invocation as errors"
   }
 });
 
+test.each([
+  ["events.post-start.0.if", "{{ services.web.scheme == 'https' }}", []],
+  ["events.post-start.0.if", "{{ number(services.web.publicPort) == 443 }}", []],
+  [
+    "events.post-start.0.if",
+    "{{ services.web.scheme == 'https' || services.web.port == 80 }}",
+    ["landofile.validation"],
+  ],
+  ["tooling.ping.disabled", "{{ services.web.scheme == 'https' }}", ["landofile.load"]],
+] as const)("lint judges a route fact at %s the way the run does: %s", async (path, expression, rules) => {
+  // Given
+  const root = await mkdtemp(join(tmpdir(), "lando-lint-route-fact-"));
+  const at = (candidate: string, value: string) => (candidate === path ? expression : value);
+  try {
+    await writeFile(
+      join(root, ".lando.yml"),
+      [
+        "name: urls",
+        "services:",
+        "  web:",
+        "    type: compose",
+        "    image: nginx:1.27",
+        "    endpoints: ['http:80']",
+        "    routes: [web.test]",
+        "tooling:",
+        "  ping:",
+        "    cmd: 'true'",
+        `    disabled: ${JSON.stringify(at("tooling.ping.disabled", "{{ false }}"))}`,
+        "events:",
+        "  post-start:",
+        "    - cmd: 'true'",
+        `      if: ${JSON.stringify(at("events.post-start.0.if", "{{ true }}"))}`,
+        "",
+      ].join("\n"),
+    );
+    // When
+    const result = await Effect.runPromise(appConfigLint({ cwd: root }).pipe(Effect.provide(registryLayer)));
+    // Then
+    const errors = result.violations.filter((issue) => issue.severity === "error");
+    expect(errors.filter((issue) => issue.path.join(".") !== path)).toEqual([]);
+    expect(errors.slice(0, 1).map((issue) => issue.rule)).toEqual([...rules]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("lint leaves out a route-fact read in a step or task that never runs", async () => {
+  // Given
+  const root = await mkdtemp(join(tmpdir(), "lando-lint-service-url-idle-"));
+  try {
+    await writeFile(
+      join(root, ".lando.yml"),
+      [
+        "name: urls",
+        "services:",
+        "  web:",
+        "    type: compose",
+        "    image: nginx:1.27",
+        "tooling:",
+        "  off:",
+        "    service: ':host'",
+        "    disabled: true",
+        "    cmd: curl {{ services.ghost.url }}",
+        "events:",
+        "  pre-start:",
+        "    - cmd: curl {{ services.ghost.url }}",
+        "      if: false",
+        "  post-start:",
+        "    - cmd: curl {{ services.ghost.url }}",
+        "      for: []",
+        "  pre-off:",
+        "    - curl {{ services.ghost.url }}",
+        "",
+      ].join("\n"),
+    );
+    // When
+    const result = await Effect.runPromise(appConfigLint({ cwd: root }).pipe(Effect.provide(registryLayer)));
+    // Then
+    expect(result.violations.filter((issue) => issue.severity === "error")).toEqual([]);
+    expect(result.valid).toBe(true);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("lint only warns about a route-fact read when routing is disabled", async () => {
   // Given
   const root = await mkdtemp(join(tmpdir(), "lando-lint-service-url-disabled-"));

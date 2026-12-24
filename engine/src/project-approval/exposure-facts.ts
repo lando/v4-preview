@@ -161,6 +161,7 @@ export const effectiveComposeSecurity = (plan: AppPlanBase, file: string): reado
     },
     layers: [],
     scripts: [],
+    outsideFiles: new Map(),
     unavailable: [],
     evidence: { identity, acquisition: "complete", validation: "complete" },
   }).items.flatMap(({ kind, path, status }) =>
@@ -179,11 +180,7 @@ export const effectiveComposeSecurity = (plan: AppPlanBase, file: string): reado
   );
 };
 
-export const projectInventory = (
-  input: ExposureInput,
-  file: string,
-  scripts: readonly { readonly path: string }[] = [],
-) => {
+export const projectInventory = (input: ExposureInput, file: string) => {
   const document = input.landofile.document;
   const provenance =
     provenanceOf(input.landofile) ??
@@ -201,7 +198,9 @@ export const projectInventory = (
     identity,
     document: { value: document, provenance },
     layers: [],
-    scripts,
+    scripts: [],
+    // No caller reads the tooling and event items: `projectHostCodeGrants` owns those.
+    outsideFiles: new Map(),
     unavailable: [],
     evidence: {
       identity,

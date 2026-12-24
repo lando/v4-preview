@@ -15,7 +15,7 @@ for (const family of ["mysql", "mariadb"] as const) {
     // When: a logical export is requested.
     await Effect.runPromise(executeDbCommand(harness.deps, { action: "export", file: "dump.sql" }));
     // Then: the service command uses a consistent read without client-side row buffering.
-    const source = harness.transfers()[0]?.from;
+    const source = harness.reads()[0];
     expect(source?._tag).toBe("serviceCmd");
     if (source?._tag === "serviceCmd") {
       expect(source.command).toContain("--single-transaction");

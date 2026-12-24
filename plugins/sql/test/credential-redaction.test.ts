@@ -4,6 +4,7 @@ import { RedactionService } from "@lando/redaction/service";
 import { sha256Hex } from "@lando/sdk/digest";
 import { SnapshotNotFoundError } from "@lando/sdk/errors";
 import {
+  type DataEndpoint,
   type DatabaseConnection,
   type EnvironmentValue,
   PortNumber,
@@ -84,27 +85,27 @@ test.each(["export", "import"] as const)(
   "%s classifies public password lando with explicit empty secrets",
   async (action) => {
     const harness = makeSqlTestDeps({ password: "lando" });
-    let transfers = 0;
+    let moved = 0;
+    const checkEndpoint = (endpoint: DataEndpoint) =>
+      Effect.gen(function* () {
+        yield* readableDiagnostic(["lando"]);
+        if (endpoint._tag !== "serviceCmd") throw new Error("Expected command endpoint");
+        expect(endpoint.env).toEqual({ MYSQL_PWD: "lando" });
+        // DataMover must not receive public defaults as secrets.
+        expect(endpoint.secrets).toEqual({ substring: [], wholeToken: [] });
+        moved += 1;
+      });
     const result = await Effect.runPromise(
       executeDbCommand(
         {
           ...harness.deps,
-          transfer: (spec) =>
-            Effect.gen(function* () {
-              yield* readableDiagnostic(["lando"]);
-              const endpoint = action === "export" ? spec.from : spec.to;
-              if (endpoint._tag !== "serviceCmd") throw new Error("Expected command endpoint");
-              expect(endpoint.env).toEqual({ MYSQL_PWD: "lando" });
-              // DataMover must not receive public defaults as secrets.
-              expect(endpoint.secrets).toEqual({ substring: [], wholeToken: [] });
-              transfers += 1;
-              return yield* harness.deps.transfer(spec);
-            }),
+          read: (from) => Stream.unwrap(Effect.as(checkEndpoint(from), harness.deps.read(from))),
+          transfer: (spec) => Effect.andThen(checkEndpoint(spec.to), harness.deps.transfer(spec)),
         },
         { action, file: "dump.sql" },
       ),
     );
-    expect(transfers).toBe(1);
+    expect(moved).toBe(1);
     expect(result.redactionTokens).not.toContain("lando");
   },
 );
@@ -200,11 +201,10 @@ test("authored whole-token password masks whole tokens only, not compound paths"
       const result = yield* executeDbCommand(
         {
           ...deps,
-          transfer: (spec) =>
-            Effect.gen(function* () {
-              if (spec.from._tag === "serviceCmd") capturedSecrets = spec.from.secrets;
-              return yield* harness.deps.transfer(spec);
-            }),
+          read: (from) => {
+            if (from._tag === "serviceCmd") capturedSecrets = from.secrets;
+            return harness.deps.read(from);
+          },
         },
         {
           action: "export",
@@ -217,7 +217,7 @@ test("authored whole-token password masks whole tokens only, not compound paths"
   );
 });
 
-test("registers raw referenced Mongo password, encoded password before transfer; secrets exclude user", async () => {
+test("registers raw referenced Mongo password, encoded password before the dump starts; secrets exclude user", async () => {
   const raw = "p:/?#'!\n☃";
   const root = "separate-root-secret";
   const connection: DatabaseConnection = {
@@ -237,31 +237,33 @@ test("registers raw referenced Mongo password, encoded password before transfer;
     type: "mongodb:8",
     observedVersion: "8.0",
   });
-  let transferred = false;
+  let streamed = false;
   await Effect.runPromise(
     executeDbCommand(
       {
         ...harness.deps,
         environmentResolver: values.resolver,
-        transfer: (spec) =>
-          Effect.gen(function* () {
-            if (spec.from._tag !== "serviceCmd") throw new Error("Expected command source");
-            const uri = spec.from.env?.MONGO_URI;
-            if (uri === undefined) throw new Error("Expected resolved Mongo URI");
-            yield* safeDiagnostic([raw, encodeUriComponent(raw)]);
-            // SecretRef raw is substring; no URI double-registration from SQL.
-            expect(spec.from.secrets?.substring ?? []).toEqual(expect.arrayContaining([raw]));
-            expect(spec.from.secrets?.wholeToken ?? []).toEqual([]);
-            expect(JSON.stringify(spec.from.secrets)).not.toContain('"user"');
-            expect(JSON.stringify(spec.from.secrets)).not.toContain("database");
-            transferred = true;
-            return yield* harness.deps.transfer(spec);
-          }),
+        read: (from) =>
+          Stream.unwrap(
+            Effect.gen(function* () {
+              if (from._tag !== "serviceCmd") throw new Error("Expected command source");
+              const uri = from.env?.MONGO_URI;
+              if (uri === undefined) throw new Error("Expected resolved Mongo URI");
+              yield* safeDiagnostic([raw, encodeUriComponent(raw)]);
+              // SecretRef raw is substring; no URI double-registration from SQL.
+              expect(from.secrets?.substring ?? []).toEqual(expect.arrayContaining([raw]));
+              expect(from.secrets?.wholeToken ?? []).toEqual([]);
+              expect(JSON.stringify(from.secrets)).not.toContain('"user"');
+              expect(JSON.stringify(from.secrets)).not.toContain("database");
+              streamed = true;
+              return harness.deps.read(from);
+            }),
+          ),
       },
       { action: "export", file: "dump.archive" },
     ),
   );
-  expect(transferred).toBe(true);
+  expect(streamed).toBe(true);
   expect(values.reads).toEqual(["PASSWORD"]);
 });
 
@@ -429,11 +431,11 @@ for (const { label, password } of unusedCredentialCases) {
   });
 }
 
-test("direct export registers private password before transfer without changing its environment", async () => {
+test("direct export registers private password before the dump starts without changing its environment", async () => {
   const password = "private-export-secret";
   const harness = makeSqlTestDeps({ password });
   let executions = 0;
-  let transfers = 0;
+  let dumps = 0;
   const result = await Effect.runPromise(
     executeDbCommand(
       {
@@ -442,21 +444,23 @@ test("direct export registers private password before transfer without changing 
           executions += 1;
           return harness.deps.exec(...args);
         },
-        transfer: (spec) =>
-          Effect.gen(function* () {
-            yield* safeDiagnostic([password]);
-            if (spec.from._tag !== "serviceCmd") throw new Error("Expected command source");
-            expect(spec.from.env).toEqual({ MYSQL_PWD: password });
-            expect(spec.from.secrets).toEqual({ substring: [password], wholeToken: [] });
-            transfers += 1;
-            return yield* harness.deps.transfer(spec);
-          }),
+        read: (from) =>
+          Stream.unwrap(
+            Effect.gen(function* () {
+              yield* safeDiagnostic([password]);
+              if (from._tag !== "serviceCmd") throw new Error("Expected command source");
+              expect(from.env).toEqual({ MYSQL_PWD: password });
+              expect(from.secrets).toEqual({ substring: [password], wholeToken: [] });
+              dumps += 1;
+              return harness.deps.read(from);
+            }),
+          ),
       },
       { action: "export", file: "dump.sql" },
     ),
   );
   expect(executions).toBe(0);
-  expect(transfers).toBe(1);
+  expect(dumps).toBe(1);
   expect(result.redactionTokens).toContain(password);
 });
 
@@ -627,7 +631,7 @@ test("MySQL export ignores an unavailable unused root reference", async () => {
     ),
   );
   expect(values.reads).toEqual([]);
-  expect(harness.transfers()).toHaveLength(1);
+  expect(harness.reads()).toHaveLength(1);
 });
 
 test("MSSQL resolves only its actual root credential when the unused app reference is missing", async () => {
@@ -648,7 +652,7 @@ test("MSSQL resolves only its actual root credential when the unused app referen
     ),
   );
   expect(values.reads).toEqual(["ROOT"]);
-  expect(harness.transfers()).toHaveLength(1);
+  expect(harness.reads()).toHaveLength(1);
 });
 
 test.each(["mysql:8.0", "mariadb:10.6"])(

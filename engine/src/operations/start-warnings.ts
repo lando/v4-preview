@@ -2,6 +2,7 @@ import { checkLocalOverrideGit } from "@lando/landofile/lint";
 import { type AppPlanBase, type LandoCommandWarning, planAppKind } from "@lando/sdk/schema";
 import { FileSystem } from "@lando/sdk/services";
 import { Effect } from "effect";
+import { wildcardRouteTieWarnings } from "../planner/wildcard-route-ties.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { scopedLandofileRuntimeInputs } from "../services/landofile-live.ts";
 import { selectBuildPrepareWarnings } from "./build-prepare-warning.ts";
@@ -21,12 +22,13 @@ import {
   selectRailsDatabaseWarnings,
 } from "./rails-database-env.ts";
 
-/** The advisories a plan's services earn when their containers are created. */
+/** The advisories a plan's services and routes earn when their containers are created. */
 export const selectStartWarnings = (plan: AppPlanBase): readonly LandoCommandWarning[] => [
   ...selectLowPortWarnings(plan),
   ...selectHelperCommandWarnings(plan),
   ...selectDotenvWarnings(plan),
   ...selectBuildPrepareWarnings(plan),
+  ...wildcardRouteTieWarnings(plan),
 ];
 
 /** An override belongs to the app, not to each plan an accelerated start resumes or applies. */

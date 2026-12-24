@@ -449,8 +449,10 @@ const trackMissingRead = (
 
 const resolvePath = (node: PathExpressionNode, state: EvaluationState): ResolvedValue => {
   const head = readOwnEnumerable(state.context, node.head, state);
+  // One secret-backed value elsewhere in the plan an event carries must not refuse every read.
+  const selectedOnly = node.head === "env" || node.head === "event";
   if (
-    node.head !== "env" &&
+    !selectedOnly &&
     node.head !== "service" &&
     node.head !== "services" &&
     node.head !== "secrets" &&
@@ -463,11 +465,17 @@ const resolvePath = (node: PathExpressionNode, state: EvaluationState): Resolved
   const resolved = resolveSegments(head, node.segments, state, node.head === "env");
   // Environment values are strings; inspect only the selected member rather
   // than enumerating the dependency-recording environment proxy.
-  if (node.head === "env" && containsReservedBinding(resolved))
-    throw bindingExpressionError(
-      "Untrusted expression scopes cannot supply reserved binding tags.",
-      state.options,
-    );
+  if (selectedOnly && containsReservedBinding(resolved))
+    throw node.head === "event"
+      ? bindingExpressionError(
+          "This expression reads a secret, or an object that holds one, from the event.",
+          state.options,
+          "Read one plain value, such as event.app.id. For a secret-backed credential, use {{ services.<name>.creds.password }} in the step's command.",
+        )
+      : bindingExpressionError(
+          "Untrusted expression scopes cannot supply reserved binding tags.",
+          state.options,
+        );
   return trackMissingRead(resolved, node, state);
 };
 

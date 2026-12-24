@@ -86,6 +86,7 @@ services: { authored: { type: "compose", image: "authored:" + (++evaluations) } 
   installEngineComposition({
     bundledPluginModules: [],
     builtInCommands: { ids: [], aliases: [], topics: [] },
+    builtInEventCommands: { refused: new Map(), asks: new Set() },
     landofileRuntimeInputs: inputs,
     landofileSourcePorts: () => ({ sources: inputs.ports.sources }),
     hostProxyWorkerEntry: () => ({

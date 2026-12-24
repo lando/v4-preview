@@ -103,7 +103,17 @@ events:
 
 `command: app:lint` re-enters the top-level command path, exactly as if you had typed `lando lint`. That fires `pre-lint` and `post-lint` too.
 
-Either kind of step can run a task marked `destructive: true`, or a destructive command such as `app:rebuild`, only when the step itself says `flags: { yes: true }`. The `--yes` you pass to the outer command doesn't reach its steps, and a step is never asked on your terminal. Without the flag the step fails and names the line to add. See [Approve a task from an event, MCP, or the library](../tooling/flags-and-args.mdx#approve-a-task-from-an-event-mcp-or-the-library).
+Either kind of step can run a task marked `destructive: true`, or a destructive command such as `app:rebuild`, only when the step itself approves it:
+
+```yaml
+events:
+  post-start:
+    - task: wipe
+      flags:
+        yes: true
+```
+
+The `--yes` you pass to the outer command doesn't reach its steps, and a step is never asked on your terminal. Without the flag the step fails and tells you to add it. See [Approve a task from an event, MCP, or the library](../tooling/flags-and-args.mdx#approve-a-task-from-an-event-mcp-or-the-library).
 
 `command:` runs in the current Lando process. Nested commands and SDK calls can
 reuse that process's app mutation lock, subject to their admission and event
@@ -138,7 +148,7 @@ the positional delimiter for named event and MCP inputs, so a leading hyphen
 stays part of the value. Tasks without declared flags or args keep raw arguments
 unchanged.
 
-Because `command:` re-enters, a `pre-build` step that runs `command: app:build` is a loop. Lando rejects it with `LandofileEventLifecycleReentryError` before anything runs. Nesting is also capped at 16 active event frames; exceeding that limit produces
+Because `command:` re-enters, a `pre-build` step that runs `command: app:build` is a loop. Lando rejects it with `LandofileEventLifecycleReentryError` before anything runs. The same goes for a lifecycle command that would run the event it's in, such as `command: app:restart` in `post-start`: a restart starts the app, which runs `post-start` again. Nesting is also capped at 16 active event frames; exceeding that limit produces
 `LandofileEventInvocationDepthError`. Use `task:` when you want to reuse another
 task's steps without firing its own events.
 

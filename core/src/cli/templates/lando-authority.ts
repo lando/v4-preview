@@ -6,6 +6,7 @@ import {
   sourceStaysInProject,
 } from "@lando/engine/project-approval/exposure-facts";
 import { type HostCodeGrant, projectHostCodeGrants } from "@lando/engine/project-approval/host-code";
+import { findOutsideFiles } from "@lando/engine/project-approval/outside-files";
 import { bunShellScriptPaths } from "@lando/landofile/bun-sh-discovery";
 import { type ProjectHostItem, inventoryProjectHostAccess } from "@lando/landofile/project-host-inventory";
 import { type AuthoredDocument, authoredDocumentFrom } from "@lando/landofile/provenance";
@@ -66,8 +67,19 @@ const refuseHostAccess = Effect.fnUntraced(function* (
   return yield* exposureRefused(refused.map((item) => `${item.kind}: ${itemLocation(item)}`));
 });
 
-const hostItems = (document: AuthoredDocument) =>
-  inventoryProjectHostAccess({ document, identity: "", layers: [], scripts: [], unavailable: [] }).items;
+const outsideFilesOf = (root: string, { value }: AuthoredDocument) =>
+  findOutsideFiles(root, isPlainRecord(value.events) ? Object.values(value.events).flat() : []);
+
+const hostItems = Effect.fnUntraced(function* (root: string, document: AuthoredDocument) {
+  return inventoryProjectHostAccess({
+    document,
+    identity: "",
+    layers: [],
+    scripts: [],
+    outsideFiles: yield* outsideFilesOf(root, document),
+    unavailable: [],
+  }).items;
+});
 
 export const checkAuthoredAuthority = Effect.fnUntraced(function* (
   root: string,
@@ -88,7 +100,7 @@ export const checkAuthoredAuthority = Effect.fnUntraced(function* (
   )
     return yield* refuseAuthority("Shell variables in tooling defaults need an explicit non-host service.");
   const document = authoredDocumentFrom(value, { file, layer: "canonical", path: [] });
-  yield* refuseHostAccess(root, document, hostItems(document));
+  yield* refuseHostAccess(root, document, yield* hostItems(root, document));
   if (["includes", "include", "toolingIncludes"].some((key) => Object.hasOwn(value, key)))
     return yield* refuseAuthority(
       "An authored include in the Lando part requires inspection of the included files.",
@@ -138,7 +150,7 @@ export const validateFinalLandoOutputs = Effect.fn("Template.validateLandoOutput
     if (!document.provenance.localIncludePaths.includes(join(root, path)))
       return yield* invalidManifest("The candidate Landofile does not load the new fragment.");
 
-  yield* refuseHostAccess(root, document, hostItems(document));
+  yield* refuseHostAccess(root, document, yield* hostItems(root, document));
 });
 
 export interface PlannedFragmentInfo {
@@ -162,15 +174,19 @@ const introducedHostCode = (after: HostCodeGrant, before: readonly HostCodeGrant
 };
 
 /** Exposures and probes. The grants cover host code in tooling and events. */
-const exposureItems = (document: AuthoredDocument) =>
-  hostItems(document).filter(({ path }) => path[0] !== "tooling" && path[0] !== "events");
+const exposureItems = (root: string, document: AuthoredDocument) =>
+  Effect.map(hostItems(root, document), (items) =>
+    items.filter(({ path }) => path[0] !== "tooling" && path[0] !== "events"),
+  );
 
 /** An exposure is the same while both its authored location and what it exposes are. */
-const exposureKeys = (document: AuthoredDocument) =>
-  exposureItems(document).map((item) => ({
-    item,
-    key: canonicalJson([item.kind, item.status, item.source, exposedValues(document.value, item)]),
-  }));
+const exposureKeys = (root: string, document: AuthoredDocument) =>
+  Effect.map(exposureItems(root, document), (items) =>
+    items.map((item) => ({
+      item,
+      key: canonicalJson([item.kind, item.status, item.source, exposedValues(document.value, item)]),
+    })),
+  );
 
 /** Refuse host access the project gains or changes with the planned files. What it had is not the template's. */
 const refuseAddedHostAccess = Effect.fnUntraced(function* (
@@ -180,26 +196,30 @@ const refuseAddedHostAccess = Effect.fnUntraced(function* (
 ) {
   const scripts = yield* bunShellScriptPaths(root).pipe(Effect.orElseSucceed(() => []));
   const pluginCommands = yield* installedPluginCommands;
-  const grants = (document: AuthoredDocument) =>
-    projectHostCodeGrants({
+  const grants = Effect.fnUntraced(function* (document: AuthoredDocument) {
+    return projectHostCodeGrants({
       document,
       pluginCommands,
       file: join(root, ".lando.yml"),
       scripts: scripts.map(({ absolutePath }) => absolutePath),
+      outsideFiles: yield* outsideFilesOf(root, document),
     });
-  const had = before === undefined ? [] : grants(before);
+  });
+  const had = before === undefined ? [] : yield* grants(before);
   const known = new Set(had.map(hostCodeKey));
-  const added = grants(after).find((grant) => !known.has(hostCodeKey(grant)));
+  const added = (yield* grants(after)).find((grant) => !known.has(hostCodeKey(grant)));
   if (added !== undefined)
     return yield* refuseAuthority(
       introducedHostCode(added, had),
       "Use another task name or a step that runs in a service, or use a plugin for host work.",
     );
-  const exposed = new Set(before === undefined ? [] : exposureKeys(before).map(({ key }) => key));
+  const exposed = new Set(
+    before === undefined ? [] : (yield* exposureKeys(root, before)).map(({ key }) => key),
+  );
   yield* refuseHostAccess(
     root,
     after,
-    exposureKeys(after).flatMap(({ item, key }) => (exposed.has(key) ? [] : [item])),
+    (yield* exposureKeys(root, after)).flatMap(({ item, key }) => (exposed.has(key) ? [] : [item])),
   );
 });
 

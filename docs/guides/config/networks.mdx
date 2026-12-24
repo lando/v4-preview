@@ -120,9 +120,20 @@ A supported way to run `docker compose` projects on Lando's own engine is still 
 
 ## How the two spellings relate
 
-A service lists networks as a short list or as a mapping. The list form is the mapping form with no options, so `networks: [backend]` and `networks: { backend: {} }` mean the same thing. Use the mapping when you want `aliases`. `lando app:config --format=json` shows the resolved mapping either way.
+A service lists networks as a short list or as a mapping. The list form is the mapping form with no options, so these two mean the same thing:
 
-The key you list must exist under top-level `networks:`, with one exception: `default` always means the app network. `default: { aliases: [frontend] }` adds a DNS name on the app network without declaring anything at the top level. Declaring your own `networks.default` is a lint error, because Lando owns that network.
+```yaml
+services:
+  web:
+    networks: [backend]
+  worker:
+    networks:
+      backend: {}
+```
+
+Use the mapping when you want `aliases`. `lando app:config --format=json` shows the resolved mapping either way.
+
+The key you list must exist under top-level `networks:`, with one exception: `default` always means the app network. Setting `networks.default.aliases` to `[frontend]` on a service adds a DNS name on the app network without declaring anything at the top level. Declaring your own `networks.default` is a lint error, because Lando owns that network.
 
 Network keys start with a letter or digit and use only letters, digits, `_`, `.`, and `-`.
 

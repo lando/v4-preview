@@ -50,7 +50,7 @@ lando db:export copy.db.zst --service appserver
 lando db:export - --service appserver > backup.sql
 ```
 
-The app can keep running during export. Lando checks a database copy's integrity before publishing it. Exporting over an existing file asks first; `--yes` skips the prompt. Both formats publish atomically, so a failed export leaves an existing destination untouched. If SQLite cannot read the whole database, the export fails instead of writing an empty or partial dump. Lando refuses destinations that resolve to the database file or its `-wal`, `-shm`, or `-journal` sidecars, including through symlinks or hard links. JSON import and export results report `format: "sql"` or `format: "sqlite"`.
+The app can keep running during export. Lando checks a database copy's integrity before publishing it. Exporting over an existing file asks first; `--yes` skips the prompt. Both formats publish atomically, so a failed export leaves an existing destination untouched. If SQLite cannot read the whole database, the export fails instead of writing an empty or partial dump. Lando refuses destinations that resolve to the database file or its `-wal`, `-shm`, or `-journal` sidecars, including through a symlinked directory or hard links. The [rules for a destination that is a symlink](./db-import-export.mdx#export-or-import-a-dump) and for [who can read a new dump](./db-import-export.mdx#inspect-a-failed-database-command) are the same as for server databases. JSON import and export results report `format: "sql"` or `format: "sqlite"`.
 
 ## Snapshot and list snapshots
 

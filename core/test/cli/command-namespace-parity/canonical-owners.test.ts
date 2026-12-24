@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { readFreshAppCommandCacheForCwd } from "@lando/engine/cache/command-index-writer";
+import { eventCommandOwner } from "@lando/engine/commands/event-command-owner";
 import type { CommandOwnerSource } from "@lando/engine/commands/ownership";
 import type { GraphCommandCandidate } from "@lando/engine/plugins/contribution-graph";
 import { runDiscoveryOperation } from "@lando/landofile/operation-scope";
@@ -16,7 +17,7 @@ import {
   mcpRegistryFromBuiltIns,
   mcpRegistryWithToolingEntries,
 } from "../../../src/cli/commands/meta/mcp-registry.ts";
-import { eventCommandOwner } from "../../../src/cli/event-command-owner.ts";
+import { eventCommandClaims } from "../../../src/cli/event-command-target.ts";
 import { acquirePluginCommandMetadata } from "../../../src/cli/plugin-command-discovery.ts";
 import { serviceLayer } from "../../../src/mcp-command-executor.ts";
 import { CliInvocation } from "../../../src/runtime/invocation-context.ts";
@@ -172,12 +173,15 @@ const mcpHolder = (id: string): Holder => {
 };
 
 const eventHolder = (id: string): Holder =>
-  eventCommandOwner(id, {
-    builtIns: builtInCommandEntries,
-    // Event steps bind the Landofile's tasks, included ones too.
-    taskNames: ["deploy", "version", "off", "hidden"],
-    plugins: graph,
-  });
+  eventCommandOwner(
+    id,
+    eventCommandClaims({
+      builtIns: builtInCommandEntries,
+      // Event steps bind the Landofile's tasks, included ones too.
+      taskNames: ["deploy", "version", "off", "hidden"],
+      plugins: graph,
+    }),
+  );
 
 test("dispatch, MCP, and event steps give every canonical id the same holder", async () => {
   const observed: Record<string, Omit<CanonicalRow, "id">> = {};
