@@ -163,7 +163,8 @@ const DRUSH: Lost = {
     remediation: "No action is needed.",
   },
 };
-const DRUSH_8: ConfigKeys = { ...DRUPAL, drush: DRUSH };
+/** Drupal 8 converts only once the site is on 9.4 or later, where the version it named may not run. */
+const DRUPAL8_DRUSH = "lando composer require drush/drush.";
 const DRUPAL_CONSOLE: Lost = {
   message: "Lando 3 used this to install Drupal Console. Lando 4 has no setting for it.",
   remediation: "If the app still uses it, add drupal/console to the project with Composer.",
@@ -188,8 +189,12 @@ const CONFIG_KEYS: Readonly<Record<string, ConfigKeys>> = {
     drush: optional("Drush"),
     backdrush: optional("Backdrush"),
   },
-  drupal7: DRUSH_8,
-  drupal8: { ...DRUSH_8, drupal: DRUPAL_CONSOLE },
+  drupal7: { ...DRUPAL, drush: DRUSH },
+  drupal8: {
+    ...DRUPAL,
+    drush: { ...DRUSH, remediation: lando3Drush(DRUPAL8_DRUSH).remediation },
+    drupal: DRUPAL_CONSOLE,
+  },
   drupal9: DRUPAL,
   drupal10: DRUPAL,
   drupal: DRUPAL,
@@ -398,10 +403,7 @@ interface RecipeNote extends Note {
 const RECIPE_NOTES: Readonly<Record<string, readonly RecipeNote[]>> = {
   backdrop: [lando3Info("settings.php")],
   drupal7: [lando3Info("settings.php"), { ...lando3Drush(installDrush()), unlessSet: "drush" }],
-  drupal8: [
-    lando3Info("settings.php"),
-    { ...lando3Drush("lando composer require drush/drush."), unlessSet: "drush" },
-  ],
+  drupal8: [lando3Info("settings.php"), { ...lando3Drush(DRUPAL8_DRUSH), unlessSet: "drush" }],
   drupal9: [lando3Info("settings.php")],
   drupal10: [lando3Info("settings.php")],
   drupal: [lando3Info("settings.php")],
@@ -541,9 +543,16 @@ export const withLando3Versions = (
       config.php !== undefined ||
       mapping(services.appserver).type !== undefined ||
       hasOwnImage(mapping(services.appserver));
-    if (alone.refusal !== undefined)
+    if (alone.refusal !== undefined && below.recipe?.lando3Id !== UNKNOWN_LAMP)
       refusal = recipeSetting({ kind: "unsupported", ...alone.refusal, occurrence: namedAt });
-    else if (held !== undefined && held !== php && !isOwn)
+    else if (held !== undefined && !isOwn && alone.refusal !== undefined)
+      stays = [
+        {
+          message: `Drupal 8 doesn't run on PHP 8. An earlier file of this app has PHP ${held}, which stays.`,
+          remediation: "If the site is still on Drupal 8, upgrade it to 9.4 or later in Lando 3 first.",
+        },
+      ];
+    else if (held !== undefined && !isOwn && held !== php)
       stays = [
         {
           message: `A ${recipe.lando3Id} app that names no PHP version gets PHP ${php}. An earlier file of this one has PHP ${held}, which stays.`,

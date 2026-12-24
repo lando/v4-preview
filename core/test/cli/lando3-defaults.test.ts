@@ -730,6 +730,14 @@ test("only an app that had Lando 3's own Drush hears about it, once, with the ve
         remediation: expect.stringContaining(`lando composer require ${command}`),
       }),
     ]);
+  // A drupal8 app converts only after its upgrade, and Drush 8 doesn't run on Drupal 9.
+  for (const version of ["8", "8.4.12", "^10"])
+    expect(await about(`recipe: drupal8\nconfig: {php: "8.1", drush: ${version}}`)).toEqual([
+      expect.objectContaining({
+        kind: "dropped",
+        remediation: expect.stringContaining("lando composer require drush/drush."),
+      }),
+    ]);
   expect(await about("recipe: drupal7\nconfig: {drush: false}")).toEqual([
     expect.objectContaining({ kind: "dropped", message: expect.stringContaining("nothing is lost") }),
   ]);
@@ -821,6 +829,24 @@ test("a later file can name another recipe that Lando 4 runs as lamp", async () 
     const about = later.notes.filter((note) => note.includes("stays"));
     expect(about).toEqual(stays === undefined ? [] : [expect.stringContaining(stays)]);
     if (stays === undefined) expect(later.document).toEqual(together.document);
+  }
+});
+
+test("a later file that names a recipe hears which PHP stays when the app doesn't show what it was", async () => {
+  for (const drush of [OWN_DRUSH, "tooling: {drush: false}\n"]) {
+    const { outputs } = await convert({ ".lando.yml": `name: app\nrecipe: lamp\n${OWN_LOGIN}${drush}` });
+    const stays = async (recipe: string) =>
+      (await convert({ ".lando.local.yml": `recipe: ${recipe}\n` }, outputs)).diagnostics.filter(
+        ({ kind, message }) => kind === "unsupported" || message.includes("stays"),
+      );
+    for (const recipe of ["drupal7", "drupal8", "drupal10"])
+      expect(await stays(recipe)).toEqual([
+        expect.objectContaining({
+          kind: "needs-review",
+          message: expect.stringContaining("PHP 8.4, which stays"),
+        }),
+      ]);
+    expect(await stays("lamp")).toEqual([]);
   }
 });
 

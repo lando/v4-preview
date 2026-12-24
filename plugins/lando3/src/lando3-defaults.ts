@@ -385,11 +385,9 @@ export const establishedAppRecipe = (
   const spelled = recipeInLogin(id, mapping(mapping(services).database));
   if (spelled !== undefined && (LAMP_DRUPALS.has(spelled) || !runsDrush({ tooling })))
     return { recipeId: id, lando3Id: spelled };
-  const isLamp = named !== undefined && (named === id || LAMP_DRUPALS.has(named));
-  if (!isLamp) return { recipeId: id, lando3Id: UNKNOWN_LAMP };
-  // Conversion gives every Drupal a drush task, so an app without one hasn't been the Drupal a file names now.
-  if (named === id) return { recipeId: id, lando3Id: runsDrush({ tooling }) ? UNKNOWN_LAMP : id };
-  return { recipeId: id, lando3Id: drushOf({ tooling }) === undefined ? id : named };
+  // Every converted Drupal has a drush task, so only an app without one shows what it was.
+  const wasLamp = drushOf({ tooling }) === undefined && (named === id || LAMP_DRUPALS.has(named ?? ""));
+  return { recipeId: id, lando3Id: wasLamp ? id : UNKNOWN_LAMP };
 };
 
 /** The login conversion gave a recipe's database. */
