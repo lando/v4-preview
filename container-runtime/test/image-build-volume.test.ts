@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ContainerBuildHttpRequest, buildContainerArtifact } from "@lando/container-runtime/image-build";
@@ -14,30 +14,24 @@ import {
 } from "@lando/sdk/schema";
 import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
-import type { PreparedBuildStep } from "../src/image-build-ca.ts";
-import { derivedStepsTouchVolumes } from "../src/image-build-volume.ts";
 
 const providerId = ProviderId.make("docker");
 const appId = AppId.make("volume-build-app");
 const serviceName = ServiceName.make("minio");
-const tag = "lando-build-docker-minio-volume";
+const artifactName = "lando-build-docker-minio-volume";
+const baseName = "minio/minio:latest";
+const baseId = "sha256:base-image";
 
-const service = (
-  command: string | ReadonlyArray<string>,
-  artifact?: ServicePlan["artifact"],
-  user?: string,
-): ServicePlan =>
+const service = (overrides: Partial<ServicePlan> = {}, command = "mkdir -p /data/sub"): ServicePlan =>
   makeServicePlanFixture({
     name: serviceName,
     type: "minio",
     provider: providerId,
-    ...(user === undefined ? {} : { user }),
-    artifact: artifact ?? { kind: "ref", ref: "minio/minio:latest" },
+    artifact: { kind: "ref", ref: baseName },
     extensions: {
-      "@lando/core/service-features": {
-        buildSteps: [{ id: "prepare", phase: "build", command }],
-      },
+      "@lando/core/service-features": { buildSteps: [{ id: "prepare", phase: "build", command }] },
     },
+    ...overrides,
   });
 
 const plan = (servicePlan: ServicePlan): AppPlan =>
@@ -51,288 +45,263 @@ const plan = (servicePlan: ServicePlan): AppPlan =>
   });
 
 const collect = async (input: AsyncIterable<Uint8Array> | undefined): Promise<string> => {
-  if (input === undefined) return "";
   const chunks: Uint8Array[] = [];
-  for await (const chunk of input) chunks.push(chunk);
+  for await (const chunk of input ?? []) chunks.push(chunk);
   return new TextDecoder().decode(Buffer.concat(chunks));
 };
 
-// Minimal protobuf encoding for a BuildKit StatusResponse carrying one
-// VertexLog (logs = field 3; VertexLog.msg = field 4), plus a vertex entry
-// (field 1) that must not surface as output.
-const protoBytesField = (number: number, bytes: Uint8Array): Uint8Array =>
-  Uint8Array.from([(number << 3) | 2, bytes.length, ...bytes]);
-const protoTextField = (number: number, text: string): Uint8Array =>
-  protoBytesField(number, new TextEncoder().encode(text));
-const buildKitTraceFrame = (logText: string): string => {
-  const vertexLog = Uint8Array.from([
-    ...protoTextField(1, "sha256:vertex"),
-    ...protoBytesField(4, new TextEncoder().encode(logText)),
-  ]);
-  const status = Uint8Array.from([
-    ...protoBytesField(1, protoTextField(3, "[1/2] RUN mkdir -p /data/sub")),
-    ...protoBytesField(3, vertexLog),
-  ]);
-  return JSON.stringify({ id: "moby.buildkit.trace", aux: Buffer.from(status).toString("base64") });
+// BuildKit `StatusResponse` protobuf: vertexes = 1 (digest 1, name 3, started 5), logs = 3 (vertex 1,
+// stream 3, msg 4).
+const field = (number: number, value: string | Uint8Array): Uint8Array => {
+  const bytes = typeof value === "string" ? new TextEncoder().encode(value) : value;
+  const length = bytes.length < 128 ? [bytes.length] : [(bytes.length & 0x7f) | 0x80, bytes.length >> 7];
+  return Uint8Array.from([(number << 3) | 2, ...length, ...bytes]);
 };
+const trace = (...messages: ReadonlyArray<Uint8Array>): string =>
+  JSON.stringify({ id: "moby.buildkit.trace", aux: Buffer.concat(messages).toString("base64") });
+const vertex = (digest: string, name: string, started = true): Uint8Array =>
+  field(1, Buffer.concat([field(1, digest), field(3, name), ...(started ? [field(5, "\u0008\u0001")] : [])]));
+const log = (digest: string, stream: number, message: string | Uint8Array): Uint8Array =>
+  field(3, Buffer.concat([field(1, digest), Uint8Array.of(3 << 3, stream), field(4, message)]));
 
 type FakeOptions = {
-  readonly volumes?: ReadonlyArray<string>;
-  /** The referenced base is not pulled: its inspect 404s until a probe build. */
-  readonly baseMissing?: boolean;
-  readonly derivedError?: string;
+  readonly volumes?: Readonly<Record<string, unknown>> | null;
+  readonly architecture?: string;
+  /** The referenced base is not on the engine until a classic build pulls it. */
+  readonly pulled?: boolean;
+  /** NDJSON lines a BuildKit build answers with before its image ID. */
+  readonly progress?: ReadonlyArray<string>;
+  readonly buildKitError?: string;
 };
 
-const fakeApi = (fake: FakeOptions = {}) => {
-  const requests: ContainerBuildHttpRequest[] = [];
-  const bodies: string[] = [];
-  let probed = false;
-  const volumes = Object.fromEntries((fake.volumes ?? ["/data"]).map((path) => [path, {}]));
-  const api = {
-    request: (request: ContainerBuildHttpRequest) =>
-      Effect.promise(async () => {
-        requests.push(request);
-        if (request.method === "POST") bodies.push(await collect(request.stdin));
-        if (request.method === "GET") {
-          const isBase =
-            request.path.includes(encodeURIComponent("minio/minio:latest")) ||
-            request.path.includes("base-image");
-          if (isBase && fake.baseMissing === true && !probed) {
-            return { status: 404, body: JSON.stringify({ message: "No such image" }) };
-          }
-          return {
-            status: 200,
-            body: JSON.stringify(isBase ? { Config: { User: "minio", Volumes: volumes } } : {}),
-          };
-        }
-        if (request.path.includes("version=2")) {
-          return {
-            status: 200,
-            body:
-              fake.derivedError === undefined
-                ? `${buildKitTraceFrame("prepared /data/sub\n")}\n${JSON.stringify({
-                    id: "moby.image.id",
-                    aux: { ID: "sha256:derived-image" },
-                  })}\n`
-                : `${JSON.stringify({
-                    errorDetail: { message: fake.derivedError },
-                    error: fake.derivedError,
-                  })}\n`,
-          };
-        }
-        probed = true;
-        return { status: 200, body: '{"aux":{"ID":"sha256:base-image"}}' };
-      }),
+/**
+ * An amd64 Docker engine as far as this code can tell: names point at images, an image dies with its
+ * last name, and BuildKit resolves a base only by a local name of the requested platform.
+ */
+const fakeEngine = (fake: FakeOptions = {}) => {
+  const architecture = fake.architecture ?? "amd64";
+  const names = new Map<string, string>(fake.pulled === false ? [] : [[baseName, baseId]]);
+  const images = new Set<string>(names.values());
+  const builds: Array<{ readonly path: string; readonly query: URLSearchParams; readonly body: string }> = [];
+  const resolve = (reference: string) => {
+    const id = names.get(reference) ?? `sha256:${reference.replace(/^sha256:/u, "")}`;
+    return images.has(id) ? id : undefined;
   };
-  return { api, requests, bodies };
+  const json = (status: number, body: unknown) => ({ status, body: JSON.stringify(body) });
+  const answer = (request: ContainerBuildHttpRequest, body: string) => {
+    const url = new URL(request.path, "http://engine");
+    const image = /^\/images\/([^/]+)(\/json|\/tag)?$/u.exec(url.pathname);
+    const reference = decodeURIComponent(image?.[1] ?? "");
+    const target = `${url.searchParams.get("repo")}:${url.searchParams.get("tag")}`;
+    if (url.pathname === "/build") {
+      const from = /FROM (\S+)/u.exec(body)?.[1] ?? "";
+      const tag = url.searchParams.get("t");
+      builds.push({ path: request.path, query: url.searchParams, body });
+      if (url.searchParams.get("version") !== "2") {
+        // The classic builder pulls a missing base; a build without steps is the base itself.
+        images.add(baseId);
+        if (from === baseName) names.set(baseName, baseId);
+        const id = body.includes("RUN ") ? "sha256:derived-image" : baseId;
+        images.add(id);
+        if (tag !== null) names.set(tag, id);
+        return { status: 200, body: `${JSON.stringify({ aux: { ID: id } })}\n` };
+      }
+      const platform = url.searchParams.get("platform") ?? "linux/amd64";
+      const error =
+        names.has(from) && platform === `linux/${architecture}`
+          ? fake.buildKitError
+          : `${from}: pull access denied, repository does not exist`;
+      const progress = (fake.progress ?? []).map((line) => `${line}\n`).join("");
+      if (error !== undefined) return { status: 200, body: `${progress}${JSON.stringify({ error })}\n` };
+      images.add("sha256:derived-image");
+      if (tag !== null) names.set(tag, "sha256:derived-image");
+      const done = JSON.stringify({ id: "moby.image.id", aux: { ID: "sha256:derived-image" } });
+      return { status: 200, body: `${progress}${done}\n` };
+    }
+    if (url.pathname === "/images/create") {
+      images.add("sha256:empty-image");
+      names.set(target, "sha256:empty-image");
+      return json(200, { status: "sha256:empty-image" });
+    }
+    const id = resolve(reference);
+    if (id === undefined) return json(404, { message: `No such image: ${reference}` });
+    if (image?.[2] === "/tag") {
+      names.set(target, id);
+      return { status: 201, body: "" };
+    }
+    if (request.method === "DELETE") {
+      names.delete(reference);
+      if (![...names.values()].includes(id)) images.delete(id);
+      return json(200, []);
+    }
+    return json(200, {
+      Id: id,
+      Os: "linux",
+      Architecture: architecture,
+      Config: { User: "minio", Volumes: fake.volumes === undefined ? { "/data": {} } : fake.volumes },
+    });
+  };
+  return {
+    api: {
+      request: (request: ContainerBuildHttpRequest) =>
+        Effect.promise(async () => answer(request, await collect(request.stdin))),
+    },
+    names,
+    images,
+    builds,
+  };
 };
 
-const run = (engine: "docker" | "libpod" | undefined, servicePlan: ServicePlan, fake: FakeOptions = {}) => {
-  const { api, requests, bodies } = fakeApi(fake);
+const run = (engine: "docker" | "libpod", servicePlan: ServicePlan, fake: FakeOptions = {}) => {
+  const { api, ...state } = fakeEngine(fake);
   const outputs: string[] = [];
-  const result = buildContainerArtifact(
+  const build = buildContainerArtifact(
     {
       labels: { "dev.lando.test": "build" },
       app: appId,
       service: serviceName,
       plan: plan(servicePlan),
       buildKey: "volume",
-      ref: tag,
-      onOutput: (text) =>
-        Effect.sync(() => {
-          outputs.push(text);
-        }),
+      ref: artifactName,
+      onOutput: (text) => Effect.sync(() => void outputs.push(text)),
     },
-    { providerId, ...(engine === undefined ? {} : { engine }), api, sourceEnv: {} },
+    { providerId, engine, api, sourceEnv: {} },
   );
-  return { result, requests, bodies, outputs };
+  return { build, outputs, ...state };
 };
 
-const posts = (requests: ReadonlyArray<ContainerBuildHttpRequest>) =>
-  requests.filter((request) => request.method === "POST");
-const derivedPost = (requests: ReadonlyArray<ContainerBuildHttpRequest>) =>
-  posts(requests).find((request) => request.path.includes(`t=${tag}`));
+test.each([
+  ["an absolute path", "mkdir -p /data/sub"],
+  ["a path only the shell can resolve", 'cd "$MINIO_HOME" && mkdir -p sub'],
+])("a Docker derived build over a VOLUME base uses BuildKit when a step writes %s", async (_, command) => {
+  const { build, builds, names, images } = run("docker", service({}, command));
 
-test("Docker derived build touching an inherited VOLUME uses BuildKit and parses its framing", async () => {
-  // Given
-  const { result, requests, bodies, outputs } = run(
-    "docker",
-    service("mkdir -p /data/sub && chown -R 1000:1000 /data"),
-  );
+  expect(await Effect.runPromise(build)).toEqual({ providerId, ref: artifactName });
 
-  // When
-  const built = await Effect.runPromise(result);
-
-  // Then: one derived build, switched to BuildKit, Dockerfile unchanged.
-  expect(built).toEqual({ providerId, ref: tag });
-  expect(posts(requests)).toHaveLength(1);
-  expect(derivedPost(requests)?.path).toContain("version=2");
-  expect(bodies[0]).toContain("FROM minio/minio:latest\n");
-  expect(bodies[0]).toContain("RUN mkdir -p /data/sub && chown -R 1000:1000 /data\n");
-  // The base config was read to learn the VOLUME paths.
-  expect(
-    requests.some(
-      (request) =>
-        request.method === "GET" && request.path.includes(encodeURIComponent("minio/minio:latest")),
-    ),
-  ).toBe(true);
-  // Trace logs become output; the base64 framing and vertex names do not.
-  expect(outputs.join("")).toBe("prepared /data/sub\n");
+  expect(builds.map(({ query }) => query.get("version"))).toEqual(["2"]);
+  // BuildKit has no directory for a VOLUME path the image lacks, so the build creates it first.
+  expect(builds[0]?.body).toContain(`COPY [".lando-volume/","/data/"]\nRUN ${command}\n`);
+  // The base keeps its own name and nothing else is left behind.
+  expect([...names]).toEqual([
+    [baseName, baseId],
+    [artifactName, "sha256:derived-image"],
+  ]);
+  expect(images).toEqual(new Set([baseId, "sha256:derived-image"]));
 });
 
-test("Podman derived build touching an inherited VOLUME keeps the classic request untouched", async () => {
-  // Given
-  const { result, requests } = run("libpod", service("mkdir -p /data/sub && chown -R 1000:1000 /data"));
+test.each([null, {}])(
+  "a Docker derived build over a base with Volumes=%p matches libpod's",
+  async (volumes) => {
+    const docker = run("docker", service(), { volumes });
+    const libpod = run("libpod", service());
 
-  // When
-  await Effect.runPromise(result);
+    await Effect.runPromise(docker.build);
+    await Effect.runPromise(libpod.build);
 
-  // Then: no version switch and no base inspect; only the final tag verify.
-  expect(posts(requests)).toHaveLength(1);
-  expect(derivedPost(requests)?.path).not.toContain("version=");
-  expect(requests.filter((request) => request.method === "GET")).toHaveLength(1);
-  expect(requests.find((request) => request.method === "GET")?.path).toContain(tag);
+    expect(docker.builds.map(({ path }) => path)).toEqual(libpod.builds.map(({ path }) => path));
+    expect(docker.builds.map(({ body }) => body)).toEqual(libpod.builds.map(({ body }) => body));
+    expect(docker.builds[0]?.query.has("version")).toBe(false);
+  },
+);
+
+test("a base that is not pulled yet is acquired before its VOLUME is read", async () => {
+  const { build, builds } = run("docker", service(), { pulled: false });
+
+  await Effect.runPromise(build);
+
+  expect(builds.map(({ query }) => query.get("version"))).toEqual([null, "2"]);
 });
 
-test("Docker derived build that does not touch the inherited VOLUME keeps classic framing", async () => {
-  // Given
-  const { result, requests } = run("docker", service("mkdir -p /etc/minio && echo ok > /etc/minio/x"));
+test("a planned user keeps its USER instructions under BuildKit", async () => {
+  const { build, builds } = run("docker", service({ user: "1000:1000" }));
 
-  // When
-  await Effect.runPromise(result);
+  await Effect.runPromise(build);
 
-  // Then
-  expect(posts(requests)).toHaveLength(1);
-  expect(derivedPost(requests)?.path).not.toContain("version=");
+  expect(builds.map(({ query }) => query.get("version"))).toEqual([null, "2"]);
+  expect(builds[1]?.body).toContain("USER 1000:1000\nRUN mkdir -p /data/sub\n");
 });
 
-test("Docker derived build over a base without VOLUME keeps classic framing", async () => {
-  // Given
-  const { result, requests } = run("docker", service("mkdir -p /data/sub"), { volumes: [] });
-
-  // When
-  await Effect.runPromise(result);
-
-  // Then
-  expect(derivedPost(requests)?.path).not.toContain("version=");
-});
-
-test("Docker derived build naming no absolute path does not even inspect the base", async () => {
-  // Given
-  const { result, requests } = run("docker", service("echo hello"));
-
-  // When
-  await Effect.runPromise(result);
-
-  // Then
-  expect(derivedPost(requests)?.path).not.toContain("version=");
-  expect(requests.filter((request) => request.method === "GET")).toHaveLength(1);
-});
-
-test("Docker derived build over a built base switches only the derived build to BuildKit", async () => {
-  // Given
+test("an authored Dockerfile build stays classic and its unnamed image survives the derived build", async () => {
   const context = await mkdtemp(join(tmpdir(), "lando-volume-context-"));
-  await writeFile(join(context, "Dockerfile"), "FROM minio/minio:latest\nVOLUME /data\n");
-  const { result, requests } = run(
-    "docker",
-    service(["mkdir", "-p", "/data/sub"], {
-      kind: "build",
-      context: AbsolutePath.make(context),
-      spec: PortablePath.make("Dockerfile"),
-    }),
-  );
+  try {
+    await writeFile(join(context, "Dockerfile"), "FROM scratch\nVOLUME /data\n");
+    const { build, builds, names, images } = run(
+      "docker",
+      service({
+        artifact: {
+          kind: "build",
+          context: AbsolutePath.make(context),
+          spec: PortablePath.make("Dockerfile"),
+        },
+      }),
+      { pulled: false },
+    );
 
-  // When
-  await Effect.runPromise(result);
+    await Effect.runPromise(build);
 
-  // Then: the authored base build stays classic; the derived build switches.
-  expect(posts(requests)).toHaveLength(2);
-  expect(posts(requests)[0]?.path).not.toContain("version=");
-  expect(derivedPost(requests)?.path).toContain("version=2");
+    expect(builds.map(({ query }) => query.get("version"))).toEqual([null, "2"]);
+    expect([...names.keys()]).toEqual([artifactName]);
+    expect(images.has(baseId)).toBe(true);
+  } finally {
+    await rm(context, { recursive: true, force: true });
+  }
 });
 
-test("Docker derived build probes an unpulled base to learn its VOLUME paths", async () => {
-  // Given
-  const { result, requests, bodies } = run("docker", service("chown -R 1000:1000 /data"), {
-    baseMissing: true,
+test("a base of another platform builds from the local image", async () => {
+  const { build } = run("docker", service(), { architecture: "arm64" });
+
+  expect(await Effect.runPromise(build)).toEqual({ providerId, ref: artifactName });
+});
+
+test("a failing BuildKit step delivers its output, fails the build, and leaves only the base", async () => {
+  const { build, names, images, outputs } = run("docker", service(), {
+    progress: [trace(log("sha256:step", 2, "chown: unknown user\n"))],
+    buildKitError: 'process "/bin/sh -c false" did not complete successfully: exit code: 7',
   });
 
-  // When
-  await Effect.runPromise(result);
+  const failure = await Effect.runPromise(Effect.flip(build));
 
-  // Then: FROM-only probe stays classic, derived build switches and builds on the probed id.
-  expect(posts(requests)).toHaveLength(2);
-  expect(posts(requests)[0]?.path).not.toContain("version=");
-  expect(derivedPost(requests)?.path).toContain("version=2");
-  expect(bodies[1]).toContain("FROM sha256:base-image\n");
-});
-
-test("Docker derived build with a planned user probes, then switches the derived build", async () => {
-  // Given
-  const { result, requests, bodies } = run(
-    "docker",
-    service("chown -R 1000:1000 /data", undefined, "1000:1000"),
-  );
-
-  // When
-  await Effect.runPromise(result);
-
-  // Then: the FROM-only probe stays classic and the derived build keeps its USER lines.
-  expect(posts(requests)).toHaveLength(2);
-  expect(posts(requests)[0]?.path).not.toContain("version=");
-  expect(derivedPost(requests)?.path).toContain("version=2");
-  expect(bodies[1]).toContain("USER 1000:1000\n");
-});
-
-test("BuildKit error frames surface as the build failure", async () => {
-  // Given
-  const { result } = run("docker", service("chown -R 1000:1000 /data"), {
-    derivedError: "process did not complete successfully: exit code: 1",
-  });
-
-  // When
-  const failure = await Effect.runPromise(Effect.flip(result));
-
-  // Then
   expect(failure._tag).toBe("ArtifactBuildError");
-  expect(failure.message).toContain("exit code: 1");
+  expect(failure.message).toContain("exit code: 7");
+  expect(outputs).toEqual(["chown: unknown user\n"]);
+  expect([...names]).toEqual([[baseName, baseId]]);
+  expect(images).toEqual(new Set([baseId]));
 });
 
-test("touch detection covers ancestors, descendants, and COPY destinations, not siblings", () => {
-  const step = (partial: Partial<PreparedBuildStep>): PreparedBuildStep => ({
-    command: "true",
-    phase: "build",
-    caFiles: [],
-    acquisitions: [],
-    ...partial,
+test("BuildKit progress reports each instruction once, unexpanded, and passes its log through", async () => {
+  const [head, tail] = [Uint8Array.of(0x68, 0xc3), Uint8Array.of(0xa9, 0x0a)];
+  const { build, outputs } = run("docker", service({}, 'mkdir "$SECRET_DIR"'), {
+    progress: [
+      trace(vertex("sha256:context", "[internal] load remote build context")),
+      trace(vertex("sha256:base", "[1/3] FROM docker.io/library/temporary:base-1")),
+      trace(vertex("sha256:volume", "[2/3] COPY [.lando-volume/, /data/]")),
+      trace(vertex("sha256:step", '[3/3] RUN mkdir "/from-env"', false)),
+      trace(vertex("sha256:step", '[3/3] RUN mkdir "/from-env"')),
+      // "é" is cut in half, with the other stream's text in between.
+      trace(log("sha256:step", 1, head)),
+      trace(log("sha256:step", 2, "warn\n")),
+      trace(vertex("sha256:step", '[3/3] RUN mkdir "/from-env"'), log("sha256:step", 1, tail)),
+    ],
   });
-  const volumes = ["/var/lib/data"];
-  expect(derivedStepsTouchVolumes([step({ command: "chown -R app /var/lib/data" })], volumes)).toBe(true);
-  expect(derivedStepsTouchVolumes([step({ command: ["mkdir", "-p", "/var/lib/data/sub"] })], volumes)).toBe(
-    true,
-  );
-  expect(derivedStepsTouchVolumes([step({ command: "chown -R app /var" })], volumes)).toBe(true);
-  expect(derivedStepsTouchVolumes([step({ command: "cd /var/lib/data && mkdir sub" })], volumes)).toBe(true);
-  expect(derivedStepsTouchVolumes([step({ command: "mkdir -p /var/lib/database" })], volumes)).toBe(false);
-  expect(derivedStepsTouchVolumes([step({ command: "mkdir -p data/sub" })], volumes)).toBe(false);
-  expect(
-    derivedStepsTouchVolumes(
-      [
-        step({
-          acquisitions: [
-            {
-              kind: "file",
-              contextName: "seed",
-              path: "/var/lib/data/seed.json",
-              url: "https://example.invalid/seed.json",
-              sha256: "0".repeat(64),
-              executable: false,
-            },
-          ],
-        }),
-      ],
-      volumes,
-    ),
-  ).toBe(true);
-  expect(derivedStepsTouchVolumes([step({ command: "chown -R app /var/lib/data" })], [])).toBe(false);
+
+  await Effect.runPromise(build);
+
+  expect(outputs).toEqual(['Step 3/3 : RUN mkdir "$SECRET_DIR"\n', "h", "warn\n", "é\n"]);
+});
+
+test("a trace frame that does not decode is dropped without failing the build", async () => {
+  const valid = Buffer.from(JSON.parse(trace(log("sha256:step", 1, "lost\n"))).aux, "base64");
+  const frame = (bytes: Uint8Array) =>
+    JSON.stringify({ id: "moby.buildkit.trace", aux: Buffer.from(bytes).toString("base64") });
+  const { build, outputs } = run("docker", service(), {
+    progress: [
+      frame(valid.subarray(0, valid.length - 2)),
+      frame(new Uint8Array(12).fill(0xff)),
+      JSON.stringify({ id: "moby.buildkit.trace", aux: "not base64 !!" }),
+      trace(log("sha256:step", 1, "kept\n")),
+    ],
+  });
+
+  expect(await Effect.runPromise(build)).toEqual({ providerId, ref: artifactName });
+  expect(outputs).toEqual(["kept\n"]);
 });

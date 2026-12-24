@@ -1,3 +1,4 @@
+import { isBuildBaseRef } from "@lando/container-runtime/image-build";
 import { normalizeImageRef } from "@lando/container-runtime/image-list";
 import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
 import { failureOutcomeFromCause, normalizeDefect, taggedErrorJson } from "@lando/sdk/command-result";
@@ -69,7 +70,8 @@ export const sweepBuiltArtifacts = Effect.fn("BuiltArtifacts.sweep")(function* (
                   refs.some((ref) => named.has(ref) || !ref.startsWith(`lando-build-${storeKey}-`))
                 )
                   continue;
-                if (refs.length === 0 && claims.length > 0) continue;
+                // A build in flight may start from an untagged base or from the name it gave one.
+                if (claims.length > 0 && refs.every(isBuildBaseRef)) continue;
                 const attempted = attemptedRefs.get(key) ?? new Set<string>();
                 const targets = (refs.length === 0 ? [image.id] : refs).filter((ref) => !attempted.has(ref));
                 if (targets.length === 0) continue;

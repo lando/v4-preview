@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildContainerArtifact } from "@lando/container-runtime/image-build";
+import { type ContainerBuildHttpRequest, buildContainerArtifact } from "@lando/container-runtime/image-build";
 import { ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
@@ -49,7 +49,7 @@ type RunBuildInput = {
 };
 
 const runBuild = (input: RunBuildInput) => {
-  const request = (request: { readonly method: "GET" | "POST"; readonly path: `/${string}` }) =>
+  const request = (request: Pick<ContainerBuildHttpRequest, "method" | "path">) =>
     Effect.succeed({
       status: request.method === "POST" ? (input.requestStatus ?? 200) : 200,
       body: request.method === "POST" ? (input.requestBody ?? "") : "{}",
@@ -429,9 +429,9 @@ test("delivers output from every daemon build of an artifact in order", async ()
         },
       },
     });
-    const request = (request: { readonly method: "GET" | "POST"; readonly path: `/${string}` }) =>
+    const request = (request: Pick<ContainerBuildHttpRequest, "method" | "path">) =>
       Effect.succeed({ status: 200, body: request.method === "GET" ? "{}" : "" });
-    const stream = (request: { readonly method: "GET" | "POST"; readonly path: `/${string}` }) => {
+    const stream = (request: Pick<ContainerBuildHttpRequest, "method" | "path">) => {
       posted.push(request.path);
       return Stream.make(
         jsonFrame({
@@ -484,9 +484,9 @@ test("keeps the source-image naming build out of the forwarded output", async ()
       },
     },
   });
-  const request = (request: { readonly method: "GET" | "POST"; readonly path: `/${string}` }) =>
+  const request = (request: Pick<ContainerBuildHttpRequest, "method" | "path">) =>
     Effect.succeed({ status: 200, body: request.method === "GET" ? '{"Config":{"User":""}}' : "" });
-  const stream = (request: { readonly method: "GET" | "POST"; readonly path: `/${string}` }) => {
+  const stream = (request: Pick<ContainerBuildHttpRequest, "method" | "path">) => {
     posted.push(request.path);
     return Stream.make(
       jsonFrame({

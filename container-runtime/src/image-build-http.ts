@@ -5,10 +5,11 @@ import { ArtifactBuildError, ProviderInternalError, ProviderUnavailableError } f
 import type { Redactor } from "@lando/sdk/secrets";
 import { Effect, Option, Predicate, Ref, type Schema, Stream } from "effect";
 import type { EngineDialect } from "./dialect.ts";
+import { makeBuildKitTraceReader } from "./image-build-trace.ts";
 import { httpResponseDetails, redactDetails } from "./redact.ts";
 
 export interface ContainerBuildHttpRequest {
-  readonly method: "GET" | "POST";
+  readonly method: "GET" | "POST" | "DELETE";
   readonly path: `/${string}`;
   readonly headers?: Readonly<Record<string, string>>;
   readonly stdin?: AsyncIterable<Uint8Array>;
@@ -31,12 +32,7 @@ export interface ContainerBuildHttpApi {
 
 export interface ContainerBuildOptions {
   readonly providerId: string;
-  /**
-   * Engine dialect behind `api`. Only Docker's classic builder discards derived
-   * build writes under an inherited `VOLUME`, so only `docker` can switch a
-   * derived build to BuildKit (`version=2`); absent means the libpod framing
-   * every other build already uses.
-   */
+  /** Engine behind `api`; only `docker` has a classic builder that needs replacing. Absent means libpod. */
   readonly engine?: EngineDialect;
   readonly api: ContainerBuildHttpApi;
   /** Explicit host env snapshot for heuristic secret collection. Never process.env. */
@@ -54,6 +50,8 @@ type BuildRequestInput = {
   /** Proxy URLs whose own userinfo must be redacted alongside the host's proxy variables. */
   readonly proxyUrls?: ReadonlyArray<string>;
   readonly onOutput?: (text: string) => Effect.Effect<void, ProviderInternalError>;
+  /** The `COPY` and `RUN` instructions to report from a BuildKit build. */
+  readonly instructions?: ReadonlyArray<string>;
 };
 
 type BuildFrameState = {
@@ -61,6 +59,7 @@ type BuildFrameState = {
   id: string | undefined;
   digest: string | undefined;
   sinkFailed: boolean;
+  readonly readBuildKitTrace: (aux: string) => ReadonlyArray<string>;
 };
 
 const redactBuildQuery = (value: string): string =>
@@ -229,78 +228,6 @@ const emitBuildOutput = (
         ),
       );
 
-type ProtoField = {
-  readonly number: number;
-  readonly bytes: Uint8Array | undefined;
-};
-
-/**
- * Minimal protobuf wire walk: length-delimited fields keep their bytes, other
- * wire types are skipped. Malformed input yields no fields, never a throw, so a
- * trace frame this build does not understand degrades to no output.
- */
-const protoFields = (bytes: Uint8Array): ReadonlyArray<ProtoField> => {
-  const fields: ProtoField[] = [];
-  let offset = 0;
-  const varint = (): number | undefined => {
-    let value = 0;
-    let shift = 0;
-    while (offset < bytes.length && shift <= 28) {
-      const byte = bytes[offset];
-      if (byte === undefined) return undefined;
-      offset += 1;
-      value += (byte & 0x7f) * 2 ** shift;
-      if ((byte & 0x80) === 0) return value;
-      shift += 7;
-    }
-    return undefined;
-  };
-  while (offset < bytes.length) {
-    const tag = varint();
-    if (tag === undefined || tag === 0) return [];
-    const number = Math.floor(tag / 8);
-    const wire = tag % 8;
-    if (wire === 0) {
-      if (varint() === undefined) return [];
-      fields.push({ number, bytes: undefined });
-    } else if (wire === 2) {
-      const length = varint();
-      if (length === undefined || offset + length > bytes.length) return [];
-      fields.push({ number, bytes: bytes.subarray(offset, offset + length) });
-      offset += length;
-    } else if (wire === 1 || wire === 5) {
-      const width = wire === 1 ? 8 : 4;
-      if (offset + width > bytes.length) return [];
-      offset += width;
-      fields.push({ number, bytes: undefined });
-    } else {
-      return [];
-    }
-  }
-  return fields;
-};
-
-/**
- * BuildKit (`version=2`) framing: progress arrives as `moby.buildkit.trace`
- * frames whose `aux` is a base64 `StatusResponse` protobuf instead of classic
- * `stream` text. Only the vertex log messages (field 3, each `msg` field 4)
- * become build output; vertex/status bookkeeping and the base64 itself never
- * reach the sink. The final image id still arrives as an `aux.ID` object on a
- * `moby.image.id` frame, and failures as the usual error frames.
- */
-const buildKitTraceOutput = (aux: string): ReadonlyArray<string> => {
-  const decoder = new TextDecoder();
-  return protoFields(Buffer.from(aux, "base64")).flatMap((field) =>
-    field.number === 3 && field.bytes !== undefined
-      ? protoFields(field.bytes).flatMap((log) =>
-          log.number === 4 && log.bytes !== undefined && log.bytes.length > 0
-            ? [decoder.decode(log.bytes)]
-            : [],
-        )
-      : [],
-  );
-};
-
 /**
  * Handles one NDJSON frame. Its fields are independent: a frame may carry output, an error, and a digest.
  * Sink failures propagate so the caller can prefer them over later read failures.
@@ -339,7 +266,7 @@ const handleBuildLine = (
   const output: string[] = [];
   if (typeof parsed.stream === "string" && parsed.stream.length > 0) output.push(parsed.stream);
   if (parsed.id === "moby.buildkit.trace" && typeof parsed.aux === "string") {
-    output.push(...buildKitTraceOutput(parsed.aux));
+    output.push(...state.readBuildKitTrace(parsed.aux));
   }
   const progressDetail = "progressDetail" in parsed ? parsed.progressDetail : undefined;
   const downloadTick = Predicate.isObject(progressDetail) && typeof progressDetail.current === "number";
@@ -360,7 +287,13 @@ export const requestContainerBuild = (
       input.options.sourceEnv,
       input.proxyUrls ?? [],
     );
-    const state: BuildFrameState = { error: undefined, id: undefined, digest: undefined, sinkFailed: false };
+    const state: BuildFrameState = {
+      error: undefined,
+      id: undefined,
+      digest: undefined,
+      sinkFailed: false,
+      readBuildKitTrace: makeBuildKitTraceReader(input.instructions ?? []),
+    };
     const headers = { "Content-Type": "application/x-tar" };
 
     if (input.stream !== undefined) {

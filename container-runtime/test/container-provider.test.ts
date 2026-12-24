@@ -183,7 +183,7 @@ describe("assembleContainerRuntimeProvider", () => {
     expect(requests.some((req) => req.path.startsWith("/volumes"))).toBe(true);
   });
 
-  test("buildArtifact switches a VOLUME-touching derived build to BuildKit only on the Docker dialect", async () => {
+  test("buildArtifact switches a derived build over a VOLUME base to BuildKit only on the Docker dialect", async () => {
     const plan = makePlan();
     const serviceName = ServiceName.make("web");
     const baseService = plan.services[serviceName];
@@ -234,7 +234,7 @@ describe("assembleContainerRuntimeProvider", () => {
           labels: {},
         }),
       );
-      return requests.filter((req) => req.method === "POST").map((req) => req.path);
+      return requests.map((req) => req.path).filter((path) => path.startsWith("/build?"));
     };
 
     expect(await buildPaths(dockerLifecycleDialect)).toEqual([expect.stringContaining("version=2")]);
