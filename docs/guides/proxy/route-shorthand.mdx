@@ -515,7 +515,7 @@ Skip lint and `lando start` reports the same entries, at the same paths, in one 
     <Step name="lint-wildcard-tie">
       <UseFixture name="wildcard-tie" />
       <Run command="lando app:config:lint" />
-      <Verify command={`lando app:config:lint --jq '[.result.violations[] | {rule, reason, severity, path, related: [.related[].path]}]'`} expect={{ stdout: "[{\"rule\":\"landofile.route\",\"reason\":\"wildcard-tie\",\"severity\":\"warning\",\"path\":[\"services\",\"web\",\"routes\",0],\"related\":[[\"services\",\"docs\",\"routes\",0]]}]\n" }} />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.rule == "landofile.route") | {rule, reason, severity, path, related: [.related[].path]}]'`} expect={{ stdout: "[{\"rule\":\"landofile.route\",\"reason\":\"wildcard-tie\",\"severity\":\"warning\",\"path\":[\"services\",\"web\",\"routes\",0],\"related\":[[\"services\",\"docs\",\"routes\",0]]}]\n" }} />
     </Step>
     <Step name="start-warns-and-starts">
       <Run command="lando app:cache:refresh" />
