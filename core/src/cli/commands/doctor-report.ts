@@ -125,15 +125,15 @@ export const collectDoctorReport = Effect.fn("Doctor.collectReport")(
 
 const collectWithTree = Effect.fnUntraced(function* (input: CollectDoctorReportInput) {
   const options = input.options;
-  const sourceEnv = { ...(options.env ?? (yield* CliInvocation).env) };
-  const { redact } = yield* resolveSecretsRedactor({ sourceEnv }).pipe(
+  const hostEnv = { ...(options.env ?? (yield* CliInvocation).env) };
+  const { redact } = yield* resolveSecretsRedactor({ hostEnv }).pipe(
     Effect.provide(input.contexts.runtime ?? input.contexts.config ?? Context.empty()),
   );
-  const budgetMs = doctorSectionBudgetMs(sourceEnv);
+  const budgetMs = doctorSectionBudgetMs(hostEnv);
   const initial = input.initialChecks ?? [];
   const checks: DoctorSectionFinding[] = [...initial];
   const skipped: DoctorSkip[] = [];
-  const table = input.table ?? doctorSections({ options, sourceEnv, budgetMs, redact });
+  const table = input.table ?? doctorSections({ options, hostEnv, budgetMs, redact });
   const enabled = selectedDoctorSections(table, options);
   // Bootstrap's global-config finding gets the first row, so a config problem is visible live.
   const configChecks = initial.filter((check) => check.section === "global-config");

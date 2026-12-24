@@ -69,8 +69,8 @@ export const makeProviderFactory = (services: ProviderRuntimeContext) => {
         effectiveEnv === undefined || effectiveEnv === services.hostEnv
           ? errorRedactor
           : redaction._tag === "Some"
-            ? yield* redaction.value.forProfile("secrets", { sourceEnv: { ...effectiveEnv } })
-            : createStandaloneRedactor("secrets", { sourceEnv: { ...effectiveEnv } });
+            ? yield* redaction.value.forProfile("secrets", { hostEnv: { ...effectiveEnv } })
+            : createStandaloneRedactor("secrets", { hostEnv: { ...effectiveEnv } });
       const envContainerHelperAssets =
         effectiveEnv === undefined
           ? containerHelperAssets
@@ -133,7 +133,7 @@ export const makeProviderFactory = (services: ProviderRuntimeContext) => {
                 const applyEnv = (yield* resolveScopedHostEnv(effectiveEnv)) ?? process.env;
                 const values = planRedactionValues(plan);
                 const redactorOptions = {
-                  sourceEnv: { ...applyEnv },
+                  hostEnv: { ...applyEnv },
                   redactionTokens: values.substring,
                   wholeTokenValues: values.wholeToken,
                 };

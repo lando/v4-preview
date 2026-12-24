@@ -32,7 +32,7 @@ export interface ContainerBuildOptions {
   readonly providerId: string;
   readonly api: ContainerBuildHttpApi;
   /** Explicit host env snapshot for heuristic secret collection. Never process.env. */
-  readonly sourceEnv: Readonly<Record<string, string | undefined>>;
+  readonly hostEnv: Readonly<Record<string, string | undefined>>;
 }
 
 type BuildRequestInput = {
@@ -61,13 +61,13 @@ const redactBuildQuery = (value: string): string =>
 /** Build once per request; never construct a redactor per log/error line. */
 const buildSecretsRedactor = Effect.fnUntraced(function* (
   secretValues: ReadonlyArray<string>,
-  sourceEnv: Readonly<Record<string, string | undefined>>,
+  hostEnv: Readonly<Record<string, string | undefined>>,
   proxyUrls: ReadonlyArray<string> = [],
 ) {
   const redactionOptions = {
-    sourceEnv,
+    hostEnv,
     authoritativeTokens: secretValues.flatMap((secret) => [secret, encodeURIComponent(secret)]),
-    proxyUrls: [...collectProxyUrls(sourceEnv), ...proxyUrls],
+    proxyUrls: [...collectProxyUrls(hostEnv), ...proxyUrls],
   };
   const service = yield* Effect.serviceOption(RedactionService);
   return Option.isSome(service)
@@ -274,7 +274,7 @@ export const requestContainerBuild = (
   Effect.gen(function* () {
     const redactor = yield* buildSecretsRedactor(
       input.secretValues,
-      input.options.sourceEnv,
+      input.options.hostEnv,
       input.proxyUrls ?? [],
     );
     const state: BuildFrameState = { error: undefined, id: undefined, digest: undefined, sinkFailed: false };

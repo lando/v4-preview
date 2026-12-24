@@ -24,7 +24,7 @@ export const withCommandTracing = async (
   const execute = Effect.fnUntraced(function* (delegate?: Tracer.Tracer) {
     const redaction = yield* RedactionService;
     const redactor = yield* redaction.forProfile("secrets", {
-      sourceEnv: selection.env,
+      hostEnv: selection.env,
       redactionTokens: secrets,
     });
     const capture = makeCommandTracer({ redactor, ...(delegate === undefined ? {} : { delegate }) });

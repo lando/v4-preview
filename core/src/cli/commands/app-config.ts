@@ -6,9 +6,9 @@ import * as Writes from "@lando/engine/operations/app-config-write";
 import { collectAuthoredRedactionTokens } from "@lando/engine/services/app-plan-redaction";
 import { findAppRoot } from "@lando/landofile/discovery";
 import { discoveryCwd } from "@lando/landofile/operation-discovery";
-import { emitLandofileYaml, isPlainRecord } from "@lando/sdk/landofile";
+import { isPlainRecord } from "@lando/sdk/landofile";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
-import { LandofileShape } from "@lando/sdk/schema";
+import { LandofileShape, LandofileSourceValue } from "@lando/sdk/schema";
 import {
   type UiBlock,
   type UiKvItem,
@@ -22,9 +22,11 @@ import {
   uiSection,
   uiText,
 } from "@lando/sdk/ui";
+import { emitYamlDocument } from "@lando/sdk/yaml";
 import { Effect, Schema } from "effect";
 import { createDefaultEditorRunner } from "../../recipes/prompts/editor-command";
 import { CliInvocation } from "../../runtime/invocation-context";
+import type { ResultDocument } from "../diagnostic-report";
 import {
   type RenderContext,
   type UiDocumentResult,
@@ -34,7 +36,7 @@ import {
 import { presentConfigKeyDescription } from "./config-key-render";
 import { configRedactionTokens } from "./config-redaction";
 import { presentConfigWriteResult } from "./config-write-render";
-import { formatConfigValueYaml, formatResolvedLandofileYaml } from "./config-yaml";
+import { formatConfigValueYaml, formatResolvedLandofileYaml, panelRedactor } from "./config-yaml";
 import { hostEventStatusesForPlan, renderHostEventStatuses } from "./host-event-status";
 import { countLabel } from "./panel-counts";
 
@@ -144,10 +146,10 @@ const summaryResult = (items: UiKvItem[], subtitle: string, footer: string) =>
 const presentAppConfigView = (
   result: Extract<AppConfigResult, { readonly source: "resolved" | "merged" | "raw" }> & LayerMetadata,
   summary: boolean,
-  redact: RenderContext["redact"],
+  redact: NonNullable<RenderContext["redact"]>,
 ): UiDocumentResult => {
   // Both summary renderers use these fields. Match whole values before escaping or measuring them.
-  const field = (text: string) => (summary ? escapeDiagnosticText(redact?.(text) ?? text) : text);
+  const field = (text: string) => (summary ? escapeDiagnosticText(redact(text)) : text);
   const plain = () => tableRender(result);
   if ("layers" in result) {
     const path = "path" in result ? result.path : undefined;
@@ -163,7 +165,7 @@ const presentAppConfigView = (
       if (layer.document === undefined) {
         blocks.push(uiText("(not set in this layer)", { dim: true }));
       } else {
-        const yaml = formatConfigValueYaml(layer.document);
+        const yaml = formatConfigValueYaml(layer.document, LandofileSourceValue, redact);
         lines += yaml.split("\n", 24).length;
         blocks.push(uiCode(yaml, { language: "yaml" }));
       }
@@ -216,8 +218,8 @@ const presentAppConfigView = (
   if ("landofile" in result) {
     const yaml =
       result.source === "resolved"
-        ? formatResolvedLandofileYaml(result.landofile)
-        : formatConfigValueYaml(result.landofile);
+        ? formatResolvedLandofileYaml(result.landofile, redact)
+        : formatConfigValueYaml(result.landofile, LandofileSourceValue, redact);
     if (yaml.length > 0) {
       lines = yaml.split("\n", 24).length;
       sections.push(uiSection("Landofile", [uiCode(yaml, { language: "yaml" })]));
@@ -280,12 +282,21 @@ const tableRender = (result: AppConfigResult & LayerMetadata): string => {
   return lines.join("\n");
 };
 
+const resolvedLandofileDocument: ResultDocument = {
+  _tag: "ResultDocument",
+  serialize: (result) => {
+    if (!isPlainRecord(result) || !isPlainRecord(result.landofile))
+      throw new TypeError("Expected an encoded result with a resolved Landofile.");
+    return emitYamlDocument(result.landofile, { blockText: true });
+  },
+};
+
 export const presentAppConfigResult = (
   result: AppConfigResult & LayerMetadata,
-  format: "json" | "yaml" | "table" = "table",
-  summary = false,
-  redact?: RenderContext["redact"],
-): UiDocumentResult | string => {
+  format: "json" | "yaml" | "table",
+  summary: boolean,
+  redact: NonNullable<RenderContext["redact"]>,
+): UiDocumentResult | ResultDocument | string => {
   if ("subcommand" in result && result.subcommand !== undefined) {
     if (result.subcommand === "describe") return presentConfigKeyDescription(result, "Landofile");
     if (result.subcommand === "get")
@@ -309,7 +320,7 @@ export const presentAppConfigResult = (
     );
   }
   if (format === "yaml" && result.source === "resolved" && "landofile" in result)
-    return emitLandofileYaml({ ...Schema.encodeSync(LandofileShape)(result.landofile) });
+    return resolvedLandofileDocument;
   if (format !== "table") return tableRender(result);
   if ("path" in result && !("layers" in result)) return "value" in result ? tableRender(result) : "";
   return presentAppConfigView(result, summary && !("path" in result), redact);
@@ -319,7 +330,12 @@ export const renderAppConfigResult = (
   result: AppConfigResult,
   format: "json" | "yaml" | "table" = "table",
   ctx?: RenderContext,
-): string => renderDocumentOrText(presentAppConfigResult(result, format), ctx);
+): string => {
+  const presented = presentAppConfigResult(result, format, false, panelRedactor(ctx));
+  return typeof presented !== "string" && presented._tag === "ResultDocument"
+    ? presented.serialize(Schema.encodeSync(AppConfigResultSchema)(result))
+    : renderDocumentOrText(presented, ctx);
+};
 
 export const appConfig = Effect.fn("AppConfig.run")(function* (options: AppConfigOptions = {}) {
   const subcommand = options.subcommand ?? "view";

@@ -1,7 +1,9 @@
 import type { ConfigResult } from "@lando/engine/operations/config";
 import { isPlainRecord } from "@lando/sdk/landofile";
+import { GlobalConfigView } from "@lando/sdk/schema";
 import { type UiKvItem, uiCode, uiDocument, uiKv, uiText } from "@lando/sdk/ui";
 import { TELEMETRY_RETENTION_POLICY_DOC } from "@lando/telemetry/policy";
+import { Schema } from "effect";
 import {
   type RenderContext,
   type UiDocumentResult,
@@ -10,7 +12,7 @@ import {
 } from "../renderer-boundary";
 import { presentConfigKeyDescription } from "./config-key-render";
 import { presentConfigWriteResult } from "./config-write-render";
-import { formatConfigValueYaml, pruneConfigValue } from "./config-yaml";
+import { formatConfigValueYaml, panelRedactor, pruneConfigValue } from "./config-yaml";
 import { countLabel } from "./panel-counts";
 
 const flattenTableEntries = (value: Record<string, unknown>): ReadonlyArray<readonly [string, string]> => {
@@ -56,6 +58,8 @@ const presentConfigView = (
   title: string,
   value: unknown,
   sourceLabel: "raw" | "resolved",
+  schema: Schema.Top,
+  redact: NonNullable<RenderContext["redact"]>,
 ): UiDocumentResult | string => {
   if (value === null || value === undefined || typeof value !== "object" || Array.isArray(value)) {
     return value === undefined ? "" : String(value);
@@ -70,7 +74,7 @@ const presentConfigView = (
       blocks: [
         count === 0
           ? uiText("No config entries.", { dim: true })
-          : uiCode(formatConfigValueYaml(record), { language: "yaml" }),
+          : uiCode(formatConfigValueYaml(record, schema, redact), { language: "yaml" }),
       ],
       footer: count === 0 ? sourceLabel : `${countLabel(count, "setting")} · ${sourceLabel}`,
     }),
@@ -78,7 +82,10 @@ const presentConfigView = (
   );
 };
 
-export const presentConfigResult = (result: ConfigResult): UiDocumentResult | string => {
+export const presentConfigResult = (
+  result: ConfigResult,
+  redact: NonNullable<RenderContext["redact"]>,
+): UiDocumentResult | string => {
   if (result.subcommand === "describe") return presentConfigKeyDescription(result, "config.yml");
   if (result.subcommand === "get" || (result.subcommand === "view" && result.key !== undefined))
     return formatTable(result.value);
@@ -87,6 +94,8 @@ export const presentConfigResult = (result: ConfigResult): UiDocumentResult | st
       "Lando config",
       result.raw ?? result.config,
       result.raw !== undefined ? "raw" : "resolved",
+      result.raw !== undefined ? Schema.Unknown : GlobalConfigView,
+      redact,
     );
   }
   const writeResult = presentConfigWriteResult({
@@ -128,8 +137,8 @@ export const presentConfigResult = (result: ConfigResult): UiDocumentResult | st
     );
   }
   const target = result.value !== undefined ? result.value : (result.raw ?? result.config ?? {});
-  return presentConfigView("Lando config", target, "resolved");
+  return presentConfigView("Lando config", target, "resolved", Schema.Unknown, redact);
 };
 
 export const renderConfigResult = (result: ConfigResult, ctx?: RenderContext): string =>
-  renderDocumentOrText(presentConfigResult(result), ctx);
+  renderDocumentOrText(presentConfigResult(result, panelRedactor(ctx)), ctx);

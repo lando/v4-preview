@@ -3,7 +3,7 @@
  *
  * Every built-in or plugin human result goes through the same terminal planning:
  * schema type-side structural redaction first, then component-by-component
- * diagnostic report composition (never rescanned), decorated TTY rendering
+ * diagnostic report or result document composition (never rescanned), decorated TTY rendering
  * when ANSI escapes are present, or the bounded line-stream pass for plain text.
  */
 
@@ -16,7 +16,7 @@ import type { Redactor } from "@lando/sdk/secrets";
 import { Renderer } from "@lando/sdk/services";
 import { redactUiDocument } from "@lando/sdk/ui";
 import { Effect, Schema } from "effect";
-import type { DiagnosticReport, RenderedResult } from "./diagnostic-report";
+import type { DiagnosticReport, RenderedResult, ResultDocument } from "./diagnostic-report";
 import { type TerminalWrite, documentWrite, resultLine } from "./terminal-document";
 import { type RenderContext, type UiDocumentResult, isDecoratedContext } from "./ui-render";
 
@@ -24,10 +24,10 @@ const ESC = "\u001b";
 
 const resolveRedactionScope = Effect.fnUntraced(function* (input: {
   readonly redaction?: RedactionService["Service"] | undefined;
-  readonly sourceEnv: Readonly<Record<string, string | undefined>>;
+  readonly hostEnv: Readonly<Record<string, string | undefined>>;
   readonly redactionTokens: ReadonlyArray<string>;
 }) {
-  const scoped = { sourceEnv: input.sourceEnv, redactionTokens: input.redactionTokens };
+  const scoped = { hostEnv: input.hostEnv, redactionTokens: input.redactionTokens };
   const serviceOption = yield* Effect.serviceOption(RedactionService);
   const service = input.redaction ?? (serviceOption._tag === "Some" ? serviceOption.value : undefined);
   if (service !== undefined) {
@@ -52,14 +52,14 @@ export const renderBuiltInHumanResult = Effect.fnUntraced(function* <A>(input: {
   readonly resultSchema: Schema.Codec<unknown, unknown>;
   readonly render: ((value: A, ctx: RenderContext) => RenderedResult) | undefined;
   readonly renderContext: RenderContext;
-  readonly sourceEnv: Readonly<Record<string, string | undefined>>;
+  readonly hostEnv: Readonly<Record<string, string | undefined>>;
   readonly redactionTokens: ReadonlyArray<string>;
   readonly proxyDefaultDomain?: string | undefined;
   readonly onRedactor?: ((redactor: Redactor) => void) | undefined;
 }) {
   const scope = yield* resolveRedactionScope({
     redaction: input.redaction,
-    sourceEnv: input.sourceEnv,
+    hostEnv: input.hostEnv,
     redactionTokens: input.redactionTokens,
   });
   const { redactor } = scope;
@@ -81,10 +81,19 @@ export const renderBuiltInHumanResult = Effect.fnUntraced(function* <A>(input: {
     );
   // A diagnostic report masks each component as complete text and is not rescanned: the
   // line-stream would read `<path>: <message>` under a secret-named key as a secret.
-  const composeReport = (report: DiagnosticReport): TerminalWrite | undefined => {
-    const text = report.compose(redactor.redactString);
+  const compose = Effect.fnUntraced(function* (composed: DiagnosticReport | ResultDocument) {
+    const text =
+      composed._tag === "DiagnosticReport"
+        ? composed.compose(redactor.redactString)
+        : composed.serialize(
+            redactValueWithPolicy(
+              redactor,
+              structuralRedaction(input.resultSchema),
+              yield* Effect.orDie(Schema.encodeUnknownEffect(input.resultSchema)(input.value)),
+            ),
+          );
     return text.length === 0 ? undefined : resultLine(text);
-  };
+  });
   const resolveDocument = (result: UiDocumentResult): TerminalWrite => {
     const plainText =
       result.plain === undefined
@@ -104,7 +113,7 @@ export const renderBuiltInHumanResult = Effect.fnUntraced(function* <A>(input: {
       if (painted.length === 0) return undefined;
       if (painted.includes(ESC)) return resultLine(painted);
     } else if (painted._tag !== "UiDocument") {
-      return composeReport(painted);
+      return yield* compose(painted);
     }
     // A declarative UiDocument or plain string falls through to the prefix-preserving pass so
     // open multiline secret constructs stay intact for redactUiDocument / redactLineText.
@@ -112,7 +121,7 @@ export const renderBuiltInHumanResult = Effect.fnUntraced(function* <A>(input: {
   const rendered = renderWith({ redactString: redactor.redactPrefix });
   if (rendered === undefined) return undefined;
   if (typeof rendered !== "string") {
-    return rendered._tag === "UiDocument" ? resolveDocument(rendered) : composeReport(rendered);
+    return rendered._tag === "UiDocument" ? resolveDocument(rendered) : yield* compose(rendered);
   }
   if (rendered.length === 0) return undefined;
   // A rendered result can carry process output, so plain text gets the same value layer
@@ -131,13 +140,13 @@ export const renderPluginHumanResult = Effect.fnUntraced(function* <A, E, R>(inp
   readonly commandInput: ExecutableCommandInput;
   readonly value: A;
   readonly exitCode: number;
-  readonly sourceEnv: Readonly<Record<string, string | undefined>>;
+  readonly hostEnv: Readonly<Record<string, string | undefined>>;
   readonly redactionTokens: ReadonlyArray<string>;
 }) {
   if (input.spec.render === undefined) return;
   const renderer = yield* Renderer;
   const scope = yield* resolveRedactionScope({
-    sourceEnv: input.sourceEnv,
+    hostEnv: input.hostEnv,
     redactionTokens: input.redactionTokens,
   });
   const { redactor } = scope;

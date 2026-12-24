@@ -44,7 +44,7 @@ type RunBuildInput = {
   readonly stream?: () => Stream.Stream<Uint8Array, ProviderUnavailableError | ProviderInternalError>;
   readonly requestBody?: string;
   readonly requestStatus?: number;
-  readonly sourceEnv?: Readonly<Record<string, string | undefined>>;
+  readonly hostEnv?: Readonly<Record<string, string | undefined>>;
   readonly onOutput?: (text: string) => Effect.Effect<void, ProviderInternalError>;
 };
 
@@ -60,7 +60,7 @@ const runBuild = (input: RunBuildInput) => {
     options: {
       providerId: "podman",
       api: { request, ...(input.stream === undefined ? {} : { stream: input.stream }) },
-      sourceEnv: input.sourceEnv ?? {},
+      hostEnv: input.hostEnv ?? {},
     },
     path: "/build",
     tag: "lando-web",
@@ -95,7 +95,7 @@ test("returns the first digest when build output mixes malformed lines and JSON 
   const digest = Effect.runSync(
     requestContainerBuild({
       request,
-      options: { providerId: "docker", api: { request }, sourceEnv: {} },
+      options: { providerId: "docker", api: { request }, hostEnv: {} },
       path: "/build",
       tag: "test-image",
       stdin: (async function* () {})(),
@@ -117,7 +117,7 @@ test("returns the first build error when invalid lines precede multiple error fr
   const error = Effect.runSync(
     requestContainerBuild({
       request,
-      options: { providerId: "docker", api: { request }, sourceEnv: {} },
+      options: { providerId: "docker", api: { request }, hostEnv: {} },
       path: "/build",
       tag: "test-image",
       stdin: (async function* () {})(),
@@ -456,7 +456,7 @@ test("delivers output from every daemon build of an artifact in order", async ()
               outputs.push(text);
             }),
         },
-        { providerId, api: { request, stream }, sourceEnv: {} },
+        { providerId, api: { request, stream }, hostEnv: {} },
       ),
     );
 
@@ -511,7 +511,7 @@ test("keeps the source-image naming build out of the forwarded output", async ()
             outputs.push(text);
           }),
       },
-      { providerId, api: { request, stream }, sourceEnv: {} },
+      { providerId, api: { request, stream }, hostEnv: {} },
     ),
   );
 
@@ -539,7 +539,7 @@ test("redacts proxy credentials from the build source environment in an HTTP rea
       runBuild({
         requestStatus: 400,
         requestBody: JSON.stringify({ message: `proxy rejected ${password} for ${username}` }),
-        sourceEnv: { HTTPS_PROXY: `http://${username}:${password}@127.0.0.1:3128` },
+        hostEnv: { HTTPS_PROXY: `http://${username}:${password}@127.0.0.1:3128` },
       }),
     ),
   );
@@ -586,7 +586,7 @@ test("redacts proxy credentials carried in artifact build args", async () => {
             labels: { "dev.lando.test": "http" },
             ref: "lando-build-docker-web-proxy-args",
           },
-          { providerId, api: { request }, sourceEnv: {} },
+          { providerId, api: { request }, hostEnv: {} },
         ),
       ),
     );

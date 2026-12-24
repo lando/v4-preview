@@ -223,11 +223,11 @@ describe("runWithRendererHandling redaction", () => {
   test("redacts diagnostics when the runtime layer fails before the command runs", async () => {
     const io = createBufferedRendererIO();
     const previous = process.env.BUN_AUTH_TOKEN;
-    process.env.BUN_AUTH_TOKEN = "outersecret";
+    process.env.BUN_AUTH_TOKEN = "outersecret7";
     try {
       const failingRuntime = Layer.effect(
         RedactionService,
-        Effect.fail("boot failed with outersecret"),
+        Effect.fail("boot failed with outersecret7"),
       ) as unknown as Layer.Layer<never, string>;
 
       await runWithRendererHandling(Effect.succeed("unreached"), {

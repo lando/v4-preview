@@ -181,7 +181,7 @@ test("a sensitive answer is protected before binding can report on it", async ()
   // Then
   expect(refused).toMatchObject({ _tag: "Failure", failure: { _tag: "ToolingInputError", field: "target" } });
   expect(JSON.stringify(refused)).not.toContain("private-note");
-  const redactor = await Effect.runPromise(redaction.forProfile("secrets", { sourceEnv: {} }));
+  const redactor = await Effect.runPromise(redaction.forProfile("secrets", { hostEnv: {} }));
   expect(redactor.redactString("note=private-note")).toBe("note=[redacted]");
   expect(admitted).toMatchObject({ _tag: "Success", success: { redactionTokens: ["private-note"] } });
 });

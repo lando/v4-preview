@@ -197,3 +197,49 @@ test("emitYamlDocument round-trips generated finite JSON documents across YAML r
     }
   });
 });
+
+test("block text keeps generated strings unchanged below the root", () => {
+  const piece = Arbitrary.schema(
+    Schema.Literals([
+      "\n",
+      "\n\n",
+      " ",
+      "\t",
+      "echo",
+      "# x",
+      "- y",
+      "k: v",
+      "'",
+      '"',
+      "---",
+      "\r",
+      "\u2028",
+      "\ufeff",
+    ]),
+  );
+  return checkProperty(
+    Arbitrary.array(piece, { minLength: 2, maxLength: 9 }),
+    { seed: 2410, runs: 1500 },
+    (pieces) => {
+      const text = pieces.join("");
+      const value = { run: text, list: [text, [text], { "two words": text, after: 1 }] };
+      const document = emitYamlDocument(value, { blockText: true });
+      for (const version of ["1.2", "1.1"] as const)
+        expect(parse(document, { version })).toStrictEqual(value);
+      expect(Bun.YAML.parse(document)).toStrictEqual(value);
+      return undefined;
+    },
+  );
+});
+
+test("block text is opt-in, and a string a block cannot hold stays quoted", () => {
+  const script = "set -e\n\n  indented\n";
+  expect(emitYamlDocument({ list: [{ run: script }] }, { blockText: true })).toBe(
+    "list:\n  - run: |\n      set -e\n\n        indented\n",
+  );
+  expect(emitYamlDocument({ run: "a\nb" }, { blockText: true })).toBe("run: |-\n  a\n  b\n");
+  expect(emitYamlDocument({ run: "a\nb" })).toBe('run: "a\\nb"\n');
+  for (const text of ["\na", " a\nb", "a\n  \nb", "a\n\n", "a\r\nb"])
+    expect(emitYamlDocument({ run: text }, { blockText: true })).toStartWith('run: "');
+  expect(emitYamlDocument("a\nb", { blockText: true })).toBe('"a\\nb"\n');
+});

@@ -22,7 +22,7 @@ import {
 } from "../../renderer-boundary";
 import { presentConfigKeyDescription } from "../config-key-render";
 import { presentConfigWriteResult } from "../config-write-render";
-import { formatResolvedLandofileYaml } from "../config-yaml";
+import { formatResolvedLandofileYaml, panelRedactor } from "../config-yaml";
 import { countFooter } from "../panel-counts";
 import {
   compileGlobalConfigDocument,
@@ -194,7 +194,8 @@ export const globalConfigEdit = Effect.fn("GlobalConfig.edit")(function* (
 
 export const presentGlobalConfigResult = (
   result: GlobalConfigResult,
-  _format: "json" | "table" = "table",
+  _format: "json" | "table",
+  redact: NonNullable<RenderContext["redact"]>,
 ): UiDocumentResult | string => {
   void _format;
   if (result.subcommand === "describe") return presentConfigKeyDescription(result, "Global Landofile");
@@ -231,7 +232,7 @@ export const presentGlobalConfigResult = (
   ];
   const sections: UiSection[] = [];
   if (result.materialized) {
-    const yaml = formatResolvedLandofileYaml(result.landofile);
+    const yaml = formatResolvedLandofileYaml(result.landofile, redact);
     if (yaml.length > 0) sections.push(uiSection("Landofile", [uiCode(yaml, { language: "yaml" })]));
   }
   return uiDocumentResult(
@@ -257,7 +258,7 @@ export const renderGlobalConfigResult = (
   result: GlobalConfigResult,
   format: "json" | "table" = "table",
   ctx?: RenderContext,
-): string => renderDocumentOrText(presentGlobalConfigResult(result, format), ctx);
+): string => renderDocumentOrText(presentGlobalConfigResult(result, format, panelRedactor(ctx)), ctx);
 
 /** Describes a global Landofile key from the Landofile schema; reads no global app state. */
 export const describeGlobalConfig = (options: Pick<GlobalConfigOptions, "key" | "path">) =>

@@ -111,6 +111,12 @@ const ttyCtx = (columns = 80, colorMode: RenderContext["colorMode"] = "auto"): R
   colorMode,
 });
 
+const appConfigPanel = (...input: Parameters<typeof presentAppConfigResult>) => {
+  const presented = presentAppConfigResult(...input);
+  if (typeof presented === "string" || presented._tag !== "UiDocument") throw new Error("Expected a panel.");
+  return presented;
+};
+
 const plainNonTtyCtx: RenderContext = {
   mode: "plain",
   format: "text",
@@ -1495,7 +1501,7 @@ describe("custom Renderer plugin UiDocument delivery", () => {
           isTTY: false,
           colorMode: "auto",
         },
-        sourceEnv: {},
+        hostEnv: {},
         redactionTokens: [secret],
       }),
     );
@@ -1546,7 +1552,7 @@ describe("custom Renderer plugin UiDocument delivery", () => {
               lines.join("\n"),
             ),
           renderContext: ctx,
-          sourceEnv: {},
+          hostEnv: {},
           redactionTokens: [],
         }),
       );
@@ -1628,7 +1634,7 @@ describe("custom Renderer plugin UiDocument delivery", () => {
           resultSchema: entry.spec.resultSchema as Schema.Codec<unknown, unknown>,
           render: (v, ctx) => entry.spec.render?.(v as never, entry.input, ctx),
           renderContext: ttyCtx(80),
-          sourceEnv: {},
+          hostEnv: {},
           redactionTokens: [
             ...(entry.spec.redactionTokens?.(entry.value as never) ?? []),
             ...entry.extraTokens,
@@ -1717,7 +1723,12 @@ describe("app:config, global:config, and config edge cases and redaction", () =>
       },
     };
     const panel = (summary: boolean) =>
-      stripAnsi(renderDocumentOrText(presentAppConfigResult(result, "table", summary), ttyCtx()));
+      stripAnsi(
+        renderDocumentOrText(
+          appConfigPanel(result, "table", summary, (text) => text),
+          ttyCtx(),
+        ),
+      );
     const full = panel(false);
     expect(full).toContain(result.layerFiles.join(", "));
     expect(full).toContain("web99:");
@@ -1732,7 +1743,8 @@ describe("app:config, global:config, and config edge cases and redaction", () =>
   });
 
   test("escapes and redacts whole preview names and preserves summary counts", () => {
-    const preview = presentAppConfigResult(
+    const redact = (value: string) => value.replaceAll("private-service", "[redacted]");
+    const preview = appConfigPanel(
       {
         source: "merged",
         landofile: {
@@ -1744,13 +1756,9 @@ describe("app:config, global:config, and config edge cases and redaction", () =>
       },
       "table",
       true,
+      redact,
     );
-    const text = stripAnsi(
-      renderDocumentOrText(preview, {
-        ...ttyCtx(),
-        redact: (value) => value.replaceAll("private-service", "[redacted]"),
-      }),
-    );
+    const text = stripAnsi(renderDocumentOrText(preview, { ...ttyCtx(), redact }));
     expect(text).toContain("two\\u000alines, [redacted] (+1 more)");
     expect(text).not.toContain("private-service");
     expect(text).toMatch(/Includes\s*:\s*1/u);
@@ -1841,9 +1849,9 @@ describe("app:config, global:config, and config edge cases and redaction", () =>
 
     const cyclic: Record<string, unknown> = { name: "demo" };
     cyclic.self = cyclic;
-    expect(() => formatConfigValueYaml(cyclic)).not.toThrow();
-    expect(formatConfigValueYaml(cyclic)).toContain("[Circular]");
-    expect(() => formatConfigValueYaml({ count: 123n })).not.toThrow();
+    expect(() => formatConfigValueYaml(cyclic, Schema.Unknown, (text) => text)).not.toThrow();
+    expect(formatConfigValueYaml(cyclic, Schema.Unknown, (text) => text)).toContain("[Circular]");
+    expect(formatConfigValueYaml({ count: 123n }, Schema.Unknown, (text) => text)).toContain("123");
   });
 
   test("redacts secret values inside app:config TTY YAML panels before paint", () => {
@@ -1869,7 +1877,7 @@ describe("app:config, global:config, and config edge cases and redaction", () =>
       },
     );
     expect(rendered).not.toContain(secret);
-    expect(stripAnsi(rendered)).toContain("API_TOKEN: [redacted]");
+    expect(stripAnsi(rendered)).toContain('API_TOKEN: "[redacted]"');
     assertUnifiedRail(rendered, 80);
   });
 });

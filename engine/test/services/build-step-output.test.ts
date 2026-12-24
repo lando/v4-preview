@@ -25,7 +25,7 @@ const makeRedaction = (values: ReadonlyArray<string> = []) =>
   Effect.gen(function* () {
     const service = makeRedactionService();
     yield* service.registerValues(values);
-    const options = { sourceEnv: {} };
+    const options = { hostEnv: {} };
     return {
       redactor: yield* service.forProfile("secrets", options),
       payloadValues: yield* service.payloadValues(options),
@@ -211,7 +211,7 @@ describe("openBuildStepOutput", () => {
     await withTempRoots(async (root) => {
       // Given a live redaction scope.
       const service = makeRedactionService();
-      const options = { sourceEnv: {} };
+      const options = { hostEnv: {} };
       const redaction: BuildRedaction = {
         redactor: await Effect.runPromise(service.forProfile("secrets", options)),
         payloadValues: await Effect.runPromise(service.payloadValues(options)),

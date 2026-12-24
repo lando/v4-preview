@@ -80,9 +80,9 @@ export const doctor = Effect.fn("Doctor.collect")(
     const configService = yield* ConfigService;
     const paths = yield* PathsService;
     const registry = yield* RuntimeProviderRegistry;
-    const sourceEnv = { ...(options.env ?? (yield* CliInvocation).env) };
-    const { redactor, redact } = yield* resolveSecretsRedactor({ sourceEnv });
-    const sectionBudget = doctorSectionBudgetMs(sourceEnv);
+    const hostEnv = { ...(options.env ?? (yield* CliInvocation).env) };
+    const { redactor, redact } = yield* resolveSecretsRedactor({ hostEnv });
+    const sectionBudget = doctorSectionBudgetMs(hostEnv);
     const probeBudget = probeBudgetMs(sectionBudget);
     const selfFindings: DoctorSelfFinding[] = [];
     const catalogFindings: DoctorFinding[] = [];
@@ -141,7 +141,7 @@ export const doctor = Effect.fn("Doctor.collect")(
       redact,
     });
     const executables = makeDoctorExecutableLocator({
-      env: sourceEnv,
+      env: hostEnv,
       platform,
       execPath: options.execPath ?? process.execPath,
     });
@@ -177,7 +177,7 @@ export const doctor = Effect.fn("Doctor.collect")(
         executables,
         platform,
         stateDir,
-        env: sourceEnv,
+        env: hostEnv,
         userDataRoot,
         ...(routerPortHelper === undefined ? {} : { routerPortHelper }),
         binDir: userDataRoot === undefined ? undefined : paths.binDir,
@@ -336,7 +336,7 @@ export const doctor = Effect.fn("Doctor.collect")(
             : { tcpHostGateway: provider.capabilities.hostProxy.tcpHostGateway }),
           exec: provider.exec,
         },
-        sourceEnv,
+        hostEnv,
       }).pipe(
         Effect.provide(
           Option.isSome(hostProxyFileSystem)
