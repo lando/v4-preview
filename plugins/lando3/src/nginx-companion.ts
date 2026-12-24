@@ -6,6 +6,7 @@
  * ordinary services, so every converted use of the legacy name has to follow the service that now
  * fronts that PHP service. Claims, lookups, and diagnostics keep the legacy name the author wrote.
  */
+import { typeId } from "./catalog.ts";
 import type { Lando3Path } from "./contract.ts";
 import { type V4Wire, hasPlainObjectPrototype, mapping } from "./lowering-contract.ts";
 import type { Report } from "./lowering-report.ts";
@@ -126,12 +127,15 @@ export const nginxCompanions = (
     const base = COMPANION.exec(legacy)?.[1];
     if (base === undefined) continue;
     const own = mapping(services[legacy]);
-    if (definesItself(own)) continue;
+    if (definesItself(own) || definesItself(mapping(facts?.services.get(legacy)))) continue;
     const { via, type } = mapping(services[base]);
     // `via: nginx` on a service that already has a frontend asks for the one it has.
     const inherits =
       via === undefined ||
-      (isNginxVia(via) && (type === undefined || facts?.establishedServices.has(base) === true));
+      (isNginxVia(via) &&
+        (type === undefined ||
+          facts?.establishedServices.has(base) === true ||
+          (typeId(type) === "php" && facts?.recipeServices.has(base) === true)));
     const [frontend, ...others] = inherits ? (facts?.nginxFrontends.get(base) ?? []) : [];
     if (frontend === undefined && isNginxVia(via)) {
       companions.set(legacy, `${base}-nginx`);
@@ -217,7 +221,7 @@ export const withoutFrontendVia = (
   report(
     "dropped",
     [...path, "via"],
-    `The converted app still serves PHP with nginx, through ${names}, not with Apache. nginx ignores .htaccess files.`,
+    `The converted app still serves PHP with nginx, through ${names}, not with Apache, so services.${path.at(-1)} and services.${names} stay as they are, and addresses are under proxy.${names}, not proxy.${path.at(-1)}. nginx ignores .htaccess files.`,
     "Move the rewrite and access rules in .htaccess to an nginx config file, or start from a recipe that uses Apache, such as lamp.",
   );
   return rest;

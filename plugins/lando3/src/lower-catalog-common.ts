@@ -2,7 +2,9 @@ import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
 import {
   CATALOG,
   type CatalogResolution,
+  FIXED_PORT,
   LANDO3_CREDS_MEMBERS,
+  SERVES_FILES,
   isServer,
   leavesPort,
   resolveCatalogType,
@@ -136,13 +138,13 @@ export const lowerCatalogCommon = (
         })
       : undefined;
   const listenPort = resolveListenPort(service, facts, { ctx, reached });
-  // An established file already holds the port, or leaves it to the service type.
+  // A file already converted holds the port, or leaves it to the service type.
   const defaultPort =
     reached?.isUsed === true &&
     listenPort === undefined &&
     !Object.hasOwn(service, "port") &&
-    !isServer(ctx.inherited?.type) &&
     ctx.inherited?.port === undefined &&
+    !(ctx.isReachedBelow === true && isServer(ctx.inherited?.type)) &&
     reached.port !== facts?.listener?.port
       ? reached.port
       : undefined;
@@ -238,9 +240,22 @@ export const lowerCatalogCommon = (
     const webroot = lowerTomcatWebroot(service, claimedContext);
     Object.assign(patch, webroot.patch);
     diagnostics.push(...webroot.diagnostics);
-  } else if (service.webroot !== undefined) patch.webroot = lando3Webroot(cursor.mapTo(["webroot"]));
+  } else if (service.webroot !== undefined && !SERVES_FILES.has(resolution.id))
+    drop(
+      ["webroot"],
+      `Lando 3 only told ${ctx.serviceName} this folder as LANDO_WEBROOT. Lando 4 takes webroot on services that serve files.`,
+      `If something in ${ctx.serviceName} reads LANDO_WEBROOT, set it under services.${ctx.serviceName}.environment.`,
+    );
+  else if (service.webroot !== undefined) patch.webroot = lando3Webroot(cursor.mapTo(["webroot"]));
   const port = numericPort(service.port);
-  if (port !== undefined) patch.port = port;
+  if (port !== undefined && FIXED_PORT.has(resolution.id)) {
+    if (port !== facts?.listener?.port)
+      drop(
+        ["port"],
+        `Lando 3 left ${resolution.id} on port ${facts?.listener?.port} whatever this said. Lando 4 would move it.`,
+        `To move the server on purpose, set services.${ctx.serviceName}.port, and the port in the app's connection settings.`,
+      );
+  } else if (port !== undefined) patch.port = port;
   else if (defaultPort !== undefined) {
     patch.port = defaultPort;
     diagnostics.push(

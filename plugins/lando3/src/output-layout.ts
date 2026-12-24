@@ -312,14 +312,15 @@ export const withSourceLayouts = (
         // Recipe options go under `recipe`, which takes the place `config` had.
         if (path[0] === "config" && path.length === 1 && resolve(["recipe"])) add({ path: ["recipe"] }, true);
         if (droppedPath?.every((key, index) => key === path[index])) continue;
-        if (dropped.has(idOf(path))) {
+        const { target: moved, depth } = movedPath(path, moves);
+        const item = path.findIndex((key) => typeof key === "number");
+        const settled = resolve(moved);
+        // What a later file made of the app can drop a setting that this one still has.
+        if (dropped.has(idOf(path)) && (item >= 0 || settled === undefined)) {
           droppedPath = path;
           continue;
         }
-        const { target: moved, depth } = movedPath(path, moves);
-        const item = path.findIndex((key) => typeof key === "number");
         const value = valueAt(source.value, path);
-        const settled = resolve(moved);
         if (item >= 0 && item === path.length - 1) {
           // An index only means the same item when the item is unchanged: conversion can merge lists.
           const same =

@@ -247,7 +247,8 @@ export const makeLando3ConfigTranslator = (host: Lando3TranslatorPorts): ConfigT
         outputs: withSourceLayouts(
           result.outputs,
           convert.map(({ document }) => document),
-          result.diagnostics,
+          // Another file's settings can make a setting mean nothing that this one uses.
+          dedupeDiagnostics(result.diagnostics),
           moves,
         ),
         diagnostics: orderDiagnostics(

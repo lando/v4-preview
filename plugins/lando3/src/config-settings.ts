@@ -345,6 +345,7 @@ export const withLando3Versions = (
   const shared = folded.findLast(
     ({ targetLayer }) => landofileLayerRank(targetLayer) <= landofileLayerRank("canonical"),
   );
+  let optionBelow: string | undefined;
   const views = folded.map((view) => {
     const isEffective = view === shared || view === folded.at(-1);
     const note = (change: VersionChange, at: LegacyOccurrence | undefined) => {
@@ -370,18 +371,27 @@ export const withLando3Versions = (
       return view;
     }
     const authored = view.config?.kind === "mapping" ? view.config : undefined;
+    const services = mapping(mapping(mergedToPlain(view.merged)).services);
     const settled = settleVersions(
       recipeId,
       {
         config: mapping(mergedToPlain(authored)),
-        services: mapping(mapping(mergedToPlain(view.merged)).services),
+        services:
+          below.recipeId === undefined && typeof databaseType === "string"
+            ? { ...services, database: { type: databaseType, ...mapping(services.database) } }
+            : services,
         // Over an app already on this recipe, its files hold the versions.
         isNamed: view.recipe !== undefined && recipeId !== below.recipeId,
+        // Without a recipe, an earlier file set its database's type itself, which wins as in Lando 3.
         databaseBelow:
-          typeof databaseType === "string" && !databaseType.includes("{{") ? databaseType : undefined,
+          below.recipeId !== undefined && typeof databaseType === "string" && !databaseType.includes("{{")
+            ? databaseType
+            : undefined,
+        optionBelow,
       },
       { snapshot, serviceFacts: ports.serviceFacts },
     );
+    optionBelow = settled.config.database;
     for (const change of settled.changes) note(change, fallback);
     noteServices();
     const entries = new Map(authored?.entries);
@@ -405,7 +415,8 @@ export const withLando3Versions = (
             } as const,
           }),
       merged:
-        settled.databaseType === undefined
+        settled.databaseType === undefined ||
+        (below.recipeId === undefined && typeof databaseType === "string")
           ? view.merged
           : withSettings(
               view.merged,

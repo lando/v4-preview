@@ -1908,7 +1908,8 @@ const convertSelected = async (
 };
 
 const NAMED = "recipe: drupal11\n";
-const TASK = { tooling: { hi: { service: "appserver", cmd: "echo hi" } } };
+// In appserver, it would need the PATH Lando 3 ran commands with.
+const TASK = { tooling: { hi: { service: "database", cmd: "echo hi" } } };
 const EXTRA = { services: { extra: { type: "node:24" } } };
 // The recipe's composer task sets cmds, which has to go for this cmd to run.
 const REPLACES_TASK = `${NAMED}services: {appserver: {overrides: {environment: {A: b}}}}

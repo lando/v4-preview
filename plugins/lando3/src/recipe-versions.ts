@@ -82,6 +82,8 @@ export const settleVersions = (
     readonly isNamed: boolean;
     /** The database an earlier Lando 4 file sets on the service itself, over the recipe's option. */
     readonly databaseBelow: string | undefined;
+    /** The recipe's database option in the file before this one. */
+    readonly optionBelow?: string | undefined;
   },
   ports: {
     readonly snapshot: Pick<RecipeSnapshot, "optionTypes" | "defaults">;
@@ -146,8 +148,25 @@ export const settleVersions = (
     typeof requested === "string" ? resolveCatalogType(requested, ports.serviceFacts) : undefined;
   const id = resolved?._tag === "unknown-type" ? undefined : resolved?.id;
   const label = id !== undefined && Object.hasOwn(DATABASES, id) ? DATABASES[id] : undefined;
-  if (typeof requested !== "string" || id === undefined || label === undefined)
-    return { config, databaseType: undefined, changes };
+  /** For a database the recipe doesn't offer: the one Lando 3's recipe had. */
+  const offered = (): string | undefined => {
+    if (app.optionBelow !== undefined) return app.optionBelow;
+    const { database: _database, ...unset } = app.config;
+    return settleVersions(
+      recipeId,
+      { ...app, config: unset, services: { ...app.services, database: undefined } },
+      ports,
+    ).config.database;
+  };
+  const unsettled = (): SettledVersions => {
+    const database = own === undefined ? undefined : (optionFor(id ?? "") ?? offered());
+    return {
+      config: database === undefined ? config : { ...config, database },
+      databaseType: undefined,
+      changes,
+    };
+  };
+  if (typeof requested !== "string" || id === undefined || label === undefined) return unsettled();
   const named = requested.split(":")[1];
   const from = named ?? (own === undefined ? lando3.bare?.[id] : undefined) ?? CATALOG[id]?.lando3Default;
   const isExact = requested !== lando3.database && named !== undefined;
@@ -166,12 +185,12 @@ export const settleVersions = (
           : (shipped.find((line) => from.startsWith(`${line}.`)) ??
             (recipeDefault[0] === id ? recipeDefault[1] : ports.serviceFacts[id]?.defaultVersion));
   // Lando 4 has no such version, so the value the app wrote is refused where it is read.
-  if (from === undefined || to === undefined) return { config, databaseType: undefined, changes };
+  if (from === undefined || to === undefined) return unsettled();
   const type = `${id}:${to}`;
   const isOffered = accepts("database", type);
   if (!hasOption("database") || isOffered) config.database = type;
   // The option still picks the connection settings, so it names the same software.
-  else config.database = optionFor(id);
+  else config.database = optionFor(id) ?? offered();
   if (to !== from && !from.startsWith(`${to}.`) && !decides("database"))
     changes.push({
       setting: isOffered ? "recipe.options.database" : "services.database.type",

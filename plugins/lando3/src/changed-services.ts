@@ -1,0 +1,473 @@
+/**
+ * What still refers to a service that one of the app's files changed.
+ *
+ * Lando 3 built an app from what its files said and nothing more. A Lando 4 recipe also brings tasks,
+ * variables, routes, and a web server that expect the services it made, and a file already converted can
+ * hold more of them. When a Lando 3 file gives such a service another type, or takes it away, they have to
+ * change with it, or Lando 4 refuses the whole app.
+ */
+import { DATABASE_FAMILY_ENV_KEYS } from "@lando/sdk/database-creds";
+import { isMergeDirective, isPlainRecord, override, reset } from "@lando/sdk/landofile";
+import { isServer, typeId } from "./catalog.ts";
+import { isAppserverComposerTask } from "./composer-version.ts";
+import type { Lando3TranslatorPorts } from "./contract.ts";
+import { DEFAULT_HOSTNAME, followUrl } from "./frontend-move.ts";
+import { equal } from "./layer-delta-values.ts";
+import { LANDO3_DEFAULT_PORT, keptPort, lando3ReachedPort, numericPort } from "./lower-listen-port.ts";
+import { routedPorts, servedHttpPorts, tcpListener } from "./lower-proxy.ts";
+import { type V4Wire, asList, mapping } from "./lowering-contract.ts";
+import type { Report } from "./lowering-report.ts";
+import { withStartedBackend } from "./recipe-conflicts.ts";
+
+type Tasks = Record<string, V4Wire | false>;
+
+export interface ChangedApp {
+  /** What this file writes about each service. Changed in place, like `tasks`. */
+  readonly services: Map<string, V4Wire>;
+  readonly tasks: Tasks;
+  readonly proxy: V4Wire;
+  /** The services of the recipe and of the files below, by name. */
+  readonly names: readonly string[];
+  /** A service with this file's settings on top, or `undefined` when the app has none by that name. */
+  readonly effective: (name: string) => V4Wire | undefined;
+  /** Whether this file takes the service away. */
+  readonly isRemoved: (name: string) => boolean;
+  /** Whether a file already converted took the service away. */
+  readonly isRemovedBelow: (name: string) => boolean;
+  readonly tasksBelow: ReadonlyMap<string, V4Wire>;
+  /** Whether the files already converted reach the service, so they decided its port. */
+  readonly isReachedBelow: (name: string) => boolean;
+  /** Routes the files already converted hold. */
+  readonly routesBelow: V4Wire;
+  readonly slug: string;
+  readonly serviceFacts: Lando3TranslatorPorts["serviceFacts"];
+  readonly report: Report;
+  /** For what a later file can still settle. */
+  readonly reportUnsettled: Report;
+  /** The setting of a service that the app's author wrote, by its Lando 4 name. */
+  readonly settingOf: (name: string, ...keys: readonly string[]) => readonly (string | number)[];
+}
+
+/** The type each launcher belongs to. */
+const LAUNCHERS: Readonly<Record<string, string>> = {
+  ":php-local": "php",
+  ":drupal-local": "php",
+  ":node-local": "node",
+  ":node-install-run": "node",
+};
+
+const REFERENCE = /(?<![\w.])(?:services(?:\.([\w-]+)|\["([^"]+)"\])|service)\.(\w+)/gu;
+
+const textsOf = (value: unknown): readonly string[] =>
+  typeof value === "string"
+    ? value.includes("{{")
+      ? [value]
+      : []
+    : (Array.isArray(value) ? value : Object.values(mapping(value))).flatMap(textsOf);
+
+const launcherOf = (command: unknown): string | undefined => {
+  const [head] = Array.isArray(command) ? command : String(command ?? "").split(/\s/u);
+  return typeof head === "string" && Object.hasOwn(LAUNCHERS, head) ? head : undefined;
+};
+
+const list = (items: readonly string[]): string =>
+  items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
+
+/** Whether a service gives others what `services.<name>.<fact>` reads. */
+const offers = (service: V4Wire, fact: string, facts: ChangedApp["serviceFacts"]): boolean => {
+  const id = typeId(service.type);
+  if (id === "") return true;
+  switch (fact) {
+    case "creds":
+      return Object.hasOwn(DATABASE_FAMILY_ENV_KEYS, id);
+    case "port":
+      return facts[id]?.listener !== undefined || facts[id]?.httpPort !== undefined;
+    case "url":
+      return servedHttpPorts(service, facts).size > 0;
+    default:
+      return true;
+  }
+};
+
+const runsPhp = (service: V4Wire): boolean => typeId(service.type) === "php" && service.via !== "cli";
+
+/** Follow the services this file changed through everything that names them. */
+export const followChangedServices = (
+  app: ChangedApp,
+): { readonly proxy: V4Wire; readonly removed: ReadonlySet<string> } => {
+  const { services, tasks, serviceFacts, report, settingOf } = app;
+  const removed = new Set(app.names.filter((name) => app.isRemoved(name)));
+  const proxy: Record<string, unknown> = { ...app.proxy };
+  const routesBelow: Record<string, unknown> = { ...app.routesBelow };
+  const isRemoved = (name: string) => removed.has(name) || app.isRemoved(name);
+  const effective = (name: string) => (isRemoved(name) ? undefined : app.effective(name));
+  const names = () => [...new Set([...app.names, ...services.keys()])].filter((name) => !removed.has(name));
+  const change = (name: string, settings: V4Wire) =>
+    services.set(name, { ...services.get(name), ...settings });
+  const tasksNow = (): readonly (readonly [string, V4Wire])[] =>
+    [...new Set([...app.tasksBelow.keys(), ...Object.keys(tasks)])].flatMap((name) => {
+      const own = tasks[name];
+      return own === false ? [] : [[name, { ...app.tasksBelow.get(name), ...own }] as const];
+    });
+
+  // nginx only passes requests on to PHP.
+  for (const name of names()) {
+    const { type, backend, routes } = effective(name) ?? {};
+    const service = typeof backend === "string" ? effective(backend) : undefined;
+    if (typeId(type) !== "nginx" || typeof backend !== "string" || service === undefined) continue;
+    if (service.type === undefined || runsPhp(service)) continue;
+    removed.add(name);
+    services.delete(name);
+    const isCli = typeId(service.type) === "php";
+    if (!isCli && Array.isArray(routes) && service.routes === undefined) change(backend, { routes });
+    for (const held of [proxy, routesBelow]) {
+      if (isCli || held[name] === undefined) continue;
+      proxy[backend] = [...asList(proxy[backend]), ...asList(held[name])];
+      if (held === proxy) delete proxy[name];
+    }
+    if (!isCli)
+      for (const [task, settings] of tasksNow()) {
+        const moved = followUrl(settings, name, backend);
+        if (Object.keys(moved).length > 0) tasks[task] = { ...mapping(tasks[task]), ...moved };
+      }
+    report(
+      "needs-review",
+      settingOf(backend, isCli ? "via" : "type"),
+      isCli
+        ? `Lando 3 ran no web server with via: cli, so services.${name} was removed.`
+        : `${backend} no longer runs PHP, so services.${name}, the nginx in front of it, was removed.`,
+      isCli
+        ? `If the command in ${backend} serves pages, add its address and port under proxy.${backend}, for example app.lndo.site:80.`
+        : `Set services.${backend}.port if ${backend} doesn't listen on port 80.`,
+    );
+  }
+
+  /** Every route to a service: what the files below hold, and what this one adds or puts in its place. */
+  const routesNow = (name: string): readonly unknown[] => {
+    const own = proxy[name];
+    return isMergeDirective(own)
+      ? asList(mapping(own).value)
+      : [...asList(routesBelow[name]), ...asList(own)];
+  };
+
+  const views = {
+    authored: new Map<string, V4Wire>(),
+    external: new Map(names().flatMap((name) => [[name, effective(name) ?? {}] as const])),
+    serviceFacts,
+  };
+  const portOf = (route: unknown): number | undefined => numericPort(mapping(route).endpoint);
+  /** The routes that can stay, with the port each one reaches. */
+  const usable = (name: string, routes: readonly unknown[]): readonly unknown[] => {
+    const service = effective(name);
+    if (service === undefined) return [];
+    const listener = tcpListener(name, views);
+    const served = servedHttpPorts(service, serviceFacts);
+    const [only] = served;
+    const reached = routes
+      .filter(
+        (route) =>
+          listener === undefined ||
+          listener.speaksHttp ||
+          (portOf(route) ?? LANDO3_DEFAULT_PORT) !== listener.port,
+      )
+      .map((route) => ({ route, port: portOf(route) ?? only ?? LANDO3_DEFAULT_PORT }));
+    // Lando 3 let two routes share an address. In Lando 4 it goes to one place, the one set last.
+    return reached.flatMap(({ route, port }, index) => {
+      const { hostname, pathPrefix, scheme = "both", endpoint: _endpoint, ...rest } = mapping(route);
+      const isReplaced = reached.slice(index + 1).some((later) => {
+        const other = mapping(later.route);
+        const { scheme: laterScheme = "both", endpoint: _other, ...otherRest } = other;
+        const { hostname: _hostname, pathPrefix: _prefix, ...filters } = otherRest;
+        return (
+          other.hostname === hostname &&
+          other.pathPrefix === pathPrefix &&
+          (scheme === "both" || laterScheme === "both" || scheme === laterScheme) &&
+          (later.port !== port || (scheme === laterScheme && equal(filters, rest)))
+        );
+      });
+      return isReplaced ? [] : [route];
+    });
+  };
+  /** Whether this file gives an address of a web server's own to the PHP service behind it. */
+  const isTakenBack = (name: string, route: unknown): boolean => {
+    const { backend } = effective(name) ?? {};
+    const { hostname, pathPrefix } = mapping(route);
+    return (
+      typeof backend === "string" &&
+      asList(app.proxy[backend]).some((other) => {
+        const address = mapping(other);
+        return address.hostname === hostname && address.pathPrefix === pathPrefix;
+      })
+    );
+  };
+  for (const name of new Set([...Object.keys(routesBelow), ...Object.keys(proxy)])) {
+    if (isMergeDirective(proxy[name])) continue;
+    const [before, own] = [asList(routesBelow[name]), asList(proxy[name])];
+    if (effective(name) === undefined && !isRemoved(name) && !app.isRemovedBelow(name)) continue;
+    const kept = usable(name, [...before.filter((route) => !isTakenBack(name, route)), ...own]);
+    const all = [...before, ...own];
+    if (kept.length !== all.length) {
+      const gone = all
+        .filter((route) => !kept.includes(route))
+        .map((route) => mapping(route))
+        .filter(
+          // The same route written twice loses nothing.
+          (route) =>
+            !kept.some(
+              (other) =>
+                mapping(other).hostname === route.hostname &&
+                (portOf(other) ?? LANDO3_DEFAULT_PORT) === (portOf(route) ?? LANDO3_DEFAULT_PORT),
+            ),
+        );
+      const addresses = list([
+        ...new Set(
+          gone.map((route) => `${route.hostname}${route.endpoint === undefined ? "" : `:${route.endpoint}`}`),
+        ),
+      ]);
+      const isShared = gone.some((route) => kept.some((other) => mapping(other).hostname === route.hostname));
+      if (gone.length > 0)
+        report(
+          "needs-review",
+          Object.hasOwn(app.proxy, name) ? ["proxy", name] : settingOf(name, "type"),
+          effective(name) === undefined
+            ? `Removed the route ${addresses} under proxy.${name}, which nothing answers any more.`
+            : isShared
+              ? `Two routes under proxy.${name} share an address, and Lando 4 sends an address to one port. Removed ${addresses}.`
+              : `Removed the route ${addresses} under proxy.${name}, because ${name} doesn't speak HTTP there.`,
+          isShared
+            ? `If the app needs that port too, give it another hostname under proxy.${name}.`
+            : "Add the address to the service that serves the app's pages, if it needs one.",
+        );
+    }
+    const isAppended = before.every((route, index) => kept[index] === route);
+    const settled = kept.map((route) =>
+      (before.includes(route) || !isAppended) &&
+      portOf(route) === undefined &&
+      mapping(route).endpoint === undefined &&
+      servedHttpPorts(effective(name) ?? {}, serviceFacts).size === 0
+        ? { ...mapping(route), endpoint: LANDO3_DEFAULT_PORT }
+        : route,
+    );
+    const isKept = before.every((route, index) => settled[index] === route);
+    if (isKept && settled.length === before.length) delete proxy[name];
+    else if (isKept) proxy[name] = settled.slice(before.length);
+    else proxy[name] = settled.length === 0 ? reset() : override(settled);
+    if (settled.length === 0 && before.length === 0) delete proxy[name];
+  }
+
+  for (const name of names()) {
+    const service = effective(name);
+    if (service === undefined || !Array.isArray(service.routes)) continue;
+    const routes: readonly unknown[] = service.routes;
+    const behind = typeof service.backend === "string" ? asList(proxy[service.backend]) : [];
+    const isTaken = [...routesNow(name), ...behind].some((route) => {
+      const { hostname, pathPrefix, endpoint, filters } = mapping(route);
+      return (
+        (hostname === `${app.slug}.lndo.site` || hostname === DEFAULT_HOSTNAME) &&
+        pathPrefix === undefined &&
+        (endpoint !== undefined || filters !== undefined)
+      );
+    });
+    const isTcp = tcpListener(name, views) !== undefined;
+    if (isTaken || isTcp) change(name, { routes: reset() });
+    else if (servedHttpPorts(service, serviceFacts).size === 0 && service.via !== "cli")
+      change(name, {
+        routes: override(
+          routes.map((route) => ({ ...mapping(route), endpoint: portOf(route) ?? LANDO3_DEFAULT_PORT })),
+        ),
+      });
+  }
+
+  // An app's own server that nothing reached so far has no port, and Lando 3 reached it on port 80.
+  for (const name of names()) {
+    const service = effective(name);
+    if (service === undefined || !isServer(service.type)) continue;
+    const added = asList(app.proxy[name]).map(portOf);
+    const isKept = service.port !== undefined && services.get(name)?.port === undefined;
+    // Another type didn't read this, and Lando 4 sets it from the port of this one.
+    const variable = serviceFacts[typeId(service.type)]?.listener?.variable ?? "";
+    const asked = numericPort(mapping(service.environment)[variable]);
+    if (asked !== undefined && asked !== numericPort(service.port)) {
+      const isFree = service.port === undefined;
+      change(name, {
+        ...(isFree ? { port: asked } : {}),
+        environment: { ...mapping(services.get(name)?.environment), [variable]: reset() },
+      });
+      report(
+        "needs-review",
+        settingOf(name, "type"),
+        isFree
+          ? `Moved ${variable} from an earlier file to services.${name}.port, which sets it in Lando 4.`
+          : `Removed ${variable} ${asked} of ${name}, because Lando 4 sets it to services.${name}.port, which is ${service.port}.`,
+        `If the app listens on another port, set services.${name}.port to it.`,
+      );
+      if (isFree) continue;
+    }
+    if (
+      isKept &&
+      service.port === LANDO3_DEFAULT_PORT &&
+      added.some((port) => ![undefined, 80].includes(port))
+    )
+      report(
+        "needs-review",
+        ["proxy", name],
+        `An earlier file set services.${name}.port to 80, where Lando 3 sent addresses without a port. Lando 4 also passes it to the app as its port, and proxy.${name} goes to another one.`,
+        `If ${name} listens only on that one, set services.${name}.port to it.`,
+      );
+    if (
+      isKept &&
+      service.port !== LANDO3_DEFAULT_PORT &&
+      asList(app.routesBelow[name]).length > 0 &&
+      added.includes(undefined)
+    )
+      report(
+        "needs-review",
+        ["proxy", name],
+        `Lando 3 sent an address without a port to port 80. An earlier file set services.${name}.port to ${service.port}, so proxy.${name} goes there.`,
+        `If ${name} listens on port 80 too, add :80 to these addresses.`,
+      );
+    if (service.port !== undefined || app.isReachedBelow(name)) continue;
+    const catalogPort = serviceFacts[typeId(service.type)]?.listener?.port;
+    const { port, isUsed } = lando3ReachedPort(
+      {},
+      {
+        routed: routedPorts(undefined, [routesNow(name), service.routes]),
+        catalogPort,
+        established: service,
+      },
+    );
+    // A server put in front of it here goes to port 80.
+    const isBackend = [...services].some(([, { backend }]) => backend === name);
+    if (!(isUsed || isBackend) || port === catalogPort) continue;
+    change(name, { port });
+    const { message, remediation } = keptPort(name, port);
+    report("generated", settingOf(name, "type"), message, remediation);
+  }
+
+  for (const name of names()) {
+    const service = effective(name);
+    if (service === undefined) continue;
+    const { backend, depends_on: dependencies } = service;
+    if (typeof backend === "string" && effective(backend) === undefined)
+      app.reportUnsettled(
+        "unsupported",
+        settingOf(name, "backends"),
+        `${name} sends every request to ${backend}, and this app has no service by that name.`,
+        `Set backends on services.${name} to the service that serves the app.`,
+      );
+    const kept = Array.isArray(dependencies)
+      ? dependencies.filter((other) => typeof other !== "string" || !removed.has(other))
+      : isPlainRecord(dependencies)
+        ? Object.fromEntries(Object.entries(dependencies).filter(([other]) => !removed.has(other)))
+        : dependencies;
+    if (!equal(kept, dependencies)) change(name, { depends_on: override(kept) });
+    const started = withStartedBackend(services.get(name) ?? {}, service, effective);
+    if (started !== undefined) services.set(name, started);
+  }
+
+  /** A URL needs an address without a wildcard. Whether a service has any at all, its recipe decides. */
+  const hasAddress = (name: string, { routes }: V4Wire): boolean => {
+    const all = [...asList(routes), ...routesNow(name)];
+    return all.length === 0 || all.some((route) => !String(mapping(route).hostname).startsWith("*"));
+  };
+  /** The services that no longer have what the text reads. `self` is the one `service` means. */
+  const lacks = (value: unknown, self = ""): readonly string[] =>
+    textsOf(value).flatMap((text) =>
+      [...text.matchAll(REFERENCE)].flatMap(([, plain, quoted, fact = ""]) => {
+        const name = plain ?? quoted ?? self;
+        const service = effective(name);
+        // A name the app doesn't have now can come with a recipe option.
+        const isGone = service === undefined ? isRemoved(name) : !offers(service, fact, serviceFacts);
+        const isUnaddressed =
+          fact === "url" && service !== undefined && !isGone && !hasAddress(name, service);
+        return isGone || isUnaddressed ? [name] : [];
+      }),
+    );
+  for (const name of names()) {
+    const service = effective(name);
+    if (service === undefined) continue;
+    const launcher = launcherOf(service.command);
+    const isOwn = service.image !== undefined || mapping(service.build).context !== undefined;
+    if (launcher === ":node-install-run" && typeId(service.type) === "node" && isOwn) {
+      // Lando 4 only installs packages itself in its own images.
+      const [, ...script] = asList(service.command).map(String);
+      change(name, { command: ["sh", "-c", `npm install && npm run ${script.join(" ")}`] });
+    } else if (launcher !== undefined && LAUNCHERS[launcher] !== typeId(service.type)) {
+      change(name, { command: reset() });
+      report(
+        "needs-review",
+        settingOf(name, "type"),
+        `Removed the recipe's command for ${name}, which only ${LAUNCHERS[launcher]} has.`,
+        `If ${name} needs a command, set services.${name}.command.`,
+      );
+    }
+    for (const path of [["environment"], ["dotenv", "values"]] as const) {
+      const [section, ...rest] = path;
+      const held = rest.reduce<unknown>((value, key) => mapping(value)[key], service[section]);
+      const gone = Object.entries(mapping(held)).flatMap(([variable, value]) => {
+        const [other] = lacks(value, name);
+        return other === undefined ? [] : [{ variable, other }];
+      });
+      const [first] = gone;
+      if (first === undefined) continue;
+      const cleared = Object.fromEntries(gone.map(({ variable }) => [variable, reset()]));
+      const own = mapping(services.get(name)?.[section]);
+      change(name, {
+        [section]:
+          rest.length === 0
+            ? { ...own, ...cleared }
+            : { ...own, values: { ...mapping(own.values), ...cleared } },
+      });
+      report(
+        "needs-review",
+        settingOf(first.other, "type"),
+        `Removed ${list(gone.map(({ variable }) => variable))} from services.${name}.${path.join(".")}. The recipe takes them from ${first.other}, which doesn't have them any more.`,
+        `Set them under services.${name}.environment if the app reads them.`,
+      );
+    }
+  }
+
+  const refused = new Map<string, string[]>();
+  const homeless = new Map<string, string[]>();
+  for (const [task, settings] of tasksNow()) {
+    const steps = [settings, ...asList(settings.cmds).map((step) => mapping(step))];
+    const gone = steps.map(({ service }) => String(service)).find((name) => removed.has(name));
+    if (gone !== undefined) {
+      tasks[task] = false;
+      homeless.set(gone, [...(homeless.get(gone) ?? []), task]);
+      continue;
+    }
+    const blamed = steps.flatMap((step) => {
+      const target = String(step.service ?? settings.service);
+      const service = effective(target);
+      const launcher = launcherOf(step.cmd);
+      return launcher !== undefined &&
+        service?.type !== undefined &&
+        LAUNCHERS[launcher] !== typeId(service.type)
+        ? [target]
+        : [];
+    })[0];
+    const isPhp = (name: string) => [undefined, "php"].includes(typeId(effective(name)?.type) || undefined);
+    const withoutComposer =
+      isAppserverComposerTask(settings) && !isPhp("appserver") ? "appserver" : undefined;
+    const service = blamed ?? withoutComposer ?? lacks(settings)[0];
+    if (service === undefined) continue;
+    tasks[task] = false;
+    refused.set(service, [...(refused.get(service) ?? []), task]);
+  }
+  for (const [name, gone] of homeless)
+    report(
+      "needs-review",
+      settingOf(name, "type"),
+      `Turned off ${list(gone.map((task) => `tooling.${task}`))}, which ran in ${name}. This app no longer has that service.`,
+      "Set service to another one, and turn the task on again under tooling.",
+    );
+  for (const [name, gone] of refused)
+    report(
+      "needs-review",
+      settingOf(name, "type"),
+      `Turned off ${list(gone.map((task) => `tooling.${task}`))}, which the recipe made for another kind of ${name}.`,
+      "Add a task under tooling for what the app still needs.",
+    );
+  return { proxy, removed };
+};

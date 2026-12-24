@@ -26,6 +26,8 @@ export interface ServiceLoweringContext {
   readonly inheritedNginxFrontend?: string;
   /** The ports this service's routes name. `undefined` is a route that names none. */
   readonly routedPorts?: ReadonlySet<number | undefined>;
+  /** Something in the files already converted reaches this service, so they decided its port. */
+  readonly isReachedBelow?: boolean;
   /** Another service of the file names this one. */
   readonly isUsedByOthers?: boolean;
   readonly appSlug?: string;
@@ -142,3 +144,7 @@ export const blockedPatch = (diagnostics: ReadonlyArray<ConfigTranslateDiagnosti
   diagnostics,
   blocked: true,
 });
+
+/** Whether a recipe wrote this value. An expression that conversion makes of the app's own text reads `env`. */
+export const isRecipeExpression = (value: unknown): boolean =>
+  typeof value === "string" && value.includes("{{") && !/\benv\./u.test(value);

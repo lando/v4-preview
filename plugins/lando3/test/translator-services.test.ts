@@ -28,7 +28,8 @@ test("keeps only honored credentials when translating catalog services", async (
     {
       services: {
         cache: { type: "redis:7", creds: { password: "actual" } },
-        admin: { type: "phpmyadmin:5" },
+        // Lando 4 refuses phpMyAdmin over databases whose logins differ, and root's is the same everywhere.
+        admin: { type: "phpmyadmin:5", creds: { user: "root", password: "lando" } },
         db: { type: "mysql:8.0", creds: { user: "mysql", password: "actual", database: "database" } },
         empty: { type: "mysql:8.0", creds: { user: "mysql", password: "mysql", database: "database" } },
       },

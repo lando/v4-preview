@@ -1,5 +1,6 @@
 /** Settings a recipe or service type brings that the app's own services make Lando 4 refuse. */
-import { isPlainRecord, reset } from "@lando/sdk/landofile";
+import { isLandofileReset, isPlainRecord, reset } from "@lando/sdk/landofile";
+import { typeId } from "./catalog.ts";
 import { type V4Wire, definesService, mapping } from "./lowering-contract.ts";
 
 const APACHE_SETTINGS = ["allowOverride", "uploadDirs"] as const;
@@ -25,15 +26,42 @@ export const withoutApacheSettings = (patch: V4Wire, inherited: V4Wire): V4Wire 
     : undefined;
 };
 
-const WITHOUT_CHECK = /^(?:compose|dotnet|go|lando|node|python|ruby)(?::|$)/u;
+/** Settings Lando makes part of the server's own command, so they do nothing beside another one. */
+const IN_COMMAND: Readonly<
+  Record<string, { readonly key: string; readonly message: string; readonly remediation: string }>
+> = {
+  redis: {
+    key: "persist",
+    message: "Lando 3 made persist part of the Redis command, which this app replaces, so it did nothing.",
+    remediation: "To keep the data, add --appendonly yes to the command.",
+  },
+};
 
-const isChecked = ({ type, readiness, healthcheck }: V4Wire): boolean => {
+/** The service without a setting that its own command leaves out, and what to say about it. */
+export const withoutUnusedSetting = (patch: V4Wire, inherited: V4Wire) => {
+  const service = { ...inherited, ...patch };
+  const setting = IN_COMMAND[typeId(service.type)];
+  if (setting === undefined || service[setting.key] === undefined || service[setting.key] === false)
+    return undefined;
+  if (![service.command, service.entrypoint].some((own) => own !== undefined && !isLandofileReset(own)))
+    return undefined;
+  if (isLandofileReset(patch[setting.key])) return undefined;
+  const { [setting.key]: _dropped, ...rest } = patch;
+  return {
+    ...setting,
+    patch: inherited[setting.key] === undefined ? rest : { ...rest, [setting.key]: reset() },
+  };
+};
+
+const WITHOUT_CHECK = /^(?:compose|dotnet|go|lando|mailhog|node|python|ruby)(?::|$)/u;
+
+const isChecked = ({ type, readiness, healthcheck, via }: V4Wire): boolean => {
   const check = readiness ?? healthcheck;
-  return check === undefined ? !WITHOUT_CHECK.test(String(type)) : check !== false;
+  return check === undefined ? !WITHOUT_CHECK.test(String(type)) && via !== "cli" : check !== false;
 };
 
 /**
- * Lando 4's Varnish waits for its backend to be healthy, which a service without a check never is. Lando 3
+ * Lando 4's Varnish and nginx wait for their backend to be healthy, which a service without a check never is. Lando 3
  * waited only for it to start.
  */
 export const withStartedBackend = (
@@ -42,7 +70,7 @@ export const withStartedBackend = (
   serviceNamed: (name: string) => V4Wire | undefined,
 ): V4Wire | undefined => {
   const { type = inherited.type, backend = inherited.backend, depends_on: own } = patch;
-  if (!/^varnish(?::|$)/u.test(String(type)) || typeof backend !== "string") return undefined;
+  if (!/^(?:nginx|varnish)(?::|$)/u.test(String(type)) || typeof backend !== "string") return undefined;
   const service = serviceNamed(backend);
   if (service === undefined || isChecked(service)) return undefined;
   const existing = own ?? inherited.depends_on;

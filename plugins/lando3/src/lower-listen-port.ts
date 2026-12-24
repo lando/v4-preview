@@ -1,3 +1,4 @@
+import { FIXED_PORT, typeId } from "./catalog.ts";
 import { serviceCursor } from "./claims.ts";
 import type { Lando3Path, Lando3ServiceFacts } from "./contract.ts";
 import { normalizeAssignments } from "./environment.ts";
@@ -93,7 +94,16 @@ export const isUsedByOthers = (name: string, services: V4Wire): boolean => {
         ? value.some(names)
         : Object.entries(mapping(value)).some(([key, child]) => key === name || names(child));
   return Object.entries(services).some(
-    ([other, service]) => other !== name && names({ ...mapping(service), type: undefined }),
+    ([other, service]) =>
+      // A mail server only hears from the services it lists.
+      other !== name &&
+      names({
+        ...mapping(service),
+        type: undefined,
+        hogfrom: undefined,
+        mailFrom: undefined,
+        sendFrom: undefined,
+      }),
   );
 };
 
@@ -209,7 +219,7 @@ export const lowerPortforward = (
   const requested = cursor.take(relative);
   if (requested === undefined || requested === false) return { patch: {}, diagnostics: [] };
   const published =
-    numericPort(service.port) ??
+    (FIXED_PORT.has(typeId(service.type ?? ctx.inherited?.type)) ? undefined : numericPort(service.port)) ??
     (listener.authored?.kind === "literal" || listener.authored?.kind === "unused"
       ? listener.authored.port
       : undefined) ??
@@ -275,7 +285,7 @@ export const lowerListenPort = (
             ...(resolution.kind === "unused"
               ? {
                   message: `Removed ${variable} ${raw}. ${port === undefined ? "Lando 3 ignored it, and this service already listens" : "Lando 3 ignored it and reached this service"} on port ${resolution.keeps}. Lando 4 sets ${variable} from port:.`,
-                  remediation: `If the app listens on ${raw}, set port: ${raw} on the converted service.`,
+                  remediation: `If the app listens on ${raw}, set services.${ctx.serviceName}.port to ${raw}.`,
                 }
               : {
                   message: `Moved ${variable} to port: ${port}; Lando 4 sets ${variable} from port:.`,

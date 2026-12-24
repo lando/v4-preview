@@ -17,10 +17,12 @@ const DEFAULTS: Readonly<Record<string, object>> = {
     environment: { POSTGRES_HOST_AUTH_METHOD: "trust" },
   },
   mssql: { creds: { password: "he11oTHERE" } },
+  // Without a MySQL server in the app, Lando 4 needs the host Lando 3 looked for.
+  phpmyadmin: { hosts: ["database"], creds: { user: "root", password: "" } },
   elasticsearch: { environment: { ES_JAVA_OPTS: "-Xms1025m -Xmx1025m" } },
 };
 const besidesLogin = ({ diagnostics }: ConfigTranslateResult) =>
-  diagnostics.filter(({ message }) => !message.startsWith("Kept the login"));
+  diagnostics.filter(({ message }) => !/^Kept the login|looks for a service called database/u.test(message));
 
 test.each(["postgres:15", "postgres:17", "postgres:18", "postgres:19", "node:24", "node:26"])(
   "accepts the injected catalog version %s",

@@ -57,6 +57,12 @@ export const CATALOG: Readonly<Record<string, CatalogEntry>> = {
   static: {},
 };
 
+/** The types whose server Lando 3 left on its own port, whatever `port` said, and Lando 4 can't move. */
+export const FIXED_PORT: ReadonlySet<string> = new Set(["elasticsearch", "solr"]);
+
+/** The types that serve the files in `webroot`. */
+export const SERVES_FILES: ReadonlySet<string> = new Set(["php", "apache", "nginx", "tomcat", "static"]);
+
 /** The `creds` members each Lando 3 type read. */
 export const LANDO3_CREDS_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   mysql: ["user", "password", "database"],
@@ -103,7 +109,11 @@ export const leavesPort = (
   next: unknown,
   listenerPort: number | undefined,
 ): boolean =>
-  (port === 80 || (port !== undefined && port === listenerPort)) && isWeb(type) && !isServer(next);
+  (port !== undefined && FIXED_PORT.has(typeId(next))) ||
+  ((port === 80 || (port !== undefined && port === listenerPort)) &&
+    isWeb(type) &&
+    !isServer(next) &&
+    typeId(next) !== "compose");
 
 /** Whether Lando 3 shipped the type, so what it did with a setting is known. */
 export const isLando3Builder = (type: string): boolean => {

@@ -7,9 +7,9 @@
  * converted services here.
  */
 import { DATABASE_FAMILY_ENV_KEYS, type DatabaseFamily } from "@lando/sdk/database-creds";
-import { reset } from "@lando/sdk/landofile";
+import { isMergeDirective, reset } from "@lando/sdk/landofile";
 import { DEFAULT_PASSWORD } from "@lando/sdk/secrets";
-import { LANDO3_CREDS_MEMBERS, leavesPort, typeId } from "./catalog.ts";
+import { LANDO3_CREDS_MEMBERS, SERVES_FILES, leavesPort, typeId } from "./catalog.ts";
 import { equal } from "./layer-delta-values.ts";
 import { LANDO3_PATH } from "./lower-builder-options.ts";
 import { numericPort, targetsPort } from "./lower-listen-port.ts";
@@ -103,6 +103,8 @@ export interface Lando3World {
   /** Whether the Lando 3 files say how to publish the service. */
   readonly setsPortforward: (name: string) => boolean;
   readonly listenerPort: (type: string) => number | undefined;
+  /** The versions Lando 4 has of a type. */
+  readonly versionsOf: (type: string) => readonly string[];
 }
 
 interface ServiceDefaults {
@@ -111,6 +113,8 @@ interface ServiceDefaults {
   readonly allowOverride?: true;
   readonly ports?: readonly string[];
   readonly cores?: readonly string[];
+  readonly dbClient?: string;
+  readonly hosts?: readonly string[];
 }
 
 const databaseDefaults = (name: string, service: V4Wire, world: Lando3World): ServiceDefaults => {
@@ -132,15 +136,61 @@ const databaseDefaults = (name: string, service: V4Wire, world: Lando3World): Se
   };
 };
 
+const ownImageOf = ({ build, image }: V4Wire): unknown => mapping(build).context ?? image;
+
+const compareVersions = (left: string, right: string): number =>
+  left.localeCompare(right, "en", { numeric: true });
+
+/**
+ * The database client PHP gets where Lando 4 can't choose one: beside MySQL or MariaDB from an image of the
+ * app's own, and beside more than one version of MySQL. The newest one works with older servers too.
+ */
+const clientFor = ({ services, versionsOf }: Lando3World): string | undefined => {
+  const servers = [...services.values()].flatMap(({ image, type }) => {
+    const id = typeId(type);
+    if (id !== "mysql" && id !== "mariadb") return [];
+    const [, tag] = /:(\d+(?:\.\d+)?)/u.exec(String(image ?? type)) ?? [];
+    return [{ id, version: tag, isOwn: image !== undefined }];
+  });
+  const ofMysql = servers.filter(({ id }) => id === "mysql");
+  const isMixed = new Set(ofMysql.map(({ version }) => version)).size > 1;
+  const chosen = ofMysql.some(({ isOwn }) => isOwn) || isMixed ? ofMysql : [];
+  const unshipped = servers.filter(
+    ({ id, isOwn, version }) =>
+      id === "mariadb" && isOwn && version !== undefined && !versionsOf(id).includes(version),
+  );
+  const [first] = chosen.length > 0 ? chosen : unshipped;
+  if (first === undefined) return undefined;
+  const wanted = (chosen.length > 0 ? chosen : unshipped)
+    .flatMap(({ version }) => version ?? [])
+    .toSorted(compareVersions)
+    .at(-1);
+  const shipped = versionsOf(first.id).toSorted(compareVersions);
+  const version =
+    (wanted === undefined ? undefined : shipped.find((item) => compareVersions(item, wanted) >= 0)) ??
+    (wanted === undefined ? shipped[0] : shipped.at(-1));
+  return version === undefined ? undefined : `${first.id}:${version}`;
+};
+
+const isMysql = ({ type }: V4Wire): boolean => ["mysql", "mariadb"].includes(typeId(type));
+
 /** Lando 3's phpMyAdmin signed in as root, so it showed every database whatever the app's own login was. */
 const adminLogin = ({ hosts }: V4Wire, { services }: Lando3World): ServiceDefaults => {
+  // Lando 4 finds the app's MySQL databases itself, and refuses to look when there are none.
+  if ((hosts === undefined || equal(hosts, ["database"])) && ![...services.values()].some(isMysql))
+    return { hosts: ["database"], creds: { user: "root", password: "" } };
   const isNamed = hosts !== undefined;
   const [host] = isNamed ? [hosts].flat().filter((host) => typeof host === "string") : ["database"];
   const service = mapping(services.get(String(host)));
-  if (familyOf(service.type) === undefined)
-    // Without a service called database it reached none, and Lando 4 finds the app's own. Another host still
-    // has whatever login Lando 3 used.
-    return isNamed ? { creds: { user: "root", password: "" } } : {};
+  if (familyOf(service.type) === undefined) {
+    // Another host still has whatever login Lando 3 used.
+    if (isNamed) return { creds: { user: "root", password: "" } };
+    // Without a service called database it reached none, and Lando 4 finds the app's own. It takes one login for
+    // all of them.
+    return [...services.values()].filter(isMysql).length > 1
+      ? { creds: { user: "root", password: DEFAULT_PASSWORD } }
+      : {};
+  }
   const { MYSQL_ROOT_PASSWORD, MARIADB_ROOT_PASSWORD } = mapping(service.environment);
   const password =
     mapping(service.creds).rootPassword ?? MYSQL_ROOT_PASSWORD ?? MARIADB_ROOT_PASSWORD ?? DEFAULT_PASSWORD;
@@ -165,11 +215,11 @@ const pathOf = (type: string): string =>
   // Lando 4 has no /helpers.
   (LANDO3_PATH[type] ?? []).filter((directory) => directory !== "/helpers").join(":");
 
-/** The mail server's address on the services Lando 3's Mailpit told. */
+/** The mail server's address on the services Lando 3's Mailpit told. The last of two mail servers won. */
 const mailDefaults = (name: string, service: V4Wire, { services }: Lando3World) => {
   if (service.type === undefined) return {};
   const [host, inbox] =
-    [...services].find(
+    [...services].findLast(
       ([, { type, mailFrom }]) =>
         typeId(type) === "mailpit" &&
         mailFrom !== false &&
@@ -183,17 +233,34 @@ const mailDefaults = (name: string, service: V4Wire, { services }: Lando3World) 
     : { MAIL_HOST: host, MAIL_PORT: String(mapping(inbox).port ?? 1025) };
 };
 
+/** The service without the mail address an earlier conversion gave it, which follows the mail server. */
+const withoutOldMail = (service: V4Wire, patch: V4Wire, { environment = {} }: ServiceDefaults): V4Wire => {
+  const isOld = ([name, value]: readonly [string, unknown]) =>
+    name.startsWith("MAIL_") && value === environment[name] && mapping(patch.environment)[name] === undefined;
+  return service.environment === undefined
+    ? service
+    : {
+        ...service,
+        environment: Object.fromEntries(
+          Object.entries(mapping(service.environment)).filter((entry) => !isOld(entry)),
+        ),
+      };
+};
+
 /** What Lando 3 ran on a service, as far as its settings and the app around it decide that. */
 export const lando3Defaults = (name: string, service: V4Wire, world: Lando3World): ServiceDefaults => {
   const id = typeId(service.type);
   const own = ((): ServiceDefaults => {
     switch (id) {
-      case "php":
+      case "php": {
+        const dbClient = ownImageOf(service) === undefined ? clientFor(world) : undefined;
         return {
           ...readsHtaccess(service),
+          ...(dbClient === undefined ? {} : { dbClient }),
           // A copy of Lando 3's own file reads this.
           ...(hasOwnPhpSettings(service) ? { environment: { PHP_MEMORY_LIMIT: "1G" } } : {}),
         };
+      }
       case "apache":
         return readsHtaccess(service);
       case "phpmyadmin":
@@ -225,9 +292,17 @@ export const spelledRecipe = (id: string | undefined, database: V4Wire): string 
         .map(String)
         .find((value) => value.startsWith(id) && /^\d*$/u.test(value.slice(id.length))) ?? id);
 
+/** The login conversion gave a recipe's database. */
+export const lando3LoginOf = (database: V4Wire, recipeId: unknown): Readonly<Record<string, string>> => {
+  const family = familyOf(database.type);
+  const recipe = spelledRecipe(typeof recipeId === "string" ? recipeId : undefined, database);
+  return family === undefined ? {} : (lando3Login(family, recipe)?.creds ?? {});
+};
+
 /** Settings Lando 4 takes only on some types. Lando 3 ignored another type's. */
 const SETTING_OWNERS: Readonly<Record<string, readonly string[]>> = {
   allowOverride: ["php", "apache"],
+  webroot: [...SERVES_FILES],
   uploadDirs: ["php"],
   via: ["php"],
   xdebug: ["php"],
@@ -241,6 +316,9 @@ const SETTING_OWNERS: Readonly<Record<string, readonly string[]>> = {
   backend: ["varnish"],
 };
 
+const COMPOSE_SETTINGS = ["image", "command", "entrypoint"];
+const isCompose = ({ type }: V4Wire): boolean => ["compose", "lando"].includes(typeId(type));
+
 /** What to remove from a service that gets another type: the settings only the one it had takes. */
 export const leftBehind = (
   inherited: V4Wire,
@@ -248,9 +326,13 @@ export const leftBehind = (
 ): V4Wire => {
   const id = typeId(type);
   if (inherited.type === undefined || typeId(inherited.type) === id) return {};
-  const keys = Object.entries(SETTING_OWNERS)
-    .filter(([key, owners]) => inherited[key] !== undefined && !owners.includes(id))
-    .map(([key]) => key);
+  const keys = [
+    ...Object.entries(SETTING_OWNERS)
+      .filter(([, owners]) => !owners.includes(id))
+      .map(([key]) => key),
+    // Lando 3 read these from `services`, which only type: compose has.
+    ...(isCompose(inherited) ? COMPOSE_SETTINGS : []),
+  ].filter((key) => inherited[key] !== undefined);
   return Object.fromEntries(
     [...keys, ...(leavesPort(inherited, id, listenerPort) ? ["port"] : [])].map((key) => [key, reset()]),
   );
@@ -270,7 +352,11 @@ const joinedPorts = (
   const old = before.ports ?? [];
   const holdsDefault = old.every((port) => held.includes(port));
   return [
-    ...(holdsDefault ? (after.ports ?? []) : []),
+    ...(holdsDefault
+      ? (after.ports ?? []).filter(
+          (port) => !held.some((other) => namesHostPort(other) && targetsPort([other], Number(port))),
+        )
+      : []),
     ...held.filter(
       (port) =>
         !(holdsDefault && old.some((own) => own === port)) &&
@@ -318,7 +404,7 @@ const followDefaults = (
       ? reset()
       : { ...Object.fromEntries(members.map((member) => [member, next[member] ?? reset()])), ...own };
   }
-  for (const key of ["allowOverride", "cores"] as const)
+  for (const key of ["allowOverride", "cores", "dbClient", "hosts"] as const)
     if (patch[key] === undefined && equal(inherited[key], before[key]) && !equal(before[key], after[key]))
       changed[key] = after[key] ?? reset();
   const ports = joinedPorts(patch, input);
@@ -337,7 +423,7 @@ export interface DefaultsContext {
   /** `about` is the setting of the service the note is for, when the app sets it. */
   readonly report: (
     kind: "generated" | "needs-review",
-    about: "command" | "creds" | "environment" | "ports" | "type" | "volumes",
+    about: "command" | "creds" | "environment" | "hosts" | "ports" | "type" | "volumes",
     message: string,
     remediation: string,
   ) => void;
@@ -384,6 +470,9 @@ const nginxOf = (name: string, { services }: Lando3World): readonly string[] =>
     typeId(type) === "nginx" && backend === name ? [service] : [],
   );
 
+const isRecipeService = (name: string, { recipe }: Lando3World): boolean =>
+  recipe !== undefined && LANDO3_RECIPE_SERVICES.some((service) => service === name);
+
 /** What stays of the type an established file gave the service, and may mean nothing to the new one. */
 const reviewOtherType = (
   name: string,
@@ -391,11 +480,52 @@ const reviewOtherType = (
   id: string,
   { established, effective, report }: DefaultsContext,
 ): void => {
+  const told = id === "mailpit" ? asList(effective.services.get(name)?.mailFrom) : [];
+  const users = [...effective.services].flatMap(([other, { backend, environment, hosts }]) =>
+    other !== name &&
+    (told.includes(other) || [backend, mapping(environment).MAIL_HOST, ...asList(hosts)].includes(name))
+      ? [`services.${other}`]
+      : [],
+  );
+  report(
+    "needs-review",
+    "type",
+    `An earlier file ran ${name} as ${typeId(below.type)}. Converting it left out what Lando 3 ignored there, which ${id} may use.`,
+    `Compare ${[`services.${name}`, `proxy.${name}`, ...users].join(", ")} with the app's Lando 3 files.${
+      id === "php"
+        ? ` If one set via: nginx, set it here again, which adds services.${name}-nginx and moves these addresses to proxy.${name}-nginx.`
+        : ""
+    }`,
+  );
   const companions = nginxOf(name, established);
+  const removed = isCompose(below) ? COMPOSE_SETTINGS.filter((key) => below[key] !== undefined) : [];
+  if (removed.length > 0)
+    report(
+      "needs-review",
+      "type",
+      `An earlier file ran ${name} from its own Compose settings. Its ${removed.join(" and ")} went, because Lando 3 ignored them for ${id}.`,
+      `If an earlier file set them under overrides, set them on services.${name} here too.`,
+    );
+  if (id === "php" && isRecipeService(name, effective))
+    report(
+      "needs-review",
+      "type",
+      `An earlier file made ${name} a ${typeId(below.type)} service, which took away what the recipe gives PHP.`,
+      `Compare services.${name} with the recipe's, and set what is missing here, such as port, routes, and uploadDirs.`,
+    );
   const kept = [
-    ...(asList(below.mounts).length > 0 ? [`services.${name}.mounts`] : []),
+    ...["mounts", ...(isCompose(below) ? ["environment", "volumes"] : [])]
+      .filter((key) => below[key] !== undefined)
+      .map((key) => `services.${name}.${key}`),
     ...(id === "php" ? [] : companions.map((service) => `services.${service}`)),
   ];
+  if (id === "compose" && below.port !== undefined)
+    report(
+      "needs-review",
+      "type",
+      `An earlier file set services.${name}.port, which routes under proxy.${name} go to.`,
+      `Remove it if ${id} listens on another port, and give the routes that one.`,
+    );
   if (kept.length > 0)
     report(
       "needs-review",
@@ -431,10 +561,19 @@ const reviewPublishedPort = (
     after === undefined ||
     before === after ||
     effective.setsPortforward(name) ||
-    !targetsPort(inherited.ports, before) ||
-    equal(inherited.ports, lando3Defaults(name, below, established).ports)
+    !targetsPort(inherited.ports, before)
   )
     return;
+  if (equal(inherited.ports, lando3Defaults(name, below, established).ports)) {
+    if (typeId(below.type) === typeId(effective.services.get(name)?.type))
+      report(
+        "needs-review",
+        "ports",
+        `An earlier file publishes port ${before} of ${name} in services.${name}.ports. It listens on ${after} now, so this publishes that instead.`,
+        `If the app needs both, list ${before} here too.`,
+      );
+    return;
+  }
   report(
     "needs-review",
     "type",
@@ -560,11 +699,79 @@ const withoutSecondForward = (
   return rest.length === 0 ? patch : { ...patch, ports: rest };
 };
 
+/** What conversion chose for the service because of the databases around it. */
+const reviewChoices = (
+  name: string,
+  {
+    patch,
+    before,
+    after,
+  }: { readonly patch: V4Wire; readonly before: ServiceDefaults; readonly after: ServiceDefaults },
+  { inherited, report }: DefaultsContext,
+): void => {
+  const isChosen = (key: "dbClient" | "hosts") =>
+    patch[key] === undefined && equal(inherited[key], before[key]) && !equal(before[key], after[key]);
+  if (isChosen("dbClient") && after.dbClient !== undefined)
+    report(
+      "needs-review",
+      "type",
+      `Gave ${name} the ${after.dbClient} client, because Lando 4 can't tell which one this app's database images need.`,
+      `If the app runs database commands in ${name} and they fail, set another version in services.${name}.dbClient, or false for none.`,
+    );
+  if (!isChosen("hosts")) return;
+  if (after.hosts === undefined)
+    report(
+      "needs-review",
+      "type",
+      `${name} now shows every MySQL and MariaDB database of the app, so services.${name}.hosts was removed.`,
+      `To show only one, list it under services.${name}.hosts.`,
+    );
+  else
+    report(
+      "needs-review",
+      "hosts",
+      `${name} looks for a service called database, as in Lando 3, and this app has no MySQL or MariaDB there.`,
+      `List the database's host under services.${name}.hosts, or remove ${name}.`,
+    );
+};
+
+/** Lando 3 let the image's own variables win over `creds`. Lando 4 takes one or the other. */
+const withoutSecondLogin = (
+  name: string,
+  patch: V4Wire,
+  { effective, inherited, report }: DefaultsContext,
+): V4Wire => {
+  const service = mapping(effective.services.get(name));
+  const family = familyOf(service.type);
+  if (family === undefined) return patch;
+  const { creds, ...rest } = patch;
+  const [own, held] = [mapping(creds), mapping(inherited.creds)];
+  const members = [...nativeMembers(family, mapping(service.environment))].filter(
+    (member) => (own[member] ?? held[member]) !== undefined && !isMergeDirective(own[member]),
+  );
+  if (members.length === 0) return patch;
+  if (members.some((member) => mapping(service.creds)[member] !== undefined))
+    report(
+      "needs-review",
+      "creds",
+      `The environment of ${name} sets its login too, and Lando 3 used that, so creds.${members.join(" and creds.")} went.`,
+      `To set the login in one place, move it from services.${name}.environment to services.${name}.creds.`,
+    );
+  const settled = {
+    ...Object.fromEntries(Object.entries(own).filter(([member]) => !members.includes(member))),
+    ...Object.fromEntries(
+      members.filter((member) => held[member] !== undefined).map((member) => [member, reset()]),
+    ),
+  };
+  return Object.keys(settled).length === 0 ? rest : { ...rest, creds: settled };
+};
+
 export const withLando3Defaults = (name: string, patch: V4Wire, ctx: DefaultsContext): V4Wire => {
   const { established, effective, inherited } = ctx;
   const below = established.services.get(name);
   const service = mapping(effective.services.get(name));
-  const after = lando3Defaults(name, service, effective);
+  const before = below === undefined ? {} : lando3Defaults(name, below, established);
+  const after = lando3Defaults(name, withoutOldMail(service, patch, before), effective);
   const id = typeId(service.type);
   const oldType = below?.type ?? inherited.type;
   const listener = effective.listenerPort(typeId(oldType));
@@ -577,7 +784,7 @@ export const withLando3Defaults = (name: string, patch: V4Wire, ctx: DefaultsCon
       "needs-review",
       "type",
       `An earlier file ran ${name} with via: cli, so it has no address.`,
-      `If it serves pages now, add the address in services.${web}.routes, and the port in services.${name}.port when it is not the default.`,
+      `If it serves pages now, add the address in services.${web}.routes, its upload folders in services.${web}.uploadDirs, and the port in services.${name}.port when it is not the default.`,
     );
   }
   if (typeId(below?.type) !== id) {
@@ -586,12 +793,14 @@ export const withLando3Defaults = (name: string, patch: V4Wire, ctx: DefaultsCon
   }
   const forwarded = effective.setsPortforward(name) ? (numericPort(inherited.port) ?? listener) : undefined;
   const single = forwarded === undefined ? undefined : withoutSecondForward(name, patch, forwarded, ctx);
-  return followDefaults(single ?? patch, {
+  reviewChoices(name, { patch, before, after }, ctx);
+  const settled = followDefaults(single ?? patch, {
     id,
     oldType: typeId(oldType) === id ? undefined : oldType,
     inherited,
-    before: below === undefined ? {} : lando3Defaults(name, below, established),
+    before,
     after,
     forwarded: single === undefined ? forwarded : undefined,
   });
+  return withoutSecondLogin(name, settled, ctx);
 };

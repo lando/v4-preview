@@ -1,0 +1,210 @@
+/**
+ * What a file already in Lando 4 form keeps, although Lando 3 would have changed it here.
+ *
+ * Lando 3 merged the files first and read the app from the result. Once an earlier file is converted, what
+ * its author wrote can't always be told from what the recipe gave it, so conversion leaves it alone and says
+ * what to compare.
+ */
+import { typeId } from "./catalog.ts";
+import { LANDO3_DEFAULT_PORT } from "./lower-listen-port.ts";
+import { type V4Wire, asList, definesService, isRecipeExpression, mapping } from "./lowering-contract.ts";
+import type { Report } from "./lowering-report.ts";
+import type { RecipePrefixFacts } from "./recipe-prefix-facts.ts";
+
+/** The tasks and events that run in a service. */
+const usersOf = ({ establishedEvents, tasks }: RecipePrefixFacts, name: string): string => {
+  const isNamed = (value: unknown): boolean =>
+    value === name ||
+    (Array.isArray(value) ? value.some(isNamed) : Object.values(mapping(value)).some(isNamed));
+  const users = [
+    ...[...tasks].flatMap(([task, settings]) => (isNamed(settings) ? [`tooling.${task}`] : [])),
+    ...Object.entries(establishedEvents).flatMap(([event, steps]) =>
+      isNamed(steps) ? [`events.${event}`] : [],
+    ),
+  ];
+  return users.length === 0 ? "" : `, and check which one ${users.join(", ")} should use`;
+};
+
+/** The variables an earlier file's author set, not conversion or a recipe. */
+const ownVariables = (service: V4Wire | undefined): readonly string[] =>
+  Object.entries(mapping(service?.environment)).flatMap(([key, value]) =>
+    CONVERTED_VARIABLES.has(key) || isRecipeExpression(value) ? [] : [key],
+  );
+const CONVERTED_VARIABLES: ReadonlySet<string> = new Set([
+  "ES_JAVA_OPTS",
+  "MAIL_HOST",
+  "MAIL_PORT",
+  "PATH",
+  "PHP_MEMORY_LIMIT",
+  "POSTGRES_HOST_AUTH_METHOD",
+]);
+const assigns = (environment: unknown, key: string): boolean =>
+  Array.isArray(environment)
+    ? environment.some((entry) => String(entry).split("=")[0] === key)
+    : Object.hasOwn(mapping(environment), key);
+
+const isRecipeValue = (value: unknown): boolean => value === undefined || isRecipeExpression(value);
+
+export const reviewEarlierFiles = ({
+  authored,
+  config,
+  established,
+  frontends,
+  services,
+  isRecipeName,
+  isWritten,
+  newName,
+  report,
+}: {
+  /** The Lando 3 files' own services. */
+  readonly authored: V4Wire;
+  /** Their recipe config. */
+  readonly config: V4Wire;
+  readonly established: RecipePrefixFacts | undefined;
+  /** The nginx services of the recipe as this file sets it. */
+  readonly frontends: readonly string[];
+  /** What the converted file writes about each service. */
+  readonly services: ReadonlyMap<string, V4Wire>;
+  readonly isRecipeName: (name: string) => boolean;
+  readonly isWritten: (path: readonly string[]) => boolean;
+  readonly newName: (legacy: string) => string;
+  readonly report: Report;
+}): void => {
+  if (established === undefined) return;
+  const frontendsOf = (name: string) =>
+    [...new Set([...established.services, ...services])].flatMap(([service, { backend }]) =>
+      backend === name ? [service] : [],
+    );
+  const list = (names: readonly string[]) => [...new Set(names)].join(", ");
+  for (const [legacy, service] of Object.entries(authored)) {
+    const name = newName(legacy);
+    const below = established.services.get(name);
+    if ((service === null || service === false) && below !== undefined && isRecipeName(name)) {
+      const kept = [
+        `services.${name}`,
+        ...frontendsOf(name).map((frontend) => `services.${frontend}`),
+        ...[name, ...frontendsOf(name)].flatMap((holder) =>
+          established.proxy[holder] === undefined && holder !== name ? [] : [`proxy.${holder}`],
+        ),
+        ...(name === "database" && established.recipeId !== undefined ? ["recipe.options.database"] : []),
+      ];
+      const [frontend] = frontendsOf(name);
+      report(
+        "needs-review",
+        ["services", legacy],
+        `In Lando 3 this undid what earlier files set for ${name} and left the recipe's. Here ${list(kept)} stay as an earlier file has them.`,
+        `Remove from that file what the app doesn't need.${
+          frontend !== undefined
+            ? ` Without services.${frontend}, addresses go under proxy.${name}.`
+            : below.via === "cli"
+              ? ` If the recipe had a web server, set via on services.${name} again, which adds ${[...frontends, `${name}-nginx`].slice(0, 1).map((added) => `services.${added} and proxy.${added}`)}.`
+              : ""
+        }`,
+      );
+    }
+    const [, base] = /^(.+)_nginx$/u.exec(legacy) ?? [];
+    const [frontend] = base === undefined ? [] : (established.nginxFrontends.get(base) ?? []);
+    if (frontend !== undefined && definesService(mapping(service)))
+      report(
+        "needs-review",
+        ["services", legacy, "type"],
+        `Lando 3 had one service here. In Lando 4 services.${legacy} is a second one beside services.${frontend}, which has what an earlier file set for it.`,
+        `Move what services.${legacy} needs from services.${frontend}${usersOf(established, frontend)}.`,
+      );
+    if (mapping(service).command !== undefined && below?.command !== undefined && !isRecipeName(name))
+      report(
+        "needs-review",
+        ["services", legacy, "command"],
+        `If an earlier file set the command of ${name} under overrides, that won over this in Lando 3. An earlier file already in Lando 4 form doesn't show whether it did.`,
+        `Then remove services.${name}.command from the converted file.`,
+      );
+    const { environment } = mapping(mapping(service).overrides);
+    if (environment !== undefined && ownVariables(below).some((key) => !assigns(environment, key)))
+      report(
+        "needs-review",
+        ["services", legacy, "overrides", "environment"],
+        Array.isArray(environment)
+          ? `If an earlier file wrote its environment as a mapping, this list replaced it in Lando 3. In Lando 4 services.${name}.environment has both.`
+          : `If an earlier file wrote its environment as a list, Lando 3 ignored this mapping. In Lando 4 services.${name}.environment has both.`,
+        "Remove from the earlier file what the app doesn't need.",
+      );
+  }
+  for (const [name, { type, backend }] of services) {
+    if (typeId(type) !== "nginx" || typeof backend !== "string" || established.services.has(name)) continue;
+    const below = established.services.get(backend) ?? {};
+    const kept = ["command", "mounts", "port"].filter(
+      (key) => below[key] !== undefined && !(key === "port" && below[key] === LANDO3_DEFAULT_PORT),
+    );
+    if (kept.length > 0)
+      report(
+        "needs-review",
+        isWritten(["config", "via"]) ? ["config", "via"] : ["services", backend],
+        `An earlier file set ${kept.map((key) => `services.${backend}.${key}`).join(" and ")} for Apache, and services.${name} doesn't have them.`,
+        `Move to services.${name}.mounts what nginx needs, and remove the rest.`,
+      );
+  }
+  const name = newName("appserver");
+  const below = established.services.get(name);
+  if (below === undefined) return;
+  if (config.via !== undefined && established.recipeId !== undefined)
+    report(
+      "needs-review",
+      ["config", "via"],
+      `An earlier file is already in Lando 4 form, so this changes only what the recipe makes. If that file set via under services.${name}, it won over this in Lando 3. Routes it added for another web server don't move.`,
+      `Check ${list([`services.${name}`, ...[...frontends, ...frontendsOf(name)].flatMap((frontend) => [`services.${frontend}`, `proxy.${frontend}`]), `proxy.${name}`])}.`,
+    );
+  const [install] = asList(mapping(below.build).prepare);
+  if (config.build !== undefined && mapping(install).run === "npm install")
+    report(
+      "needs-review",
+      ["config", "build"],
+      `In Lando 3 this replaced npm install, which the recipe ran when no file set build. An earlier file already has it under services.${name}.build.`,
+      "Remove it from that file if the app installs its packages here.",
+    );
+  if (
+    mapping(authored.appserver).composer_version !== undefined &&
+    established.recipeId !== undefined &&
+    established.composerVersion !== undefined
+  )
+    report(
+      "needs-review",
+      ["services", "appserver", "composer_version"],
+      `This sets Composer for ${name} only. An earlier file's recipe.options.composer stays, and also decides whether the app has tooling.composer and tooling.create-project.`,
+      "Change recipe.options.composer in that file if they should follow.",
+    );
+  if (config.composer_version === false && mapping(below.composer).packages !== undefined)
+    report(
+      "needs-review",
+      ["config", "composer_version"],
+      `An earlier file gives ${name} Composer packages in services.${name}.composer, and this turns Composer off.`,
+      "Remove this setting if the app needs them.",
+    );
+  const { type: databaseType } = mapping(established.services.get("database"));
+  if (config.database !== undefined && established.recipeId !== undefined && !isRecipeValue(databaseType))
+    report(
+      "needs-review",
+      ["config", "database"],
+      "If an earlier file set services.database.type, that won over this in Lando 3. An earlier file already in Lando 4 form doesn't show whether it did.",
+      `Then remove this setting and what the converted file sets for ${list([
+        "services.database",
+        "recipe.options.database",
+        ...[...established.services, ...services].flatMap(([service, { type }]) =>
+          typeId(type) === "phpmyadmin" ? [`services.${service}`] : [],
+        ),
+      ])}.`,
+    );
+  if (
+    config.composer_version !== undefined &&
+    config.composer_version !== false &&
+    established.recipeId !== undefined &&
+    !isRecipeValue(below.composer)
+  )
+    report(
+      "needs-review",
+      ["config", "composer_version"],
+      below.composer === false
+        ? `An earlier file turns Composer off for ${name}. If it does so under services.${name}, that won over this in Lando 3.`
+        : `If an earlier file set composer_version under services.${name}, that won over this in Lando 3. An earlier file already in Lando 4 form doesn't show whether it did.`,
+      `Then remove this setting, services.${name}.composer, tooling.composer, and tooling.create-project from the converted file.`,
+    );
+};

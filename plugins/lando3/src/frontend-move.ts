@@ -1,4 +1,4 @@
-import { override, reset } from "@lando/sdk/landofile";
+import { isLandofileOverride, isMergeDirective, override, reset } from "@lando/sdk/landofile";
 import { PUBLIC_ROUTE_FACTS } from "@lando/sdk/schema";
 import { equal } from "./layer-delta-values.ts";
 import { type V4Wire, asList, hasPlainObjectPrototype, mapping } from "./lowering-contract.ts";
@@ -21,18 +21,30 @@ const movedTasks = (service: string, frontend: string, facts: RecipePrefixFacts 
 const rewriteText = (value: unknown, rewrite: (text: string) => string): unknown => {
   if (typeof value === "string") return rewrite(value);
   if (Array.isArray(value)) return value.map((item: unknown) => rewriteText(item, rewrite));
+  if (isMergeDirective(value))
+    return isLandofileOverride(value) ? override(rewriteText(value.value, rewrite)) : value;
   if (!hasPlainObjectPrototype(value)) return value;
   return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, rewriteText(item, rewrite)]));
 };
 
-/** The entries that read the URL Lando publishes for `service`, reading `frontend`'s instead. */
-export const followUrl = (entries: unknown, service: string, frontend: string): V4Wire => {
+/**
+ * The entries that read the URL Lando publishes for `service`, reading `frontend`'s instead. In the settings of
+ * another service, `service.url` is that one's own.
+ */
+export const followUrl = (
+  entries: unknown,
+  service: string,
+  frontend: string,
+  { isOther = false }: { readonly isOther?: boolean } = {},
+): V4Wire => {
   const named = new RegExp(String.raw`\bservices\.${service}\.(?=(?:${FACTS})\b)`, "gu");
   const quoted = `services["${service}"].`;
   const own = new RegExp(String.raw`(?<!\.)\bservice\.(?=(?:${FACTS})\b)`, "gu");
   const target = `services["${frontend}"].`;
-  const rewrite = (text: string) =>
-    text.replaceAll(quoted, target).replace(named, target).replace(own, target);
+  const rewrite = (text: string) => {
+    const moved = text.replaceAll(quoted, target).replace(named, target);
+    return isOther ? moved : moved.replace(own, target);
+  };
   return Object.fromEntries(
     Object.entries(mapping(entries)).flatMap(([key, value]) => {
       const moved = rewriteText(value, rewrite);
@@ -42,7 +54,7 @@ export const followUrl = (entries: unknown, service: string, frontend: string): 
 };
 
 /** The address every recipe gives the service that serves the app. */
-const DEFAULT_HOSTNAME = "{{ app.name }}.{{ proxy.defaultDomain }}";
+export const DEFAULT_HOSTNAME = "{{ app.name }}.{{ proxy.defaultDomain }}";
 
 /** The nginx service that answers HTTP for a service that only runs PHP-FPM. */
 const frontendOf = (name: string, services: ReadonlyMap<string, V4Wire>): string | undefined =>
@@ -55,6 +67,11 @@ const frontendOf = (name: string, services: ReadonlyMap<string, V4Wire>): string
 
 const isWeb = (route: unknown): boolean =>
   [undefined, 80, 443].some((port) => port === mapping(route).endpoint);
+
+const sameAddress = (left: unknown, right: unknown): boolean => {
+  const [one, other] = [mapping(left), mapping(right)];
+  return one.hostname === other.hostname && one.pathPrefix === other.pathPrefix;
+};
 
 /** Routes to the web port of a PHP-FPM service, sent to the nginx service in front of it. */
 export const routesToFrontend = (
@@ -75,9 +92,16 @@ export const routesToFrontend = (
   for (const [name, routes] of Object.entries(proxy)) {
     const to = frontendOf(name, services);
     if (to === undefined || !Array.isArray(routes)) continue;
-    const web = routes.filter(isWeb);
+    // Lando 3 sent an address that one service lists twice to the port listed last.
+    const last = routes.filter(
+      (route: unknown, index) =>
+        !routes
+          .slice(index + 1)
+          .some((later: unknown) => isWeb(later) !== isWeb(route) && sameAddress(later, route)),
+    );
+    const web = last.filter(isWeb);
     if (web.length === 0) continue;
-    const others = routes.filter((route: unknown) => !isWeb(route));
+    const others = last.filter((route: unknown) => !isWeb(route));
     if (others.length > 0) moved[name] = others;
     else delete moved[name];
     const own = asList(moved[to]);
@@ -168,7 +192,10 @@ export const moveToFrontend = (
     removed: Object.fromEntries(REMOVED.filter((key) => key in inherited).map((key) => [key, reset()])),
     service: Object.keys(environment).length === 0 ? {} : { environment },
     frontend: Object.fromEntries(
-      ["webroot", ...MOVED].filter((key) => key in inherited).map((key) => [key, inherited[key]]),
+      ["webroot", ...MOVED]
+        // nginx serves /app by itself.
+        .filter((key) => key in inherited && !(key === "webroot" && inherited[key] === "/app"))
+        .map((key) => [key, inherited[key]]),
     ),
     tasks: movedTasks(service, frontend, facts),
   };

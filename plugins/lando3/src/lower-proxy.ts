@@ -1,4 +1,9 @@
-import { isLegacyTagged, mergeLandofiles, parseRouteHostname } from "@lando/sdk/landofile";
+import {
+  isLandofileOverride,
+  isLegacyTagged,
+  mergeLandofiles,
+  parseRouteHostname,
+} from "@lando/sdk/landofile";
 import { EndpointInput, type RouteFilter, type RouteObjectInput, ServiceConfig } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 import { CATALOG, catalogTypeId, resolveCatalogType } from "./catalog.ts";
@@ -242,7 +247,7 @@ export const lowerProxy = (
 
 const decodeEndpoint = Schema.decodeUnknownResult(EndpointInput, { onExcessProperty: "error" });
 
-const servedHttpPorts = (
+export const servedHttpPorts = (
   service: V4Wire,
   serviceFacts: Lando3TranslatorPorts["serviceFacts"],
 ): ReadonlySet<number> => {
@@ -256,7 +261,7 @@ const servedHttpPorts = (
       ports.add(result.success.port);
   }
   // PHP that only runs commands serves nothing by itself.
-  if (Array.isArray(service.endpoints) || service.via === "cli") return ports;
+  if (Array.isArray(service.endpoints) || service.via === "cli" || service.via === "fpm") return ports;
   const resolution =
     typeof service.type === "string" ? resolveCatalogType(service.type, serviceFacts) : undefined;
   if (resolution?._tag === "resolved" && resolution.id !== "compose" && resolution.id !== "lando") {
@@ -280,8 +285,11 @@ interface ServiceViews {
 
 type Views = Omit<ServiceViews, "authored">;
 
+/** Where PHP behind nginx listens, unless it sets a port. */
+const FPM_PORT = 9000;
+
 /** The port of a catalog service that Lando 4 declares as TCP, and whether the server answers HTTP there. */
-const tcpListener = (
+export const tcpListener = (
   name: string,
   { authored, external, serviceFacts }: ServiceViews,
 ): { readonly port: number; readonly speaksHttp: boolean; readonly service: V4Wire } | undefined => {
@@ -290,6 +298,8 @@ const tcpListener = (
     typeof service.type === "string" ? resolveCatalogType(service.type, serviceFacts) : undefined;
   if (resolution?._tag !== "resolved") return undefined;
   const facts = serviceFacts[resolution.id];
+  if (service.via === "fpm")
+    return { port: numericPort(service.port) ?? FPM_PORT, speaksHttp: false, service };
   const port = numericPort(service.port) ?? facts?.listener?.port;
   if (port === undefined || facts?.httpPort === facts?.listener?.port) return undefined;
   if (facts?.httpPort === port || servedHttpPorts(service, serviceFacts).has(port)) return undefined;
@@ -402,7 +412,8 @@ export const bindPortlessRouteDefaults = (
   },
 ): void => {
   const proxy = hasPlainObjectPrototype(fragment.proxy) ? fragment.proxy : {};
-  for (const [name, routes] of Object.entries(proxy)) {
+  for (const [name, written] of Object.entries(proxy)) {
+    const routes: unknown = isLandofileOverride(written) ? written.value : written;
     if (!Array.isArray(routes)) continue;
     const authored = services.get(name);
     const recipe = options.external.get(name);
@@ -421,9 +432,22 @@ export const bindPortlessRouteDefaults = (
         const { endpoint: _, ...route } = mapping(entry);
         routes[index] = route;
       });
+    const facts = options.serviceFacts[catalogTypeId(String(service.type).split(":")[0] ?? "")];
     const served = servedHttpPorts(service, options.serviceFacts);
     // Known HTTP(S) keeps portless selection on the catalog/authored default.
-    if (served.size > 0) continue;
+    if (served.size > 0) {
+      // Beside a route to another port, Lando 4 can't tell which one these mean.
+      const httpPort = facts?.httpPort;
+      const isShared =
+        httpPort !== facts?.listener?.port &&
+        routes.some((entry) => ![undefined, httpPort].includes(numericPort(mapping(entry).endpoint)));
+      if (isShared && httpPort !== undefined)
+        routes.forEach((entry, index) => {
+          if (hasPlainObjectPrototype(entry) && entry.endpoint === undefined)
+            routes[index] = { ...entry, endpoint: httpPort };
+        });
+      continue;
+    }
     let defaulted = false;
     routes.forEach((entry, index) => {
       if (!hasPlainObjectPrototype(entry) || entry.endpoint !== undefined) return;

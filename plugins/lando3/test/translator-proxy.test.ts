@@ -314,7 +314,7 @@ test("lowers portless and custom Compose routes as numeric selectors without wri
   const result = await translateFiles([
     [
       ".lando.yml",
-      "name: routes\nservices:\n  who: {type: compose, services: {image: 'traefik/whoami:v1.10'}}\n  node: {type: 'node:22'}\nproxy:\n  who: [who.demo, 'who.demo:8080/api']\n  node: ['node.demo:3000', 'node.demo:9229']\n",
+      "name: routes\nservices:\n  who: {type: compose, services: {image: 'traefik/whoami:v1.10'}}\n  node: {type: 'node:22'}\nproxy:\n  who: [who.demo, 'who.demo:8080/api']\n  node: ['node.demo:3000', 'debug.demo:9229']\n",
     ],
   ]);
   // Then portless Compose routes default to endpoint 80, custom ports stay numeric, and no
@@ -334,7 +334,7 @@ test("lowers portless and custom Compose routes as numeric selectors without wri
       route("who.demo", { endpoint: 80 }),
       route("who.demo", { endpoint: 8080, pathPrefix: "/api", filters: [strip("/api")] }),
     ],
-    node: [route("node.demo", { endpoint: 3000 }), route("node.demo", { endpoint: 9229 })],
+    node: [route("node.demo", { endpoint: 3000 }), route("debug.demo", { endpoint: 9229 })],
   });
   expect(
     result.diagnostics
@@ -519,7 +519,7 @@ test("keeps raw ports intent and published API4 HTTP without synthesizing endpoi
   const result = await translateFiles([
     [
       ".lando.yml",
-      "name: routes\nservices:\n  web:\n    api: 4\n    type: lando\n    image: traefik/whoami:v1.10\n    ports: ['80/http']\n  bare:\n    type: compose\n    services: {image: 'traefik/whoami:v1.10', ports: ['8080:80']}\nproxy:\n  web: [web.demo]\n  bare: [bare.demo, 'bare.demo:8080']\n",
+      "name: routes\nservices:\n  web:\n    api: 4\n    type: lando\n    image: traefik/whoami:v1.10\n    ports: ['80/http']\n  bare:\n    type: compose\n    services: {image: 'traefik/whoami:v1.10', ports: ['8080:80']}\nproxy:\n  web: [web.demo]\n  bare: [bare.demo, 'alt.demo:8080']\n",
     ],
   ]);
   const services = result.merged.services;
@@ -532,7 +532,7 @@ test("keeps raw ports intent and published API4 HTTP without synthesizing endpoi
   expect(isPlainRecord(bare) ? bare.endpoints : undefined).toBeUndefined();
   expect(result.merged.proxy).toEqual({
     web: [route("web.demo")],
-    bare: [route("bare.demo", { endpoint: 80 }), route("bare.demo", { endpoint: 8080 })],
+    bare: [route("bare.demo", { endpoint: 80 }), route("alt.demo", { endpoint: 8080 })],
   });
   expect(
     result.diagnostics

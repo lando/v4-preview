@@ -993,3 +993,172 @@ test.each(["php", "php:8.3"])("a site config follows a recipe's nginx for type: 
   });
   expect(services.appserver).not.toHaveProperty("mounts");
 });
+
+const ONE = ".lando.yml";
+const LOCAL = ".lando.local.yml";
+/** The app after its files convert one at a time, with every note. */
+const oneByOne = async (first: string, second: string) => {
+  const below = await convert({ [ONE]: first });
+  const above = await convert({ [LOCAL]: second }, below.outputs);
+  return {
+    ...above,
+    notes: above.diagnostics.map(({ message, remediation }) => `${message} ${remediation}`),
+  };
+};
+/** Where the routes of a service go, as `host:port`. */
+const ports = (document: Mapping, name: string): readonly string[] => {
+  const routes = mapping(document.proxy)[name];
+  return [
+    ...new Set(
+      (Array.isArray(routes) ? routes : []).map(
+        (route) => `${mapping(route).hostname}:${mapping(route).endpoint}`,
+      ),
+    ),
+  ];
+};
+/** The same app from both files at once, and one file at a time. */
+const bothWays = async (first: string, second: string) => [
+  await convert({ [ONE]: first, [LOCAL]: second }),
+  await oneByOne(first, second),
+];
+
+test.each([
+  ["services: {db: {type: 'mysql:8.0', overrides: {image: 'mysql:8.0.35'}}, web: {type: php}}", "db", "web"],
+  ["recipe: lamp\nservices: {database: {overrides: {image: 'mysql:5.7'}}}", "database", "appserver"],
+])(
+  "a MySQL image of the app's own goes without a version, and PHP gets a client: %s",
+  async (text, db, web) => {
+    const { services } = await convert({ [ONE]: `name: app\n${text}\n` });
+    expect(services[db]).toMatchObject({ type: "mysql", image: expect.stringMatching(/^mysql:/u) });
+    expect(services[web]).toMatchObject({ dbClient: "mysql:8.0" });
+  },
+);
+
+test("a node service keeps nothing of the PHP it was, and no web root of its own", async () => {
+  for (const { services } of await bothWays(
+    "name: app\nservices: {web: {type: 'php:8.3', webroot: web}}\n",
+    "services: {web: {type: 'node:24'}}\n",
+  )) {
+    expect(services.web).toMatchObject({ type: "node:24" });
+    expect(services.web).not.toHaveProperty("webroot");
+    expect(services.web).not.toHaveProperty("allowOverride");
+  }
+  const own = await service("services: {db: {type: 'node:24', webroot: web}}");
+  expect(own).not.toHaveProperty("webroot");
+  expect(own.notes).toContainEqual(expect.stringContaining("LANDO_WEBROOT"));
+});
+
+test("via: cli in a recipe's config takes its web server, and the tasks that read its address", async () => {
+  const lemp = await convert({ [ONE]: "name: app\nrecipe: lemp\nconfig: {via: cli}\n" });
+  expect(Object.keys(lemp.services).sort()).toEqual(["appserver", "database"]);
+  const wordpress = await convert({ [ONE]: "name: app\nrecipe: wordpress\nconfig: {via: cli}\n" });
+  const tooling = mapping(wordpress.document.tooling);
+  expect(tooling["wp-install"]).toEqual({ disabled: true });
+  expect(tooling["wp-replace-url"]).toEqual({ disabled: true });
+  expect(tooling.wp).not.toHaveProperty("disabled");
+});
+
+test.each(["proxy: {web: [web.lndo.site]}", "services: {web: {portforward: true}}"])(
+  "a node service that a later file reaches listens on port 80: %s",
+  async (text) => {
+    const first = "name: app\nservices: {web: {type: 'node:24', command: npm start}}\n";
+    for (const { services } of await bothWays(first, `${text}\n`))
+      expect(services.web).toMatchObject({ port: 80 });
+  },
+);
+
+test.each(["image: 'my/php:1'", "build: ./docker"])(
+  "PHP with overrides: {%s} gets the mail server's address, and not Lando's mail setup",
+  async (own) => {
+    const { services } = await convert({
+      [ONE]: `name: app\nservices: {appserver: {type: php, overrides: {${own}}}, mail: {type: mailpit}}\n`,
+    });
+    expect(services.appserver).toMatchObject({ environment: { MAIL_HOST: "mail", MAIL_PORT: "1025" } });
+    expect(services.mail).toMatchObject({ mailFrom: false });
+  },
+);
+
+test("a later mailFrom joins the earlier one, and a service has the last of two mail servers", async () => {
+  const first =
+    "name: app\nservices: {web: {type: php}, w3: {type: php}, mail: {type: mailpit, mailFrom: [web]}}\n";
+  for (const { services } of await bothWays(first, "services: {mail: {mailFrom: [w3]}}\n"))
+    expect([mapping(services.mail).mailFrom ?? ["w3", "web"]].flat().toSorted()).toEqual(["w3", "web"]);
+  const two = await convert({
+    [ONE]: "name: app\nservices: {appserver: {type: php}, old: {type: mailpit}, new: {type: mailpit}}\n",
+  });
+  expect(two.services.old).toMatchObject({ mailFrom: false });
+  expect(two.services.appserver).toMatchObject({ environment: { MAIL_HOST: "new" } });
+  expect(two.notes).toContainEqual(expect.stringContaining("Two mail servers catch the mail of appserver"));
+});
+
+test.each(["apache", "nginx"])(
+  "via: %s over a converted via: cli says what the web server misses",
+  async (via) => {
+    const { notes } = await oneByOne(
+      "name: app\nrecipe: lamp\nconfig: {via: cli}\n",
+      `services: {appserver: {via: ${via}}}\n`,
+    );
+    expect(notes).toContainEqual(expect.stringContaining("with via: cli, so it has no address"));
+  },
+);
+
+test("a route the app gave PHP still names port 80 once nothing serves it", async () => {
+  for (const { document } of await bothWays(
+    "name: app\nrecipe: lamp\nproxy: {appserver: [www.lndo.site]}\n",
+    "services: {appserver: {via: cli, command: php -S 0.0.0.0:80}}\n",
+  ))
+    expect(ports(document, "appserver")).toEqual(["www.lndo.site:80"]);
+});
+
+test("a database login in the image's own variables wins over creds, as in Lando 3", async () => {
+  const { creds, environment, notes } = await service(
+    "services: {db: {type: mysql, creds: {user: ann}, overrides: {environment: {MYSQL_USER: bob}}}}",
+  );
+  expect(environment).toMatchObject({ MYSQL_USER: "bob" });
+  expect(creds).not.toHaveProperty("user");
+  expect(notes).toContainEqual(expect.stringContaining("so creds.user went"));
+});
+
+test("phpMyAdmin still looks for the database that another file replaced", async () => {
+  for (const { services } of await bothWays(
+    "name: app\nservices: {database: {type: mysql}, pma: {type: phpmyadmin}}\n",
+    "services: {database: {type: postgres}}\n",
+  ))
+    expect(services.pma).toMatchObject({ hosts: ["database"], creds: { user: "root" } });
+});
+
+test.each([
+  ["drupal11", "drush"],
+  ["laravel", "artisan"],
+  ["symfony", "console"],
+])("a %s app whose appserver becomes node loses what only PHP runs", async (recipe, task) => {
+  for (const { document, services } of await bothWays(
+    `name: app\nrecipe: ${recipe}\n`,
+    "services: {appserver: {type: 'node:24'}}\n",
+  )) {
+    const tooling = mapping(document.tooling);
+    expect(tooling[task]).toEqual({ disabled: true });
+    expect(mapping(tooling.composer).disabled ?? true).toBe(true);
+    for (const key of ["composer", "webroot", "allowOverride", "uploadDirs"])
+      expect(services.appserver).not.toHaveProperty(key);
+  }
+});
+
+test("a Redis command of the app's own replaces the one persist was part of", async () => {
+  const { persist, command, notes } = await service(
+    "services: {db: {type: redis, persist: true, overrides: {command: redis-server --port 6379}}}",
+  );
+  expect(persist).toBeUndefined();
+  expect(command).toEqual(["redis-server", "--port", "6379"]);
+  expect(notes).toContainEqual(expect.stringContaining("made persist part of the Redis command"));
+});
+
+test("an address that one service lists twice goes to the port listed last", async () => {
+  for (const { document, services } of await bothWays(
+    "name: app\nrecipe: lamp\nproxy: {appserver: [app.lndo.site]}\n",
+    "proxy: {appserver: ['app.lndo.site:3000']}\n",
+  )) {
+    expect(ports(document, "appserver")).toEqual(["app.lndo.site:3000"]);
+    expect(services.appserver).not.toHaveProperty("routes");
+  }
+});
