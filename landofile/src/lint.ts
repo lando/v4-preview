@@ -5,6 +5,7 @@ import type {
   LandofileNotFoundError,
 } from "@lando/sdk/errors";
 import { landofileLoadFailures } from "@lando/sdk/errors";
+import { isMarkedLando4 } from "@lando/sdk/landofile";
 import {
   type ConfigLintResult,
   type ConfigLintSkip,
@@ -340,7 +341,12 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
     failure?._tag === "LandofileDialectMixError"
       ? [failure.conflictingLayer]
       : failure?._tag === "Lando3LandofileDetected"
-        ? documents.filter(({ include }) => include === undefined).map((source) => source.file)
+        ? documents
+            .filter(
+              // Conversion refuses a Lando 4 file with an error in it, so its errors have to show.
+              ({ include, content, document }) => include === undefined && !isMarkedLando4(content, document),
+            )
+            .map((source) => source.file)
         : undefined;
   const unique = hintedFindings(
     mergeLoadFindings(

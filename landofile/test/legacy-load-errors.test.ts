@@ -343,6 +343,19 @@ test("detects legacy raw keys after a native syntax error", async () => {
 
 const TEXT_ROUTE = "proxy:\n  web:\n    - x.lndo.site\nservices:\n  web:\n    type: php:8.3\n    nope: 1\n";
 const HINT = "If this file is from Lando 3, convert it with `lando app:config:translate --from lando3`.";
+test("lint shows the errors of a Lando 4 file beside one that has to be converted", async () => {
+  await writeFile(join(root, ".lando.yml"), "name: app\nrecipe: lamp\n");
+  const local = "services:\n  web:\n    prot: 3000\n";
+  const findings = async (content: string) => {
+    await writeFile(join(root, ".lando.local.yml"), content);
+    const { violations } = await Effect.runPromise(lintLandofile({ cwd: root }));
+    return violations.map(({ reason, path }) => reason ?? path.join("."));
+  };
+  expect(await findings(`runtime: 4\n${local}`)).toEqual(["services.web.prot", "Lando3LandofileDetected"]);
+  // Conversion reads this one as Lando 3.
+  expect(await findings(local)).toEqual(["Lando3LandofileDetected"]);
+});
+
 test("an invalid file that could be Lando 3 keeps its error and names the conversion", async () => {
   for (const name of [".lando.yml", ".lando.local.yml"]) {
     await writeFile(join(root, ".lando.yml"), "name: app\n");
