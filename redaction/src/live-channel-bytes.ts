@@ -145,6 +145,19 @@ const stripEmittedPrefix = (text: string, prefix: string): string => {
   return text.slice(common);
 };
 
+/**
+ * What `text`, the masked form of emitted context plus `fresh`, adds to the
+ * output. A mask that ends inside the context changes only what is already out,
+ * so `fresh` follows as written instead of after a second copy of that context.
+ */
+const addedOutput = (text: string, emitted: string, fresh: string): string => {
+  const stripped = stripEmittedPrefix(text, emitted);
+  if (stripped.length <= fresh.length || !stripped.endsWith(fresh)) return stripped;
+  const freshStart = text.length - fresh.length;
+  const sentinel = text.lastIndexOf(REDACTED, freshStart);
+  return sentinel !== -1 && sentinel + REDACTED.length > freshStart ? stripped : fresh;
+};
+
 const encoder = new TextEncoder();
 const statelessUtf8 = new TextDecoder("utf-8", { ignoreBOM: true });
 
@@ -306,7 +319,7 @@ export const createBytesChannel = (
     // continuation, prefix-redact the rest, and fail closed into a new
     // suppression when the piece itself opens a construct.
     const safeCombined = lineHold.releaseFragment(combined, { final: isEnd });
-    const safe = stripEmittedPrefix(safeCombined, prevEmitted);
+    const safe = addedOutput(safeCombined, prevEmitted, text);
     if (isEnd || lineHold.suppressing()) {
       clearPieceContext();
     } else if (safeCombined === combined) {
@@ -359,8 +372,11 @@ export const createBytesChannel = (
       if (prevEmitted.length > 0) heldStripPrefix = prevEmitted;
       return;
     }
-    const strippedFirst = stripEmittedPrefix(released[0] ?? "", prevEmitted);
-    const adjusted = [strippedFirst, ...released.slice(1)];
+    const [first = "", ...rest] = released;
+    const adjusted = [
+      rest.length === 0 ? addedOutput(first, prevEmitted, line) : stripEmittedPrefix(first, prevEmitted),
+      ...rest,
+    ];
     releaseLines(adjusted, valueLayerChanged || adjusted.length !== 1 || adjusted[0] !== line);
   };
 
