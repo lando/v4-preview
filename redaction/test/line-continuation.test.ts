@@ -200,3 +200,18 @@ describe("line continuation: a cut piece that opens a value", () => {
     expect(output).not.toContain("eyJhbGciOi");
   });
 });
+
+describe("line continuation: a released YAML value", () => {
+  test("a doubled apostrophe does not end the value of a key that starts its line", () => {
+    // Given a value whose hold expired before the line with the apostrophe arrived.
+    const time = clock();
+    const stream = createLineStreamRedactor(createRedactor("secrets"), { timeBound: time.timeBound });
+    expect(stream.push("password: 'abc")).toEqual([]);
+    time.advance(500);
+    expect(stream.expire()).toEqual(["password: '[redacted]'"]);
+    // Then the value goes on until its own closer.
+    expect(stream.push("it''s hunter2")).toEqual([]);
+    expect(stream.push("end'")).toEqual([]);
+    expect(stream.push("service: web")).toEqual(["service: web"]);
+  });
+});

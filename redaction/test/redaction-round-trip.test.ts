@@ -231,6 +231,21 @@ const decodedLiteralCases = [
   ],
 ] as const;
 
+/** A reference in encoded text stays readable wherever the same text shows it when printed on its own. */
+const encodedReferenceCases = [
+  ["assignment", "a\nauth=${secret:APP_KEY}\nb"],
+  ["last assignment", "a\nauth=$APP_KEY"],
+  ["double-quoted assignment", 'a\nauth="${secret:APP_KEY}"\nb'],
+  ["quoted message", `Invalid 'password: "\${APP_KEY}"'\nb`],
+].flatMap(([name, text]) => {
+  const once = JSON.stringify({ c: text });
+  const twice = JSON.stringify({ m: once });
+  return [
+    [`${name} reference inside JSON`, once, once] as const,
+    [`${name} reference inside JSON inside JSON`, twice, twice] as const,
+  ];
+});
+
 /** A shell word is every adjacent quoted part and suffix, up to the quote that closes the text around it. */
 const shellWordCases = [
   ["escaped quote between single-quoted parts", String.raw`password='it'\''hunter2'`, `password=${REDACTED}`],
@@ -281,6 +296,7 @@ const multiLineCases = [
     `echo "password=${REDACTED}`,
   ],
   ["apostrophe on a later line of a value", "password: 'abc\nit''s hunter2\nend'", `password: '${REDACTED}'`],
+  ["apostrophe on the key's own line", "password: 'it''s abc\nhunter2'\nok", `password: '${REDACTED}'\nok`],
   [
     "doubled quote ending a line before another value",
     "password: 'x''\nfoo token: 'hunter2'",
@@ -300,6 +316,7 @@ for (const [name, input, expected] of [
   ...quotedMessageCases,
   ...encodedLineCases,
   ...decodedLiteralCases,
+  ...encodedReferenceCases,
   ...shellWordCases,
   ...multiLineCases,
   ...referenceCases.map(([name, value, terminator, prefix]) => {

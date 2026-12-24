@@ -298,3 +298,16 @@ describe("open multiline constructs adjacent to Bearer or signed queries (#3012)
     }
   });
 });
+
+describe("linear reading of escaped text", () => {
+  test.each([
+    ["a run of backslashes", `password=${"\\".repeat(200_000)}"x"`],
+    ["repeated encoded assignments", `"${"a\\npassword='b' ".repeat(12_000)}"`],
+    ["repeated shell words", `password='abc'"def" `.repeat(10_000)],
+    ["repeated YAML apostrophes", `password: 'a${"''b\n".repeat(50_000)}`],
+  ])("masks %s in linear time", (_, input) => {
+    const started = performance.now();
+    expect(createRedactor("secrets").redactString(input)).toContain("[redacted]");
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+});

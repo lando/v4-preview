@@ -192,6 +192,23 @@ describe("live channel continuation suppression", () => {
     expect(drain(channel)).toEqual(["public\n"]);
   });
 
+  test("text after a masked value is delivered once wherever the piece cap cuts the line", () => {
+    const line = String.raw`"x: 1\nmysql:\/\/drupal:hunter2@database\/db ready"`;
+    for (let maxPieceBytes = 24; maxPieceBytes < 64; maxPieceBytes += 1) {
+      const channel = createLiveChannel({
+        kind: "bytes",
+        redactor: createRedactor("secrets"),
+        payloadValues: () => [],
+        maxPieceBytes,
+      });
+      channel.feed(encoder.encode(`${line}\n`));
+      channel.end();
+      const delivered = drain(channel).join("");
+      expect(delivered.split("@database"), `cap ${maxPieceBytes}: ${delivered}`).toHaveLength(2);
+      expect(delivered.split("ready"), `cap ${maxPieceBytes}: ${delivered}`).toHaveLength(2);
+    }
+  });
+
   test("an unterminated tail after a released value is suppressed at end of stream", () => {
     // Given a released value whose continuation is still open.
     const clock = liveClock();
