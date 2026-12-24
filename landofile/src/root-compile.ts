@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
 import { LandofileParseError } from "@lando/sdk/errors";
 import { containsExpressionOpener } from "@lando/sdk/expressions";
@@ -15,19 +15,23 @@ import { captureCompilationContext } from "./compilation.ts";
 import { rejectComposeKeys } from "./compose/rejections.ts";
 import { withoutIncludeConditions } from "./include-condition-shape.ts";
 import type { ProjectIncludeReader } from "./include-context.ts";
+import { assertUnderRoot } from "./include-guard.ts";
+import { readFragment } from "./include-local.ts";
 import { type IncludeResolutionSession, createIncludeResolutionSession } from "./include-session.ts";
 import { type PresentLandofileLayer, landofileLayerPaths, presentLandofileLayers } from "./layers.ts";
 import { loadContext, withConsistentRootRead } from "./load-context.ts";
-import { DEFAULT_LANDOFILE_LOAD_POLICY } from "./load-expression-file.ts";
+import { DEFAULT_LANDOFILE_LOAD_POLICY, type LandofileLoadPolicy } from "./load-expression-file.ts";
 import { finishLoadStage } from "./load-failures.ts";
 import { composePreparedLayers } from "./pipeline/compose.ts";
 import { classifyLoadFailure } from "./pipeline/legacy.ts";
 import { materializeLandofileLayer, mergeRecipeLayers } from "./pipeline/materialize.ts";
 import type { LandofileEvaluationInputs, LandofileRuntimeInputs } from "./ports.ts";
+import { hostExpressionEnvironment } from "./recipe-expressions.ts";
 import type { LandofileReplacement } from "./replacement.ts";
 import { composeRootSources, prepareRootSources, sourceDocument } from "./root-sources.ts";
 import { prepareLandofileContent, prepareLandofileSource } from "./source.ts";
 import { detectTemplateDirective } from "./template-render.ts";
+import { resolveToolingIncludes } from "./tooling-includes.ts";
 import { rejectUnsupportedToolingFeatures } from "./tooling-unsupported.ts";
 import { validationErrorFromCause } from "./validation.ts";
 
@@ -328,19 +332,22 @@ export const composeLandofileRootLayers = Effect.fn("Landofile.composeLayers")(f
   return evaluated;
 }, Effect.scoped);
 
-export const composeProjectLandofileDocument = Effect.fnUntraced(function* (
-  appRoot: string,
-  layers: readonly { readonly layer: PresentLandofileLayer; readonly content: string }[],
-  projectFiles: ProjectIncludeReader,
-  onSkipNonLocalInclude?: () => void,
-) {
+interface ComposeInput {
+  readonly layers: readonly { readonly layer: PresentLandofileLayer; readonly content: string }[];
+  readonly env: Readonly<Record<string, string>>;
+  readonly policy: LandofileLoadPolicy;
+  readonly projectFiles: ProjectIncludeReader;
+  readonly onSkipNonLocalInclude?: (() => void) | undefined;
+}
+
+const composeLayerContents = Effect.fnUntraced(function* (appRoot: string, input: ComposeInput) {
   const context = {
     appRoot,
-    compilationContext: captureCompilationContext(appRoot, {}),
+    compilationContext: captureCompilationContext(appRoot, input.env),
     pendingSites: [],
-    policy: { ...DEFAULT_LANDOFILE_LOAD_POLICY, allowFileAccess: false },
+    policy: input.policy,
   };
-  const prepared = yield* Effect.forEach(layers, ({ layer, content }) => {
+  const prepared = yield* Effect.forEach(input.layers, ({ layer, content }) => {
     const directive = detectTemplateDirective(content);
     if (directive !== undefined && directive.engineId !== "none")
       return Effect.fail(
@@ -357,10 +364,51 @@ export const composeProjectLandofileDocument = Effect.fnUntraced(function* (
     );
   });
   const session = yield* createIncludeResolutionSession({ appRoot, readOnly: true });
-  const { document } = yield* composePreparedLayers(prepared, context, {
+  return yield* composePreparedLayers(prepared, context, {
     session,
-    projectFiles,
-    ...(onSkipNonLocalInclude === undefined ? {} : { onSkipNonLocalInclude }),
+    projectFiles: input.projectFiles,
+    ...(input.onSkipNonLocalInclude === undefined
+      ? {}
+      : { onSkipNonLocalInclude: input.onSkipNonLocalInclude }),
   });
-  return document;
 }, Effect.scoped);
+
+export const composeProjectLandofileDocument = (
+  appRoot: string,
+  layers: ComposeInput["layers"],
+  projectFiles: ProjectIncludeReader,
+  onSkipNonLocalInclude?: () => void,
+) =>
+  composeLayerContents(appRoot, {
+    layers,
+    env: {},
+    policy: { ...DEFAULT_LANDOFILE_LOAD_POLICY, allowFileAccess: false },
+    projectFiles,
+    onSkipNonLocalInclude,
+  }).pipe(Effect.map(({ document }) => document));
+
+/** Read the local files that the given layers include, as a load does. Nothing is fetched or written. */
+export const checkLocalIncludes = Effect.fn("Landofile.checkLocalIncludes")(function* (
+  appRoot: string,
+  layers: ComposeInput["layers"],
+) {
+  const { document, scope } = yield* composeLayerContents(appRoot, {
+    layers,
+    env: hostExpressionEnvironment(),
+    policy: DEFAULT_LANDOFILE_LOAD_POLICY,
+    projectFiles: (sourceRoot, source) =>
+      Effect.tryPromise({
+        try: async () => {
+          const filePath = await assertUnderRoot(appRoot, resolve(sourceRoot, source), source);
+          return { ...(await readFragment(filePath, source)), filePath };
+        },
+        catch: (cause) => cause,
+      }),
+    onSkipNonLocalInclude: () => {},
+  });
+  const acquired = yield* materializeLandofileLayer(join(appRoot, ".lando.yml"), document, {
+    ...scope,
+    siteFilter: ({ path: [key] }) => key === "includes" || key === "toolingIncludes",
+  });
+  yield* resolveToolingIncludes({ document: acquired, loadScope: scope, appRoot, sourceRoot: appRoot });
+});

@@ -32,6 +32,7 @@ import {
 } from "./app-config-translate-document-set.ts";
 import { encodeTranslateOutputs } from "./app-config-translate-encode.ts";
 import { validateTranslatedIncludeTargets } from "./app-config-translate-includes.ts";
+import { checkKeptIncludes } from "./app-config-translate-kept-includes.ts";
 import type { AppConfigTranslateResult } from "./app-config-translate-output.ts";
 import { renderTranslateTargets } from "./app-config-translate-output.ts";
 import { readTranslateDocuments } from "./app-config-translate-read.ts";
@@ -211,6 +212,13 @@ export const appConfigTranslate = Effect.fn("AppConfigTranslate.translate")(func
           },
           target.encode,
         );
+  if (encoded.length > 0)
+    yield* checkKeptIncludes({
+      appRoot,
+      documents,
+      lando4Layers: currentLowerV4Fragments,
+      converted: new Map(encoded.map(({ target }) => [target.layer, target.content])),
+    });
   const { redactor } = yield* resolveSecretsRedactor({ sourceEnv: (yield* CliInvocation).env });
   const encodingDiagnostics = [...frontendDiagnostics, ...encoded.flatMap((result) => result.diagnostics)];
   const includeDiagnostics = yield* validateTranslatedIncludeTargets(appRoot, outputs);

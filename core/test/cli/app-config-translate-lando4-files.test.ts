@@ -327,7 +327,7 @@ test("a Lando 4 file that includes a missing file stops the conversion", async (
   const missing = "includes:\n  - ./absent.yml\n";
   const { changed, text } = await translate({ [MAIN]: lando3Recipe, [LOCAL]: missing }, []);
   expect(changed).toEqual([]);
-  expect(text).toContain(`${LOCAL} includes ./absent.yml, which does not exist`);
+  expect(text).toMatch(/Include \.\/absent\.yml .* does not exist/u);
   for (const local of [
     missing.replace("absent", "present"),
     "includes:\n  - source: ./absent.yml\n    kind: tooling\n    flatten: true\n    optional: true\n",
@@ -339,6 +339,32 @@ test("a Lando 4 file that includes a missing file stops the conversion", async (
     );
     expect(result.changed, result.text).toEqual([MAIN]);
   }
+});
+
+test.each([
+  ["the include shorthand", { [LOCAL]: "include:\n  - ./absent.yml\n" }],
+  [
+    "a tooling include",
+    { [LOCAL]: "includes:\n  - source: ./absent.yml\n    kind: tooling\n    flatten: true\n" },
+  ],
+  [
+    "an include of an include",
+    { [LOCAL]: "includes:\n  - ./a.yml\n", "a.yml": "includes:\n  - ./absent.yml\n" },
+  ],
+  [
+    "a condition the converted recipe meets",
+    { [LOCAL]: "includes:\n  - source: ./absent.yml\n    when: '{{ eq(recipe.php, \"8.3\") }}'\n" },
+  ],
+])("a missing file behind %s stops the conversion", async (_name, files) => {
+  const { changed, text } = await translate({ [MAIN]: lando3Recipe, ...files }, []);
+  expect(changed).toEqual([]);
+  expect(text).toContain("absent.yml");
+});
+
+test("an include whose condition the converted recipe does not meet is not read", async () => {
+  const local = "includes:\n  - source: ./absent.yml\n    when: '{{ eq(recipe.php, \"8.2\") }}'\n";
+  const { changed, text } = await translate({ [MAIN]: lando3Recipe, [LOCAL]: local }, []);
+  expect(changed, text).toEqual([MAIN]);
 });
 
 test("a TypeScript file above the converted ones gets a note, because Lando does not run it", async () => {
