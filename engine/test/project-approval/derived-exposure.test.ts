@@ -278,3 +278,20 @@ secrets:
   await trust();
   expect(await review(plan.services)).toEqual([]);
 });
+
+test("a secret whose path is broken does not hide an outside mount from lint", async () => {
+  await symlink(join(temp, "nowhere"), join(temp, "project/dangling"));
+  const { lint } = await app(`  web:
+    type: compose
+    image: alpine:3.22
+    mounts:
+      - type: bind
+        source: OUTSIDE
+        target: /srv/outside
+    secrets: [token]
+secrets:
+  token:
+    file: ./dangling
+`);
+  expect(await lint()).toEqual(["services.web.mounts"]);
+});

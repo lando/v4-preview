@@ -273,12 +273,16 @@ export const lintProjectHostAccess = Effect.fnUntraced(function* (
   const appRoot = landofile.context.appRoot;
   const input = { landofile };
   const inventory = projectInventory(input, file);
+  // Each collection stands alone, so a broken secret path cannot hide a bind, or the other way around.
   const mounts = yield* Effect.tryPromise(() => realpath(appRoot)).pipe(
     Effect.flatMap((root) =>
       Effect.zipWith(
-        collectBindExposures(input, root, file),
-        collectSecretFileExposures(input, [root], file),
-        (binds, secrets) => [...binds, ...secrets.exposures],
+        collectBindExposures(input, root, file).pipe(Effect.orElseSucceed(() => [])),
+        collectSecretFileExposures(input, [root], file).pipe(
+          Effect.map(({ exposures }) => exposures),
+          Effect.orElseSucceed(() => []),
+        ),
+        (binds, secrets) => [...binds, ...secrets],
       ),
     ),
     Effect.orElseSucceed(() => []),
