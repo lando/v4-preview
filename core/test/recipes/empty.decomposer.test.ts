@@ -51,9 +51,9 @@ describe("empty decomposition", () => {
       producer: emptyProducer,
       options: {},
     });
-    expect(authoringOf(defaults)).toEqual({ runtime: 4 });
-    expect<unknown>(result.fragment).toEqual({ runtime: 4, recipe: result.provenance });
-    expect(Object.keys(result.fragment).sort()).toEqual(["recipe", "runtime"]);
+    expect(authoringOf(defaults)).toEqual({ lando: "^4" });
+    expect<unknown>(result.fragment).toEqual({ lando: "^4", recipe: result.provenance });
+    expect(Object.keys(result.fragment).sort()).toEqual(["lando", "recipe"]);
   });
 
   test("accepts the app-name answer the translator forwards and omits it from provenance", () => {

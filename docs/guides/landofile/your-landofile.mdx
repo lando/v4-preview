@@ -349,7 +349,7 @@ Lando applies settings in this order:
 
 Within one file, matching variants merge `environment`, `labels`, `build.args` and tooling environment entries by name, just like included fragments. If the file sets `A=1` and a variant sets `B=2`, you get both, whether you use lists or maps. Use `!override` to replace the whole value. The [root layer rules](#override-a-list-in-a-local-layer) still apply between files such as `.lando.yml` and `.lando.local.yml`.
 
-Keep `name`, `runtime`, `lando`, and `recipe` at the top level. Put another variant beside the first one, not inside `config`. To switch a separate file on or off, put [`when` on the include](./includes-and-lockfile.mdx#include-a-fragment-only-when-a-condition-holds) instead of putting `includes` inside `config`.
+Keep `name`, `lando`, and `recipe` at the top level. Put another variant beside the first one, not inside `config`. To switch a separate file on or off, put [`when` on the include](./includes-and-lockfile.mdx#include-a-fragment-only-when-a-condition-holds) instead of putting `includes` inside `config`.
 
 Lando skips `load()` and `import()` in a `config` that doesn't apply. [Lint](./config-lint.mdx) still checks its fields and where expressions appear.
 

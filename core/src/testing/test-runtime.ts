@@ -293,7 +293,6 @@ const makeAppPlan = (input: {
 const makeLandofile = (providerId: ProviderId) =>
   Schema.decodeUnknownSync(LandofileShape)({
     name: "test-runtime-app",
-    runtime: 4,
     provider: providerId,
     services: {},
   });

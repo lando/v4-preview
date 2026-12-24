@@ -439,7 +439,6 @@ test("config admission uses a matching policy root without treating the path as 
 
 const configWire = {
   name: "supplied",
-  runtime: 4,
   provider: "test",
   router: { enabled: false },
   services: { web: { type: "compose", image: "alpine:3.22", home: false, tls: { cert: false } } },

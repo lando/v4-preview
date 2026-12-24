@@ -15,7 +15,6 @@ const APP_ROOT = process.cwd();
 const planWithFeature = (feature: ServiceFeatureDefinition) => {
   const landofile = Schema.decodeUnknownSync(LandofileShape)({
     name: "host-alias-contract",
-    runtime: 4,
     services: {
       web: {
         type: "alias-type",

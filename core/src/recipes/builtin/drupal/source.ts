@@ -23,7 +23,7 @@ export const source = {
     ...drupalSiteOptions,
   },
   config: {
-    runtime: 4,
+    lando: "^4",
     primary: "appserver",
     services: {
       appserver: {

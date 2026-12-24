@@ -8,7 +8,6 @@ import {
   landofilePolicyPath,
 } from "@lando/sdk/landofile";
 import {
-  COMPOSE_DEPRECATED_TOP_LEVEL_KEYS,
   COMPOSE_TOP_LEVEL_KEYS,
   GlobalConfig,
   InstallationRouterConfig,
@@ -214,9 +213,6 @@ const composeSuggestedFix = (issue: SchemaIssueLeaf): string | undefined => {
       if (COMPOSE_TOP_LEVEL_KEYS.some((accepted) => accepted === key) || key.startsWith("x-")) {
         return `The top-level Compose key "${key}" is accepted, but this value does not match Lando's supported schema-backed subset. Use only the supported shape for ${key}.`;
       }
-      if (COMPOSE_DEPRECATED_TOP_LEVEL_KEYS.some((deprecated) => deprecated === key)) {
-        return `The top-level Compose key "${key}" is accepted only for compatibility and is ignored by Lando. Remove it from new Landofiles.`;
-      }
       return undefined;
     case "Missing":
       return undefined;
@@ -332,7 +328,6 @@ export const forbiddenVariantKey = (key: (typeof VARIANT_EXCLUDED_FIELDS)[number
         suggestion: "Declare the include at the top level and put when on the include entry.",
       };
     case "name":
-    case "runtime":
     case "lando":
     case "recipe":
       return { message, suggestion: `Declare ${key} at the top level of a root Landofile instead.` };

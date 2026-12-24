@@ -106,7 +106,7 @@ const testProviderLayers = (select?: RuntimeProviderRegistrySelect, capabilities
 };
 
 const landofileYaml = (name = "embedded-app", tooling = false): string =>
-  `name: ${name}\nruntime: 4\nprovider: ${TestRuntimeProvider.id}\nprimary: web\nservices:\n  web:\n    image: node:lts\n    home: false\n${
+  `name: ${name}\nprovider: ${TestRuntimeProvider.id}\nprimary: web\nservices:\n  web:\n    image: node:lts\n    home: false\n${
     tooling ? "tooling:\n  build:\n    service: web\n    cmd: make build\n" : ""
   }`;
 
@@ -245,7 +245,6 @@ describe("resolveApp", () => {
       );
       const landofile: LandofileShape = {
         name: "embedded-app",
-        runtime: 4,
         provider: ProviderId.make(TestRuntimeProvider.id),
         includes: ["fragment.yml"],
       };
@@ -270,7 +269,6 @@ describe("resolveApp", () => {
           resolveApp({
             landofile: {
               name: "embedded-app",
-              runtime: 4,
               provider: ProviderId.make(TestRuntimeProvider.id),
               lando: ">=99",
             },
@@ -596,10 +594,7 @@ describe("resolveApp", () => {
   });
   test("an app naming an unreachable provider fails with AppResolveError(provider-unavailable)", async () => {
     await withTempApp(async (dir) => {
-      await Bun.write(
-        join(dir, ".lando.yml"),
-        "name: offline-app\nruntime: 4\nprovider: offline-engine\nservices: {}\n",
-      );
+      await Bun.write(join(dir, ".lando.yml"), "name: offline-app\nprovider: offline-engine\nservices: {}\n");
       const unavailable = new ProviderUnavailableError({
         providerId: "offline-engine",
         operation: "capabilities",
@@ -680,7 +675,7 @@ describe("resolveApp", () => {
       try {
         await Bun.write(
           join(dir, ".lando.yml"),
-          `name: resolve-plan-purpose\nruntime: 4\nprovider: ${TestRuntimeProvider.id}\nservices:\n  web:\n    type: node:22\n    command: node server.mjs\n    stop_signal: SIGCHLD\n`,
+          `name: resolve-plan-purpose\nprovider: ${TestRuntimeProvider.id}\nservices:\n  web:\n    type: node:22\n    command: node server.mjs\n    stop_signal: SIGCHLD\n`,
         );
         const capabilities: ProviderCapabilities = {
           ...TestRuntimeProvider.capabilities,

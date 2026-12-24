@@ -28,7 +28,6 @@ const serviceBlock = (name: string, lines: ReadonlyArray<string>): string =>
 const landofileYaml = (hasDatabase: boolean): string =>
   [
     `name: ${appName}`,
-    "runtime: 4",
     `provider: ${TestRuntimeProvider.id}`,
     "primary: app",
     "services:",

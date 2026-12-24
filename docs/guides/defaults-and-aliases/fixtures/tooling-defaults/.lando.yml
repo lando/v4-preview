@@ -1,5 +1,4 @@
 name: tooling-defaults-demo
-runtime: 4
 toolingDefaults:
   service: web
   dir: /app

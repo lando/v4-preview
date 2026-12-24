@@ -109,10 +109,7 @@ const requireRemoteOperations = async (): Promise<RemoteOperations> => {
 const withTempRemoteApp = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-remote-sync-skeleton-")));
   try {
-    await writeFile(
-      join(dir, ".lando.yml"),
-      "name: remote-skeleton\nruntime: 4\nservices:\n  web:\n    type: node\n",
-    );
+    await writeFile(join(dir, ".lando.yml"), "name: remote-skeleton\nservices:\n  web:\n    type: node\n");
     return await run(dir);
   } finally {
     await rm(dir, { recursive: true, force: true });

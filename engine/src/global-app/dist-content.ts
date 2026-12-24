@@ -66,7 +66,7 @@ const emitServices = (services: ReturnType<typeof encodeServices>): ReadonlyArra
   sortedEntries(services).flatMap(([serviceId, service]) => emitValue(serviceId, service, 2));
 
 const buildDistBody = (services: ReturnType<typeof encodeServices>): string =>
-  ["name: global", "runtime: 4", "services:", ...emitServices(services), ""].join("\n");
+  ["name: global", "services:", ...emitServices(services), ""].join("\n");
 
 export const renderGlobalDist = (services: Readonly<Record<string, ServiceConfig>>): string => {
   const body = buildDistBody(encodeServices(services));

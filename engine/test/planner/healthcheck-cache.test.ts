@@ -36,7 +36,6 @@ const runPlan = (healthcheck?: unknown) =>
     literalTestLandofile(
       Schema.decodeUnknownSync(LandofileShape)({
         name: "healthcheck-cache",
-        runtime: 4,
         services: {
           web: { type: "python:3.12", home: false, ...(healthcheck === undefined ? {} : { healthcheck }) },
         },

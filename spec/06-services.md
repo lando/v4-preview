@@ -20,7 +20,7 @@ A service is a planned runtime component composed from one base and an ordered s
 
 Composition is normative. A `ServiceType` resolves to `ServiceTypeResolution`; the core planner composes its `base`, `normalizedConfig`, and priority-ordered `features` into a `ServicePlan`. A type that builds a plan directly is non-conforming and bypasses inheritance, `AppFeature` injection, and feature conformance (§6.11).
 
-`api: 4` is the only service API. Core defaults it after confirming that the Landofile targets `runtime: 4`; no `api: 3` path exists.
+There is one service format, with no version key: `services.*.api` was removed, and no `api: 3` path exists.
 
 A service inherits the app provider. Per-service provider configuration is non-portable and belongs under `services.<name>.providers.<id>`. `ServicePlan.provider` records the resolved app provider. The `@lando/core/` namespace is Lando's own: the planner refuses any `providers` key inside it with a located `LandofileValidationError` at `services.<name>.providers.<key>`, because those keys carry private planner-to-runtime markers (extension intent, certificates, agents, routing, supervision) that authored input must not set.
 

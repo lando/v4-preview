@@ -20,7 +20,7 @@ const decomposer = symfonyDecomposer({
   redactor: { redactString: (text) => text, redactPrefix: (text) => text, redactValue: (value) => value },
 });
 const expected = {
-  runtime: 4,
+  lando: "^4",
   primary: "appserver",
   services: {
     appserver: {

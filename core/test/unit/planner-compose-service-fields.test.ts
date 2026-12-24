@@ -62,7 +62,6 @@ describe("Compose service field preservation", () => {
     } as const;
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "compose-fields",
-      runtime: 4,
       networks: { frontend: {} },
       configs: {
         "app-config": { file: "./app.conf" },
@@ -126,7 +125,6 @@ describe("Compose service field preservation", () => {
     // Given
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "x-only",
-      runtime: 4,
       services: {
         web: {
           image: "node:lts",
@@ -151,7 +149,6 @@ describe("Compose service field preservation", () => {
     // Given
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "knob-and-field",
-      runtime: 4,
       services: {
         web: {
           image: "node:lts",

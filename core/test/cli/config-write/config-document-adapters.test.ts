@@ -60,7 +60,7 @@ const adapters: readonly MutationAdapter[] = [
   {
     name: "app",
     filename: ".lando.yml",
-    prefix: "name: app\nruntime: 4\n",
+    prefix: "name: app\n",
     invoke: (root: string, options: Mutation) => {
       switch (options.subcommand) {
         case "set":
@@ -75,7 +75,7 @@ const adapters: readonly MutationAdapter[] = [
   {
     name: "global",
     filename: ".lando.yml",
-    prefix: "name: global\nruntime: 4\n",
+    prefix: "name: global\n",
     invoke: (root: string, options: Mutation) => {
       const path = join(root, ".lando.yml");
       switch (options.subcommand) {

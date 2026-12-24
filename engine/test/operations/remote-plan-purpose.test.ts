@@ -175,7 +175,6 @@ test("remote pull plans an app with a supervised stop signal as an existing app"
   const h = await makeExistingPlanHarness({
     document,
     yaml: `name: remote-existing
-runtime: 4
 services:
   app:
     type: python:3.12

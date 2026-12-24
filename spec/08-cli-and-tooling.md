@@ -924,7 +924,7 @@ The pure SDK compiler `compileRecipeSource` processes layers in declaration orde
 | Secret read | `condition-invalid` | `Condition reads secret option '<name>'.` |
 | Required read of an optional option with no default | `condition-invalid` | `Condition reads optional option '<name>' without a default.` Declare a default or guard the read with `default(recipe.<name>, false)` (`options` for files and messages). |
 | Provably non-boolean result | `condition-invalid` | `Condition operand '<operand>' cannot resolve to a boolean.` Compare the option with a value using `eq(...)`. |
-| Root-only key in a conditional layer | `config-invalid` | `A variant cannot declare <key>.` For `name`, `runtime`, `lando`, or `recipe`: `Declare <key> in base config; it cannot be conditional.` For `includes`: `Declare the include in base config with when: "{{ recipe.<option> }}" on the entry.` For `variants`: `Add a separate entry to the recipe's variants list.` |
+| Root-only key in a conditional layer | `config-invalid` | `A variant cannot declare <key>.` For `name`, `lando`, or `recipe`: `Declare <key> in base config; it cannot be conditional.` For `includes`: `Declare the include in base config with when: "{{ recipe.<option> }}" on the entry.` For `variants`: `Add a separate entry to the recipe's variants list.` |
 | `variants` inside base `config` | `config-invalid` | `Recipe config cannot declare variants.` Add a separate entry to the recipe's `variants` list. |
 | Secret binding to a service absent from the root but present in an overlay | `secret-invalid` | `Secret binding targets service '<service>' defined only by a variant.` Declare the service in base config. |
 

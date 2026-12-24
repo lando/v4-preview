@@ -27,7 +27,7 @@ const decomposer = lempDecomposer({
   redactor: { redactString: (text) => text, redactPrefix: (text) => text, redactValue: (value) => value },
 });
 const authoring = {
-  runtime: 4,
+  lando: "^4",
   primary: "appserver",
   services: {
     web: {

@@ -66,7 +66,6 @@ export const planHostProbe = (name: string, capabilities: ProviderCapabilities) 
       context: { appRoot: AbsolutePath.make(process.cwd()), env: {} },
       document: {
         name,
-        runtime: 4,
         provider: ProviderId.make("docker"),
         services: {
           [hostProbeService]: {

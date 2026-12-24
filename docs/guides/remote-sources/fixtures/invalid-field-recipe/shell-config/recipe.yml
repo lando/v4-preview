@@ -3,7 +3,6 @@ title: Shell config
 description: A service command uses shell syntax Lando does not expand.
 version: 1.0.0
 config:
-  runtime: 4
   services:
     web:
       type: lando

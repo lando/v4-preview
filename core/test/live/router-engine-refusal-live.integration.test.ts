@@ -147,7 +147,6 @@ for (const target of [
                   join(scenario.testDir, ".lando.yml"),
                   [
                     `name: ${name}`,
-                    "runtime: 4",
                     `provider: ${provider}`,
                     "services:",
                     "  web:",

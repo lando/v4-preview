@@ -20,7 +20,7 @@ const prepare = (root: string) =>
       {
         appRoot: root,
         targetFile: join(root, ".lando.dist.yml"),
-        content: "name: global\nruntime: 4\nservices:\n  mail:\n    type: compose\n    image: mail:v1\n",
+        content: "name: global\nservices:\n  mail:\n    type: compose\n    image: mail:v1\n",
       },
       {
         ports: makeTestLandofilePorts(directory),

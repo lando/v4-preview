@@ -136,7 +136,6 @@ describe.serial("compiled CLI managed PHP routing", () => {
           "secret.PHP": `<?php echo strrev('${source}');\n`,
           ".lando.yml": [
             `name: ${name}`,
-            "runtime: 4",
             `provider: ${liveProvider}`,
             "primary: appserver",
             "services:",

@@ -184,7 +184,7 @@ describe("global service materialization", () => {
         },
         loadServiceConfig: (entry) => {
           loaded.push(entry.contribution.id);
-          return Effect.succeed({ api: 4, type: "lando" });
+          return Effect.succeed({ type: "lando" });
         },
       }),
     );
@@ -203,7 +203,7 @@ describe("global service materialization", () => {
       providerId: "lando",
       loadServiceConfig: () => {
         loads++;
-        return Effect.succeed({ api: 4 as const, type: "lando" });
+        return Effect.succeed({ type: "lando" });
       },
     };
     const result = await Effect.runPromise(Effect.result(materializeGlobalServices(input)));
@@ -265,7 +265,7 @@ describe("global service materialization", () => {
     const loaded: string[] = [];
     const loadServiceConfig = (entry: { readonly contribution: { readonly id: string } }) => {
       loaded.push(entry.contribution.id);
-      return Effect.succeed({ api: 4, type: "lando" } satisfies ServiceConfig);
+      return Effect.succeed({ type: "lando" } satisfies ServiceConfig);
     };
 
     const services = await Effect.runPromise(
@@ -292,8 +292,8 @@ describe("global service materialization", () => {
 
     expect(Object.keys(services)).toEqual(["alpha", "zeta"]);
     expect(services).toEqual({
-      alpha: { api: 4, type: "lando" },
-      zeta: { api: 4, type: "lando" },
+      alpha: { type: "lando" },
+      zeta: { type: "lando" },
     });
     expect(loaded).toEqual(["alpha", "zeta"]);
   });

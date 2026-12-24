@@ -43,7 +43,7 @@ See [Compose service blocks](../guides/config/compose-service-block.mdx) and [Co
 | `networks` | normalized | Normalizes into AppPlan.networking when a service joins the declared network. |
 | `secrets` | preserved | Preserved losslessly in AppPlan.extensions.compose and capability-checked against composeProjectFields; creating a container fails with CapabilityError when the provider does not declare secrets. |
 | `services` | normalized | Normalizes into AppPlan.services. |
-| `version` | normalized | Accepted and ignored after a deprecation notice as normalized compatibility handling. |
+| `version` | normalized | Accepted only in a Compose fragment, where Lando ignores it. |
 | `volumes` | normalized | Normalizes into AppPlan.stores. |
 | `x-*` | preserved | Preserved losslessly in AppPlan.extensions.compose as inert metadata and never capability-gated. |
 

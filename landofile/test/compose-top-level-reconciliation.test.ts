@@ -2,15 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { composeTopLevelDispositions } from "@lando/sdk/landofile";
 
 import {
-  COMPOSE_DEPRECATED_TOP_LEVEL_KEYS,
   COMPOSE_EXTENSION_TOP_LEVEL_PATTERN,
   COMPOSE_TOP_LEVEL_KEYS,
   LandofileShape,
 } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 
-// Compose names its fragments with `include`; a Landofile names them with `includes`.
-const COMPOSE_FRAGMENT_ONLY_KEYS = ["include"];
+// Compose names its fragments with `include` and can carry a `version`; a Landofile uses `includes` and `lando`.
+const COMPOSE_FRAGMENT_ONLY_KEYS = ["include", "version"];
 
 describe("Compose top-level classification reconciliation", () => {
   test("the matrix accepts the Landofile's Compose keys plus the fragment-only ones", () => {
@@ -19,8 +18,7 @@ describe("Compose top-level classification reconciliation", () => {
       Object.entries(composeTopLevelDispositions)
         .filter(([, entry]) => entry.disposition === "normalized" || entry.disposition === "preserved")
         .map(([key]) => key)
-        .filter((key) => key !== COMPOSE_EXTENSION_TOP_LEVEL_PATTERN)
-        .filter((key) => COMPOSE_DEPRECATED_TOP_LEVEL_KEYS.every((deprecatedKey) => deprecatedKey !== key)),
+        .filter((key) => key !== COMPOSE_EXTENSION_TOP_LEVEL_PATTERN),
     );
 
     // When

@@ -67,7 +67,6 @@ const planFor = (landofile: LandofileShape, provider: "lando" | "docker") =>
 
 const composeLandofile: LandofileShape = {
   name: "composeapp",
-  runtime: 4,
   services: {
     [ServiceName.make("worker")]: {
       type: "compose",
@@ -104,7 +103,6 @@ describe("compose passthrough planning for provider-lando and provider-docker", 
     // Given
     const landofile: LandofileShape = {
       name: "composeapp",
-      runtime: 4,
       services: {
         [ServiceName.make("worker")]: {
           type: "compose",

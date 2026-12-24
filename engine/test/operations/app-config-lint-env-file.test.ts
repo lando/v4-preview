@@ -231,12 +231,11 @@ test("does not add env-file warnings when no env file is declared", async () => 
 test("merges env errors and warnings with fragment, tooling, event and capability findings", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-env-lint-merged-"));
   try {
-    await writeFile(join(root, ".lando.base.yml"), "runtime: wrong\n");
+    await writeFile(join(root, ".lando.base.yml"), "name: 3\n");
     await writeFile(
       join(root, ".lando.yml"),
       [
         "name: merged",
-        "runtime: 4",
         "serviceDefaults:\n  env_file: [missing.env, literal.env]",
         "services:",
         "  web:",
@@ -273,7 +272,7 @@ test("merges env errors and warnings with fragment, tooling, event and capabilit
     expect(rules).toContain("landofile.tooling");
     expect(rules).toContain("landofile.event");
     expect(rules).toContain("landofile.capability");
-    expect(result.violations.some((finding) => finding.path.join(".") === "runtime")).toBe(true);
+    expect(result.violations.some((finding) => finding.path.join(".") === "name")).toBe(true);
     expect(result.violations.every((finding) => finding.source !== undefined)).toBe(true);
     expect(
       result.violations.filter((finding) => finding.path.join(".") === "serviceDefaults.env_file.0"),

@@ -6,7 +6,7 @@ import { lando4ConfigTranslator } from "../src/translator.ts";
 import { LEGACY, LOCAL, canonicalOnly, makeDetectInput } from "./lando4-translator-fixtures.ts";
 
 describe("lando4 detection", () => {
-  test("is exact for a document set carrying the v4 runtime marker", async () => {
+  test("is exact for a document set carrying the lando marker", async () => {
     const matches = await Effect.runPromise(lando4ConfigTranslator.detect(makeDetectInput(canonicalOnly)));
     expect(matches).toHaveLength(1);
     expect(matches[0]?.translator).toBe("lando4");

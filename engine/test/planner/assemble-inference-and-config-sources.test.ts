@@ -19,7 +19,7 @@ const withTempCwd = async (run: (root: string) => Promise<void>) => {
   const previous = process.cwd();
   try {
     process.chdir(root);
-    await writeFile(join(root, ".lando.yml"), "name: merge-seam\nruntime: 4\n");
+    await writeFile(join(root, ".lando.yml"), "name: merge-seam\n");
     await writeFile(join(root, ".nvmrc"), "22.11.0\n");
     await writeFile(join(root, "server.conf"), "listen 80;\n");
     await run(root);
@@ -32,7 +32,6 @@ const withTempCwd = async (run: (root: string) => Promise<void>) => {
 const planBoth = () => {
   const landofile: LandofileShape = {
     name: "merge-seam",
-    runtime: 4,
     services: {
       [ServiceName.make("web")]: { type: "node" },
       [ServiceName.make("db")]: {
@@ -107,7 +106,6 @@ test("attributes a Node inference conflict to the project file that caused it", 
       Effect.result(
         planLandofile({
           name: "conflict",
-          runtime: 4,
           services: { [ServiceName.make("web")]: { type: "node" } },
         }),
       ),
@@ -137,7 +135,6 @@ test("attributes a nested packageRoot conflict to the nested project file", () =
       Effect.result(
         planLandofile({
           name: "nested-conflict",
-          runtime: 4,
           services: { [ServiceName.make("web")]: { type: "node", packageRoot: "apps/web" } },
         }),
       ),

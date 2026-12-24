@@ -154,6 +154,28 @@ test.each([
     ]);
 });
 
+const pin = 'To limit which Lando versions can run this app, set lando: "^4"';
+test.each([
+  [{ runtime: 4 }, ["runtime"], '"runtime" was removed.', `Remove runtime. ${pin}.`],
+  [
+    { version: "3.9" },
+    ["version"],
+    '"version" was removed. Only a Compose file has one.',
+    `Remove version. ${pin}.`,
+  ],
+  [
+    { services: { web: { api: 4, type: "node" } } },
+    ["services", "web", "api"],
+    '"api" was removed. Lando 4 has one service format.',
+    `Remove api. ${pin} at the top level.`,
+  ],
+])("an old version marker reports only its removal: %j", (input, path, message, suggestion) => {
+  for (const schema of [LandofileAuthoringFragment, LandofileShape])
+    expect(issuesFor(schema, input)).toEqual([
+      expect.objectContaining({ path, reason: "key.renamed", message, suggestion }),
+    ]);
+});
+
 test("a dependency object in a list suggests a Compose condition map", () => {
   const input = { services: { web: { depends_on: [{ service: "db", condition: "service_started" }] } } };
   for (const schema of [LandofileAuthoringFragment, LandofileShape]) {

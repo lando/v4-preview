@@ -142,10 +142,10 @@ const detect = Effect.fn("Lando4ConfigTranslator.detect")(function* (
   for (const document of candidates) {
     const parsed = yield* parseDocument(document);
     if (Result.isFailure(parsed)) return [];
-    // `runtime: 4` is the one marker a Lando 3 document cannot carry, so it is
-    // the sole basis for `exact`. Anything else that survives strict v4
-    // authoring decoding is only `likely`.
-    marked ||= typeof parsed.success === "object" && Reflect.get(parsed.success, "runtime") === 4;
+    // `lando` is the one marker a Lando 3 document cannot carry, so it is the sole
+    // basis for `exact`. Anything else that survives strict v4 authoring decoding
+    // is only `likely`.
+    marked ||= typeof parsed.success === "object" && Reflect.has(parsed.success, "lando");
   }
   return [
     {

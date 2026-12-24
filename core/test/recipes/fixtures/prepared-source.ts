@@ -27,7 +27,7 @@ export const testSource = {
   version: "1.0.0",
   title: "Prepared source",
   description: "Preparation fixture",
-  config: { runtime: 4, services: { app: { type: "lando", image: "alpine:3.21" } } },
+  config: { lando: "^4", services: { app: { type: "lando", image: "alpine:3.21" } } },
 };
 export const prepareTestSource = async (source: unknown, root: string, appRoot: string) => {
   const compiled = await compileTestSource(source, root);

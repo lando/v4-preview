@@ -488,7 +488,7 @@ Every `lando` app command (`info`, `start`, `exec`, `app:config:lint`) fails the
       <UseFixture name="lando3-layers" />
       <Run command="lando app:config:translate --from lando3 --write --format=json" />
       <Verify file="lando3-layers/.lando.dist.yml" expect={{ regex: "id: lamp" }} />
-      <Verify file="lando3-layers/.lando.dist.yml" expect={{ regex: "runtime: 4" }} />
+      <Verify file="lando3-layers/.lando.dist.yml" expect={{ regex: "lando: \"?\\^4" }} />
       <Verify file="lando3-layers/.lando.dist.yml" expect={{ regex: "    depends_on: \\[database\\]" }} />
       <Verify file="lando3-layers/.lando.yml" expect={{ regex: "name: convert-demo" }} />
       <Verify file="lando3-layers/.lando.yml" expect={{ not: { regex: "portforward" } }} />
@@ -667,7 +667,7 @@ Every `lando` app command (`info`, `start`, `exec`, `app:config:lint`) fails the
       <Run command="lando app:config:translate --from lando3 --write --format=json" expectExit={1} />
       <Verify errorTag="ConfigTranslateError" expect={{ regex: "Run the app with Lando 3 or replace the recipe with explicit v4 services" }} />
       <Verify file="pantheon-app/.lando.yml" expect={{ regex: "recipe: pantheon" }} />
-      <Verify file="pantheon-app/.lando.yml" expect={{ not: { regex: "runtime: 4" } }} />
+      <Verify file="pantheon-app/.lando.yml" expect={{ not: { regex: "services:" } }} />
     </Step>
     <Step name="pantheon-cleanup">
       <Cleanup />

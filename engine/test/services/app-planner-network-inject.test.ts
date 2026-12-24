@@ -113,7 +113,6 @@ const expectProjectCaRejection = async (input: {
       config: Schema.decodeUnknownSync(GlobalConfig)({}),
       landofile: Schema.decodeUnknownSync(LandofileShape)({
         name: "trust-invalid",
-        runtime: 4,
         services: { web: { type: "node:22", tls: { ca: { certs: [input.authoredPath] } } } },
       }),
     }),
@@ -156,7 +155,6 @@ test("injects global, project, and inline CAs into lando-base services", async (
     });
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "trust-app",
-      runtime: 4,
       services: {
         web: {
           type: "node:22",
@@ -467,7 +465,6 @@ test("creates a CA-injected service from the image's combined bundle, with no ho
       config: Schema.decodeUnknownSync(GlobalConfig)({}),
       landofile: Schema.decodeUnknownSync(LandofileShape)({
         name: "trust-create",
-        runtime: 4,
         services: { web: { type: "node:22", tls: { ca: { certs: ["./certs/project.pem"] } } } },
       }),
     });
@@ -532,7 +529,6 @@ test.skipIf(process.platform === "win32")("an inline CA is readable by every con
       config: Schema.decodeUnknownSync(GlobalConfig)({}),
       landofile: Schema.decodeUnknownSync(LandofileShape)({
         name: "trust-inline",
-        runtime: 4,
         services: { web: { type: "node:22", tls: { ca: { certs: [PEM("inline")] } } } },
       }),
     });
@@ -573,7 +569,6 @@ test("keeps project CAs when global CA inheritance is disabled", async () => {
       }),
       landofile: Schema.decodeUnknownSync(LandofileShape)({
         name: "trust-opt-out",
-        runtime: 4,
         services: {
           web: {
             type: "node:22",
@@ -632,7 +627,6 @@ test("fails planning when a configured global CA is unreadable", async () => {
         }),
         landofile: Schema.decodeUnknownSync(LandofileShape)({
           name: "trust-missing-global",
-          runtime: 4,
           services: { web: { type: "node:22" } },
         }),
       }),
@@ -693,7 +687,7 @@ const withTrustApp = async (
       appRoot,
       cacheRoot,
       config: Schema.decodeUnknownSync(GlobalConfig)({}),
-      landofile: Schema.decodeUnknownSync(LandofileShape)({ name: "local-ca", runtime: 4, ...landofile }),
+      landofile: Schema.decodeUnknownSync(LandofileShape)({ name: "local-ca", ...landofile }),
     });
     body(
       result,
@@ -780,7 +774,6 @@ test("a lando service cannot set LANDO_LOCAL_CA_CERT, which names the mounted ro
         config: Schema.decodeUnknownSync(GlobalConfig)({}),
         landofile: Schema.decodeUnknownSync(LandofileShape)({
           name: "local-ca",
-          runtime: 4,
           services: { web: { type: "node:22", environment: { LANDO_LOCAL_CA_CERT: "/srv/mine.pem" } } },
         }),
       }),
@@ -821,7 +814,6 @@ test("NO_PROXY covers the default domain and the app's routes outside it", async
       }),
       landofile: Schema.decodeUnknownSync(LandofileShape)({
         name: "no-proxy",
-        runtime: 4,
         services: {
           web: { type: "node:22", routes: ["shop.example.com", "web.dev.example.test", "*.api.example.com"] },
         },
@@ -846,7 +838,6 @@ test("proxy injection reads the invocation env, not ambient process.env", async 
     });
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "trust-env-app",
-      runtime: 4,
       services: { web: { type: "node:22" } },
     });
     const result = await plan({

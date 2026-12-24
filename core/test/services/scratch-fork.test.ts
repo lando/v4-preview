@@ -153,7 +153,6 @@ const capabilities: ProviderCapabilities = {
 
 const forkLandofile = [
   "name: forkme",
-  "runtime: 4",
   "provider: lando",
   "primary: appserver",
   "services:",
@@ -173,7 +172,6 @@ const forkLandofile = [
 
 const routedForkLandofile = [
   "name: forkme",
-  "runtime: 4",
   "provider: lando",
   "primary: appserver",
   "services:",
@@ -187,7 +185,6 @@ const routedForkLandofile = [
 
 const unroutedForkLandofile = [
   "name: forkme",
-  "runtime: 4",
   "provider: lando",
   "router:",
   "  enabled: false",
@@ -881,7 +878,6 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
   test("two cwd forks from a subdirectory get distinct owner roots and keep source-relative inputs", async () => {
     const yaml = [
       "name: forkme",
-      "runtime: 4",
       "provider: lando",
       "primary: appserver",
       "services:",
@@ -938,7 +934,6 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
     async (isolate) => {
       const yaml = [
         "name: forkme",
-        "runtime: 4",
         "provider: lando",
         "router:",
         "  enabled: false",
@@ -1444,7 +1439,6 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
       await withTempProject(undefined, async (dir) => {
         const source = `import marker from "./marker";
         export default (ctx) => ({
-          runtime: 4,
           router: { enabled: false },
           includes: ["./local.yml", { source: "github:acme/shared", path: "fragment.yml" }],
           primary: "appserver",

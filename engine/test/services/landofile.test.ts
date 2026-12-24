@@ -202,7 +202,6 @@ describe("LandofileService layer", () => {
         join(dir, "apps", "myapp", ".lando.yml"),
         [
           "name: myapp",
-          "runtime: 4",
           "services:",
           "  web:",
           "    image: node:lts",
@@ -248,7 +247,6 @@ describe("LandofileService layer", () => {
         join(dir, ".lando.yml"),
         [
           "name: myapp",
-          "runtime: 4",
           "services:",
           "  appserver:",
           "    image: node:lts",

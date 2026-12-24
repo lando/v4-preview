@@ -11,7 +11,7 @@ if (encodeOf === undefined) throw new Error("The lando4 translator must ship an 
 
 const COMPLETE_CONTEXT = {
   name: "myapp",
-  runtime: 4,
+  lando: "^4",
   services: { web: { type: "lando", port: "{{ env.PORT }}" } },
 } as const;
 
@@ -22,8 +22,8 @@ describe("lando4 encoding", () => {
     expect(result.text).toBe(
       [
         modeline,
+        'lando: "^4"',
         "name: myapp",
-        "runtime: 4",
         "services:",
         "  web:",
         '    port: "{{ env.PORT }}"',
@@ -95,9 +95,9 @@ describe("lando4 encoding", () => {
   });
 
   test("leaves the default serializer free of editor comments", () => {
-    expect(emitLandofileYamlEither({ name: "demo", runtime: 4 })).toMatchObject({
+    expect(emitLandofileYamlEither({ name: "demo", lando: "^4" })).toMatchObject({
       _tag: "Success",
-      success: "name: demo\nruntime: 4\n",
+      success: 'name: demo\nlando: "^4"\n',
     });
   });
 });

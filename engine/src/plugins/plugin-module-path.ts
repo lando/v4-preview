@@ -25,7 +25,7 @@ export const pluginManifestError = (
 ): PluginManifestError =>
   new PluginManifestError({
     message,
-    issues: validationIssuesFromCause(cause, { fallback: String(cause) }),
+    issues: validationIssuesFromCause(cause, { fallback: String(cause), renamedKeys: "none" }),
     remediation,
   });
 

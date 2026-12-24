@@ -29,11 +29,6 @@ test("service selection removes excluded values and their origins without mutati
 });
 
 test("absent services remain absent when only service exclusions are supplied", () => {
-  const document = authoredDocumentFrom(
-    { runtime: 4 },
-    { file: "/app/.lando.yml", layer: "canonical", path: [] },
-  );
-  expect(applyFinalizeOverrides(document, { excludedServices: ["disabled"] }).value).toEqual({
-    runtime: 4,
-  });
+  const document = authoredDocumentFrom({}, { file: "/app/.lando.yml", layer: "canonical", path: [] });
+  expect(applyFinalizeOverrides(document, { excludedServices: ["disabled"] }).value).toEqual({});
 });

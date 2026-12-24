@@ -136,7 +136,7 @@ test("a hostEvents step with command: reports only the rename", () => {
   expect(issues.map(({ path, message }) => ({ path, message }))).toEqual([
     {
       path: ["hostEvents", "post-start", 1, "command"],
-      message: 'config.yml hostEvents.post-start[1] rejects "command": "command" was renamed to "lando".',
+      message: 'config.yml hostEvents.post-start[1] rejects "command": It was renamed to lando.',
     },
   ]);
 });

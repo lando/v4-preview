@@ -76,7 +76,7 @@ test("preview fails closed on blocking encoder diagnostics", async () => {
           ...f.request.encoder,
           encode: () =>
             Effect.succeed({
-              text: "runtime: 4\n",
+              text: "lando: ^4\n",
               diagnostics: [
                 {
                   kind: "unsupported",
@@ -98,7 +98,7 @@ test("preview fails closed on blocking encoder diagnostics", async () => {
 
 test("user appName wins over the authored fragment name", async () => {
   // Given
-  const f = await fixture({ config: { runtime: 4, name: "authored-name" } });
+  const f = await fixture({ config: { lando: "^4", name: "authored-name" } });
   // When
   const prepared = await ready(f.request);
   // Then

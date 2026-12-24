@@ -70,7 +70,7 @@ describe("GlobalAppServiceLayer.layer", () => {
       const root = join(dataRoot, "global");
       await mkdir(root, { recursive: true });
       const typescript = join(root, ".lando.ts");
-      await writeFile(typescript, "export default { runtime: 4 };\n");
+      await writeFile(typescript, 'export default { lando: "^4" };\n');
       const result = await Effect.runPromise(
         Effect.flatMap(GlobalAppService, (service) => service.ensureUserLandofile).pipe(
           Effect.provide(globalAppLayer),
@@ -126,7 +126,7 @@ describe("GlobalAppServiceLayer.layer", () => {
 
       expect(first.status).toBe("created");
       expect(first.serviceIds).toEqual([]);
-      expect(parsed).toEqual({ name: "global", runtime: 4, services: {} });
+      expect(parsed).toEqual({ name: "global", services: {} });
       expect(Schema.decodeUnknownSync(LandofileShape)(parsed).name).toBe("global");
 
       const second = await Effect.runPromise(
@@ -178,7 +178,7 @@ describe("GlobalAppServiceLayer.layer", () => {
       );
       await writeFile(
         created.path,
-        (await readFile(created.path, "utf8")).replace("runtime: 4", "runtime: 4\nrecipe: hacked"),
+        (await readFile(created.path, "utf8")).replace("name: global", "name: global\nrecipe: hacked"),
       );
 
       const exit = await Effect.runPromiseExit(
@@ -242,7 +242,7 @@ describe("GlobalAppServiceLayer.layer", () => {
         { target: 80, published: 80, protocol: "tcp" },
         { target: 443, published: 443, protocol: "tcp" },
       ]);
-      expect(Schema.decodeUnknownSync(LandofileShape)(parsed).runtime).toBe(4);
+      expect(Schema.decodeUnknownSync(LandofileShape)(parsed).name).toBe("global");
     });
   });
 
@@ -400,8 +400,8 @@ describe("GlobalAppServiceLayer.layer", () => {
       await withGlobalRoot(async (root) => {
         const distPath = join(root, ".lando.dist.yml");
         const edited = GlobalAppServiceLayer.renderGlobalDist({}).replace(
-          "runtime: 4",
-          "runtime: 4\nrecipe: hacked",
+          "name: global",
+          "name: global\nrecipe: hacked",
         );
         await writeFile(distPath, GlobalAppServiceLayer.renderGlobalDist({}));
         const service = serviceWithChangeAfter(root, "mkdir", root, () => writeFile(distPath, edited));

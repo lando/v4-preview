@@ -397,7 +397,6 @@ test.each([
 test.each(["excludes", "includes"] as const)("rejects negated %s at the entry path", (field) => {
   // Given a negated entry at the authoring boundary.
   const input = {
-    runtime: 4,
     name: "demo",
     services: { web: { appMount: { target: "/app", [field]: ["!vendor"] } } },
   };

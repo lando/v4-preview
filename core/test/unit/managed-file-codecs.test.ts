@@ -72,7 +72,7 @@ describe("managed-file codecs — encode", () => {
   );
 
   test("yaml delegates to the @lando/sdk/landofile serializer", async () => {
-    expect(await run(encode("yaml", { name: "app", runtime: 4 }))).toBe("name: app\nruntime: 4\n");
+    expect(await run(encode("yaml", { name: "app" }))).toBe("name: app\n");
   });
 
   test("landofile delegates to the @lando/sdk/landofile serializer", async () => {

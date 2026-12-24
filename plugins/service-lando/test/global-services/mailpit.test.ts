@@ -19,7 +19,6 @@ const decodeConfig = async (): Promise<ServiceConfig> => {
 describe("mailpit global service ServiceConfig", () => {
   test("default export is an Effect producing a valid ServiceConfig", async () => {
     const config = await decodeConfig();
-    expect(config.api).toBe(4);
     expect(config.type).toBe("compose");
   });
 

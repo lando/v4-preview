@@ -33,7 +33,6 @@ const planExit = (service: Record<string, unknown>) =>
         planner,
         Schema.decodeUnknownSync(LandofileShape)({
           name: "pullpolicy",
-          runtime: 4,
           services: { web: { home: false, ...service } },
         }),
         pullingCapabilities,

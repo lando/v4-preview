@@ -21,7 +21,7 @@ const withTempCwd = async (run: (root: string) => Promise<void>) => {
   const previous = process.cwd();
   try {
     process.chdir(root);
-    await writeFile(join(root, ".lando.yml"), "name: config-test\nruntime: 4\n");
+    await writeFile(join(root, ".lando.yml"), "name: config-test\n");
     await writeFile(join(root, "server.conf"), "first\n");
     await mkdir(join(root, "conf"));
     await run(root);
@@ -34,7 +34,6 @@ const withTempCwd = async (run: (root: string) => Promise<void>) => {
 const plan = (type: string, configFiles: { readonly server?: string; readonly dir?: string }) => {
   const landofile: LandofileShape = {
     name: "config-test",
-    runtime: 4,
     services: { [ServiceName.make("db")]: { type, configFiles } },
   };
   return Effect.flatMap(AppPlanner, (planner) =>

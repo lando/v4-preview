@@ -215,16 +215,16 @@ const decimalModeWarnings = (source: SourceDocument): ConfigLintViolation[] => {
   });
 };
 
-/** Only a Compose fragment may name others with `include`, and loading reports its bad entries. */
-const withoutComposeInclude = ({ document, include }: SourceDocument): unknown => {
+/** Only a Compose fragment may have `version`, which Lando ignores, or `include`, whose entries loading checks. */
+const withoutComposeOnlyKeys = ({ document, include }: SourceDocument): unknown => {
   if (include?.kind !== "compose" || !isPlainRecord(document)) return document;
-  const { include: _include, ...rest } = document;
+  const { include: _include, version: _version, ...rest } = document;
   return rest;
 };
 
 export const fragmentIssues = (source: SourceDocument): readonly ConfigLintViolation[] => {
   const rejections = analyzeComposeRejections(source.document);
-  const pruned = pruneRejectedKeys(withoutComposeInclude(source), rejections);
+  const pruned = pruneRejectedKeys(withoutComposeOnlyKeys(source), rejections);
   const decoded = Schema.decodeUnknownResult(LandofileAuthoringFragmentNative)(pruned.document, {
     onExcessProperty: "error",
     errors: "all",

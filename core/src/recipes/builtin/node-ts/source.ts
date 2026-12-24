@@ -10,7 +10,7 @@ export const source = {
   authors: ["Lando Core Team"],
   tags: ["node", "expressions", "typescript"],
   config: {
-    runtime: 4,
+    lando: "^4",
     services: {
       web: {
         type: "node:{{ default(env.LANDO_NODE_VERSION, 'lts') }}",

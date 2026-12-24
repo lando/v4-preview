@@ -75,7 +75,7 @@ const planFailure = async (appRoot: string, landofile: LandofileShape) => {
 };
 
 const landofile = (services: Record<string, unknown>): LandofileShape =>
-  Schema.decodeUnknownSync(LandofileShape)({ name: "home-app", runtime: 4, services });
+  Schema.decodeUnknownSync(LandofileShape)({ name: "home-app", services });
 
 describe("AppPlanner home persistence and host reachability", () => {
   test.each(["elasticsearch", "elasticsearch:8"])("prepares the %s catalog home", async (type) => {

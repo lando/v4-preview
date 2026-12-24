@@ -15,7 +15,7 @@ const runIn = (context: ScenarioContext, cwd: string) =>
 
 const appWith = Effect.fnUntraced(function* (context: ScenarioContext, services: string) {
   const root = join(context.testDir, "app");
-  const landofile = `name: shop\nruntime: 4\nservices:\n${services}`;
+  const landofile = `name: shop\nservices:\n${services}`;
   yield* Effect.promise(async () => {
     await mkdir(root);
     await writeFile(join(root, ".lando.yml"), landofile);

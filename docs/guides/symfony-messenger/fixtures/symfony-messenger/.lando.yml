@@ -1,4 +1,5 @@
 # yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json
+lando: "^4"
 name: symfony-messenger
 primary: appserver
 recipe:
@@ -9,13 +10,12 @@ recipe:
     php: "8.4"
     webroot: public
   producer:
-    contentDigest: sha256:8c4dde1fd0aed2d89b56996f8f6cd38bed0d3494d650d029becc599fbaf2b58a
+    contentDigest: sha256:44c140ca64d9415168011a6230ddd8e1b8f621b040e215357aed1966e9706426
     manifestVersion: 0.1.0
     packageName: "@lando/recipe-symfony"
     recipeId: symfony
     sourceKind: bundled
   version: 0.1.0
-runtime: 4
 services:
   appserver:
     allowOverride: true

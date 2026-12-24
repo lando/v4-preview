@@ -53,7 +53,7 @@ describe("toolbox decomposition", () => {
       options: {},
     });
     expect(authoringOf(defaults)).toEqual({
-      runtime: 4,
+      lando: "^4",
       primary: "toolbox",
       services: {
         toolbox: {
@@ -65,7 +65,7 @@ describe("toolbox decomposition", () => {
     });
     expect(result.fragment).toMatchObject({ services: { toolbox: { image: TOOLBOX_IMAGE } } });
     expect<unknown>(result.fragment).toEqual({
-      runtime: 4,
+      lando: "^4",
       recipe: result.provenance,
       ...authoringOf(defaults),
     });

@@ -217,7 +217,6 @@ const withReadinessApp = async <E>(
           root,
           landofile: {
             name: `readiness-${crypto.randomUUID().slice(0, 8)}`,
-            runtime: 4,
             provider: podman,
             router: { enabled: false },
             services,

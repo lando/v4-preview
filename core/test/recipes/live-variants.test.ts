@@ -156,7 +156,7 @@ variants:
       extends: "../parent",
       options: { child: { type: { kind: "boolean" }, default: true } },
       config: {
-        runtime: 4,
+        lando: "^4",
         services: {
           web: {
             image: "alpine:3.21",
@@ -191,7 +191,7 @@ variants:
     );
     const original = await check(resolution, root);
     expect(original).toMatchObject({
-      runtime: 4,
+      lando: "^4",
       services: { web: { image: "alpine:3.19", command: "sleep infinity" } },
     });
     expect(original.variants).toMatchObject([

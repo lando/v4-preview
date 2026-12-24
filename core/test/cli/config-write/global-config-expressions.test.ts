@@ -102,7 +102,7 @@ describe("global config content-layer compilation", () => {
     "rejects a bad boolean in %s with its issue path",
     async (layer) => {
       // Given a genuinely invalid runtime value, including in a sibling layer.
-      await writeFile(file(), "name: global\nruntime: 4\n");
+      await writeFile(file(), "name: global\n");
       await writeFile(join(root, layer), "services:\n  web:\n    init: maybe\n");
       // When
       const result = await run(globalConfigValidate(file()).pipe(Effect.result));

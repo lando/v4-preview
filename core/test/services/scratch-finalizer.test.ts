@@ -101,7 +101,6 @@ const capabilities: ProviderCapabilities = {
 
 const forkLandofile = [
   "name: forkme",
-  "runtime: 4",
   "provider: lando",
   "primary: appserver",
   "services:",

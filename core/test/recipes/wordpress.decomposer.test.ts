@@ -56,7 +56,7 @@ describe("wordpress decomposition", () => {
     expect<unknown>({ ...result, fragment: selectedFragment(result.fragment) }).toEqual({
       provenance,
       fragment: {
-        runtime: 4,
+        lando: "^4",
         primary: "appserver",
         recipe: provenance,
         services: {

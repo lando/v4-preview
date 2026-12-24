@@ -62,7 +62,7 @@ describe("lamp decomposition", () => {
     expect<unknown>({ ...result, fragment: selectedFragment(result.fragment) }).toEqual({
       provenance,
       fragment: {
-        runtime: 4,
+        lando: "^4",
         primary: "appserver",
         recipe: provenance,
         services: expectedServices,
@@ -81,7 +81,7 @@ describe("lamp decomposition", () => {
     const { fragment, provenance } = Effect.runSync(decomposer.decompose(input));
     // Then
     expect<unknown>(selectedFragment(fragment)).toEqual({
-      runtime: 4,
+      lando: "^4",
       primary: "appserver",
       recipe: provenance,
       services: expectedServices,

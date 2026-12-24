@@ -15,7 +15,6 @@ test.each([false, true])(
     // Given a resolver with an implicit normalized root and a declaration replaced by planner seeding.
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "webroot-seeds",
-      runtime: 4,
       services: {
         web: {
           type: "seed-context",

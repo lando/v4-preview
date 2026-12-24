@@ -34,7 +34,7 @@ local fragment invalidates cached app commands even after the merged
 Landofile shape has dropped includes.
 
 A fragment is a slice of one app, not an app of its own. It can't declare
-top-level `name:`, `runtime:`, or `recipe:`; Lando rejects the include with
+top-level `name:` or `recipe:`; Lando rejects the include with
 `LandofileIncludeError` naming the fragment. Expressions inside a fragment,
 `{{ recipe.<option> }}` and `{{ env.* }}`, resolve against the including
 app's merged recipe options and the host environment, with the same typed
@@ -187,7 +187,7 @@ Nested relative includes resolve from the declaring profile's directory, while
 nested `user:` includes start at the user includes root. Build `context` and
 `env_file` paths still resolve from the consuming app root. Include order, array
 merge rules and project overrides work as they do for local fragments. Profiles
-cannot declare `name`, `runtime`, or `recipe`, and cannot override reserved
+cannot declare `name` or `recipe`, and cannot override reserved
 runtime environment identity.
 
 User profiles are not lockfile entries. Their content hashes participate in cache
@@ -233,7 +233,7 @@ try {
       <Run runtime="library" displayCode="lando app:includes:verify --format=json" code={`{
 const source = "git+file:///recipes.git";
 for (const entry of [source + "@topic/one#fragments/php.yml", "source: " + source + "\n    version: topic/one\n    path: fragments/php.yml"]) {
-  yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: include-demo\nruntime: 4\nincludes:\n  - " + entry + "\n"));
+  yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: include-demo\nincludes:\n  - " + entry + "\n"));
   const verified = yield* context.runCli("lando app:includes:verify --format=json");
   expect(JSON.parse(verified.stdout).result.entries).toEqual([
     { source: source + "/fragments/php.yml", status: "missing", expected: null, actual: "topic/one" },

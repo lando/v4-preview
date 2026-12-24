@@ -9,7 +9,7 @@ export const source = {
   authors: ["Lando Core Team"],
   tags: ["fastapi", "python"],
   config: {
-    runtime: 4,
+    lando: "^4",
     services: {
       web: {
         type: "python:3.12",

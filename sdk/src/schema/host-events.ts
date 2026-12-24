@@ -1,6 +1,5 @@
 import { Result, Schema } from "effect";
 
-import { applyRenamedConfigKey } from "./renamed-keys.ts";
 import { type ValidationIssue, validationIssue, validationIssuesFromCause } from "./validation-issue.ts";
 
 const forbidden = (description: string) => Schema.optionalKey(Schema.Never).annotate({ description });
@@ -185,27 +184,25 @@ export const formatHostEventsIssueMessage = (issue: ValidationIssue): string => 
         ? `config.yml hostEvents.${event}`
         : hostEventStepLocation(event, index);
   if (key === undefined) return `${location}: ${issue.message}`;
-  const { message } = applyRenamedConfigKey(
-    { path: ["hostEvents", ...path], message: issue.message },
-    undefined,
-  );
-  return `${location} rejects "${key}": ${message}`;
+  const reason = index !== undefined && key === "command" ? "It was renamed to lando." : issue.message;
+  return `${location} rejects "${key}": ${reason}`;
 };
 
-/** Decoded under its own key so an issue path names it, which the renamed-key table matches on. */
-const HostEventsSection = Schema.Struct({ hostEvents: HostEvents });
-
 export const hostEventsConfigIssues = (value: unknown): ReadonlyArray<ValidationIssue> => {
-  const decoded = Schema.decodeUnknownResult(HostEventsSection)(
-    { hostEvents: value },
-    { onExcessProperty: "error", errors: "all" },
-  );
+  const decoded = Schema.decodeUnknownResult(HostEvents)(value, {
+    onExcessProperty: "error",
+    errors: "all",
+  });
   if (Result.isFailure(decoded)) {
     return validationIssuesFromCause(decoded.failure, { fallback: "Invalid hostEvents." }).map((issue) =>
-      validationIssue(issue.path, formatHostEventsIssueMessage(issue), issue.suggestion),
+      validationIssue(
+        issue.path[0] === "hostEvents" ? issue.path : ["hostEvents", ...issue.path],
+        formatHostEventsIssueMessage(issue),
+        issue.suggestion,
+      ),
     );
   }
-  return hostEventsSemanticIssues(decoded.success.hostEvents);
+  return hostEventsSemanticIssues(decoded.success);
 };
 
 export const hostEventsSemanticIssues = (events: HostEvents): ReadonlyArray<ValidationIssue> => {

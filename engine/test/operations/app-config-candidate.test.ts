@@ -23,7 +23,7 @@ import { beforeBatch, interruptManagedFileBatch } from "../services/interrupted-
 const previous = globalThis.__landoEngineCompositionInputs;
 let root = "";
 let app = "";
-const original = "name: original\nruntime: 4\n";
+const original = "name: original\n";
 const remote = "includes:\n  - source: github:acme/shared\n    path: fragment.yml\n";
 let clones = 0;
 let beforeReadable: (() => Effect.Effect<void>) | undefined;
@@ -180,7 +180,6 @@ test.each([true, false])("set follows the sole variant service even with when: %
   expect(warnings).toMatchObject([{ code: "LANDO_CONFIG_VARIANT_TARGET", context: { selector } }]);
   expect(Bun.YAML.parse(await Bun.file(file).text())).toEqual({
     name: "original",
-    runtime: 4,
     variants: [{ when, config: { services: { edge: { image: "nginx", environment: { MODE: "edited" } } } } }],
   });
 });
@@ -528,7 +527,7 @@ const externalSaves = (file: string, contents: (check: number) => string | undef
 
 test("remote add and remove preserve the original Landofile bytes and string settings", async () => {
   const file = join(app, ".lando.yml");
-  const text = "# team notes\nname: demo\nruntime: 4\nservices:\n  web: # my server\n    type: nginx\n";
+  const text = "# team notes\nname: demo\nservices:\n  web: # my server\n    type: nginx\n";
   await writeFile(file, text);
   const target = { cwd: app, name: "prod.us" };
   const config = { source: "ssh", host: "example.com", port: "22", enabled: "true" };
@@ -601,7 +600,7 @@ test("edit stops merging after three attempts when the file keeps changing", asy
     },
   });
   expect(await recoveredBuffers()).toMatchObject([{ content: buffer }]);
-  expect(await Bun.file(file).text()).toMatch(/^name: original\nruntime: 4\nx-external: "\d+"\n$/u);
+  expect(await Bun.file(file).text()).toMatch(/^name: original\nx-external: "\d+"\n$/u);
 });
 
 test.each(["set", "unset", "create"] as const)(
@@ -765,7 +764,7 @@ for (const dryRun of [true, false]) {
           );
           break;
         case "unset":
-          await run(appConfigUnset({ cwd: app, key: "runtime", dryRun }));
+          await run(appConfigUnset({ cwd: app, key: "lando", dryRun }));
           break;
         case "edit":
           await run(
@@ -785,7 +784,7 @@ for (const dryRun of [true, false]) {
       } else {
         expect(Bun.YAML.parse(saved)).toEqual({
           name: "original",
-          ...(verb === "unset" ? {} : { runtime: 4 }),
+          ...(verb === "unset" ? {} : {}),
           includes: [{ source: "github:acme/shared", path: "fragment.yml" }],
         });
       }
@@ -839,7 +838,7 @@ test("linting a saved edit neither fetches nor reports an include the write left
 test("a rejected effective candidate does not publish pins", async () => {
   // Given
   const candidate = `name: candidate\n${remote}`;
-  await writeFile(join(app, ".lando.local.yml"), "runtime: wrong\n");
+  await writeFile(join(app, ".lando.local.yml"), "provider: 3\n");
   // When
   const result = await run(
     appConfigEdit({ cwd: app, editorRunner: async () => ({ kind: "edited", content: candidate }) }).pipe(
@@ -857,7 +856,7 @@ test("inference propagates a pending transaction without recovering it", async (
   // Given
   const batch = await interruptManagedFileBatch({ appRoot: app, dataRoot: join(root, "state") });
   // When
-  const result = await run(appConfigSet({ cwd: app, key: "runtime", value: "4" }).pipe(Effect.result));
+  const result = await run(appConfigSet({ cwd: app, key: "lando", value: "4" }).pipe(Effect.result));
   // Then
   expect(result).toMatchObject({
     _tag: "Failure",

@@ -132,7 +132,6 @@ const registryLayer = Layer.effect(
 ).pipe(Layer.provide(PluginRegistryLayer.layer));
 
 const landofileYaml = `name: shared-event-resolution
-runtime: 4
 includes:
   - source: ./ops/.lando.tasks.yml
     kind: tooling

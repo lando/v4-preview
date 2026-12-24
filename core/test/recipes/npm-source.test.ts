@@ -14,7 +14,7 @@ title: Npm Recipe
 description: An npm sourced recipe.
 version: 0.1.0
 config:
-  runtime: 4
+  lando: "^4"
 `;
 
 const withTempRoot = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {

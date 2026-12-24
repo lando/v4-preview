@@ -117,7 +117,6 @@ describe.skipIf(prerequisite !== undefined)("compiled CLI TTY exec cancellation"
       join(root.current, ".lando.yml"),
       [
         `name: ${name}`,
-        "runtime: 4",
         `provider: ${target?.provider ?? "lando"}`,
         "agentEnv:",
         "  enabled: false",

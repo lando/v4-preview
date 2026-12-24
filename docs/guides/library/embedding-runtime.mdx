@@ -335,7 +335,7 @@ const providerLayers = [
 yield* Effect.promise(() =>
   Bun.write(
     join(context.testDir, ".lando.yml"),
-    "name: embedded-app\nruntime: 4\nprovider: test\nprimary: cache\nservices:\n  cache:\n    type: redis\n",
+    "name: embedded-app\nprovider: test\nprimary: cache\nservices:\n  cache:\n    type: redis\n",
   ),
 );
 const lifecycle = yield* LandoCore.openLandoRuntime({
@@ -428,7 +428,7 @@ const nested = join(context.testDir, "src", "module");
 yield* Effect.promise(async () => {
   await Bun.write(
     join(context.testDir, ".lando.yml"),
-    "name: embedded-scratch\nruntime: 4\nprimary: web\nservices:\n  web:\n    type: node:22\n    port: 8080\n    home: false\n    routes:\n      - hostname: web.lndo.site\n        scheme: http\n",
+    "name: embedded-scratch\nprimary: web\nservices:\n  web:\n    type: node:22\n    port: 8080\n    home: false\n    routes:\n      - hostname: web.lndo.site\n        scheme: http\n",
   );
   await Bun.write(join(nested, ".keep"), "");
 });
@@ -542,7 +542,7 @@ const nested = join(context.testDir, "src", "module");
 yield* Effect.promise(async () => {
   await Bun.write(
     join(context.testDir, ".lando.yml"),
-    "name: embedded-scratch\nruntime: 4\nprimary: web\nservices:\n  web:\n    type: node:22\n    port: 8080\n    home: false\n    routes:\n      - hostname: web.lndo.site\n        scheme: http\n",
+    "name: embedded-scratch\nprimary: web\nservices:\n  web:\n    type: node:22\n    port: 8080\n    home: false\n    routes:\n      - hostname: web.lndo.site\n        scheme: http\n",
   );
   await Bun.write(join(nested, ".keep"), "");
 });
@@ -628,16 +628,16 @@ const importMarker = join(context.testDir, "source-plugin-imported");
 yield* Effect.promise(async () => {
   await Bun.write(
     join(context.testDir, ".lando.yml"),
-    "name: embedded-scratch\nruntime: 4\nprimary: web\nservices:\n  web:\n    type: node:22\n    port: 8080\n    home: false\n    routes:\n      - hostname: web.lndo.site\n        scheme: http\n",
+    "name: embedded-scratch\nprimary: web\nservices:\n  web:\n    type: node:22\n    port: 8080\n    home: false\n    routes:\n      - hostname: web.lndo.site\n        scheme: http\n",
   );
   await Bun.write(join(nested, ".keep"), "");
   await Bun.write(
     join(otherDir, ".lando.yml"),
-    "name: other-app\nruntime: 4\nrouter:\n  enabled: false\nprimary: web\nservices:\n  web:\n    type: node:22\n    home: false\n",
+    "name: other-app\nrouter:\n  enabled: false\nprimary: web\nservices:\n  web:\n    type: node:22\n    home: false\n",
   );
   await Bun.write(
     join(recipeDir, "recipe.yml"),
-    "id: recipe\ntitle: Cwd\ndescription: Fixture\nversion: 1.0.0\nconfig:\n  runtime: 4\n  router:\n    enabled: false\n  primary: cache\n  services:\n    cache:\n      type: redis\n      home: false\n",
+    "id: recipe\ntitle: Cwd\ndescription: Fixture\nversion: 1.0.0\nconfig:\n  router:\n    enabled: false\n  primary: cache\n  services:\n    cache:\n      type: redis\n      home: false\n",
   );
   for (const app of [context.testDir, otherDir]) {
     const registry = join(app, ".lando", "plugins");
@@ -762,7 +762,7 @@ const nested = join(context.testDir, "src", "module");
 yield* Effect.promise(async () => {
   await Bun.write(
     join(context.testDir, ".lando.yml"),
-    "name: embedded-scratch\nruntime: 4\nprimary: web\nservices:\n  web:\n    type: node:22\n    port: 8080\n    home: false\n    routes:\n      - hostname: web.lndo.site\n        scheme: http\n",
+    "name: embedded-scratch\nprimary: web\nservices:\n  web:\n    type: node:22\n    port: 8080\n    home: false\n    routes:\n      - hostname: web.lndo.site\n        scheme: http\n",
   );
   await Bun.write(join(nested, ".keep"), "");
 });
@@ -836,12 +836,12 @@ const importMarker = join(context.testDir, "source-plugin-imported");
 yield* Effect.promise(async () => {
   await Bun.write(
     join(context.testDir, ".lando.yml"),
-    "name: embedded-scratch\nruntime: 4\nprimary: web\nservices:\n  web:\n    type: node:22\n    port: 8080\n    home: false\n    routes:\n      - hostname: web.lndo.site\n        scheme: http\n",
+    "name: embedded-scratch\nprimary: web\nservices:\n  web:\n    type: node:22\n    port: 8080\n    home: false\n    routes:\n      - hostname: web.lndo.site\n        scheme: http\n",
   );
   await Bun.write(join(nested, ".keep"), "");
   await Bun.write(
     join(otherDir, ".lando.yml"),
-    "name: other-app\nruntime: 4\nrouter:\n  enabled: false\nprimary: web\nservices:\n  web:\n    type: node:22\n    home: false\n",
+    "name: other-app\nrouter:\n  enabled: false\nprimary: web\nservices:\n  web:\n    type: node:22\n    home: false\n",
   );
   for (const app of [context.testDir, otherDir]) {
     const registry = join(app, ".lando", "plugins");
@@ -1036,7 +1036,6 @@ const newline = String.fromCharCode(10);
 const yaml = (name: string, task: string, provider: string) =>
   [
     "name: " + name,
-    "runtime: 4",
     "provider: " + provider,
     "services:",
     "  web:",
@@ -1157,7 +1156,6 @@ const newline = String.fromCharCode(10);
 const yaml = (provider: string, task: string) =>
   [
     "name: applied-stop-hooks",
-    "runtime: 4",
     "provider: " + provider,
     "services:",
     "  web:",

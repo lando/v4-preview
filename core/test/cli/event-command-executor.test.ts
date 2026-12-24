@@ -1879,7 +1879,7 @@ test("an event step validates a recipe in its step directory, never with the par
     );
     await Bun.write(
       join(root, "small", "recipe.yml"),
-      "id: small\ntitle: Small\ndescription: Fixture\nversion: 1.0.0\nconfig:\n  runtime: 4\n  services:\n    web:\n      type: lando\n      image: busybox:1.37\n      command: sleep infinity\n",
+      "id: small\ntitle: Small\ndescription: Fixture\nversion: 1.0.0\nconfig:\n  services:\n    web:\n      type: lando\n      image: busybox:1.37\n      command: sleep infinity\n",
     );
     const harness = makeHarness();
     const paths = makeLandoPaths({
@@ -1940,7 +1940,7 @@ test("an event step inside an app generation validates with the host's plugins, 
     );
     await Bun.write(
       join(root, "small", "recipe.yml"),
-      "id: small\ntitle: Small\ndescription: Fixture\nversion: 1.0.0\nconfig:\n  runtime: 4\n  services:\n    web:\n      type: app-thing\n",
+      "id: small\ntitle: Small\ndescription: Fixture\nversion: 1.0.0\nconfig:\n  services:\n    web:\n      type: app-thing\n",
     );
     const resolution = await Effect.runPromise(
       resolvePluginManifests({ bundled: [], directories: [], cwd: app }),
@@ -2020,7 +2020,7 @@ test("an app that shadows a user plugin's certificate authority does not change 
     await Bun.write(join(app, ".lando.yml"), "name: incumbent\n");
     await Bun.write(
       join(root, "tls", "recipe.yml"),
-      "id: tls\ntitle: TLS\ndescription: Fixture\nversion: 1.0.0\nconfig:\n  runtime: 4\n  services:\n    web:\n      type: lando\n      image: busybox:1.37\n      tls:\n        cert: true\n",
+      "id: tls\ntitle: TLS\ndescription: Fixture\nversion: 1.0.0\nconfig:\n  services:\n    web:\n      type: lando\n      image: busybox:1.37\n      tls:\n        cert: true\n",
     );
     const paths = makeLandoPaths({
       userDataRoot: data,

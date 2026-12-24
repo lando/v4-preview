@@ -16,7 +16,7 @@ test.each(["app", "global"] as const)(
     const root = await mkdtemp(join(tmpdir(), "lando-write-repair-"));
     const file = join(root, ".lando.yml");
     try {
-      await writeFile(file, "# my comment\nname: demo\nruntime: invalid\nrouter:\n  httpPort: invalid\n");
+      await writeFile(file, "# my comment\nname: demo\nprovider: 3\nrouter:\n  httpPort: invalid\n");
       const warnings = makeCommandWarnings();
       // When repairing only the HTTP port through either public command adapter.
       const outcome = await Effect.runPromise(
@@ -38,12 +38,12 @@ test.each(["app", "global"] as const)(
       expect(recorded[0]?.code).toBe("LANDO_CONFIG_PREEXISTING_ISSUES");
       expect(recorded[0]?.issues).toEqual([
         expect.objectContaining({
-          path: ["runtime"],
-          suggestion: expect.stringContaining("Fix or unset runtime"),
+          path: ["provider"],
+          suggestion: expect.stringContaining("Fix or unset provider"),
         }),
       ]);
       expect(await readFile(file, "utf8")).toBe(
-        "# my comment\nname: demo\nruntime: invalid\nrouter:\n  httpPort: 8080\n",
+        "# my comment\nname: demo\nprovider: 3\nrouter:\n  httpPort: 8080\n",
       );
     } finally {
       await rm(root, { recursive: true, force: true });

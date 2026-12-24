@@ -17,7 +17,7 @@ import { startGitHttpServer } from "../_support/git-http-server.ts";
 const refuseRecipeTs = recipeTsConsent.refuse("caller-not-authorized");
 
 const yaml = (id: string, extra = "") =>
-  `id: ${id}\ntitle: ${id}\ndescription: Fixture\nversion: 1.0.0\nconfig:\n  runtime: 4\n${extra}`;
+  `id: ${id}\ntitle: ${id}\ndescription: Fixture\nversion: 1.0.0\nconfig:\n  lando: ^4\n${extra}`;
 
 test.each(["describe", "validate", "parse"] as const)("%s leases remote parents", async (mode) => {
   const fixture = await makeTestSourceStore();

@@ -105,7 +105,6 @@ const makeCapabilities = (sharedCrossAppNetwork: boolean): ProviderCapabilities 
 
 const forkLandofile = [
   "name: mountme",
-  "runtime: 4",
   "provider: lando",
   "primary: appserver",
   "services:",
