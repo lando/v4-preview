@@ -2104,6 +2104,10 @@
       "digest": "802eac09e8bb6b718e699734419905d47507fe5acc480fde50bb684fd6ba090a"
     },
     {
+      "fixture": "docs/guides/service-logs/fixtures/json-log-line",
+      "digest": "39f467a5f517efc537172508916ce178433b40e6a30bd0c5fb29ed59b69e7468"
+    },
+    {
       "fixture": "docs/guides/service-logs/fixtures/select-services",
       "digest": "2ca87be487ada55f66a66f29c2272f46bfa9ed322f4016ffba4ff6fb27506357"
     },

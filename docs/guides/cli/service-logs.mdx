@@ -150,6 +150,8 @@ Without `--follow`, a file source emits a bounded snapshot and reaches EOF. Foll
 
 Lando masks a credential that wraps onto the next line as one value, such as a quoted `password=` or `password: "..."` value that continues below, an indented YAML block scalar (`private_key: |`), or a token on the line after `Bearer`. Text, `--format=json`, and `--format=yaml` show the same masked lines. The masked value takes the place of the lines it covered. With `--follow`, Lando holds an unfinished value for at most half a second while it waits for the rest. If the value still hasn't closed, Lando prints the masked line and hides the rest of the value as it arrives, up to its closing quote or the end of the indented block. A value that never closes stops hiding after 64 lines or 16 KiB, so a stray quote can't swallow a service's output. Known secrets are masked in both modes, including a multi-line secret such as a private key, whichever line endings the service writes.
 
+A credential inside a JSON log line is masked too, because Lando reads the text each JSON string holds. `{"message":"retrying\nDB_PASSWORD=hunter2","user":"bob"}` prints as `{"message":"retrying\nDB_PASSWORD=[redacted]","user":"bob"}`, which is still valid JSON. When more text follows an unquoted value in the same string, Lando may hide that text along with it.
+
 For scripts, `lando logs --format=json` emits a buffered frame stream. Its
 terminal `result` frame carries the app name at `envelope.result.app` and the
 collected lines at `envelope.result.lines`. Each line carries `service`, `stream`,
@@ -280,6 +282,19 @@ Known secrets and credential patterns are redacted before Lando picks and cuts l
       <Verify command="lando info -s job --format=json" expect={{ stdout: { regex: "\"service\":\\s*\"job\"[\\s\\S]*\"type\":\\s*\"unknown\"[\\s\\S]*\"status\":\\s*\"stopped\"[\\s\\S]*\"exitCode\":\\s*7" } }} />
     </Step>
     <Step name="cleanup-added-service">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="json-log-line" layer="e2e" timeout={180000} render={false} reason="A secret that a service logs inside a JSON string is masked, and the line stays valid JSON (#4105)">
+    <Step name="read-json-line">
+      <UseFixture name="json-log-line" />
+      <Run command="lando start --format=json" />
+      <Verify command="lando logs" expect={{ stdout: { contains: '{"message":"retrying\\nDB_PASSWORD=[redacted]","user":"bob"}' } }} />
+      <Verify command="lando logs --format=json" expect={{ stdout: { not: { contains: "hunter2" } } }} />
+    </Step>
+    <Step name="cleanup-json-line">
       <Cleanup />
       <Run command="lando destroy -y --volumes" />
     </Step>
