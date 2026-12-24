@@ -1,4 +1,5 @@
 import { expect } from "bun:test";
+import { mkdir, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import type { ScenarioContext } from "@lando/core/testing";
 import { Effect } from "effect";
@@ -116,7 +117,7 @@ export const cases: readonly GuideCase[] = [
             expect.objectContaining({
               rule: "landofile.host-access",
               reason: "event-command",
-              path: ["events", "post-start", 0, expect.stringMatching(/^(?:task|command)$/u)],
+              path: ["events", "post-start", 0],
             }),
           );
 
@@ -157,6 +158,56 @@ export const cases: readonly GuideCase[] = [
           expect(started.exitCode, `${step}\n${started.stdout}`).toBe(0);
           expect(startResult(started.stdout).warnings, step).toEqual([]);
         }
+      }),
+  },
+  {
+    id: "linked-dump-needs-approval",
+    reason: "A link in the project must not let an event read or write a file outside it without asking.",
+    tags: ["events", "approval"],
+    layer: "scenario",
+    timeout: 120000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const cwd = join(context.testDir, "project");
+        const link = join(cwd, "dumps/shop.sql");
+        const pointAt = (name: string) =>
+          Effect.promise(async () => {
+            const target = join(context.testDir, "outside", name);
+            await Bun.write(target, "select 1;\n");
+            await mkdir(join(link, ".."), { recursive: true });
+            await rm(link, { force: true });
+            await symlink(target, link);
+          });
+        const app = (file: string) =>
+          `name: linked-dump\nservices:\n  db:\n    type: postgres\nevents:\n${event("command: db:import")}      args:\n        file: ${file}\n`;
+        const step = { kind: "event-command", path: ["events", "post-start", 0] };
+        const start = Effect.map(context.runCli("lando start --format=json", { cwd }), ({ stdout }) => {
+          const { error } = startResult(stdout);
+          return error?._tag === "HostApprovalRequiredError" ? error.items : [];
+        });
+        yield* context.runCli("lando app:trust --revoke --format=json", { cwd });
+        yield* write(context, "project/.lando.yml", app("dumps/shop.sql"));
+        for (const name of ["one.sql", "two.sql"]) {
+          yield* pointAt(name);
+          const detail = expect.stringMatching(
+            new RegExp(`^dumps/shop\\.sql leads to .*${name}, outside`, "u"),
+          );
+          const lint = yield* context.runCli("lando app:config:lint --format=json", { cwd });
+          expect(JSON.parse(lint.stdout).result.violations, name).toContainEqual(
+            expect.objectContaining({
+              rule: "landofile.host-access",
+              path: step.path,
+              message: expect.stringContaining(name),
+            }),
+          );
+          expect(yield* start, name).toEqual([expect.objectContaining({ ...step, detail })]);
+          const trusted = yield* context.runCli("lando app:trust --format=json", { cwd });
+          expect(trusted.exitCode, trusted.stdout).toBe(0);
+          expect(yield* start, name).toEqual([]);
+        }
+        yield* write(context, "project/dumps/inside.sql", "select 1;\n");
+        yield* write(context, "project/.lando.yml", app("dumps/inside.sql"));
+        expect(yield* start).toEqual([]);
       }),
   },
 ];

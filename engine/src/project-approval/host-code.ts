@@ -2,6 +2,9 @@ import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { bunShellScriptPaths } from "@lando/landofile/bun-sh-discovery";
 import {
+  type OutsideFiles,
+  eventFilePath,
+  eventOutsideFile,
   eventStepHostReach,
   isInactiveEventStep,
   projectHostCode,
@@ -21,6 +24,7 @@ import {
   confirmProjectHostApproval,
   requireProjectApproval,
 } from "./authorize.ts";
+import { describeOutsideFile, findOutsideFiles } from "./outside-files.ts";
 import { coveredContentDigest, makeHostApprovalStore } from "./store.ts";
 
 type HostCodeItems = HostApprovalRequiredError["items"];
@@ -55,14 +59,28 @@ export const toolingGrant = (
   return first === undefined ? undefined : { ...toolingContent(name, task), items: [first, ...rest] };
 };
 
+/**
+ * The approval of one authored event step. A file outside the project is part of what is approved, so
+ * a link that points somewhere else needs a new approval.
+ */
 export const eventGrant = (
   { event, index, step }: { readonly event: string; readonly index: number; readonly step: unknown },
   location: HostCodeLocation,
-): HostCodeGrant => ({
-  scope: `event:${event}:${index}`,
-  digest: coveredContentDigest("event-command", [event, index, step]),
-  items: [{ kind: "event-command", ...location }],
-});
+  outsideFiles: OutsideFiles,
+): HostCodeGrant => {
+  const outside = eventOutsideFile(step, outsideFiles);
+  const detail = outside && describeOutsideFile(eventFilePath(step) ?? "", outside);
+  return {
+    scope: `event:${event}:${index}`,
+    digest: coveredContentDigest("event-command", [
+      event,
+      index,
+      step,
+      ...(outside === undefined ? [] : [outside]),
+    ]),
+    items: [{ kind: "event-command", ...location, ...(detail === undefined ? {} : { detail }) }],
+  };
+};
 
 /**
  * Every tooling and event approval a composed document needs before its host code runs. An entry that
@@ -80,9 +98,11 @@ export const projectHostCodeGrants = (input: {
   readonly file: string;
   /** Paths of the scripts under `.lando/scripts/`, which an event step can name. */
   readonly scripts: readonly string[];
+  /** From `findOutsideFiles`, for the document's event steps. */
+  readonly outsideFiles: OutsideFiles;
   /** Tasks the project's service types add. Without them, a host task among them gets no grant. */
   readonly contributed?: Readonly<Record<string, ToolingTaskShape>>;
-  /** Without them, an event step that runs a plugin's `app:<name>` command gets no grant. */
+  /** Without them, an `app:<name>` that no task or script claims may be a plugin's, so it gets a grant. */
   readonly pluginCommands?: ReadonlySet<string> | undefined;
 }): readonly HostCodeGrant[] => {
   const { value, provenance } = input.document;
@@ -90,9 +110,9 @@ export const projectHostCodeGrants = (input: {
     const source = provenance && valueOriginAt(provenance.origins, path).source;
     return source === undefined ? { file: input.file, path } : { file: source.file, path: source.path };
   };
-  const { tooling, events, targets } = projectHostCode(value, input.scripts, {
+  const { tooling, events, targets } = projectHostCode(value, input.scripts, input.outsideFiles, {
     contributed: input.contributed,
-    isPluginCommand: input.pluginCommands && ((id) => input.pluginCommands?.has(id) === true),
+    isPluginCommand: (id) => input.pluginCommands?.has(id) ?? true,
   });
   return [
     ...tooling.map(({ name, entry, task }) =>
@@ -109,7 +129,11 @@ export const projectHostCodeGrants = (input: {
     ...events.map(({ event, index, entry, step }) =>
       step !== undefined && (isInactiveEventStep(step) || eventStepHostReach(step, targets) === undefined)
         ? undefined
-        : eventGrant({ event, index, step: step ?? entry }, locate(["events", event, index])),
+        : eventGrant(
+            { event, index, step: step ?? entry },
+            locate(["events", event, index]),
+            input.outsideFiles,
+          ),
     ),
   ].filter((grant) => grant !== undefined);
 };
@@ -188,6 +212,7 @@ export const admitProjectHostCode = Effect.fnUntraced(function* (landofile: Load
     document: { value: landofile.document, provenance },
     file: provenance?.landofilePath ?? join(appRoot, ".lando.yml"),
     scripts: scripts.map(({ absolutePath }) => absolutePath),
+    outsideFiles: yield* findOutsideFiles(appRoot, Object.values(landofile.document.events ?? {}).flat()),
     contributed: yield* contributedTooling(landofile),
     pluginCommands: yield* installedPluginCommands,
   });

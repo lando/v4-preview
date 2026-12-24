@@ -19,6 +19,7 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
+    "./host-read": "./src/host-read.ts",
     "./host-tree-copy-guard": "./src/host-tree-copy-guard.ts",
     "./orphaned-snapshots": "./src/orphaned-snapshots.ts",
     "./service": "./src/service.ts",

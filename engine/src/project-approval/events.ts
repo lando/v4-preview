@@ -1,3 +1,4 @@
+import type { OutsideFiles } from "@lando/landofile/host-code";
 import type { HostApprovalRequiredError } from "@lando/sdk/errors";
 import type { EventStep } from "@lando/sdk/schema";
 import { StateStore } from "@lando/sdk/services";
@@ -6,8 +7,9 @@ import { type DecideProjectApproval, missingProjectApproval } from "./authorize.
 import { type HostCodeGrant, eventGrant, requireHostCodeGrants } from "./host-code.ts";
 import { reviewProjectScript } from "./scripts.ts";
 
-/** What a step reaches beyond its own command. Each part keeps its own approval. */
+/** What a step reaches beyond its own command. Each grant and script keeps its own approval. */
 export interface ReachedHostCode {
+  readonly outsideFiles: OutsideFiles;
   readonly grants: readonly HostCodeGrant[];
   readonly scripts: readonly { readonly file: string; readonly relativePath: string }[];
 }
@@ -30,7 +32,7 @@ export const requireProjectEvent = Context.Reference<ProjectEventApproval | unde
 
 export const missingEventApproval = (
   { appRoot, file, event, index }: Omit<ProjectEvent, "step" | "reached">,
-  reached: ReachedHostCode = { grants: [], scripts: [] },
+  reached: Pick<ReachedHostCode, "grants" | "scripts"> = { grants: [], scripts: [] },
 ) =>
   missingProjectApproval(appRoot, [
     { kind: "event-command", file, path: ["events", event, index] },
@@ -45,7 +47,11 @@ export const projectEventApprovalLayer = (explicitRoot?: string, decide?: Decide
       StateStore,
       (stateStore): ProjectEventApproval =>
         Effect.fnUntraced(function* ({ appRoot, file, event, index, step, reached }: ProjectEvent) {
-          const own = eventGrant({ event, index, step }, { file, path: ["events", event, index] });
+          const own = eventGrant(
+            { event, index, step },
+            { file, path: ["events", event, index] },
+            reached?.outsideFiles ?? new Map(),
+          );
           const scripts = yield* Effect.forEach(reached?.scripts ?? [], (script) =>
             reviewProjectScript(appRoot, script.file, script.relativePath),
           );

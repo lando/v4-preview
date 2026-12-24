@@ -1,7 +1,9 @@
+import { HostReadScope } from "@lando/data-mover/host-read";
 import { bunShellScriptPaths } from "@lando/landofile/bun-sh-discovery";
 import {
   type EventHostSite,
   type EventHostTargets,
+  eventFilePath,
   eventStepHostSites,
   projectScriptId,
 } from "@lando/landofile/host-code";
@@ -12,6 +14,7 @@ import { effectiveToolingForPlan, toolingSourceResolverForPlan } from "../planne
 import { installedPluginCommands } from "../plugins/contribution-graph.ts";
 import type { ReachedHostCode } from "../project-approval/events.ts";
 import { type HostCodeGrant, eventGrant, toolingGrant } from "../project-approval/host-code.ts";
+import { findOutsideFiles } from "../project-approval/outside-files.ts";
 import type { ResolvedToolingCommandStepLeaf, ResolvedToolingTaskStepLeaf } from "../tooling/step-runner.ts";
 import { eventStepFile } from "./event-step-identity.ts";
 
@@ -22,14 +25,18 @@ export type ApproveHostEvent = (
 
 const siteGrant = (
   plan: AppPlan,
-  tasks: EventHostTargets["tasks"],
+  { tasks, outsideFiles }: Pick<EventHostTargets, "tasks" | "outsideFiles">,
   site: EventHostSite,
 ): HostCodeGrant | undefined => {
   if (site.kind === "event")
-    return eventGrant(site, {
-      file: eventStepFile("project", plan.metadata.source),
-      path: ["events", site.event, site.index],
-    });
+    return eventGrant(
+      site,
+      {
+        file: eventStepFile("project", plan.metadata.source),
+        path: ["events", site.event, site.index],
+      },
+      outsideFiles,
+    );
   const task = site.kind === "task" ? tasks[site.name] : undefined;
   if (site.kind !== "task" || task === undefined) return undefined;
   const source = toolingSourceResolverForPlan(plan)(site.name);
@@ -52,6 +59,9 @@ const siteGrant = (
 /**
  * Approve a project `task:` or `command:` step, and everything it reaches on the host, before any of it
  * runs. Approving a task is not enough: that covers running it by hand, not on every event.
+ *
+ * Containers can change the project while a step runs, so a command that reads a file gets the scope it
+ * was approved for and checks the file it opened against it.
  */
 export const withHostStepApproval = Effect.fnUntraced(function* <A, E, R>(
   plan: AppPlan,
@@ -69,36 +79,53 @@ export const withHostStepApproval = Effect.fnUntraced(function* <A, E, R>(
     }),
   );
   const pluginCommands = yield* installedPluginCommands;
-  const sites = eventStepHostSites(
+  const step =
     leaf.kind === "task"
       ? { task: leaf.task }
-      : { command: leaf.command, flags: leaf.flags, args: leaf.args, raw: leaf.raw },
-    {
-      tasks,
-      events: Object.fromEntries(
-        Object.entries(plan.events ?? {}).map(([event, steps]) => [
-          event,
-          steps.flatMap(({ source, sourceIndex: index, step }) =>
-            source === "project" ? [{ index, step }] : [],
-          ),
-        ]),
+      : { command: leaf.command, flags: leaf.flags, args: leaf.args, raw: leaf.raw };
+  const events = Object.fromEntries(
+    Object.entries(plan.events ?? {}).map(([event, steps]) => [
+      event,
+      steps.flatMap(({ source, sourceIndex: index, step }) =>
+        source === "project" ? [{ index, step }] : [],
       ),
-      scriptIds: new Set(scripts.keys()),
-      // Without the plugin list, a command nobody else claims may be one of theirs.
-      isPluginCommand: (id) => pluginCommands?.has(id) ?? true,
-    },
+    ]),
   );
-  if (sites.length === 0) return yield* run;
+  const outsideFiles = yield* findOutsideFiles(String(plan.root), [
+    step,
+    ...Object.values(events).flatMap((steps) => steps.map((declared) => declared.step)),
+  ]);
+  const sites = eventStepHostSites(step, {
+    tasks,
+    events,
+    outsideFiles,
+    scriptIds: new Set(scripts.keys()),
+    // Without the plugin list, a command nobody else claims may be one of theirs.
+    isPluginCommand: (id) => pluginCommands?.has(id) ?? true,
+  });
+  const file = eventFilePath(step);
+  const outside = file === undefined ? undefined : outsideFiles.get(file);
+  const scopedRun =
+    file === undefined
+      ? run
+      : run.pipe(
+          Effect.provideService(HostReadScope, {
+            root: String(plan.root),
+            ...(outside?.kind === "file" ? { approved: outside.target } : {}),
+          }),
+        );
+  if (sites.length === 0) return yield* scopedRun;
   const grants = new Map(
     sites.flatMap((site) => {
-      const grant = siteGrant(plan, tasks, site);
+      const grant = siteGrant(plan, { tasks, outsideFiles }, site);
       return grant === undefined ? [] : [[grant.scope, grant] as const];
     }),
   );
   const scriptIds = new Set(sites.flatMap((site) => (site.kind === "script" ? [site.id] : [])));
   yield* approve(leaf.authoredIndex, {
+    outsideFiles,
     grants: [...grants.values()],
     scripts: [...scriptIds].flatMap((id) => scripts.get(id) ?? []),
   });
-  return yield* run;
+  return yield* scopedRun;
 });

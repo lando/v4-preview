@@ -527,10 +527,13 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "host-code-approval",
     guide: "docs/guides/landofile/events.mdx",
     sources: [
+      "data-mover/src/host-read.ts",
       "engine/src/operations/event-host-admission.ts",
       "engine/src/planner/contributed-tooling.ts",
       "engine/src/project-approval/events.ts",
+      "engine/src/project-approval/host-code-lint.ts",
       "engine/src/project-approval/host-code.ts",
+      "engine/src/project-approval/outside-files.ts",
       "landofile/src/event-commands.ts",
       "landofile/src/host-code.ts",
     ],

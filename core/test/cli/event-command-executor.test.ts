@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { bundledPluginModules } from "@lando/engine/composition";
@@ -40,6 +40,7 @@ import {
   type ToolingInvocation,
 } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { prepareDumpFile } from "@lando/sql/dump-file";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, Context, Effect, Exit, Layer, Queue, Schema, Stream } from "effect";
 import { type BuiltInCommandEntry, builtInEntryForSpec } from "../../src/cli/built-in-command-registry.ts";
@@ -2051,3 +2052,78 @@ test("an app that shadows a user plugin's certificate authority does not change 
     await rm(root, { recursive: true, force: true });
   }
 }, 60_000);
+
+/** Runs a `db:import` event step whose link is replaced once approval has seen it. */
+const importThroughEvent = async (swap: boolean) => {
+  const temp = await realpath(await mkdtemp(join(tmpdir(), "lando-event-read-")));
+  const root = join(temp, "project");
+  const link = join(root, "dump.sql");
+  try {
+    await mkdir(root);
+    await writeFile(join(temp, "approved.sql"), "approved");
+    await writeFile(join(temp, "secret.txt"), "secret");
+    await symlink(join(temp, "approved.sql"), link);
+    const plan = withProjectEvents(
+      makeAppPlanFixture({
+        id: AppId.make("event-read"),
+        name: "event-read",
+        slug: "event-read",
+        root: AbsolutePath.make(root),
+        services: {},
+      }),
+      { "post-start": [{ command: "db:import", args: { file: "dump.sql" } }] },
+    );
+    const imported: string[] = [];
+    const spec: LandoCommandSpec = {
+      id: "db:import",
+      summary: "Import a dump.",
+      namespace: "meta",
+      bootstrap: "none",
+      resultSchema: Schema.Unknown,
+      args: { file: Args.string({ required: true }) },
+      run: () =>
+        prepareDumpFile({
+          file: link,
+          stagingDir: join(temp, "staging"),
+          privateFileAccess: ownerOnlyFileAccess,
+        }).pipe(
+          Effect.flatMap(({ path }) => Effect.promise(() => readFile(path, "utf8"))),
+          Effect.map((text) => imported.push(text)),
+          Effect.scoped,
+        ),
+    };
+    const context = makeHarness().context;
+    const exit = await Effect.runPromiseExit(
+      runAppEvent(plan, "post-start").pipe(
+        Effect.provideService(requireProjectEvent, () =>
+          Effect.promise(async () => {
+            if (!swap) return;
+            await unlink(link);
+            await symlink(join(temp, "secret.txt"), link);
+          }),
+        ),
+        Effect.provideService(
+          EventCommandExecutor,
+          makeEventCommandExecutor(context, [builtInEntryForSpec(spec)]),
+        ),
+        Effect.provide(context),
+      ),
+    );
+    return { imported, error: Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined };
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
+};
+
+test("an event's db:import reads the linked file that was approved", async () => {
+  expect(await importThroughEvent(false)).toEqual({ imported: ["approved"], error: undefined });
+});
+
+test("the read scope of an approved step reaches the command's file reader", async () => {
+  const { imported, error } = await importThroughEvent(true);
+  expect(imported).toEqual([]);
+  expect(error).toMatchObject({
+    _tag: "LandofileEventStepFailedError",
+    outputTail: expect.stringContaining("secret.txt, which this project has no approval to read"),
+  });
+});

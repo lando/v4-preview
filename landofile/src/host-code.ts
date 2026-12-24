@@ -24,12 +24,25 @@ export interface ToolingHostSite {
   readonly selector?: ValidationIssuePath;
 }
 
+/**
+ * Where a file that an event step names really is, when that is not provably inside the project.
+ * A `dangling` target does not exist yet, and nothing is known about an `unreadable` one.
+ */
+export type OutsideFile =
+  | { readonly kind: "file" | "dangling"; readonly target: string }
+  | { readonly kind: "unreadable" };
+
+/** Keyed by the path as the step writes it. A path without an entry stays inside the project. */
+export type OutsideFiles = ReadonlyMap<string, OutsideFile>;
+
 /** What an event step's `task:` or `command:` can name, after tooling defaults apply. */
 export interface EventHostTargets {
   readonly tasks: Readonly<Record<string, ToolingTaskShape>>;
   readonly events: Readonly<Record<string, readonly { readonly index: number; readonly step: EventStep }[]>>;
   /** Canonical ids (`app:<name>`) of the scripts under `.lando/scripts/`. */
   readonly scriptIds: ReadonlySet<string>;
+  /** From the disk, since the text of a path cannot show a link that leaves the project. */
+  readonly outsideFiles: OutsideFiles;
   /** Whether an installed plugin has this command. Asked only for an `app:<name>` no task or script claims. */
   readonly isPluginCommand?: (id: string) => boolean;
 }
@@ -110,10 +123,29 @@ export const isInactiveEventStep = (step: EventStep): boolean => {
   return matrix.some((axis) => Array.isArray(axis) && axis.length === 0);
 };
 
-/** A path outside the project, or one that may be. Links inside the project are not followed. */
-const mayLeaveProject = (path: unknown): boolean =>
+const commandApproval = (id: string): CommandApproval | undefined =>
+  Object.hasOwn(EVENT_COMMAND_APPROVAL, id) ? EVENT_COMMAND_APPROVAL[id] : undefined;
+
+/** The path a step gives a command that moves data to or from a file, as the step writes it. */
+export const eventFilePath = (step: unknown): string | undefined => {
+  if (!isPlainRecord(step) || typeof step.command !== "string" || !isPlainRecord(step.args)) return undefined;
+  const approval = commandApproval(step.command);
+  const argument = typeof approval === "object" && "outside" in approval ? approval.outside : undefined;
+  const path = argument === undefined ? undefined : step.args[argument];
+  return typeof path === "string" ? path : undefined;
+};
+
+/** Where a step's file leaves the project. A template can name any file, so it has no one target. */
+export const eventOutsideFile = (step: unknown, outsideFiles: OutsideFiles): OutsideFile | undefined => {
+  const path = eventFilePath(step);
+  return path === undefined || isTemplated(path) ? undefined : outsideFiles.get(path);
+};
+
+/** A path outside the project, or one that may be. */
+const mayLeaveProject = (path: unknown, outsideFiles: OutsideFiles): boolean =>
   path !== undefined &&
   (typeof path !== "string" ||
+    outsideFiles.has(path) ||
     isTemplated(path) ||
     path.startsWith("~") ||
     isAbsolute(path) ||
@@ -121,7 +153,11 @@ const mayLeaveProject = (path: unknown): boolean =>
     path.split(/[\\/]/u).includes(".."));
 
 /** Whether a listed command needs approval with this input. A value only a run can decide counts as set. */
-const commandNeedsApproval = (approval: CommandApproval, input: EventCommandInput): boolean => {
+const commandNeedsApproval = (
+  approval: CommandApproval,
+  input: EventCommandInput,
+  outsideFiles: OutsideFiles,
+): boolean => {
   if (typeof approval === "string") return approval === "always";
   if ("except" in approval) {
     const subcommand = input.args?.subcommand ?? "view";
@@ -130,7 +166,7 @@ const commandNeedsApproval = (approval: CommandApproval, input: EventCommandInpu
   return (
     (approval.flags ?? []).some((flag) => (input.flags?.[flag] ?? false) !== false) ||
     (approval.outside !== undefined &&
-      ((input.raw ?? []).length > 0 || mayLeaveProject(input.args?.[approval.outside])))
+      ((input.raw ?? []).length > 0 || mayLeaveProject(input.args?.[approval.outside], outsideFiles)))
   );
 };
 
@@ -158,9 +194,11 @@ export const eventStepHostSites = (
   if ("command" in step && step.command !== undefined) {
     const id = step.command;
     if (isTemplated(id)) return [{ kind: "step", reach: "unresolved" }];
-    const listed = Object.hasOwn(EVENT_COMMAND_APPROVAL, id) ? EVENT_COMMAND_APPROVAL[id] : undefined;
+    const listed = commandApproval(id);
     if (listed !== undefined)
-      return commandNeedsApproval(listed, step) ? [{ kind: "step", reach: "host" }] : [];
+      return commandNeedsApproval(listed, step, targets.outsideFiles)
+        ? [{ kind: "step", reach: "host" }]
+        : [];
     // Lando has no command without a colon in its id, so such a step fails instead of running.
     if (!id.startsWith("app:")) return id.includes(":") ? [{ kind: "step", reach: "host" }] : [];
     const name = id.slice("app:".length);
@@ -217,6 +255,7 @@ const entries = (value: unknown) => (isPlainRecord(value) ? Object.entries(value
 export const projectHostCode = (
   document: Readonly<Record<string, unknown>>,
   scripts: readonly string[],
+  outsideFiles: OutsideFiles,
   known: {
     readonly contributed?: Readonly<Record<string, ToolingTaskShape>> | undefined;
     readonly isPluginCommand?: EventHostTargets["isPluginCommand"] | undefined;
@@ -250,6 +289,7 @@ export const projectHostCode = (
       ]),
     ),
     scriptIds: new Set(scripts.flatMap((path) => projectScriptId(path) ?? [])),
+    outsideFiles,
     ...(known.isPluginCommand === undefined ? {} : { isPluginCommand: known.isPluginCommand }),
   };
   return { defaultsValid: Result.isSuccess(defaults), tooling, events, targets };
