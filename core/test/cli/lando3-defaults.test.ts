@@ -1183,3 +1183,13 @@ test("a recipe above a converted file leaves the service that file set up as it 
   expect(services.appserver).toMatchObject({ type: "php:8.3", command: ["serve"] });
   expect(services.appserver).not.toHaveProperty("allowOverride");
 });
+
+test("settings for the nginx of a recipe whose appserver is node are refused where they were written", async () => {
+  const { diagnostics } = await convert({
+    [ONE]:
+      "name: app\nrecipe: lemp\nconfig: {via: nginx}\nservices: {appserver: {type: 'node:24'}, appserver_nginx: {app_mount: false}}\n",
+  });
+  expect(diagnostics.find(({ kind }) => kind === "unsupported")).toMatchObject({
+    keyPath: ["services", "appserver_nginx"],
+  });
+});

@@ -137,7 +137,8 @@ export const nginxCompanions = (
           facts?.establishedServices.has(base) === true ||
           (typeId(type) === "php" && facts?.recipeServices.has(base) === true)));
     const [frontend, ...others] = inherits ? (facts?.nginxFrontends.get(base) ?? []) : [];
-    if (frontend === undefined && isNginxVia(via)) {
+    // Lando 3 added nginx only for PHP, whatever via said.
+    if (frontend === undefined && isNginxVia(via) && (typeId(type) || "php") === "php") {
       companions.set(legacy, `${base}-nginx`);
       continue;
     }
