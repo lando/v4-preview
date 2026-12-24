@@ -93,7 +93,7 @@ export const resolveLeaf = Effect.fnUntraced(function* (leaf: ToolingStepLeaf, c
     context,
   });
   const locate = (cause: unknown): ConfigExpressionError =>
-    compiledValueError(cause, { filePath: "<tooling-step>", pendingSites: sites });
+    compiledValueError(cause, { filePath: "<tooling-step>", value, pendingSites: sites });
   const bindings: Record<string, EnvironmentValue> = {};
   if (leaf.kind === "cmd") {
     const dialect = shellDialectForService(isPlainRecord(value) ? value.service : undefined);
@@ -183,7 +183,7 @@ const resolveSelector = Effect.fnUntraced(function* (node: ToolingStepForNode, c
   const { value, sites } = node.selectorInvocation;
   const instantiated = yield* instantiateInvocation({ value, sites, context });
   const locate = (cause: unknown) =>
-    compiledValueError(cause, { filePath: "<tooling-selector>", pendingSites: sites });
+    compiledValueError(cause, { filePath: "<tooling-selector>", value: instantiated, pendingSites: sites });
   const decoded = yield* Schema.decodeUnknownEffect(EventForSelector)(instantiated).pipe(mapFailures(locate));
   return yield* compileSelector(decoded).pipe(mapFailures(locate));
 });

@@ -2037,6 +2037,10 @@
       "digest": "32aab66b1ed4889c23c6fc6daaca1304d236f706d590ff019903845d848d89ea"
     },
     {
+      "fixture": "docs/guides/secret-stores/fixtures/secret-stores-database-command",
+      "digest": "30a2dfda041b8c7c698435072f2bdf05215660dcdffa97c3cdf98e350f5ac79c"
+    },
+    {
       "fixture": "docs/guides/secret-stores/fixtures/secret-stores-demo",
       "digest": "a65825abc62264747a407eb9d6e0049b8f5a0ee6f8d481a9222df7f6afb690aa"
     },

@@ -21,6 +21,7 @@ export {
 } from "./execution-site-paths.ts";
 export { bindingInsertionAt, loweredBindingText } from "./lowered-secret.ts";
 export { ROUTE_URL_SITE_REMEDIATION, routeReadRefusal } from "./route-read-refusal.ts";
+export { secretCommandBinding } from "./secret-binding-sites.ts";
 export {
   type UnsupportedSecretReferenceInput,
   unsupportedSecretReference,

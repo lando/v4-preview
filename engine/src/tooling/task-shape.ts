@@ -194,7 +194,7 @@ export const resolveToolingTaskShape = Effect.fnUntraced(function* <E = never, R
   const decode = (value: unknown) =>
     Schema.decodeUnknownEffect(ToolingTaskShape)(value).pipe(
       mapFailures((cause) =>
-        compiledValueError(cause, { filePath: "<tooling-task>", pendingSites: program }),
+        compiledValueError(cause, { filePath: "<tooling-task>", value, pendingSites: program }),
       ),
     );
   const target = yield* decode(value);

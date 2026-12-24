@@ -186,5 +186,10 @@ const disjunction = (sites: ReadonlyArray<{ readonly label: string }>) =>
     sites.map((site) => site.label.replaceAll("`", "")),
   );
 
+const secretSites = `${disjunction(SECRET_BINDING_SITES)}, or in the command text of ${disjunction(SECRET_LOWERED_COMMAND_SITES)}`;
+
+/** The remediation for an expression that reads a secret at a site that admits none. */
+export const SECRET_EXPRESSION_SITES_SUGGESTION = `Use a secret, or an expression that reads one, only in ${secretSites}.`;
+
 /** The remediation for a secret reference at a site that admits none. */
-export const SECRET_BINDING_SITES_SUGGESTION = `Use \${secret:...} only in ${disjunction(SECRET_BINDING_SITES)}, or in the command text of ${disjunction(SECRET_LOWERED_COMMAND_SITES)}. Write $\${secret:...} to keep the text literal.`;
+export const SECRET_BINDING_SITES_SUGGESTION = `Use \${secret:...} only in ${secretSites}. Write $\${secret:...} to keep the text literal.`;
