@@ -916,29 +916,6 @@ lando create 'https://github.com/your-team/starters.git@v1#site' demo --title=We
 
 `--dry-run` renders the files and checks the destination. Look at `result.source.commit` and `result.files` for the revision, paths, byte counts, modes and SHA-256 digests. `result.approval` says whether writing needs approval and, when it requires consent, includes `result.approval.planDigest`. Neither preview writes to `demo`, though both can fetch and cache the repository. To apply exactly the revision you inspected, replace `v1` with the full commit or pass `result.approval.planDigest` to `--approve`. If you have a local copy of that template, compare the paths and digests in its preview using the same answers. Matching digests tell you the resulting files have the same bytes.
 
-If Lando reports an unfinished template run, leave its files and journal in place and choose another empty directory. Both `--dry-run` and creation stop before asking for answers. You can still use `--describe` to list the questions and output paths. If Lando holds a saved publication for safety, keep its staging data with the journal and destination. Use [`lando doctor --section template-runs`](../subsystems/doctor-walkthrough.mdx#find-saved-template-runs) to locate the journal.
-
-When an unfinished run has a saved initial checkpoint, inspect its captured paths and modes with:
-
-```sh
-lando create --inspect-checkpoint demo
-```
-
-Inspection verifies the saved tree and leaves staging data in place. Inspection reports captured file modes, not live file modes, and does not show file contents or change the project or journal. If capture recorded export coverage, inspection reports captured entries withheld from export and excluded paths. A skipped directory counts as one excluded path. A verified tree alone does not authorize export. Paths absent from the listing may have been excluded from the checkpoint.
-
-To save an initial checkpoint before applying a standalone local template, approve each entry explicitly:
-
-```sh
-lando create ./starter ./site --checkpoint-for-export \
-  --approve-export-file README.md --approve-export-empty-directory empty
-```
-
-The destination must exist. The template can copy new, publicly readable root files. Templates requiring answers, rendering, or private output modes are ineligible. Install any missing required plugins separately before using checkpoint mode. An empty-directory approval covers just that directory and its mode. File approval accepts root-level `README`, `LICENSE`, and `CHANGELOG` files with an optional `.md` or `.txt` extension and mode `0644`. Review each file for protected content before approving it.
-
-Use `lando create --capture-export-checkpoint ./site --approve-export-file README.md` to save a standalone checkpoint without applying a template.
-
-After interruption, preserve the project, checkpoint and pending publication data. Inspect the checkpoint with `lando create --inspect-checkpoint ./site`. When a verified local writer is available, `lando create --export-checkpoint review-copy ./site` requests a fresh managed folder. Lando reports success once the writer confirms publication. Preserve any unconfirmed output with the checkpoint.
-
 ## Approve and write a Git template
 
 ```sh
@@ -963,7 +940,7 @@ lando create 'https://github.com/your-team/starters.git@v1#site' demo --answer t
 lando create 'https://github.com/your-team/starters.git@v1#site' demo --answer title=Welcome --approve '<plan-digest>'
 ```
 
-Replace `<plan-digest>` with the `result.approval.planDigest` value, which starts with `v1:`. Lando includes `planDigest` only when `approval.requirement` is `consent`. The digest binds the source revision, destination, and planned files, so a changed revision, answer, or destination reports `TemplateConsentRequiredError` with `reason: "plan-changed"` before writing anything. A plan that needs no approval, or needs trust, issues no digest; `--approve` then refuses with `reason: "approve-not-needed"` or `"trust-required"` instead. `--approve` never reads or saves a receipt and never falls back to `--yes`, saved approvals, or a prompt. You can combine it with `--yes` to use default answers, but a mismatch still fails. `--approve` cannot be combined with `--trust`, `--describe`, `--dry-run`, or a checkpoint flag; a malformed digest or one of those conflicts exits with code 2. A human dry-run prints the exact `--approve` line at the end of the plan.
+Replace `<plan-digest>` with the `result.approval.planDigest` value, which starts with `v1:`. Lando includes `planDigest` only when `approval.requirement` is `consent`. The digest binds the source revision, destination, and planned files, so a changed revision, answer, or destination reports `TemplateConsentRequiredError` with `reason: "plan-changed"` before writing anything. A plan that needs no approval, or needs trust, issues no digest; `--approve` then refuses with `reason: "approve-not-needed"` or `"trust-required"` instead. `--approve` never reads or saves a receipt and never falls back to `--yes`, saved approvals, or a prompt. You can combine it with `--yes` to use default answers, but a mismatch still fails. `--approve` cannot be combined with `--trust`, `--describe`, or `--dry-run`; a malformed digest or one of those conflicts exits with code 2. A human dry-run prints the exact `--approve` line at the end of the plan.
 
 `--trust` approves without selecting defaults in an interactive session and saves trust for that exact source revision: its provenance (`git` or reviewed index), locator with any subdirectory, resolved commit, runnable manifest digest, and raw admitted source-file digest. The saved approval covers any missing or empty destination and any answers. It does not match a different revision, source kind, subdirectory, or source file bytes. `--approve` never reads or writes saved trust.
 
@@ -981,7 +958,7 @@ Without `--add`, Lando reports `TemplateTargetError` for a nonempty directory in
 
 ### Read the result in a script
 
-Every `lando create --format=json` result that describes, plans or creates files has the same shape, whatever the template source. The checkpoint operations (`--inspect-checkpoint`, `--capture-export-checkpoint` and `--export-checkpoint`) return their own results. `result.status` names the variant:
+Every `lando create --format=json` result that describes, plans or creates files has the same shape, whatever the template source. `result.status` names the variant:
 
 - `described` (`--describe` and `lando templates:describe`): the template, its source, questions, values, steps, requirements and the approval it needs. A Git or index template also lists its declared files. It has no destination or file digests.
 - `planned` (`--dry-run` and `lando templates:validate`): `mode` (`new`, or `add` with `--add`), the `project` root, the `destination`, answers, each file's path, action, digest, byte count and mode, the steps, and `approval`. File paths are relative to `project`, and `existed` is true for a file that was already there, such as the target of a merge. A file that was already there, a fragment and the root Landofile also have `added`, the lines the plan adds. It leaves out the text around them, and a line extended in place lists only its new text. For a new project, `project` and `destination` are the same directory. A [secret file](#ask-for-a-secret) has `secret: true` in place of the digest and byte count, and never has `added`. When `approval.requirement` is `consent`, `approval.planDigest` holds the digest for `--approve`.
