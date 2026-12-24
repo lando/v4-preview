@@ -135,6 +135,11 @@ describe("CI selection", () => {
     "plugins/provider-lando/src/setup.ts",
     "plugins/ca-mkcert/src/root.ts",
     "core/container-helper/main.go",
+    "engine/src/operations/uninstall.ts",
+    "engine/src/operations/uninstall-mutagen.ts",
+    "scripts/assemble-runtime-bundle.ts",
+    "scripts/build-runtime-bundle.ts",
+    "scripts/runtime-bundle-sources.ts",
     "core/test/live/native-app-lifecycle-live.integration.test.ts",
     ".github/workflows/ci.yml",
   ])("starts an app on Windows for %s, but never in the merge queue", (path) => {

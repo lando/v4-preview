@@ -143,6 +143,8 @@ const affectsWindowsApp = (path: string): boolean =>
   path.startsWith("core/container-helper/") ||
   path.startsWith("plugins/provider-lando/runtime-bundle-") ||
   /^state-store\/src\/private-file-[^/]+\.ts$/u.test(path) ||
+  /^engine\/src\/operations\/uninstall[^/]*\.ts$/u.test(path) ||
+  /^scripts\/(?:(?:assemble|build)-runtime-bundle|runtime-bundle-[^/.]+)\.ts$/u.test(path) ||
   path === "core/test/live/native-app-lifecycle-live.integration.test.ts" ||
   path === "core/test/live/route-cli-live-support.ts" ||
   path === ".github/workflows/ci.yml" ||

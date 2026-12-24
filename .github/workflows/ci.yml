@@ -1599,7 +1599,7 @@ jobs:
           podman="$LANDO_USER_DATA_ROOT/runtime/bin/podman.exe"
           {
             wsl.exe --list --verbose | tr -d '\0'
-            "$podman" machine inspect podman-lando
+            "$podman" machine inspect lando
             "$podman" --connection lando-root ps --all
             for name in $("$podman" --connection lando-root ps --all --format '{{.Names}}'); do
               echo "== $name"

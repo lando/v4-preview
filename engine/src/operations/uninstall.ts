@@ -80,7 +80,6 @@ import {
   executeHostUninstallContribution,
   planHostUninstallContributions,
 } from "./uninstall-contributions";
-
 import { GIT_IGNORE_STEP, gitIgnoreUninstallStep, removeGitIgnoreBlock } from "./uninstall-git-ignore.ts";
 import {
   type UninstallUndoNeedsPurgeError,
