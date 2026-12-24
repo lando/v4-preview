@@ -905,6 +905,7 @@ describe("a template's host exposure in a human report", () => {
           remediation: "Review the listed declarations before applying the fragment.",
           hostExposures: [location],
         }),
+        additionalErrors: [],
         context: ctx({ commandId: "apps:create" }),
         rendererMode: "plain",
       }),
