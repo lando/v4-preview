@@ -3,6 +3,7 @@ import { ok } from "node:assert/strict";
 import { chmod, mkdtemp, readdir, realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { ScenarioContext } from "@lando/core/testing";
+import { PreviewAppResult } from "@lando/sdk/schema";
 import { Duration, Effect, Schema } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 
@@ -27,8 +28,12 @@ const decodeFrame = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonOb
 const decodeStart = Schema.decodeUnknownSync(StartResult);
 
 /** What a start, restart, or rebuild did to each container, and every image volume warning it gave. */
-const activate = Effect.fnUntraced(function* (context: ScenarioContext, command: string) {
-  const run = yield* context.runCli(`${command} --format=json`);
+const activate = Effect.fnUntraced(function* (
+  context: ScenarioContext,
+  command: string,
+  env: Record<string, string> = {},
+) {
+  const run = yield* context.runCli(`${command} --format=json`, { env });
   expect(run.exitCode, run.stderr).toBe(0);
   const last = decodeFrame(run.stdout.trimEnd().split("\n").at(-1) ?? "");
   // A streaming command wraps its envelope in the last frame; `restart` prints only the envelope.
@@ -50,6 +55,33 @@ const destroyAfter = (context: ScenarioContext) =>
       Effect.orDie,
     ),
   );
+
+const PreviewEnvelope = Schema.Struct({ result: PreviewAppResult });
+
+/** The preview of `command`, checked to leave the app's own status as it was. */
+const preview = Effect.fnUntraced(function* (
+  context: ScenarioContext,
+  command: string,
+  env: Record<string, string> = {},
+) {
+  const status = () => context.runCli("lando info --format=json", { env });
+  const before = yield* status();
+  const run = yield* context.runCli(`${command} --dry-run --format=json`, { env });
+  expect(run.exitCode, run.stderr).toBe(0);
+  expect((yield* status()).stdout).toBe(before.stdout);
+  const last = decodeFrame(run.stdout.trimEnd().split("\n").at(-1) ?? "");
+  return Schema.decodeUnknownSync(PreviewEnvelope)(last.envelope ?? last).result;
+});
+
+/** Each answer in the words of a start's own result; one that is not definite keeps its name. */
+const RESULT_ACTIONS: Readonly<Record<string, string>> = {
+  keep: "kept",
+  start: "started",
+  create: "created",
+  replace: "replaced",
+};
+const promised = ({ services }: PreviewAppResult) =>
+  Object.fromEntries(services.map(({ service, action }) => [service, RESULT_ACTIONS[action] ?? action]));
 
 const execOutput = Effect.fnUntraced(function* (context: ScenarioContext, command: string) {
   const run = yield* context.runCli(`lando exec ${command}`);
@@ -396,6 +428,66 @@ services:
         });
         expect(yield* sql("show data_directory")).toBe("/var/lib/postgresql/data");
         expect(yield* sql("select answer from kept")).toBe("42");
+      }),
+  },
+  {
+    id: "dry-run-matches",
+    reason: "A dry run changes nothing and names what the real start, restart, and rebuild then do.",
+    tags: ["cli", "lifecycle"],
+    layer: "e2e",
+    platforms: ["linux"],
+    timeout: 600_000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const app = yield* context.fixtures.use("app-lifecycle-demo");
+        yield* destroyAfter(context);
+        const compare = Effect.fnUntraced(function* (command: string, answer = "") {
+          const before = yield* preview(context, command, env);
+          const { actions } = yield* activate(context, `${command}${answer}`, env);
+          expect(actions, command).toEqual(promised(before));
+          return before;
+        });
+        const env = { LANDO_SECRET_API_TOKEN: "dry-run-secret-5521" };
+        yield* compare("lando start");
+        expect(promised(yield* compare("lando start"))).toEqual({ app: "kept", db: "kept" });
+        expect(promised(yield* compare("lando restart"))).toEqual({ app: "started", db: "started" });
+
+        yield* Effect.promise(() =>
+          Bun.write(
+            join(app, ".lando.yml"),
+            `name: app-lifecycle-demo
+primary: app
+services:
+  app:
+    type: "node:22"
+    environment:
+      GREETING: hello
+      API_TOKEN: "\${secret:API_TOKEN}"
+`,
+          ),
+        );
+        const text = yield* context.runCli("lando start --dry-run");
+        expect(text.exitCode, text.stderr).toBe(0);
+        expect(text.stdout).toContain(
+          "Changed since the last start: environment.API_TOKEN, environment.GREETING",
+        );
+        expect(text.stdout).toContain("db: no longer in the app");
+        expect(text.stdout).toMatch(/lando-app-lifecycle-demo--db--postgresql-data: Lando keeps its data/);
+        expect(text.stdout).toContain("API_TOKEN: missing");
+        expect((yield* preview(context, "lando start")).secrets).toMatchObject([
+          { name: "API_TOKEN", status: "missing", services: ["app"] },
+        ]);
+        const changed = yield* compare("lando start");
+        expect(changed).toMatchObject({
+          services: [{ service: "app", action: "replace", reason: "config" }],
+          removed: [{ service: "db", observed: true }],
+          secrets: [{ name: "API_TOKEN", status: "available" }],
+        });
+        expect(JSON.stringify(changed)).not.toContain(env.LANDO_SECRET_API_TOKEN);
+        expect((yield* preview(context, "lando start", env)).removed).toEqual([]);
+
+        yield* compare("lando restart --service app");
+        expect(promised(yield* compare("lando rebuild", " --yes"))).toEqual({ app: "replaced" });
       }),
   },
   {

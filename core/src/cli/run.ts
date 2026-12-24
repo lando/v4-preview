@@ -4,7 +4,7 @@ import { AGENT_RELAY_WORKER_COMMAND } from "@lando/engine/subsystems/ssh-agent/w
 import { type DiscoveryOperation, runDiscoveryOperation } from "@lando/landofile/operation-scope";
 import { makeAppDiscoveryResolver } from "@lando/landofile/traversal-policy";
 import { type ColdConfigSnapshot, acquireColdConfig } from "@lando/paths";
-import { ToolingInputError } from "@lando/sdk/errors";
+import { CommandInputValidationError, ToolingInputError } from "@lando/sdk/errors";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { collectSensitiveInputTokens } from "@lando/sdk/secrets";
 import { Effect, Layer, Result } from "effect";
@@ -95,6 +95,13 @@ import { unavailableToolingError } from "./tooling-unavailable";
 import { aliasPolicyFailureError, unknownCommandError } from "./unknown-command-error";
 
 export { compiledCommandInputFromArgv, normalizeCompiledCommandArgv };
+
+/** Commands whose `--dry-run` previews changes and must not save or ask for an approval. */
+const PREVIEWED_LIFECYCLE_COMMANDS: ReadonlySet<string> = new Set([
+  "app:start",
+  "app:restart",
+  "app:rebuild",
+]);
 
 const failUnknownCommand = async (
   argv: ReadonlyArray<string>,
@@ -548,6 +555,37 @@ const runCompiledCli = async (
           });
           return;
         }
+
+        const previewsLifecycle =
+          PREVIEWED_LIFECYCLE_COMMANDS.has(entry.id) && parsed.success.input.flags["dry-run"] === true;
+        if (previewsLifecycle && split.globals.includes("--trust-project")) {
+          await runCompiledCommand(
+            Effect.fail(
+              new CommandInputValidationError({
+                target: entry.id,
+                field: "trust-project",
+                kind: "flag",
+                reason: "conflict",
+                message: `${entry.id}: --trust-project cannot be combined with --dry-run, which saves no approval.`,
+                remediation:
+                  "Remove --trust-project. If the project is not approved yet, review it with `lando app:trust` first.",
+              }),
+            ),
+            Layer.empty,
+            () => undefined,
+            {
+              commandId: entry.id,
+              selections,
+              invocation: parsed.success.snapshot,
+              context,
+              preCommand: true,
+              usage: true,
+            },
+          );
+          return;
+        }
+        // A preview never asks for approval, in routing or in any later phase.
+        if (previewsLifecycle) context = { ...context, reserveProjectApprovalPrompt: () => false };
 
         if (selections.jsonControl.mode === "list") {
           const spec = await entry.load();
