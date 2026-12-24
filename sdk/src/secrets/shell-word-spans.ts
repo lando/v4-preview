@@ -18,10 +18,10 @@ const COLON = 58;
 const endsWord = (code: number): boolean =>
   Number.isNaN(code) || /[\s,}\]);:?&]/u.test(String.fromCharCode(code));
 
-const lineEndAfter = (text: string, from: number): number => {
-  const found = text.slice(from).search(/[\r\n]/u);
-  return found === -1 ? text.length : from + found;
-};
+const isLineBreak = (code: number): boolean => code === 10 || code === 13;
+
+/** What stands between two JSON strings, never a part of a shell word: `","`, `"},{"`. */
+const JSON_SEPARATOR = /^[}\]]*,[[{]*$/u;
 
 /** The closer of the quoted part opened at `opener`, on the same line. */
 const partCloser = (text: string, opener: number, lineEnd: number): number => {
@@ -34,33 +34,34 @@ const partCloser = (text: string, opener: number, lineEnd: number): number => {
   return -1;
 };
 
-/** A string opened earlier on the line, and not by `it's`, ends at the next quote of its kind. */
-const openQuotesBefore = (text: string, position: number): ReadonlySet<number> => {
+/**
+ * The quotes a string opened earlier on the line still holds open, not counting
+ * `it's`. Positions must not decrease, so a whole text is walked once.
+ */
+const enclosingQuotes = (text: string): ((position: number) => ReadonlySet<number>) => {
   const open = new Set<number>();
-  for (const quote of [DOUBLE, SINGLE]) {
-    let count = 0;
-    for (let index = text.lastIndexOf("\n", position - 1) + 1; index < position; index += 1) {
+  let index = 0;
+  return (position) => {
+    for (; index < position; index += 1) {
       const code = text.charCodeAt(index);
-      if (code === BACKSLASH) {
+      if (isLineBreak(code)) open.clear();
+      else if (code === BACKSLASH) {
         const run = countBackslashes(text, index);
         index += run % 2 === 1 ? run : run - 1;
-      } else if (code === quote) {
+      } else if (isQuoteCode(code)) {
         const apostrophe =
-          quote === SINGLE &&
-          isWordCode(text.charCodeAt(index - 1)) &&
-          isWordCode(text.charCodeAt(index + 1));
-        if (!apostrophe) count += 1;
+          code === SINGLE && isWordCode(text.charCodeAt(index - 1)) && isWordCode(text.charCodeAt(index + 1));
+        if (!apostrophe && !open.delete(code)) open.add(code);
       }
     }
-    if (count % 2 === 1) open.add(quote);
-  }
-  return open;
+    return open;
+  };
 };
 
 /** Where the shell word that starts with the quoted value at `start` ends, or `start` when it is unclear. */
-const wordEnd = (text: string, start: number, limit: number): number => {
-  const enclosing = openQuotesBefore(text, start);
-  const lineEnd = Math.min(limit, lineEndAfter(text, start));
+const wordEnd = (text: string, start: number, limit: number, enclosing: ReadonlySet<number>): number => {
+  let lineEnd = start;
+  while (lineEnd < limit && !isLineBreak(text.charCodeAt(lineEnd))) lineEnd += 1;
   let cursor = start;
   let closedBy: number | undefined;
   while (cursor < lineEnd) {
@@ -86,11 +87,12 @@ const wordEnd = (text: string, start: number, limit: number): number => {
     if (cursor !== start && (enclosing.has(code) || (code === SINGLE && closedBy === SINGLE))) break;
     const closer = partCloser(text, cursor, lineEnd);
     if (closer === -1) {
-      if (cursor === start || code === SINGLE) break;
+      if (cursor === start || code === SINGLE || endsWord(text.charCodeAt(cursor + 1))) break;
       cursor += 1;
       while (cursor < lineEnd && !endsWord(text.charCodeAt(cursor))) cursor += 1;
       break;
     }
+    if (cursor !== start && code === DOUBLE && JSON_SEPARATOR.test(text.slice(cursor + 1, closer))) break;
     const after = text.charCodeAt(closer + 1);
     if (cursor !== start && (after === EQUALS || after === COLON || (code === SINGLE && isWordCode(after))))
       break;
@@ -107,10 +109,13 @@ const followsEquals = (text: string, position: number): boolean => {
 };
 
 /** Longer spans for the masked `=` values in `spans` whose word continues past what was masked. */
-export const shellWordSpans = (text: string, spans: readonly SecretSpan[]): SecretSpan[] =>
-  spans.flatMap((span, index) => {
+export const shellWordSpans = (text: string, spans: readonly SecretSpan[]): SecretSpan[] => {
+  const enclosingAt = enclosingQuotes(text);
+  return spans.flatMap((span, index) => {
     if (span.replacement !== SENTINEL || !isQuoteCode(text.charCodeAt(span.start))) return [];
     if (!followsEquals(text, span.start)) return [];
-    const end = wordEnd(text, span.start, spans[index + 1]?.start ?? text.length);
+    const limit = spans[index + 1]?.start ?? text.length;
+    const end = wordEnd(text, span.start, limit, enclosingAt(span.start));
     return end > span.end ? [{ start: span.start, end, replacement: SENTINEL }] : [];
   });
+};
