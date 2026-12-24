@@ -1,5 +1,6 @@
-import { concatenateEnvironmentValues, encodeEnvironmentComponent } from "../expressions/index.ts";
+import { concatenateEnvironmentValues } from "../expressions/index.ts";
 import type { DatabaseClientCreds, DatabaseLocalCheck, Environment } from "../schema/index.ts";
+import { mongoConnectionUrl } from "./connection-url.ts";
 import { DATABASE_FAMILY_LOCAL_CLIENT_ARGS, type DatabaseFamily } from "./families.ts";
 import { type MysqlFamily, mysqlFamilyToolArgv } from "./mysql-family-tools.ts";
 
@@ -10,20 +11,8 @@ export const DATABASE_LOCAL_CHECK_TIMEOUT_MS = 8_000;
 
 const DATABASE_CONNECT_TIMEOUT_SECONDS = 3;
 
-const MONGO_DEFAULT_SUFFIX = "?authSource=admin";
-const MONGO_CHECK_SUFFIX =
-  "?authSource=admin&directConnection=true&serverSelectionTimeoutMS=3000&connectTimeoutMS=3000&socketTimeoutMS=3000";
-
-const mongoConnectionUri = (creds: DatabaseClientCreds, suffix: string): Environment["MONGO_URI"] =>
-  concatenateEnvironmentValues([
-    "mongodb://",
-    encodeEnvironmentComponent(creds.user),
-    ":",
-    encodeEnvironmentComponent(creds.password),
-    `@127.0.0.1:${creds.port}/`,
-    encodeEnvironmentComponent(creds.database),
-    suffix,
-  ]);
+const MONGO_CHECK_OPTIONS =
+  "&directConnection=true&serverSelectionTimeoutMS=3000&connectTimeoutMS=3000&socketTimeoutMS=3000";
 
 /**
  * The environment one generated Lando client of a family receives. Mongo's URI already carries
@@ -40,7 +29,7 @@ export const databaseClientEnvironment = (
     case "postgres":
       return { PGPASSWORD: creds.password };
     case "mongodb":
-      return { MONGO_URI: mongoConnectionUri(creds, MONGO_DEFAULT_SUFFIX) };
+      return { MONGO_URI: mongoConnectionUrl(creds, "127.0.0.1") };
     case "mssql": {
       const password = creds.rootPassword ?? creds.password;
       return { SQLCMDPASSWORD: password, SA_PASSWORD: password, MSSQL_SA_PASSWORD: password };
@@ -144,7 +133,12 @@ export const databaseLocalCheck = (
     case "mongodb":
       return {
         argv: mongoClient(),
-        environment: { MONGO_URI: mongoConnectionUri(creds, MONGO_CHECK_SUFFIX) },
+        environment: {
+          MONGO_URI: concatenateEnvironmentValues([
+            mongoConnectionUrl(creds, "127.0.0.1"),
+            MONGO_CHECK_OPTIONS,
+          ]),
+        },
         timeoutMs: DATABASE_LOCAL_CHECK_TIMEOUT_MS,
       };
     case "mssql":

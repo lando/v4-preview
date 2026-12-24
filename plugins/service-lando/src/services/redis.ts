@@ -161,6 +161,7 @@ export const redisServiceType: ServiceType = {
       return {
         base: "lando",
         ...(password === undefined ? {} : { nonSqlCreds: { user: "default", password, database: "0" } }),
+        keyValueEndpoint: { scheme: "redis", port: selectPort(input.service) },
         normalizedConfig: {
           ...input.service,
           type: "redis",

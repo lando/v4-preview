@@ -10,3 +10,15 @@ export const siteQualityTooling = {
   phpcbf: drupalTool("phpcbf", "Run phpcbf inside the appserver service."),
   phpstan: drupalTool("phpstan", "Run PHPStan inside the appserver service."),
 } as const;
+
+/**
+ * Replaces the PHP service's own `composer` task, which parks a stopped service.
+ * `build.app` creates the project and a parked start skips it, so Composer would
+ * write a `composer.json` that the scaffold then adopts as an existing site.
+ */
+export const drupalComposer = {
+  service: "appserver",
+  description: "Run Composer inside the appserver service.",
+  cmds: ["composer"],
+  wrapper: true,
+} as const;

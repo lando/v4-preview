@@ -12,7 +12,7 @@ services:
       timeoutSeconds: 5
       retries: 15
     environment:
-      REDIS_URL: redis://cache:6379
+      REDIS_URL: "{{ services.cache.connectionUrl }}"
     depends_on:
       cache:
         condition: service_healthy

@@ -647,7 +647,7 @@ describe("applied plan records", () => {
       layout === "per-app"
         ? Schema.decodeUnknownSync(AppliedPlan)(raw)
         : Schema.decodeUnknownSync(AppliedPlans)(raw)[plan.id];
-    expect(APPLIED_STATE_VERSION).toBe(24);
+    expect(APPLIED_STATE_VERSION).toBe(25);
     expect(decoded).toEqual(Schema.decodeUnknownSync(AppliedAppPlan)(historicalWriterValue));
     expect(decoded).toEqual(record);
   });
@@ -967,4 +967,25 @@ describe("applied state v22 process user migration", () => {
       expect(JSON.stringify(raw)).toBe(before);
     },
   );
+});
+
+test("reads a v24 plan that has no key-value endpoint", () => {
+  const source = makeAppliedAppPlanFixture({
+    id: AppId.make("before-endpoint"),
+    name: "Before Endpoint",
+    slug: "before-endpoint",
+    root: AbsolutePath.make("/tmp/before-endpoint"),
+    provider: ProviderId.make("docker"),
+    services: {
+      [ServiceName.make("cache")]: makeServicePlanFixture({
+        name: ServiceName.make("cache"),
+        type: "redis",
+        plannedPort: 6379,
+      }),
+    },
+    primaryService: ServiceName.make("cache"),
+  });
+  const migrated = migrateAppliedPlan(Schema.encodeSync(AppliedAppPlan)(source), 24);
+  expect(migrated).toEqual(source);
+  expect(migrated?.services[ServiceName.make("cache")]).not.toHaveProperty("keyValueEndpoint");
 });

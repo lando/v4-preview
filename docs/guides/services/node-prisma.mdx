@@ -37,7 +37,7 @@ services:
       timeoutSeconds: 10
       retries: 60
     environment:
-      DATABASE_URL: "postgresql://{{ services.database.creds.user }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ services.database.creds.database }}"
+      DATABASE_URL: "{{ services.database.connectionUrl }}"
     depends_on:
       database:
         condition: service_healthy
@@ -45,7 +45,7 @@ services:
     type: "postgres:18"
 ```
 
-Lando fills `DATABASE_URL` from the Postgres service's own credentials and port, and it points at the `database` service, not `localhost`. `url.encodeComponent` keeps a password with `@` or `/` in it from breaking the URL. When `web` starts, `:node-install-run` installs packages and then runs the `dev` script. `condition: service_healthy` holds `web` until Postgres answers, and `readiness` holds `lando start` until `/ready` does. See [Make start wait for your app](./wait-for-your-app.mdx).
+Lando fills `DATABASE_URL` from the Postgres service's own credentials and port, and it points at the `database` service, not `localhost`. When `web` starts, `:node-install-run` installs packages and then runs the `dev` script. `condition: service_healthy` holds `web` until Postgres answers, and `readiness` holds `lando start` until `/ready` does. See [Make start wait for your app](./wait-for-your-app.mdx).
 
 ## Save the project files
 
@@ -192,7 +192,7 @@ lando npx prisma migrate reset --force
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"web\":\\s*\\{[^}]*\"type\":\\s*\"node:24\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{\\s*\"type\":\\s*\"postgres:18\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DATABASE_URL\":\\s*\"postgresql://\\{\\{ services\\.database\\.creds\\.user \\}\\}:\\{\\{ url\\.encodeComponent\\(services\\.database\\.creds\\.password\\) \\}\\}@database:\\{\\{ services\\.database\\.port \\}\\}/" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DATABASE_URL\":\\s*\"\\{\\{ services\\.database\\.connectionUrl \\}\\}" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"depends_on\":\\s*\\{\\s*\"database\":\\s*\\{\\s*\"condition\":\\s*\"service_healthy\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"command\":\\s*\\[\\s*\":node-install-run\"\\s*,\\s*\"dev\"\\s*\\]" } }} />
     </Step>

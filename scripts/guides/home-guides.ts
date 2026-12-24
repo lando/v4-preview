@@ -410,6 +410,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     guide: "docs/guides/landofile/expressions.mdx",
     sources: [
       "landofile/src/plan-time-template-issues.ts",
+      "sdk/src/database-creds/connection-url.ts",
       "sdk/src/expressions/admission.ts",
       "sdk/src/expressions/cause-text.ts",
       "sdk/src/expressions/parser.ts",
@@ -648,6 +649,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "php-baseline",
     guide: "docs/guides/services/php-customization.mdx",
     sources: ["plugins/service-lando/src/services/php-baseline.ts"],
+  },
+  {
+    feature: "php-composer",
+    guide: "docs/guides/tooling/composer-php.mdx",
+    sources: ["plugins/service-lando/src/services/php-composer-tooling.ts"],
   },
   {
     feature: "php-composer-cache",

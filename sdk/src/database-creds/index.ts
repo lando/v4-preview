@@ -10,6 +10,7 @@ export {
   databaseClientEnvironment,
   databaseLocalCheck,
 } from "./client.ts";
+export { databaseConnectionUrl, keyValueConnectionUrl } from "./connection-url.ts";
 export type { DatabaseFamily } from "./families.ts";
 export {
   DATABASE_FAMILY_DEFAULT_PORTS,

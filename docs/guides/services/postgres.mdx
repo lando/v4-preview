@@ -85,21 +85,23 @@ Other services use the service name as the hostname. Here that's `db`. Defaults:
 | User | `lando` |
 | Password | `lando`; `lando info` prints it, and another service reads `{{ services.db.creds.password }}` |
 
-Hand the consuming service a URL built from `db`'s resolved credentials and port:
+Hand the consuming service `db`'s connection URL:
 
 ```yaml
 services:
   web:
     type: "node:22"
     environment:
-      DATABASE_URL: "postgresql://{{ services.db.creds.user }}:{{ url.encodeComponent(services.db.creds.password) }}@db:{{ services.db.port }}/{{ services.db.creds.database }}"
+      DATABASE_URL: "{{ services.db.connectionUrl }}"
   db:
     type: postgres
 ```
 
-`web` gets the real password, and it follows an authored `creds:` block. Don't hardcode it. `{{ services.db.port }}` is `5432` here and follows `port:` when you set one. `url.encodeComponent()` percent-encodes the password for the URL, which matters once you author one with `@` or `/` in it. `lando info` prints this published default, so you can copy it from there. An authored password that is not a published default stays `[redacted]`. A password authored as a `${secret:...}` reference travels through this URL as a reference and resolves when `web` is created. See [Plan-time service credentials](../landofile/expressions.mdx#plan-time-service-credentials).
+That's `postgresql://lando:lando@db:5432/postgres-demo` here, with the user, password, and database name percent-encoded where they need it. It follows `creds:` and `port:` when you set them. Text can follow it: `{{ services.db.connectionUrl }}?sslmode=disable`.
 
-A database named `.` or `..` can't go in a URL. URL parsers drop those names from the path, so the URL above would connect to the default database instead. For such a database, `lando info` reports no URL: each connection lists its host, port, `database`, and `user` separately. Pass them to your client as separate settings, such as libpq's `PGHOST`, `PGPORT`, `PGDATABASE`, and `PGUSER`.
+`lando info` prints this published default, so you can copy it from there. An authored password that is not a published default stays `[redacted]`. A password authored as a `${secret:...}` reference travels through this URL as a reference and resolves when `web` is created. See [Plan-time service credentials](../landofile/expressions.mdx#plan-time-service-credentials).
+
+A database named `.` or `..` can't go in a URL. URL parsers drop those names from the path, so `connectionUrl` would connect to the default database instead. For such a database, `lando info` reports no URL: each connection lists its host, port, `database`, and `user` separately. Pass them to your client as separate settings, such as libpq's `PGHOST`, `PGPORT`, `PGDATABASE`, and `PGUSER`.
 
 ## Open the client
 

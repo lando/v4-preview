@@ -253,6 +253,9 @@ describe("php:8.2 ServiceType", () => {
       await expect(composePhpPlan(php82ServiceType, { type: "php:8.2", framework })).rejects.toThrow(
         new RegExp(`Unsupported PHP framework "${framework}"\\.`),
       );
+      await expect(composePhpPlan(php82ServiceType, { type: "php:8.2", framework })).rejects.toMatchObject({
+        remediation: expect.stringContaining("wordpress, symfony, none"),
+      });
     },
   );
 

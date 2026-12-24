@@ -61,6 +61,20 @@ test("inherits canonical credentials and factory when child omits them", async (
   expect(composed.toolingForConnection?.(ServiceName.make("db"), connection)).toEqual({ psql: task });
 });
 
+test("inherits the parent's key-value endpoint unless the child resolves its own", async () => {
+  const endpoint = { scheme: "redis", port: PortNumber.make(6379) } as const;
+  const root: ServiceType = {
+    ...parent,
+    resolve: () =>
+      Effect.succeed({ base: "l337", normalizedConfig: {}, features: [], keyValueEndpoint: endpoint }),
+  };
+  const own = { ...endpoint, port: PortNumber.make(6380) };
+  expect((await resolveChild({}, undefined, root)).value.keyValueEndpoint).toEqual(endpoint);
+  expect((await resolveChild({ keyValueEndpoint: own }, undefined, root)).value.keyValueEndpoint).toEqual(
+    own,
+  );
+});
+
 test.each([
   { label: "identical", tooling: { psql: task } },
   { label: "custom", tooling: { psql: { cmd: "custom" } } },

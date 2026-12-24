@@ -44,10 +44,12 @@ lando psql
 
 | Piece | What you get |
 | --- | --- |
-| `appserver` | `php:8.4`, webroot `public`, Composer `2`, Apache on port `80`, depends on `database` and `cache`, gets `DATABASE_URL` and `REDIS_URL` |
+| `appserver` | `php:8.4`, `framework: symfony`, webroot `public`, Composer `2`, Apache on port `80`, depends on `database` and `cache`, gets `DATABASE_URL` and `REDIS_URL` |
 | `database` | `type: postgres:16` |
 | `cache` | `type: redis` |
 | Tooling | `lando console` (`php bin/console` from the app root, wherever you run it) and `lando composer` on `appserver` |
+
+`framework: symfony` makes Apache send any path that isn't a file to `index.php`, so your Symfony routes work without an `.htaccess`.
 
 Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pass `--answer=database=mariadb:11.4` when you want MariaDB instead. To change an answer after init, set it under `recipe.options` in `.lando.yml` and run `lando restart`; see [Change recipe options after init](./recipe-options.mdx).
 
@@ -65,9 +67,9 @@ Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests re
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"postgres:16\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"cache\":\\s*\\{[^}]*\"type\":\\s*\"redis\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"console\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"composer\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DATABASE_URL\":\\s*\".*recipe\\.database.*serverVersion" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"REDIS_URL\":\\s*\"redis://cache:6379\"" } }} />
+      <Verify command="lando help composer --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"appserver\"[\\s\\S]*\"program\":\\s*\"composer\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DATABASE_URL\":\\s*\"\\{\\{ services\\.database\\.connectionUrl \\}\\}[?]serverVersion=.*recipe\\.database" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"REDIS_URL\":\\s*\"\\{\\{ services\\.cache\\.connectionUrl \\}\\}\"" } }} />
     </Step>
     <Step name="start">
       <Run command="lando start" />
@@ -94,6 +96,10 @@ Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests re
       <Run command={`lando console dbal:run-sql --env=test "CREATE TABLE IF NOT EXISTS test_sentinel (val VARCHAR(64))"`} />
       <Verify command="lando console doctrine:database:drop --force --env=test" expect={{ stdout: { regex: "symfony-test-pg_test" } }} />
       <Verify command={`lando console dbal:run-sql "SELECT val FROM dev_sentinel"`} expect={{ stdout: { regex: "keep-pg" } }} />
+    </Step>
+    <Step name="apache-serves-a-route">
+      <Run command={`lando bun -e 'await Bun.write("src/Controller/LandoRouteController.php", "<?php\\nnamespace App\\\\Controller;\\nuse Symfony\\\\Bundle\\\\FrameworkBundle\\\\Controller\\\\AbstractController;\\nuse Symfony\\\\Component\\\\HttpFoundation\\\\Response;\\nuse Symfony\\\\Component\\\\Routing\\\\Attribute\\\\Route;\\nclass LandoRouteController extends AbstractController {\\n#[Route(\\"/lando-route\\")]\\npublic function show(): Response { return new Response(\\"routed by symfony\\"); }\\n}\\n")'`} />
+      <Verify command={`lando exec appserver -- curl -sS -w " %{http_code}" http://localhost/lando-route`} expect={{ stdout: { regex: "routed by symfony 200" } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />

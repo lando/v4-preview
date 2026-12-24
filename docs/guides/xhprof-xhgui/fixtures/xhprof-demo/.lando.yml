@@ -33,9 +33,3 @@ services:
       user: xhgui
       password: xhgui
       database: xhgui
-tooling:
-  composer:
-    service: app
-    cmd: [composer]
-    dir: /app
-    wrapper: true

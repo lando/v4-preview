@@ -35,13 +35,19 @@ services:
 
 ## Connect from another service
 
-Connect from another service using the service name `cache` as the hostname. Redis runs without auth unless you set `creds.password`. From inside the app network the connection URL is:
+Connect from another service using the service name `cache` as the hostname. Redis runs without auth unless you set `creds.password`. Hand the consuming service the connection URL:
 
-```
-redis://cache:6379
+```yaml
+services:
+  web:
+    type: "node:22"
+    environment:
+      REDIS_URL: "{{ services.cache.connectionUrl }}"
+  cache:
+    type: redis
 ```
 
-That URL uses the default port. Use your authored `port:` in application connection URLs.
+That's `redis://cache:6379` here. It follows `port:` and includes `creds.password` when you set them. Add `/1` after the expression to select database 1.
 
 ## Open the client
 
@@ -70,7 +76,7 @@ services:
     persist: true
 ```
 
-Run `lando start`, then `lando redis-cli ping`. The generated client and healthcheck authenticate through the container environment, without putting the password in command arguments. Other services must supply the same password to their Redis client.
+Run `lando start`, then `lando redis-cli ping`. The generated client and healthcheck authenticate through the container environment, without putting the password in command arguments. A service that reads `{{ services.cache.connectionUrl }}` gets the password in its URL.
 
 ## Discard cached data on restart
 

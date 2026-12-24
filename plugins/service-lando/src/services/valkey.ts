@@ -74,6 +74,7 @@ export const valkeyServiceType: ServiceType = {
   resolve: (input) =>
     Effect.succeed({
       base: "lando",
+      keyValueEndpoint: { scheme: "redis", port: selectPort(input.service) },
       normalizedConfig: { ...input.service, type: "valkey" },
       features: [{ id: VALKEY_FEATURE_ID }],
     }),
