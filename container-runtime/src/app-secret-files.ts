@@ -14,7 +14,7 @@ import type { EngineHttpApi, ProviderErrorContext } from "./engine-api.ts";
 import { missingApi } from "./engine-errors.ts";
 import { APP_LABEL, APP_ROOT_LABEL, SECRET_FILES_LABEL, SERVICE_LABEL } from "./labels.ts";
 import { httpStatusOf } from "./redact.ts";
-import { extractFirstTarFile } from "./tar-file-stream.ts";
+import { type TarFileFault, extractFirstTarFile } from "./tar-file-stream.ts";
 
 const READ = { operation: "readSecretFiles", subject: "secret file" } as const;
 const PARALLEL_READS = 8;
@@ -27,8 +27,6 @@ const Incarnation = Schema.Struct({
 });
 const WrittenTargets = Schema.fromJsonString(Schema.Array(PortablePath));
 
-/** The app put something else at the file's path. */
-const NOT_A_FILE = "not-a-file";
 const NOT_FOUND = "not-found";
 
 interface HeldBy {
@@ -103,7 +101,7 @@ const readFile = Effect.fnUntraced(function* (
       method: "GET",
       path: `/containers/${encodeURIComponent(container)}/archive?path=${encodeURIComponent(target)}`,
     }),
-    (): typeof NOT_A_FILE => NOT_A_FILE,
+    (_cause, fault): TarFileFault => fault,
   ).pipe(
     // An app may have grown the file; what Lando wrote is never longer than this.
     Stream.runForEachWhile((chunk) =>
@@ -115,7 +113,8 @@ const readFile = Effect.fnUntraced(function* (
     ),
     Effect.as("read" as const),
     mapFailures((cause) => {
-      if (typeof cause === "string") return cause;
+      // A damaged archive does not show what the container holds. Only "not-a-file" says the app changed it.
+      if (typeof cause === "string") return cause === "damaged" ? unread(ctx) : cause;
       const status = httpStatusOf(cause.details);
       return status === undefined ? unread(ctx) : status === 404 ? NOT_FOUND : refusal(ctx, service);
     }),

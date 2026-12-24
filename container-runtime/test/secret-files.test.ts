@@ -11,6 +11,7 @@ import {
 import type { ApplyOptions, ProviderError } from "@lando/sdk/services";
 import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Cause, Effect, Redacted, Schema, Stream } from "effect";
+import { holdsSecretFiles } from "../src/app-secret-files.ts";
 import { makeProviderDataPlane } from "../src/data-plane.ts";
 import { type LifecycleDialect, dockerLifecycleDialect, libpodLifecycleDialect } from "../src/dialect.ts";
 import type { EngineHttpApi } from "../src/engine-api.ts";
@@ -669,7 +670,7 @@ describe("reading secret files back", () => {
       ).pipe(
         Effect.map((files) => files.map(({ content, ...file }) => ({ ...file, content: text(content) }))),
       );
-    return { requests, read, readById };
+    return { api, requests, read, readById };
   };
   const archived = (text: string) => {
     const f = fixture({
@@ -742,6 +743,63 @@ describe("reading secret files back", () => {
   test("a file the app removed contributes nothing", async () => {
     const { read } = engineHolding({ file: () => Stream.fail(unavailable(404)) });
     expect(await Effect.runPromise(read())).toEqual([]);
+  });
+
+  /** The archive of a directory the app put at the file's path. */
+  const directoryArchive = Buffer.concat([
+    encodeUstarHeader({ name: "token/", typeflag: "5", size: 0, mode: 0o755 }),
+    tarOf("/token/inner", "nested"),
+  ]);
+  const linkArchive = Buffer.concat([
+    encodeUstarHeader({ name: "token", typeflag: "2", size: 0, mode: 0o777 }),
+    endOfArchive(),
+  ]);
+
+  test.each([
+    ["a directory", directoryArchive],
+    ["a link", linkArchive],
+    ["nothing", endOfArchive()],
+  ])("%s at the file's path contributes nothing", async (_label, archive) => {
+    const { read } = engineHolding({ file: () => Stream.make(archive) });
+    expect(await Effect.runPromise(read())).toEqual([]);
+  });
+
+  const whole = tarOf(TOKEN.target, "current");
+  const damaged = [
+    ["cut inside the header", whole.subarray(0, 100)],
+    ["cut inside the file", whole.subarray(0, 515)],
+    ["cut before its end", whole.subarray(0, 1024)],
+    ["that is empty", new Uint8Array()],
+    ["with a bad checksum", Buffer.concat([Buffer.from("x"), whole.subarray(1)])],
+    ["with data after its end", Buffer.concat([whole, Buffer.from("x")])],
+  ] as const;
+
+  test.each(damaged)("an archive %s fails the read, and the next read asks again", async (_label, bytes) => {
+    let archive: Uint8Array = bytes;
+    const { read } = engineHolding({ file: () => Stream.make(archive) });
+
+    const error = await Effect.runPromise(Effect.flip(read()));
+    expect(error).toMatchObject({ _tag: "ProviderUnavailableError", operation: "readSecretFiles" });
+
+    archive = whole;
+    expect(await Effect.runPromise(read())).toMatchObject([{ content: "current" }]);
+  });
+
+  test.each(damaged)("an archive %s is not a changed file", async (_label, bytes) => {
+    const { api } = engineHolding({ file: () => Stream.make(bytes) });
+    const holder = { container: "held", service: name };
+    const files = [{ ...TOKEN, content: Redacted.make(new TextEncoder().encode("current")) }];
+
+    const error = await Effect.runPromise(Effect.flip(holdsSecretFiles(api, ctx, holder, files)));
+    expect(error).toMatchObject({ _tag: "ProviderUnavailableError", operation: "readSecretFiles" });
+  });
+
+  test("a directory at the file's path is a changed file", async () => {
+    const { api } = engineHolding({ file: () => Stream.make(directoryArchive) });
+    const holder = { container: "held", service: name };
+    const files = [{ ...TOKEN, content: Redacted.make(new TextEncoder().encode("current")) }];
+
+    expect(await Effect.runPromise(holdsSecretFiles(api, ctx, holder, files))).toBe(false);
   });
 
   // Docker answers 404 for every path of a stopped container whose mounted host file is gone.
