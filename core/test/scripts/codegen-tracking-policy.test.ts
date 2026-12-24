@@ -48,6 +48,11 @@ const derivedTypeScriptPolicies = [
     trackingPath: "core/src/cli/generated",
   },
   {
+    ids: ["config-key-candidates"],
+    ignoreProbe: "core/src/cli/generated/config-key-candidates.ts",
+    trackingPath: "core/src/cli/generated",
+  },
+  {
     ids: ["mcp-allowlist"],
     ignoreProbe: "mcp/src/generated/mcp-allowlist.ts",
     trackingPath: "mcp/src/generated",

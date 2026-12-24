@@ -1362,6 +1362,7 @@ const UI_DOCUMENT_EXEMPT_COMMANDS: Readonly<Record<string, string>> = {
   "apps:scratch:logs": "streaming scratch logs",
   "apps:scratch:run": "streaming scratch command payload",
   "meta:bun": "raw bun process passthrough",
+  "meta:completion": "raw shell completion script",
   "meta:events:follow": "unavailable / streaming event trace",
   "meta:global:logs": "streaming global logs",
   "meta:shellenv": "raw shell export snippet",

@@ -223,7 +223,7 @@ test.each(["existing", "missing", "failed-adopt", "failed-fresh", "configure-rej
     const entry = spyOn(composition, "hostProxyWorkerEntry").mockReturnValue({
       execPath: process.execPath,
       entryPath: undefined,
-      bunSourceEntryPath: "/fixture/worker.ts",
+      bunSourceEntryPath: import.meta.path,
     });
     const prepare = spyOn(composition, "resolveContainerHelper").mockReturnValue(
       Effect.succeed(stubContainerHelper(shim)),

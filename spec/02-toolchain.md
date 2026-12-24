@@ -44,6 +44,7 @@ Build-visible code and data MUST be statically imported or explicitly embedded. 
 |---|---|---|
 | `lando --version` / `lando version` | < 50 ms | < 30 ms |
 | `lando shellenv` | < 50 ms | < 30 ms |
+| `lando completion <shell>` and one shell completion reply (§8.4.3) | < 50 ms | < 30 ms |
 | `lando recipes` | < 80 ms | < 50 ms |
 | `lando list` with no apps | < 200 ms | < 100 ms |
 | `lando <tooling-cmd>` against a running app | < 600 ms including provider exec | < 250 ms including provider exec |

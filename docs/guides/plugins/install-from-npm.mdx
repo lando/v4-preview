@@ -49,6 +49,8 @@ there into the install. A package that contains a symbolic link fails the
 
 Packages land at `<userDataRoot>/plugins/<name>/<version>/`. A directory that already exists is left in place.
 
+After a successful add, Lando loads the plugin's command modules once in a separate process to record their flags and arguments, so [Tab completion](../cli/shell-completion.mdx) offers them right away. A plugin that fails or hangs there doesn't change the add's result.
+
 If a step fails, the command stops with `PluginPackageOperationError` and
 exits `1`. The error names the operation that failed (`resolve`, `download`,
 `verify`, `extract`, or `postinstall`), the package spec, and the child's exit

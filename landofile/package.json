@@ -28,6 +28,7 @@
     "./bun-sh-discovery": "./src/bun-sh-discovery.ts",
     "./bun-sh-metadata": "./src/bun-sh-metadata.ts",
     "./bun-sh-script": "./src/bun-sh-script.ts",
+    "./bun-sh-source": "./src/bun-sh-source.ts",
     "./candidate-root": "./src/candidate-root.ts",
     "./compose/rejection-trie": "./src/compose/rejection-trie.ts",
     "./compose/rejections": "./src/compose/rejections.ts",

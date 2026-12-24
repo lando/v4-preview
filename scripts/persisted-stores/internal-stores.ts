@@ -29,11 +29,8 @@ import {
   pendingStartTransitions,
 } from "../../engine/src/operations/accelerated-start-record.ts";
 import type { MissingRootSource } from "../../engine/src/operations/missing-root-sources.ts";
-import {
-  APP_DATA_IDENTITY_VERSION,
-  AppDataIdentityRecord,
-  appDataIdentityTransitions,
-} from "../../engine/src/planner/data-identity.ts";
+import { AppDataIdentityRecord, appDataIdentityTransitions } from "../../engine/src/planner/data-identity.ts";
+import { APP_DATA_IDENTITY_VERSION } from "../../engine/src/planner/data-identity-location.ts";
 import {
   HOST_APPROVAL_VERSION,
   HostApprovals,

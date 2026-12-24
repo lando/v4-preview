@@ -1,4 +1,5 @@
 import { type PluginAddResult, finalizePluginInstall } from "@lando/engine/operations/plugin-install";
+import { realPluginPackageRoot } from "@lando/engine/plugins/plugin-package-root";
 import {
   CommandInputValidationError,
   ConfigError,
@@ -11,6 +12,8 @@ import { uiVerdict } from "@lando/sdk/ui";
 import { parseGitLocator } from "@lando/source-acquisition/locator";
 import { parseNpmPackageSpec } from "@lando/source-acquisition/npm";
 import { Effect } from "effect";
+import { refreshPluginCommandInputs } from "../plugin-command-inputs-refresh";
+import { forgetPluginCommandInputs } from "../plugin-command-inputs-store";
 import { type RenderContext, renderUiResult } from "../renderer-boundary";
 import { bunSelfInstall } from "./bun-self-runner";
 import type { PluginAddOptions } from "./plugin-add-options";
@@ -208,17 +211,19 @@ export const pluginAdd = Effect.fn("PluginAdd.add")(
       }
     }
 
-    yield* finalizePluginInstall({
+    const entry = targetDir ?? packageDir;
+    const cacheRoot = yield* resolvePluginToolingCacheRoot(options.cacheRoot);
+    const previousPath = yield* finalizePluginInstall({
       pluginsRoot,
       entry: {
         name: manifest.name,
         version: manifest.version,
-        path: targetDir ?? packageDir,
+        path: entry,
         ...(installed.git === undefined
           ? { requestedSelector: installed.requestedSelector }
           : { git: installed.git }),
       },
-      cacheRoot: yield* resolvePluginToolingCacheRoot(options.cacheRoot),
+      cacheRoot,
       ...(options.expectedActivation === undefined ? {} : { expectedActivation: options.expectedActivation }),
       ...(options.expectedRegistry === undefined ? {} : { expectedRegistry: options.expectedRegistry }),
       expectedManifest: manifest,
@@ -227,6 +232,16 @@ export const pluginAdd = Effect.fn("PluginAdd.add")(
         : {}),
       ...(targetDir === undefined ? {} : { stagedPath: packageDir }),
     });
+
+    if (previousPath !== undefined && previousPath !== entry) {
+      const roots = yield* Effect.promise(() =>
+        Promise.all([realPluginPackageRoot(previousPath), realPluginPackageRoot(entry)]).catch(
+          () => undefined,
+        ),
+      );
+      if (roots !== undefined && roots[0].canonical !== roots[1].canonical)
+        yield* forgetPluginCommandInputs(cacheRoot, roots[0].canonical);
+    }
 
     if (trust.persistTrust && persistentStore !== undefined) {
       yield* persistentStore.trustPlugin(trustName).pipe(
@@ -241,12 +256,14 @@ export const pluginAdd = Effect.fn("PluginAdd.add")(
       );
     }
 
+    yield* refreshPluginCommandInputs({ manifest, packageRoot: entry, cacheRoot });
+
     return {
       pluginName: manifest.name,
       pluginVersion: manifest.version,
       trustName,
       pluginsRoot,
-      entry: targetDir ?? packageDir,
+      entry,
       trustSource: trust.trustSource,
       trustScope: trust.trustScope,
       ...(installed.git === undefined ? {} : { gitCommit: installed.git.commit }),

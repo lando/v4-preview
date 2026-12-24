@@ -1,34 +1,32 @@
-import { createHash } from "node:crypto";
 import {
   type BunShellScriptInspection,
   type DiscoveredBunShellScript,
+  bunShellScriptPaths,
   inspectBunShellScripts,
   inspectScriptContent,
 } from "@lando/landofile/bun-sh-discovery";
 import { normalizeBunShellScript } from "@lando/landofile/bun-sh-metadata";
 import { readBunShellScriptSource } from "@lando/landofile/bun-sh-script";
+import { decodeBunShellScript } from "@lando/landofile/bun-sh-source";
+import { sha256Hex } from "@lando/sdk/digest";
 import { Effect, Result } from "effect";
 import { canonicalCacheJson } from "./canonical.ts";
 
-export type CommandScriptFingerprint = { readonly relativePath: string } & (
-  | { readonly sha256: string; readonly invalid?: never }
-  | { readonly invalid: string; readonly sha256?: never }
-);
+import {
+  type CommandScriptFingerprint,
+  type ScriptFreshnessPolicy,
+  verifyIndexedScripts,
+} from "./command-script-observations.ts";
 
-const fingerprint = (script: DiscoveredBunShellScript): CommandScriptFingerprint => {
+const metadataDigest = (script: DiscoveredBunShellScript): string => {
   const task = Result.getOrThrowWith(normalizeBunShellScript(script), (error) => error);
-  return {
-    relativePath: script.relativePath,
-    sha256: createHash("sha256")
-      .update(
-        canonicalCacheJson({
-          relativePath: script.relativePath,
-          frontMatter: script.frontMatter,
-          input: task.input,
-        }),
-      )
-      .digest("hex"),
-  };
+  return sha256Hex(
+    canonicalCacheJson({
+      relativePath: script.relativePath,
+      frontMatter: script.frontMatter,
+      input: task.input,
+    }),
+  );
 };
 
 export const fingerprintsFromInspection = (
@@ -40,8 +38,8 @@ export const fingerprintsFromInspection = (
   return inspection.files.map((file) => {
     const script = scripts.get(file.relativePath);
     return script === undefined
-      ? { relativePath: file.relativePath, invalid: file.contentDigest }
-      : fingerprint(script);
+      ? { ...file, kind: "invalid" }
+      : { ...file, kind: "valid", metadataDigest: metadataDigest(script) };
   });
 };
 
@@ -50,26 +48,26 @@ export const commandScriptFingerprints = async (
 ): Promise<readonly CommandScriptFingerprint[]> =>
   fingerprintsFromInspection(await Effect.runPromise(inspectBunShellScripts({ appRoot })));
 
+export const dispatchScriptFreshness = (includeInventory = false): ScriptFreshnessPolicy => ({
+  read: (appRoot, path) => Effect.runPromise(readBunShellScriptSource(appRoot, path)),
+  changed: async (cached, source) => {
+    if (cached.kind === "invalid") return "stale";
+    const { script } = await Effect.runPromise(
+      inspectScriptContent(source.path, cached.relativePath, decodeBunShellScript(source.bytes)),
+    );
+    return script !== undefined && metadataDigest(script) === cached.metadataDigest ? "keep" : "stale";
+  },
+  ...(includeInventory
+    ? {
+        inventory: async (appRoot) =>
+          (await Effect.runPromise(bunShellScriptPaths(appRoot))).map(({ relativePath }) => relativePath),
+      }
+    : {}),
+});
+
 export const commandScriptsFresh = async (
   appRoot: string,
   scripts: readonly CommandScriptFingerprint[] | undefined,
   includeInventory = false,
-): Promise<boolean> => {
-  if (!Array.isArray(scripts)) return false;
-  if (includeInventory)
-    return canonicalCacheJson(scripts) === canonicalCacheJson(await commandScriptFingerprints(appRoot));
-  const results = await Promise.all(
-    scripts.map(async (cached) => {
-      const source = await Effect.runPromise(readBunShellScriptSource(appRoot, cached.relativePath));
-      // A removed script stales the index so the next call rebuilds instead of routing to nothing.
-      if (source === undefined) return false;
-      if (cached.invalid !== undefined)
-        return createHash("sha256").update(source.content).digest("hex") === cached.invalid;
-      const { script } = await Effect.runPromise(
-        inspectScriptContent(source.path, cached.relativePath, source.content),
-      );
-      return script !== undefined && fingerprint(script).sha256 === cached.sha256;
-    }),
-  );
-  return results.every(Boolean);
-};
+): Promise<boolean> =>
+  (await verifyIndexedScripts(appRoot, scripts, dispatchScriptFreshness(includeInventory))) !== null;
