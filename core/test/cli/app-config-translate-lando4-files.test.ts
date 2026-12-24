@@ -2,8 +2,9 @@
 import { expect, test } from "bun:test";
 import { rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
-import { LANDOFILE_EDITOR_SCHEMA_URL } from "@lando/sdk/schema";
-import { Effect, Result } from "effect";
+import { GlobalConfig, LANDOFILE_EDITOR_SCHEMA_URL } from "@lando/sdk/schema";
+import { ConfigService } from "@lando/sdk/services";
+import { Effect, Result, Schema } from "effect";
 import {
   type AppConfigTranslateOptions,
   renderConfigTranslateResult,
@@ -413,6 +414,45 @@ test("a Landofile linked from outside the app stops the conversion", async () =>
       expect(String(Result.isFailure(result) && result.failure.message)).toContain(`${LOCAL} is a link`);
     },
     { [MAIN]: lando3Recipe },
+  );
+});
+
+test("a kept file's include is checked as a load checks it", async () => {
+  const main = `${lando4}includes:\n  - ./part.yml\n`;
+  const part = "services:\n  cache:\n    tpe: redis:7\n";
+  const broken = await translate({ [MAIN]: main, [LOCAL]: lando3, "part.yml": part }, []);
+  expect(broken.changed).toEqual([]);
+  expect(broken.text).toContain("part.yml, services.cache.tpe");
+  const fixed = await translate(
+    { [MAIN]: main, [LOCAL]: lando3, "part.yml": part.replace("tpe", "type") },
+    [],
+  );
+  expect(fixed.changed, fixed.text).toEqual([LOCAL]);
+});
+
+test("a kept file's include may read outside the app when the global config allows it", async () => {
+  const main = `${lando4}includes:\n  - source: "{{ load('../outside-name.txt') }}"\n`;
+  await withFixture(
+    async ({ root, run }) => {
+      const outside = join(root, "..", "outside-name.txt");
+      await Bun.write(outside, "./part.yml");
+      const config = Schema.decodeUnknownSync(GlobalConfig)({ allowLoadOutsideRoot: true });
+      const attempt = run({ write: true });
+      const refused = await Effect.runPromise(Effect.result(attempt));
+      const allowed = await Effect.runPromise(
+        attempt.pipe(
+          Effect.provideService(ConfigService, {
+            load: Effect.succeed(config),
+            get: (key) => Effect.succeed(config[key]),
+          }),
+          Effect.result,
+        ),
+      );
+      await rm(outside);
+      expect(Result.isFailure(refused) && refused.failure.message).toContain("outside the app root");
+      expect(Result.isSuccess(allowed)).toBe(true);
+    },
+    { [MAIN]: main, [LOCAL]: lando3, "part.yml": "services:\n  cache:\n    type: redis:7\n" },
   );
 });
 

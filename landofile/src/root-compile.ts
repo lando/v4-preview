@@ -19,6 +19,7 @@ import { assertUnderRoot } from "./include-guard.ts";
 import { readFragment } from "./include-local.ts";
 import { type IncludeResolutionSession, createIncludeResolutionSession } from "./include-session.ts";
 import { type PresentLandofileLayer, landofileLayerPaths, presentLandofileLayers } from "./layers.ts";
+import { fragmentIssues } from "./lint-fragments.ts";
 import { loadContext, withConsistentRootRead } from "./load-context.ts";
 import { DEFAULT_LANDOFILE_LOAD_POLICY, type LandofileLoadPolicy } from "./load-expression-file.ts";
 import { finishLoadStage } from "./load-failures.ts";
@@ -33,7 +34,7 @@ import { prepareLandofileContent, prepareLandofileSource } from "./source.ts";
 import { detectTemplateDirective } from "./template-render.ts";
 import { resolveToolingIncludes } from "./tooling-includes.ts";
 import { rejectUnsupportedToolingFeatures } from "./tooling-unsupported.ts";
-import { validationErrorFromCause } from "./validation.ts";
+import { landofileValidationError, validationErrorFromCause } from "./validation.ts";
 
 export { loadAuthoredDocuments } from "./authored-documents.ts";
 
@@ -392,10 +393,11 @@ export const checkLocalIncludes = Effect.fn("Landofile.checkLocalIncludes")(func
   appRoot: string,
   layers: ComposeInput["layers"],
 ) {
+  const { policy } = yield* loadContext(appRoot);
   const { document, scope } = yield* composeLayerContents(appRoot, {
     layers,
     env: hostExpressionEnvironment(),
-    policy: DEFAULT_LANDOFILE_LOAD_POLICY,
+    policy,
     projectFiles: (sourceRoot, source) =>
       Effect.tryPromise({
         try: async () => {
@@ -410,5 +412,22 @@ export const checkLocalIncludes = Effect.fn("Landofile.checkLocalIncludes")(func
     ...scope,
     siteFilter: ({ path: [key] }) => key === "includes" || key === "toolingIncludes",
   });
-  yield* resolveToolingIncludes({ document: acquired, loadScope: scope, appRoot, sourceRoot: appRoot });
+  yield* resolveToolingIncludes({
+    document: acquired,
+    loadScope: scope,
+    appRoot,
+    sourceRoot: appRoot,
+    loadPolicy: policy,
+  });
+  for (const source of document.provenance.documents) {
+    if (source.include === undefined) continue;
+    const issues = fragmentIssues(source).filter(({ severity }) => severity === "error");
+    if (issues.length > 0)
+      return yield* Effect.fail(
+        landofileValidationError(
+          source.file,
+          issues.map(({ path, message }) => ({ path, message })),
+        ),
+      );
+  }
 });

@@ -1,8 +1,8 @@
-import { basename } from "node:path";
+import { basename, relative } from "node:path";
 import { landofileLayerPaths } from "@lando/landofile/layers";
 import { checkLocalIncludes } from "@lando/landofile/root-compile";
 import { mapFailures } from "@lando/sdk/command-result";
-import { ConfigTranslateError } from "@lando/sdk/errors";
+import { ConfigTranslateError, LandofileValidationError } from "@lando/sdk/errors";
 import {
   type ConfigTranslateDocument,
   type ConfigTranslateLayerFragment,
@@ -46,7 +46,9 @@ export const checkKeptIncludes = Effect.fnUntraced(function* (args: {
     mapFailures(
       (cause) =>
         new ConfigTranslateError({
-          message: `The app would not load with the converted files. ${describeFailure(cause)}`,
+          message: `The app would not load with the converted files. ${
+            cause instanceof LandofileValidationError ? `${relative(appRoot, cause.file)}, ` : ""
+          }${describeFailure(cause)}`,
           cause,
           remediation: `${"remediation" in cause ? cause.remediation : "Fix the include."} Then translate again. Nothing was written.`,
         }),
