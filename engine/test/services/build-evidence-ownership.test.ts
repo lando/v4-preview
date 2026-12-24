@@ -1,11 +1,10 @@
 import { expect, test } from "bun:test";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { AbsolutePath, AppId, ProviderId } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, ProviderId, SCRATCH_PLAN_EXTENSION_KEY } from "@lando/sdk/schema";
 import { BuildOrchestrator, StateStore } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Effect, Schema, Stream } from "effect";
-import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
 import { openArtifactBuildResults } from "../../src/services/build-artifact-results.ts";
 import { BuildOwner, clearAppBuildResults, openAppBuildResults } from "../../src/services/build-results.ts";
 import {
@@ -68,12 +67,12 @@ test("scratch instances isolate app output while retaining shared artifact evide
     const a = {
       ...base,
       id: AppId.make("scratch-a"),
-      extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-a" } },
+      extensions: { [SCRATCH_PLAN_EXTENSION_KEY]: { id: "scratch-a" } },
     };
     const b = {
       ...base,
       id: AppId.make("scratch-b"),
-      extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-b" } },
+      extensions: { [SCRATCH_PLAN_EXTENSION_KEY]: { id: "scratch-b" } },
     };
     const provider = {
       ...TestRuntimeProvider,

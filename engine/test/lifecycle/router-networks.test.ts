@@ -20,6 +20,7 @@ import { web } from "../operations/start-progress-topology-support.ts";
 const lando = ProviderId.make("lando");
 const shopOwner = {
   id: AppId.make("shop"),
+  kind: "user" as const,
   ownerKey: appIdentityKey("owner", AbsolutePath.make("/srv/shop")),
 };
 

@@ -41,7 +41,7 @@ test("exposes the global no-session policy", () => {
 
 const appId = AppId.make("coverage-app");
 const root = AbsolutePath.make("/repo");
-const volume = fileSyncVolumeName("coverage-app", "web", "app-mount");
+const volume = fileSyncVolumeName({ name: "coverage-app" }, "web", "app-mount");
 
 const baseMounts = [
   {

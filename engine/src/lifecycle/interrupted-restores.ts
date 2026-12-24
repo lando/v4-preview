@@ -14,6 +14,7 @@ import {
   type ServiceName,
   type VolumeRef,
   clonedServiceParent,
+  planAppKind,
   planDataId,
 } from "@lando/sdk/schema";
 import { EventService, type StateStoreShape } from "@lando/sdk/services";
@@ -23,7 +24,6 @@ import { bringDownSelectedServices } from "../operations/bring-down-services.ts"
 import { ownedContainers } from "../operations/owned-containers.ts";
 import { markStartMutation } from "../operations/start-incomplete-notice.ts";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
-import { buildAppKind } from "../services/build-app-kind.ts";
 import { ActiveLocatedVolumes } from "./volume-coordination.ts";
 
 /**
@@ -108,7 +108,7 @@ const stopOwnHolders = Effect.fnUntraced(function* (
     const rows = ownedContainers(plan, observed).filter(({ containerId }) => ids.has(containerId));
     const running = new Set(rows.map(({ service }) => service));
     yield* bringDownSelectedServices({
-      app: { kind: buildAppKind(plan), id: plan.id, root: plan.root },
+      app: { kind: planAppKind(plan), id: plan.id, root: plan.root },
       services: planOrder.filter((name) => running.has(name)),
       rows,
       disposition: "stop",
@@ -171,7 +171,7 @@ const settleInterruptedRestore = Effect.fnUntraced(function* (
     const holders = result.holders.filter(isOwn);
     const names = [...new Set(holders.map(({ service }) => service))];
     const listed = volumeUsers(holders.map(({ id, service }) => ({ id, name: service }))).names;
-    const startWholeApp = scope.startAgain ?? START_WHOLE_APP[buildAppKind(plan)];
+    const startWholeApp = scope.startAgain ?? START_WHOLE_APP[planAppKind(plan)];
     const outside = returning === "all" ? [] : names.filter((name) => !returning.has(name));
     if (outside.length > 0) {
       const users = volumeUsers(outside.map((name) => ({ id: name, name })));

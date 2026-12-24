@@ -1,6 +1,6 @@
 import { databaseClientEnvironment } from "@lando/sdk/database-creds";
 import { SqlSeedSourceError, SqlServiceAmbiguousError } from "@lando/sdk/errors";
-import { ServiceName } from "@lando/sdk/schema";
+import { ServiceName, planAppKind } from "@lando/sdk/schema";
 import { Effect, absurd } from "effect";
 import { secretTokens } from "./command-input.ts";
 import type { BoundDbCommandInput } from "./command-paths.ts";
@@ -133,6 +133,7 @@ export const resolveSeedSource = Effect.fn("Sql.resolveSeedSource")(function* (
     endpoint: {
       _tag: "serviceCmd" as const,
       app: source.id,
+      kind: planAppKind(source),
       service: ServiceName.make(service.name),
       command: dumpCommand(service.family, creds),
       env,

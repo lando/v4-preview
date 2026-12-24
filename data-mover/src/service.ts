@@ -47,6 +47,7 @@ import {
   type VolumeInfo,
   type VolumeRef,
   type VolumeSnapshotRef,
+  appliedPlanKey,
   hostPlatformFamily,
   planDataId,
   snapshotHandle,
@@ -145,6 +146,7 @@ import {
   failureDetail,
   publishTransferred,
   serviceFromEndpoint,
+  serviceSelector,
   withTransferEvents,
 } from "./transfer-events.ts";
 import { sharedVolumeInitialization } from "./volume-initialization.ts";
@@ -764,7 +766,7 @@ const streamFromProvider = (
         );
       }
       return provider
-        .copyFromService({ app: endpoint.app, service: endpoint.service }, { sourcePath: endpoint.path })
+        .copyFromService(serviceSelector(endpoint), { sourcePath: endpoint.path })
         .pipe(mapStreamFailures((cause) => providerFailure("copyFromService", cause)));
     case "volume":
       if (provider.capabilities.volumeArchive !== true) {
@@ -796,10 +798,7 @@ const streamFromProvider = (
         .pipe(mapStreamFailures((cause) => providerFailure("exportArtifact", cause)));
     case "serviceCmd": {
       const command = providerCommandSpec(endpoint.command, endpoint.env);
-      return serviceCommandStdout(
-        provider.execStream({ app: endpoint.app, service: endpoint.service }, command),
-        endpoint,
-      );
+      return serviceCommandStdout(provider.execStream(serviceSelector(endpoint), command), endpoint);
     }
     case "stream":
       return Stream.fail(
@@ -1734,7 +1733,12 @@ export const layerWithPrivateFileAccess: Layer.Layer<
       const service = (target?: DataEndpoint | VolumeRef, providerId?: ProviderId) => {
         const app =
           target === undefined ? undefined : "_tag" in target ? appFromEndpoint(target) : target.app;
-        const volume = target !== undefined && (!("_tag" in target) || target._tag === "volume");
+        const store =
+          target === undefined || ("_tag" in target && target._tag !== "volume") ? undefined : target.store;
+        const volume = store !== undefined;
+        const kind = target !== undefined && "kind" in target ? (target.kind ?? "user") : "user";
+        const names = (plan: AppPlanBase, app: AppId) =>
+          volume ? planDataId(plan) === app : appliedPlanKey(plan) === appliedPlanKey({ id: app, kind });
         const selected = Effect.gen(function* () {
           // Explicit call-time bindings come from operations that already selected
           // their provider. The bootstrap placeholder is never a selection.
@@ -1744,6 +1748,7 @@ export const layerWithPrivateFileAccess: Layer.Layer<
           if (bound !== undefined && !volume) {
             const recorded = yield* providerRegistry.readAppliedPlanStrict({
               id: app,
+              kind,
               provider: ProviderId.make(bound.id),
             });
             yield* refuseForeignEngine(bound, recorded);
@@ -1759,16 +1764,15 @@ export const layerWithPrivateFileAccess: Layer.Layer<
               uninspected ??= inspected.failure;
               continue;
             }
-            const plan: AppPlanBase | undefined = inspected.success.plans.find(
-              (plan) => plan.provider === id && (volume ? planDataId(plan) : plan.id) === app,
+            const candidates: ReadonlyArray<AppPlanBase> = inspected.success.plans.filter(
+              (plan) => plan.provider === id && names(plan, app),
             );
+            // A scratch and a user app may share a data id; the one that plans this store holds it.
+            const plan =
+              candidates.find((plan) => plan.stores.some(({ name }) => name === store)) ?? candidates[0];
             if (plan !== undefined) {
               const recorded: AppPlanBase | undefined = yield* providerRegistry.readAppliedPlanStrict(plan);
-              if (
-                recorded !== undefined &&
-                recorded.provider === id &&
-                (volume ? planDataId(recorded) : recorded.id) === app
-              ) {
+              if (recorded !== undefined && recorded.provider === id && names(recorded, app)) {
                 const provider = bound ?? (yield* providerRegistry.select(recorded));
                 yield* refuseForeignEngine(provider, recorded);
                 return provider;
@@ -1776,8 +1780,11 @@ export const layerWithPrivateFileAccess: Layer.Layer<
             }
             // A protected receipt can't reveal whether a renamed app still owns this data ID.
             const issue =
-              inspected.success.unreadable.find((entry) => inventoryProtectsApp(entry, app)) ??
-              (volume && bound === undefined ? inspected.success.unreadable[0] : undefined);
+              inspected.success.unreadable.find(
+                (entry) =>
+                  inventoryProtectsApp(entry, { id: app, kind }) ||
+                  (volume && inventoryProtectsApp(entry, { id: app, kind: "scratch" })),
+              ) ?? (volume && bound === undefined ? inspected.success.unreadable[0] : undefined);
             if (issue !== undefined) uninspected ??= protectedSlotError(id, issue, issue.appId ?? app);
           }
           if (uninspected !== undefined) return yield* Effect.fail(uninspected);

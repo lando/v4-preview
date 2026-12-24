@@ -236,7 +236,7 @@ test("an overlaid plan applied through provider-podman is persisted without the 
   await Effect.runPromise(Effect.scoped(provider.apply(overlaid, { reconcile: true })));
 
   // Then
-  const persisted = await Effect.runPromise(loadAppliedPlanStrict(state, appId));
+  const persisted = await Effect.runPromise(loadAppliedPlanStrict(state, { id: appId, kind: "user" }));
   expect(overlaid.services[serviceName]?.environment.SSH_AUTH_SOCK).toBe("/run/lando/ssh-agent/agent.sock");
   expect(overlaid.services[serviceName]?.environment.LANDO_HOST_PROXY_TOKEN).toBeUndefined();
   expect(overlaid.services[serviceName]?.mounts).toContainEqual(
@@ -270,14 +270,14 @@ test.each(["per-app", "record", "memory"] as const)(
             remove: () => Effect.void,
           });
           yield* cache.rememberPlan(desired, { complete: true });
-          return yield* cache.resolvePlan(desired.id);
+          return yield* cache.resolvePlan(desired);
         }
         const store =
           layout === "per-app"
             ? makeAppliedPlanStore({ providerId: "lando", layout })
             : makeAppliedPlanStore({ providerId: "podman", layout });
         yield* store.persistAppliedPlan(state, desired);
-        return yield* store.loadAppliedPlanStrict(state, desired.id);
+        return yield* store.loadAppliedPlanStrict(state, desired);
       }).pipe(Effect.provide(AppPlanSanitizerLayer.layer)),
     );
     expect<AppliedAppPlan | undefined>(projected).toEqual(basePlan);

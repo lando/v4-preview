@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   AbsolutePath,
+  type AppCoordinate,
   AppId,
   type AppPlan,
   type AppPlanBase,
@@ -231,28 +232,28 @@ describe("provider assembly", () => {
     expect(calls).toEqual([[plan, { complete: false }]]);
   });
   test("a stop bring-down never forgets applied state", async () => {
-    const calls: string[] = [];
-    const cache = { forgetPlan: (app: string) => Effect.sync(() => calls.push(app)) };
-    await Effect.runPromise(forgetAppliedPlanUnlessKept(cache, plan.id, { containers: "stop" }));
+    const calls: AppCoordinate[] = [];
+    const cache = { forgetPlan: (app: AppCoordinate) => Effect.sync(() => calls.push(app)) };
+    await Effect.runPromise(forgetAppliedPlanUnlessKept(cache, plan, { containers: "stop" }));
     expect(calls).toEqual([]);
   });
   for (const removeState of [undefined, false, true]) {
     test(`forgets state only when removeState is not false (${removeState})`, async () => {
-      const calls: string[] = [];
+      const calls: AppCoordinate[] = [];
       const cache = {
-        forgetPlan: (app: string) =>
+        forgetPlan: (app: AppCoordinate) =>
           Effect.sync(() => {
             calls.push(app);
           }),
       };
       await Effect.runPromise(
-        forgetAppliedPlanUnlessKept(cache, plan.id, {
+        forgetAppliedPlanUnlessKept(cache, plan, {
           containers: "remove",
           volumes: false,
           ...(removeState === undefined ? {} : { removeState }),
         }),
       );
-      expect(calls).toEqual(removeState === false ? [] : [plan.id]);
+      expect(calls).toEqual(removeState === false ? [] : [plan]);
     });
   }
   test("preserves Podman no-plan fields", () => {
@@ -400,7 +401,7 @@ describe("provider assembly", () => {
       const exit = await Effect.runPromise(
         Effect.exit(
           state.bringDownWith({ api }).app(
-            { app: failingPlan.id, plan: failingPlan, options },
+            { plan: failingPlan, options },
             Effect.sync(() => {
               afterContainers = true;
             }),
@@ -411,7 +412,7 @@ describe("provider assembly", () => {
       // Then the barriered cleanup and state removal never ran.
       expect(Exit.isFailure(exit)).toBe(true);
       expect(afterContainers).toBe(false);
-      expect(await Effect.runPromise(state.appliedPlans.resolveMutationPlan(failingPlan.id))).toBeDefined();
+      expect(await Effect.runPromise(state.appliedPlans.resolveMutationPlan(failingPlan))).toBeDefined();
     }
   });
 

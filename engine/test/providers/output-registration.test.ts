@@ -83,8 +83,8 @@ const registryLayer = (
                   },
                 ],
               }),
-            readAppliedPlanStrict: (_ctx: unknown, appId: string) =>
-              Effect.succeed(appliedPlans.find((plan) => plan.id === appId)),
+            readAppliedPlanStrict: (_ctx: unknown, app: { readonly id: string }) =>
+              Effect.succeed(appliedPlans.find((plan) => plan.id === app.id)),
             make: () => Effect.succeed(provider),
           },
         ],

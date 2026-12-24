@@ -1,5 +1,4 @@
-import type { AppPlanBase, LandoCommandWarning } from "@lando/sdk/schema";
-import { buildAppKind } from "../services/build-app-kind.ts";
+import { type AppPlanBase, type LandoCommandWarning, planAppKind } from "@lando/sdk/schema";
 
 /**
  * Scratch and global apps never reconcile their own dotenv files: neither starts
@@ -9,7 +8,7 @@ import { buildAppKind } from "../services/build-app-kind.ts";
 type DotenvWarning = Extract<LandoCommandWarning, { code: "LANDO_DOTENV_NOT_WRITTEN" }>;
 
 export const selectDotenvWarnings = (plan: AppPlanBase): readonly DotenvWarning[] => {
-  if (buildAppKind(plan) === "user") return [];
+  if (planAppKind(plan) === "user") return [];
   return Object.values(plan.services).flatMap((service) => {
     const dotenv = service.dotenv;
     if (dotenv === undefined) return [];

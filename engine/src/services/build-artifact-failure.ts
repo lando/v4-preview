@@ -1,9 +1,8 @@
 import { redactProviderError } from "@lando/redaction/provider-error";
 import { ArtifactBuildError } from "@lando/sdk/errors";
-import type { AbsolutePath, AppPlanBase } from "@lando/sdk/schema";
+import { type AbsolutePath, type AppPlanBase, planAppKind } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
 import type { ProviderError } from "@lando/sdk/services";
-import { buildAppKind } from "./build-app-kind.ts";
 import { buildFailureRemediation, buildRemediationSuffix } from "./build-remediation.ts";
 
 export const artifactBuildFailure = (
@@ -29,7 +28,7 @@ export const artifactBuildFailure = (
       ...(context.outputTail === undefined ? {} : { outputTail: context.outputTail }),
       remediation: buildFailureRemediation(
         failure.remediation,
-        buildRemediationSuffix(buildAppKind(context.plan), context.service, context.transcriptPath),
+        buildRemediationSuffix(planAppKind(context.plan), context.service, context.transcriptPath),
       ),
     }),
     context.redactor,

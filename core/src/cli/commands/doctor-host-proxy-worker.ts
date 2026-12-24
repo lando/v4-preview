@@ -1,4 +1,5 @@
 import { dirname, join, resolve } from "node:path";
+import { scratchIdForInstanceRoot } from "@lando/engine/scratch-app/identity";
 import {
   HOST_PROXY_SOCKET_NAME,
   hostProxyContainerDirectory,
@@ -65,6 +66,7 @@ const containerGatewayMatches = (containerUrl: string, gateway: string): boolean
 type DiagnoseWorkerOptions = {
   readonly doctor: HostProxyTransportDoctorOptions;
   readonly runDir: string;
+  readonly scratchDir: string;
   readonly maxProbeServices: number;
 } & (
   | {
@@ -264,6 +266,10 @@ export const diagnoseHostProxyWorker = Effect.fnUntraced(function* (
   const containerProbe = yield* probeHostProxyContainer({
     providerExec: doctor.provider.exec,
     appId: record.appId,
+    appKind:
+      scratchIdForInstanceRoot(options.scratchDir, currentRecord?.appRoot ?? "") === undefined
+        ? "user"
+        : "scratch",
     target: containerTarget,
     probeServices: rawProbeServices,
     maxProbeServices: options.maxProbeServices,

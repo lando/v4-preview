@@ -5,12 +5,11 @@ import { collectProxyUrls } from "@lando/redaction/plan-values";
 import { collectSecretEnvValues, collectUrlCredentialValues } from "@lando/redaction/service";
 import { ProviderInternalError, SecretStoreUnavailableError } from "@lando/sdk/errors";
 import { LOG_LINE_TRUNCATED_MARKER } from "@lando/sdk/log-follow";
-import { AbsolutePath, AppId, ServiceName } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, SCRATCH_PLAN_EXTENSION_KEY, ServiceName } from "@lando/sdk/schema";
 import type { ExecTarget, RuntimeProviderShape } from "@lando/sdk/services";
 import { BuildOrchestrator, EventService, StateStore } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Fiber, Queue, Stream } from "effect";
-import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
 import { appSteps } from "../../src/services/build-app-plan.ts";
 import { openArtifactBuildResults } from "../../src/services/build-artifact-results.ts";
 import { BuildOwner } from "../../src/services/build-owner.ts";
@@ -672,7 +671,7 @@ test("names no transcript path in a failed scratch app step remediation", async 
       ...planWith({
         web: [{ id: "install", phase: "app", command: { command: ["install"] } }],
       }),
-      extensions: { [SCRATCH_EXTENSION_KEY]: { id: "app-build-runner" } },
+      extensions: { [SCRATCH_PLAN_EXTENSION_KEY]: { id: "app-build-runner" } },
     };
 
     // When

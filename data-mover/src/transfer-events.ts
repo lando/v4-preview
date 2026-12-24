@@ -5,6 +5,7 @@ import {
   PreDataTransferEvent,
 } from "@lando/sdk/events";
 import type { DataEndpoint, DataTransferResult, DataTransferSpec } from "@lando/sdk/schema";
+import type { ServiceSelector } from "@lando/sdk/services";
 import { Cause, Clock, DateTime, Effect, Exit, Fiber, Option } from "effect";
 import { endpointName } from "./transfer-errors.ts";
 
@@ -23,6 +24,15 @@ export const appFromEndpoint = (endpoint: DataEndpoint) => {
       return undefined;
   }
 };
+
+/** The provider call target of a service endpoint, including which app of its id it means. */
+export const serviceSelector = (
+  endpoint: Extract<DataEndpoint, { readonly _tag: "servicePath" | "serviceCmd" }>,
+): ServiceSelector => ({
+  app: endpoint.app,
+  service: endpoint.service,
+  ...(endpoint.kind === undefined ? {} : { kind: endpoint.kind }),
+});
 
 export const serviceFromEndpoint = (endpoint: DataEndpoint) =>
   endpoint._tag === "servicePath" || endpoint._tag === "serviceCmd" ? endpoint.service : undefined;

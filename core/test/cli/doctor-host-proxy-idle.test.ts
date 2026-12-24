@@ -24,6 +24,7 @@ test.each([
         diagnoseHostProxyWorker({
           current: false,
           runDir: root,
+          scratchDir: root,
           maxProbeServices: 1,
           record: {
             appId: "test",
@@ -153,6 +154,7 @@ test.each([
       diagnoseHostProxyWorker({
         current: false,
         runDir: root,
+        scratchDir: root,
         maxProbeServices: 1,
         record,
         doctor: { provider: TestRuntimeProvider, runtimeIdle: true },

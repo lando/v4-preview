@@ -27,7 +27,6 @@ import type {
 import { Effect, Option, type Scope, Stream } from "effect";
 import { checkedSqlExecution } from "./checked-execution.ts";
 import { normalizeCommandFailure } from "./command-failure.ts";
-
 import type { DumpCompression } from "./compression.ts";
 import { compressDumpStream, withHostDumpCompression } from "./compression.ts";
 import type { SqlCreds } from "./creds.ts";
@@ -46,6 +45,7 @@ import {
   mssqlRestoreCommand,
 } from "./mssql.ts";
 import type { SqlPlan, SqlPlanService } from "./views.ts";
+import { sqlPlanKind } from "./views.ts";
 import { requireDatabaseMount, volumeRefForMount } from "./volume-target.ts";
 
 export type SqlExec = (
@@ -109,6 +109,7 @@ export const runExport = Effect.fn("Sql.export")(function* (
   },
 ) {
   const app = AppId.make(input.plan.id);
+  const kind = sqlPlanKind(input.plan);
   const service = ServiceName.make(input.service);
   // SQL Server writes its backup inside the service first; other families stream the dump client.
   const dumpSource = Effect.fn("Sql.export.source")(function* () {
@@ -129,6 +130,7 @@ export const runExport = Effect.fn("Sql.export")(function* (
       return {
         _tag: "servicePath",
         app,
+        kind,
         service,
         path: PortablePath.make(mssqlBackupServicePath(input.creds.database)),
       } satisfies DataEndpoint;
@@ -136,6 +138,7 @@ export const runExport = Effect.fn("Sql.export")(function* (
     return {
       _tag: "serviceCmd",
       app,
+      kind,
       service,
       command: dumpCommand(input.family, input.creds),
       env: yield* resolveSqlEnvironment(input.env),
@@ -188,11 +191,13 @@ export const importTarget = Effect.fnUntraced(function* (
   input: SqlClientInput & { readonly plan: SqlPlan },
 ): Effect.fn.Return<ServiceTransferTarget, unknown, SqlEnvironmentSession> {
   const app = AppId.make(input.plan.id);
+  const kind = sqlPlanKind(input.plan);
   const service = ServiceName.make(input.service);
   if (input.family === "mssql")
     return {
       _tag: "servicePath",
       app,
+      kind,
       service,
       path: PortablePath.make(mssqlBackupServicePath(input.creds.database)),
     };
@@ -201,6 +206,7 @@ export const importTarget = Effect.fnUntraced(function* (
   return {
     _tag: "serviceCmd",
     app,
+    kind,
     service,
     command: loadCommand(input.family, input.creds),
     env,

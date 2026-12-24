@@ -2267,8 +2267,8 @@ describe("apps:list inventory contract & regression coverage", () => {
             {
               id: customProviderId,
               appliedStateInventory: () => Effect.succeed({ plans: persisted, unreadable: [] }),
-              readAppliedPlanStrict: (_ctx, appId) =>
-                Effect.succeed(persisted.find((item) => item.id === appId)),
+              readAppliedPlanStrict: (_ctx, app) =>
+                Effect.succeed(persisted.find((item) => item.id === app.id)),
               pruneAppliedPlan: (_ctx, target) =>
                 Effect.sync(() => {
                   pruneTargets.push({ appId: String(target.appId), appRoot: target.appRoot });

@@ -13,6 +13,7 @@ import {
   type ServicePlan,
   type VolumeCreationFact,
   appIdentityKey,
+  appliedPlanKey,
 } from "@lando/sdk/schema";
 import { makeServicePlanFixture } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
@@ -392,7 +393,7 @@ describe("assembleContainerRuntimeProvider", () => {
             ),
           ),
         beforeRestart: (incoming, _target, { resolvePlan }) =>
-          resolvePlan(incoming.id).pipe(
+          resolvePlan(incoming).pipe(
             Effect.map((cached) => {
               trace.push(`beforeRestart:${cached === undefined ? "uncached" : cached.id}`);
               return incoming;
@@ -464,7 +465,7 @@ describe("assembleContainerRuntimeProvider", () => {
             ),
           ),
         resolveBringDownPlan: (target, { resolvePlan }) =>
-          resolvePlan(target.app).pipe(
+          resolvePlan({ id: target.app, kind: "user" }).pipe(
             Effect.map((cached) => {
               trace.push(`resolveBringDownPlan:${cached === undefined ? "none" : cached.id}`);
               return { plan: target.plan ?? cached };
@@ -481,7 +482,7 @@ describe("assembleContainerRuntimeProvider", () => {
           }),
       },
     });
-    assembled.planState.appliedPlans.plans.set(plan.id, plan);
+    assembled.planState.appliedPlans.plans.set(appliedPlanKey(plan), plan);
 
     const outcome = await Effect.runPromise(
       assembled.operations.bringDown({ app: plan.id }, { containers: "stop" }),

@@ -187,6 +187,6 @@ test("app build service gates forward their own user rather than the build-step 
         target: { app: planned.id, service: db, plan: planned, user: "1001:1002" },
         command: { command: ["id", "-u"], raw: true },
       },
-      { app: planned.id, service: "web", user: "root" },
+      { app: planned.id, plan: planned, service: "web", user: "root" },
     ]);
   }));

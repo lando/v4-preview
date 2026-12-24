@@ -7,6 +7,7 @@ import {
   DomainName,
   HostAliasName,
   LANDO_SHARED_CROSS_APP_NETWORK,
+  type LandoAppKind,
   type LandofileShape,
   RouteHostname,
   type RouteInput,
@@ -53,6 +54,7 @@ export const validateResolvedLandofile = (input: {
   readonly loadBlocked?: readonly ValidationIssuePath[] | undefined;
   readonly appSlug?: string;
   readonly nativeSlug?: string;
+  readonly kind?: LandoAppKind | undefined;
 }) => {
   const { landofile, blocked } = input;
   const issues: PlannerIssue[] = [];
@@ -194,7 +196,7 @@ export const validateResolvedLandofile = (input: {
       isBlocked,
       isLoadBlocked,
       isDeferredAncestor,
-      appSlug: input.appSlug,
+      app: input.appSlug === undefined ? undefined : { slug: input.appSlug, kind: input.kind },
       nativeSlug,
     }),
   );

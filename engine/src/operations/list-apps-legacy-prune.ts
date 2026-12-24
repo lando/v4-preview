@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { APPLIED_STATE_VERSION } from "@lando/container-runtime/applied-state";
 import { mapFailures } from "@lando/sdk/command-result";
 import { StateStoreError } from "@lando/sdk/errors";
-import { AbsolutePath, AppId } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, isScratchApp } from "@lando/sdk/schema";
 import {
   FileSystem,
   type LandoPaths,
@@ -124,7 +124,7 @@ const legacyEntryFromPayload = (parsed: unknown, fallbackProvider: string): Apps
   const providerId = rawProvider.replace(/^provider-/u, "");
   const extensions = rawPlan.extensions;
   const scratch =
-    Predicate.isObject(extensions) && !Array.isArray(extensions) && "@lando/core/scratch" in extensions;
+    Predicate.isObject(extensions) && !Array.isArray(extensions) && isScratchApp({ extensions });
   return {
     appId: String(plan.id),
     appName: typeof rawPlan.name === "string" ? rawPlan.name : String(plan.id),

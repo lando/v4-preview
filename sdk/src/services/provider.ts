@@ -26,6 +26,7 @@ import type {
   AbsolutePath,
   AgentSocketBridgeInput,
   AgentSocketBridgeResult,
+  AppCoordinate,
   AppId,
   AppPlan,
   AppPlanBase,
@@ -46,6 +47,7 @@ import type {
   HostPlatform,
   HostProxyBridgeInput,
   HostProxyBridgeResult,
+  LandoAppKind,
   LandoCommandWarning,
   LogSource,
   LogSourceId,
@@ -275,6 +277,8 @@ export interface ApplyResult {
 
 export interface ServiceSelector {
   readonly app: AppId;
+  /** Which app of this id, for a caller without a plan; absent means a user or global app. */
+  readonly kind?: LandoAppKind;
   readonly service: ServiceName;
   readonly plan?: AppPlanBase;
 }
@@ -295,6 +299,8 @@ export interface WaitForExitOptions {
 
 export interface AppSelector {
   readonly app: AppId;
+  /** Which app of this id, for a caller without a plan; absent means a user or global app. */
+  readonly kind?: LandoAppKind;
   readonly plan?: AppPlanBase;
 }
 
@@ -506,6 +512,8 @@ export interface ServiceRuntimeIdentity {
 
 export interface ListFilter {
   readonly app?: AppId;
+  /** With `app`, report only the scratch app of that id, or only the app that is not a scratch. */
+  readonly kind?: LandoAppKind;
   readonly includeScratch?: boolean;
   /** Also report Lando-labeled containers no applied plan accounts for. Used by applied-state
    * evidence and host-wide observation; providers that already discover by label may ignore this flag. */
@@ -562,6 +570,7 @@ export interface ProviderRuntimeSnapshot {
 /** Target identity for pruning an applied-plan record owned by a provider plugin. */
 export interface PruneAppliedPlanTarget {
   readonly appId: AppId;
+  readonly kind: LandoAppKind;
   readonly appRoot: AbsolutePath;
 }
 
@@ -591,13 +600,13 @@ export class RuntimeProviderRegistry extends Context.Service<
     /**
      * Applied plans, across every installed provider contribution, whose `identity.appRoot` exactly
      * equals `root`. Callers pass a canonical root. Filesystem-only: never constructs, initializes,
-     * or contacts a runtime. With `providerId`, only that provider's applied state is read. With `appId`,
+     * or contacts a runtime. With `providerId`, only that provider's applied state is read. With `app`,
      * only that app's plans are returned and providers read only that app's records; pass it only when
      * no other app can be realized at `root`.
      */
     readonly appliedPlansFor: (
       root: AbsolutePath,
-      options?: { readonly providerId?: ProviderId; readonly observe?: true; readonly appId?: AppId },
+      options?: { readonly providerId?: ProviderId; readonly observe?: true; readonly app?: AppCoordinate },
     ) => Effect.Effect<
       ReadonlyArray<AppliedAppPlan>,
       ProviderUnavailableError | AppliedStateVersionError | NoProviderInstalledError
@@ -615,7 +624,7 @@ export class RuntimeProviderRegistry extends Context.Service<
     ) => Effect.Effect<boolean, ProviderUnavailableError | NoProviderInstalledError>;
     /** Filesystem-only targeted read. Returns undefined only when the app has no record. */
     readonly readAppliedPlanStrict: (
-      target: Pick<AppPlanBase, "id" | "provider">,
+      target: AppCoordinate & Pick<AppPlanBase, "provider">,
     ) => Effect.Effect<
       AppliedAppPlan | undefined,
       ProviderUnavailableError | AppliedStateVersionError | NoProviderInstalledError

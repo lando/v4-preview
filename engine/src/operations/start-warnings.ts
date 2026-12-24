@@ -1,8 +1,7 @@
 import { checkLocalOverrideGit } from "@lando/landofile/lint";
-import type { AppPlanBase, LandoCommandWarning } from "@lando/sdk/schema";
+import { type AppPlanBase, type LandoCommandWarning, planAppKind } from "@lando/sdk/schema";
 import { FileSystem } from "@lando/sdk/services";
 import { Effect } from "effect";
-import { buildAppKind } from "../services/build-app-kind.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { scopedLandofileRuntimeInputs } from "../services/landofile-live.ts";
 import { selectBuildPrepareWarnings } from "./build-prepare-warning.ts";
@@ -53,7 +52,7 @@ export const publishLocalOverrideWarnings = Effect.fnUntraced(function* (root: s
  */
 export const publishStartWarnings = Effect.fnUntraced(function* (plan: AppPlanBase) {
   const fileSystem = yield* FileSystem;
-  const isUserPlan = buildAppKind(plan) === "user";
+  const isUserPlan = planAppKind(plan) === "user";
   const phpunit =
     isUserPlan && planHasPhpService(plan) ? yield* readPhpunitEnv(fileSystem, plan.root) : undefined;
   const railsDatabase =

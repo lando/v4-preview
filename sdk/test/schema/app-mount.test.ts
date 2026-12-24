@@ -341,7 +341,7 @@ test("plannedFileSyncSessions derives one session per accelerated bind", () => {
       mountKey: "app-mount",
       source: "/repo",
       targetPath: app.target,
-      volumeName: fileSyncVolumeName("My App", "web", "app-mount"),
+      volumeName: fileSyncVolumeName({ name: "My App" }, "web", "app-mount"),
       excludes: bindSyncIgnores(plan.services.web, app),
     },
     {
@@ -349,11 +349,11 @@ test("plannedFileSyncSessions derives one session per accelerated bind", () => {
       mountKey: "mount-deadbeef",
       source: "/repo/pkg",
       targetPath: extra.target,
-      volumeName: fileSyncVolumeName("My App", "web", "mount-deadbeef"),
+      volumeName: fileSyncVolumeName({ name: "My App" }, "web", "mount-deadbeef"),
       excludes: bindSyncIgnores(plan.services.web, extra),
     },
   ]);
-  expect(fileSyncVolumeName("My App", "web", "app-mount")).toBe("My-App-web-app-mount");
+  expect(fileSyncVolumeName({ name: "My App" }, "web", "app-mount")).toBe("My-App-web-app-mount");
 });
 
 test("plannedFileSyncSessions yields undefined when an accelerated bind omits mountKey", () => {
@@ -372,7 +372,7 @@ test("plannedFileSyncSessions gives a bind with a syncOwner no session of its ow
     services: { web: { mounts: [app] }, "web-prepare": { mounts: [{ ...app, syncOwner: "web" }] } },
   };
   expect(plannedFileSyncSessions(plan)?.map(({ service, volumeName }) => [service, volumeName])).toEqual([
-    ["web", fileSyncVolumeName("demo", "web", "app-mount")],
+    ["web", fileSyncVolumeName({ name: "demo" }, "web", "app-mount")],
   ]);
 });
 

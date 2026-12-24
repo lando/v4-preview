@@ -76,7 +76,12 @@ export const runAppBuildStep = Effect.fn("BuildOrchestrator.runAppBuildStep")(fu
     );
   const providerFailure = yield* input.provider
     .execStream(
-      { app: input.plan.id, service: step.service, ...(step.user === undefined ? {} : { user: step.user }) },
+      {
+        app: input.plan.id,
+        plan: input.plan,
+        service: step.service,
+        ...(step.user === undefined ? {} : { user: step.user }),
+      },
       providerCommand(command),
     )
     .pipe(

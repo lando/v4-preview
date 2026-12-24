@@ -144,6 +144,7 @@ export const teardownResolutionAt = Effect.fnUntraced(function* <E, R>(
   R | RuntimeProviderRegistry
 > {
   const registry = yield* RuntimeProviderRegistry;
+  const kind = app?.kind ?? "user";
   const evidence = yield* registry.resolveTeardownEvidence(root, app);
   switch (evidence.kind) {
     case "applied":
@@ -155,7 +156,7 @@ export const teardownResolutionAt = Effect.fnUntraced(function* <E, R>(
       };
     case "orphans":
       for (const group of evidence.groups) {
-        yield* registry.readAppliedPlanStrict({ id: group.appId, provider: group.providerId });
+        yield* registry.readAppliedPlanStrict({ id: group.appId, kind, provider: group.providerId });
       }
       return {
         kind: "orphans",
@@ -167,7 +168,7 @@ export const teardownResolutionAt = Effect.fnUntraced(function* <E, R>(
     case "owned":
       for (const hints of evidence.ownership) {
         for (const id of hints.appIds) {
-          yield* registry.readAppliedPlanStrict({ id, provider: hints.providerId });
+          yield* registry.readAppliedPlanStrict({ id, kind, provider: hints.providerId });
         }
       }
       return { kind: "owned", root, ownership: evidence.ownership, landofilePresent };

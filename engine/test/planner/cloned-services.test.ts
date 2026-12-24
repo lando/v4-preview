@@ -405,7 +405,7 @@ describe("cloned services", () => {
         plannedServiceDrafts: [parentDraft()],
         clones: [request({ name })],
         parentNetworksByName: new Map(),
-        appSlug: "clones",
+        app: { slug: "clones", kind: "user" },
       }),
     ).toThrow(expect.objectContaining({ _tag: "CloneError", reason: "invalid-name", service: name }));
   });
@@ -427,7 +427,7 @@ describe("cloned services", () => {
         plannedServiceDrafts: [parentDraft()],
         clones: [request()],
         parentNetworksByName: new Map(),
-        appSlug: "clones",
+        app: { slug: "clones", kind: "user" },
         reservedDnsNames: [
           {
             network: "default",

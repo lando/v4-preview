@@ -77,7 +77,7 @@ export const failReadiness = Effect.fn("ServiceReadiness.fail")(function* (
       : undefined;
   const contract = service?.dataVersion;
   const tail = startupFailureLogLookback(terminal === undefined ? "newest" : "incarnation");
-  const logTarget = { app: target.plan.id, service: target.service };
+  const logTarget = { app: target.plan.id, plan: target.plan, service: target.service };
   const diagnose = evidence.reason === "healthcheck-failed" || evidence.reason === "healthcheck-timeout";
   const [listener, logEvidence] = yield* Effect.all(
     [
@@ -172,7 +172,7 @@ export const inspectReadinessRuntime = Effect.fn("ServiceReadiness.inspect")(fun
   target: ReadinessTarget,
 ) {
   return yield* target.provider
-    .inspect({ app: target.plan.id, service: target.service })
+    .inspect({ app: target.plan.id, plan: target.plan, service: target.service })
     .pipe(
       Effect.catch((error) => failReadiness(target, { reason: "inspect-failed", lastStatus: error.message })),
     );
@@ -183,7 +183,7 @@ export const observeReadinessRuntime = Effect.fn("ServiceReadiness.observeEviden
   target: ReadinessTarget,
 ) {
   return yield* target.provider
-    .inspect({ app: target.plan.id, service: target.service })
+    .inspect({ app: target.plan.id, plan: target.plan, service: target.service })
     .pipe(Effect.catch(() => Effect.succeed(undefined)));
 });
 

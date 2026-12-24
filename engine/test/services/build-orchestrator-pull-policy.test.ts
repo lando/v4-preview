@@ -9,6 +9,7 @@ import {
   AppId,
   type AppPlan,
   ProviderId,
+  SCRATCH_PLAN_EXTENSION_KEY,
   type ServicePlan,
   type ServicePullPolicy,
 } from "@lando/sdk/schema";
@@ -29,7 +30,6 @@ import {
 import * as StateStoreLayer from "@lando/state-store/service";
 import { Effect, Layer } from "effect";
 
-import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
 import * as BuildOrchestratorLayer from "../../src/services/build-orchestrator.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
@@ -196,7 +196,7 @@ describe("BuildOrchestrator pull_policy acquisition", () => {
         // When
         const scratchPlan = (id: string) => ({
           ...appPlan(service, id),
-          extensions: { [SCRATCH_EXTENSION_KEY]: { id } },
+          extensions: { [SCRATCH_PLAN_EXTENSION_KEY]: { id } },
         });
         await build(scratchPlan("scratch-pull-first"), provider, false);
         await build(scratchPlan("scratch-pull-second"), provider, false);

@@ -22,6 +22,7 @@ import {
   ProviderId,
   type ResourceOwnership,
   type RoutePlan,
+  SCRATCH_PLAN_EXTENSION_KEY,
   ServiceName,
   type SnapshotInfo,
   appIdentityKey,
@@ -59,7 +60,6 @@ import {
   type ForgetEngineRecordsInput,
   type ForgottenEngineRecords,
 } from "../../src/providers/engine-records.ts";
-import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
 import { SCRATCH_DESIRED_PLAN_VERSION } from "../../src/scratch-app/plan.ts";
 import {
   SCRATCH_REGISTRY_VERSION,
@@ -364,7 +364,7 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
           ? { engineIdentity: { fingerprint: "old", endpoint: "tcp://secret@old.example:2375" } }
           : {}),
         extensions: {
-          [SCRATCH_EXTENSION_KEY]: options.cwd ? { id } : { id, projectRoot: planRoot },
+          [SCRATCH_PLAN_EXTENSION_KEY]: options.cwd ? { id } : { id, projectRoot: planRoot },
         },
       })
     : undefined;
@@ -373,7 +373,7 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
       ? []
       : [
           {
-            ...(options.offlineNewerReceipt === "app" ? { appId: plan.id } : {}),
+            ...(options.offlineNewerReceipt === "app" ? { appId: plan.id, kind: "scratch" as const } : {}),
             path: join(root, "applied.json"),
             reason: "newer-version" as const,
             storedVersion: 11,

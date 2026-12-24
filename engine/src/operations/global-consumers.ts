@@ -5,13 +5,18 @@ import {
   appliedStateVersionError,
   causeMessage,
 } from "@lando/sdk/errors";
-import { type AppPlanBase, type ProviderId, isActiveRunStatus, isIdleRunStatus } from "@lando/sdk/schema";
+import {
+  type AppPlanBase,
+  type ProviderId,
+  isActiveRunStatus,
+  isIdleRunStatus,
+  isScratchApp,
+} from "@lando/sdk/schema";
 import { RuntimeProviderRegistry, type ServiceRuntimeInfo } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 
 import { routerEnabled } from "../config/router-config.ts";
 import { observeRuntime, workloadsProvablyStopped } from "../providers/runtime-observation.ts";
-import { SCRATCH_EXTENSION_KEY } from "../scratch-app/identity.ts";
 import { CORE_VERSION } from "../version.ts";
 import { currentDataRoot } from "./data-root-scope.ts";
 
@@ -136,7 +141,7 @@ export const resolveGlobalConsumerImpact = (input: {
     consumers.push({
       id: String(plan.id),
       name: plan.name,
-      kind: Object.hasOwn(plan.extensions, SCRATCH_EXTENSION_KEY) ? "scratch" : "user",
+      kind: isScratchApp(plan) ? "scratch" : "user",
       root,
       provider: String(plan.provider),
       services: [...new Set(running.map((service) => String(service.service)))].sort(),

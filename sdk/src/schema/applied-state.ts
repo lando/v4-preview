@@ -8,6 +8,9 @@ const appliedStateLocation = {
       description: "Protected app ID; absent when an aggregate record protects every app on this provider.",
     }),
   ),
+  kind: Schema.optionalKey(Schema.Literal("scratch")).annotate({
+    description: "Present when the record belongs to the scratch app with this ID, not to a user app.",
+  }),
   path: Schema.String.annotate({ description: "Protected applied-state record path." }),
 };
 export const UnreadableAppliedState = Schema.Union([

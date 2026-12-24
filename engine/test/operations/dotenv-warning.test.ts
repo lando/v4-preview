@@ -4,13 +4,13 @@ import {
   AppId,
   type AppPlan,
   ProviderId,
+  SCRATCH_PLAN_EXTENSION_KEY,
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
 import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { selectDotenvWarnings } from "../../src/operations/dotenv-warning.ts";
 import { selectStartWarnings } from "../../src/operations/start-warnings.ts";
-import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
 
 const service = (name: string, dotenv?: ServicePlan["dotenv"]): ServicePlan =>
   makeServicePlanFixture({
@@ -32,7 +32,7 @@ const planWith = (options: { readonly kind: "user" | "scratch" | "global" }): Ap
       [ServiceName.make("worker")]: service("worker", { file: "config/app.env", values: { B: "2" } }),
       [ServiceName.make("cache")]: service("cache"),
     },
-    extensions: options.kind === "scratch" ? { [SCRATCH_EXTENSION_KEY]: {} } : {},
+    extensions: options.kind === "scratch" ? { [SCRATCH_PLAN_EXTENSION_KEY]: {} } : {},
   });
 
 test("a user app never earns a dotenv warning", () => {

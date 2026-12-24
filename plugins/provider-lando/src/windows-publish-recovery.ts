@@ -1,9 +1,15 @@
-import { APP_LABEL, SERVICE_LABEL } from "@lando/container-runtime/labels";
+import { APP_LABEL, SCRATCH_LABEL, SERVICE_LABEL } from "@lando/container-runtime/labels";
 import { physicalListenerPorts } from "@lando/container-runtime/physical-publications";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
-import type { EndpointPlan, NetworkingPlan, ServiceNetworkAttachment } from "@lando/sdk/schema";
+import {
+  AppId,
+  type EndpointPlan,
+  type NetworkingPlan,
+  type ServiceNetworkAttachment,
+  appliedPlanKey,
+} from "@lando/sdk/schema";
 import { storeErrorRemediation } from "@lando/state-store";
 import { Effect, Predicate } from "effect";
 
@@ -160,7 +166,11 @@ export const publishedFactsFromPodman = (input: {
     networkName,
     subnet,
     containerId: container.Id,
-    appId: labels[APP_LABEL],
+    // Only a receipt key and identity, so a scratch app must not share a same-id user app's.
+    appId: appliedPlanKey({
+      id: AppId.make(labels[APP_LABEL]),
+      kind: labels[SCRATCH_LABEL] === "TRUE" ? "scratch" : "user",
+    }),
     serviceId: labels[SERVICE_LABEL],
     containerAddress: attachment.IPAddress,
     publishedPorts,

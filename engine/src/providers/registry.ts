@@ -14,12 +14,14 @@ import {
 import type { LandoPluginModule } from "@lando/sdk/plugins";
 import {
   AbsolutePath,
+  type AppCoordinate,
   AppId,
   type AppPlanBase,
   type AppRef,
   type PluginManifest,
   ProviderId,
   appIdentityKey,
+  appliedPlanKey,
 } from "@lando/sdk/schema";
 import {
   AppPlanSanitizer,
@@ -45,6 +47,7 @@ import { canonicalMissingAppRoot } from "../operations/app-mutation-lock.ts";
 import { makeLandoPluginContext } from "../plugins/context.ts";
 import { PluginContributionGraph } from "../plugins/contribution-graph.ts";
 import { makePluginCapabilityIndex } from "../plugins/module-set.ts";
+import { scratchIdForInstanceRoot } from "../scratch-app/identity.ts";
 import { GlobalConfigSources } from "../services/config.ts";
 import { resolveScopedHostEnv } from "../services/host-execution-context.ts";
 import { captureHostProbeRunners } from "../subsystems/healthcheck/attempt.ts";
@@ -278,9 +281,9 @@ export const makeRuntimeProviderRegistry = (
               contribution
                 .appliedStateInventory(ctx, scope)
                 .pipe(mapFailures((error) => redactProviderError(error, errorRedactor))),
-            readAppliedPlanStrict: (ctx, appId) =>
+            readAppliedPlanStrict: (ctx, app) =>
               contribution
-                .readAppliedPlanStrict(ctx, appId)
+                .readAppliedPlanStrict(ctx, app)
                 .pipe(mapFailures((error) => redactProviderError(error, errorRedactor))),
             ...(pruneAppliedPlan === undefined
               ? {}
@@ -391,13 +394,12 @@ export const makeRuntimeProviderRegistry = (
             .appliedStateInventory(context)
             .pipe(Effect.provideService(PathsService, paths));
         }),
-        readAppliedPlanStrict: Effect.fn("RuntimeProviderRegistry.readAppliedPlanStrict")(function* ({
-          id,
-          provider,
-        }) {
-          const { contribution, context } = yield* contributionFor(provider);
+        readAppliedPlanStrict: Effect.fn("RuntimeProviderRegistry.readAppliedPlanStrict")(function* (
+          target: AppCoordinate & Pick<AppPlanBase, "provider">,
+        ) {
+          const { contribution, context } = yield* contributionFor(target.provider);
           return yield* contribution
-            .readAppliedPlanStrict(context, id)
+            .readAppliedPlanStrict(context, target)
             .pipe(Effect.provideService(PathsService, paths));
         }),
         pruneAppliedPlan: Effect.fn("RuntimeProviderRegistry.pruneAppliedPlan")(function* (
@@ -427,10 +429,14 @@ export const makeRuntimeProviderRegistry = (
         ),
         appliedPlansFor: Effect.fn("RuntimeProviderRegistry.appliedPlansFor")(function* (
           root: AbsolutePath,
-          options?: { readonly providerId?: ProviderId; readonly observe?: true; readonly appId?: AppId },
+          options?: {
+            readonly providerId?: ProviderId;
+            readonly observe?: true;
+            readonly app?: AppCoordinate;
+          },
         ) {
           const providerId = options?.providerId;
-          const scope = options?.appId === undefined ? undefined : { appId: options.appId };
+          const scope = options?.app === undefined ? undefined : { app: options.app };
           const ids = providerId === undefined ? yield* providerIds : [providerId];
           const recordedSlots = yield* Effect.cached(journalSlots(root));
           const plans = yield* Effect.forEach(
@@ -444,7 +450,7 @@ export const makeRuntimeProviderRegistry = (
                 (plan) =>
                   plan.provider === id &&
                   plan.identity?.appRoot === root &&
-                  (scope === undefined || plan.id === scope.appId),
+                  (scope === undefined || appliedPlanKey(plan) === appliedPlanKey(scope.app)),
               );
               if (options?.observe === true || inventory.unreadable.length === 0) return matching;
               const ownership = yield* contribution.resourceOwnership?.(context, root) ??
@@ -455,13 +461,20 @@ export const makeRuntimeProviderRegistry = (
                 ownership.ownerKey === appIdentityKey("owner", root)
                   ? ownership.appIds
                   : [];
+              const scratchDir = yield* canonicalMissingAppRoot(paths.scratchDir).pipe(
+                mapFailures((cause) => redactFailure(toProviderUnavailable(cause))),
+              );
+              // One root realizes apps of one kind, so it proves the kind of every id recorded for it.
+              const kind = scratchIdForInstanceRoot(scratchDir, root) === undefined ? "user" : "scratch";
               const pending = (yield* recordedSlots).filter((slot) => slot.provider === id);
               for (const appId of new Set([
                 ...owned,
                 ...matching.map((plan) => plan.id),
                 ...pending.map((slot) => slot.id),
               ])) {
-                const issue = inventory.unreadable.find((entry) => inventoryProtectsApp(entry, appId));
+                const issue = inventory.unreadable.find((entry) =>
+                  inventoryProtectsApp(entry, { id: appId, kind }),
+                );
                 if (issue !== undefined)
                   return yield* Effect.fail(
                     redactProviderError(protectedSlotError(id, issue, appId), errorRedactor),

@@ -6,7 +6,7 @@ import type {
   ProviderPurgeForgottenEngine,
   ProviderPurgeUnattributableRecord,
 } from "@lando/sdk/plugins";
-import type { AbsolutePath, AppId, AppliedStateInventory, EngineIdentity } from "@lando/sdk/schema";
+import type { AbsolutePath, AppCoordinate, AppliedStateInventory, EngineIdentity } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { makeResourceOwnershipStore } from "./resource-ownership.ts";
 import { listResourceOwnershipRecords } from "./resource-ownership-records.ts";
@@ -14,7 +14,7 @@ import { listResourceOwnershipRecords } from "./resource-ownership-records.ts";
 type UnidentifiedClaim = Omit<ProviderPurgeClaim, "id" | "engine" | "appRoots" | "kind"> & {
   readonly identity: EngineIdentity;
   readonly appRoot: AbsolutePath;
-} & ({ readonly kind: "inventory" } | { readonly kind: "applied-plan"; readonly planId: AppId });
+} & ({ readonly kind: "inventory" } | { readonly kind: "applied-plan"; readonly plan: AppCoordinate });
 
 export type RecordedClaim = UnidentifiedClaim & { readonly id: string };
 
@@ -93,7 +93,7 @@ export const readPurgeClaims = Effect.fnUntraced(function* (source: PurgeRecordS
       kind: "applied-plan",
       appRoot: plan.identity?.appRoot ?? plan.root,
       resources: Object.keys(plan.services).length + plan.stores.length,
-      planId: plan.id,
+      plan,
     });
   }
   for (const { appRoot, groups } of yield* readOwnershipInventories(source)) {
@@ -115,7 +115,7 @@ export const forgetPurgeClaims = Effect.fn("DataRootPurge.forgetEngines")(functi
   readonly providerId: string;
   readonly state: PluginStateStore;
   readonly claims: readonly RecordedClaim[];
-  readonly removeAppliedPlan: (id: AppId) => Effect.Effect<void, ProviderUnavailableError>;
+  readonly removeAppliedPlan: (app: AppCoordinate) => Effect.Effect<void, ProviderUnavailableError>;
 }) {
   const forgotten = new Map<string, ProviderPurgeForgottenEngine>();
   for (const claim of input.claims) {
@@ -129,7 +129,7 @@ export const forgetPurgeClaims = Effect.fn("DataRootPurge.forgetEngines")(functi
         ).forgetEngine(claim.appRoot);
         break;
       case "applied-plan":
-        yield* input.removeAppliedPlan(claim.planId);
+        yield* input.removeAppliedPlan(claim.plan);
         break;
       default:
         claim satisfies never;

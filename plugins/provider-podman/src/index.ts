@@ -950,7 +950,7 @@ export const plugin = definePlugin({
         resourceOwnership: (ctx, root) =>
           makeResourceOwnershipStore(PROVIDER_ID, ctx.stateStore).summary(root),
         appliedStateInventory: (ctx) => listAppliedPlans(ctx.stateStore),
-        readAppliedPlanStrict: (ctx, appId) => loadAppliedPlanStrict(ctx.stateStore, appId),
+        readAppliedPlanStrict: (ctx, app) => loadAppliedPlanStrict(ctx.stateStore, app),
         pruneAppliedPlan: (ctx, target) => pruneAppliedPlan(ctx.stateStore, target),
         make: Effect.fn("RuntimeProvider.make")(function* (ctx) {
           const { paths, platform, env, resolveContainerHelper, sanitizeAppliedPlan, eventService } =

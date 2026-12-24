@@ -1,4 +1,4 @@
-import type { AppId, RoutePlan } from "@lando/sdk/schema";
+import { type AppRouteOwner, type RoutePlan, serviceInternalAlias } from "@lando/sdk/schema";
 
 /** Shared authored provider config; Traefik omits false redirect permanence. */
 export const routeMiddlewareConfig = (filter: NonNullable<RoutePlan["filters"]>[number]) => {
@@ -24,8 +24,9 @@ export const routeMiddlewareConfig = (filter: NonNullable<RoutePlan["filters"]>[
   }
 };
 
-export const routeBackendUrl = (route: RoutePlan, app: AppId): string => {
-  const host = route.backend.host ?? `${String(route.backend.service)}.${String(app)}.internal`;
+export const routeBackendUrl = (route: RoutePlan, owner: AppRouteOwner): string => {
+  const host =
+    route.backend.host ?? serviceInternalAlias(route.backend.service, { slug: owner.id, kind: owner.kind });
   const authority = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
   return `${route.backend.protocol}://${authority}:${route.backend.port}`;
 };

@@ -25,24 +25,11 @@ export const removeOrphanedNetworks = Effect.fn("RuntimeProvider.removeOrphanedN
 ) {
   if (previous === undefined) return;
   const current = new Set(landoNetworkNames(plan));
-  // The previous per-app bridge is orphaned too when its name changed (a scratch app
-  // replanned into the `s--` namespace, or a rename): nothing else names the old
-  // bridge once the new plan is applied. Ownership labels still gate removal, so a
-  // same-named network another app owns is never touched.
-  const previousBridge = previous.networking?.perAppBridge;
-  const orphaned = [
-    ...new Map(
-      [
-        ...(previousBridge === undefined || previousBridge === null
-          ? []
-          : [{ name: previousBridge.name, external: false }]),
-        ...(previous.networking?.authoredNetworks ?? []),
-      ].map((network) => [network.name, network] as const),
-    ).values(),
-  ].filter(
+  const orphaned = (previous.networking?.authoredNetworks ?? []).filter(
     (network) =>
       !network.external &&
       !current.has(network.name) &&
+      network.name !== previous.networking?.perAppBridge?.name &&
       !isSharedNetwork(previous, network.name) &&
       !isSharedNetwork(plan, network.name),
   );

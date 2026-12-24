@@ -9,6 +9,7 @@ import {
   type WindowsSyncHelperEndpoint,
   type WindowsSyncHelperSpec,
   ensureWindowsSyncHelper,
+  windowsSyncHelperSpec,
 } from "./windows-sync-helper.ts";
 
 export interface WindowsSyncTargetOperations {
@@ -97,15 +98,7 @@ export const prepareWindowsSyncTargets = Effect.fn("ProviderLando.prepareWindows
 
   const targets = yield* Effect.forEach(prepared, ({ session, permissions }) => {
     if (permissions === undefined) return Effect.fail(invalidPlan("Missing verified sync ownership."));
-    const spec: WindowsSyncHelperSpec = {
-      appId: String(plan.id),
-      appName: plan.name,
-      service: String(session.service),
-      mountKey: session.mountKey,
-      image,
-      owner: permissions.owner,
-      group: permissions.group,
-    };
+    const spec = windowsSyncHelperSpec(plan, session, image, permissions);
     return helpers
       .ensure(spec)
       .pipe(

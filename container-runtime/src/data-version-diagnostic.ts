@@ -3,6 +3,7 @@ import {
   type ServiceDataVersionFinding,
   type ServicePlan,
   imageReferenceWithVersion,
+  isScratchApp,
   parseContainerDestination,
 } from "@lando/sdk/schema";
 import type { LogChunk } from "@lando/sdk/services";
@@ -32,7 +33,7 @@ export const startupFailureLogLines = (chunks: readonly LogChunk[], startedAt: n
     .slice(-lookback);
 
 export const startupLogsCommand = (plan: AppPlanBase, service: string): string =>
-  plan.extensions["@lando/core/scratch"] !== undefined
+  isScratchApp(plan)
     ? `lando scratch:logs ${plan.id} -s ${service}`
     : plan.id === "global"
       ? `lando global:logs -s ${service}`
@@ -40,11 +41,7 @@ export const startupLogsCommand = (plan: AppPlanBase, service: string): string =
 
 /** The command that starts the app again; a scratch app has none. */
 export const startupRetryCommand = (plan: AppPlanBase): string | undefined =>
-  plan.extensions["@lando/core/scratch"] !== undefined
-    ? undefined
-    : plan.id === "global"
-      ? "lando global:start"
-      : "lando start";
+  isScratchApp(plan) ? undefined : plan.id === "global" ? "lando global:start" : "lando start";
 
 /** A reset command needs an exact, unambiguous, whole data volume in a user app. */
 export const resettableDatabaseMount = (
@@ -52,8 +49,7 @@ export const resettableDatabaseMount = (
   service: ServicePlan,
   target: string | undefined,
 ) => {
-  if (target === undefined || plan.id === "global" || plan.extensions["@lando/core/scratch"] !== undefined)
-    return undefined;
+  if (target === undefined || plan.id === "global" || isScratchApp(plan)) return undefined;
   const parsed = parseContainerDestination(target);
   if (!parsed.ok || parsed.value !== target) return undefined;
   const [mount, ...others] = service.mounts.filter((entry) => entry.target === target);
@@ -95,7 +91,7 @@ export const dataVersionRemediation = (
       : "";
   const restore = `${versionPin}restore the previous compatible \`image:\` under \`services.${service.name}\` with an unversioned type.`;
   const extra = hint === undefined ? "" : ` ${hint}`;
-  if (plan.extensions["@lando/core/scratch"] !== undefined)
+  if (isScratchApp(plan))
     return `Use ${current} in the scratch source configuration before creating another scratch.${extra}`;
   if (plan.id === "global")
     return `To keep using this data, ${restore} Run \`lando global:start\` only with a compatible image. To move data to another version, prefer a pre-upgrade export and verify it can be imported before replacing volumes. Importing across versions is not guaranteed. \`lando global:destroy --volumes\` deletes all global service data, not just this database.${extra}`;

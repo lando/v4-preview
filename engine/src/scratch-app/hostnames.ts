@@ -1,6 +1,6 @@
 import { sha256Hex } from "@lando/sdk/digest";
 import { ScratchAppError } from "@lando/sdk/errors";
-import { type AppPlanBase, type RoutePlan, isWildcardHostname } from "@lando/sdk/schema";
+import { type AppPlanBase, type RoutePlan, isWildcardHostname, landoNativeAppSlug } from "@lando/sdk/schema";
 import type { ScratchAcquireInput } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { resolveProxyDefaultDomain } from "../config/proxy-default-domain.ts";
@@ -23,7 +23,13 @@ export const suffixScratchHostname = (
   const target = labels[targetIndex];
   if (target === undefined) return undefined;
   const suffix = `--${scratchId}`;
-  if (target === scratchId || target.endsWith(suffix)) return hostname;
+  if (target.endsWith(suffix)) return hostname;
+  // A user app named like the scratch id publishes the bare label.
+  if (target === scratchId) {
+    labels[targetIndex] = landoNativeAppSlug({ slug: scratchId, kind: "scratch" });
+    const renamed = labels.join(".");
+    return renamed.length > DNS_HOSTNAME_LIMIT ? undefined : renamed;
+  }
 
   const available =
     Math.min(DNS_LABEL_LIMIT, DNS_HOSTNAME_LIMIT - hostname.length + target.length) - suffix.length;

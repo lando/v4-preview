@@ -10,6 +10,7 @@ import {
   COMMAND_WARNING_CODES,
   PortNumber,
   ProviderId,
+  SCRATCH_PLAN_EXTENSION_KEY,
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
@@ -20,7 +21,6 @@ import {
   truncatePostgresIdentifier,
 } from "../../src/operations/rails-database-env.ts";
 import { publishStartWarnings } from "../../src/operations/start-warnings.ts";
-import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
 import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import { layer as eventServiceLayer } from "../../src/services/event-service.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
@@ -66,7 +66,7 @@ const planWith = (input: {
     provider: ProviderId.make("lando"),
     primaryService: input.primaryService,
     services: input.services,
-    extensions: kind === "scratch" ? { [SCRATCH_EXTENSION_KEY]: {} } : {},
+    extensions: kind === "scratch" ? { [SCRATCH_PLAN_EXTENSION_KEY]: {} } : {},
   });
 };
 

@@ -281,7 +281,8 @@ const retainedFixture = (input: {
       }),
     inspect: (target) =>
       Effect.sync((): ServiceRuntimeInfo => {
-        if (target.plan !== undefined) counts.inspect += 1;
+        // Data version admission inspects before apply; readiness inspects after it.
+        if (target.plan !== undefined && !actions.includes("apply")) counts.inspect += 1;
         if (containerStatus === "absent") {
           return {
             app: target.app,

@@ -62,7 +62,7 @@ for (const layout of ["per-app", "record"] as const) {
       ? makeAppliedPlanStore({ providerId: "docker", layout: "per-app" })
       : makeAppliedPlanStore({ providerId: "podman", layout: "record" });
 
-    const read = await Effect.runPromise(store.inspectAppliedPlan(state, recorded.id));
+    const read = await Effect.runPromise(store.inspectAppliedPlan(state, recorded));
 
     expect(read).toMatchObject({ status: "readable" });
     if (read.status !== "readable") throw new Error(`Historical plan is ${read.status}`);
@@ -115,7 +115,7 @@ for (const layout of ["per-app", "record"] as const) {
       ? makeAppliedPlanStore({ providerId: "docker", layout: "per-app" })
       : makeAppliedPlanStore({ providerId: "podman", layout: "record" });
 
-    const read = await Effect.runPromise(store.inspectAppliedPlan(state, recorded.id));
+    const read = await Effect.runPromise(store.inspectAppliedPlan(state, recorded));
 
     expect(read).toMatchObject({ status: "readable" });
     if (read.status !== "readable") throw new Error(`v${version} plan is ${read.status}`);

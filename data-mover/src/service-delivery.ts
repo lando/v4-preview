@@ -17,7 +17,12 @@ import { singleDelivery } from "./single-delivery.ts";
 import { type SealedStage, openSealedStage, requireSealedPath, sealStage } from "./staged-file.ts";
 import { stageVerifiedStream } from "./staged-stream.ts";
 import { failUnsupported, mapVerifiedError } from "./transfer-errors.ts";
-import { type DataMoverEvents, publishTransferred, withTransferEvents } from "./transfer-events.ts";
+import {
+  type DataMoverEvents,
+  publishTransferred,
+  serviceSelector,
+  withTransferEvents,
+} from "./transfer-events.ts";
 
 export const providerCommandSpec = (
   command: string | ReadonlyArray<string>,
@@ -68,7 +73,7 @@ export const deliverStagedToService = Effect.fnUntraced(function* (input: {
   readonly overwrite: boolean | undefined;
 }) {
   const { provider, target, staged } = input;
-  const execTarget = { app: target.app, service: target.service };
+  const execTarget = serviceSelector(target);
   switch (target._tag) {
     case "servicePath":
       yield* requireSealedPath(staged);

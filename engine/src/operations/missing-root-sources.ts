@@ -1,7 +1,7 @@
 import { type AdoptionReceipt, adoptionReceiptsFromSummary } from "@lando/container-runtime/native-ownership";
 import { isGlobalScopedVolume, volumeClassFromLabels } from "@lando/container-runtime/volume-classes";
 import { isPathWithin } from "@lando/paths";
-import { AbsolutePath, AppId, ProviderId, appIdentityKey } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, ProviderId, appIdentityKey, isScratchApp } from "@lando/sdk/schema";
 import {
   PathsService,
   type ProviderRuntimeSnapshot,
@@ -163,7 +163,7 @@ export const missingRootSources = {
             plan.identity === undefined ||
             !localAppliedRecord(plan, dataRoot) ||
             plan.id === "global" ||
-            plan.extensions["@lando/core/scratch"] !== undefined
+            isScratchApp(plan)
           )
             continue;
           const group = groupFor(plan.identity.appRoot, plan.id, snapshot.providerId, isObserved(snapshot));

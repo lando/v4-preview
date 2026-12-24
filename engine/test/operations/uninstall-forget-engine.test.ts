@@ -200,7 +200,9 @@ test("a waiver reaches the provider sweep for a recorded global app and an app i
   );
   expect(result.failed).toBe(false);
   expect(result.forgottenEngines?.map((entry) => entry.engine)).toEqual([engine.fingerprint]);
-  expect(await Effect.runPromise(plans.loadAppliedPlanStrict(state, AppId.make("global")))).toBeUndefined();
+  expect(
+    await Effect.runPromise(plans.loadAppliedPlanStrict(state, { id: AppId.make("global"), kind: "user" })),
+  ).toBeUndefined();
 });
 
 /**
@@ -577,7 +579,9 @@ test("a reset engine's plan and inventory are one claim that a waiver forgets to
   );
   expect(result.failed).toBe(false);
   expect(result.forgottenEngines?.map((entry) => entry.engine)).toEqual([before.fingerprint]);
-  expect(await Effect.runPromise(plans.loadAppliedPlanStrict(state, AppId.make("app")))).toBeUndefined();
+  expect(
+    await Effect.runPromise(plans.loadAppliedPlanStrict(state, { id: AppId.make("app"), kind: "user" })),
+  ).toBeUndefined();
   expect(await Effect.runPromise(makeResourceOwnershipStore("podman", state).load(appRoot))).toBeUndefined();
 });
 
@@ -643,7 +647,9 @@ test("an identity-less applied plan blocks a purge of an unreachable engine", as
     `\`lando destroy --root ${appRoot} --provider=podman --keep-data --yes\``,
   );
   // Nothing was deleted, and the record is still there to be destroyed.
-  expect(await Effect.runPromise(plans.loadAppliedPlanStrict(state, AppId.make("app")))).toBeDefined();
+  expect(
+    await Effect.runPromise(plans.loadAppliedPlanStrict(state, { id: AppId.make("app"), kind: "user" })),
+  ).toBeDefined();
 });
 
 /**
@@ -727,8 +733,12 @@ test("a waiver cannot drop a record that names no engine", async () => {
     `\`lando destroy --root ${orphanRoot} --provider=podman --keep-data --yes\``,
   );
   // Nothing was removed: both records are still there to be destroyed.
-  expect(await Effect.runPromise(plans.loadAppliedPlanStrict(state, AppId.make("claimed")))).toBeDefined();
-  expect(await Effect.runPromise(plans.loadAppliedPlanStrict(state, AppId.make("orphan")))).toBeDefined();
+  expect(
+    await Effect.runPromise(plans.loadAppliedPlanStrict(state, { id: AppId.make("claimed"), kind: "user" })),
+  ).toBeDefined();
+  expect(
+    await Effect.runPromise(plans.loadAppliedPlanStrict(state, { id: AppId.make("orphan"), kind: "user" })),
+  ).toBeDefined();
 });
 
 /**
@@ -809,7 +819,9 @@ test("a skipped listing cannot verify a claim by the identity that answers an in
   const failure = Exit.isFailure(exit) ? Cause.findErrorOption(exit.cause) : undefined;
   const error = failure !== undefined && failure._tag === "Some" ? failure.value : undefined;
   expect(error).toMatchObject({ _tag: "UninstallUnverifiedEnginesError" });
-  expect(await Effect.runPromise(plans.loadAppliedPlanStrict(state, AppId.make("app")))).toBeDefined();
+  expect(
+    await Effect.runPromise(plans.loadAppliedPlanStrict(state, { id: AppId.make("app"), kind: "user" })),
+  ).toBeDefined();
 
   // The waiver decides only the records: they are forgotten, and nothing is claimed removed.
   const waived = await Effect.runPromise(
@@ -827,7 +839,9 @@ test("a skipped listing cannot verify a claim by the identity that answers an in
       result: { action: "swept", removed: [], retained: [], failed: [] },
     },
   ]);
-  expect(await Effect.runPromise(plans.loadAppliedPlanStrict(state, AppId.make("app")))).toBeUndefined();
+  expect(
+    await Effect.runPromise(plans.loadAppliedPlanStrict(state, { id: AppId.make("app"), kind: "user" })),
+  ).toBeUndefined();
 });
 
 /**
@@ -925,10 +939,14 @@ test("a waiver must cover every unverifiable engine before any provider sweeps",
   expect((partial as { readonly remediation: string }).remediation).toContain(`--forget-engine ${ids[1]}`);
   expect(sweeps).toEqual([]);
   expect(
-    await Effect.runPromise(docker.plans.loadAppliedPlanStrict(docker.state, AppId.make("docker-app"))),
+    await Effect.runPromise(
+      docker.plans.loadAppliedPlanStrict(docker.state, { id: AppId.make("docker-app"), kind: "user" }),
+    ),
   ).toBeDefined();
   expect(
-    await Effect.runPromise(podman.plans.loadAppliedPlanStrict(podman.state, AppId.make("podman-app"))),
+    await Effect.runPromise(
+      podman.plans.loadAppliedPlanStrict(podman.state, { id: AppId.make("podman-app"), kind: "user" }),
+    ),
   ).toBeDefined();
 
   // Both waived: the purge completes, forgetting both engines' records and removing nothing there.
@@ -939,9 +957,13 @@ test("a waiver must cover every unverifiable engine before any provider sweeps",
   );
   expect(sweeps.sort()).toEqual(["docker", "podman"]);
   expect(
-    await Effect.runPromise(docker.plans.loadAppliedPlanStrict(docker.state, AppId.make("docker-app"))),
+    await Effect.runPromise(
+      docker.plans.loadAppliedPlanStrict(docker.state, { id: AppId.make("docker-app"), kind: "user" }),
+    ),
   ).toBeUndefined();
   expect(
-    await Effect.runPromise(podman.plans.loadAppliedPlanStrict(podman.state, AppId.make("podman-app"))),
+    await Effect.runPromise(
+      podman.plans.loadAppliedPlanStrict(podman.state, { id: AppId.make("podman-app"), kind: "user" }),
+    ),
   ).toBeUndefined();
 });

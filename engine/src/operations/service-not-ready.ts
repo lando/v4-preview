@@ -14,6 +14,7 @@ import {
   type ListenerObservation,
   type ServiceDataVersionFinding,
   ServiceName,
+  isScratchApp,
 } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
@@ -72,8 +73,7 @@ const notReadyMessage = (
       ? `Service ${service} is still running, but Lando expected its command to finish.`
       : `Service ${service} is not running (container state: ${state}).`;
   }
-  const retained =
-    plan.extensions["@lando/core/scratch"] === undefined ? " The applied app has been retained." : "";
+  const retained = !isScratchApp(plan) ? " The applied app has been retained." : "";
   return `Service ${service} is not ready (${reason})${finding === undefined ? "" : `: ${finding}`}.${retained}`;
 };
 

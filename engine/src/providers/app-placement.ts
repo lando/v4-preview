@@ -11,7 +11,6 @@ import {
 import { RuntimeProviderRegistry, type RuntimeProviderShape } from "@lando/sdk/services";
 import { Context, Effect } from "effect";
 import { canonicalMissingAppRoot } from "../operations/app-mutation-lock.ts";
-import { SCRATCH_EXTENSION_KEY } from "../scratch-app/identity.ts";
 import { matchesAppPlanIdentity } from "./app-plan-identity.ts";
 
 export const TeardownProvider = Context.Reference<ProviderId | undefined>("@lando/engine/TeardownProvider", {
@@ -39,7 +38,7 @@ export const resolveAppPlacement = Effect.fn("AppPlacement.resolve")(function* (
   const discovered = yield* registry.appliedPlansFor(root, {
     ...(providerId === undefined ? {} : { providerId }),
     ...(observe ? { observe: true } : {}),
-    ...(app.kind === "global" ? { appId: AppId.make(app.id) } : {}),
+    ...(app.kind === "global" ? { app: { id: AppId.make(app.id), kind: app.kind } } : {}),
   });
   const plans = discovered.filter(
     (plan) =>
@@ -66,7 +65,11 @@ export const ensureAppPlacementState = Effect.fn("AppPlacement.ensureState")(fun
 ) {
   const registry = yield* RuntimeProviderRegistry;
   if (app.kind !== "global")
-    yield* registry.readAppliedPlanStrict({ id: AppId.make(app.id), provider: desired });
+    yield* registry.readAppliedPlanStrict({
+      id: AppId.make(app.id),
+      kind: app.kind,
+      provider: desired,
+    });
   const placement = yield* resolveAppPlacement(app, desired);
   const realized = placement.realized;
   if (realized !== undefined && realized !== desired)
@@ -115,10 +118,6 @@ export const admitRecordedApp = (
   records: readonly (Pick<AppliedAppPlan, "id" | "provider" | "root" | "engineIdentity"> | undefined)[],
 ): Effect.Effect<RuntimeProviderShape, AppPlacementError> =>
   requireOwningEngine(provider, kind, records).pipe(Effect.as(provider));
-
-/** The app kind a plan realizes, for wording a refusal's retirement command. */
-export const planAppKind = (plan: Pick<AppPlanBase, "extensions">): "scratch" | "user" =>
-  Object.hasOwn(plan.extensions, SCRATCH_EXTENSION_KEY) ? "scratch" : "user";
 
 export const observedAppPlan = Effect.fn("AppPlacement.observedPlan")(function* (
   plan: AppPlanBase,

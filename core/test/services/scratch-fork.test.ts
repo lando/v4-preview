@@ -1021,7 +1021,11 @@ describe("ScratchAppServiceLayer.layer fork acquire", () => {
         const [appliedPlan] = appliedPlans;
         if (appliedPlan === undefined) throw new Error("scratch plan missing");
         expect(routes.applied).toEqual([
-          { id: AppId.make(handleId), ownerKey: planAppIdentity(appliedPlan).ownerKey },
+          {
+            id: AppId.make(handleId),
+            kind: "scratch" as const,
+            ownerKey: planAppIdentity(appliedPlan).ownerKey,
+          },
         ]);
         expect(routes.removed).toEqual(routes.applied);
         expect(String(appliedPlan.root)).not.toBe(dir);

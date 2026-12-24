@@ -24,7 +24,9 @@ export const unrecordedScratchApp = Effect.fn("Scratch.unrecordedApp")(function*
         { id, root, provider: providerId, identity: { dataRoot }, services: {} },
         provider,
       );
-      return leftovers.length === 0 ? undefined : ({ id, provider, leftovers } satisfies UnrecordedApp);
+      return leftovers.length === 0
+        ? undefined
+        : ({ id, kind: "scratch", provider, leftovers } satisfies UnrecordedApp);
     }).pipe(Effect.catchTag("ProviderUnavailableError", () => Effect.succeed(undefined)));
     if (found !== undefined) return found;
   }

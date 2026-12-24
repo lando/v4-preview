@@ -8,9 +8,12 @@ import {
 } from "@lando/sdk/errors";
 import {
   type AppPlanBase,
+  type LandoAppKind,
   RESERVED_LOG_SOURCE_ID,
   type ServiceName,
   type ServicePlan,
+  isScratchApp,
+  planAppKind,
 } from "@lando/sdk/schema";
 import {
   type AppPlanner,
@@ -26,7 +29,6 @@ import {
 import { Clock, DateTime, Effect, Option, Schema, Stream } from "effect";
 import { type ResolvedAppTarget, planExistingApp } from "../landofile/app-resolution.ts";
 import { observedAppPlan, requireOwningEngine } from "../providers/app-placement.ts";
-import { SCRATCH_EXTENSION_KEY } from "../scratch-app/identity.ts";
 import { resolveAppliedLogsTarget } from "./applied-state-target.ts";
 import { selectReadableLogs } from "./log-source-availability.ts";
 import { type OwnedContainer, listLeftovers } from "./owned-containers.ts";
@@ -74,11 +76,7 @@ type LogsAppServices = AppPlanner | LandofileService | RuntimeProviderRegistry;
 
 /** The command that creates a service's container, or none for a scratch app, which starts once. */
 const startCommandFor = (plan: AppPlanBase): string | undefined =>
-  Object.hasOwn(plan.extensions, SCRATCH_EXTENSION_KEY)
-    ? undefined
-    : plan.id === "global"
-      ? "lando global:start"
-      : "lando start";
+  isScratchApp(plan) ? undefined : plan.id === "global" ? "lando global:start" : "lando start";
 
 export const unreadableServiceError = (
   requested: string,
@@ -173,6 +171,7 @@ export const validateSince = Effect.fnUntraced(function* (
 
 interface LogsSubject {
   readonly id: AppPlanBase["id"];
+  readonly kind: LandoAppKind;
   readonly name: string;
   readonly provider: RuntimeProviderShape;
   /** Absent for a scratch app whose only start failed. */
@@ -189,13 +188,13 @@ interface OpenedLogs {
 
 /** One reader for every leftover: only its console is known, and only its container addresses it. */
 const readLeftovers =
-  ({ id, provider }: LogsSubject, leftovers: LogsSubject["leftovers"]): LogReader =>
+  ({ id, kind, provider }: LogsSubject, leftovers: LogsSubject["leftovers"]): LogReader =>
   (logOptions) =>
     Stream.unwrap(
       Effect.map(leftovers, (rows) =>
         Stream.mergeAll(
           rows.map(({ service, containerId }) =>
-            provider.logs({ app: id, service, containerId }, { ...logOptions, sources: [] }),
+            provider.logs({ app: id, kind, service, containerId }, { ...logOptions, sources: [] }),
           ),
           { concurrency: logOptions.follow ? "unbounded" : 1 },
         ),
@@ -287,18 +286,12 @@ const openPlanLogs = Effect.fnUntraced(function* (
 ): Effect.fn.Return<OpenedLogs, SdkLogsAppError, RuntimeProviderRegistry> {
   const registry = yield* RuntimeProviderRegistry;
   const provider = yield* registry.select(plan);
-  yield* requireOwningEngine(
-    provider,
-    Object.hasOwn(plan.extensions, SCRATCH_EXTENSION_KEY)
-      ? "scratch"
-      : plan.id === "global"
-        ? "global"
-        : "user",
-    [plan],
-  );
+  const kind = planAppKind(plan);
+  yield* requireOwningEngine(provider, kind, [plan]);
   return yield* openLogs(
     {
       id: plan.id,
+      kind,
       name: plan.name,
       provider,
       plan,
@@ -426,12 +419,13 @@ export const followLogsForPlan = Effect.fn("AppOperation.followLogsForPlan")(fun
 /** An app with containers but no applied plan, as a scratch app's failed first start leaves it. */
 export interface UnrecordedApp {
   readonly id: AppPlanBase["id"];
+  readonly kind: LandoAppKind;
   readonly provider: RuntimeProviderShape;
   readonly leftovers: ReadonlyArray<OwnedContainer>;
 }
 
-const openUnrecordedLogs = ({ id, provider, leftovers }: UnrecordedApp, options: LogsAppOptions) =>
-  openLogs({ id, name: id, provider, leftovers: Effect.succeed(leftovers) }, options);
+const openUnrecordedLogs = ({ id, kind, provider, leftovers }: UnrecordedApp, options: LogsAppOptions) =>
+  openLogs({ id, kind, name: id, provider, leftovers: Effect.succeed(leftovers) }, options);
 
 export const logsForUnrecorded = Effect.fn("AppOperation.logsForUnrecorded")(function* (
   app: UnrecordedApp,

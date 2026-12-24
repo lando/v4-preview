@@ -6,6 +6,7 @@ import {
   type LandoCommandWarning,
   type ServicePlan,
   clonedServiceParent,
+  isScratchApp,
 } from "@lando/sdk/schema";
 import { quoteYamlScalar, yamlMappingKeyText } from "@lando/sdk/yaml";
 import { Effect, Option, Schema } from "effect";
@@ -13,7 +14,6 @@ import type { EngineHttpRequest, EngineHttpResponse } from "./engine-api.ts";
 import { PROVIDER_LABEL, VOLUME_INSTANCE_LABEL } from "./labels.ts";
 import { NativeVolumeSchema } from "./native-volume-identity.ts";
 
-const SCRATCH_PLAN_EXTENSION_KEY = "@lando/core/scratch";
 const ENGINE_GENERATED_VOLUME_NAME = /^[0-9a-f]{64}$/u;
 
 /** Canonical container path, or undefined for one no `storage:` entry could name. */
@@ -34,9 +34,7 @@ export const imageVolumePaths = (volumes: unknown): ReadonlyArray<string> =>
 
 /** Whether the Landofile author can choose storage for this service. */
 export const authorChoosesStorage = (plan: AppPlanBase, service: ServicePlan): boolean =>
-  plan.id !== "global" &&
-  plan.extensions[SCRATCH_PLAN_EXTENSION_KEY] === undefined &&
-  clonedServiceParent(service) === undefined;
+  plan.id !== "global" && !isScratchApp(plan) && clonedServiceParent(service) === undefined;
 
 export type VolumeWarning = Extract<LandoCommandWarning, { readonly code: "LANDO_IMAGE_VOLUME_UNMAPPED" }>;
 

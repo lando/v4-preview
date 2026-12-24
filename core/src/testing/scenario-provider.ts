@@ -1,5 +1,5 @@
 import { realpath } from "node:fs/promises";
-import { makeAppliedPlanCache } from "@lando/container-runtime/applied-plan-cache";
+import { makeAppliedPlanCache, selectedApp } from "@lando/container-runtime/applied-plan-cache";
 import { makeAppliedPlanStore } from "@lando/container-runtime/applied-state";
 import { volumeCreationLabels } from "@lando/container-runtime/data-plane";
 import { libpodLifecycleDialect } from "@lando/container-runtime/dialect";
@@ -93,9 +93,9 @@ export const makeScenarioProvider = (
     providerId: ProviderId.make(testProvider.id),
     providerName: "scenario",
     appliedPlanState: appliedState,
-    load: (state, appId) => store.loadAppliedPlanStrict(state, appId),
+    load: (state, app) => store.loadAppliedPlanStrict(state, app),
     persist: (state, plan) => store.persistAppliedPlan(state, plan),
-    remove: (state, appId) => store.removeAppliedPlan(state, appId),
+    remove: (state, app) => store.removeAppliedPlan(state, app),
   });
   const appliedPlans = store.listAppliedPlans(appliedState).pipe(
     Effect.map((inventory) => inventory.plans),
@@ -148,7 +148,7 @@ export const makeScenarioProvider = (
     bringDown: (target, options) => {
       const effect = testProvider
         .bringDown(target, options)
-        .pipe(Effect.tap(() => forgetAppliedPlanUnlessKept(appliedPlanCache, target.app, options)));
+        .pipe(Effect.tap(() => forgetAppliedPlanUnlessKept(appliedPlanCache, selectedApp(target), options)));
       return idleFault ? effect.pipe(Effect.tap(() => settleIdle(target.app))) : effect;
     },
     ...(idleFault
@@ -205,7 +205,7 @@ export const makeScenarioProvider = (
     },
   ];
   const registry = makeTestRuntimeProviderRegistry({
-    readAppliedPlanStrict: ({ id }) => store.loadAppliedPlanStrict(appliedState, id),
+    readAppliedPlanStrict: (target) => store.loadAppliedPlanStrict(appliedState, target),
     appliedStateInventory: () => store.listAppliedPlans(appliedState),
     observeRuntime: idleFault
       ? Effect.gen(function* () {

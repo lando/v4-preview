@@ -7,6 +7,7 @@ import {
   PortablePath,
   ServiceName,
   type ServiceRunObservation,
+  isScratchApp,
   mountTargetCovers,
 } from "@lando/sdk/schema";
 import { type ExecTarget, RuntimeProviderRegistry, type RuntimeProviderShape } from "@lando/sdk/services";
@@ -30,7 +31,6 @@ const HISTORY_BUDGET = "10 seconds";
 const SIDECAR_OBSERVATION_CONCURRENCY = 4;
 const START_REMEDIATION = "Run `lando start` to start the scheduler again.";
 // Engine-owned extension key that marks a scratch app's plan, which shares a root with the user app.
-const SCRATCH_EXTENSION_KEY = "@lando/core/scratch";
 
 export interface SidecarObservation {
   readonly scheduler: ScheduleSchedulerView;
@@ -219,7 +219,7 @@ export const observeSchedules = Effect.fn("Schedule.observe")(function* (input: 
       kind: "unavailable",
       scheduler: unavailable(plans.failure.message, plans.failure.remediation),
     } satisfies ScheduleObservation;
-  const userPlans = plans.success.filter((plan) => !Object.hasOwn(plan.extensions, SCRATCH_EXTENSION_KEY));
+  const userPlans = plans.success.filter((plan) => !isScratchApp(plan));
   const candidates =
     userPlans.length > 1 && input.appName !== undefined
       ? userPlans.filter((plan) => plan.name === input.appName)

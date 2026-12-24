@@ -1,5 +1,4 @@
-import { type AppPlanBase, planAppIdentity } from "@lando/sdk/schema";
-import { isScratchPlan } from "./build-app-kind.ts";
+import { type AppPlanBase, isScratchApp, planAppIdentity } from "@lando/sdk/schema";
 
 /** Construction requires a plan or canonical teardown root, never a display name. */
 export class BuildOwner {
@@ -13,7 +12,7 @@ export class BuildOwner {
   }
 
   static fromPlan(plan: AppPlanBase): BuildOwner {
-    return isScratchPlan(plan)
+    return isScratchApp(plan)
       ? BuildOwner.scratch(plan.id)
       : new BuildOwner("root", planAppIdentity(plan).ownerKey);
   }

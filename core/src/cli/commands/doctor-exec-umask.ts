@@ -1,3 +1,4 @@
+import { isScratchResource } from "@lando/container-runtime/labels";
 import {
   EXEC_UMASK_COMPENSATION,
   EXEC_UMASK_PROBE_COMMAND,
@@ -97,26 +98,27 @@ export const collectExecUmaskDoctorCheck = Effect.fnUntraced(function* (input: {
     ? yield* input.provider.list({}).pipe(Effect.catch(() => Effect.succeed([])))
     : [];
   const service = runningService(listed);
-  const probed =
-    service === undefined || service.containerId === undefined
+  const target =
+    service === undefined
       ? undefined
-      : yield* input.provider
-          .exec(
-            { app: service.app, service: service.service },
-            { command: [...EXEC_UMASK_PROBE_COMMAND], raw: true },
-          )
-          .pipe(
-            Effect.map((result) => (result.exitCode === 0 ? result.stdout : undefined)),
-            Effect.catch(() => Effect.succeed(undefined)),
-          );
+      : {
+          app: service.app,
+          service: service.service,
+          ...(isScratchResource(service) ? { kind: "scratch" as const } : {}),
+        };
+  const probed =
+    target === undefined || service?.containerId === undefined
+      ? undefined
+      : yield* input.provider.exec(target, { command: [...EXEC_UMASK_PROBE_COMMAND], raw: true }).pipe(
+          Effect.map((result) => (result.exitCode === 0 ? result.stdout : undefined)),
+          Effect.catch(() => Effect.succeed(undefined)),
+        );
   const effectiveStdout =
-    service !== undefined && isWorldWritableUmask(parseProcSelfStatusUmask(probed ?? "") ?? "")
-      ? yield* input.provider
-          .exec({ app: service.app, service: service.service }, { command: [...EXEC_UMASK_PROBE_COMMAND] })
-          .pipe(
-            Effect.map((result) => (result.exitCode === 0 ? result.stdout : undefined)),
-            Effect.catch(() => Effect.succeed(undefined)),
-          )
+    target !== undefined && isWorldWritableUmask(parseProcSelfStatusUmask(probed ?? "") ?? "")
+      ? yield* input.provider.exec(target, { command: [...EXEC_UMASK_PROBE_COMMAND] }).pipe(
+          Effect.map((result) => (result.exitCode === 0 ? result.stdout : undefined)),
+          Effect.catch(() => Effect.succeed(undefined)),
+        )
       : undefined;
   return buildExecUmaskDoctorCheck(
     diagnoseExecUmask({

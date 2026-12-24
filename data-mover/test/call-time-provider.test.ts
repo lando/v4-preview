@@ -85,7 +85,7 @@ describe("BunDataMover.layer call-time provider", () => {
       provider: ProviderId.make("docker"),
       services: {},
     });
-    const receipt = appliedPlanPath(dir, plan.id);
+    const receipt = appliedPlanPath(dir, plan);
     const provider = RuntimeProvider.of({
       ...TestRuntimeProvider,
       id: plan.provider,
@@ -108,7 +108,8 @@ describe("BunDataMover.layer call-time provider", () => {
             list: Effect.succeed([plan.provider]),
             select: () => Effect.succeed(provider),
             appliedStateInventory: () => store.listAppliedPlans(scopedState, dir),
-            readAppliedPlanStrict: ({ id }) => store.loadAppliedPlanStrict(scopedState, id),
+            readAppliedPlanStrict: ({ id }) =>
+              store.loadAppliedPlanStrict(scopedState, { id: id, kind: "user" }),
           });
           return yield* Effect.flatMap(DataMover, (mover) =>
             mover.transfer({
@@ -194,7 +195,8 @@ describe("BunDataMover.layer call-time provider", () => {
             list: Effect.succeed([plan.provider]),
             select: () => Effect.succeed(provider),
             appliedStateInventory: () => store.listAppliedPlans(scopedState, dir),
-            readAppliedPlanStrict: ({ id }) => store.loadAppliedPlanStrict(scopedState, id),
+            readAppliedPlanStrict: ({ id }) =>
+              store.loadAppliedPlanStrict(scopedState, { id: id, kind: "user" }),
           });
           return yield* Effect.flatMap(DataMover, (mover) =>
             mover.snapshot({ app: AppId.make("foreign"), store: "data" }),

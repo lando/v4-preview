@@ -12,11 +12,11 @@ import {
   ProviderInternalError,
   StateStoreError,
 } from "@lando/sdk/errors";
+import { isScratchApp } from "@lando/sdk/schema";
 import type { BuildAppError } from "@lando/sdk/services";
 import { storeErrorRemediation } from "@lando/state-store";
 import { Cause, Effect } from "effect";
 import { type AppBuildAttempt, appBuildResultWarning } from "./build-app-disposition.ts";
-import { isScratchPlan } from "./build-app-kind.ts";
 import type { AppStep } from "./build-app-plan.ts";
 import type { AppBuildInput } from "./build-app-step-runner.ts";
 import { BuildOwner } from "./build-owner.ts";
@@ -113,7 +113,7 @@ export const makeAppBuildReceipts = (input: AppBuildInput) => {
             if (receipt.failure === undefined) return Effect.failCause(annotateFailureRole(cause, "cleanup"));
             const primary = new BuildPhaseFailedError({
               app: {
-                kind: isScratchPlan(input.plan) ? "scratch" : "user",
+                kind: isScratchApp(input.plan) ? "scratch" : "user",
                 id: input.plan.id,
                 root: input.plan.root,
               },

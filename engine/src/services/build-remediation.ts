@@ -1,4 +1,4 @@
-import type { BuildAppKind } from "./build-app-kind.ts";
+import type { LandoAppKind } from "@lando/sdk/schema";
 
 /** Join remediation sentences without a trailing or doubled space. */
 export const buildFailureRemediation = (base: string, suffix: string): string =>
@@ -11,7 +11,7 @@ const assertNever = (value: never): never => value;
  * the app after a failed start, so naming its path would point at a file the cleanup deletes.
  */
 export const buildRemediationSuffix = (
-  kind: BuildAppKind,
+  kind: LandoAppKind,
   serviceName: string,
   transcriptPath: string | undefined,
 ): string => {

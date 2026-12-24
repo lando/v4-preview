@@ -273,7 +273,7 @@ describe("provider-docker cross-process state", () => {
       expect(blocked.retained.join(" ")).toContain("unix:///var/run/docker.sock");
       expect(blocked.retained.join(" ")).toContain("--forget-engine");
       await Effect.runPromise(provider.bringDown({ app: plan.id }, { containers: "remove", volumes: false }));
-      expect(await fileExists(appliedPlanPath(stateDir, plan.id))).toBe(false);
+      expect(await fileExists(appliedPlanPath(stateDir, plan))).toBe(false);
       // Forgetting the engine's records completes the same purge without contacting it.
       const waiver = await Effect.runPromise(
         purge({
@@ -300,7 +300,7 @@ describe("provider-docker cross-process state", () => {
       const fake = makeFakeApi();
       await applyPlan(stateDir, fake.api);
 
-      const path = appliedPlanPath(stateDir, plan.id);
+      const path = appliedPlanPath(stateDir, plan);
       expect(await fileExists(path)).toBe(true);
       const raw = JSON.parse(await readFile(path, "utf8"));
       expect(raw.version).toBe(APPLIED_STATE_VERSION);
@@ -358,7 +358,7 @@ describe("provider-docker cross-process state", () => {
     await withStateDir(async (stateDir) => {
       const fake = makeFakeApi();
       await applyPlan(stateDir, fake.api);
-      const path = appliedPlanPath(stateDir, plan.id);
+      const path = appliedPlanPath(stateDir, plan);
       expect(await fileExists(path)).toBe(true);
 
       const providerB = await makeProvider(stateDir, fake.api);
@@ -374,7 +374,7 @@ describe("provider-docker cross-process state", () => {
     await withStateDir(async (stateDir) => {
       const fake = makeFakeApi();
       await applyPlan(stateDir, fake.api);
-      const path = appliedPlanPath(stateDir, plan.id);
+      const path = appliedPlanPath(stateDir, plan);
       expect(await fileExists(path)).toBe(true);
 
       const providerB = await makeProvider(stateDir, fake.api);

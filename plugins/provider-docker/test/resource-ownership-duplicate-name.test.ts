@@ -67,9 +67,9 @@ test("a stopped app with no live resources still reserves its name without autho
     expect(result.failure.remediation).toMatch(/Change.*name:.*\.lando\.yml.*destroy.*other/iu);
     expect(mutations).toEqual([]);
     expect(await Effect.runPromise(store.summary(rootB))).toBeUndefined();
-    expect<AppliedAppPlan | undefined>(
-      await Effect.runPromise(loadAppliedPlanStrict(state, appA.id)),
-    ).toEqual(appliedPlanRecord(appA));
+    expect<AppliedAppPlan | undefined>(await Effect.runPromise(loadAppliedPlanStrict(state, appA))).toEqual(
+      appliedPlanRecord(appA),
+    );
   });
 });
 

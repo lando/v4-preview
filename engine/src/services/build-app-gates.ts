@@ -49,7 +49,7 @@ export const runAppBuildGate = (
     case "service_completed_successfully":
       return Effect.scoped(
         input.provider.waitForExit(
-          { app: input.plan.id, service },
+          { app: input.plan.id, plan: input.plan, service },
           signal === undefined ? undefined : { signal },
         ),
       ).pipe(

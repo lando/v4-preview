@@ -28,7 +28,7 @@ export const observeInfoAppliedState = Effect.fnUntraced(function* (
   const registry = yield* RuntimeProviderRegistry;
   const root = plan.identity?.appRoot ?? plan.root;
   const strict = yield* Effect.result(
-    registry.readAppliedPlanStrict({ id: plan.id, provider: plan.provider }),
+    registry.readAppliedPlanStrict({ id: plan.id, kind, provider: plan.provider }),
   );
   if (Result.isSuccess(strict)) {
     const observed =

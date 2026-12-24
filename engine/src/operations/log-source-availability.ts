@@ -1,8 +1,13 @@
 import { CapabilityError, ToolingExecError } from "@lando/sdk/errors";
-import { type AppPlanBase, LogSourceId, RESERVED_LOG_SOURCE_ID, type ServicePlan } from "@lando/sdk/schema";
+import {
+  type AppPlanBase,
+  LogSourceId,
+  RESERVED_LOG_SOURCE_ID,
+  type ServicePlan,
+  planAppKind,
+} from "@lando/sdk/schema";
 import type { LogOptions, RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect } from "effect";
-import { buildAppKind } from "../services/build-app-kind.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { runtimeFollowLogSources } from "../services/redirect-log-sources.ts";
 
@@ -48,7 +53,7 @@ const unavailableSourceError = (
     providerId: provider.id,
     // Only `lando logs` has a --source flag.
     remediation:
-      buildAppKind(plan) === "user"
+      planAppKind(plan) === "user"
         ? `Run \`lando logs -s ${service.name} --source console\` to read the service's console output. To read ${source.id}, ${fix}`
         : `To read ${source.id}, ${fix}`,
   });
@@ -66,7 +71,7 @@ const warnSkippedSources = (
         .map(({ service, source }) => `${service.name} ${source.id} (${source.path})`)
         .join(", ")}.`,
       remediation: `To read them, make each service write these logs to stdout or stderr, or run the app on a provider that can read log files inside containers.${
-        buildAppKind(plan) === "user"
+        planAppKind(plan) === "user"
           ? " To read console output without this warning, add `--source console`."
           : ""
       }`,

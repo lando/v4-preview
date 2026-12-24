@@ -64,7 +64,7 @@ describe("applied plan cache", () => {
           }),
         remove: () => Effect.void,
       });
-      await Effect.runPromise(cache.resolvePlan(appId));
+      await Effect.runPromise(cache.resolvePlan({ id: appId, kind: "user" }));
       readable = false;
       expect(
         await Effect.runPromise(
@@ -72,7 +72,9 @@ describe("applied plan cache", () => {
         ),
       ).toBe(error);
       expect(writes).toBe(0);
-      expect(await Effect.runPromise(cache.resolvePlan(appId).pipe(Effect.flip))).toBe(error);
+      expect(await Effect.runPromise(cache.resolvePlan({ id: appId, kind: "user" }).pipe(Effect.flip))).toBe(
+        error,
+      );
     },
   );
   test.each([false, true])(
@@ -103,7 +105,7 @@ describe("applied plan cache", () => {
         remove: () => Effect.void,
       });
       await Effect.runPromise(cache.rememberPlan(desired, { complete: true }));
-      const observed = await Effect.runPromise(cache.resolvePlan(desired.id));
+      const observed = await Effect.runPromise(cache.resolvePlan(desired));
       const record = appliedPlanRecord(desired);
       const expected = { ...record, extensions: { retainedTooling: { task: "cleanup" } } };
       expect(observed).toEqual(expected);
@@ -132,9 +134,11 @@ describe("applied plan cache", () => {
       remove: () => Effect.void,
     });
 
-    expect(await Effect.runPromise(cache.resolvePlan(appId))).toBe(firstPlan);
+    expect(await Effect.runPromise(cache.resolvePlan({ id: appId, kind: "user" }))).toBe(firstPlan);
     newer = true;
-    expect(await Effect.runPromise(cache.resolvePlan(appId).pipe(Effect.flip))).toBe(protection);
+    expect(await Effect.runPromise(cache.resolvePlan({ id: appId, kind: "user" }).pipe(Effect.flip))).toBe(
+      protection,
+    );
   });
 
   test("merges and persists the sanitized plan when it does not name every service", async () => {
@@ -146,7 +150,7 @@ describe("applied plan cache", () => {
       providerName: "Docker",
       appliedPlanState: stateStore(false),
       sanitizeAppliedPlan: (plan) => ({ ...plan, name: `sanitized:${plan.name}` }),
-      load: (_state, id) =>
+      load: (_state, { id }) =>
         Effect.sync(() => {
           loads += 1;
           return stored.get(id);
@@ -203,22 +207,22 @@ describe("applied plan cache", () => {
       providerId: ProviderId.make("docker"),
       providerName: "Docker",
       appliedPlanState: stateStore(false),
-      load: (_state, id) =>
+      load: (_state, { id }) =>
         Effect.sync(() => {
           loads += 1;
           return stored.get(id);
         }),
       persist: () => Effect.void,
-      remove: (_state, id) =>
+      remove: (_state, { id }) =>
         Effect.sync(() => {
           removed.push(id);
           stored.delete(id);
         }),
     });
 
-    await Effect.runPromise(cache.resolvePlan(appId));
-    await Effect.runPromise(cache.forgetPlan(appId));
-    const after = await Effect.runPromise(cache.resolvePlan(appId));
+    await Effect.runPromise(cache.resolvePlan({ id: appId, kind: "user" }));
+    await Effect.runPromise(cache.forgetPlan({ id: appId, kind: "user" }));
+    const after = await Effect.runPromise(cache.resolvePlan({ id: appId, kind: "user" }));
 
     expect(removed).toEqual([appId]);
     expect(after).toBeUndefined();
@@ -249,8 +253,8 @@ describe("applied plan cache", () => {
     });
 
     await Effect.runPromise(cache.rememberPlan(appPlan("sticky", ["web"]), { complete: true }));
-    const failure = await Effect.runPromise(cache.forgetPlan(appId).pipe(Effect.flip));
-    const stillCached = await Effect.runPromise(cache.resolvePlan(appId));
+    const failure = await Effect.runPromise(cache.forgetPlan({ id: appId, kind: "user" }).pipe(Effect.flip));
+    const stillCached = await Effect.runPromise(cache.resolvePlan({ id: appId, kind: "user" }));
 
     expect(failure).toBeInstanceOf(ProviderUnavailableError);
     expect(stillCached?.name).toBe("sticky");
@@ -279,9 +283,9 @@ describe("applied plan cache", () => {
     });
 
     await Effect.runPromise(cache.rememberPlan(appPlan("memory", ["web"])));
-    const cached = await Effect.runPromise(cache.resolvePlan(appId));
-    await Effect.runPromise(cache.forgetPlan(appId));
-    const forgotten = await Effect.runPromise(cache.resolvePlan(appId));
+    const cached = await Effect.runPromise(cache.resolvePlan({ id: appId, kind: "user" }));
+    await Effect.runPromise(cache.forgetPlan({ id: appId, kind: "user" }));
+    const forgotten = await Effect.runPromise(cache.resolvePlan({ id: appId, kind: "user" }));
 
     expect(cached?.name).toBe("memory");
     expect(forgotten).toBeUndefined();

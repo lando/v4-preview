@@ -193,7 +193,7 @@ export const makeScratchReaper = Effect.gen(function* () {
           );
           if (skipped.length > 0) return { outcome: "unchanged" as const, skipped };
           // Without a plan, the registry layout says which owner published; with neither, try both.
-          const managedOwner = routeOwnerFromRoot(input.id, managedRoot);
+          const managedOwner = routeOwnerFromRoot({ id: input.id, kind: "scratch" }, managedRoot);
           const routeOwners =
             plan !== undefined
               ? [routeOwnerFromPlan(plan)]

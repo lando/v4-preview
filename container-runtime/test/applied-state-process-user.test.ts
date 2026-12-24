@@ -53,7 +53,7 @@ test("reads the process users that a persisted v21 plan actually ran with", asyn
   });
   const root = await mkdtemp(join(tmpdir(), "lando-state-v21-"));
   try {
-    const path = appliedPlanPath(root, appId);
+    const path = appliedPlanPath(root, { id: appId, kind: "user" });
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, envelope);
     const access = { enforce: async () => undefined, verify: async () => undefined };
@@ -64,7 +64,7 @@ test("reads the process users that a persisted v21 plan actually ran with", asyn
     );
     const store = makeAppliedPlanStore({ providerId: "docker", layout: "per-app" });
 
-    const plan = await Effect.runPromise(store.loadAppliedPlanStrict(state, appId));
+    const plan = await Effect.runPromise(store.loadAppliedPlanStrict(state, { id: appId, kind: "user" }));
 
     expect(plan?.services[ServiceName.make("web")]?.processUser).toEqual({ source: "user", user: "node" });
     expect(plan?.services[ServiceName.make("worker")]?.processUser).toEqual({ source: "image" });

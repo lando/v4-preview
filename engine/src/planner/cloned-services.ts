@@ -4,6 +4,7 @@ import {
   type LandofileShape,
   type ProviderCapabilities,
   type ServiceConfig,
+  serviceInternalAlias,
 } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 
@@ -12,7 +13,7 @@ import { appFeatureError } from "./app-feature-error.ts";
 import { clonePlannedDraft, networksWithoutAliases } from "./clone-draft.ts";
 import { imageLacksInstallShell, parentImage } from "./clone-image.ts";
 import { materializeDerivedServiceDrafts } from "./derived-service-drafts.ts";
-import { type DnsNameClaim, dnsNameClaims } from "./dns-name-validation.ts";
+import { type DnsNameClaim, type InternalNameApp, dnsNameClaims } from "./dns-name-validation.ts";
 import type { PlannedServiceDraft, ResolvedService } from "./service-types.ts";
 
 const claimKind = (claim: DnsNameClaim): string => {
@@ -33,8 +34,8 @@ export const materializeClonedServices = (input: {
   readonly plannedServiceDrafts: ReadonlyArray<PlannedServiceDraft>;
   readonly clones: ReadonlyArray<RecordedClonedService>;
   readonly parentNetworksByName: ReadonlyMap<string, ServiceConfig["networks"]>;
-  /** App slug used to derive each clone's internal DNS name. */
-  readonly appSlug?: string | undefined;
+  /** App whose slug and kind derive each clone's internal DNS name. */
+  readonly app?: InternalNameApp | undefined;
   /** Every DNS name the app already claims, for case-insensitive clone-name rejection. */
   readonly reservedDnsNames?: ReadonlyArray<DnsNameClaim>;
   readonly capabilities?: Pick<ProviderCapabilities, "composeSpec" | "composeKnobs">;
@@ -52,7 +53,7 @@ export const materializeClonedServices = (input: {
   const parentNetworks = new Map<string, ServiceConfig["networks"] | undefined>();
   const isHostAliasName = Schema.is(HostAliasName);
   for (const request of input.clones) {
-    const derived = input.appSlug === undefined ? undefined : `${request.name}.${input.appSlug}.internal`;
+    const derived = input.app === undefined ? undefined : serviceInternalAlias(request.name, input.app);
     if (!isHostAliasName(request.name) || (derived !== undefined && derived.length > 253)) {
       throw new AppFeatureCloneError({
         feature: request.feature,
@@ -147,7 +148,7 @@ export const materializeClonedServiceDrafts = Effect.fnUntraced(function* (
     clones,
     resolvedServices,
     appRoot,
-    appSlug,
+    app,
     capabilities,
     authoredServices,
     primary,
@@ -155,7 +156,7 @@ export const materializeClonedServiceDrafts = Effect.fnUntraced(function* (
     readonly clones: ReadonlyArray<RecordedClonedService>;
     readonly resolvedServices: ReadonlyArray<Pick<ResolvedService, "name" | "service">>;
     readonly appRoot: string;
-    readonly appSlug: string;
+    readonly app: InternalNameApp;
     readonly capabilities: ProviderCapabilities;
     readonly authoredServices: LandofileShape["services"];
     readonly primary: string | undefined;
@@ -168,14 +169,14 @@ export const materializeClonedServiceDrafts = Effect.fnUntraced(function* (
         plannedServiceDrafts,
         clones,
         parentNetworksByName,
-        appSlug,
+        app,
         capabilities,
         reservedDnsNames: dnsNameClaims({
           services: {
             ...authoredServices,
             ...Object.fromEntries(resolvedServices.map((entry) => [entry.name, entry.service])),
           },
-          appSlug,
+          app,
         }),
       }),
     catch: (error) => appFeatureError(appRoot, error),

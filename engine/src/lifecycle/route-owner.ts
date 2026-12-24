@@ -5,28 +5,33 @@ import {
   type AppRouteOwner,
   appIdentityKey,
   planAppIdentity,
+  planAppKind,
 } from "@lando/sdk/schema";
-import { SCRATCH_EXTENSION_KEY, isManagedScratchPlan } from "../scratch-app/identity.ts";
+import { isManagedScratchPlan } from "../scratch-app/identity.ts";
 
 export const routeOwnerFromScratch = (id: string): AppRouteOwner => ({
   id: AppId.make(id),
+  kind: "scratch",
   ownerKey: appIdentityKey("owner", `scratch:${id}`),
 });
 
 /** Owner of routes published for a canonical app root when no applied plan records its identity. */
-export const routeOwnerFromRoot = (id: string, canonicalRoot: AbsolutePath): AppRouteOwner => ({
-  id: AppId.make(id),
+export const routeOwnerFromRoot = (
+  app: { readonly id: string; readonly kind: AppRouteOwner["kind"] },
+  canonicalRoot: AbsolutePath,
+): AppRouteOwner => ({
+  id: AppId.make(app.id),
+  kind: app.kind,
   ownerKey: appIdentityKey("owner", canonicalRoot),
 });
 
 export const routeOwnerFromPlan = (
   plan: Pick<AppPlanBase, "id" | "root" | "identity" | "extensions">,
 ): AppRouteOwner => {
-  if (!Object.hasOwn(plan.extensions, SCRATCH_EXTENSION_KEY))
-    return { id: plan.id, ownerKey: planAppIdentity(plan).ownerKey };
-  return isManagedScratchPlan(plan)
-    ? { id: plan.id, ownerKey: planAppIdentity(plan).ownerKey }
-    : routeOwnerFromScratch(plan.id);
+  const kind = planAppKind(plan);
+  return kind === "scratch" && !isManagedScratchPlan(plan)
+    ? routeOwnerFromScratch(plan.id)
+    : { id: plan.id, kind, ownerKey: planAppIdentity(plan).ownerKey };
 };
 
 export const routeOwnerFromGlobalTeardown = (resolved: {
@@ -45,7 +50,7 @@ export const routeOwnerFromGlobalTeardown = (resolved: {
     case "orphans":
     case "owned":
     case "absent":
-      return routeOwnerFromRoot("global", resolved.paths.root);
+      return routeOwnerFromRoot({ id: "global", kind: "global" }, resolved.paths.root);
     default:
       return evidence satisfies never;
   }

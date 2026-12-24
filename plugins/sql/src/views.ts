@@ -9,6 +9,7 @@ import {
   ServiceDataVersion,
   type ServicePlan,
   planAppIdentity,
+  planAppKind,
   planDataId,
 } from "@lando/sdk/schema";
 import { Predicate, Schema } from "effect";
@@ -94,6 +95,8 @@ export const sqlPlanIdentity = (plan: SqlPlan) =>
       ? {}
       : { identity: { ...plan.identity, appRoot: AbsolutePath.make(plan.identity.appRoot) } }),
   });
+
+export const sqlPlanKind = (plan: SqlPlan) => planAppKind({ id: plan.id, extensions: plan.extensions ?? {} });
 
 export const sqlPlanDataId = (plan: SqlPlan) =>
   planDataId({

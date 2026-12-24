@@ -236,6 +236,7 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
     loadBlocked,
     appSlug,
     nativeSlug,
+    kind: input.kind,
   });
   // A generated HTTPS route makes an owned Apache-style launcher demand its own
   // certificate. Decide once here so endpoint projection, assembly, cache

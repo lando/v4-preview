@@ -197,7 +197,7 @@ export const renderTraefikDynamicConfig = (
           // The browser's Host and port must reach the backend.
           passHostHeader: true,
           ...(reference === undefined ? {} : { serversTransport: `${reference}@file` }),
-          servers: [{ url: routeBackendUrl(route, owner.id) }],
+          servers: [{ url: routeBackendUrl(route, owner) }],
         },
       },
     ] as const;

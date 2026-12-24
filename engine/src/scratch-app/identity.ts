@@ -1,8 +1,11 @@
 import { basename, dirname, join } from "node:path";
-import { AbsolutePath, type AppPlanBase, type LoadScopedLandofile } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  type AppPlanBase,
+  type LoadScopedLandofile,
+  SCRATCH_PLAN_EXTENSION_KEY,
+} from "@lando/sdk/schema";
 import { Option, Schema } from "effect";
-
-export const SCRATCH_EXTENSION_KEY = "@lando/core/scratch";
 
 const CANONICAL_SCRATCH_ID = /^scratch-[a-z0-9]+(?:-[a-z0-9]+)*-[0-9a-f]{6}$/u;
 
@@ -54,7 +57,7 @@ export const decodeScratchExtension = (
   plan: Pick<AppPlanBase, "extensions">,
 ): ScratchPlanExtension | undefined =>
   Option.getOrUndefined(
-    Schema.decodeUnknownOption(ScratchPlanExtension)(plan.extensions[SCRATCH_EXTENSION_KEY]),
+    Schema.decodeUnknownOption(ScratchPlanExtension)(plan.extensions[SCRATCH_PLAN_EXTENSION_KEY]),
   );
 
 /** New plans carry `projectRoot`. Historical `{ id }` plans do not. */
@@ -73,7 +76,7 @@ export const stampScratchExtension = <P extends AppPlanBase>(
     ...plan,
     extensions: {
       ...plan.extensions,
-      [SCRATCH_EXTENSION_KEY]: {
+      [SCRATCH_PLAN_EXTENSION_KEY]: {
         ...(existing?.shareGlobalStorage === true ? { shareGlobalStorage: true } : {}),
         id: input.id,
         projectRoot: input.projectRoot,

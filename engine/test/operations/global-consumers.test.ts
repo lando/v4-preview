@@ -6,6 +6,7 @@ import {
   type AppliedAppPlan,
   LANDO_DATA_ROOT_LABEL,
   ProviderId,
+  SCRATCH_PLAN_EXTENSION_KEY,
   type ServiceRunObservation,
 } from "@lando/sdk/schema";
 import {
@@ -24,7 +25,6 @@ import {
   readGlobalConsumerImpact,
   resolveGlobalConsumerImpact,
 } from "../../src/operations/global-consumers.ts";
-import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
 import { plan as base } from "./global-stop-selection-fixture.ts";
 
 const providerId = ProviderId.make("lando");
@@ -54,7 +54,7 @@ const app = (
     routes: options.routed ? base.routes : [],
     router: { enabled: options.routing ?? true },
     requires: { globalServices: options.requires ?? ["mail"] },
-    extensions: options.scratch ? { [SCRATCH_EXTENSION_KEY]: {} } : {},
+    extensions: options.scratch ? { [SCRATCH_PLAN_EXTENSION_KEY]: {} } : {},
     primaryService: base.primaryService,
   });
 const row = (

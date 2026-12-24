@@ -127,6 +127,7 @@ const applyPhpFeature = (ctx: ServiceFeatureContext): void => {
                   serviceName: ctx.serviceName,
                   appName: ctx.appName ?? "app",
                   appRoot: ctx.appRoot,
+                  appKind: ctx.appKind,
                 })
               : undefined,
           ),

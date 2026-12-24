@@ -1,5 +1,5 @@
 import { runProbe } from "@lando/sdk/probe";
-import { AppId, CommandResultEnvelope, ServiceName } from "@lando/sdk/schema";
+import { AppId, CommandResultEnvelope, type LandoAppKind, ServiceName } from "@lando/sdk/schema";
 import type { ExecResult, ProviderError, RuntimeProviderShape } from "@lando/sdk/services";
 import { Duration, Effect, Result, Schema } from "effect";
 
@@ -11,6 +11,7 @@ export type HostProxyContainerProbeResult = "reachable" | "failed" | "inconclusi
 interface HostProxyContainerProbeOptions {
   readonly providerExec: RuntimeProviderShape["exec"];
   readonly appId: string;
+  readonly appKind: LandoAppKind;
   readonly target:
     | { readonly kind: "tcp-host-gateway"; readonly containerUrl: string }
     | { readonly kind: "unix-socket" };
@@ -62,7 +63,7 @@ export const probeHostProxyContainer = Effect.fnUntraced(function* (
         },
       },
       options.providerExec(
-        { app: AppId.make(options.appId), service: ServiceName.make(service) },
+        { app: AppId.make(options.appId), kind: options.appKind, service: ServiceName.make(service) },
         {
           command: ["/usr/local/bin/lando", "open", "--print", "--format=json"],
           // A socket keeps the container's own LANDO_HOST_PROXY_SOCKET: a local socket and one

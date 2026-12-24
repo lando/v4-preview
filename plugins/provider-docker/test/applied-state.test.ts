@@ -25,7 +25,7 @@ test("docker wires v4 per-app state to the shared migration", async () => {
     withLock: (_key, body) => body,
   };
 
-  await Effect.runPromiseExit(loadAppliedPlanStrict(state, AppId.make("historical")));
+  await Effect.runPromiseExit(loadAppliedPlanStrict(state, { id: AppId.make("historical"), kind: "user" }));
 
   expect(opens).toHaveLength(1);
   expect(opens[0]).toMatchObject({

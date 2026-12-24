@@ -105,6 +105,9 @@ export const AppRouteOwner = Schema.Struct({
   id: AppId.annotate({
     description: "Current application identity associated with these routes.",
   }),
+  kind: Schema.Literals(["user", "global", "scratch"]).annotate({
+    description: "Application kind; a scratch app's backend name differs from a user app's with the same id.",
+  }),
   ownerKey: patternString(SHA256_HEX_PATTERN, {
     message: "Expected a lowercase SHA-256 hex digest.",
     toJsonSchema: () => ({ pattern: SHA256_HEX_PATTERN.source }),

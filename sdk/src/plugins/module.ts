@@ -14,7 +14,7 @@ import type { HostChangeReceipt } from "../schema/host-change.ts";
 import type { HostUninstallOutcome, HostUninstallStep } from "../schema/host-maintenance.ts";
 import type {
   AbsolutePath,
-  AppId,
+  AppCoordinate,
   AppliedAppPlan,
   AppliedStateInventory,
   HostPlatform,
@@ -146,7 +146,7 @@ export interface RuntimeProviderContribution {
    */
   readonly appliedStateInventory: (
     ctx: LandoPluginContext,
-    scope?: { readonly appId: AppId },
+    scope?: { readonly app: AppCoordinate },
   ) => Effect.Effect<
     AppliedStateInventory,
     ProviderUnavailableError | AppliedStateVersionError,
@@ -155,7 +155,7 @@ export interface RuntimeProviderContribution {
   /** Filesystem-only targeted read. Returns undefined only when the app has no record. */
   readonly readAppliedPlanStrict: (
     ctx: LandoPluginContext,
-    appId: AppId,
+    app: AppCoordinate,
   ) => Effect.Effect<
     AppliedAppPlan | undefined,
     ProviderUnavailableError | AppliedStateVersionError,

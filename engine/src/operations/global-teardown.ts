@@ -43,7 +43,11 @@ export const resolveGlobalTeardown = Effect.fn("GlobalApp.resolveTeardown")(func
   const registry = yield* RuntimeProviderRegistry;
   const explicit = yield* TeardownProvider;
   const providerId = explicit ?? (yield* globalObserveProviderId);
-  const recorded = yield* registry.readAppliedPlanStrict({ id: AppId.make("global"), provider: providerId });
+  const recorded = yield* registry.readAppliedPlanStrict({
+    id: AppId.make("global"),
+    kind: "global",
+    provider: providerId,
+  });
   const plans =
     recorded !== undefined && (recorded.identity?.appRoot ?? recorded.root) === root ? [recorded] : [];
   const provider = yield* registry.select(providerId);

@@ -29,7 +29,7 @@ test.each([200, 503])(
     try {
       const pluginId = "@lando/provider-docker";
       const root = makeLandoPaths({ userDataRoot: dataRoot }).pluginStateDir(pluginId);
-      const path = appliedPlanPath(root, AppId.make("web"));
+      const path = appliedPlanPath(root, { id: AppId.make("web"), kind: "user" });
       await Bun.write(path, "not a plan");
       const store = makeAppliedPlanStore({ providerId: "docker", layout: "per-app" });
       const purge: ProviderPurgeHook = (input) =>

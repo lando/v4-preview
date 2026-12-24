@@ -260,10 +260,10 @@ describe("provider-lando applied state persistence", () => {
   });
 
   test("appliedPlanPath places each app in the applied-plans namespace", () => {
-    expect(appliedPlanPath("/tmp/plugin-state/", plan.id)).toBe(
+    expect(appliedPlanPath("/tmp/plugin-state/", plan)).toBe(
       "/tmp/plugin-state/applied-plans/applied-state.json",
     );
-    expect(appliedPlanPath("/tmp/plugin-state", plan.id)).toBe(
+    expect(appliedPlanPath("/tmp/plugin-state", plan)).toBe(
       "/tmp/plugin-state/applied-plans/applied-state.json",
     );
   });
@@ -274,13 +274,13 @@ describe("provider-lando applied state persistence", () => {
       const stateB = makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir));
 
       const written = await Effect.runPromise(persistAppliedPlan(stateA, proxyPlan));
-      expect(written).toBe(appliedPlanPath(stateDir, proxyPlan.id));
+      expect(written).toBe(appliedPlanPath(stateDir, proxyPlan));
 
       const raw = JSON.parse(await readFile(written, "utf8"));
       expect(raw.version).toBe(APPLIED_STATE_VERSION);
       expect(raw.data).toBeDefined();
 
-      const loaded = await Effect.runPromise(loadAppliedPlanStrict(stateB, proxyPlan.id));
+      const loaded = await Effect.runPromise(loadAppliedPlanStrict(stateB, proxyPlan));
       expect(loaded?.services[web.name]?.environment.HTTPS_PROXY).toBe(proxyUrl);
     });
   });
@@ -290,7 +290,7 @@ describe("provider-lando applied state persistence", () => {
 
     await withStateDir(async (stateDir) => {
       const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir));
-      const path = appliedPlanPath(stateDir, plan.id);
+      const path = appliedPlanPath(stateDir, plan);
       await Effect.runPromise(persistAppliedPlan(state, plan));
       await chmod(path, 0o644);
 
@@ -303,29 +303,29 @@ describe("provider-lando applied state persistence", () => {
   test("strict inspection separates missing, readable, and damaged applied receipts", async () => {
     await withStateDir(async (stateDir) => {
       const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir));
-      expect(await Effect.runPromise(inspectAppliedPlan(state, plan.id))).toEqual({ status: "missing" });
+      expect(await Effect.runPromise(inspectAppliedPlan(state, plan))).toEqual({ status: "missing" });
       await Effect.runPromise(persistAppliedPlan(state, plan));
-      expect(await Effect.runPromise(inspectAppliedPlan(state, plan.id))).toMatchObject({
+      expect(await Effect.runPromise(inspectAppliedPlan(state, plan))).toMatchObject({
         status: "readable",
         plan: { id: plan.id },
       });
-      const path = appliedPlanPath(stateDir, plan.id);
+      const path = appliedPlanPath(stateDir, plan);
       await writeFile(path, "not valid json");
-      expect(await Effect.runPromise(inspectAppliedPlan(state, plan.id))).toEqual({
+      expect(await Effect.runPromise(inspectAppliedPlan(state, plan))).toEqual({
         status: "unreadable",
-        path: appliedPlanPath(stateDir, plan.id),
+        path: appliedPlanPath(stateDir, plan),
         detail: { coordinate: "envelope", expectedVersion: APPLIED_STATE_VERSION, foundVersion: null },
       });
       await writeFile(path, JSON.stringify({ version: 99, data: {} }));
-      expect(await Effect.runPromise(inspectAppliedPlan(state, plan.id))).toEqual({
+      expect(await Effect.runPromise(inspectAppliedPlan(state, plan))).toEqual({
         status: "newer-version",
-        path: appliedPlanPath(stateDir, plan.id),
+        path: appliedPlanPath(stateDir, plan),
         storedVersion: 99,
         supportedVersion: APPLIED_STATE_VERSION,
       });
-      expect(await Effect.runPromise(inspectAppliedPlan(state, plan.id))).toEqual({
+      expect(await Effect.runPromise(inspectAppliedPlan(state, plan))).toEqual({
         status: "newer-version",
-        path: appliedPlanPath(stateDir, plan.id),
+        path: appliedPlanPath(stateDir, plan),
         storedVersion: 99,
         supportedVersion: APPLIED_STATE_VERSION,
       });
@@ -372,7 +372,7 @@ describe("provider-lando applied state persistence", () => {
       expect(
         await Effect.runPromise(inspectAppliedFileSync(state, volumes([expectedNameWithoutOwner]), plan)),
       ).toEqual({ status: "unknown" });
-      await writeFile(appliedPlanPath(stateDir, plan.id), "not valid json");
+      await writeFile(appliedPlanPath(stateDir, plan), "not valid json");
       expect(await Effect.runPromise(inspectAppliedFileSync(state, emptyApi, plan))).toEqual({
         status: "unknown",
       });
@@ -465,7 +465,9 @@ describe("provider-lando applied state persistence", () => {
   test("strict load returns undefined when the file is missing", async () => {
     await withStateDir(async (stateDir) => {
       const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir));
-      const loaded = await Effect.runPromise(loadAppliedPlanStrict(state, AppId.make("missing-app")));
+      const loaded = await Effect.runPromise(
+        loadAppliedPlanStrict(state, { id: AppId.make("missing-app"), kind: "user" }),
+      );
       expect(loaded).toBeUndefined();
     });
   });
@@ -473,13 +475,13 @@ describe("provider-lando applied state persistence", () => {
   test("strict load diagnoses newer state without modifying the file", async () => {
     await withStateDir(async (stateDir) => {
       const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir));
-      const path = appliedPlanPath(stateDir, plan.id);
+      const path = appliedPlanPath(stateDir, plan);
       await Effect.runPromise(persistAppliedPlan(state, plan));
       const original = JSON.parse(await readFile(path, "utf8"));
       const bytes = JSON.stringify({ ...original, version: 99 });
       await writeFile(path, bytes);
 
-      const failure = await Effect.runPromise(Effect.flip(loadAppliedPlanStrict(state, plan.id)));
+      const failure = await Effect.runPromise(Effect.flip(loadAppliedPlanStrict(state, plan)));
       expect(failure).toMatchObject({
         _tag: "AppliedStateVersionError",
         operation: "applied-state.read",
@@ -498,11 +500,11 @@ describe("provider-lando applied state persistence", () => {
   test("strict load diagnoses a corrupt file", async () => {
     await withStateDir(async (stateDir) => {
       const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir));
-      const path = appliedPlanPath(stateDir, plan.id);
+      const path = appliedPlanPath(stateDir, plan);
       await Effect.runPromise(persistAppliedPlan(state, plan));
       await writeFile(path, "not valid json");
 
-      const failure = await Effect.runPromise(Effect.flip(loadAppliedPlanStrict(state, plan.id)));
+      const failure = await Effect.runPromise(Effect.flip(loadAppliedPlanStrict(state, plan)));
       expect(failure).toMatchObject({ _tag: "ProviderUnavailableError", details: { path } });
     });
   });
@@ -511,10 +513,10 @@ describe("provider-lando applied state persistence", () => {
     await withStateDir(async (stateDir) => {
       const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir));
       await Effect.runPromise(persistAppliedPlan(state, plan));
-      await Effect.runPromise(removeAppliedPlan(state, plan.id));
-      expect(await Effect.runPromise(loadAppliedPlanStrict(state, plan.id))).toBeUndefined();
+      await Effect.runPromise(removeAppliedPlan(state, plan));
+      expect(await Effect.runPromise(loadAppliedPlanStrict(state, plan))).toBeUndefined();
 
-      await Effect.runPromise(removeAppliedPlan(state, plan.id));
+      await Effect.runPromise(removeAppliedPlan(state, plan));
     });
   });
 

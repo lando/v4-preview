@@ -3,10 +3,14 @@ import {
   type ServiceConfig,
   type ValidationIssuePath,
   landoServiceContainerName,
+  serviceInternalAlias,
 } from "@lando/sdk/schema";
 import type { PlannerIssue } from "./resolved-validation.ts";
 
 export const invalidServiceDnsNameReason = "invalid-service-dns-name";
+
+/** The slug and kind `serviceInternalAlias` derives an app's internal names from. */
+export type InternalNameApp = Parameters<typeof serviceInternalAlias>[1];
 
 export interface DnsNameClaim {
   readonly network: string;
@@ -25,7 +29,7 @@ export interface DnsNameClaim {
  */
 export const dnsNameClaims = (input: {
   readonly services: Readonly<Record<string, ServiceConfig>> | undefined;
-  readonly appSlug?: string | undefined;
+  readonly app?: InternalNameApp | undefined;
 }): ReadonlyArray<DnsNameClaim> => {
   const claims: DnsNameClaim[] = [];
   for (const [name, service] of Object.entries(input.services ?? {})) {
@@ -38,10 +42,10 @@ export const dnsNameClaims = (input: {
       concrete: true,
       authored: true,
     });
-    if (input.appSlug !== undefined)
+    if (input.app !== undefined)
       claims.push({
         network: "default",
-        name: `${name}.${input.appSlug}.internal`,
+        name: serviceInternalAlias(name, input.app),
         service: name,
         path: servicePath,
         concrete: true,
@@ -64,10 +68,10 @@ export const dnsNameClaims = (input: {
           : undefined;
     for (const [network, attachment] of Object.entries(networks ?? {})) {
       const path: ValidationIssuePath = [...servicePath, "networks", network];
-      if (network !== "default" && input.appSlug !== undefined)
+      if (network !== "default" && input.app !== undefined)
         claims.push({
           network,
-          name: `${name}.${input.appSlug}.internal`,
+          name: serviceInternalAlias(name, input.app),
           service: name,
           path,
           concrete: true,
@@ -97,7 +101,7 @@ export const dnsNameIssues = (input: {
   readonly isBlocked: (path: ValidationIssuePath) => boolean;
   readonly isLoadBlocked?: (path: ValidationIssuePath) => boolean;
   readonly isDeferredAncestor?: (path: ValidationIssuePath) => boolean;
-  readonly appSlug: string | undefined;
+  readonly app: InternalNameApp | undefined;
   readonly nativeSlug?: string | undefined;
 }): ReadonlyArray<PlannerIssue> => {
   const { landofile, isBlocked } = input;
@@ -106,7 +110,7 @@ export const dnsNameIssues = (input: {
   const dnsCollisionSites = new Set<string>();
   const containerNames = new Map<string, string>();
   for (const name of Object.keys(landofile.services ?? {})) {
-    const internal = input.appSlug === undefined ? undefined : `${name}.${input.appSlug}.internal`;
+    const internal = input.app === undefined ? undefined : serviceInternalAlias(name, input.app);
     if (internal !== undefined && internal.length > 253)
       issues.push({
         path: ["services", name],
@@ -117,7 +121,7 @@ export const dnsNameIssues = (input: {
           "Shorten the service key or app name so the full internal name fits within 253 characters.",
       });
   }
-  for (const claim of dnsNameClaims({ services: landofile.services, appSlug: input.appSlug })) {
+  for (const claim of dnsNameClaims({ services: landofile.services, app: input.app })) {
     if (claim.network !== "default" && input.isLoadBlocked?.(["networks", claim.network])) continue;
     if (claim.concrete) {
       // A service key is known even when its body is not, unlike attachment membership.
@@ -154,7 +158,7 @@ export const dnsNameIssues = (input: {
       }
     } else names.set(claim.name.toLowerCase(), claim.service);
   }
-  const nativeSlug = input.nativeSlug ?? input.appSlug;
+  const nativeSlug = input.nativeSlug ?? input.app?.slug;
   if (nativeSlug !== undefined) {
     for (const [name] of Object.entries(landofile.services ?? {})) {
       const containerName = landoServiceContainerName(nativeSlug, name);

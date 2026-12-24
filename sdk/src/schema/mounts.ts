@@ -4,7 +4,12 @@ import { isWellFormedUtf16 } from "../yaml/scalar-codec.ts";
 import type { AppPlan, FileSyncPlan } from "./app-plan.ts";
 import { withDefaultKey } from "./default-key.ts";
 import type { FileSyncSessionSpec } from "./file-sync-engine.ts";
-import { type LandoAppKind, SCRATCH_PLAN_EXTENSION_KEY, landoNativeAppSlug } from "./physical-names.ts";
+import {
+  type LandoAppKind,
+  type LandoAppKindEvidence,
+  landoNativeAppSlug,
+  planAppKind,
+} from "./physical-names.ts";
 import { PortablePath } from "./primitives.ts";
 
 // ==== Planned mounts ==========================================================
@@ -283,9 +288,21 @@ export const bindSyncIgnores = (service: MountListOwner, bind: BindMountPlan): r
   return [...ignores];
 };
 
-/** Shared file-sync volume naming used by the planner and providers. */
-export const fileSyncVolumeName = (appName: string, serviceName: string, mountKey: string): string =>
-  `${appName}-${serviceName}-${mountKey}`.replace(/[^a-zA-Z0-9_.-]/gu, "-");
+/** What names an app's sync volumes: a plan, whose kind never comes from a session it carries. */
+type FileSyncVolumeApp = { readonly name: string } & LandoAppKindEvidence;
+
+const volumeNameSegment = (value: string): string => value.replace(/[^a-zA-Z0-9_.-]/gu, "-");
+
+/** The start every sync volume name of this app shares, and no other app's kind can produce. */
+export const fileSyncVolumePrefix = (app: FileSyncVolumeApp): string =>
+  volumeNameSegment(`${landoNativeAppSlug({ slug: app.name, kind: app.kind, extensions: app.extensions })}-`);
+
+/**
+ * The one name of a sync volume. The planner, the service container's mount, storage reports, and
+ * the provider that creates the volume all call it with the plan, so they cannot disagree.
+ */
+export const fileSyncVolumeName = (app: FileSyncVolumeApp, serviceName: string, mountKey: string): string =>
+  `${fileSyncVolumePrefix(app)}${volumeNameSegment(`${serviceName}-${mountKey}`)}`;
 
 /** The service whose file-sync session realizes an accelerated bind: its `syncOwner`, else the mounting service. */
 export const fileSyncOwner = (serviceName: string, bind: Pick<BindMountPlan, "syncOwner">): string =>
@@ -337,11 +354,7 @@ export const plannedFileSyncSessions = (plan: {
         mountKey: mount.mountKey,
         source: mount.source,
         targetPath: mount.target,
-        volumeName: fileSyncVolumeName(
-          landoNativeAppSlug({ slug: plan.name, kind: plan.kind, extensions: plan.extensions }),
-          serviceName,
-          mount.mountKey,
-        ),
+        volumeName: fileSyncVolumeName(plan, serviceName, mount.mountKey),
         excludes: bindSyncIgnores(service, mount),
       });
     }
@@ -378,13 +391,7 @@ export const hasStructuralFileSyncCoverage = (
   // Derive the kind from the plan itself (explicit kind wins, then the scratch
   // stamp, then the global id), never from the sessions being verified: a
   // tampered session kind must not select its own namespace.
-  const kind =
-    plan.kind ??
-    (Object.hasOwn(plan.extensions, SCRATCH_PLAN_EXTENSION_KEY)
-      ? "scratch"
-      : plan.id === "global"
-        ? "global"
-        : "user");
+  const kind = plan.kind ?? planAppKind(plan);
   const expected = plannedFileSyncSessions({ ...plan, kind });
   const pathEquals = options?.pathEquals ?? ((left: string, right: string) => left === right);
   if (

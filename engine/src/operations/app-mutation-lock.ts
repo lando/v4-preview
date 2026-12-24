@@ -5,7 +5,7 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
 import { AppLockTimeoutError, StateStoreError } from "@lando/sdk/errors";
 import { formatWaitDuration } from "@lando/sdk/renderer";
-import { AbsolutePath, type AppRef } from "@lando/sdk/schema";
+import { AbsolutePath, type AppRef, planAppKind } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
 import {
   ADVISORY_LOCK_SUFFIX,
@@ -16,7 +16,6 @@ import {
 import { resolveStatePath } from "@lando/state-store/paths";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, Effect } from "effect";
-import { SCRATCH_EXTENSION_KEY } from "../scratch-app/identity.ts";
 import { installHolderEnv, isBorrowedOwner } from "./app-lock-borrow.ts";
 
 export { APP_LOCK_HOLDERS_ENV } from "./app-lock-borrow.ts";
@@ -92,13 +91,7 @@ export const appLockTarget = (app: {
   id: String(app.id),
   ...(typeof app.name === "string" ? { name: app.name } : {}),
   root: String(app.identity?.appRoot ?? app.root),
-  kind:
-    app.kind ??
-    (app.extensions !== undefined && Object.hasOwn(app.extensions, SCRATCH_EXTENSION_KEY)
-      ? "scratch"
-      : app.id === "global"
-        ? "global"
-        : "user"),
+  kind: app.kind ?? planAppKind({ id: String(app.id), extensions: app.extensions ?? {} }),
 });
 
 /** Resolve a missing app root through its nearest existing parent for the lock key. */
