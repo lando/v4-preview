@@ -1,7 +1,8 @@
 import { bunShellScriptPaths } from "@lando/landofile/bun-sh-discovery";
+import { attributeLintIssue } from "@lando/landofile/lint";
 import { provenanceOf } from "@lando/landofile/provenance";
 import { valueOriginAt } from "@lando/sdk/landofile";
-import type { ConfigLintViolation, LoadScopedLandofile, ToolingTaskShape } from "@lando/sdk/schema";
+import type { LoadScopedLandofile, ToolingTaskShape } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { installedPluginCommands } from "../plugins/contribution-graph.ts";
 import { projectHostCodeGrants } from "./host-code.ts";
@@ -31,18 +32,22 @@ export const lintProjectHostCode = Effect.fnUntraced(function* (
   const provenance = provenanceOf(landofile);
   return grants
     .flatMap(({ items }) => items)
-    .map(
-      ({ kind, path, detail }): ConfigLintViolation => ({
-        rule: "landofile.host-access",
-        severity: "info",
-        reason: kind,
-        path,
-        source: (provenance && valueOriginAt(provenance.origins, path).source) ?? {
-          file,
-          layer: "canonical",
+    .map(({ kind, path, detail }) =>
+      attributeLintIssue(
+        {
+          rule: "landofile.host-access",
+          severity: "info",
+          reason: kind,
           path,
+          source: (provenance && valueOriginAt(provenance.origins, path).source) ?? {
+            file,
+            layer: "canonical",
+            path,
+          },
+          message: `${detail === undefined ? "" : `${detail}. `}Project host access requires approval before it takes effect.`,
         },
-        message: `${detail === undefined ? "" : `${detail}. `}Project host access requires approval before it takes effect.`,
-      }),
+        "effective",
+        provenance?.documents ?? [],
+      ),
     );
 });

@@ -1,5 +1,6 @@
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
+import { attributeLintIssue } from "@lando/landofile/lint";
 import { provenanceOf } from "@lando/landofile/provenance";
 import { mapFailures } from "@lando/sdk/command-result";
 import type { HostApprovalRequiredError, LandofileValidationError } from "@lando/sdk/errors";
@@ -253,39 +254,45 @@ export const lintProjectHostAccess = Effect.fnUntraced(function* (
     Effect.flatMap((root) => collectBindExposures(input, root, file)),
     Effect.orElseSucceed(() => []),
   );
+  const report = (finding: Pick<ConfigLintViolation, "reason" | "path" | "source" | "message">) =>
+    attributeLintIssue(
+      { rule: "landofile.host-access", severity: "info", ...finding },
+      "effective",
+      inventory.provenance.documents,
+    );
   const approvals: ConfigLintViolation[] = [];
   for (const item of inventory.items) {
     if (["bind-mount", "unavailable-authority"].includes(item.kind)) continue;
     if (item.path[0] === "tooling" || item.path[0] === "events") continue;
-    approvals.push({
-      rule: "landofile.host-access",
-      severity: "info",
-      reason: item.kind,
-      path: item.path,
-      source: item.source,
-      message: "Project host access requires approval before it takes effect.",
-    });
+    approvals.push(
+      report({
+        reason: item.kind,
+        path: item.path,
+        source: item.source,
+        message: "Project host access requires approval before it takes effect.",
+      }),
+    );
   }
   for (const mount of mounts) {
-    approvals.push({
-      rule: "landofile.host-access",
-      severity: "info",
-      reason: mount.kind,
-      path: mount.path,
-      source: { file: mount.file, layer: "canonical", path: mount.path },
-      message: "A project bind mount resolves outside the project root.",
-    });
+    approvals.push(
+      report({
+        reason: mount.kind,
+        path: mount.path,
+        source: { file: mount.file, layer: "canonical", path: mount.path },
+        message: "A project bind mount resolves outside the project root.",
+      }),
+    );
   }
   for (const source of inventory.provenance.documents) {
     if (source.form !== "typescript") continue;
-    approvals.push({
-      rule: "landofile.host-access",
-      severity: "info",
-      reason: "typescript",
-      path: [],
-      source: { file: source.file, layer: source.layer, path: [] },
-      message: "A TypeScript Landofile layer requires approval before evaluation.",
-    });
+    approvals.push(
+      report({
+        reason: "typescript",
+        path: [],
+        source: { file: source.file, layer: source.layer, path: [] },
+        message: "A TypeScript Landofile layer requires approval before evaluation.",
+      }),
+    );
   }
   return approvals;
 });
