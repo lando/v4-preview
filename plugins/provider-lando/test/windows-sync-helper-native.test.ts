@@ -6,7 +6,7 @@ import type { EngineHttpRequest } from "@lando/container-runtime/engine-api";
 import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { sha256Hex } from "@lando/sdk/digest";
-import { AbsolutePath } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, appliedPlanKey } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { inspectWindowsSyncHelper } from "../src/windows-sync-helper.ts";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
@@ -18,7 +18,9 @@ const platformDigest = "sha256:8aac45197595035f697ea6b11cd73ce2401d82503fcb2540b
 const imageId = "sha256:1c18531a436bdb4088b1a8bb45909af2809e36894f944259c5e7d6287a7cc166";
 const spec = {
   appId: "sync-live-1811-cc73d8",
+  appKey: appliedPlanKey({ id: AppId.make("sync-live-1811-cc73d8"), kind: "user" }),
   appName: "sync-live-1811-cc73d8",
+  volumeName: "sync-live-1811-cc73d8-app-app-mount",
   service: "app",
   mountKey: "app-mount",
   image: `docker.io/oven/bun:1.4.0-alpine@${digest}`,

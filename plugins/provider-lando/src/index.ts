@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
+import { selectedApp } from "@lando/container-runtime/applied-plan-cache";
 import {
   type CachedPlanResolver,
   assembleContainerRuntimeProvider,
@@ -62,6 +63,7 @@ import {
   type HostPlatform,
   PluginManifest,
   ProviderId,
+  appliedPlanKey,
   hostPlatformFamily,
 } from "@lando/sdk/schema";
 import {
@@ -361,7 +363,7 @@ const readFreshPlanForTeardown = Effect.fnUntraced(function* (input: {
 }): Effect.fn.Return<AppPlanBase | undefined, ProviderUnavailableError | AppliedStateVersionError> {
   const { providerId, state, target, requireReceipt, resolveCachedPlan } = input;
   if (state === undefined) {
-    if (!requireReceipt) return target.plan ?? (yield* resolveCachedPlan(target.app));
+    if (!requireReceipt) return target.plan ?? (yield* resolveCachedPlan(selectedApp(target)));
     return yield* Effect.fail(
       new ProviderUnavailableError({
         providerId,
@@ -371,7 +373,7 @@ const readFreshPlanForTeardown = Effect.fnUntraced(function* (input: {
       }),
     );
   }
-  const prior = yield* inspectAppliedPlan(state, target.app);
+  const prior = yield* inspectAppliedPlan(state, selectedApp(target));
   if (prior.status === "unreadable" || prior.status === "newer-version")
     return yield* Effect.fail(
       appliedStateInspectError({
@@ -756,7 +758,7 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
               Effect.sync(() => {
                 plans.clear();
                 for (const diskPlan of diskPlans) {
-                  plans.set(diskPlan.id, diskPlan);
+                  plans.set(appliedPlanKey(diskPlan), diskPlan);
                 }
               }),
             ),
@@ -1024,7 +1026,7 @@ export const plugin = definePlugin({
           Effect.flatMap(PathsService, (paths) =>
             listAppliedPlans(ctx.stateStore, paths.pluginStateDir(PLUGIN_NAME), scope),
           ),
-        readAppliedPlanStrict: (ctx, appId) => loadAppliedPlanStrict(ctx.stateStore, appId),
+        readAppliedPlanStrict: (ctx, app) => loadAppliedPlanStrict(ctx.stateStore, app),
         pruneAppliedPlan: (ctx, target) => pruneAppliedPlan(ctx.stateStore, target),
         make: Effect.fn("RuntimeProvider.make")(function* (ctx) {
           const { paths, platform, env, resolveContainerHelper, sanitizeAppliedPlan, eventService } =

@@ -1,4 +1,6 @@
 import { sha256Hex } from "../digest/index.ts";
+import { DOMAIN_NAME_PATTERN } from "./hostname.ts";
+import type { AppId } from "./primitives.ts";
 
 export const LANDO_DATA_ROOT_LABEL = "dev.lando.data-root" as const;
 export const LANDO_NETWORK_ROLE_LABEL = "dev.lando.network-role" as const;
@@ -25,6 +27,55 @@ export type LandoAppKind = "user" | "global" | "scratch";
 export const SCRATCH_PLAN_EXTENSION_KEY = "@lando/core/scratch";
 
 /**
+ * What tells a scratch app from a user app with the same id: the explicit `kind`, or the plan
+ * extension the scratch service stamps. An id or name never does.
+ */
+export interface LandoAppKindEvidence {
+  readonly kind?: LandoAppKind | undefined;
+  readonly extensions?: Readonly<Record<string, unknown>> | undefined;
+}
+
+/** The one scratch decision every name, alias, and record key derives from. An explicit `kind` wins. */
+export const isScratchApp = (app: LandoAppKindEvidence): boolean =>
+  app.kind === undefined
+    ? app.extensions !== undefined && Object.hasOwn(app.extensions, SCRATCH_PLAN_EXTENSION_KEY)
+    : app.kind === "scratch";
+
+/** The kind of a planned or applied app. */
+export const planAppKind = (plan: {
+  readonly id: string;
+  readonly extensions: Readonly<Record<string, unknown>>;
+}): LandoAppKind => (isScratchApp(plan) ? "scratch" : plan.id === "global" ? "global" : "user");
+
+const SCRATCH_SLUG_PREFIX = "s--";
+/** A canonical slug never contains `--`, so no user or global slug can produce this form. */
+const scratchSlug = (slug: string): string => `${SCRATCH_SLUG_PREFIX}${slug}`;
+
+/**
+ * An app id that cannot be read without its kind, because a scratch app and a user app may share
+ * one id. A plan satisfies it through its extensions; any other caller states the kind.
+ */
+export type AppCoordinate = { readonly id: AppId } & (
+  | {
+      readonly kind: LandoAppKind;
+      readonly extensions?: Readonly<Record<string, unknown>> | undefined;
+    }
+  | { readonly kind?: undefined; readonly extensions: Readonly<Record<string, unknown>> }
+);
+
+/** Key of one app in a provider's applied state; scratch and user apps never share one. */
+export type AppliedPlanKey = string & { readonly AppliedPlanKey: unique symbol };
+
+export const appliedPlanKey = (app: AppCoordinate): AppliedPlanKey =>
+  (isScratchApp(app) ? scratchSlug(app.id) : app.id) as string as AppliedPlanKey;
+
+/** The app a stored record key names: the inverse of `appliedPlanKey`. */
+export const appliedPlanKeyApp = (key: string): AppCoordinate =>
+  key.startsWith(SCRATCH_SLUG_PREFIX)
+    ? { id: key.slice(SCRATCH_SLUG_PREFIX.length) as AppId, kind: "scratch" }
+    : { id: key as AppId, kind: "user" };
+
+/**
  * Resolve a native naming coordinate without changing the logical slug or persisted data name.
  *
  * A scratch app's coordinate is `s--<slug>`: a canonical user slug never contains `--`
@@ -33,32 +84,20 @@ export const SCRATCH_PLAN_EXTENSION_KEY = "@lando/core/scratch";
  * scratch id. Scratch identity comes from the explicit `kind` while planning (before the
  * scratch extension is stamped) or from that extension on a stamped or applied plan.
  */
-export const landoNativeAppSlug = (input: {
-  readonly slug: string;
-  readonly identity?: { readonly dataRoot?: string } | undefined;
-  readonly dataSlug?: string;
-  readonly kind?: LandoAppKind | undefined;
-  readonly extensions?: Readonly<Record<string, unknown>> | undefined;
-}): string =>
-  input.kind === "scratch" ||
-  (input.kind === undefined &&
-    input.extensions !== undefined &&
-    Object.hasOwn(input.extensions, SCRATCH_PLAN_EXTENSION_KEY))
-    ? `s--${input.dataSlug ?? input.slug}`
+export const landoNativeAppSlug = (
+  input: {
+    readonly slug: string;
+    readonly identity?: { readonly dataRoot?: string } | undefined;
+    readonly dataSlug?: string;
+  } & LandoAppKindEvidence,
+): string =>
+  isScratchApp(input)
+    ? scratchSlug(input.dataSlug ?? input.slug)
     : input.slug === "global"
       ? input.identity?.dataRoot === undefined
         ? "global"
         : `global-${landoDataRootToken(input.identity.dataRoot)}`
       : (input.dataSlug ?? input.slug);
-
-export const landoDependencyEnvironmentStoreName = (dataSlug: string, kind: string, digest: string): string =>
-  `lando-${
-    dataSlug.startsWith("s--")
-      ? `s--${segment(dataSlug.slice(3), APP_SLUG_MAX_LENGTH - 3)}`
-      : segment(dataSlug, APP_SLUG_MAX_LENGTH)
-  }--env--${segment(kind, 32)}-${digest.slice(0, 16)}`;
-
-import { DOMAIN_NAME_PATTERN } from "./hostname.ts";
 
 const PREFIX = "lando-";
 const DNS_LABEL_MAX_LENGTH = 63;
@@ -75,6 +114,10 @@ const segment = (value: string, maxLength: number): string =>
     .replace(/^-+/u, "")
     .slice(0, maxLength)
     .replace(/-+$/u, "");
+
+/** `dataSlug` is a native slug (`landoNativeAppSlug`), so it is already normalized and bounded. */
+export const landoDependencyEnvironmentStoreName = (dataSlug: string, kind: string, digest: string): string =>
+  `${PREFIX}${dataSlug}--env--${segment(kind, 32)}-${digest.slice(0, 16)}`;
 
 /**
  * The container name of a planned service, which is also its hostname, so it is always one
@@ -223,10 +266,13 @@ export const physicalVolumeLockTier = (nativeName: string): PhysicalVolumeLockTi
 };
 
 /**
- * The canonical in-network alias of a planned service, which also names the
- * generated leaf certificate's common name. The router verifies and dials this
- * alias for managed backend TLS, so it is derived here once. `appSlug` is the
- * normalized app identity (`normalizeAppSlug`), not the raw authored name.
+ * The canonical in-network name of a planned service, `<service>.<slug>.internal`. Network
+ * creation, DNS validation, the generated certificate's names, and the router's backend all use
+ * it, so it is derived here once. `slug` is the normalized app identity (`normalizeAppSlug`),
+ * not the raw authored name. A scratch app's is `<service>.s--<slug>.internal`, so it never
+ * equals a user app's; the global app's stays `<service>.global.internal`.
  */
-export const serviceInternalAlias = (serviceName: string, appSlug: string): string =>
-  `${serviceName}.${appSlug}.internal`;
+export const serviceInternalAlias = (
+  serviceName: string,
+  app: { readonly slug: string } & LandoAppKindEvidence,
+): string => `${serviceName}.${isScratchApp(app) ? scratchSlug(app.slug) : app.slug}.internal`;

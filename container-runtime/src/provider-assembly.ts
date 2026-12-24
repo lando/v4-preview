@@ -1,5 +1,6 @@
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
+  type AppCoordinate,
   type AppId,
   type AppPlanBase,
   type BringDownOptions,
@@ -23,6 +24,7 @@ import { Effect, Option } from "effect";
 import { type AppliedPlanCacheOptions, makeAppliedPlanCache } from "./applied-plan-cache.ts";
 import { adoptLegacyDataRoot } from "./data-root-adoption.ts";
 import { refuseOtherAppsResources } from "./foreign-owner.ts";
+import { isScratchResource } from "./labels.ts";
 import { volumeCoordinationKey } from "./native-volume-identity.ts";
 import { removeOrphanedNetworks } from "./orphaned-networks.ts";
 import { makeOwnedResourcesCleanup } from "./resource-cleanup.ts";
@@ -167,7 +169,6 @@ const makeProviderBringDown =
   (runtime: ProviderBringDownRuntime) => ({
     app: Effect.fn("RuntimeProvider.bringDownApp")(function* (
       request: {
-        readonly app: AppId;
         readonly plan: AppPlanBase;
         readonly options: BringDownOptions;
         /** The same app's recorded plan; it supplies edges and network users only, never extra services. */
@@ -201,7 +202,7 @@ const makeProviderBringDown =
         ...(bringDownOptions.purgeCaches === undefined ? {} : { purgeCaches: bringDownOptions.purgeCaches }),
       });
       yield* afterContainers;
-      yield* forgetAppliedPlanUnlessKept(appliedPlans, request.app, bringDownOptions);
+      yield* forgetAppliedPlanUnlessKept(appliedPlans, plan, bringDownOptions);
       return {
         kind: "removed",
         containers: removed.receipts,
@@ -214,7 +215,10 @@ const makeProviderBringDown =
       observed: ServiceRuntimeInfo,
       containers: ContainerDisposition,
     ): Effect.fn.Return<ObservedBringDown, ProviderError> {
-      const plan = yield* appliedPlans.resolveMutationPlan(observed.app);
+      const plan = yield* appliedPlans.resolveMutationPlan({
+        id: observed.app,
+        kind: isScratchResource(observed) ? "scratch" : "user",
+      });
       // The live inspect by id supplies the native name the receipts are matched against, so a
       // listed row without one still gets them.
       const receipts = observed.appRoot === undefined ? [] : yield* ownership.receiptsAt(observed.appRoot);
@@ -239,6 +243,7 @@ export const makeProviderPlanState = (options: ProviderPlanStateOptions) => {
 };
 
 const makeProviderResources = (options: ProviderPlanStateOptions) => {
+  const state = options.appliedPlanState;
   const store = () =>
     makeResourceOwnershipStore(options.ctx.providerId, options.appliedPlanState, options.engineIdentity);
   return {
@@ -251,9 +256,14 @@ const makeProviderResources = (options: ProviderPlanStateOptions) => {
     cleanupOwnedResources: makeOwnedResourcesCleanup({
       userDataRoot: options.userDataRoot,
       checkAppliedState: (app) =>
-        options.appliedPlanState === undefined
+        state === undefined
           ? Effect.void
-          : options.load(options.appliedPlanState, app).pipe(Effect.asVoid),
+          : Effect.forEach(
+              // A recorded resource names an app id without its kind, so neither record may be unreadable.
+              ["user", "scratch"] as const,
+              (kind) => options.load(state, { id: app, kind }),
+              { discard: true },
+            ),
       store: store(),
       ctx: options.ctx,
       ...(options.endpointNamespace === undefined ? {} : { endpointNamespace: options.endpointNamespace }),
@@ -307,7 +317,7 @@ export const rememberAppliedPlan = (
 /** A `remove` bring-down forgets the applied plan unless `removeState: false` keeps it; `stop` never does. */
 export const forgetAppliedPlanUnlessKept = (
   appliedPlans: Pick<ReturnType<typeof makeAppliedPlanCache>, "forgetPlan">,
-  app: AppId,
+  app: AppCoordinate,
   options: BringDownOptions,
 ) =>
   options.containers === "stop" || options.removeState === false ? Effect.void : appliedPlans.forgetPlan(app);

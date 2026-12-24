@@ -3,10 +3,10 @@ import {
   type LandoCommandWarning,
   type ServicePlan,
   planAppIdentity,
+  planAppKind,
 } from "@lando/sdk/schema";
 import { Predicate } from "effect";
 import { derivedServiceSource } from "../planner/derived-source.ts";
-import { buildAppKind } from "../services/build-app-kind.ts";
 
 type ProcessUserChangedWarning = Extract<LandoCommandWarning, { code: "LANDO_PROCESS_USER_CHANGED" }>;
 
@@ -32,7 +32,7 @@ export const selectProcessUserChangedWarnings = (
   plan: AppPlanBase,
   baseline: AppPlanBase | undefined,
 ): readonly ProcessUserChangedWarning[] => {
-  if (baseline === undefined || buildAppKind(plan) !== "user") return [];
+  if (baseline === undefined || planAppKind(plan) !== "user") return [];
   if (
     plan.id !== baseline.id ||
     plan.provider !== baseline.provider ||

@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
 
-import { AbsolutePath, AppId, appIdentityKey, planAppIdentity } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  AppId,
+  SCRATCH_PLAN_EXTENSION_KEY,
+  appIdentityKey,
+  planAppIdentity,
+} from "@lando/sdk/schema";
 
 import { RouterService } from "@lando/sdk/services";
 import { makeTestRouterService } from "@lando/sdk/test";
@@ -11,7 +17,6 @@ import {
   routeOwnerFromScratch,
 } from "../../src/lifecycle/route-owner.ts";
 import { makeScratchReaper } from "../../src/scratch-app/destroy.ts";
-import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
 import { withDestroyFixture } from "../scratch-app/destroy-fixture.ts";
 
 describe("routeOwnerFromPlan", () => {
@@ -23,6 +28,7 @@ describe("routeOwnerFromPlan", () => {
     // When / Then
     expect(routeOwnerFromPlan(plan)).toEqual({
       id: plan.id,
+      kind: "user",
       ownerKey: planAppIdentity(plan).ownerKey,
     });
     expect(routeOwnerFromPlan(plan).ownerKey).toBe(appIdentityKey("owner", String(root)));
@@ -49,7 +55,7 @@ describe("routeOwnerFromScratch", () => {
     const legacy = {
       ...source,
       id: AppId.make("scratch-a-111111"),
-      extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-a-111111" } },
+      extensions: { [SCRATCH_PLAN_EXTENSION_KEY]: { id: "scratch-a-111111" } },
     };
     const managedRoot = AbsolutePath.make("/data/scratch/scratch-a-111111/root");
     const managed = {
@@ -57,7 +63,7 @@ describe("routeOwnerFromScratch", () => {
       root: managedRoot,
       identity: planAppIdentity({ root: managedRoot }),
       extensions: {
-        [SCRATCH_EXTENSION_KEY]: { id: "scratch-a-111111", projectRoot: cwd },
+        [SCRATCH_PLAN_EXTENSION_KEY]: { id: "scratch-a-111111", projectRoot: cwd },
       },
     };
     const ownerB = routeOwnerFromScratch("scratch-b-222222");
@@ -125,6 +131,7 @@ describe("routeOwnerFromGlobalTeardown", () => {
     // Then
     expect(owner).toEqual({
       id: AppId.make("global"),
+      kind: "global" as const,
       ownerKey: appIdentityKey("owner", String(root)),
     });
   });

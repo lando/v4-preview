@@ -1,5 +1,11 @@
 import { mapFailures } from "@lando/sdk/command-result";
-import type { AppPlan, AppPlanBase, ServiceName, VolumeCreationFact } from "@lando/sdk/schema";
+import {
+  type AppPlan,
+  type AppPlanBase,
+  type ServiceName,
+  type VolumeCreationFact,
+  planAppKind,
+} from "@lando/sdk/schema";
 import {
   EnvironmentValueResolver,
   type EnvironmentValueResolverSession,
@@ -13,7 +19,6 @@ import { redactorForReadiness } from "../operations/service-readiness-error.ts";
 import { recheckProjectExposure } from "../project-approval/exposure.ts";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
 import { publishProviderAdvisories } from "../providers/provider-advisories.ts";
-import { buildAppKind } from "../services/build-app-kind.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { makeActivationCredentialWorker } from "./activation-credentials.ts";
 import { compensateFailure } from "./failure-compensation.ts";
@@ -97,7 +102,7 @@ export const applyActivation = Effect.fn("Activation.apply")(
               provider: request.provider,
               stateStore,
               returning:
-                request.complete === true || buildAppKind(plan) === "scratch"
+                request.complete === true || planAppKind(plan) === "scratch"
                   ? "all"
                   : new Set([
                       ...Object.values(plan.services).map(({ name }) => name),

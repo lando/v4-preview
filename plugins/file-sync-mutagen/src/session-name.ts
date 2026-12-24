@@ -27,7 +27,7 @@
 
 import { sha256Hex } from "@lando/sdk/digest";
 
-import { FileSyncSessionRef, type FileSyncSessionSpec } from "@lando/sdk/schema";
+import { FileSyncSessionRef, type FileSyncSessionSpec, landoNativeAppSlug } from "@lando/sdk/schema";
 
 /**
  * Upper bound on Mutagen session names. Mutagen does not publish a strict
@@ -61,7 +61,7 @@ export const mutagenSessionNameFromParts = (parts: {
   readonly service: string;
   readonly mountKey: string;
 }): string => {
-  const raw = `${parts.appKind === "scratch" ? "s--" : ""}${parts.appId}-${parts.service}-${parts.mountKey}`;
+  const raw = `${landoNativeAppSlug({ slug: parts.appId, kind: parts.appKind })}-${parts.service}-${parts.mountKey}`;
   const folded = sanitize(raw);
   if (folded.length === 0) return `lando-${shortHash(raw)}`;
   const sanitized =

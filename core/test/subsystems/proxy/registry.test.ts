@@ -298,7 +298,11 @@ describe("RouterService registry selection", () => {
 
     // When
     await Effect.runPromise(
-      selected.applyRoutes([], { id: AppId.make("demo"), ownerKey: appIdentityKey("owner", "/apps/demo") }),
+      selected.applyRoutes([], {
+        id: AppId.make("demo"),
+        kind: "user" as const,
+        ownerKey: appIdentityKey("owner", "/apps/demo"),
+      }),
     );
 
     // Then
@@ -370,7 +374,11 @@ describe("RouterService registry selection", () => {
       configured: Effect.succeed("missing"),
       platform: "linux",
     });
-    const owner = { id: AppId.make("demo"), ownerKey: appIdentityKey("owner", "/apps/demo") };
+    const owner = {
+      id: AppId.make("demo"),
+      kind: "user" as const,
+      ownerKey: appIdentityKey("owner", "/apps/demo"),
+    };
     const resolver: CertificateAuthorityResolverShape = {
       resolve: Effect.die("An unavailable router must not resolve a certificate authority."),
     };

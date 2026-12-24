@@ -39,7 +39,11 @@ describe("router selection at bootstrap", () => {
       config: { defaultRouterService: "missing", userDataRoot: dataRoot },
       configSources: { user: false, env: false },
     });
-    const owner = { id: AppId.make("demo"), ownerKey: appIdentityKey("owner", "/apps/demo") };
+    const owner = {
+      id: AppId.make("demo"),
+      kind: "user" as const,
+      ownerKey: appIdentityKey("owner", "/apps/demo"),
+    };
 
     const { file, reason, removed } = await Effect.runPromise(
       Effect.scoped(

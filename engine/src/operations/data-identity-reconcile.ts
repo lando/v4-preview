@@ -1,5 +1,5 @@
 import { AppDataIdentityError } from "@lando/sdk/errors";
-import { type AppPlanBase, planAppIdentity } from "@lando/sdk/schema";
+import { type AppPlanBase, isScratchApp, planAppIdentity } from "@lando/sdk/schema";
 import {
   type AppPlanPurpose,
   AppPlanner,
@@ -14,8 +14,7 @@ import {
 } from "../landofile/app-resolution.ts";
 import { readAppDataIdentity } from "../planner/data-identity.ts";
 
-const isUserAppliedPlan = (plan: AppPlanBase): boolean =>
-  plan.id !== "global" && plan.extensions["@lando/core/scratch"] === undefined;
+const isUserAppliedPlan = (plan: AppPlanBase): boolean => plan.id !== "global" && !isScratchApp(plan);
 
 /** Distinct data names carried by same-root user applied plans on any provider. */
 const unambiguousAppliedDataName = Effect.fnUntraced(function* (root: AppPlanBase["root"]) {

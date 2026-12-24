@@ -485,13 +485,13 @@ const stopResolution = (
       case "orphans": {
         if (pending !== undefined) return yield* stopRetainedStart(scope, pending, resolution);
         const result = yield* stopOrphans(resolution);
-        yield* withdrawOwnerRoutes(routeOwnerFromRoot(result.app, scope.root));
+        yield* withdrawOwnerRoutes(routeOwnerFromRoot({ id: result.app, kind: "user" }, scope.root));
         return result;
       }
       // An ownership inventory with no observed container has nothing left to stop.
       case "owned": {
         if (pending !== undefined) return yield* stopRetainedStart(scope, pending, resolution);
-        yield* withdrawOwnerRoutes(routeOwnerFromRoot(app, scope.root));
+        yield* withdrawOwnerRoutes(routeOwnerFromRoot({ id: app, kind: "user" }, scope.root));
         return unchangedResult(app);
       }
       case "absent": {

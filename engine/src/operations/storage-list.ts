@@ -49,7 +49,7 @@ export const resolveStorageOwner = Effect.fn("AppStorage.resolveOwner")(function
   const [owner] = owners;
   const providerId = owner ?? plan.provider;
   const registry = yield* RuntimeProviderRegistry;
-  yield* registry.readAppliedPlanStrict({ id: plan.id, provider: providerId });
+  yield* registry.readAppliedPlanStrict({ id: plan.id, kind: app.kind, provider: providerId });
   const provider = yield* registry.select(providerId);
   yield* requireOwningEngine(provider, app.kind, records);
   return {

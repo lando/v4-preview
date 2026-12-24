@@ -6,6 +6,7 @@ import { PluginLoadError, ProviderUnavailableError, appliedStateVersionError } f
 import type { LandoPluginModule } from "@lando/sdk/plugins";
 import {
   AbsolutePath,
+  type AppCoordinate,
   AppId,
   type AppliedAppPlan,
   GlobalConfig,
@@ -78,8 +79,8 @@ const moduleFor = (
     id: providerId,
     appliedPlans: () => inventory,
     appliedStateInventory: () => Effect.map(inventory, (plans) => ({ plans, unreadable: [] })),
-    readAppliedPlanStrict: (_ctx: unknown, appId: string) =>
-      Effect.map(inventory, (plans) => plans.find((plan) => plan.id === appId)),
+    readAppliedPlanStrict: (_ctx: unknown, app: { readonly id: string }) =>
+      Effect.map(inventory, (plans) => plans.find((plan) => plan.id === app.id)),
     make: () =>
       initialize.pipe(
         Effect.map((provider) => ({ ...TestRuntimeProvider, ...provider, id, appliedPlans: inventory })),
@@ -307,8 +308,10 @@ test.each(["offline ownership", "runtime labels beside a readable plan"] as cons
       ...contribution,
       appliedStateInventory: () =>
         Effect.succeed({ plans, unreadable: [{ appId, path, reason: "unreadable" as const }] }),
-      readAppliedPlanStrict: (ctx: Parameters<typeof contribution.readAppliedPlanStrict>[0], id: AppId) =>
-        id === appId ? Effect.fail(failure) : contribution.readAppliedPlanStrict(ctx, id),
+      readAppliedPlanStrict: (
+        ctx: Parameters<typeof contribution.readAppliedPlanStrict>[0],
+        app: AppCoordinate,
+      ) => (app.id === appId ? Effect.fail(failure) : contribution.readAppliedPlanStrict(ctx, app)),
       ...(offline
         ? {
             resourceOwnership: () =>
@@ -487,9 +490,11 @@ test.each(["destroy --root", "first start", "same-root reconciliation"] as const
                 appliedStateInventory: () => Effect.succeed({ plans, unreadable: [issue] }),
                 readAppliedPlanStrict: (
                   context: Parameters<typeof contribution.readAppliedPlanStrict>[0],
-                  id: AppId,
+                  app: AppCoordinate,
                 ) =>
-                  id === newer ? Effect.fail(protection) : contribution.readAppliedPlanStrict(context, id),
+                  app.id === newer
+                    ? Effect.fail(protection)
+                    : contribution.readAppliedPlanStrict(context, app),
                 resourceOwnership: (_context: unknown, requestedRoot: AbsolutePath) =>
                   Effect.succeed(
                     requestedRoot === receiptRoot

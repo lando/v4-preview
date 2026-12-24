@@ -15,7 +15,7 @@ test("podman wires v4 aggregate state to the all-or-nothing migration", async ()
     withLock: (_key, body) => body,
   };
 
-  await Effect.runPromiseExit(loadAppliedPlanStrict(state, AppId.make("historical")));
+  await Effect.runPromiseExit(loadAppliedPlanStrict(state, { id: AppId.make("historical"), kind: "user" }));
 
   expect(opens).toHaveLength(1);
   expect(opens[0]).toMatchObject({

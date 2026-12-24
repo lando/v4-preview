@@ -181,7 +181,10 @@ describe("public stop route withdrawal", () => {
 
         // Then nothing is destroyed, the root-derived definition is withdrawn, and the router's
         // app-network membership is reconciled even without an applied plan
-        expect(calls).toEqual([`remove:${routeOwnerFromRoot(desired.id, root).ownerKey}`, "networks"]);
+        expect(calls).toEqual([
+          `remove:${routeOwnerFromRoot({ id: desired.id, kind: "user" }, root).ownerKey}`,
+          "networks",
+        ]);
       });
     },
   );

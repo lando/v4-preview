@@ -1,8 +1,7 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import type { ScratchAppError } from "@lando/sdk/errors";
-import type { AppPlanBase, BindMountPlan } from "@lando/sdk/schema";
+import { type AppPlanBase, type BindMountPlan, planAppKind } from "@lando/sdk/schema";
 import { Effect } from "effect";
-import { planAppKind } from "../providers/app-placement.ts";
 import { isCanonicalScratchId } from "../scratch-app/identity.ts";
 import {
   type RootPin,

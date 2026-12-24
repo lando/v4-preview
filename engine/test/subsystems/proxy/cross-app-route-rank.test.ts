@@ -104,10 +104,12 @@ test("an exact host in a one-route app outranks a wildcard in a many-route app",
       yield* service.prepare?.({ defaultDomain: "lndo.site" }) ?? Effect.void;
       yield* service.applyRoutes(many, {
         id: AppId.make("many"),
+        kind: "user" as const,
         ownerKey: appIdentityKey("owner", "/apps/many"),
       });
       yield* service.applyRoutes(one, {
         id: AppId.make("one"),
+        kind: "user" as const,
         ownerKey: appIdentityKey("owner", "/apps/one"),
       });
     }),
@@ -133,10 +135,12 @@ test("a longer path prefix outranks a shorter one across apps", async () => {
       yield* service.prepare?.({ defaultDomain: "lndo.site" }) ?? Effect.void;
       yield* service.applyRoutes(bare, {
         id: AppId.make("bare"),
+        kind: "user" as const,
         ownerKey: appIdentityKey("owner", "/apps/bare"),
       });
       yield* service.applyRoutes(deep, {
         id: AppId.make("deep"),
+        kind: "user" as const,
         ownerKey: appIdentityKey("owner", "/apps/deep"),
       });
     }),

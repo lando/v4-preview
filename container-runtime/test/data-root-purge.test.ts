@@ -274,7 +274,7 @@ test("purge needs the recorded daemon, including when a different socket aliases
     expect(refusal).not.toContain("..");
     expect(refusal).not.toContain("  ");
     expect(actions).toEqual([]);
-    expect((await Effect.runPromise(store.loadAppliedPlanStrict(state, plan.id)))?.engineIdentity).toEqual(
+    expect((await Effect.runPromise(store.loadAppliedPlanStrict(state, plan)))?.engineIdentity).toEqual(
       recorded,
     );
     const replacement = await Effect.runPromise(
@@ -298,7 +298,7 @@ test("purge needs the recorded daemon, including when a different socket aliases
     const replaced = await Effect.runPromise(replacement.sweep());
     expect(replaced.retained).toHaveLength(1);
     expect(replaced.retained[0]).toContain("--forget-engine");
-    expect((await Effect.runPromise(store.loadAppliedPlanStrict(state, plan.id)))?.engineIdentity).toEqual(
+    expect((await Effect.runPromise(store.loadAppliedPlanStrict(state, plan)))?.engineIdentity).toEqual(
       recorded,
     );
   }));
@@ -500,8 +500,10 @@ test("a waived claim cannot sweep past a record that names no engine", () =>
     expect(result.retained[0]).toContain("names no engine");
     expect(result.retained[0]).toContain(`from ${plan.root}`);
     // Both records survive: nothing was dropped with the data root.
-    expect(await Effect.runPromise(store.loadAppliedPlanStrict(state, plan.id))).toBeDefined();
-    expect(await Effect.runPromise(store.loadAppliedPlanStrict(state, AppId.make("orphan")))).toBeDefined();
+    expect(await Effect.runPromise(store.loadAppliedPlanStrict(state, plan))).toBeDefined();
+    expect(
+      await Effect.runPromise(store.loadAppliedPlanStrict(state, { id: AppId.make("orphan"), kind: "user" })),
+    ).toBeDefined();
   }));
 
 /**

@@ -15,7 +15,7 @@ describe("provider-lando applied plan inspection versioning", () => {
       withLock: (_key, body) => body,
     };
 
-    await Effect.runPromiseExit(inspectAppliedPlan(state, AppId.make("example")));
+    await Effect.runPromiseExit(inspectAppliedPlan(state, { id: AppId.make("example"), kind: "user" }));
 
     expect(opens).toHaveLength(1);
     expect(opens[0]?.version).toBe(APPLIED_STATE_VERSION);
@@ -103,7 +103,7 @@ describe("provider-lando applied plan inspection versioning", () => {
       withLock: (_key, body) => body,
     };
 
-    const result = await Effect.runPromise(inspectAppliedPlan(state, appId));
+    const result = await Effect.runPromise(inspectAppliedPlan(state, { id: appId, kind: "user" }));
     expect(result).toEqual({ status: "unreadable", path: "/tmp/plugin-state/applied-plans/broken.json" });
   });
 
@@ -183,7 +183,7 @@ describe("provider-lando applied plan inspection versioning", () => {
       withLock: (_key, body) => body,
     };
 
-    const result = await Effect.runPromise(inspectAppliedPlan(state, appId));
+    const result = await Effect.runPromise(inspectAppliedPlan(state, { id: appId, kind: "user" }));
     expect(result.status).toBe("readable");
     if (result.status !== "readable") return;
     const plan: AppliedAppPlan = result.plan;

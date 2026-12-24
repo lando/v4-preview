@@ -39,7 +39,7 @@ test("reads both custom certificate files and rejects an unreadable key", async 
     const failure = await Effect.runPromise(
       Effect.flip(
         resolveCertsFeature({
-          appName: "certs-read",
+          app: { slug: "certs-read", kind: "user" },
           appRoot,
           serviceName: "web",
           certs: { cert: "./certs/custom.crt", key: "./certs/custom.key" },
@@ -68,7 +68,7 @@ test("maps route hostnames to certificate SANs and skips uncoverable HTTP wildca
   // When
   const result = await Effect.runPromise(
     resolveCertsFeature({
-      appName,
+      app: { slug: appName, kind: "user" },
       appRoot: "/tmp/certs-sans",
       serviceName: "web",
       certs: true,
@@ -103,7 +103,7 @@ test("deduplicates certificate SANs case-insensitively", async () => {
   // When
   const result = await Effect.runPromise(
     resolveCertsFeature({
-      appName: "Demo",
+      app: { slug: "Demo", kind: "user" },
       appRoot: "/tmp/certs-dedupe",
       serviceName: "web",
       certs: true,
@@ -137,7 +137,7 @@ test.each([
     const failure = await Effect.runPromise(
       Effect.flip(
         resolveCertsFeature({
-          appName,
+          app: { slug: appName, kind: "user" },
           appRoot: "/tmp/certs-bad-identity",
           serviceName,
           certs: true,

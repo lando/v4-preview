@@ -5,7 +5,7 @@ import type { ProviderError, ServiceRuntimeInfo } from "@lando/sdk/services";
 import { DateTime, Effect, Schema } from "effect";
 import type { EngineHttpApi, ProviderErrorContext } from "../engine-api.ts";
 import { engineApiFailure, missingApi, parseEngineJson } from "../engine-errors.ts";
-import { APP_LABEL, APP_ROOT_LABEL, SERVICE_LABEL } from "../labels.ts";
+import { APP_LABEL, APP_ROOT_LABEL, SERVICE_LABEL, isScratchResource } from "../labels.ts";
 import { serviceContainerOwnershipProblem } from "../native-ownership.ts";
 import { redactResponseDetails, redactorFor, withApiReason } from "../redact.ts";
 import {
@@ -211,9 +211,7 @@ export const mergeDiscoveredContainers = (
   return [
     ...owned,
     ...discovered.filter(
-      (snapshot) =>
-        !reported.has(snapshot.containerId) &&
-        (includeScratch || snapshot.labels?.["dev.lando.scratch"] !== "TRUE"),
+      (snapshot) => !reported.has(snapshot.containerId) && (includeScratch || !isScratchResource(snapshot)),
     ),
   ];
 };

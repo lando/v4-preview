@@ -18,6 +18,7 @@ import {
   type FileSyncSessionInfo,
   type ServiceShutdownObservation,
   isIdleRunStatus,
+  planAppKind,
 } from "@lando/sdk/schema";
 import {
   type AppPlanner,
@@ -280,7 +281,11 @@ export const runStopPlan = Effect.fnUntraced(function* (
   // Windows still removes the retained writers of an unfinished accelerated start before stopping.
   let retainedRemoved: readonly ContainerBringDownReceipt[] = [];
   if (retainedWriters !== undefined && quiesceRetained !== undefined) {
-    const before = yield* provider.list({ app: teardownPlan.id, includeUnplanned: true });
+    const before = yield* provider.list({
+      app: teardownPlan.id,
+      kind: planAppKind(teardownPlan),
+      includeUnplanned: true,
+    });
     yield* quiesceRetained(retainedWriters);
     retainedRemoved = before.flatMap((row) =>
       row.containerId !== undefined && Object.hasOwn(retainedWriters.services, row.service)

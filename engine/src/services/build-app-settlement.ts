@@ -7,6 +7,7 @@ import {
   TaskTreeCompleteEvent,
   TaskTreeStartEvent,
 } from "@lando/sdk/events";
+import { isScratchApp } from "@lando/sdk/schema";
 import type { BuildAppError } from "@lando/sdk/services";
 import { Cause, DateTime, Effect, Exit } from "effect";
 import {
@@ -17,7 +18,6 @@ import {
   appStepDisposition,
   failedAppStepDisposition,
 } from "./build-app-disposition.ts";
-import { isScratchPlan } from "./build-app-kind.ts";
 import { type AppStep, appStepLabel } from "./build-app-plan.ts";
 import { makeAppBuildReceipts } from "./build-app-receipts.ts";
 import type { AppBuildInput } from "./build-app-step-runner.ts";
@@ -89,7 +89,7 @@ export const makeAppBuildSettlement = (input: AppBuildInput, steps: readonly App
                   Cause.fail(
                     new BuildPhaseFailedError({
                       app: {
-                        kind: isScratchPlan(input.plan) ? "scratch" : "user",
+                        kind: isScratchApp(input.plan) ? "scratch" : "user",
                         id: input.plan.id,
                         root: input.plan.root,
                       },
@@ -119,7 +119,7 @@ export const makeAppBuildSettlement = (input: AppBuildInput, steps: readonly App
       _tag: "build-step-skip",
       eventName: "build-step-skip",
       appRef: {
-        kind: isScratchPlan(input.plan) ? "scratch" : "user",
+        kind: isScratchApp(input.plan) ? "scratch" : "user",
         id: input.redaction.redactor.redactString(input.plan.slug),
       },
       serviceName: input.redaction.redactor.redactString(appStep.step.service),

@@ -466,6 +466,7 @@ export const listAppsWithPrune = Effect.fn("AppsList.listAppsWithPrune")(functio
         const modernOutcome = yield* (
           registry.pruneAppliedPlan?.(ProviderId.make(entry.providerId), {
             appId: AppId.make(entry.appId),
+            kind: entry.scratch === true ? "scratch" : "user",
             appRoot: AbsolutePath.make(entry.appRoot),
           }) ?? Effect.succeed({ status: "kept" as const })
         ).pipe(

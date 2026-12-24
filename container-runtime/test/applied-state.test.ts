@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   APPLIED_STATE_VERSION,
   appliedPlanPath,
@@ -16,6 +19,7 @@ import {
   MountPlan,
   PortablePath,
   ProviderId,
+  SCRATCH_PLAN_EXTENSION_KEY,
   ServiceName,
   appliedPlanRecord,
   planAppIdentity,
@@ -24,6 +28,7 @@ import type { StateBucket, StateWrite } from "@lando/sdk/services";
 import { AppPlanSanitizer } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
+import { makeStateStore } from "@lando/state-store/service";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { DateTime, Effect, Schema } from "effect";
 import { AppliedPlan, AppliedPlans } from "../src/applied-state-codec.ts";
@@ -235,7 +240,7 @@ describe("applied plan state layouts", () => {
             ? makeAppliedPlanStore({ providerId: "docker", layout })
             : makeAppliedPlanStore({ providerId: "podman", layout });
         // When
-        const observed = await Effect.runPromise(store.loadAppliedPlanStrict(state, plan.id));
+        const observed = await Effect.runPromise(store.loadAppliedPlanStrict(state, plan));
         // Then
         expect(observed?.services[currentService.name]?.init).toBe(init === "off" ? false : init);
         expect(observed?.services[currentService.name]?.extensions.compose).toEqual({ restart: "no" });
@@ -308,7 +313,7 @@ describe("applied plan state layouts", () => {
           ? makeAppliedPlanStore({ providerId: "docker", layout })
           : makeAppliedPlanStore({ providerId: "podman", layout });
       // When
-      const observed = await Effect.runPromise(store.loadAppliedPlanStrict(state, current.id));
+      const observed = await Effect.runPromise(store.loadAppliedPlanStrict(state, current));
       // Then
       expect(observed?.id).toBe(current.id);
       expect(observed?.root).toBe(current.root);
@@ -324,7 +329,9 @@ describe("applied plan state layouts", () => {
     const store = makeAppliedPlanStore({ providerId: "docker", layout: "per-app" });
     const appId = AppId.make("example");
 
-    await Effect.runPromiseExit(store.loadAppliedPlanStrict(recordingStateStore(calls), appId));
+    await Effect.runPromiseExit(
+      store.loadAppliedPlanStrict(recordingStateStore(calls), { id: appId, kind: "user" }),
+    );
 
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({
@@ -340,7 +347,9 @@ describe("applied plan state layouts", () => {
     expect(calls[0]?.version).toBe(APPLIED_STATE_VERSION);
     expect(typeof calls[0]?.onVersionMismatch).toBe("function");
     expect(appliedPlansDir("/tmp/plugin-state/")).toBe("/tmp/plugin-state/applied-plans");
-    expect(appliedPlanPath("/tmp/plugin-state", appId)).toBe("/tmp/plugin-state/applied-plans/example.json");
+    expect(appliedPlanPath("/tmp/plugin-state", { id: appId, kind: "user" })).toBe(
+      "/tmp/plugin-state/applied-plans/example.json",
+    );
   });
 
   test("record layout preserves the single-file collection format at the current version", async () => {
@@ -647,7 +656,7 @@ describe("applied plan records", () => {
       layout === "per-app"
         ? Schema.decodeUnknownSync(AppliedPlan)(raw)
         : Schema.decodeUnknownSync(AppliedPlans)(raw)[plan.id];
-    expect(APPLIED_STATE_VERSION).toBe(24);
+    expect(APPLIED_STATE_VERSION).toBe(25);
     expect(decoded).toEqual(Schema.decodeUnknownSync(AppliedAppPlan)(historicalWriterValue));
     expect(decoded).toEqual(record);
   });
@@ -967,4 +976,101 @@ describe("applied state v22 process user migration", () => {
       expect(JSON.stringify(raw)).toBe(before);
     },
   );
+});
+
+test.each(["per-app", "record"] as const)(
+  "keeps a scratch plan stored under its bare id before v25 as the scratch app's record (%s)",
+  async (layout) => {
+    const dir = await mkdtemp(join(tmpdir(), "lando-applied-v24-"));
+    try {
+      const access = { enforce: async () => undefined, verify: async () => undefined };
+      const state = makePluginStateStore(
+        makeStateStore({ privateFileAccess: access }),
+        AbsolutePath.make(dir),
+        access,
+      );
+      const id = AppId.make("scratch-shop-a1b2c3");
+      const planOf = (root: string, extensions: AppPlan["extensions"]) =>
+        makeAppPlanFixture({ id, name: id, slug: id, root: AbsolutePath.make(root), extensions });
+      const scratch = planOf("/scratch", { [SCRATCH_PLAN_EXTENSION_KEY]: { id } });
+      const user = planOf("/user", {});
+      const encoded = Schema.encodeSync(AppliedAppPlan)(appliedPlanRecord(scratch));
+      await mkdir(join(dir, "applied-plans"), { recursive: true });
+      await writeFile(
+        join(dir, layout === "per-app" ? `applied-plans/${id}.json` : "applied-plans.json"),
+        JSON.stringify({ version: 24, data: layout === "per-app" ? encoded : { [id]: encoded } }),
+      );
+      const store =
+        layout === "per-app"
+          ? makeAppliedPlanStore({ providerId: "lando", layout })
+          : makeAppliedPlanStore({ providerId: "podman", layout });
+      const list =
+        layout === "per-app"
+          ? makeAppliedPlanStore({ providerId: "lando", layout }).listAppliedPlans(state, dir)
+          : makeAppliedPlanStore({ providerId: "podman", layout }).listAppliedPlans(state);
+      const root = async (kind: "user" | "scratch") =>
+        (await Effect.runPromise(store.loadAppliedPlanStrict(state, { id, kind })))?.root as
+          | string
+          | undefined;
+      const listed = async () => {
+        const inventory = await Effect.runPromise(list);
+        expect(inventory.unreadable).toEqual([]);
+        return inventory.plans.map((plan) => String(plan.root)).sort();
+      };
+
+      expect([await root("user"), await root("scratch")]).toEqual([undefined, "/scratch"]);
+      expect(await listed()).toEqual(["/scratch"]);
+
+      await Effect.runPromise(store.persistAppliedPlan(state, user));
+      expect(await listed()).toEqual(["/scratch", "/user"]);
+      await Effect.runPromise(store.persistAppliedPlan(state, scratch));
+      expect(await listed()).toEqual(["/scratch", "/user"]);
+
+      await Effect.runPromise(store.removeAppliedPlan(state, { id, kind: "scratch" }));
+      expect(await listed()).toEqual(["/user"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+test("removes and prunes a scratch plan still stored under its bare id", async () => {
+  const id = AppId.make("scratch-shop-a1b2c3");
+  const scratch = makeAppPlanFixture({
+    id,
+    root: AbsolutePath.make("/scratch"),
+    extensions: { [SCRATCH_PLAN_EXTENSION_KEY]: { id } },
+  });
+  const store = makeAppliedPlanStore({ providerId: "lando", layout: "per-app" });
+  const seeded = async () => {
+    const dir = await mkdtemp(join(tmpdir(), "lando-applied-v24-"));
+    const access = { enforce: async () => undefined, verify: async () => undefined };
+    const file = join(dir, "applied-plans", `${id}.json`);
+    await mkdir(join(dir, "applied-plans"), { recursive: true });
+    const data = Schema.encodeSync(AppliedAppPlan)(appliedPlanRecord(scratch));
+    await writeFile(file, JSON.stringify({ version: 24, data }));
+    const state = makePluginStateStore(
+      makeStateStore({ privateFileAccess: access }),
+      AbsolutePath.make(dir),
+      access,
+    );
+    return { dir, file, state };
+  };
+  const [removed, pruned] = [await seeded(), await seeded()];
+  try {
+    await Effect.runPromise(store.removeAppliedPlan(removed.state, { id, kind: "user" }));
+    expect(await Bun.file(removed.file).exists()).toBe(true);
+    await Effect.runPromise(store.removeAppliedPlan(removed.state, { id, kind: "scratch" }));
+    expect(await Bun.file(removed.file).exists()).toBe(false);
+
+    const appRoot = AbsolutePath.make("/scratch");
+    const prune = (kind: "user" | "scratch") =>
+      Effect.runPromise(store.pruneAppliedPlan(pruned.state, { appId: id, kind, appRoot }));
+    expect(await prune("user")).toEqual({ status: "kept" });
+    expect(await prune("scratch")).toEqual({ status: "removed" });
+    expect(await Bun.file(pruned.file).exists()).toBe(false);
+  } finally {
+    await rm(removed.dir, { recursive: true, force: true });
+    await rm(pruned.dir, { recursive: true, force: true });
+  }
 });

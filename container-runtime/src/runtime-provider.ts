@@ -1,5 +1,5 @@
 import { type AppliedStateVersionError, ProviderUnavailableError } from "@lando/sdk/errors";
-import type { AppId, AppPlanBase, PortablePath, ServiceName } from "@lando/sdk/schema";
+import type { AppCoordinate, AppId, AppPlanBase, PortablePath, ServiceName } from "@lando/sdk/schema";
 import { planDataId } from "@lando/sdk/schema";
 import type {
   AppSelector,
@@ -17,6 +17,7 @@ import type {
 } from "@lando/sdk/services";
 import { Effect, type Scope, Stream } from "effect";
 
+import { selectedApp } from "./applied-plan-cache.ts";
 import type { ProviderDataPlane } from "./data-plane.ts";
 import type { ProviderErrorContext } from "./engine-api.ts";
 
@@ -25,10 +26,10 @@ export { readAppEnvironment } from "./app-environment.ts";
 export interface ResolvedProviderOpsInput {
   readonly ctx: ProviderErrorContext;
   readonly resolvePlan: (
-    app: AppId,
+    app: AppCoordinate,
   ) => Effect.Effect<AppPlanBase | undefined, ProviderUnavailableError | AppliedStateVersionError>;
   readonly beforeMutation?: (
-    app: AppId,
+    app: AppCoordinate,
   ) => Effect.Effect<void, ProviderUnavailableError | AppliedStateVersionError>;
   readonly noPlanError: (app: AppId, operation: string) => ProviderError;
   readonly before?: (
@@ -99,7 +100,10 @@ export type ResolvedProviderOperation = keyof ResolvedProviderOps;
 export const makeResolvedProviderOps = (input: ResolvedProviderOpsInput): ResolvedProviderOps => {
   const before = (operation: ResolvedProviderOperation, plan?: AppPlanBase, service?: ServiceName) =>
     input.before?.(operation, plan, service) ?? Effect.void;
-  const beforeMutation = (app: AppId) => input.beforeMutation?.(app) ?? Effect.void;
+  const beforeMutation = (app: AppCoordinate) => input.beforeMutation?.(app) ?? Effect.void;
+  // A volume ref names an app id without its kind, so neither app's record may be unreadable.
+  const beforeVolumeMutation = (id: AppId) =>
+    Effect.forEach(["user", "scratch"] as const, (kind) => beforeMutation({ id, kind }), { discard: true });
   const unavailable = (operation: string) =>
     new ProviderUnavailableError({
       providerId: input.ctx.providerId,
@@ -120,8 +124,8 @@ export const makeResolvedProviderOps = (input: ResolvedProviderOpsInput): Resolv
     const supplied = target.plan;
     const read =
       supplied === undefined || observational || input.beforeMutation === undefined
-        ? input.resolvePlan(target.app).pipe(Effect.map((recorded) => supplied ?? recorded))
-        : beforeMutation(target.app).pipe(Effect.as(supplied));
+        ? input.resolvePlan(selectedApp(target)).pipe(Effect.map((recorded) => supplied ?? recorded))
+        : beforeMutation(selectedApp(target)).pipe(Effect.as(supplied));
     return read.pipe(
       Effect.flatMap((plan) =>
         plan === undefined
@@ -132,7 +136,7 @@ export const makeResolvedProviderOps = (input: ResolvedProviderOpsInput): Resolv
   };
   const withOptionalPlan = (target: ExecTarget) =>
     input
-      .resolvePlan(target.app)
+      .resolvePlan(selectedApp(target))
       .pipe(
         Effect.map((plan) =>
           target.plan !== undefined || plan === undefined ? target : { ...target, plan },
@@ -272,7 +276,7 @@ export const makeResolvedProviderOps = (input: ResolvedProviderOpsInput): Resolv
     importVolume: <E, R>(spec: VolumeArchiveImportSpec<E, R>) =>
       requireDataPlane("importVolume").pipe(
         Effect.flatMap((dataPlane) =>
-          beforeMutation(spec.target.app).pipe(
+          beforeVolumeMutation(spec.target.app).pipe(
             Effect.andThen(before("importVolume")),
             Effect.flatMap(() => dataPlane.importVolume(spec)),
           ),
@@ -281,7 +285,7 @@ export const makeResolvedProviderOps = (input: ResolvedProviderOpsInput): Resolv
     snapshotVolume: (spec) =>
       requireDataPlane("snapshotVolume").pipe(
         Effect.flatMap((dataPlane) =>
-          beforeMutation(spec.volume.app).pipe(
+          beforeVolumeMutation(spec.volume.app).pipe(
             Effect.andThen(before("snapshotVolume")),
             Effect.flatMap(() => dataPlane.snapshotVolume(spec)),
           ),
@@ -305,7 +309,7 @@ export const makeResolvedProviderOps = (input: ResolvedProviderOpsInput): Resolv
     ) =>
       requireDataPlane("restoreVolume").pipe(
         Effect.flatMap((dataPlane) =>
-          beforeMutation(spec.target.app).pipe(
+          beforeVolumeMutation(spec.target.app).pipe(
             Effect.andThen(before("restoreVolume")),
             Effect.flatMap(() => dataPlane.restoreVolume(spec, options)),
           ),
@@ -320,7 +324,7 @@ export const makeResolvedProviderOps = (input: ResolvedProviderOpsInput): Resolv
     removeVolume: (ref, expectedGeneration) =>
       requireDataPlane("removeVolume").pipe(
         Effect.flatMap((dataPlane) =>
-          beforeMutation(ref.app).pipe(
+          beforeVolumeMutation(ref.app).pipe(
             Effect.andThen(before("removeVolume")),
             Effect.flatMap(() => dataPlane.removeVolume(ref, expectedGeneration)),
           ),
@@ -329,7 +333,7 @@ export const makeResolvedProviderOps = (input: ResolvedProviderOpsInput): Resolv
     copyToService: (target, spec) =>
       requireDataPlane("copyToService").pipe(
         Effect.flatMap((dataPlane) =>
-          beforeMutation(target.app).pipe(
+          beforeMutation(selectedApp(target)).pipe(
             Effect.andThen(withOptionalPlan(target)),
             Effect.flatMap((resolved) =>
               before("copyToService", resolved.plan).pipe(

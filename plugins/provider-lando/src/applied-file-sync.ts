@@ -6,8 +6,8 @@ import {
   type AppPlanBase,
   type FileSyncSessionSpec,
   fileSyncVolumeName,
+  fileSyncVolumePrefix,
   hasStructuralFileSyncCoverage,
-  landoNativeAppSlug,
 } from "@lando/sdk/schema";
 import type { AppliedFileSyncInspection } from "@lando/sdk/services";
 import { Effect } from "effect";
@@ -22,15 +22,7 @@ export const verifiedFileSyncSessions = (
 };
 
 const expectedVolumeNames = (plan: AppPlanBase): ReadonlySet<string> =>
-  new Set(
-    plan.fileSync.map(({ session }) =>
-      fileSyncVolumeName(
-        landoNativeAppSlug({ slug: plan.name, extensions: plan.extensions }),
-        session.service,
-        session.mountKey,
-      ),
-    ),
-  );
+  new Set(plan.fileSync.map(({ session }) => fileSyncVolumeName(plan, session.service, session.mountKey)));
 
 const syncVolumeEvidence = (body: string, plan: AppPlanBase): "none" | "accelerated" | "unknown" => {
   let parsed: unknown;
@@ -44,10 +36,7 @@ const syncVolumeEvidence = (body: string, plan: AppPlanBase): "none" | "accelera
   if (volumes === null) return "none";
   if (!Array.isArray(volumes)) return "unknown";
   const expected = expectedVolumeNames(plan);
-  const appPrefix = `${landoNativeAppSlug({ slug: plan.name, extensions: plan.extensions })}-`.replace(
-    /[^a-zA-Z0-9_.-]/gu,
-    "-",
-  );
+  const appPrefix = fileSyncVolumePrefix(plan);
   const plausiblePreviousSyncName = (name: string): boolean =>
     name.startsWith(appPrefix) && (name.endsWith("-app-mount") || /-mount-[0-9a-f]{8}$/u.test(name));
   for (const item of volumes) {
@@ -60,7 +49,8 @@ const syncVolumeEvidence = (body: string, plan: AppPlanBase): "none" | "accelera
     const app = labels === null || labels === undefined ? undefined : Reflect.get(labels, APP_LABEL);
     const kind =
       labels === null || labels === undefined ? undefined : Reflect.get(labels, "dev.lando.sync.kind");
-    if (app === String(plan.id) && kind === "volume") return "accelerated";
+    // Scratch and user apps may share the labeled id, but never the name prefix.
+    if (app === String(plan.id) && kind === "volume" && name.startsWith(appPrefix)) return "accelerated";
     if (expected.has(name) || plausiblePreviousSyncName(name)) return "unknown";
   }
   return "none";
@@ -72,7 +62,7 @@ export const inspectAppliedFileSync = Effect.fnUntraced(function* (
   api: Pick<PodmanApiClient, "request">,
   plan: AppPlanBase,
 ): Effect.fn.Return<AppliedFileSyncInspection> {
-  const prior = yield* inspectAppliedPlan(stateStore, plan.id);
+  const prior = yield* inspectAppliedPlan(stateStore, plan);
   if (prior.status === "unreadable" || prior.status === "newer-version")
     return { status: "unknown" } as const;
   if (prior.status === "readable") {

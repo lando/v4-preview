@@ -128,6 +128,7 @@ const traefikStartScript = [
   `cat > ${TRAEFIK_DYNAMIC_CONFIG_DIR}/route-filters.yml <<'LANDO_TRAEFIK_ROUTES'`,
   renderTraefikDynamicConfig(routes, {
     id: AppId.make(SLUG),
+    kind: "user" as const,
     ownerKey: appIdentityKey("owner", SLUG),
   }).trimEnd(),
   "LANDO_TRAEFIK_ROUTES",

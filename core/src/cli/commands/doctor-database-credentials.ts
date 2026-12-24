@@ -4,6 +4,7 @@ import {
   checkDatabaseCredentials,
   databaseCredentialRemediation,
 } from "@lando/engine/operations/database-credentials";
+import { planAppKind } from "@lando/sdk/schema";
 import { EnvironmentValueResolver, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Clock, Effect, Option } from "effect";
 import type { DoctorFinding, DoctorSectionResult, DoctorSkipInput } from "./doctor-contract";
@@ -48,7 +49,7 @@ const collect = Effect.fnUntraced(function* (redact: (value: string) => string, 
     return skippedSection(
       `Provider ${provider.id} holding the applied app is idle; no database logins were checked.`,
     );
-  const running = yield* provider.list({ app: target.plan.id });
+  const running = yield* provider.list({ app: target.plan.id, kind: planAppKind(target.plan) });
   const runningNames = new Set(
     running.filter((entry) => entry.status === "running").map((entry) => String(entry.service)),
   );

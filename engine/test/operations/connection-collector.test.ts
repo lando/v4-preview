@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test";
 import { ProviderUnavailableError, ServiceNotFoundError } from "@lando/sdk/errors";
-import { AppId, ServiceName, StartedService, appIdentityKey } from "@lando/sdk/schema";
+import {
+  AppId,
+  SCRATCH_PLAN_EXTENSION_KEY,
+  ServiceName,
+  StartedService,
+  appIdentityKey,
+} from "@lando/sdk/schema";
 import { RouterService, RuntimeProviderRegistry, type ServiceRuntimeInfo } from "@lando/sdk/services";
 import {
   makeTestRouterService,
@@ -13,7 +19,6 @@ import {
   collectPlanObservations,
   observeService,
 } from "../../src/operations/connection-collector.ts";
-import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
 import { plan, web } from "./start-progress-topology-support.ts";
 
 test("observes an unapplied service as absent while preserving provider failures", async () => {
@@ -227,11 +232,11 @@ test("observes cwd scratch routes under the scratch owner instead of the source 
     priority: 2,
     backend: { service: web.name, protocol: "http" as const, port: 3000 },
   };
-  const scratch = { ...plan, id, routes: [route], extensions: { [SCRATCH_EXTENSION_KEY]: { id } } };
+  const scratch = { ...plan, id, routes: [route], extensions: { [SCRATCH_PLAN_EXTENSION_KEY]: { id } } };
   const router = makeTestRouterService();
   await Effect.runPromise(Effect.scoped(router.setup({ defaultDomain: "lndo.site" })));
   await Effect.runPromise(
-    router.applyRoutes([route], { id, ownerKey: appIdentityKey("owner", `scratch:${id}`) }),
+    router.applyRoutes([route], { id, kind: "scratch", ownerKey: appIdentityKey("owner", `scratch:${id}`) }),
   );
   const runtime = observeService(scratch, {
     app: id,

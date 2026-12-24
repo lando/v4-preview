@@ -1661,7 +1661,7 @@ describe("AppPlannerLayer.layer", () => {
       ]);
       expect(
         plannedFileSyncSessions(appPlan)?.map(({ service, volumeName }) => [service, volumeName]),
-      ).toEqual([["web", fileSyncVolumeName("prepare-steps", "web", "app-mount")]]);
+      ).toEqual([["web", fileSyncVolumeName({ name: "prepare-steps" }, "web", "app-mount")]]);
       expect(Result.isSuccess(normalizeFileSyncBundle(appPlan))).toBe(true);
       const info = projectFileSyncPolicy(appPlan);
       const [webInfo, jobInfo] = info.services;

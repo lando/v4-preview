@@ -16,6 +16,7 @@ import {
   fileSyncOwner,
   landoServiceContainerName,
   serviceAppMount,
+  serviceInternalAlias,
   validationIssue,
 } from "@lando/sdk/schema";
 import { Effect, Predicate, Schema } from "effect";
@@ -84,7 +85,7 @@ export const createBuildPrepareJobs = Effect.fn("AppPlanner.buildPrepareJobs")(f
       services: Object.fromEntries(
         input.plannedServiceDrafts.map((entry) => [entry.name, entry.draft.normalizedConfig]),
       ),
-      appSlug: input.appSlug,
+      app: { slug: input.appSlug, kind: input.appKind },
     }).map((claim) => [claim.name.toLowerCase(), claim.service]),
   );
   for (const name of services.keys()) {
@@ -115,7 +116,11 @@ export const createBuildPrepareJobs = Effect.fn("AppPlanner.buildPrepareJobs")(f
           : { source: "user", user };
     const command = ["sh", "-c", PREPARE_SCRIPT, "lando-prepare", ...steps.map((step) => step.run)];
     const name = ServiceName.make(`${entry.name}-prepare`);
-    const claims = [name, `${name}.${input.appSlug}.internal`, landoServiceContainerName(slug, name)];
+    const claims = [
+      name,
+      serviceInternalAlias(name, { slug: input.appSlug, kind: input.appKind }),
+      landoServiceContainerName(slug, name),
+    ];
     for (const value of claims) {
       const previous = claimed.get(value.toLowerCase());
       if (previous !== undefined)

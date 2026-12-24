@@ -60,7 +60,8 @@ const setup = (input: {
     inspect: (t) =>
       Effect.sync(() => {
         const runtime = databaseRuntime(previous, t.service);
-        if (t.plan === undefined) return runtime;
+        // Admission inspects before apply; readiness inspects after it.
+        if (t.plan === undefined || mutations.includes("apply")) return runtime;
         observations.push("inspect");
         if (input.evidence === "stopped") return { ...runtime, status: "exited", exitCode: 0 } as const;
         if (input.proof === "wrong-app") return { ...runtime, appRoot: AbsolutePath.make("/foreign") };

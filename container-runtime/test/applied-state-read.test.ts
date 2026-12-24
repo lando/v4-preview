@@ -38,7 +38,7 @@ test("a shared record that is unreadable names the cleanup command for the app b
   const store = makeAppliedPlanStore({ providerId: "podman", layout: "record" });
   // When the global app's plan is read strictly.
   const failure = await Effect.runPromise(
-    Effect.flip(store.loadAppliedPlanStrict(state, AppId.make("global"))),
+    Effect.flip(store.loadAppliedPlanStrict(state, { id: AppId.make("global"), kind: "user" })),
   );
   // Then the refusal is the strict read error and names global cleanup.
   expect(failure).toMatchObject({ _tag: "ProviderUnavailableError", operation: "applied-state.read" });

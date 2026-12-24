@@ -76,7 +76,7 @@ test("matches an accelerated user bind by mountKey after an internal integration
       },
     ],
   });
-  const source = fileSyncVolumeName(plan.name, String(service.name), "mount-workspace");
+  const source = fileSyncVolumeName(plan, String(service.name), "mount-workspace");
 
   // When
   const { row } = await runInfo(

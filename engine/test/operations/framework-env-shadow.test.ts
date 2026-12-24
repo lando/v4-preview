@@ -9,6 +9,7 @@ import {
   CLONED_SERVICE_PROVENANCE_KEY,
   COMMAND_WARNING_CODES,
   ProviderId,
+  SCRATCH_PLAN_EXTENSION_KEY,
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
@@ -22,7 +23,6 @@ import {
   planMayHaveFrameworkEnvShadow,
 } from "../../src/operations/framework-env-shadow.ts";
 import { publishStartWarnings } from "../../src/operations/start-warnings.ts";
-import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
 import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import { layer as eventServiceLayer } from "../../src/services/event-service.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
@@ -55,7 +55,7 @@ const planWith = (input: {
     provider: ProviderId.make("lando"),
     services: input.services,
     primaryService: undefined,
-    extensions: kind === "scratch" ? { [SCRATCH_EXTENSION_KEY]: {} } : {},
+    extensions: kind === "scratch" ? { [SCRATCH_PLAN_EXTENSION_KEY]: {} } : {},
   });
 };
 

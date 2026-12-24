@@ -1,6 +1,7 @@
 import {
   type EndpointDeclaration,
   type GeneratedCertificateEndpoint,
+  type LandoAppKind,
   PortNumber,
   isRootContainerUser,
   normalizeAppSlug,
@@ -27,7 +28,12 @@ export const generatedTlsServerName = (input: {
   readonly serviceName: string;
   readonly appName: string;
   readonly appRoot: string;
-}): string => serviceInternalAlias(input.serviceName, normalizeAppSlug(input.appName, input.appRoot));
+  readonly appKind: LandoAppKind | undefined;
+}): string =>
+  serviceInternalAlias(input.serviceName, {
+    slug: normalizeAppSlug(input.appName, input.appRoot),
+    kind: input.appKind,
+  });
 
 /** Whether the effective service asks for a generated leaf certificate. */
 export const generatedCertificateRequested = (config: { readonly certs?: unknown }): boolean =>
@@ -79,6 +85,7 @@ export const nativeTlsListener = (input: {
   readonly serviceName: string;
   readonly appName: string;
   readonly appRoot: string;
+  readonly appKind: LandoAppKind | undefined;
 }): ApacheNativeTls => ({
   plainPort: PortNumber.make(input.plainPort),
   tlsPort: generatedTlsListenerPort(input.plainPort),

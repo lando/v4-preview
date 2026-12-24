@@ -86,7 +86,12 @@ const harness = async ({
 type Harness = Awaited<ReturnType<typeof harness>>;
 
 const options: LogsAppOptions = { services: [worker] };
-const scratch = ({ provider }: Harness) => ({ id: applied.id, provider, leftovers: [leftover] });
+const scratch = ({ provider }: Harness) => ({
+  id: applied.id,
+  kind: "scratch" as const,
+  provider,
+  leftovers: [leftover],
+});
 const readers: Readonly<
   Record<string, (h: Harness) => Effect.Effect<unknown, unknown, RuntimeProviderRegistry>>
 > = {

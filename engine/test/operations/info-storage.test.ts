@@ -123,7 +123,7 @@ test("keeps incompatible source at the same destination runtime-only", async () 
 });
 
 test("recognizes accelerated application mounts without marking them missing", async () => {
-  const source = fileSyncVolumeName(plan.name, String(service.name), "app-mount");
+  const source = fileSyncVolumeName(plan, String(service.name), "app-mount");
   const { row } = await runInfo(
     withAppMount(service, { ...appMount, realization: "accelerated", mountKey: "app-mount" }),
     { status: "present", mounts: [{ type: "volume", source, target: "/app", readOnly: false }] },

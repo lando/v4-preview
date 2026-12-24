@@ -21,7 +21,7 @@ export const makeAppBuildObservation = (input: AppBuildInput) => {
     let observation = observations.get(service);
     if (observation === undefined) {
       observation = yield* Effect.cached(
-        input.provider.inspect({ app: input.plan.id, service }).pipe(
+        input.provider.inspect({ app: input.plan.id, plan: input.plan, service }).pipe(
           Effect.map((info) => (info.containerId === "" ? undefined : info.containerId)),
           Effect.catchCause((cause) =>
             cause.reasons.every(Cause.isFailReason) ? Effect.succeed(undefined) : Effect.failCause(cause),

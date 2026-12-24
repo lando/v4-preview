@@ -1,5 +1,5 @@
 import { makeResourceOwnershipStore } from "@lando/container-runtime/provider-assembly";
-import type { AbsolutePath, AppId, ProviderId } from "@lando/sdk/schema";
+import type { AbsolutePath, AppCoordinate, AppId, ProviderId } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
 import { type Context, Effect } from "effect";
 import type { AppliedStateProvider } from "./applied-state-resolution.ts";
@@ -28,9 +28,9 @@ export const makeAppliedStateProvider = Effect.fnUntraced(function* (
     appliedStateInventory: contribution
       .appliedStateInventory(context)
       .pipe(Effect.provideService(PathsService, services.paths)),
-    readAppliedPlanStrict: (appId: Parameters<typeof contribution.readAppliedPlanStrict>[1]) =>
+    readAppliedPlanStrict: (app: AppCoordinate) =>
       contribution
-        .readAppliedPlanStrict(context, appId)
+        .readAppliedPlanStrict(context, app)
         .pipe(Effect.provideService(PathsService, services.paths)),
     ...(resourceOwnership === undefined
       ? {}

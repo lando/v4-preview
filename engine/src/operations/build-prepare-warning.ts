@@ -1,6 +1,5 @@
-import type { AppPlanBase, LandoCommandWarning } from "@lando/sdk/schema";
+import { type AppPlanBase, type LandoCommandWarning, planAppKind } from "@lando/sdk/schema";
 import { BUILD_PREPARE_NOT_RUN_EXTENSION_KEY } from "../planner/build-prepare.ts";
-import { buildAppKind } from "../services/build-app-kind.ts";
 
 type BuildPrepareWarning = Extract<LandoCommandWarning, { code: "LANDO_BUILD_PREPARE_NOT_RUN" }>;
 
@@ -10,7 +9,7 @@ type BuildPrepareWarning = Extract<LandoCommandWarning, { code: "LANDO_BUILD_PRE
  * fork reads the user app's Landofile, so its advice keeps the steps where they are.
  */
 export const selectBuildPrepareWarnings = (plan: AppPlanBase): readonly BuildPrepareWarning[] => {
-  const scratch = buildAppKind(plan) === "scratch";
+  const scratch = planAppKind(plan) === "scratch";
   return Object.values(plan.services).flatMap((service) =>
     service.extensions[BUILD_PREPARE_NOT_RUN_EXTENSION_KEY] === true
       ? [

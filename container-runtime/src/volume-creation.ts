@@ -3,6 +3,7 @@ import {
   AbsolutePath,
   type AppPlanBase,
   LANDO_DATA_ROOT_LABEL,
+  SCRATCH_PLAN_EXTENSION_KEY,
   type VolumeCreationFact,
   planDataId,
 } from "@lando/sdk/schema";
@@ -23,7 +24,7 @@ import { volumeOwnershipLabels } from "./volume-ownership.ts";
 const scratchVolumeLabels = (
   plan: Pick<AppPlanBase, "id" | "extensions">,
 ): Readonly<Record<string, string>> => {
-  const scratch = plan.extensions["@lando/core/scratch"];
+  const scratch = plan.extensions[SCRATCH_PLAN_EXTENSION_KEY];
   const scratchId = typeof scratch === "object" && scratch !== null ? Reflect.get(scratch, "id") : undefined;
   return scratchId === plan.id && typeof scratchId === "string"
     ? { [SCRATCH_LABEL]: "TRUE", [SCRATCH_ID_LABEL]: scratchId }

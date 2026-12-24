@@ -8,6 +8,7 @@ import {
   AGENT_SOCKET_CONTAINER_DIR,
   type AppPlanBase,
   GPG_AGENT_SOCKET_NAME,
+  SCRATCH_PLAN_EXTENSION_KEY,
   SSH_AGENT_SOCKET_NAME,
   type ServicePlan,
 } from "@lando/sdk/schema";
@@ -36,6 +37,11 @@ export const SNAPSHOT_STORE_LABEL = "dev.lando.snapshot-store" as const;
 export const VOLUME_INSTANCE_LABEL = "dev.lando.volume-instance" as const;
 export const SCRATCH_LABEL = "dev.lando.scratch" as const;
 export const SCRATCH_ID_LABEL = "dev.lando.scratch-id" as const;
+
+/** The observed counterpart of `isScratchApp`: whether a resource's labels mark it scratch-owned. */
+export const isScratchResource = (resource: {
+  readonly labels?: Readonly<Record<string, string>> | undefined;
+}): boolean => resource.labels?.[SCRATCH_LABEL] === "TRUE";
 export const AGENT_SESSION_LABEL = "dev.lando.agent-session" as const;
 export const CREATE_CONFIG_LABEL = "dev.lando.create-config" as const;
 /** Present, as `true`, only on a container created to run Lando's holder instead of the service's process. */
@@ -105,7 +111,7 @@ export const containerIntegrationLabels = (
 };
 
 export const scratchLabelsForPlan = (plan: AppPlanBase): Record<string, string> => {
-  const scratch = plan.extensions["@lando/core/scratch"];
+  const scratch = plan.extensions[SCRATCH_PLAN_EXTENSION_KEY];
   const scratchId = typeof scratch === "object" && scratch !== null ? Reflect.get(scratch, "id") : undefined;
   return scratchId === plan.id && typeof scratchId === "string"
     ? { [SCRATCH_LABEL]: "TRUE", [SCRATCH_ID_LABEL]: scratchId }

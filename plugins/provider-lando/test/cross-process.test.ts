@@ -379,7 +379,7 @@ describe("provider-lando cross-process state", () => {
       );
       await runOnce(provider.apply(hostProxyPlan, { reconcile: false }).pipe(Effect.scoped));
 
-      const persisted = await readFile(appliedPlanPath(stateDir, hostProxyPlan.id), "utf8");
+      const persisted = await readFile(appliedPlanPath(stateDir, hostProxyPlan), "utf8");
       expect(persisted).not.toContain("LANDO_HOST_PROXY_TOKEN");
       expect(persisted).not.toContain("LANDO_HOST_PROXY_SESSION");
       expect(persisted).not.toContain("LANDO_HOST_PROXY_SOCKET");
@@ -436,11 +436,11 @@ describe("provider-lando cross-process state", () => {
 
       // Forced recreation alone still merges; only a complete apply replaces the record.
       await runOnce(provider.apply(first, { reconcile: true }).pipe(Effect.scoped));
-      const recreated = await runOnce(loadAppliedPlanStrict(appliedPlanState(stateDir), plan.id));
+      const recreated = await runOnce(loadAppliedPlanStrict(appliedPlanState(stateDir), plan));
       expect(Object.keys(recreated?.services ?? {}).sort()).toEqual(["database", "web"]);
 
       await runOnce(provider.apply(first, { reconcile: false, complete: true }).pipe(Effect.scoped));
-      const replaced = await runOnce(loadAppliedPlanStrict(appliedPlanState(stateDir), plan.id));
+      const replaced = await runOnce(loadAppliedPlanStrict(appliedPlanState(stateDir), plan));
       expect(Object.keys(replaced?.services ?? {})).toEqual(["database"]);
     });
   });
@@ -472,7 +472,7 @@ describe("provider-lando cross-process state", () => {
         runOnce(providerB.apply(second, { reconcile: false }).pipe(Effect.scoped)),
       ]);
 
-      const persisted = await runOnce(loadAppliedPlanStrict(appliedPlanState(stateDir), plan.id));
+      const persisted = await runOnce(loadAppliedPlanStrict(appliedPlanState(stateDir), plan));
       expect(Object.keys(persisted?.services ?? {}).sort()).toEqual(["database", "web"]);
     });
   });
@@ -537,7 +537,7 @@ describe("provider-lando cross-process state", () => {
       );
       await runOnce(providerA.apply(plan, { reconcile: false }).pipe(Effect.scoped));
 
-      expect(await fileExists(appliedPlanPath(stateDir, plan.id))).toBe(true);
+      expect(await fileExists(appliedPlanPath(stateDir, plan))).toBe(true);
       expect(fake.existing.has("lando-crossprocessapp--database")).toBe(true);
       expect(fake.existing.has("lando-crossprocessapp--web")).toBe(true);
 
@@ -565,7 +565,7 @@ describe("provider-lando cross-process state", () => {
       expect(fake.existing.size).toBe(0);
       expect(Array.from(fake.networks)).toEqual(["lando_bridge_network"]);
       expect(fake.volumes.has("crossprocessapp_database_data")).toBe(true);
-      expect(await fileExists(appliedPlanPath(stateDir, plan.id))).toBe(false);
+      expect(await fileExists(appliedPlanPath(stateDir, plan))).toBe(false);
     });
   });
 
@@ -605,7 +605,7 @@ describe("provider-lando cross-process state", () => {
       await runOnce(providerB.bringDown({ app: plan.id }, { containers: "remove", volumes: true }));
 
       expect(fake.volumes.has("crossprocessapp_database_data")).toBe(false);
-      expect(await fileExists(appliedPlanPath(stateDir, plan.id))).toBe(false);
+      expect(await fileExists(appliedPlanPath(stateDir, plan))).toBe(false);
     });
   });
 
@@ -729,8 +729,8 @@ describe("provider-lando cross-process state", () => {
       ).toHaveLength(1);
       expect(fake.existing.size).toBe(0);
       expect(fake.volumes.has("crossprocessapp_database_data")).toBe(true);
-      expect(await fileExists(appliedPlanPath(stateDir, plan.id))).toBe(true);
-      expect((await runOnce(loadAppliedPlanStrict(appliedPlanState(stateDir), plan.id)))?.stores).toEqual(
+      expect(await fileExists(appliedPlanPath(stateDir, plan))).toBe(true);
+      expect((await runOnce(loadAppliedPlanStrict(appliedPlanState(stateDir), plan)))?.stores).toEqual(
         plan.stores,
       );
 
@@ -738,7 +738,7 @@ describe("provider-lando cross-process state", () => {
       const providerB = await makeProvider();
       await runOnce(providerB.bringDown({ app: plan.id }, { containers: "remove", volumes: true }));
       expect(fake.volumes.has("crossprocessapp_database_data")).toBe(false);
-      expect(await fileExists(appliedPlanPath(stateDir, plan.id))).toBe(false);
+      expect(await fileExists(appliedPlanPath(stateDir, plan))).toBe(false);
       expect(
         fake.calls.filter(
           (call) => call.method === "DELETE" && call.path === "/volumes/crossprocessapp_database_data",
@@ -783,7 +783,7 @@ describe("provider-lando cross-process state", () => {
         providerB.bringDown({ app: plan.id }, { containers: "remove", volumes: false, removeState: false }),
       );
 
-      expect(await fileExists(appliedPlanPath(stateDir, plan.id))).toBe(true);
+      expect(await fileExists(appliedPlanPath(stateDir, plan))).toBe(true);
 
       const providerC = await runOnce(
         RuntimeProvider.pipe(

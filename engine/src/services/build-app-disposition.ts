@@ -1,10 +1,9 @@
 import type { ScheduleOutcome } from "@lando/container-runtime/dependency-schedule";
 import { failureOutcomeFromCause, taggedErrorJson } from "@lando/sdk/command-result";
 import { BuildStepFailedError, type EventError } from "@lando/sdk/errors";
-import type { AbsolutePath, LandoCommandWarning } from "@lando/sdk/schema";
+import { type AbsolutePath, type LandoCommandWarning, planAppKind } from "@lando/sdk/schema";
 import type { BuildAppError, StateBucket } from "@lando/sdk/services";
 import { Cause, type Effect } from "effect";
-import { buildAppKind } from "./build-app-kind.ts";
 import type { AppStep } from "./build-app-plan.ts";
 import {
   type AppBuildInput,
@@ -102,7 +101,7 @@ export const appStepDisposition = (
         return { outcome: "succeeded", summary: `Built ${subject}`, durationMs: result.durationMs };
       const { command: _, ...stepReference } = step;
       const unobserved = result.failureOrigin === "unobserved-exit";
-      const kind = buildAppKind(input.plan);
+      const kind = planAppKind(input.plan);
       const baseRemediation =
         kind === "scratch"
           ? `Fix step ${step.id}, then run lando start.`

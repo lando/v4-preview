@@ -7,7 +7,7 @@ import type {
 } from "../errors/index.ts";
 import type {
   AbsolutePath,
-  AppId,
+  AppCoordinate,
   AppPlanBase,
   AppRef,
   AppliedAppPlan,
@@ -15,7 +15,7 @@ import type {
   EngineIdentity,
   ProviderId,
 } from "../schema/index.ts";
-import { appliedPlanRecord } from "../schema/index.ts";
+import { appliedPlanKey, appliedPlanRecord } from "../schema/index.ts";
 import {
   type AppliedPlanLookup,
   type AppliedTeardownEvidence,
@@ -106,13 +106,13 @@ interface RegistryOverrides
   readonly base?: Registry;
   readonly appliedPlansFor?: (
     root: AbsolutePath,
-    options?: { readonly providerId?: ProviderId; readonly observe?: true; readonly appId?: AppId },
+    options?: { readonly providerId?: ProviderId; readonly observe?: true; readonly app?: AppCoordinate },
   ) => Effect.Effect<ReadonlyArray<AppliedStateSource>, ListErrors>;
   readonly appliedStateInventory?: (
     providerId: ProviderId,
   ) => Effect.Effect<AppliedStateInventorySource, ListErrors>;
   readonly readAppliedPlanStrict?: (
-    target: Pick<AppPlanBase, "id" | "provider">,
+    target: Parameters<Registry["readAppliedPlanStrict"]>[0],
   ) => Effect.Effect<AppliedStateSource | undefined, ListErrors>;
   readonly observeRuntime?: Effect.Effect<ReadonlyArray<ProviderRuntimeSnapshotSource>, ResolveErrors>;
 }
@@ -182,7 +182,11 @@ export const makeTestRuntimeProviderRegistry = ({
       if (!inventory) return base?.readAppliedPlanStrict(target) ?? Effect.succeed(undefined);
       return inventory(target.provider).pipe(
         Effect.map(({ plans }) =>
-          appliedOnly(plans.find((plan) => plan.id === target.id && plan.provider === target.provider)),
+          appliedOnly(
+            plans.find(
+              (plan) => appliedPlanKey(plan) === appliedPlanKey(target) && plan.provider === target.provider,
+            ),
+          ),
         ),
       );
     },

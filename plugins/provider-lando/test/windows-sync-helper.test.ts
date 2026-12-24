@@ -6,7 +6,7 @@ import type { EngineHttpRequest, EngineHttpResponse } from "@lando/container-run
 import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
-import { AbsolutePath } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, appliedPlanKey } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import {
   type WindowsSyncHelperSpec,
@@ -17,7 +17,9 @@ import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 const spec: WindowsSyncHelperSpec = {
   appId: "demo-id",
+  appKey: appliedPlanKey({ id: AppId.make("demo-id"), kind: "user" }),
   appName: "demo",
+  volumeName: "demo-web-app-mount",
   service: "web",
   mountKey: "app-mount",
   image: `example.invalid/lando-sync@sha256:${"a".repeat(64)}`,

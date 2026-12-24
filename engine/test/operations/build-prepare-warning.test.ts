@@ -1,9 +1,15 @@
 import { expect, test } from "bun:test";
-import { AbsolutePath, AppId, ProviderId, ServiceName, type ServicePlan } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  AppId,
+  ProviderId,
+  SCRATCH_PLAN_EXTENSION_KEY,
+  ServiceName,
+  type ServicePlan,
+} from "@lando/sdk/schema";
 import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { selectStartWarnings } from "../../src/operations/start-warnings.ts";
 import { BUILD_PREPARE_NOT_RUN_EXTENSION_KEY } from "../../src/planner/build-prepare.ts";
-import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
 
 const service = (name: string, extensions: ServicePlan["extensions"] = {}) =>
   makeServicePlanFixture({
@@ -24,7 +30,7 @@ const markedPlan = (kind: "global" | "scratch") =>
       [ServiceName.make("app")]: service("app", { [BUILD_PREPARE_NOT_RUN_EXTENSION_KEY]: true }),
       [ServiceName.make("cache")]: service("cache"),
     },
-    extensions: kind === "scratch" ? { [SCRATCH_EXTENSION_KEY]: {} } : {},
+    extensions: kind === "scratch" ? { [SCRATCH_PLAN_EXTENSION_KEY]: {} } : {},
   });
 
 const prepareWarnings = (kind: "global" | "scratch") =>

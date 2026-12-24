@@ -4,7 +4,12 @@ import {
   type StateStoreError,
   appliedStateVersionError,
 } from "@lando/sdk/errors";
-import type { AppId, AppliedAppPlan, UnreadableAppliedState } from "@lando/sdk/schema";
+import {
+  type AppCoordinate,
+  type AppliedAppPlan,
+  type UnreadableAppliedState,
+  isScratchApp,
+} from "@lando/sdk/schema";
 import type { StateBucket } from "@lando/sdk/services";
 import { Effect, Schema, SchemaIssue } from "effect";
 import { APPLIED_STATE_VERSION } from "./applied-state-migrate.ts";
@@ -80,7 +85,7 @@ export type AppliedPlanRead =
   | AppliedPlanReadFailure;
 
 type AppliedPlansRecordRead =
-  | { readonly status: "readable"; readonly plans: Readonly<Record<AppId, AppliedAppPlan>> | null }
+  | { readonly status: "readable"; readonly plans: Readonly<Record<string, AppliedAppPlan>> | null }
   | AppliedPlanReadFailure;
 
 export const classifyAppliedStateStoreError = (
@@ -164,9 +169,14 @@ export const appliedStateInspectError = (
 
 export const unreadableEntryFromRead = (
   read: AppliedPlanReadFailure,
-  appId?: AppId,
+  app?: AppCoordinate,
 ): UnreadableAppliedState => {
-  const location = { path: read.path, ...(appId === undefined ? {} : { appId }) };
+  const location = {
+    path: read.path,
+    ...(app === undefined
+      ? {}
+      : { appId: app.id, ...(isScratchApp(app) ? { kind: "scratch" as const } : {}) }),
+  };
   switch (read.status) {
     case "newer-version":
       return {
@@ -217,7 +227,7 @@ export const inspectAppliedPlanBucket = (
   });
 
 export const inspectAppliedPlansRecordBucket = (
-  open: Effect.Effect<StateBucket<Readonly<Record<AppId, AppliedAppPlan>>>, StateStoreError>,
+  open: Effect.Effect<StateBucket<Readonly<Record<string, AppliedAppPlan>>>, StateStoreError>,
   fallbackPath: string,
 ): Effect.Effect<AppliedPlansRecordRead> =>
   inspectBucket(

@@ -115,6 +115,7 @@ export const hostProxyTransportDoctorChecks = Effect.fnUntraced(function* (
             doctor: options,
             record: state.record,
             runDir,
+            scratchDir: paths.scratchDir,
             current: true,
             maxProbeServices: limits.maxProbeServices,
           });
@@ -130,6 +131,7 @@ export const hostProxyTransportDoctorChecks = Effect.fnUntraced(function* (
             doctor: options,
             record: state.record,
             runDir,
+            scratchDir: paths.scratchDir,
             current: false,
             maxProbeServices: limits.maxProbeServices,
           });

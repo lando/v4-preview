@@ -5,6 +5,7 @@ import {
   BUILD_PREPARE_EXTENSION_KEY,
   BuildPrepareStamp,
   GPG_AGENT_SOCKET_NAME,
+  SCRATCH_PLAN_EXTENSION_KEY,
   SSH_AGENT_SOCKET_NAME,
   type ServicePlan,
   isCoreServiceEnvKey,
@@ -35,7 +36,6 @@ import { compileServiceProbe } from "./service-probe.ts";
 export { CREATE_CONFIG_LABEL };
 
 const CREATE_ARTIFACT_IDENTITY = "@lando/container-runtime/create-artifact";
-const SCRATCH_PLAN_EXTENSION_KEY = "@lando/core/scratch";
 
 const scratchHostExecutionRoot = (plan: AppPlanBase): string => {
   const extension = plan.extensions[SCRATCH_PLAN_EXTENSION_KEY];

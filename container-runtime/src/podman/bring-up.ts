@@ -41,6 +41,7 @@ import {
   type ServicePlan,
   type VolumeCreationFact,
   classifyDataVersionRefusal,
+  isScratchApp,
   landoAppNetworkName,
   landoExternalNetworkNames,
   landoServiceNetworkAttachments,
@@ -230,19 +231,17 @@ export const GLOBAL_APPLY_REMEDIATION =
 export const SCRATCH_APPLY_REMEDIATION =
   "Fix the reported error, then retry the scratch command. Run `lando doctor` if the failure persists.";
 
-const isScratchPlan = (plan: AppPlanBase): boolean => plan.extensions["@lando/core/scratch"] !== undefined;
-
 const applyRemediationFor = (plan: AppPlanBase): string =>
   plan.id === "global"
     ? GLOBAL_APPLY_REMEDIATION
-    : isScratchPlan(plan)
+    : isScratchApp(plan)
       ? SCRATCH_APPLY_REMEDIATION
       : APPLY_REMEDIATION;
 
 export const unscheduledDependencyRemediation = (plan: AppPlanBase, dependency: string): string =>
   plan.id === "global"
     ? `Run \`lando global:start\` to start dependency ${dependency}, then retry.`
-    : isScratchPlan(plan)
+    : isScratchApp(plan)
       ? `Run \`${startupLogsCommand(plan, dependency)}\` to see why dependency ${dependency} stopped, then retry the scratch command.`
       : `Run \`lando start -s ${dependency}\` to start dependency ${dependency}, or \`lando start\` to start the whole app, then retry.`;
 
@@ -256,7 +255,7 @@ export const dependencyGateRemediation = (plan: AppPlanBase, dependency: string)
   const prepare = plan.services[ServiceName.make(dependency)]?.extensions[BUILD_PREPARE_JOB_EXTENSION_KEY];
   if (Schema.is(BuildPrepareJob)(prepare))
     return `Run \`${logs}\` to see which services.${prepare.consumer}.build.prepare step failed, fix it, then ${retry}.`;
-  if (plan.id === "global" || isScratchPlan(plan))
+  if (plan.id === "global" || isScratchApp(plan))
     return `Run \`${logs}\` to diagnose dependency ${dependency}, fix it, then ${retry}.`;
   return `Run \`${logs}\` to diagnose dependency ${dependency}, fix it, then run \`lando start\`; it reuses what this attempt created.`;
 };

@@ -173,7 +173,11 @@ export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCo
         readiness.wait({ provider, plan: activePlan, services: [ServiceName.make(service)] }),
       findAppliedSource: (selector) =>
         "id" in selector
-          ? registry.readAppliedPlanStrict({ id: AppId.make(selector.id), provider: activePlan.provider })
+          ? registry.readAppliedPlanStrict({
+              id: AppId.make(selector.id),
+              kind: "user",
+              provider: activePlan.provider,
+            })
           : registry
               .appliedPlansFor(selector.root, { providerId: activePlan.provider })
               .pipe(Effect.map(([source]) => source)),

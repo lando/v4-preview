@@ -4,6 +4,7 @@ import { runDependencySchedule } from "@lando/container-runtime/dependency-sched
 import { listenerAuthorityAction, listenerDiagnostic } from "@lando/container-runtime/listener-diagnostic";
 import { dependencyGateRemediation } from "@lando/container-runtime/podman/bring-up";
 import { BuildPhaseFailedError, ProviderInternalError } from "@lando/sdk/errors";
+import { isScratchApp } from "@lando/sdk/schema";
 import type { BuildAppOptions } from "@lando/sdk/services";
 import { Effect } from "effect";
 
@@ -11,7 +12,6 @@ import { validateHealthcheckExecution } from "../subsystems/healthcheck/attempt.
 import { runAdvisoryAppSteps } from "./build-app-advisory.ts";
 import { type AppBuildGateResult, runAppBuildGate } from "./build-app-gates.ts";
 import { buildAppGraph } from "./build-app-graph.ts";
-import { isScratchPlan } from "./build-app-kind.ts";
 import { advisoryAppSteps, appStepLabel, appSteps } from "./build-app-plan.ts";
 import { makeAppBuildSettlement } from "./build-app-settlement.ts";
 import { makeAppStepExecution } from "./build-app-step-execution.ts";
@@ -137,7 +137,7 @@ export const runAppBuild = Effect.fn("BuildOrchestrator.runAppBuild")(function* 
       const remediation = "Fix each failed build step, then run lando start.";
       yield* new BuildPhaseFailedError({
         app: {
-          kind: isScratchPlan(input.plan) ? "scratch" : "user",
+          kind: isScratchApp(input.plan) ? "scratch" : "user",
           id: input.plan.id,
           root: input.plan.root,
         },

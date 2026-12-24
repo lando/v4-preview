@@ -1,3 +1,4 @@
+import { inventoryProtectsApp } from "@lando/container-runtime/applied-state";
 import { ScratchAppError } from "@lando/sdk/errors";
 import { type AbsolutePath, AppId, type AppPlanBase, type ResourceOwnership } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
@@ -13,14 +14,14 @@ export const resolveScratchTeardown = Effect.fn("ScratchApp.resolveTeardown")(fu
   readonly plan?: AppPlanBase;
 }) {
   const providers = yield* RuntimeProviderRegistry;
-  const id = AppId.make(input.id);
+  const app = { id: AppId.make(input.id), kind: "scratch" } as const;
   if (input.plan === undefined) {
     for (const provider of yield* providers.list) {
       const inventory = yield* providers.appliedStateInventory(provider);
       // The registry does not record which provider ran a scratch app, so a shared receipt
       // protects it as well as a per-app receipt that names it, even with no runtime online.
-      if (inventory.unreadable.some((issue) => issue.appId === undefined || issue.appId === id))
-        yield* providers.readAppliedPlanStrict({ id, provider });
+      if (inventory.unreadable.some((issue) => inventoryProtectsApp(issue, app)))
+        yield* providers.readAppliedPlanStrict({ ...app, provider });
     }
   }
   const teardown =

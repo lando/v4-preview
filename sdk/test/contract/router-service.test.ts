@@ -22,6 +22,7 @@ const otherOwnerKey = "b".repeat(64);
 
 const routeOwner = (id: string, ownerKey: string = OWNER_KEY): AppRouteOwner => ({
   id: AppId.make(id),
+  kind: "user" as const,
   ownerKey,
 });
 

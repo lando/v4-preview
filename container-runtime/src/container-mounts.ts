@@ -5,7 +5,6 @@ import {
   duplicateMountTarget,
   fileSyncOwner,
   fileSyncVolumeName,
-  landoNativeAppSlug,
 } from "@lando/sdk/schema";
 import { Result } from "effect";
 import { requiresLongMountSyntax } from "./mount-syntax.ts";
@@ -32,16 +31,7 @@ export const acceleratedMountVolume = (
           details: { target: mount.target },
         }),
       )
-    : Result.succeed(
-        fileSyncVolumeName(
-          // Kind comes from the plan (scratch stamp), never the session: a
-          // syncOwner mount shares the owner's session, and a legacy session
-          // kind must not pull a stamped scratch plan out of s--.
-          landoNativeAppSlug({ slug: plan.name, extensions: plan.extensions }),
-          fileSyncOwner(service.name, mount),
-          mount.mountKey,
-        ),
-      );
+    : Result.succeed(fileSyncVolumeName(plan, fileSyncOwner(service.name, mount), mount.mountKey));
 
 type ContainerMountObject = {
   readonly Source: string;

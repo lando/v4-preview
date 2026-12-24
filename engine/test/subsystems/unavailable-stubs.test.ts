@@ -9,7 +9,11 @@ import * as Router from "../../src/subsystems/proxy/api.ts";
 test.each(["first-app", "second-app"])("unavailable route application retains app id %s", async (id) => {
   const result = await Effect.runPromise(
     Effect.flatMap(RouterService, (router) =>
-      router.applyRoutes([], { id: AppId.make(id), ownerKey: appIdentityKey("owner", `/tmp/${id}`) }),
+      router.applyRoutes([], {
+        id: AppId.make(id),
+        kind: "user" as const,
+        ownerKey: appIdentityKey("owner", `/tmp/${id}`),
+      }),
     ).pipe(Effect.provide(Router.layerUnavailable), Effect.result),
   );
   expect(result).toEqual(

@@ -7,15 +7,18 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { LandofileEventStepFailedError, ToolingCompileError } from "@lando/sdk/errors";
 import { MessageInfoEvent, PostInitEvent, PreInitEvent } from "@lando/sdk/events";
 import type { ExpressionContext } from "@lando/sdk/expressions";
-import type {
-  AppPlan,
-  EventStep,
-  EventStepPlan,
-  LandoCommandWarning,
-  LandofileEventName,
-  LandofileEventsOutcome,
+import {
+  type AppPlan,
+  type EventStep,
+  type EventStepPlan,
+  LANDO_HOST_EVENT_ENV,
+  type LandoCommandWarning,
+  type LandofileEventName,
+  type LandofileEventsOutcome,
+  ServiceName,
+  isDownRunStatus,
+  planAppKind,
 } from "@lando/sdk/schema";
-import { LANDO_HOST_EVENT_ENV, ServiceName, isDownRunStatus } from "@lando/sdk/schema";
 // allow: SIZE_OK - the lifecycle bracket owns admission, execution, and failure compensation as one scoped coordinator.
 import {
   BuildOrchestrator,
@@ -32,7 +35,7 @@ import { DateTime, Effect, Option } from "effect";
 import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
 import { invocationAuthorityForPlan, sitesUnder } from "../planner/invocation-authority.ts";
 import { missingEventApproval, requireProjectEvent } from "../project-approval/events.ts";
-import { admitRecordedApp, planAppKind } from "../providers/app-placement.ts";
+import { admitRecordedApp } from "../providers/app-placement.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { EventCommandExecutor } from "../services/event-command-executor.ts";
 import { registerPlanRedaction } from "../services/plan-redaction.ts";

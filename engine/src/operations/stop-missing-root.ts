@@ -82,7 +82,7 @@ const stopMissingRootWriters = Effect.fnUntraced(function* (app: AppRef, resolut
   yield* withdrawOwnerRoutes(
     resolution.kind === "applied"
       ? routeOwnerFromPlan(resolution.target.plan)
-      : routeOwnerFromRoot(String(app.id), app.root),
+      : routeOwnerFromRoot(app, app.root),
   );
   return withShutdownObservations(
     withContainerReceipts(

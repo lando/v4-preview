@@ -26,7 +26,11 @@ const reason = new ProxyError({
   proxyId: "missing",
   remediation: "Install a RouterService plugin or configure `defaultRouterService` to an installed id.",
 });
-const owner = { id: AppId.make("demo"), ownerKey: appIdentityKey("owner", "/apps/demo") };
+const owner = {
+  id: AppId.make("demo"),
+  kind: "user" as const,
+  ownerKey: appIdentityKey("owner", "/apps/demo"),
+};
 const config = { defaultDomain: "lndo.site", router: {} };
 
 test("an unavailable router fails route changes with its selection reason and keeps observation soft", async () => {

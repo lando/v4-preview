@@ -51,7 +51,9 @@ test.each([
     await writeFile(path, bytes);
 
     const operation =
-      layout === "record" ? store.removeAppliedPlan(state, app) : store.loadAppliedPlanStrict(state, app);
+      layout === "record"
+        ? store.removeAppliedPlan(state, { id: app, kind: "user" })
+        : store.loadAppliedPlanStrict(state, { id: app, kind: "user" });
     const failure = await Effect.runPromise(Effect.flip(operation));
 
     const diagnostic = taggedErrorJson(failure);

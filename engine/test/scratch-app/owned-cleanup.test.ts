@@ -8,6 +8,7 @@ import {
   AppId,
   type AppPlan,
   ProviderId,
+  SCRATCH_PLAN_EXTENSION_KEY,
   ServiceName,
   appIdentityKey,
   planAppIdentity,
@@ -29,7 +30,6 @@ import { makePluginStateStore } from "@lando/state-store/plugin";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { volumeInitialization } from "@lando/state-store/volume-initialization";
 import { Effect } from "effect";
-import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
 import { cleanupScratchOwnedState } from "../../src/scratch-app/owned-cleanup.ts";
 
 const root = AbsolutePath.make("/data/scratch/scratch-cwd-111111/root");
@@ -145,7 +145,7 @@ test("cleanupScratchOwnedState releases a pre-#2731 cwd scratch's shared cache m
       { name: "data", kind: "data", scope: "app" },
       { name: "lando-cache-composer", kind: "cache", scope: "global" },
     ],
-    { [SCRATCH_EXTENSION_KEY]: { id: scratchId } },
+    { [SCRATCH_PLAN_EXTENSION_KEY]: { id: scratchId } },
   );
   await Effect.runPromise(Effect.all([store.prepare(source), store.prepare(scratch)]));
   const requests: string[] = [];

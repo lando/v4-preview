@@ -31,11 +31,17 @@ export const DataEndpoint = Schema.Union([
   }),
   Schema.TaggedStruct("servicePath", {
     app: AppId.annotate({ description: "Runtime app id of the service where file access occurs." }),
+    kind: Schema.optionalKey(Schema.Literals(["user", "global", "scratch"])).annotate({
+      description: "Which app of this id: `scratch` for a scratch app; absent means a user or global app.",
+    }),
     service: ServiceName,
     path: PortablePath,
   }),
   Schema.TaggedStruct("serviceCmd", {
     app: AppId.annotate({ description: "Runtime app id of the service where the command executes." }),
+    kind: Schema.optionalKey(Schema.Literals(["user", "global", "scratch"])).annotate({
+      description: "Which app of this id: `scratch` for a scratch app; absent means a user or global app.",
+    }),
     service: ServiceName,
     command: CommandSpec,
     env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),

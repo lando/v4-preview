@@ -104,7 +104,7 @@ const infoFixtureInput: ScratchInfo = {
     { service: "appserver", target: "/app", source: "/home/me/drupal", kind: "app", readOnly: false },
     { service: "appserver", target: "/data", source: "appserver-data", kind: "volume", readOnly: true },
   ],
-  network: { perAppBridge: "lando-scratch-drupal-abc123", sharedNetwork: "lando_bridge_network" },
+  network: { perAppBridge: "lando-s--scratch-drupal-abc123", sharedNetwork: "lando_bridge_network" },
   endpoints: [
     { service: "appserver", endpoints: [{ protocol: "http", port: 80, name: "web" }] },
     { service: "database", endpoints: [{ protocol: "tcp", port: 3306 }] },
@@ -154,7 +154,7 @@ describe("scratch list/info JSON renderer snapshots", () => {
   test("info table renderer surfaces mounts, network membership, and endpoints", () => {
     const text = renderScratchInfoResult(infoFixtureInput, "table");
     expect(text).toContain("status: attached");
-    expect(text).toContain("network: bridge=lando-scratch-drupal-abc123, shared=lando_bridge_network");
+    expect(text).toContain("network: bridge=lando-s--scratch-drupal-abc123, shared=lando_bridge_network");
     expect(text).toContain("appserver /app <- /home/me/drupal (app)");
     expect(text).toContain("appserver /data <- appserver-data (volume,ro)");
     expect(text).toContain("appserver http:80 (web)");

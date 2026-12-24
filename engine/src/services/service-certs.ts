@@ -32,6 +32,7 @@ import type { FileSystem } from "@lando/sdk/services";
 import { type Context, Effect, Result, Schema } from "effect";
 import { routeOwnerFromScratch } from "../lifecycle/route-owner.ts";
 import { serviceCertificatePaths } from "../lifecycle/service-certificate-paths.ts";
+import type { InternalNameApp } from "../planner/dns-name-validation.ts";
 
 export const CERTS_FEATURE_ID = "lando.certs" as const;
 
@@ -47,7 +48,7 @@ interface CertsFeatureConfig extends Readonly<Record<string, unknown>> {
 }
 
 interface ResolveCertsFeatureInput {
-  readonly appName: string;
+  readonly app: InternalNameApp;
   readonly appRoot: string;
   readonly serviceName: string;
   readonly certs: ServiceConfig["certs"];
@@ -117,7 +118,7 @@ const certificateSans = (input: ResolveCertsFeatureInput): ReadonlyArray<string>
   ];
   return dedupeCertificateNames([
     input.serviceName,
-    serviceInternalAlias(input.serviceName, input.appName),
+    serviceInternalAlias(input.serviceName, input.app),
     ...input.hostnames,
     ...routeHostnames.flatMap((hostname) => certificateNameForHostname(hostname) ?? []),
     "localhost",
@@ -129,7 +130,7 @@ const certificateSans = (input: ResolveCertsFeatureInput): ReadonlyArray<string>
 const requireMandatoryCertificateIdentities = (
   input: ResolveCertsFeatureInput,
 ): Effect.Effect<void, LandofileValidationError> => {
-  const identity = [input.serviceName, serviceInternalAlias(input.serviceName, input.appName)].find(
+  const identity = [input.serviceName, serviceInternalAlias(input.serviceName, input.app)].find(
     (name) => !Schema.is(CertificateName)(name),
   );
   return identity === undefined
@@ -194,7 +195,7 @@ const planGeneratedCertificate = (
               input.leafLocation.ownerKey,
               input.serviceName,
             ),
-            cn: serviceInternalAlias(input.serviceName, input.appName),
+            cn: serviceInternalAlias(input.serviceName, input.app),
             sans: certificateSans(input),
             caId: authority.id,
           }),

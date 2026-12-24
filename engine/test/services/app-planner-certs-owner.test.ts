@@ -2,7 +2,13 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { AbsolutePath, type AppPlan, LandofileShape, ServiceName } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  type AppPlan,
+  LandofileShape,
+  SCRATCH_PLAN_EXTENSION_KEY,
+  ServiceName,
+} from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
@@ -12,7 +18,6 @@ import { serviceCertificatesOwnerDir } from "../../src/lifecycle/service-certifi
 import { planApp } from "../../src/planner/assemble.ts";
 import { FileSyncPolicy, makeFileSyncPolicy } from "../../src/plugins/file-sync-policy.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
-import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";
 import { placedAs } from "../plan-app.ts";
@@ -90,7 +95,7 @@ test("keys a scratch fork's leaf paths by its scratch owner, apart from the user
       ...fork,
       extensions: {
         ...fork.extensions,
-        [SCRATCH_EXTENSION_KEY]: { id: fork.id, projectRoot: AbsolutePath.make(appRoot) },
+        [SCRATCH_PLAN_EXTENSION_KEY]: { id: fork.id, projectRoot: AbsolutePath.make(appRoot) },
       },
     };
     const certsDir = paths.certsDir;

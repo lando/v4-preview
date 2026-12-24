@@ -19,7 +19,7 @@ import { sha256Hex } from "@lando/sdk/digest";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
 import { runProbe } from "@lando/sdk/probe";
-import { fileSyncVolumeName } from "@lando/sdk/schema";
+import { type AppPlanBase, type AppliedPlanKey, appliedPlanKey, fileSyncVolumeName } from "@lando/sdk/schema";
 import { storeErrorRemediation } from "@lando/state-store";
 import { Duration, Effect, Predicate } from "effect";
 import { changeReceipt, openReceipt, stateFailure } from "./windows-sync-helper-receipt.ts";
@@ -30,7 +30,7 @@ const KEEP_ALIVE = ["while :; do sleep 3600; done"] as const;
 const HELPER_USER = "0:0";
 const nonce = (): string => randomBytes(32).toString("hex");
 const receiptKey = (spec: WindowsSyncHelperSpec): string =>
-  `${sha256Hex(JSON.stringify([spec.appId, spec.service, spec.mountKey]))}.json`;
+  `${sha256Hex(JSON.stringify([spec.appKey, spec.service, spec.mountKey]))}.json`;
 const withReceiptLock = <A, E>(
   stateStore: PluginStateStore,
   spec: WindowsSyncHelperSpec,
@@ -45,7 +45,11 @@ const REMEDIATION =
 
 export interface WindowsSyncHelperSpec {
   readonly appId: string;
+  /** Keys the receipt; a scratch app and a user app may share `appId`. */
+  readonly appKey: AppliedPlanKey;
   readonly appName: string;
+  /** The volume the plan's service containers mount (`fileSyncVolumeName`). */
+  readonly volumeName: string;
   readonly service: string;
   readonly mountKey: string;
   /** Immutable image reference; the caller selects a helper image with a shell and sleep. */
@@ -53,6 +57,24 @@ export interface WindowsSyncHelperSpec {
   readonly owner?: string;
   readonly group?: string;
 }
+
+/** The one helper spec a verified session of `plan` resolves to. */
+export const windowsSyncHelperSpec = (
+  plan: AppPlanBase,
+  session: { readonly service: string; readonly mountKey: string },
+  image: string,
+  permissions: { readonly owner: string; readonly group: string },
+): WindowsSyncHelperSpec => ({
+  appId: String(plan.id),
+  appKey: appliedPlanKey(plan),
+  appName: plan.name,
+  volumeName: fileSyncVolumeName(plan, session.service, session.mountKey),
+  service: String(session.service),
+  mountKey: session.mountKey,
+  image,
+  owner: permissions.owner,
+  group: permissions.group,
+});
 
 export interface WindowsSyncHelperEndpoint {
   readonly containerId: string;
@@ -144,7 +166,7 @@ const safeHostConfig = (host: JsonRecord | undefined): boolean =>
   defaultNamespace(host.CgroupnsMode);
 
 const validSpec = (spec: WindowsSyncHelperSpec): boolean =>
-  [spec.appId, spec.appName, spec.service, spec.mountKey].every(
+  [spec.appId, spec.appName, spec.volumeName, spec.service, spec.mountKey].every(
     (part) => part.length > 0 && !part.includes("/") && !part.includes("\0"),
   ) &&
   /@sha256:[a-f0-9]{64}$/u.test(spec.image) &&
@@ -155,7 +177,7 @@ const validSpec = (spec: WindowsSyncHelperSpec): boolean =>
       /^\d+$/u.test(spec.group)));
 
 const identity = (spec: WindowsSyncHelperSpec) => {
-  const volumeName = fileSyncVolumeName(spec.appName, spec.service, spec.mountKey);
+  const { volumeName } = spec;
   const digest = sha256Hex(
     JSON.stringify([
       spec.appId,

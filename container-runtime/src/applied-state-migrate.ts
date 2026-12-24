@@ -5,6 +5,7 @@ import {
   AppliedAppPlan,
   type MountPlan,
   PortablePath,
+  appliedPlanKey,
   duplicateMountTarget,
   orderMounts,
 } from "@lando/sdk/schema";
@@ -28,8 +29,9 @@ import { PROJECT_USER_MAPPING_EXTENSION_KEY } from "./project-user-realization.t
  * v22 adds the required resolved main-process identity `ServicePlan.processUser`.
  * v23 adds optional `ServicePlan.documentRoot`.
  * v24 adds the `innodb-dictionary-header` union member on `ServiceDataVersionRecord`.
+ * v25 keys a record by `appliedPlanKey`, so a scratch app and a user app with one id keep separate records.
  */
-export const APPLIED_STATE_VERSION = 24;
+export const APPLIED_STATE_VERSION = 25;
 
 const APP_MOUNT_KEY = "app-mount";
 
@@ -354,7 +356,7 @@ export const migrateAppliedPlansRecordWithCoordinate = (
     const migrated = migrateAppliedPlanWithCoordinate(plan, fromVersion);
     if (typeof migrated === "string") return `apps[${index}].${migrated}`;
     if (id !== migrated.id) return `apps[${index}].id`;
-    next.push([id, migrated]);
+    next.push([appliedPlanKey(migrated), migrated]);
   }
   return Object.fromEntries(next);
 };

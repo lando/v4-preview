@@ -24,6 +24,7 @@ import {
   type ServiceName,
   type ToolingTaskShape,
   type ToolingWhenStopped,
+  planAppKind,
 } from "@lando/sdk/schema";
 import {
   EnvironmentValueResolver,
@@ -40,7 +41,7 @@ import { Effect, Option, Result, Schema, type Scope } from "effect";
 import { launcherServicesForPlan } from "../planner/effective-tooling.ts";
 import { isLauncherMarker } from "../planner/launchers.ts";
 import { missingProjectApproval } from "../project-approval/authorize.ts";
-import { admitRecordedApp, planAppKind } from "../providers/app-placement.ts";
+import { admitRecordedApp } from "../providers/app-placement.ts";
 import { runtimeProviderService } from "../runtime/bootstrap-layer-support.ts";
 import { appliedAppPlan, selectCommandIdentity } from "../services/execution-identity.ts";
 import { validateHostShellSteps } from "../services/host-shell-validation.ts";

@@ -28,7 +28,7 @@ const spec = (mountKey: string): FileSyncSessionSpec => ({
   source: root,
   target: {
     _tag: "volume",
-    name: fileSyncVolumeName(app.id, "web", mountKey),
+    name: fileSyncVolumeName({ name: app.id }, "web", mountKey),
     path: PortablePath.make(`/${mountKey}`),
   },
   mode: "two-way-safe",

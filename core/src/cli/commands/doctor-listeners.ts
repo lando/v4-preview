@@ -1,6 +1,7 @@
 import { listenerDiagnostic } from "@lando/container-runtime/listener-diagnostic";
 import { expectedTcpListener, observeTcpListener } from "@lando/container-runtime/listener-observation";
 import { resolveAppliedStateTarget } from "@lando/engine/operations/applied-state-target";
+import { planAppKind } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect } from "effect";
 import type { DoctorFinding, DoctorSectionResult } from "./doctor-contract";
@@ -28,7 +29,7 @@ const collectListeners = Effect.fnUntraced(function* (
       undefined,
       `Provider ${provider.id} holding the applied app is idle; no listeners were inspected.`,
     );
-  const running = yield* provider.list({ app: target.plan.id });
+  const running = yield* provider.list({ app: target.plan.id, kind: planAppKind(target.plan) });
   const results = yield* Effect.forEach(
     Object.values(target.plan.services),
     (service): Effect.Effect<DoctorSectionResult> => {

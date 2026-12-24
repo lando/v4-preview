@@ -4,7 +4,14 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { FilePermissionError, StateStoreError } from "@lando/sdk/errors";
-import { AbsolutePath, AppId, ProviderId, appIdentityKey, appliedPlanRecord } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  AppId,
+  ProviderId,
+  SCRATCH_PLAN_EXTENSION_KEY,
+  appIdentityKey,
+  appliedPlanRecord,
+} from "@lando/sdk/schema";
 import { FileSystem, PathsService, RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
 import {
   TestRuntimeProvider,
@@ -20,7 +27,6 @@ import { appCommandCachePath, appToolingCompilationCachePath } from "../../src/c
 import { prepareAppsGc } from "../../src/operations/apps-gc.ts";
 import { destroyApp, destroyAppAtRoot } from "../../src/operations/destroy.ts";
 import { appDataIdentityBucketSpecForKey } from "../../src/planner/data-identity.ts";
-import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
 import { keptWithFolder, seedAppRecords, tracesOf } from "./app-trace-support.ts";
 import { makeHarness, plan } from "./destroy-progress-topology-support.ts";
 
@@ -473,7 +479,7 @@ test("destroying a scratch app that ran in an app's own folder keeps that app's 
   const id = AppId.make("scratch-blog-123456");
   const scratch = {
     ...f.target,
-    plan: { ...f.target.plan, id, name: id, slug: id, extensions: { [SCRATCH_EXTENSION_KEY]: { id } } },
+    plan: { ...f.target.plan, id, name: id, slug: id, extensions: { [SCRATCH_PLAN_EXTENSION_KEY]: { id } } },
     app: { kind: "scratch" as const, id, root: f.root },
   };
 

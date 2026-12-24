@@ -31,6 +31,7 @@ import {
   landoNativeAppSlug,
   landoSharedCrossAppNetworkName,
   normalizeAppSlug,
+  serviceInternalAlias,
 } from "./physical-names.ts";
 import {
   AbsoluteContainerPath,
@@ -251,24 +252,10 @@ export const LANDO_SHARED_CROSS_APP_NETWORK = "lando_bridge_network" as const;
 const perAppBridgeNetworkName = (slug: string): string => `lando-${slug}`.replace(/[^a-zA-Z0-9_.-]/gu, "-");
 
 const serviceCrossAppAliases = (
-  slug: string,
+  app: Parameters<typeof serviceInternalAlias>[1],
   serviceName: string,
   hostnames: ReadonlyArray<string> = [],
-): ReadonlyArray<string> => Array.from(new Set([`${serviceName}.${slug}.internal`, ...hostnames]));
-
-/**
- * Cross-app alias coordinate: scratch apps use their `s--` native slug so a
- * user app named like a scratch id cannot claim the same alias; user and
- * global aliases keep the logical slug.
- */
-const crossAppAliasSlug = (input: {
-  readonly slug: string;
-  readonly kind?: LandoAppKind | undefined;
-  readonly extensions?: Readonly<Record<string, unknown>> | undefined;
-}): string => {
-  const native = landoNativeAppSlug(input);
-  return native.startsWith("s--") ? native : input.slug;
-};
+): ReadonlyArray<string> => Array.from(new Set([serviceInternalAlias(serviceName, app), ...hostnames]));
 
 /**
  * Lando-generated name for an app-owned authored network. App slugs never
@@ -328,7 +315,7 @@ export const landoNetworkingPlan = (input: {
       members: Object.fromEntries(
         Object.entries(network.members).map(([service, aliases]) => [
           service,
-          { aliases: serviceCrossAppAliases(crossAppAliasSlug(input), service, aliases) },
+          { aliases: serviceCrossAppAliases(input, service, aliases) },
         ]),
       ),
     }),
@@ -338,7 +325,7 @@ export const landoNetworkingPlan = (input: {
   const aliases: Record<string, ReadonlyArray<string>> = {};
   for (const serviceName of input.serviceNames) {
     aliases[serviceName] = serviceCrossAppAliases(
-      crossAppAliasSlug(input),
+      input,
       serviceName,
       input.serviceHostnames?.[serviceName] ?? [],
     );
@@ -418,9 +405,9 @@ export const landoServiceNetworkAliases = (
     const shared = plan.networking.sharedNetworkMembership;
     return shared === undefined
       ? []
-      : serviceCrossAppAliases(crossAppAliasSlug(plan), service.name, shared.aliases[service.name]);
+      : serviceCrossAppAliases(plan, service.name, shared.aliases[service.name]);
   }
-  return serviceCrossAppAliases(crossAppAliasSlug(plan), service.name);
+  return serviceCrossAppAliases(plan, service.name);
 };
 
 export const ServiceNetworkAttachment = Schema.Struct({
@@ -455,7 +442,7 @@ export const landoServiceNetworkAttachments = (
       aliases: Array.from(
         new Set([
           service.name,
-          ...(shared === undefined ? [`${service.name}.${plan.slug}.internal`] : []),
+          ...(shared === undefined ? [serviceInternalAlias(service.name, plan)] : []),
           ...(plan.networking?.perAppBridge?.aliases?.[service.name] ?? []),
         ]),
       ),

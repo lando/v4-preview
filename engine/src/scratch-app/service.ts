@@ -42,6 +42,7 @@ import {
   type MountPlan,
   type NetworkingPlan,
   type ProviderCapabilities,
+  SCRATCH_PLAN_EXTENSION_KEY,
   landoNetworkingPlan,
 } from "@lando/sdk/schema";
 import {
@@ -114,7 +115,6 @@ import { makeScratchGc } from "./gc.ts";
 import { ownerPidIsDead } from "./gc-candidates.ts";
 import { applyScratchHostnames } from "./hostnames.ts";
 import {
-  SCRATCH_EXTENSION_KEY,
   decodeScratchExtension,
   isCanonicalScratchId,
   isUnsafeScratchId,
@@ -328,7 +328,7 @@ const applyShareGlobalStorage = <P extends AppPlanBase>(plan: P): P => {
     networking,
     extensions: {
       ...plan.extensions,
-      [SCRATCH_EXTENSION_KEY]: { ...decodeScratchExtension(plan), shareGlobalStorage: true },
+      [SCRATCH_PLAN_EXTENSION_KEY]: { ...decodeScratchExtension(plan), shareGlobalStorage: true },
     },
   };
 };

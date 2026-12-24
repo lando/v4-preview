@@ -14,6 +14,7 @@ import { AbsolutePath, AppId, GlobalConfig, ProviderId } from "@lando/sdk/schema
 import {
   ConfigService,
   PathsService,
+  type PruneAppliedPlanTarget,
   RuntimeProviderRegistry,
   StateStore,
   type StateStoreShape,
@@ -41,7 +42,7 @@ const pruneProviderPlan = (
   id: string,
   paths: LandoPaths,
   store: StateStoreShape,
-  target: { readonly appId: AppId; readonly appRoot: AbsolutePath },
+  target: PruneAppliedPlanTarget,
 ) => {
   const providerId = id === "docker" ? "docker" : id === "podman" ? "podman" : "lando";
   const pluginStore = makePluginStateStore(
@@ -66,6 +67,7 @@ const pruneEntry = (
 ) =>
   pruneProviderPlan(entry.providerId, f.paths, f.store, {
     appId: AppId.make(entry.appId),
+    kind: "user",
     appRoot: AbsolutePath.make(entry.appRoot),
   }).pipe(
     Effect.flatMap((modernOutcome) => pruneLegacyAppliedPlanState(f.paths, f.store, entry, modernOutcome)),

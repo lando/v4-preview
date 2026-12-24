@@ -28,7 +28,7 @@
     }
   ],
   "network": {
-    "perAppBridge": "lando-scratch-drupal-abc123",
+    "perAppBridge": "lando-s--scratch-drupal-abc123",
     "sharedNetwork": "lando_bridge_network"
   },
   "endpoints": [

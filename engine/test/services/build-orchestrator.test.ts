@@ -19,6 +19,7 @@ import {
   BUILD_PREPARE_JOB_EXTENSION_KEY,
   PortablePath,
   ProviderId,
+  SCRATCH_PLAN_EXTENSION_KEY,
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
@@ -64,7 +65,6 @@ import {
 // Each layer build gets its own in-memory store, so one test never observes another test's build results.
 const stateStoreLayer = Layer.suspend(() => Layer.succeed(StateStore, makeTestStateStore().service));
 
-import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
 import { withArtifactOutcomes } from "../../src/services/build-artifact-outcomes.ts";
 import {
   openArtifactBuildResults,
@@ -665,7 +665,7 @@ describe("BuildOrchestratorLayer.layer", () => {
       const firstPlan: AppPlan = makeAppPlanFixture({
         ...plan,
         id: AppId.make("scratch-ca-first"),
-        extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-ca-first" } },
+        extensions: { [SCRATCH_PLAN_EXTENSION_KEY]: { id: "scratch-ca-first" } },
         slug: "scratch-ca-first",
         services: { [web.name]: trustService },
         primaryService: plan.primaryService,
@@ -673,7 +673,7 @@ describe("BuildOrchestratorLayer.layer", () => {
       const repeatPlan: AppPlan = makeAppPlanFixture({
         ...firstPlan,
         id: AppId.make("scratch-ca-second"),
-        extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-ca-second" } },
+        extensions: { [SCRATCH_PLAN_EXTENSION_KEY]: { id: "scratch-ca-second" } },
         slug: "scratch-ca-second",
         primaryService: firstPlan.primaryService,
       });
@@ -914,7 +914,7 @@ describe("BuildOrchestratorLayer.layer", () => {
     const scratchPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       id: AppId.make("scratch-cache-failure"),
-      extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-cache-failure" } },
+      extensions: { [SCRATCH_PLAN_EXTENSION_KEY]: { id: "scratch-cache-failure" } },
       slug: "scratch-cache-failure",
       services: { [web.name]: web, [db.name]: db },
       primaryService: plan.primaryService,
@@ -1000,7 +1000,7 @@ describe("BuildOrchestratorLayer.layer", () => {
     const scratchPlan: AppPlan = makeAppPlanFixture({
       ...plan,
       id: AppId.make("scratch-cache-write-failure"),
-      extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-cache-write-failure" } },
+      extensions: { [SCRATCH_PLAN_EXTENSION_KEY]: { id: "scratch-cache-write-failure" } },
       slug: "scratch-cache-write-failure",
       services: { [web.name]: web },
       primaryService: plan.primaryService,
@@ -1332,7 +1332,7 @@ describe("BuildOrchestratorLayer.layer", () => {
       const scratchPlan: AppPlan = makeAppPlanFixture({
         ...plan,
         id: AppId.make("scratch-rebuild-then-start"),
-        extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-rebuild-then-start" } },
+        extensions: { [SCRATCH_PLAN_EXTENSION_KEY]: { id: "scratch-rebuild-then-start" } },
         slug: "scratch-rebuild-then-start",
         services: { [web.name]: derived },
         primaryService: plan.primaryService,
@@ -1511,7 +1511,7 @@ describe("BuildOrchestratorLayer.layer", () => {
       const scratchPlan: AppPlan = makeAppPlanFixture({
         ...plan,
         id: AppId.make("scratch-refresh-offline"),
-        extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-refresh-offline" } },
+        extensions: { [SCRATCH_PLAN_EXTENSION_KEY]: { id: "scratch-refresh-offline" } },
         slug: "scratch-refresh-offline",
         services: { [web.name]: derived },
         primaryService: plan.primaryService,
@@ -2017,7 +2017,7 @@ describe("BuildOrchestratorLayer.layer", () => {
       const artifactPlan: AppPlan = makeAppPlanFixture({
         ...plan,
         id: AppId.make("scratch-toolbox-first"),
-        extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-toolbox-first" } },
+        extensions: { [SCRATCH_PLAN_EXTENSION_KEY]: { id: "scratch-toolbox-first" } },
         slug: "scratch-toolbox-first",
         root: AbsolutePath.make("/tmp/topsecret/scratch-toolbox-first/root"),
         services: {
@@ -2032,7 +2032,7 @@ describe("BuildOrchestratorLayer.layer", () => {
       const repeatPlan: AppPlan = makeAppPlanFixture({
         ...artifactPlan,
         id: AppId.make("scratch-toolbox-second"),
-        extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-toolbox-second" } },
+        extensions: { [SCRATCH_PLAN_EXTENSION_KEY]: { id: "scratch-toolbox-second" } },
         slug: "scratch-toolbox-second",
         root: AbsolutePath.make("/tmp/topsecret/scratch-toolbox-second/root"),
         primaryService: artifactPlan.primaryService,
@@ -2086,7 +2086,7 @@ describe("BuildOrchestratorLayer.layer", () => {
       const artifactPlan: AppPlan = makeAppPlanFixture({
         ...plan,
         id: AppId.make("scratch-digest-first"),
-        extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-digest-first" } },
+        extensions: { [SCRATCH_PLAN_EXTENSION_KEY]: { id: "scratch-digest-first" } },
         slug: "scratch-digest-first",
         root: AbsolutePath.make("/tmp/scratch-digest-first/root"),
         services: {
@@ -2100,7 +2100,7 @@ describe("BuildOrchestratorLayer.layer", () => {
       const repeatPlan: AppPlan = makeAppPlanFixture({
         ...artifactPlan,
         id: AppId.make("scratch-digest-second"),
-        extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-digest-second" } },
+        extensions: { [SCRATCH_PLAN_EXTENSION_KEY]: { id: "scratch-digest-second" } },
         slug: "scratch-digest-second",
         root: AbsolutePath.make("/tmp/scratch-digest-second/root"),
         primaryService: artifactPlan.primaryService,
@@ -2149,7 +2149,7 @@ describe("BuildOrchestratorLayer.layer", () => {
       const firstPlan: AppPlan = makeAppPlanFixture({
         ...plan,
         id: AppId.make("scratch-base-digest-first"),
-        extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-base-digest-first" } },
+        extensions: { [SCRATCH_PLAN_EXTENSION_KEY]: { id: "scratch-base-digest-first" } },
         slug: "scratch-base-digest-first",
         services: { [web.name]: derivedService },
         primaryService: plan.primaryService,
@@ -2157,7 +2157,7 @@ describe("BuildOrchestratorLayer.layer", () => {
       const repeatPlan: AppPlan = makeAppPlanFixture({
         ...firstPlan,
         id: AppId.make("scratch-base-digest-second"),
-        extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-base-digest-second" } },
+        extensions: { [SCRATCH_PLAN_EXTENSION_KEY]: { id: "scratch-base-digest-second" } },
         slug: "scratch-base-digest-second",
         primaryService: firstPlan.primaryService,
       });
@@ -2487,7 +2487,7 @@ describe("BuildOrchestratorLayer.layer", () => {
       const firstPlan: AppPlan = makeAppPlanFixture({
         ...plan,
         id: AppId.make("scratch-produced-first"),
-        extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-produced-first" } },
+        extensions: { [SCRATCH_PLAN_EXTENSION_KEY]: { id: "scratch-produced-first" } },
         slug: "scratch-produced-first",
         services: { [web.name]: derived },
         primaryService: plan.primaryService,
@@ -2495,7 +2495,7 @@ describe("BuildOrchestratorLayer.layer", () => {
       const repeatPlan: AppPlan = makeAppPlanFixture({
         ...firstPlan,
         id: AppId.make("scratch-produced-second"),
-        extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-produced-second" } },
+        extensions: { [SCRATCH_PLAN_EXTENSION_KEY]: { id: "scratch-produced-second" } },
         slug: "scratch-produced-second",
         primaryService: firstPlan.primaryService,
       });
@@ -2556,7 +2556,7 @@ describe("BuildOrchestratorLayer.layer", () => {
       const artifactPlan: AppPlan = makeAppPlanFixture({
         ...plan,
         id: AppId.make("scratch-legacy-digest"),
-        extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-legacy-digest" } },
+        extensions: { [SCRATCH_PLAN_EXTENSION_KEY]: { id: "scratch-legacy-digest" } },
         slug: "scratch-legacy-digest",
         root: AbsolutePath.make("/tmp/scratch-legacy-digest/root"),
         services: {
@@ -2606,7 +2606,7 @@ describe("BuildOrchestratorLayer.layer", () => {
       const artifactPlan: AppPlan = makeAppPlanFixture({
         ...plan,
         id: AppId.make("scratch-legacy-different-ref"),
-        extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-legacy-different-ref" } },
+        extensions: { [SCRATCH_PLAN_EXTENSION_KEY]: { id: "scratch-legacy-different-ref" } },
         slug: "scratch-legacy-different-ref",
         root: AbsolutePath.make("/tmp/scratch-legacy-different-ref/root"),
         services: {
@@ -2659,7 +2659,7 @@ describe("BuildOrchestratorLayer.layer", () => {
       const planWithRedirect: AppPlan = makeAppPlanFixture({
         ...plan,
         id: AppId.make("scratch-toolbox-redirect-first"),
-        extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-toolbox-redirect-first" } },
+        extensions: { [SCRATCH_PLAN_EXTENSION_KEY]: { id: "scratch-toolbox-redirect-first" } },
         slug: "scratch-toolbox-redirect-first",
         root: AbsolutePath.make("/tmp/scratch-toolbox-redirect-first/root"),
         services: {
@@ -2688,7 +2688,7 @@ describe("BuildOrchestratorLayer.layer", () => {
       const repeatPlan: AppPlan = makeAppPlanFixture({
         ...planWithRedirect,
         id: AppId.make("scratch-toolbox-redirect-second"),
-        extensions: { [SCRATCH_EXTENSION_KEY]: { id: "scratch-toolbox-redirect-second" } },
+        extensions: { [SCRATCH_PLAN_EXTENSION_KEY]: { id: "scratch-toolbox-redirect-second" } },
         slug: "scratch-toolbox-redirect-second",
         root: AbsolutePath.make("/tmp/scratch-toolbox-redirect-second/root"),
         primaryService: planWithRedirect.primaryService,
@@ -3021,7 +3021,7 @@ describe("BuildOrchestratorLayer.layer", () => {
         ...plan,
         id: AppId.make(appId),
         slug: appId,
-        extensions: { [SCRATCH_EXTENSION_KEY]: { id: appId } },
+        extensions: { [SCRATCH_PLAN_EXTENSION_KEY]: { id: appId } },
         services: {
           [web.name]: makeServicePlanFixture({
             ...web,

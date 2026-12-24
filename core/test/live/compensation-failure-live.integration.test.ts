@@ -106,6 +106,7 @@ test.skipIf(target === undefined)(
     const newHostname = `second-${name}.lndo.site`;
     const certificate = appCertificateFiles(makeLandoPaths(), {
       id: AppId.make(name),
+      kind: "user" as const,
       ownerKey: appIdentityKey("owner", appRoot),
     }).cert;
     const pinned = join(certificate, "pinned");

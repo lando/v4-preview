@@ -7,6 +7,7 @@ import {
   type AppPlan,
   LogSource,
   ProviderId,
+  SCRATCH_PLAN_EXTENSION_KEY,
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
@@ -25,7 +26,6 @@ import {
 } from "@lando/sdk/test";
 import { Effect, Layer, Result, Schema, Stream } from "effect";
 import { followLogsForPlan, logsAppForTarget, logsForPlan } from "../../src/operations/logs.ts";
-import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
 
 const providerId = ProviderId.make("filesless");
 const source = (input: typeof LogSource.Encoded): LogSource => Schema.decodeUnknownSync(LogSource)(input);
@@ -206,7 +206,7 @@ describe("log sources a provider without file-log support cannot read", () => {
       "scratch",
       makeAppPlanFixture({
         ...planOf({ web: [file("audit", "follow", true)] }),
-        extensions: { [SCRATCH_EXTENSION_KEY]: {} },
+        extensions: { [SCRATCH_PLAN_EXTENSION_KEY]: {} },
         primaryService: undefined,
       }),
     ],

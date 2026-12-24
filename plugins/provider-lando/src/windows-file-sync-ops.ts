@@ -9,7 +9,11 @@ import { type AppPlanBase, type HostPlatform, hostPlatformFamily } from "@lando/
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { inspectAppliedFileSync, verifiedFileSyncSessions } from "./applied-file-sync.ts";
-import { inspectWindowsSyncHelper, removeWindowsSyncHelper } from "./windows-sync-helper.ts";
+import {
+  inspectWindowsSyncHelper,
+  removeWindowsSyncHelper,
+  windowsSyncHelperSpec,
+} from "./windows-sync-helper.ts";
 import { quiesceRetainedWindowsSyncWriters } from "./windows-sync-recovery.ts";
 import {
   makeWindowsSyncTargetOperations,
@@ -152,15 +156,11 @@ export const makeWindowsFileSyncOps = (
         });
         const preparedVolumeNames: string[] = [];
         const targets = yield* Effect.forEach(specs, ({ session, permissions }) =>
-          inspectWindowsSyncHelper(podmanApi, appliedPlanState, {
-            appId: String(plan.id),
-            appName: plan.name,
-            service: String(session.service),
-            mountKey: session.mountKey,
-            image: windowsSyncImage,
-            owner: permissions.owner,
-            group: permissions.group,
-          }).pipe(
+          inspectWindowsSyncHelper(
+            podmanApi,
+            appliedPlanState,
+            windowsSyncHelperSpec(plan, session, windowsSyncImage, permissions),
+          ).pipe(
             Effect.map((owned) => {
               const volumeName = session.target._tag === "volume" ? session.target.name : "";
               if (owned !== undefined) preparedVolumeNames.push(volumeName);
@@ -187,15 +187,7 @@ export const makeWindowsFileSyncOps = (
           yield* removeWindowsSyncHelper(
             podmanApi,
             appliedPlanState,
-            {
-              appId: String(plan.id),
-              appName: plan.name,
-              service: String(session.service),
-              mountKey: session.mountKey,
-              image: windowsSyncImage,
-              owner: permissions.owner,
-              group: permissions.group,
-            },
+            windowsSyncHelperSpec(plan, session, windowsSyncImage, permissions),
             { removeVolume: true },
           );
         }

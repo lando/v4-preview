@@ -118,7 +118,7 @@ describe("provider-podman applied state", () => {
         });
         await writeFile(path, bytes);
         // When
-        const result = await Effect.runPromise(loadAppliedPlanStrict(state, plan.id).pipe(Effect.result));
+        const result = await Effect.runPromise(loadAppliedPlanStrict(state, plan).pipe(Effect.result));
         // Then
         if (init === "invalid") {
           expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ProviderUnavailableError" } });
@@ -129,7 +129,7 @@ describe("provider-podman applied state", () => {
           expect(loaded.services[serviceName]?.init).toBe(init === "off" ? false : init);
           expect(loaded.services[serviceName]?.extensions.compose).not.toHaveProperty("init");
           expect(planAppIdentity(loaded)).toEqual(planAppIdentity(plan));
-          const peer = await Effect.runPromise(loadAppliedPlanStrict(state, sibling.id));
+          const peer = await Effect.runPromise(loadAppliedPlanStrict(state, sibling));
           expect(peer?.root).toBe(sibling.root);
         }
       });
@@ -311,7 +311,7 @@ describe("provider-podman applied state", () => {
       const plan = planFor("proxy-app", proxyUrl);
 
       const path = await Effect.runPromise(persistAppliedPlan(stateFor(root), plan));
-      const loaded = await Effect.runPromise(loadAppliedPlanStrict(stateFor(root), plan.id));
+      const loaded = await Effect.runPromise(loadAppliedPlanStrict(stateFor(root), plan));
 
       expect(path).toBe(join(root, "applied-plans.json"));
       expect(loaded?.services[serviceName]?.environment.HTTPS_PROXY).toBe(proxyUrl);
@@ -379,11 +379,11 @@ describe("provider-podman applied state", () => {
       await Effect.runPromise(persistAppliedPlan(state, first));
       await Effect.runPromise(persistAppliedPlan(state, second));
 
-      await Effect.runPromise(removeAppliedPlan(state, first.id));
+      await Effect.runPromise(removeAppliedPlan(state, first));
 
       const plans = await Effect.runPromise(listAppliedPlans(state));
       expect(plans.plans.map((plan) => plan.id)).toEqual([second.id]);
-      expect(await Effect.runPromise(loadAppliedPlanStrict(state, first.id))).toBeUndefined();
+      expect(await Effect.runPromise(loadAppliedPlanStrict(state, first))).toBeUndefined();
     });
   });
 
@@ -393,7 +393,7 @@ describe("provider-podman applied state", () => {
       const plan = planFor("retained-app");
       await Effect.runPromise(persistAppliedPlan(state, plan));
 
-      const exit = await Effect.runPromiseExit(removeAppliedPlan(withFailingMutate(state), plan.id));
+      const exit = await Effect.runPromiseExit(removeAppliedPlan(withFailingMutate(state), plan));
 
       expect(exit._tag).toBe("Failure");
       const failure = Exit.isFailure(exit)
@@ -403,9 +403,9 @@ describe("provider-podman applied state", () => {
       expect(failure?.operation).toBe("applied-state.remove");
       expect(failure?.cause).toBeInstanceOf(StateStoreError);
       expect((failure?.cause as StateStoreError | undefined)?.operation).toBe("mutate");
-      expect<AppliedAppPlan | undefined>(
-        await Effect.runPromise(loadAppliedPlanStrict(state, plan.id)),
-      ).toEqual(plan);
+      expect<AppliedAppPlan | undefined>(await Effect.runPromise(loadAppliedPlanStrict(state, plan))).toEqual(
+        plan,
+      );
     });
   });
 
@@ -416,7 +416,7 @@ describe("provider-podman applied state", () => {
       const path = await Effect.runPromise(persistAppliedPlan(state, plan));
       await writeFile(path, "not valid json");
 
-      const failure = await Effect.runPromise(Effect.flip(loadAppliedPlanStrict(state, plan.id)));
+      const failure = await Effect.runPromise(Effect.flip(loadAppliedPlanStrict(state, plan)));
       expect(failure).toMatchObject({ _tag: "ProviderUnavailableError", details: { path } });
       expect(await Effect.runPromise(listAppliedPlans(state))).toEqual({
         plans: [],
@@ -433,7 +433,7 @@ describe("provider-podman applied state", () => {
       const envelope = JSON.parse(await readFile(path, "utf8"));
       await writeFile(path, JSON.stringify({ ...envelope, version: 99 }));
 
-      const failure = await Effect.runPromise(Effect.flip(loadAppliedPlanStrict(state, plan.id)));
+      const failure = await Effect.runPromise(Effect.flip(loadAppliedPlanStrict(state, plan)));
       expect(failure).toMatchObject({
         _tag: "AppliedStateVersionError",
         path,

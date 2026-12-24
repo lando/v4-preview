@@ -190,7 +190,7 @@ export const withdrawDestroyRoutes = Effect.fn("AppOperation.withdrawDestroyRout
   if (!destroyWithdrawsRoutes(teardown)) return;
   const owner =
     target === undefined
-      ? routeOwnerFromRoot(teardown.refs[0]?.id ?? teardown.name, teardown.root)
+      ? routeOwnerFromRoot(teardown.refs[0] ?? { id: teardown.name, kind: "user" }, teardown.root)
       : routeOwnerFromPlan(target.plan);
   const declared = Option.isSome(yield* Effect.serviceOption(RouterService));
   if (declared) yield* tree.startTask("routes");

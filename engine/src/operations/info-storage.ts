@@ -14,7 +14,6 @@ import {
   type ServicePlan,
   fileSyncOwner,
   fileSyncVolumeName,
-  landoNativeAppSlug,
 } from "@lando/sdk/schema";
 import type { ServiceRuntimeInfo } from "@lando/sdk/services";
 import { stripGpgAgentOverlay } from "../subsystems/gpg-agent/overlay.ts";
@@ -124,13 +123,7 @@ export const plannedInfoMounts = (
             realized: {
               ...fact,
               type: "volume",
-              source: fileSyncVolumeName(
-                // Plan-derived kind only (see container-mounts): syncOwner
-                // mounts share the owner's session.
-                landoNativeAppSlug({ slug: plan.name, extensions: plan.extensions }),
-                fileSyncOwner(String(service.name), mount),
-                mount.mountKey,
-              ),
+              source: fileSyncVolumeName(plan, fileSyncOwner(String(service.name), mount), mount.mountKey),
             },
           }
         : mount.type === "bind" && mount.fileMode !== undefined

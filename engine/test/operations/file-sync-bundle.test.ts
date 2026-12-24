@@ -39,11 +39,13 @@ test("scratch sessions verify against their own s-- namespace", () => {
           target: {
             ...first.session.target,
             name: fileSyncVolumeName(
-              landoNativeAppSlug({
-                slug: acceleratedPlan.name,
-                kind: "scratch",
-                extensions: acceleratedPlan.extensions,
-              }),
+              {
+                name: landoNativeAppSlug({
+                  slug: acceleratedPlan.name,
+                  kind: "scratch",
+                  extensions: acceleratedPlan.extensions,
+                }),
+              },
               first.session.service,
               first.session.mountKey,
             ),

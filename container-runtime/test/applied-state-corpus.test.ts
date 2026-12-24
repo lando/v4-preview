@@ -117,7 +117,9 @@ for (const file of new Bun.Glob("**/*.json").scanSync(v3Fixtures)) {
         ? makeAppliedPlanStore({ providerId: "podman", layout: "record" })
         : makeAppliedPlanStore({ providerId: "docker", layout: "per-app" });
 
-      const read = await Effect.runPromise(store.inspectAppliedPlan(state, AppId.make("historical")));
+      const read = await Effect.runPromise(
+        store.inspectAppliedPlan(state, { id: AppId.make("historical"), kind: "user" }),
+      );
 
       expect(read.status).toBe("readable");
       if (read.status !== "readable") throw new Error(`Historical state is ${read.status}`);
@@ -185,7 +187,9 @@ for (const fixture of v7Cases) {
       const store =
         fixture.layout === "record" ? makeAppliedPlanStore(fixture) : makeAppliedPlanStore(fixture);
 
-      const read = await Effect.runPromise(store.inspectAppliedPlan(state, AppId.make(fixture.appId)));
+      const read = await Effect.runPromise(
+        store.inspectAppliedPlan(state, { id: AppId.make(fixture.appId), kind: "user" }),
+      );
 
       expect(read.status).toBe("readable");
       if (read.status !== "readable") throw new Error(`v7 state is ${read.status}`);
@@ -212,7 +216,9 @@ for (const fixture of v7Cases) {
       const state = openState(root);
       const store =
         fixture.layout === "record" ? makeAppliedPlanStore(fixture) : makeAppliedPlanStore(fixture);
-      const read = await Effect.runPromise(store.inspectAppliedPlan(state, AppId.make(fixture.appId)));
+      const read = await Effect.runPromise(
+        store.inspectAppliedPlan(state, { id: AppId.make(fixture.appId), kind: "user" }),
+      );
       expect(read.status).toBe("readable");
       if (read.status !== "readable") throw new Error(`v7 state is ${read.status}`);
 
@@ -244,7 +250,7 @@ test("podman record remove migrates survivors into one current map", async () =>
     const state = openState(root);
     const store = makeAppliedPlanStore({ providerId: "podman", layout: "record" });
 
-    await Effect.runPromise(store.removeAppliedPlan(state, AppId.make("historical")));
+    await Effect.runPromise(store.removeAppliedPlan(state, { id: AppId.make("historical"), kind: "user" }));
 
     const envelope = JSON.parse(await readFile(target, "utf8")) as {
       version: number;
@@ -304,11 +310,13 @@ test.each([
     const state = openState(root);
     const store = makeAppliedPlanStore({ providerId: "podman", layout: "record" });
 
-    const inspect = await Effect.runPromise(store.inspectAppliedPlan(state, AppId.make("historical")));
+    const inspect = await Effect.runPromise(
+      store.inspectAppliedPlan(state, { id: AppId.make("historical"), kind: "user" }),
+    );
     expect(inspect.status).toBe("unreadable");
 
     const removeFailure = await Effect.runPromise(
-      Effect.flip(store.removeAppliedPlan(state, AppId.make("historical"))),
+      Effect.flip(store.removeAppliedPlan(state, { id: AppId.make("historical"), kind: "user" })),
     );
     expect(removeFailure).toMatchObject({
       _tag: "ProviderUnavailableError",
@@ -358,7 +366,9 @@ for (const fixture of newerVersionLayouts) {
       const store =
         fixture.layout === "record" ? makeAppliedPlanStore(fixture) : makeAppliedPlanStore(fixture);
 
-      const inspect = await Effect.runPromise(store.inspectAppliedPlan(state, AppId.make("historical")));
+      const inspect = await Effect.runPromise(
+        store.inspectAppliedPlan(state, { id: AppId.make("historical"), kind: "user" }),
+      );
       expect(inspect).toMatchObject({
         status: "newer-version",
         path: target,
@@ -368,7 +378,7 @@ for (const fixture of newerVersionLayouts) {
       });
 
       const strictFailure = await Effect.runPromise(
-        Effect.flip(store.loadAppliedPlanStrict(state, AppId.make("historical"))),
+        Effect.flip(store.loadAppliedPlanStrict(state, { id: AppId.make("historical"), kind: "user" })),
       );
       expect(strictFailure).toMatchObject({
         _tag: "AppliedStateVersionError",
@@ -383,7 +393,7 @@ for (const fixture of newerVersionLayouts) {
       });
 
       const removeFailure = await Effect.runPromise(
-        Effect.flip(store.removeAppliedPlan(state, AppId.make("historical"))),
+        Effect.flip(store.removeAppliedPlan(state, { id: AppId.make("historical"), kind: "user" })),
       );
       expect(removeFailure).toMatchObject({
         _tag: "AppliedStateVersionError",
@@ -426,10 +436,12 @@ test("malformed current envelope stays unreadable, not newer-version", async () 
     await writeFile(target, bytes);
     const state = openState(root);
     const store = makeAppliedPlanStore({ providerId: "lando", layout: "per-app" });
-    const inspect = await Effect.runPromise(store.inspectAppliedPlan(state, AppId.make("historical")));
+    const inspect = await Effect.runPromise(
+      store.inspectAppliedPlan(state, { id: AppId.make("historical"), kind: "user" }),
+    );
     expect(inspect.status).toBe("unreadable");
     const failure = await Effect.runPromise(
-      Effect.flip(store.loadAppliedPlanStrict(state, AppId.make("historical"))),
+      Effect.flip(store.loadAppliedPlanStrict(state, { id: AppId.make("historical"), kind: "user" })),
     );
     expect(failure).toMatchObject({ _tag: "ProviderUnavailableError", operation: "applied-state.read" });
     expect(await readFile(target, "utf8")).toBe(bytes);
@@ -455,7 +467,9 @@ test("current decode rejects old discriminators and never migrates", async () =>
     const state = openState(root);
     const store = makeAppliedPlanStore({ providerId: "lando", layout: "per-app" });
 
-    const read = await Effect.runPromise(store.inspectAppliedPlan(state, AppId.make("historical")));
+    const read = await Effect.runPromise(
+      store.inspectAppliedPlan(state, { id: AppId.make("historical"), kind: "user" }),
+    );
     expect(read.status).toBe("unreadable");
     expect(Buffer.compare(await readFile(target), before)).toBe(0);
   } finally {
@@ -497,7 +511,9 @@ for (const fixture of additiveCases) {
       const store =
         fixture.layout === "record" ? makeAppliedPlanStore(fixture) : makeAppliedPlanStore(fixture);
 
-      const read = await Effect.runPromise(store.inspectAppliedPlan(state, AppId.make(fixture.appId)));
+      const read = await Effect.runPromise(
+        store.inspectAppliedPlan(state, { id: AppId.make(fixture.appId), kind: "user" }),
+      );
 
       expect(read.status).toBe("readable");
       if (read.status !== "readable") throw new Error(`v${fixture.version} state is ${read.status}`);

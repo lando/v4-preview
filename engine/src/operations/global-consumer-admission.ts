@@ -5,7 +5,7 @@ import {
   ProxySetupError,
   ServiceNotReadyError,
 } from "@lando/sdk/errors";
-import type { AppPlanBase, RouterConfig } from "@lando/sdk/schema";
+import { type AppPlanBase, type RouterConfig, isScratchApp } from "@lando/sdk/schema";
 import {
   AppPlanner,
   BuildOrchestrator,
@@ -187,7 +187,7 @@ export const withGlobalConsumerAdmission = Effect.fnUntraced(function* <A, E, R>
             return yield* Effect.fail(
               new AppPlacementError({
                 app: {
-                  kind: Object.hasOwn(plan.extensions, "@lando/core/scratch") ? "scratch" : "user",
+                  kind: isScratchApp(plan) ? "scratch" : "user",
                   id: plan.id,
                   root: plan.root,
                 },

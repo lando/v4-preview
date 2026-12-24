@@ -119,6 +119,7 @@ test("real filesystem status sees configured routing and stop removes route and 
     });
     const owner = {
       id: AppId.make("real-filesystem"),
+      kind: "user" as const,
       ownerKey: appIdentityKey("owner", "/apps/real-filesystem"),
     };
     await Effect.runPromise(Effect.scoped(service.setup({ defaultDomain: "lndo.site" })));

@@ -47,9 +47,10 @@ test.each([
   ["admin.app.lndo.site", "lndo.site", `admin.app--${id}.lndo.site`],
   ["*.app.lndo.site", "lndo.site", `*.app--${id}.lndo.site`],
   [`app--${id}.lndo.site`, "lndo.site", `app--${id}.lndo.site`],
-  [`web.${id}.lndo.site`, "lndo.site", `web.${id}.lndo.site`],
+  [`web.${id}.lndo.site`, "lndo.site", `web.s--${id}.lndo.site`],
+  [`web.s--${id}.lndo.site`, "lndo.site", `web.s--${id}.lndo.site`],
   ["admin.app.dev.example.test", "dev.example.test", `admin.app--${id}.dev.example.test`],
-  [`web.${id}.dev.example.test`, "dev.example.test", `web.${id}.dev.example.test`],
+  [`web.${id}.dev.example.test`, "dev.example.test", `web.s--${id}.dev.example.test`],
 ] as const)("suffixes the app label of %s", (hostname, domain, expected) => {
   expect(suffixScratchHostname(hostname, id, domain)).toBe(expected);
 });

@@ -28,7 +28,7 @@ const root = AbsolutePath.make("C:\\Users\\me\\demo");
 const appId = AppId.make("demo-id");
 const provider = ProviderId.make("lando");
 const serviceName = ServiceName.make("web");
-const volumeName = fileSyncVolumeName("demo", serviceName, "app-mount");
+const volumeName = fileSyncVolumeName({ name: "demo" }, serviceName, "app-mount");
 const service: ServicePlan = makeServicePlanFixture({
   name: serviceName,
   type: "node",

@@ -73,8 +73,10 @@ export const registryLayer = (provider: RuntimeProviderShape, options: RegistryO
           {
             id,
             appliedStateInventory: inventory,
-            readAppliedPlanStrict: (ctx, id) =>
-              inventory(ctx).pipe(Effect.map(({ plans }) => plans.find((candidate) => candidate.id === id))),
+            readAppliedPlanStrict: (ctx, app) =>
+              inventory(ctx).pipe(
+                Effect.map(({ plans }) => plans.find((candidate) => candidate.id === app.id)),
+              ),
             make: () => Effect.succeed(provider),
             ...options.contribution,
           },

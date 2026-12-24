@@ -90,7 +90,11 @@ export const runRouterServiceContractSuite = Effect.fnUntraced(function* (
   yield* requireContract(proxy.capabilities.tls, "declares TLS intent support");
   yield* requireContract(proxy.capabilities.pathPrefixes, "declares path-prefix support");
 
-  const owner: AppRouteOwner = { id: AppId.make("contract-test-app"), ownerKey: "c".repeat(64) };
+  const owner: AppRouteOwner = {
+    id: AppId.make("contract-test-app"),
+    kind: "user",
+    ownerKey: "c".repeat(64),
+  };
   const routes = contractRoutes();
   const beforeObservation = yield* harness.readRoutes(owner);
   const evidence = yield* proxy

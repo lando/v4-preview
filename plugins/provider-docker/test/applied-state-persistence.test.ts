@@ -185,7 +185,7 @@ describe("provider-docker applied state persistence", () => {
         });
         await writeFile(path, bytes);
         // When
-        const result = await Effect.runPromise(loadAppliedPlanStrict(state, plan.id).pipe(Effect.result));
+        const result = await Effect.runPromise(loadAppliedPlanStrict(state, plan).pipe(Effect.result));
         // Then
         if (init === "invalid") {
           expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ProviderUnavailableError" } });
@@ -328,10 +328,10 @@ describe("provider-docker applied state persistence", () => {
     });
   }
   test("appliedPlanPath places each app in the applied-plans namespace", () => {
-    expect(appliedPlanPath("/tmp/plugin-state/", plan.id)).toBe(
+    expect(appliedPlanPath("/tmp/plugin-state/", plan)).toBe(
       "/tmp/plugin-state/applied-plans/applied-state.json",
     );
-    expect(appliedPlanPath("/tmp/plugin-state", plan.id)).toBe(
+    expect(appliedPlanPath("/tmp/plugin-state", plan)).toBe(
       "/tmp/plugin-state/applied-plans/applied-state.json",
     );
   });
@@ -342,13 +342,13 @@ describe("provider-docker applied state persistence", () => {
       const stateB = makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir));
 
       const written = await Effect.runPromise(persistAppliedPlan(stateA, proxyPlan));
-      expect(written).toBe(appliedPlanPath(stateDir, proxyPlan.id));
+      expect(written).toBe(appliedPlanPath(stateDir, proxyPlan));
 
       const raw = JSON.parse(await readFile(written, "utf8"));
       expect(raw.version).toBe(APPLIED_STATE_VERSION);
       expect(raw.data).toBeDefined();
 
-      const loaded = await Effect.runPromise(loadAppliedPlanStrict(stateB, proxyPlan.id));
+      const loaded = await Effect.runPromise(loadAppliedPlanStrict(stateB, proxyPlan));
       expect(loaded?.services[web.name]?.environment.HTTPS_PROXY).toBe(proxyUrl);
     });
   });
@@ -358,7 +358,7 @@ describe("provider-docker applied state persistence", () => {
 
     await withStateDir(async (stateDir) => {
       const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir));
-      const path = appliedPlanPath(stateDir, plan.id);
+      const path = appliedPlanPath(stateDir, plan);
       await Effect.runPromise(persistAppliedPlan(state, plan));
       await chmod(path, 0o644);
 
@@ -371,7 +371,9 @@ describe("provider-docker applied state persistence", () => {
   test("strict load returns undefined when the file is missing", async () => {
     await withStateDir(async (stateDir) => {
       const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir));
-      const loaded = await Effect.runPromise(loadAppliedPlanStrict(state, AppId.make("missing-app")));
+      const loaded = await Effect.runPromise(
+        loadAppliedPlanStrict(state, { id: AppId.make("missing-app"), kind: "user" }),
+      );
       expect(loaded).toBeUndefined();
     });
   });
@@ -379,12 +381,12 @@ describe("provider-docker applied state persistence", () => {
   test("strict load diagnoses a newer version header", async () => {
     await withStateDir(async (stateDir) => {
       const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir));
-      const path = appliedPlanPath(stateDir, plan.id);
+      const path = appliedPlanPath(stateDir, plan);
       await Effect.runPromise(persistAppliedPlan(state, plan));
       const original = JSON.parse(await readFile(path, "utf8"));
       await writeFile(path, JSON.stringify({ ...original, version: 99 }));
 
-      const failure = await Effect.runPromise(Effect.flip(loadAppliedPlanStrict(state, plan.id)));
+      const failure = await Effect.runPromise(Effect.flip(loadAppliedPlanStrict(state, plan)));
       expect(failure).toMatchObject({ _tag: "AppliedStateVersionError", path, storedVersion: 99 });
     });
   });
@@ -392,11 +394,11 @@ describe("provider-docker applied state persistence", () => {
   test("strict load diagnoses a corrupt file", async () => {
     await withStateDir(async (stateDir) => {
       const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir));
-      const path = appliedPlanPath(stateDir, plan.id);
+      const path = appliedPlanPath(stateDir, plan);
       await Effect.runPromise(persistAppliedPlan(state, plan));
       await writeFile(path, "not valid json");
 
-      const failure = await Effect.runPromise(Effect.flip(loadAppliedPlanStrict(state, plan.id)));
+      const failure = await Effect.runPromise(Effect.flip(loadAppliedPlanStrict(state, plan)));
       expect(failure).toMatchObject({ _tag: "ProviderUnavailableError", details: { path } });
     });
   });
@@ -405,10 +407,10 @@ describe("provider-docker applied state persistence", () => {
     await withStateDir(async (stateDir) => {
       const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir));
       await Effect.runPromise(persistAppliedPlan(state, plan));
-      await Effect.runPromise(removeAppliedPlan(state, plan.id));
-      expect(await Effect.runPromise(loadAppliedPlanStrict(state, plan.id))).toBeUndefined();
+      await Effect.runPromise(removeAppliedPlan(state, plan));
+      expect(await Effect.runPromise(loadAppliedPlanStrict(state, plan))).toBeUndefined();
 
-      await Effect.runPromise(removeAppliedPlan(state, plan.id));
+      await Effect.runPromise(removeAppliedPlan(state, plan));
     });
   });
 
@@ -417,7 +419,7 @@ describe("provider-docker applied state persistence", () => {
       const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(stateDir));
       await Effect.runPromise(persistAppliedPlan(state, plan));
 
-      const exit = await Effect.runPromiseExit(removeAppliedPlan(withFailingRemove(state), plan.id));
+      const exit = await Effect.runPromiseExit(removeAppliedPlan(withFailingRemove(state), plan));
 
       expect(exit._tag).toBe("Failure");
       const failure = Exit.isFailure(exit)
@@ -429,11 +431,11 @@ describe("provider-docker applied state persistence", () => {
       expect(failure?.cause).toMatchObject({
         reason: "io",
         operation: "remove",
-        path: appliedPlanPath(stateDir, plan.id),
+        path: appliedPlanPath(stateDir, plan),
       });
-      expect<AppliedAppPlan | undefined>(
-        await Effect.runPromise(loadAppliedPlanStrict(state, plan.id)),
-      ).toEqual(plan);
+      expect<AppliedAppPlan | undefined>(await Effect.runPromise(loadAppliedPlanStrict(state, plan))).toEqual(
+        plan,
+      );
     });
   });
 

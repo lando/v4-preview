@@ -7,7 +7,7 @@ import type {
   ProviderPurgeResult,
   ProviderPurgeUnattributableRecord,
 } from "@lando/sdk/plugins";
-import type { AbsolutePath, AppId, AppliedStateInventory, EngineIdentity } from "@lando/sdk/schema";
+import type { AbsolutePath, AppCoordinate, AppliedStateInventory, EngineIdentity } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import type { AppliedPlanStoreError } from "./applied-state.ts";
 import { type DataRootPurgeOptions, preflightDataRootPurge } from "./data-root-purge.ts";
@@ -27,7 +27,10 @@ export type AppliedPlanRecords = {
     state: PluginStateStore,
     root: string,
   ) => Effect.Effect<AppliedStateInventory, AppliedPlanStoreError>;
-  readonly remove: (state: PluginStateStore, appId: AppId) => Effect.Effect<void, AppliedPlanStoreError>;
+  readonly remove: (
+    state: PluginStateStore,
+    app: AppCoordinate,
+  ) => Effect.Effect<void, AppliedPlanStoreError>;
 };
 
 const plural = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? "" : "s"}`;
@@ -212,8 +215,8 @@ const guardPurgePlacement = Effect.fn("DataRootPurge.guardPlacement")(function* 
       providerId,
       state,
       claims: still,
-      removeAppliedPlan: (id) =>
-        inventory.remove(state, id).pipe(mapFailures((cause) => failure(cause.message, cause.remediation))),
+      removeAppliedPlan: (app) =>
+        inventory.remove(state, app).pipe(mapFailures((cause) => failure(cause.message, cause.remediation))),
     });
     const result = yield* sweep();
     return {

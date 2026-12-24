@@ -11,7 +11,11 @@ import {
 } from "../../src/lifecycle/route-withdrawal.ts";
 import { makeUnavailableRouter } from "../../src/subsystems/proxy/api.ts";
 
-const owner = { id: AppId.make("demo"), ownerKey: appIdentityKey("owner", "/apps/demo") };
+const owner = {
+  id: AppId.make("demo"),
+  kind: "user" as const,
+  ownerKey: appIdentityKey("owner", "/apps/demo"),
+};
 const reason = new ProxyError({
   message: "Router service missing is not installed.",
   proxyId: "missing",

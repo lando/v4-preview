@@ -3,7 +3,7 @@ import { resolveAgentEnvForwardAllowlist } from "@lando/engine/config/agent-env-
 import { loadUserLandofile } from "@lando/engine/landofile/app-resolution";
 import { execExitUnobserved } from "@lando/engine/operations/exec-stream-drain";
 import { unknownPlanServiceError } from "@lando/engine/operations/unknown-service";
-import { planAppKind, requireOwningEngine } from "@lando/engine/providers/app-placement";
+import { requireOwningEngine } from "@lando/engine/providers/app-placement";
 import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
 import {
   appliedAppPlan,
@@ -21,7 +21,7 @@ import {
   ShellRequiresTtyError,
   type ToolingExecError,
 } from "@lando/sdk/errors";
-import type { AppPlanBase, ServicePlan } from "@lando/sdk/schema";
+import { type AppPlanBase, type ServicePlan, planAppKind } from "@lando/sdk/schema";
 import { createPayloadRedactor } from "@lando/sdk/secrets";
 import {
   AppPlanner,

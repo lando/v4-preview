@@ -222,7 +222,6 @@ function* assemblePlan(
     identity: input.identity,
   });
   const preparedApp = endpointProjection.preparedApp;
-  const appFeatures = preparedApp.features;
   const composeConfigFileInputs = yield* loadComposeConfigFiles({
     appRoot,
     landofile,
@@ -275,7 +274,7 @@ function* assemblePlan(
     const certsFeature =
       resolution.base === "lando"
         ? yield* resolveCertsFeature({
-            appName: appSlug,
+            app: { slug: appSlug, kind: input.kind },
             appRoot,
             serviceName: name,
             certs: resolution.normalizedConfig.certs ?? pinnedService.certs,
@@ -387,7 +386,7 @@ function* assemblePlan(
                 topLevelEnvFileInputs: topLevelEnvFiles.inputs,
                 composeConfigFileInputs,
                 services: resolvedServices.map(resolvedServiceCacheInput),
-                appFeatures: appFeatures.map(appFeatureCacheInput),
+                appFeatures: preparedApp.features.map(appFeatureCacheInput),
               },
             },
           }),
@@ -455,7 +454,7 @@ function* assemblePlan(
     capabilities: providerCapabilities,
     resolvedServices,
     appRoot,
-    appSlug,
+    app: { slug: appSlug, kind: input.kind },
     authoredServices: landofile.services,
     primary,
   });

@@ -105,7 +105,7 @@ export const matchesLiveRoute = (
       Schema.decodeUnknownOption(Service)(snapshot.services?.[`${serviceName}@file`]),
     );
     if (service === undefined) return undefined;
-    const backend = routeBackendUrl(route, owner.id);
+    const backend = routeBackendUrl(route, owner);
     if (
       service.status !== "enabled" ||
       (service.error?.length ?? 0) !== 0 ||

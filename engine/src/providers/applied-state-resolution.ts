@@ -7,7 +7,8 @@ import { isPathWithin } from "@lando/paths";
 import { AppResolveError, AppliedStateVersionError, ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
-  type AppId,
+  type AppCoordinate,
+  AppId,
   type AppRef,
   type AppliedAppPlan,
   type AppliedStateInventory,
@@ -39,7 +40,9 @@ export type AppliedStateProvider = Pick<
 > & {
   readonly isAvailable: Effect.Effect<boolean, ProviderError>;
   readonly appliedStateInventory?: Effect.Effect<AppliedStateInventory, ProviderError>;
-  readonly readAppliedPlanStrict?: (id: AppId) => Effect.Effect<AppliedAppPlan | undefined, ProviderError>;
+  readonly readAppliedPlanStrict?: (
+    app: AppCoordinate,
+  ) => Effect.Effect<AppliedAppPlan | undefined, ProviderError>;
   readonly journalSlots?: (
     root: AbsolutePath,
   ) => Effect.Effect<readonly { readonly provider: string; readonly id: AppId }[]>;
@@ -366,17 +369,20 @@ const collectEvidence = Effect.fn("RuntimeProviderRegistry.collectEvidence")(fun
 
   // Always retain inventory issues (including teardown): match against known ids / provider scope
   // before orphan classification. Never infer a root from an unreadable filename.
+  // One root realizes apps of one kind, so every id recorded for it names an app of `app.kind`.
+  const coordinate = (id: string): AppCoordinate => ({ id: AppId.make(id), kind: app.kind });
   const isProtected = (providerId: string, appId: string) =>
     inventories
       .find((inventory) => inventory.providerId === providerId)
-      ?.unreadable.some((entry) => inventoryProtectsApp(entry, appId)) === true;
+      ?.unreadable.some((entry) => inventoryProtectsApp(entry, coordinate(appId))) === true;
   const readProtected = Effect.fnUntraced(function* (providerId: string, id: AppId) {
     const entry = inventories
       .find((item) => item.providerId === providerId)
-      ?.unreadable.find((issue) => inventoryProtectsApp(issue, id));
+      ?.unreadable.find((issue) => inventoryProtectsApp(issue, coordinate(id)));
     if (entry === undefined) return;
-    yield* providers.find((provider) => provider.id === providerId)?.readAppliedPlanStrict?.(id) ??
-      Effect.void;
+    yield* providers
+      .find((provider) => provider.id === providerId)
+      ?.readAppliedPlanStrict?.(coordinate(id)) ?? Effect.void;
     return yield* Effect.fail(protectedSlotError(providerId, entry, id));
   });
   const belongsToApp = (providerId: string, appId: string) => {

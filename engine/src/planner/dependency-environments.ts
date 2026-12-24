@@ -20,6 +20,7 @@ import {
   landoServiceContainerName,
   orderMounts,
   serviceAppMount,
+  serviceInternalAlias,
   validationIssue,
 } from "@lando/sdk/schema";
 import { Predicate, Schema } from "effect";
@@ -155,7 +156,7 @@ export const createDependencyEnvironments = (input: {
         services: Object.fromEntries(
           input.plannedServiceDrafts.map((entry) => [entry.name, entry.draft.normalizedConfig]),
         ),
-        appSlug: input.appSlug,
+        app: { slug: input.appSlug, kind: input.appKind },
       }).map((claim) => [claim.name.toLowerCase(), claim.service]),
     );
     for (const name of consumers.keys())
@@ -181,7 +182,7 @@ export const createDependencyEnvironments = (input: {
       );
       const claims = [
         name,
-        `${name}.${input.appSlug}.internal`,
+        serviceInternalAlias(name, { slug: input.appSlug, kind: input.appKind }),
         landoServiceContainerName(input.nativeSlug ?? input.appSlug, name),
       ];
       for (const value of claims) {

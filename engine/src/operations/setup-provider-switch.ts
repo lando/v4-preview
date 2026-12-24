@@ -1,12 +1,19 @@
 import { inventoryProtectsApp, protectedSlotError } from "@lando/container-runtime/applied-state";
+import { isScratchResource } from "@lando/container-runtime/labels";
 import { AppPlacementError, ProviderUnavailableError } from "@lando/sdk/errors";
-import { AppId, type AppPlanBase, AppRef, type ProviderId, isActiveRunStatus } from "@lando/sdk/schema";
+import {
+  AppId,
+  type AppPlanBase,
+  AppRef,
+  type ProviderId,
+  isActiveRunStatus,
+  planAppKind,
+} from "@lando/sdk/schema";
 import { GlobalAppService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import { resolveAppPlacement } from "../providers/app-placement.ts";
 import { matchesAppPlanIdentity } from "../providers/app-plan-identity.ts";
 import { hostProviderId } from "../providers/host-provider.ts";
-import { SCRATCH_EXTENSION_KEY } from "../scratch-app/identity.ts";
 import { missingRootAppliedTarget } from "./applied-state-target.ts";
 import { prepareOwnedResourceCleanupFrom } from "./owned-resource-teardown.ts";
 
@@ -18,7 +25,7 @@ export const SetupProviderSwitchResultSchema = Schema.Struct({
 export type SetupProviderSwitchResult = typeof SetupProviderSwitchResultSchema.Type;
 
 const appRef = (plan: AppPlanBase): AppRef => ({
-  kind: Object.hasOwn(plan.extensions, SCRATCH_EXTENSION_KEY) ? "scratch" : "user",
+  kind: planAppKind(plan),
   id: plan.id,
   root: plan.identity?.appRoot ?? plan.root,
 });
@@ -34,7 +41,11 @@ export const preflightGlobalProviderSwitch = Effect.fn("Setup.preflightGlobalPro
   const previous = placement.realized ?? (yield* hostProviderId);
   if (previous === selected) return undefined;
   const registry = yield* RuntimeProviderRegistry;
-  const plan = yield* registry.readAppliedPlanStrict({ id: AppId.make(app.id), provider: previous });
+  const plan = yield* registry.readAppliedPlanStrict({
+    id: AppId.make(app.id),
+    kind: app.kind,
+    provider: previous,
+  });
   if (plan === undefined || plan.provider === selected) return undefined;
   yield* missingRootAppliedTarget(plan, paths.root);
 
@@ -59,7 +70,9 @@ export const preflightGlobalProviderSwitch = Effect.fn("Setup.preflightGlobalPro
   for (const service of services) {
     if (service.providerId !== plan.provider || service.app === plan.id || !isActiveRunStatus(service.status))
       continue;
-    const issue = inventory.unreadable.find((entry) => inventoryProtectsApp(entry, service.app));
+    const issue = inventory.unreadable.find((entry) =>
+      inventoryProtectsApp(entry, { id: service.app, kind: isScratchResource(service) ? "scratch" : "user" }),
+    );
     if (issue !== undefined) return yield* Effect.fail(protectedSlotError(plan.provider, issue, service.app));
   }
   const runningApps = appPlans

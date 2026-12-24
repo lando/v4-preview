@@ -611,7 +611,7 @@ test("an unfinished accelerated journal refuses a changed mount plan before prun
           mountKey: "data-mount",
           target: {
             _tag: "volume",
-            name: fileSyncVolumeName(plan.name, String(web.name), "data-mount"),
+            name: fileSyncVolumeName(plan, String(web.name), "data-mount"),
             path: PortablePath.make("/data"),
           },
         },
