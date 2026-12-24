@@ -146,6 +146,17 @@ describe("varnish ServiceType", () => {
     });
   }
 
+  test("runs VCL written in the Landofile", async () => {
+    const plan = await planVarnishService(varnishServiceType, {
+      type: "varnish",
+      backend: "appserver",
+      mounts: [{ type: "inline", target: VARNISH_VCL_TARGET, content: "vcl 4.1;" }],
+    });
+
+    expect(plan.environment?.VARNISH_VCL_FILE).toBeUndefined();
+    expect(plan.command?.[0]).toContain(`-f ${VARNISH_VCL_TARGET}`);
+  });
+
   test("resolves a short-form VCL override against the app root", async () => {
     const plan = await planVarnishService(varnishServiceType, {
       type: "varnish",

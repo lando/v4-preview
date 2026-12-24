@@ -3,6 +3,7 @@ import { expandHostHomePath } from "@lando/paths";
 import { LandofileValidationError } from "@lando/sdk/errors";
 import {
   type ComposeVolumeEntry,
+  InlineMountPlan,
   type LandofileShape,
   type MountInput,
   type MountPlan,
@@ -86,6 +87,45 @@ export const permissionMode = (mode: number | string): number | undefined => {
   return Number.isInteger(bits) && bits >= 0 && bits <= 0o7777 ? bits : undefined;
 };
 
+const INLINE_DEFAULT_MODE = 0o444;
+const isInlineContent = Schema.is(InlineMountPlan.fields.content);
+const isInlineMode: (mode: number) => boolean = Schema.is(InlineMountPlan.fields.mode);
+
+/** Lower text written in the Landofile, by an inline mount or a config grant, to a planned file. */
+export const compileInlineMount = (
+  context: MountAuthoringContext,
+  input: {
+    readonly target: MountPlan["target"];
+    readonly content: string;
+    readonly mode: number | string | undefined;
+  },
+  paths: { readonly content: ValidationIssuePath; readonly mode: ValidationIssuePath },
+): InlineMountPlan | LandofileValidationError => {
+  if (!isInlineContent(input.content))
+    return mountInputError(
+      context,
+      [paths.content],
+      `The inline content for ${input.target} must be UTF-8 text of at most 64 KiB.`,
+      "Keep a larger or binary file on the host and mount it with source, or with configs.<name>.file.",
+    );
+  const mode = input.mode === undefined ? INLINE_DEFAULT_MODE : permissionMode(input.mode);
+  if (mode === undefined || !isInlineMode(mode))
+    return mountInputError(
+      context,
+      [paths.mode],
+      `The mode for ${input.target} must let the owner read the file and nobody write it (0400 to 0555)${mode === undefined ? "" : `; this one is octal 0${mode.toString(8)}`}.`,
+      'Use a mode such as 0444, or 0555 for a script. In YAML, write it with a leading zero or as a quoted octal string such as "0444".',
+    );
+  return {
+    type: "inline",
+    origin: "authored",
+    target: input.target,
+    content: input.content,
+    mode,
+    readOnly: true,
+  };
+};
+
 export const classifyMount = (
   input: MountInput | ComposeVolumeEntry,
   context: MountAuthoringContext,
@@ -105,6 +145,14 @@ export const classifyMount = (
   }
   const target = plannedContainerDestination(entry.target, context.appRoot, path);
   if (target instanceof LandofileValidationError) return target;
+  if (entry.type === "inline") {
+    const mount = compileInlineMount(
+      context,
+      { target, content: entry.content, mode: entry.mode },
+      { content: [...path, "content"], mode: [...path, "mode"] },
+    );
+    return mount instanceof LandofileValidationError ? mount : { mount };
+  }
   const type = entry.type ?? "bind";
   if (type !== "bind" && entry.createHostPath !== undefined) {
     return mountInputError(

@@ -9,6 +9,7 @@ import {
 } from "./execution-site-paths.ts";
 import { isPlainRecord } from "./record.ts";
 import { SECRET_BINDING_SITES_SUGGESTION, secretCommandBinding } from "./secret-binding-sites.ts";
+import { landofilePolicyPath } from "./variant-path.ts";
 
 export interface UnsupportedSecretReferenceInput {
   readonly path: ValidationIssuePath;
@@ -28,6 +29,16 @@ const usableName = (candidate: unknown): candidate is string =>
   candidate !== "LANDO" &&
   candidate !== "__proto__" &&
   !candidate.startsWith("LANDO_");
+
+/** Text Lando writes to a readable file: a config's content or an inline mount's. */
+const isInlineFileContent = (authored: ValidationIssuePath): boolean => {
+  const path = landofilePolicyPath(authored);
+  return (
+    path.at(-1) === "content" &&
+    ((path.length === 3 && path[0] === "configs") ||
+      (path.length === 5 && path[0] === "services" && path[2] === "mounts"))
+  );
+};
 
 const secretVariableNames = (
   input: { readonly value: string; readonly references: readonly string[] },
@@ -96,6 +107,11 @@ export const unsupportedSecretReference = (
           "$${secret:...} to keep the text literal.",
       };
     }
+    if (isInlineFileContent(path))
+      return {
+        suggestion:
+          "Declare a secret whose secrets.<name>.content is this text and list <name> under the service's secrets, or write $${secret:...} to keep the text literal.",
+      };
     switch (site) {
       case undefined:
         return { suggestion: SECRET_BINDING_SITES_SUGGESTION };

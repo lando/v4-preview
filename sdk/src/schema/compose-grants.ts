@@ -4,6 +4,9 @@ import { layerMerge } from "./layer-merge.ts";
 
 const REPLACE = { kind: "replace" } as const;
 
+/** A file mode: a number, or an octal string. */
+export const PERMISSION_MODE = Schema.Union([Schema.Number, Schema.String]);
+
 export const ExtensionRecord = Schema.Record(
   Schema.TemplateLiteral(["x-", Schema.String]),
   Schema.Unknown,
@@ -25,7 +28,7 @@ const composeGrantEntry = <Owner extends Schema.Top>(owner: Owner, target: strin
       gid: Schema.optionalKey(owner).annotate({
         description: "Optional numeric group id applied to the granted file.",
       }),
-      mode: Schema.optionalKey(Schema.Union([Schema.Number, Schema.String])).annotate({
+      mode: Schema.optionalKey(PERMISSION_MODE).annotate({
         description: "Optional file mode as an integer or octal string applied to the granted file.",
       }),
     }),

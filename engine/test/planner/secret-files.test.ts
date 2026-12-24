@@ -134,6 +134,12 @@ const refusals: ReadonlyArray<{
     advice: /top-level secrets/u,
   },
   {
+    label: "a secret and a config's text at one path",
+    yaml: `configs: {app: {content: hello}}\n${DEFINITIONS}${web("configs: [{source: app, target: /etc/app}]\nsecrets: [{source: api_key, target: /etc/app}]")}`,
+    path: ["services", "web", "secrets", 0],
+    advice: /\/run\/secrets\/api_key/u,
+  },
+  {
     label: "two sources",
     yaml: `secrets: {a: {file: ./a, environment: A}}\n${web("secrets: [a]")}`,
     path: ["secrets", "a"],

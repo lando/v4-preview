@@ -234,6 +234,18 @@ services:
 
 The file sorts the same way as a mounted one: after the baseline, before `ini:`.
 
+To keep a short ini file in the Landofile instead, replace `file:` with `content:`:
+
+```yaml
+configs:
+  phpini:
+    content: |
+      memory_limit = 1G
+      max_execution_time = 120
+```
+
+See [Write a small file in the Landofile](../config/compose-service-block.mdx#write-a-small-file-in-the-landofile) for when to use each.
+
 Changing the source file busts the app-plan cache. Run `lando start` to
 refresh the plan and apply the updated `mode:` copy. A mode-less grant binds
 the live host file; changing its contents alone does not force an image build.

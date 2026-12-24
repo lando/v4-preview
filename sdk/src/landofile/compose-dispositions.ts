@@ -95,9 +95,17 @@ const exactRejectedAdvice: ReadonlyArray<readonly [paths: ReadonlyArray<string>,
   [
     ["configs.uid", "configs.gid"],
     {
-      rationale: "Config grants mount a read-only copy of a host file; Lando cannot change its owner.",
+      rationale: "Config grants mount a read-only file; Lando cannot change its owner.",
       remediation: (path) =>
         `Remove ${path} and set the grant's mode (for example "0444") so the service user can read the file.`,
+    },
+  ],
+  [
+    ["configs.*.environment"],
+    {
+      rationale: "Lando reads a host variable where the Landofile writes it, not through a config source.",
+      remediation: (path) =>
+        `Replace ${path} with content: "{{ env.NAME }}", where NAME is the host variable.`,
     },
   ],
   [
@@ -647,6 +655,7 @@ export const composeDispositionFor = (
   return undefined;
 };
 
+/** Every top-level key, plus the nested keys whose disposition differs from the entry that holds them. */
 export const composeTopLevelDispositions: Readonly<Record<string, ComposeDispositionEntry>> = {
   services: {
     disposition: "normalized",
@@ -665,6 +674,12 @@ export const composeTopLevelDispositions: Readonly<Record<string, ComposeDisposi
     rationale:
       "Preserved losslessly in AppPlan.extensions.compose and capability-checked against composeProjectFields; creating a container fails with CapabilityError when the provider does not declare configs.",
   },
+  "configs.*.content": {
+    disposition: "normalized",
+    rationale:
+      "Each service grant mounts the text as a read-only file; the text is not kept in AppPlan.extensions.compose.",
+  },
+  "configs.*.environment": rejectedEntry("configs.*.environment"),
   secrets: {
     disposition: "normalized",
     rationale:

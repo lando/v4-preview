@@ -253,6 +253,17 @@
       "digest": "4ebcae72dcf5a49539cc758cb2a75a05fe18eff3244d8789a12e16ad23a7ebd0"
     },
     {
+      "fixture": "docs/guides/compose-service-block/fixtures/compose-inline-files-refused",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
+    },
+    {
+      "fixture": "docs/guides/compose-service-block/fixtures/compose-inline-files",
+      "digest": "70332a7c6153aa794ee0d2b0495bb8358437a8a43bfbfef3f2b0c582d0498dd1"
+    },
+    {
       "fixture": "docs/guides/compose-service-block/fixtures/compose-log-size",
       "digest": "3c7c8bf6c875ca9a3c89a7a26be28b6c03db56adaf98e8db11b73534f6a9646c"
     },
@@ -1695,7 +1706,7 @@
     },
     {
       "fixture": "docs/guides/php-deployer/fixtures/deployer-demo",
-      "digest": "62b5f0d410938e4008f156d5225e55230cd20db5b7de808ee86d1a9a29f66c59"
+      "digest": "5ab860c9aa4b894aa8cc581bcfb6132b1dc0b0f68953820074fa100aa378545c"
     },
     {
       "fixture": "docs/guides/php-ffmpeg-worker/fixtures/ffmpeg-demo",
@@ -2156,7 +2167,7 @@
     },
     {
       "fixture": "docs/guides/ssh-server/fixtures/ssh-demo",
-      "digest": "a828ee58c9cbe339f471365ed8524cd4e7848c7ecf4f46e4392e9e4875cf6f29"
+      "digest": "ecc9b458fb54d750255b8cfa417cd019ca75519ee4a0965650a7131a93ecd26b"
     },
     {
       "fixture": "docs/guides/ssh-sidecar/fixtures/sidecar-default",
@@ -2431,7 +2442,7 @@
     },
     {
       "fixture": "docs/guides/xhprof-xhgui/fixtures/xhprof-demo",
-      "digest": "138472dd08d142703f7bbeaafa124e431f4ed8432443f30b876d1e685919f22e"
+      "digest": "32199edd511a5c52da831c6a7dbd3f998b821ac2203e8b57bd78a055a575eb76"
     },
     {
       "fixture": "docs/guides/your-landofile/fixtures/anchor-edit",
