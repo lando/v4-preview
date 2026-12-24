@@ -29,9 +29,9 @@ import {
 import { BuildOwner } from "./build-owner.ts";
 import { localSourceArtifact } from "./source-artifact.ts";
 
-interface ProjectionInput {
+interface ProjectionInput<P extends AppPlanBase = AppPlanBase> {
   readonly provider: RuntimeProviderShape;
-  readonly plan: AppPlanBase;
+  readonly plan: P;
   /** The whole app, so a generated service still finds the image it shares. */
   readonly app: PlannedServices;
   readonly stateStore: Context.Service.Shape<typeof StateStore>;
@@ -95,8 +95,8 @@ const projectArtifact = Effect.fnUntraced(function* (
  * What a build without `refresh` would do for the named services, without pulling, building, or
  * writing a build result. A failed read leaves the image unsettled.
  */
-export const projectArtifacts = Effect.fnUntraced(function* (
-  input: ProjectionInput,
+export const projectArtifacts = Effect.fnUntraced(function* <P extends AppPlanBase>(
+  input: ProjectionInput<P>,
   names: ReadonlySet<ServiceName>,
 ) {
   const { plan, app, stateStore } = input;

@@ -118,7 +118,15 @@ test("puts each secret that is missing on one line with its services and how to 
     ],
   });
 
-  expect(describeFailure(diagnostic).failureLines).toEqual([
-    "web, worker: Secret 'API_KEY' was not found in the environment. Set the environment variable LANDO_SECRET_API_KEY to provide it.",
-  ]);
+  const wrapped = taggedErrorJson({
+    _tag: "ScratchAppError",
+    message: "Unable to start scratch app demo.",
+    remediation: "Provide each listed secret, then run the command again.",
+    cause: diagnostic,
+  });
+
+  for (const error of [diagnostic, wrapped])
+    expect(describeFailure(error).failureLines).toEqual([
+      "web, worker: Secret 'API_KEY' was not found in the environment. Set the environment variable LANDO_SECRET_API_KEY to provide it.",
+    ]);
 });

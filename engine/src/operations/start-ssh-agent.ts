@@ -296,6 +296,24 @@ export const withStartedSshAgent = Effect.fnUntraced(function* <A, E, R>(
   );
 });
 
+/** The plan as a start with a working agent gives it, except the socket mount that only a session has. */
+export const projectSshAgentOverlay = Effect.fnUntraced(function* <P extends AppPlanBase>(
+  plan: P,
+  app: AppRef,
+  capabilities: Capabilities,
+) {
+  if (app.kind === "global" || plan.id === "global" || !sshAgentWorkerNeeded(plan)) return plan;
+  if (capabilities.agentSocket === undefined) return stripSshAgentOverlay(plan);
+  const knownHosts = yield* hostKnownHostsFile(homedir());
+  return yield* withSshAgentOverlay(
+    plan,
+    { kind: "ssh", socketName: SSH_AGENT_SOCKET_NAME, mount: { _tag: "volume", volume: "unsettled" } },
+    knownHosts === undefined
+      ? {}
+      : { knownHostsFile: knownHosts.path, knownHostsSourceIdentity: knownHosts.sourceIdentity },
+  );
+});
+
 /** Retires the recorded SSH agent relay when the whole desired plan no longer needs one. */
 export const retireUnusedSshAgentWorker = Effect.fnUntraced(function* (
   plan: AppPlanBase,

@@ -16,18 +16,14 @@ import {
 } from "@lando/sdk/schema";
 import type { PreviewApplyOptions, ServiceChange, ServiceChangeFact } from "@lando/sdk/services";
 import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
-import { Effect, Redacted, Stream } from "effect";
-import type { EngineHttpApi } from "../src/engine-api.ts";
+import { Effect, Redacted } from "effect";
 import { CREATE_CONFIG_LABEL, HOST_PROXY_TRANSPORT_EXTENSION_KEY } from "../src/labels.ts";
 import { serviceContainerName } from "../src/plan.ts";
 import { previewBringUp } from "../src/podman/bring-up.ts";
-import { encodeUstarHeader, endOfArchive, padToBlock } from "../src/tar.ts";
-import { ownedNetworkInspection } from "./network-inspection-fixture.ts";
 import { fixtureHelperOptions } from "./support/exec-supervision.ts";
-import { FakeEngine } from "./support/fake-engine.ts";
-import { json } from "./support/fake-engine-state.ts";
-import { tarFiles } from "./support/secret-file-archives.ts";
-import { bringUp, commonContainerLabels } from "./support/service-creation.ts";
+import type { FakeEngine } from "./support/fake-engine.ts";
+import { type Seed, seededEngine as engineFor } from "./support/seeded-engine.ts";
+import { bringUp } from "./support/service-creation.ts";
 
 const provider = ProviderId.make("podman");
 const web = ServiceName.make("web");
@@ -76,68 +72,6 @@ const appWith = (services: ReadonlyArray<ServicePlan>, dataRoot = false): AppPla
     networking: { perAppBridge: { name: "preview-network", driver: "bridge" } },
     primaryService: undefined,
   });
-
-const tarOf = (path: string, content: string): Uint8Array => {
-  const bytes = new TextEncoder().encode(content);
-  return Buffer.concat([
-    encodeUstarHeader({ name: path.slice(1), typeflag: "0", size: bytes.byteLength, mode: 0o444 }),
-    bytes,
-    new Uint8Array(padToBlock(bytes.byteLength)),
-    endOfArchive(),
-  ]);
-};
-
-interface Seed {
-  readonly service: ServicePlan;
-  readonly status?: "running" | "exited" | "created";
-  readonly exitCode?: number;
-  readonly held?: string;
-  readonly without?: string;
-  readonly image?: string;
-}
-
-const engineFor = (plan: AppPlan, seeds: ReadonlyArray<Seed>) => {
-  const engine = new FakeEngine();
-  engine.assets.images.set("fixture", { Id: "sha256:image", Size: 1, Config: { Labels: {} } });
-  for (const { service: seeded, status = "running", exitCode, held, without, image } of seeds) {
-    const name = serviceContainerName(plan, seeded.name);
-    const { [without ?? ""]: _omitted, ...labels } = commonContainerLabels(plan, seeded);
-    engine.seedContainer(name, { Image: image ?? "fixture", Labels: labels });
-    const container = engine.containers.get(name);
-    if (container === undefined) throw new TypeError(`Missing ${name}`);
-    container.status = status;
-    if (exitCode !== undefined) container.behavior.exitCode = exitCode;
-    if (held !== undefined) container.archives.set("//seeded", tarOf(target, held));
-  }
-  const api: EngineHttpApi = {
-    request: (input) => {
-      if (input.method === "HEAD") return Effect.succeed(json(200, {}));
-      if (input.method === "GET" && input.path.startsWith("/networks/"))
-        return Effect.succeed(json(200, ownedNetworkInspection(plan, "preview-network")));
-      if (input.method === "POST" && input.path.endsWith("/stop")) return Effect.succeed(json(204, {}));
-      return engine.request(input).pipe(
-        Effect.tap(() =>
-          Effect.sync(() => {
-            const started = /^\/containers\/([^/]+)\/start$/u.exec(input.path)?.[1];
-            const container =
-              started === undefined ? undefined : engine.containers.get(decodeURIComponent(started));
-            if (container?.name === serviceContainerName(plan, job)) container.status = "exited";
-          }),
-        ),
-      );
-    },
-    stream: (input) =>
-      Stream.suspend(() => {
-        const url = new URL(input.path, "http://engine");
-        const container = engine.containers.get(decodeURIComponent(url.pathname.split("/")[2] ?? ""));
-        const held = [...(container?.archives.values() ?? [])]
-          .flatMap(tarFiles)
-          .findLast(({ path }) => path === url.searchParams.get("path"));
-        return held === undefined ? Stream.empty : Stream.make(held.archive);
-      }),
-  };
-  return { engine, api };
-};
 
 const content = (value: string) => [
   { target, uid: 0, gid: 0, mode: 0o444, content: Redacted.make(new TextEncoder().encode(value)) },
@@ -260,7 +194,7 @@ describe("a preview answers what the apply then does", () => {
         ...(reconcile === undefined ? {} : { reconcile }),
       }),
     );
-    expect(result.services?.web).toEqual(expected);
+    expect<unknown>(result.services?.web).toEqual(expected);
   });
 
   test("a container from before data-root labels names that as the reason", async () => {
@@ -281,7 +215,7 @@ describe("a preview answers what the apply then does", () => {
         probeBind: () => Effect.succeed({ kind: "success" }),
       }),
     );
-    expect(result.services?.web).toEqual(expected);
+    expect<unknown>(result.services?.web).toEqual(expected);
   });
 });
 

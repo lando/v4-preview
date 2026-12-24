@@ -1,3 +1,4 @@
+import { dirname, join } from "node:path";
 import { helperBindCoveredBy } from "@lando/container-runtime/container-helper";
 import { makeLandoPaths } from "@lando/paths";
 import type { RedactionService } from "@lando/redaction/service";
@@ -19,6 +20,11 @@ import { PrivateFileAccessService } from "@lando/state-store/private-file-access
 import { Effect, type Scope } from "effect";
 import { resolveContainerHelper } from "../composition.ts";
 import {
+  HOST_PROXY_SOCKET_NAME,
+  hostProxyContainerDirectory,
+  recordedHostProxyGeneration,
+} from "../subsystems/host-proxy/run-directory.ts";
+import {
   type HostProxyRunLandoSession,
   cleanupHostProxyRunLandoState,
   hostProxyRunLandoFeature,
@@ -28,6 +34,7 @@ import {
   HOST_PROXY_COMMAND_TARGETS,
   HOST_PROXY_CONTAINER_BRIDGE_SOCKET,
   HOST_PROXY_MOUNT_TARGETS,
+  type HostProxyRunLandoFeatureSession,
 } from "../subsystems/host-proxy/transport-feature.ts";
 import type { HostProxyShimTarget } from "../subsystems/host-proxy/transport-shim.ts";
 import {
@@ -35,6 +42,7 @@ import {
   serviceHasHostProxyFeature,
   startDetachedHostProxyWorker,
 } from "../subsystems/host-proxy/worker.ts";
+import { readWorkerRecord } from "../subsystems/host-proxy/worker-state-file.ts";
 import { type PublishSession, withRetainedSession } from "./retained-session.ts";
 import { startHostProxyTreeId } from "./start-progress.ts";
 
@@ -79,7 +87,7 @@ const hostProxyShimTargetFor = (
 
 export const withHostProxyRunLando = Effect.fnUntraced(function* <P extends AppPlanBase>(
   plan: P,
-  session: HostProxyRunLandoSession,
+  session: HostProxyRunLandoFeatureSession,
 ): Effect.fn.Return<P, HostProxyTransportUnavailableError> {
   const feature = hostProxyRunLandoFeature(session);
   const services: AppPlanBase["services"] = Object.fromEntries(
@@ -280,6 +288,40 @@ export const withStartedHostProxy = Effect.fnUntraced(function* <A, E, R>(
     ...(options.managed === undefined ? {} : { managed: options.managed }),
   });
   return yield* options.use(session === undefined ? plan : yield* withHostProxyRunLando(plan, session));
+});
+
+/**
+ * The plan with the host-proxy contract its next session gives, read from the recorded one, or
+ * `undefined` when only a session can tell. A local socket keeps its contract across sessions; a
+ * bridged socket and a TCP port belong to one session.
+ */
+export const projectHostProxyOverlay = Effect.fnUntraced(function* <P extends AppPlanBase>(
+  plan: P,
+  app: AppRef,
+  capabilities: ProviderCapabilities,
+) {
+  if (!hostProxyWorkerNeeded(plan, capabilities)) return plan;
+  const paths = yield* PathsService;
+  const recorded = Effect.gen(function* () {
+    const roots = { ...paths.roots, platform: paths.platform };
+    const record = yield* readWorkerRecord(app, roots);
+    if (record === undefined || record.transport !== "unix-socket" || record.url !== undefined)
+      return undefined;
+    const runDir = dirname(record.shimPath);
+    if (record.socketPath !== join(hostProxyContainerDirectory(runDir), HOST_PROXY_SOCKET_NAME))
+      return undefined;
+    const containerGeneration = yield* Effect.tryPromise(() => recordedHostProxyGeneration(runDir));
+    if (containerGeneration === undefined) return undefined;
+    const helper = yield* resolveContainerHelper(yield* hostProxyShimTargetFor(capabilities), {
+      cacheRoot: makeLandoPaths(roots).toolDownloadsDir("container-helper"),
+    });
+    return yield* withHostProxyRunLando(plan, {
+      ...record,
+      shimDigest: helper.digest,
+      containerGeneration,
+    });
+  });
+  return yield* Effect.orElseSucceed(recorded, () => undefined);
 });
 
 /**

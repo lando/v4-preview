@@ -203,6 +203,7 @@ const builtFromOtherInputs = (service: ServicePlan, inspected: BringUpInspectSna
  * cannot be judged by the one the container has: its inspect rewrites the name and gives no digest.
  */
 const fingerprintIsOpen = (
+  expected: Readonly<Record<string, string>>,
   inspected: BringUpInspectSnapshot,
   open: ReadonlySet<ServiceChangeFact>,
 ): boolean =>
@@ -210,7 +211,9 @@ const fingerprintIsOpen = (
   open.has("route-urls") ||
   open.has("private-file-copies") ||
   // Without an agent the service starts without the overlay's `known_hosts` mount.
-  (open.has("agent-forwarding") && inspected.labels?.[SSH_AGENT_OVERLAY_LABEL] === undefined);
+  (open.has("agent-forwarding") &&
+    expected[SSH_AGENT_OVERLAY_LABEL] !== undefined &&
+    inspected.labels?.[SSH_AGENT_OVERLAY_LABEL] === undefined);
 
 /**
  * Why a container has to be replaced, whatever the `open` facts turn out to be. An apply passes none,
@@ -236,7 +239,7 @@ export const bringUpRecreateReasons = (
     }
     if (plannedNetworkMissing(plan, service, inspected)) reasons.push("network");
     const created = inspected.labels?.[CREATE_CONFIG_LABEL];
-    if (created !== undefined && fingerprintIsOpen(inspected, open)) {
+    if (created !== undefined && fingerprintIsOpen(expectedLabels, inspected, open)) {
       if (open.has("image-build") && builtFromOtherInputs(service, inspected)) reasons.push("config");
     } else if (created !== expectedLabels[CREATE_CONFIG_LABEL]) {
       reasons.push(createConfigDrift(plan, service, inspected));

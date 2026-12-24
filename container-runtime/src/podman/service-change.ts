@@ -77,7 +77,7 @@ export const decideServiceChange = Effect.fnUntraced(function* <E>(
   return undecided("start", changed === undefined ? [...open, "secret-files"] : open);
 });
 
-export interface DecidedServiceChange extends ServiceChangePreview {
+interface DecidedServiceChange extends ServiceChangePreview {
   readonly inspected: InspectedContainer;
 }
 
