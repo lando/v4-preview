@@ -145,9 +145,12 @@ const machineSetting = (path: ValidationIssuePath): string | undefined => {
 const machineSettingSuggestion = (path: ValidationIssuePath, parsed: unknown): string | undefined => {
   const setting = machineSetting(path);
   if (setting === undefined) return undefined;
-  const target = isPlainRecord(valueAtPath(parsed, path)) ? `${setting}.<setting>` : setting;
+  const authored = valueAtPath(parsed, path);
+  const target = isPlainRecord(authored) ? `${setting}.<setting>` : setting;
+  // Any other value could hold a secret, so only a boolean is repeated.
+  const value = typeof authored === "boolean" ? authored : "<value>";
   return [
-    `Remove ${setting}. It is a setting for this machine, shared by every app. To change it, run \`lando config set ${target} <value>\`.`,
+    `Remove ${setting}. It is a setting for this machine, shared by every app. To change it, run \`lando config set ${target} ${value}\`.`,
     ...(Object.hasOwn(ServiceConfig.fields, setting)
       ? [`To set it for one service, use services.<name>.${setting}.`]
       : []),

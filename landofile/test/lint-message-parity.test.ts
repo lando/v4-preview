@@ -73,13 +73,17 @@ const inVariant = (yaml: string) =>
   `variants:\n  - when: false\n    config:\n      ${yaml.replaceAll("\n", "\n      ")}`;
 
 test.each([
-  ["router:\n  bindAddress: 0.0.0.0", ["router", "bindAddress"], "router.bindAddress"],
-  ["router:\n  defaultDomain: my.test", ["router", "defaultDomain"], "router.defaultDomain"],
-  ["router:\n  portHelper: false", ["router", "portHelper"], "router.portHelper"],
-  ["defaultProvider: docker", ["defaultProvider"], "defaultProvider"],
-  ["telemetry:\n  enabled: false", ["telemetry"], "telemetry.<setting>"],
-  ["outboundProxy:\n  http: http://me:do-not-print@proxy.test", ["outboundProxy"], "outboundProxy.<setting>"],
-] as const)("%j is a setting for this machine, also inside a variant", async (authored, path, setting) => {
+  ["router:\n  bindAddress: 0.0.0.0", ["router", "bindAddress"], "router.bindAddress <value>"],
+  ["router:\n  defaultDomain: my.test", ["router", "defaultDomain"], "router.defaultDomain <value>"],
+  ["router:\n  portHelper: false", ["router", "portHelper"], "router.portHelper false"],
+  ["defaultProvider: docker", ["defaultProvider"], "defaultProvider <value>"],
+  ["telemetry:\n  enabled: false", ["telemetry"], "telemetry.<setting> <value>"],
+  [
+    "outboundProxy:\n  http: http://me:do-not-print@proxy.test",
+    ["outboundProxy"],
+    "outboundProxy.<setting> <value>",
+  ],
+] as const)("%j is a setting for this machine, also inside a variant", async (authored, path, command) => {
   for (const [source, prefix] of [
     [authored, []],
     [inVariant(authored), ["variants", 0, "config"]],
@@ -89,7 +93,7 @@ test.each([
       expect.objectContaining({
         severity: "error",
         path: [...prefix, ...path],
-        suggestion: expect.stringContaining(`lando config set ${setting} <value>`),
+        suggestion: expect.stringContaining(`lando config set ${command}`),
       }),
     ]);
     expect(JSON.stringify(result.violations)).not.toContain("do-not-print");
