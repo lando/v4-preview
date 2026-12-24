@@ -203,7 +203,7 @@ What you lose: PHP session upload progress. Some apps use that feature for sessi
 If your app needs upload progress, turn it back on under `ini:`. Replace `app` with your PHP service name:
 
 ```sh
-lando app:config:set 'services.app.ini["session.upload_progress.enabled"]' true --type boolean
+lando app:config:set 'services.app.ini["session.upload_progress.enabled"]' true
 lando restart
 ```
 
