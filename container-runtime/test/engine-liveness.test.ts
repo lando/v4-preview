@@ -83,7 +83,7 @@ test.each([["silent", undefined] as const, ["gateway error", 503] as const])(
   },
 );
 
-test.each([200, 403, 404])("a slow request succeeds late while pings answer HTTP %i", async (status) => {
+test.each([200, 403, 404])("a slow request succeeds late while pings answer HTTP %d", async (status) => {
   const engine = pings([status]);
   const value = await onTestClock(
     Effect.gen(function* () {

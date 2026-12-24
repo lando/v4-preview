@@ -477,7 +477,8 @@ const makeRuntimeProviderWithContext = (
       isAvailable: dockerApi.info.pipe(
         Effect.as(true),
         Effect.catch((error) =>
-          isDockerApiVersionError(error) || isEngineSilent(error)
+          isDockerApiVersionError(error) ||
+          (error instanceof ProviderUnavailableError && isEngineSilent(error))
             ? Effect.fail(error)
             : Effect.succeed(false),
         ),
