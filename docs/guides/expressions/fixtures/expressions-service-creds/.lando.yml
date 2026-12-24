@@ -4,7 +4,7 @@ services:
   web:
     type: "node:22"
     environment:
-      DATABASE_URL: "postgresql://{{ services.database.creds.user }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ services.database.creds.database }}"
+      DATABASE_URL: "{{ services.database.connectionUrl }}"
       DB_LABEL: "{{ app.name }}:{{ services.database.creds.user }}"
   database:
     type: "postgres:16"

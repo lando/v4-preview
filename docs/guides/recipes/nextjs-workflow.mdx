@@ -183,10 +183,10 @@ The recipe doesn't set a connection URL on `web`. Add one under `web.environment
 services:
   web:
     environment:
-      DATABASE_URL: "postgresql://{{ services.database.creds.user }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ services.database.creds.database }}"
+      DATABASE_URL: "{{ services.database.connectionUrl }}"
 ```
 
-Run `lando start`, then read `process.env.DATABASE_URL` in your app code so you don't have to put the password in a committed file. The URL follows the database's `port:` setting. See [Plan-time service credentials](../landofile/expressions.mdx#plan-time-service-credentials) for why the URL encodes the password.
+Run `lando start`, then read `process.env.DATABASE_URL` in your app code so you don't have to put the password in a committed file. The URL follows the database's `port:` setting. See [Plan-time service credentials](../landofile/expressions.mdx#plan-time-service-credentials).
 
 Query it with the `psql` tooling. It logs in with the service credentials, so you never type the password:
 

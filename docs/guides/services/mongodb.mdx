@@ -113,6 +113,22 @@ After start, the service's ongoing healthcheck is the TCP dial alone, repeated o
 
 `ready` means the final server is accepting connections. It does not prove that the credentials in your Landofile match the users stored on the volume. The probe never authenticates. See [Recover when credentials don't match](#recover-when-credentials-dont-match).
 
+## Connect from another service
+
+Other services use the service name as the hostname. Hand them the connection URL:
+
+```yaml
+services:
+  web:
+    type: "node:22"
+    environment:
+      MONGO_URL: "{{ services.db.connectionUrl }}"
+  db:
+    type: mongodb
+```
+
+With the `creds.database` above, that's `mongodb://lando:lando@db:27017/catalog?authSource=admin`. MongoDB stores the user in its `admin` database, so clients need `authSource=admin`. To add options, append them with `&`: `{{ services.db.connectionUrl }}&appName=web`.
+
 ## Check database access
 
 Use the generated client to check access with your configured credentials:

@@ -69,12 +69,6 @@ const expected = {
       cmd: [":php-local", "artisan"],
       wrapper: true,
     },
-    composer: {
-      service: "appserver",
-      description: "Run Composer inside the appserver service.",
-      cmds: ["composer"],
-      wrapper: true,
-    },
     "create-project": createProjectTool,
   },
 };

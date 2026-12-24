@@ -1,0 +1,10 @@
+# lando-lint: expect-invalid app:config:lint landofile.expression@services.web.environment.QUEUE_URL
+name: No Connection URL
+primary: web
+services:
+  web:
+    type: "node:22"
+    environment:
+      QUEUE_URL: "{{ services.queue.connectionUrl }}"
+  queue:
+    type: rabbitmq

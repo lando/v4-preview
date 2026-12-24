@@ -69,7 +69,6 @@ describe("compiled PHP source behavior", () => {
   test("retains typed false composer after the generated Landofile reloads", async () => {
     const loaded = await loadBuiltinRecipe("lamp", { composer: false });
     expect(loaded.document.services?.[ServiceName.make("appserver")]?.composer).toBe(false);
-    expect(loaded.document.tooling?.composer).toBeUndefined();
   });
   test("keeps each framework's database default", () => {
     expect(bundledRecipe("laravel").snapshot.defaults.database).toBe("mariadb:11.4");

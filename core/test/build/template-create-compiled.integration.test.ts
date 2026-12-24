@@ -1781,7 +1781,10 @@ describe.skipIf(suppliedBinary === undefined)("bundled template selection in the
       });
       if (redis) {
         expect(landofile).toMatchObject({
-          services: { cache: { type: "redis" }, api: { environment: { REDIS_URL: "redis://cache:6379" } } },
+          services: {
+            cache: { type: "redis" },
+            api: { environment: { REDIS_URL: "{{ services.cache.connectionUrl }}" } },
+          },
         });
       } else {
         expect(landofile).not.toHaveProperty("services.cache");

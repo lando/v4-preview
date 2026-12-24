@@ -452,6 +452,7 @@ test("resolves services.<name>.creds.* before the reading service's type runs, w
         scheme: { _tag: "RouteText", parts: [{ service: "database", member: "scheme", encoding: "raw" }] },
         port: PortNumber.make(5432),
         creds: { user: "lando", password: "s3cret-pw", database: "appdb" },
+        connectionUrl: RESOLVED_URL,
       },
     });
   }));

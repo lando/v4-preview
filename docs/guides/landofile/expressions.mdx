@@ -134,7 +134,7 @@ For the Landofile above, the database name comes back as `expressions-demo`.
 
 ## Plan-time service credentials
 
-`{{ services.<name>.creds.* }}` reads another service's resolved database credentials: `.user`, `.password`, `.database`, and `.rootPassword`. `{{ services.<name>.port }}` reads the port the database listens on, `port:` when you set it and the type's default otherwise. Use them wherever plan-time sites already work: `environment:` values, `dotenv.values`, service config, tooling `cmd` / `cmds` / `env`, and `x-` values. A [`dotenv` value](../services/dotenv-files.mdx) is written to a file in your app, so it can't read a password that comes from a secret store.
+`{{ services.<name>.connectionUrl }}` reads the URL another service in your app uses to connect. Use it wherever plan-time sites already work: `environment:` values, `dotenv.values`, service config, tooling `cmd` / `cmds` / `env`, and `x-` values. When the password comes from a secret store, neither the URL nor the password can go in a [`dotenv` value](../services/dotenv-files.mdx), which is written to a file in your app, or in a task's `cmd`. Pass it to the task through `env` instead.
 
 ```yaml
 name: Creds Demo
@@ -143,15 +143,39 @@ services:
   web:
     type: "node:22"
     environment:
-      DATABASE_URL: "postgresql://{{ services.database.creds.user }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ services.database.creds.database }}"
+      DATABASE_URL: "{{ services.database.connectionUrl }}"
   database:
     type: "postgres:16"
     port: 5433
 ```
 
-`web` starts with a working `DATABASE_URL` pointing at `database:5433`. `lando info` prints a published default password, so you can copy `lando` from there. An authored password that is not a published default stays `[redacted]` in `lando info` and still reaches `web` through this expression. The URL follows `port:` when you change it.
+`web` starts with `postgresql://lando:lando@database:5433/creds-demo`. The URL holds the credentials and port the service really uses, so it follows `creds:` and `port:` when you change them. Lando percent-encodes the user, password, and database name, so a password with `@`, `/`, or `%` in it works.
 
-`url.encodeComponent()` percent-encodes its argument the way a URL userinfo or path segment needs (RFC 3986, UTF-8). Use it around a password in a URL; a generated password is URL-safe, but an authored one may contain `@`, `/`, or `%`. Lando never encodes for you based on where the value sits.
+| Type | Value |
+| --- | --- |
+| `postgres` | `postgresql://<user>:<password>@<name>:<port>/<database>` |
+| `mysql`, `mariadb` | `mysql://<user>:<password>@<name>:<port>/<database>` |
+| `mongodb` | `mongodb://<user>:<password>@<name>:<port>/<database>?authSource=admin` |
+| `redis`, `valkey` | `redis://<name>:<port>`, or `redis://:<password>@<name>:<port>` when Redis sets `creds.password` |
+
+Text can follow the URL, such as the options Doctrine needs: `{{ services.database.connectionUrl }}?serverVersion=16&charset=utf8`. Other types have no `connectionUrl`. SQL Server clients, for example, don't agree on one form.
+
+### Build your own URL
+
+When a client needs another scheme, read the parts. `{{ services.<name>.creds.* }}` has `.user`, `.password`, `.database`, and `.rootPassword`, and `{{ services.<name>.port }}` is the port the service listens on. This is the URL SQLAlchemy wants for psycopg 3:
+
+```yaml
+services:
+  web:
+    environment:
+      DATABASE_URL: "postgresql+psycopg://{{ services.database.creds.user }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ services.database.creds.database }}"
+```
+
+`url.encodeComponent()` percent-encodes its argument the way a URL userinfo or path segment needs (RFC 3986, UTF-8). Lando doesn't encode a value for you based on where it sits, so wrap any password you author.
+
+`lando info` prints a published default password, so you can copy `lando` from there. An authored password that is not a published default stays `[redacted]` in `lando info` and still reaches `web` through these expressions.
+
+### How Lando resolves another service's values
 
 Lando resolves `database` first and `web` after it, whatever order the Landofile lists them in, so the values are the ones the database actually uses, including an authored `creds:` block on `database`. That ordering is what lets a service's own `creds:` read another service: a replica can set `creds.password` to `"{{ services.primary.creds.password }}"`. Mixed sites like `"{{ app.name }}:{{ services.database.creds.user }}"` are fine.
 
@@ -168,13 +192,13 @@ Services also can't read one another's published facts in a cycle. Lando names t
 
 Values from `env_file:` are never interpolated. `${NAME}` stays literal, and lint warns if it appears in an unquoted or double-quoted value. Single quotes suppress that warning; they do not enable interpolation. To read a host variable, put `NAME: "{{ env.NAME }}"` under the service's `environment:` instead. See [Quote env file values](./env-overrides.mdx#quote-env-file-values) for the escaping rules.
 
-A plugin's derived service type inherits its parent's published credentials unless it publishes a replacement. Those values remain available to the same credential expressions after Lando saves and reloads the plan.
+A plugin's derived service type inherits its parent's published credentials and `connectionUrl` unless it publishes a replacement. Those values remain available to the same credential expressions after Lando saves and reloads the plan.
 
 Lando recognizes the password through the database service's `POSTGRES_PASSWORD` or `LANDO_DB_PASSWORD` value and masks it in command output. A published default password (`lando` or `Landolando1`) stays readable. A password you wrote as a literal in a committed YAML layer is masked only where it stands alone as a whole token, wherever the same value appears: the database service's own variables, generated clients, `{{ services.<name>.creds.password }}` copies, and tooling environments all follow that rule. The password stays masked inside a connection string such as the `DATABASE_URL` above, because `:` and `@` end a token. Automatic collection excludes public defaults and passwords that exactly match their own database user or database name, so those names remain readable in other text. `lando info` prints a published default password and masks every other password. `PASSWORD=` assignments in `lando logs` stay masked unless the value is exactly a published default or exactly one environment-variable reference such as `$DB_PASSWORD` or `"$DB_PASSWORD"`, which stays readable so a config example or remediation still names the variable. Values explicitly registered as secrets or resolved from a secret store remain masked everywhere, even when they match one of these exceptions. See [What gets masked, and where](../config/secret-stores.mdx#what-gets-masked-and-where).
 
 ### A password from a secret store stays a reference
 
-When `creds.password` is a `${secret:...}` reference, every `{{ services.<name>.creds.password }}` that reads it carries the reference along instead of a value. Lando resolves it from the store when it creates the consuming container, not when it builds the plan, so the plan and its cache never hold the secret. Three operations preserve that: copying the value whole, concatenating it with text or other values, and `url.encodeComponent()`. The `DATABASE_URL` above does all three.
+When `creds.password` is a `${secret:...}` reference, every `{{ services.<name>.creds.password }}` or `connectionUrl` that reads it carries the reference along instead of a value. Lando resolves it from the store when it creates the consuming container, not when it builds the plan, so the plan and its cache never hold the secret. Three operations preserve that: copying the value whole, concatenating it with text or other values, and `url.encodeComponent()`.
 
 Anything else needs the bytes at plan time, so `{{ upper(services.database.creds.password) }}` or `{{ length(services.database.creds.password) }}` fails the plan with `ConfigExpressionError` at that site, and the remediation names the three supported operations. Lint reports the same site with its path:
 
@@ -1196,6 +1220,21 @@ expect(JSON.parse(run.stdout).result.violations).toEqual([
       <Cleanup />
     </Step>
   </Scenario>
+
+  <Scenario id="no-connection-url-names-the-parts" render={false} reason="A type without a standard URL fails with the credentials and port to build one from">
+    <Step name="scaffold-no-connection-url">
+      <UseFixture name="expressions-no-connection-url" />
+    </Step>
+    <Step name="refresh-no-connection-url">
+      <Run command="lando app:cache:refresh" expectExit={1} />
+      <Verify errorTag="ConfigExpressionError" expect={{ regex: "services\\.queue\\.connectionUrl" }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "services\\.queue\\.creds and services\\.queue\\.port" } }} />
+    </Step>
+    <Step name="cleanup-no-connection-url">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
   <Scenario id="service-port-launcher-and-peer-environment" render={false} reason="Check lint and cache refresh without containers; the planner test reads this same fixture and asserts the exact argv, probe command, and peer environment value.">
     <Step name="scaffold-service-port">
       <UseFixture name="expressions-service-port" />

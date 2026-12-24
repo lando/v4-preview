@@ -91,13 +91,19 @@ Other services use the service name as the hostname. Here that's `db`. Defaults:
 | User | `lando` |
 | Password | `lando` |
 
-MariaDB also exports the `MYSQL_USER` / `MYSQL_PASSWORD` / `MYSQL_DATABASE` env names, so MySQL clients and frameworks connect unchanged. From inside the app network the connection URL is:
+MariaDB also exports the `MYSQL_USER` / `MYSQL_PASSWORD` / `MYSQL_DATABASE` env names, so MySQL clients and frameworks connect unchanged. Hand the consuming service the connection URL:
 
-```
-mysql://lando:lando@db:3306/mariadb-demo
+```yaml
+services:
+  web:
+    type: "node:22"
+    environment:
+      DATABASE_URL: "{{ services.db.connectionUrl }}"
+  db:
+    type: mariadb
 ```
 
-MariaDB speaks the MySQL wire protocol, so that's the right scheme. That URL uses the default port; use your authored `port:` in application connection URLs.
+That's `mysql://lando:lando@db:3306/mariadb-demo` here. MariaDB speaks the MySQL wire protocol, so that's the right scheme. The URL follows `creds:` and `port:` when you set them.
 
 ## Open the client
 

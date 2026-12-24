@@ -7,36 +7,120 @@ tags: [docs, tooling, php, composer]
 
 # Run Composer on PHP
 
-Run Composer inside a PHP service by declaring a `composer` tooling task in `.lando.yml`. Use this complete example in a new app directory, or merge the task into an existing PHP app:
+A PHP service gives your app `lando composer`. You don't declare a tooling task for it:
 
-```yaml
+```yaml fixture="composer-php-demo/.lando.yml"
 name: composer-php-demo
 services:
   appserver:
     type: php:8.3
-tooling:
-  composer:
-    service: appserver
-    cmd:
-      - sh
-      - -c
-      - composer "$@"
-      - composer
 ```
 
-After completing `lando setup`, run `lando start` from the app directory. Then run `lando composer --version` to check that the task reaches Composer in the service.
+From the app directory on your host, check that the command reaches Composer in the service:
+
+```sh
+lando composer --version
+lando composer install
+```
+
+Every argument goes to Composer, including `--version` and `--help`. The command runs in the container directory that matches where you are, so in a subfolder Composer uses that folder's `composer.json`.
+
+You don't have to run `lando start` first. If the service is stopped, Lando builds it when needed and starts it [parked](../services/park-a-service.mdx): the container runs, but Apache or PHP-FPM doesn't. That lets `lando composer install` work on a fresh clone, before the code your site needs exists. Run `lando start` when you want the site itself. It replaces the parked container and keeps the `vendor/` directory Composer wrote to your project.
+
+To see what the command runs and where, use `lando help composer`.
 
 <Guide>
   <Scenario id="tooling-bootstrap" render>
     <Step name="scaffold">
       <UseFixture name="composer-php-demo" />
     </Step>
-    <Step name="route-task">
-      <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"composer\"" } }} />
+    <Step name="built-in-command">
+      <Run command="lando help composer" />
+      <Verify command="lando help composer --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"appserver\"[\\s\\S]*\"program\":\\s*\"composer\"" } }} />
+    </Step>
+  </Scenario>
+  <Scenario id="install-before-start" layer="e2e" timeout={600000} render={false} reason="lando composer works on an app that never started, by parking its PHP service, and vendor/ survives the real start">
+    <Step name="composer-before-start">
+      <UseFixture name="composer-php-demo" />
+      <Verify command="lando --format=json composer --version" expect={{ stdout: { regex: "\"parked\":\\[\"appserver\"\\]" } }} />
+      <Run command="lando composer init --name=acme/demo --no-interaction" />
+      <Run command="lando composer install" />
+    </Step>
+    <Step name="start">
+      <Run command="lando start" />
+      <Run command="lando exec appserver -- test -f vendor/autoload.php" />
+      <Verify command="lando info --format=json" expect={{ stdout: { not: { regex: "\"parked\":\\s*true" } } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+  <Scenario id="without-composer" render={false} reason="A PHP service without Lando's Composer provides no command, and an authored task fills the gap">
+    <Step name="composer-off">
+      <UseFixture name="composer-php-off" />
+      <Verify command="lando help composer --format=json" expectExit={2} />
+    </Step>
+    <Step name="custom-image">
+      <UseFixture name="composer-php-custom-image" />
+      <Verify command="lando help composer --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"appserver\"[\\s\\S]*\"program\":\\s*\"composer\"" } }} />
+    </Step>
+  </Scenario>
+  <Scenario id="override" render={false} reason="An authored composer task replaces the one the primary PHP service provides">
+    <Step name="api">
+      <UseFixture name="composer-php-api" />
+      <Verify command="lando help composer --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"api\"[\\s\\S]*\"program\":\\s*\"composer\"" } }} />
     </Step>
   </Scenario>
 </Guide>
+
+## When `lando composer` is missing
+
+Lando provides the command only where it installs Composer. It leaves the command out when the service:
+
+- sets `composer: false`, which skips the install
+- uses its own `image:` or replaces the build with `build.context`, because Lando can't tell whether that image has Composer
+
+If your image does ship Composer, declare the task yourself:
+
+```yaml fixture="composer-php-custom-image/.lando.yml"
+name: composer-php-custom-image
+services:
+  appserver:
+    type: php:8.3
+    image: registry.example/team/php:8.3
+tooling:
+  composer:
+    service: appserver
+    cmd: [composer]
+    wrapper: true
+```
+
+## Change what `lando composer` does
+
+A `composer` task in your Landofile replaces the built-in one completely. Use one to run Composer in another service, from a fixed directory, or with extra environment variables.
+
+With several PHP services, the built-in command runs in the app's `primary` service, or in the first one by name if the primary has no Composer. Here the `api` service has its own project, so the task names it:
+
+```yaml fixture="composer-php-api/.lando.yml"
+name: composer-php-api
+primary: web
+services:
+  web:
+    type: php:8.3
+  api:
+    type: php:8.3
+tooling:
+  composer:
+    service: api
+    cmd: [composer]
+    dir: /app/api
+    wrapper: true
+```
+
+`wrapper: true` passes flags such as `--help` to Composer instead of Lando. Because your task replaces the built-in one, it starts a stopped service normally unless you also set [`whenStopped: park`](../services/park-a-service.mdx).
+
+To choose the Composer version, install global packages, or run `composer install` on every new container, see [Install Composer dependencies on start](./php-composer-workflows.mdx).
 
 ## Use the bare name or the canonical id
 

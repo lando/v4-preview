@@ -15,12 +15,6 @@ services:
   database:
     type: "{{ recipe.database }}"
 tooling:
-  composer:
-    cmds:
-      - composer
-    description: "Run Composer inside the appserver service."
-    wrapper: true
-    service: appserver
   php:
     cmds:
       - php

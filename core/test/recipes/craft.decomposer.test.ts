@@ -94,12 +94,6 @@ describe("craft decomposition", () => {
           cmds: ["php"],
           wrapper: true,
         },
-        composer: {
-          service: "appserver",
-          description: "Run Composer inside the appserver service.",
-          cmds: ["composer"],
-          wrapper: true,
-        },
         "create-project": createProjectTool,
         craft: {
           service: "appserver",
