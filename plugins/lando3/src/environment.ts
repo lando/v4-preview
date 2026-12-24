@@ -1,4 +1,3 @@
-import { encodeExpressionLiteral } from "@lando/sdk/expressions";
 import { isLegacyTagged } from "@lando/sdk/landofile";
 import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
 import { serviceCursor } from "./claims.ts";
@@ -88,10 +87,5 @@ export const lowerAssignments = (value: unknown, location: AssignmentLocation, p
       "Supply an explicit KEY=value assignment or scalar mapping value before converting.",
     ),
   );
-  // Lando 3 values are data: each keeps its text, never read as a Lando 4 expression.
-  const entries = normalized.entries.map((entry) => ({
-    ...entry,
-    value: encodeExpressionLiteral(entry.value),
-  }));
-  return { ...normalized, entries, diagnostics };
+  return { ...normalized, diagnostics };
 };

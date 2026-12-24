@@ -1,4 +1,3 @@
-import { encodeExpressionLiteral } from "@lando/sdk/expressions";
 import { isLegacyTagged } from "@lando/sdk/landofile";
 import { type ConfigTranslateDiagnostic, isValidImageReference } from "@lando/sdk/schema";
 import { serviceCursor } from "./claims.ts";
@@ -176,14 +175,13 @@ export const lowerApi4Image = (image: unknown, ctx: ServiceLoweringContext): Low
 
   let patch: LoweringPatch["patch"] = {};
   if (base !== undefined) {
-    if (base.kind === "path") build.dockerfile = encodeExpressionLiteral(base.text);
+    if (base.kind === "path") build.dockerfile = base.text;
     else if (builds) {
       const text = base.kind === "inline" ? base.text : `FROM ${base.text}`;
-      build.dockerfile_inline = encodeExpressionLiteral(
+      build.dockerfile_inline =
         context.copies.length === 0
           ? text
-          : `${text}${text.endsWith("\n") ? "" : "\n"}${context.copies.join("\n")}`,
-      );
+          : `${text}${text.endsWith("\n") ? "" : "\n"}${context.copies.join("\n")}`;
     }
     if (builds) {
       diagnostics.push(

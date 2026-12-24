@@ -271,7 +271,7 @@ Nothing falls through silently. When a key has both a supported form and a rejec
 | A bundled recipe from the table above, with its `config:` | The matching Lando 4 recipe with `options` | No |
 | A service type and version Lando 4 ships (`php:8.3`, `mariadb:11.4`, `redis:7`) | The same service | No |
 | An exact release inside a version line Lando 4 ships (`node:24.7.0`, `php:8.2.10`) | That line (`node:24`, `php:8.2`), with a `needs-review` note | No |
-| A service with no version | Lando 3's default version when Lando 4 ships it; otherwise a `needs-review` note, or `unsupported` for `php`, `go`, `python`, and `ruby`. See [Service versions](#service-versions) | Only for those four |
+| A service with no version | Lando 3's default version when Lando 4 ships it, otherwise Lando 4's own, with a `needs-review` note. See [Service versions](#service-versions) | No |
 | A recipe service with no `type`, or a recipe task with no `cmd` | The recipe's service or task with your changes. See [Settings on recipe services and tasks](#settings-on-recipe-services-and-tasks) | No |
 | `<service>_nginx` | The Lando 4 nginx service. See [Some services have new names](#some-services-have-new-names) | No |
 | Supported `portforward`, override fields, `run_as_root`, `run`, `proxy` routes, `tooling`, `events`, and text `!load` / `!import` | Native Lando 4 keys, with a `rewritten` or `generated` note | No |
@@ -280,6 +280,7 @@ Nothing falls through silently. When a key has both a supported form and a rejec
 | A tooling option's `interactive` question | `prompt` on the converted flag. See [Tooling questions](#tooling-questions) | No |
 | `volumes` directly on a `php`, `node`, `python`, `ruby`, or `dotnet` service | The same mounts. Lando 3 read a relative source from its own directory under `~/.lando/compose`, not from your app, so a relative source is `dropped` | No |
 | `ports`, `entrypoint`, or a list of directories in `path`, directly on a catalog service | `ports`, `entrypoint`, and `PATH` under `environment` | No |
+| `$NAME` or `${NAME}` in a service's `command`, `environment`, `overrides`, and other settings Lando 3 gave to Compose | `{{ default(env.NAME, '') }}`, the value on your computer, as in Lando 3, with a `rewritten` note. `$$` becomes `$` | No |
 | `scripts`, `working_dir`, `dataHome`, `refreshCerts`, and `info` on a service | `dropped`, with what each one did in Lando 3 | No |
 | `app_mount: disabled` on a service with a `webroot` | `appMount: false`, with the web root as a full path such as `/app/web` | No |
 | `command` as a list on a Node.js, Python, Ruby, Go, .NET, or Solr service | One script with `&&` between the commands, as Lando 3 ran it. On types that ignored `command`, it is `dropped` | No |

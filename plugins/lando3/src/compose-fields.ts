@@ -19,6 +19,7 @@ import {
   unsupportedBuildSsh,
   unsupportedServiceKey,
 } from "./service-diagnostics.ts";
+import { splitAround } from "./source-text.ts";
 
 export interface ComposeFieldOptions {
   readonly basePath: Lando3Path;
@@ -119,7 +120,7 @@ export const lowerComposeFields = (
 
     let output = input;
     if ((key === "command" || key === "entrypoint") && typeof input === "string") {
-      const split = splitComposeCommand(input);
+      const { result: split, restore } = splitAround(input, splitComposeCommand);
       if (split === undefined) {
         diagnostics.push(
           unsupportedServiceKey({
@@ -133,7 +134,7 @@ export const lowerComposeFields = (
         blocked = true;
         continue;
       }
-      output = split.argv;
+      output = split.argv.map(restore);
       diagnostics.push(
         split.truncated
           ? needsReviewServiceKey({

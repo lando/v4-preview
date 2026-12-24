@@ -80,6 +80,7 @@ import {
 import { withStartedBackend, withoutApacheSettings } from "./recipe-conflicts.ts";
 import type { RecipePrefixFacts } from "./recipe-prefix-facts.ts";
 import { droppedServiceKey, needsReviewServiceKey, unsupportedServiceKey } from "./service-diagnostics.ts";
+import { lando4Text } from "./source-text.ts";
 import { keepsAppInContainer, unmountedWebroot } from "./unmounted-app.ts";
 
 export interface LoweredServicePrefix {
@@ -343,7 +344,7 @@ export const lowerServiceViews = (
       const frontends =
         inheritedService?.via === "fpm" ? (source?.nginxFrontends.get(serviceName) ?? []) : [];
       const frontend = frontends.length === 1 ? frontends[0] : undefined;
-      const service =
+      const written =
         frontends.length === 0
           ? authoredService
           : withoutFrontendVia(["services", legacyName], authoredService, frontends, report);
@@ -368,6 +369,7 @@ export const lowerServiceViews = (
           includeLocations: top.appMountIncludeLocations ?? [],
         },
       };
+      const { service, diagnostics: textNotes } = lando4Text(written, location);
       const cursor = new ClaimCursor(service, location);
       const ctx: ServiceLoweringContext = { ...location, cursor };
       const key = decodeServiceKey({ services: { [serviceName]: {} } });
@@ -395,7 +397,7 @@ export const lowerServiceViews = (
       }
       if (service.api === 4) accountPrimary(cursor, diagnostics);
       const lowered = withHomeIntent(withoutBuiltImageName(lowerService(service, ctx), ctx), service, ctx);
-      diagnostics.push(...lowered.diagnostics);
+      diagnostics.push(...textNotes, ...lowered.diagnostics);
       const unknownRoots = unknownKeys.flatMap(([section, name, ...rest]) =>
         section === "services" && name === legacyName ? [rest] : [],
       );

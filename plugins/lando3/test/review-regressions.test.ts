@@ -223,10 +223,10 @@ test("lowers API-4 string inline Dockerfiles and Dockerfile paths to build while
     return lowerApi4Service(service, { ...ctx, cursor: new ClaimCursor(service, ctx) });
   };
 
-  expect(lower("FROM alpine:3.22\nRUN echo ${FOO}").patch).toEqual({
+  expect(lower("FROM alpine:3.22\nRUN echo hi").patch).toEqual({
     type: "lando",
     certs: true,
-    build: { context: ".", dockerfile_inline: "FROM alpine:3.22\nRUN echo $${FOO}" },
+    build: { context: ".", dockerfile_inline: "FROM alpine:3.22\nRUN echo hi" },
   });
   expect(lower("./docker/Dockerfile").patch).toEqual({
     type: "lando",

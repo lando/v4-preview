@@ -26,6 +26,7 @@ import {
   rewrittenServiceKey,
   unsupportedServiceKey,
 } from "./service-diagnostics.ts";
+import { splitAround } from "./source-text.ts";
 
 /** Pure API-4 authoring translation; sibling lowerers own hooks and Compose overrides. */
 export const lowerApi4Service = (
@@ -87,7 +88,8 @@ export const lowerApi4Service = (
       blocked ||= lowered.blocked === true;
     } else if (typeof value === "string" && value.length > 0 && !value.includes("\n")) {
       // Lando 3 ran a multi-line value as a mounted script, so only a single line splits.
-      patch[key] = splitStringArgv(value);
+      const { result, restore } = splitAround(value, splitStringArgv);
+      patch[key] = result.map(restore);
       diagnostics.push(
         rewrittenServiceKey({
           ctx,

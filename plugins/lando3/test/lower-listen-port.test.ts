@@ -65,6 +65,14 @@ test.each([
   ]);
 });
 
+test("a listener assignment Lando 3 filled in from the computer needs manual repair", async () => {
+  const result = await translate('services: {db: {type: postgres:17, environment: {PGPORT: "${X}"}}}');
+  expect(result.outputs[0]?.fragment).not.toHaveProperty("services.db.port");
+  expect(besidesLogin(result)).toContainEqual(
+    expect.objectContaining({ kind: "unsupported", keyPath: ["services", "db", "environment", "PGPORT"] }),
+  );
+});
+
 test.each([
   { fields: "environment: {PGPORT: 5433}", path: ["environment", "PGPORT"], retained: {} },
   { fields: 'environment: ["PGPORT=5432", "PGPORT=5433"]', path: ["environment", 1], retained: {} },
@@ -116,7 +124,7 @@ test.each([1, 65535])("accepts TCP listener boundary %d without planner validati
   ]);
 });
 
-test.each(["nope", "0", "65536", "5433.0", "+5433", " 5433", "${X}", "{{ env.PORT }}"])(
+test.each(["nope", "0", "65536", "5433.0", "+5433", " 5433", "{{ env.PORT }}"])(
   "keeps an unresolved listener assignment %s for manual repair",
   async (value) => {
     // Given
