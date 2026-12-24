@@ -16,6 +16,7 @@ import {
   type ServiceConnection,
   StartAppResult,
 } from "@lando/sdk/schema";
+import { emitYamlDocument } from "@lando/sdk/yaml";
 import { Duration, Effect, Option, Schema } from "effect";
 import { acquireTempAppRoot } from "./live-app-scope.ts";
 
@@ -75,7 +76,7 @@ export const acquireListenerApp = Effect.fnUntraced(function* (
   };
   if (config !== undefined) {
     yield* Effect.promise(() =>
-      Bun.write(join(env.LANDO_USER_CONF_ROOT, "config.yml"), JSON.stringify(config)),
+      Bun.write(join(env.LANDO_USER_CONF_ROOT, "config.yml"), emitYamlDocument(config)),
     );
   }
   const binary = process.env.LANDO_SCENARIO_E2E_BINARY;
