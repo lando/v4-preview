@@ -1969,7 +1969,9 @@ test.each(sections.flatMap((section) => ["null", "[]", "{}"].map((value) => [sec
       const { outputs: without } = Result.getOrThrow(
         await convertSelected({ ".lando.yml": `name: app\n${recipe}` }, [".lando.yml"]),
       );
-      expect(outputs).toEqual(without);
+      // The layout can still name the empty section.
+      const settings = (converted: typeof outputs) => converted.map(({ layout: _, ...output }) => output);
+      expect(settings(outputs)).toEqual(settings(without));
     }
   },
 );

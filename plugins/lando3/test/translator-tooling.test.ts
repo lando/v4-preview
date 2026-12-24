@@ -156,7 +156,6 @@ describe("tooling", () => {
     });
     expect(summary(result)).toEqual([
       "generated tooling.git.cmd",
-      "needs-review services.appserver.type",
       "generated tooling.git",
       "generated tooling.drush",
       "needs-review tooling.test.cmd",
@@ -221,7 +220,6 @@ describe("tooling", () => {
       },
     });
     expect(summary(result)).toEqual([
-      "needs-review services.appserver.type",
       "needs-review tooling.word.options",
       "dropped tooling.word.options.word.alias.1",
       "dropped tooling.word.options.env.default",
@@ -723,7 +721,6 @@ describe("events", () => {
       "post-restart": [{ cmd: "drush cr", service: "appserver" }],
     });
     expect(summary(result)).toEqual([
-      "needs-review services.appserver.type",
       "generated tooling.db-import",
       "generated events.pre-start.0",
       "needs-review events.pre-start.0",
@@ -816,7 +813,6 @@ describe("events", () => {
     );
     // Then
     expect(summary(result)).toEqual([
-      "needs-review services.appserver.type",
       "dropped events.pre-uninstall",
       "dropped events.post-db-import",
       "dropped events.post-pull",

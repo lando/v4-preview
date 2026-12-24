@@ -287,7 +287,7 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
     owner: "lower-catalog-common",
     golden: [
       output(service("type: mongo:7"), ["services", "s", "type"], "mongodb:7"),
-      diagnostic(service("type: php:8.3"), "needs-review", ["services", "s", "type"]),
+      diagnostic(service("type: php:8.2.10"), "needs-review", ["services", "s", "type"]),
     ],
   },
   ...(

@@ -116,7 +116,6 @@ test.each([true, false, "trigger"])("drops Xdebug request setting %j and maps th
     },
   });
   expect(locations(result)).toEqual([
-    diagnostic("needs-review", "type"),
     diagnostic("rewritten", "xdebug"),
     diagnostic("dropped", "xdebug", "start_with_request"),
     diagnostic("rewritten", "xdebug", "client_port"),
@@ -139,7 +138,6 @@ test.each(
   // Then
   expect(result.patch).toEqual({ type: "php:8.3", xdebug: true, environment: { XDEBUG_CONFIG: config } });
   expect(locations(result)).toEqual([
-    diagnostic("needs-review", "type"),
     diagnostic("rewritten", "xdebug"),
     diagnostic("dropped", "xdebug", "start_with_request"),
     diagnostic("dropped", "xdebug", "client_port"),
@@ -154,7 +152,6 @@ test("drops invalid Xdebug values and each ini key without retaining an object",
   // Then
   expect(result.patch).toEqual({ xdebug: true });
   expect(locations(result)).toEqual([
-    diagnostic("needs-review", "type"),
     diagnostic("rewritten", "xdebug"),
     diagnostic("dropped", "xdebug", "start_with_request"),
     diagnostic("dropped", "xdebug", "client_port"),
@@ -169,7 +166,6 @@ test("does not invent XDEBUG_CONFIG when only start_with_request is authored", (
   // Then
   expect(result.patch).toEqual({ xdebug: true });
   expect(locations(result)).toEqual([
-    diagnostic("needs-review", "type"),
     diagnostic("rewritten", "xdebug"),
     diagnostic("dropped", "xdebug", "start_with_request"),
     diagnostic("dropped", "xdebug", "config"),
