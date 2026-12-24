@@ -266,7 +266,7 @@ test("a session is not published into a run directory whose access cannot be enf
   }
 });
 
-/** The rules `icacls` prints for a path. An elevated user gets past them, so a refused write proves nothing. */
+/** The rules `icacls` prints for a path. */
 const accessRules = (path: string): readonly string[] =>
   Bun.spawnSync(["icacls", path])
     .stdout.toString()
@@ -293,13 +293,21 @@ test.skipIf(process.platform !== "win32")(
             `${process.env.USERDOMAIN}\\${process.env.USERNAME}:F`,
           ]);
           expect(legacy.exitCode, legacy.stderr.toString()).toBe(0);
-          expect(accessRules(join(runDir, "container"))).toEqual([]);
+          // Not every Windows host passes that change down, so make the entry inherit it.
+          expect(Bun.spawnSync(["icacls", join(runDir, "container"), "/reset"]).exitCode).toBe(0);
+          expect({ run: accessRules(runDir), container: accessRules(join(runDir, "container")) }).toEqual({
+            run: [":(F)"],
+            container: [],
+          });
           // When the next start clears the directory and publishes, twice.
           for (const token of ["first", "second"]) {
             yield* Effect.promise(() => resetHostProxyRunDirectory(runDir, native));
             yield* writeHostProxyCredentials(runDir, credentials(token));
             expect(yield* Effect.promise(read)).toMatchObject({ token });
-            expect(accessRules(join(runDir, "container"))).toEqual([":(I)(OI)(CI)(F)"]);
+            expect({ run: accessRules(runDir), container: accessRules(join(runDir, "container")) }).toEqual({
+              run: [":(OI)(CI)(F)"],
+              container: [":(I)(OI)(CI)(F)"],
+            });
           }
           yield* Effect.promise(() => removeHostProxyRunDirectory(runDir, native));
           expect(yield* Effect.promise(() => readdir(root))).toEqual([]);

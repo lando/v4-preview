@@ -426,7 +426,7 @@ test.skipIf(process.platform !== "win32")(
   120_000,
 );
 
-/** The rules `icacls` prints for a path. An elevated user gets past them, so a refused write proves nothing. */
+/** The rules `icacls` prints for a path. */
 const accessRules = (path: string): readonly string[] =>
   Bun.spawnSync(["icacls", path])
     .stdout.toString()
@@ -438,28 +438,39 @@ test.skipIf(process.platform !== "win32")(
     const root = await mkdtemp(join(tmpdir(), "lando-private-directory-"));
     const dir = join(root, "run");
     const child = join(dir, "container");
-    const legacy = () =>
-      Effect.runPromise(
-        nativeProcessRunner.run({
-          cmd: "icacls",
-          args: [dir, "/inheritance:r", "/grant:r", `${process.env.USERDOMAIN}\\${process.env.USERNAME}:F`],
-        }),
-      );
+    const rules = () => ({ dir: accessRules(dir), child: accessRules(child) });
+    // Given the rule an earlier Lando gave directories: this user only, not inherited.
+    const earlierRule = [
+      "$ErrorActionPreference = 'Stop'",
+      "$acl = New-Object Security.AccessControl.DirectorySecurity",
+      "$acl.SetAccessRuleProtection($true, $false)",
+      "$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User",
+      "$acl.SetAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, 'FullControl', 'Allow')))",
+      "[IO.Directory]::SetAccessControl($env:LANDO_TEST_ACL_DIRECTORY, $acl)",
+    ].join("\n");
     try {
       await mkdir(child, { recursive: true });
+      const applied = Bun.spawnSync(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", earlierRule],
+        {
+          env: { ...process.env, LANDO_TEST_ACL_DIRECTORY: dir },
+        },
+      );
+      expect(applied.exitCode, applied.stderr.toString()).toBe(0);
       await runWithAccess({ platform: "win32", env: process.env }, async (access) => {
-        // Given a private directory whose rule does not reach what is created in it.
-        expect((await legacy()).exitCode).toBe(0);
-        expect(accessRules(child)).toEqual([]);
+        const before = rules();
         // Then it still counts as private, but not as a directory whose entries are.
         await access.verify(dir);
         await expect(access.verify(dir, "directory")).rejects.toEqual(new PrivateFileAccessError(dir));
         // When it is enforced, and enforced again.
         await access.enforce(dir);
         await access.enforce(dir);
-        // Then its entries are usable again.
+        // Then its entries, which nobody could open, are usable again.
         await access.verify(dir, "directory");
-        expect(accessRules(child)).toEqual([":(I)(OI)(CI)(F)"]);
+        expect({ before, after: rules() }).toEqual({
+          before: { dir: [":(F)"], child: [] },
+          after: { dir: [":(OI)(CI)(F)"], child: [":(I)(OI)(CI)(F)"] },
+        });
         await writeFile(join(child, "file"), "x");
       });
     } finally {
