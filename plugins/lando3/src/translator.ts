@@ -33,7 +33,7 @@ import type { ConfigTranslatorShape } from "@lando/sdk/services";
  * kind determines whether conversion is blocked.
  */
 import { Effect, Schema } from "effect";
-
+import { typeId } from "./catalog.ts";
 import { completeLando3CommitSet } from "./commit-set.ts";
 import { configSettingOf, withConfigSettings, withLando3Versions } from "./config-settings.ts";
 import {
@@ -53,6 +53,7 @@ import { readAppFiles } from "./file-dialects.ts";
 import { mergeLegacySources, mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
 import { legacyReferenceDiagnostics } from "./legacy-references.ts";
 import { lowerAppNames } from "./lower-top-level.ts";
+import { mapping } from "./lowering-contract.ts";
 import { decodeLando3Landofile } from "./model.ts";
 import { type SourceMoves, withSourceLayouts } from "./output-layout.ts";
 import { recipeLayerOutputs } from "./recipe-layer-outputs.ts";
@@ -186,7 +187,20 @@ const convertFiles = Effect.fnUntraced(function* (
         service: ServiceName.make(name),
       })),
   ].filter(({ service }) => outputServices.has(service));
+  const webServers = new Map<string, string[]>();
+  const addWebServer = (php: string, name: string) => {
+    const names = webServers.get(php) ?? [];
+    if (!names.includes(name)) webServers.set(php, [...names, name]);
+  };
+  for (const { nginxFrontends } of facts.values())
+    for (const [php, names] of nginxFrontends) for (const name of names) addWebServer(php, name);
+  for (const { fragment } of authored.prefixes)
+    for (const [name, service] of Object.entries(mapping(fragment.services))) {
+      const { backend, type } = mapping(service);
+      if (typeId(type) === "nginx" && typeof backend === "string") addWebServer(backend, name);
+    }
   const moves: SourceMoves = {
+    webServers,
     configSetting: configSettingOf(folded, establishedId, ports.recipeOptions),
     renames: new Map(
       authored.prefixes.map(({ targetLayer, legacyNames }) => [

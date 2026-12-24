@@ -39,9 +39,11 @@ export interface SourceMoves {
   readonly configSetting: (
     path: Lando3Path,
   ) => { readonly target: Lando3Path; readonly depth: number } | undefined;
+  /** The nginx services in front of each PHP service, which take its routes. */
+  readonly webServers: ReadonlyMap<string, readonly string[]>;
 }
 
-const NO_MOVES: SourceMoves = { renames: new Map(), configSetting: () => undefined };
+const NO_MOVES: SourceMoves = { renames: new Map(), configSetting: () => undefined, webServers: new Map() };
 
 interface OutputMoves extends Pick<SourceMoves, "configSetting"> {
   readonly names: ReadonlyMap<string, string>;
@@ -79,6 +81,8 @@ const movedPath = (
   return { target: path, depth: 0 };
 };
 
+const MAIL_LISTS: ReadonlySet<unknown> = new Set(["hogfrom", "mailFrom", "sendFrom"]);
+
 interface RewrittenItem {
   /** Where in the output to look for the item, best first. */
   readonly scopes: readonly Lando3Path[];
@@ -88,10 +92,9 @@ interface RewrittenItem {
   readonly length?: number;
 }
 
-/** The host of a route, the command of a `service: command` step, or the item itself. */
+/** The command of a `service: command` step, or the item itself. */
 const itemText = (section: string | number | undefined, value: unknown): unknown => {
   if (!isPlainRecord(value)) return value;
-  if (section === "proxy") return value.hostname;
   const values = Object.values(value);
   return values.length === 1 && (section === "events" || section === "tooling") ? values[0] : undefined;
 };
@@ -107,8 +110,6 @@ const rewrittenItem = (
   const text = itemText(section, value);
   if (typeof text !== "string") return undefined;
   switch (section) {
-    case "proxy":
-      return { scopes: [moved.slice(0, 2), ["proxy"]], texts: [text.replace(/[:/].*$/su, "")], length: 3 };
     case "excludes":
       return { scopes: [moved.slice(0, 3)], texts: [text, text.replace(/^!?\/?/u, "")] };
     case "events":
@@ -117,13 +118,40 @@ const rewrittenItem = (
     case "tooling":
       return {
         // A mail server's own list names services, which other settings do too.
-        scopes: [moved.slice(0, moved[2] === "mailFrom" ? 3 : 2)],
+        scopes: [MAIL_LISTS.has(moved[2]) ? [...moved.slice(0, 2), "mailFrom"] : moved.slice(0, 2)],
         texts: [text, encodeExpressionLiteral(text), names.get(text) ?? text],
       };
     default:
       return undefined;
   }
 };
+
+interface Address {
+  readonly hostname: string;
+  readonly port: number | undefined;
+  readonly path: string;
+}
+const WEB_PORT = 80;
+
+/** Where a route leads, in the Lando 3 spelling or the Lando 4 one. */
+const addressOf = (route: unknown): Address | undefined => {
+  const plainPath = (path: unknown) => String(path ?? "").replace(/\/+$/u, "");
+  if (isPlainRecord(route)) {
+    const { hostname, port, endpoint = port, pathname, pathPrefix = pathname } = route;
+    return typeof hostname === "string"
+      ? { hostname, port: endpoint === undefined ? undefined : Number(endpoint), path: plainPath(pathPrefix) }
+      : undefined;
+  }
+  const [, hostname, port, path] = /^([^:/]+)(?::(\d+))?(\/.*)?$/u.exec(String(route)) ?? [];
+  return hostname === undefined
+    ? undefined
+    : { hostname, port: port === undefined ? undefined : Number(port), path: plainPath(path) };
+};
+
+const isSameHost = (left: Address, right: Address): boolean =>
+  left.hostname === right.hostname && left.path === right.path;
+const isSamePort = (left: Address, right: Address): boolean =>
+  (left.port ?? WEB_PORT) === (right.port ?? WEB_PORT);
 
 /** One object per distinct path, so comparing paths never joins their keys. */
 const makePathIds = () => {
@@ -200,7 +228,7 @@ export const withSourceLayouts = (
   outputs: ReadonlyArray<ConfigTranslateOutput>,
   documents: ReadonlyArray<ConfigTranslateDocument>,
   diagnostics: ReadonlyArray<ConfigTranslateDiagnostic>,
-  { renames, configSetting }: SourceMoves = NO_MOVES,
+  { renames, configSetting, webServers }: SourceMoves = NO_MOVES,
 ): ReadonlyArray<ConfigTranslateOutput> => {
   const sources = documents
     .map((document) => ({ document, layer: sourceLayerForDocument(document) }))
@@ -279,8 +307,47 @@ export const withSourceLayouts = (
     const movedList = (path: Lando3Path, moved: Lando3Path, value: unknown): Lando3Path | undefined => {
       const [first] = Array.isArray(value) ? value : [value];
       const isHook = moved[0] === "services" && moved.length === 3 && HOOK_KEYS.has(moved[2]);
-      if (!isHook && !(moved[0] === "proxy" && moved.length === 2)) return undefined;
+      if (moved[0] === "proxy" && moved.length === 2)
+        return (webServers.get(String(moved[1])) ?? [])
+          .map((name) => resolve(["proxy", name]))
+          .find((place) => place !== undefined);
+      if (!isHook) return undefined;
       return listHolding(rewrittenItem([...path, 0], [...moved, 0], first, moves.names));
+    };
+    /**
+     * The converted route that one of a service's `written` routes became, on that service or the nginx in
+     * front of it. Conversion can write the port that a route without one reached, or leave it out.
+     */
+    const claimRoute = (moved: Lando3Path, route: unknown, written: unknown): Lando3Path | undefined => {
+      const address = addressOf(route);
+      if (address === undefined) return undefined;
+      const others = (Array.isArray(written) ? written : []).flatMap((other) => addressOf(other) ?? []);
+      const service = String(moved[1]);
+      const places = [service, ...(webServers.get(service) ?? [])].flatMap((name) =>
+        bases.flatMap((base) => {
+          const list = [...base, "proxy", name];
+          const routes = valueAt(output.fragment, list);
+          return (Array.isArray(routes) ? routes : []).flatMap((converted, index) => {
+            const found = addressOf(unwrap(converted));
+            return found !== undefined && isSameHost(found, address)
+              ? [{ path: [...list, index], found }]
+              : [];
+          });
+        }),
+      );
+      const isTheOther = (found: Address) =>
+        others.some((other) => isSameHost(other, found) && isSamePort(other, found));
+      const best = [
+        ...places.filter(({ found }) => isSamePort(found, address)),
+        ...places.filter(
+          ({ found }) =>
+            (found.port === undefined || (address.port ?? WEB_PORT) === WEB_PORT) &&
+            !isSamePort(found, address) &&
+            !isTheOther(found),
+        ),
+      ];
+      // The same route written twice is one route, with the comments of both.
+      return (best.find(({ path }) => claim(path)) ?? best[0])?.path;
     };
     const filled = new Map<unknown, boolean>();
     const canHoldBelow = (path: Lando3Path): boolean => {
@@ -325,13 +392,24 @@ export const withSourceLayouts = (
           // An index only means the same item when the item is unchanged: conversion can merge lists.
           const same =
             settled !== undefined &&
+            moved[0] !== "proxy" &&
             JSON.stringify(value) === JSON.stringify(valueAt(output.fragment, settled)) &&
             claim(settled)
               ? settled
               : undefined;
-          const rewritten = same ? undefined : rewrittenItem(path, moved, value, moves.names);
-          itemPath = same ?? (rewritten && claimRewritten(rewritten));
-          staysInList = same !== undefined || rewritten?.length !== undefined;
+          if (moved[0] === "proxy") {
+            itemPath = claimRoute(moved, value, valueAt(source.value, path.slice(0, -1)));
+            staysInList = true;
+            if (itemPath === undefined) {
+              // The route went, and takes its comments along.
+              droppedPath = path;
+              continue;
+            }
+          } else {
+            const rewritten = same ? undefined : rewrittenItem(path, moved, value, moves.names);
+            itemPath = same ?? (rewritten && claimRewritten(rewritten));
+            staysInList = same !== undefined || rewritten?.length !== undefined;
+          }
         }
         const target = item < 0 ? settled : itemPath && [...itemPath, ...path.slice(item + 1)];
         if (target && valueAt(output.fragment, target) !== undefined) {

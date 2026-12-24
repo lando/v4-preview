@@ -248,3 +248,24 @@ test("lays out a near-limit file of comments and moved steps without a multi-sec
     })),
   );
 }, 30_000);
+
+test("a route keeps its own comment when another one to its address goes", async () => {
+  const { fragment, comments } = await layoutOf(
+    {
+      ".lando.yml": `name: shop
+services:
+  web:
+    type: php:8.3
+proxy:
+  web:
+    # the old admin port
+    - shop.lndo.site:4000
+    # the shop itself
+    - shop.lndo.site:3000
+`,
+    },
+    "canonical",
+  );
+  expect(fragment).toMatchObject({ proxy: { web: [{ hostname: "shop.lndo.site", endpoint: 3000 }] } });
+  expect(comments).toEqual([["proxy.web.0", { above: ["# the shop itself"] }]]);
+});
