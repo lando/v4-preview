@@ -131,8 +131,15 @@ export const nginxCompanions = (
     if (definesItself(own) || definesItself(mapping(facts?.services.get(legacy)))) continue;
     const { via, type } = mapping(services[base]);
     // `via: nginx` on a service that already has a frontend asks for the one it has.
+    // `via: apache` leaves PHP behind it too, as `withoutFrontendVia` reports.
+    const isKept =
+      /^apache(?::|$)/u.test(String(via)) &&
+      mapping(facts?.services.get(base)).via === "fpm" &&
+      (typeId(type) || "php") === "php" &&
+      facts?.nginxFrontends.get(base)?.length === 1;
     const inherits =
       via === undefined ||
+      isKept ||
       (isNginxVia(via) &&
         (type === undefined ||
           facts?.establishedServices.has(base) === true ||

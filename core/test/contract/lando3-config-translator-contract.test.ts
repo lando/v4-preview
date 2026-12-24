@@ -1477,6 +1477,14 @@ test.each([
   expect(outputs[0]?.fragment).toEqual((await convertRecipe(recipe)).outputs[0]?.fragment);
 });
 
+test("a lemp app asked for Apache keeps its nginx, so what runs there converts", async () => {
+  const task =
+    'tooling: {greet: {service: ":s", cmd: echo hi, options: {s: {default: appserver_nginx, describe: Where}}}}\n';
+  const { diagnostics, outputs } = await convertRecipe("lemp", `config: {via: apache}\n${task}`);
+  expect(diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([]);
+  expect(loadedSettings(outputs[0]?.fragment)).toHaveProperty("tooling.greet.flags.s.default", "web");
+});
+
 test("a PHP service moved behind nginx takes the recipe's route and URL with it", async () => {
   const { outputs } = await convertRecipe(
     "wordpress",
