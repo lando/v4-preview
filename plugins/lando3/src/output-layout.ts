@@ -116,7 +116,8 @@ const rewrittenItem = (
     case "services":
     case "tooling":
       return {
-        scopes: [moved.slice(0, 2)],
+        // A mail server's own list names services, which other settings do too.
+        scopes: [moved.slice(0, moved[2] === "mailFrom" ? 3 : 2)],
         texts: [text, encodeExpressionLiteral(text), names.get(text) ?? text],
       };
     default:

@@ -198,7 +198,7 @@ describe("proxy lowering", () => {
     },
   );
 
-  test("uses lowerText when header values contain shell expansions", async () => {
+  test("keeps header values that Lando 4 could read as expressions", async () => {
     // Given / When
     const result = await translate(
       "{appserver: [{hostname: demo, middlewares: [{name: good, key: headers.customrequestheaders.X-Good, value: '${NAME}'}, {name: bad, key: headers.customresponseheaders.X-Bad, value: '${NAME:-fallback}'}]}]}",
@@ -207,13 +207,14 @@ describe("proxy lowering", () => {
     expect(result.merged.proxy).toEqual({
       appserver: [
         route("demo", {
-          filters: [{ kind: "requestHeader", name: "good", header: "X-Good", value: "$NAME" }],
+          filters: [
+            { kind: "requestHeader", name: "good", header: "X-Good", value: "$${NAME}" },
+            { kind: "responseHeader", name: "bad", header: "X-Bad", value: "$${NAME:-fallback}" },
+          ],
         }),
       ],
     });
-    expect(
-      result.diagnostics.filter(({ kind }) => kind === "unsupported").map(({ keyPath }) => keyPath),
-    ).toEqual([["proxy", "appserver", 0, "middlewares", 1, "value"]]);
+    expect(result.diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([]);
   });
 
   test("merges routes by hostname and middleware by name when higher layers override", async () => {

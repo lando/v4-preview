@@ -626,14 +626,16 @@ describe("tooling", () => {
     );
     // Then
     expect(section(result, "tooling")).toEqual({
-      fmt: { service: "web", cmd: "docker inspect -f '{{{{.Id}}' $NAME $HOME $1", wrapper: true },
+      fmt: { service: "web", cmd: "docker inspect -f '{{{{.Id}}' $${NAME} $HOME $${1}", wrapper: true },
+      dflt: { service: "web", cmd: "echo $${1:-core}", wrapper: true },
+      glued: { service: "web", cmd: "echo $${NAME}_x", wrapper: true },
     });
     expect(summary(result)).toEqual([
       "generated tooling.fmt",
-      "rewritten tooling.fmt.cmd",
       "needs-review tooling.fmt.cmd",
-      "unsupported tooling.dflt.cmd",
-      "unsupported tooling.glued.cmd",
+      "generated tooling.dflt",
+      "needs-review tooling.dflt.cmd",
+      "generated tooling.glued",
     ]);
   });
 
