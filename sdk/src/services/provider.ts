@@ -21,6 +21,7 @@ import type {
   StateStoreError,
   VolumeOperationError,
 } from "../errors/index.ts";
+import type { NetworkTrustPlan } from "../network-trust/index.ts";
 import type { PublicationObservation } from "../schema/endpoint.ts";
 import type {
   AbsolutePath,
@@ -197,6 +198,12 @@ export interface ArtifactBuildRequest {
   readonly labels: Readonly<Record<string, string>>;
   readonly contextTrees?: ReadonlyArray<ArtifactBuildContextTree>;
   readonly contextFiles?: ReadonlyArray<ArtifactBuildContextFile>;
+  /**
+   * The proxy every build step downloads through. The provider passes it as the engine's predefined
+   * proxy build args, which stay out of the image, and keeps a proxy the service's own `build.args`
+   * sets. The URLs can carry credentials, so the provider redacts them from output and errors.
+   */
+  readonly proxy?: NetworkTrustPlan["proxy"];
   /**
    * Receives the build's output text in arrival order: unredacted and not aligned to lines. The provider
    * awaits each call before reading further, delivers every call before `buildArtifact` returns, and

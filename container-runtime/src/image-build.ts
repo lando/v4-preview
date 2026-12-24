@@ -1,5 +1,6 @@
 import { collectProxyUrls } from "@lando/redaction/plan-values";
 import { type ArtifactBuildError, ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
+import { proxyVariables } from "@lando/sdk/network-trust";
 import type { ServicePlan } from "@lando/sdk/schema";
 import { isSecretEnvName } from "@lando/sdk/secrets";
 import type { ArtifactBuildRequest, ProviderArtifactRef } from "@lando/sdk/services";
@@ -17,6 +18,7 @@ export type {
   ContainerBuildOptions,
 } from "./image-build-http.ts";
 
+const PROXY_ARGS: ReadonlySet<string> = new Set(["http_proxy", "https_proxy", "all_proxy", "no_proxy"]);
 const INLINE_DOCKERFILE_NAME = ".lando.Dockerfile.inline";
 
 const isControlCharacterCode = (code: number): boolean => code < 32 || code === 127;
@@ -110,6 +112,21 @@ const resolvedBaseRef = (artifact: Extract<ServicePlan["artifact"], { readonly k
     ? artifact.ref
     : `${artifact.ref}@${artifact.digest}`;
 
+/**
+ * Build args for one build. The proxy travels as the engine's predefined proxy args: they reach every
+ * RUN but stay out of image history, config, and the layer cache key. An authored proxy arg wins, for
+ * the author's Dockerfile and for the steps Lando adds on top of it.
+ */
+const buildArgs = (input: ArtifactBuildRequest, derived: boolean): Readonly<Record<string, string>> => {
+  const artifact = input.plan.services[input.service]?.artifact;
+  const authored = artifact?.kind === "build" ? (artifact.args ?? {}) : {};
+  const authoredProxy = Object.entries(authored).filter(([name]) => PROXY_ARGS.has(name.toLowerCase()));
+  return {
+    ...(input.proxy === undefined ? {} : proxyVariables(input.proxy, Object.keys(authored))),
+    ...(derived ? Object.fromEntries(authoredProxy) : authored),
+  };
+};
+
 const buildPath = (input: ArtifactBuildRequest, tag: string | undefined, derived: boolean): `/${string}` => {
   const params = new URLSearchParams();
   if (tag !== undefined) params.set("t", tag);
@@ -120,11 +137,12 @@ const buildPath = (input: ArtifactBuildRequest, tag: string | undefined, derived
       "dockerfile",
       artifact.specInline !== undefined ? INLINE_DOCKERFILE_NAME : (artifact.spec ?? "Dockerfile"),
     );
-    if (artifact.args !== undefined) params.set("buildargs", JSON.stringify(artifact.args));
     if (artifact.target !== undefined) params.set("target", artifact.target);
   } else {
     params.set("dockerfile", "Dockerfile");
   }
+  const args = buildArgs(input, derived);
+  if (Object.keys(args).length > 0) params.set("buildargs", JSON.stringify(args));
   // Buildah keeps mounted stage containers after FROM-only, failed, or interrupted builds without forcerm.
   params.set("forcerm", "true");
   return `/build?${params.toString()}`;
@@ -176,7 +194,10 @@ export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(functio
       ? Object.entries(artifact.args).flatMap(([name, value]) => (isSecretEnvName(name) ? [value] : []))
       : [];
   // Proxy args carry userinfo the daemon may echo; a proxy under any other key is still a credential.
-  const proxyUrls = artifact?.kind === "build" ? collectProxyUrls(artifact.args) : [];
+  const proxyUrls = [
+    ...(artifact?.kind === "build" ? collectProxyUrls(artifact.args) : []),
+    ...[input.proxy?.http, input.proxy?.https].filter((url) => url !== undefined),
+  ];
   const streamOptions = options.api.stream === undefined ? {} : { stream: options.api.stream };
   const outputOptions = input.onOutput === undefined ? {} : { onOutput: input.onOutput };
   if (artifact?.kind === "build") {

@@ -86,6 +86,14 @@ export const COMMAND_WARNING_CODES = {
     context: { service: "Service that declares the build.prepare steps." },
     owner: "@lando/engine",
   },
+  LANDO_BUILD_PROXY_UNREACHABLE: {
+    summary:
+      "The configured proxy listens on a loopback address, which a build container cannot reach, so image builds ran without it.",
+    remediation:
+      "Make the proxy listen on an address containers can reach, and set network.proxy.http and network.proxy.https to it.",
+    context: { proxy: "Comma-separated host and port of each proxy left out." },
+    owner: "@lando/engine",
+  },
   LANDO_BUILD_RESULT_NOT_RECORDED: {
     summary: "A build step failed and its failure could not be saved to the build-results cache.",
     remediation: "Restore access to the build-results cache before rebuilding.",

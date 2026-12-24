@@ -8,12 +8,13 @@ import {
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import {
   BuildOrchestrator,
+  ConfigService,
   EventService,
   PathsService,
   RuntimeProviderRegistry,
   StateStore,
 } from "@lando/sdk/services";
-import { Cause, Context, Effect, Exit, Layer } from "effect";
+import { Cause, Context, Effect, Exit, Layer, Option } from "effect";
 import { buildPrepareJobConsumer } from "../planner/build-prepare.ts";
 import { derivedServiceSource } from "../planner/derived-source.ts";
 import { captureHostProbeRunners, validateHealthcheckExecution } from "../subsystems/healthcheck/attempt.ts";
@@ -27,6 +28,7 @@ import { openArtifactBuildResults } from "./build-artifact-results.ts";
 import { serviceWithArtifact } from "./build-artifact-runner.ts";
 import { buildService } from "./build-artifact-service.ts";
 import { BuildOwner } from "./build-owner.ts";
+import { resolveBuildProxy } from "./build-proxy.ts";
 import { registerBuildRedaction } from "./build-redaction.ts";
 import { buildResultsError } from "./build-results.ts";
 import { BuildSourceStore } from "./build-source-store.ts";
@@ -131,6 +133,7 @@ export const layer = Layer.effect(
     const registry = yield* RuntimeProviderRegistry;
     const stateStore = yield* StateStore;
     const sourceStore = yield* Effect.serviceOption(BuildSourceStore);
+    const config = Option.getOrUndefined(yield* Effect.serviceOption(ConfigService));
     const hostProbeRunners = yield* captureHostProbeRunners;
 
     return BuildOrchestrator.of({
@@ -141,7 +144,8 @@ export const layer = Layer.effect(
         const operationKeys = operation?.refresh === refresh ? operation.built : undefined;
         const artifacts = artifactOutcomesForPlan(yield* ArtifactOutcomesRef, plan.id);
         const provider = (yield* SelectedProvider) ?? (yield* registry.select(plan));
-        const redaction = yield* registerBuildRedaction(plan);
+        const buildProxy = yield* resolveBuildProxy(config);
+        const redaction = yield* registerBuildRedaction(plan, buildProxy.proxy);
         const targets = artifactBuildTargets(plan.services);
         const progress = makeBuildTaskProgress(events, { ...plan, services: targets });
         const storeKey = yield* artifactBuildStoreKey(paths.roots.userCacheRoot).pipe(
@@ -169,6 +173,7 @@ export const layer = Layer.effect(
                   previousBuildKey: operationKeys?.get(service.name),
                   plan,
                   redaction,
+                  buildProxy,
                   service,
                   stateStore,
                   sourceStore,
