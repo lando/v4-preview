@@ -9,6 +9,7 @@ import {
 } from "@lando/sdk/landofile/execution-sites";
 import type { ParsedPendingSite } from "@lando/sdk/schema";
 import type { ResolvedLandofile } from "./event-set.ts";
+import { bracketDisabled, neverRuns } from "./event-step-reach.ts";
 import { pathIsBlocked } from "./landofile-scopes.ts";
 import type { PlannerIssue } from "./resolved-validation.ts";
 import { toolingIssueSource } from "./tooling-provenance.ts";
@@ -35,7 +36,13 @@ export const secretCommandIssues = (
     const tooling = root === "tooling";
     const task = tooling ? resolution.toolingResolution.tasks[String(name)] : undefined;
     if (task?.disabled === true) return [];
-    const command = tooling ? task : resolution.landofile.events?.[String(name)]?.[Number(rest[0])];
+    const step = tooling ? undefined : resolution.landofile.events?.[String(name)]?.[Number(rest[0])];
+    if (
+      step !== undefined &&
+      (neverRuns(step) || bracketDisabled(resolution.toolingResolution.tasks, String(name)))
+    )
+      return [];
+    const command = tooling ? task : step;
     try {
       bindToolingShellSite(site, {}, new Set(), undefined, toolingShellDialect(command, tooling ? rest : []));
       return [];

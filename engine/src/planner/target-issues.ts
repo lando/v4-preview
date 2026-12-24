@@ -26,11 +26,12 @@ import {
 } from "../commands/event-command-policy.ts";
 import { pluginCommandClaims } from "../commands/plugin-command-claims.ts";
 import { builtInCommandFacts, builtInEventCommands } from "../composition.ts";
+import { isTeardownPreEvent } from "../operations/event-step-availability.ts";
 import { serviceNames, unknownServiceText } from "../tooling/service-target.ts";
-import { compileEventStepLeaf } from "../tooling/step-compiler.ts";
+import { commandWaitsForRun, compileEventStepLeaf } from "../tooling/step-compiler.ts";
 import { type EffectiveTooling, toolingTaskSetForPlan } from "./effective-tooling.ts";
-import { RESERVED_EVENT_NAMES } from "./event-names.ts";
 import type { ResolvedLandofile } from "./event-set.ts";
+import { bracketDisabled, neverRuns } from "./event-step-reach.ts";
 import { type HostShellSite, isDynamic } from "./host-shell-issues.ts";
 import { invocationAuthorityForPlan } from "./invocation-authority.ts";
 import { pathIsBlocked } from "./landofile-scopes.ts";
@@ -121,9 +122,11 @@ const serviceIssue = (
     readonly name: string;
     readonly path: ValidationIssuePath;
     readonly source: PlannerIssue["source"];
+    /** Why the run goes on in spite of the bad name. Undefined when it fails. */
+    readonly tolerated?: string | undefined;
   },
 ): TargetIssue[] => {
-  const { rule, name, path, source } = target;
+  const { rule, name, path, source, tolerated } = target;
   const { services } = scope;
   if (services === undefined || services.names.includes(name)) return [];
   const where = formatValidationIssuePath(path);
@@ -133,12 +136,13 @@ const serviceIssue = (
     {
       rule,
       reason: "unknown-service",
-      severity: services.complete ? "error" : "warning",
+      severity: services.complete && tolerated === undefined ? "error" : "warning",
       path,
       target: name,
       message: [
         text.message,
         ...(skipped === undefined ? [] : [skipped.text]),
+        ...(tolerated === undefined ? [] : [tolerated]),
         ...(services.complete
           ? []
           : ["Final planning did not run, so Lando couldn't check services that plugins add."]),
@@ -158,10 +162,14 @@ const toolingServiceIssues = (
   tooling: ResolvedLandofile["toolingResolution"],
   events: ResolvedLandofile["landofile"]["events"],
 ): readonly TargetIssue[] => {
-  const reported = new Set<string>();
-  return enabledToolingEntries(tooling.tasks).flatMap(([name, task]) => {
+  const found = enabledToolingEntries(tooling.tasks).flatMap(([name, task]) => {
     const own = tooling.beforeDefaults[name];
-    const check = (relative: ValidationIssuePath, service: string | undefined, inherited: boolean) => {
+    const check = (
+      relative: ValidationIssuePath,
+      service: string | undefined,
+      inherited: boolean,
+      tolerated?: string,
+    ) => {
       // `:host` and `:<flag>` are not service names; the declaration checks judge a missing flag.
       if (service === undefined || service.startsWith(":")) return [];
       const effective = ["tooling", name, ...relative];
@@ -173,27 +181,31 @@ const toolingServiceIssues = (
       )
         return [];
       const source = toolingIssueSource(tooling.provenance, name, relative);
-      // Tasks that inherit one bad value share its location, so it is one finding.
-      const key = JSON.stringify([service, source ?? path]);
-      if (reported.has(key)) return [];
-      reported.add(key);
-      return serviceIssue(scope, { rule: "landofile.tooling", name: service, path, source });
+      return serviceIssue(scope, { rule: "landofile.tooling", name: service, path, source, tolerated }).map(
+        (issue) => ({ key: JSON.stringify([service, source ?? path]), issue }),
+      );
     };
     const vars = Object.entries(task.vars ?? {}).flatMap(([key, value]) =>
       typeof value === "object" ? [{ key, service: value.service }] : [],
     );
-    const usesTaskService =
+    const taskUsesService =
       task.cmd !== undefined ||
       (task.cmds ?? []).some((step) => typeof step === "string" || step.service === undefined) ||
-      vars.some(({ service }) => service === undefined) ||
-      [`pre-${name}` as const, `post-${name}` as const].some((event) =>
-        (events?.[event] ?? []).some((step, index) => {
-          const leaf = compileEventStepLeaf(step, index);
-          return leaf.kind === "cmd" && leaf.service === undefined;
-        }),
-      );
+      vars.some(({ service }) => service === undefined);
+    const bracketLeaves = [`pre-${name}` as const, `post-${name}` as const].flatMap((event) =>
+      (events?.[event] ?? []).flatMap((step, index) => {
+        const leaf = compileEventStepLeaf(step, index);
+        return leaf.kind === "cmd" && leaf.service === undefined && !neverRuns(step) ? [leaf] : [];
+      }),
+    );
+    const tolerated =
+      !taskUsesService && bracketLeaves.every(({ ignoreError }) => ignoreError)
+        ? "Only event steps with `ignoreError: true` use it, so the failure is hidden."
+        : undefined;
     return [
-      ...(usesTaskService ? check(["service"], task.service, own?.service === undefined) : []),
+      ...(taskUsesService || bracketLeaves.length > 0
+        ? check(["service"], task.service, own?.service === undefined, tolerated)
+        : []),
       ...(task.cmds ?? []).flatMap((step, index) =>
         typeof step === "string" ? [] : check(["cmds", index, "service"], step.service, false),
       ),
@@ -201,6 +213,11 @@ const toolingServiceIssues = (
         check(["vars", key, "service"], service, !Object.hasOwn(own?.vars ?? {}, key)),
       ),
     ];
+  });
+  // Tasks that inherit one bad value share its location, so it is one finding: the worst one.
+  return [...Map.groupBy(found, ({ key }) => key).values()].flatMap((same) => {
+    const worst = same.find(({ issue }) => issue.severity === "error") ?? same[0];
+    return worst === undefined ? [] : [worst.issue];
   });
 };
 
@@ -216,17 +233,9 @@ const taskTarget = (
   return script === undefined ? undefined : { kind: "script", name, known: script };
 };
 
-/** Whether a tooling bracket belongs to a disabled task, so its steps never start. */
-const bracketDisabled = (scope: TargetScope, event: string): boolean =>
-  !RESERVED_EVENT_NAMES.has(event) && scope.tasks[event.replace(/^(?:pre|post)-/u, "")]?.disabled === true;
-
-/** Whether the step's own condition or loop already decides that it does nothing. */
-const neverRuns = (step: Exclude<EventStep, string>): boolean =>
-  step.if === false || ("for" in step && Array.isArray(step.for) && step.for.length === 0);
-
 const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly TargetIssue[] => {
   const { event, index, step } = entry;
-  if (typeof step === "string" || bracketDisabled(scope, event)) return [];
+  if (typeof step === "string" || bracketDisabled(scope.tasks, event)) return [];
   const at = ["events", event, index];
   const literal = (field: string) =>
     !isDynamic(scope.sites, [...at, field]) && !pathIsBlocked(scope.blocked, [...at, field]);
@@ -235,18 +244,24 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
     reason: TargetReason,
     field: "task" | "command",
     target: string,
-    text: { readonly message: string; readonly suggestion: string },
+    text: {
+      readonly message: string;
+      readonly suggestion: string;
+      /** Whether `ignoreError` hides this failure. It never hides a run that nobody approved. */
+      readonly ignorable: boolean;
+    },
   ): TargetIssue[] => {
+    const hidden = text.ignorable && leaf.ignoreError;
     const path = [...at, field];
     const source = getLandofileValueSource(scope.provenance, path);
     return [
       {
         rule: "landofile.event",
         reason,
-        severity: "error",
+        severity: hidden ? "warning" : "error",
         path,
         target,
-        message: `${formatValidationIssuePath(path)} ${text.message}`,
+        message: `${formatValidationIssuePath(path)} ${text.message}${hidden ? " `ignoreError: true` hides the failure." : ""}`,
         suggestion: text.suggestion,
         ...(source === undefined ? {} : { source }),
       },
@@ -258,6 +273,7 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
       : issue("needs-yes", field, target, {
           message: `runs ${label} without approving it, so the step fails.`,
           suggestion: approveStepAdvice(),
+          ignorable: false,
         });
   /** A known task or script the run still refuses. */
   const refused = (
@@ -270,6 +286,7 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
       return issue("disabled-task", field, target, {
         message: `runs ${label}, which is disabled, so the step fails.`,
         suggestion: `Enable ${label}, or remove this step.`,
+        ignorable: true,
       });
     return known.destructive === true
       ? needsApproval(field, target, `${label}, which is marked destructive: true,`)
@@ -290,6 +307,13 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
             name: leaf.service,
             path,
             source: getLandofileValueSource(scope.provenance, path),
+            ...(leaf.ignoreError
+              ? {
+                  tolerated: isTeardownPreEvent(event)
+                    ? "Lando skips the step with a warning."
+                    : "`ignoreError: true` hides the failure.",
+                }
+              : {}),
           })
         : [];
     }
@@ -312,11 +336,19 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
             : names.length === 0
               ? `Declare tooling task ${task}, or remove this step.`
               : `Use one of: ${names.join(", ")}.`,
+        ignorable: true,
       });
     }
     case "command": {
       const { command } = leaf;
       if (!literal("command")) return [];
+      // The run checks a command id before the first step unless the step's input has an expression.
+      const waits = commandWaitsForRun(
+        scope.sites
+          .filter(({ path }) => at.every((part, position) => path[position] === part))
+          .map(({ path, template }) => ({ path: path.slice(at.length), template })),
+      );
+      if (waits && neverRuns(step)) return [];
       const claims = {
         ...scope.commands,
         taskNames: [...Object.keys(scope.tasks), ...(scope.scripts?.keys() ?? [])],
@@ -326,15 +358,16 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
         return issue("refused-command", "command", command, {
           message: `names command ${command}, which an event step cannot run. ${refusal.message}`,
           suggestion: refusal.remediation,
+          ignorable: waits,
         });
       const owner = eventCommandOwner(command, claims);
-      // The run validates every command id before the first step, so a step that never runs counts too.
       if (owner !== undefined) {
         if (neverRuns(step)) return [];
         if (reenteredEvent({ command, flags: leaf.flags, tasks: scope.tasks }, [event]) !== undefined)
           return issue("refused-command", "command", command, {
             message: `runs ${command}, which starts ${event} again, so the step fails.`,
             suggestion: REENTRY_REMEDIATION,
+            ignorable: false,
           });
         const known = owner === "tooling" ? taskTarget(scope, command.slice("app:".length)) : undefined;
         if (known !== undefined) return refused("command", command, known);
@@ -354,6 +387,7 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
           : close.length === 0
             ? "Use a command's full id, such as app:info. Run `lando help --all` to list commands."
             : `Did you mean ${close.map((id) => `"${id}"`).join(" or ")}?`,
+        ignorable: waits,
       });
     }
     default:

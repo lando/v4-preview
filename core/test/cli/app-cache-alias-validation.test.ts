@@ -478,6 +478,7 @@ test("refresh warns about project event targets a run would refuse and still wri
         project(4, { command: "db:seed" }),
         project(5, { task: "app:report" }),
         project(6, { task: "app:hello" }),
+        project(7, { task: "helo", ignoreError: true }),
         { source: "host", status: "active", sourceIndex: 0, step: { cmd: "echo hi", service: "nosuch" } },
       ],
     },
@@ -490,7 +491,10 @@ test("refresh warns about project event targets a run would refuse and still wri
     ["post-start", "2", "helo", "unknown-task"],
     ["post-start", "3", "start", "unknown-command"],
     ["post-start", "6", "app:hello", "unknown-task"],
+    ["post-start", "7", "helo", "unknown-task"],
   ]);
+  expect(warnings[1]?.message).not.toContain("ignoreError");
+  expect(warnings[4]?.message).toEndWith("`ignoreError: true` hides the failure.");
   expect(warnings[2]?.remediation).toBe('Did you mean "app:start"?');
 });
 

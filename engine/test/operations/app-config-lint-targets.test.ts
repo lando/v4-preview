@@ -131,6 +131,61 @@ events:
   expect(targets[3]?.suggestion).toBe('Did you mean "app:build"?');
 });
 
+test("an ignored failure is a warning only where the run ignores it", async () => {
+  const { summary, targets, result } = await lint({
+    ".lando.yml": `${WEB}events:
+  post-start:
+    - service: wbe
+      cmd: echo one
+      ignoreError: true
+    - task: biuld
+      ignoreError: true
+  pre-stop:
+    - service: wbe
+      cmd: echo one
+      ignoreError: true
+`,
+  });
+  expect(result.valid).toBe(true);
+  expect(summary).toEqual([
+    ["events.post-start[0].service", "unknown-service", "warning", 7],
+    ["events.post-start[1].task", "unknown-task", "warning", 10],
+    ["events.pre-stop[0].service", "unknown-service", "warning", 13],
+  ]);
+  expect(targets.map(({ message }) => message)).toEqual([
+    "events.post-start[0].service names service wbe, but this app has no such service. `ignoreError: true` hides the failure.",
+    "events.post-start[1].task names task biuld, but this app has no such task. `ignoreError: true` hides the failure.",
+    "events.pre-stop[0].service names service wbe, but this app has no such service. Lando skips the step with a warning.",
+  ]);
+});
+
+test("a task service that only ignored event steps use is a warning", async () => {
+  const lintBuild = async (steps: string, extra = "") =>
+    (
+      await lint({
+        ".lando.yml": `${WEB}toolingDefaults:
+  service: wbe
+tooling:
+  build:
+    cmds:
+      - cmd: make
+        service: web
+${extra}events:
+  pre-build:
+${steps}`,
+      })
+    ).targets.map(({ severity, message }) => [severity, message]);
+  const bad = "toolingDefaults.service names service wbe, but this app has no such service.";
+  const ignored = "    - cmd: echo one\n      ignoreError: true\n";
+  expect(await lintBuild(ignored)).toEqual([
+    ["warning", `${bad} Only event steps with \`ignoreError: true\` use it, so the failure is hidden.`],
+  ]);
+  expect(await lintBuild(`${ignored}    - echo two\n`)).toEqual([["error", bad]]);
+  expect(await lintBuild("    - cmd: echo one\n      if: false\n")).toEqual([]);
+  // Another task that inherits the same value fails outright, so the shared finding is an error.
+  expect(await lintBuild(ignored, "  other:\n    cmd: make\n")).toEqual([["error", bad]]);
+});
+
 test("accepts every target a run accepts", async () => {
   // Given
   const { targets, result } = await lint({

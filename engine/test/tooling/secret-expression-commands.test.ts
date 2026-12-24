@@ -240,6 +240,18 @@ test.each([
   await Effect.runPromise(planned(entry.rest));
 });
 
+test("lint skips text built around a secret in an event step that never runs", async () => {
+  const step = { cmd: `echo ${ENCODED}` };
+  const { violations } = await lint({
+    tooling: { off: { cmd: "true", disabled: true } },
+    events: {
+      "post-start": [{ ...step, if: false }, { ...step, for: [] }, step],
+      "pre-off": [step],
+    },
+  });
+  expect(violations.map(({ path }) => path)).toEqual([["events", "post-start", 2, "cmd"]]);
+});
+
 test("a task that builds text around a secret fails with the wording lint reports", async () => {
   const rest = { tooling: { probe: { cmd: `echo ${ENCODED}` }, other: { cmd: "echo fine" } } };
   const plan = await Effect.runPromise(planned(rest));

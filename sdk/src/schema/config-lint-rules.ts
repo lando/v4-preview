@@ -368,7 +368,7 @@ export const CONFIG_LINT_RULES = {
     stages: ["resolve", "planning"],
     severities: ["error", "warning"],
     summary:
-      "Each key under `events:` is a lifecycle event or the `pre-` or `post-` bracket of a tooling task. An `ephemeral: true` step cannot target `:host` or run in `post-destroy`. A lint-only warning flags a container step in an event that runs while its service is down. Lint-only target checks report a step whose service, task, or command does not exist or would be refused; planning does not fail on them.",
+      "Each key under `events:` is a lifecycle event or the `pre-` or `post-` bracket of a tooling task. An `ephemeral: true` step cannot target `:host` or run in `post-destroy`. A lint-only warning flags a container step in an event that runs while its service is down. Lint-only target checks report a step whose service, task, or command does not exist or would be refused; planning does not fail on them, and one is a warning when `ignoreError` hides the failure.",
     examplePaths: ["events.pre-buidl", "events.pre-start[0]", "events.post-start[0].service"],
     reasons: [
       {
