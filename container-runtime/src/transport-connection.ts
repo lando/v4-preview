@@ -1,3 +1,4 @@
+import { isErrnoCode } from "@lando/sdk/errors";
 import type {
   Bytes,
   ConnectableSocket,
@@ -81,7 +82,9 @@ export const connect = async (
     throw fail(
       "connect",
       options.operation ?? "container-transport",
-      "Failed to connect to the container runtime socket.",
+      isErrnoCode(cause, "EACCES") || isErrnoCode(cause, "EPERM")
+        ? "Permission denied while connecting to the container runtime socket."
+        : "Failed to connect to the container runtime socket.",
       { method: request.method, path: request.path },
       cause,
     );

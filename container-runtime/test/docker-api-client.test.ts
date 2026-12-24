@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { type Socket, createServer } from "node:net";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { ConnectionOptions } from "node:tls";
 import { makeRedactionService } from "@lando/redaction/service";
 import { normalizeNamedPipePath } from "@lando/sdk/engine-placement";
@@ -9,7 +12,8 @@ import { Effect, Stream } from "effect";
 import {
   DOCKER_API_PREFIX,
   makeDockerApiClient,
-  makeNamedPipeTransportClient,
+  makeSocketDockerApiClient,
+  makeSocketTransportClient,
   makeTcpTransportClient,
   resetDockerApiPrefixCache,
 } from "../src/docker/api-client.ts";
@@ -36,9 +40,12 @@ afterEach(() => {
   resetDockerApiPrefixCache();
 });
 
-const connection = (writes: Array<string | Uint8Array>): SocketHttpConnection => ({
+const connection = (
+  writes: Array<string | Uint8Array>,
+  response = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}",
+): SocketHttpConnection => ({
   async *[Symbol.asyncIterator]() {
-    yield new TextEncoder().encode("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}");
+    yield new TextEncoder().encode(response);
   },
   write: (data) => {
     writes.push(data);
@@ -47,26 +54,78 @@ const connection = (writes: Array<string | Uint8Array>): SocketHttpConnection =>
   destroy: () => {},
 });
 
-describe("Docker API client", () => {
-  test("redacts runtime-registered values in malformed curl stdout", async () => {
-    // Given
-    const canary = "opaque-curl-canary-1261";
-    Effect.runSync(fixtureRedaction.registerValues([canary]));
-    const spawn = new Proxy(Bun.spawn, {
-      apply: () => ({
-        stdout: new Blob([`engine said ${canary}`]).stream(),
-        stderr: new Blob([]).stream(),
-        stdin: null,
-        exited: Promise.resolve(0),
-      }),
+const answering = (response: string) =>
+  makeSocketDockerApiClient("/var/run/docker.sock", ctx, undefined, async () => connection([], response));
+
+const requestOf = (client: ReturnType<typeof makeDockerApiClient>) => {
+  if (client.request === undefined) throw new TypeError("Expected request client");
+  return client.request;
+};
+
+/** Runs an engine on a real socket. `onConnection` plays the engine's side of each one. */
+const withEngine = async <A>(
+  onConnection: (socket: Socket) => void,
+  use: (input: {
+    readonly request: ReturnType<typeof requestOf>;
+    readonly open: ReadonlySet<Socket>;
+  }) => Promise<A>,
+): Promise<A> => {
+  const root = await mkdtemp(join(tmpdir(), "lando-docker-api-"));
+  const endpoint =
+    process.platform === "win32"
+      ? `\\\\.\\pipe\\lando-docker-api-${crypto.randomUUID()}`
+      : join(root, "engine.sock");
+  const open = new Set<Socket>();
+  const server = createServer((socket) => {
+    open.add(socket);
+    socket.on("error", () => undefined);
+    socket.once("close", () => open.delete(socket));
+    onConnection(socket);
+  });
+  await new Promise<void>((resolve) => server.listen(endpoint, resolve));
+  try {
+    return await use({
+      request: requestOf(makeSocketDockerApiClient(endpoint, ctx, { env: { DOCKER_API_VERSION: "1.43" } })),
+      open,
     });
-    const request = makeDockerApiClient({ host: "unix:///var/run/docker.sock", transport: SOCKET }, ctx, {
-      spawn,
-    }).request;
-    if (request === undefined) throw new TypeError("Expected request client");
+  } finally {
+    for (const socket of open) socket.destroy();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(root, { recursive: true, force: true });
+  }
+};
+
+/** Calls `respond` with the body once every byte its Content-Length announced has arrived. */
+const onRequest = (socket: Socket, respond: (body: Buffer) => void): void => {
+  const chunks: Buffer[] = [];
+  let received = 0;
+  let expected: number | undefined;
+  socket.on("data", (chunk: Buffer) => {
+    chunks.push(chunk);
+    received += chunk.length;
+    if (expected === undefined) {
+      const head = Buffer.concat(chunks);
+      const end = head.indexOf("\r\n\r\n");
+      if (end === -1) return;
+      const length = /^content-length: (\d+)$/imu.exec(head.subarray(0, end).toString())?.[1];
+      expected = end + 4 + Number(length ?? 0);
+    }
+    if (received < expected) return;
+    const message = Buffer.concat(chunks);
+    respond(message.subarray(message.indexOf("\r\n\r\n") + 4));
+  });
+};
+
+describe("Docker API client", () => {
+  test("redacts runtime-registered values in a response that is not HTTP", async () => {
+    // Given
+    const canary = "opaque-response-canary-1261";
+    Effect.runSync(fixtureRedaction.registerValues([canary]));
+    const request = requestOf(answering(`engine said ${canary}\r\n\r\n`));
     // When
     const failure = await Effect.runPromise(request({ method: "GET", path: "/info" }).pipe(Effect.flip));
     // Then
+    expect(failure).toBeInstanceOf(ProviderInternalError);
     expect(failure.details).toBe("engine said [redacted]");
     expect(failure.message).not.toContain(canary);
     expect(failure.operation).toBe("docker-api");
@@ -74,30 +133,19 @@ describe("Docker API client", () => {
   });
 
   test.each([
-    ["a failed info request", `{"message":"engine said opaque-info-canary-1261"}\n500`, 0, "info"],
-    ["malformed info JSON", "engine said opaque-info-canary-1261\n200", 0, "info"],
-    ["a failed curl request", "", 7, "request"],
-  ] as const)("redacts runtime-registered values from %s", async (_case, stdout, exitCode, call) => {
+    [
+      "a failed info request",
+      "500 Internal Server Error",
+      `{"message":"engine said opaque-info-canary-1261"}`,
+    ],
+    ["malformed info JSON", "200 OK", "engine said opaque-info-canary-1261"],
+  ] as const)("redacts runtime-registered values from %s", async (_case, status, body) => {
     // Given
     const canary = "opaque-info-canary-1261";
     Effect.runSync(fixtureRedaction.registerValues([canary]));
-    const spawn = new Proxy(Bun.spawn, {
-      apply: () => ({
-        stdout: new Blob([stdout]).stream(),
-        stderr: new Blob([`curl said ${canary}`]).stream(),
-        stdin: null,
-        exited: Promise.resolve(exitCode),
-      }),
-    });
-    const client = makeDockerApiClient({ host: "unix:///var/run/docker.sock", transport: SOCKET }, ctx, {
-      spawn,
-    });
-    const request = client.request;
-    if (request === undefined) throw new TypeError("Expected request client");
+    const client = answering(`HTTP/1.1 ${status}\r\nContent-Length: ${body.length}\r\n\r\n${body}`);
     // When
-    const failure = await Effect.runPromise(
-      (call === "info" ? client.info : request({ method: "GET", path: "/info" })).pipe(Effect.flip),
-    );
+    const failure = await Effect.runPromise(client.info.pipe(Effect.flip));
     // Then
     expect(JSON.stringify(failure)).not.toContain(canary);
     expect(JSON.stringify(failure)).toContain("[redacted]");
@@ -118,7 +166,7 @@ describe("Docker API client", () => {
     // Given
     const paths: string[] = [];
     const writes: Array<string | Uint8Array> = [];
-    const client = makeNamedPipeTransportClient("\\\\.\\pipe\\docker_engine", async (path) => {
+    const client = makeSocketTransportClient("\\\\.\\pipe\\docker_engine", async (path) => {
       paths.push(path);
       return connection(writes);
     });
@@ -199,57 +247,41 @@ describe("Docker API client", () => {
     }
   });
 
-  test("parses the curl trailer when a Unix request uses injected spawn", async () => {
-    // Given: only the subprocess fields consumed by this adapter are faked.
-    const calls: unknown[][] = [];
-    const spawn = new Proxy(Bun.spawn, {
-      apply: (_target, _receiver, args: unknown[]) => {
-        calls.push(args);
-        return {
-          stdout: new Blob(['{"ok":true}\n201']).stream(),
-          stderr: new Blob([]).stream(),
-          stdin: null,
-          exited: Promise.resolve(0),
-        };
-      },
-    });
-    const request = makeDockerApiClient({ host: "unix:///var/run/docker.sock", transport: SOCKET }, ctx, {
-      spawn,
-    }).request;
-    if (request === undefined) throw new Error("Expected request client");
+  test("sends a JSON body with its headers and returns the response headers", async () => {
+    // Given
+    const writes: Array<string | Uint8Array> = [];
+    const request = requestOf(
+      makeSocketDockerApiClient("unix:///var/run/docker.sock", ctx, undefined, async (path) => {
+        expect(path).toBe("/var/run/docker.sock");
+        return connection(
+          writes,
+          'HTTP/1.1 201 Created\r\nContent-Length: 11\r\nApi-Version: 1.51\r\n\r\n{"ok":true}',
+        );
+      }),
+    );
     // When
     const response = await Effect.runPromise(
-      request({ method: "POST", path: "/containers/create", body: { Image: "test" } }),
+      request({
+        method: "POST",
+        path: "/containers/create",
+        body: { Image: "test" },
+        headers: { "X-Registry-Auth": "e30=" },
+      }),
     );
     // Then
-    expect(response).toEqual({ status: 201, body: '{"ok":true}' });
-    expect(calls).toHaveLength(1);
-    expect(calls[0]?.[0]).toEqual([
-      "curl",
-      "--silent",
-      "--show-error",
-      "--include",
-      "--unix-socket",
-      "/var/run/docker.sock",
-      "--request",
-      "POST",
-      "--write-out",
-      "\n%{http_code}",
-      "--header",
-      "Content-Type: application/json",
-      "--data",
-      '{"Image":"test"}',
-      `http://localhost${DOCKER_API_PREFIX}/containers/create`,
-    ]);
-    const spawnOptions = calls[0]?.[1];
-    expect(spawnOptions).toMatchObject({ stderr: "pipe", stdin: "ignore", stdout: "pipe" });
-    if (typeof spawnOptions !== "object" || spawnOptions === null || !("signal" in spawnOptions)) {
-      throw new TypeError("Expected curl spawn options");
-    }
-    expect(spawnOptions.signal).toBeInstanceOf(AbortSignal);
+    expect(response).toEqual({
+      status: 201,
+      body: '{"ok":true}',
+      headers: { "content-length": "11", "api-version": "1.51" },
+    });
+    const sent = writes.join("");
+    expect(sent).toStartWith(`POST ${DOCKER_API_PREFIX}/containers/create HTTP/1.1\r\n`);
+    expect(sent).toContain("\r\nContent-Type: application/json\r\n");
+    expect(sent).toContain("\r\nX-Registry-Auth: e30=\r\n");
+    expect(sent).toEndWith('\r\n\r\n{"Image":"test"}');
   });
 
-  test.each(["parse", "connect", "write", "read", "http"] as const)(
+  test.each(["parse", "write", "read", "http"] as const)(
     "maps %s transport errors with the supplied context",
     async (kind) => {
       // Given
@@ -258,15 +290,12 @@ describe("Docker API client", () => {
         operation: "transport",
         message: "Transport failed.",
       });
-      const spawn = new Proxy(Bun.spawn, {
-        apply: () => {
-          throw cause;
-        },
-      });
-      const request = makeDockerApiClient({ host: "/var/run/docker.sock", transport: SOCKET }, ctx, {
-        spawn,
-      }).request;
-      if (request === undefined) throw new Error("Expected request client");
+      const request = requestOf(
+        makeSocketDockerApiClient("/var/run/docker.sock", ctx, undefined, async () => ({
+          ...connection([]),
+          [Symbol.asyncIterator]: () => ({ next: () => Promise.reject(cause) }),
+        })),
+      );
       // When
       const error = await Effect.runPromise(request({ method: "GET", path: "/info" }).pipe(Effect.flip));
       // Then
@@ -276,6 +305,116 @@ describe("Docker API client", () => {
       expect(error.cause).toBe(cause);
     },
   );
+
+  describe.skipIf(process.platform === "win32")("an engine that cannot be reached", () => {
+    const failureFor = async (prepare: (path: string) => Promise<void>) => {
+      const root = await mkdtemp(join(tmpdir(), "lando-docker-unreachable-"));
+      const path = join(root, "engine.sock");
+      try {
+        await prepare(path);
+        const client = makeDockerApiClient(
+          { host: `unix://${path}`, transport: SOCKET },
+          { ...ctx, unreachableRemediation: "Start Docker Engine, then retry." },
+        );
+        return await Effect.runPromise(requestOf(client)({ method: "GET", path: "/info" }).pipe(Effect.flip));
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    };
+
+    test.each([
+      ["a missing socket", async () => undefined],
+      ["a socket nothing listens on", (path: string) => writeFile(path, "")],
+    ] as const)("names how to start the engine for %s", async (_case, prepare) => {
+      const failure = await failureFor(prepare);
+      expect(failure).toBeInstanceOf(ProviderUnavailableError);
+      expect(failure.message).toBe("Failed to connect to the container runtime socket.");
+      expect(failure.remediation).toBe("Start Docker Engine, then retry.");
+    });
+
+    test.skipIf(process.getuid?.() === 0)("says when the socket denies access", async () => {
+      const failure = await failureFor(async (path) => {
+        await writeFile(path, "");
+        await chmod(path, 0o000);
+      });
+      expect(failure.message).toBe("Permission denied while connecting to the container runtime socket.");
+      expect(failure.remediation).toBe("Start Docker Engine, then retry.");
+    });
+  });
+
+  test("carries a 1 MB request body and a 4 MB chunked response", async () => {
+    const value = `PAYLOAD=${"a".repeat(1024 * 1024)}`;
+    const answer = "b".repeat(4 * 1024 * 1024);
+    let received = "";
+    await withEngine(
+      (socket) =>
+        onRequest(socket, (body) => {
+          received = body.toString();
+          socket.write("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n");
+          for (let offset = 0; offset < answer.length; offset += 100_000) {
+            const part = answer.slice(offset, offset + 100_000);
+            socket.write(`${part.length.toString(16)}\r\n${part}\r\n`);
+          }
+          socket.end("0\r\n\r\n");
+        }),
+      async ({ request }) => {
+        const response = await Effect.runPromise(
+          request({ method: "POST", path: "/containers/create", body: { Env: [value] } }),
+        );
+        expect(response.status).toBe(200);
+        expect(response.body === answer).toBe(true);
+        expect(received === JSON.stringify({ Env: [value] })).toBe(true);
+      },
+    );
+  });
+
+  test("returns a body that contains a blank CRLF line whole", async () => {
+    const body = '{"log":"\r\n\r\n"}\r\n\r\nX-Not-A-Header: 1\n204';
+    const request = requestOf(answering(`HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\n\r\n${body}`));
+    const response = await Effect.runPromise(request({ method: "GET", path: "/containers/a/logs" }));
+    expect(response).toEqual({ status: 200, body, headers: { "content-length": String(body.length) } });
+  });
+
+  test("returns the engine's error when it answers without reading the whole body", async () => {
+    const body = '{"message":"No such container: gone"}';
+    async function* archive() {
+      for (let part = 0; part < 64; part += 1) yield new Uint8Array(256 * 1024);
+    }
+    await withEngine(
+      (socket) =>
+        socket.once("data", () => {
+          socket.pause();
+          socket.write(`HTTP/1.1 404 Not Found\r\nContent-Length: ${body.length}\r\n\r\n${body}`, () =>
+            socket.destroy(),
+          );
+        }),
+      async ({ request }) => {
+        const response = await Effect.runPromise(
+          request({ method: "PUT", path: "/containers/gone/archive?path=/", stdin: archive() }),
+        );
+        expect(response).toMatchObject({ status: 404, body });
+      },
+    );
+  });
+
+  test("serves many parallel requests and leaves no connection open", async () => {
+    await withEngine(
+      (socket) => onRequest(socket, () => socket.write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")),
+      async ({ request, open }) => {
+        const responses = await Effect.runPromise(
+          Effect.all(
+            Array.from({ length: 200 }, (_, index) =>
+              request({ method: "GET", path: `/containers/c${index}/json` }),
+            ),
+            { concurrency: "unbounded" },
+          ),
+        );
+        expect(responses.every(({ status, body }) => status === 200 && body === "{}")).toBe(true);
+        for (let attempt = 0; open.size > 0 && attempt < 200; attempt += 1) await Bun.sleep(5);
+        expect(open.size).toBe(0);
+      },
+    );
+  });
 
   test("HTTPS transport always verifies, whatever DOCKER_TLS_VERIFY says", async () => {
     const prev = process.env.DOCKER_TLS_VERIFY;

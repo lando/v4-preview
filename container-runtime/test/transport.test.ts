@@ -742,6 +742,20 @@ describe("socket HTTP transport", () => {
     expect(connected).toBe(0);
   });
 
+  test("fails a buffered response whose chunked body never completes", async () => {
+    // Given: the engine sent its headers, then died before the body ended.
+    const connection = new FakeConnection([
+      bytes("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n"),
+    ]);
+    const client = makeSocketHttpClient({ apiPrefix: "/v1.43", connect: async () => connection });
+
+    await expect(client.request({ method: "POST", path: "/containers/a/wait" })).rejects.toMatchObject({
+      _tag: "ContainerTransportError",
+      kind: "read",
+    });
+    expect(connection.destroyed).toBe(true);
+  });
+
   test("throws a neutral transport error for malformed status lines", async () => {
     const connection = new FakeConnection([bytes("HTTP/1.1 OK\r\n\r\n{}")]);
     const client = makeSocketHttpClient({ apiPrefix: "/v1.43", connect: async () => connection });

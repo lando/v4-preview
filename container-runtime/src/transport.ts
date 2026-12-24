@@ -84,18 +84,22 @@ export const makeSocketHttpClient = (options: SocketHttpClientOptions): SocketHt
     const connection = await connect(options, input);
     const abort = () => connection.destroy();
     input.signal?.addEventListener("abort", abort, { once: true });
+    let writeFailure: unknown;
+    let parsed: ParsedHttpHead | undefined;
     try {
       if (input.signal?.aborted) throw new DOMException("Socket request aborted.", "AbortError");
-      await writeRequest(connection, input, options, stdinPayload);
+      // The engine can answer and close before it has read the whole body, so read while writing.
+      void writeRequest(connection, input, options, stdinPayload).catch((cause: unknown) => {
+        writeFailure = cause;
+      });
       let headBuffer: Bytes = new Uint8Array(0);
-      let parsed: ParsedHttpHead | undefined;
       let contentLength: number | undefined;
       let chunked = false;
       let bodyBuffer: Bytes = new Uint8Array(0);
       const bodyChunks: Bytes[] = [];
       let receivedBodyBytes = 0;
 
-      for await (const chunk of connection) {
+      for await (const chunk of readResponse(connection, operation, input)) {
         let next = chunk;
         if (parsed === undefined) {
           headBuffer = concatBytes([headBuffer, chunk]);
@@ -148,7 +152,12 @@ export const makeSocketHttpClient = (options: SocketHttpClientOptions): SocketHt
       if (parsed === undefined) {
         throw fail("parse", operation, "Container runtime response ended before HTTP headers.");
       }
-      if (chunked && bodyBuffer.length > 0) bodyChunks.push(...flushChunkedBufferAtEnd(bodyBuffer));
+      if (chunked) {
+        throw fail("read", operation, "Container runtime response ended before the chunked body completed.", {
+          method: input.method,
+          path: input.path,
+        });
+      }
       const body = concatBytes(bodyChunks);
       if (contentLength !== undefined && body.length < contentLength) {
         throw fail(
@@ -158,6 +167,10 @@ export const makeSocketHttpClient = (options: SocketHttpClientOptions): SocketHt
         );
       }
       return socketResponse(parsed.status, textDecoder.decode(body), parsed.headers);
+    } catch (cause) {
+      if (input.signal?.aborted) throw new DOMException("Socket request aborted.", "AbortError");
+      if (parsed === undefined && writeFailure !== undefined) throw writeFailure;
+      throw cause;
     } finally {
       input.signal?.removeEventListener("abort", abort);
       connection.destroy();
