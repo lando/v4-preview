@@ -122,8 +122,8 @@ const quotedMessageCases = [
 const encodedLineCases = [
   [
     "encoded value holding an apostrophe before another line",
-    JSON.stringify({ c: "API_TOKEN='it''s'\nnext line" }),
-    JSON.stringify({ c: `API_TOKEN=${REDACTED} line` }),
+    JSON.stringify({ c: "API_TOKEN='it''s'\nhost: db" }),
+    JSON.stringify({ c: `API_TOKEN=${REDACTED} db` }),
   ],
   [
     "encoded value holding an apostrophe before another secret",

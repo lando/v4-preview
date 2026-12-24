@@ -16,6 +16,7 @@
  */
 
 import { REDACTED as SENTINEL } from "./redactor.ts";
+import { isSignedQueryName } from "./secret-names.ts";
 
 export { SENTINEL };
 
@@ -164,10 +165,10 @@ const opensAnotherValue = (text: string, quoteAt: number): boolean => {
 };
 
 /**
- * True when the rest of a shell word from `at` ends in the next `KEY=`, `key:`,
- * or `Bearer`, as in encoded text where a line break is only `\n`. The word would
- * hide that introducer and leave its secret readable, so a value may not reach
- * past its first closing candidate to such a word.
+ * True when the rest of a shell word from `at` ends in another secret's `KEY=`,
+ * `key:`, or `Bearer`, as in encoded text where a line break is only `\n`. The
+ * word would hide that introducer and leave its secret readable, so a value may
+ * not reach past its first closing candidate to such a word.
  */
 export const runsIntoSecret = (text: string, at: number, isStop: StopCode): boolean => {
   const end = plainValueEnd(text, at, isStop);
@@ -175,13 +176,15 @@ export const runsIntoSecret = (text: string, at: number, isStop: StopCode): bool
   // In `KEY=\\\"x`, deeper encoding leaves part of the next opener's escape on the word.
   while (last > at && text.charCodeAt(last - 1) === BACKSLASH) last -= 1;
   if (last === at) return false;
-  let next = end;
-  while (isBlank(text.charCodeAt(next))) next += 1;
-  return (
-    isKeySeparator(text.charCodeAt(last - 1)) ||
-    isKeySeparator(text.charCodeAt(next)) ||
-    text.slice(Math.max(at, last - 6), last).toLowerCase() === "bearer"
-  );
+  const isGlued = isKeySeparator(text.charCodeAt(last - 1));
+  let separator = isGlued ? last - 1 : end;
+  while (isBlank(text.charCodeAt(separator))) separator += 1;
+  if (!isKeySeparator(text.charCodeAt(separator)))
+    return text.slice(Math.max(at, last - 6), last).toLowerCase() === "bearer";
+  const nameEnd = isGlued ? separator : last;
+  let nameStart = nameEnd;
+  while (nameStart > at && isNameCode(text.charCodeAt(nameStart - 1))) nameStart -= 1;
+  return isSignedQueryName(text.slice(nameStart, nameEnd));
 };
 
 /**
