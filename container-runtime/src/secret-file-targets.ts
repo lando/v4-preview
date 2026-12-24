@@ -14,6 +14,9 @@ const RESERVED_TARGETS = [
   ...CONTAINER_HELPER_COMMAND_TARGETS,
 ];
 
+/** The engine mounts its own filesystems here at start, which hide whatever was written before. */
+const KERNEL_DIRECTORIES = ["/proc", "/sys", "/dev"];
+
 /** `/var/run` links to `/run` in practice, so both spellings name one path. */
 const physicalTarget = (target: string): string => target.replace(/^\/var\/run(?=\/|$)/u, "/run");
 
@@ -23,6 +26,9 @@ export const targetCovers = (outer: string, inner: string): boolean =>
 
 export const reservedSecretFileTarget = (target: string): string | undefined =>
   RESERVED_TARGETS.find((reserved) => targetCovers(reserved, target) || targetCovers(target, reserved));
+
+export const kernelDirectoryNear = (target: string): string | undefined =>
+  KERNEL_DIRECTORIES.find((directory) => targetCovers(directory, target) || targetCovers(target, directory));
 
 export const inSecretFilesDirectory = (target: string): boolean =>
   targetCovers(SECRET_FILES_DIRECTORY, target);

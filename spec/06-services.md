@@ -342,6 +342,8 @@ Lint and planning both refuse, at the authored path:
 - a relative target that leaves `/run/secrets`, and `/`, `/run/secrets`, or a parent of it as the target itself; `/var/run` and `/run` name one path in every target rule
 - a target covered by a bind or a volume, the app mount and a persisted home included: the value would land in the project or a persistent volume, or be hidden. Image-declared volumes are unknown until the container exists, so the provider refuses those before the first start.
 - a target at, beneath, or above a path Lando owns in the container: `/run/lando`, `/etc/lando-service-environment`, and the helper targets
+- a target at, beneath, or above `/proc`, `/sys`, or `/dev`, where the container's own filesystems would hide the file
+- a target beneath a tmpfs that sets `notmpcopyup`, which starts empty and hides the file
 - a `<NAME>_FILE` environment variable authored on a service that has a database connection (§6.12), when `<NAME>` is one of the variables Lando sets for that database family, with `creds.password` as the suggestion, because official database images reject both forms together
 - a provider whose `secretFiles` capability is `none`, or is `writable-root` when the service's root is read-only or a tmpfs covers the target
 

@@ -1,6 +1,7 @@
 import { posix } from "node:path";
 import {
   SECRET_FILES_DIRECTORY,
+  kernelDirectoryNear,
   reservedSecretFileTarget,
   targetCovers,
 } from "@lando/container-runtime/secret-file-targets";
@@ -250,10 +251,17 @@ export const compileSecretFiles = (
     const layout = grantPermissions(grant, path);
     if (!("mode" in layout)) issues.push(...layout);
     const reserved = reservedSecretFileTarget(target);
+    const kernel = kernelDirectoryNear(target);
     const duplicate = files.some(
       (file) => targetCovers(file.plan.target, target) || targetCovers(target, file.plan.target),
     );
-    if (reserved !== undefined || target === "/" || targetCovers(target, SECRET_FILES_DIRECTORY))
+    if (target !== "/" && kernel !== undefined)
+      issues.push({
+        path: [...path, "target"],
+        message: `Secret ${name} targets ${target}, which the container's own ${kernel} would hide.`,
+        suggestion: `Use another file path, such as ${SECRET_FILES_DIRECTORY}/${name}.`,
+      });
+    else if (reserved !== undefined || target === "/" || targetCovers(target, SECRET_FILES_DIRECTORY))
       issues.push({
         path: [...path, "target"],
         message:
@@ -302,6 +310,20 @@ export const coveredSecretFileError = (
             path,
             message: `Secret ${name} targets ${target}, which is inside ${mountLabel(covering)} at ${covering.target}. Lando does not write secrets into mounted files.`,
             suggestion,
+          },
+        ];
+      const empty = mounts.find(
+        (mount) =>
+          mount.type === "tmpfs" &&
+          mount.options?.split(",").includes("notmpcopyup") === true &&
+          targetCovers(mount.target, target),
+      );
+      if (empty !== undefined)
+        return [
+          {
+            path,
+            message: `Secret ${name} targets ${target}, but the tmpfs at ${empty.target} sets notmpcopyup, so it starts empty and hides the file.`,
+            suggestion: `Remove notmpcopyup from the tmpfs at ${empty.target}, or move the secret's target out of it.`,
           },
         ];
       const nested = mounts.find((mount) => targetCovers(target, mount.target));

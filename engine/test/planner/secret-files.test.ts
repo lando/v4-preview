@@ -188,6 +188,18 @@ const refusals: ReadonlyArray<{
     path: ["services", "web", "secrets", 0, "target"],
     advice: /\/run\/secrets\/api_key/u,
   },
+  ...["/proc/key", "/sys", "/dev/shm/key"].map((target) => ({
+    label: `the kernel path ${target}`,
+    yaml: `${DEFINITIONS}${web(`secrets: [{source: api_key, target: ${target}}]`)}`,
+    path: ["services", "web", "secrets", 0, "target"],
+    advice: /\/run\/secrets\/api_key/u,
+  })),
+  {
+    label: "a file in a tmpfs that starts empty",
+    yaml: `${DEFINITIONS}${web("tmpfs: ['/etc/app:size=1m,notmpcopyup']\nsecrets: [{source: api_key, target: /etc/app/key}]")}`,
+    path: ["services", "web", "secrets", 0],
+    advice: /notmpcopyup/u,
+  },
   {
     label: "a path that climbs out",
     yaml: `${DEFINITIONS}${web("secrets: [{source: api_key, target: ../key}]")}`,
