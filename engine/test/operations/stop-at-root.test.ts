@@ -62,6 +62,7 @@ import { HeldAppLockKeys, withAppMutationLock } from "../../src/operations/app-m
 import { stopAppAtRoot } from "../../src/operations/stop.ts";
 import { withProjectEvents } from "../../src/planner/effective-events.ts";
 import { FileSyncResolver } from "../../src/plugins/file-sync-resolver.ts";
+import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import {
   ProjectApprovalRootPin,
   ReserveProjectApprovalPrompt,
@@ -411,7 +412,10 @@ describe("stopAppAtRoot", () => {
         expect(harness.calls).not.toContain("stop");
 
         await Effect.runPromise(
-          admitProjectHostCode(landofile).pipe(Effect.provideService(StateStore, store)),
+          admitProjectHostCode(landofile).pipe(
+            Effect.provide(PluginRegistryLayer.layer),
+            Effect.provideService(StateStore, store),
+          ),
         );
         expect((await Effect.runPromise(stop)).outcome).toBe("stopped");
         expect(shellCalls).toEqual(["echo inert"]);

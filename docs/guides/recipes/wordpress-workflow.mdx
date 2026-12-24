@@ -245,7 +245,7 @@ Add `node` next to `appserver`, point `lando npm` at the theme with tooling
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"mariadb\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"wp\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"WP_HOME\":\\s*\"\\{\\{ service\\.url \\}\\}\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"composer\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
+      <Verify command="lando help composer --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"appserver\"[\\s\\S]*\"program\":\\s*\"composer\"" } }} />
     </Step>
     <Step name="start">
       <Run command="lando start" />

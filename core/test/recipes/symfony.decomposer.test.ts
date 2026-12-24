@@ -25,14 +25,15 @@ const expected = {
   services: {
     appserver: {
       type: "php:{{ recipe.php }}",
+      framework: "symfony",
       webroot: "{{ recipe.webroot }}",
       composer: "{{ recipe.composer }}",
       allowOverride: true,
       port: 80,
       environment: {
         DATABASE_URL:
-          '{{ startsWith(recipe.database, "postgres:") ? "postgresql" : "mysql" }}://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}?serverVersion={{ split(recipe.database, ":")[1] }}{{ startsWith(recipe.database, "postgres:") ? "&charset=utf8" : startsWith(recipe.database, "mariadb:") ? ".0-MariaDB&charset=utf8mb4" : ".0&charset=utf8mb4" }}',
-        REDIS_URL: "redis://cache:6379",
+          '{{ services.database.connectionUrl }}?serverVersion={{ split(recipe.database, ":")[1] }}{{ startsWith(recipe.database, "postgres:") ? "&charset=utf8" : startsWith(recipe.database, "mariadb:") ? ".0-MariaDB&charset=utf8mb4" : ".0&charset=utf8mb4" }}',
+        REDIS_URL: "{{ services.cache.connectionUrl }}",
       },
       depends_on: ["database", "cache"],
       routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
@@ -45,12 +46,6 @@ const expected = {
       service: "appserver",
       description: "Run the Symfony console inside the appserver service.",
       cmd: [":php-local", "bin/console"],
-      wrapper: true,
-    },
-    composer: {
-      service: "appserver",
-      description: "Run Composer inside the appserver service.",
-      cmds: ["composer"],
       wrapper: true,
     },
     "create-project": createProjectTool,

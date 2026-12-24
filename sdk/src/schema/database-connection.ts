@@ -66,6 +66,16 @@ export const DatabaseConnection = Schema.Struct({
 });
 export type DatabaseConnection = typeof DatabaseConnection.Type;
 
+export const KeyValueEndpoint = Schema.Struct({
+  scheme: Schema.Literal("redis").annotate({ description: "URL scheme the server's clients use." }),
+  port: PortNumber.annotate({ description: "Planned TCP port." }),
+}).annotate({
+  identifier: "KeyValueEndpoint",
+  description:
+    "Where a key-value server answers inside the app, owned by service-type resolution. Its password, when it has one, is in nonSqlCreds.",
+});
+export type KeyValueEndpoint = typeof KeyValueEndpoint.Type;
+
 export const ServiceCredsDisplay = Schema.Union([
   Schema.Struct({
     user: Schema.String.annotate({ description: "Displayed username." }),

@@ -60,8 +60,7 @@ describe("mean decomposition", () => {
           port: 3000,
           command: [":node-install-run", "start"],
           environment: {
-            MONGO_URL:
-              "mongodb://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}?authSource=admin",
+            MONGO_URL: "{{ services.database.connectionUrl }}",
           },
           depends_on: ["database"],
           routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
@@ -84,7 +83,7 @@ describe("mean decomposition", () => {
       authoringOf({ node: "22", redis: true }).services,
     );
     expect(services.api).toMatchObject({
-      environment: { REDIS_URL: "redis://cache:6379" },
+      environment: { REDIS_URL: "{{ services.cache.connectionUrl }}" },
       depends_on: ["database", "cache"],
     });
     expect(services.cache).toMatchObject({ type: "redis" });

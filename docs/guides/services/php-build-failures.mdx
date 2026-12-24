@@ -152,7 +152,7 @@ logsDir: ~/.cache/lando/logs
 cacheDir: ~/.cache/lando
 ```
 
-The app's containers are already running by the time `build.app` steps run, which is why the warning after this excerpt says `Running: app`. To remove the containers without losing named data volumes, use `lando destroy --keep-data`. The step's lines appear under `Building app dependencies`, prefixed with the step id. A line the step wrote to stderr is marked with `!`.
+A service's container is already running by the time its `build.app` steps run, which is why the warning after this excerpt says `Running: app`. A [worker that uses `from`](./derived-services.mdx#start-a-worker-that-needs-installed-packages) isn't started when its source's steps fail. To remove the containers without losing named data volumes, use `lando destroy --keep-data`. The step's lines appear under `Building app dependencies`, prefixed with the step id. A line the step wrote to stderr is marked with `!`.
 
 One failing step doesn't stop the steps that don't depend on it. When they finish, Lando reports how many steps failed. For each one you get the step id, the service, the exit code, the last lines of its output, and the command that prints all of it.
 

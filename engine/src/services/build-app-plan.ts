@@ -1,3 +1,4 @@
+import { ProviderInternalError } from "@lando/sdk/errors";
 import type { AppPlanBase, BuildStep, ServicePlan } from "@lando/sdk/schema";
 import { ServiceBuildStepAdvisory } from "@lando/sdk/services";
 import { Graph, Result, Schema } from "effect";
@@ -41,6 +42,15 @@ export const appStepLabel = (appStep: AppStep): string => `Build ${appStep.subje
 export type AppStepBatchPlan =
   | { readonly _tag: "Batches"; readonly batches: ReadonlyArray<ReadonlyArray<AppStep>> }
   | { readonly _tag: "Cycle"; readonly edges: ReadonlyArray<string> };
+
+export const appBuildCycle = (providerId: string, edges: readonly string[]) =>
+  new ProviderInternalError({
+    providerId,
+    operation: "buildAppPlan",
+    message: "App build steps contain a dependency cycle.",
+    details: { edges },
+    remediation: "Remove the cyclic app build-step dependencies and retry.",
+  });
 
 /** A string runs through `sh -c`, as a build step's string command does. */
 const providerCommandSpec = (

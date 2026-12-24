@@ -123,7 +123,7 @@ Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests re
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"postgres\"" } }} />
       <Verify command="lando help npm --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"api\"[\\s\\S]*\"program\":\\s*\"npm\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"node\":\\s*\\{[^}]*\"service\":\\s*\"api\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DATABASE_URL\":\\s*\"postgresql://" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DATABASE_URL\":\\s*\"\\{\\{ services\\.database\\.connectionUrl \\}\\}" } }} />
     </Step>
     <Step name="start">
       <Run command="lando start" />

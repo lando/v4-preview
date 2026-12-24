@@ -23,7 +23,7 @@ services:
   app:
     type: "python:3.12"
     environment:
-      DATABASE_URL: "postgresql://{{ services.db.creds.user }}:{{ url.encodeComponent(services.db.creds.password) }}@db:{{ services.db.port }}/{{ services.db.creds.database }}"
+      DATABASE_URL: "{{ services.db.connectionUrl }}"
 tooling:
   uv:
     service: app

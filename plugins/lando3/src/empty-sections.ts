@@ -128,7 +128,7 @@ export const emptySectionDiagnostics = (
             message: `${setting} is empty here, so Lando 3 dropped what earlier files set there. The files already converted still set it.`,
             remediation: `If you don't want those settings, remove them from the earlier files. Keep the ones that came from the recipe.${
               setting === "services.appserver"
-                ? " If the recipe's web server went with them, add it back as services.appserver-nginx, with the addresses in proxy.appserver under proxy.appserver-nginx. If an earlier file turned Composer off, set recipe.options.composer, and remove tooling.composer and tooling.create-project from it."
+                ? " If the recipe's web server went with them, add it back as services.appserver-nginx, with the addresses in proxy.appserver under proxy.appserver-nginx. If an earlier file turned Composer off, set recipe.options.composer, and remove tooling.create-project from it, and tooling.composer if it has that."
                 : ""
             }`,
           },

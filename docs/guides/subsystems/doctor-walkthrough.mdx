@@ -463,7 +463,7 @@ The `legacy-snapshot-catalogs` check reads the filesystem only. It finds old `in
 lando doctor --format=json
 ```
 
-An `accelerated-start` warning means provider apply did not finish successfully; some app containers may already have run and written to the sync targets. The check lists the app ID, app root, phase, attempt ID, provider, file-sync engine, recorded sessions and volumes, and the journal path. It scans every app, even without `--app`. An attempt whose folder is gone appears in that root's `missing-app-root` finding instead. `doctor --fix` reports these records; it doesn't start or destroy apps for you.
+An `accelerated-start` warning means a start didn't finish applying the app. Creating or starting a container may have failed, or a `build.app` step may have failed while other services were waiting for it. Some app containers may already have run and written to the sync targets. The check lists the app ID, app root, phase, attempt ID, provider, file-sync engine, recorded sessions and volumes, and the journal path. It scans every app, even without `--app`. An attempt whose folder is gone appears in that root's `missing-app-root` finding instead. `doctor --fix` reports these records; it doesn't start or destroy apps for you.
 
 Change to the reported app root and run:
 
@@ -476,12 +476,13 @@ That finishes the attempt with its existing sync sessions and history. `lando re
 
 `lando stop` and `lando destroy` work from any phase, as long as Lando can verify the attempt's sessions and sync targets belong to this app and safely recover pending file changes. Stop pauses the sessions and keeps the attempt for the next start. Destroy syncs each session's pending changes back to the project, then discards the attempt's sync sessions and sync targets. **Destroy also deletes the app's named data volumes by default.** Use `lando destroy --keep-data` to keep them.
 
-Start refuses to finish an attempt in three cases:
+Lando refuses to continue in four cases:
 
-| Refusal | What to restore |
+| Refusal | What to do |
 | --- | --- |
 | The provider, file-sync engine, or mount settings changed since the attempt | Put the recorded provider, engine, and mount settings back, then run `lando start`. |
 | A sync session is missing after the app may have written to its target | Restore that session's synchronization history in the file-sync engine, then run `lando start`. `lando stop` still stops the app's writers. `lando destroy` refuses until the history is back, because the target may hold the only copy of what the app wrote. Lando leaves the target alone. |
+| You named different services with `-s` while services in the attempt were waiting for a build | Finish the attempt with `lando start`, or run `lando destroy --keep-data` before changing the selection. |
 | The engine lists a session Lando didn't record for this app | Lando leaves that session untouched. Inspect it, and clear it only once you know what owns it. |
 
 Keep the journal file. It's what tells the next command which sessions and volumes belong to the attempt.

@@ -33,6 +33,19 @@ const normalizeSignature = (value: string): string =>
     .trim()
     .replace(/;$/, "");
 
+test("provider apply names every service an activation starts", () => {
+  const file = join(servicesSourceDir, "provider.ts");
+  const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
+  const options = source.statements.find(
+    (statement): statement is ts.InterfaceDeclaration =>
+      ts.isInterfaceDeclaration(statement) && statement.name.text === "ApplyOptions",
+  );
+  const earlier = options?.members.find((member) => member.name?.getText(source) === "activationServices");
+  expect(earlier === undefined ? undefined : normalizeSignature(earlier.getText(source))).toBe(
+    normalizeSignature(publicSurface.applyActivationServicesSignature),
+  );
+});
+
 test("host maintenance teardown receives the contributing plugin's confined state store", () => {
   const file = join(repoRoot, "sdk/src/plugins/module.ts");
   const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);

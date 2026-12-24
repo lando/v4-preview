@@ -845,7 +845,10 @@ const surfaces: ReadonlyArray<{
     name: "app:trust",
     compact: true,
     render: (ctx) =>
-      renderedText(appTrustSpec.render({ appRoot: "/tmp/demo", action: "revoked", files: [] }), ctx) ?? "",
+      renderedText(
+        appTrustSpec.render({ appRoot: "/tmp/demo", action: "revoked", files: [], outsideFiles: [] }),
+        ctx,
+      ) ?? "",
   },
   {
     name: "apps:scratch:list",
@@ -1880,4 +1883,25 @@ describe("app:config, global:config, and config edge cases and redaction", () =>
     expect(stripAnsi(rendered)).toContain("API_TOKEN: [redacted]");
     assertUnifiedRail(rendered, 80);
   });
+});
+
+test("app:trust escapes the paths of outside files", () => {
+  const text = renderedText(
+    appTrustSpec.render({
+      appRoot: "/tmp/demo",
+      action: "approved",
+      files: ["/tmp/demo/.lando.yml"],
+      outsideFiles: [
+        {
+          step: { file: "/tmp/demo/.lando.yml", path: ["events", "post-start", 0] },
+          path: "a\u001b[2J.sql",
+          leadsTo: { kind: "file", target: "/home/me/b\nc.sql" },
+        },
+      ],
+    }),
+  );
+  expect(text).toContain(
+    "events.post-start[0]: a\\u001b[2J.sql leads to /home/me/b\\u000ac.sql, outside the project",
+  );
+  expect(text).not.toContain("\u001b[2J");
 });

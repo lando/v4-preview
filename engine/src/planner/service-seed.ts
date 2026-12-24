@@ -6,11 +6,7 @@ import { CapabilityError, LandofileValidationError, ServiceTypeCollisionError } 
 import type { ExpressionContext } from "@lando/sdk/expressions";
 import { valueOriginAt } from "@lando/sdk/landofile";
 import type { CompilationContext, LandofileShape, ServiceConfig } from "@lando/sdk/schema";
-import {
-  ServiceConfig as ServiceConfigSchema,
-  formatValidationIssuePath,
-  validationIssue,
-} from "@lando/sdk/schema";
+import { ServiceConfig as ServiceConfigSchema, validationIssue } from "@lando/sdk/schema";
 import type { FileSystem, PluginRegistry, ServiceTypeInput } from "@lando/sdk/services";
 import { type Context, Effect, Result, Schema } from "effect";
 import { isComposeBuild } from "../services/compose-build-artifact.ts";
@@ -31,6 +27,7 @@ import {
   serviceTypeFor,
   unsupportedServiceType,
 } from "./service-types.ts";
+import { skippedServiceVariants } from "./skipped-variants.ts";
 import { authoredStorageScopes, rejectGlobalScope } from "./storage.ts";
 
 export interface ServiceSeedInput {
@@ -61,16 +58,11 @@ export interface ServiceSeedInput {
 }
 
 const skippedServiceDefinition = (provenance: LandofileProvenance | undefined, name: string) => {
-  const skipped = provenance?.skippedServices?.filter(({ source }) => source.path.at(-1) === name);
-  if (!provenance || !skipped?.length) return undefined;
+  const skipped = skippedServiceVariants(provenance, name);
+  if (provenance === undefined || skipped === undefined) return undefined;
   const path = ["services", name];
   const source = valueOriginAt(provenance.origins, path).source;
-  const message = `Service ${name} has settings but no type, image or build. ${skipped
-    .map(
-      ({ source, when }) =>
-        `${formatValidationIssuePath(source.path.slice(0, 2))}, which defines it, is off (when: ${when}).`,
-    )
-    .join(" ")}`;
+  const message = `Service ${name} has settings but no type, image or build. ${skipped.text}`;
   const remediation =
     "Define the service unconditionally, or put these settings in a variant with the same condition in this file.";
   return new LandofileValidationError({
@@ -81,7 +73,7 @@ const skippedServiceDefinition = (provenance: LandofileProvenance | undefined, n
       {
         ...validationIssue(path, message, remediation),
         source,
-        related: skipped.map(({ source }) => ({ path, source })),
+        related: skipped.sources.map((source) => ({ path, source })),
       },
     ],
   });
@@ -110,7 +102,12 @@ export const resolveSeed = Effect.fnUntraced(function* (
     materialized.document,
   ).pipe(
     mapFailures((cause) =>
-      compiledValueError(cause, { filePath: input.landofilePath, pendingSites: sites, pathPrefix }),
+      compiledValueError(cause, {
+        filePath: input.landofilePath,
+        value: materialized.document,
+        pendingSites: sites,
+        pathPrefix,
+      }),
     ),
   );
   const { pluginRegistry, fileSystem, appRoot, appName, appDefaults, registeredServiceTypeIds } = input;

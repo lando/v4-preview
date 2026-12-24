@@ -363,7 +363,7 @@ describe("recipe option parity", () => {
     });
   });
 
-  test("composer false emits a boolean and drops composer tooling", async () => {
+  test("composer false emits a boolean and drops create-project", async () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
@@ -374,7 +374,6 @@ describe("recipe option parity", () => {
       const landofile = await discoverFrom(result.directory);
       expect(landofile.recipe).toMatchObject({ options: { composer: false } });
       expect(landofile.services?.[ServiceName.make("appserver")]?.composer).toBe(false);
-      expect(landofile.tooling?.composer).toBeUndefined();
       expect(landofile.tooling?.["create-project"]).toBeUndefined();
     });
   });
@@ -402,7 +401,7 @@ describe("recipe option parity", () => {
       expect(landofile.services?.[ServiceName.make("worker")]).toBeUndefined();
       expect(landofile.services?.[ServiceName.make("appserver")]?.schedule).toBeUndefined();
       expect(landofile.tooling?.artisan).toBeDefined();
-      expect(landofile.tooling?.composer).toBeDefined();
+      expect(landofile.tooling?.["create-project"]).toBeDefined();
     });
   });
 
@@ -427,7 +426,7 @@ describe("recipe option parity", () => {
       expect(landofile.services?.[ServiceName.make("database")]?.type).toBe("postgres:16");
       expect(landofile.services?.[ServiceName.make("cache")]?.type).toBe("redis");
       expect(landofile.tooling?.console).toBeDefined();
-      expect(landofile.tooling?.composer).toBeDefined();
+      expect(landofile.tooling?.["create-project"]).toBeDefined();
     });
   });
 
@@ -639,9 +638,7 @@ describe("recipe option parity", () => {
       expect(api?.command).toEqual([":node-install-run", "start"]);
       expect(landofile.services?.[ServiceName.make("database")]?.type).toBe("mongodb");
       expect(landofile.name).toBe("mean-defaults");
-      expect(api?.environment?.MONGO_URL).toBe(
-        "mongodb://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}?authSource=admin",
-      );
+      expect(api?.environment?.MONGO_URL).toBe("{{ services.database.connectionUrl }}");
       expect(landofile.services?.[ServiceName.make("cache")]).toBeUndefined();
       expect(api?.environment?.REDIS_URL).toBeUndefined();
 
@@ -663,7 +660,7 @@ describe("recipe option parity", () => {
       const landofile = await discoverFrom(result.directory);
       expect(landofile.services?.[ServiceName.make("api")]?.type).toBe("node:22");
       expect(landofile.services?.[ServiceName.make("api")]?.environment?.REDIS_URL).toBe(
-        "redis://cache:6379",
+        "{{ services.cache.connectionUrl }}",
       );
       expect(landofile.services?.[ServiceName.make("cache")]?.type).toBe("redis");
     });

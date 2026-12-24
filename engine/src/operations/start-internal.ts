@@ -8,18 +8,11 @@ import {
   type ComposeKeyRejectedError,
   FileSyncStartError,
   GlobalAutoStartError,
-  type GpgAgentTransportError,
   type LandofileLoadExpressionError,
   ServiceNotReadyError,
 } from "@lando/sdk/errors";
 import { PostAppStartEvent, PostStartEvent, PreAppStartEvent, PreStartEvent } from "@lando/sdk/events";
-import type {
-  AppPlan,
-  AppPlanBase,
-  PreparedFileSyncTarget,
-  ServiceName,
-  StartedServiceArtifact,
-} from "@lando/sdk/schema";
+import type { AppPlan, AppPlanBase, PreparedFileSyncTarget, ServiceName } from "@lando/sdk/schema";
 import type { EnvironmentValueResolver } from "@lando/sdk/services";
 import {
   type AppPlanner,
@@ -33,7 +26,6 @@ import {
   type PluginRegistry,
   RouterService,
   RuntimeProviderRegistry,
-  type ServiceRuntimeInfo,
   type ShellRunner,
   type StateStore,
 } from "@lando/sdk/services";
@@ -46,25 +38,22 @@ import {
   type ResolvedAppTarget,
   withTargetPlan,
 } from "../landofile/app-resolution.ts";
-import { applyActivation, openDatabaseCredentialSession } from "../lifecycle/activation-apply.ts";
+import { openDatabaseCredentialSession } from "../lifecycle/activation-apply.ts";
 import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
-import { type PreparedRouteUrls, prepareRouteUrlBindings } from "../lifecycle/route-url-bindings.ts";
+import { prepareRouteUrlBindings } from "../lifecycle/route-url-bindings.ts";
 import {
   type PreparedCertificates,
   prepareServiceCertificates,
   stampPreparedCertificates,
 } from "../lifecycle/service-certificates.ts";
-import { completeStartup } from "../lifecycle/startup-completion.ts";
-import { verifyActiveVolumeCoordination } from "../lifecycle/volume-coordination.ts";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
 import { withBuildProvider } from "../services/build-orchestrator.ts";
 import { interruptOnAbort } from "../subsystems/healthcheck/attempt.ts";
 import { readPendingAcceleratedStart } from "./accelerated-start-journal.ts";
 import { verifyPendingStartResume } from "./accelerated-start-resume.ts";
+import { activateUserServices } from "./activate-user-services.ts";
 import type { AdmittedApp } from "./app-activation.ts";
-import { applyAndObserveServices } from "./apply-observe.ts";
-import { publishApplyOutcomeNotices } from "./apply-outcome-notices.ts";
-import { collectPlanConnections, observeService, startedServices } from "./connection-collector.ts";
+import { collectPlanConnections, startedServices } from "./connection-collector.ts";
 import { ensureGlobalServicesRunning, requiredGlobalServicesForPlan } from "./ensure-global-services.ts";
 import { publishAndRunAppEvent, publishAndRunPostAppEvent } from "./events.ts";
 import { hasExactFileSyncSessionCoverage } from "./file-sync.ts";
@@ -86,7 +75,7 @@ import { retireUnusedGpgAgentWorker } from "./start-gpg-agent.ts";
 import { retireUnusedHostProxyWorker } from "./start-host-proxy.ts";
 import { markStartMutation } from "./start-incomplete-notice.ts";
 import { projectDebuggerOverlay, withAcquiredStartOverlays } from "./start-overlays.ts";
-import { withApplyProgress, withGlobalStartProgress } from "./start-progress-phases.ts";
+import { withGlobalStartProgress } from "./start-progress-phases.ts";
 import { retireUnusedSshAgentWorker } from "./start-ssh-agent.ts";
 import { publishStartWarnings } from "./start-warnings.ts";
 import { withStepRelayHandoff } from "./step-relay-handoff.ts";
@@ -231,9 +220,6 @@ export const launchAdmittedApp = Effect.fnUntraced(function* (
     ),
   );
 });
-
-type DatabaseCredentialSession = Effect.Success<ReturnType<typeof openDatabaseCredentialSession>>;
-type PendingAcceleratedStart = Effect.Success<ReturnType<typeof prepareAcceleratedStart>>["pendingStart"];
 
 export const preflightAppLaunch = Effect.fnUntraced(function* (
   target: DesiredAppTarget,
@@ -380,131 +366,26 @@ export const announceAppLaunch = Effect.fnUntraced(function* (input: {
   }
 });
 
-/** Capture the apply result separately because the progress tree returns only per-service rows. */
-const applyAppLaunch = Effect.fnUntraced(function* (input: {
-  readonly routeUrls: PreparedRouteUrls | undefined;
-  readonly admitted: AdmittedApp;
-  readonly plan: AppPlan;
-  readonly runtimePlan: AppPlan;
-  readonly certificates: PreparedCertificates;
-  readonly options: StartAppOptions;
-  readonly environment: DatabaseCredentialSession;
-  readonly pendingStart: PendingAcceleratedStart;
-  readonly prepareGpgHome: Effect.Effect<void, GpgAgentTransportError>;
-}) {
-  const { admitted, plan, runtimePlan, certificates, options, environment, pendingStart } = input;
-  const { target, provider, overlays } = admitted;
-  const events = yield* EventService;
-  const services = Object.values(runtimePlan.services);
-  const registry = yield* RuntimeProviderRegistry;
-  let applyOutcome: Effect.Success<ReturnType<typeof applyActivation>> | undefined;
-  let initial: ReadonlyMap<string, ServiceRuntimeInfo> = new Map();
-  let servicesRemoved: ReadonlyArray<string> = [];
-  yield* withApplyProgress({
-    events,
-    plan,
-    services,
-    rows: (rows) => rows,
-    work: Effect.gen(function* () {
-      yield* verifyActiveVolumeCoordination(provider);
-      const observations = yield* provider.list({
-        app: runtimePlan.id,
-        includeUnplanned: true,
-      });
-      // Whole-app start names every service, so containers of services the Landofile no
-      // longer defines are pruned here, after accelerated-start preparation.
-      servicesRemoved = yield* convergeRemovedServices(runtimePlan, provider, {
-        applied: admitted.placement.plan,
-        receipts: (
-          registry.resourceOwnership?.(runtimePlan.provider, runtimePlan.root) ?? Effect.succeed(undefined)
-        ).pipe(Effect.map(adoptionReceiptsFromSummary)),
-        app: target.app,
-        events,
-        observations,
-        verifyAdmission: verifyGlobalConsumerAdmission,
-      });
-      if (pendingStart !== undefined) yield* pendingStart.advance("record-apply-intent");
-      const observed = yield* applyAndObserveServices({
-        apply: applyActivation({
-          provider,
-          plan: runtimePlan,
-          previousPlan: admitted.placement.plan,
-          certificates,
-          routeUrls: input.routeUrls,
-          reconcile: options.reconcile ?? false,
-          complete: true,
-          ...(environment === undefined ? {} : { environment }),
-          ...(options.signal === undefined ? {} : { signal: options.signal }),
-          beforeApply: verifyGlobalConsumerAdmission.pipe(Effect.andThen(admitted.prepareUpgrade)),
-        }),
-        ...(pendingStart === undefined ? {} : { afterApply: pendingStart.complete }),
-        prepareGpgHome: input.prepareGpgHome,
-        beforeInspect: Effect.gen(function* () {
-          // Retire only after the apply replaced the previous realization, so a failed start
-          // keeps every worker the still-running app may still use.
-          yield* retireUnusedSshAgentWorker(plan, target.app);
-          yield* retireUnusedGpgAgentWorker(plan, target.app, overlays.gpgIntent);
-          yield* retireUnusedHostProxyWorker(plan, target.app, provider.capabilities, "retire");
-        }),
-        provider,
-        plan: runtimePlan,
-        services,
-      });
-      applyOutcome = observed.applied;
-      initial = observed.initial;
-      return observed.inspected.map((runtime) => observeService(runtimePlan, runtime));
-    }),
-  });
-  return { applyOutcome, initial, servicesRemoved };
-});
-
-/**
- * Keep completion inside the activation scopes so the credential session and admission lease
- * stay open until readiness and its checks are done.
- */
-const completeAppLaunch = Effect.fnUntraced(function* (input: {
-  readonly admitted: AdmittedApp;
-  readonly plan: AppPlan;
-  readonly runtimePlan: AppPlan;
-  readonly options: StartAppOptions;
-  readonly initial: ReadonlyMap<string, ServiceRuntimeInfo>;
-  readonly applyOutcome: Effect.Success<ReturnType<typeof applyActivation>> | undefined;
-  readonly routeUrls: PreparedRouteUrls | undefined;
-  readonly forceAppBuild?: boolean;
-  readonly artifacts: ReadonlyMap<string, StartedServiceArtifact>;
-}) {
-  const { admitted, plan, runtimePlan, options, initial, applyOutcome } = input;
+const convergeAppLaunch = Effect.fnUntraced(function* (admitted: AdmittedApp, runtimePlan: AppPlan) {
   const { target, provider } = admitted;
   const events = yield* EventService;
-  const builds = yield* BuildOrchestrator;
-  const proxy = yield* RouterService;
-  const services = Object.values(runtimePlan.services);
-  const ready = yield* completeStartup({
-    policy: "user-start",
-    routeUrls: input.routeUrls,
-    builds,
-    router: proxy,
-    events,
-    ...(target.landofile?.document.router === undefined
-      ? {}
-      : { landofileRouter: target.landofile.document.router }),
-    ...(input.forceAppBuild === undefined ? {} : { forceAppBuild: input.forceAppBuild }),
-    provider,
-    plan: runtimePlan,
-    services: services.map((service) => service.name),
-    initial,
-    credentialUnready: applyOutcome?.credentialUnready,
-    ...(options.signal === undefined ? {} : { signal: options.signal }),
+  const registry = yield* RuntimeProviderRegistry;
+  const observations = yield* provider.list({
+    app: runtimePlan.id,
+    includeUnplanned: true,
   });
-  const servicesStarted = startedServices(
-    yield* collectPlanConnections(runtimePlan, ready),
-    applyOutcome?.services,
-    input.artifacts,
-  );
-
-  yield* publishAppLaunchComplete({ target, plan });
-  const checks = yield* scanAppUrls({ plan: runtimePlan, provider, services: servicesStarted });
-  return { servicesStarted, checks };
+  // Whole-app start names every service, so containers of services the Landofile no
+  // longer defines are pruned here, after accelerated-start preparation.
+  return yield* convergeRemovedServices(runtimePlan, provider, {
+    applied: admitted.placement.plan,
+    receipts: (
+      registry.resourceOwnership?.(runtimePlan.provider, runtimePlan.root) ?? Effect.succeed(undefined)
+    ).pipe(Effect.map(adoptionReceiptsFromSummary)),
+    app: target.app,
+    events,
+    observations,
+    verifyAdmission: verifyGlobalConsumerAdmission,
+  });
 });
 
 export const publishAppLaunchComplete = Effect.fnUntraced(function* (input: {
@@ -591,38 +472,49 @@ const activateAppLaunch = Effect.fnUntraced(function* (input: {
               routes: runtimePlan.routes,
               router: yield* RouterService,
             });
-            const launch = yield* applyAppLaunch({
+            const launch = yield* activateUserServices({
+              policy: "user-start",
+              waves: admitted.waves,
               routeUrls,
-              admitted,
-              plan,
-              runtimePlan,
+              provider,
+              plan: runtimePlan,
+              previousPlan: admitted.placement.plan,
               certificates,
-              options,
-              environment,
-              pendingStart,
-              prepareGpgHome,
-            });
-            if (execution.announceApplyOutcome === true)
-              yield* publishApplyOutcomeNotices(events, launch.applyOutcome?.services, { created: false });
-            const completed = yield* completeAppLaunch({
-              routeUrls,
-              admitted,
-              plan,
-              runtimePlan,
-              options,
-              initial: launch.initial,
-              applyOutcome: launch.applyOutcome,
-              artifacts,
+              reconcile: options.reconcile ?? false,
+              ...(environment === undefined ? {} : { environment }),
+              ...(options.signal === undefined ? {} : { signal: options.signal }),
+              ...(target.landofile?.document.router === undefined
+                ? {}
+                : { landofileRouter: target.landofile.document.router }),
               ...(execution.forceAppBuild === undefined ? {} : { forceAppBuild: execution.forceAppBuild }),
+              ...(execution.announceApplyOutcome === true ? { notices: { created: false } } : {}),
+              pendingStart,
+              prepareUpgrade: admitted.prepareUpgrade,
+              prepareGpgHome,
+              converge: convergeAppLaunch(admitted, runtimePlan),
+              retire: Effect.gen(function* () {
+                // Retire only after the last apply replaced the previous realization, so a failed
+                // start keeps every worker the still-running app may still use.
+                yield* retireUnusedSshAgentWorker(plan, target.app);
+                yield* retireUnusedGpgAgentWorker(plan, target.app, overlays.gpgIntent);
+                yield* retireUnusedHostProxyWorker(plan, target.app, provider.capabilities, "retire");
+              }),
             });
+            const servicesStarted = startedServices(
+              yield* collectPlanConnections(runtimePlan, launch.ready),
+              launch.services,
+              artifacts,
+            );
+            yield* publishAppLaunchComplete({ target, plan });
+            const checks = yield* scanAppUrls({ plan: runtimePlan, provider, services: servicesStarted });
             return {
               app: plan.name,
-              servicesStarted: completed.servicesStarted,
+              servicesStarted,
               servicesRemoved: launch.servicesRemoved,
-              ...(launch.applyOutcome?.credentialChanges === undefined
+              ...(launch.credentialChanges === undefined
                 ? {}
-                : { credentialChanges: launch.applyOutcome.credentialChanges }),
-              ...(completed.checks === undefined ? {} : { checks: completed.checks }),
+                : { credentialChanges: launch.credentialChanges }),
+              ...(checks === undefined ? {} : { checks }),
             };
           }),
         ),

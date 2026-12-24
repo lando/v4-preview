@@ -70,6 +70,8 @@ The Dockerfile, the files in its build context, and every step are build inputs.
 
 A `build.app` step starts after the service's own command. Lando publishes the service's routes and waits for it to be ready only after the steps finish. That suits a service that keeps running while the step's work is missing, such as a PHP or static web server.
 
+If you start that service and a [worker that uses `from`](./derived-services.mdx#start-a-worker-that-needs-installed-packages) together, Lando waits for the steps to succeed before starting the worker. Starting only the worker skips the source service's steps.
+
 A service whose command exits without that work, such as a dev server that needs `node_modules`, can stop before its `build.app` steps run. Put that work in `build.prepare` instead, so it finishes before the command starts.
 
 ## Run steps before the service starts
@@ -128,7 +130,7 @@ An entry is either a plain string or an object:
 | Form | Example | Runs as |
 | --- | --- | --- |
 | String | `npm config set fund false` | The default for the step's phase |
-| Object | `{ run: "apt-get install -y jq", user: root }` | The `user` you named |
+| Object | `run: apt-get install -y jq` with `user: root` below it | The `user` you named |
 
 A step with no `user` gets a default that depends on its phase. An artifact step runs as the service's planned user, which is what `services.<name>.user` sets, or as the base image's own user when you leave that out. An app step runs as the service's project user when the service has one, the same account `lando exec` and tooling use. Without a project user, it runs as the container's default user. [Who owns your app files](./file-ownership.mdx) explains which services have a project user.
 
@@ -311,7 +313,7 @@ Saved output belongs to the project folder, not to the app's `name`. A folder ne
 | Phase | What a failure does | What is left running |
 | --- | --- | --- |
 | `build.artifact` | Stops the start, along with the other services' image builds, which are reported as aborted | Nothing. No container exists yet |
-| `build.app` | Lets steps that don't depend on the failed one finish, then fails the start with every failed step listed | The app's containers |
+| `build.app` | Lets independent steps already scheduled finish, then reports every failed step | Containers already running. Workers waiting for the build don't start |
 
 Either way the error names the service and can include the last lines of the step's output. To read the saved output with `lando logs --build` and get going again, see [Recover from a failed build step](./php-build-failures.mdx).
 

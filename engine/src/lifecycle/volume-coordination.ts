@@ -3,8 +3,10 @@ import { ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
 import {
   type AppPlanBase,
   type DataStorePlan,
+  type VolumeCreationFact,
   type VolumeLocator,
   type VolumeRef,
+  planAppIdentity,
   planDataId,
 } from "@lando/sdk/schema";
 import {
@@ -158,6 +160,33 @@ export const rebindVolume = (
       ? { ...candidate, locator }
       : candidate,
   );
+
+/** A later apply under the same admission lock must verify the generation just created, not
+ * the original absence or an arbitrary fresh observation of a potentially replaced volume. */
+export const bindCreatedVolumes = (
+  bindings: readonly LocatedPlanVolume[],
+  plan: AppPlanBase,
+  created: readonly VolumeCreationFact[],
+): readonly LocatedPlanVolume[] => {
+  const owner = planAppIdentity(plan).appRoot;
+  const app = planDataId(plan);
+  return bindings.map((binding) => {
+    const { locator, ref } = binding;
+    if (ref.app !== app || locator.identity !== undefined) return binding;
+    const fact = created.find(
+      (entry) => entry.nativeName === locator.nativeName && entry.ownerRoot === owner,
+    );
+    if (fact === undefined) return binding;
+    return {
+      ...binding,
+      locator: {
+        ...locator,
+        presence: "present",
+        identity: { ...fact, coordinationKey: locator.coordinationKey, origin: "created" },
+      },
+    };
+  });
+};
 
 export const withPlanVolumeCoordination = Effect.fn("Lifecycle.withPlanVolumeCoordination")(function* <
   A,

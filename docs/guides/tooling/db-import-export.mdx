@@ -22,11 +22,11 @@ lando db:import dump.sql.gz --yes
 lando db:import dump.sql.zst --yes
 ```
 
-`.gz` and `.zst` compress and decompress on the host process. The default export name stays `<service>.sql.gz` when you omit a path. Import trusts magic bytes, so a gzip or zstd dump still decompresses if the suffix is missing. A compressed server-database export stages the uncompressed dump beside the destination, so that directory needs write access and room for both files. Lando creates missing destination directories and removes its staging files when the export finishes or fails. When `db:import` or `db:seed` loads a dump into a server database, compressed or not, Lando first writes one private, uncompressed copy to its cache directory. That disk needs room for the uncompressed dump, and Lando removes the copy when the command finishes or fails. [Find where Lando keeps files](../config/global-config.mdx#find-where-lando-keeps-files) lists the cache directory for your platform. Credentials stay in the service environment, not on argv.
+`.gz` and `.zst` compress and decompress on the host process. The default export name stays `<service>.sql.gz` when you omit a path. Import trusts magic bytes, so a gzip or zstd dump still decompresses if the suffix is missing. An export compresses the dump as it arrives, so the destination directory needs write access and room only for the finished file. Lando creates missing destination directories. It writes to a temporary file there and gives it the name you chose once the dump is complete; if the export fails, Lando removes the temporary file. When `db:import` or `db:seed` loads a dump into a server database, compressed or not, Lando first writes one private, uncompressed copy to its cache directory. That disk needs room for the uncompressed dump, and Lando removes the copy when the command finishes or fails. [Find where Lando keeps files](../config/global-config.mdx#find-where-lando-keeps-files) lists the cache directory for your platform. Credentials stay in the service environment, not on argv.
 
 ## Export or import a dump
 
-`db:export` writes `<service>.sql.gz` in the directory you call it from. Relative dump paths for export, import, and seed use that same directory, including when you reach it through a symlink. For an MCP call with `appPath`, Lando uses that directory instead of the MCP server’s working directory. An absolute path works for all three commands and can point anywhere on the host, so a dump you’d rather not keep in the checkout can stay outside it. Lando never switches a relative dump path to the app root.
+`db:export` writes `<service>.sql.gz` in the directory you call it from. Relative dump paths for export, import, and seed use that same directory, including when you reach it through a symlink. For an MCP call with `appPath`, Lando uses that directory instead of the MCP server’s working directory. An absolute path works for all three commands and can point anywhere on the host, so a dump you’d rather not keep in the checkout can stay outside it. Lando never switches a relative dump path to the app root. `db:export` refuses a destination that is itself a symlink to a file, and the error names the file the link leads to. A symlinked directory in the path is fine, as long as the directory it leads to exists.
 
 ```sh
 lando db:export backups/app.sql.gz --service database
@@ -281,11 +281,11 @@ private working directory reports this same `stage` failure, while failing to
 save or read a recovery snapshot reports `SqlRecoveryUnavailableError`.
 
 `SqlDumpCompressionError` means the compression or decompression itself failed,
-such as corrupt gzip or zstd input. A staging-directory failure stops the export
-before the database dump starts. Compression and output writes can fail after
-the dump has finished; an existing destination still stays unchanged. Initial
-checks for a missing or unreadable import file happen before the database probe
-and use `SqlDumpNotFoundError`.
+such as corrupt gzip or zstd input. If Lando can't create the output file, a
+server-database export stops before the database dump starts. Compression and
+output writes can also fail while the dump is running; an existing destination
+still stays unchanged. Initial checks for a missing or unreadable import file
+happen before the database probe and use `SqlDumpNotFoundError`.
 
 `lando db:*` commands mask only the target database's credential password or
 root password in their output and errors, following the same rules as other
@@ -294,6 +294,9 @@ and a password you wrote as a literal in a committed YAML layer is masked only
 where it stands alone as a whole token. The database user, database name, host,
 port, and file paths stay readable, including paths that contain `lando`. See
 [What gets masked, and where](../config/secret-stores.mdx#what-gets-masked-and-where).
+
+On Linux and macOS, only your account can read a new dump. An export that
+replaces a dump keeps the replaced file's permissions.
 
 A failed export leaves an existing host destination unchanged. After a snapshot
 is captured, failures during database resume, readiness, import, reset, or restore
@@ -613,7 +616,7 @@ expect(envelope).toMatchObject({ ok: false, error: { _tag: "SqlDumpNotFoundError
     </Step>
   </Scenario>
 
-  <Scenario id="stream-client-output" layer="e2e" timeout={180000} render={false} reason="Live db commands on a real database end their frames in one result frame, an import deletes the dump a killed import left staged, and a dash export keeps the dump on stdout.">
+  <Scenario id="stream-client-output" layer="e2e" timeout={180000} render={false} reason="Live db commands on a real database end their frames in one result frame, an import deletes the dump a killed import left staged, exports reach a folder outside the project, and a dash export keeps the dump on stdout.">
     <Step name="start">
       <UseFixture name="one-db" />
       <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"ok\":true" } }} />
@@ -629,6 +632,15 @@ expect(envelope).toMatchObject({ ok: false, error: { _tag: "SqlDumpNotFoundError
       />
       <Verify command="lando db:import backups/app.sql.gz --service database --yes --format=ndjson" expect={{ stdout: { regex: "(^|\\n)[{]\"_tag\":\"result\",\"envelope\":[{]\"apiVersion\":\"v4\",\"command\":\"db:import\",\"ok\":true[^\\n]*\\n?$" } }} />
       <Verify command={`lando bun -e 'const fs = require("fs"); const file = fs.readFileSync("abandoned.txt", "utf8"); console.log("left", fs.existsSync(file), fs.existsSync(file + ".lck"))'`} expect={{ stdout: { regex: "left false false" } }} />
+    </Step>
+    <Step name="export-outside-the-project">
+      <Verify command="lando db:export ../outside/app.sql --service database --format=ndjson" expect={{ stdout: { regex: "\"command\":\"db:export\",\"ok\":true" } }} />
+      <Verify command="lando db:export ../outside/app.sql.gz --service database --format=ndjson" expect={{ stdout: { regex: "\"command\":\"db:export\",\"ok\":true" } }} />
+      <Verify
+        command={`lando bun -e 'const fs = require("fs"); const read = (name) => fs.readFileSync("../outside/" + name); const head = (bytes) => new TextDecoder().decode(bytes).slice(0, 13); const mode = process.platform === "win32" ? "600" : (fs.statSync("../outside/app.sql").mode & 0o777).toString(8); console.log(fs.readdirSync("../outside").sort().join(" "), "|", head(read("app.sql")), "|", head(Bun.gunzipSync(read("app.sql.gz"))), "|", mode)'`}
+        expect={{ stdout: { regex: "app\\.sql app\\.sql\\.gz \\| -- MySQL dump \\| -- MySQL dump \\| 600" } }}
+      />
+      <Verify command="lando db:import ../outside/app.sql.gz --service database --yes --format=ndjson" expect={{ stdout: { regex: "\"command\":\"db:import\",\"ok\":true" } }} />
     </Step>
     <Step name="export-stdout">
       <Verify command="lando db:export - --format=ndjson" expect={{ stdout: { regex: "^-- MySQL dump" }, stderr: { regex: "(^|\\n)[{]\"_tag\":\"result\",\"envelope\":[{]\"apiVersion\":\"v4\",\"command\":\"db:export\",\"ok\":true" } }} />

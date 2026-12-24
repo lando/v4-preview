@@ -74,6 +74,30 @@ test("planning keeps lifecycle host steps and drops tooling and task hooks", () 
   expect(planning.map((issue) => issue.path)).toEqual([["events", "pre-start", 0, "cmd"]]);
 });
 
+test("leaves out host steps that can never run", () => {
+  // Given
+  const step = { service: ":host", cmd: "echo $?" };
+  const landofile = {
+    name: "never-runs",
+    tooling: { off: { service: "web", cmd: "true", disabled: true } },
+    events: {
+      "pre-start": [
+        { ...step, if: false },
+        { ...step, for: [] },
+        { ...step, for: { matrix: { A: ["one"], B: [] } } },
+        { ...step, for: ["one"] },
+      ],
+      "pre-off": [step],
+    },
+  };
+  // When
+  const paths = [hostShellIssues, planningHostShellIssues].map((issues) =>
+    issues(resolution(landofile), []).map(({ path }) => path),
+  );
+  // Then
+  expect(paths).toEqual([[["events", "pre-start", 3, "cmd"]], [["events", "pre-start", 3, "cmd"]]]);
+});
+
 test("reads tooling steps through the normalizer, so step services decide what runs on the host", () => {
   // Given a host task with a container step, and a container task with a host step
   const landofile = {

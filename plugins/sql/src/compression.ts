@@ -1,9 +1,7 @@
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename } from "node:path";
 import { mapStreamCause } from "@lando/sdk/command-result";
 import { type DataTransferError, SqlDumpCompressionError } from "@lando/sdk/errors";
-import type { ArchiveFormat, DataTransferResult } from "@lando/sdk/schema";
-import { mapVerifiedStreamFailures, persistVerifiedStream } from "@lando/sdk/verified-stream";
+import type { ArchiveFormat } from "@lando/sdk/schema";
 import { type Cause, Effect, type Scope, Stream, absurd } from "effect";
 import { dumpTransferError } from "./dump-transfer-error.ts";
 
@@ -143,81 +141,15 @@ export const transformDumpStream = <E, R>(
     }),
   );
 
-export const writeDumpTransform = (
-  sourcePath: string,
-  destPath: string,
-  compression: Exclude<DumpCompression, "none">,
-  operation: "compress" | "decompress",
-  level?: number,
-): Effect.Effect<
-  { readonly digest: string; readonly sizeBytes: number },
-  SqlDumpCompressionError | DataTransferError
-> =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const result = yield* persistVerifiedStream({
-        body: transformDumpStream(readHostFile(sourcePath), {
-          path: sourcePath,
-          compression,
-          operation,
-          ...(level === undefined ? {} : { level }),
-        }),
-        destinationPath: destPath,
-        mode: 0o600,
-      }).pipe(mapVerifiedStreamFailures((cause) => dumpTransferError("persist", destPath, cause)));
-      return { digest: result.sha256, sizeBytes: result.sizeBytes };
-    }),
-  );
-
-export const acquireStagedDump = (parent: string): Effect.Effect<string, DataTransferError> =>
-  Effect.tryPromise({
-    try: async () => {
-      await mkdir(parent, { recursive: true });
-      return mkdtemp(join(parent, ".lando-dump-"));
-    },
-    catch: (cause) => dumpTransferError("stage", parent, cause),
-  });
-
-const releaseStagedDump = (path: string): Effect.Effect<void> =>
-  Effect.promise(() => rm(path, { recursive: true, force: true }));
-
-/** Exports through a staged plaintext file beside the destination, then compresses into place. */
-export const withHostDumpCompression = <E, R>(input: {
-  readonly path: string;
-  readonly compression: DumpCompression;
-  readonly compressionLevel?: number;
-  readonly transfer: (workingPath: string) => Effect.Effect<DataTransferResult, E, R>;
-}): Effect.Effect<DataTransferResult, E | SqlDumpCompressionError | DataTransferError, R> => {
-  const compression = input.compression;
-  if (compression === "none") return input.transfer(input.path);
-  return Effect.scoped(
-    Effect.gen(function* () {
-      const directory = yield* Effect.acquireRelease(
-        acquireStagedDump(dirname(input.path)),
-        releaseStagedDump,
-      );
-      const staged = join(directory, "dump");
-      const result = yield* input.transfer(staged);
-      const compressed = yield* writeDumpTransform(
-        staged,
-        input.path,
-        compression,
-        "compress",
-        input.compressionLevel,
-      );
-      return { ...result, ...compressed };
-    }),
-  );
-};
-
-/** Compresses a dump on its way to stdout. Cancelling the result cancels the source stream. */
+/** Compresses a dump on its way to `path`. Cancelling the result cancels the source stream. */
 export const compressDumpStream = <E, R>(
   body: Stream.Stream<Uint8Array, E, R>,
   compression: Exclude<DumpCompression, "none">,
   level?: number,
+  path = "stdout",
 ): Stream.Stream<Uint8Array, E | SqlDumpCompressionError, Exclude<R, Scope.Scope>> =>
   transformDumpStream(body, {
-    path: "stdout",
+    path,
     compression,
     operation: "compress",
     ...(level === undefined ? {} : { level }),

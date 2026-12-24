@@ -310,17 +310,6 @@
     "lando svelte --help",
     "lando svelte sync"
   ],
-  "docs/guides/recipes/symfony-messenger.mdx": [
-    "lando composer require symfony/messenger symfony/doctrine-messenger symfony/orm-pack --no-interaction",
-    "lando console app:ping 'hello from console'",
-    "lando console app:ping boom",
-    "lando console messenger:failed:remove MESSAGE_ID --force",
-    "lando console messenger:failed:show",
-    "lando console messenger:setup-transports",
-    "lando console messenger:stats",
-    "lando console messenger:stop-workers",
-    "lando logs -s worker --follow"
-  ],
   "docs/guides/recipes/symfony-workflow.mdx": [
     "lando composer --version",
     "lando composer require symfony/orm-pack",

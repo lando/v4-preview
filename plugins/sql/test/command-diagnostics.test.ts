@@ -266,5 +266,5 @@ test("discards large SQL control stdout while checking command completion", asyn
     ),
   );
   expect(backup).toBe(true);
-  expect(harness.transfers()).toHaveLength(1);
+  expect(harness.reads()).toHaveLength(1);
 });

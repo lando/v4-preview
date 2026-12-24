@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { CommandInputValidationError } from "@lando/sdk/errors";
-import { Cause, Effect, Exit, Option } from "effect";
+import { Cause, Effect, Exit, Option, Stream } from "effect";
 
 import { dbInputFromCommand, validateExportCompression } from "../src/command-input.ts";
 import { spec as exportSpec } from "../src/commands/export.ts";
@@ -57,7 +57,7 @@ describe("export compression level input", () => {
         reason: "constraint",
         message,
       });
-      expect(harness.transfers()).toEqual([]);
+      expect(harness.reads()).toEqual([]);
       expect(harness.execs()).toEqual([]);
       expect(harness.published()).toEqual([]);
       expect(harness.lifecycle()).toEqual([]);
@@ -139,12 +139,7 @@ describe("export compression level input", () => {
         executeDbCommand(
           {
             ...harness.deps,
-            transfer: (spec) =>
-              Effect.promise(async () => {
-                if (spec.to._tag !== "hostPath") throw new Error("expected a host dump destination");
-                await Bun.write(spec.to.path, payload);
-                return { accelerated: false, sizeBytes: payload.length };
-              }),
+            read: () => Stream.make(new TextEncoder().encode(payload)),
           },
           input,
         ),

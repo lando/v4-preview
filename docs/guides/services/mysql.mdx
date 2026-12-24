@@ -68,13 +68,19 @@ Other services use the service name as the hostname. Here that's `db`. Defaults:
 | Password | `lando` |
 | Root password | `lando`; `LANDO_DB_ROOT_PASSWORD` inside the service, and `lando info` prints it |
 
-From inside the app network the connection URL is:
+Hand the consuming service the connection URL:
 
-```
-mysql://lando:lando@db:3306/mysql-demo
+```yaml
+services:
+  web:
+    type: "node:22"
+    environment:
+      DATABASE_URL: "{{ services.db.connectionUrl }}"
+  db:
+    type: mysql
 ```
 
-That URL uses the default port. If you set `port:`, use that port in your application's connection URL too.
+That's `mysql://lando:lando@db:3306/mysql-demo` here. It follows `creds:` and `port:` when you set them.
 
 ## Open the client
 

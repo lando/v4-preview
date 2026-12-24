@@ -61,6 +61,8 @@ export interface ToolingStepRunners<E, A> {
     leaf: ResolvedToolingCommandStepLeaf,
     context: ExpressionContext,
   ) => Effect.Effect<A, E>;
+  /** True for a run of the step already reported as skipped; `context.key` names its `for` item. */
+  readonly skips?: (leaf: ToolingStepLeaf, context: ExpressionContext) => boolean;
   readonly present: (presentation: ToolingStepPresentation<A>) => Effect.Effect<void, E>;
   readonly mapLeafError?: (leaf: ToolingStepLeaf, error: unknown) => E;
 }

@@ -79,12 +79,6 @@ describe("backdrop decomposition", () => {
           cmds: ["bee"],
           wrapper: true,
         },
-        composer: {
-          service: "appserver",
-          description: "Run Composer inside the appserver service.",
-          cmds: ["composer"],
-          wrapper: true,
-        },
         "create-project": createProjectTool,
         php: {
           service: "appserver",

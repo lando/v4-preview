@@ -7,10 +7,28 @@ import {
   RoutePlan,
   ServiceName,
   appliedPlanRecord,
+  landoNetworkingPlan,
 } from "@lando/sdk/schema";
 import { makeAppPlanFixture } from "@lando/sdk/test";
 import { Schema } from "effect";
 import { plan, service } from "./fixtures/environment-values.ts";
+
+test("a partial apply keeps the old private network until its last container is replaced", () => {
+  const worker = ServiceName.make("worker");
+  const previous = {
+    ...plan,
+    services: { ...plan.services, worker: { ...service, name: worker } },
+    networking: landoNetworkingPlan({
+      slug: plan.slug,
+      serviceNames: [service.name, worker],
+      sharedCrossAppNetwork: true,
+      authoredNetworks: [{ key: "old", external: false, members: { worker: [] } }],
+    }),
+  };
+  const partial = mergeAppliedPlan(previous, plan);
+  expect(partial.networking?.authoredNetworks?.map((n) => n.key)).toEqual(["old"]);
+  expect(mergeAppliedPlan(partial, plan, { complete: true }).networking).toEqual(plan.networking);
+});
 
 test("projects hooks out of both complete and partial applied merges", () => {
   expectTypeOf<AppPlan>().not.toExtend<AppliedAppPlan>();

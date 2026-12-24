@@ -271,6 +271,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/sql/src/dump-completeness.ts",
       "plugins/sql/src/dump-file.ts",
       "plugins/sql/src/dump-incompatible.ts",
+      "plugins/sql/src/dump-publication.ts",
       "plugins/sql/src/dump-source.ts",
       "plugins/sql/src/dump-target.ts",
       "plugins/sql/src/execute.ts",
@@ -339,6 +340,8 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "derived-services",
     guide: "docs/guides/services/derived-services.mdx",
     sources: [
+      "engine/src/lifecycle/activation-waves.ts",
+      "engine/src/operations/activate-user-services.ts",
       "engine/src/operations/service-config-owners.ts",
       "engine/src/planner/clone-draft.ts",
       "engine/src/planner/clone-image.ts",
@@ -410,6 +413,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     guide: "docs/guides/landofile/expressions.mdx",
     sources: [
       "landofile/src/plan-time-template-issues.ts",
+      "sdk/src/database-creds/connection-url.ts",
       "sdk/src/expressions/admission.ts",
       "sdk/src/expressions/cause-text.ts",
       "sdk/src/expressions/parser.ts",
@@ -541,10 +545,13 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "host-code-approval",
     guide: "docs/guides/landofile/events.mdx",
     sources: [
+      "data-mover/src/host-file.ts",
       "engine/src/operations/event-host-admission.ts",
-      "engine/src/planner/contributed-tooling.ts",
+      "engine/src/planner/planned-host-code.ts",
       "engine/src/project-approval/events.ts",
+      "engine/src/project-approval/host-code-lint.ts",
       "engine/src/project-approval/host-code.ts",
+      "engine/src/project-approval/outside-files.ts",
       "landofile/src/event-commands.ts",
       "landofile/src/host-code.ts",
     ],
@@ -648,6 +655,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "php-baseline",
     guide: "docs/guides/services/php-customization.mdx",
     sources: ["plugins/service-lando/src/services/php-baseline.ts"],
+  },
+  {
+    feature: "php-composer",
+    guide: "docs/guides/tooling/composer-php.mdx",
+    sources: ["plugins/service-lando/src/services/php-composer-tooling.ts"],
   },
   {
     feature: "php-composer-cache",

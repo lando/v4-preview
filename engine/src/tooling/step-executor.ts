@@ -44,7 +44,7 @@ const matrixItems = (axes: Extract<ToolingStepSelector, { readonly kind: "matrix
   return items;
 };
 
-const selectorIterations = (
+export const selectorIterations = (
   selector: ToolingStepSelector,
   context: ExpressionContext,
 ): Effect.Effect<ReadonlyArray<ToolingStepIteration>> => {
@@ -133,6 +133,7 @@ export const runToolingStepProgramWith = <E, A>(
       };
       const executeLeaf = Effect.fnUntraced(
         function* (leaf: ToolingStepLeaf, leafContext: ExpressionContext, checkCondition: boolean) {
+          if (runners.skips?.(leaf, leafContext) === true) return;
           if (checkCondition && !(yield* dependencies.conditionAllows(leaf.condition, leafContext))) return;
           const resolved = yield* dependencies.resolveLeaf(leaf, leafContext);
           yield* executeResolved(resolved.leaf, resolved.context, runners);

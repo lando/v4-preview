@@ -209,7 +209,7 @@ export const reviewEarlierFiles = ({
     report(
       "needs-review",
       ["services", "appserver", "composer_version"],
-      `This sets Composer for ${name} only. An earlier file's recipe.options.composer stays, and also decides whether the app has tooling.composer and tooling.create-project.`,
+      `This sets Composer for ${name} only. An earlier file's recipe.options.composer stays, and also decides whether the app has the recipe's Composer tasks, such as tooling.create-project.`,
       "Change recipe.options.composer in that file if they should follow.",
     );
   if (
@@ -254,6 +254,6 @@ export const reviewEarlierFiles = ({
       below.composer === false
         ? `An earlier file turns Composer off for ${name}. If it does so under services.${name}, that won over this in Lando 3.`
         : `If an earlier file set composer_version under services.${name}, that won over this in Lando 3. An earlier file already in Lando 4 form doesn't show whether it did.`,
-      `Then remove this setting, services.${name}.composer, tooling.composer, and tooling.create-project from the converted file.`,
+      `Then remove this setting, services.${name}.composer, and the Composer tasks under tooling, such as create-project, from the converted file.`,
     );
 };

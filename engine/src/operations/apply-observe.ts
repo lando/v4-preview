@@ -11,7 +11,7 @@ type InspectionServices = Effect.Services<ReturnType<typeof inspectAppliedServic
 export interface AppliedAndObserved<A extends ApplyResult = ApplyResult> {
   readonly applied: A;
   /** Each service's runtime at inspection time, keyed by the requested service name. */
-  readonly initial: ReadonlyMap<string, ServiceRuntimeInfo>;
+  readonly initial: ReadonlyMap<ServiceName, ServiceRuntimeInfo>;
   /** One runtime per requested service, in the order the services were requested. */
   readonly inspected: ReadonlyArray<ServiceRuntimeInfo>;
 }
@@ -27,7 +27,7 @@ interface ApplyAndObserveInput<A extends ApplyResult, E, R, EBefore, RBefore> {
   readonly beforeInspect?: Effect.Effect<void, EBefore, RBefore>;
   readonly provider: RuntimeProviderShape;
   readonly plan: AppPlanBase;
-  readonly services: ReadonlyArray<{ readonly name: ServiceName }>;
+  readonly services: (applied: A) => ReadonlyArray<{ readonly name: ServiceName }>;
 }
 
 /**
@@ -46,9 +46,9 @@ export const applyAndObserveServices = <A extends ApplyResult, E, R, EBefore = n
     Effect.tap(() => input.prepareGpgHome),
     Effect.tap(() => input.beforeInspect ?? Effect.void),
     Effect.flatMap((applied) =>
-      Effect.forEach(input.services, (service) =>
+      Effect.forEach(input.services(applied), (service) =>
         inspectAppliedService({ provider: input.provider, plan: input.plan, service: service.name }).pipe(
-          Effect.map((runtime): readonly [string, ServiceRuntimeInfo] => [String(service.name), runtime]),
+          Effect.map((runtime): readonly [ServiceName, ServiceRuntimeInfo] => [service.name, runtime]),
         ),
       ).pipe(
         Effect.map((entries) => ({

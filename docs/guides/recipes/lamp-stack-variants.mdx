@@ -13,7 +13,7 @@ Init prompts for PHP 8.1 through 8.6, MariaDB or MySQL (with versions), Composer
 
 ## See the generated defaults
 
-The generated Landofile resolves to an Apache-backed `appserver` on `php:8.4`, port `80`, `composer: "2"`, `webroot: .`, `allowOverride: true`, a `database` service with `type: mariadb:11.4`, plus `composer` and `php` tooling. In the file, those values read your answers from the `recipe.options` block, for example `type: "php:{{ recipe.php }}"`. Apache reads your application's `.htaccess` rules unless you set `allowOverride: false` on `appserver`.
+The generated Landofile resolves to an Apache-backed `appserver` on `php:8.4`, port `80`, `composer: "2"`, `webroot: .`, `allowOverride: true`, a `database` service with `type: mariadb:11.4`, plus `php` and `create-project` tooling. The PHP service adds `lando composer`. In the file, those values read your answers from the `recipe.options` block, for example `type: "php:{{ recipe.php }}"`. Apache reads your application's `.htaccess` rules unless you set `allowOverride: false` on `appserver`.
 
 <Guide>
   <Scenario id="default-recipe-output" render>
@@ -25,7 +25,7 @@ The generated Landofile resolves to an Apache-backed `appserver` on `php:8.4`, p
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.4\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"mariadb:11\\.4\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"composer\":\\s*\\{" } }} />
+      <Verify command="lando help composer --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"appserver\"[\\s\\S]*\"program\":\\s*\"composer\"" } }} />
     </Step>
   </Scenario>
 
@@ -64,7 +64,7 @@ Changing `database` doesn't migrate data. Moving from MariaDB to MySQL is a chan
     <Step name="set-options">
       <Run command="lando app:config:set recipe.options.php 8.2" />
       <Run command="lando app:config:set recipe.options.database mysql:8.4" />
-      <Verify command="lando app:config --format=json --jq '.result.landofile | [.services.appserver.type, .services.database.type, (.tooling | keys)]'" expect={{ stdout: "[\"php:8.2\",\"mysql:8.4\",[\"composer\",\"create-project\",\"php\"]]\n" }} />
+      <Verify command="lando app:config --format=json --jq '.result.landofile | [.services.appserver.type, .services.database.type, (.tooling | keys)]'" expect={{ stdout: "[\"php:8.2\",\"mysql:8.4\",[\"create-project\",\"php\"]]\n" }} />
     </Step>
     <Hidden reason="Composer off removes its tasks, and a new webroot reaches the appserver">
       <Step name="composer-off-and-webroot">
@@ -72,6 +72,7 @@ Changing `database` doesn't migrate data. Moving from MariaDB to MySQL is a chan
         <Run command="lando app:config:set recipe.options.webroot public" />
         <Verify command="lando app:config --format=json --jq '.result.landofile | [.services.appserver.webroot, (.tooling | keys)]'" expect={{ stdout: "[\"public\",[\"php\"]]\n" }} />
         <Verify command="lando app:config:lint --format=json --jq '.result.valid'" expect={{ stdout: "true\n" }} />
+        <Verify command="lando help composer --format=json" expectExit={2} />
       </Step>
     </Hidden>
   </Scenario>

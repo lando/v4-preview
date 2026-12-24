@@ -127,14 +127,14 @@ test.each([
   {
     task: { service: "nosuch", cmd: ":" },
     path: "service",
-    origin: "literal",
+    origin: undefined,
     edit: "tooling.probe.service",
   },
   {
     task: { service: "web", cmds: [{ cmd: ":", service: "nosuch" }] },
-    path: "cmds.0.service",
-    origin: "literal",
-    edit: "tooling.probe.cmds.0.service",
+    path: "cmds[0].service",
+    origin: undefined,
+    edit: "tooling.probe.cmds[0].service",
   },
   {
     task: {
@@ -142,7 +142,7 @@ test.each([
       vars: { TARGET: { sh: "printf '%s' nosuch", service: ":host" } },
       cmds: [{ cmd: ":", service: "{{ vars.TARGET }}" }],
     },
-    path: "cmds.0.service",
+    path: "cmds[0].service",
     origin: "vars.TARGET",
     edit: "tooling.probe.vars.TARGET.sh",
   },
@@ -155,13 +155,13 @@ test.each([
   {
     task: { service: "web", vars: { TARGET: { sh: ":", service: "nosuch" } }, cmd: ":" },
     path: "vars.TARGET.service",
-    origin: "literal",
+    origin: undefined,
     edit: "tooling.probe.vars.TARGET.service",
   },
   {
     task: { service: "web", flags: { target: {} }, cmds: [{ cmd: ":", service: ":target" }] },
     argv: ["--target=nosuch"],
-    path: "cmds.0.service",
+    path: "cmds[0].service",
     origin: "--target",
     edit: "--target",
   },
@@ -176,7 +176,7 @@ test.each([
   readonly task: ToolingTaskShape;
   readonly argv?: readonly string[];
   readonly path: string;
-  readonly origin: string;
+  readonly origin: string | undefined;
   readonly edit: string;
 }[])("unknown service names the $path target from $origin", async ({ task, argv, path, origin, edit }) => {
   const result = await run(
@@ -196,7 +196,8 @@ test.each([
   if (result._tag !== "Failure") return;
   expect(result.failure.message).toContain(`tooling.probe.${path}`);
   expect(result.failure.message).toContain("nosuch");
-  expect(result.failure.message).toContain(origin);
+  if (origin === undefined) expect(result.failure.message).not.toContain("(from");
+  else expect(result.failure.message).toContain(origin);
   expect(result.failure.remediation).toContain(edit);
   expect(result.failure.remediation).toContain("web, worker");
 });

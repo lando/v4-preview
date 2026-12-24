@@ -316,7 +316,7 @@ test.each(["setup", "applyRoutes"] as const)(
                 service: web.name,
                 providerId: plan.provider,
                 status: "running" as const,
-                publications: { status: "unknown" },
+                publications: { status: "unknown" as const },
               };
             }),
         },

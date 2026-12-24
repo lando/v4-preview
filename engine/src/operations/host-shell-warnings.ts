@@ -18,6 +18,7 @@ import { publishCommandWarnings } from "../services/command-warnings.ts";
 export const selectHostShellWarnings = (plan: AppPlan): readonly LandoCommandWarning[] => {
   const sites = invocationAuthorityForPlan(plan)?.sites ?? [];
   // Project steps keep their authored index so a warning points at `events.<name>[i]`.
+  const tasks = effectiveToolingForPlan(plan) ?? {};
   const taskHooks: Record<string, EventStep[]> = {};
   for (const [name, steps] of Object.entries(plan.events ?? {})) {
     if (RESERVED_EVENT_NAMES.has(name)) continue;
@@ -25,22 +26,21 @@ export const selectHostShellWarnings = (plan: AppPlan): readonly LandoCommandWar
     for (const step of steps) if (step.source === "project") authored[step.sourceIndex] = step.step;
     taskHooks[name] = authored;
   }
-  return [
-    ...hostToolingCommands(effectiveToolingForPlan(plan) ?? {}, sites),
-    ...hostEventCommands(taskHooks, sites),
-  ].flatMap((command) => {
-    const issue = bunShellDialectIssues(command.command)[0];
-    if (issue === undefined) return [];
-    const path = formatValidationIssuePath(command.path);
-    return [
-      {
-        code: "LANDO_HOST_SHELL_SYNTAX",
-        message: `${path}: ${describeBunShellIssue(issue)} The command fails when it runs.`,
-        remediation: `${issue.suggestion} Run lando app:config:lint to see every finding.`,
-        context: { path },
-      } satisfies LandoCommandWarning,
-    ];
-  });
+  return [...hostToolingCommands(tasks, sites), ...hostEventCommands(taskHooks, sites, tasks)].flatMap(
+    (command) => {
+      const issue = bunShellDialectIssues(command.command)[0];
+      if (issue === undefined) return [];
+      const path = formatValidationIssuePath(command.path);
+      return [
+        {
+          code: "LANDO_HOST_SHELL_SYNTAX",
+          message: `${path}: ${describeBunShellIssue(issue)} The command fails when it runs.`,
+          remediation: `${issue.suggestion} Run lando app:config:lint to see every finding.`,
+          context: { path },
+        } satisfies LandoCommandWarning,
+      ];
+    },
+  );
 };
 
 /** Publishes each warning for machine output and for people, once per command. */

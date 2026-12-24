@@ -1031,7 +1031,6 @@ test.each(["wordpress", "lemp"])(
     ]);
     const local = result.outputs[0]?.fragment;
     expect(local).toHaveProperty("services.appserver.composer.version", "2");
-    expect(local).toHaveProperty("tooling.composer.cmds", ["composer"]);
     expect(local).toHaveProperty("tooling.create-project.cmd", "lando-create-project");
   },
 );
@@ -1045,7 +1044,7 @@ test.each(["wordpress", "lemp"])(
     ]);
     const local = result.outputs[0]?.fragment;
     expect(local).toHaveProperty("services.appserver.composer", false);
-    expect(local).toHaveProperty("tooling.composer._tag", "LandofileReset");
+    expect(local).toHaveProperty("tooling.create-project._tag", "LandofileReset");
     expect(result.diagnostics.filter(({ kind }) => kind === "needs-review")).toEqual([]);
   },
 );
@@ -1702,12 +1701,12 @@ test("a converted Symfony app connects to MySQL as MySQL", async () => {
   const url = Result.getOrThrow(
     parseLandofileValueEither(app.services.appserver.environment.DATABASE_URL, { filePath: ".lando.yml" }),
   );
-  const creds = { user: "u", password: "p", database: "d" };
+  const connectionUrl = "mysql://u:p@database:3306/d";
   expect(
     Result.getOrThrow(
       evaluateTemplateEither(url, {
         recipe: app.recipe.options,
-        services: { database: { creds, port: 3306 } },
+        services: { database: { connectionUrl } },
       }),
     ),
   ).toBe("mysql://u:p@database:3306/d?serverVersion=8.0.0&charset=utf8mb4");
@@ -1988,8 +1987,8 @@ test("a later file reports a Composer version Lando 4 can't run", async () => {
 
 test.each([
   ["2.7.7", { version: "2.7.7" }, undefined],
-  // The recipe file below still defines the tasks that run Composer.
-  ["false", false, { composer: { _tag: "LandofileReset" }, "create-project": { _tag: "LandofileReset" } }],
+  // The recipe file below still defines the task that creates a project with Composer.
+  ["false", false, { "create-project": { _tag: "LandofileReset" } }],
 ] as const)(
   "a later file keeps composer_version: %s for a recipe without that option",
   async (version, composer, tooling) => {

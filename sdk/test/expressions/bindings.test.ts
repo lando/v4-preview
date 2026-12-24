@@ -135,6 +135,28 @@ test.each([
     filePath: "/app/.lando.yml",
   });
 });
+const event = { app: { id: "shop", services: { db: { port: 5432, creds: { password: reference } } } } };
+test.each([
+  ["{{ event.app.id }}", "shop"],
+  ["{{ event.app.services.db.port }}", 5432],
+  ["id-{{ event.app.id }}", "id-shop"],
+])("reads a plain event value beside a secret-backed one: %s", (source, expected) => {
+  // Given / When / Then
+  expect(evaluate(source, { event })).toEqual(Result.succeed(expected));
+});
+test.each([
+  "{{ event.app.services.db.creds.password }}",
+  "{{ event.app.services.db.creds.password.reference }}",
+  "{{ event.app }}",
+  "{{ json(event.app) }}",
+  "{{ get(event.app, 'id') }}",
+])("refuses to read a secret from an event: %s", (source) => {
+  // Given / When
+  const result = evaluate(source, { event });
+  // Then
+  if (Result.isSuccess(result)) throw new Error("Expected the secret to be refused");
+  expect(result.failure._tag).toBe("ConfigExpressionError");
+});
 test("rejects reserved tags from ordinary helper overrides", () => {
   // Given / When
   const result = evaluate("{{ load('x') }}", context, {

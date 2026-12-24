@@ -5,9 +5,11 @@ import { join } from "node:path";
 import { DataTransferError, FileIoError, safeFileIoError } from "@lando/sdk/errors";
 import { VerifiedStreamError } from "@lando/sdk/verified-stream";
 import { Cause, Effect, Exit, Option, Stream } from "effect";
-import { writeDumpTransform } from "../src/compression.ts";
 import { prepareDumpFile } from "../src/dump-file.ts";
 import { dumpTransferError } from "../src/dump-transfer-error.ts";
+import { publishFile } from "./support/publish-file.ts";
+
+const dump = Stream.make(new TextEncoder().encode("select 1;"));
 
 let root = "";
 beforeEach(async () => {
@@ -38,34 +40,26 @@ const expectGuard = (error: DataTransferError, message: string) => {
   expect(error.remediation).not.toMatch(/space|storage|permission|quota|writable/iu);
 };
 
-test("compression preserves a non-regular destination diagnosis and the directory contents", async () => {
-  const source = join(root, "source.sql");
+test("an export preserves a non-regular destination diagnosis and the directory contents", async () => {
   const destination = join(root, "destination");
-  await fs.writeFile(source, "select 1;");
   await fs.mkdir(destination);
   await fs.writeFile(join(destination, "keep"), "original");
 
-  const error = failureOf(
-    await Effect.runPromiseExit(writeDumpTransform(source, destination, "gzip", "compress")),
-  );
+  const error = failureOf(await Effect.runPromiseExit(publishFile(destination, dump, "gzip")));
 
   expectGuard(error, "The destination exists and is not a regular file.");
   expect(await fs.readFile(join(destination, "keep"), "utf8")).toBe("original");
-  expect((await fs.readdir(root)).sort()).toEqual(["destination", "source.sql"]);
+  expect(await fs.readdir(root)).toEqual(["destination"]);
   expect(await fs.readdir(destination)).toEqual(["keep"]);
 });
 
-for (const flow of ["compression", "import"] as const) {
+for (const flow of ["export", "import"] as const) {
   test.each([0, -1, Number.NaN, Number.MAX_SAFE_INTEGER])(
     `${flow} preserves an invalid write count %p and cleans temporary files`,
     async (bytesWritten) => {
-      const source = join(root, "source.sql");
       const destination = join(root, "destination");
       const stagingDir = join(root, "stage");
-      if (flow === "compression") {
-        await fs.writeFile(source, "select 1;");
-        await fs.writeFile(destination, "original");
-      }
+      if (flow === "export") await fs.writeFile(destination, "original");
       const originalOpen = fs.open;
       const open = spyOn(fs, "open").mockImplementation(async (path, flags, mode) => {
         const handle = await originalOpen(path, flags, mode);
@@ -81,23 +75,21 @@ for (const flow of ["compression", "import"] as const) {
       });
       try {
         const effect =
-          flow === "compression"
-            ? writeDumpTransform(source, destination, "gzip", "compress").pipe(Effect.asVoid)
+          flow === "export"
+            ? publishFile(destination, dump, "gzip").pipe(Effect.asVoid)
             : Effect.scoped(
                 prepareDumpFile({
                   file: "-",
                   stagingDir,
-                  stdin: Stream.make(new TextEncoder().encode("select 1;")),
+                  stdin: dump,
                   privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
                 }),
               ).pipe(Effect.asVoid);
         const error = failureOf(await Effect.runPromiseExit(effect));
 
         expectGuard(error, "Failed to write artifact bytes.");
-        if (flow === "compression") expect(await fs.readFile(destination, "utf8")).toBe("original");
-        expect((await fs.readdir(root)).sort()).toEqual(
-          flow === "compression" ? ["destination", "source.sql"] : ["stage"],
-        );
+        if (flow === "export") expect(await fs.readFile(destination, "utf8")).toBe("original");
+        expect(await fs.readdir(root)).toEqual(flow === "export" ? ["destination"] : ["stage"]);
         if (flow === "import") expect(await fs.readdir(stagingDir)).toEqual([]);
       } finally {
         open.mockRestore();

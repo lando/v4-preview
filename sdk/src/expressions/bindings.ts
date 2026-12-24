@@ -108,13 +108,13 @@ export const bindingExpressionError = (
     readonly filePath?: string | undefined;
     readonly expression?: string | undefined;
   },
+  remediation = "Copy bindings directly, concatenate text, or use url.encodeComponent(); other helpers require literal values.",
 ): ConfigExpressionError =>
   new ConfigExpressionError({
     message,
     path: site.path ?? [],
     filePath: site.filePath ?? "",
     expression: site.expression ?? "",
-    remediation:
-      "Copy bindings directly, concatenate text, or use url.encodeComponent(); other helpers require literal values.",
+    remediation,
   });
 const assertNever = (value: never): never => value;
