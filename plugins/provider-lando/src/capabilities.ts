@@ -146,6 +146,7 @@ export const providerLandoCapabilitiesForPlatform = (
     bindOwnership,
     composeSpec: "native",
     composeKnobs: { supported: withheldResourceComposeKnobs },
+    buildSecrets: true,
     secretFiles: "any-root",
     composeServiceFields: { supported: ["labels", "configs"] },
     authoredNetworks: true,

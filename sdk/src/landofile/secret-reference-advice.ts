@@ -75,7 +75,12 @@ export const unsupportedSecretReference = (
   const bindings = (parent: string) => list(environmentNames.map((name) => `${parent}.${name}`));
   const command = secretCommandBinding(path);
   const commandEnv = command === undefined ? undefined : formatValidationIssuePath(command.env);
-  const afterStart = `Set ${bindings(`${service}.environment`)} to the ${binding}. For setup that needs it, add a step to ${service}.build.app and write ${shell} in it; the step runs in the started container and reads it from the container environment.`;
+  const declaration = `${list(environmentNames.map((name) => `secrets.${name}.content`))} to the ${binding}`;
+  const files = list(environmentNames.map((name) => `/run/secrets/${name}`));
+  const buildSecret = `Set ${declaration} and list ${name} under ${service}.build.secrets.`;
+  const buildMount = environmentNames.map((name) => `--mount=type=secret,id=${name}`).join(" ");
+  const dockerfileRead = `Then write RUN ${buildMount} in the Dockerfile and read ${files} in that instruction. The value never reaches the image.`;
+  const orFile = ` To keep the value out of the environment, set ${declaration}, list ${name} under ${service}.secrets, and read ${files} instead.`;
   const authoredType = valueAt(input.document, ["services", String(path[1]), "type"], true);
   const candidateType = authoredType === undefined ? input.defaultServiceType : authoredType;
   const type = typeof candidateType === "string" && !candidateType.includes("{{") ? candidateType : undefined;
@@ -100,11 +105,14 @@ export const unsupportedSecretReference = (
           suggestion: `Set ${bindings(commandEnv)} to the ${binding} and write ${shell} in the var command. The var command does not receive the task's env. Set sensitive: true on the var when its output is secret.`,
         };
       case "build-arg":
-        return { suggestion: afterStart, extra: " Build arguments can be recorded in image history." };
+        return {
+          suggestion: `${buildSecret} ${dockerfileRead}`,
+          extra: " Build arguments can be recorded in image history.",
+        };
       case "build-dockerfile":
         return {
-          suggestion: afterStart,
-          extra: " Dockerfile instructions run before secrets resolve and can be recorded in image history.",
+          suggestion: `${buildSecret} ${dockerfileRead}`,
+          extra: " Dockerfile instructions can be recorded in image history.",
         };
       case "build-artifact":
       case "build-prepare":
@@ -116,11 +124,11 @@ export const unsupportedSecretReference = (
         if (!command) return { suggestion: SECRET_BINDING_SITES_SUGGESTION };
         if (site === "build-artifact")
           return {
-            extra: " Image build steps run before secrets resolve and can be recorded in image history.",
-            suggestion: `Move this step to ${service}.build.app, set ${bindings(`${service}.environment`)} to the ${binding}, and write ${shell} in the step.`,
+            extra: " Image build steps can be recorded in image history.",
+            suggestion: `${buildSecret} Then write ${list(environmentNames.map((name) => `$(cat /run/secrets/${name})`))} in the step. The value never reaches the image.`,
           };
         return {
-          suggestion: `Set ${bindings(`${service}.environment`)} to the ${binding} and write ${shell} in the step. The step's shell reads it from the container environment.`,
+          suggestion: `Set ${bindings(`${service}.environment`)} to the ${binding} and write ${shell} in the step. The step's shell reads it from the container environment.${orFile}`,
         };
       }
       case "tooling-task":
@@ -175,7 +183,7 @@ export const unsupportedSecretReference = (
             ? " A readiness probe with target: host runs on the host and receives no secret binding."
             : "";
         return {
-          suggestion: `Set ${bindings(`${service}.environment`)} to the ${binding} and write ${shell} in a string ${role} command. A list command runs without a shell, so the program must read ${name} from its environment.${hostCaveat}`,
+          suggestion: `Set ${bindings(`${service}.environment`)} to the ${binding} and write ${shell} in a string ${role} command. A list command runs without a shell, so the program must read ${name} from its environment.${orFile}${hostCaveat}`,
         };
       }
       case "schedule-job": {
@@ -211,7 +219,7 @@ export const unsupportedSecretReference = (
             ? `Write ${shell} in the command${typeof type === "string" ? ". The service type runs that string as a shell script." : " when the service type runs that string as a shell script."}`
             : `Array commands run without a shell, so read ${name} from the environment in your program, or use a string command that reads ${shell}.`;
         return {
-          suggestion: `Set ${bindings(`${service}.environment`)} to the ${binding}. ${type === "compose" ? compose : typeof type === "string" ? native : `${native} ${compose}`}${derived}`,
+          suggestion: `Set ${bindings(`${service}.environment`)} to the ${binding}. ${type === "compose" ? compose : typeof type === "string" ? native : `${native} ${compose}`}${orFile}${derived}`,
         };
       }
       case "service-entrypoint": {

@@ -161,6 +161,7 @@ export const withPreservedPathVerdict = (
 
 export interface ProviderCapabilityConstants {
   readonly bindMounts: ProviderCapabilitiesShape["bindMounts"];
+  readonly buildSecrets?: ProviderCapabilitiesShape["buildSecrets"];
   readonly secretFiles?: ProviderCapabilitiesShape["secretFiles"];
   readonly bindMountPerformance: ProviderCapabilitiesShape["bindMountPerformance"];
   readonly volumeSnapshot?: ProviderCapabilitiesShape["volumeSnapshot"];
@@ -197,7 +198,7 @@ export const buildProviderCapabilities = (
   Schema.decodeSync(ProviderCapabilities)({
     artifactBuild: constants.artifactBuild ?? false,
     artifactPull: constants.artifactPull ?? false,
-    buildSecrets: false,
+    buildSecrets: constants.buildSecrets ?? false,
     buildSsh: false,
     multiServiceApply: true,
     serviceExec: true,

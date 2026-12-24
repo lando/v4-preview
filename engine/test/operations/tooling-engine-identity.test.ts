@@ -109,6 +109,7 @@ const run = (input: {
               Effect.succeed({
                 resolveEnvironment: () => Effect.succeed({}),
                 resolveSecretFiles: () => Effect.succeed([]),
+                resolveBuildSecrets: () => Effect.succeed([]),
               }),
           }),
         ),

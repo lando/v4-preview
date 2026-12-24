@@ -9,6 +9,7 @@ import {
   type BindMountPlan,
   type MountPlan,
   type PortablePath,
+  type SecretFileSource,
   type ServicePlan,
   orderMounts,
 } from "@lando/sdk/schema";
@@ -197,6 +198,16 @@ export const rebindScratchAppMounts = <P extends AppPlanBase>(
 ): P => {
   const path = rootPathApi(projectRoot);
   const removedSessions = new Set<string>();
+  const rebaseSecret = <S extends { readonly source: SecretFileSource }>(secret: S): S =>
+    secret.source.kind !== "file" || secret.source.relativeTo !== "app"
+      ? secret
+      : {
+          ...secret,
+          source: {
+            ...secret.source,
+            path: AbsolutePath.make(path.resolve(hostCwd, path.relative(projectRoot, secret.source.path))),
+          },
+        };
   const services = Object.fromEntries(
     Object.values(plan.services).map((service) => {
       const mounts = service.mounts.map((mount) => {
@@ -209,18 +220,17 @@ export const rebindScratchAppMounts = <P extends AppPlanBase>(
           realization: "passthrough" as const,
         };
       });
-      const secretFiles = service.secretFiles?.map((file) =>
-        file.source.kind !== "file" || file.source.relativeTo !== "app"
-          ? file
-          : {
-              ...file,
-              source: {
-                ...file.source,
-                path: AbsolutePath.make(path.resolve(hostCwd, path.relative(projectRoot, file.source.path))),
-              },
-            },
-      );
-      return [service.name, { ...service, mounts, ...(secretFiles === undefined ? {} : { secretFiles }) }];
+      const secretFiles = service.secretFiles?.map(rebaseSecret);
+      const buildSecrets = service.buildSecrets?.map(rebaseSecret);
+      return [
+        service.name,
+        {
+          ...service,
+          mounts,
+          ...(secretFiles === undefined ? {} : { secretFiles }),
+          ...(buildSecrets === undefined ? {} : { buildSecrets }),
+        },
+      ];
     }),
   );
   return {
@@ -279,14 +289,14 @@ export const assertScratchConfigBindSource = Effect.fnUntraced(function* (
 export const assertScratchConfigMounts = Effect.fnUntraced(function* (
   managedRoot: string,
   policy: Pick<ExecutionPolicy, "allowAbsoluteMounts" | "mountRoots">,
-  services: readonly Pick<ServicePlan, "mounts" | "secretFiles">[],
+  services: readonly Pick<ServicePlan, "mounts" | "secretFiles" | "buildSecrets">[],
 ) {
-  for (const { mounts, secretFiles } of services) {
+  for (const { mounts, secretFiles, buildSecrets } of services) {
     const sources = [
       ...mounts.flatMap((mount) =>
         mount.type === "bind" ? [[mount.relativeTo, mount.source] as const] : [],
       ),
-      ...(secretFiles ?? []).flatMap(({ source }) =>
+      ...[...(secretFiles ?? []), ...(buildSecrets ?? [])].flatMap(({ source }) =>
         source.kind === "file" ? [[source.relativeTo, source.path] as const] : [],
       ),
     ];

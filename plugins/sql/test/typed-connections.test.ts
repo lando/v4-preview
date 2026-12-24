@@ -202,6 +202,7 @@ test("propagates wrong-store errors before dispatch", async () => {
     openSession: () =>
       Effect.succeed({
         resolveSecretFiles: () => Effect.succeed([]),
+        resolveBuildSecrets: () => Effect.succeed([]),
         resolveEnvironment: () => Effect.fail(error),
       }),
   };

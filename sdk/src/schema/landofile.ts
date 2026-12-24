@@ -5,6 +5,12 @@ import { GpgAgentConfig, SshAgentConfig } from "./agent-forwarding.ts";
 import { BuildBlock } from "./build-block.ts";
 import { CommandAliasesShape } from "./command-aliases.ts";
 import { ToolingWhenStopped } from "./compiled-tooling-task.ts";
+import {
+  ComposeConfigEntry,
+  ComposeSecretEntry,
+  ExtensionRecord,
+  composeGrantInput,
+} from "./compose-grants.ts";
 import { HealthcheckInput } from "./compose-healthcheck.ts";
 import { COMPOSE_PORTS_DESCRIPTION, ComposeExposeField, ComposePortsField } from "./compose-ports.ts";
 import {
@@ -400,13 +406,6 @@ const ComposeDependsOnInput = Schema.Union([
   .pipe((schema) => layerMerge(schema, DEPENDENCY_MERGE))
   .annotate({ description: COMPOSE_DEPENDS_ON_DESCRIPTION });
 
-const ExtensionRecord = Schema.Record(Schema.TemplateLiteral(["x-", Schema.String]), Schema.Unknown).annotate(
-  {
-    description:
-      "preserved losslessly; never interpreted by Lando or the provider; implies no vendor-specific behavior.",
-  },
-);
-
 const ComposeNetworkAttachment = Schema.StructWithRest(
   Schema.Struct({
     aliases: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
@@ -439,57 +438,6 @@ const ComposeNetworksInput = Schema.Union([
     ),
   )
   .annotate({ description: COMPOSE_NETWORKS_DESCRIPTION });
-
-const composeGrantEntry = <Owner extends Schema.Top>(owner: Owner, target: string) =>
-  Schema.StructWithRest(
-    Schema.Struct({
-      source: Schema.optionalKey(Schema.String).annotate({
-        description: "Top-level configs or secrets entry name this grant references.",
-      }),
-      target: Schema.optionalKey(Schema.String).annotate({ description: target }),
-      uid: Schema.optionalKey(owner).annotate({
-        description: "Optional numeric user id applied to the granted file.",
-      }),
-      gid: Schema.optionalKey(owner).annotate({
-        description: "Optional numeric group id applied to the granted file.",
-      }),
-      mode: Schema.optionalKey(Schema.Union([Schema.Number, Schema.String])).annotate({
-        description: "Optional file mode as an integer or octal string applied to the granted file.",
-      }),
-    }),
-    [ExtensionRecord],
-  );
-
-const ComposeConfigEntry = composeGrantEntry(
-  Schema.String,
-  "In-container path for the mounted config; defaults to /<source>.",
-);
-const ComposeSecretEntry = composeGrantEntry(
-  Schema.Union([Schema.Number, Schema.String]),
-  "In-container path for the secret file; a relative path is under /run/secrets, and the default is /run/secrets/<source>.",
-);
-
-/** Source-name strings or long entries carry a reference and layout, never secret bytes. */
-const composeGrantInput = <Entry extends typeof ComposeConfigEntry | typeof ComposeSecretEntry>(
-  entry: Entry,
-  description: string,
-) =>
-  layerMerge(Schema.Array(Schema.Union([Schema.String, entry])), REPLACE)
-    .annotate({ description, [SchemaNotCredentialAnnotationId]: true })
-    .pipe(
-      Schema.decodeTo(
-        layerMerge(Schema.Array(entry), REPLACE).annotate({ [SchemaNotCredentialAnnotationId]: true }),
-        SchemaTransformation.transform<
-          ReadonlyArray<Entry["Encoded"]>,
-          ReadonlyArray<string | Entry["Type"]>
-        >({
-          decode: (entries) =>
-            entries.map((entry) => (typeof entry === "string" ? { source: entry } : entry)),
-          encode: (entries) => entries,
-        }),
-      ),
-    )
-    .annotate({ description, [SchemaNotCredentialAnnotationId]: true });
 
 const COMPOSE_CONFIGS_DESCRIPTION =
   "Service config grants as source-name strings or long entries; capability-checked and normalized into authored read-only file binds in ServicePlan.mounts, honoring source, target (default /<name>), and numeric or octal-string mode. Lando mounts, storage, and tmpfs take precedence; duplicate Compose volume/config destinations are rejected.";

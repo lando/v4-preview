@@ -8,6 +8,7 @@ import {
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import {
   BuildOrchestrator,
+  EnvironmentValueResolver,
   EventService,
   PathsService,
   RuntimeProviderRegistry,
@@ -29,6 +30,7 @@ import { buildService } from "./build-artifact-service.ts";
 import { BuildOwner } from "./build-owner.ts";
 import { registerBuildRedaction } from "./build-redaction.ts";
 import { buildResultsError } from "./build-results.ts";
+import { openBuildSecrets } from "./build-secrets.ts";
 import { BuildSourceStore } from "./build-source-store.ts";
 import { makeBuildTaskProgress } from "./build-task-progress.ts";
 import { sweepAppBuildTranscripts } from "./build-transcript-cleanup.ts";
@@ -131,6 +133,7 @@ export const layer = Layer.effect(
     const registry = yield* RuntimeProviderRegistry;
     const stateStore = yield* StateStore;
     const sourceStore = yield* Effect.serviceOption(BuildSourceStore);
+    const secretResolver = yield* Effect.serviceOption(EnvironmentValueResolver);
     const hostProbeRunners = yield* captureHostProbeRunners;
 
     return BuildOrchestrator.of({
@@ -156,6 +159,7 @@ export const layer = Layer.effect(
           const cachedArtifacts =
             (yield* bucket.get.pipe(mapFailures((cause) => buildResultsError(provider.id, cause))))
               ?.results ?? [];
+          const buildSecrets = yield* openBuildSecrets(secretResolver, plan);
           const buildBatch = (batch: ReadonlyArray<ServicePlan>) =>
             Effect.forEach(
               batch,
@@ -172,6 +176,7 @@ export const layer = Layer.effect(
                   service,
                   stateStore,
                   sourceStore,
+                  buildSecrets,
                   storeKey,
                   cachedArtifacts,
                   activity,
@@ -212,6 +217,7 @@ export const layer = Layer.effect(
           }
           return { plan: { ...plan, services }, artifacts: snapshot };
         }).pipe(
+          Effect.scoped,
           Effect.onExit((exit) => {
             if (Exit.isSuccess(exit)) return progress.completeTree;
             return Effect.gen(function* () {

@@ -9,6 +9,7 @@ import { service } from "./service-certificates-support.ts";
 export const session: EnvironmentValueResolverSession = {
   resolveEnvironment: () => Effect.succeed({ TOKEN: "resolved" }),
   resolveSecretFiles: () => Effect.succeed([]),
+  resolveBuildSecrets: () => Effect.succeed([]),
 };
 export const unusedResolver = EnvironmentValueResolver.of({
   openSession: () => Effect.die("Unexpected session"),

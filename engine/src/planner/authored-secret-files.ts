@@ -21,7 +21,12 @@ import {
   validationIssue,
 } from "@lando/sdk/schema";
 import type { ServiceTypeResolution } from "@lando/sdk/services";
-import { type MountAuthoringContext, bindSource, isAppRelativeSource } from "./authored-mount-entry.ts";
+import {
+  type MountAuthoringContext,
+  bindSource,
+  isAppRelativeSource,
+  permissionMode,
+} from "./authored-mount-entry.ts";
 import { plannedContainerDestination } from "./storage.ts";
 
 /** A planned secret file and the service grant that asked for it. */
@@ -30,7 +35,7 @@ export interface AuthoredSecretFile {
   readonly path: ValidationIssuePath;
 }
 
-interface SecretIssue {
+export interface SecretIssue {
   readonly path: ValidationIssuePath;
   readonly message: string;
   readonly suggestion: string;
@@ -116,13 +121,78 @@ const owner = (value: number | string | undefined): number | undefined => {
 };
 
 const permissions = (value: number | string | undefined): number | undefined => {
-  if (value === undefined) return DEFAULT_MODE;
-  const mode =
-    typeof value === "number" ? value : /^[0-7]+$/u.test(value) ? Number.parseInt(value, 8) : Number.NaN;
-  return Number.isInteger(mode) && mode >= 0 && mode <= 0o777 ? mode : undefined;
+  const mode = value === undefined ? DEFAULT_MODE : permissionMode(value);
+  return mode !== undefined && mode <= 0o777 ? mode : undefined;
 };
 
-const validationError = (context: Pick<MountAuthoringContext, "appRoot">, issues: readonly SecretIssue[]) => {
+type Grant = NonNullable<ServiceConfig["secrets"]>[number];
+
+/**
+ * The top-level secret a grant names. A grant whose definition is wrong yields nothing, because
+ * `secretDefinitionIssues` reports it once at the definition.
+ */
+export const grantedSecret = (
+  context: Pick<MountAuthoringContext, "appRoot" | "serviceName">,
+  definitions: LandofileShape["secrets"],
+  { source: name }: Grant,
+  path: ValidationIssuePath,
+): { readonly name: string; readonly source: SecretFileSource } | SecretIssue | undefined => {
+  if (name === undefined)
+    return {
+      path,
+      message: `Service ${context.serviceName} has a secret without a source.`,
+      suggestion: "Set source to the name of an entry under top-level secrets.",
+    };
+  const secret = Object.hasOwn(definitions ?? {}, name) ? definitions?.[name] : undefined;
+  if (secret === undefined)
+    return {
+      path,
+      message: `Service ${context.serviceName} uses undeclared secret ${name}.`,
+      suggestion: `Declare ${name} under top-level secrets with content, file, or environment.`,
+    };
+  if (definitionIssues(name, secret).length > 0) return undefined;
+  const source = planSource(secret, context.appRoot);
+  return source === undefined ? undefined : { name, source };
+};
+
+/** A grant's owner and mode, or an issue for each one that cannot be used. */
+export const grantPermissions = (
+  grant: Grant,
+  path: ValidationIssuePath,
+): { readonly uid: number; readonly gid: number; readonly mode: number } | readonly SecretIssue[] => {
+  const uid = owner(grant.uid);
+  const gid = owner(grant.gid);
+  const mode = permissions(grant.mode);
+  if (uid !== undefined && gid !== undefined && mode !== undefined) return { uid, gid, mode };
+  return [
+    ...Object.entries({ uid, gid }).flatMap(([key, value]) =>
+      value !== undefined
+        ? []
+        : [
+            {
+              path: [...path, key],
+              message: `Secret ${key} must be a number from 0 to ${SECRET_FILE_MAX_OWNER}.`,
+              suggestion: `Set ${key} to a number such as 1000; names cannot be looked up in the image.`,
+            },
+          ],
+    ),
+    ...(mode !== undefined
+      ? []
+      : [
+          {
+            path: [...path, "mode"],
+            message: "Secret mode must be a permission mode between 0000 and 0777.",
+            suggestion:
+              'Use a leading-zero octal mode such as 0400 in YAML, or a quoted octal string such as "0400".',
+          },
+        ]),
+  ];
+};
+
+export const validationError = (
+  context: Pick<MountAuthoringContext, "appRoot">,
+  issues: readonly SecretIssue[],
+) => {
   const [first] = issues;
   return first === undefined
     ? undefined
@@ -134,10 +204,7 @@ const validationError = (context: Pick<MountAuthoringContext, "appRoot">, issues
       });
 };
 
-/**
- * Lower a service's `secrets` grants without reading any source. A grant whose definition is wrong
- * is skipped here, because `secretDefinitionIssues` reports it once at the definition.
- */
+/** Lower a service's `secrets` grants without reading any source. */
 export const compileSecretFiles = (
   context: Pick<MountAuthoringContext, "appRoot" | "serviceName">,
   definitions: LandofileShape["secrets"],
@@ -147,26 +214,13 @@ export const compileSecretFiles = (
   const issues: SecretIssue[] = [];
   for (const [index, grant] of (grants ?? []).entries()) {
     const path = ["services", context.serviceName, "secrets", index];
-    const name = grant.source;
-    const secret =
-      name === undefined || !Object.hasOwn(definitions ?? {}, name) ? undefined : definitions?.[name];
-    if (name === undefined || secret === undefined) {
-      issues.push({
-        path,
-        message:
-          name === undefined
-            ? `Service ${context.serviceName} has a secret without a source.`
-            : `Service ${context.serviceName} uses undeclared secret ${name}.`,
-        suggestion:
-          name === undefined
-            ? "Set source to the name of an entry under top-level secrets."
-            : `Declare ${name} under top-level secrets with content, file, or environment.`,
-      });
+    const granted = grantedSecret(context, definitions, grant, path);
+    if (granted === undefined) continue;
+    if ("message" in granted) {
+      issues.push(granted);
       continue;
     }
-    if (definitionIssues(name, secret).length > 0) continue;
-    const source = planSource(secret, context.appRoot);
-    if (source === undefined) continue;
+    const { name, source } = granted;
     const target = plannedContainerDestination(
       posix.isAbsolute(grant.target ?? "")
         ? (grant.target ?? "")
@@ -193,26 +247,8 @@ export const compileSecretFiles = (
       });
       continue;
     }
-    const uid = owner(grant.uid);
-    const gid = owner(grant.gid);
-    const mode = permissions(grant.mode);
-    for (const [key, value] of [
-      ["uid", uid],
-      ["gid", gid],
-    ] as const)
-      if (value === undefined)
-        issues.push({
-          path: [...path, key],
-          message: `Secret ${key} must be a number from 0 to ${SECRET_FILE_MAX_OWNER}.`,
-          suggestion: `Set ${key} to a number such as 1000; names cannot be looked up in the image.`,
-        });
-    if (mode === undefined)
-      issues.push({
-        path: [...path, "mode"],
-        message: "Secret mode must be a permission mode between 0000 and 0777.",
-        suggestion:
-          'Use a leading-zero octal mode such as 0400 in YAML, or a quoted octal string such as "0400".',
-      });
+    const layout = grantPermissions(grant, path);
+    if (!("mode" in layout)) issues.push(...layout);
     const reserved = reservedSecretFileTarget(target);
     const duplicate = files.some(
       (file) => targetCovers(file.plan.target, target) || targetCovers(target, file.plan.target),
@@ -232,8 +268,7 @@ export const compileSecretFiles = (
         message: `Service ${context.serviceName} has more than one secret at ${target}.`,
         suggestion: "Give each secret its own target.",
       });
-    if (uid === undefined || gid === undefined || mode === undefined) continue;
-    files.push({ path, plan: { name, target, uid, gid, mode, source } });
+    if ("mode" in layout) files.push({ path, plan: { name, target, ...layout, source } });
   }
   return (
     validationError(context, issues) ??

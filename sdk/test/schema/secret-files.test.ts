@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { SecretFilePlan } from "@lando/sdk/schema";
+import { BuildSecretPlan, SecretFilePlan } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 
 const accepts = (input: unknown) =>
@@ -46,4 +46,17 @@ describe("SecretFilePlan", () => {
   ])("refuses %s", (_label, overrides) => {
     expect(accepts(file({ kind: "environment", variable: "API_KEY" }, overrides))).toBe(false);
   });
+});
+
+test("a build secret plan names its source and cannot hold the value", () => {
+  const build = (source: unknown, id = "npm") =>
+    Result.isSuccess(
+      Schema.decodeUnknownResult(BuildSecretPlan)(
+        { name: "api_key", id, uid: 0, gid: 0, mode: 0o444, source },
+        { onExcessProperty: "error" },
+      ),
+    );
+  expect(build({ kind: "value", value: reference })).toBe(true);
+  expect(build({ kind: "value", value: "hunter2" })).toBe(false);
+  expect(build({ kind: "environment", variable: "API_KEY" }, "npm,uid=0")).toBe(false);
 });

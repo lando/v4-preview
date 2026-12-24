@@ -94,6 +94,7 @@ export const protectSqlEnvironment = Effect.fn("Sql.protectEnvironment")(functio
       resolveEnvironment: (environment: Environment) =>
         register.pipe(Effect.andThen(session.resolveEnvironment(environment))),
       resolveSecretFiles: session.resolveSecretFiles,
+      resolveBuildSecrets: session.resolveBuildSecrets,
     } satisfies EnvironmentValueResolverSession,
   };
 });

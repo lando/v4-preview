@@ -9,7 +9,12 @@ import {
   type SecretFilePlan,
   encodeUriComponent,
 } from "@lando/sdk/schema";
-import { EnvironmentValueResolver, type ResolvedSecretFile, SecretStore } from "@lando/sdk/services";
+import {
+  EnvironmentValueResolver,
+  type ResolvedBuildSecret,
+  type ResolvedSecretFile,
+  SecretStore,
+} from "@lando/sdk/services";
 import { Cache, Effect, Layer, Redacted } from "effect";
 import { readHostSecret, secretFileTooLarge } from "./secret-file-content.ts";
 
@@ -52,14 +57,24 @@ export const layer = Layer.effect(
         });
         const secretFileContent = Effect.fnUntraced(function* (
           plan: Pick<AppPlanBase, "root" | "metadata">,
-          file: SecretFilePlan,
+          { name, source }: Pick<SecretFilePlan, "name" | "source">,
         ) {
-          const { source } = file;
-          if (source.kind !== "value") return yield* readHostSecret(plan, file, source);
+          if (source.kind !== "value") return yield* readHostSecret(plan, { name }, source);
           const text = yield* source.value._tag === "SecretRef"
             ? Cache.get(references, source.value.reference)
             : renderBoundText(source.value);
           return new TextEncoder().encode(text);
+        });
+        const deliveredSecret = Effect.fnUntraced(function* (
+          plan: Pick<AppPlanBase, "root" | "metadata">,
+          secret: Pick<SecretFilePlan, "name" | "source">,
+        ) {
+          const content = yield* secretFileContent(plan, secret);
+          if (content.byteLength > SECRET_FILE_MAX_BYTES) return yield* secretFileTooLarge(secret.name);
+          const { substring, wholeToken } = secretFileRedaction(secret.source, content);
+          yield* redaction.registerValues(substring);
+          yield* redaction.registerValues(wholeToken, { match: "whole-token" });
+          return Redacted.make(content);
         });
         return {
           resolveEnvironment: Effect.fnUntraced(function* (environment: Environment) {
@@ -107,15 +122,20 @@ export const layer = Layer.effect(
           resolveSecretFiles: Effect.fnUntraced(function* (plan, service) {
             const files: ResolvedSecretFile[] = [];
             for (const file of service.secretFiles ?? []) {
-              const content = yield* secretFileContent(plan, file);
-              if (content.byteLength > SECRET_FILE_MAX_BYTES) return yield* secretFileTooLarge(file.name);
-              const { substring, wholeToken } = secretFileRedaction(file.source, content);
-              yield* redaction.registerValues(substring);
-              yield* redaction.registerValues(wholeToken, { match: "whole-token" });
+              const content = yield* deliveredSecret(plan, file);
               const { target, uid, gid, mode } = file;
-              files.push({ target, uid, gid, mode, content: Redacted.make(content) });
+              files.push({ target, uid, gid, mode, content });
             }
             return files;
+          }),
+          resolveBuildSecrets: Effect.fnUntraced(function* (plan, service) {
+            const secrets: ResolvedBuildSecret[] = [];
+            for (const secret of service.buildSecrets ?? []) {
+              const content = yield* deliveredSecret(plan, secret);
+              const { id, uid, gid, mode } = secret;
+              secrets.push({ id, uid, gid, mode, content });
+            }
+            return secrets;
           }),
         };
       }),

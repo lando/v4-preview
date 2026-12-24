@@ -240,7 +240,10 @@ export const recheckProjectExposure = Effect.fnUntraced(function* (plan: AppPlan
         (mount) =>
           mount.type === "bind" &&
           (mount.origin === "authored" || (mount.role === "app" && (mount.includes?.length ?? 0) > 0)),
-      ) || service.secretFiles?.some(({ source }) => source.kind === "file") === true,
+      ) ||
+      [...(service.secretFiles ?? []), ...(service.buildSecrets ?? [])].some(
+        ({ source }) => source.kind === "file",
+      ),
   );
   if (!hasReviewedSources) return;
   const root = yield* Effect.tryPromise({

@@ -373,6 +373,7 @@ export const podmanCapabilitiesForPlatform = (
     bindOwnership,
     composeSpec: "native",
     composeKnobs: { supported: composeKnobsForDialect("libpod") },
+    buildSecrets: true,
     secretFiles: "any-root",
     composeServiceFields: { supported: ["labels", "configs"] },
     authoredNetworks: true,

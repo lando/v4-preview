@@ -112,6 +112,7 @@ export const createDependencyEnvironments = (input: {
         steps: entry.draft.buildSteps
           .filter((step) => step.phase === "build")
           .map((step) => ({ ...step, user: step.user ?? service.user ?? "root" })),
+        ...(entry.buildSecrets === undefined ? {} : { buildSecrets: entry.buildSecrets }),
       };
       const key = canonicalJson({
         kind: intent.kind,
@@ -211,7 +212,8 @@ export const createDependencyEnvironments = (input: {
         environment[intent.cache.variable] = intent.cache.target;
       }
       // The job reads the same registries and repositories the service does, so it gets its files.
-      const { secretFiles } = input.plannedServiceDrafts.find((draft) => draft.name === first) ?? {};
+      const { secretFiles, buildSecrets } =
+        input.plannedServiceDrafts.find((draft) => draft.name === first) ?? {};
       const covered = coveredSecretFileError(
         { appRoot: input.appRoot, serviceName: first },
         secretFiles ?? [],
@@ -238,6 +240,7 @@ export const createDependencyEnvironments = (input: {
         workingDirectory: app.target,
         mounts: orderMounts(jobMounts),
         ...plannedSecretFiles(secretFiles),
+        ...(buildSecrets === undefined ? {} : { buildSecrets }),
         endpoints: [],
         routes: [],
         dependsOn: [],

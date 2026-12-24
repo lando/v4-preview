@@ -175,6 +175,15 @@ export interface ArtifactBuildContextFile {
   readonly sha256: string;
 }
 
+/** One build secret ready for the image build; `uid`, `gid`, and `mode` are the planned ones. */
+export interface ResolvedBuildSecret {
+  readonly id: string;
+  readonly uid: number;
+  readonly gid: number;
+  readonly mode: number;
+  readonly content: Redacted.Redacted<Uint8Array>;
+}
+
 /**
  * One service's image build. The engine reuses a built image for every service, in any app, whose
  * image inputs match `buildKey`, so the image MUST depend only on those inputs: the base reference and
@@ -197,6 +206,13 @@ export interface ArtifactBuildRequest {
   readonly labels: Readonly<Record<string, string>>;
   readonly contextTrees?: ReadonlyArray<ArtifactBuildContextTree>;
   readonly contextFiles?: ReadonlyArray<ArtifactBuildContextFile>;
+  /**
+   * The service's `buildSecrets` with their content, present when it has any. The build reads each one
+   * by id, and every authored `build.artifact` step also reads it at `/run/secrets/<id>` with this
+   * owner and mode. Content MUST NOT reach the image, its history, output, errors, or a host file. A
+   * provider without the `buildSecrets` capability fails a request that carries any.
+   */
+  readonly secrets?: ReadonlyArray<ResolvedBuildSecret>;
   /**
    * Receives the build's output text in arrival order: unredacted and not aligned to lines. The provider
    * awaits each call before reading further, delivers every call before `buildArtifact` returns, and

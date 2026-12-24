@@ -90,6 +90,7 @@ test.each(["continuation", "exec", "volume-binding", "paths", "redaction"] as co
         reconcile: false,
         environment: {
           resolveSecretFiles: () => Effect.succeed([]),
+          resolveBuildSecrets: () => Effect.succeed([]),
           resolveEnvironment: () => Effect.succeed({}),
         },
       }),
@@ -253,6 +254,7 @@ test.each([
               reconcile: false,
               environment: {
                 resolveSecretFiles: () => Effect.succeed([]),
+                resolveBuildSecrets: () => Effect.succeed([]),
                 resolveEnvironment: () => Effect.succeed({ PGPASSWORD: "FixturePassword1!" }),
               },
             }),
@@ -1026,7 +1028,11 @@ test("still reports a wrong SQL Server password as an authentication failure", a
 test.each([
   [
     "a credential reference that does not resolve",
-    { resolveSecretFiles: () => Effect.succeed([]), resolveEnvironment: () => Effect.succeed({}) },
+    {
+      resolveSecretFiles: () => Effect.succeed([]),
+      resolveBuildSecrets: () => Effect.succeed([]),
+      resolveEnvironment: () => Effect.succeed({}),
+    },
     "Check the database service's `creds` references",
     "credential-reference",
   ],
@@ -1250,6 +1256,7 @@ const withSecondDatabase = (fixture: ReturnType<typeof activation>): AppPlan => 
 
 const resolvingSession = {
   resolveSecretFiles: () => Effect.succeed([]),
+  resolveBuildSecrets: () => Effect.succeed([]),
   resolveEnvironment: (env: Record<string, unknown>) =>
     Effect.succeed(
       Object.fromEntries(
@@ -1497,6 +1504,7 @@ test("retries a kept database after a credential gate refused its consumer", asy
           previousPlan: target,
           environment: {
             resolveSecretFiles: () => Effect.succeed([]),
+            resolveBuildSecrets: () => Effect.succeed([]),
             resolveEnvironment: (env) =>
               Effect.succeed(
                 Object.fromEntries(

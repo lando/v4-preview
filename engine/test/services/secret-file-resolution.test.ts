@@ -42,7 +42,11 @@ const planned = (source: SecretFileSource): SecretFilePlan => ({
 const hostFile = (path: string): SecretFileSource => ({ kind: "file", path: AbsolutePath.make(path) });
 
 const setup = (source: SecretFileSource, environment: Environment = {}) => {
-  const service = makeServicePlanFixture({ environment, secretFiles: [planned(source)] });
+  const service = makeServicePlanFixture({
+    environment,
+    secretFiles: [planned(source)],
+    buildSecrets: [{ name: "token", id: "npm", uid: 1000, gid: 0, mode: 0o400, source }],
+  });
   const plan = makeAppPlanFixture({
     root: AbsolutePath.make(root),
     services: { [service.name]: service },
@@ -78,9 +82,18 @@ const setup = (source: SecretFileSource, environment: Environment = {}) => {
       }));
     }),
   );
+  const resolveForBuild = run(
+    Effect.gen(function* () {
+      const session = yield* (yield* EnvironmentValueResolver).openSession();
+      const [secret] = yield* session.resolveBuildSecrets(plan, service);
+      if (secret === undefined) return yield* Effect.die("no build secret");
+      const { content, ...rest } = secret;
+      return { ...rest, text: new TextDecoder().decode(Redacted.value(content)) };
+    }),
+  );
   const masked = (text: string) =>
     Effect.runPromise(redaction.forProfile("secrets")).then((redactor) => redactor.redactString(text));
-  return { resolve, lookups, masked };
+  return { resolve, resolveForBuild, lookups, masked };
 };
 
 const delivered = (text: string) => [
@@ -181,5 +194,21 @@ describe("resolving secret files", () => {
     const error = await Effect.runPromise(Effect.flip(resolve));
     expect(error).toMatchObject({ reason: "invalid-value" });
     expect(JSON.stringify(error)).not.toContain("never delivered");
+  });
+
+  test("reads a build secret by the same rules and masks it", async () => {
+    await writeFile(inProject("npm"), `${canary}\n`);
+    const { resolveForBuild, masked } = setup(hostFile(inProject("npm")));
+    expect(await Effect.runPromise(resolveForBuild)).toEqual({
+      id: "npm",
+      uid: 1000,
+      gid: 0,
+      mode: 0o400,
+      text: `${canary}\n`,
+    });
+    expect(await masked(canary)).toBe("[redacted]");
+
+    const missing = await Effect.runPromise(Effect.flip(setup(hostFile(inProject("none"))).resolveForBuild));
+    expect(missing).toMatchObject({ _tag: "SecretNotFoundError", secret: "token" });
   });
 });

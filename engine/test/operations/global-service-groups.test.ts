@@ -1075,7 +1075,11 @@ test("each global group reserves its selected IDs inside provider apply while sh
     openSession: () =>
       Effect.sync(() => {
         sessions++;
-        return { resolveEnvironment: () => Effect.succeed({}), resolveSecretFiles: () => Effect.succeed([]) };
+        return {
+          resolveEnvironment: () => Effect.succeed({}),
+          resolveSecretFiles: () => Effect.succeed([]),
+          resolveBuildSecrets: () => Effect.succeed([]),
+        };
       }),
   });
   const provider: RuntimeProviderShape = {

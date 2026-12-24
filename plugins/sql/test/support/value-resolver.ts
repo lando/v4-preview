@@ -52,6 +52,7 @@ export const valueResolver = (values: Readonly<Record<string, string>>) => {
         });
         return {
           resolveSecretFiles: () => Effect.succeed([]),
+          resolveBuildSecrets: () => Effect.succeed([]),
           resolveEnvironment: Effect.fnUntraced(function* (environment: Environment) {
             environments.push(environment);
             const concrete: Record<string, string> = {};

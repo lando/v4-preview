@@ -106,6 +106,7 @@ test("tooling identity never borrows an enclosing app's project user", async () 
               Effect.succeed({
                 resolveEnvironment: () => Effect.succeed({}),
                 resolveSecretFiles: () => Effect.succeed([]),
+                resolveBuildSecrets: () => Effect.succeed([]),
               }),
           }),
         ),
@@ -198,6 +199,7 @@ test.each([
             Effect.succeed({
               resolveEnvironment: () => Effect.succeed({}),
               resolveSecretFiles: () => Effect.succeed([]),
+              resolveBuildSecrets: () => Effect.succeed([]),
             }),
         }),
       ),

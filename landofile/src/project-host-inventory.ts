@@ -303,23 +303,28 @@ const serviceItems = (
         report("bind-mount", grantPath, configPath && [configPath], "unresolved");
       else bind(grantPath, [configPath]);
     }
-    if (service.secrets !== undefined && !Array.isArray(service.secrets))
-      report("secret-file", [...path, "secrets"], [], "unresolved");
-    for (const [index, grant] of list(service.secrets).entries()) {
-      const name = Result.getOrUndefined(decodeSecretGrant([grant], strict))?.[0]?.source;
-      const grantPath = [...path, "secrets", index];
-      if (name === undefined) {
-        report("secret-file", grantPath, [], "unresolved");
-        continue;
+    const buildSecrets = record(service.build).secrets;
+    for (const [grants, grantsPath] of [
+      [service.secrets, [...path, "secrets"]],
+      [buildSecrets, [...path, "build", "secrets"]],
+    ] as const) {
+      if (grants !== undefined && !Array.isArray(grants)) report("secret-file", grantsPath, [], "unresolved");
+      for (const [index, grant] of list(grants).entries()) {
+        const name = Result.getOrUndefined(decodeSecretGrant([grant], strict))?.[0]?.source;
+        const grantPath = [...grantsPath, index];
+        if (name === undefined) {
+          report("secret-file", grantPath, [], "unresolved");
+          continue;
+        }
+        const secret = record(valueAtPath(document, ["secrets", name]));
+        // Content and environment sources read no host file.
+        if (secret.file === undefined && (secret.content !== undefined || secret.environment !== undefined))
+          continue;
+        const filePath = ["secrets", name, "file"];
+        if (typeof secret.file !== "string" || secret.file.length === 0 || hasTemplate(secret.file))
+          report("secret-file", grantPath, [filePath], "unresolved");
+        else bind(grantPath, [filePath], "secret-file");
       }
-      const secret = record(valueAtPath(document, ["secrets", name]));
-      // Content and environment sources read no host file.
-      if (secret.file === undefined && (secret.content !== undefined || secret.environment !== undefined))
-        continue;
-      const filePath = ["secrets", name, "file"];
-      if (typeof secret.file !== "string" || secret.file.length === 0 || hasTemplate(secret.file))
-        report("secret-file", grantPath, [filePath], "unresolved");
-      else bind(grantPath, [filePath], "secret-file");
     }
     if (service.privileged !== undefined) {
       const privileged = decodePrivileged(service.privileged, strict);

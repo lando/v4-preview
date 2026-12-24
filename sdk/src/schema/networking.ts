@@ -441,7 +441,11 @@ export const ProviderCapabilities = Schema.Struct({
   }),
   artifactBuild: Schema.Boolean,
   artifactPull: Schema.Boolean,
-  buildSecrets: Schema.Boolean,
+  buildSecrets: Schema.Boolean.annotate({
+    description:
+      "Whether an image build can read secrets by id without keeping them in the image (`ArtifactBuildRequest.secrets`).",
+    [SchemaNotCredentialAnnotationId]: true,
+  }),
   buildSsh: Schema.Boolean,
   multiServiceApply: Schema.Boolean,
   serviceExec: Schema.Boolean,

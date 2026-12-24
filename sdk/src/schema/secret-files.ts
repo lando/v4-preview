@@ -22,11 +22,16 @@ export const SecretFileSource = Schema.Union([
           message: "Secret file text needs at least one secret reference.",
         }),
       ),
-    ]).annotate({ description: "Reference, or text around references, resolved when a container starts." }),
+    ]).annotate({
+      description:
+        "Reference, or text around references, resolved when a container starts or an image is built.",
+    }),
   }),
   Schema.Struct({
     kind: Schema.Literal("file").annotate({ description: "A file on the host." }),
-    path: AbsolutePath.annotate({ description: "Host file read when a container starts." }),
+    path: AbsolutePath.annotate({
+      description: "Host file read when a container starts or an image is built.",
+    }),
     relativeTo: Schema.optionalKey(Schema.Literal("app")).annotate({
       description: "app when the path was resolved from the app root, so isolation can rebase it.",
     }),
@@ -34,7 +39,7 @@ export const SecretFileSource = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("environment").annotate({ description: "A host environment variable." }),
     variable: Schema.NonEmptyString.annotate({
-      description: "Host environment variable read when a container starts.",
+      description: "Host environment variable read when a container starts or an image is built.",
     }),
   }),
 ]).annotate({
@@ -47,17 +52,19 @@ export type SecretFileSource = typeof SecretFileSource.Type;
 export const SECRET_FILE_MAX_OWNER = 0o7777777;
 
 const ownerId = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: SECRET_FILE_MAX_OWNER }));
-
-export const SecretFilePlan = Schema.Struct({
-  name: Schema.String.check(Schema.isPattern(SECRET_FILE_NAME_PATTERN)).annotate({
-    description: "Top-level secrets entry this file comes from.",
-  }),
-  target: PortablePath.annotate({ description: "File path inside the container." }),
+const secretName = Schema.String.check(Schema.isPattern(SECRET_FILE_NAME_PATTERN));
+const permissions = {
   uid: ownerId.annotate({ description: "Numeric owner of the file." }),
   gid: ownerId.annotate({ description: "Numeric group of the file." }),
   mode: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0o777 })).annotate({
     description: "File permission bits.",
   }),
+};
+
+export const SecretFilePlan = Schema.Struct({
+  name: secretName.annotate({ description: "Top-level secrets entry this file comes from." }),
+  target: PortablePath.annotate({ description: "File path inside the container." }),
+  ...permissions,
   source: SecretFileSource,
 }).annotate({
   identifier: "SecretFilePlan",
@@ -65,3 +72,18 @@ export const SecretFilePlan = Schema.Struct({
     "One secret delivered to a service as a file, written into the container before each start and never mounted.",
 });
 export type SecretFilePlan = typeof SecretFilePlan.Type;
+
+export const BuildSecretPlan = Schema.Struct({
+  name: secretName.annotate({ description: "Top-level secrets entry this build secret comes from." }),
+  id: secretName.annotate({
+    description:
+      "Id the image build reads it by, and its file name under /run/secrets in build.artifact steps.",
+  }),
+  ...permissions,
+  source: SecretFileSource,
+}).annotate({
+  identifier: "BuildSecretPlan",
+  description:
+    "One secret an image build can read; resolved only when the image is built, and never part of the image.",
+});
+export type BuildSecretPlan = typeof BuildSecretPlan.Type;

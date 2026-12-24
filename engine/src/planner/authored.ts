@@ -1,3 +1,4 @@
+import { AUTHORED_BUILD_STEP_PREFIX } from "@lando/container-runtime/authored-build-step";
 import { mapFailures } from "@lando/sdk/command-result";
 import { LandofileValidationError, ServiceFeatureError } from "@lando/sdk/errors";
 import {
@@ -17,8 +18,8 @@ import { mergeComposeKnobs } from "../services/compose-knobs.ts";
 import { dataVersionProcessWithExtraArgs } from "../services/data-version.ts";
 import type { PreFinalizationServicePlan } from "../services/draft.ts";
 import { applyPreparedService } from "../services/feature.ts";
+import { compileBuildSecrets } from "./authored-build-secrets.ts";
 import { authoredGitAcquisitions, authoredSourceConflict } from "./authored-build-sources.ts";
-import { AUTHORED_BUILD_STEP_PREFIX } from "./authored-build-step.ts";
 import type { MountAuthoringContext } from "./authored-mount-entry.ts";
 import { compileAuthoredMounts } from "./authored-mounts.ts";
 import { applyAuthoredHealthcheck } from "./authored-probes.ts";
@@ -283,6 +284,8 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
     );
     if (secretFiles instanceof LandofileValidationError) return yield* secretFiles;
     const build = service.build;
+    const buildSecrets = compileBuildSecrets({ appRoot, serviceName: name }, input.landofile.secrets, build);
+    if (buildSecrets instanceof LandofileValidationError) return yield* buildSecrets;
     const sourceConflict = authoredSourceConflict({
       file: input.landofilePath ?? appRoot,
       serviceName: name,
@@ -372,6 +375,7 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
       plannedPort,
       ...(dotenv === undefined ? {} : { dotenv }),
       ...(secretFiles.length === 0 ? {} : { secretFiles }),
+      ...(buildSecrets.length === 0 ? {} : { buildSecrets }),
       routes,
       extensions:
         configSourceInputs.length === 0

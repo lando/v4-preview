@@ -9,6 +9,7 @@ import { HOST_PROXY_COMMAND_TARGETS } from "../subsystems/host-proxy/transport-f
 import { HOST_PROXY_FEATURE_ID } from "../subsystems/host-proxy/worker-service-plan.ts";
 import { SSH_AGENT_FEATURE_ID } from "../subsystems/ssh/api.ts";
 import { validateAuthoredAppMount } from "./authored.ts";
+import { compileBuildSecrets } from "./authored-build-secrets.ts";
 import type { MountAuthoringContext } from "./authored-mount-entry.ts";
 import { validateAuthoredMounts } from "./authored-mounts.ts";
 import { validateSecretFiles } from "./authored-secret-files.ts";
@@ -84,5 +85,7 @@ export const validateServiceSeed = Effect.fnUntraced(function* (
   );
   if (mounts !== undefined) errors.push(mounts);
   errors.push(...validateSecretFiles(context, secrets, seed.service, seed.resolution.connection));
+  const buildSecrets = compileBuildSecrets(context, secrets, seed.service.build);
+  if (buildSecrets instanceof LandofileValidationError) errors.push(buildSecrets);
   return { errors, logSources: Result.isSuccess(logs) ? logs.success : [] };
 });

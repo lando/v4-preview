@@ -80,6 +80,12 @@ export const normalizeTmpfs = (
   };
 };
 
+/** Permission bits from an octal string or a number, or undefined when the value is neither. */
+export const permissionMode = (mode: number | string): number | undefined => {
+  const bits = typeof mode === "number" ? mode : /^[0-7]+$/u.test(mode) ? Number.parseInt(mode, 8) : -1;
+  return Number.isInteger(bits) && bits >= 0 && bits <= 0o7777 ? bits : undefined;
+};
+
 export const classifyMount = (
   input: MountInput | ComposeVolumeEntry,
   context: MountAuthoringContext,

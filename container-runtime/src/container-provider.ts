@@ -386,6 +386,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
                 providerId: ctx.providerId,
                 api,
                 sourceEnv: ctx.env,
+                buildSecrets: options.capabilities.buildSecrets,
               }),
             ),
     ),

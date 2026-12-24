@@ -6,7 +6,14 @@ import {
   type PluginManifestError,
   ServiceTypeCollisionError,
 } from "@lando/sdk/errors";
-import type { EndpointPlan, LogSource, ServiceConfig, ServicePlan, StorageScope } from "@lando/sdk/schema";
+import type {
+  BuildSecretPlan,
+  EndpointPlan,
+  LogSource,
+  ServiceConfig,
+  ServicePlan,
+  StorageScope,
+} from "@lando/sdk/schema";
 import { validationIssue } from "@lando/sdk/schema";
 import type {
   PluginRegistry,
@@ -274,6 +281,7 @@ export type PlannedServiceDraft = {
   readonly plannedPort?: ServicePlan["plannedPort"];
   readonly dotenv?: ServicePlan["dotenv"];
   readonly secretFiles?: readonly AuthoredSecretFile[];
+  readonly buildSecrets?: readonly BuildSecretPlan[];
   readonly routes: ReadonlyArray<NormalizedRoute> | undefined;
   readonly extensions: ServicePlan["extensions"];
   /**

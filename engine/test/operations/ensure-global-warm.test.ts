@@ -392,6 +392,7 @@ const makeFixture = async (directory: string) => {
           Effect.succeed({
             resolveEnvironment: () => Effect.succeed({}),
             resolveSecretFiles: () => Effect.succeed([]),
+            resolveBuildSecrets: () => Effect.succeed([]),
           }),
       }),
     ),

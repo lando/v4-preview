@@ -103,12 +103,26 @@ test("cwd rebases secrets read from project files and leaves every other source 
           absolute,
           variable,
         ],
+        buildSecrets: [
+          {
+            name: "npm",
+            id: "npm",
+            uid: 0,
+            gid: 0,
+            mode: 0o444,
+            source: file("/project/.npm", { relativeTo: "app" }),
+          },
+        ],
       }),
     },
     primaryService: plan.primaryService,
   });
 
-  expect(rebindScratchAppMounts(input, "/cwd").services[service.name]?.secretFiles).toEqual([
+  const rebound = rebindScratchAppMounts(input, "/cwd").services[service.name];
+  expect(rebound?.buildSecrets).toMatchObject([
+    { id: "npm", source: file("/cwd/.npm", { relativeTo: "app" }) },
+  ]);
+  expect(rebound?.secretFiles).toEqual([
     secret("relative", file("/cwd/config/token", { relativeTo: "app" })),
     absolute,
     variable,

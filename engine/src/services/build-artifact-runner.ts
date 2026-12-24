@@ -20,6 +20,7 @@ interface ProviderBuildInput {
   readonly labels: Readonly<Record<string, string>>;
   readonly contextTrees?: ArtifactBuildRequest["contextTrees"];
   readonly contextFiles?: ArtifactBuildRequest["contextFiles"];
+  readonly secrets?: ArtifactBuildRequest["secrets"];
   readonly resolvedSource?: ProviderArtifactRef;
   readonly onOutput?: (text: string) => Effect.Effect<void, ProviderInternalError>;
 }
@@ -65,6 +66,7 @@ export const runProviderBuild = Effect.fn("RuntimeProvider.buildArtifact")(funct
       labels: input.labels,
       ...(input.contextTrees === undefined ? {} : { contextTrees: input.contextTrees }),
       ...(input.contextFiles === undefined ? {} : { contextFiles: input.contextFiles }),
+      ...(input.secrets === undefined ? {} : { secrets: input.secrets }),
       ...(input.onOutput === undefined ? {} : { onOutput: input.onOutput }),
     }),
   );

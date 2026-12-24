@@ -137,6 +137,7 @@ test.each(failures)(
                     return {
                       resolveEnvironment: () => Effect.succeed({}),
                       resolveSecretFiles: () => Effect.succeed([]),
+                      resolveBuildSecrets: () => Effect.succeed([]),
                     };
                   }),
               }),

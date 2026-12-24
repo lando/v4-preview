@@ -22,6 +22,7 @@ interface StableBuildInput {
     readonly user: string | undefined;
     readonly buildSteps: ReadonlyArray<unknown>;
     readonly configSources: ReadonlyArray<unknown>;
+    readonly buildSecrets?: ServicePlan["buildSecrets"];
   };
 }
 
@@ -227,6 +228,8 @@ const stableBuildInput = (
         user: service.user,
         buildSteps: artifactBuildStepsFor(service),
         configSources: configSourcesFor(service),
+        // Where each secret comes from, never its value: a rotated value does not rebuild the image.
+        ...(service.buildSecrets === undefined ? {} : { buildSecrets: service.buildSecrets }),
       },
     })),
   );

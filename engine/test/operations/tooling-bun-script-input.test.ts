@@ -99,6 +99,7 @@ test("keeps input defaults literal while resolving caller environment in one ses
           sessions++;
           return {
             resolveSecretFiles: () => Effect.succeed([]),
+            resolveBuildSecrets: () => Effect.succeed([]),
             resolveEnvironment: (env) =>
               Effect.sync(() => {
                 environments.push(env);
@@ -198,6 +199,7 @@ for (const entry of ["direct", "discovery"] as const) {
                     return {
                       resolveEnvironment: () => Effect.succeed({}),
                       resolveSecretFiles: () => Effect.succeed([]),
+                      resolveBuildSecrets: () => Effect.succeed([]),
                     };
                   }),
               }),

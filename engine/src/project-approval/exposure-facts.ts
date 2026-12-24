@@ -9,6 +9,7 @@ import { isPlainRecord, withValueOrigins } from "@lando/sdk/landofile";
 import {
   type AppPlanBase,
   type BindMountPlan,
+  type BuildSecretPlan,
   type GlobalConfig,
   type LoadScopedLandofile,
   type SecretFilePlan,
@@ -17,6 +18,7 @@ import {
   parseShortVolume,
 } from "@lando/sdk/schema";
 import { Effect } from "effect";
+import { compileBuildSecrets } from "../planner/authored-build-secrets.ts";
 import { bindSource } from "../planner/authored-mount-entry.ts";
 import { compileAuthoredMounts } from "../planner/authored-mounts.ts";
 import { compileSecretFiles } from "../planner/authored-secret-files.ts";
@@ -111,14 +113,21 @@ const bindExposure = Effect.fnUntraced(function* (
 const plannedSecretSources = (
   input: { readonly plan: AppPlanBase } | ExposureInput,
   root: string,
-): readonly SecretFilePlan[] => {
+): readonly (SecretFilePlan | BuildSecretPlan)[] => {
   if (input.plan !== undefined)
-    return Object.values(input.plan.services).flatMap((service) => service.secretFiles ?? []);
+    return Object.values(input.plan.services).flatMap((service) => [
+      ...(service.secretFiles ?? []),
+      ...(service.buildSecrets ?? []),
+    ]);
   if (!("landofile" in input)) return [];
   const { services, secrets } = input.landofile.document;
   return Object.entries(services ?? {}).flatMap(([serviceName, service]) => {
     const files = compileSecretFiles({ appRoot: root, serviceName }, secrets, service.secrets);
-    return files instanceof LandofileValidationError ? [] : files.map(({ plan }) => plan);
+    const buildSecrets = compileBuildSecrets({ appRoot: root, serviceName }, secrets, service.build);
+    return [
+      ...(files instanceof LandofileValidationError ? [] : files.map(({ plan }) => plan)),
+      ...(buildSecrets instanceof LandofileValidationError ? [] : buildSecrets),
+    ];
   });
 };
 
@@ -173,7 +182,7 @@ export const exposedValues = (document: unknown, { path, related = [] }: Project
 /** The source of a bind or secret file the inventory reported. An include that reopens a shadowed path has none. */
 const authoredBindSource = (document: unknown, { path, related }: ProjectHostItem): string | undefined => {
   const at =
-    path[2] === "configs" || path[2] === "secrets"
+    path[2] === "configs" || path[2] === "secrets" || path[2] === "build"
       ? related?.[0]?.path
       : path.length === 4
         ? path

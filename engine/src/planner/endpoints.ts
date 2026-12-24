@@ -412,6 +412,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       ...(entry.plannedPort === undefined ? {} : { plannedPort: entry.plannedPort }),
       ...(entry.dotenv === undefined ? {} : { dotenv: entry.dotenv }),
       ...plannedSecretFiles(entry.secretFiles),
+      ...(entry.buildSecrets === undefined ? {} : { buildSecrets: entry.buildSecrets }),
     };
 
     const withArtifact = resolveServiceArtifact(servicePlan, entry, input.manifests);

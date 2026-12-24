@@ -64,6 +64,7 @@ test.each(["direct", "discovery"])(
                     return {
                       resolveEnvironment: () => Effect.succeed({}),
                       resolveSecretFiles: () => Effect.succeed([]),
+                      resolveBuildSecrets: () => Effect.succeed([]),
                     };
                   }),
               }),

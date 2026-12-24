@@ -18,8 +18,10 @@ import { runtimeFollowLogSources } from "../services/redirect-log-sources.ts";
 import { resolveGpgAgentIntent } from "../subsystems/gpg-agent/intent.ts";
 import { SSH_AGENT_FEATURE_ID } from "../subsystems/ssh/api.ts";
 import { resolveSshAgentIntent } from "../subsystems/ssh/intent.ts";
+import { compileBuildSecrets } from "./authored-build-secrets.ts";
 import { compileAuthoredMounts } from "./authored-mounts.ts";
 import { compileSecretFiles, plannedSecretFiles } from "./authored-secret-files.ts";
+import { buildSecretCapabilityErrors } from "./build-secret-capabilities.ts";
 import {
   type ProviderAlternative,
   appFeatureCapabilityError,
@@ -167,6 +169,14 @@ export const lintCapabilityIssues = Effect.fn("AppPlanner.lintCapabilities")(fun
       for (const error of secretFileCapabilityErrors(context, {
         [name]: { name, extensions: view.extensions, mounts, ...plannedSecretFiles(secretFiles) },
       }))
+        record(error);
+    const buildSecrets = compileBuildSecrets(
+      { appRoot: resolution.appRoot, serviceName: name },
+      landofile.secrets,
+      seed.service.build,
+    );
+    if (!(buildSecrets instanceof LandofileValidationError))
+      for (const error of buildSecretCapabilityErrors(context, { [name]: { name, buildSecrets } }))
         record(error);
     const projection = resolution.endpointProjection.services.get(seed.name);
     const endpoints = projection?.endpoints;

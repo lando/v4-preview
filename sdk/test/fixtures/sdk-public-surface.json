@@ -1569,6 +1569,7 @@
       "BuildPrepareStamp",
       "BuildScript",
       "BuildScriptStep",
+      "BuildSecretPlan",
       "BuildStep",
       "BuildStepSkipEvent",
       "BuiltImageCleanup",

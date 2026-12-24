@@ -32,8 +32,15 @@ export const landofileValueHooks = Object.freeze<LandofileValueHooks>({
   plainScalar: (spelling, path) => {
     if (!/^0[0-7]+$/u.test(spelling)) return undefined;
     const site = landofilePolicyPath(path);
-    if (site[0] !== "services" || typeof site[1] !== "string" || typeof site[3] !== "number")
-      return undefined;
+    if (site[0] !== "services" || typeof site[1] !== "string") return undefined;
+    const buildSecret =
+      site[2] === "build" &&
+      site[3] === "secrets" &&
+      typeof site[4] === "number" &&
+      site.length === 6 &&
+      site[5] === "mode";
+    if (buildSecret) return Number.parseInt(spelling, 8);
+    if (typeof site[3] !== "number") return undefined;
     const grant = (site[2] === "configs" || site[2] === "secrets") && site.length === 5 && site[4] === "mode";
     const tmpfs = site[2] === "volumes" && site[4] === "tmpfs" && site.length === 6 && site[5] === "mode";
     return grant || tmpfs ? Number.parseInt(spelling, 8) : undefined;
