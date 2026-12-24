@@ -1,5 +1,6 @@
 import { constants } from "node:fs";
-import { lstat, open, realpath } from "node:fs/promises";
+import { open, realpath } from "node:fs/promises";
+import { locateOpened } from "@lando/data-mover/host-file";
 import { isPathWithin } from "@lando/paths";
 import { EnvironmentValueResolutionError, SecretNotFoundError, isErrnoCode } from "@lando/sdk/errors";
 import {
@@ -34,17 +35,16 @@ export const secretFileTooLarge = (secret: string) =>
 
 /** The reviewed file's bytes, or why it is not that file. Reads one byte past the limit to notice it. */
 const readReviewed = async (plan: PlannedFrom, path: string) => {
+  const root = await realpath(plan.root);
+  const admitted = (location: string) => isPathWithin(root, location) || reviewedSecretFile(plan, location);
   const physical = await physicalBind(path);
-  if (!isPathWithin(await realpath(plan.root), physical) && !reviewedSecretFile(plan, physical))
-    return { kind: "unreviewed" } as const;
+  if (!admitted(physical)) return { kind: "unreviewed" } as const;
   const handle = await open(physical, OPEN_FLAGS);
   try {
-    const opened = await handle.stat({ bigint: true });
-    if (!opened.isFile()) return { kind: "not-a-file" } as const;
-    // A directory swapped for a link after the review could otherwise lead to another file.
-    const current = await lstat(physical, { bigint: true });
-    if ((await realpath(physical)) !== physical || current.dev !== opened.dev || current.ino !== opened.ino)
-      return { kind: "unreviewed" } as const;
+    // A container that can write the project could swap a folder for a link between the check and the open.
+    const { location, replaced } = await locateOpened({ handle, path: physical });
+    if (replaced || !admitted(location)) return { kind: "unreviewed" } as const;
+    if (!(await handle.stat()).isFile()) return { kind: "not-a-file" } as const;
     const bytes = new Uint8Array(SECRET_FILE_MAX_BYTES + 1);
     let length = 0;
     while (length < bytes.length) {
