@@ -9,6 +9,7 @@ import {
   HELPER_SOURCE_LABEL,
   PARKED_LABEL,
   REDACTED_ENV_LABEL,
+  SECRET_FILES_LABEL,
   SERVICE_LABEL,
   containerIntegrationLabels,
   scratchLabelsForPlan,
@@ -26,12 +27,13 @@ export interface ServiceCreateLabels {
 
 /**
  * Labels an author cannot set. An authored one would misreport an ordinary container as parked,
- * vouch for a helper mount Lando never requested, or misname the variables that hold secrets.
+ * vouch for a helper mount Lando never requested, or misname the variables or files that hold secrets.
  */
 const LANDO_ONLY_LABELS: ReadonlySet<string> = new Set([
   PARKED_LABEL,
   HELPER_SOURCE_LABEL,
   REDACTED_ENV_LABEL,
+  SECRET_FILES_LABEL,
 ]);
 
 /** Sorted, so reordering the environment does not replace the container. */
@@ -68,6 +70,7 @@ export const serviceCreateLabels = (
   const authored = authoredLabels(service);
   const helperSource = containerHelperBindSource(service.mounts);
   const secretNames = secretEnvironmentNames(service);
+  const secretFiles = (service.secretFiles ?? []).map(({ target }) => target).sort();
   const lando = {
     [APP_LABEL]: plan.id,
     [APP_ROOT_LABEL]: plan.root,
@@ -77,6 +80,7 @@ export const serviceCreateLabels = (
     // The mount proof accepts a proxy-rewritten bind source only from what Lando recorded here.
     ...(helperSource === undefined ? {} : { [HELPER_SOURCE_LABEL]: helperSource }),
     ...(secretNames.length === 0 ? {} : { [REDACTED_ENV_LABEL]: JSON.stringify(secretNames) }),
+    ...(secretFiles.length === 0 ? {} : { [SECRET_FILES_LABEL]: JSON.stringify(secretFiles) }),
     ...extra,
     ...dataRootLabels(plan.identity?.dataRoot),
   };

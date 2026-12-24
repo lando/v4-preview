@@ -52,6 +52,7 @@ import type {
   EphemeralRunSpec,
   EventService,
   ProviderError,
+  ResolvedSecretFile,
   RuntimeProviderShape,
 } from "@lando/sdk/services";
 import {
@@ -69,6 +70,7 @@ import {
   Stream,
 } from "effect";
 import { readContainerSecrets } from "../app-environment.ts";
+import { readContainerSecretFiles } from "../app-secret-files.ts";
 import { serviceProcessIntent } from "../command-supervision.ts";
 import { prepareContainerHelperMounts, wantsServiceEnvironmentSnapshot } from "../container-helper-mount.ts";
 import { removeRuntimeContainer } from "../container-removal.ts";
@@ -137,6 +139,7 @@ import {
   standaloneSecretsRedactor,
   withApiReason,
 } from "../redact.ts";
+import { hasSecretFiles, writeSecretFiles } from "../secret-files.ts";
 import {
   type CreateUser,
   createNetworks,
@@ -358,6 +361,7 @@ export interface BringUpOptions {
   readonly reconcile?: boolean;
   readonly startFailureRemediation?: StartFailureRemediation;
   readonly resolveServiceEnvironment?: ApplyOptions["resolveServiceEnvironment"];
+  readonly resolveSecretFiles?: ApplyOptions["resolveSecretFiles"];
   readonly onVolumeCreated?: ApplyOptions["onVolumeCreated"];
   readonly endpointNamespace?: string;
   readonly locateVolume?: RuntimeProviderShape["locateVolume"];
@@ -373,6 +377,8 @@ interface BringUpDeps {
   readonly options: BringUpOptions;
   readonly remediation: string;
   readonly creationEnvironments: Map<string, Readonly<Record<string, string>>>;
+  /** Secret files each service about to start gets, resolved once per bringUp. */
+  readonly secretFiles: Map<string, ReadonlyArray<ResolvedSecretFile>>;
   readonly changes: Map<string, ServiceContainerChange>;
   readonly networkIds: Map<string, string>;
   /** The exited or dead incarnation behind a direct start failure, so its log capture can bound to that run. */
@@ -416,6 +422,55 @@ const prepareCreationEnvironment = Effect.fnUntraced(function* (
     : deps.options.resolveServiceEnvironment(service);
   deps.creationEnvironments.set(service.name, environment);
   return environment;
+});
+
+/** The current content of the service's secret files. Resolve before changing anything the start needs. */
+const prepareSecretFiles = Effect.fnUntraced(function* (
+  deps: BringUpDeps,
+  service: ServicePlan,
+): Effect.fn.Return<ReadonlyArray<ResolvedSecretFile>, ProviderError> {
+  if (!hasSecretFiles(service)) return [];
+  const prepared = deps.secretFiles.get(service.name);
+  if (prepared !== undefined) return prepared;
+  if (deps.options.resolveSecretFiles === undefined)
+    return yield* new EnvironmentValueResolutionError({
+      reason: "unresolved-binding",
+      message: `Service ${service.name} has secret files that no one resolved.`,
+      remediation: "Provide the secret file resolver before starting this service.",
+    });
+  const files = yield* deps.options.resolveSecretFiles(service);
+  deps.secretFiles.set(service.name, files);
+  return files;
+});
+
+/** Every start of a service goes through here, so none runs without its secrets or with old ones. */
+const deliverSecretFiles = Effect.fnUntraced(function* (
+  deps: BringUpDeps,
+  service: ServicePlan,
+  identity: string | undefined,
+) {
+  if (!hasSecretFiles(service)) return;
+  const operation = "bringUp.secretFiles";
+  const files = yield* prepareSecretFiles(deps, service);
+  // Never write by the reusable container name.
+  if (identity === undefined)
+    return yield* podmanFailure(deps, {
+      service,
+      operation,
+      message: "The container engine did not identify the container its secret files go into.",
+    });
+  yield* writeSecretFiles({
+    container: identity,
+    files,
+    request: (input) => request(deps, input),
+    failure: (message, remediation) =>
+      podmanFailure(deps, {
+        service,
+        operation,
+        message,
+        ...(remediation === undefined ? {} : { remediation }),
+      }),
+  });
 });
 
 interface StartFailureInput {
@@ -1337,6 +1392,7 @@ const startService = Effect.fnUntraced(function* (
   let before = inspected;
   let startedIdentity: string | undefined = before.exists ? existingId : undefined;
   let preparedCreateImage: PreparedServiceImage | undefined;
+  if (!before.running || replacing) yield* prepareSecretFiles(deps, service);
   if (replacing) {
     yield* prepareCreationEnvironment(deps, plan, service);
     // Keep the predecessor if image inspection fails.
@@ -1406,10 +1462,12 @@ const startService = Effect.fnUntraced(function* (
   for (const attachment of attachmentsAfterCreate(deps, plan, service, !before.exists)) {
     yield* connectNetwork(deps, service, name, attachment);
   }
-  const startRef = needsIdentity && startedIdentity !== undefined ? startedIdentity : name;
+  const startsByIdentity = needsIdentity || hasSecretFiles(service);
+  const startRef = startsByIdentity && startedIdentity !== undefined ? startedIdentity : name;
   if (!before.running) {
     if (isUnstartedServiceContainer(before.body))
       yield* seedEnvironmentForStart(deps, service, startedIdentity);
+    yield* deliverSecretFiles(deps, service, startedIdentity);
     const response = yield* startContainer(deps, startRef);
     if (response.status !== 204 && response.status !== 304) {
       const assigned = createAssignedHostPorts(
@@ -1469,7 +1527,8 @@ const startService = Effect.fnUntraced(function* (
         for (const attachment of attachmentsAfterCreate(deps, plan, service, true)) {
           yield* connectNetwork(deps, service, name, attachment);
         }
-        const recoveryRef = needsIdentity && startedIdentity !== undefined ? startedIdentity : name;
+        yield* deliverSecretFiles(deps, service, startedIdentity);
+        const recoveryRef = startsByIdentity && startedIdentity !== undefined ? startedIdentity : name;
         retry = yield* startContainer(deps, recoveryRef);
       }
       if (retry === undefined || (retry.status !== 204 && retry.status !== 304)) {
@@ -1778,12 +1837,16 @@ const captureServiceLogTail = Effect.fnUntraced(
     const { wholeToken, publicValues } = planRedactionValues(plan);
     // A container kept from an earlier start can hold secrets this start never resolved. When they
     // cannot be read the capture fails, which omits the tail.
-    const authoritativeTokens = yield* readContainerSecrets(
+    const environmentSecrets = yield* readContainerSecrets(
       deps.api,
       ctx,
       container,
       new Set([...wholeToken, ...publicValues]),
     );
+    const authoritativeTokens = [
+      ...environmentSecrets,
+      ...(yield* readContainerSecretFiles(deps.api, ctx, container, service.secretFiles ?? [])),
+    ];
     const collected = yield* Stream.runCollect(
       containerConsoleLogs(deps.api, ctx, container, service.name, {
         follow: false,
@@ -1945,6 +2008,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
     options,
     remediation: applyRemediationFor(plan),
     creationEnvironments: new Map(),
+    secretFiles: new Map(),
     changes: new Map(),
     networkIds: new Map(),
     startExits: new Map(),
@@ -1985,6 +2049,54 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
     disposition: "remove",
   })).changed;
 
+  const inspectedConsumers = new Map<ServiceName, InspectResult>();
+  const idleJobs = new Set<ServiceName>();
+  const inspectConsumer = Effect.fnUntraced(function* (consumer: ServicePlan) {
+    const inspected =
+      inspectedConsumers.get(consumer.name) ?? (yield* inspectContainer(deps, containerName(plan, consumer)));
+    inspectedConsumers.set(consumer.name, inspected);
+    return inspected;
+  });
+  for (const service of Object.values(plan.services)) {
+    const environmentJob = service.extensions[DEPENDENCY_ENVIRONMENT_EXTENSION_KEY];
+    const prepareJob = service.extensions[BUILD_PREPARE_JOB_EXTENSION_KEY];
+    let needed = false;
+    if (Schema.is(DependencyEnvironmentJob)(environmentJob)) {
+      // An environment job runs whenever a consumer starts.
+      for (const name of environmentJob.consumers) {
+        const consumer = plan.services[ServiceName.make(name)];
+        if (consumer === undefined) continue;
+        if (options.reconcile === true) {
+          needed = true;
+          break;
+        }
+        const inspected = yield* inspectConsumer(consumer);
+        if (!inspected.running || (yield* recreateReasonsFor(deps, plan, consumer, inspected)).length > 0) {
+          needed = true;
+          break;
+        }
+      }
+    } else if (Schema.is(BuildPrepareJob)(prepareJob)) {
+      // A prepare job runs once per build: when its service gets a new container, or when
+      // its own exited container is not the successful run of the current steps.
+      const consumer = plan.services[ServiceName.make(prepareJob.consumer)];
+      if (consumer !== undefined) {
+        const inspected = yield* inspectConsumer(consumer);
+        const own = yield* inspectContainer(deps, containerName(plan, service));
+        const outcome = startObservation(own.body);
+        needed =
+          options.reconcile === true ||
+          !inspected.exists ||
+          missingDataRootLabel(plan, inspected) ||
+          (yield* recreateReasonsFor(deps, plan, consumer, inspected)).length > 0 ||
+          !own.exists ||
+          (yield* recreateReasonsFor(deps, plan, service, own)).length > 0 ||
+          outcome.status !== "exited" ||
+          outcome.exitCode !== 0;
+      }
+    } else continue;
+    if (!needed) idleJobs.add(service.name);
+  }
   for (const service of Object.values(plan.services)) {
     const inspected = yield* inspectContainer(deps, containerName(plan, service));
     const replacing =
@@ -1993,6 +2105,11 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
     if (!inspected.exists || replacing) {
       yield* prepareCreationEnvironment(deps, plan, service);
     }
+    if (
+      !idleJobs.has(service.name) &&
+      (!inspected.running || replacing || missingDataRootLabel(plan, inspected))
+    )
+      yield* prepareSecretFiles(deps, service);
   }
 
   for (const name of networkNames) {
@@ -2042,54 +2159,6 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
     const previousExitCode = previousDependencyExitCodes.get(service);
     return previousExitCode === undefined ? exit : { ...exit, previousExitCode };
   };
-  const inspectedConsumers = new Map<ServiceName, InspectResult>();
-  const idleJobs = new Set<ServiceName>();
-  const inspectConsumer = Effect.fnUntraced(function* (consumer: ServicePlan) {
-    const inspected =
-      inspectedConsumers.get(consumer.name) ?? (yield* inspectContainer(deps, containerName(plan, consumer)));
-    inspectedConsumers.set(consumer.name, inspected);
-    return inspected;
-  });
-  for (const service of Object.values(plan.services)) {
-    const environmentJob = service.extensions[DEPENDENCY_ENVIRONMENT_EXTENSION_KEY];
-    const prepareJob = service.extensions[BUILD_PREPARE_JOB_EXTENSION_KEY];
-    let needed = false;
-    if (Schema.is(DependencyEnvironmentJob)(environmentJob)) {
-      // An environment job runs whenever a consumer starts.
-      for (const name of environmentJob.consumers) {
-        const consumer = plan.services[ServiceName.make(name)];
-        if (consumer === undefined) continue;
-        if (options.reconcile === true) {
-          needed = true;
-          break;
-        }
-        const inspected = yield* inspectConsumer(consumer);
-        if (!inspected.running || (yield* recreateReasonsFor(deps, plan, consumer, inspected)).length > 0) {
-          needed = true;
-          break;
-        }
-      }
-    } else if (Schema.is(BuildPrepareJob)(prepareJob)) {
-      // A prepare job runs once per build: when its service gets a new container, or when
-      // its own exited container is not the successful run of the current steps.
-      const consumer = plan.services[ServiceName.make(prepareJob.consumer)];
-      if (consumer !== undefined) {
-        const inspected = yield* inspectConsumer(consumer);
-        const own = yield* inspectContainer(deps, containerName(plan, service));
-        const outcome = startObservation(own.body);
-        needed =
-          options.reconcile === true ||
-          !inspected.exists ||
-          missingDataRootLabel(plan, inspected) ||
-          (yield* recreateReasonsFor(deps, plan, consumer, inspected)).length > 0 ||
-          !own.exists ||
-          (yield* recreateReasonsFor(deps, plan, service, own)).length > 0 ||
-          outcome.status !== "exited" ||
-          outcome.exitCode !== 0;
-      }
-    } else continue;
-    if (!needed) idleJobs.add(service.name);
-  }
   const scheduledPlan =
     idleJobs.size === 0
       ? plan
@@ -2610,6 +2679,7 @@ export const prepareEphemeralServiceRun = Effect.fn("RuntimeProvider.prepareEphe
     options,
     remediation: applyRemediationFor(plan),
     creationEnvironments: new Map(),
+    secretFiles: new Map(),
     changes: new Map(),
     networkIds: new Map(),
     startExits: new Map(),
@@ -2617,6 +2687,8 @@ export const prepareEphemeralServiceRun = Effect.fn("RuntimeProvider.prepareEphe
     ensuredImages: new Set(),
     warnedVolumes: new Set(),
   };
+  // Before a volume is created: a missing secret must leave nothing behind.
+  const secretFiles = yield* prepareSecretFiles(deps, service);
   const mounted = new Set(service.mounts.flatMap((mount) => (mount.type === "volume" ? [mount.store] : [])));
   const mountedStores = plan.stores.filter((store) => mounted.has(store.name));
   for (const store of mountedStores) {
@@ -2718,6 +2790,19 @@ export const prepareEphemeralServiceRun = Effect.fn("RuntimeProvider.prepareEphe
           hostConfig: hostConfigBody,
         };
       },
+      beforeStart: (name) =>
+        writeSecretFiles({
+          container: name,
+          files: secretFiles,
+          request: (input) => request(deps, input),
+          failure: (message, remediation) =>
+            podmanFailure(deps, {
+              service,
+              operation: "runEphemeralService.secretFiles",
+              message,
+              ...(remediation === undefined ? {} : { remediation }),
+            }),
+        }),
     },
   };
 });

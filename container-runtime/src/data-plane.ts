@@ -720,6 +720,8 @@ export interface ServiceRunCreate {
     readonly body: Record<string, unknown>;
     readonly hostConfig: Record<string, unknown>;
   };
+  /** Finishes the created container by name before anything starts it; a failure removes it. */
+  readonly beforeStart?: (name: string) => Effect.Effect<void, ProviderError>;
 }
 
 const createEphemeralContainer = Effect.fn("DataPlane.createEphemeralContainer")(function* (
@@ -852,7 +854,10 @@ const createEphemeralContainer = Effect.fn("DataPlane.createEphemeralContainer")
   // 409: another container already holds this name, so it is not ours to remove.
   yield* response.status === 409
     ? accepted.pipe(Effect.onError(() => forget))
-    : accepted.pipe(Effect.catchCause(compensate));
+    : accepted.pipe(
+        Effect.andThen(serviceCreate?.beforeStart?.(name) ?? Effect.void),
+        Effect.catchCause(compensate),
+      );
   return name;
 });
 

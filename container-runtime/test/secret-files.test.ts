@@ -1,0 +1,552 @@
+import { describe, expect, test } from "bun:test";
+import { ProviderUnavailableError, SecretNotFoundError } from "@lando/sdk/errors";
+import {
+  AppId,
+  PortablePath,
+  ProviderId,
+  type SecretFilePlan,
+  ServiceName,
+  type ServicePlan,
+} from "@lando/sdk/schema";
+import type { ApplyOptions, ProviderError } from "@lando/sdk/services";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Cause, Effect, Redacted, Schema, Stream } from "effect";
+import { makeProviderDataPlane } from "../src/data-plane.ts";
+import { type LifecycleDialect, dockerLifecycleDialect, libpodLifecycleDialect } from "../src/dialect.ts";
+import type { EngineHttpApi } from "../src/engine-api.ts";
+import { prepareEphemeralServiceRun } from "../src/podman/bring-up.ts";
+import { redactorFor } from "../src/redact.ts";
+import { readSecretFiles } from "../src/runtime-provider.ts";
+import { ownedNetworkInspection } from "./network-inspection-fixture.ts";
+import { fixtureHelperOptions } from "./support/exec-supervision.ts";
+import { FakeEngine } from "./support/fake-engine.ts";
+import { json } from "./support/fake-engine-state.ts";
+import { tarFiles } from "./support/secret-file-archives.ts";
+import { bringUp, commonContainerLabels } from "./support/service-creation.ts";
+
+const provider = ProviderId.make("podman");
+const name = ServiceName.make("web");
+const app = AppId.make("secret-files");
+const containerName = "lando-secret-files--web";
+const canary = "delivered secret canary";
+const ctx = { providerId: provider, env: {}, remediation: "Retry." };
+const decodeTarget = Schema.decodeUnknownSync(PortablePath);
+
+const secretFile = (target: string, overrides: Partial<SecretFilePlan> = {}): SecretFilePlan => ({
+  name: "token",
+  target: decodeTarget(target),
+  uid: 0,
+  gid: 0,
+  mode: 0o444,
+  source: { kind: "environment", variable: "TOKEN" },
+  ...overrides,
+});
+const TOKEN = secretFile("/run/secrets/token");
+
+interface FixtureOptions {
+  readonly service?: Partial<ServicePlan>;
+  readonly secretFiles?: ReadonlyArray<SecretFilePlan>;
+  readonly seeded?: "created" | "running" | "exited";
+  readonly createConflict?: boolean;
+  readonly createResponse?: { readonly status: number; readonly body: string };
+  readonly imageVolume?: string;
+  readonly dialect?: LifecycleDialect;
+  readonly reconcile?: boolean;
+  readonly resolve?: ApplyOptions["resolveSecretFiles"];
+}
+
+const fixture = (options: FixtureOptions = {}) => {
+  const secretFiles = options.secretFiles ?? [TOKEN];
+  const service = makeServicePlanFixture({
+    name,
+    type: "generic",
+    provider,
+    artifact: { kind: "ref", ref: "fixture" },
+    command: ["serve"],
+    ...(secretFiles.length === 0 ? {} : { secretFiles }),
+    ...options.service,
+  });
+  const plan = makeExecutableAppPlanFixture({
+    id: app,
+    slug: app,
+    provider,
+    services: { [name]: service },
+    networking: { perAppBridge: { name: "secret-network", driver: "bridge" } },
+    primaryService: undefined,
+  });
+  const engine = new FakeEngine();
+  engine.assets.images.set("fixture", { Id: "sha256:image", Size: 1, Config: { Labels: {} } });
+  const seed = (status: "created" | "running" | "exited") => {
+    engine.seedContainer(containerName, { Image: "fixture", Labels: commonContainerLabels(plan, service) });
+    const container = engine.containers.get(containerName);
+    if (container === undefined) throw new TypeError("Missing seeded container");
+    container.status = status;
+  };
+  if (options.seeded !== undefined && options.createConflict !== true) seed(options.seeded);
+  /** What the container held at each start, by path. */
+  const starts: Array<ReturnType<typeof tarFiles>> = [];
+  engine.observers.set("container.start", () => {
+    const container = engine.containers.get(containerName);
+    starts.push([...(container?.archives.values() ?? [])].flatMap(tarFiles));
+  });
+  const request: NonNullable<EngineHttpApi["request"]> = (input) => {
+    if (input.method === "GET" && input.path.startsWith("/networks/"))
+      return Effect.succeed(json(200, ownedNetworkInspection(plan, "secret-network")));
+    if (input.method === "POST" && input.path.endsWith("/stop")) {
+      engine.requests.push({ operation: "container.start", method: "POST", path: "stop" });
+      return Effect.succeed(json(204, {}));
+    }
+    return Effect.suspend(() => {
+      if (input.method === "POST" && input.path.startsWith("/containers/create?")) {
+        if (options.createConflict === true) seed(options.seeded ?? "created");
+        if (options.createResponse !== undefined) return Effect.succeed(options.createResponse);
+      }
+      return engine.request(input);
+    }).pipe(
+      Effect.orDie,
+      Effect.map((response) => {
+        if (options.imageVolume === undefined || !/^\/containers\/[^/?]+\/json$/u.test(input.path))
+          return response;
+        const body = JSON.parse(response.body);
+        return response.status === 200
+          ? json(200, { ...body, Mounts: [{ Type: "volume", Destination: options.imageVolume }] })
+          : response;
+      }),
+    );
+  };
+  const resolved: string[] = [];
+  const resolveSecretFiles: ApplyOptions["resolveSecretFiles"] =
+    options.resolve ??
+    ((target) =>
+      Effect.sync(() => {
+        resolved.push(target.name);
+        return (target.secretFiles ?? []).map(({ source: _source, name: _name, ...file }) => ({
+          ...file,
+          content: Redacted.make(new TextEncoder().encode(canary)),
+        }));
+      }));
+  const apply = (hook: Pick<ApplyOptions, "resolveSecretFiles"> = { resolveSecretFiles }) =>
+    bringUp(plan, {
+      api: { request },
+      ctx,
+      ...hook,
+      ...(options.dialect === undefined ? {} : { dialect: options.dialect }),
+      ...(options.reconcile === undefined ? {} : { reconcile: options.reconcile }),
+      platform: "linux",
+      probeBind: () => Effect.succeed({ kind: "success" }),
+    });
+  const secretUploads = () =>
+    engine.httpRequests.filter(({ method, path }) => method === "PUT" && path.includes("path=%2F&"));
+  const createBody = () =>
+    engine.httpRequests.find(({ path }) => path.startsWith("/containers/create?"))?.body as
+      | {
+          readonly Env?: unknown;
+          readonly Labels: Record<string, string>;
+          readonly HostConfig: Record<string, unknown>;
+        }
+      | undefined;
+  return { engine, plan, request, apply, starts, resolved, secretUploads, createBody, resolveSecretFiles };
+};
+
+const deliveredAt = (start: ReturnType<typeof tarFiles> | undefined, path: string) =>
+  start?.find((file) => file.path === path);
+
+describe("delivering secret files", () => {
+  test("a new container holds every file, as planned, before it first starts", async () => {
+    const long = `/srv/${"nested/".repeat(18)}deep.key`;
+    const f = fixture({
+      secretFiles: [TOKEN, secretFile(long, { name: "deep", uid: 33, gid: 34, mode: 0o400 })],
+    });
+
+    await Effect.runPromise(f.apply());
+
+    expect(f.starts).toHaveLength(1);
+    expect(deliveredAt(f.starts[0], "/run/secrets/token")).toMatchObject({
+      text: canary,
+      mode: 0o444,
+      uid: 0,
+      gid: 0,
+    });
+    expect(deliveredAt(f.starts[0], long)).toMatchObject({ text: canary, mode: 0o400, uid: 33, gid: 34 });
+    expect(f.secretUploads().map(({ path }) => path)).toEqual([
+      "/containers/fake-container-1/archive?path=%2F&noOverwriteDirNonDir=true",
+    ]);
+    expect(JSON.stringify(f.createBody())).not.toContain(canary);
+  });
+
+  test.each([
+    ["created but never started", { seeded: "created" }],
+    ["stopped", { seeded: "exited" }],
+    ["adopted after a create conflict", { seeded: "created", createConflict: true }],
+    ["parked", { service: { parked: true } }],
+    ["read-only", { service: { extensions: { compose: { read_only: true } } } }],
+  ] satisfies ReadonlyArray<readonly [string, FixtureOptions]>)(
+    "a container that is %s gets the current value before it starts",
+    async (_label, options) => {
+      const f = fixture(options);
+
+      await Effect.runPromise(f.apply());
+
+      expect(f.starts.map((start) => deliveredAt(start, TOKEN.target)?.text)).toEqual([canary]);
+    },
+  );
+
+  test("a running container is left alone and no source is read", async () => {
+    const f = fixture({ seeded: "running" });
+
+    await Effect.runPromise(f.apply());
+
+    expect(f.resolved).toEqual([]);
+    expect(f.secretUploads()).toEqual([]);
+    expect(f.starts).toEqual([]);
+  });
+
+  test("both containers of a failed host-port bind get the files", async () => {
+    const f = fixture({
+      service: {
+        endpoints: [
+          { kind: "published", protocol: "tcp", port: 80, publication: { bindAddress: "127.0.0.1" } },
+        ],
+      },
+    });
+    f.engine.fail("container.start", json(500, { message: "bind: address already in use" }));
+
+    await Effect.runPromise(f.apply());
+
+    expect(f.starts.map((start) => deliveredAt(start, TOKEN.target)?.text)).toEqual([canary, canary]);
+    expect(f.resolved).toEqual(["web"]);
+  });
+
+  test.each([
+    ["a new", {}],
+    ["a stopped", { seeded: "exited" }],
+    ["a running, replaced", { seeded: "running", reconcile: true }],
+  ] satisfies ReadonlyArray<readonly [string, FixtureOptions]>)(
+    "a missing source stops %s container's start before anything changes",
+    async (_label, options) => {
+      const missing = new SecretNotFoundError({
+        secret: "token",
+        message: "TOKEN is not set.",
+        remediation: "Set TOKEN.",
+      });
+      const f = fixture({ ...options, resolve: () => Effect.fail(missing) });
+
+      const error = await Effect.runPromise(Effect.flip(f.apply()));
+
+      expect(error).toBe(missing);
+      expect(f.engine.requests.filter(({ method }) => method !== "GET")).toEqual([]);
+    },
+  );
+
+  test("an apply without a resolver refuses to start the service", async () => {
+    const f = fixture();
+
+    const error = await Effect.runPromise(Effect.flip(f.apply({})));
+
+    expect(error._tag).toBe("EnvironmentValueResolutionError");
+    expect(f.engine.requests.filter(({ method }) => method !== "GET")).toEqual([]);
+  });
+
+  test("a container the engine did not identify never starts", async () => {
+    const f = fixture({ createResponse: { status: 201, body: "{}" } });
+
+    const error = await Effect.runPromise(Effect.flip(f.apply()));
+
+    expect(error).toMatchObject({ _tag: "ServiceStartError", operation: "bringUp.secretFiles" });
+    expect(f.starts).toEqual([]);
+  });
+
+  test.each([
+    ["/run", "above"],
+    ["/run/secrets/token/data", "beneath"],
+  ])("an image volume at %s, %s the file, is refused by name", async (imageVolume) => {
+    const f = fixture({ imageVolume });
+
+    const error = await Effect.runPromise(Effect.flip(f.apply()));
+
+    expect(error.message).toContain(imageVolume);
+    expect(error.message).toContain(TOKEN.target);
+    expect(f.secretUploads()).toEqual([]);
+    expect(f.starts).toEqual([]);
+  });
+
+  test.each([400, 403, 500])(
+    "an upload answered with HTTP %d fails the start and keeps the answer out of the error",
+    async (status) => {
+      const f = fixture({ seeded: "exited" });
+      f.engine.fail("archive.put", json(status, { message: canary }));
+
+      const cause = await Effect.runPromise(f.apply().pipe(Effect.sandbox, Effect.flip));
+
+      expect(Cause.pretty(cause)).toContain(String(status));
+      expect(`${Cause.pretty(cause)}${JSON.stringify(cause)}`).not.toContain(canary);
+      expect(f.starts).toEqual([]);
+    },
+  );
+
+  test("a transport failure keeps its cause out of the error", async () => {
+    const f = fixture({ seeded: "exited" });
+    f.engine.fail(
+      "archive.put",
+      new ProviderUnavailableError({
+        providerId: "podman",
+        operation: "request",
+        message: canary,
+        remediation: "Retry.",
+      }),
+    );
+    const request: NonNullable<EngineHttpApi["request"]> = (input) =>
+      input.method === "PUT" ? (f.engine.request(input) as ReturnType<typeof f.request>) : f.request(input);
+
+    const error = await Effect.runPromise(
+      Effect.flip(
+        bringUp(f.plan, {
+          api: { request },
+          ctx,
+          resolveSecretFiles: f.resolveSecretFiles,
+          platform: "linux",
+        }),
+      ),
+    );
+
+    expect(error).toMatchObject({ operation: "bringUp.secretFiles" });
+    expect(JSON.stringify(error)).not.toContain(canary);
+    expect(f.starts).toEqual([]);
+  });
+});
+
+describe("the create request", () => {
+  test.each([
+    ["libpod", libpodLifecycleDialect, "/run/secrets/token", { "/run/secrets": "mode=755" }],
+    [
+      "libpod through /var/run",
+      libpodLifecycleDialect,
+      "/var/run/secrets/token",
+      { "/run/secrets": "mode=755" },
+    ],
+    ["libpod with a file elsewhere", libpodLifecycleDialect, "/etc/app/token", undefined],
+    ["docker, which would hide the file", dockerLifecycleDialect, "/run/secrets/token", undefined],
+  ] as const)("covers /run/secrets for %s only when needed", async (_label, dialect, target, tmpfs) => {
+    const f = fixture({ dialect, secretFiles: [secretFile(target)] });
+
+    await Effect.runPromise(f.apply());
+
+    expect(f.createBody()?.HostConfig.Tmpfs).toEqual(tmpfs);
+  });
+
+  test("keeps a planned tmpfs at /run/secrets as authored", async () => {
+    const f = fixture({
+      service: {
+        mounts: [
+          { type: "tmpfs", target: decodeTarget("/run/secrets"), readOnly: false, options: "size=1m" },
+        ],
+      },
+    });
+
+    await Effect.runPromise(f.apply());
+
+    expect(f.createBody()?.HostConfig.Tmpfs).toEqual({ "/run/secrets": "size=1m" });
+  });
+
+  test("labels the written paths, and an author cannot", async () => {
+    const written = fixture({ secretFiles: [secretFile("/run/secrets/b"), secretFile("/run/secrets/a")] });
+    await Effect.runPromise(written.apply());
+    expect(written.createBody()?.Labels["dev.lando.secret-files"]).toBe(
+      '["/run/secrets/a","/run/secrets/b"]',
+    );
+
+    const authored = fixture({
+      secretFiles: [],
+      service: { extensions: { compose: { labels: { "dev.lando.secret-files": '["/etc/passwd"]' } } } },
+    });
+    await Effect.runPromise(authored.apply());
+    expect(authored.createBody()?.Labels).not.toHaveProperty("dev.lando.secret-files");
+  });
+
+  test("replaces the container when a descriptor changes", () => {
+    const fingerprint = (file: SecretFilePlan) => {
+      const { plan } = fixture({ secretFiles: [file] });
+      const service = plan.services[name];
+      if (service === undefined) throw new TypeError("Missing service");
+      return commonContainerLabels(plan, service)["dev.lando.create-config"];
+    };
+    const original = fingerprint(TOKEN);
+    expect(fingerprint({ ...TOKEN })).toBe(original);
+    expect(fingerprint({ ...TOKEN, mode: 0o400 })).not.toBe(original);
+    expect(fingerprint({ ...TOKEN, source: { kind: "environment", variable: "OTHER" } })).not.toBe(original);
+  });
+
+  test("an app without secret files makes the requests it always made", async () => {
+    const f = fixture({ secretFiles: [] });
+
+    await Effect.runPromise(f.apply());
+
+    expect(f.engine.requests.map(({ method, path }) => `${method} ${path.split("?")[0]}`)).toEqual([
+      "GET /containers/json",
+      "GET /containers/lando-secret-files--web/json",
+      "GET /containers/lando-secret-files--web/json",
+      "POST /containers/create",
+      "GET /containers/fake-container-1/json",
+      "PUT /containers/fake-container-1/archive",
+      "POST /containers/lando-secret-files--web/start",
+      "GET /containers/lando-secret-files--web/json",
+    ]);
+    expect(f.secretUploads()).toEqual([]);
+    expect(f.createBody()?.HostConfig.Tmpfs).toBeUndefined();
+    expect(f.createBody()?.Labels).not.toHaveProperty("dev.lando.secret-files");
+    expect(f.resolved).toEqual([]);
+  });
+});
+
+describe("a one-off run of the service", () => {
+  const run = (f: ReturnType<typeof fixture>) => {
+    const api = { request: f.request, stream: f.engine.stream } as EngineHttpApi;
+    const dataPlane = makeProviderDataPlane({
+      providerId: provider,
+      api,
+      capabilities: { volumeSnapshot: "none", volumeArchive: false },
+      redactor: redactorFor(ctx),
+    });
+    return Effect.gen(function* () {
+      const { spec, create } = yield* prepareEphemeralServiceRun(
+        f.plan,
+        { service: name },
+        { command: ["cat", TOKEN.target] },
+        { ...fixtureHelperOptions, api, ctx, resolveSecretFiles: f.resolveSecretFiles },
+      );
+      yield* Stream.runDrain(dataPlane.runServiceStream(spec, create));
+    }).pipe(Effect.scoped);
+  };
+  /** The one-off has a generated name, so read its files from the container history. */
+  const watchStarts = (f: ReturnType<typeof fixture>) => {
+    const held: string[] = [];
+    f.engine.observers.set("container.start", () => {
+      const files = [...(f.engine.containers.history.at(-1)?.archives.values() ?? [])].flatMap(tarFiles);
+      held.push(deliveredAt(files, TOKEN.target)?.text ?? "nothing");
+    });
+    return held;
+  };
+
+  test("gets the files between create and start", async () => {
+    const f = fixture();
+    const held = watchStarts(f);
+
+    await Effect.runPromise(run(f));
+
+    expect(held).toEqual([canary]);
+  });
+
+  test("never starts, and is removed, when they cannot be written", async () => {
+    const f = fixture();
+    const held = watchStarts(f);
+    f.engine.fail("archive.put", json(500, { message: canary }));
+
+    const error = await Effect.runPromise(Effect.flip(run(f)));
+
+    expect(JSON.stringify(error)).not.toContain(canary);
+    expect(held).toEqual([]);
+    expect(f.engine.containers.entries.size).toBe(0);
+  });
+});
+
+describe("reading secret files back", () => {
+  const labels = {
+    "dev.lando.app": app,
+    "dev.lando.service": name,
+    "dev.lando.secret-files": JSON.stringify([TOKEN.target]),
+  };
+  const engineHolding = (options: {
+    readonly startedAt?: () => string;
+    readonly file?: () => Stream.Stream<Uint8Array, ProviderError>;
+    readonly written?: string;
+  }) => {
+    const requests: string[] = [];
+    const id = `held-${crypto.randomUUID()}`;
+    const own = { ...labels, "dev.lando.secret-files": options.written ?? labels["dev.lando.secret-files"] };
+    const api = {
+      request: ({ path }) =>
+        Effect.sync(() => {
+          requests.push(path.split("?")[0] ?? "");
+          return json(
+            200,
+            path.startsWith("/containers/json?")
+              ? [{ Id: id, Labels: own }]
+              : { Config: { Labels: own }, State: { StartedAt: options.startedAt?.() ?? "one" } },
+          );
+        }),
+      stream: ({ path }) => {
+        requests.push(path.replace(id, "id"));
+        return (options.file?.() ?? Stream.empty) as Stream.Stream<Uint8Array, never>;
+      },
+    } satisfies EngineHttpApi;
+    const read = (targets: ReadonlyArray<string> = [TOKEN.target]) =>
+      readSecretFiles({ app }, { [name]: targets.map((target) => decodeTarget(target)) }, { api, ctx }).pipe(
+        Effect.map((files) =>
+          files.map((file) => ({ ...file, content: new TextDecoder().decode(Redacted.value(file.content)) })),
+        ),
+      );
+    return { requests, read };
+  };
+  const archived = (text: string) => {
+    const f = fixture({
+      resolve: () => Effect.succeed([{ ...TOKEN, content: Redacted.make(new TextEncoder().encode(text)) }]),
+    });
+    return Effect.runPromise(f.apply()).then(() => {
+      const file = deliveredAt(f.starts[0], TOKEN.target);
+      if (file === undefined) throw new TypeError("Missing file");
+      return file.archive;
+    });
+  };
+
+  test("returns what the container holds, once per start", async () => {
+    let started = "one";
+    let archive = await archived("first");
+    const { requests, read } = engineHolding({
+      startedAt: () => started,
+      file: () => Stream.make(archive),
+    });
+
+    const first = { service: name, target: TOKEN.target, content: "first" };
+    expect(await Effect.runPromise(read())).toEqual([first]);
+    archive = await archived("second");
+    expect(await Effect.runPromise(read())).toEqual([first]);
+    expect(requests.filter((path) => path.includes("/archive"))).toHaveLength(1);
+
+    started = "two";
+    expect(await Effect.runPromise(read())).toEqual([{ ...first, content: "second" }]);
+  });
+
+  test("reads only paths Lando wrote, and nothing when none are asked for", async () => {
+    const { requests, read } = engineHolding({ written: "[]" });
+
+    expect(await Effect.runPromise(read(["/etc/passwd"]))).toEqual([]);
+    expect(requests.filter((path) => path.includes("/archive"))).toEqual([]);
+
+    requests.length = 0;
+    expect(await Effect.runPromise(read([]))).toEqual([]);
+    expect(requests).toEqual([]);
+  });
+
+  const unavailable = (status: number) =>
+    new ProviderUnavailableError({
+      providerId: "podman",
+      operation: "stream",
+      message: canary,
+      details: { status, body: canary },
+      remediation: "Retry.",
+    });
+
+  test("a file the app removed contributes nothing", async () => {
+    const { read } = engineHolding({ file: () => Stream.fail(unavailable(404)) });
+    expect(await Effect.runPromise(read())).toEqual([]);
+  });
+
+  test("a read that cannot prove the content fails without the engine's answer", async () => {
+    const { read } = engineHolding({ file: () => Stream.fail(unavailable(500)) });
+
+    const error = await Effect.runPromise(Effect.flip(read()));
+
+    expect(error).toMatchObject({ _tag: "ProviderUnavailableError", operation: "readSecretFiles" });
+    expect(JSON.stringify(error)).not.toContain(canary);
+  });
+});

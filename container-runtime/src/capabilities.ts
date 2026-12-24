@@ -161,6 +161,7 @@ export const withPreservedPathVerdict = (
 
 export interface ProviderCapabilityConstants {
   readonly bindMounts: ProviderCapabilitiesShape["bindMounts"];
+  readonly secretFiles?: ProviderCapabilitiesShape["secretFiles"];
   readonly bindMountPerformance: ProviderCapabilitiesShape["bindMountPerformance"];
   readonly volumeSnapshot?: ProviderCapabilitiesShape["volumeSnapshot"];
   readonly dataRootResources?: ProviderCapabilitiesShape["dataRootResources"];
@@ -212,6 +213,7 @@ export const buildProviderCapabilities = (
     ...(constants.appNetworkAttach === undefined ? {} : { appNetworkAttach: constants.appNetworkAttach }),
     persistentStorage: true,
     bindMounts: constants.bindMounts,
+    ...(constants.secretFiles === undefined ? {} : { secretFiles: constants.secretFiles }),
     bindMountPerformance: constants.bindMountPerformance,
     copyMounts: false,
     copyOnWriteAppRoot: false,

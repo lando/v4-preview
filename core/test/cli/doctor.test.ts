@@ -43,7 +43,7 @@ const providerWithComposeServiceFields = {
   id: "lando",
   capabilities: {
     ...TestRuntimeProvider.capabilities,
-    composeServiceFields: { supported: ["configs", "secrets", "profiles", "labels"] },
+    composeServiceFields: { supported: ["configs", "profiles", "labels"] },
   },
 } satisfies typeof TestRuntimeProvider;
 

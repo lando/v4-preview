@@ -16,6 +16,7 @@ import {
 } from "@lando/container-runtime/testing/exec-supervision";
 import { missingContainerStream } from "@lando/container-runtime/testing/missing-container";
 import { createsParkHolder } from "@lando/container-runtime/testing/park-holder";
+import { installSecretFileArchives } from "@lando/container-runtime/testing/secret-file-archives";
 import {
   inspectNamedVolumeBinds,
   makeVolumeArchiveFakeState,
@@ -489,6 +490,7 @@ const makeFakeApi = () => {
   };
 
   installSupervisedExecFixture(api);
+  installSecretFileArchives(api);
   return { api, calls };
 };
 
@@ -813,6 +815,7 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
   };
 
   installSupervisedExecFixture(api);
+  installSecretFileArchives(api);
   return { api, calls };
 };
 
@@ -1037,7 +1040,17 @@ const makeFakeApiWithHooks = (hooks: FakeDockerApiHooks = {}) => {
   };
 
   installSupervisedExecFixture(api);
-  return { api, calls, running, existing, volumes, volumeLabels, containerIds, retentionHooks };
+  installSecretFileArchives(api);
+  return {
+    api,
+    calls,
+    running,
+    existing,
+    volumes,
+    volumeLabels,
+    containerIds,
+    retentionHooks,
+  };
 };
 
 const dbServiceName = ServiceName.make("db");

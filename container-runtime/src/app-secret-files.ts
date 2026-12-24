@@ -1,0 +1,192 @@
+import { secretFileRedaction } from "@lando/redaction/delivered-secrets";
+import { mapFailures } from "@lando/sdk/command-result";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
+import {
+  type PortablePath,
+  SECRET_FILE_MAX_BYTES,
+  type SecretFilePlan,
+  planAppIdentity,
+} from "@lando/sdk/schema";
+import type { ProviderError, RuntimeProviderShape, SecretFileContent } from "@lando/sdk/services";
+import { Effect, Redacted, Schema, Stream } from "effect";
+import { LabeledContainers, engineReader, malformedRead } from "./app-environment.ts";
+import type { EngineHttpApi, ProviderErrorContext } from "./engine-api.ts";
+import { missingApi } from "./engine-errors.ts";
+import { APP_LABEL, APP_ROOT_LABEL, SECRET_FILES_LABEL, SERVICE_LABEL } from "./labels.ts";
+import { httpStatusOf } from "./redact.ts";
+import { extractFirstTarFile } from "./tar-file-stream.ts";
+
+const READ = { operation: "readSecretFiles", subject: "secret file" } as const;
+const PARALLEL_READS = 8;
+
+const Incarnation = Schema.Struct({
+  Config: Schema.Struct({
+    Labels: Schema.optionalKey(Schema.NullOr(Schema.Record(Schema.String, Schema.String))),
+  }),
+  State: Schema.Struct({ StartedAt: Schema.optionalKey(Schema.String) }),
+});
+const WrittenTargets = Schema.fromJsonString(Schema.Array(Schema.String));
+
+/** The file is gone, or the app put something else at its path. */
+const NOT_A_FILE = "not-a-file";
+
+const readFile = Effect.fnUntraced(function* (
+  api: EngineHttpApi,
+  ctx: ProviderErrorContext,
+  container: string,
+  target: string,
+): Effect.fn.Return<Redacted.Redacted<Uint8Array> | undefined, ProviderError> {
+  const stream = api.stream;
+  if (stream === undefined) return yield* missingApi(ctx, READ.operation);
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const complete = yield* extractFirstTarFile(
+    stream({
+      method: "GET",
+      path: `/containers/${encodeURIComponent(container)}/archive?path=${encodeURIComponent(target)}`,
+    }),
+    (): typeof NOT_A_FILE => NOT_A_FILE,
+  ).pipe(
+    // An app may have grown the file; what Lando wrote is never longer than this.
+    Stream.runForEachWhile((chunk) =>
+      Effect.sync(() => {
+        chunks.push(chunk);
+        size += chunk.byteLength;
+        return size < SECRET_FILE_MAX_BYTES;
+      }),
+    ),
+    Effect.as(true),
+    mapFailures((cause) =>
+      typeof cause === "string" || httpStatusOf(cause.details) === 404
+        ? NOT_A_FILE
+        : new ProviderUnavailableError({
+            providerId: ctx.providerId,
+            operation: READ.operation,
+            message: "Could not read the app's secret files from the container engine.",
+            remediation: ctx.remediation,
+          }),
+    ),
+    Effect.catch((error) => (typeof error === "string" ? Effect.succeed(false) : Effect.fail(error))),
+  );
+  return complete ? Redacted.make(Buffer.concat(chunks).subarray(0, SECRET_FILE_MAX_BYTES)) : undefined;
+});
+
+interface ContainerFiles {
+  readonly app: string;
+  readonly provider: string;
+  readonly startedAt: string;
+  readonly files: Map<string, Redacted.Redacted<Uint8Array> | undefined>;
+}
+
+// A start can deliver new content into the same container, so one start's files are read once.
+const incarnations = new Map<string, ContainerFiles>();
+
+const readContainerTargets = Effect.fnUntraced(function* (
+  api: EngineHttpApi & { readonly request: NonNullable<EngineHttpApi["request"]> },
+  ctx: ProviderErrorContext,
+  app: string,
+  container: string,
+  requested: ReadonlyArray<PortablePath>,
+): Effect.fn.Return<
+  ReadonlyArray<{ readonly target: PortablePath; readonly content: Redacted.Redacted<Uint8Array> }>,
+  ProviderError
+> {
+  const malformed = () => malformedRead(ctx, READ);
+  const inspected = yield* engineReader(
+    api.request,
+    ctx,
+    READ,
+  )(`/containers/${encodeURIComponent(container)}/json`);
+  if (inspected === undefined) return [];
+  const { Config, State } = yield* Schema.decodeUnknownEffect(Incarnation)(inspected).pipe(
+    mapFailures(malformed),
+  );
+  const written = new Set(
+    yield* Schema.decodeUnknownEffect(WrittenTargets)(Config.Labels?.[SECRET_FILES_LABEL] ?? "[]").pipe(
+      mapFailures(malformed),
+    ),
+  );
+  const startedAt = State.StartedAt ?? "";
+  const known = incarnations.get(container);
+  const cached =
+    known?.startedAt === startedAt
+      ? known
+      : { app, provider: ctx.providerId, startedAt, files: new Map<string, never>() };
+  incarnations.set(container, cached);
+  const found = yield* Effect.forEach(
+    new Set(requested.filter((target) => written.has(target))),
+    Effect.fnUntraced(function* (target) {
+      if (!cached.files.has(target)) cached.files.set(target, yield* readFile(api, ctx, container, target));
+      const content = cached.files.get(target);
+      return content === undefined ? [] : [{ target, content }];
+    }),
+    { concurrency: PARALLEL_READS },
+  );
+  return found.flat();
+});
+
+/** Reads the secret files Lando wrote into the app's containers. See `RuntimeProvider.readSecretFiles`. */
+export const readSecretFiles = Effect.fn("RuntimeProvider.readSecretFiles")(function* (
+  target: Parameters<NonNullable<RuntimeProviderShape["readSecretFiles"]>>[0],
+  targets: Readonly<Record<string, ReadonlyArray<PortablePath>>>,
+  options: { readonly api: EngineHttpApi | undefined; readonly ctx: ProviderErrorContext },
+): Effect.fn.Return<ReadonlyArray<SecretFileContent>, ProviderError> {
+  const { api, ctx } = options;
+  const evict = (keep: ReadonlySet<string>) => {
+    for (const [id, entry] of incarnations)
+      if (entry.app === target.app && entry.provider === ctx.providerId && !keep.has(id))
+        incarnations.delete(id);
+  };
+  if (Object.values(targets).every((paths) => paths.length === 0)) {
+    evict(new Set());
+    return [];
+  }
+  const request = api?.request;
+  if (request === undefined) return yield* missingApi(ctx, READ.operation);
+  const query = new URLSearchParams({
+    all: "true",
+    filters: JSON.stringify({ label: [`${APP_LABEL}=${target.app}`] }),
+  });
+  const listed = yield* Schema.decodeUnknownEffect(LabeledContainers)(
+    yield* engineReader(request, ctx, READ)(`/containers/json?${query}`),
+  ).pipe(mapFailures(() => malformedRead(ctx, READ)));
+  const appRoot = target.plan === undefined ? undefined : planAppIdentity(target.plan).appRoot;
+  const containers = listed.filter(
+    ({ Labels }) =>
+      Labels?.[APP_LABEL] === target.app && (appRoot === undefined || Labels[APP_ROOT_LABEL] === appRoot),
+  );
+  evict(new Set(containers.map(({ Id }) => Id)));
+  const contents = yield* Effect.forEach(
+    containers,
+    Effect.fnUntraced(function* ({ Id, Labels }) {
+      const service = Labels?.[SERVICE_LABEL];
+      if (service === undefined || !Object.hasOwn(targets, service)) return [];
+      const requested = targets[service] ?? [];
+      if (requested.length === 0) return [];
+      const files = yield* readContainerTargets({ ...api, request }, ctx, target.app, Id, requested);
+      return files.map((file) => ({ service, ...file }));
+    }),
+    { concurrency: PARALLEL_READS },
+  );
+  return contents.flat();
+});
+
+/** Every value to mask from the secret files one container holds, read by its id or name. */
+export const readContainerSecretFiles = Effect.fnUntraced(function* (
+  api: EngineHttpApi,
+  ctx: ProviderErrorContext,
+  container: string,
+  files: ReadonlyArray<SecretFilePlan>,
+): Effect.fn.Return<ReadonlyArray<string>, ProviderError> {
+  const values = yield* Effect.forEach(
+    files,
+    Effect.fnUntraced(function* ({ target, source }) {
+      const content = yield* readFile(api, ctx, container, target);
+      if (content === undefined) return [];
+      const { substring, wholeToken } = secretFileRedaction(source, Redacted.value(content));
+      return [...substring, ...wholeToken];
+    }),
+    { concurrency: PARALLEL_READS },
+  );
+  return values.flat();
+});
