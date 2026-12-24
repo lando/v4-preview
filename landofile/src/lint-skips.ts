@@ -15,11 +15,11 @@ import type { RecordedLoadFailure } from "./load-failures.ts";
 import { unavailableEntryPath } from "./validation-path.ts";
 
 /**
- * Why a candidate lint could not read a file the Landofile names: the include cache lacks an include
- * and the lint never fetches, a `user:` include is outside the candidate, or a `load()` the host's
- * policy permits reads outside it. Undefined for any other failure.
+ * Why a read-only or candidate lint could not read a file the Landofile names: the include cache
+ * lacks an include and the lint never fetches, a `user:` include is outside the candidate, or a
+ * `load()` the host's policy permits reads outside it. Undefined for any other failure.
  */
-export const candidateUnavailableInclude = (
+export const unavailableIncludeOf = (
   error: { readonly _tag: string },
   /** What this lint's own load refused as outside its candidate (`LoadFailureRecorder.refusedReads`). */
   refusedReads: ReadonlySet<string>,
@@ -74,7 +74,7 @@ const userTargetOf = (source: string): string | undefined => {
 
 /** A root entry keeps its path as the skip path; a nested one has only its authored source. */
 export const unavailableIncludeFact = (
-  { key, source, message }: NonNullable<ReturnType<typeof candidateUnavailableInclude>>,
+  { key, source, message }: NonNullable<ReturnType<typeof unavailableIncludeOf>>,
   rootFile: string,
 ): UnavailableSkipFact => ({
   key,

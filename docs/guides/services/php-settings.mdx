@@ -163,7 +163,7 @@ services:
 
 ## Fix a refused setting
 
-Lando checks `ini:` before it starts anything. Run the check yourself:
+Lando checks `ini:` before it starts anything. If you change a setting with `lando app:config:set`, the command saves it and warns you right away when the app won't start with it. After editing the file by hand, run the check yourself:
 
 ```sh
 lando app:config:lint
@@ -290,7 +290,7 @@ If a value doesn't change after a restart, look for a later override. Run `lando
       <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
     </Step>
     <Step name="managed-keys">
-      <Run command={`lando app:config:set 'services.appserver.ini["xdebug.mode"]' develop`} />
+      <Verify command={`lando app:config:set 'services.appserver.ini["xdebug.mode"]' develop`} expect={{ stderr: { regex: "Saved, but the app's configuration has 1 error\\. Until you fix it, the app won't start[\\s\\S]*ini sets xdebug\\.mode, which Lando manages[\\s\\S]*Choose the mode with xdebug: " } }} />
       <Run command={`lando app:config:set 'services.appserver.ini["xdebug.client_host"]' 10.0.0.1`} />
       <Run command={`lando app:config:set 'services.appserver.ini["xdebug.client_port"]' 9000`} />
       <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.reason == "settings.managed-key") | .path | join("/")] | join(",")'`} expectExit={1} expect={{ stdout: "services/appserver/ini/xdebug.client_host,services/appserver/ini/xdebug.client_port,services/appserver/ini/xdebug.mode\n" }} />
