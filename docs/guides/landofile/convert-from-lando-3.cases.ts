@@ -718,4 +718,114 @@ export const cases: readonly GuideCase[] = [
         expect(yield* steps()).toEqual(php);
       }),
   },
+  {
+    id: "convert-keeps-authored-layout",
+    reason:
+      "The page tells readers their comments survive. Secrets in comments must stay out of previews, and later edits must not lose the layout.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const file = Bun.file(join(context.testDir, ".lando.yml"));
+        const readFile = Effect.promise(() => file.text());
+        const succeed = (command: string) =>
+          Effect.map(context.runCli(command), (result) => {
+            expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+            return result.stdout;
+          });
+        yield* Effect.promise(() =>
+          Bun.write(
+            file,
+            `# Orchard shop. DB_PASSWORD: prosesecret
+# API_TOKEN: colonsecret
+
+services:
+  # the site
+  worker:
+    type: php:8.3 # password=inlinesecret
+    # API_TOKEN=equalsecret
+    build:
+      - composer install # vendor
+
+tooling:
+  reset:
+    service: worker
+    cmd: | # careful
+      echo one
+
+      echo two
+name: orchard
+`,
+          ),
+        );
+        const secrets = /(?:colon|equal|inline|prose)secret/u;
+        const json = yield* succeed(preview);
+        const human = yield* succeed("lando app:config:translate --from lando3");
+        for (const shown of [json, human]) {
+          expect(shown).toContain("API_TOKEN");
+          expect(shown).not.toMatch(secrets);
+        }
+
+        expect(yield* succeed(`${preview} --write`)).not.toMatch(secrets);
+        const written = yield* readFile;
+        expect(Bun.YAML.parse(JSON.parse(json).result.content)).toEqual(Bun.YAML.parse(written));
+        expect(written.slice(written.indexOf("\n") + 1)).toBe(`# Orchard shop. DB_PASSWORD: prosesecret
+# API_TOKEN: colonsecret
+
+services:
+  # the site
+  worker:
+    type: php:8.3 # password=inlinesecret
+    # API_TOKEN=equalsecret
+    build:
+      prepare:
+        - run: "composer install" # vendor
+
+tooling:
+  reset:
+    service: worker
+    wrapper: true
+    cmd: | # careful
+      echo one
+
+      echo two
+name: orchard
+`);
+
+        yield* succeed("lando app:config:translate --from lando4 --format=json --write");
+        expect(yield* readFile).toBe(written);
+        expect(JSON.parse(yield* succeed("lando app:config:lint --format=json")).result.valid).toBe(true);
+        yield* succeed("lando app:config set tooling.reset.description Reset");
+        yield* succeed("lando app:config unset services.worker.build");
+        const edited = yield* readFile;
+        for (const kept of ["# Orchard shop", "# the site", "# password=inlinesecret", "cmd: | # careful"])
+          expect(edited).toContain(kept);
+        expect(Bun.YAML.parse(edited)).toMatchObject({
+          services: { worker: { type: "php:8.3" } },
+          tooling: { reset: { cmd: "echo one\n\necho two\n", description: "Reset" } },
+        });
+      }),
+  },
+  {
+    id: "convert-comments-example",
+    reason: "The page shows a file before and after conversion. Readers compare theirs with it line by line.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const page = yield* Effect.promise(() =>
+          Bun.file(join(import.meta.dir, "convert-from-lando-3.mdx")).text(),
+        );
+        const [before, after] = [
+          ...page.matchAll(/^```yaml.*\n# .*\n(# The orchard shop\n[^`]*)^```$/gmu),
+        ].map(([, example]) => example);
+        if (before === undefined || after === undefined) throw new Error("The page lost its example.");
+        const file = join(context.testDir, ".lando.yml");
+        yield* Effect.promise(() => Bun.write(file, before));
+        const written = yield* context.runCli(`${preview} --write`);
+        expect(written.exitCode, written.stderr).toBe(0);
+        const content = yield* Effect.promise(() => Bun.file(file).text());
+        expect(content.slice(content.indexOf("\n") + 1)).toBe(after);
+      }),
+  },
 ];

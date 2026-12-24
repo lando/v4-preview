@@ -45,9 +45,10 @@ const cleanupInventory = Effect.fnUntraced(function* (
       ...(explicit ? { forgetForeign: true } : {}),
     },
   );
-  yield* cleanup;
+  return (yield* cleanup).skipped ?? [];
 });
 
+/** Returns what the provider left in place. */
 export const cleanupScratchOwnedState = Effect.fn("ScratchApp.cleanupOwnedState")(
   function* (input: {
     readonly plan: AppPlanBase;
@@ -58,21 +59,23 @@ export const cleanupScratchOwnedState = Effect.fn("ScratchApp.cleanupOwnedState"
   }) {
     const { plan, provider, keepVolumes, explicit } = input;
     const ownerRoot = plan.identity?.appRoot ?? plan.root;
-    if (provider.cleanupOwnedResources !== undefined)
-      yield* cleanupInventory(
-        {
-          appRoot: ownerRoot,
-          ownerKey: planAppIdentity(plan).ownerKey,
-          providerId: plan.provider,
-          appIds: [plan.id],
-        },
-        plan.id,
-        keepVolumes,
-        explicit,
-      );
-    if (keepVolumes) return;
+    const skipped =
+      provider.cleanupOwnedResources === undefined
+        ? []
+        : yield* cleanupInventory(
+            {
+              appRoot: ownerRoot,
+              ownerKey: planAppIdentity(plan).ownerKey,
+              providerId: plan.provider,
+              appIds: [plan.id],
+            },
+            plan.id,
+            keepVolumes,
+            explicit,
+          );
+    if (keepVolumes) return skipped;
     const store = yield* Effect.serviceOption(StateStore);
-    if (Option.isNone(store)) return;
+    if (Option.isNone(store)) return skipped;
     for (const plannedStore of plan.stores) {
       const ref = {
         app: planDataId(plan),
@@ -103,13 +106,15 @@ export const cleanupScratchOwnedState = Effect.fn("ScratchApp.cleanupOwnedState"
         }),
       );
     }
+    return skipped;
   },
   (effect) => effect.pipe(mapFailures(scratchCleanupError)),
 );
 
 /**
  * A planless teardown's only record of what a scratch still owns is its inventories; each is
- * cleaned up for that scratch id alone, even where it shares a root with another app.
+ * cleaned up for that scratch id alone, even where it shares a root with another app. Returns what
+ * the providers left in place.
  */
 export const cleanupScratchInventory = Effect.fn("ScratchApp.cleanupInventory")(
   function* (input: {
@@ -119,9 +124,11 @@ export const cleanupScratchInventory = Effect.fn("ScratchApp.cleanupInventory")(
     readonly explicit: boolean;
   }) {
     const id = AppId.make(input.id);
-    for (const hints of input.ownership)
-      if (hints.appIds.includes(id))
-        yield* cleanupInventory({ ...hints, appIds: [id] }, id, input.keepVolumes, input.explicit);
+    const owned = input.ownership.filter((hints) => hints.appIds.includes(id));
+    const skipped = yield* Effect.forEach(owned, (hints) =>
+      cleanupInventory({ ...hints, appIds: [id] }, id, input.keepVolumes, input.explicit),
+    );
+    return skipped.flat();
   },
   (effect) => effect.pipe(mapFailures(scratchCleanupError)),
 );

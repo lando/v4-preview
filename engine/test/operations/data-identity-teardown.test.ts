@@ -164,6 +164,7 @@ test.each([undefined, "inventory", "orphans"] as const)(
       workers: [],
       otherProviderWorkers: [],
       leftoverRoots: [],
+      recordRoots: [],
       followUpOrphans: false,
       options: { volumes: true },
     };

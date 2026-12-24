@@ -25,7 +25,7 @@ import {
 } from "./spec/format-capabilities";
 import type { AttachedFlagValue, CliArgDefinition, CliFlagDefinition, FlagDefinition } from "./spec/metadata";
 import { HelpTokenResolution } from "./token-resolution";
-import type { ToolingAvailability } from "./tooling-route";
+import { type ToolingAvailability, acceptsRawArguments } from "./tooling-availability";
 
 export { HelpTokenResolution } from "./token-resolution";
 
@@ -531,7 +531,6 @@ export const toolingHelpPage = (
   }
   const { primary, extras } = options.names;
   const input = availability.input;
-  const acceptsRawArguments = input.acceptsArguments && input.flags.length + input.args.length === 0;
   const flags = input.flags.map(({ alias, boolean, ...flag }) =>
     helpItemRow(
       helpFlagToken(flag.name, {
@@ -558,7 +557,9 @@ export const toolingHelpPage = (
     usage: helpUsage(
       primary,
       flags,
-      acceptsRawArguments ? ["[args...]"] : input.args.map((arg) => helpArgToken(arg.name, arg.required)),
+      acceptsRawArguments(input)
+        ? ["[args...]"]
+        : input.args.map((arg) => helpArgToken(arg.name, arg.required)),
     ),
     sections: [
       ...aliasSection(extras),
@@ -571,7 +572,7 @@ export const toolingHelpPage = (
     footer: [
       ...(availability.runs === undefined ? [] : [toolingRunHelp(availability.runs)]),
       ...(sharedFlags === undefined ? [] : [sharedFlags]),
-      ...(acceptsRawArguments ? [rawArgumentsHint] : []),
+      ...(acceptsRawArguments(input) ? [rawArgumentsHint] : []),
     ],
   };
 };

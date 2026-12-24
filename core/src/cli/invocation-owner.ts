@@ -20,6 +20,7 @@ import { preCommandOutputMode, staticCommandTailGlobals } from "./failure-output
 import { hostProxyDenied } from "./host-proxy/call-context";
 import { interruptOnAbort } from "./interrupt-on-abort";
 import {
+  HELP_POLICY,
   type InvocationHead,
   NO_CLAIMS,
   type OwnerPolicy,
@@ -94,14 +95,11 @@ export type InvocationOwner =
   | { readonly kind: "route-failure"; readonly failure: AliasResolutionFailure; readonly policy: OwnerPolicy }
   | { readonly kind: "unknown"; readonly token: string };
 
-const helpClaims: OwnerPolicy["claims"] = (token) =>
-  token === "--help" || token === "-h" || token === "--all" ? { takesNext: false } : undefined;
-
 /** The tokens each owner reads after its command name. Pure and synchronous. */
 export const ownerPolicy = (owner: InvocationOwner): OwnerPolicy => {
   switch (owner.kind) {
     case "help":
-      return { tail: "none", claims: helpClaims, reservedOutput: [] };
+      return HELP_POLICY;
     case "built-in":
       return specOwnerPolicy(owner.entry.meta, flagDefinitionsForCommand(owner.entry.meta));
     case "plugin":

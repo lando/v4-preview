@@ -15,14 +15,13 @@ import { BUN_SHELL_SCRIPT_EXTENSION, canonicalIdFromRelativePath } from "./bun-s
 
 export { canonicalIdFromRelativePath } from "./bun-sh-identity.ts";
 
-import { inspectScriptContent, readScriptContent, scriptServiceProblem } from "./bun-sh-inspection.ts";
+import { inspectScriptContent, readScriptFile, scriptServiceProblem } from "./bun-sh-inspection.ts";
 import { isBunShellScriptMetadataFailure } from "./bun-sh-metadata.ts";
+import { SCRIPTS_DIRNAME } from "./bun-sh-source.ts";
 import { mountedEntry, mountedMissing } from "./candidate-root.ts";
 
 export { bunShellFrontMatterCoordinates } from "./bun-sh-frontmatter.ts";
 export { inspectScriptContent, parseScriptFile } from "./bun-sh-inspection.ts";
-
-export const SCRIPTS_DIRNAME = join(".lando", "scripts");
 
 export interface DiscoveredBunShellScript {
   readonly id: string;
@@ -199,7 +198,7 @@ export const inspectBunShellScripts = Effect.fn("Landofile.inspectBunShellScript
       });
     }
     for (const entry of group) {
-      const read = yield* readScriptContent(entry.absolutePath).pipe(Effect.result);
+      const read = yield* readScriptFile(entry.absolutePath).pipe(Effect.result);
       if (Result.isFailure(read)) {
         const error = read.failure;
         problems.push({
@@ -214,10 +213,14 @@ export const inspectBunShellScripts = Effect.fn("Landofile.inspectBunShellScript
       }
       files.push({
         relativePath: entry.relativePath,
-        contentDigest: sha256Hex(read.success),
+        contentDigest: sha256Hex(read.success.bytes),
       });
       if (group.length > 1) continue;
-      const parsed = yield* inspectScriptContent(entry.absolutePath, entry.relativePath, read.success);
+      const parsed = yield* inspectScriptContent(
+        entry.absolutePath,
+        entry.relativePath,
+        read.success.content,
+      );
       const canonical = canonicalIdFromRelativePath(entry.relativePath);
       problems.push(
         ...parsed.problems.map((problem) => ({
@@ -226,7 +229,7 @@ export const inspectBunShellScripts = Effect.fn("Landofile.inspectBunShellScript
         })),
       );
       if (parsed.script !== undefined) {
-        const serviceProblem = scriptServiceProblem(parsed.script, read.success);
+        const serviceProblem = scriptServiceProblem(parsed.script, read.success.content);
         if (serviceProblem === undefined) out.push(parsed.script);
         else problems.push(serviceProblem);
       }

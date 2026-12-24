@@ -138,11 +138,14 @@ export const pluginTopicRows = (
 const bundledPluginTopics = pluginTopicRows(BUNDLED_COMMAND_DESCRIPTORS, BUNDLED_PLUGIN_MANIFESTS);
 const topics: Readonly<Record<string, { readonly description: string }>> = COMMAND_TOPICS;
 
+export const helpTopicSummary = (topic: string): string =>
+  isFixedHelpTopic(topic) ? fixedTopics[topic] : (topics[topic]?.description ?? "");
+
 export const moreRows = (pluginTopics = bundledPluginTopics) =>
   [
     ...HELP_TOPICS.map((topic) => ({
       token: `lando help ${topic}`,
-      summary: isFixedHelpTopic(topic) ? fixedTopics[topic] : (topics[topic]?.description ?? ""),
+      summary: helpTopicSummary(topic),
     })),
     ...pluginTopics,
     { token: "lando help --all", summary: "Every command and alias" },

@@ -158,7 +158,7 @@ export const sanitizeAppName = (appName: string): string => {
 // `name:` but live in different directories must not overwrite each other's
 // app-scoped caches; 12 hex chars (48 bits) avoids collisions across one user's
 // filesystem while keeping the dir name grep-friendly.
-const appRootFingerprint = (appRoot: string): string =>
+export const appRootFingerprint = (appRoot: string): string =>
   createHash("sha256").update(appRoot).digest("hex").slice(0, 12);
 
 // --- derived path factory ----------------------------------------------------

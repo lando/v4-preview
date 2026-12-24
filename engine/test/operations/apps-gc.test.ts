@@ -62,7 +62,10 @@ const at = (name: string, root = AbsolutePath.make(`/missing/apps-gc-${name}`)):
 
 const fixture = (names: readonly string[] = ["one", "two"], retainData = false, foreign = false) => {
   const harness = makeHarness();
-  const paths = makeLandoPaths({ userDataRoot: harness.userDataRoot });
+  const paths = makeLandoPaths({
+    userDataRoot: harness.userDataRoot,
+    userCacheRoot: join(harness.userDataRoot, "cache"),
+  });
   let plans = names.map((name) => at(name));
   let listed = [providerId];
   const destroyed: string[] = [];

@@ -237,7 +237,7 @@
       "open:(options:ExecutionSessionOptions) => Effect.Effect<ExecutionSession,ExecutionPolicyError|ExecutionSessionClosedError,Scope.Scope>"
     ],
     "FileSyncEngine": [
-      "appLifecycle?:{ invalidateDrain:(app:AppRef) => Effect.Effect<void,FileSyncStartError>;drain:(app:AppRef) => Effect.Effect<void,FileSyncStopError>;dispose:(app:AppRef) => Effect.Effect<void,FileSyncStopError>;completeDisposal:(app:AppRef) => Effect.Effect<void,FileSyncStopError>;disposalPhase:(app:AppRef) => Effect.Effect<FileSyncDisposalPhase,FileSyncStopError>;}",
+      "appLifecycle?:{ invalidateDrain:(app:AppRef) => Effect.Effect<void,FileSyncStartError>;drain:(app:AppRef) => Effect.Effect<void,FileSyncStopError>;dispose:(app:AppRef) => Effect.Effect<void,FileSyncStopError>;completeDisposal:(app:AppRef) => Effect.Effect<void,FileSyncStopError>;forgetDisposal?:(app:AppRef) => Effect.Effect<void,FileSyncStopError>;disposalPhase:(app:AppRef) => Effect.Effect<FileSyncDisposalPhase,FileSyncStopError>;}",
       "bindPreparedTargets?:(plan:AppPlanBase,targets:ReadonlyArray<PreparedFileSyncTarget>) => Effect.Effect<FileSyncEngineShape&{ boundApp:AppRef },FileSyncStartError>",
       "capabilities:FileSyncEngineCapabilities",
       "createSession:(spec:FileSyncSessionSpec) => Effect.Effect<FileSyncSessionRef,FileSyncError,Scope.Scope>",
@@ -695,7 +695,7 @@
       "systemDatabaseNames",
       "systemDatabaseRefusal"
     ],
-    "./digest": ["canonicalJson", "createSourceTreeDigest", "sha256Hex"],
+    "./digest": ["appIdentityKey", "canonicalJson", "createSourceTreeDigest", "sha256Hex"],
     "./docs/components": [
       "AxisToken",
       "CleanupProps",
@@ -1337,6 +1337,7 @@
       "landofileLayerRank",
       "landofilePolicyPath",
       "landofileValueHooks",
+      "legacyLandofileLayout",
       "legacyLandofileSignals",
       "listLayerMergeRules",
       "mergeLandofiles",
@@ -1350,6 +1351,7 @@
       "parseRoutePathPrefix",
       "parseRouteShorthand",
       "readLandofileFragment",
+      "readLandofileLayout",
       "reset",
       "resolveLayerMergeRule",
       "routeFilterIdentity",
@@ -2563,6 +2565,7 @@
       "maskOpenSecretConstruct",
       "nameSegments",
       "parseSecretReference",
+      "redactProseField",
       "redactSecretField",
       "redactValueWith",
       "resolveRedactedObjectKey",

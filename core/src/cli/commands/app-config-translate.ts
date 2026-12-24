@@ -33,6 +33,7 @@ import {
 import { encodeTranslateOutputs } from "./app-config-translate-encode.ts";
 import { validateTranslatedIncludeTargets } from "./app-config-translate-includes.ts";
 import { checkKeptIncludes } from "./app-config-translate-kept-includes.ts";
+import { maskOutputLayouts } from "./app-config-translate-layout.ts";
 import type { AppConfigTranslateResult } from "./app-config-translate-output.ts";
 import { renderTranslateTargets } from "./app-config-translate-output.ts";
 import { readTranslateDocuments, rejectUnreadLandofiles } from "./app-config-translate-read.ts";
@@ -201,13 +202,14 @@ export const appConfigTranslate = Effect.fn("AppConfigTranslate.translate")(func
     writableLayerIds: shape.writableLayerIds,
   });
 
+  const { redactor } = yield* resolveSecretsRedactor({ sourceEnv: (yield* CliInvocation).env });
   const encoded =
     outputs.length === 0 || frontendDiagnostics.some((diagnostic) => diagnostic.kind === "unsupported")
       ? []
       : yield* encodeTranslateOutputs(
           { appRoot, inputPath },
           {
-            outputs,
+            outputs: options.write === true ? outputs : maskOutputLayouts(outputs, redactor),
             currentLowerV4Fragments,
             unreadable,
             ...(expectations === undefined ? {} : { expectations }),
@@ -221,7 +223,6 @@ export const appConfigTranslate = Effect.fn("AppConfigTranslate.translate")(func
       lando4Layers: currentLowerV4Fragments,
       converted: new Map(encoded.map(({ target }) => [target.layer, target.content])),
     });
-  const { redactor } = yield* resolveSecretsRedactor({ sourceEnv: (yield* CliInvocation).env });
   const encodingDiagnostics = [...frontendDiagnostics, ...encoded.flatMap((result) => result.diagnostics)];
   const includeDiagnostics = yield* validateTranslatedIncludeTargets(appRoot, outputs);
   // Reading a TypeScript Landofile runs it, which conversion never does. One below the outputs is refused.

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { lstat, readdir } from "node:fs/promises";
+import { lstat, readdir, rm, rmdir } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { commandFailureCause, mapFailures, orDieWithRole } from "@lando/sdk/command-result";
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
@@ -32,7 +32,7 @@ import {
   removeEmptyDirectories,
   syncUniqueDirectories,
 } from "./fs-directories.ts";
-import { canonicalRoot } from "./fs-safety.ts";
+import { canonicalRoot, statMaybe } from "./fs-safety.ts";
 
 export type { BatchCheckpoint, BatchJournal, BatchReceipt, PreparedBatch };
 export { BatchRequest, ManagedFileTransactionError };
@@ -399,6 +399,38 @@ export const makeManagedFileBatches = (options: BatchOptions) => {
     yield* store.finish(lock);
   });
 
+  /**
+   * Removes the recovery state of an app root that is gone for good, named exactly as batches
+   * recorded it; `false` when it had none. A journal this build cannot read stays and fails.
+   */
+  const retire = Effect.fn("ManagedFileBatch.retire")(function* (root: string) {
+    const store = yield* openBatchJournal({
+      root,
+      userDataRoot: options.journalRoot(),
+      createDirectory: false,
+      phase: "cleanup",
+      privateFileAccess: options.privateFileAccess,
+    });
+    if ((yield* batchIO("cleanup", () => statMaybe(store.dir))) === null) return false;
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* store.acquireLock("recover");
+        yield* store.read;
+        yield* batchIO("cleanup", async () => {
+          for (const entry of await readdir(store.dir))
+            if (join(store.dir, entry) !== store.lockPath)
+              await rm(join(store.dir, entry), { recursive: true, force: true });
+        });
+      }),
+    );
+    // Releasing the lock removed its sentinel, except on Windows, which refuses to delete one in use.
+    yield* batchIO("cleanup", async () => {
+      if (process.platform === "win32") await rm(store.lockPath, { force: true });
+      await rmdir(store.dir);
+    });
+    return true;
+  });
+
   return {
     prepare: (request: BatchRequest) => prepare(request).pipe(Effect.map(({ prepared }) => prepared)),
     commit: (prepared: PreparedBatch) => commitPrepared(prepared),
@@ -412,6 +444,7 @@ export const makeManagedFileBatches = (options: BatchOptions) => {
     restartEmptyCreate,
     recover: recovery.recover,
     discard: recovery.discard,
+    retire,
     pending: recovery.pending,
   };
 };

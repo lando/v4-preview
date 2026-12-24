@@ -73,11 +73,18 @@ export const emitConverted = (fragment: unknown) => {
   );
 };
 
-export const makeCorpusHarness = async () => {
+export const readCorpusInput = async (set: typeof CorpusSet.Type) =>
+  legacyDocumentSet(await readCorpusFiles(set));
+
+export const loadCorpusTranslator = async () => {
   const ports = await loadLando3TranslatorPorts(serviceTypeFacts, undefined, {});
   const loader = makeConfigTranslators(ports).get("lando3");
   if (loader === undefined) throw new Error("Missing production lando3 translator");
-  const translator = await loader();
+  return loader();
+};
+
+export const makeCorpusHarness = async () => {
+  const translator = await loadCorpusTranslator();
   const runtime = ManagedRuntime.make(
     Layer.mergeAll(
       pluginRegistryLayer({ user: false, app: false }),

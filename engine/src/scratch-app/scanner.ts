@@ -40,11 +40,11 @@ const scannerError = (operation: string, message: string, cause: unknown): Scrat
       "Run `lando doctor`, fix the provider runtime, then run the same command again.",
   });
 
-export type SkippedScratchVolume = NonNullable<OwnedResourcesCleanupResult["skipped"]>[number];
+export type SkippedScratchResource = NonNullable<OwnedResourcesCleanupResult["skipped"]>[number];
 
 export interface ScratchVolumeDestroyOutcome {
   readonly removed: boolean;
-  readonly skipped: ReadonlyArray<SkippedScratchVolume>;
+  readonly skipped: ReadonlyArray<SkippedScratchResource>;
 }
 
 export interface ScratchResourceScannerService {
@@ -248,7 +248,7 @@ export class ScratchResourceScanner extends Context.Service<
         );
         const destroy = Effect.gen(function* () {
           let removed = false;
-          const skipped: SkippedScratchVolume[] = [];
+          const skipped: SkippedScratchResource[] = [];
           for (const [provider, volumes] of Map.groupBy(uniqueVolumes, (volume) => volume.provider)) {
             yield* removeExactVolumes(provider, "scratch:gc", volumes, (volume, outcome) => {
               switch (outcome.outcome) {

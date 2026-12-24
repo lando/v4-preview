@@ -98,8 +98,8 @@ const forbiddenRuntimeImport = (path: string): boolean =>
   path.startsWith("@oclif/") ||
   path.startsWith("@opentui/") ||
   path === "@lando/sdk" ||
-  // The dependency-free YAML namespace is cold-safe; its own imports are still walked here.
-  (path.startsWith("@lando/sdk/") && path !== "@lando/sdk/yaml") ||
+  // YAML and digest are cold-safe; their own imports are still walked here.
+  (path.startsWith("@lando/sdk/") && path !== "@lando/sdk/yaml" && path !== "@lando/sdk/digest") ||
   bundledPluginPackages.some((packageName) => path === packageName || path.startsWith(`${packageName}/`));
 
 describe("OpenTUI cold-start canary", () => {
@@ -207,21 +207,24 @@ describe("OpenTUI cold-start canary", () => {
     }
   });
 
-  test.each(["core/bin/lando.ts", "core/src/cli/index.ts"])(
-    "%s keeps forbidden runtime families outside its static closure",
-    (entry) => {
-      const closure = collectStaticClosure(join(repoRoot, entry), repoRoot);
-      const forbiddenImports = closure.imports.filter((edge) => forbiddenRuntimeImport(edge.path));
-      const generatedCompositionImports = closure.imports.filter((edge) => {
-        const resolved = edge.resolved;
-        return resolved !== undefined && generatedCompositionRoots.some((root) => isWithin(root, resolved));
-      });
+  test.each([
+    "core/bin/lando.ts",
+    "core/src/cli/index.ts",
+    "core/src/cli/completion/entry.ts",
+    "core/src/cli/completion/adapters.ts",
+    "core/src/cli/completion/shells.ts",
+  ])("%s keeps forbidden runtime families outside its static closure", (entry) => {
+    const closure = collectStaticClosure(join(repoRoot, entry), repoRoot);
+    const forbiddenImports = closure.imports.filter((edge) => forbiddenRuntimeImport(edge.path));
+    const generatedCompositionImports = closure.imports.filter((edge) => {
+      const resolved = edge.resolved;
+      return resolved !== undefined && generatedCompositionRoots.some((root) => isWithin(root, resolved));
+    });
 
-      expect(closure.files.size).toBeGreaterThan(0);
-      expect(forbiddenImports).toEqual([]);
-      expect(generatedCompositionImports).toEqual([]);
-    },
-  );
+    expect(closure.files.size).toBeGreaterThan(0);
+    expect(forbiddenImports).toEqual([]);
+    expect(generatedCompositionImports).toEqual([]);
+  });
 
   test("the cold recipe catalog follows the scaffold package without loading the compiled manifests", () => {
     const closure = collectStaticClosure(join(repoRoot, "core", "src", "recipes", "catalog.ts"), repoRoot);

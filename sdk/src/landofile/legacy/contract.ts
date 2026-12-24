@@ -59,6 +59,8 @@ export interface LegacyMappingNode {
 export interface LegacySequenceNode {
   readonly kind: "sequence";
   readonly items: ReadonlyArray<LegacyNode>;
+  /** The offset of each block item's `-`; empty for a flow sequence. */
+  readonly markers: ReadonlyArray<number>;
   readonly tag: string | undefined;
   readonly anchor: string | undefined;
   readonly span: LegacySourceSpan;

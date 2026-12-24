@@ -50,6 +50,8 @@ const destroyQuestion = (
   else kept.push("saved snapshots");
   if (deletes.purgeCaches) removed.push("unused shared cache volumes and this app's unused built images");
   else kept.push("shared cache volumes and reusable built images");
+  if (root !== undefined && provider === undefined)
+    removed.push("shell history, app caches, worker logs, and any unfinished config update");
 
   const subject = root === undefined ? "this app" : `the app left by ${root}`;
   const lines = [

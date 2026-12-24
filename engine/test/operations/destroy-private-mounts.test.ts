@@ -119,7 +119,7 @@ describe("private-mount cleanup on destroy and stop", () => {
     expect(existsSync(copy)).toBe(kept);
   });
 
-  test("a removal failure warns with LANDO_PRIVATE_MOUNTS_NOT_REMOVED and destroy still succeeds", async () => {
+  test("a removal failure warns with LANDO_APP_RECORD_NOT_REMOVED and destroy still succeeds", async () => {
     const harness = makeHarness();
     folders.push(harness.userDataRoot);
     const ownerKey = appIdentityKey("owner", plan.root);
@@ -133,11 +133,11 @@ describe("private-mount cleanup on destroy and stop", () => {
     );
     expect(result.outcome).toBe("destroyed");
     const warnings = harness.events.filter(
-      (event) => event._tag === "message.warn" && event.code === "LANDO_PRIVATE_MOUNTS_NOT_REMOVED",
+      (event) => event._tag === "message.warn" && event.code === "LANDO_APP_RECORD_NOT_REMOVED",
     );
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toMatchObject({
-      code: "LANDO_PRIVATE_MOUNTS_NOT_REMOVED",
+      code: "LANDO_APP_RECORD_NOT_REMOVED",
       context: { path: expectedPath },
     });
   });

@@ -1,6 +1,6 @@
 import { Predicate, Schema } from "effect";
 
-import { sha256Hex } from "../digest/index.ts";
+import { appIdentityKey } from "../digest/index.ts";
 import { ArtifactBuildSpec, ArtifactRef } from "./artifacts.ts";
 import { DatabaseConnection, ServiceCreds } from "./database-connection.ts";
 import { ServiceDotenvPlan } from "./dotenv-plan.ts";
@@ -492,8 +492,7 @@ export type FileSyncPlan = typeof FileSyncPlan.Type;
  * as the owner input because cwd forks share a source root and their configured
  * instance path need not be canonical or survive until orphan cleanup.
  */
-export const appIdentityKey = (kind: "owner" | "repository", canonicalPath: string): string =>
-  sha256Hex(`${kind}\0${canonicalPath}`);
+export { appIdentityKey } from "../digest/index.ts";
 
 /** Resolve ownership from a planned identity or an older plan's canonical root. */
 export const planAppIdentity = (plan: Pick<AppPlan, "root" | "identity">): AppIdentity =>

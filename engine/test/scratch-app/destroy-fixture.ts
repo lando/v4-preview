@@ -126,6 +126,10 @@ interface DestroyFixtureOptions {
   readonly foreignInventory?: boolean;
   /** Model a scratch volume whose generation changed before removal; the provider retains it. */
   readonly changedVolume?: boolean;
+  /** The provider leaves a container it cannot prove is this scratch app's in place. */
+  readonly skippedContainer?: boolean;
+  /** Only the ownership cleanup finds that container; the bring-down does not report it. */
+  readonly skippedInventoryContainer?: boolean;
 }
 
 export const withDestroyFixture = async (
@@ -213,6 +217,7 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
       "dev.lando.volume-instance": "generation-1",
     },
   };
+  const keptContainer = { appId: id, kind: "container" as const, resource: "web", reason: "not owned" };
   const sourceRoot = AbsolutePath.make(join(root, "source-app"));
   if (options.copyFail) {
     await mkdir(sourceRoot, { recursive: true });
@@ -303,7 +308,12 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
       Effect.sync(() => {
         calls.push(`cleanup:${request.appIds?.join(",")}:releaseCaches=${request.releaseCaches}`);
         ownership = ownership.filter((hints) => hints.appRoot !== cleanupRoot);
-        return { servicesRemoved: [], networksRemoved: 0, volumesRemoved: { data: 0, cache: 0 } };
+        return {
+          servicesRemoved: [],
+          networksRemoved: 0,
+          volumesRemoved: { data: 0, cache: 0 },
+          ...(options.skippedInventoryContainer === true ? { skipped: [keptContainer] } : {}),
+        };
       }),
     bringDown: (target: { readonly app: AppId }, request: BringDownOptions) =>
       Effect.sync(() => {
@@ -328,6 +338,7 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
                   kind: "removed" as const,
                   containers: [],
                   volumesRemoved: { data: 0, cache: 0 },
+                  ...(options.skippedContainer === true ? { skipped: [keptContainer] } : {}),
                   ...(options.changedVolume === true && request.volumes === true
                     ? {
                         skipped: [

@@ -175,7 +175,8 @@ If you are looking for a public surface or policy:
 | `RuntimeStorageRow` `apps:gc` runtime storage row schema | 08 | §8.2 |
 | `RuntimeStorageItemOutcome` `apps:gc` runtime storage item outcome schema | 08 | §8.2 |
 | `RuntimeStorageOutcome` `apps:gc` runtime storage removal outcome schema | 08 | §8.2 |
-| Missing app roots known only from ownership hints, host workers, or data identity (`apps:gc` `unreadableRecords` / `unattributableRecords`, doctor `missing-app-root`) | 07 + 08 + 12 | §7.4 + §8.2 + §12.7.2 |
+| Missing app roots known only from ownership hints, host workers, command caches, or data identity (`apps:gc` `appCaches` / `unreadableRecords` / `unattributableRecords`, doctor `missing-app-root`) | 07 + 08 + 12 | §7.4 + §8.2 + §12.7.2 |
+| Host-side app record retirement (`LANDO_APP_RECORD_NOT_REMOVED`, `forgetDisposal`) | 11 + 12 | §10.6.1 + §12.4 |
 | Early conditional non-root low-port warning without runtime probing | 06 | §6.15 |
 | Service `dotenv`, activation and scratch/global warnings, `ensureBlock`, and Laravel scaffold seeding | 06 + 07 + 08 + 11 | §6.2 + §6.15 + §7.3.1 + §8.8.10 + §10.13 |
 | Framework/recipe test-environment isolation: unset `RAILS_ENV`/`DJANGO_SETTINGS_MODULE`/`FLASK_APP`/`NODE_ENV`, Rails libpq variables and `app_development` default, and Symfony Doctrine test-schema isolation | 06 + 08 | §6.12.2 + §6.12.4 + §8.8.10 |
@@ -220,6 +221,7 @@ If you are looking for a public surface or policy:
 | Invocation directory (`RuntimeCwd`), relative host path arguments, and scoped host execution | 03 + 08 + 11 | §3.4 + §8.3 + §10.7 |
 | Destructive policy, `CommandConfirmation`, destructive tooling tasks, and CLI-owned `--yes`/`-y` | 08 + 10 + 11 | §8.3.1 + §8.5.1 + §9.4 + §10.14 |
 | Single native dispatch, help projection, unavailable rows, and internal/disabled visibility | 08 | §8.4.1 + §8.4.2 |
+| Shell tab completion: `meta:completion`, the versioned `lando-completion` request and reply, first-Tab registration through `lando shellenv`, and what each place on the line offers | 08 + 11 + 12 | §8.4.3 + §10.8 + §12.2 |
 | Structured tooling diagnostics, disclosure bounds, and tooling source provenance | 08 + 12 | §8.7 + §12.1 |
 | Token ownership between the dispatcher and a command: command tails for exec/ssh/run, plugin commands, wrappers, and `bun`/`x`; declared tooling flags; short-option bundles; unknown-flag rejection | 08 | §8.3, §8.5 |
 | Tooling schemas, named-first binding, boolean projection, sensitivity, retained input revisions, and live MCP catalog replacement | 08 | §8.5.1 |
@@ -255,6 +257,7 @@ If you are looking for a public surface or policy:
 | Plugin identity, discovery, and manifest schema | 10 | §9.1 + §9.4 |
 | Plugin contribution surfaces | 10 | §9.5 |
 | Plugin install, loading, trust (`trustSource`, `trustScope`, `trustStatus`, `meta:plugin:remove --revoke-trust`), Git commit pins, and source-preserving updates | 10 | §9.6 + §9.7 |
+| Installed plugin command input projection (`plugin-command-inputs`): freshness, writers, and readers | 08 + 10 + 12 | §8.11.3 + §9.7 + §12.1 |
 | `LandoPluginContext` capabilities | 10 | §9.8 |
 | Durable `lando` grants, scope-local `lando-session`, and 1Password references | 10 | §9.5.1 |
 | Plugin authoring commands (`PluginLinkConflictError`, `PluginUnlinkNotLinkedError`) | 10 | §9.10 |

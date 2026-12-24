@@ -11,14 +11,17 @@ const DEFAULT_BASELINE = resolve(REPO_ROOT, "scripts/bench-baselines.json");
 const DEFAULT_BINARY = resolve(REPO_ROOT, "core/dist/lando");
 
 /** The Landofile the stale index was built from, and the one the app has now. */
-const INDEXED_LANDOFILE = "name: alias-bench\n";
-const CURRENT_LANDOFILE = "name: alias-bench\ncommandAliases:\n  custom:\n    ver: meta:version\n";
+const INDEXED_LANDOFILE = "name: alias-bench\ntooling:\n  greet:\n    service: :host\n    cmd: echo hi\n";
+const CURRENT_LANDOFILE = `${INDEXED_LANDOFILE}commandAliases:\n  custom:\n    ver: meta:version\n`;
 
 /** The command index state every sample of a case starts from. */
 type IndexState = "fresh" | "stale" | "missing";
 
-/** What a sample must have run: help for a command, or the command itself. */
-type Ran = { readonly help: string } | { readonly command: string };
+/** What a sample must have run: help for a command, the command itself, or a Tab that offered these. */
+type Ran =
+  | { readonly help: string }
+  | { readonly command: string }
+  | { readonly offers: ReadonlyArray<string> };
 
 interface BenchCase {
   readonly id: string;
@@ -27,7 +30,9 @@ interface BenchCase {
   readonly ran: Ran;
 }
 
-/** Alias routing on and off the fresh-index path; no case may rebuild the index. */
+const tab = (word: string): ReadonlyArray<string> => ["__internal:complete", "1", "bash", "1", "lando", word];
+
+/** Alias routing and shell completion on and off the fresh-index path; no case may rebuild the index. */
 export const CASES: ReadonlyArray<BenchCase> = [
   { id: "remappable-help-fresh", state: "fresh", argv: ["version", "--help"], ran: { help: "meta:version" } },
   { id: "remappable-help-stale", state: "stale", argv: ["version", "--help"], ran: { help: "meta:version" } },
@@ -46,6 +51,9 @@ export const CASES: ReadonlyArray<BenchCase> = [
   { id: "fixed-help-stale", state: "stale", argv: ["stop", "--help"], ran: { help: "app:stop" } },
   { id: "canonical-help-stale", state: "stale", argv: ["app:stop", "--help"], ran: { help: "app:stop" } },
   { id: "custom-alias-run-stale", state: "stale", argv: ["ver"], ran: { command: "meta:version" } },
+  { id: "complete-task-fresh", state: "fresh", argv: tab("gree"), ran: { offers: ["greet"] } },
+  { id: "complete-task-stale", state: "stale", argv: tab("gree"), ran: { offers: [] } },
+  { id: "complete-built-in-stale", state: "stale", argv: tab("star"), ran: { offers: ["start"] } },
 ];
 
 interface Options {
@@ -57,9 +65,9 @@ interface Options {
 
 const usage = `Usage: bun run scripts/bench-command-alias-routing.ts [options]
 
-Times command-alias routing in an app whose command index is fresh, stale, or missing. Every
-sample starts from that index state, must run the intended command, and must leave the index as
-it found it.
+Times command-alias routing and shell completion in an app whose command index is fresh, stale,
+or missing. Every sample starts from that index state, must run the intended command, and must
+leave the index as it found it.
 
 Options:
   --binary <path>     Lando binary to benchmark (default: core/dist/lando)
@@ -207,6 +215,13 @@ const enter = async (fixture: Fixture, state: IndexState): Promise<Uint8Array | 
 /** Why a sample doesn't count, or undefined when it ran the intended command and rebuilt nothing. */
 const sampleProblem = (benchCase: BenchCase, stdout: string, rebuilt: boolean): string | undefined => {
   if (rebuilt) return "the command index was rebuilt";
+  if ("offers" in benchCase.ran) {
+    const [header, ...candidates] = stdout.trimEnd().split("\n");
+    const offered = candidates.map((line) => line.split("\t", 1)[0]);
+    return header === "lando-completion 1 none" && offered.join() === benchCase.ran.offers.join()
+      ? undefined
+      : `it replied ${JSON.stringify(stdout.slice(0, 200))}`;
+  }
   let envelope: {
     readonly command?: unknown;
     readonly ok?: unknown;
@@ -247,8 +262,9 @@ const runCase = async (
 ): Promise<{ readonly coldMs: number[]; readonly warmMs: number[] }> => {
   const sample = async () => {
     const before = await enter(fixture, benchCase.state);
+    const argv = "offers" in benchCase.ran ? benchCase.argv : [...benchCase.argv, "--format=json"];
     const start = performance.now();
-    const result = await run(binary, fixture, [...benchCase.argv, "--format=json"]);
+    const result = await run(binary, fixture, argv);
     const elapsed = performance.now() - start;
     if (result.exitCode !== 0)
       throw new Error(

@@ -7,6 +7,7 @@ const repoRoot = resolve(import.meta.dirname, "../../..");
 const outputsByGenerator = {
   "bundled-plugins": ["core/src/plugins/generated/bundled.ts", "core/src/plugins/generated/renderers.ts"],
   "bundled-command-descriptors": ["core/src/cli/generated/bundled-command-descriptors.ts"],
+  "config-key-candidates": ["core/src/cli/generated/config-key-candidates.ts"],
 } as const;
 
 // Each generator's inputs, including its catalog dependencies' outputs, already exist:

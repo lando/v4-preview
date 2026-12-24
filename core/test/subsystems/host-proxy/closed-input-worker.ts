@@ -1,8 +1,11 @@
 import { createServer } from "node:net";
-import { defaultSpawnWorker } from "@lando/engine/subsystems/host-proxy/worker-process";
+import {
+  type HostProxyWorkerSpawnSpec,
+  defaultSpawnWorker,
+} from "@lando/engine/subsystems/host-proxy/worker-process";
 import { ownerOnlyFileAccess } from "../../_support/private-file-access.ts";
 
-export const closedInputWorker = async (logsDir: string, exits: boolean) => {
+export const closedInputWorker = async (logsDir: string, exits: boolean, spec: HostProxyWorkerSpawnSpec) => {
   const connection = Promise.withResolvers<import("node:net").Socket>();
   const server = createServer((socket) => connection.resolve(socket));
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -21,9 +24,8 @@ export const closedInputWorker = async (logsDir: string, exits: boolean) => {
       });
       socket.on("data", () => { console.error("controlled worker crash"); process.exit(7); });
     `,
-      "--app-id",
-      "demo",
     ],
+    ...(spec.app === undefined ? {} : { app: spec.app }),
     logsDir,
     privateFileAccess: ownerOnlyFileAccess,
   });

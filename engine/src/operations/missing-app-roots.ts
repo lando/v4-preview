@@ -12,7 +12,13 @@ type PlacementLookup = (
   root: AbsolutePath,
 ) => Effect.Effect<RootRecordEvidence | undefined, unknown>;
 
-export const scanMissingAppRoots = Effect.fn("AppOperation.scanMissingAppRoots")(function* () {
+/**
+ * `commandCachesOf` reads command caches for that root only, so checking each root of a prune does
+ * not reread every cache on the host.
+ */
+export const scanMissingAppRoots = Effect.fn("AppOperation.scanMissingAppRoots")(function* (
+  options: { readonly commandCachesOf?: AbsolutePath } = {},
+) {
   const registry = yield* RuntimeProviderRegistry;
   const records = yield* Effect.serviceOption(EngineRecords);
   const selected = yield* TeardownProvider;
@@ -97,10 +103,14 @@ export const scanMissingAppRoots = Effect.fn("AppOperation.scanMissingAppRoots")
   }
   if (ids.length === 0 && selected === undefined && registry.observeRuntime !== undefined)
     snapshots.push(...(yield* registry.observeRuntime));
-  const inventory = yield* collectMissingAppRoots(snapshots, (providerId, root) => {
-    const placement = placements.get(providerId);
-    return placement === undefined ? Effect.succeed(undefined) : placement(providerId, root);
-  });
+  const inventory = yield* collectMissingAppRoots(
+    snapshots,
+    (providerId, root) => {
+      const placement = placements.get(providerId);
+      return placement === undefined ? Effect.succeed(undefined) : placement(providerId, root);
+    },
+    options.commandCachesOf,
+  );
   for (const [id, failure] of inventory.scanFailures) {
     const index = scans.findIndex((scan) => scan.providerId === id);
     if (index < 0) scans.push(failure);

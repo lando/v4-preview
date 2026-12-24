@@ -39,6 +39,7 @@ const mapping = (
 const seq = (items: ReadonlyArray<LegacyNode>, tag?: string): LegacyNode => ({
   kind: "sequence",
   items,
+  markers: [],
   tag,
   anchor: undefined,
   span,

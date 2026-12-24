@@ -12,7 +12,7 @@ import { scratchGcCandidates } from "./gc-candidates.ts";
 import { isCanonicalScratchId, scratchIdForInstanceRoot } from "./identity.ts";
 import type { makeScratchLifecycleLock } from "./lifecycle-lock.ts";
 import { ScratchRegistry } from "./registry.ts";
-import { ScratchResourceScanner, type SkippedScratchVolume } from "./scanner.ts";
+import { ScratchResourceScanner, type SkippedScratchResource } from "./scanner.ts";
 
 const directoryScratchIds = (base: string, accept: (id: string) => boolean) =>
   Effect.tryPromise({
@@ -91,7 +91,7 @@ export const makeScratchGc = Effect.fnUntraced(function* (services: {
     if (options?.prune !== true) return { inspected, candidates, reaped: [], errors: [] };
     const reaped: string[] = [];
     const errors: string[] = [];
-    const skipped: SkippedScratchVolume[] = [];
+    const skipped: SkippedScratchResource[] = [];
     // One built-image sweep after every reap, not one per scratch id.
     yield* withBuiltImageCleanupBatch(
       Effect.gen(function* () {
@@ -106,7 +106,7 @@ export const makeScratchGc = Effect.fnUntraced(function* (services: {
               { id, instanceRoot },
               Effect.gen(function* () {
                 if (!(yield* candidatesNow).candidates.includes(id))
-                  return { finalized: false, skipped: [] as ReadonlyArray<SkippedScratchVolume> };
+                  return { finalized: false, skipped: [] as ReadonlyArray<SkippedScratchResource> };
                 // Desired cache may miss after a frame bump; reap recovers the applied plan first.
                 const plan = yield* services.readCachedPlan(planCache);
                 return yield* services.reap({

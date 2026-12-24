@@ -16,7 +16,7 @@ lando app:config:translate
 
 Lando detects the source files, picks a translator, and prints the canonical v4 Landofile it would produce. Nothing is written. No `.lando.yml.canonical` appears next to your file.
 
-The bundled `lando4` translator ships with Lando, so a v4 Landofile round-trips out of the box. Other translators come from plugins. If you author a recipe, declare its Landofile under `config`; `lando init` no longer runs commands from a recipe to generate it.
+The bundled `lando4` translator ships with Lando, so a v4 Landofile round-trips out of the box, with your comments and key order in place. Other translators come from plugins. If you author a recipe, declare its Landofile under `config`; `lando init` no longer runs commands from a recipe to generate it.
 
 ## Preview the result
 
@@ -41,7 +41,7 @@ lando app:config:translate --write
 
 `--write` replaces the declared v4 Landofile layer files through the managed-file transaction. Before any file changes, Lando keeps an immutable backup beside each replaced file, named `<file>.bak.<sha256>` after the digest of the bytes it replaces. There is no plain `.lando.yml.bak`.
 
-The human write summary lists each written path and removed source. It ends with counts of written files, removed files, and backups, each backup location, counts of `needs-review` and `dropped` diagnostics, and a reminder to lint. These status lines are YAML comments, not part of the saved Landofile. The saved files contain the converted configuration, without the diagnostic comments.
+The human write summary lists each written path and removed source. It ends with counts of written files, removed files, and backups, each backup location, counts of `needs-review` and `dropped` diagnostics, and a reminder to lint. These status lines are YAML comments, not part of the saved Landofile. The saved files contain the converted configuration and your own comments, without the diagnostic comments.
 
 From the app directory, check the written configuration before starting the app:
 
@@ -174,6 +174,13 @@ API-4 `type: l337` services in a Lando 3 file also pass these fields to Compose,
 
 Plugin authors register a translator through the `ConfigTranslator` SDK service tag. Each declares a stable `id`, a `summary`, supported input kinds, and `detect`/`translate` hooks. Optionally it declares `encode`, which is what makes an id a valid `--to` target. Core reads bounded document snapshots once; detection returns matches with source ids and confidence instead of re-reading files.
 
-The selected translator sees the whole ordered document set and returns outputs by target layer. Core validates each fragment against the authoring schema before merging, then hands the merged context and each fragment to the encoder. Duplicate translator ids fail with `ConfigTranslatorConflictError` before any translator runs.
+The selected translator sees the whole ordered document set and returns outputs by target layer. Core validates each fragment against the authoring schema before merging, then hands the merged context and each fragment to the encoder. To keep the author's comments and key order, add a `layout` to an output. It lists the authored entries in source order. Each entry names its `path` in the fragment, plus any of these:
+
+- `above` and `below`: comment lines around the entry. Each starts with `#`, and an empty string is one blank line.
+- `inline`: the comment after its value.
+
+For a source that uses Landofile YAML, `readLandofileLayout(text)` from `@lando/sdk/landofile` builds the list. Core passes `layout` to the encoder and masks secrets in it for previews. A layout never changes a value. Without one, the encoder sorts settings by name, except where their order has meaning, as in `depends_on`.
+
+Duplicate translator ids fail with `ConfigTranslatorConflictError` before any translator runs.
 
 Library consumers get the same parse and emit helpers through `@lando/core/landofile` without going through the CLI.

@@ -200,7 +200,7 @@ Lando ships two synchronized forms:
 | Form | Audience | Contract |
 |---|---|---|
 | Compiled CLI | End users without prerequisites | One bytecode-enabled executable for each of the six targets `darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`, `windows-x64`, and `windows-arm64` (§2.1), built through §17.3. |
-| `@lando/core` library | Bun embedding hosts and package-manager CLI users | ESM entry points from §2.7 plus `package.json#bin`; the bin installs under the side-by-side name `lando4` so an existing Lando 3 `lando` stays untouched (§17.7). |
+| `@lando/core` library | Bun embedding hosts and package-manager CLI users | ESM entry points from §2.7 plus `package.json#bin`; the bin installs as `lando` (§17.7). |
 
 No OCLIF tarball or third distribution form ships. Both forms use the same native dispatcher, version, schemas, and public contracts.
 

@@ -16,8 +16,6 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Effect } from "effect";
 
-import { renderPosixShellenv } from "../../src/cli/commands/shellenv.ts";
-
 const repoRoot = resolve(import.meta.dirname, "../../..");
 const installerPath = resolve(repoRoot, "scripts/install.sh");
 
@@ -491,7 +489,7 @@ describe("scripts/install.sh", () => {
     expect(await Bun.file(logPath).text()).toContain("SHA256SUMS.asc");
   });
 
-  test("prints canonical shellenv PATH guidance after install", async () => {
+  test("prints the shellenv command that puts lando on PATH", async () => {
     const root = await makeTempRoot();
     const fixture = await createReleaseFixture(root);
     const { gpgPath, logPath } = await createFakeGpg(root);
@@ -512,7 +510,6 @@ describe("scripts/install.sh", () => {
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain("Run this command to add lando to PATH:");
     expect(result.stdout).toContain(`eval "$('${join(userDataRoot, "bin", "lando")}' shellenv)"`);
-    expect(result.stdout).toContain(renderPosixShellenv(userDataRoot));
   });
 
   test("runs post-install setup when explicitly opted in", async () => {

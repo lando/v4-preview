@@ -145,7 +145,11 @@ test.each([
   {
     source: "a linked checkout",
     record: { source: "linked", linkedPath: "/work/plugin-demo" },
-    says: ["linked from /work/plugin-demo", "files there are kept", "lando plugin:link /work/plugin-demo"],
+    says: [
+      "linked from /work/plugin-demo",
+      "files there are kept",
+      "lando meta:plugin:link /work/plugin-demo",
+    ],
   },
   { source: "an unrecorded copy", record: null, says: ["no install record"] },
 ])("plugin:remove says what is lost and how to restore it for $source", async ({ record, says }) => {

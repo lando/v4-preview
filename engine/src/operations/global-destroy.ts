@@ -70,7 +70,7 @@ export const globalDestroy = Effect.fn("GlobalDestroy.destroy")(function* (
       const retireRecords = retireAppRecords(
         routeOwner.ownerKey,
         options.providerId === undefined
-          ? { kind: "app", copiesOf: ProviderId.make(loaded.provider.id) }
+          ? { kind: "app", roots: [loaded.paths.root], copiesOf: ProviderId.make(loaded.provider.id) }
           : { kind: "provider", providerId: options.providerId },
       );
       if (loaded.evidence.kind === "absent") {
@@ -79,9 +79,9 @@ export const globalDestroy = Effect.fn("GlobalDestroy.destroy")(function* (
           // A skipped withdrawal proves nothing, so route obligations stay pending.
           if (withdrawal.kind === "withdrawn") yield* recordGlobalRouteCleanup();
         }
+        const builtImages = yield* removeBuildOutput;
         // A start that failed after certificate or private-mount preparation leaves only host-side records.
         yield* retireRecords;
-        const builtImages = yield* removeBuildOutput;
         return {
           app: "global",
           outcome: "unchanged" as const,

@@ -134,6 +134,7 @@ export const encodeTranslateOutputs = Effect.fnUntraced(function* (
         context: merged,
         fragment: output.fragment,
         ...(recipeOptionTypes === undefined ? {} : { recipeOptionTypes }),
+        ...(output.layout === undefined ? {} : { layout: output.layout }),
       });
       return {
         target: { layer: output.targetLayer, path: layer.yamlPath, content: result.text },

@@ -54,6 +54,7 @@ import { mergeLegacySources, mergedToPlain, occurrencesAt } from "./legacy-merge
 import { legacyReferenceDiagnostics } from "./legacy-references.ts";
 import { lowerAppNames } from "./lower-top-level.ts";
 import { decodeLando3Landofile } from "./model.ts";
+import { withSourceLayouts } from "./output-layout.ts";
 import { recipeLayerOutputs } from "./recipe-layer-outputs.ts";
 import { type EstablishedLayer, lowerRecipeViews } from "./recipe-lowering.ts";
 import { recipePrefixFacts } from "./recipe-prefix-facts.ts";
@@ -229,6 +230,11 @@ export const makeLando3ConfigTranslator = (host: Lando3TranslatorPorts): ConfigT
       const ranks = new Map(files.map(({ document }, index) => [document.sourceId, index]));
       return {
         ...result,
+        outputs: withSourceLayouts(
+          result.outputs,
+          convert.map(({ document }) => document),
+          result.diagnostics,
+        ),
         diagnostics: orderDiagnostics(
           dedupeDiagnostics([...notes, ...result.diagnostics]),
           (sourceId) => ranks.get(sourceId) ?? 0,

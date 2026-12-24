@@ -1,4 +1,7 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import * as BunDataMover from "@lando/data-mover/service";
 import { AppsGcReport } from "@lando/engine/operations/apps-gc";
 import * as BunFileSystem from "@lando/engine/services/file-system";
@@ -42,6 +45,7 @@ const report: AppsGcReport = {
     cacheVolumes: ["app-cache"],
     ownershipMembers: [],
     workerState: false,
+    appCaches: false,
     dataIdentity: false,
     journals: [
       {
@@ -85,10 +89,13 @@ test("GC text renders aggregate image cleanup facts", () => {
     "Kept image busy: used by container web.",
   ]);
 });
+// Its own cache root: a prune removes the app caches of every deleted folder it finds there.
+const cacheRoot = mkdtempSync(join(tmpdir(), "lando-apps-gc-cache-"));
+afterAll(() => rmSync(cacheRoot, { recursive: true, force: true }));
 const baseLayer = Layer.mergeAll(
   makeTestRuntime({ bootstrap: "app" }).layer,
   Layer.succeed(RedactionService, makeRedactionService()),
-  Layer.succeed(PathsService, makeLandoPaths()),
+  Layer.succeed(PathsService, makeLandoPaths({ userCacheRoot: cacheRoot })),
   BunFileSystem.layer,
   makeTestStateStore().layer,
   Layer.succeed(RuntimeProviderRegistry, registry),
@@ -311,10 +318,13 @@ test("the steps of apps:gc name what each missing root loses under the given fla
   const stepsFor = (options: Parameters<typeof appsGcQuestion>[1], candidates = first) =>
     asked({ ...report, candidates }, options).steps;
   const sweep = "Remove records of finished accelerated starts.";
-  expect(stepsFor({})).toEqual([sweep, "Delete the containers left by /missing/first."]);
+  expect(stepsFor({})).toEqual([
+    sweep,
+    "Delete the containers, shell history, app caches, worker logs, and unfinished config update left by /missing/first.",
+  ]);
   expect(stepsFor({ volumes: true, purgeCaches: true, purgeSnapshots: true })).toEqual([
     sweep,
-    "Delete the containers, data volumes, file-sync copies, cache volumes, built images, and snapshots left by /missing/first.",
+    "Delete the containers, data volumes, file-sync copies, cache volumes, built images, snapshots, shell history, app caches, worker logs, and unfinished config update left by /missing/first.",
   ]);
   const unsupported = first.map((root) => ({ ...root, fileSyncCopiesRemovable: false }));
   expect(stepsFor({ volumes: true }, unsupported)).toEqual([
@@ -337,16 +347,18 @@ test("the steps of apps:gc claim only what a root known from host records loses"
   }));
   const stepFor = (options: Parameters<typeof appsGcQuestion>[1], candidates = hostOnly) =>
     asked({ ...report, candidates }, options).steps[1];
-  expect(stepFor({})).toBe("Delete the host workers left by /missing/first.");
+  expect(stepFor({})).toBe(
+    "Delete the shell history, app caches, worker logs, unfinished config update, and host workers left by /missing/first.",
+  );
   expect(stepFor({ volumes: true })).toBe(
-    "Delete the host workers and data-identity record left by /missing/first.",
+    "Delete the shell history, app caches, worker logs, unfinished config update, host workers, and data-identity record left by /missing/first.",
   );
   expect(stepFor({ volumes: true, providerId: ProviderId.make("lando") })).toBe(
     "Delete the host workers left by /missing/first.",
   );
   const identityOnly = hostOnly.map((root) => ({ ...root, workerState: false }));
   expect(stepFor({}, identityOnly)).toBe(
-    "Keep the data-identity record of /missing/first, which only --volumes deletes.",
+    "Delete the shell history, app caches, worker logs, and unfinished config update left by /missing/first.",
   );
   const recordedOnly = identityOnly.map((root) => ({
     ...root,
@@ -406,6 +418,26 @@ test.each([false, true])(
     expect(message).toContain("live holdings are unknown");
   },
 );
+
+test.each([false, true])(
+  "the confirmation names every folder record that goes, command cache found: %s",
+  (appCaches) => {
+    const found = { ...report, candidates: report.candidates.map((root) => ({ ...root, appCaches })) };
+    const deletes = /Delete shell history, app caches, worker logs, and any unfinished config update/u;
+    expect(asked(found).message).toMatch(deletes);
+    const scoped = asked(found, { providerId: ProviderId.make("lando") });
+    expect(scoped.message).not.toMatch(deletes);
+    expect(scoped.steps.join()).not.toContain("shell history");
+    const unsupported = found.candidates.map((root) => ({ ...root, fileSyncCopiesRemovable: false }));
+    expect(asked({ ...found, candidates: unsupported }, { volumes: true }).message).not.toMatch(deletes);
+  },
+);
+
+test("the report names app caches only for a root that has them", () => {
+  const cached = { ...report, candidates: report.candidates.map((root) => ({ ...root, appCaches: true })) };
+  expect(renderAppsGcReport(cached)).toContain("app caches");
+  expect(renderAppsGcReport(report)).not.toContain("app caches");
+});
 
 test("apps:gc retains its batch result and exits nonzero when a confirmed root did not complete", () => {
   for (const outcome of ["failed", "retained"] as const) {

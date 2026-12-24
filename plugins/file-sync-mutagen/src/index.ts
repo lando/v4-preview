@@ -158,6 +158,7 @@ export const makeFileSyncEngine = (options: MakeFileSyncEngineOptions = {}): Fil
             drain: client.drainApp,
             dispose: client.disposeApp,
             completeDisposal: client.completeAppDisposal,
+            ...(client.forgetAppDisposal === undefined ? {} : { forgetDisposal: client.forgetAppDisposal }),
             disposalPhase: client.disposalPhase,
           },
         }

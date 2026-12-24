@@ -276,7 +276,10 @@ const commands: Readonly<
   },
   "apps:gc": {
     argv: ["--prune"],
-    steps: ["Remove records of finished accelerated starts.", /^Delete the containers left by \S+\.$/u],
+    steps: [
+      "Remove records of finished accelerated starts.",
+      /^Delete the containers, shell history, app caches, worker logs, and unfinished config update left by \S+\.$/u,
+    ],
     prepare: () => inApp("apps:gc"),
   },
   "apps:poweroff": {

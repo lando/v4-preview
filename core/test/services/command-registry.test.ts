@@ -1083,7 +1083,7 @@ describe("CommandRegistryLayer.layer cold-path cache writes", () => {
     });
   });
 
-  test("uses appName 'unnamed' in the cache path when the Landofile omits `name`", async () => {
+  test("caches under the name planning uses when the Landofile omits `name`", async () => {
     await withTempCacheRoot(async (cacheRoot) => {
       await withTempCwd(async (dir) => {
         await writeFile(
@@ -1095,10 +1095,10 @@ describe("CommandRegistryLayer.layer cold-path cache writes", () => {
         const commands = await listFromLive();
         expect(commands.map((c) => c.id)).toEqual(["app:build"]);
 
-        const cachePath = appCommandCachePath(cacheRoot, "unnamed", dir);
+        const cachePath = appCommandCachePath(cacheRoot, "app", dir);
         const bytes = new Uint8Array(await readFile(cachePath));
         const decoded = decodeAppCommandIndex(bytes);
-        expect(decoded?.appName).toBe("unnamed");
+        expect(decoded?.appName).toBe("app");
       });
     });
   });

@@ -67,7 +67,68 @@ Each Lando 3 layer converts to the v4 layer of the same name:
 | `.lando.user.yml` | `.lando.user.yml` |
 | `.lando.recipe.yml` | folded into `.lando.dist.yml`, then removed |
 
-`.lando.recipe.yml` has no v4 counterpart. Its recipe and config land in `.lando.dist.yml`, and the preview lists the file under `deletions` with the reason. `--write` removes it in the same transaction that writes the others, with a backup like every other replaced file. If `.lando.dist.yml` is already Lando 4, Lando writes nothing and says where those settings can go.
+`.lando.recipe.yml` has no v4 counterpart. Its recipe, config, and comments land in `.lando.dist.yml`, and the preview lists the file under `deletions` with the reason. `--write` removes it in the same transaction that writes the others, with a backup like every other replaced file. If `.lando.dist.yml` is already Lando 4, Lando writes nothing and says where those settings can go.
+
+### Comments, order, and scripts
+
+A converted file still reads like yours. Your comments, key order, blank lines between sections, and multi-line scripts carry over. This Lando 3 file:
+
+```yaml nolint
+# Lando 3 .lando.yml
+# The orchard shop
+name: orchard
+
+services:
+  # Same version as production
+  worker:
+    type: php:8.3
+    # build_as_root:
+    #   - apt-get install -y git
+    build:
+      - composer install # also runs in CI
+
+tooling:
+  refresh:
+    service: worker
+    cmd: |
+      composer install
+      vendor/bin/drush cache:rebuild
+```
+
+becomes:
+
+```yaml
+# Converted .lando.yml
+# The orchard shop
+name: orchard
+
+services:
+  # Same version as production
+  worker:
+    type: php:8.3
+    # build_as_root:
+    #   - apt-get install -y git
+    build:
+      prepare:
+        - run: "composer install" # also runs in CI
+
+tooling:
+  refresh:
+    service: worker
+    wrapper: true
+    cmd: |
+      composer install
+      vendor/bin/drush cache:rebuild
+```
+
+Settings that conversion adds, such as `wrapper: true`, go next to yours. A comment follows its setting when the setting moves. If the setting has no exact match in the new file, the comment goes above the nearest setting that contained it.
+
+Two kinds of comments need a look before you delete the backups:
+
+- **Commented-out settings** stay as you wrote them, so `build_as_root` above is still Lando 3 syntax. Rewrite one for Lando 4 before you uncomment it.
+- **Comments on a `dropped` setting** leave with the setting. The backup still has both.
+
+Previews hide the value after a name like `API_TOKEN` in your comments. A password with no name before it, as in `the password is hunter2`, still shows, so check a preview before you share it. `--write` saves the comments as you wrote them.
 
 ### Recipes
 
@@ -767,7 +828,7 @@ Every `lando` app command (`info`, `start`, `exec`, `app:config:lint`) fails the
     </Step>
     <Step name="write-dockerfile-hooks">
       <Run command="lando app:config:translate --from lando3 --write --format=json" />
-      <Verify file="lando3-dockerfile-hooks/.lando.yml" expect={{ regex: "app:\\n\\s+- run: \"php artisan migrate\"\\n\\s+user: www-data\\n\\s+artifact:\\n\\s+- run: \"apt-get -y update\"\\n\\s+user: root\\n\\s+context: ./php\\n\\s+prepare:\\n\\s+- run: \"composer install\"\\n\\s+user: www-data" }} />
+      <Verify file="lando3-dockerfile-hooks/.lando.yml" expect={{ regex: "context: ./php\\n\\s+app:\\n\\s+- run: \"php artisan migrate\"\\n\\s+user: www-data\\n\\s+artifact:\\n\\s+- run: \"apt-get -y update\"\\n\\s+user: root\\n\\s+prepare:\\n\\s+- run: \"composer install\"\\n\\s+user: www-data" }} />
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
     </Step>
     <Step name="dockerfile-hooks-cleanup">

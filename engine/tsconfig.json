@@ -29,6 +29,9 @@
       "path": "../landofile"
     },
     {
+      "path": "../managed-file"
+    },
+    {
       "path": "../git"
     },
     {

@@ -13,10 +13,10 @@ import { TEST_CERTIFICATES } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, Context, Effect, Exit, Fiber, Result } from "effect";
 
+import { retireAppRecords } from "../../src/lifecycle/app-records.ts";
 import { routeOwnerFromPlan } from "../../src/lifecycle/route-owner.ts";
 import {
   localCaCertificatePath,
-  removeServiceCertificates,
   serviceCertificatePaths,
   serviceCertificatesOwnerDir,
 } from "../../src/lifecycle/service-certificate-paths.ts";
@@ -30,6 +30,8 @@ import {
   withLocalCaTrust,
 } from "../../src/planner/local-ca-trust.ts";
 import { layer as eventLayer } from "../../src/services/event-service.ts";
+import { makeTestStateStore } from "../../src/testing/state-store.ts";
+import { ownerOnlyFileAccess } from "../private-file-access.ts";
 import {
   DAY_MS,
   SERVICE_NAMES,
@@ -59,12 +61,13 @@ test("certificate cleanup surfaces failure to publish its removal warning as a c
     });
 
     const exit = await Effect.runPromiseExit(
-      removeServiceCertificates("owner").pipe(
+      retireAppRecords("owner", { kind: "app", roots: [] }).pipe(
+        Effect.provideService(PrivateFileAccessService, ownerOnlyFileAccess),
         Effect.updateService(EventService, (events) => ({
           ...events,
           publish: (event) =>
             event._tag === "message.warn" &&
-            event.code === "LANDO_SERVICE_CERTIFICATES_NOT_REMOVED" &&
+            event.code === "LANDO_APP_RECORD_NOT_REMOVED" &&
             typeof event.context === "object" &&
             event.context !== null &&
             "path" in event.context &&
@@ -74,6 +77,7 @@ test("certificate cleanup surfaces failure to publish its removal warning as a c
         })),
         Effect.provide(eventLayer),
         Effect.provideService(PathsService, paths),
+        Effect.provide(makeTestStateStore().layer),
       ),
     );
 

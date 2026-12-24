@@ -222,11 +222,9 @@ export class LegacyInlineParser {
       s.flowSpace();
     }
     s.offset += 1;
-    const first = mapping ? entries[0]?.key : items[0];
-    const last = mapping ? entries.at(-1)?.value : items.at(-1);
-    const span = first && last ? { start: first.span.start, end: last.span.end } : s.span(start);
+    const span = s.span(start);
     return mapping
       ? { kind: "mapping", entries, span, tag: undefined, anchor: undefined }
-      : { kind: "sequence", items, span, tag: undefined, anchor: undefined };
+      : { kind: "sequence", items, markers: [], span, tag: undefined, anchor: undefined };
   }
 }

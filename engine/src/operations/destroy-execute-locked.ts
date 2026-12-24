@@ -13,8 +13,12 @@ import {
   volumesRemovedAny,
 } from "@lando/sdk/schema";
 import { EventService, FileSystem, RouterService, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { DateTime, Effect } from "effect";
-import { leavesContainers, retireAppRecords } from "../lifecycle/app-records.ts";
+import { DateTime, Effect, Exit } from "effect";
+import {
+  type AppRecordRetirementScope,
+  leavesContainers,
+  retireAppRecords,
+} from "../lifecycle/app-records.ts";
 import { runAllAndMergeFailures } from "../lifecycle/failure-compensation.ts";
 import { routeOwnerFromPlan } from "../lifecycle/route-owner.ts";
 import { TeardownProvider } from "../providers/app-placement.ts";
@@ -67,9 +71,26 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
   const buildProviderId = String(
     plan.target?.plan.provider ?? plan.applied?.plan.provider ?? scopedProvider ?? "lando",
   );
-  const removeBuildOutput = removeAppBuildOutput(owner, buildProviderId, scopedProvider, {
-    images: plan.options.purgeCaches === true ? "remove" : "release",
-  });
+  // An app started through another spelling of a missing folder recorded its builds under that one.
+  const otherSpellings =
+    owner.kind === "scratch" ? [] : plan.recordRoots.filter((root) => root !== plan.root);
+  const buildOwners = [owner, ...otherSpellings.map((root) => BuildOwner.root(root))];
+  const removeBuildOutput = Effect.forEach(buildOwners, (entry) =>
+    removeAppBuildOutput(entry, buildProviderId, scopedProvider, {
+      images: plan.options.purgeCaches === true ? "remove" : "release",
+    }),
+  ).pipe(
+    Effect.map((cleanups) => ({
+      removed: cleanups.reduce((total, { removed }) => total + removed, 0),
+      released: cleanups.reduce((total, { released }) => total + released, 0),
+      inUse: [...new Map(cleanups.flatMap(({ inUse }) => inUse).map((image) => [image.ref, image])).values()],
+    })),
+  );
+  const reportedRunDirectories: string[] = [];
+  const recordScope: AppRecordRetirementScope =
+    scopedProvider === undefined
+      ? { kind: "app", roots: plan.recordRoots, reportedRunDirectories }
+      : { kind: "provider", providerId: scopedProvider };
   const evidence = plan.evidence;
   const ownsUserData = plan.refs.length === 0 || plan.refs.some((ref) => ref.kind === "user");
   if (evidence === undefined) {
@@ -80,15 +101,12 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
         root: plan.root,
         volumesRequested: plan.options.volumes === true,
       }));
-    // A start that failed after certificate or private-mount preparation leaves only host-side records.
-    yield* retireAppRecords(
-      appIdentityKey("owner", plan.root),
-      scopedProvider === undefined ? { kind: "app" } : { kind: "provider", providerId: scopedProvider },
-    );
     const builtImages = yield* removeBuildOutput;
+    // A start that failed after certificate or private-mount preparation leaves only host-side records.
+    const recordsRemoved = yield* retireAppRecords(appIdentityKey("owner", plan.root), recordScope);
     return {
       ...unchanged(plan.name),
-      ...(identityCleared ? { outcome: "destroyed" as const } : {}),
+      ...(identityCleared || recordsRemoved ? { outcome: "destroyed" as const } : {}),
       builtImages,
     };
   }
@@ -172,6 +190,11 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
   );
   const additionalWorkers = workerOwners.filter((owner) => !targetWorkers.includes(owner));
   const purgesSnapshots = plan.snapshots.length > 0 || plan.leftoverRoots.length > 0;
+  // A failure is raised once the app's post-stop steps have run.
+  let buildOutput: Exit.Exit<
+    Effect.Success<typeof removeBuildOutput>,
+    Effect.Error<typeof removeBuildOutput>
+  > = Exit.die("Build output was not removed");
   const result = yield* withDestroyProgress({
     events,
     plan: { id: plan.refs[0]?.id ?? plan.root, name: plan.name },
@@ -314,7 +337,8 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
           retireTarget.pipe(
             Effect.tap((retired) =>
               Effect.sync(() => {
-                changed ||= retired;
+                changed ||= retired.changed;
+                reportedRunDirectories.push(...retired.reportedRunDirectories);
               }),
             ),
             Effect.asVoid,
@@ -357,16 +381,9 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
         hasProvider ? additionalWorkers : workerOwners,
         hasProvider && targetWorkers.length > 0 ? undefined : tree,
       );
-      changed ||= workersRetired;
+      changed ||= workersRetired.changed;
+      reportedRunDirectories.push(...workersRetired.reportedRunDirectories);
       const skipped = [...skippedByResource.values()];
-      // A failed teardown never gets here.
-      if (!leavesContainers(skipped))
-        yield* retireAppRecords(
-          target === undefined
-            ? appIdentityKey("owner", plan.root)
-            : routeOwnerFromPlan(target.plan).ownerKey,
-          scopedProvider === undefined ? { kind: "app" } : { kind: "provider", providerId: scopedProvider },
-        );
       // The volume receipt counts removals, not proof that no owned volumes remain.
       if (ownsUserData) {
         const identityCleared = yield* clearAppDataIdentityWhenComplete({
@@ -375,6 +392,18 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
           ...(skipped.length === 0 ? {} : { skipped }),
         });
         changed ||= identityCleared;
+      }
+      buildOutput = yield* Effect.exit(removeBuildOutput);
+      // A failed teardown never gets here.
+      if (!leavesContainers(skipped) && Exit.isSuccess(buildOutput)) {
+        const recordsRemoved = yield* retireAppRecords(
+          target === undefined
+            ? appIdentityKey("owner", plan.root)
+            : routeOwnerFromPlan(target.plan).ownerKey,
+          recordScope,
+        );
+        changed ||= recordsRemoved;
+        if (fileSync !== undefined) yield* fileSync.forget;
       }
       return withShutdownObservations(
         withContainerReceipts(
@@ -401,7 +430,7 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
           "post-stop",
           PostStopEvent.make({ scope: "app", app: teardownEvents.app, timestamp: DateTime.nowUnsafe() }),
         );
-  const builtImages = yield* removeBuildOutput;
+  const builtImages = yield* buildOutput;
   const completion = yield* publishDestroyCompletion({ ...plan, evidence }, result);
   const [firstFailure, ...laterFailures] = [failedPostStop, completion].flatMap((outcome) =>
     outcome?.status === "failed" ? [outcome] : [],

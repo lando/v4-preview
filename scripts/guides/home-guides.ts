@@ -182,6 +182,20 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["core/src/cli/commands/poweroff.ts", "engine/src/operations/poweroff.ts"],
   },
   {
+    feature: "cli-shell-completion",
+    guide: "docs/guides/cli/shell-completion.mdx",
+    sources: [
+      "core/src/cli/completion/*.ts",
+      "core/src/cli/config-key-candidates.ts",
+      "core/src/cli/plugin-command-inputs.ts",
+      "core/src/cli/plugin-command-inputs-file.ts",
+      "core/src/cli/plugin-command-inputs-refresh.ts",
+      "core/src/cli/plugin-command-inputs-store.ts",
+      "core/src/cli/plugin-command-inputs-worker.ts",
+      "engine/src/cache/command-index-cold.ts",
+    ],
+  },
+  {
     feature: "cli-shell-host-output",
     guide: "docs/guides/tooling/lando-shell.mdx",
     sources: [

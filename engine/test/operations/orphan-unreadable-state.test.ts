@@ -200,6 +200,7 @@ test("destroy names a protected container once when both cleanups leave it in pl
       workers: [],
       otherProviderWorkers: [],
       leftoverRoots: [],
+      recordRoots: [],
       followUpOrphans: false,
       options: {},
     }).pipe(Effect.provide(harness.layer)),

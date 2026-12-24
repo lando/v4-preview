@@ -201,7 +201,7 @@ export type FileSyncEventChunk = Schema.Schema.Type<typeof FileSyncEventChunk>;
  * - `drained`: every session is flushed and paused; the app is restartable.
  * - `disposing`: disposal began and may be resumed; the drained state is gone.
  * - `completed`: sessions and provider targets are gone; the completion receipt
- *   survives retries until creating a session for the app clears it.
+ *   survives retries until the app's destroy finishes or a new session clears it.
  */
 export const FileSyncDisposalPhase = Schema.Literals([
   "absent",
@@ -225,6 +225,7 @@ export const fileSyncDisposalTransitions = defineTransitions<FileSyncDisposalPha
   drain: { from: ["active", "drained"], to: "drained" },
   dispose: { from: ["drained", "disposing"], to: "disposing" },
   completeDisposal: { from: ["disposing"], to: "completed", settledIn: ["completed"] },
+  forgetDisposal: { from: ["completed"], to: "absent", settledIn: ["absent"] },
 });
 export type FileSyncDisposalOperation = keyof typeof fileSyncDisposalTransitions.edges;
 

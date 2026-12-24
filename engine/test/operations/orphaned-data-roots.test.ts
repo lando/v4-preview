@@ -383,7 +383,11 @@ const prepareFixture = async (
   const root = join(base, "orphan-root");
   await mkdir(root);
   const harness = makeHarness();
-  const paths = makeLandoPaths({ userDataRoot: harness.userDataRoot, platform: "linux" });
+  const paths = makeLandoPaths({
+    userDataRoot: harness.userDataRoot,
+    userCacheRoot: join(harness.userDataRoot, "cache"),
+    platform: "linux",
+  });
   const missing = missingPlan(base);
   let plans = [missing];
   const destroyed: string[] = [];

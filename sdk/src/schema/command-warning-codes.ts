@@ -48,6 +48,15 @@ const shutdownIdentity = {
 } as const;
 
 export const COMMAND_WARNING_CODES = {
+  LANDO_APP_RECORD_NOT_REMOVED: {
+    summary:
+      "Lando could not remove a host-side record of a destroyed app, such as its certificates, private file-mount copies, caches, or logs.",
+    remediation: "Remove that path manually.",
+    context: {
+      path: "File or directory that remains, or the app folder a remaining file-sync record names.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_ARTIFACT_REFRESH_FAILED: {
     summary: "An image refresh failed and the service is using the local copy.",
     remediation: "Rebuild once the registry is reachable.",
@@ -546,12 +555,6 @@ export const COMMAND_WARNING_CODES = {
     context: { commandId: "Canonical id of the command with no declared policy." },
     owner: "@lando/core",
   },
-  LANDO_PRIVATE_MOUNTS_NOT_REMOVED: {
-    summary: "Lando could not remove an app's private file-mount copies.",
-    remediation: "Remove that directory manually.",
-    context: { path: "Private file-mount copy directory." },
-    owner: "@lando/engine",
-  },
   LANDO_PROCESS_USER_CHANGED: {
     summary:
       "An applied service starts its main process as the realized project user instead of the image's default user.",
@@ -762,12 +765,6 @@ export const COMMAND_WARNING_CODES = {
       step: "Build step that tried to update it.",
       transcriptPath: "Build transcript with the step's output.",
     },
-    owner: "@lando/engine",
-  },
-  LANDO_SERVICE_CERTIFICATES_NOT_REMOVED: {
-    summary: "Lando could not remove a service's generated certificate directory.",
-    remediation: "Remove that directory manually.",
-    context: { path: "Generated certificate directory." },
     owner: "@lando/engine",
   },
   LANDO_SERVICE_NOT_RESUMED: {
