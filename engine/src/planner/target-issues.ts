@@ -18,8 +18,14 @@ import {
   closestEventCommands,
   eventCommandOwner,
 } from "../commands/event-command-owner.ts";
+import {
+  REENTRY_REMEDIATION,
+  approveStepAdvice,
+  eventCommandRefusal,
+  reentersOwnEvent,
+} from "../commands/event-command-policy.ts";
 import { pluginCommandClaims } from "../commands/plugin-command-claims.ts";
-import { builtInCommandFacts } from "../composition.ts";
+import { builtInCommandFacts, builtInEventCommands } from "../composition.ts";
 import { serviceNames, unknownServiceText } from "../tooling/service-target.ts";
 import { compileEventStepLeaf } from "../tooling/step-compiler.ts";
 import { type EffectiveTooling, toolingTaskSetForPlan } from "./effective-tooling.ts";
@@ -38,6 +44,7 @@ export type TargetReason =
   | "unknown-task"
   | "unknown-command"
   | "disabled-task"
+  | "refused-command"
   | "needs-yes";
 
 /** An event step or tooling task that names something the run would refuse. */
@@ -66,7 +73,10 @@ interface TargetScope {
   readonly scripts: ReadonlyMap<string, TaskTarget> | undefined;
   /** False when a service type did not resolve, so the tasks it contributes are missing. */
   readonly tasksComplete: boolean;
-  readonly commands: Omit<EventCommandClaims, "taskNames">;
+  readonly commands: Omit<EventCommandClaims, "taskNames"> & {
+    /** Built-in and plugin commands that ask before every run. */
+    readonly asks: ReadonlySet<string>;
+  };
   readonly provenance: LandofileProvenance | undefined;
   readonly sites: readonly HostShellSite[];
   readonly blocked: readonly ValidationIssuePath[] | undefined;
@@ -88,6 +98,20 @@ const scriptTargets = (inspection: BunShellScriptInspection): TargetScope["scrip
     ...inspection.scripts.map(({ name, frontMatter }): [string, TaskTarget] => [name, frontMatter]),
   ]);
 };
+
+/** What an event step can name, from command metadata only: no plugin command module is loaded. */
+const commandTargets = (manifests: readonly PluginManifest[]): TargetScope["commands"] => ({
+  builtIns: builtInCommandFacts(),
+  plugins: pluginCommandClaims(manifests),
+  asks: new Set([
+    ...builtInEventCommands().asks,
+    ...manifests.flatMap((manifest) =>
+      (manifest.contributes?.commands ?? []).flatMap(({ id, destructive }) =>
+        destructive === true ? [id] : [],
+      ),
+    ),
+  ]),
+});
 
 const serviceIssue = (
   scope: TargetScope,
@@ -215,6 +239,13 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
       },
     ];
   };
+  const needsApproval = (field: "task" | "command", target: string, label: string): TargetIssue[] =>
+    !literal("flags") || ("flags" in step && step.flags?.yes === true)
+      ? []
+      : issue("needs-yes", field, target, {
+          message: `runs ${label} without approving it, so the step fails.`,
+          suggestion: approveStepAdvice(),
+        });
   /** A known task or script the run still refuses. */
   const refused = (field: "task" | "command", target: string, name: string): TargetIssue[] => {
     const authored = scope.tasks[name];
@@ -225,13 +256,9 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
         message: `runs ${label}, which is disabled, so the step fails.`,
         suggestion: `Enable ${label}, or remove this step.`,
       });
-    if (known?.destructive !== true || !literal("flags")) return [];
-    return "flags" in step && step.flags?.yes === true
-      ? []
-      : issue("needs-yes", field, target, {
-          message: `runs ${label}, which is marked destructive: true, without approving it, so the step fails.`,
-          suggestion: "Set flags.yes to true on this step to approve it.",
-        });
+    return known?.destructive === true
+      ? needsApproval(field, target, `${label}, which is marked destructive: true,`)
+      : [];
   };
   const skippedTask = (name: string) => scope.provenance?.skippedTooling?.includes(name) === true;
   const variantText = {
@@ -279,11 +306,26 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
         ...scope.commands,
         taskNames: [...Object.keys(scope.tasks), ...(scope.scripts?.keys() ?? [])],
       };
+      const refusal = eventCommandRefusal(command, builtInEventCommands());
+      if (refusal !== undefined)
+        return issue("refused-command", "command", command, {
+          message: `names command ${command}, which an event step cannot run. ${refusal.message}`,
+          suggestion: refusal.remediation,
+        });
       const owner = eventCommandOwner(command, claims);
       // The run validates every command id before the first step, so a step that never runs counts too.
-      if (owner === "tooling")
-        return neverRuns(step) ? [] : refused("command", command, command.slice("app:".length));
-      if (owner !== undefined) return [];
+      if (owner !== undefined) {
+        if (neverRuns(step)) return [];
+        if (reentersOwnEvent(command, event))
+          return issue("refused-command", "command", command, {
+            message: `runs ${command}, which starts ${event} again, so the step fails.`,
+            suggestion: REENTRY_REMEDIATION,
+          });
+        if (owner === "tooling") return refused("command", command, command.slice("app:".length));
+        return scope.commands.asks.has(command)
+          ? needsApproval("command", command, `${command}, which is destructive,`)
+          : [];
+      }
       // Only an `app:<name>` id can belong to a task or script that is not known yet.
       if (command.startsWith("app:") && (!scope.tasksComplete || scope.scripts === undefined)) return [];
       const close = closestEventCommands(command, claims);
@@ -329,10 +371,7 @@ export const targetIssues = (
     tasks: toolingResolution.tasks,
     scripts: scriptTargets(facts.scripts),
     tasksComplete: resolution.unavailable.size === 0 && !pathIsBlocked(blocked, ["tooling"]),
-    commands: {
-      builtIns: builtInCommandFacts(),
-      plugins: pluginCommandClaims(resolution.manifests),
-    },
+    commands: commandTargets(resolution.manifests),
     provenance: resolution.provenance,
     sites: facts.sites,
     blocked,
@@ -359,7 +398,7 @@ export const eventTargetWarnings = (
     tasks: toolingTaskSetForPlan(plan).tasks,
     scripts: scriptTargets(facts.scripts),
     tasksComplete: true,
-    commands: { builtIns: builtInCommandFacts(), plugins: pluginCommandClaims(facts.manifests) },
+    commands: commandTargets(facts.manifests),
     provenance: provenanceOf(facts.landofile),
     sites: invocationAuthorityForPlan(plan)?.sites ?? [],
     blocked: undefined,

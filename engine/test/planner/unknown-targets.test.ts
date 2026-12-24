@@ -28,6 +28,9 @@ test("an app with targets a run would refuse still plans, so it can start and st
         { command: "start" },
         { task: "parked" },
         { task: "wipe" },
+        { command: "db:creds:apply" },
+        { command: "app:rebuild" },
+        { command: "app:start" },
       ],
       "pre-stop": [{ cmd: "true", service: "wbe" }],
     },
@@ -45,7 +48,7 @@ test("an app with targets a run would refuse still plans, so it can start and st
     ),
   );
   // Then
-  expect(plan.events?.["post-start"]).toHaveLength(5);
+  expect(plan.events?.["post-start"]).toHaveLength(8);
   expect(plan.events?.["pre-stop"]).toHaveLength(1);
   // The tie changes neither route's rank.
   expect(

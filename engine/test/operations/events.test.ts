@@ -49,7 +49,7 @@ import {
 } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { heldVolumeLocks } from "@lando/state-store/volume-lock";
-import { Cause, Context, DateTime, Effect, Layer, Stream } from "effect";
+import { Cause, Context, DateTime, Effect, Exit, Layer, Stream } from "effect";
 import * as composition from "../../src/composition.ts";
 import { userAppRef } from "../../src/landofile/app-resolution.ts";
 import { HostMountPoints } from "../../src/lifecycle/host-mount-points.ts";
@@ -844,7 +844,8 @@ describe("runAppEvent tooling-step kernel", () => {
       kind: "task",
       message:
         "Event post-start step 1 did not run: app:reset is destructive, and this step does not approve it.",
-      remediation: expect.stringContaining("flags: { yes: true }"),
+      remediation:
+        "Set flags.yes to true on this step to approve it. The outer command's --yes does not reach event steps.",
     });
     expect(refused).toEqual([]);
     expect(approved).toHaveLength(1);
@@ -1856,19 +1857,105 @@ describe("events that run while a service may be down", () => {
     },
   );
 
-  test("pre-stop never calls the text of a templated service a missing service", async () => {
-    const plan = await compileAuthoredEventPlan(appWith({}), {
-      "pre-stop": [{ cmd: "backup", service: "{{ event.target }}" }],
-    });
-    const warnings = await Effect.runPromise(
+  /** Runs an authored event against a runtime where `worker` may be down. */
+  const runAuthored = async (
+    event: "pre-stop" | "pre-destroy" | "pre-start",
+    step: Exclude<NonNullable<Parameters<typeof compileAuthoredEventPlan>[1][typeof event]>[number], string>,
+    options: { readonly down?: boolean; readonly payload?: Readonly<Record<string, unknown>> } = {},
+  ) => {
+    const plan = await compileAuthoredEventPlan(appWith({}), { [event]: [step] });
+    const invocations: ToolingInvocation[] = [];
+    const run = await Effect.runPromise(
       Effect.gen(function* () {
         const events = yield* EventService;
-        yield* runAppEvent(plan, "pre-stop", { target: "worker" });
-        return yield* events.query("message.warn");
-      }).pipe(Effect.provide(Layer.mergeAll(eventRuntime([]), registry(plan, {})))),
+        const exit = yield* Effect.exit(runAppEvent(plan, event, options.payload ?? {}));
+        return {
+          failure: Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined,
+          warnings: (yield* events.query("message.warn")).map(({ body, remediation }) => ({
+            body,
+            remediation,
+          })),
+          notices: (yield* events.query("message.info")).map(({ body }) => body),
+        };
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            eventRuntime(invocations),
+            registry(plan, options.down === true ? { worker: "exited" } : {}),
+          ),
+        ),
+      ),
     );
-    expect(warnings.map(({ body }) => body).join("\n")).not.toContain("this app has no service");
+    return { ...run, ran: invocations.map(({ service }) => service) };
+  };
+
+  describe.each(["pre-stop", "pre-destroy"] as const)("%s with a templated service", (event) => {
+    const step = { cmd: "backup", service: "{{ event.target }}" };
+
+    test("runs in the service the template names", async () => {
+      const run = await runAuthored(event, step, { payload: { target: "worker" } });
+      expect(run).toEqual({ failure: undefined, warnings: [], notices: [], ran: ["worker"] });
+    });
+
+    test("is skipped by its resolved name when that service is down", async () => {
+      const run = await runAuthored(event, step, { payload: { target: "worker" }, down: true });
+      expect(run.ran).toEqual([]);
+      expect(run.warnings).toEqual([
+        {
+          body: `Skipped events.${event}[0]: service worker is not running (exited).`,
+          remediation:
+            'Run `lando start -s worker` first when this step must run, or set service: ":host" on it.',
+        },
+      ]);
+    });
+
+    test("is skipped as missing when the app has no such service", async () => {
+      const run = await runAuthored(event, step, { payload: { target: "wrker" } });
+      expect(run.failure).toBeUndefined();
+      expect(run.ran).toEqual([]);
+      expect(run.warnings).toEqual([
+        {
+          body: `Skipped events.${event}[0]: this app has no service wrker.`,
+          remediation: `Did you mean "worker"? Change the expression at events.${event}[0].service to select one of: web, worker.`,
+        },
+      ]);
+    });
+
+    test("that cannot be resolved fails as the step itself, not as a missing service", async () => {
+      const run = await runAuthored(event, step);
+      expect(run.warnings).toEqual([]);
+      expect(run.failure).toMatchObject({ _tag: "LandofileEventStepFailedError", event, index: 0 });
+    });
+
+    test("skips only the loop items whose service cannot run the step", async () => {
+      const run = await runAuthored(
+        event,
+        { cmd: "backup", service: "{{ item }}", for: ["worker", "web", "wbe", "worker"] },
+        { down: true },
+      );
+      expect(run.failure).toBeUndefined();
+      expect(run.ran).toEqual(["web"]);
+      expect(run.warnings.map(({ body }) => body)).toEqual([
+        `Skipped part of events.${event}[0]: service worker is not running (exited).`,
+        `Skipped part of events.${event}[0]: this app has no service wbe.`,
+      ]);
+    });
   });
+
+  test.each([
+    ["worker", ["worker"], []],
+    ["down", [], ["Skipped events.pre-start[0]: service worker is not running."]],
+  ] as const)(
+    "a selected pre-start resolves an unselected templated service (%s)",
+    async (state, ran, notices) => {
+      const run = await runAuthored(
+        "pre-start",
+        { cmd: "warm", service: "{{ event.target }}" },
+        { payload: { target: "worker", services: ["web"] }, down: state === "down" },
+      );
+      expect(run).toMatchObject({ failure: undefined, ran, notices });
+    },
+  );
 
   test("pre-stop runs a container step whose service is running", async () => {
     const plan = appWith({ "pre-stop": [{ cmd: "backup", service: "worker" }] });
@@ -2145,7 +2232,7 @@ describe("ephemeral event steps", () => {
 
   test("an ephemeral pre-stop step runs although its service is down, and is not skipped", async () => {
     const plan = appWith({ "pre-stop": [{ cmd: "backup", service: "worker", ephemeral: true }] });
-    const run = harness();
+    const run = harness({ down: ["worker"] });
     const warnings = await Effect.runPromise(
       Effect.gen(function* () {
         const events = yield* EventService;
@@ -2156,6 +2243,34 @@ describe("ephemeral event steps", () => {
     expect(warnings).toEqual([]);
     expect(run.oneOffs.map((oneOff) => oneOff.target.service)).toEqual([ServiceName.make("worker")]);
   });
+
+  test.each(["pre-stop", "pre-restart", "pre-rebuild", "pre-destroy"] as const)(
+    "an ephemeral %s step whose service the app does not have is skipped, not failed",
+    async (event) => {
+      const plan = appWith({
+        [event]: [
+          { cmd: "backup", service: "wrker", ephemeral: true },
+          { cmd: "backup", service: "worker", ephemeral: true },
+        ],
+      });
+      const run = harness();
+      const warnings = await Effect.runPromise(
+        Effect.gen(function* () {
+          const events = yield* EventService;
+          yield* runAppEvent(plan, event);
+          return yield* events.query("message.warn");
+        }).pipe(Effect.provide(run.layer)),
+      );
+      expect(warnings).toMatchObject([
+        {
+          code: "LANDO_EVENT_STEP_SKIPPED",
+          body: `Skipped events.${event}[0]: this app has no service wrker.`,
+          remediation: `Did you mean "worker"? Change events.${event}[0].service to one of: web, worker.`,
+        },
+      ]);
+      expect(run.oneOffs.map((oneOff) => oneOff.target.service)).toEqual([ServiceName.make("worker")]);
+    },
+  );
 
   test.each(["pre-start", "post-start", "pre-restart", "post-restart"] as const)(
     "a selected %s runs an ephemeral step whose service is down and not selected",

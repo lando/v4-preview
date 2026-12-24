@@ -20,14 +20,27 @@ const registryLayer = Layer.effect(
           name: PluginName.make("@lando/target-lint-test"),
           version: "1.0.0",
           api: 4,
-          contributes: { commands: [{ id: "fixture:export", summary: "Export fixture data." }] },
+          contributes: {
+            commands: [
+              { id: "fixture:export", summary: "Export fixture data." },
+              { id: "fixture:wipe", summary: "Wipe fixture data.", destructive: true },
+              { id: "fixture:trim", summary: "Trim fixture data.", destructive: "when-needed" },
+            ],
+          },
         }),
       ]),
     }),
   ),
 ).pipe(Layer.provide(PluginRegistryLayer.layer));
 
-const REASONS = new Set(["unknown-service", "unknown-task", "unknown-command", "disabled-task", "needs-yes"]);
+const REASONS = new Set([
+  "unknown-service",
+  "unknown-task",
+  "unknown-command",
+  "disabled-task",
+  "refused-command",
+  "needs-yes",
+]);
 
 const lint = async (files: Readonly<Record<string, string>>) => {
   const root = await mkdtemp(join(tmpdir(), "lando-lint-targets-"));
@@ -178,6 +191,96 @@ events:
   // Then
   expect(targets).toEqual([]);
   expect(result.skipped).toBeUndefined();
+});
+
+test("reports the commands no event step can run, even in a step that never runs", async () => {
+  const { summary, targets } = await lint({
+    ".lando.yml": `${WEB}events:
+  post-start:
+    - command: db:creds:apply
+      flags:
+        yes: true
+    - command: meta:setup
+    - command: meta:events:follow
+      if: false
+`,
+  });
+  expect(summary).toEqual([
+    ["events.post-start[0].command", "refused-command", "error", 7],
+    ["events.post-start[1].command", "refused-command", "error", 10],
+    ["events.post-start[2].command", "refused-command", "error", 11],
+  ]);
+  expect(targets[0]).toMatchObject({
+    rule: "landofile.event",
+    message:
+      "events.post-start[0].command names command db:creds:apply, which an event step cannot run. Database credential changes cannot run from a Landofile event step.",
+    suggestion:
+      "Remove this event step. Run `lando db:creds:apply` directly from the app directory while the database is running.",
+  });
+  expect(targets[1]?.suggestion).toBe("Run `lando setup` through the native CLI.");
+});
+
+test("a command that always asks needs approval, wherever it comes from", async () => {
+  const { summary, targets } = await lint({
+    ".lando.yml": `${WEB}events:
+  post-start:
+    - command: app:rebuild
+    - command: app:destroy
+      flags:
+        yes: false
+    - command: fixture:wipe
+    - command: app:rebuild
+      flags:
+        yes: true
+    - command: fixture:wipe
+      flags:
+        yes: true
+    - command: app:rebuild
+      if: false
+    - command: app:storage:prune
+    - command: fixture:trim
+    - command: meta:global:disable
+`,
+  });
+  expect(summary).toEqual([
+    ["events.post-start[0].command", "needs-yes", "error", 7],
+    ["events.post-start[1].command", "needs-yes", "error", 8],
+    ["events.post-start[2].command", "needs-yes", "error", 11],
+  ]);
+  expect(targets[0]).toMatchObject({
+    message:
+      "events.post-start[0].command runs app:rebuild, which is destructive, without approving it, so the step fails.",
+    suggestion: "Set flags.yes to true on this step to approve it.",
+  });
+});
+
+test("reports a command that starts the event it runs in", async () => {
+  const { summary, targets } = await lint({
+    ".lando.yml": `${WEB}tooling:
+  build:
+    service: web
+    cmd: make
+events:
+  pre-start:
+    - command: app:start
+  post-start:
+    - command: app:stop
+  pre-build:
+    - command: app:build
+  post-destroy:
+    - command: app:destroy
+      flags:
+        yes: true
+`,
+  });
+  expect(summary).toEqual([
+    ["events.pre-start[0].command", "refused-command", "error", 11],
+    ["events.pre-build[0].command", "refused-command", "error", 15],
+  ]);
+  expect(targets[0]).toMatchObject({
+    message: "events.pre-start[0].command runs app:start, which starts pre-start again, so the step fails.",
+    suggestion: "Remove the lifecycle command cycle or call a non-lifecycle command from this event.",
+  });
 });
 
 test("a destructive script needs approval like a destructive task", async () => {

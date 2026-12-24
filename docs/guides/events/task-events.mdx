@@ -103,7 +103,17 @@ events:
 
 `command: app:lint` re-enters the top-level command path, exactly as if you had typed `lando lint`. That fires `pre-lint` and `post-lint` too.
 
-Either kind of step can run a task marked `destructive: true`, or a destructive command such as `app:rebuild`, only when the step itself says `flags: { yes: true }`. The `--yes` you pass to the outer command doesn't reach its steps, and a step is never asked on your terminal. Without the flag the step fails and names the line to add. See [Approve a task from an event, MCP, or the library](../tooling/flags-and-args.mdx#approve-a-task-from-an-event-mcp-or-the-library).
+Either kind of step can run a task marked `destructive: true`, or a destructive command such as `app:rebuild`, only when the step itself approves it:
+
+```yaml
+events:
+  post-start:
+    - task: wipe
+      flags:
+        yes: true
+```
+
+The `--yes` you pass to the outer command doesn't reach its steps, and a step is never asked on your terminal. Without the flag the step fails and tells you to add it. See [Approve a task from an event, MCP, or the library](../tooling/flags-and-args.mdx#approve-a-task-from-an-event-mcp-or-the-library).
 
 `command:` runs in the current Lando process. Nested commands and SDK calls can
 reuse that process's app mutation lock, subject to their admission and event

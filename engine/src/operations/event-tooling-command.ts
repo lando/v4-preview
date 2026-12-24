@@ -21,7 +21,7 @@ export interface EventToolingInvocation {
   readonly task: ToolingTaskShape;
   readonly input: ToolingInvocationInput;
   readonly expectedInputRevision?: ToolingInputRevision;
-  /** The step's own `flags: { yes: true }`; the outer command's answer is never passed here. */
+  /** The step's own `flags.yes`; the outer command's answer is never passed here. */
   readonly yes?: boolean;
 }
 

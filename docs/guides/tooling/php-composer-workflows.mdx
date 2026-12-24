@@ -91,7 +91,7 @@ services:
         phpstan/phpstan: "^1.11"
 ```
 
-The object form is additive. `composer: "2"` and `composer: false` keep working, and `composer: { version: "2" }` with no packages plans exactly like the string form.
+The object form is additive. `composer: "2"` and `composer: false` keep working, and an object with only `version: "2"` plans exactly like the string form.
 
 Packages install with `composer global require` into `/usr/local/composer`, with the generated binary proxies written to `/usr/local/bin`, so `phpcs` and `phpstan` are callable by name without editing `PATH`. The Composer home is left world readable so a non-root service user can run them too.
 

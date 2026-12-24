@@ -361,7 +361,7 @@ export const COMMAND_WARNING_CODES = {
       index: "Zero-based step index in the Landofile event.",
       target: "Service, task, or command the step names.",
       reason:
-        "Why the step will fail: unknown-service, unknown-task, unknown-command, disabled-task, or needs-yes.",
+        "Why the step will fail: unknown-service, unknown-task, unknown-command, disabled-task, refused-command, or needs-yes.",
     },
     owner: "@lando/engine",
   },

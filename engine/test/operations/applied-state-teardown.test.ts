@@ -2146,6 +2146,32 @@ describe("Landofile events on applied-state teardown", () => {
     });
   });
 
+  test("destroy --volumes resolves a templated service before asking about a skipped step", async () => {
+    await withTempRoot(async (root) => {
+      const appliedPlan = withWeb(planAt(root));
+      const desiredPlan = await compileAuthoredEventPlan(appliedPlan, {
+        "pre-destroy": [
+          { cmd: "backup", service: `{{ event.app.kind == "user" ? "${web.name}" : "other" }}` },
+        ],
+        "pre-stop": [{ cmd: "flush", service: "{{ event.scope }}", ephemeral: true }],
+      });
+      const harness = makeLayer({ appliedPlan, desiredPlan, inspectStatus: "running" });
+      const outcome = await Effect.runPromiseExit(
+        withResolvedCwd(
+          root,
+          destroyApp({ volumes: true }).pipe(Effect.provide(Layer.merge(eventRuntime([]), harness.layer))),
+        ),
+      );
+      expect(Exit.isFailure(outcome)).toBe(true);
+      if (Exit.isFailure(outcome))
+        expect(Cause.squash(outcome.cause)).toMatchObject({
+          _tag: "LandofileEventsSkippedError",
+          reason: "events.pre-stop[0] needs service app, but this app has no such service",
+        });
+      expect(harness.destroyCalls).toEqual([]);
+    });
+  });
+
   describe("destroy that removes data while a pre-destroy step's service is down", () => {
     const run = (
       root: string,

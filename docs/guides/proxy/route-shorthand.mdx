@@ -108,7 +108,15 @@ See the [route object fields](../../reference/schemas/route-object-input.mdx) fo
 
 When Lando plans a route, an omitted `scheme` means HTTPS and an omitted `pathPrefix` matches every path. If you leave out `endpoint`, Lando selects the HTTP(S) listener marked `primary: true`, or the service's only HTTP(S) listener. Leave out `filters` if you don't need request or response tweaks.
 
-Shorthand and object routes live in the same list. `app.lndo.site:8080/admin` and `{hostname: app.lndo.site, endpoint: 8080, pathPrefix: /admin}` mean the same thing.
+Shorthand and object routes live in the same list. These two routes mean the same thing:
+
+```yaml
+routes:
+  - app.lndo.site:8080/admin
+  - hostname: app.lndo.site
+    endpoint: 8080
+    pathPrefix: /admin
+```
 
 Routes may use expressions such as `{{ app.name }}.{{ proxy.defaultDomain }}`. Lint, `lando start`, and `lando app:cache:refresh` all check `hostname`, `pathPrefix`, shorthand, and authored HTTP endpoint selection after the expression resolves, under rule `landofile.route`. Independent findings are reported together: lint lists them as violations, and start or refresh fails with one `LandofileValidationError` carrying the same issues. Load-time expression failures are reported together. When every load failure is a local isolable problem (for example an unset env value in another service), lint still runs effective route checks on unblocked routes; a missing include or other missing content keeps those checks behind a clean load. See [Lint a Landofile](../landofile/config-lint.mdx#what-lint-catches).
 

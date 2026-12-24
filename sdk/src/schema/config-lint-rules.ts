@@ -392,7 +392,12 @@ export const CONFIG_LINT_RULES = {
       {
         id: "needs-yes",
         summary:
-          "A step runs a `destructive: true` task without `flags: { yes: true }`, so Lando refuses it.",
+          "A step runs a destructive task, script, or command without `flags.yes` set to `true`, so Lando refuses it.",
+      },
+      {
+        id: "refused-command",
+        summary:
+          "A `command` step names a command that exists but that Lando refuses here: one no event step can run, such as `db:creds:apply`, or one that starts the same event again, such as `app:start` in `post-start`.",
       },
       {
         id: "container-step-unavailable",

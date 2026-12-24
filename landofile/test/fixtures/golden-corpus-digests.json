@@ -392,7 +392,7 @@
     },
     {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-unknown-targets",
-      "digest": "2cda7f85105bce6643b8dd1f5dbee263065bf149072a1586ac45dee7dd83cf86"
+      "digest": "bf1e8efa71a89d03a2138797bcff83baf380cbd85c74158e21a2b76fed7ea8f6"
     },
     {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-unreachable-tooling",
@@ -819,6 +819,10 @@
     {
       "fixture": "docs/guides/events/fixtures/events-stopped-service",
       "digest": "03608a2cc7244534b63cc881303b68c6faa73b5d2135710b30f9bf494ed0b7e3"
+    },
+    {
+      "fixture": "docs/guides/events/fixtures/events-teardown-services",
+      "digest": "a85c298e53ac4c86d3d2a14e423fd45c78622b4d6ace98268b46ebd60a51dc98"
     },
     {
       "fixture": "docs/guides/exec/fixtures/exec-demo",

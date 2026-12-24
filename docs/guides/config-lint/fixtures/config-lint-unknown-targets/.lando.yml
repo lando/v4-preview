@@ -1,4 +1,4 @@
-# lando-lint: expect-invalid app:config:lint landofile.event@events.post-start.0.service landofile.event@events.post-start.1.task landofile.event@events.post-start.2.command landofile.event@events.post-start.3.task landofile.tooling@tooling.docs.service
+# lando-lint: expect-invalid app:config:lint landofile.event@events.post-start.0.service landofile.event@events.post-start.1.task landofile.event@events.post-start.2.command landofile.event@events.post-start.3.task landofile.event@events.post-start.4.command landofile.event@events.post-start.5.command landofile.tooling@tooling.docs.service
 name: config-lint-unknown-targets
 services:
   web:
@@ -21,3 +21,5 @@ events:
     - task: biuld
     - command: start
     - task: wipe
+    - command: db:creds:apply
+    - command: app:rebuild

@@ -4,6 +4,7 @@ import {
   closestEventCommands,
   eventCommandOwner,
 } from "@lando/engine/commands/event-command-owner";
+import { eventCommandRefusal } from "@lando/engine/commands/event-command-policy";
 import { commandDescriptorAliases } from "@lando/engine/commands/plugin-command-claims";
 import { runEventToolingCommand } from "@lando/engine/operations/event-tooling-command";
 import { effectiveToolingForPlan } from "@lando/engine/planner/effective-tooling";
@@ -16,6 +17,7 @@ import { takeNamedConsent } from "@lando/landofile/tooling-input";
 import { type NormalizedToolingTask, normalizeToolingTask } from "@lando/landofile/tooling-normalize";
 import { commandCompletionFromExitCode } from "@lando/sdk/command-result";
 import {
+  NotImplementedError,
   PluginDescriptorMismatchError,
   PluginLoadError,
   ToolingCommandLookupError,
@@ -35,6 +37,7 @@ import {
 } from "@lando/sdk/schema";
 import { Context, Effect, Option, Schema } from "effect";
 import type { BuiltInCommandEntry } from "./built-in-command-registry";
+import { eventCommandsOf } from "./built-in-event-commands";
 import type { DestructivePolicy } from "./destructive-policy";
 import { resolveEventScriptTarget } from "./event-script-target";
 import { resolvePluginCommandPolicy } from "./plugin-command-policy";
@@ -321,6 +324,7 @@ const lookupEventCommandTarget = (
   retained: boolean,
 ): Effect.Effect<
   EventCommandTarget,
+  | NotImplementedError
   | PluginDescriptorMismatchError
   | PluginLoadError
   | ToolingCommandLookupError
@@ -338,14 +342,13 @@ const lookupEventCommandTarget = (
   if (!canonicalCommandIdPattern.test(command)) {
     return Effect.fail(lookupFailure(command, claims));
   }
-  if (command === "db:creds:apply") {
+  const refusal = eventCommandRefusal(command, eventCommandsOf(builtIns.map(({ meta }) => meta)));
+  if (refusal !== undefined) {
+    const { message, remediation } = refusal;
     return Effect.fail(
-      new ToolingCompileError({
-        tool: command,
-        message: "Database credential changes cannot run from a Landofile event step.",
-        remediation:
-          "Remove this event step. Run `lando db:creds:apply` directly from the app directory while the database is running.",
-      }),
+      builtIns.some(({ id }) => id === command)
+        ? new NotImplementedError({ commandId: command, message, remediation })
+        : new ToolingCompileError({ tool: command, message, remediation }),
     );
   }
   const owner = eventCommandOwner(command, claims);
