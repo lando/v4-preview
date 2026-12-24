@@ -13,6 +13,7 @@ import {
   currentPublishedRules,
   dnatChainForNetwork,
   loadPublishedContainerReceipt,
+  openPublishedContainerReceipt,
   parseExactPublishedRules,
   receiptMatchesOwner,
   savePublishedContainerReceipt,
@@ -382,5 +383,26 @@ export const makeWindowsPublishedRecovery = (deps: WindowsPublishedRecoveryDeps)
         ),
       );
 
-  return { matchingPorts, reconcileAndRecord };
+  /** Drops the receipt of a removed container, and leaves one that a replacement has written since. */
+  const forgetRemoved = (appId: string, serviceId: string, containerId: string) =>
+    deps.stateStore
+      .withLock(
+        "windows-published-container-recovery",
+        Effect.gen(function* () {
+          const bucket = yield* openPublishedContainerReceipt(deps.stateStore, appId, serviceId);
+          const receipt = yield* bucket.get;
+          if (receipt === null || receipt.containerId === containerId) yield* bucket.remove;
+        }),
+      )
+      .pipe(
+        mapFailures((cause) =>
+          failure(
+            "forgetPublishedPorts",
+            "Unable to remove the record of a removed container's Windows ports.",
+            cause,
+          ),
+        ),
+      );
+
+  return { matchingPorts, reconcileAndRecord, forgetRemoved };
 };

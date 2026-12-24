@@ -884,6 +884,24 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
           ),
         ),
         ...assembled.operations,
+        bringDown: (target, bringDownOptions) =>
+          assembled.operations
+            .bringDown(target, bringDownOptions)
+            .pipe(
+              Effect.tap((outcome) =>
+                outcome.kind === "removed"
+                  ? windowsPublished.forgetRemovedServices(String(target.app), outcome.containers)
+                  : Effect.void,
+              ),
+            ),
+        bringDownObserved: (observed, containers) =>
+          assembled.operations
+            .bringDownObserved(observed, containers)
+            .pipe(
+              Effect.tap((outcome) =>
+                windowsPublished.forgetRemovedServices(String(observed.app), [outcome]),
+              ),
+            ),
         quiesceForFileSync: (target) =>
           windowsPublished.withGlobalPublishedLifecycle(
             String(target.app),

@@ -4,6 +4,7 @@ import { ProviderUnavailableError } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
 import {
   type AppPlanBase,
+  type ContainerBringDownReceipt,
   type HostPlatform,
   ProviderId,
   type ServiceName,
@@ -45,6 +46,11 @@ export interface WindowsPublishedLifecycle {
   ) => Effect.Effect<void, ProviderError>;
   readonly occupiedPublishPorts?: RuntimeProviderShape["occupiedPublishPorts"];
   readonly matchingPublishPorts?: RuntimeProviderShape["matchingPublishPorts"];
+  /** Drops the port receipt of each container a teardown removed. */
+  readonly forgetRemovedServices: (
+    appId: string,
+    containers: ReadonlyArray<ContainerBringDownReceipt>,
+  ) => Effect.Effect<void, ProviderUnavailableError>;
 }
 
 /** Shorter than recreating a machine takes, so a new machine is never read as the old one. */
@@ -265,6 +271,22 @@ export const makeWindowsPublishedLifecycle = (
     }
   });
 
+  /** Only the global app publishes this way, so only its containers leave receipts. */
+  const forgetRemovedServices = (
+    appId: string,
+    containers: ReadonlyArray<ContainerBringDownReceipt>,
+  ): Effect.Effect<void, ProviderUnavailableError> =>
+    publishedRecovery === undefined || appId !== "global"
+      ? Effect.void
+      : Effect.forEach(
+          containers,
+          ({ action, containerId, service }) =>
+            action === "removed" && containerId !== undefined
+              ? publishedRecovery.forgetRemoved(appId, service, containerId)
+              : Effect.void,
+          { discard: true },
+        );
+
   const occupiedPublishPorts =
     shouldManageRuntime && family === "win32" ? machineRunner?.occupiedPublishPorts : undefined;
   const matchingMachinePorts = machineRunner?.matchingPublishPorts;
@@ -336,6 +358,7 @@ export const makeWindowsPublishedLifecycle = (
   return {
     withGlobalPublishedLifecycle,
     physicalNetworkPlan,
+    forgetRemovedServices,
     reconcilePublishedServices,
     ...(occupiedPublishPorts === undefined ? {} : { occupiedPublishPorts }),
     ...(matchingPublishPorts === undefined ? {} : { matchingPublishPorts }),

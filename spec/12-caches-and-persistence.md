@@ -28,7 +28,7 @@ Reusable app-plan caches store `RouteText` descriptors and no realized public UR
 Persisted records fall into four classes, and a record's class decides how a newer envelope version reads (§12.7.1):
 
 - **Cache:** a bucket under `<userCacheRoot>`. A newer, older, or corrupt entry is a miss and is regenerated.
-- **Regenerable record on a durable path:** kept under `<userDataRoot>` or plugin state for placement, not because it holds ownership. It opts into `onNewerVersion: "discard"`, so a newer entry is a miss. First-party opt-ins are scratch desired plans (§21.5), Traefik reload acknowledgements (§10.2.1), and artifact pull checks (§6.13.3).
+- **Regenerable record on a durable path:** kept under `<userDataRoot>` or plugin state for placement, not because it holds ownership. It opts into `onNewerVersion: "discard"`, so a newer entry is a miss. First-party opt-ins are scratch desired plans (§21.5), Traefik reload acknowledgements (§10.2.1), artifact pull checks (§6.13.3), and the port receipts `provider-lando` keeps for published global containers on a Windows machine. A port receipt describes a container that can be inspected again, matches only that container, and is removed with it.
 - **Durable ownership or recovery record:** applied state, ownership manifests, journals, ledgers, registries, receipts, and security floors. A newer entry fails closed with upgrade remediation and its bytes stay in place. It is never absent, orphan, or stale evidence.
 - **Custom unframed codec:** a user-facing stable format such as the include lockfile. It carries no envelope version, so neither version policy applies.
 
