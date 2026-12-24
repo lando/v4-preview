@@ -16,10 +16,7 @@ import { makeLandoPaths } from "@lando/paths";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { RENDERER_CAPABILITIES_NONE } from "@lando/sdk/renderer";
 import {
-  type EnvironmentValueResolver,
-  type EventService,
   PathsService,
-  type ProcessRunner,
   Renderer,
   RuntimeProviderRegistry,
   ShellRunner,
@@ -28,7 +25,7 @@ import {
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry, planWithCapabilities } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { YAML } from "bun";
-import { Effect, Layer, Result } from "effect";
+import { Context, Effect, Layer, Result } from "effect";
 import { builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
 import { makeEventCommandExecutor } from "../../src/cli/event-command-executor.ts";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
@@ -170,17 +167,10 @@ const run = async (root: string, landofile: object) => {
   );
   return Effect.runPromise(
     Effect.gen(function* () {
-      const context = yield* Effect.context<
-        | EnvironmentValueResolver
-        | EventService
-        | PrivateFileAccessService
-        | ProcessRunner
-        | RedactionService
-        | Renderer
-        | RuntimeProviderRegistry
-        | ShellRunner
-        | ToolingEngine
-      >();
+      const context = Context.merge(
+        Context.make(Context.Service<unknown>("ignore-error-lint"), {}),
+        yield* Effect.context<Layer.Success<typeof runtime>>(),
+      );
       return yield* runAppEvent(plan, "pre-start", {
         app: { kind: "user", id: plan.id, root: plan.root },
       }).pipe(

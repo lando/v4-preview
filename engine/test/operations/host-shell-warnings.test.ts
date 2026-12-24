@@ -17,7 +17,5 @@ test("warns about task hooks Bun Shell can't run, except those that never run", 
     { build: task, off: { ...task, disabled: true } },
   );
   // Then
-  expect(selectHostShellWarnings(plan).map(({ context }) => context?.path)).toEqual([
-    "events.pre-build[2].cmd",
-  ]);
+  expect(selectHostShellWarnings(plan)).toMatchObject([{ context: { path: "events.pre-build[2].cmd" } }]);
 });
