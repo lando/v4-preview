@@ -18,8 +18,8 @@ const manifest = packageJson(name, [
   { id: "fx:two", summary: "Two." },
 ]);
 const working = commandModule({ "fx:one": `args: { file: { type: "string" } },`, "fx:two": "" });
-const lando = (args: readonly string[]) =>
-  runSource({ root: f.app, env: f.env, deadlineMs: SOURCE_CLI_DEADLINE_MS }, args);
+const lando = (args: readonly string[], deadlineMs = SOURCE_CLI_DEADLINE_MS) =>
+  runSource({ root: f.app, env: f.env, deadlineMs }, args);
 
 test(
   "plugin:link records the commands, prints nothing extra, and plugin:unlink deletes the record",
@@ -50,7 +50,8 @@ test.each([
   async (_name, prelude) => {
     const checkout = join(f.root, "checkout");
     await f.writePackage(checkout, manifest, `${prelude}\n${working}`);
-    const linked = await lando(["meta:plugin:link", checkout, "--format=json"]);
+    // A plugin that never lets go holds the command until Lando gives up on it.
+    const linked = await lando(["meta:plugin:link", checkout, "--format=json"], 2 * SOURCE_CLI_DEADLINE_MS);
     expect({ code: linked.exitCode, stderr: linked.stderr }).toEqual({ code: 0, stderr: "" });
     expect(JSON.parse(linked.stdout)).toMatchObject({
       ok: true,
@@ -58,7 +59,7 @@ test.each([
     });
     expect(await f.storedFiles()).toHaveLength(prelude.startsWith("setInterval") ? 1 : 0);
   },
-  sourceCliTestTimeout(1),
+  sourceCliTestTimeout(2),
 );
 
 test(

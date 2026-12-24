@@ -11,7 +11,8 @@ const PLUGIN_COMMAND_INPUTS_COMMAND = "__internal:plugin-command-inputs";
 /**
  * Load a newly activated plugin's commands once so their inputs are known before the first run. The
  * load runs plugin code, which can print, exit, or never return, so it gets its own process with
- * private output and 5 seconds. Nothing that happens there reaches the caller. A disabled plugin is
+ * private output. That process ends itself when the load takes too long; the limit here stops one
+ * whose thread a plugin blocks. Nothing that happens there reaches the caller. A disabled plugin is
  * not loaded: its first run after it is enabled records the same thing.
  */
 export const refreshPluginCommandInputs = Effect.fnUntraced(
@@ -37,7 +38,7 @@ export const refreshPluginCommandInputs = Effect.fnUntraced(
       ),
       replaceEnv: true,
       capture: true,
-      timeoutMs: 5000,
+      timeoutMs: 10_000,
     });
   },
   Effect.catchCause(() => Effect.void),

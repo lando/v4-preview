@@ -109,7 +109,6 @@ const main = async (): Promise<void> => {
     return;
   }
   if (argv[0] === "__internal:plugin-command-inputs") {
-    await import("../src/runtime/bundled-plugins");
     const { runPluginCommandInputsWorker } = await import("../src/cli/plugin-command-inputs-worker");
     await runPluginCommandInputsWorker(argv[1], argv[2]);
     // The caller waits for this process, and a loaded plugin may hold a timer or socket open.

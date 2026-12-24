@@ -21,6 +21,10 @@ import { type PluginCommandInputs, projectPluginCommandInputs } from "./plugin-c
 
 const Stored = Schema.NullOr(Schema.declare(isStoredPluginCommandInputs));
 
+/**
+ * Not locked: the advisory lock starts PowerShell on Windows, which would hold up the command for a
+ * second or more. When two writers race, the lost entry is stored again when its command next loads.
+ */
 const openBucket = (canonicalRoot: string) =>
   Effect.flatMap(StateStore, (store) =>
     store.open({
@@ -30,37 +34,40 @@ const openBucket = (canonicalRoot: string) =>
       schema: Stored,
       version: PLUGIN_COMMAND_INPUTS_VERSION,
       default: null,
-      lock: "advisory",
+      lock: "none",
       onCorrupt: "discard",
     }),
   );
 
-/** These entries only speed up later commands, so no failure or slow disk may reach the caller. */
+/** These entries only speed up later commands, so no failure may reach the caller. */
 const bestEffort = <E>(cacheRoot: string, effect: Effect.Effect<void, E, StateStore>): Effect.Effect<void> =>
   Effect.suspend(() => {
     const { roots } = makeLandoPaths({ userCacheRoot: cacheRoot, sources: { user: false, env: false } });
     return effect.pipe(Effect.provide(StateStoreLayer.layerAt(roots, { writer: CORE_VERSION })));
-  }).pipe(
-    Effect.timeout("1 second"),
-    Effect.catchCause(() => Effect.void),
-  );
+  }).pipe(Effect.catchCause(() => Effect.void));
 
 /**
- * Store what a loaded command accepts, unless the same content is already there. Storing on every
+ * Store what loaded commands accept, unless the same content is already there. Storing on every
  * load also corrects a linked plugin whose declarations changed through a sibling workspace import:
  * its own files, and so its identity, did not change.
  */
 export const recordPluginCommandInputs = (input: {
   readonly cacheRoot: string;
   readonly implementation: PluginImplementation;
-  readonly commandId: string;
-  readonly spec: Parameters<typeof projectPluginCommandInputs>[0];
+  readonly specs: ReadonlyArray<
+    readonly [commandId: string, spec: Parameters<typeof projectPluginCommandInputs>[0]]
+  >;
 }): Effect.Effect<void> => {
-  const { cacheRoot, implementation, commandId } = input;
+  const { cacheRoot, implementation } = input;
   const record = Effect.gen(function* () {
-    const inputs: PluginCommandInputs = projectPluginCommandInputs(input.spec);
-    const unchanged = (stored: StoredPluginCommandInputs | null | undefined) =>
-      Bun.deepEquals(currentPluginCommandInputs(stored, implementation)?.[commandId], inputs);
+    const loaded = input.specs.map(([commandId, spec]): readonly [string, PluginCommandInputs] => [
+      commandId,
+      projectPluginCommandInputs(spec),
+    ]);
+    const unchanged = (stored: StoredPluginCommandInputs | null | undefined) => {
+      const commands = currentPluginCommandInputs(stored, implementation);
+      return loaded.every(([commandId, inputs]) => Bun.deepEquals(commands?.[commandId], inputs));
+    };
     if (
       unchanged(
         yield* Effect.promise(() => readStoredPluginCommandInputs(cacheRoot, implementation.realpath)),
@@ -81,7 +88,10 @@ export const recordPluginCommandInputs = (input: {
                 landoVersion: CORE_VERSION,
                 root: implementation.realpath,
                 identity: implementation.identity,
-                commands: { ...currentPluginCommandInputs(stored, implementation), [commandId]: inputs },
+                commands: {
+                  ...currentPluginCommandInputs(stored, implementation),
+                  ...Object.fromEntries(loaded),
+                },
               },
               result: undefined,
             },

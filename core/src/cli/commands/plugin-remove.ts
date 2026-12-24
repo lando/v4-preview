@@ -238,7 +238,7 @@ const inspectRemovablePath = async (
         commandId: PLUGIN_REMOVE_COMMAND_ID,
         pluginName,
         reason: "unsafe-destination",
-        remediation: "Remove the symbolic link manually or use `lando plugin:unlink`, then retry.",
+        remediation: "Remove the symbolic link manually or use `lando meta:plugin:unlink`, then retry.",
       });
     }
   }
@@ -543,7 +543,7 @@ const removalFacts = (entry: PluginRemoval["entry"]) => {
     const checkout = entry.linkedPath ?? entry.path;
     return {
       subject: ` ${entry.version}, linked from ${checkout}`,
-      effect: `Your files there are kept. Apps lose what it adds until you run \`lando plugin:link ${checkout}\`.`,
+      effect: `Your files there are kept. Apps lose what it adds until you run \`lando meta:plugin:link ${checkout}\`.`,
     };
   }
   const spec = entry.git?.spec ?? `${entry.name}@${entry.version}`;

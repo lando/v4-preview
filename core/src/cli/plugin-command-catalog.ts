@@ -151,7 +151,10 @@ export const createPluginCommandCatalog = (options: PluginCommandCatalogOptions 
     const implementation = yield* Effect.promise(async () => candidate.loadedImplementation?.());
     const cacheRoot = implementation === undefined ? undefined : invocationRoots()?.userCacheRoot;
     if (implementation === undefined || cacheRoot === undefined) return;
-    yield* recordPluginCommandInputs({ cacheRoot, implementation, commandId: candidate.id, spec });
+    // The command is waiting to run, so a slow disk gets only this long.
+    yield* recordPluginCommandInputs({ cacheRoot, implementation, specs: [[candidate.id, spec]] }).pipe(
+      Effect.timeoutOption("1 second"),
+    );
   });
   const load = (candidate: GraphCommandCandidate): Promise<PluginCommandRow> => {
     const cached = specs.get(candidate.id);
