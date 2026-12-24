@@ -1,4 +1,5 @@
 import { dirname, join, resolve } from "node:path";
+import { canonicalMissingAppRoot } from "@lando/engine/operations/app-mutation-lock";
 import { scratchIdForInstanceRoot } from "@lando/engine/scratch-app/identity";
 import {
   HOST_PROXY_SOCKET_NAME,
@@ -263,13 +264,19 @@ export const diagnoseHostProxyWorker = Effect.fnUntraced(function* (
     );
   }
 
+  // The data root can sit behind a symlink, and only canonical paths compare. One that cannot be resolved stays as it is.
+  const canonical = (path: string) => canonicalMissingAppRoot(path).pipe(Effect.orElseSucceed(() => path));
+  const scratchId =
+    currentRecord === undefined
+      ? undefined
+      : scratchIdForInstanceRoot(
+          yield* canonical(options.scratchDir),
+          yield* canonical(currentRecord.appRoot),
+        );
   const containerProbe = yield* probeHostProxyContainer({
     providerExec: doctor.provider.exec,
     appId: record.appId,
-    appKind:
-      scratchIdForInstanceRoot(options.scratchDir, currentRecord?.appRoot ?? "") === undefined
-        ? "user"
-        : "scratch",
+    appKind: scratchId === undefined ? "user" : "scratch",
     target: containerTarget,
     probeServices: rawProbeServices,
     maxProbeServices: options.maxProbeServices,

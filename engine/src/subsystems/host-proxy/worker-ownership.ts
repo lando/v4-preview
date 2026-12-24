@@ -132,9 +132,7 @@ export const terminateOwnedHostProxyWorkersInRoot = Effect.fnUntraced(
   ): Effect.fn.Return<void, never> {
     const paths = makeLandoPaths({ userDataRoot });
     const removeDir = (dir: string) =>
-      Effect.promise(
-        () => options.removeDir?.(dir) ?? removeHostProxyRunDirectory(dir, options.privateFileAccess),
-      );
+      Effect.promise(() => removeHostProxyRunDirectory(dir, options.privateFileAccess, options.removeDir));
     const entries = yield* Effect.promise(() =>
       readdir(paths.hostProxyRunRoot, { withFileTypes: true }).catch(() => []),
     );

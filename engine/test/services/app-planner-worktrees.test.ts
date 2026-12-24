@@ -10,11 +10,13 @@ import {
   type ProviderCapabilities,
   ServiceName,
   bindSyncIgnores,
+  hasStructuralFileSyncCoverage,
   serviceAppMount,
 } from "@lando/sdk/schema";
-import { PathsService } from "@lando/sdk/services";
+import { FileSystem, PathsService } from "@lando/sdk/services";
 import { TestFileSyncEngine, TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
+import * as Cache from "../../src/cache/service.ts";
 import { FileSyncResolver } from "../../src/plugins/file-sync-resolver.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
@@ -30,6 +32,7 @@ const planAt = (
   },
   capabilities: ProviderCapabilities = TestRuntimeProvider.capabilities,
   service: { readonly mounts?: readonly unknown[]; readonly storage?: readonly unknown[] } = {},
+  hostReads: string[] = [],
 ) => {
   const landofile = literalTestLandofile(
     Schema.decodeUnknownSync(LandofileShape)({
@@ -58,7 +61,17 @@ const planAt = (
                 { ...TestFileSyncEngine, id: "mutagen" },
                 { platform: ["linux", "darwin", "win32"] },
               ),
-              BunFileSystem.layer,
+              Cache.layer,
+              Layer.effect(
+                FileSystem,
+                Effect.map(FileSystem, (fs) => ({
+                  ...fs,
+                  stat: (path) => {
+                    hostReads.push(path);
+                    return fs.stat(path);
+                  },
+                })),
+              ).pipe(Layer.provide(BunFileSystem.layer)),
               Layer.succeed(PathsService, makeLandoPaths({ platform: "linux", home: root, env: {} })),
             ),
           ),
@@ -66,6 +79,12 @@ const planAt = (
       ),
     ),
   );
+};
+
+const slowBinds: ProviderCapabilities = {
+  ...TestRuntimeProvider.capabilities,
+  bindMountPerformance: "slow",
+  fileSyncTargets: "prepared-volume",
 };
 
 const head = (dir: string) => Bun.write(join(dir, "HEAD"), "ref: refs/heads/main\n");
@@ -347,6 +366,93 @@ test("including Git cancels its fixed ignore without creating an overlay", async
         (mount) => mount.type === "volume" && mount.target === "/app/.git",
       ),
     ).toBe(false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+/** A linked worktree at `app` whose Git directory is `common`, both below `root`. */
+const linkWorktree = async (root: string, common: string) => {
+  const gitDir = join(root, common, "worktrees", "app");
+  await head(gitDir);
+  await head(join(root, common));
+  await Bun.write(join(gitDir, "commondir"), "../..\n");
+  await mkdir(join(root, "app"), { recursive: true });
+  await Bun.write(join(root, "app", ".git"), `gitdir: ${gitDir}\n`);
+  return { app: join(root, "app"), commonDir: join(root, common), gitDir };
+};
+
+const planWeb = async (...input: Parameters<typeof planAt>) => {
+  const plan = await planAt(...input);
+  const web = plan.services[ServiceName.make("web")];
+  const bind = web === undefined ? undefined : serviceAppMount(web);
+  if (web === undefined || bind === undefined) throw new Error("Expected an app mount");
+  const additions = web.mounts.filter((mount) => mount.type !== "volume" && mount !== bind);
+  return { plan, web, bind, additions };
+};
+
+test("an accelerated worktree that includes Git gets its Git directory beside the synced gitfile", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-synced-worktree-"));
+  try {
+    // Given a worktree whose Git directory lies outside the project.
+    const { app, commonDir } = await linkWorktree(root, "repo.git");
+    // When the author includes .git in a synchronized app mount.
+    const { plan, web, bind, additions } = await planWeb(app, { includes: [".git"] }, slowBinds);
+    // Then the directory is an ordinary bind, and the app mount is still the only sync session.
+    expect(bind.realization).toBe("accelerated");
+    expect(additions).toEqual([gitBind(commonDir, commonDir)]);
+    expect(plan.fileSync.map(({ session }) => session.excludes)).toEqual([[]]);
+    expect(plan.fileSync[0]?.session.excludes).toEqual(bindSyncIgnores(web, bind));
+    expect(hasStructuralFileSyncCoverage(plan)).toBe(true);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a Git directory inside a synced project is mounted and left out of its sync", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-synced-bare-"));
+  try {
+    // Given a project whose own gitfile names a directory in the project.
+    await head(join(root, ".bare"));
+    await Bun.write(join(root, ".git"), "gitdir: ./.bare\n");
+    // When the author includes .git in a synchronized app mount.
+    const { plan, web, bind, additions } = await planWeb(root, { includes: [".git"] }, slowBinds);
+    // Then the mounted directory and the sync session do not both own the same files.
+    expect(additions).toEqual([gitBind(join(root, ".bare"), "/app/.bare")]);
+    expect(plan.fileSync.map(({ session }) => session.excludes)).toEqual([[".bare"]]);
+    expect(plan.fileSync[0]?.session.excludes).toEqual(bindSyncIgnores(web, bind));
+    expect(hasStructuralFileSyncCoverage(plan)).toBe(true);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a synced worktree without included Git gets no Git mounts and no Git host reads", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-synced-default-"));
+  try {
+    const { app } = await linkWorktree(root, "repo.git");
+    const hostReads: string[] = [];
+    const { plan, additions } = await planWeb(app, {}, slowBinds, {}, hostReads);
+    expect(additions).toEqual([]);
+    expect(plan.fileSync.map(({ session }) => session.excludes)).toEqual([[".git"]]);
+    expect(hostReads.filter((path) => path.startsWith(root) && path.includes("git"))).toEqual([]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("moving a synced worktree's Git directory replans its mounts instead of reusing the cached plan", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-synced-cache-"));
+  try {
+    // Given a cached plan for a synchronized worktree that includes .git.
+    const { app, commonDir } = await linkWorktree(root, "repo.git");
+    const first = await planWeb(app, { includes: [".git"] }, slowBinds);
+    expect(first.additions).toEqual([gitBind(commonDir, commonDir)]);
+    // When only its gitfile changes.
+    const moved = await linkWorktree(root, "moved.git");
+    const second = await planWeb(app, { includes: [".git"] }, slowBinds);
+    // Then the new directory is mounted.
+    expect(second.additions).toEqual([gitBind(moved.commonDir, moved.commonDir)]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

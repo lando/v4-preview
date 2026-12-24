@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { type Server, createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -717,7 +717,7 @@ describe("meta:doctor host-proxy transport reachability", () => {
     });
     expect(calls).toEqual([
       {
-        target: { app: "demo", service: "a-stopped" },
+        target: { app: "demo", kind: "user", service: "a-stopped" },
         command: {
           command: ["/usr/local/bin/lando", "open", "--print", "--format=json"],
           env: { LANDO_HOST_PROXY_URL: containerUrl },
@@ -726,7 +726,7 @@ describe("meta:doctor host-proxy transport reachability", () => {
         },
       },
       {
-        target: { app: "demo", service: "b-broken" },
+        target: { app: "demo", kind: "user", service: "b-broken" },
         command: {
           command: ["/usr/local/bin/lando", "open", "--print", "--format=json"],
           env: { LANDO_HOST_PROXY_URL: containerUrl },
@@ -735,7 +735,7 @@ describe("meta:doctor host-proxy transport reachability", () => {
         },
       },
       {
-        target: { app: "demo", service: "c-appserver" },
+        target: { app: "demo", kind: "user", service: "c-appserver" },
         command: {
           command: ["/usr/local/bin/lando", "open", "--print", "--format=json"],
           env: { LANDO_HOST_PROXY_URL: containerUrl },
@@ -864,6 +864,71 @@ describe("meta:doctor host-proxy transport reachability", () => {
     });
     expect(commands).toEqual([["/usr/local/bin/lando", "open", "--print", "--format=json"]]);
   });
+
+  test.each([
+    ["scratch", "resolved", (dataRoot: string) => join(dataRoot, "scratch", "scratch-demo-abc123", "root")],
+    ["scratch", "configured", (dataRoot: string) => join(dataRoot, "scratch", "scratch-demo-abc123", "root")],
+    ["user", "resolved", (dataRoot: string) => join(dataRoot, "..", "scratch-demo-abc123", "root")],
+  ] as const)(
+    "probes a %s app as its own kind when the data root is a symlink and its record holds the %s root",
+    async (kind, recorded, rootIn) => {
+      // Given a data root behind a symlink and a live worker for one of its apps.
+      const base = await realpath(await tempRoot());
+      await mkdir(join(base, "real"));
+      const dataRoot = join(base, "link");
+      await symlink(join(base, "real"), dataRoot);
+      const appRoot = rootIn(recorded === "resolved" ? join(base, "real") : dataRoot);
+      await mkdir(appRoot, { recursive: true });
+      const app = { kind, id: "scratch-demo-abc123", root: AbsolutePath.make(appRoot) };
+      const server = createServer((_request, response) => {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(
+          JSON.stringify({
+            appId: app.id,
+            sessionId: "doctor-session",
+            transport: "tcp-host-gateway",
+            protocolVersion: HOST_PROXY_WORKER_PROTOCOL_VERSION,
+            pid: process.pid,
+            bridge: "none",
+          }),
+        );
+      });
+      servers.push(server);
+      await listenTcp(server);
+      const { port } = server.address() as AddressInfo;
+      await Effect.runPromise(
+        writeWorkerRecord(
+          app,
+          { userDataRoot: dataRoot },
+          {
+            appId: app.id,
+            appRoot: app.root,
+            transport: "unix-socket",
+            url: `http://127.0.0.1:${port}`,
+            socketPath: "/home/user/host-proxy.sock",
+            probeServices: ["appserver"],
+            shimPath: join(dataRoot, "lando"),
+            protocolVersion: HOST_PROXY_WORKER_PROTOCOL_VERSION,
+            startedAt: "2026-07-15T00:00:00.000Z",
+            pid: process.pid,
+            controlToken: "control-token",
+          },
+          ownerOnlyFileAccess,
+        ),
+      );
+      const kinds: unknown[] = [];
+      // When the doctor probes its container.
+      await runDoctor(dataRoot, {
+        ...testProvider,
+        exec: (target) => {
+          kinds.push(target.kind);
+          return Effect.succeed({ exitCode: 1, stdout: "", stderr: "" });
+        },
+      });
+      // Then it asks the provider for the app of that kind.
+      expect(kinds).toEqual([kind]);
+    },
+  );
 
   test("probes a bridged guest Unix socket through the container instead of the host filesystem", async () => {
     const root = await tempRoot();

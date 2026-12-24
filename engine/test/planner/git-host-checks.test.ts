@@ -3,13 +3,22 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FileIoError, FilePermissionError } from "@lando/sdk/errors";
-import { AbsolutePath, AppId, PortablePath, ProviderId } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  AppId,
+  PortablePath,
+  ProviderId,
+  hasStructuralFileSyncCoverage,
+  serviceAppMount,
+} from "@lando/sdk/schema";
 import { FileSystem } from "@lando/sdk/services";
-import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { TestRuntimeProvider, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { readCachedAppPlan, writeCachedAppPlan } from "../../src/cache/app-plan.ts";
 import * as Cache from "../../src/cache/service.ts";
+import { collectFileSyncEntries } from "../../src/planner/file-sync.ts";
 import { readGitDirectories, worktreeGitMounts } from "../../src/planner/git-host-checks.ts";
+import { realizeServiceMounts } from "../../src/planner/mounts.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 
 test.each(["stat", "gitfile", "commondir"] as const)("ignores filesystem failures at %s", async (failure) => {
@@ -266,4 +275,32 @@ test("shadows a gitfile container git cannot follow with a read-only file", () =
       readOnly: true,
     },
   ]);
+});
+
+test("sync leaves a gitfile to the copy mounted over it, and every verifier agrees", () => {
+  // Given a synchronized Windows worktree whose author included .git.
+  const app = serviceAppMount(service);
+  if (app === undefined) throw new Error("Expected an app mount");
+  const bind = { ...app, realization: "accelerated" as const, mountKey: "app-mount", includes: [".git"] };
+  const synced = makeServicePlanFixture({ ...service, mounts: [bind] });
+  const web = realizeServiceMounts(
+    makeServicePlanFixture({
+      ...synced,
+      mounts: [...synced.mounts, ...worktreeGitMounts(synced, translated)],
+    }),
+    { ...TestRuntimeProvider.capabilities, bindMountPerformance: "slow" },
+  );
+  // When its sync sessions are planned.
+  const plan = { id: AppId.make("sync"), name: "sync", root: AbsolutePath.make("/app"), extensions: {} };
+  const fileSync = collectFileSyncEntries({
+    appId: plan.id,
+    appRoot: plan.root,
+    appName: plan.name,
+    serviceName: String(web.name),
+    servicePlan: web,
+    engineId: "mutagen",
+  });
+  // Then only the app mount syncs, without the file Lando replaces, and exact verification accepts it.
+  expect(fileSync.map(({ session }) => session.excludes)).toEqual([[".git"]]);
+  expect(hasStructuralFileSyncCoverage({ ...plan, services: { [web.name]: web }, fileSync })).toBe(true);
 });
