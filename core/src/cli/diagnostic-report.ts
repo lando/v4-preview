@@ -34,12 +34,21 @@ export interface DiagnosticReport {
  */
 export interface ResultDocument {
   readonly _tag: "ResultDocument";
-  /** Receives the masked result in its encoded form. */
-  readonly serialize: (result: unknown) => string;
+  /** Receives the masked result in its encoded form, and the redactor for text the result schema omits. */
+  readonly serialize: (result: unknown, redact: RedactComponent) => string;
 }
 
+/** A UI document whose plain fallback is serialized from the command's own result. */
+export type ResultUiDocument = Omit<UiDocumentResult, "plain"> & { readonly plain: ResultDocument };
+
 /** A human result render: free text the boundary rescans, a composed report or document, or a UI document. */
-export type RenderedResult = string | DiagnosticReport | ResultDocument | UiDocumentResult | undefined;
+export type RenderedResult =
+  | string
+  | DiagnosticReport
+  | ResultDocument
+  | UiDocumentResult
+  | ResultUiDocument
+  | undefined;
 
 export const formatDiagnosticPath = (value: unknown): string | undefined =>
   Schema.is(ValidationIssuePath)(value) ? formatValidationIssuePath(value) : undefined;

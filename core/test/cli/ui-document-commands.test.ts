@@ -90,7 +90,7 @@ import { presentEventCommandResult } from "../../src/cli/event-command-presentat
 import { renderBuiltInHumanResult } from "../../src/cli/human-result-render.ts";
 import {
   type RenderContext,
-  renderDocumentOrText,
+  renderUiResult,
   runWithRendererHandling,
   uiDocumentResult,
 } from "../../src/cli/renderer-boundary.ts";
@@ -1723,12 +1723,7 @@ describe("app:config, global:config, and config edge cases and redaction", () =>
       },
     };
     const panel = (summary: boolean) =>
-      stripAnsi(
-        renderDocumentOrText(
-          appConfigPanel(result, "table", summary, (text) => text),
-          ttyCtx(),
-        ),
-      );
+      stripAnsi(renderUiResult(appConfigPanel(result, "table", summary, (text) => text).doc, ttyCtx()));
     const full = panel(false);
     expect(full).toContain(result.layerFiles.join(", "));
     expect(full).toContain("web99:");
@@ -1758,7 +1753,7 @@ describe("app:config, global:config, and config edge cases and redaction", () =>
       true,
       redact,
     );
-    const text = stripAnsi(renderDocumentOrText(preview, { ...ttyCtx(), redact }));
+    const text = stripAnsi(renderUiResult(preview.doc, { ...ttyCtx(), redact }));
     expect(text).toContain("two\\u000alines, [redacted] (+1 more)");
     expect(text).not.toContain("private-service");
     expect(text).toMatch(/Includes\s*:\s*1/u);
@@ -1780,9 +1775,10 @@ describe("app:config, global:config, and config edge cases and redaction", () =>
     const summary = appConfigSpec.render?.(value, { flags: { summary: true } }, ctx);
     if (summary === undefined || typeof summary === "string" || summary._tag !== "UiDocument")
       throw new Error("Expected app config summary");
+    if (typeof summary.plain === "object") throw new Error("Expected plain summary text.");
     expect(summary.doc.subtitle).toBe("merged");
     for (const context of [ttyCtx(), plainNonTtyCtx]) {
-      const output = stripAnsi(renderDocumentOrText(summary, context));
+      const output = stripAnsi(renderUiResult(summary.doc, context, summary.plain));
       expect(output.match(/\[redacted\]/gu)).toHaveLength(3);
       expect(output.split("sample\\u0009app")).toHaveLength(2);
       expect(output).toContain("v1\\u000anext");

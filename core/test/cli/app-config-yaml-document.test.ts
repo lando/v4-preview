@@ -185,27 +185,56 @@ const views = {
 };
 const viewNames = Object.keys(views) as ReadonlyArray<keyof typeof views>;
 
-/** What one view prints for a document, on a terminal or as `--format=yaml`. */
+/** Commands that print one selected value as text. */
+const selections = {
+  "app:config --path": {
+    spec: appConfigSpec,
+    result: (value: unknown) => ({ app: "document", source: "resolved", path: "x-app", value }),
+  },
+  "app:config get": {
+    spec: appConfigSpec,
+    result: (value: unknown) => ({ source: "merged", subcommand: "get", key: "x-app", value }),
+  },
+  "meta:config get": {
+    spec: metaConfigSpec,
+    result: (value: unknown) => ({ subcommand: "get", key: "x-app", value, format: "table" }),
+  },
+  "meta:global:config get": {
+    spec: metaGlobalConfigSpec,
+    result: (value: unknown) => ({ subcommand: "get", key: "x-app", value }),
+  },
+};
+const jsonSelections = ["app:config --path", "app:config get", "meta:global:config get"] as const;
+const commands = { ...views, ...selections };
+const commandNames = Object.keys(commands) as ReadonlyArray<keyof typeof commands>;
+
+/** What one command prints for a document: a terminal panel, piped text, or `--format=yaml`. */
 const show = (
-  view: keyof typeof views,
+  command: keyof typeof commands,
   document: unknown,
   service: ReturnType<typeof makeRedactionService>,
   redactionTokens: readonly string[],
-  format: "table" | "yaml" = "table",
+  output: "panel" | "piped" | "yaml" = "panel",
 ): string => {
-  const { spec, result } = views[view];
-  const ctx: RenderContext = format === "yaml" ? piped : terminal;
+  const { spec, result } = commands[command];
+  const ctx: RenderContext = output === "panel" ? terminal : piped;
   const write = Effect.runSync(
     renderBuiltInHumanResult<unknown>({
       value: result(document),
       resultSchema: spec.resultSchema,
-      render: (value, context) => spec.render?.(value as never, { args: {}, flags: { format } }, context),
+      render: (value, context) =>
+        spec.render?.(
+          value as never,
+          { args: {}, flags: { format: output === "yaml" ? "yaml" : "table" } },
+          context,
+        ),
       renderContext: ctx,
       hostEnv: {},
       redactionTokens,
     }).pipe(Effect.provideService(RedactionService, service)),
   );
-  if (write?.channel === "document") return stripAnsi(renderUiResult(write.doc, ctx));
+  if (write?.channel === "document")
+    return stripAnsi(renderUiResult(write.doc, ctx, output === "piped" ? write.plain : undefined));
   if (typeof write?.text !== "string") throw new Error("Expected text output.");
   return write.text;
 };
@@ -250,6 +279,51 @@ describe("the terminal panel", () => {
       "drupal ",
     ];
     expect(secrets.filter((secret) => text.includes(secret))).toEqual([]);
+  });
+});
+
+describe("piped config text", () => {
+  const example = {
+    FIRST: 'PASSWORD="first-value\n',
+    SECOND: "export API_TOKEN=abc\nPASSWORD='second-value\nlast-value",
+    cmd,
+  };
+  const masked =
+    String.raw`{"FIRST":"PASSWORD=[redacted]","SECOND":"export API_TOKEN=[redacted]\nPASSWORD=[redacted]",` +
+    String.raw`"cmd":"export API_TOKEN=[redacted]\nnpm run seed\necho done\n"}`;
+
+  test.each(jsonSelections)("%s masks each value and keeps the text after it", (command) => {
+    expect(show(command, example, makeRedactionService(), [], "piped")).toBe(`${masked}\n`);
+  });
+
+  test("app:config --source raw masks each layer and keeps the text after it", () => {
+    expect(show("app:config --source raw", example, makeRedactionService(), [], "piped")).toBe(
+      `canonical\t/app/.lando.yml\t${masked}`,
+    );
+  });
+
+  test("meta:config masks each table cell and keeps the text after it", () => {
+    const table =
+      "KEY     VALUE\nFIRST   PASSWORD=[redacted]\n" +
+      "SECOND  export API_TOKEN=[redacted]\nPASSWORD=[redacted]\n" +
+      "cmd     export API_TOKEN=[redacted]\nnpm run seed\necho done\n";
+    const service = makeRedactionService();
+    expect(show("meta:config --source raw", example, service, [], "piped")).toBe(table);
+    expect(show("meta:config get", example, service, [], "piped")).toBe(`${table}\n`);
+  });
+
+  test("app:config --source merged masks the layer files, which the result schema omits", () => {
+    const text = Effect.runSync(
+      renderBuiltInHumanResult<unknown>({
+        value: { app: "document", source: "merged", landofile: {}, layerFiles: ["/known-value/.lando.yml"] },
+        resultSchema: appConfigSpec.resultSchema,
+        render: (value, context) => appConfigSpec.render?.(value as never, { args: {}, flags: {} }, context),
+        renderContext: piped,
+        hostEnv: {},
+        redactionTokens: ["known-value"],
+      }),
+    );
+    expect(text).toMatchObject({ plain: "app\tdocument\nservices\t(none)\nlayers\t/[redacted]/.lando.yml" });
   });
 });
 
@@ -312,13 +386,18 @@ test("no view shows a secret the JSON envelope hides, whatever quotes the values
         .concat("known-value")
         .filter((secret) => !envelope.includes(secret));
       hiddenSecrets += hidden.length;
-      for (const view of viewNames) {
-        const shown = show(view, document, service, redactionTokens);
-        expect(
-          hidden.filter((secret) => shown.includes(secret)),
-          view,
-        ).toEqual([]);
-      }
+      for (const command of commandNames)
+        for (const output of ["panel", "piped"] as const) {
+          const shown = show(command, document, service, redactionTokens, output);
+          expect(
+            hidden.filter((secret) => shown.includes(secret)),
+            `${command} ${output}`,
+          ).toEqual([]);
+        }
+      for (const command of jsonSelections)
+        expect(JSON.parse(show(command, document, service, redactionTokens, "piped"))).toEqual(
+          redactValueWithPolicy(redactor, structuralRedaction(Schema.Unknown), document),
+        );
       const bare = show("app:config", document, service, redactionTokens, "yaml");
       expect(Bun.YAML.parse(bare)).toEqual(JSON.parse(envelope));
       return undefined;

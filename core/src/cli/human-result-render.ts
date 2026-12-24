@@ -16,8 +16,8 @@ import type { Redactor } from "@lando/sdk/secrets";
 import { Renderer } from "@lando/sdk/services";
 import { redactUiDocument } from "@lando/sdk/ui";
 import { Effect, Schema } from "effect";
-import type { DiagnosticReport, RenderedResult, ResultDocument } from "./diagnostic-report";
-import { type TerminalWrite, documentWrite, resultLine } from "./terminal-document";
+import type { DiagnosticReport, RenderedResult, ResultDocument, ResultUiDocument } from "./diagnostic-report";
+import { documentWrite, resultLine } from "./terminal-document";
 import { type RenderContext, type UiDocumentResult, isDecoratedContext } from "./ui-render";
 
 const ESC = "\u001b";
@@ -81,31 +81,31 @@ export const renderBuiltInHumanResult = Effect.fnUntraced(function* <A>(input: {
     );
   // A diagnostic report masks each component as complete text and is not rescanned: the
   // line-stream would read `<path>: <message>` under a secret-named key as a secret.
-  const compose = Effect.fnUntraced(function* (composed: DiagnosticReport | ResultDocument) {
-    const text =
-      composed._tag === "DiagnosticReport"
-        ? composed.compose(redactor.redactString)
-        : composed.serialize(
-            redactValueWithPolicy(
-              redactor,
-              structuralRedaction(input.resultSchema),
-              yield* Effect.orDie(Schema.encodeUnknownEffect(input.resultSchema)(input.value)),
-            ),
-          );
-    return text.length === 0 ? undefined : resultLine(text);
+  const composeText = Effect.fnUntraced(function* (composed: DiagnosticReport | ResultDocument) {
+    return composed._tag === "DiagnosticReport"
+      ? composed.compose(redactor.redactString)
+      : composed.serialize(
+          redactValueWithPolicy(
+            redactor,
+            structuralRedaction(input.resultSchema),
+            yield* Effect.orDie(Schema.encodeUnknownEffect(input.resultSchema)(input.value)),
+          ),
+          redactor.redactString,
+        );
   });
-  const resolveDocument = (result: UiDocumentResult): TerminalWrite => {
-    const plainText =
-      result.plain === undefined
-        ? undefined
-        : typeof result.plain === "function"
-          ? result.plain()
-          : result.plain;
+  const compose = (composed: DiagnosticReport | ResultDocument) =>
+    composeText(composed).pipe(Effect.map((text) => (text.length === 0 ? undefined : resultLine(text))));
+  const plainText = Effect.fnUntraced(function* ({ plain }: UiDocumentResult | ResultUiDocument) {
+    if (plain === undefined) return undefined;
+    if (typeof plain === "object") return yield* composeText(plain);
+    return redactLineText(scope, typeof plain === "function" ? plain() : plain);
+  });
+  const resolveDocument = Effect.fnUntraced(function* (result: UiDocumentResult | ResultUiDocument) {
     return documentWrite(redactUiDocument(result.doc, redactor.redactString), {
       leadingNewline: result.leadingNewline,
-      ...(plainText === undefined ? {} : { plain: redactLineText(scope, plainText) }),
+      plain: yield* plainText(result),
     });
-  };
+  });
   if (isDecoratedContext(paintContext)) {
     const painted = renderWith(redactor);
     if (painted === undefined) return undefined;
@@ -121,7 +121,7 @@ export const renderBuiltInHumanResult = Effect.fnUntraced(function* <A>(input: {
   const rendered = renderWith({ redactString: redactor.redactPrefix });
   if (rendered === undefined) return undefined;
   if (typeof rendered !== "string") {
-    return rendered._tag === "UiDocument" ? resolveDocument(rendered) : yield* compose(rendered);
+    return rendered._tag === "UiDocument" ? yield* resolveDocument(rendered) : yield* compose(rendered);
   }
   if (rendered.length === 0) return undefined;
   // A rendered result can carry process output, so plain text gets the same value layer
