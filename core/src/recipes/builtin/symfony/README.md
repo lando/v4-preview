@@ -1,7 +1,7 @@
 # symfony
 
 Use this recipe for Symfony with PHP 8.1-8.6, Composer, PostgreSQL,
-MariaDB or MySQL, and Redis. The recipe configures the services; create the Symfony application
+MariaDB or MySQL, and an optional Redis service. The recipe configures the services; create the Symfony application
 through Composer after starting the stack.
 
 ## Host prerequisites
@@ -20,11 +20,11 @@ argument, and `--no-scripts` to skip the hooks and install scripts.
 
 - `appserver`: `php:<8.1-8.6>`, app-relative webroot `public`.
 - `database` defaults to `postgres:16`. Choose PostgreSQL (15 through 19), MariaDB (10.11, 11.4, 11.8), or MySQL (8.0, 8.4, 9.7).
-- `cache`: `redis`.
+- `cache`: `redis` (only when prompt `redis` answers `true`).
 
 The `appserver` service receives `DATABASE_URL` for the selected database
-and version, and `REDIS_URL` for Redis. Database credentials resolve from
-the database service at plan time.
+and version. Database credentials resolve from the database service at plan
+time. With `redis` on, it also gets `REDIS_URL` and the phpredis extension.
 
 ## Generated tooling
 

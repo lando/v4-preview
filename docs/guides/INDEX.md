@@ -201,7 +201,7 @@ outside `docs/guides/` so they are not gate-validated here.
 | `node-api` | Node API (Express, Fastify, or Hono; optional Postgres) | `recipes/node-api/README.mdx` | Shipped |
 | `node-ts` | Node with an environment-adaptive programmatic Landofile | `recipes/node-ts/README.mdx` | Shipped |
 | `rails` | Rails (Ruby 3.3 + PostgreSQL + Redis; rails, bundle, and rake tooling) | `recipes/rails/README.mdx` | Shipped |
-| `symfony` | Symfony (PHP + PostgreSQL/MariaDB, Redis, console and Composer) | `recipes/symfony/README.mdx` | Shipped |
+| `symfony` | Symfony (PHP + PostgreSQL/MariaDB, optional Redis, console and Composer) | `recipes/symfony/README.mdx` | Shipped |
 | `astro` | Astro (Node; optional Postgres or MariaDB content source) | `recipes/astro/README.mdx` | Shipped |
 | `sveltekit` | SvelteKit (Node, adapter picker; optional Postgres or MariaDB) | `recipes/sveltekit/README.mdx` | Shipped |
 | `nextjs` | Next.js (Node + Postgres by default; optional auth helper) | `recipes/nextjs/README.mdx` | Shipped |

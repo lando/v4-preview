@@ -82,7 +82,7 @@ The appserver sets `uploadDirs: [wp-content/uploads]` to keep PHP out of uploade
 | --- | --- |
 | `appserver` | `php:8.4`, `framework: wordpress`, WP-CLI and mysqli, Apache on port `80` with `.htaccess` on, depends on `database` (and `cache` with Redis) |
 | `database` | `type: mariadb` (MariaDB 11.4) |
-| `cache` (optional) | `type: redis` with `--answer=redis=true` |
+| `cache` (optional) | `type: redis` with `--answer=redis=true`, plus phpredis on `appserver` |
 | Tooling | `lando wp`, `lando wp-config`, `lando wp-install`, `lando wp-replace-url`, `lando composer`, and `lando create-project` on `appserver`, `lando mariadb` from `database`, `lando redis-cli` when `cache` exists |
 
 Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. Pass `--answer=php=8.2` when you want PHP 8.2 instead. To change an answer after init, set it under `recipe.options` in `.lando.yml` and run `lando restart`; see [Change recipe options after init](./recipe-options.mdx).
@@ -99,7 +99,7 @@ Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. Pass `--answer=p
 
 `lando wp-config` writes these values to `wp-config.php`. If you write that file yourself, use host `database`, not `127.0.0.1` or `localhost`. Root password is generated. `lando info` redacts it, and the `database` container holds it as `MARIADB_ROOT_PASSWORD` when you need it.
 
-Add Redis at init with `--answer=redis=true`, or later by setting `recipe.options.redis` to `true` in `.lando.yml` and running `lando restart` ([Change recipe options after init](./recipe-options.mdx)). That adds a `cache` service on `redis`. Wire an object cache plugin to host `cache` on port `6379` when you want it. If your object cache plugin needs the phpredis extension, add `extensions: [redis]` to `appserver`; see [Add a PHP extension](../services/php-customization.mdx#add-a-php-extension).
+Add Redis at init with `--answer=redis=true`, or later by setting `recipe.options.redis` to `true` in `.lando.yml` and running `lando restart` ([Change recipe options after init](./recipe-options.mdx)). That adds a `cache` service on `redis` and loads the phpredis extension on `appserver`. WordPress uses Redis only through an object cache plugin, such as Redis Object Cache. Point yours at host `cache` on port `6379`.
 
 ## Import a database
 
@@ -269,6 +269,7 @@ Add `node` next to `appserver`, point `lando npm` at the theme with tooling
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.2\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"redis\"" } }} />
+      <Verify command="lando app:config --jq .result.landofile.services.appserver.extensions" expect={{ stdout: "[\"redis\"]\n" }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"cache\"" } }} />
     </Step>
     <Step name="disable-redis">

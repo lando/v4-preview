@@ -247,7 +247,6 @@
     "lando npm --version",
     "lando npm install",
     "lando npm run build",
-    "lando redis-cli ping",
     "lando schedule:list",
     "lando schedule:run laravel-scheduler"
   ],
@@ -313,8 +312,7 @@
     "lando composer require symfony/orm-pack",
     "lando console --version",
     "lando console about",
-    "lando psql",
-    "lando redis-cli ping"
+    "lando psql"
   ],
   "docs/guides/recipes/typo3-workflow.mdx": [
     "lando composer --version",
