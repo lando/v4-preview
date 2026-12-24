@@ -1,0 +1,99 @@
+import { normalizeHostPlatform } from "@lando/paths";
+import type { LoadScopedLandofile, ValidationIssuePath, ValidationIssueSource } from "@lando/sdk/schema";
+import { Effect, Result } from "effect";
+import { resolveAppIdentity } from "./app-identity.ts";
+import { declaredCapabilitiesFrom } from "./capability-source.ts";
+import { readAppDataIdentity } from "./data-identity.ts";
+import { type ResolvedLandofile, plannerServices, resolveLandofileForLint } from "./event-set.ts";
+import { toolingIssueSource } from "./tooling-provenance.ts";
+
+/** Tooling and events to approve, and where a declaration was authored when the origins do not say. */
+export interface HostCodeDocument {
+  readonly value: Readonly<Record<string, unknown>>;
+  readonly originAt?: (path: ValidationIssuePath) => ValidationIssueSource | undefined;
+}
+
+/**
+ * A project's tooling and events as its plan holds them: planner-owned expressions evaluated, defaults
+ * applied, and the tasks that service types add included. A run digests the plan's own copy, so an
+ * approval or a finding must come from this document and not from the loaded one.
+ */
+export const plannedHostCode = ({
+  toolingResolution,
+  landofile,
+}: Pick<ResolvedLandofile, "toolingResolution" | "landofile">): HostCodeDocument => ({
+  value: {
+    // Every declared task is in `tasks` too, which is sorted; this keeps them in authored order.
+    tooling: { ...landofile.tooling, ...toolingResolution.tasks },
+    ...(landofile.events === undefined ? {} : { events: landofile.events }),
+  },
+  originAt: ([section, name, ...rest]) =>
+    section === "tooling" && typeof name === "string"
+      ? toolingIssueSource(toolingResolution.provenance, name, rest)
+      : undefined,
+});
+
+/**
+ * `unresolved` is set when the project's own content keeps part of it from resolving: the paths whose
+ * content is unknown, and why. The tasks that the affected service types add are missing then.
+ */
+interface ResolvedHostCode {
+  readonly document: HostCodeDocument;
+  readonly unresolved?: { readonly paths: readonly ValidationIssuePath[]; readonly reason: string };
+}
+
+const sentences = (messages: readonly string[]) => [...new Set(messages)].join(" ");
+
+/**
+ * Resolve a loaded project's host code exactly as planning does, without contacting a provider. Fails
+ * when something other than the project's content is wrong, since then nothing it holds can be trusted.
+ */
+export const resolveHostCode = Effect.fnUntraced(function* (landofile: LoadScopedLandofile) {
+  const services = yield* plannerServices;
+  const { appRoot } = landofile.context;
+  const recorded = yield* readAppDataIdentity(yield* resolveAppIdentity(appRoot));
+  const declared = declaredCapabilitiesFrom(
+    services.pluginRegistry,
+    services.pathsService?.platform ?? normalizeHostPlatform(),
+  );
+  const loaded = (messages: readonly string[]): ResolvedHostCode => ({
+    document: { value: landofile.document },
+    unresolved: { paths: landofile.pendingSites.map(({ path }) => path), reason: sentences(messages) },
+  });
+  const resolved = yield* resolveLandofileForLint({
+    ...services,
+    landofile,
+    ...(recorded?.name === undefined ? {} : { dataName: recorded.name }),
+    placement: (provider) => {
+      const capabilities = declared(provider);
+      return Effect.succeed(capabilities === undefined ? undefined : { provider, capabilities });
+    },
+  }).pipe(
+    Effect.map(Result.succeed),
+    // An error that names no place in the project, such as a broken plugin, is not about its content.
+    Effect.catch((error) =>
+      error._tag === "LandofileValidationError" && error.issues.length === 0
+        ? Effect.fail(error)
+        : Effect.succeed(Result.fail(error)),
+    ),
+  );
+  if (Result.isFailure(resolved)) return loaded([resolved.failure.message]);
+  const outcome = resolved.success;
+  if (outcome._tag === "ExpressionAborted") return loaded([outcome.error.message]);
+  const { resolution } = outcome;
+  const document = plannedHostCode(resolution);
+  if (outcome._tag === "Resolved") return { document } satisfies ResolvedHostCode;
+  const known = new Set(resolution.services.map(({ name }) => name));
+  const complete = Object.entries(resolution.landofile.services ?? {}).every(([name, service]) =>
+    known.has(service.from ?? name),
+  );
+  if (complete && resolution.blocked === undefined) return { document } satisfies ResolvedHostCode;
+  const causes = [...resolution.unavailable.values()].flat();
+  return {
+    document,
+    unresolved: {
+      paths: resolution.blocked ?? [],
+      reason: sentences((causes.length > 0 ? causes : outcome.issues).map(({ message }) => message)),
+    },
+  } satisfies ResolvedHostCode;
+});

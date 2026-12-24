@@ -150,6 +150,7 @@ export {
   RoutePathPrefix,
   certificateNameForHostname,
   hostnameMatchesRoute,
+  hostnamePatternsOverlap,
   isWildcardHostname,
   routeHostnameMatchSource,
   routeHostnameUrlProblem,

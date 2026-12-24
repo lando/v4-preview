@@ -1,4 +1,4 @@
-import { chmod, mkdir, open } from "node:fs/promises";
+import { type FileHandle, chmod, mkdir } from "node:fs/promises";
 
 import { DataTransferError, type FileIoError, errnoCode, safeFileIoError } from "@lando/sdk/errors";
 import {
@@ -51,14 +51,7 @@ export const replacedAccessWrite = Effect.fnUntraced(function* (destination: str
   if (replaced === undefined) return {};
   return {
     mode: 0o600,
-    beforeWrite: async (path: string): Promise<void> => {
-      const handle = await open(path, "r+");
-      try {
-        await applyFileAccess(handle, path, replaced);
-      } finally {
-        await handle.close();
-      }
-    },
+    beforeWrite: (path: string, file: FileHandle): Promise<void> => applyFileAccess(file, path, replaced),
   };
 });
 

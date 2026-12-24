@@ -20,6 +20,7 @@ import {
 import { compileEventStepLeaf } from "../tooling/step-compiler.ts";
 import type { EffectiveTooling } from "./effective-tooling.ts";
 import { RESERVED_EVENT_NAMES } from "./event-names.ts";
+import { bracketDisabled, neverRuns } from "./event-step-reach.ts";
 import { pathIsBlocked } from "./landofile-scopes.ts";
 import type { PlannerIssue } from "./resolved-validation.ts";
 import { enabledToolingEntries } from "./tooling-composition.ts";
@@ -49,7 +50,7 @@ export interface HostCommand {
 }
 
 /** True when a `{{ ... }}` site inside `path` will change the command text at invocation. */
-const isDynamic = (sites: readonly HostShellSite[], path: ValidationIssuePath): boolean =>
+export const isDynamic = (sites: readonly HostShellSite[], path: ValidationIssuePath): boolean =>
   sites.some(
     (site) =>
       pathsOverlap(path, site.path) &&
@@ -103,14 +104,16 @@ export const hostToolingCommands = (
     ];
   });
 
-/** Host string commands of event steps, as the event step compiler sees them. */
+/** Host string commands of event steps that can run, as the event step compiler sees them. */
 export const hostEventCommands = (
   events: Readonly<Record<string, ReadonlyArray<EventStep> | undefined>>,
   sites: readonly HostShellSite[],
+  tasks: EffectiveTooling,
   root: "events" | "hostEvents" = "events",
 ): ReadonlyArray<HostCommand> =>
   Object.entries(events).flatMap(([name, steps]) =>
-    (steps ?? []).flatMap((step, index) => {
+    (bracketDisabled(tasks, name) ? [] : (steps ?? [])).flatMap((step, index) => {
+      if (neverRuns(step)) return [];
       const leaf = compileEventStepLeaf(step, index);
       if (typeof step === "string" || leaf.kind !== "cmd" || leaf.service !== ":host") return [];
       const path = [root, name, index, "cmd" in step && step.cmd !== undefined ? "cmd" : "defer"];
@@ -144,16 +147,17 @@ export const hostShellIssues = (
   const { landofile } = resolution;
   const blocked = resolution.blocked;
   const { tasks, provenance } = resolution.toolingResolution;
-  return [...hostToolingCommands(tasks, sites), ...hostEventCommands(landofile.events ?? {}, sites)].flatMap(
-    (command) => {
-      if (pathIsBlocked(blocked, command.path)) return [];
-      const source =
-        command.path[0] === "tooling"
-          ? toolingIssueSource(provenance, String(command.path[1]), command.path.slice(2))
-          : getLandofileValueSource(resolution.provenance, command.path);
-      return findings(command).map((issue) => (source === undefined ? issue : { ...issue, source }));
-    },
-  );
+  return [
+    ...hostToolingCommands(tasks, sites),
+    ...hostEventCommands(landofile.events ?? {}, sites, tasks),
+  ].flatMap((command) => {
+    if (pathIsBlocked(blocked, command.path)) return [];
+    const source =
+      command.path[0] === "tooling"
+        ? toolingIssueSource(provenance, String(command.path[1]), command.path.slice(2))
+        : getLandofileValueSource(resolution.provenance, command.path);
+    return findings(command).map((issue) => (source === undefined ? issue : { ...issue, source }));
+  });
 };
 
 /**
@@ -278,7 +282,7 @@ export const hostEventsShellIssues = (
   return [
     ...hostEventExpressionIssues(hostEvents),
     ...hostEventUrlIssues(hostEvents),
-    ...hostEventCommands(hostEvents, [], "hostEvents").flatMap((command) => {
+    ...hostEventCommands(hostEvents, [], {}, "hostEvents").flatMap((command) => {
       const text = hostEventRunText(command.command);
       return text === undefined
         ? []

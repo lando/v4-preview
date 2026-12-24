@@ -1,14 +1,11 @@
+import { commandTypoBudget } from "@lando/engine/commands/command-typo-budget";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { closestKeys } from "@lando/sdk/schema";
 import { isBuiltInNamespaceHead } from "./built-in-command-facts";
 import { suggestCommandForSuffix } from "./built-in-command-registry";
 import { isHelpTopic } from "./cold-help";
 import type { CommandCatalog, CommandCatalogEntry } from "./command-catalog";
-import {
-  UNKNOWN_COMMAND_FALLBACK,
-  type UnknownCommandGuidance,
-  commandTypoBudget,
-} from "./unknown-command-error";
+import { UNKNOWN_COMMAND_FALLBACK, type UnknownCommandGuidance } from "./unknown-command-error";
 
 export const pluginAliasHint = (token: string, catalog: CommandCatalog | undefined): string | undefined => {
   const aliased = catalog?.resolve(token);

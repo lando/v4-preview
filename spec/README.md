@@ -216,6 +216,8 @@ If you are looking for a public surface or policy:
 | Command kinds and namespaces | 08 | §8.1 |
 | Top-level aliases, global and app `commandAliases`, collision errors, and `CommandAliasUnresolvedError` | 08 | §8.1.2 + §8.7 |
 | Tooling tasks that lose a spelling (`built-in-command-id`, `built-in-alias`, `built-in-command-name`, `reserved-token`, `namespace-head`, `plugin-command-id`, `custom-alias`), `LANDO_TOOLING_SHADOWED` | 07 + 08 | §7.8 + §8.1.2 + §8.2.1 + §8.11.1 |
+| Event-step and tooling targets a run would refuse (`unknown-service`, `unknown-task`, `unknown-command`, `disabled-task`, `refused-command`, `needs-yes`), `LANDO_EVENT_TARGET_INVALID` | 07 + 08 | §7.8 + §8.2.1 + §8.5.7 + §8.11.1 |
+| Same-app wildcard route ties (`wildcard-tie`), `LANDO_ROUTE_WILDCARD_TIE` | 06 + 07 + 08 | §6.6 + §7.8 + §8.11.1 |
 | Built-in command registry | 08 | §8.2 |
 | App config, global config, shell, Bun, open, and MCP commands | 08 | §8.2.1 + §8.2.6 |
 | `LandoCommandSpec`, `ExecutableCommandFlagSpec.sensitive`/`ExecutableCommandArgSpec.sensitive`, command input, and command errors | 08 | §8.3 |
@@ -409,7 +411,7 @@ Canonical owners:
 - Secret and PII redaction: `@lando/sdk/secrets` owns the value layer, pattern-class catalog, `secrets`/`telemetry`/`transcript` profiles, and `[redacted]` sentinel, surfaced through `RedactionService` (§3.7, §3.4). This invariant is non-replaceable, has no `redactors:` plugin surface (§4.2), composes into every sensitive emitter, and is protected by the §13.4 boundary gate.
 - Package entry points and public library exports: `package.json#exports` plus the API report gate (§2.7, §16.2, §13.4).
 - Landofile literal expression encoding: `encodeExpressionLiteral` on `@lando/sdk/expressions` ([§7.3.1](./07-landofile-and-config.md#731-configuration-expressions)).
-- Landofile value parse, inert `recipe` region, secret reference sites, and the authored-value decision: `parseLandofileValueEither` on `@lando/sdk/expressions`, `inertLandofilePath`, `SECRET_BINDING_SITES`, and `SECRET_LOWERED_COMMAND_SITES` on `@lando/sdk/landofile`, and `decideAuthoredValue` and the secret reference advice `unsupportedSecretReference` on `@lando/sdk/landofile/execution-sites` ([§7.3.1](./07-landofile-and-config.md#731-configuration-expressions)).
+- Landofile value parse, inert `recipe` region, secret reference sites, and the authored-value decision: `parseLandofileValueEither` on `@lando/sdk/expressions`, `inertLandofilePath`, `SECRET_BINDING_SITES`, and `SECRET_LOWERED_COMMAND_SITES` on `@lando/sdk/landofile`, and `decideAuthoredValue`, `secretCommandBinding`, and the secret reference advice `unsupportedSecretReference` on `@lando/sdk/landofile/execution-sites` ([§7.3.1](./07-landofile-and-config.md#731-configuration-expressions)).
 - Offline GitHub Actions alias diagnostics: [plugin plan, early offline inspection](./github-actions-plugin-plan.md#early-offline-inspection-1856).
 - Offline GitHub Actions event planning (`github-actions:plan`, `planWorkflows` and their report schema): [plugin plan, offline plan slice](./github-actions-plugin-plan.md#offline-plan-slice-1777-plan-half-1767-1769-1765-1784).
 - Template step kinds and the `command` step allowlist: generated from command metadata (§23.7).

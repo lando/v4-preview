@@ -1,0 +1,20 @@
+# lando-lint: expect-invalid app:config:lint landofile.event@events.pre-stop.1.service landofile.event@events.pre-destroy.0.service
+name: events-teardown-services
+primary: web
+services:
+  web:
+    type: "node:22"
+  worker:
+    type: "node:22"
+events:
+  pre-stop:
+    - cmd: echo flushed-{{ item }}
+      service: "{{ item }}"
+      for: [web, worker, wbe]
+    - cmd: echo backup
+      service: wbe
+      ephemeral: true
+  pre-destroy:
+    - cmd: echo backup
+      service: wbe
+      ephemeral: true

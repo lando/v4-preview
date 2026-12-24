@@ -255,9 +255,10 @@ const diagnosticFields = (
       error._tag === "HostApprovalRequiredError" &&
       Schema.is(HostApprovalRequiredError.fields.items)(value)
     ) {
-      const entries = value.map(({ kind, file, path }) => {
+      const entries = value.map(({ kind, file, path, detail }) => {
         const location = path.length === 0 ? file : `${file}#${formatDiagnosticPath(path)}`;
-        return `  ${escapeDiagnosticText(kind)} — ${escapeDiagnosticText(location)}`;
+        const reaches = detail === undefined ? "" : `: ${escapeDiagnosticText(detail)}`;
+        return `  ${escapeDiagnosticText(kind)} — ${escapeDiagnosticText(location)}${reaches}`;
       });
       push(key, `\n${entries.join("\n")}`);
     } else if (key === "listener" && Schema.is(ListenerObservation)(value)) {

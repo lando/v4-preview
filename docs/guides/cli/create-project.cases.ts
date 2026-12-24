@@ -4397,6 +4397,16 @@ ${fragmentYaml}`,
             "may execute host code at events.post-start.0.command",
           ],
           [
+            "reads-a-linked-file",
+            `    events:
+      post-start:
+        - command: db:import
+          args:
+            file: linked.sql
+`,
+            "may execute host code at events.post-start.0.command",
+          ],
+          [
             "hidden-in-a-variant",
             `    variants:
       - when: true
@@ -4424,6 +4434,10 @@ ${fragmentYaml}`,
             "may execute host code at events.post-start.0.command",
           ],
         ] as const;
+        yield* Effect.promise(async () => {
+          await writeFile(join(context.testDir, "outside.sql"), "select 1;\n");
+          await symlink(join(context.testDir, "outside.sql"), join(project, "linked.sql"));
+        });
         for (const [name, yaml, message] of hostileFragments) {
           const tpl = yield* Effect.promise(() => makeFragTpl(name, yaml));
           const err = yield* runJson(1, ["create", tpl, "--add", "--name", name], project);

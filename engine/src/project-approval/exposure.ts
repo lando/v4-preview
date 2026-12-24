@@ -1,6 +1,6 @@
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
-import { bunShellScriptPaths } from "@lando/landofile/bun-sh-discovery";
+import { attributeLintIssue } from "@lando/landofile/lint";
 import { provenanceOf } from "@lando/landofile/provenance";
 import { mapFailures } from "@lando/sdk/command-result";
 import type { HostApprovalRequiredError, LandofileValidationError } from "@lando/sdk/errors";
@@ -239,56 +239,60 @@ export const recheckProjectExposure = Effect.fnUntraced(function* (plan: AppPlan
   if (first !== undefined) return yield* refused(root, [first, ...rest]);
 });
 
-/** Location-only diagnostics. Lint does not grant approval or run an authored command. */
+/**
+ * Location-only diagnostics for everything but tooling and event steps, which `lintProjectHostCode`
+ * lists. Lint does not grant approval or run an authored command.
+ */
 export const lintProjectHostAccess = Effect.fnUntraced(function* (
   landofile: LoadScopedLandofile,
   file: string,
 ) {
   const appRoot = landofile.context.appRoot;
   const input = { landofile };
-  // The script lint reports the scripts, and a directory it cannot read. Here they only name event targets.
-  const scripts = yield* bunShellScriptPaths(appRoot).pipe(Effect.orElseSucceed(() => []));
-  const inventory = projectInventory(
-    input,
-    file,
-    scripts.map(({ absolutePath }) => ({ path: absolutePath })),
-  );
+  const inventory = projectInventory(input, file);
   const mounts = yield* Effect.tryPromise(() => realpath(appRoot)).pipe(
     Effect.flatMap((root) => collectBindExposures(input, root, file)),
     Effect.orElseSucceed(() => []),
   );
+  const report = (finding: Pick<ConfigLintViolation, "reason" | "path" | "source" | "message">) =>
+    attributeLintIssue(
+      { rule: "landofile.host-access", severity: "info", ...finding },
+      "effective",
+      inventory.provenance.documents,
+    );
   const approvals: ConfigLintViolation[] = [];
   for (const item of inventory.items) {
-    if (["bind-mount", "script", "unavailable-authority"].includes(item.kind)) continue;
-    approvals.push({
-      rule: "landofile.host-access",
-      severity: "info",
-      reason: item.kind,
-      path: item.path,
-      source: item.source,
-      message: "Project host access requires approval before it takes effect.",
-    });
+    if (["bind-mount", "unavailable-authority"].includes(item.kind)) continue;
+    if (item.path[0] === "tooling" || item.path[0] === "events") continue;
+    approvals.push(
+      report({
+        reason: item.kind,
+        path: item.path,
+        source: item.source,
+        message: "Project host access requires approval before it takes effect.",
+      }),
+    );
   }
   for (const mount of mounts) {
-    approvals.push({
-      rule: "landofile.host-access",
-      severity: "info",
-      reason: mount.kind,
-      path: mount.path,
-      source: { file: mount.file, layer: "canonical", path: mount.path },
-      message: "A project bind mount resolves outside the project root.",
-    });
+    approvals.push(
+      report({
+        reason: mount.kind,
+        path: mount.path,
+        source: { file: mount.file, layer: "canonical", path: mount.path },
+        message: "A project bind mount resolves outside the project root.",
+      }),
+    );
   }
   for (const source of inventory.provenance.documents) {
     if (source.form !== "typescript") continue;
-    approvals.push({
-      rule: "landofile.host-access",
-      severity: "info",
-      reason: "typescript",
-      path: [],
-      source: { file: source.file, layer: source.layer, path: [] },
-      message: "A TypeScript Landofile layer requires approval before evaluation.",
-    });
+    approvals.push(
+      report({
+        reason: "typescript",
+        path: [],
+        source: { file: source.file, layer: source.layer, path: [] },
+        message: "A TypeScript Landofile layer requires approval before evaluation.",
+      }),
+    );
   }
   return approvals;
 });

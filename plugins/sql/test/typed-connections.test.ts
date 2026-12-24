@@ -39,7 +39,7 @@ test("exports the applied connection rather than desired credentials or native e
     Effect.scoped(executeDbCommand(deps, { action: "export", file: "out.sql" })),
   );
   expect(result.family).toBe("postgres");
-  const endpoint = harness.transfers()[0]?.from;
+  const endpoint = harness.reads()[0];
   if (endpoint?._tag !== "serviceCmd") throw new Error("Expected database command");
   expect(endpoint.command).toEqual([
     "pg_dump",
@@ -153,7 +153,7 @@ test("preserves typed Mongo URI encoding until concrete command dispatch", async
       ),
     ),
   );
-  const endpoint = harness.transfers()[0]?.from;
+  const endpoint = harness.reads()[0];
   if (endpoint?._tag !== "serviceCmd") throw new Error("Expected Mongo command");
   expect(endpoint.env?.MONGO_URI).toBe(
     `mongodb://a%40b:${encodeUriComponent(raw)}@127.0.0.1:5544/db%20name?authSource=admin`,
@@ -185,6 +185,7 @@ test.each(["export", "import", "seed"] as const)(
     );
     expect(failure(exit)).toMatchObject({ _tag: "SecretNotFoundError", secret: "DATABASE" });
     expect(harness.transfers()).toEqual([]);
+    expect(harness.reads()).toEqual([]);
     expect(harness.snapshots()).toEqual([]);
     expect(harness.countAttempts()).toBe(0);
   },

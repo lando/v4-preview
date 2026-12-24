@@ -19,7 +19,9 @@ import {
 } from "@lando/sdk/schema";
 import { numberText } from "@lando/sdk/yaml";
 import { Result, Schema } from "effect";
+import { authoredCapturePath } from "./invocation-captures.ts";
 import { type InvocationSite, evaluateInvocationSite } from "./invocation-sites.ts";
+import { secretExpressionAdvice, secretReferenceIn } from "./secret-expression.ts";
 import { readsToolingData } from "./tooling-provenance.ts";
 import { shellDialectsFor } from "./tooling-shell-dialects.ts";
 
@@ -52,6 +54,13 @@ const secretBindingError = (site: InvocationSite, context: string, references: r
   });
 };
 
+const secretExpressionError = (site: InvocationSite, message: string, reference: string, segment: number) =>
+  new ToolingCompileError({
+    tool: "<tooling-task>",
+    message,
+    remediation: secretExpressionAdvice(site, reference, segment),
+  });
+
 const secretReferenceOf = (value: unknown): string | undefined =>
   typeof value === "object" &&
   value !== null &&
@@ -73,6 +82,12 @@ const secretReferenceSegment = (
   if (first?.type === "key") return first.key;
   return undefined;
 };
+
+/** A compiled site reads `${secret:...}` through a capture too, so ask which scope was authored. */
+const authoredSecretReference = (segment: InvocationSite["template"]["segments"][number]): boolean =>
+  segment.kind === "InterpolationSegment" &&
+  segment.expression.kind === "Path" &&
+  authoredCapturePath(segment.expression)?.head === "secrets";
 
 const secretDescriptor = (site: InvocationSite, reference: string): SecretRef => {
   const decoded = Schema.decodeUnknownResult(SecretRef)({ _tag: "SecretRef", reference });
@@ -131,9 +146,17 @@ export const bindToolingShellSite = (
     let text = "";
     let authored = "";
     let trimNextLiteral = false;
-    const lowerSecret = (reference: string) => {
+    const lowerSecret = (reference: string, expression?: number) => {
       const at = bindingInsertionAt(text, resolved);
-      if (at._tag === "Refused") throw secretBindingError(site, at.context, references);
+      if (at._tag === "Refused")
+        throw expression === undefined
+          ? secretBindingError(site, at.context, references)
+          : secretExpressionError(
+              site,
+              `Cannot lower the secret this expression reads at ${formatValidationIssuePath(site.source.path)}: it sits in ${at.context}.`,
+              reference,
+              expression,
+            );
       const name = boundSecretName(reference);
       bindings.set(name, secretDescriptor(site, reference));
       authored += reference;
@@ -152,11 +175,17 @@ export const bindToolingShellSite = (
       );
       const secret = secretReferenceOf(result);
       if (secret !== undefined) {
-        lowerSecret(secret);
+        lowerSecret(secret, authoredSecretReference(segment) ? undefined : index);
         continue;
       }
-      if (typeof result === "object" && result !== null && "_tag" in result && result._tag === "BoundText")
-        throw secretBindingError(site, "text that mixes literal bytes with a secret reference", references);
+      const embedded = secretReferenceIn(result);
+      if (embedded !== undefined)
+        throw secretExpressionError(
+          site,
+          `The expression at ${formatValidationIssuePath(site.source.path)} builds text around a secret, and a command can take only the secret itself.`,
+          embedded,
+          index,
+        );
       if (typeof result === "object" && result !== null && "_tag" in result && result._tag === "RouteText")
         throw new ToolingCompileError({
           tool: "<tooling-task>",

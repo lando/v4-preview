@@ -38,15 +38,15 @@ test.each([
       case "stat":
       case "mkdir":
       case "open":
-      case "chmod":
       case "rename":
         return spyOn(fs, syscall).mockRejectedValue(native);
       case "recheck":
         return spyOn(fs, "stat").mockImplementationOnce(originalStat).mockRejectedValue(native);
+      case "chmod":
       case "write":
         return spyOn(fs, "open").mockImplementation(async (...args) => {
           const handle = await originalOpen(...args);
-          spyOn(handle, "write").mockRejectedValue(native);
+          spyOn(handle, syscall).mockRejectedValue(native);
           return handle;
         });
       case "close":

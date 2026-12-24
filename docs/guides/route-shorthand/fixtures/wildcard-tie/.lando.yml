@@ -1,0 +1,10 @@
+name: wildcard-tie
+services:
+  web:
+    type: nginx
+    routes:
+      - "*.wildcard-tie.lndo.site"
+  docs:
+    type: nginx
+    routes:
+      - "docs-*.wildcard-tie.lndo.site"

@@ -27,7 +27,14 @@ export const resolveDerivedServiceConfig = Effect.fnUntraced(function* (input: {
   const document = yield* Schema.decodeUnknownEffect(Schema.toType(ServiceConfig))(
     materialized.document,
   ).pipe(
-    mapFailures((cause) => compiledValueError(cause, { filePath: file, pendingSites: sites, pathPrefix })),
+    mapFailures((cause) =>
+      compiledValueError(cause, {
+        filePath: file,
+        value: materialized.document,
+        pendingSites: sites,
+        pathPrefix,
+      }),
+    ),
   );
   // Use the same self-port admission and diagnostics as the launch command on the parent.
   return yield* materializeServicePort({

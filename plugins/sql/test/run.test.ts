@@ -629,7 +629,7 @@ describe("executeDbCommand", () => {
     expect(confirmations[1]).toBe("Delete 1 recovery snapshot for database and keep the latest 1?");
   });
 
-  test("exports a single mysql service without --service via serviceCmd to hostPath", async () => {
+  test("exports a single mysql service without --service by streaming the dump client", async () => {
     const harness = makeSqlTestDeps({ password: SECRET });
 
     const exit = await run(harness.deps, { action: "export" });
@@ -648,15 +648,14 @@ describe("executeDbCommand", () => {
       "task.tree.complete",
     ]);
 
-    const transfer = harness.transfers()[0];
-    expect(transfer?.from._tag).toBe("serviceCmd");
-    expect(transfer?.to._tag).toBe("hostPath");
-    if (transfer?.from._tag === "serviceCmd") {
-      expect(transfer.from.command).toEqual(
+    const source = harness.reads()[0];
+    expect(source?._tag).toBe("serviceCmd");
+    if (source?._tag === "serviceCmd") {
+      expect(source.command).toEqual(
         dumpCommand("mysql", { user: "lando", database: "sql-app", port: 3306 }),
       );
-      expect(transfer.from.env?.MYSQL_PWD).toBe(SECRET);
-      expect(JSON.stringify(transfer.from.command)).not.toContain(SECRET);
+      expect(source.env?.MYSQL_PWD).toBe(SECRET);
+      expect(JSON.stringify(source.command)).not.toContain(SECRET);
     }
     expect(
       new Uint8Array(await Bun.file(join(harness.root, "database.sql.gz")).bytes()).subarray(0, 2),
@@ -673,13 +672,13 @@ describe("executeDbCommand", () => {
     const exit = await run(harness.deps, { action: "export" });
 
     expect(Exit.isSuccess(exit)).toBe(true);
-    const transfer = harness.transfers()[0];
-    expect(transfer?.from._tag).toBe("serviceCmd");
-    if (transfer?.from._tag === "serviceCmd") {
-      expect(transfer.from.command).toEqual(
+    const source = harness.reads()[0];
+    expect(source?._tag).toBe("serviceCmd");
+    if (source?._tag === "serviceCmd") {
+      expect(source.command).toEqual(
         dumpCommand("postgres", { user: "lando", database: "sql-app", port: 5432 }),
       );
-      expect(transfer.from.env?.PGPASSWORD).toBe(SECRET);
+      expect(source.env?.PGPASSWORD).toBe(SECRET);
     }
   });
 
@@ -697,22 +696,22 @@ describe("executeDbCommand", () => {
     const exit = await run(harness.deps, { action: "export" });
 
     expect(Exit.isSuccess(exit)).toBe(true);
-    const transfer = harness.transfers()[0];
-    expect(transfer?.from._tag).toBe("serviceCmd");
-    if (transfer?.from._tag === "serviceCmd") {
-      const command = transfer.from.command;
+    const source = harness.reads()[0];
+    expect(source?._tag).toBe("serviceCmd");
+    if (source?._tag === "serviceCmd") {
+      const command = source.command;
       expect(Array.isArray(command)).toBe(true);
       if (!Array.isArray(command)) throw new Error("expected argv command");
       expect(command[0]).toBe("bash");
       expect(command.join(" ")).toContain("mongodump --archive");
       expect(command.join(" ")).not.toContain("| gzip");
       expect(command.join(" ")).not.toContain("zstd");
-      expect(transfer.from.env?.MONGO_URI).toContain(SECRET);
+      expect(source.env?.MONGO_URI).toContain(SECRET);
       expect(JSON.stringify(command)).not.toContain(SECRET);
     }
   });
 
-  test("exports mssql by backing up in-service then transferring the bak", async () => {
+  test("exports mssql by backing up in-service then reading the bak", async () => {
     const harness = makeSqlTestDeps({
       password: SECRET,
       type: "mssql:2022",
@@ -731,9 +730,9 @@ describe("executeDbCommand", () => {
       expect.arrayContaining(["/var/opt/mssql/backup", "/var/opt/mssql/backup/sql-app.bak"]),
       expect.arrayContaining(["/opt/mssql-tools18/bin/sqlcmd", "-C"]),
     ]);
-    const transfer = harness.transfers()[0];
-    expect(transfer?.from._tag).toBe("servicePath");
-    expect(transfer?.to._tag).toBe("hostPath");
+    const source = harness.reads()[0];
+    expect(source?._tag).toBe("servicePath");
+    expect(await Bun.file(join(harness.root, "dump.bak")).text()).toBe("dump");
   });
 
   test("imports mssql by transferring the bak then restoring in-service", async () => {
@@ -770,10 +769,10 @@ describe("executeDbCommand", () => {
     const exit = await run(harness.deps, { action: "export", file });
 
     expect(Exit.isSuccess(exit)).toBe(true);
-    const transfer = harness.transfers()[0];
-    expect(transfer?.from._tag).toBe("serviceCmd");
-    if (transfer?.from._tag === "serviceCmd") {
-      const command = transfer.from.command;
+    const source = harness.reads()[0];
+    expect(source?._tag).toBe("serviceCmd");
+    if (source?._tag === "serviceCmd") {
+      const command = source.command;
       expect(typeof command === "string" ? command : command.join(" ")).not.toContain("| gzip");
       expect(typeof command === "string" ? command : command.join(" ")).not.toContain("zstd");
     }
