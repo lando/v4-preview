@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
+import type { ConfigTranslateOutput } from "@lando/sdk/schema";
 import { Effect } from "effect";
+import { withSourceLayouts } from "../src/output-layout.ts";
 import { document, documentSet } from "./fixtures/fake-decomposers.ts";
 import { testTranslator } from "./fixtures/test-ports.ts";
 
@@ -81,3 +83,40 @@ test("the recipe layer's comments join the dist file, and a changed list item ke
   expect(JSON.stringify(comments)).not.toContain("elsewhere");
   expect(comments).toContainEqual(["services", { above: ["# from dist", "# from recipe"] }]);
 });
+
+test("lays out a near-limit file of comments and moved steps without a multi-second stall", () => {
+  const numbers = Array.from({ length: 9_000 }, (_, index) => index);
+  const steps = numbers.map((index) => `      # before ${index}\n      - echo ${index} # after ${index}\n`);
+  const tasks = numbers.map(
+    (index) => `  task${index}:\n    cmd: ls\n\n   # inside ${index}\n  # beside ${index}\n`,
+  );
+  const content = `services:\n  web:\n    build:\n${steps.join("")}tooling:\n${tasks.join("")}`;
+  const prepare = numbers.map((index) => ({ run: `echo ${index}` }));
+  const tooling = Object.fromEntries(numbers.map((index) => [`task${index}`, { cmd: "ls" }]));
+  const { documents } = documentSet([document(".lando.yml", content)]);
+  const output: ConfigTranslateOutput = {
+    targetLayer: "canonical",
+    fragment: { services: { web: { build: { prepare } } }, tooling },
+    sourceIds: documents.map(({ sourceId }) => sourceId),
+  };
+
+  const start = performance.now();
+  const layout = withSourceLayouts([output], documents, [])[0]?.layout ?? [];
+  const elapsed = performance.now() - start;
+
+  expect(elapsed).toBeLessThan(1_500);
+  expect(layout.filter(({ path }) => path.at(-1) === "run")).toEqual(
+    numbers.map((index) => ({
+      path: ["services", "web", "build", "prepare", index, "run"],
+      above: [`# before ${index}`],
+      inline: `# after ${index}`,
+    })),
+  );
+  expect(layout.filter(({ path }) => path[0] === "tooling" && path.length === 2)).toEqual(
+    numbers.map((index) => ({
+      path: ["tooling", `task${index}`],
+      ...(index === 0 ? {} : { above: [`# beside ${index - 1}`] }),
+      below: ["", `# inside ${index}`],
+    })),
+  );
+}, 30_000);

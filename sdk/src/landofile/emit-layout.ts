@@ -13,6 +13,12 @@ interface LayoutNotes {
   inline: string;
 }
 
+/** Notes by path, one map per path segment, so looking up a deep child never joins its long parent keys. */
+interface LayoutNode {
+  notes?: LayoutNotes;
+  readonly children: Map<string | number, LayoutNode>;
+}
+
 export interface EmitLayout {
   readonly at: (path: Path) => LayoutNotes | undefined;
   readonly isRootSpaced: boolean;
@@ -29,20 +35,30 @@ const checkedLine = (line: string): string => {
 const checkedBlock = (lines: readonly string[] = []): string[] =>
   lines.map((line) => (line === "" ? "" : checkedLine(line)));
 
+/** `push(...lines)` runs out of stack on a file of nothing but comments. */
+export const append = (lines: string[], added: readonly string[]): void => {
+  for (const line of added) lines.push(line);
+};
+
 export const indexLayout = (layout: readonly LandofileLayoutEntry[]): EmitLayout => {
-  const notes = new Map<string, LayoutNotes>();
+  const root: LayoutNode = { children: new Map() };
   const firstOrdered = layout.findIndex(({ path }) => path.length === 0);
   for (const [index, { path, above, inline, below }] of layout.entries()) {
-    const key = JSON.stringify(path);
-    const entry = notes.get(key) ?? { order: undefined, above: [], below: [], inline: "" };
+    let node = root;
+    for (const key of path) {
+      const child = node.children.get(key) ?? { children: new Map() };
+      node.children.set(key, child);
+      node = child;
+    }
+    node.notes ??= { order: undefined, above: [], below: [], inline: "" };
+    const entry = node.notes;
     if (index >= firstOrdered) entry.order ??= index;
-    entry.above.push(...checkedBlock(above));
-    entry.below.push(...checkedBlock(below));
+    append(entry.above, checkedBlock(above));
+    append(entry.below, checkedBlock(below));
     if (inline !== undefined) entry.inline += ` ${checkedLine(inline)}`;
-    notes.set(key, entry);
   }
   return {
-    at: (path) => notes.get(JSON.stringify(path)),
+    at: (path) => path.reduce<LayoutNode | undefined>((node, key) => node?.children.get(key), root)?.notes,
     isRootSpaced: layout.some(({ path, above }) => path.length === 1 && above?.[0] === ""),
   };
 };
@@ -68,12 +84,13 @@ export const orderByLayout = (
   orderOf: (key: string) => number | undefined,
   isNested: (value: unknown) => boolean,
 ): KeyedValue[] => {
+  const orders = new Map(entries.map(([key]) => [key, orderOf(key)]));
   const added = entries
-    .filter(([key]) => orderOf(key) === undefined)
+    .filter(([key]) => orders.get(key) === undefined)
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   const authored = entries
-    .filter(([key]) => orderOf(key) !== undefined)
-    .sort(([a], [b]) => (orderOf(a) ?? 0) - (orderOf(b) ?? 0));
+    .filter(([key]) => orders.get(key) !== undefined)
+    .sort(([a], [b]) => (orders.get(a) ?? 0) - (orders.get(b) ?? 0));
   const nestedStart = authored.findIndex(([, value]) => isNested(value));
   const split = nestedStart < 0 ? authored.length : nestedStart;
   return [

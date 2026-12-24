@@ -24,9 +24,6 @@ const valueAt = (root: unknown, path: Lando3Path): unknown =>
     return isPlainRecord(value) && Object.hasOwn(value, key) ? unwrap(value[key]) : undefined;
   }, unwrap(root));
 
-const isEmpty = (value: unknown): boolean =>
-  typeof value !== "object" || value === null || Object.keys(value).length === 0;
-
 /** Where conversion always moves a setting. */
 const movedPath = (path: Lando3Path): Lando3Path => {
   if (path[0] === "config") return ["recipe", "options", ...path.slice(1)];
@@ -35,12 +32,37 @@ const movedPath = (path: Lando3Path): Lando3Path => {
   return path;
 };
 
-const textPaths = (value: unknown, text: string, path: Lando3Path): ReadonlyArray<Lando3Path> => {
-  const inner = unwrap(value);
-  if (inner === text) return [path];
-  if (Array.isArray(inner)) return inner.flatMap((item, index) => textPaths(item, text, [...path, index]));
-  if (!isPlainRecord(inner)) return [];
-  return Object.entries(inner).flatMap(([key, item]) => textPaths(item, text, [...path, key]));
+/** One object per distinct path, so comparing paths never joins their keys. */
+const makePathIds = () => {
+  interface PathId {
+    readonly children: Map<string | number, PathId>;
+  }
+  const root: PathId = { children: new Map() };
+  return (path: Lando3Path): object =>
+    path.reduce((parent, key) => {
+      const id = parent.children.get(key) ?? { children: new Map() };
+      parent.children.set(key, id);
+      return id;
+    }, root);
+};
+
+/** Where each text of a value is, last place first. */
+const textPaths = (root: unknown, rootPath: Lando3Path): ReadonlyMap<string, Lando3Path[]> => {
+  const found = new Map<string, Lando3Path[]>();
+  const visit = (value: unknown, path: Lando3Path): void => {
+    const inner = unwrap(value);
+    if (typeof inner === "string") {
+      const paths = found.get(inner);
+      if (paths) paths.push(path);
+      else found.set(inner, [path]);
+    } else if (Array.isArray(inner))
+      for (const [index, item] of inner.entries()) visit(item, [...path, index]);
+    else if (isPlainRecord(inner))
+      for (const [key, item] of Object.entries(inner)) visit(item, [...path, key]);
+  };
+  visit(root, rootPath);
+  for (const paths of found.values()) paths.reverse();
+  return found;
 };
 
 const withBlocks = (
@@ -62,23 +84,28 @@ const withoutBlankLines = (entry: LayoutEntry): LayoutEntry =>
   );
 
 /** One output's layout. Entries that only carry comments go before the document entry, so they place no key. */
-const makePlacements = () => {
-  const carried = new Map<string, LayoutEntry>();
-  const authored = new Map<string, LayoutEntry>([["[]", { path: [] }]]);
+const makePlacements = (idOf: (path: Lando3Path) => object) => {
+  interface Placement {
+    readonly path: Lando3Path;
+    readonly above: string[];
+    inline?: string;
+    readonly below: string[];
+  }
+  const carried = new Map<object, Placement>();
+  const authored = new Map<object, Placement>([[idOf([]), { path: [], above: [], below: [] }]]);
   return {
-    add: (entry: LayoutEntry, isAuthored: boolean): void => {
-      const key = JSON.stringify(entry.path);
-      const held = authored.get(key) ?? carried.get(key);
-      const [inline, ...extra] = [held?.inline, entry.inline].filter((note) => note !== undefined);
-      carried.delete(key);
-      const merged = withBlocks(
-        { path: entry.path, ...(inline === undefined ? {} : { inline }) },
-        [...(held?.above ?? []), ...(entry.above ?? []), ...extra],
-        [...(held?.below ?? []), ...(entry.below ?? [])],
-      );
-      (isAuthored || authored.has(key) ? authored : carried).set(key, merged);
+    add: ({ path, above = [], inline, below = [] }: LayoutEntry, isAuthored: boolean): void => {
+      const id = idOf(path);
+      const held = authored.get(id) ?? carried.get(id) ?? { path, above: [], below: [] };
+      for (const line of above) held.above.push(line);
+      for (const line of below) held.below.push(line);
+      if (inline !== undefined && held.inline !== undefined) held.above.push(inline);
+      else if (inline !== undefined) held.inline = inline;
+      carried.delete(id);
+      (isAuthored || authored.has(id) ? authored : carried).set(id, held);
     },
-    layout: (): LayoutEntry[] => [...carried.values(), ...authored.values()],
+    layout: (): LayoutEntry[] =>
+      [...carried.values(), ...authored.values()].map((held) => withBlocks(held, held.above, held.below)),
   };
 };
 
@@ -94,35 +121,62 @@ export const withSourceLayouts = (
   return outputs.map((output) => {
     const files = sources.filter(({ layer }) => lando3TargetLayer(layer) === output.targetLayer);
     if (files.length === 0) return output;
-    const { add, layout } = makePlacements();
-    const claimed = new Set<string>();
+    const idOf = makePathIds();
+    const { add, layout } = makePlacements(idOf);
+    const claimed = new Set<object>();
     const claim = (path: Lando3Path): boolean => {
-      const key = JSON.stringify(path);
-      return !claimed.has(key) && claimed.add(key) !== undefined;
+      const id = idOf(path);
+      return !claimed.has(id) && claimed.add(id) !== undefined;
+    };
+    const texts = new Map<object, ReadonlyMap<string, Lando3Path[]>>();
+    const claimText = (scope: Lando3Path, text: string): Lando3Path | undefined => {
+      const id = idOf(scope);
+      const found = texts.get(id) ?? textPaths(valueAt(output.fragment, scope), scope);
+      texts.set(id, found);
+      const paths = found.get(text) ?? [];
+      for (let path = paths.pop(); path; path = paths.pop()) if (claim(path)) return path;
+      return undefined;
+    };
+    const filled = new Map<unknown, boolean>();
+    const canHoldBelow = (path: Lando3Path): boolean => {
+      const value = valueAt(output.fragment, path);
+      const isFilled =
+        filled.get(value) ?? (typeof value === "object" && value !== null && Object.keys(value).length > 0);
+      filled.set(value, isFilled);
+      return isFilled;
     };
     for (const { document } of files) {
       const content = new TextDecoder().decode(document.bytes);
       const source = Effect.runSync(
         parseLegacyLandofile({ mode: "legacy", file: String(document.sourceId), content }),
       );
-      const dropped = diagnostics.filter(
-        ({ kind, sourceId, keyPath }) =>
-          kind === "dropped" && sourceId === document.sourceId && keyPath.length > 0,
+      const dropped = new Set(
+        diagnostics
+          .filter(
+            ({ kind, sourceId, keyPath }) =>
+              kind === "dropped" && sourceId === document.sourceId && keyPath.length > 0,
+          )
+          .map(({ keyPath }) => idOf(keyPath)),
       );
+      // A setting comes directly before everything inside it, so what holds for it is decided once.
+      let droppedPath: Lando3Path | undefined;
+      let isSameItem = false;
       for (const entry of legacyLandofileLayout(content, source)) {
         const { path } = entry;
-        if (dropped.some(({ keyPath }) => startsWith(path, keyPath))) continue;
+        if (droppedPath && startsWith(path, droppedPath)) continue;
+        if (dropped.has(idOf(path))) {
+          droppedPath = path;
+          continue;
+        }
         const target = movedPath(path);
         const value = valueAt(source.value, path);
         const item = path.findIndex((key) => typeof key === "number");
         const isItem = item === path.length - 1 && item >= 0;
-        // An index only means the same item when the item is unchanged.
         const list = target.slice(0, target.length - (path.length - item));
-        const isSame =
-          item < 0 ||
-          JSON.stringify(valueAt(source.value, path.slice(0, item + 1))) ===
-            JSON.stringify(valueAt(output.fragment, [...list, path[item] ?? 0]));
-        if (valueAt(output.fragment, target) !== undefined && isSame && (!isItem || claim(target))) {
+        const placed = valueAt(output.fragment, target);
+        // An index only means the same item when the item is unchanged.
+        if (isItem) isSameItem = JSON.stringify(value) === JSON.stringify(placed);
+        if (placed !== undefined && (item < 0 || isSameItem) && (!isItem || claim(target))) {
           if (target === path) add(entry, true);
           else add({ ...withoutBlankLines(entry), path: target }, false);
           continue;
@@ -130,7 +184,7 @@ export const withSourceLayouts = (
         const scope = path.slice(0, 2);
         const match =
           isItem && typeof value === "string" && (scope[0] === "services" || scope[0] === "tooling")
-            ? textPaths(valueAt(output.fragment, scope), value, scope).find(claim)
+            ? claimText(scope, value)
             : undefined;
         if (match) {
           add({ ...withoutBlankLines(entry), path: match }, false);
@@ -142,8 +196,7 @@ export const withSourceLayouts = (
         while (ancestor.length > 0 && valueAt(output.fragment, ancestor) === undefined)
           ancestor = ancestor.slice(0, -1);
         if (leading.length > 0) add({ path: ancestor, above: leading }, false);
-        while (ancestor.length > 0 && isEmpty(valueAt(output.fragment, ancestor)))
-          ancestor = ancestor.slice(0, -1);
+        while (ancestor.length > 0 && !canHoldBelow(ancestor)) ancestor = ancestor.slice(0, -1);
         if (below.length > 0) add({ path: ancestor, below }, false);
       }
     }

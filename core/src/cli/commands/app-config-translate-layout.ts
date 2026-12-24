@@ -10,7 +10,7 @@ export const maskOutputLayouts = (
   redactor: Redactor,
 ): ReadonlyArray<ConfigTranslateOutput> => {
   // JSON output is redacted once more in encoded form, where an unquoted secret at the end of a line takes the
-  // escaped line break with it and hides the next setting. A trailing space ends the secret first.
+  // escaped line break with it and hides the next setting. A trailing space ends the secret first (#1691).
   const guarded = (line: string): string =>
     redactor.redactString(JSON.stringify(`${line}\n`)).endsWith('\\n"') ? line : `${line} `;
   const mask = (lines: ReadonlyArray<string>): string[] => {
