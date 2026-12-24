@@ -138,21 +138,16 @@ export const orderDiagnostics = (
     })
     .map(({ diagnostic }) => diagnostic);
 
-const standsForDefaults = ([section, , key, ...rest]: ConfigTranslateDiagnostic["keyPath"]): boolean =>
-  section === "recipe" ||
-  (section === "services" && rest.length === 0 && (key === undefined || key === "type"));
-
 /**
- * Collapse diagnostics sharing (kind, sourceId, keyPath), keeping the first. One key can generate
- * several things, and the recipe line, a service, and its type each stand for everything Lando 3 made of
- * them, so those also need the same message.
+ * Drop what repeats an earlier diagnostic. One key can change several things, so two messages about it are
+ * two diagnostics.
  */
 export const dedupeDiagnostics = (
   diagnostics: ReadonlyArray<ConfigTranslateDiagnostic>,
 ): ReadonlyArray<ConfigTranslateDiagnostic> => {
   const seen = new Set<string>();
   const priority = (diagnostic: ConfigTranslateDiagnostic): number => {
-    if (diagnostic.message.startsWith("Unclaimed Lando 3 setting ")) return 0;
+    if (diagnostic.message.startsWith("Conversion has no rule for ")) return 0;
     if (diagnostic.message.includes("is not a Lando 3 key")) return 1;
     return 2;
   };
@@ -165,12 +160,7 @@ export const dedupeDiagnostics = (
     const location = JSON.stringify([diagnostic.sourceId, diagnostic.keyPath]);
     if (priority(diagnostic) !== maxPriorities.get(location)) return false;
     const { kind, sourceId, keyPath, message } = diagnostic;
-    const key = JSON.stringify([
-      kind,
-      sourceId,
-      keyPath,
-      ...(kind === "generated" || standsForDefaults(keyPath) ? [message] : []),
-    ]);
+    const key = JSON.stringify([kind, sourceId, keyPath, message]);
     if (seen.has(key)) return false;
     seen.add(key);
     return true;

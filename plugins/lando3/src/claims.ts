@@ -97,7 +97,8 @@ export class ClaimCursor {
     const claimed = new Set(this.claims.map((path) => JSON.stringify(path)));
     const reported = new Set(diagnostics.map(({ sourceId, keyPath }) => JSON.stringify([sourceId, keyPath])));
     return effectiveLeaves(this.value).flatMap((path) => {
-      if (claimed.has(JSON.stringify(path))) return [];
+      // A service whose only setting was dealt with before lowering has nothing left to claim.
+      if (path.length === 0 || claimed.has(JSON.stringify(path))) return [];
       if (unknownRoots.some((root) => root.every((key, index) => key === path[index]))) return [];
       const diagnostic = droppedServiceKey({
         ctx: this.ctx,

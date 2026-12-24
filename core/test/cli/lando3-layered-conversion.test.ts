@@ -264,7 +264,8 @@ const PHP: readonly Snippet[] = [
   at("config.composer_version", '"1"'),
   at("config.composer_version", '"2.2-latest"'),
   at("config.composer_version", "false"),
-  at("config.via", "nginx"),
+  // An app already behind nginx has what this asks for.
+  { ...at("config.via", "nginx"), same: true },
   at("config.via", "apache"),
   at("config.xdebug", "true"),
   at("config.webroot", "elsewhere"),
@@ -278,7 +279,6 @@ const PHP: readonly Snippet[] = [
   at("services.appserver.composer_version", "false"),
   at("services.appserver.composer", '{phpunit/phpunit: "^11"}'),
   at("services.appserver.type", '"php:8.2"'),
-  // An app already behind nginx has the service this asks for.
   { ...at("services.appserver.via", "nginx"), same: true },
   at("services.appserver.webroot", "elsewhere"),
   at("services.appserver.xdebug", "true"),

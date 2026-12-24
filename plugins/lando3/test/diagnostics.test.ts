@@ -195,10 +195,11 @@ describe("canonical diagnostics", () => {
     ]);
   });
 
-  test("deduplicates exact identity tuples while retaining the first and different kinds", () => {
+  test("drops exact repeats, and keeps another message, kind, or place", () => {
     const first = recipeSetting({ kind: "dropped", message: "Gone.", remediation: "Add it.", occurrence });
     const { span: _span, ...unlocated } = first;
-    const duplicate = { ...unlocated, message: "Later message" };
+    const duplicate = { ...unlocated };
+    const otherMessage = { ...first, message: "Later message" };
     const otherKind = { ...first, kind: "unsupported" as const };
     const otherSource = { ...first, sourceId: ConfigTranslateSourceId.make("other") };
     const dotted = { ...first, keyPath: ["a.b"] };
@@ -206,9 +207,19 @@ describe("canonical diagnostics", () => {
     const numeric = { ...first, keyPath: [1] };
     const string = { ...first, keyPath: ["1"] };
     const result = dedupeDiagnostics(
-      Object.freeze([first, duplicate, otherKind, otherSource, dotted, nested, numeric, string]),
+      Object.freeze([
+        first,
+        duplicate,
+        otherMessage,
+        otherKind,
+        otherSource,
+        dotted,
+        nested,
+        numeric,
+        string,
+      ]),
     );
-    expect(result).toEqual([first, otherKind, otherSource, dotted, nested, numeric, string]);
+    expect(result).toEqual([first, otherMessage, otherKind, otherSource, dotted, nested, numeric, string]);
     expect(result[0]).toBe(first);
   });
 
