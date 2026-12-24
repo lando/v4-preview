@@ -288,7 +288,8 @@ describe("lint lists what app:trust approves", () => {
         default: web
 events:
   post-start:
-    - task: "{{ event.name }}"
+    - for: [deploy]
+      task: "{{ item }}"
     - task: deploy
     - command: app:from-a-plugin
     - task: load
@@ -337,7 +338,8 @@ events:
       USER: "{{ services.nope.creds.user }}"
 events:
   post-start:
-    - task: "{{ event.name }}"
+    - for: [deploy]
+      task: "{{ item }}"
 ${importStep("../elsewhere/one.sql")}`,
     );
     const { violations } = await lint();

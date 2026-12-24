@@ -47,6 +47,7 @@ import { providerAlternatives } from "../planner/compose-capabilities.ts";
 import { readAppDataIdentity } from "../planner/data-identity.ts";
 import { invalidServiceDnsNameReason } from "../planner/dns-name-validation.ts";
 import { eventContainerAvailabilityIssues } from "../planner/event-availability-issues.ts";
+import { eventHostChoiceIssues } from "../planner/event-host-choices.ts";
 import { invocationSitesOf, resolveLandofileForLint } from "../planner/event-set.ts";
 import { pathNeverRuns } from "../planner/event-step-reach.ts";
 import { attributePlanningFailure } from "../planner/failure-attribution.ts";
@@ -429,6 +430,10 @@ const lintConfig = Effect.fnUntraced(function* (
     ...toolingDeclarationIssues(resolution),
     ...toolingDynamicIssues(resolution, invocationSites),
     ...hostShellIssues(resolution, invocationSites),
+    ...eventHostChoiceIssues(
+      resolution,
+      Option.getOrElse(compiledSites, () => []),
+    ),
     ...secretCommandIssues(resolution, invocationSites),
     ...serviceUrlLintIssues({
       sites: invocationSites.filter(({ path }) => !pathNeverRuns(resolution, path)),

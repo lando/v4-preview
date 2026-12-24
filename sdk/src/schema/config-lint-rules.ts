@@ -413,6 +413,11 @@ export const CONFIG_LINT_RULES = {
           "A `command` step names a command that exists but that Lando refuses here: one no event step can run, such as `db:creds:apply`, or one that would start the event it runs in again, such as `app:start` or `app:restart` in `post-start`.",
       },
       {
+        id: "host-choice",
+        summary:
+          "A step that needs `lando app:trust` lets `event.*` choose what runs on your computer, such as the script, the command, the folder, or a redirect. `event.*` can give an approved step data, such as an argument after the script path, not choose what it runs. Lando does not start the app with such a step in a lifecycle event.",
+      },
+      {
         id: "container-step-unavailable",
         summary:
           'A `pre-start`, `post-stop`, or `post-destroy` step runs in a service container, but Lando runs those events while the service is not running and event steps never start a service. In `pre-start` or `post-stop`, set `ephemeral: true` to run it in a one-off container of the service. Otherwise move the command to `services.<name>.build.app`, `post-start`, `pre-stop`, or `pre-destroy`, or set `service: ":host"`.',

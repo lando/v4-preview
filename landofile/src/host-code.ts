@@ -7,10 +7,13 @@ import {
   ToolingTaskInput,
   type ToolingTaskShape,
   type ValidationIssuePath,
+  formatValidationIssuePath,
 } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 import { canonicalIdFromRelativePath } from "./bun-sh-identity.ts";
 import { type CommandApproval, EVENT_COMMAND_APPROVAL } from "./event-commands.ts";
+import { type HostChoiceSite, pathStartsWith, picksHostCommand, readsAny } from "./host-choice-sites.ts";
+import { type InvocationProgram, sitesUnder } from "./invocation-sites.ts";
 import { applyToolingDefaults } from "./tooling-defaults.ts";
 
 /** `unresolved` means a template picks the target, so only a run can tell. Undefined is no host code. */
@@ -166,23 +169,27 @@ const mayLeaveProject = (path: unknown, outsideFiles: OutsideFiles): boolean =>
     win32.parse(path).root !== "" ||
     path.split(/[\\/]/u).includes(".."));
 
-/** Whether a listed command needs approval with this input. A value only a run can decide counts as set. */
-const commandNeedsApproval = (
-  approval: CommandApproval,
-  input: EventCommandInput,
-  outsideFiles: OutsideFiles,
-): boolean => {
+/** Whether a listed command needs approval for more than the file it reads or writes. */
+const choosesHostCode = (approval: CommandApproval, input: EventCommandInput): boolean => {
   if (typeof approval === "string") return approval === "always";
   if ("except" in approval) {
     const subcommand = input.args?.subcommand ?? "view";
     return (input.raw ?? []).length > 0 || !approval.except.some((name) => name === subcommand);
   }
-  return (
-    (approval.flags ?? []).some((flag) => (input.flags?.[flag] ?? false) !== false) ||
-    (approval.outside !== undefined &&
-      ((input.raw ?? []).length > 0 || mayLeaveProject(input.args?.[approval.outside], outsideFiles)))
-  );
+  return (approval.flags ?? []).some((flag) => (input.flags?.[flag] ?? false) !== false);
 };
+
+/** Whether a listed command needs approval with this input. A value only a run can decide counts as set. */
+const commandNeedsApproval = (
+  approval: CommandApproval,
+  input: EventCommandInput,
+  outsideFiles: OutsideFiles,
+): boolean =>
+  choosesHostCode(approval, input) ||
+  (typeof approval === "object" &&
+    "outside" in approval &&
+    approval.outside !== undefined &&
+    ((input.raw ?? []).length > 0 || mayLeaveProject(input.args?.[approval.outside], outsideFiles)));
 
 /**
  * Everything a project event step runs, or may run, on the host: its own command, the task or script it
@@ -240,6 +247,214 @@ export const eventStepHostSites = (
   const reach = targetReach("service" in step ? step.service : undefined);
   return reach === undefined ? [] : [{ kind: "step", reach }];
 };
+
+/** A field of a project event step that lets `event.*` pick what an approved step runs on the host. */
+export interface EventHostChoice {
+  readonly event: string;
+  readonly index: number;
+  readonly path: ValidationIssuePath;
+  readonly message: string;
+  readonly suggestion: string;
+}
+
+interface FieldChoice {
+  /** Relative to the step. */
+  readonly path: ValidationIssuePath;
+  readonly picks: string;
+  readonly fix: string;
+}
+
+const AS_TEXT = "Write it as text. To choose between values, add one step for each and select it with `if`.";
+const DIR_FIX = "Write `dir` as text, and pass the `event.*` value to the command as an argument.";
+const COMMAND_FIX =
+  "Write the program, and any file it redirects to, as text and put `event.*` values after them as arguments.";
+
+/** A script file, not a package script or a `bun` subcommand, which project files can point elsewhere. */
+const isScriptPath = (value: string | undefined): boolean =>
+  value !== undefined &&
+  !isTemplated(value) &&
+  !value.startsWith("-") &&
+  /[\\/]|\.[cm]?[jt]sx?$/u.test(value);
+
+/** The first `raw` value that is plain data for the script or package named before it, if any is. */
+const firstDataArgument = (id: string, { args, raw }: EventCommandInput): number => {
+  if (id === "meta:x") {
+    const spec = args?.spec;
+    return typeof spec === "string" && !isTemplated(spec) && !spec.startsWith("-")
+      ? 0
+      : Number.POSITIVE_INFINITY;
+  }
+  if (id !== "meta:bun") return Number.POSITIVE_INFINITY;
+  const script = raw?.[0] === "run" ? 1 : 0;
+  return isScriptPath(raw?.[script]) ? script + 1 : Number.POSITIVE_INFINITY;
+};
+
+const commandInputFix = (id: string): string =>
+  id === "meta:bun"
+    ? "Write the script path first and put `event.*` values after it."
+    : id === "meta:x"
+      ? "Write the package in `args.spec` and put `event.*` values in `raw`."
+      : AS_TEXT;
+
+/**
+ * Where a host task lets one of `given` pick what it runs, relative to the task. A var computed from a
+ * given value carries it on. `overrides` are vars the step sets, so the task's own text for them is unused.
+ */
+const taskChoice = (
+  task: ToolingTaskShape,
+  sites: readonly HostChoiceSite[],
+  given: string,
+  overrides: ReadonlySet<string>,
+): ValidationIssuePath | undefined => {
+  if (task.disabled === true) return undefined;
+  const names = new Set([given]);
+  const live = sites.filter(({ path }) => path[0] !== "vars" || !overrides.has(String(path[1])));
+  for (let size = 0; size !== names.size; ) {
+    size = names.size;
+    for (const { path, template } of live)
+      if (path[0] === "vars" && readsAny(template, names)) names.add(`vars.${String(path[1])}`);
+  }
+  const reads = (path: ValidationIssuePath) =>
+    live.find((site) => pathStartsWith(site.path, path) && readsAny(site.template, names));
+  for (const { kind, path, command, selector } of toolingHostSites(task)) {
+    if (kind === "tooling-var" && overrides.has(String(path[1]))) continue;
+    // Naming a service that can't be `:host` is not a choice between places, so it never gets here.
+    const target =
+      reads(selector ?? ["service"]) ?? reads([...path, "dir"]) ?? reads(["dir"]) ?? reads([...command, 0]);
+    if (target !== undefined) return target.path;
+    const text = live.find(
+      (site) => site.path.length === command.length && pathStartsWith(site.path, command),
+    );
+    if (text !== undefined && picksHostCommand(text, names)) return text.path;
+  }
+  return undefined;
+};
+
+const fieldChoices = (
+  step: EventStep,
+  sites: readonly HostChoiceSite[],
+  tasks: EventHostTargets["tasks"],
+  taskSites: (name: string) => readonly HostChoiceSite[],
+): readonly FieldChoice[] => {
+  if (typeof step === "string" || isInactiveEventStep(step)) return [];
+  const event = new Set(["event"]);
+  const looped = sites.some(({ path, template }) => path[0] === "for" && readsAny(template, event));
+  const names = looped ? new Set(["event", "item", "key"]) : event;
+  const reading = (...fields: readonly string[]) =>
+    sites.filter(({ path, template }) => fields.includes(String(path[0])) && readsAny(template, names));
+  const refuse = (field: string, picks: string, fix: string): readonly FieldChoice[] =>
+    reading(field).map(({ path }) => ({ path, picks, fix }));
+
+  const throughTask = (
+    name: string,
+    given: (path: ValidationIssuePath) => string,
+    overrides: ReadonlySet<string>,
+    inputs: readonly HostChoiceSite[],
+  ): readonly FieldChoice[] => {
+    const task = Object.hasOwn(tasks, name) ? tasks[name] : undefined;
+    if (task === undefined) return [];
+    return inputs.flatMap(({ path }) => {
+      const at = taskChoice(task, taskSites(name), given(path), overrides);
+      return at === undefined
+        ? []
+        : [
+            {
+              path,
+              picks: `what the task ${name} runs, at ${formatValidationIssuePath(["tooling", name, ...at])}`,
+              fix: `Write it as text, or change the task ${name} to use it only as an argument.`,
+            },
+          ];
+    });
+  };
+
+  if ("task" in step && step.task !== undefined) {
+    const named = refuse("task", "the task", AS_TEXT);
+    if (named.length > 0) return named;
+    const vars = new Set(Object.keys(step.vars ?? {}));
+    // A task also sees the step's own `event`, `item` and `key`.
+    const own = Object.hasOwn(tasks, step.task) ? tasks[step.task] : undefined;
+    const direct = [...names].flatMap((name) => {
+      const at = own === undefined ? undefined : taskChoice(own, taskSites(step.task), name, vars);
+      return at === undefined ? [] : [at];
+    })[0];
+    return [
+      ...(direct === undefined
+        ? []
+        : [
+            {
+              path: ["task"],
+              picks: `what the task ${step.task} runs, at ${formatValidationIssuePath(["tooling", step.task, ...direct])}`,
+              fix: `Change the task ${step.task} to use \`event.*\` only as an argument.`,
+            },
+          ]),
+      ...throughTask(step.task, (path) => `vars.${String(path[1])}`, vars, reading("vars")),
+    ];
+  }
+
+  if ("command" in step && step.command !== undefined) {
+    const named = refuse("command", "the command", AS_TEXT);
+    if (named.length > 0) return named;
+    const id = step.command;
+    if (id.startsWith("app:") && commandApproval(id) === undefined)
+      return throughTask(
+        id.slice("app:".length),
+        ([field, key]) => (field === "raw" ? "raw" : `${String(field)}.${String(key)}`),
+        new Set(),
+        reading("flags", "args", "raw"),
+      );
+    const approval = commandApproval(id);
+    // A file alone has a rule of its own, and leaves the other inputs as plain data.
+    if (approval === undefined || !choosesHostCode(approval, step)) return [];
+    const file = typeof approval === "object" && "outside" in approval ? approval.outside : undefined;
+    const data = firstDataArgument(id, step);
+    return reading("flags", "args", "raw").flatMap(({ path }) =>
+      (path[0] === "args" && path[1] === file && file !== undefined) ||
+      (path[0] === "raw" && typeof path[1] === "number" && path[1] >= data)
+        ? []
+        : [{ path, picks: `the input of ${id}`, fix: commandInputFix(id) }],
+    );
+  }
+
+  const target = targetReach("service" in step ? step.service : undefined);
+  if (target === undefined) return [];
+  return [
+    ...refuse("service", "where the command runs", AS_TEXT),
+    ...refuse("dir", "the folder the command runs in", DIR_FIX),
+    ...sites
+      .filter(({ path }) => (path[0] === "cmd" || path[0] === "defer") && path.length === 1)
+      .filter((site) => picksHostCommand(site, names))
+      .map(({ path }) => ({ path, picks: "the program or a redirect", fix: COMMAND_FIX })),
+  ];
+};
+
+/**
+ * Every place where a project event step lets `event.*` pick what runs on the host. `event.*` holds the
+ * whole plan, which a project file or a container can change after the approval, so it may give an
+ * approved step data but not choose what it runs. Lando refuses such a step instead of asking about it.
+ *
+ * `env` values and the arguments of approved text, such as `bash -c`, are data to that text. The check
+ * needs compiled sites, since an approved command's own text may hold values planning froze into it.
+ */
+export const eventHostChoices = (
+  { tasks, events }: Pick<EventHostTargets, "tasks" | "events">,
+  sites: InvocationProgram,
+): readonly EventHostChoice[] =>
+  Object.entries(events).flatMap(([event, steps]) =>
+    steps.flatMap(({ index, step }) =>
+      fieldChoices(step, sitesUnder(sites, ["events", event, index]), tasks, (name) =>
+        sitesUnder(sites, ["tooling", name]),
+      ).map(({ path, picks, fix }) => {
+        const at = ["events", event, index, ...path];
+        return {
+          event,
+          index,
+          path: at,
+          message: `\`event.*\` can't choose ${picks} in a step that runs on your computer, because the project could change it after you approve the step.`,
+          suggestion: fix,
+        };
+      }),
+    ),
+  );
 
 /** Whether an event step reaches the host at all. */
 export const eventStepHostReach = (step: EventStep, targets: EventHostTargets): HostReach =>

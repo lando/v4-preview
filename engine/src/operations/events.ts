@@ -31,6 +31,7 @@ import {
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Option } from "effect";
 import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
+import { hostChoiceError, planHostChoices } from "../planner/event-host-choices.ts";
 import { invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
 import { missingEventApproval, requireProjectEvent } from "../project-approval/events.ts";
 import { admitRecordedApp, planAppKind } from "../providers/app-placement.ts";
@@ -508,6 +509,16 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
               )
           : undefined;
       const planSites = invocationAuthorityForPlan(plan)?.sites ?? [];
+      // Task brackets are not judged while planning. This fails the whole event, so `ignoreError` can't
+      // turn the refusal into a step that is skipped.
+      const choices = planHostChoices(plan).filter((choice) => choice.event === event);
+      for (const { source, sourceIndex, step } of runnable) {
+        const choice = choices.find(({ index }) => source === "project" && index === sourceIndex);
+        if (choice !== undefined)
+          return yield* Effect.fail(
+            eventError(hostChoiceError(choice), event, step, redactor, source, sourceIndex),
+          );
+      }
       const program = yield* compileEventStepProgram(
         runnable.map((entry) => entry.step),
         validateCommand,

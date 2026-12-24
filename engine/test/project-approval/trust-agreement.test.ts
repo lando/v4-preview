@@ -221,6 +221,7 @@ const machine = (broken?: "data identity" | "plugin list") => {
             runAppEvent(
               { ...plan, events: { ...plan.events, [event]: [step] } },
               event as LandofileEventName,
+              { app: { id: "trust-probe" }, picks: ["one", "two"] },
             ),
           );
       for (const name of tasks) yield* attempt(name, runTooling({ name, cwd: project }));
@@ -246,6 +247,18 @@ const machine = (broken?: "data identity" | "plugin list") => {
             .filter(({ rule }) => rule === "landofile.host-access")
             .map((finding) => itemPath(finding.source ?? finding))
             .sort(),
+        ),
+      ),
+    /** Where lint says a step lets the event choose what runs on the host. */
+    choices: () =>
+      inProject(
+        Effect.map(appConfigLint({ cwd: project }), ({ violations }) =>
+          violations
+            .filter(
+              ({ rule, reason, severity }) =>
+                `${rule}:${reason}:${severity}` === "landofile.event:host-choice:error",
+            )
+            .map((finding) => `${itemPath(finding)}: ${finding.suggestion}`),
         ),
       ),
     trust: () => inProject(Effect.flatMap(load, admitProjectHostCode)),
@@ -682,5 +695,264 @@ ${services}events:
     const { trust, start } = machine();
     await trust();
     expect(await start()).toMatchObject({ host: ["db:import", "db:import"], refused: [] });
+  });
+});
+
+describe("event.* gives an approved step data, and never chooses what it runs", () => {
+  const tooling = `tooling:
+  picks:
+    service: ":host"
+    flags:
+      tool:
+        default: echo
+    args:
+      word:
+        default: hello
+    cmd: "{{ flags.tool }} {{ args.word }}"
+  shows:
+    service: ":host"
+    args:
+      word:
+        default: hello
+    cmd: "echo {{ args.word }}"
+  given:
+    service: ":host"
+    vars:
+      script: echo
+      quoted:
+        sh: "echo {{ vars.script }}"
+    cmd: "{{ vars.quoted }} it"
+  direct:
+    service: ":host"
+    cmd: "echo {{ event.app.id }}"
+  "direct-choice":
+    service: ":host"
+    cmd: "./{{ event.app.id }}.sh"
+  argv:
+    service: ":host"
+    vars:
+      program: echo
+      word: hello
+    cmd: ["{{ vars.program }}", "{{ vars.word }}"]
+  folder:
+    service: ":host"
+    vars:
+      where: "."
+    dir: "{{ vars.where }}"
+    cmd: echo here
+  boxed:
+    service: web
+    vars:
+      script: echo
+    cmd: "{{ vars.script }} it"
+`;
+  const app = (steps: string) => `name: trust-probe\n${services}${tooling}events:\n${steps}`;
+  const literal = '    - cmd: echo first\n      service: ":host"\n';
+  const id = "{{ event.app.id }}";
+  const step = (...lines: readonly string[]) => `    - ${lines.join("\n      ")}\n`;
+  const host = 'service: ":host"';
+
+  test.each<readonly [name: string, field: string, step: string, fix?: string]>([
+    [
+      "the script of meta:bun",
+      "raw.0",
+      step("command: meta:bun", "raw:", `  - "./${id}.ts"`),
+      "script path first",
+    ],
+    ["code for bun -e", "raw.1", step("command: meta:bun", "raw:", '  - "-e"', `  - "${id}"`)],
+    [
+      "a preload before the script",
+      "raw.1",
+      step("command: meta:bun", "raw:", '  - "--preload"', `  - "${id}"`, "  - ./x.ts"),
+    ],
+    ["a package script", "raw.1", step("command: meta:bun", "raw:", "  - run", `  - "${id}"`)],
+    [
+      "the input of a package script",
+      "raw.2",
+      step("command: meta:bun", "raw:", "  - run", "  - build", `  - "${id}"`),
+    ],
+    ["a package to add", "raw.1", step("command: meta:bun", "raw:", "  - add", `  - "${id}"`)],
+    ["the package of meta:x", "args.spec", step("command: meta:x", "args:", `  spec: "${id}"`), "args.spec"],
+    [
+      "values after a meta:x spec that is a flag",
+      "raw.0",
+      step("command: meta:x", "args:", '  spec: "--bun"', "raw:", `  - "${id}"`),
+    ],
+    ["the command", "command", step(`command: "app:${id}"`), "if"],
+    ["the task", "task", step(`task: "${id}"`), "if"],
+    ["the service", "service", step("cmd: echo hi", `service: "${id}"`)],
+    ["the folder", "dir", step("cmd: echo hi", host, `dir: "${id}"`), "argument"],
+    ["the program", "cmd", step(`cmd: "${id} hi"`, host), "arguments"],
+    ["part of the program", "cmd", step(`cmd: "./bin/${id}.sh hi"`, host)],
+    ["the program after a separator", "cmd", step(`cmd: "echo hi && ${id}"`, host)],
+    ["the program of a substitution", "cmd", step(`cmd: "echo $(${id})"`, host)],
+    ["a redirect", "cmd", step(`cmd: "echo hi > ${id}"`, host)],
+    ["a deferred program", "defer", step(`defer: "${id} hi"`, host)],
+    ["the program, when a failure is ignored", "cmd", step(`cmd: "${id} hi"`, host, "ignoreError: true")],
+    ["the program through an item", "cmd", step(`for: ["${id}"]`, 'cmd: "{{ item }} hi"', host)],
+    ["the target of a share", "flags.target", step("command: app:share", "flags:", `  target: "${id}"`)],
+    ["a config subcommand", "args.subcommand", step("command: app:config", "args:", `  subcommand: "${id}"`)],
+    [
+      "a flag of a host task",
+      "flags.tool",
+      step("command: app:picks", "flags:", `  tool: "${id}"`),
+      "task picks",
+    ],
+    ["a var of a host task", "vars.script", step("task: given", "vars:", `  script: "${id}"`), "task given"],
+    ["the first word of an argv task", "vars.program", step("task: argv", "vars:", `  program: "${id}"`)],
+    ["the folder of a host task", "vars.where", step("task: folder", "vars:", `  where: "${id}"`)],
+    ["a host task that reads the event", "task", step("task: direct-choice")],
+  ])("%s is refused by lint, trust and a run alike", async (_name, field, refused, fix = "") => {
+    await write({ ".lando.yml": app(`  post-start:\n${literal}${refused}`) });
+    const { choices, start, trustWarnings, approved } = machine();
+    const at = `events.post-start.1.${field}`;
+    expect(await choices()).toEqual([
+      expect.stringMatching(new RegExp(`^${at.replaceAll(".", "\\.")}: .*${fix}`, "u")),
+    ]);
+    await expect(start()).rejects.toMatchObject({
+      _tag: "LandofileValidationError",
+      issues: [
+        {
+          path: [
+            "events",
+            "post-start",
+            1,
+            ...field.split(".").map((part) => (/^\d+$/u.test(part) ? Number(part) : part)),
+          ],
+        },
+      ],
+    });
+    expect(await trustWarnings()).toEqual([
+      {
+        code: "LANDO_TRUST_INCOMPLETE",
+        message: expect.stringContaining("events.post-start[1]"),
+        remediation: expect.stringContaining("lando app:trust"),
+        context: { appRoot: project, reason: expect.stringContaining("event.*") },
+      },
+    ]);
+    const scopes = await approved();
+    expect(scopes).toContain("event:post-start:0");
+    expect(scopes).not.toContain("event:post-start:1");
+  });
+
+  test.each<readonly [name: string, step: string, ran: readonly string[]]>([
+    [
+      "arguments after a script",
+      step("command: meta:bun", "raw:", "  - ./x.ts", `  - "${id}"`),
+      ["meta:bun"],
+    ],
+    [
+      "arguments after run and a script",
+      step("command: meta:bun", "raw:", "  - run", "  - ./x.ts", `  - "${id}"`),
+      ["meta:bun"],
+    ],
+    [
+      "arguments of a package",
+      step("command: meta:x", "args:", "  spec: cowsay", "raw:", `  - "${id}"`),
+      ["meta:x"],
+    ],
+    ["a loop whose command ignores the item", step(`for: ["${id}"]`, "cmd: echo hi", host), ["echo hi"]],
+    [
+      "a value before a command",
+      step(`cmd: "FOO=${id} env"`, host),
+      [expect.stringMatching(/^FOO=.* env$/u)],
+    ],
+    [
+      "an argument",
+      step(`cmd: "echo {{ app.name }} ${id}"`, host),
+      [expect.stringMatching(/^echo trust-probe /u)],
+    ],
+    [
+      "an argument after a merged stream",
+      step(`cmd: "echo hi 2>&1 ${id}"`, host),
+      [expect.stringMatching(/^echo hi/u)],
+    ],
+    ["a program from the project", step('cmd: "{{ app.name }} hi"', host), ["trust-probe hi"]],
+    [
+      "an argument of a host task",
+      step("command: app:shows", "args:", `  word: "${id}"`),
+      [expect.stringMatching(/^echo /u)],
+    ],
+    ["a host task that prints the event", step("task: direct"), [expect.stringMatching(/^echo /u)]],
+    ["an environment value", step("cmd: printenv FOO", host, "env:", `  FOO: "${id}"`), ["printenv FOO"]],
+    [
+      "the file beside an approved flag",
+      step(
+        "command: db:seed",
+        "flags:",
+        "  from-app: other",
+        "args:",
+        `  file: "{{ env.LANDO_TEST_TRUST }}.sql"`,
+      ),
+      ["db:seed"],
+    ],
+  ])("%s runs once approved", async (_name, steps, ran) => {
+    await write({ ".lando.yml": app(`  post-start:\n${steps}`) });
+    const { choices, start, trust } = machine();
+    expect(await choices()).toEqual([]);
+    await trust();
+    expect(await start()).toMatchObject({ host: ran, refused: [] });
+  });
+
+  test("container steps may read the event anywhere", async () => {
+    await write({
+      ".lando.yml": app(
+        `  post-start:\n${step(`cmd: "${id} hi"`, "service: web", `dir: "/${id}"`)}${step("task: boxed", "vars:", `  script: "${id}"`)}`,
+      ),
+    });
+    const { choices, start } = machine();
+    expect(await choices()).toEqual([]);
+    expect((await start()).asked).toEqual([]);
+  });
+
+  test("a task hook fails its task only, and no step that fires it asks for approval", async () => {
+    await write({
+      ".lando.yml": `name: trust-probe
+${services}tooling:
+  hosty:
+    service: ":host"
+    cmd: echo hosty
+  other:
+    service: ":host"
+    cmd: echo other
+events:
+  pre-hosty:
+    - cmd: "${id} hi"
+      service: ":host"
+      ignoreError: true
+  pre-other:
+    - command: app:hosty
+      ignoreError: true
+`,
+    });
+    const { choices, start, trust, approved } = machine();
+    expect(await choices()).toHaveLength(1);
+    await trust();
+    expect(await approved()).not.toContain("event:pre-hosty:0");
+    const ran = await start(["hosty", "other"]);
+    expect(ran.asked).toEqual([]);
+    expect(ran.host).toEqual([]);
+    expect(ran.refused).toHaveLength(4);
+    for (const refusal of ran.refused) expect(refusal).toContain("events.pre-hosty[0].cmd");
+  });
+
+  test("a start is refused when its own step fires a refused hook", async () => {
+    await write({
+      ".lando.yml": `name: trust-probe
+${services}tooling:
+  hosty:
+    service: ":host"
+    cmd: echo hosty
+events:
+  pre-hosty:
+    - cmd: "${id} hi"
+      service: ":host"
+  post-start:
+    - command: app:hosty
+`,
+    });
+    await expect(machine().start()).rejects.toMatchObject({
+      issues: [{ path: ["events", "pre-hosty", 0, "cmd"] }],
+    });
   });
 });
