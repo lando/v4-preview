@@ -426,6 +426,12 @@ test.skipIf(process.platform !== "win32")(
   120_000,
 );
 
+/** The rules `icacls` prints for a path. An elevated user gets past them, so a refused write proves nothing. */
+const accessRules = (path: string): readonly string[] =>
+  Bun.spawnSync(["icacls", path])
+    .stdout.toString()
+    .match(/:\(\S+\)/gu) ?? [];
+
 test.skipIf(process.platform !== "win32")(
   "a directory gets the inherited rule without being named one, and can be enforced again",
   async () => {
@@ -444,7 +450,7 @@ test.skipIf(process.platform !== "win32")(
       await runWithAccess({ platform: "win32", env: process.env }, async (access) => {
         // Given a private directory whose rule does not reach what is created in it.
         expect((await legacy()).exitCode).toBe(0);
-        await expect(writeFile(join(child, "file"), "x")).rejects.toThrow("EPERM");
+        expect(accessRules(child)).toEqual([]);
         // Then it still counts as private, but not as a directory whose entries are.
         await access.verify(dir);
         await expect(access.verify(dir, "directory")).rejects.toEqual(new PrivateFileAccessError(dir));
@@ -453,6 +459,7 @@ test.skipIf(process.platform !== "win32")(
         await access.enforce(dir);
         // Then its entries are usable again.
         await access.verify(dir, "directory");
+        expect(accessRules(child)).toEqual([":(I)(OI)(CI)(F)"]);
         await writeFile(join(child, "file"), "x");
       });
     } finally {
