@@ -631,6 +631,7 @@ type RemoteMutationError =
   | ConfigError
   | ConfigWriteConflictError
   | LandofileWriteValidationError
+  | AppIdReservedError
   | RemoteError;
 
 export interface AppRemoteApi {

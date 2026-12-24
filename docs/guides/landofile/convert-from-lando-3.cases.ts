@@ -63,6 +63,42 @@ const convertDatabasePort =
 
 export const cases: readonly GuideCase[] = [
   {
+    id: "reserved-app-name-blocks-write",
+    reason: "A Lando 3 app whose name Lando 4 reserves gets a usable name before anything is written.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const file = Bun.file(join(context.testDir, ".lando.yml"));
+        const write = (name: string) =>
+          Effect.promise(() => Bun.write(file, `name: ${name}\nrecipe: lamp\n`));
+        for (const [name, remediation] of [
+          ["Scratch Old Facade", "name: old-facade"],
+          ["global", "Change the app name"],
+        ] as const) {
+          yield* write(name);
+          const blocked = expect.objectContaining({
+            kind: "unsupported",
+            sourceId: ".lando.yml",
+            keyPath: ["name"],
+            remediation: expect.stringContaining(remediation),
+          });
+          const shown = yield* context.runCli(preview);
+          expect(JSON.parse(shown.stdout).result.diagnostics).toContainEqual(blocked);
+          const refused = yield* context.runCli(`${preview} --write`);
+          expect(refused.exitCode).toBe(1);
+          expect(JSON.parse(refused.stdout).error).toMatchObject({
+            _tag: "ConfigTranslateError",
+            diagnostics: expect.arrayContaining([blocked]),
+          });
+          expect(yield* Effect.promise(() => file.text())).toBe(`name: ${name}\nrecipe: lamp\n`);
+        }
+        yield* write("old-facade");
+        const written = yield* context.runCli(`${preview} --write`);
+        expect(written.exitCode, written.stdout).toBe(0);
+      }),
+  },
+  {
     id: "convert-live-recipe-option",
     reason: "Changing the webserver selects a live variant without copying its services into the local file.",
     tags: ["translate"],
