@@ -142,7 +142,7 @@ Lando never creates, changes, or removes an external network. `lando destroy` le
 
 ## Give services a private network
 
-A top-level entry without `external` is an app-owned network. Lando creates it as `lando-<app>_<key>` the first time a service joins it, so `backend` in `networks-demo` becomes `lando-networks-demo_backend`. An optional `driver` passes through to the engine. A declared network that no service lists is never created. For a scratch app the app part is `s--<scratch id>` instead of a slug, so its networks stay separate from a user app named like the scratch id.
+A top-level entry without `external` is an app-owned network. Lando creates it as `lando-<app>_<key>` the first time a service joins it, so `backend` in `networks-demo` becomes `lando-networks-demo_backend`. An optional `driver` passes through to the engine. A declared network that no service lists is never created. For a [scratch app](../scratch/fork-existing-app.mdx#what-stays-separate), `<app>` is `s--<scratch-id>`.
 
 ```yaml
 networks:
