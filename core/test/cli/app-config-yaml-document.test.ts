@@ -18,8 +18,9 @@ import {
   appConfigMcpSpecs,
   appConfigSpec,
 } from "../../src/cli/command-specs/app-config.ts";
+import { infoSpec } from "../../src/cli/command-specs/app-lifecycle.ts";
 import { metaConfigSpec } from "../../src/cli/command-specs/meta-basic.ts";
-import { metaGlobalConfigSpec } from "../../src/cli/command-specs/meta-global.ts";
+import { metaGlobalConfigSpec, metaGlobalInfoSpec } from "../../src/cli/command-specs/meta-global.ts";
 import { presentEventCommandResult } from "../../src/cli/event-command-presentation.ts";
 import { renderBuiltInHumanResult } from "../../src/cli/human-result-render.ts";
 import {
@@ -29,6 +30,7 @@ import {
 } from "../../src/cli/renderer-boundary.ts";
 import type { LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
 import { CliInvocation } from "../../src/runtime/invocation-context.ts";
+import { service } from "./info-storage-fixtures.ts";
 import { runSource, sourceCliTestTimeout } from "./subprocess-support.ts";
 
 const pem = "-----BEGIN PRIVATE KEY-----\nMIIabc123\nxyz789==\n-----END PRIVATE KEY-----";
@@ -136,7 +138,7 @@ test(
 const terminal: RenderContext = {
   mode: "lando",
   format: "text",
-  columns: 160,
+  columns: 600,
   isTTY: true,
   colorMode: "always",
 };
@@ -225,6 +227,43 @@ const selections = {
   },
 };
 const jsonSelections = ["app:config --path", "app:config get", "meta:global:config get"] as const;
+/** `lando info` for a service whose command holds every text a document holds. */
+const infoWithCommand = (value: unknown) => {
+  const command = Object.values(flattenText(value));
+  const helper = "/run/lando/helper/lando-service-run";
+  return {
+    app: "document",
+    services: [
+      service("web", undefined, {
+        createConfig: {
+          status: "described",
+          source: "desired",
+          engineApi: "libpod",
+          name: "document-web",
+          hostname: "web",
+          image: { kind: "ref", ref: "node:22" },
+          entrypointSource: "supervised",
+          entrypoint: [helper, "2", "5", "--", ...command],
+          supervision: { helper: "lando-service-run", executable: helper, wraps: "plan" },
+          commandSource: "plan",
+          command,
+          userSource: "image",
+          environment: [{ name: "API_TOKEN", kind: "literal" }],
+          labels: { user: [], lando: 3 },
+          exposedPorts: [],
+          ports: [],
+          tmpfs: [],
+          healthcheck: { source: "image" },
+          stop: { enforcedBy: "engine" },
+          networks: [],
+          completedAtStart: [],
+          mounts: [],
+        },
+      }),
+    ],
+  };
+};
+
 /** Reports that print values as JSON text beside other fields. */
 const reports = {
   "app:config:explain": {
@@ -247,7 +286,11 @@ const reports = {
     }),
   },
 };
-const commands = { ...views, ...selections, ...reports };
+const infoCommands = {
+  "app:info --create-config": { spec: infoSpec, result: infoWithCommand },
+  "meta:global:info": { spec: metaGlobalInfoSpec, result: infoWithCommand },
+};
+const commands = { ...views, ...selections, ...reports, ...infoCommands };
 const commandNames = Object.keys(commands) as ReadonlyArray<keyof typeof commands>;
 
 /** What one command prints for a document: a terminal panel, piped text, or `--format=yaml`. */
@@ -278,7 +321,7 @@ const show = (
   if (write?.channel === "document")
     return stripAnsi(renderUiResult(write.doc, ctx, output === "piped" ? write.plain : undefined));
   if (typeof write?.text !== "string") throw new Error("Expected text output.");
-  return write.text;
+  return stripAnsi(write.text);
 };
 
 describe("the terminal panel", () => {
@@ -366,6 +409,29 @@ describe("piped config text", () => {
       }),
     );
     expect(text).toMatchObject({ plain: "app\tdocument\nservices\t(none)\nlayers\t/[redacted]/.lando.yml" });
+  });
+});
+
+describe("lando info --create-config", () => {
+  test.each(["panel", "piped"] as const)("masks each argument and keeps the text after it, %s", (output) => {
+    const command = {
+      FIRST: 'PASSWORD="first-value\n',
+      SECOND: "export API_TOKEN=abc\nPASSWORD='second-value\nlast-value",
+      cmd,
+    };
+    const masked =
+      String.raw`PASSWORD=[redacted] "export API_TOKEN=[redacted]\nPASSWORD=[redacted]" ` +
+      String.raw`"export API_TOKEN=[redacted]\nnpm run seed\necho done\n"`;
+    for (const name of ["app:info --create-config", "meta:global:info"] as const) {
+      const lines = show(name, command, makeRedactionService(), [], output)
+        .split("\n")
+        .map((line) => line.replace(/\s+/gu, " ").trim());
+      const row = (label: string) => lines.find((line) => line.includes(` ${label} `));
+      expect(row("command")).toEndWith(masked);
+      expect(row("entrypoint")).toEndWith(`lando-service-run wraps ${masked}`);
+      expect(row("supervisor")).toEndWith(`-- ${masked}`);
+      expect(row("env")).toEndWith("API_TOKEN");
+    }
   });
 });
 

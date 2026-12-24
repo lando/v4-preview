@@ -80,6 +80,7 @@ import {
 import { renderGlobalStopResult } from "../commands/meta/global-stop";
 import { publishShutdownWarnings } from "../commands/shutdown-summary";
 import { runGlobalConfig } from "../config-command-runtime";
+import { maskedResultText } from "../diagnostic-report";
 import { confirmCommand } from "../require-confirmation";
 import { type LandoCommandSpec, extractSpecAbortSignal } from "../spec/command-spec";
 import {
@@ -228,7 +229,7 @@ export const metaGlobalInfoSpec: LandoCommandSpec<GlobalInfoResult> = {
   ...builtInMeta("meta:global:info"),
   resultSchema: InfoAppResult,
   run: (input) => globalInfo(globalInfoOptionsFromInput(input)),
-  render: (result, _input, ctx) => renderGlobalInfoResult(result, ctx),
+  render: (_result, _input, ctx) => maskedResultText(renderGlobalInfoResult, ctx),
 };
 
 export const metaGlobalListSpec: LandoCommandSpec<GlobalListResult> = {
