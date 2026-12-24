@@ -1,7 +1,7 @@
 # laravel
 
 Use this recipe for Laravel with PHP 8.1-8.6, Composer, Node 22 for Vite,
-MariaDB, PostgreSQL or SQLite, and Redis. You can also add a PHP CLI queue worker.
+MariaDB, PostgreSQL, SQLite or MySQL, and Redis. You can also add a PHP CLI queue worker.
 The recipe configures the stack; create the Laravel application afterward.
 
 ## Host prerequisites
@@ -29,7 +29,7 @@ authors no `appMount` entries for it.
 ## Generated services
 
 - `appserver`: `php:<8.1-8.6>`, app-relative webroot `public`.
-- `database` defaults to `mariadb:11.4`. Choose MariaDB (10.11, 11.4, 11.8) or PostgreSQL (15 through 19).
+- `database` defaults to `mariadb:11.4`. Choose MariaDB (10.11, 11.4, 11.8), PostgreSQL (15 through 19), or MySQL (8.0, 8.4, 9.7).
 - With `database=sqlite`, no database service is generated. `appserver` declares
   `sqlite.path: database/database.sqlite` beneath its `/app` mount. Composer
   creates and migrates this file when it creates the Laravel project.
@@ -45,7 +45,7 @@ authors no `appMount` entries for it.
 
 The appserver and worker keep their database settings in a fenced block of the
 app's `.env` (the service-level `dotenv` field), not in the container environment:
-`DB_CONNECTION` (`mysql`, `pgsql`, or `sqlite`), and for MariaDB and PostgreSQL
+`DB_CONNECTION` (`mysql`, `pgsql`, or `sqlite`), and for MariaDB, PostgreSQL, and MySQL
 `DB_HOST`, `DB_PORT`, `DB_DATABASE`, and `DB_USERNAME` from the database service's
 planned port and credentials. `DB_PASSWORD` stays a runtime binding in the service
 environment, because a `creds.password` secret reference cannot be written to disk;

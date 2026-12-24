@@ -571,8 +571,10 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
         reason: "restore",
         body: Effect.fnUntraced(function* ({ runtime, volume }, _recoveryId, quiet) {
           yield* quiet.confirm;
-          yield* rawDeps.restore(handle, volume, { beforeCommit: quiet.beforeCommit });
-          yield* quiet.replaced;
+          yield* rawDeps.restore(handle, volume, {
+            beforeCommit: quiet.beforeCommit,
+            onCommit: quiet.onCommit,
+          });
           if (runtime.kind !== "container" || !runtime.running || !resumeAfterRestore) return true;
           yield* runtime.resume;
           return false;
@@ -611,7 +613,13 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
         };
         if (databaseLeftStopped) nextStep = startAfterRestore(seriesRestore);
       } else {
-        restoreOutcome = { databaseLeftStopped };
+        // Without a version the undo point no longer passes the exact check, so give no command for it.
+        restoreOutcome = {
+          databaseLeftStopped,
+          ...(undoMetadata.version === undefined
+            ? { undoPrerequisite: { verified: false, step: "verify-data-series" } }
+            : {}),
+        };
       }
       break;
     }

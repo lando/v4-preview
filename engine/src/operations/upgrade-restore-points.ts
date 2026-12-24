@@ -1,11 +1,17 @@
 import { annotateFailureContext } from "@lando/sdk/command-result";
-import type { EventError, ServiceDataVersionError, ServiceRestorePointError } from "@lando/sdk/errors";
+import type {
+  EventError,
+  ServiceDataVersionError,
+  ServiceRestorePointError,
+  VolumeOperationError,
+} from "@lando/sdk/errors";
 import { MessageInfoEvent } from "@lando/sdk/events";
 import type { AppPlanBase, ServiceName, SnapshotHandle, SnapshotId } from "@lando/sdk/schema";
 import { DataMover, EventService, StateStore } from "@lando/sdk/services";
 import { makeTaskTree, runWithTaskTree } from "@lando/sdk/task-progress";
 import { DateTime, Effect, Exit, Option } from "effect";
 import { mergeFailure, runAllAndMergeFailures } from "../lifecycle/failure-compensation.ts";
+import type { ReturningServices } from "../lifecycle/interrupted-restores.ts";
 import { coordinatedVolume } from "../lifecycle/volume-coordination.ts";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
 import { registerBuildRedaction } from "../services/build-redaction.ts";
@@ -20,7 +26,7 @@ import { decideContainerCapture } from "./upgrade-volume-capture.ts";
 
 export type PrepareUpgrade = Effect.Effect<
   void,
-  EventError | ServiceDataVersionError | ServiceRestorePointError,
+  EventError | ServiceDataVersionError | ServiceRestorePointError | VolumeOperationError,
   EventService
 >;
 
@@ -37,6 +43,7 @@ export const withUpgradeRestorePoints =
     readonly offlineChecks: readonly OfflineDataVersionCheck[];
     readonly noSnapshot: boolean | undefined;
     readonly refresh: boolean;
+    readonly returning: ReturningServices;
   }) =>
   <A, E, R>(
     body: (preparation: {
@@ -62,6 +69,8 @@ export const withUpgradeRestorePoints =
       const offlineUpgrades = yield* resolveOfflineDataVersions({
         plan: input.plan,
         provider: input.provider,
+        stateStore,
+        returning: input.returning,
         checks: input.offlineChecks,
         warnedUnverified,
       });
@@ -99,6 +108,8 @@ export const withUpgradeRestorePoints =
         plan: input.plan,
         desiredPlan: input.desiredPlan,
         provider: input.provider,
+        stateStore,
+        returning: input.returning,
         mover,
         undos: [],
         handles,
@@ -109,7 +120,7 @@ export const withUpgradeRestorePoints =
         upgrade: DataUpgrade,
       ): Effect.Effect<
         CaptureDecision | undefined,
-        EventError | ServiceDataVersionError | ServiceRestorePointError,
+        EventError | ServiceDataVersionError | ServiceRestorePointError | VolumeOperationError,
         EventService
       > => {
         const decision =

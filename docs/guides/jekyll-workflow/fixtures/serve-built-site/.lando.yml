@@ -37,8 +37,7 @@ tooling:
       JEKYLL_ENV: production
     service: builder
   bundle:
-    cmds:
-      - bundle
+    cmds: [bundle]
     description: "Run Bundler inside the builder service."
     service: builder
     whenStopped: park

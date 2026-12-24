@@ -361,11 +361,12 @@ export const makeSqlTestDeps = (options: SqlTestOptions): SqlTestHarness => {
         };
       }),
     // Runs the caller's last check before it replaces anything, like the real mover.
-    restore: Effect.fnUntraced(function* (handle, store, { beforeCommit, ...opts } = {}) {
+    restore: Effect.fnUntraced(function* (handle, store, { beforeCommit, onCommit, ...opts } = {}) {
       if (beforeCommit !== undefined) yield* beforeCommit;
       restores.push({ id: handle.id, handle, store, ...(Object.keys(opts).length === 0 ? {} : { opts }) });
       lifecycle.push("restore");
       if (options.restoreFails === true) return yield* Effect.fail(new FakeRestoreError());
+      onCommit?.();
     }),
     listSnapshots: (filter) =>
       Effect.sync(() => {
@@ -491,6 +492,7 @@ export const makeSqlTestDeps = (options: SqlTestOptions): SqlTestHarness => {
     observeMounted(input) {
       return fakeVolumeDeps(this, options.volumeHolders).observeMounted(input);
     },
+    finishInterrupted: () => Effect.succeed({ kind: "none" }),
     withVolumeLock: (_request, body) =>
       Effect.sync(() => {
         lifecycle.push("lock");

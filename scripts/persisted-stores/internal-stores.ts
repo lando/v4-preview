@@ -95,6 +95,11 @@ import {
   transitions as volumeInitializationTransitions,
   rootTransitions as volumeRootInitializationTransitions,
 } from "../../state-store/src/volume-initialization.ts";
+import {
+  VOLUME_PUBLICATION_VERSION,
+  VolumePublicationRecord,
+  transitions as volumePublicationTransitions,
+} from "../../state-store/src/volume-publication.ts";
 
 /** A `defineTransitions` table: every state an edge leaves, enters, or settles in. */
 interface TransitionTable {
@@ -346,6 +351,17 @@ export const INTERNAL_PERSISTED_STORES = [
         root: volumeRootInitializationTransitions,
       },
     },
+    appOwnership: { retiredBy: "deletion of the volume it describes", foundBy: "runtimeResources" },
+  },
+  {
+    id: "volume-publication",
+    schema: Schema.NullOr(VolumePublicationRecord),
+    version: VOLUME_PUBLICATION_VERSION,
+    source: {
+      file: "state-store/src/volume-publication.ts",
+      schema: "Schema.NullOr(VolumePublicationRecord)",
+    },
+    lifecycle: volumePublicationTransitions,
     appOwnership: { retiredBy: "deletion of the volume it describes", foundBy: "runtimeResources" },
   },
   {

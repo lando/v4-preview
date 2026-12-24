@@ -73,7 +73,7 @@ describe("lando init Drupal recipe", () => {
       // Then
       expect(result.exitCode).toBe(0);
       const landofile = await Bun.file(join(appDir, ".lando.yml")).text();
-      expect(landofile).toContain("- :drupal-local\n      - drush");
+      expect(landofile).toContain('    cmd: [":drupal-local", drush]\n');
       expect(Bun.YAML.parse(landofile)).toMatchObject({
         tooling: { dr: { service: "appserver", cmd: [":drupal-local", "dr"], wrapper: true } },
       });

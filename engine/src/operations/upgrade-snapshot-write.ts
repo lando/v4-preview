@@ -1,8 +1,4 @@
-import {
-  type DataVersionRead,
-  prepareSnapshotHelper,
-  readOfflineVersion,
-} from "@lando/container-runtime/data-version-records";
+import { type DataVersionRead, prepareSnapshotHelper } from "@lando/container-runtime/data-version-records";
 import { volumeUsers } from "@lando/container-runtime/ephemeral-data-helpers";
 import {
   type ProveQuietVolumeInput,
@@ -21,8 +17,9 @@ import {
   type VolumeMountPlan,
   planAppIdentity,
 } from "@lando/sdk/schema";
-import { type DataMover, RuntimeProvider } from "@lando/sdk/services";
+import { type DataMover, RuntimeProvider, type StateStoreShape } from "@lando/sdk/services";
 import { Effect } from "effect";
+import { type ReturningServices, readSettledVersion } from "../lifecycle/interrupted-restores.ts";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
 import { type DataVersionVerdict, judgeDataVersion } from "./data-version-judgment.ts";
 import type { DataUpgrade } from "./data-version-types.ts";
@@ -35,6 +32,8 @@ export interface CaptureContext {
   readonly plan: AppPlanBase;
   readonly desiredPlan: AppPlanBase;
   readonly provider: PreparedRuntimeProvider;
+  readonly stateStore: StateStoreShape;
+  readonly returning: ReturningServices;
   /** Absent when this activation only checks versions. */
   readonly mover: DataMover["Service"] | undefined;
   readonly undos: UndoCapture[];
@@ -203,7 +202,7 @@ export const decideCapture = Effect.fnUntraced(function* (
     readonly onRead?: (read: DataVersionRead) => void;
   },
 ) {
-  const { plan, provider, handles, warnedUnverified } = context;
+  const { plan, desiredPlan, provider, stateStore, returning, handles, warnedUnverified } = context;
   const { upgrade, volumePlan, service, mount } = input;
   const app = plan.name;
   const quiet = yield* proveQuietVolume({
@@ -218,12 +217,16 @@ export const decideCapture = Effect.fnUntraced(function* (
     const observed = yield* quiet.recheck;
     if (observed.kind !== "quiet") return yield* quietVolumeError(app, upgrade, observed);
   });
-  const read = yield* readOfflineVersion({
-    provider,
-    plan: volumePlan,
-    mount,
-    contract: service.dataVersion,
-  });
+  const read = yield* readSettledVersion(
+    { provider, stateStore, returning, plans: [desiredPlan, volumePlan] },
+    {
+      plan: volumePlan,
+      mount,
+      contract: service.dataVersion,
+      ref: quiet.ref,
+      coordinationKey: quiet.identity.coordinationKey,
+    },
+  );
   input.onRead?.(read);
   yield* recheck;
   const generation = quiet.identity.generation;

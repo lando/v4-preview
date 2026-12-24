@@ -68,7 +68,10 @@ export type SqlMover = {
   readonly restore: (
     handle: SnapshotHandle,
     store: VolumeRef,
-    opts?: SnapshotRestoreOptions & { readonly beforeCommit?: Effect.Effect<void, unknown> },
+    opts?: SnapshotRestoreOptions & {
+      readonly beforeCommit?: Effect.Effect<void, unknown>;
+      readonly onCommit?: () => void;
+    },
   ) => Effect.Effect<void, unknown>;
   readonly listSnapshots: (filter: SnapshotFilter) => Effect.Effect<ReadonlyArray<SnapshotInfo>, unknown>;
   readonly resolveSnapshot: (

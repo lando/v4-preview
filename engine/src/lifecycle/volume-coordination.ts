@@ -25,6 +25,7 @@ import {
   physicalVolumeLockDeadline,
   withPhysicalVolumeLocks,
 } from "@lando/state-store/volume-lock";
+import { readVolumePublication } from "@lando/state-store/volume-publication";
 import { Clock, Context, Effect } from "effect";
 
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
@@ -64,39 +65,38 @@ const volumeLockModeFor = (
   store: Pick<DataStorePlan, "scope" | "kind">,
   locator: VolumeLocator,
   sharedCaches: boolean,
-  pendingRootInit: ReadonlySet<string>,
+  exclusiveCaches: ReadonlySet<string>,
 ): VolumeLockMode => {
   if (
     sharedCaches &&
     isGlobalCache(store) &&
     locatorIsPresent(locator) &&
-    !pendingRootInit.has(locator.coordinationKey)
+    !exclusiveCaches.has(locator.coordinationKey)
   )
     return "shared";
   return "exclusive";
 };
 
-/** Global caches whose current generation still needs root initialization require an exclusive hold. */
-const pendingGlobalCacheRootInitKeys = Effect.fnUntraced(function* (
+/** Global caches that still need root initialization or have an interrupted restore need an exclusive hold. */
+const exclusiveGlobalCacheKeys = Effect.fnUntraced(function* (
   volumes: ReadonlyArray<LocatedPlanVolume>,
   stateStore: StateStoreShape,
   sharedCaches: boolean,
 ) {
-  const pending = new Set<string>();
-  if (!sharedCaches) return pending;
+  const exclusive = new Set<string>();
+  if (!sharedCaches) return exclusive;
   for (const volume of volumes) {
-    if (
-      !isGlobalCache(volume.store) ||
-      !locatorIsPresent(volume.locator) ||
-      volume.locator.identity === undefined
-    )
+    const { coordinationKey, identity } = volume.locator;
+    if (!isGlobalCache(volume.store) || !locatorIsPresent(volume.locator)) continue;
+    if ((yield* readVolumePublication(stateStore, coordinationKey)) !== null) {
+      exclusive.add(coordinationKey);
       continue;
-    const record = yield* readVolumeInitialization(stateStore, volume.locator.coordinationKey);
-    if (volumeNeedsRootInitialization(record, volume.locator.identity)) {
-      pending.add(volume.locator.coordinationKey);
     }
+    if (identity === undefined) continue;
+    const record = yield* readVolumeInitialization(stateStore, coordinationKey);
+    if (volumeNeedsRootInitialization(record, identity)) exclusive.add(coordinationKey);
   }
-  return pending;
+  return exclusive;
 });
 
 /**
@@ -108,13 +108,13 @@ export const cachePolicyForTeardown = (options: { readonly purgeCaches?: boolean
 const lockRequestsFor = (
   volumes: ReadonlyArray<LocatedPlanVolume>,
   sharedCaches: boolean,
-  pendingRootInit: ReadonlySet<string>,
+  exclusiveCaches: ReadonlySet<string>,
 ): ReadonlyArray<VolumeLockRequest> =>
   volumes.map((volume) => ({
     key: volume.locator.coordinationKey,
     name: volume.locator.nativeName,
     ...(volume.tier === undefined ? {} : { tier: volume.tier }),
-    mode: volumeLockModeFor(volume.store, volume.locator, sharedCaches, pendingRootInit),
+    mode: volumeLockModeFor(volume.store, volume.locator, sharedCaches, exclusiveCaches),
     resource: `volume ${volume.locator.nativeName}`,
   }));
 
@@ -202,8 +202,8 @@ export const withPlanVolumeCoordination = Effect.fn("Lifecycle.withPlanVolumeCoo
         }
       }
     }
-    const pendingRootInit = yield* pendingGlobalCacheRootInitKeys(located, input.stateStore, sharedCaches);
-    const requests = lockRequestsFor(located, sharedCaches, pendingRootInit);
+    const exclusiveCaches = yield* exclusiveGlobalCacheKeys(located, input.stateStore, sharedCaches);
+    const requests = lockRequestsFor(located, sharedCaches, exclusiveCaches);
     const coordination = (volumes: ReadonlyArray<LocatedPlanVolume>): VolumeCoordination => ({
       locators: volumes.map((volume) => volume.locator),
       verify: verifyLocatedVolumes(
@@ -233,15 +233,11 @@ export const withPlanVolumeCoordination = Effect.fn("Lifecycle.withPlanVolumeCoo
       requests,
       Effect.gen(function* () {
         const fresh = yield* locateCoordinatedVolumes(input, input.provider);
-        const freshPendingRootInit = yield* pendingGlobalCacheRootInitKeys(
-          fresh,
-          input.stateStore,
-          sharedCaches,
-        );
+        const freshExclusiveCaches = yield* exclusiveGlobalCacheKeys(fresh, input.stateStore, sharedCaches);
         const currentHolds = yield* heldVolumeLocks;
         if (
           !sameKeySet(keySetOf(located), keySetOf(fresh)) ||
-          !lockRequestsFor(fresh, sharedCaches, freshPendingRootInit).every(
+          !lockRequestsFor(fresh, sharedCaches, freshExclusiveCaches).every(
             (request) =>
               holdsVolumeLock(currentHolds, request) &&
               (held.has(request.key) ||

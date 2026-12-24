@@ -1,3 +1,4 @@
+import { finishInterruptedPublication } from "@lando/container-runtime/interrupted-publication";
 import { resolveInvocationDirectory } from "@lando/paths/host-directory";
 import { enginePlacementMismatch } from "@lando/sdk/engine-placement";
 import { FileIoError, PlanReplanRequiredError, SqlRecoveryUnavailableError } from "@lando/sdk/errors";
@@ -266,6 +267,8 @@ export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCo
       },
       locateVolume: (volume) => provider.locateVolume(volume),
       ...makeDatabaseVolumeDeps({ provider, plan: activePlan, registry }),
+      finishInterrupted: (volume) =>
+        finishInterruptedPublication({ stateStore, provider, plan: activePlan, ...volume }),
       readOfflineSeries: makeOfflineSeriesReader({ provider, plan: activePlan }),
       adoptVolume: (service, store, destination) => {
         const mount = activePlan.services[ServiceName.make(service)]?.mounts.find(

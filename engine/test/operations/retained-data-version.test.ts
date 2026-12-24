@@ -28,7 +28,7 @@ import type { DataVersionSeries } from "../../src/operations/data-version-types.
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
 import { startApp } from "../../src/operations/start.ts";
-import { makeTestStateStore } from "../../src/testing/state-store.ts";
+import { makeTestStateStore, recordInterruptedPublication } from "../../src/testing/state-store.ts";
 import { emptySnapshots } from "./data-mover-support.ts";
 import { databaseRuntime, versionedPlan, versionedService } from "./data-version-support.ts";
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
@@ -144,6 +144,10 @@ const retainedFixture = (input: {
   readonly boundStore?: string;
   /** The folder the applied container turns out to belong to. */
   readonly containerRoot?: AbsolutePath;
+  /** What the version read finds once Lando finishes the interrupted restore on the volume. */
+  readonly finishedStdout?: string;
+  /** Lando saved a record of that restore. */
+  readonly recorded?: true;
   readonly onPreStart?: (controls: VolumeControls) => void;
   readonly onBeforeCapture?: (controls: VolumeControls) => void;
   readonly onHelperRead?: (readNumber: number, controls: VolumeControls) => void;
@@ -297,6 +301,12 @@ const retainedFixture = (input: {
         };
       }),
     providerOverrides: {
+      ...(input.recorded === true
+        ? {
+            list: () => Effect.sync(() => (containerStatus === "absent" ? [] : [runtimeOf(web.name)])),
+            exec: () => Effect.die("half-replaced data must not be read"),
+          }
+        : {}),
       capabilities: {
         ...TestRuntimeProvider.capabilities,
         artifactPull: true,
@@ -349,10 +359,16 @@ const retainedFixture = (input: {
       volumeHolders: () =>
         Effect.sync(() => {
           counts.volumeHolders += 1;
-          return holders;
+          const own = { id: databaseRuntime(desired, web.name).containerId, name: "database" };
+          return input.recorded === true && containerStatus === "running" ? [own, ...holders] : holders;
         }),
       run: (spec) =>
         Effect.sync(() => {
+          if (input.finishedStdout !== undefined && spec.mounts?.[0]?.readOnly === false) {
+            actions.push("finish");
+            helperStdout = input.finishedStdout;
+            return { exitCode: 0, stdout: "lando-volume-reconcile:finished-swap\n", stderr: "" };
+          }
           if (spec.mounts?.[0]?.readOnly !== true) throw new Error("Offline version read must be read-only");
           counts.runHelper += 1;
           input.onHelperRead?.(counts.runHelper, controls);
@@ -376,7 +392,10 @@ const retainedFixture = (input: {
         if (event._tag === "message.info" && event.body.startsWith("Saving a restore point of"))
           input.onBeforeCapture?.(controls);
       }),
-    onStop: () => actions.push("stop"),
+    onStop: () => {
+      actions.push("stop");
+      if (input.recorded === true) containerStatus = "exited";
+    },
     onDestroy: () => actions.push("teardown"),
     onApply: () =>
       Effect.gen(function* () {
@@ -393,7 +412,12 @@ const retainedFixture = (input: {
       }),
   });
 
-  return { ...harness, target: dbTarget(desired), actions, counts, captured, snapshots };
+  const record = recordInterruptedPublication(stateStore.service, {
+    key: currentPhysical().coordinationKey,
+    nativeName: ref.store,
+    generation,
+  });
+  return { ...harness, record, target: dbTarget(desired), actions, counts, captured, snapshots };
 };
 
 test.each([
@@ -818,6 +842,80 @@ test("a container-less volume whose record became unreadable gets an unverified 
   expect(text.some((body) => body.includes("could not be verified: "))).toBe(true);
   expect(text.some((body) => body.includes("its data series could not be verified"))).toBe(true);
   expect(text.some((body) => body.includes("To roll back"))).toBe(false);
+});
+
+test.each(["absent", "exited"] as const)(
+  "a volume that shows an interrupted restore is finished and read again before its version is judged (container %s)",
+  async (containerStatus) => {
+    const db = mariadbDatabase();
+    const f = retainedFixture({
+      desired: versionedPlan(plan, db, "11.4"),
+      ...(containerStatus === "exited" ? { applied: versionedPlan(plan, db, "10.11") } : {}),
+      containerStatus,
+      helperStdout: "interrupted\0-\0",
+      finishedStdout: "populated\0+11.8.2-MariaDB\n\0",
+    });
+    const error = await Effect.runPromise(startApp({}, f.target).pipe(Effect.provide(f.layer), Effect.flip));
+    expect(error).toMatchObject({
+      _tag: "ServiceDataVersionError",
+      dataVersion: { direction: "downgrade", dataVersion: "11.8" },
+    });
+    expect(f.actions).toEqual(["finish"]);
+    expect(f.events).toContainEqual(
+      expect.objectContaining({ body: "Finished an interrupted restore or import of web." }),
+    );
+  },
+);
+
+test.each([startApp, restartApp])(
+  "a running database on half-replaced data is judged by the finished data, never restarted (%p)",
+  async (launch) => {
+    const db = mariadbDatabase();
+    const run = async (finished: string) => {
+      const f = retainedFixture({
+        desired: versionedPlan(plan, db, "10.11"),
+        applied: versionedPlan(plan, db, "11.4"),
+        containerStatus: "running",
+        helperStdout: `populated\0+${finished}-MariaDB\n\0`,
+        finishedStdout: `populated\0+${finished}-MariaDB\n\0`,
+        recorded: true,
+      });
+      await Effect.runPromise(f.record);
+      return { f, exit: await Effect.runPromiseExit(launch({}, f.target).pipe(Effect.provide(f.layer))) };
+    };
+    // The restore brought back data the desired version opens, though the old container ran a newer one.
+    const compatible = await run("10.11.9");
+    expect(Exit.isSuccess(compatible.exit)).toBe(true);
+    expect(compatible.f.actions.slice(0, 2)).toEqual(["stop", "finish"]);
+    expect(compatible.f.actions.at(-1)).toBe("apply");
+
+    const newer = await run("11.8.2");
+    expect(Exit.isFailure(newer.exit)).toBe(true);
+    if (Exit.isFailure(newer.exit))
+      expect(failureOutcomeFromCause(newer.exit.cause).error).toMatchObject({
+        _tag: "ServiceDataVersionError",
+        dataVersion: { direction: "downgrade", evidence: "record", dataVersion: "11.8" },
+      });
+    expect(newer.f.actions).toEqual(["stop", "finish"]);
+  },
+);
+
+test("an interruption that appears after admission is finished before the restore point is taken", async () => {
+  const db = mariadbDatabase();
+  const f = retainedFixture({
+    desired: versionedPlan(plan, db, "11.4"),
+    containerStatus: "absent",
+    helperStdout: "populated\0+10.11.9-MariaDB\n\0",
+    finishedStdout: "populated\0+10.6.18-MariaDB\n\0",
+    onPreStart: ({ setHelperStdout }) => setHelperStdout("interrupted\0-\0"),
+  });
+  await Effect.runPromise(startApp({}, f.target).pipe(Effect.provide(f.layer)));
+  expect(f.actions).toEqual(["finish", "capture", "apply"]);
+  expect(f.captured[0]?.metadata?.dataVersion).toEqual({
+    label: "MariaDB",
+    series: "10.6",
+    source: "record",
+  });
 });
 
 test("equal data under a type that cannot upgrade in place starts", async () => {

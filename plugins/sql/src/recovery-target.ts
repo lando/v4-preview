@@ -23,6 +23,7 @@ import { Effect, Option, Ref, absurd } from "effect";
 import type { SqlMover } from "./actions.ts";
 import { normalizeCommandFailure } from "./command-failure.ts";
 import type { SqlFamily } from "./families.ts";
+import type { InterruptedRestoreFinisher } from "./interrupted-restore.ts";
 import type { SeriesRestorePlan } from "./restore-data-series.ts";
 import {
   type DatabaseVolumeDeps,
@@ -57,12 +58,16 @@ export type SqlRecoveryDeps = SqlMover &
       destination?: string,
     ) => Effect.Effect<VolumeInfo | undefined, unknown>;
     readonly readOfflineSeries?: OfflineSeriesReader;
+    readonly finishInterrupted: InterruptedRestoreFinisher;
     readonly withVolumeLock: <A, E>(
       request: { readonly key: string; readonly name: string },
       body: Effect.Effect<A, E>,
     ) => Effect.Effect<A, E | unknown>;
     readonly initialization: (identity: VolumeIdentity) => Effect.Effect<VolumeInitialization, unknown>;
   };
+
+/** `unproven`: the data is half replaced, or this container is not known to open it. */
+export type EarlierRestoreState = "unproven" | "unchanged" | "usable";
 
 export type SqlContainerRuntime = {
   readonly kind: "container";
@@ -72,6 +77,8 @@ export type SqlContainerRuntime = {
   readonly resume: Effect.Effect<void, unknown>;
   /** Whether a failure may start the database again. False once its files may not suit it. */
   readonly mayRestart: Effect.Effect<boolean>;
+  /** Records what finishing an earlier restore did to the data, and so whether a failure may restart. */
+  readonly recordEarlierRestore: (state: EarlierRestoreState) => Effect.Effect<void>;
 };
 
 export type SqlRecoveryRuntime = SqlContainerRuntime | { readonly kind: "retained" };
@@ -79,14 +86,20 @@ export type SqlRecoveryRuntime = SqlContainerRuntime | { readonly kind: "retaine
 /** A volume nothing is writing to. Both checks confirm that again right before a use. */
 export type QuietDatabaseVolume = {
   readonly confirm: Effect.Effect<void, SqlRecoveryUnavailableError>;
-  /** The last check before the data is replaced. Once it passes, a failure leaves the database stopped. */
+  /** The last check before the data is replaced. From then on the data must be settled before it is opened. */
   readonly beforeCommit: Effect.Effect<void, SqlRecoveryUnavailableError>;
-  /** Records that the replacement is complete. */
-  readonly replaced: Effect.Effect<void>;
+  /** The mover's word that the volume holds the snapshot's data. */
+  readonly onCommit: () => void;
 };
 
-/** How far replacing the live data got. */
-export type DataReplacement = "none" | "attempted" | "replaced";
+/**
+ * How far this command got replacing the live data. `earlier` means only that it had to finish an
+ * earlier restore, which may have changed the data.
+ */
+export type DataReplacement = "none" | "earlier" | "attempted" | Exclude<ReplacementOutcome, "unchanged">;
+
+/** What became of an attempt. The last two mean that the volume it wrote to is gone, or is another one. */
+export type ReplacementOutcome = "unchanged" | "replaced" | "volume-absent" | "generation-changed";
 
 /**
  * Whether the database runs, and whether that is this command's doing. `restarted` means that it stopped
@@ -102,6 +115,8 @@ export type SqlRecoveryContext = {
   readonly volume: VolumeRef;
   readonly mountTarget: string;
   readonly replacement: Effect.Effect<DataReplacement>;
+  /** Records what became of an attempt, which decides whether a failure may start the database again. */
+  readonly settleReplacement: (outcome: ReplacementOutcome) => void;
   readonly state: Effect.Effect<DatabaseState>;
   /** The running or stopped container still mounts the locked volume. */
   readonly verifyVolume: Effect.Effect<void, SqlRecoveryUnavailableError>;
@@ -330,7 +345,14 @@ export const resolvePhysicalContext = Effect.fnUntraced(function* (
   target: SqlIdentifiedLockTarget,
 ): Effect.fn.Return<SqlRecoveryContext, unknown> {
   const seriesRestore = input.restore?.kind === "series" ? input.restore.plan : undefined;
-  const replacement = yield* Ref.make<DataReplacement>("none");
+  let own: Exclude<DataReplacement, "earlier"> = "none";
+  let earlier: EarlierRestoreState = "unchanged";
+  const settleReplacement = (outcome: ReplacementOutcome) => {
+    own = outcome === "unchanged" ? "none" : outcome;
+  };
+  const replacement = Effect.sync(
+    (): DataReplacement => (own !== "none" || earlier === "unchanged" ? own : "earlier"),
+  );
   const quietVolume = Effect.fnUntraced(function* (
     occupant: QuietVolumeOccupant,
     purpose: QuietVolumePurpose,
@@ -358,10 +380,13 @@ export const resolvePhysicalContext = Effect.fnUntraced(function* (
     return {
       confirm,
       beforeCommit: confirm.pipe(
-        Effect.andThen(forbidRestart),
-        Effect.andThen(Ref.set(replacement, "attempted")),
+        Effect.andThen(
+          Effect.sync(() => {
+            own = "attempted";
+          }),
+        ),
       ),
-      replaced: Ref.set(replacement, "replaced"),
+      onCommit: () => settleReplacement("replaced"),
     };
   });
   switch (target._tag) {
@@ -371,7 +396,8 @@ export const resolvePhysicalContext = Effect.fnUntraced(function* (
         runtime: { kind: "retained" },
         volume: target.volumeRef,
         mountTarget: target.mountTarget,
-        replacement: Ref.get(replacement),
+        replacement,
+        settleReplacement,
         state: Effect.succeed("still-stopped"),
         verifyVolume: Effect.void,
         proveQuiet: (purpose) => quietVolume({ kind: "none" }, purpose),
@@ -467,7 +493,13 @@ export const resolvePhysicalContext = Effect.fnUntraced(function* (
           identity: target.runtime,
           running: target.runtime.running,
           resume,
-          mayRestart: Ref.get(restartable),
+          mayRestart: Ref.get(restartable).pipe(
+            Effect.map((restartable) => restartable && own === "none" && earlier !== "unproven"),
+          ),
+          recordEarlierRestore: (state) =>
+            Effect.sync(() => {
+              earlier = state;
+            }),
           // A stop that is cancelled or fails partway can still stop the database.
           suspend: Ref.set(stop, "stopped").pipe(
             Effect.andThen(exactTransition(false, input.deps.suspend(input.serviceName, target.runtime))),
@@ -476,7 +508,8 @@ export const resolvePhysicalContext = Effect.fnUntraced(function* (
         },
         volume: { ...volumeRefForMount(input.plan, target.volume.ref.store), ...target.volume.ref },
         mountTarget: target.mountTarget,
-        replacement: Ref.get(replacement),
+        replacement,
+        settleReplacement,
         // A start that was cancelled or failed its readiness check, or someone else, may have left it running.
         state: Ref.get(stop).pipe(
           Effect.flatMap(

@@ -332,6 +332,7 @@ export const ensureGlobalServicesRunning = Effect.fnUntraced(
         provider,
         plan: runtimePlan,
         credentialPlan: desiredFinalPlan,
+        alsoHandled: retained.removals.map(({ observation }) => observation.service),
         previousPlan: retained.recordedPlan,
         ...(retained.strictPlan === undefined ? {} : { volumeBaseline: retained.strictPlan }),
         certificates,

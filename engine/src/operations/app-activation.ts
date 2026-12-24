@@ -12,6 +12,7 @@ import {
   withTargetPlan,
 } from "../landofile/app-resolution.ts";
 import { reconcileDotenvFiles } from "../lifecycle/dotenv-files.ts";
+import { finishInterruptedRestores } from "../lifecycle/interrupted-restores.ts";
 import { routeUrlRouterError } from "../lifecycle/route-url-bindings.ts";
 import { withLaunchVolumeCoordination } from "../lifecycle/volume-coordination.ts";
 import { assertParkedServicesSupported } from "../planner/resource-capabilities.ts";
@@ -238,6 +239,7 @@ function activate<A, E, R, TE, TR>(
           placement.plan,
           ...placement.superseded,
         ]);
+        const returning = scoped ? new Set(services) : "all";
         const discardedStores = new Set(resetSelection?.reset.map((entry) => entry.store.name) ?? []);
         const prepare = yield* Effect.cached(prepareProvider(selectedProvider));
         const assess = () =>
@@ -309,7 +311,103 @@ function activate<A, E, R, TE, TR>(
           offlineChecks,
           noSnapshot: request.noSnapshot,
           refresh: request.operation === "rebuild",
+          returning,
         });
+        const launch = withRestorePoints(
+          Effect.fnUntraced(function* ({ prepareUpgrade: captureOnce, changes, upgrades }) {
+            const prepareUpgrade = yield* Effect.cached(
+              captureOnce.pipe(Effect.andThen(Effect.suspend(() => publishDataUpgradeNotices(changes())))),
+            );
+            const retired = capture ? yield* prepareTransitions(prepareUpgrade) : retiredBeforeCapture;
+            yield* claimAppDataIdentity(target);
+            let preparedTargets: readonly PreparedFileSyncTarget[] | undefined;
+            switch (request.operation) {
+              case "start":
+                preparedTargets = yield* preflightStartAppDrain(
+                  target,
+                  undefined,
+                  scoped ? selectedPlan : undefined,
+                );
+                break;
+              case "restart":
+              case "rebuild": {
+                const stopPreflight = yield* preflightStopApp(target, { evidence: "applied" });
+                yield* preflightStartAppDrain(target, stopPreflight);
+                break;
+              }
+              default:
+                return request satisfies never;
+            }
+            if (!retired) yield* ensureStartTransactionConsistent(target);
+            let appliedPlan: AppliedAppPlan | undefined;
+            if (scoped) {
+              appliedPlan =
+                request.operation === "start"
+                  ? placement.plan
+                  : yield* preflightSelectedRelaunch(target, selectedPlan, {
+                      operation: request.operation,
+                      provider,
+                    });
+            }
+            // Proof and holder evidence read the state a resume left, under this coordination's
+            // exclusive volume locks, and refuse before an init event or any stop.
+            const admittedReset =
+              resetSelection === undefined
+                ? undefined
+                : {
+                    selection: resetSelection,
+                    proven: (yield* preflightStorageReset({
+                      plan,
+                      applied: appliedPlan,
+                      selection: resetSelection,
+                      provider,
+                    })).proof,
+                  };
+            if (admittedReset !== undefined && reviewed !== undefined)
+              yield* requireReviewedVolumes(plan, admittedReset.selection, reviewed, admittedReset.proven);
+            yield* reconcileDotenvFiles(plan, previouslyAppliedPlan);
+            if (resumed === undefined) {
+              if (request.operation === "start" && target.app.kind === "user")
+                yield* publishLocalOverrideWarnings(target.root);
+              yield* runAppInitEvents(plan);
+            }
+            const dataVersionChanges = () => {
+              const rows = [
+                ...(resumed?.dataVersionChanges ?? []),
+                ...changes().map(({ service, from, to, restorePoint }) => ({
+                  service,
+                  from,
+                  to,
+                  ...(restorePoint === undefined ? {} : { restorePoint }),
+                })),
+              ];
+              return rows.length === 0 ? undefined : rows;
+            };
+            const base = {
+              [admitted]: true as const,
+              target,
+              provider,
+              placement,
+              dataUpgrades: upgrades,
+              prepareUpgrade,
+              dataVersionChanges,
+              removedByResume: resumed?.servicesRemoved ?? [],
+            };
+            const selected = {
+              ...base,
+              scope: "services" as const,
+              selectedPlan,
+              overlays,
+              appliedPlan,
+              preparedTargets,
+            };
+            if (isStorageResetCall(call)) {
+              if (admittedReset === undefined) return yield* selectionRequired(plan);
+              return yield* call[1]({ ...selected, storageReset: admittedReset });
+            }
+            return yield* call[1](scoped ? selected : { ...base, scope: "app", overlays, preparedTargets });
+          }),
+        );
         return yield* withLaunchVolumeCoordination({
           plan,
           // A reset store's ownership is the reset proof's job: coordination binds it and the
@@ -325,101 +423,22 @@ function activate<A, E, R, TE, TR>(
           ],
           provider,
           stateStore,
-          body: withRestorePoints(
-            Effect.fnUntraced(function* ({ prepareUpgrade: captureOnce, changes, upgrades }) {
-              const prepareUpgrade = yield* Effect.cached(
-                captureOnce.pipe(Effect.andThen(Effect.suspend(() => publishDataUpgradeNotices(changes())))),
-              );
-              const retired = capture ? yield* prepareTransitions(prepareUpgrade) : retiredBeforeCapture;
-              yield* claimAppDataIdentity(target);
-              let preparedTargets: readonly PreparedFileSyncTarget[] | undefined;
-              switch (request.operation) {
-                case "start":
-                  preparedTargets = yield* preflightStartAppDrain(
-                    target,
-                    undefined,
-                    scoped ? selectedPlan : undefined,
-                  );
-                  break;
-                case "restart":
-                case "rebuild": {
-                  const stopPreflight = yield* preflightStopApp(target, { evidence: "applied" });
-                  yield* preflightStartAppDrain(target, stopPreflight);
-                  break;
-                }
-                default:
-                  return request satisfies never;
-              }
-              if (!retired) yield* ensureStartTransactionConsistent(target);
-              let appliedPlan: AppliedAppPlan | undefined;
-              if (scoped) {
-                appliedPlan =
-                  request.operation === "start"
-                    ? placement.plan
-                    : yield* preflightSelectedRelaunch(target, selectedPlan, {
-                        operation: request.operation,
-                        provider,
-                      });
-              }
-              // Proof and holder evidence read the state a resume left, under this coordination's
-              // exclusive volume locks, and refuse before an init event or any stop.
-              const admittedReset =
-                resetSelection === undefined
-                  ? undefined
-                  : {
-                      selection: resetSelection,
-                      proven: (yield* preflightStorageReset({
-                        plan,
-                        applied: appliedPlan,
-                        selection: resetSelection,
-                        provider,
-                      })).proof,
-                    };
-              if (admittedReset !== undefined && reviewed !== undefined)
-                yield* requireReviewedVolumes(plan, admittedReset.selection, reviewed, admittedReset.proven);
-              yield* reconcileDotenvFiles(plan, previouslyAppliedPlan);
-              if (resumed === undefined) {
-                if (request.operation === "start" && target.app.kind === "user")
-                  yield* publishLocalOverrideWarnings(target.root);
-                yield* runAppInitEvents(plan);
-              }
-              const dataVersionChanges = () => {
-                const rows = [
-                  ...(resumed?.dataVersionChanges ?? []),
-                  ...changes().map(({ service, from, to, restorePoint }) => ({
-                    service,
-                    from,
-                    to,
-                    ...(restorePoint === undefined ? {} : { restorePoint }),
-                  })),
-                ];
-                return rows.length === 0 ? undefined : rows;
-              };
-              const base = {
-                [admitted]: true as const,
-                target,
-                provider,
-                placement,
-                dataUpgrades: upgrades,
-                prepareUpgrade,
-                dataVersionChanges,
-                removedByResume: resumed?.servicesRemoved ?? [],
-              };
-              const selected = {
-                ...base,
-                scope: "services" as const,
-                selectedPlan,
-                overlays,
-                appliedPlan,
-                preparedTargets,
-              };
-              if (isStorageResetCall(call)) {
-                if (admittedReset === undefined) return yield* selectionRequired(plan);
-                return yield* call[1]({ ...selected, storageReset: admittedReset });
-              }
-              return yield* call[1](scoped ? selected : { ...base, scope: "app", overlays, preparedTargets });
-            }),
-          ),
+          // Nothing below may open a volume whose restore was cut short.
+          body: () =>
+            finishInterruptedRestores({
+              provider,
+              stateStore,
+              plans: [
+                plan,
+                ...(placement.plan === undefined ? [] : [placement.plan]),
+                ...placement.superseded,
+              ],
+              discarded: discardedStores,
+              returning,
+              // These stop their services themselves, unless an offline version check comes first.
+              leaveToRelaunch:
+                (request.operation !== "start" || resetSelection !== undefined) && offlineChecks.length === 0,
+            }).pipe(Effect.andThen(launch())),
         });
       }),
     ),

@@ -1,5 +1,5 @@
 import type { RecipeSource } from "@lando/sdk/schema";
-import { mariaDatabases, postgresDatabases } from "../source-database.ts";
+import { mariaDatabases, mysqlDatabases, postgresDatabases } from "../source-database.ts";
 import {
   composerOption,
   composerTool,
@@ -32,14 +32,14 @@ export const source = {
   id: "laravel",
   title: "Laravel",
   description:
-    "Laravel with PHP, MariaDB, PostgreSQL or SQLite, Redis, an optional queue worker, and an optional scheduler job.",
+    "Laravel with PHP, MariaDB, PostgreSQL, SQLite or MySQL, Redis, an optional queue worker, and an optional scheduler job.",
   version: "0.1.0",
   authors: ["Lando Core Team"],
-  tags: ["laravel", "php"],
+  tags: ["laravel", "php", "mysql"],
   options: {
     php: phpOption,
     database: {
-      type: { kind: "enum", values: [...mariaDatabases, ...postgresDatabases, "sqlite"] },
+      type: { kind: "enum", values: [...mariaDatabases, ...postgresDatabases, "sqlite", ...mysqlDatabases] },
       default: "mariadb:11.4",
       prompt: { message: "Database" },
     },

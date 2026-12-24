@@ -229,6 +229,9 @@ describe("recipe layer — every bundled recipe parses, renders, discovers, and 
     ["postgres:18", "mariadb:11.4", "mysql", "3306", "11.4.0-MariaDB&charset=utf8mb4"],
     ["postgres:18", "mariadb:11.8", "mysql", "3306", "11.8.0-MariaDB&charset=utf8mb4"],
     ["mariadb:11.8", "postgres:16", "postgresql", "5432", "16&charset=utf8"],
+    ["mysql:8.4", "mysql:8.0", "mysql", "3306", "8.0.0&charset=utf8mb4"],
+    ["postgres:16", "mysql:8.4", "mysql", "3306", "8.4.0&charset=utf8mb4"],
+    ["mariadb:11.4", "mysql:9.7", "mysql", "3306", "9.7.0&charset=utf8mb4"],
   ] as const)(
     "plans the Symfony URL after changing %s to %s",
     async (initial, database, driver, port, version) => {

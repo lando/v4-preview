@@ -305,9 +305,13 @@ export const runProviderDataPlaneContract = Effect.fnUntraced(function* (
     const betaPayload = sampleBytes(5, 6, 7, 8);
     const alpha = volumeArchiveFixture(alphaPayload);
     const beta = volumeArchiveFixture(betaPayload);
+    let commits = 0;
+    const onCommit = () => {
+      commits += 1;
+    };
     const importArchive = (archive: Stream.Stream<Uint8Array, never>) =>
       provider
-        .importVolume({ target: { app: TEST_APP_ID, store }, archive, beforeCommit: Effect.void })
+        .importVolume({ target: { app: TEST_APP_ID, store }, archive, beforeCommit: Effect.void, onCommit })
         .pipe(mapFailures(mapProviderFailure("importVolume succeeds")));
     const requirePayload = (expected: Uint8Array, label: string) =>
       Effect.gen(function* () {
@@ -322,6 +326,7 @@ export const runProviderDataPlaneContract = Effect.fnUntraced(function* (
 
     yield* importArchive(Stream.make(alpha));
     yield* requirePayload(alphaPayload, "importVolume publishes the archive's file bytes");
+    yield* requireContract(commits === 1, "importVolume reports its commit once", commits);
 
     const exported = yield* collectByteStream(provider.exportVolume({ app: TEST_APP_ID, store })).pipe(
       mapFailures(mapProviderFailure("exportVolume succeeds")),
@@ -381,6 +386,7 @@ export const runProviderDataPlaneContract = Effect.fnUntraced(function* (
         target: { app: TEST_APP_ID, store },
         archive: Stream.make(alpha),
         beforeCommit: Effect.fail(beforeCommitFailure),
+        onCommit,
       }),
     );
     yield* requireContract(
@@ -388,6 +394,7 @@ export const runProviderDataPlaneContract = Effect.fnUntraced(function* (
       "a beforeCommit failure fails importVolume with its own error",
       rejectedCommit,
     );
+    yield* requireContract(commits === 3, "a refused importVolume reports no commit", commits);
     yield* requirePayload(betaPayload, "a beforeCommit failure leaves volume contents unchanged");
 
     // Restore the fixture contents the snapshot section expects.
@@ -865,7 +872,7 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
       }),
     restoreVolume: <E = never>(
       spec: Parameters<RuntimeProviderShape["restoreVolume"]>[0],
-      options?: { readonly beforeCommit?: Effect.Effect<void, E> },
+      options?: { readonly beforeCommit?: Effect.Effect<void, E>; readonly onCommit?: () => void },
     ) =>
       Effect.gen(function* () {
         const volume = volumes.get(spec.target);
@@ -886,6 +893,7 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
         if (options?.beforeCommit !== undefined) yield* options.beforeCommit;
         volume.fileBytes = cloneBytes(snapshot.fileBytes);
         volume.treeBytes = cloneBytes(snapshot.treeBytes);
+        options?.onCommit?.();
       }),
     listVolumes: (filter) => Effect.sync(() => volumes.list(filter)),
     locateVolume: (ref, lookup) => Effect.sync(() => volumes.locate(ref, lookup)),
@@ -913,6 +921,7 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
           const { volume } = volumes.ensure({ ref: spec.target });
           volume.treeBytes = cloneBytes(payload);
           if (fileBytes !== undefined) volume.fileBytes = cloneBytes(fileBytes);
+          spec.onCommit?.();
         });
       }),
     removeVolume: volumes.remove,

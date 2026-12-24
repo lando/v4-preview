@@ -109,6 +109,18 @@ const STORE_WIRE_FIXTURES: Readonly<Record<string, unknown>> = {
     appDrains: [],
   },
   "volume-initialization": null,
+  "volume-publication": {
+    state: "publishing",
+    coordinationKey: '["endpoint:unix:///run/podman.sock","lando-demo--database--data"]',
+    nativeName: "lando-demo--database--data",
+    generation: "gen-1",
+    ownerRoot: "/tmp/app",
+    providerId: "lando",
+    transactionId: UUID,
+    operation: "restore-archive",
+    snapshotId: "snap-1",
+    startedAt: ISO_TIMESTAMP,
+  },
   "windows-sync-helper-receipt": {
     specDigest: SHA256_HEX,
     volumeNonce: "nonce-1",
