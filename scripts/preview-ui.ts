@@ -64,7 +64,6 @@ const previews: ReadonlyArray<{ readonly id: string; readonly render: () => stri
           source: "resolved",
           landofile: {
             name: "demo-app",
-            recipe: "lamp",
             services: {
               [ServiceName.make("appserver")]: { type: "php:8.3", webroot: PortablePath.make("public") },
               [ServiceName.make("database")]: { type: "mariadb:11.4" },
