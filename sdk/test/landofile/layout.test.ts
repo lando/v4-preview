@@ -114,6 +114,19 @@ test("a commented Lando 4 file is written back byte for byte", () => {
   ]);
 });
 
+test("a second write changes nothing when the first setting had a blank line above it", () => {
+  const write = (value: Record<string, unknown>, layout: LandofileLayoutEntry[]) =>
+    emitLandofileYaml(value, { leadingCommentBlock: "editor-schema", layout });
+  const first = write({ name: "demo" }, [{ path: [] }, { path: ["name"], above: [""] }]);
+  expect(write({ name: "demo" }, readLandofileLayout(first))).toBe(first);
+});
+
+test("a comment directly after a key's colon is kept", () => {
+  expect(placements(readLandofileLayout("services:# all of them\n  web:\n    type: php\n"))).toEqual([
+    "services inline: # all of them",
+  ]);
+});
+
 test("Lando 3 spellings attach each comment to the setting it describes", () => {
   const content = `# About the first key
 name: demo

@@ -171,19 +171,19 @@ export const withSourceLayouts = (
       claimed.add(id);
       return true;
     };
-    const texts = new Map<object, ReadonlyMap<string, Lando3Path[]>>();
+    const pathsByText = new Map<object, ReadonlyMap<string, Lando3Path[]>>();
     const claimText = (scope: Lando3Path, text: string): Lando3Path | undefined => {
       const id = idOf(scope);
-      const found = texts.get(id) ?? textPaths(valueAt(output.fragment, scope), scope);
-      texts.set(id, found);
+      const found = pathsByText.get(id) ?? textPaths(valueAt(output.fragment, scope), scope);
+      pathsByText.set(id, found);
       const paths = found.get(text) ?? [];
       for (let path = paths.pop(); path; path = paths.pop()) if (claim(path)) return path;
       return undefined;
     };
-    const claimRewritten = (item: RewrittenItem | undefined): Lando3Path | undefined => {
-      for (const text of item?.texts ?? []) {
-        const found = item && claimText(item.scope, text);
-        if (found) return found.slice(0, item.length);
+    const claimRewritten = ({ scope, texts, length }: RewrittenItem): Lando3Path | undefined => {
+      for (const text of texts) {
+        const found = claimText(scope, text);
+        if (found) return found.slice(0, length);
       }
       return undefined;
     };
@@ -231,7 +231,7 @@ export const withSourceLayouts = (
           const isSame =
             JSON.stringify(value) === JSON.stringify(valueAt(output.fragment, moved)) && claim(moved);
           const rewritten = isSame ? undefined : rewrittenItem(path, moved, value);
-          itemPath = isSame ? moved : claimRewritten(rewritten);
+          itemPath = isSame ? moved : rewritten && claimRewritten(rewritten);
           staysInList = isSame || rewritten?.length !== undefined;
         }
         const target = item < 0 ? moved : itemPath && [...itemPath, ...path.slice(item + 1)];

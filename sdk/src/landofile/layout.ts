@@ -119,7 +119,7 @@ const extractLayout = ({ text, entries: sourceEntries, opaque }: View): Landofil
       if (!isOpaque(start) && pending.at(-1) !== "" && (first > 0 || pending.length > 0)) pending.push("");
       continue;
     }
-    const hash = [...line.matchAll(/(?<=^|[\s,[\]{}])#/gu)].find(
+    const hash = [...line.matchAll(/(?<=^|[\s:,[\]{}])#/gu)].find(
       (match) => !isOpaque(start + match.index),
     )?.index;
     if (hash === undefined) continue;

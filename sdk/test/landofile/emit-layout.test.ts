@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { emitLandofileYaml, parseLandofile } from "@lando/sdk/landofile";
+import { emitLandofileYaml, parseLandofile, readLandofileLayout } from "@lando/sdk/landofile";
 import type { LandofileLayoutEntry } from "@lando/sdk/schema";
 import { Arbitrary, Effect, Schema } from "effect";
 import { parse as parseYaml } from "yaml";
@@ -129,7 +129,10 @@ test("no generated layout changes a value or the order of an ordered map", () =>
         below,
         ...(inline === "" ? {} : { inline }),
       }));
-      const text = emitLandofileYaml(value, { sortKeys: true, compactLists: true, blockText: true, layout });
+      const write = (written: LandofileLayoutEntry[]) =>
+        emitLandofileYaml(value, { sortKeys: true, compactLists: true, blockText: true, layout: written });
+      const text = write(layout);
+      expect(write(readLandofileLayout(text))).toBe(text);
       const parsed = read(text);
       expect(parsed).toStrictEqual(value);
       const orders = (root: typeof value) => [

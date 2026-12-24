@@ -423,9 +423,7 @@ const emitArrayItems = (
  * @param options - optional emit controls; see {@link EmitLandofileOptions}.
  */
 export const emitLandofileYaml = (value: Record<string, unknown>, options?: EmitLandofileOptions): string => {
-  const lines: Array<string> = options?.leadingCommentBlock
-    ? [...LANDOFILE_LEADING_COMMENT_BLOCKS[options.leadingCommentBlock]]
-    : [];
+  const lines: Array<string> = [];
   if (!isPlainObject(value)) {
     throw new LandofileEmitError({
       message: `Cannot emit a Landofile from a ${typeof value === "object" ? "non-plain object" : typeof value} root.`,
@@ -450,7 +448,11 @@ export const emitLandofileYaml = (value: Record<string, unknown>, options?: Emit
   writeLayoutBlock(lines, document?.below, "");
   if (state.layout) while (lines.at(-1) === "") lines.pop();
   lines.push("");
-  return lines.join("\n");
+  // Lando's own header is not layout, so a blank line above the first setting does not follow it.
+  const header = options?.leadingCommentBlock
+    ? LANDOFILE_LEADING_COMMENT_BLOCKS[options.leadingCommentBlock]
+    : [];
+  return [...header, ...lines].join("\n");
 };
 
 /**
