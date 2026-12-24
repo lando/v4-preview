@@ -482,6 +482,7 @@ export interface MutagenProcessClient extends MutagenClient {
   readonly disposeApp: (app: FileSyncSessionSpec["app"]) => Effect.Effect<void, FileSyncStopError>;
   /** Provider calls after helper and volume cleanup succeeds; clears tombstones. */
   readonly completeAppDisposal: (app: FileSyncSessionSpec["app"]) => Effect.Effect<void, FileSyncStopError>;
+  readonly forgetAppDisposal: (app: FileSyncSessionSpec["app"]) => Effect.Effect<void, FileSyncStopError>;
   readonly disposalPhase: (
     app: FileSyncSessionSpec["app"],
   ) => Effect.Effect<FileSyncDisposalPhase, FileSyncStopError>;
@@ -1321,6 +1322,20 @@ export const makeMutagenProcessClient = (options: MutagenProcessClientOptions): 
       ),
     ).pipe(mapFailures((error) => mapStoreStopError(error, String(app.id))));
 
+  const forgetAppDisposal = (app: FileSyncSessionSpec["app"]) =>
+    withAppLock(
+      app,
+      withLedger((bucket) =>
+        Effect.gen(function* () {
+          const current = yield* readKnownLedger(bucket);
+          const drain = appDrain(current, app);
+          if (appReceipts(current, app).length > 0 || (drain !== undefined && drain.phase !== "completed"))
+            return yield* Effect.fail(startError("Mutagen app disposal is not complete."));
+          if (drain !== undefined) yield* writeAppDrain(bucket, { app, operation: "clear-completion" });
+        }),
+      ),
+    ).pipe(mapFailures((error) => mapStoreStopError(error, String(app.id))));
+
   const disposalPhase = (app: FileSyncSessionSpec["app"]) =>
     withAppLock(
       app,
@@ -1518,6 +1533,7 @@ export const makeMutagenProcessClient = (options: MutagenProcessClientOptions): 
     drainApp,
     disposeApp,
     completeAppDisposal,
+    forgetAppDisposal,
     disposalPhase,
     version: installed.pipe(
       Effect.flatMap(() => run(["version"])),

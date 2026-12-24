@@ -3,6 +3,8 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeTestDataMover } from "@lando/data-mover/testing";
+import { writeAppCommandCacheStrict } from "@lando/engine/cache/command-index-writer";
+import { scanMissingAppRoots } from "@lando/engine/operations/missing-app-roots";
 import { openArtifactBuildResults } from "@lando/engine/services/build-artifact-results";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
@@ -576,4 +578,37 @@ test("does not inspect private runtime storage when the runtime was not observed
   });
   expect(inspections).toBe(0);
   expect(checks.filter((check) => check.name === "reclaimable-runtime-storage")).toEqual([]);
+});
+
+test("stays quiet about a deleted folder that left only app caches, which apps:gc still lists", async () => {
+  const base = await mkdtemp(join(tmpdir(), "lando-doctor-app-caches-"));
+  try {
+    const paths = makeLandoPaths({
+      userDataRoot: join(base, "data"),
+      userCacheRoot: join(base, "cache"),
+      env: {},
+    });
+    const appRoot = join(base, "app");
+    await Bun.write(join(appRoot, ".lando.yml"), "name: gone\nruntime: 4\n");
+    const { checks, candidates } = await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* writeAppCommandCacheStrict({ cwd: appRoot, landofile: { name: "gone" }, entries: [] });
+        yield* Effect.promise(() => rm(appRoot, { recursive: true }));
+        const { candidates } = yield* scanMissingAppRoots();
+        return { checks: yield* missingAppRootsDoctor((text) => text), candidates };
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            baseLayer,
+            Layer.succeed(PathsService, paths),
+            Layer.succeed(RuntimeProviderRegistry, registry([])),
+          ),
+        ),
+      ),
+    );
+    expect(candidates).toMatchObject([{ root: appRoot, appCaches: true }]);
+    expect(checks).toEqual([]);
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
 });

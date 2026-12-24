@@ -130,7 +130,8 @@ export const cleanupDestroyWorkers = Effect.fn("AppOperation.cleanupDestroyWorke
   owners: readonly WorkerCleanup[],
   tree?: TaskTreeController,
 ) {
-  if (owners.length === 0) return false;
+  const reportedRunDirectories: string[] = [];
+  if (owners.length === 0) return { changed: false, reportedRunDirectories };
   if (tree !== undefined) yield* tree.startTask("host-proxy");
   const paths = yield* PathsService;
   const privateFileAccess = yield* PrivateFileAccessService;
@@ -157,6 +158,7 @@ export const cleanupDestroyWorkers = Effect.fn("AppOperation.cleanupDestroyWorke
             ? paths.hostProxyRunDir(owner.id, owner.root)
             : paths.agentRelayRunDir(worker === "ssh-agent" ? "ssh" : "gpg", owner.id, owner.root);
         const record = join(directory, "worker.json");
+        reportedRunDirectories.push(directory);
         return {
           code: "LANDO_WORKER_NOT_STOPPED" as const,
           message: `Could not stop the ${worker} worker for ${owner.id}, so its record was kept.`,
@@ -167,7 +169,7 @@ export const cleanupDestroyWorkers = Effect.fn("AppOperation.cleanupDestroyWorke
     );
   }
   if (tree !== undefined) yield* tree.completeTask("host-proxy");
-  return changed;
+  return { changed, reportedRunDirectories };
 });
 
 /** Destroy withdraws routes for a target, or by canonical root for orphan or inventory evidence. */

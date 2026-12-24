@@ -231,7 +231,7 @@ test.each([false, true, "unavailable"] as const)(
           session: { ...entry.session, app: ref, source: appRoot },
         })),
       };
-      const paths = makeLandoPaths({ userDataRoot: join(root, "state") });
+      const paths = makeLandoPaths({ userDataRoot: join(root, "state"), userCacheRoot: join(root, "cache") });
       const otherRoot = AbsolutePath.make(join(root, "other"));
       const layer = Layer.mergeAll(
         DiskStateStore.layerAt(paths.roots),

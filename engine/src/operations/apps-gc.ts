@@ -78,7 +78,7 @@ export interface AppsGcIntent {
   readonly orphansConfirmed?: boolean;
 }
 
-/** A root known only from worker or data-identity records, with nothing on an engine. */
+/** A root known only from worker, app-cache, or data-identity records, with nothing on an engine. */
 export const isHostOnlyRoot = (root: AppsGcReport["candidates"][number]): boolean =>
   !root.appliedState &&
   root.services.length === 0 &&
@@ -205,7 +205,7 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
           // installed; anything engine-held stays blocked on that provider.
           const hostOnly = isHostOnlyRoot(candidate);
           if (!hostOnly) yield* prepareOwners(candidate.providers);
-          const current = yield* scanMissingAppRoots();
+          const current = yield* scanMissingAppRoots({ commandCachesOf: candidate.root });
           const failedScan = current.scans.find(
             (scan) => candidate.providers.includes(scan.providerId) && scan.errorTag !== undefined,
           );
@@ -262,7 +262,7 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
           // The GC provider filter scopes discovery, not permission to forget a different engine.
           const { providerId: _filter, ...cleanup } = options;
           const destroyed = yield* destroyAppAtRoot(candidate.root, { ...cleanup, yes: true });
-          const remaining = yield* scanMissingAppRoots();
+          const remaining = yield* scanMissingAppRoots({ commandCachesOf: candidate.root });
           if (
             !hostOnly &&
             remaining.scans.some((scan) => candidate.providers.includes(scan.providerId) && !scan.complete)
@@ -320,6 +320,9 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
                         .join(", ")}) because --volumes was not set`,
                     ]),
                 ...(keptIdentity === undefined ? [] : [keptIdentity]),
+                ...(leftovers.appCaches
+                  ? ["app caches because Lando could not remove every file it keeps for this app"]
+                  : []),
               ];
               return {
                 outcome: destroyed.outcome ?? "destroyed",

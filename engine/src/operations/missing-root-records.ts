@@ -1,10 +1,11 @@
 import { basename, dirname, isAbsolute, join } from "node:path";
-import { isPathWithin } from "@lando/paths";
+import { appRootFingerprint, isPathWithin } from "@lando/paths";
 import { isErrnoCode } from "@lando/sdk/errno";
 import { AbsolutePath, AppId, ProviderId, appIdentityKey, normalizeAppSlug } from "@lando/sdk/schema";
 import { FileSystem, PathsService, StateStore } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Option, Result } from "effect";
+import { readAppCommandIndexSource } from "../cache/command-index.ts";
 import { appDataIdentityBucketSpecForKey } from "../planner/data-identity.ts";
 import { isOwnerOnlyRecordFile, readDetachedWorkerRecord } from "../subsystems/detached-worker/state-file.ts";
 import { readWorkerRecordStateAt } from "../subsystems/host-proxy/worker-state-file.ts";
@@ -24,12 +25,17 @@ export interface WorkerRootRecord {
   readonly kind: "host-proxy" | "ssh-agent" | "gpg-agent";
 }
 
-interface DataIdentityRootRecord {
+export interface DataIdentityRootRecord {
   readonly root: AbsolutePath;
   readonly appId: AppId;
 }
 
-interface RootRecordInventory {
+interface CommandCacheRootRecord {
+  readonly root: AbsolutePath;
+  readonly appId: AppId;
+}
+
+export interface RootRecordInventory {
   readonly workers: ReadonlyArray<WorkerRootRecord>;
   readonly dataIdentities: ReadonlyArray<DataIdentityRootRecord>;
   readonly unreadable: ReadonlyArray<UnreadableRootRecord>;
@@ -270,6 +276,41 @@ export const enumerateRootRecords = Effect.fn("MissingRootRecords.enumerate")(fu
     unreadable: [...workers.failures, ...identities.failures],
     unattributable: workers.unattributable + identities.unattributable,
   } satisfies RootRecordInventory;
+});
+
+/**
+ * App roots named by a command cache, which any command run in an app folder writes and a destroy
+ * keeps with that folder. A damaged cache is skipped, not reported. `only` reads one root's caches.
+ */
+export const enumerateCommandCaches = Effect.fnUntraced(function* (only?: AbsolutePath) {
+  const paths = yield* PathsService;
+  const directory = dirname(paths.appCacheDir("app", paths.globalAppRoot));
+  const listed = yield* readEntries(directory);
+  const entries =
+    only === undefined
+      ? listed.entries
+      : listed.entries.filter((entry) => entry.endsWith(`-${appRootFingerprint(only)}`));
+  const payloads = yield* Effect.forEach(
+    entries,
+    (entry) =>
+      Effect.tryPromise(() => Bun.file(join(directory, entry, "commands.bin")).bytes()).pipe(
+        Effect.map((bytes) => ({ entry, payload: readAppCommandIndexSource(bytes) })),
+        Effect.catch(() => Effect.succeed({ entry, payload: null })),
+      ),
+    { concurrency: 32 },
+  );
+  const caches: CommandCacheRootRecord[] = [];
+  for (const { entry, payload } of payloads) {
+    if (payload === null) continue;
+    const root = dirname(payload.sourceFile);
+    if (!isAbsolute(root) || !entry.endsWith(`-${appRootFingerprint(root)}`)) continue;
+    if (!(yield* claimableRoot(root))) continue;
+    caches.push({
+      root: AbsolutePath.make(root),
+      appId: AppId.make(normalizeAppSlug(payload.appName, root)),
+    });
+  }
+  return caches;
 });
 
 export const workerRecordsForRoot = Effect.fnUntraced(function* (root: AbsolutePath) {

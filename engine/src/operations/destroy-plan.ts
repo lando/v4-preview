@@ -25,6 +25,8 @@ import type { RetirementReceipt } from "./superseded-realizations.ts";
 export type TeardownPlan = {
   readonly evidence: PreDestroyEvent["evidence"] | undefined;
   readonly root: AbsolutePath;
+  /** Every spelling of the app folder this teardown was asked for, `root` included. */
+  readonly recordRoots: ReadonlyArray<AbsolutePath>;
   readonly name: string;
   readonly refs: ReadonlyArray<AppRef>;
   readonly applied: ResolvedAppTarget | undefined;
@@ -224,6 +226,7 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
                 ? "snapshots"
                 : undefined,
     root,
+    recordRoots: [root, ...(request.snapshotRoots ?? [])],
     name:
       applied?.plan.name ?? retained?.plan.name ?? recorded[0]?.id ?? desired?.plan.name ?? basename(root),
     refs,

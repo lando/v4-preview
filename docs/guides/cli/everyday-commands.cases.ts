@@ -18,6 +18,7 @@ const GcReport = Schema.Struct({
         dataVolumes: Schema.Array(Schema.String),
         ownershipMembers: Schema.Array(Schema.String),
         workerState: Schema.Boolean,
+        appCaches: Schema.Boolean,
       }),
     ),
     roots: Schema.Array(Schema.Struct({ root: Schema.String, outcome: Schema.String })),
@@ -119,12 +120,13 @@ export const cases: readonly GuideCase[] = [
             dataVolumes: [],
             ownershipMembers: [],
             workerState: false,
+            appCaches: true,
           },
         ]);
         yield* runChecked(context, "lando apps:gc --prune --yes --format=json");
         expect(
           decodeReport(yield* runChecked(context, "lando apps:gc --format=json")).result.candidates,
-        ).toEqual(listed.result.candidates);
+        ).toEqual(listed.result.candidates.map((candidate) => ({ ...candidate, appCaches: false })));
         const pruned = decodeReport(
           yield* runChecked(context, "lando apps:gc --prune --volumes --yes --format=json"),
         );

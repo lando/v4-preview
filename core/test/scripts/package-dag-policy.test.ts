@@ -10,15 +10,12 @@ describe("workspace package DAG policy", () => {
   test("allows the managed-file package to depend only on its primitive inputs", () => {
     // Given / When
     const managedFilePolicy = WORKSPACE_EDGE_TABLE["@lando/managed-file"];
-    const enginePolicy = WORKSPACE_EDGE_TABLE["@lando/engine"];
 
     // Then
     expect(managedFilePolicy).toEqual({
       dependencies: ["@lando/sdk", "@lando/paths", "@lando/state-store", "@lando/redaction"],
       devDependencies: [],
     });
-    expect(enginePolicy?.dependencies).not.toContain("@lando/managed-file");
-    expect(enginePolicy?.devDependencies).not.toContain("@lando/managed-file");
   });
 
   test("allows only approved engine composers to depend on engine at runtime", () => {

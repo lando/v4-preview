@@ -50,8 +50,12 @@ export const missingAppRootsDoctor = Effect.fnUntraced(function* (redact: (text:
         ],
       }),
     );
-  const copiesRemovable = inventory.success.candidates.every((root) => root.fileSyncCopiesRemovable);
-  const command = `lando apps:gc --prune${copiesRemovable ? " --volumes" : ""}${inventory.success.candidates.some((root) => root.cacheVolumes.length > 0) ? " --purge-caches" : ""}`;
+  // A root found only through its command cache needs no attention; `apps:gc` still lists and prunes it.
+  const candidates = inventory.success.candidates.filter(
+    (root) => root.providers.length > 0 || root.workerState || root.dataIdentity,
+  );
+  const copiesRemovable = candidates.every((root) => root.fileSyncCopiesRemovable);
+  const command = `lando apps:gc --prune${copiesRemovable ? " --volumes" : ""}${candidates.some((root) => root.cacheVolumes.length > 0) ? " --purge-caches" : ""}`;
   const orphanScan = yield* scanOrphanedDataRoots(inventory.success.scans).pipe(
     Effect.provideService(RuntimeProviderRegistry, registry.value),
   );
@@ -144,7 +148,7 @@ export const missingAppRootsDoctor = Effect.fnUntraced(function* (redact: (text:
 
   return [
     ...scanChecks,
-    ...inventory.success.candidates.map((record): DoctorFinding => {
+    ...candidates.map((record): DoctorFinding => {
       const runtimeGuidance = record.runtimeObserved
         ? ""
         : " Its runtime was not observed, so containers and volumes may be missing from this list.";
@@ -173,6 +177,7 @@ export const missingAppRootsDoctor = Effect.fnUntraced(function* (redact: (text:
             targets: record.journals.flatMap((journal) => journal.targets.map((target) => target.volumeName)),
             ownershipMembers: record.ownershipMembers,
             workerState: record.workerState ? "yes" : "",
+            appCaches: record.appCaches ? "yes" : "",
             dataIdentity: record.dataIdentity ? "yes" : "",
           })
             .filter(([, value]) => (typeof value === "string" ? value !== "" : value.length > 0))

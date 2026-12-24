@@ -97,14 +97,15 @@ const missingRootStep = (root: MissingRoot, options: DestroyAppOptions): string 
     ...(engineHeld && options.purgeCaches ? ["cache volumes"] : []),
     ...(options.purgeCaches ? ["built images"] : []),
     ...(options.purgeSnapshots ? ["snapshots"] : []),
+    ...(options.providerId === undefined
+      ? ["shell history", "app caches", "worker logs", "unfinished config update"]
+      : []),
     ...(root.workerState ? ["host workers"] : []),
     ...(root.dataIdentity && options.volumes && options.providerId === undefined
       ? ["data-identity record"]
       : []),
   ];
-  return deleted.length === 0
-    ? `Keep the data-identity record of ${root.root}, which only --volumes deletes.`
-    : `Delete the ${new Intl.ListFormat("en").format(deleted)} left by ${root.root}.`;
+  return `Delete the ${new Intl.ListFormat("en").format(deleted)} left by ${root.root}.`;
 };
 
 const appsGcSteps = (report: AppsGcReport, options: DestroyAppOptions): ReadonlyArray<string> => {
@@ -157,6 +158,7 @@ export const appsGcQuestion = (report: AppsGcReport, options: DestroyAppOptions)
       `  ${verb(options.volumes)} data volumes: ${root.dataVolumes.join(", ") || "none observed"}`,
       `  ${verb(options.volumes)} file-sync copies: ${targets.join(", ") || "none recorded"}`,
       `  ${verb(options.purgeCaches)} cache volumes: ${root.cacheVolumes.join(", ") || "none observed"}`,
+      `  ${verb(options.providerId === undefined)} shell history, app caches, worker logs, and any unfinished config update`,
       `  Recorded applied state: ${root.appliedState ? "yes" : "no"}; unfinished journals: ${root.journals.length}`,
       ...(root.ownershipMembers.length === 0
         ? []

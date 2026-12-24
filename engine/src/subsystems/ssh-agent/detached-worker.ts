@@ -116,6 +116,7 @@ export const startDetachedAgentRelayWorker = Effect.fn("AgentRelay.startDetached
             const spec = {
               redactor,
               argv,
+              app: options.app,
               logsDir: makeLandoPaths(options.paths).logsDir,
               env: hostProxyWorkerEnv(),
               privateFileAccess: options.privateFileAccess,

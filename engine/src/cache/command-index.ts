@@ -172,11 +172,11 @@ const encodePayload = (magic: Uint8Array, payload: unknown): Uint8Array => {
   return bytes;
 };
 
+const magicMatches = (bytes: Uint8Array, magic: Uint8Array): boolean =>
+  bytes.byteLength > COMMAND_INDEX_HEADER_BYTES && magic.every((byte, index) => bytes[index] === byte);
+
 const headerMatches = (bytes: Uint8Array, magic: Uint8Array): boolean => {
-  if (bytes.byteLength <= COMMAND_INDEX_HEADER_BYTES) return false;
-  for (let i = 0; i < magic.length; i++) {
-    if (bytes[i] !== magic[i]) return false;
-  }
+  if (!magicMatches(bytes, magic)) return false;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   return view.getBigUint64(VERSION_OFFSET, true) === COMMAND_INDEX_SCHEMA_VERSION;
 };
@@ -206,4 +206,23 @@ export const encodeAppCommandIndex = (payload: AppCommandIndexPayload): Uint8Arr
 export const decodeAppCommandIndex = (bytes: Uint8Array): AppCommandIndexPayload | null => {
   const payload = decodePayload(bytes, APP_COMMAND_MAGIC);
   return isAppCommandIndexPayload(payload) ? payload : null;
+};
+
+/**
+ * Which app a command cache belongs to, whichever Lando version wrote it: once the app folder is
+ * deleted, no command rewrites the cache. The caller must check the claimed folder.
+ */
+export const readAppCommandIndexSource = (
+  bytes: Uint8Array,
+): Pick<AppCommandIndexPayload, "appName" | "sourceFile"> | null => {
+  if (!magicMatches(bytes, APP_COMMAND_MAGIC)) return null;
+  try {
+    const payload: unknown = deserialize(bytes.subarray(COMMAND_INDEX_HEADER_BYTES));
+    if (payload === null || typeof payload !== "object") return null;
+    if (!("appName" in payload) || !("sourceFile" in payload)) return null;
+    const { appName, sourceFile } = payload;
+    return typeof appName === "string" && typeof sourceFile === "string" ? { appName, sourceFile } : null;
+  } catch {
+    return null;
+  }
 };
