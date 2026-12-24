@@ -607,6 +607,10 @@ describe("a one-off run of the service", () => {
     await Effect.runPromise(run(f));
 
     expect(held).toEqual([canary]);
+    // Another command's output can print them while this container exists.
+    expect(f.engine.containers.history.at(-1)?.config.Labels?.["dev.lando.secret-files"]).toBe(
+      JSON.stringify([TOKEN.target]),
+    );
   });
 
   test("never starts, and is removed, when they cannot be written", async () => {

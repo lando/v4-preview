@@ -141,6 +141,7 @@ import {
   withApiReason,
 } from "../redact.ts";
 import { hasSecretFiles, writeSecretFiles } from "../secret-files.ts";
+import { secretLabels } from "../service-create-labels.ts";
 import {
   type CreateUser,
   createNetworks,
@@ -2879,6 +2880,7 @@ export const prepareEphemeralServiceRun = Effect.fn("RuntimeProvider.prepareEphe
           hostConfig: hostConfigBody,
         };
       },
+      labels: secretLabels(service),
       beforeStart: (name) =>
         writeSecretFiles({
           container: name,

@@ -46,6 +46,16 @@ const secretEnvironmentNames = (service: ServicePlan): ReadonlyArray<string> =>
     .map(([name]) => name)
     .sort();
 
+/** Which of a container's variables and files hold secrets, so output is masked when no plan says so. */
+export const secretLabels = (service: ServicePlan): Readonly<Record<string, string>> => {
+  const names = secretEnvironmentNames(service);
+  const files = (service.secretFiles ?? []).map(({ target }) => target).sort();
+  return {
+    ...(names.length === 0 ? {} : { [REDACTED_ENV_LABEL]: JSON.stringify(names) }),
+    ...(files.length === 0 ? {} : { [SECRET_FILES_LABEL]: JSON.stringify(files) }),
+  };
+};
+
 const authoredLabels = (service: ServicePlan): Record<string, string> => {
   const compose = service.extensions.compose;
   const labels =
@@ -69,8 +79,6 @@ export const serviceCreateLabels = (
 ): ServiceCreateLabels => {
   const authored = authoredLabels(service);
   const helperSource = containerHelperBindSource(service.mounts);
-  const secretNames = secretEnvironmentNames(service);
-  const secretFiles = (service.secretFiles ?? []).map(({ target }) => target).sort();
   const lando = {
     [APP_LABEL]: plan.id,
     [APP_ROOT_LABEL]: plan.root,
@@ -79,8 +87,7 @@ export const serviceCreateLabels = (
     ...(service.parked === true ? { [PARKED_LABEL]: "true" } : {}),
     // The mount proof accepts a proxy-rewritten bind source only from what Lando recorded here.
     ...(helperSource === undefined ? {} : { [HELPER_SOURCE_LABEL]: helperSource }),
-    ...(secretNames.length === 0 ? {} : { [REDACTED_ENV_LABEL]: JSON.stringify(secretNames) }),
-    ...(secretFiles.length === 0 ? {} : { [SECRET_FILES_LABEL]: JSON.stringify(secretFiles) }),
+    ...secretLabels(service),
     ...extra,
     ...dataRootLabels(plan.identity?.dataRoot),
   };
