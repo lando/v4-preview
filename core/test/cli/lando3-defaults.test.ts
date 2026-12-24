@@ -59,7 +59,8 @@ const convert = async (files: Files, established: readonly ConfigTranslateOutput
     ),
   );
   const { document } = await Effect.runPromise(loadLandofileLayers(app, join(app, ".lando.yml")));
-  return { outputs, diagnostics, services: mapping(document.services) };
+  const notes = diagnostics.map(({ message }) => message);
+  return { outputs, diagnostics, notes, document, services: mapping(document.services) };
 };
 const service = async (
   text: string,
@@ -446,3 +447,100 @@ test("a full webroot path in a Lando 4 file stays when a Lando 3 file turns the 
   );
   expect(services.web).toMatchObject({ appMount: false, webroot: "/app/web" });
 });
+
+test("a node service that runs a command says where its node_modules went, unless it installs them", async () => {
+  const about = async (settings: string) => {
+    const { notes } = await convert({
+      ".lando.yml": `name: app\nservices: {web: {type: "node:24"${settings}}}\n`,
+    });
+    return notes.filter((note) => note.includes("node_modules")).length;
+  };
+  expect(await about("")).toBe(0);
+  expect(await about(", command: node server.js")).toBe(1);
+  expect(await about(", command: node server.js, build: [npm install -g pm2]")).toBe(1);
+  for (const install of ["npm ci", "yarn", "pnpm install", "cd app && yarn && yarn build"])
+    expect(await about(`, command: node server.js, build: ["${install}"]`), install).toBe(0);
+  expect(await about(", command: npm install && npm start")).toBe(0);
+  expect((await convert({ ".lando.yml": "name: app\nrecipe: mean\n" })).notes.join()).not.toContain(
+    "node_modules",
+  );
+});
+
+test.each([
+  ["node:26", "", 1],
+  ["node:24", "", 0],
+  ["node:26", ", globals: {yarn: 1.22.22}", 0],
+])("a %s service%s that runs yarn gets %d notes about it", async (type, globals, count) => {
+  const { notes } = await convert({
+    ".lando.yml": `name: app\nservices: {web: {type: "${type}", build: [yarn]${globals}}}\n`,
+  });
+  expect(notes.filter((note) => note.includes("runs yarn"))).toHaveLength(count);
+});
+
+test("a node service that uses /var/www gets a note, because Lando 4 does not keep it", async () => {
+  const { notes } = await convert({
+    ".lando.yml": 'name: app\nservices: {web: {type: "node:24", build: [cp a /var/www/b]}}\n',
+  });
+  expect(notes).toContainEqual(expect.stringMatching(/files in \/var\/www/u));
+});
+
+test("recipes whose own files depend on Lando say so once, and only for a new app", async () => {
+  for (const [recipe, text] of [
+    ["drupal11", "settings.php"],
+    ["backdrop", "settings.php"],
+    ["wordpress", "wp-config.php"],
+    ["laravel", ".env file"],
+  ] as const) {
+    const main = `name: app\nrecipe: ${recipe}\n`;
+    const first = await convert({ ".lando.yml": main });
+    expect(
+      first.notes.filter((note) => note.includes(text)),
+      recipe,
+    ).toHaveLength(1);
+    const local = await convert(
+      { ".lando.local.yml": `recipe: ${recipe}\nconfig: {php: "8.3"}\n` },
+      first.outputs,
+    );
+    expect(
+      local.notes.filter((note) => note.includes(text)),
+      recipe,
+    ).toEqual([]);
+  }
+});
+
+test("steps around db-import have no place in Lando 4, and the note says what to do", async () => {
+  const { diagnostics } = await convert({
+    ".lando.yml": "name: app\nrecipe: lamp\nevents: {pre-db-import: [echo a], post-db-export: [echo b]}\n",
+  });
+  expect(
+    diagnostics
+      .filter(({ keyPath }) => keyPath[0] === "events")
+      .map(({ kind, remediation }) => [kind, remediation]),
+  ).toEqual([
+    ["dropped", expect.stringContaining("before lando db:import")],
+    ["dropped", expect.stringContaining("after lando db:export")],
+  ]);
+});
+
+test("Apache still reads .htaccess files, unless the app brings its own server", async () => {
+  expect(await service('services: {db: {type: "php:8.3"}}')).toMatchObject({ allowOverride: true });
+  expect(await service("services: {db: {type: apache}}")).toMatchObject({ allowOverride: true });
+  for (const settings of ["via: nginx", "via: cli", "overrides: {image: a/b}"])
+    expect(await service(`services: {db: {type: "php:8.3", ${settings}}}`), settings).not.toHaveProperty(
+      "allowOverride",
+    );
+  const { services } = await convert({
+    ".lando.yml": 'name: app\nservices: {web: {type: "php:8.3"}}\n',
+    ".lando.local.yml": "services: {web: {via: nginx}}\n",
+  });
+  expect(mapping(services.web).allowOverride ?? false).toBe(false);
+});
+
+test.each(["tomcat:10", "mailpit", "mailhog"])(
+  "a route to port 80 of %s follows its web port",
+  async (type) => {
+    const text = `name: app\nservices: {web: {type: "${type}"}}\nproxy: {web: ["a.lndo.site:80"]}\n`;
+    const { document } = await convert({ ".lando.yml": text });
+    expect(mapping(document.proxy)).toEqual({ web: [{ hostname: "a.lndo.site", scheme: "both" }] });
+  },
+);

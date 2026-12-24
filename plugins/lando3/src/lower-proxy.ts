@@ -1,7 +1,7 @@
 import { isLegacyTagged, mergeLandofiles, parseRouteHostname } from "@lando/sdk/landofile";
 import { EndpointInput, type RouteFilter, type RouteObjectInput, ServiceConfig } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
-import { CATALOG, resolveCatalogType } from "./catalog.ts";
+import { CATALOG, catalogTypeId, resolveCatalogType } from "./catalog.ts";
 import type { ClaimReporter } from "./claims.ts";
 import type { Lando3Path, Lando3TranslatorPorts } from "./contract.ts";
 import { LANDO3_DEFAULT_PORT, numericPort } from "./lower-listen-port.ts";
@@ -385,6 +385,12 @@ export const bindPortlessRouteDefaults = (
     ]);
     const service = hasPlainObjectPrototype(effective) ? effective[name] : undefined;
     if (!hasPlainObjectPrototype(service)) continue;
+    if (CATALOG[catalogTypeId(String(service.type).split(":")[0] ?? "")]?.movedFromPort80 === true)
+      routes.forEach((entry, index) => {
+        if (mapping(entry).endpoint !== LANDO3_DEFAULT_PORT) return;
+        const { endpoint: _, ...route } = mapping(entry);
+        routes[index] = route;
+      });
     const served = servedHttpPorts(service, options.serviceFacts);
     // Known HTTP(S) keeps portless selection on the catalog/authored default.
     if (served.size > 0) continue;

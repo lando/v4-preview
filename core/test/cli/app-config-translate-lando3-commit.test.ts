@@ -100,6 +100,7 @@ test("turning a recipe option off in a later file changes only that option", () 
         ]),
     ).toEqual([
       [".lando.yml", ["recipe"], "Lando 4 doesn't"],
+      [".lando.yml", ["recipe"], "Lando 4 doesn't"],
       [".lando.yml", ["recipe"], "Kept the login"],
     ]);
   }));

@@ -5,7 +5,7 @@ import { createRedactor } from "@lando/sdk/secrets";
 import { Effect, Schema } from "effect";
 import { mapping } from "../src/lowering-contract.ts";
 import { document, documentSet, fakeDecomposers } from "./fixtures/fake-decomposers.ts";
-import { LANDO3_PHP } from "./fixtures/lando3-defaults.ts";
+import { LANDO3_PHP_APACHE } from "./fixtures/lando3-defaults.ts";
 import { makeTestTranslator as makeLando3ConfigTranslator } from "./fixtures/test-ports.ts";
 
 /**
@@ -45,7 +45,7 @@ const wordpressApp = (
     tooling: { php: { cmd: "php", service: "appserver", wrapper: true } },
     services: {
       ...mapping(fragment.services),
-      appserver: mergeLandofiles([LANDO3_PHP, mapping(mapping(fragment.services).appserver)]),
+      appserver: mergeLandofiles([LANDO3_PHP_APACHE, mapping(mapping(fragment.services).appserver)]),
       database: {
         type: "mysql:8.0",
         ports: ["3306"],
@@ -57,6 +57,7 @@ const wordpressApp = (
 const versionsNote = expect.objectContaining({
   message: expect.stringContaining("PHP 7.4 to 8.4 and MySQL 5.7 to 8.0"),
 });
+const infoNote = expect.objectContaining({ message: expect.stringContaining("LANDO_INFO") });
 const loginNote = expect.objectContaining({
   message: expect.stringContaining("Kept the login Lando 3 gave database"),
 });
@@ -80,7 +81,7 @@ test("removes redis across layers while preserving appserver and final equivalen
     "LandofileReset",
   );
   const relocations = result.diagnostics.filter(({ kind }) => kind === "needs-review");
-  expect(relocations).toEqual([versionsNote, loginNote]);
+  expect(relocations).toEqual([versionsNote, infoNote, loginNote]);
   expect(fake.calls).toHaveLength(2);
   expect(fake.calls.map(({ secrets }) => secrets)).toEqual([{}, {}]);
   const final = fake.results.at(-1);
@@ -98,7 +99,11 @@ test("keeps the recipe's variants and writes only the changed option in a later 
     ...wordpressApp(fake.results[0]),
   });
   expect(layer("local")).toEqual({ recipe: { options: { redis: false } } });
-  expect(result.diagnostics.filter(({ kind }) => kind === "needs-review")).toEqual([versionsNote, loginNote]);
+  expect(result.diagnostics.filter(({ kind }) => kind === "needs-review")).toEqual([
+    versionsNote,
+    infoNote,
+    loginNote,
+  ]);
 });
 
 test("folds the legacy recipe interval into dist", async () => {
@@ -137,6 +142,7 @@ test("deduplicates dropped config and orders diagnostics by source layer", async
   });
   expect(result.diagnostics.map(({ kind }) => kind)).toEqual([
     "generated",
+    "needs-review",
     "needs-review",
     "needs-review",
     "dropped",

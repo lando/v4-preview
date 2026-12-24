@@ -301,6 +301,27 @@ const lastRecipe = (
   return named?._tag === "supported" ? named.recipeId : establishedId;
 };
 
+const lando3Info = (file: string) => ({
+  message: `Lando 4 doesn't set LANDO_INFO, which ${file} may read for the database settings.`,
+  remediation:
+    "If it does, write them there: host database, with the user, password, and name under services.database.creds.",
+});
+
+/** What an app on this recipe can depend on in files that conversion never reads. */
+const RECIPE_NOTES: Readonly<Record<string, readonly { message: string; remediation: string }[]>> = {
+  backdrop: [lando3Info("settings.php")],
+  drupal: [lando3Info("settings.php")],
+  wordpress: [lando3Info("wp-config.php")],
+  laravel: [
+    {
+      message:
+        "Lando 4 writes this app's database settings into its .env file at each start. Lando 3 didn't.",
+      remediation:
+        "Keep a copy of .env if you changed it. To keep Lando out of it, set services.appserver.dotenv to !reset in .lando.local.yml.",
+    },
+  ],
+};
+
 /** Each view with the versions and the web root that its recipe's `config` left to Lando 3. */
 export const withLando3Versions = (
   folded: readonly LegacyPrefixView[],
@@ -371,10 +392,13 @@ export const withLando3Versions = (
             ),
     };
   });
+  const naming = folded.findLast(({ recipe }) => recipe !== undefined);
+  const namedAt = recipeId === below.recipeId ? undefined : occurrencesAt(naming?.recipe, []).at(-1);
+  const notes = namedAt === undefined ? [] : (RECIPE_NOTES[recipeId] ?? []);
   return {
     views,
-    diagnostics:
-      noteAt === undefined
+    diagnostics: [
+      ...(noteAt === undefined
         ? []
         : [
             recipeSetting({
@@ -382,7 +406,11 @@ export const withLando3Versions = (
               ...versionNote([...changes.values()]),
               occurrence: noteAt,
             }),
-          ],
+          ]),
+      ...(namedAt === undefined
+        ? []
+        : notes.map((text) => recipeSetting({ kind: "needs-review", ...text, occurrence: namedAt }))),
+    ],
   };
 };
 

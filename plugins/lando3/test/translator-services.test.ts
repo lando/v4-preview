@@ -4,7 +4,7 @@ import { LandofileAuthoringFragment } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import { Effect, Result, Schema } from "effect";
 import { document, documentSet, fakeDecomposers } from "./fixtures/fake-decomposers.ts";
-import { LANDO3_NODE, LANDO3_PHP } from "./fixtures/lando3-defaults.ts";
+import { LANDO3_NODE, LANDO3_PHP, LANDO3_PHP_APACHE } from "./fixtures/lando3-defaults.ts";
 import { makeTestTranslator as makeLando3ConfigTranslator } from "./fixtures/test-ports.ts";
 
 const translate = (text: string) => {
@@ -380,6 +380,7 @@ test("overlays authored services while preserving recipe siblings", async () => 
     { kind: "generated", keyPath: ["recipe"] },
     { kind: "needs-review", keyPath: ["recipe"] },
     { kind: "needs-review", keyPath: ["recipe"] },
+    { kind: "needs-review", keyPath: ["recipe"] },
     { kind: "rewritten", keyPath: ["services", "appserver", "services", "command"] },
   ]);
 });
@@ -483,7 +484,7 @@ test("stamps top-level excludes only on app-mounted services", async () => {
       services: {
         appserver: {
           type: "php:8.3",
-          ...LANDO3_PHP,
+          ...LANDO3_PHP_APACHE,
           appMount: { target: "/app", excludes: ["vendor"], includes: ["vendor/keep"] },
         },
         database: { type: "mysql:8.0", creds: { user: "mysql", password: "mysql", database: "database" } },
@@ -568,7 +569,7 @@ test("preserves app-relative webroots across a service and its companion", async
       services: {
         appserver: { type: "php:8.3", ...LANDO3_PHP, via: "fpm", webroot: "web" },
         "appserver-nginx": { type: "nginx", backend: "appserver", webroot: "web" },
-        legacy: { type: "apache", webroot: "./public/" },
+        legacy: { type: "apache", allowOverride: true, webroot: "./public/" },
       },
     },
   ]);
@@ -586,7 +587,7 @@ test("keeps the preview when a catalog service authors scanner, home, and meUser
   );
   // Then
   expect(result.outputs.map(({ fragment }) => fragment)).toEqual([
-    { services: { appserver: { type: "php:8.3", ...LANDO3_PHP, user: "www-data", scanner: false } } },
+    { services: { appserver: { type: "php:8.3", ...LANDO3_PHP_APACHE, user: "www-data", scanner: false } } },
   ]);
   expect(result.diagnostics.map(({ kind, keyPath }) => ({ kind, keyPath }))).toEqual([
     { kind: "dropped", keyPath: ["plugins"] },

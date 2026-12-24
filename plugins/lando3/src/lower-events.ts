@@ -124,6 +124,16 @@ export const lowerEvents = (
       !lifecycle && tool !== undefined && (input.tasks.has(tool) || input.inheritedTools.has(tool));
     if (!lifecycle && !bracketed) {
       cursor.mapTo(path);
+      const database = tool === "db-import" || tool === "db-export" ? tool.replace("-", ":") : undefined;
+      if (database !== undefined) {
+        report(
+          "dropped",
+          path,
+          `Lando 4 runs no app steps around lando ${database}, so ${event} can't be converted.`,
+          `Put these commands in a tooling task, and run it ${event.startsWith("pre-") ? "before" : "after"} lando ${database}.`,
+        );
+        continue;
+      }
       reportUnbracketed(
         "dropped",
         path,

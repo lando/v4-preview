@@ -7,7 +7,7 @@ import { withoutHostAlias, withoutHostIpVariable } from "../src/host-reachabilit
 import { lowerScannerAndHome, withHomeIntent } from "../src/lower-runtime-intent.ts";
 import type { LoweringPatch, ServiceLoweringContext } from "../src/lowering-contract.ts";
 import { document, documentSet, fakeDecomposers } from "./fixtures/fake-decomposers.ts";
-import { LANDO3_NODE, LANDO3_PHP } from "./fixtures/lando3-defaults.ts";
+import { LANDO3_NODE, LANDO3_PHP_APACHE } from "./fixtures/lando3-defaults.ts";
 import { makeTestTranslator as makeLando3ConfigTranslator, testPorts } from "./fixtures/test-ports.ts";
 
 const ctx: ServiceLoweringContext = {
@@ -273,10 +273,10 @@ describe("converted Landofile", () => {
         services: {
           appserver: {
             type: "php:8.3",
-            ...LANDO3_PHP,
+            ...LANDO3_PHP_APACHE,
             user: "www-data",
             scanner: { okCodes: [401], retries: 3, timeoutMs: 8000 },
-            environment: { ...LANDO3_PHP.environment, XDEBUG_MODE: "debug" },
+            environment: { ...LANDO3_PHP_APACHE.environment, XDEBUG_MODE: "debug" },
           },
           node: { type: "node:22", ...LANDO3_NODE, scanner: false },
           cache: { type: "compose", image: "redis:7" },

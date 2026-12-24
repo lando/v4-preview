@@ -46,13 +46,10 @@ test.each([
 
     if (result.mode !== "preview") throw new Error("Expected preview");
     expect(result.targets.map(({ layer }) => layer)).toEqual(["canonical"]);
-    // A version Lando 4 doesn't have and a changed database login get their own notes.
+    // Versions, database logins, and what the app's own files need get their own notes.
     expect(
       result.diagnostics.filter(
-        ({ kind, message, remediation }) =>
-          kind === "needs-review" &&
-          !message.startsWith("Lando 4 doesn't have every version this app ran in Lando 3") &&
-          !remediation?.includes("services.database.creds"),
+        ({ kind, message }) => kind === "needs-review" && message.includes("home directory"),
       ),
     ).toEqual([]);
   } finally {

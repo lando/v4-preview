@@ -113,6 +113,8 @@ Conversion also writes down these Lando 3 defaults, under anything your file set
 | --- | --- |
 | `ports` on a recipe's `database` | Database apps on your computer can still connect |
 | `ini` on PHP services | Lando 3's PHP settings, such as `memory_limit: 1G` |
+| `allowOverride` on PHP and Apache services | Apache still reads your `.htaccess` files |
+| `MAIL_HOST` and `MAIL_PORT` on services that send to Mailpit | Apps that read them still find the inbox |
 | `PATH` on PHP and Node.js services | Commands your project installs, such as `phpunit` or `gulp`, still run by name |
 | `port` on Node.js, Python, Ruby, Go, and .NET services | Lando 3 used port 80 when your file named none. See [Service ports](#service-ports) |
 | `cores` on Solr and the memory of Elasticsearch | A core named `lando`, and 1025 MB |
@@ -243,7 +245,7 @@ Lando 3 removed tooling tasks whose values weren't mappings. The converter keeps
 
 A converted task with one command and no declared flags or args gets `wrapper: true` and a `generated` note, so every argument and flag after the task name reaches the command, including `--help` and `--version`, as it did in Lando 3. Lando's own flags, such as `--format` and `--verbose`, go before the task name. Remove it when the command is a script that does not handle `--help`. Multi-step tasks get Lando's help instead.
 
-Two families of `needs-review` come from your commands rather than your keys. Any string that mentions `LANDO_INFO`, `LANDO_MOUNT`, `settings.lando.php`, or `wp-config` gets a review note: Lando 4 sets typed `LANDO_DB_*` and `LANDO_SERVICE_*` variables and never adds a `LANDO_INFO` alias, so a settings file that parses it needs your eyes. Any string that calls `lando <verb>` gets a reminder to verify that `lando --version` reports Lando 4 before running it; conversion does not change your PATH.
+Two families of `needs-review` come from your commands rather than your keys. Any string that mentions `LANDO_INFO`, `LANDO_MOUNT`, `settings.lando.php`, or `wp-config` gets a review note, because Lando 4 doesn't set `LANDO_INFO` or `LANDO_MOUNT`. See [What works differently](#what-works-differently) for what to write instead. Any string that calls `lando <verb>` gets a reminder to verify that `lando --version` reports Lando 4 before running it; conversion does not change your PATH.
 
 Commands that use `lando logs -t` or repeat `-s` can keep those flags. See [Read service logs](../cli/service-logs.mdx) for the output format and supported filters.
 
@@ -295,7 +297,7 @@ Nothing falls through silently. When a key has both a supported form and a rejec
 | `api: 4` `image.steps`, custom context instructions, or context files beside a Dockerfile on disk | `unsupported`. Move those instructions into your Dockerfile, then convert again | Yes |
 | `certs` on an `api: 4` `lando` service | `certs: true`, or `certs: false` when you turned it off. A certificate or key path gets a `needs-review` note with the new container paths. Point your server config at them, or read `LANDO_SERVICE_CERT` and `LANDO_SERVICE_KEY` | No |
 | `api: 4` `type: l337` | A Lando 4 `compose` service. See [`l337` services](#l337-services) | No |
-| One of those variables that disagrees with `port:` or isn't a port number | `unsupported` | Yes |
+| One of those variables that disagrees with `port:` or isn't a port number | `unsupported`. A `PORT` that disagrees with `port:` is removed instead, with a `needs-review` note, because Lando 3 reached the app on `port:` | Yes, except for `PORT` |
 | `api: 4` app-mount `source`, mount ownership, a camelCase `readOnly`, and `endpoints` | `dropped`. See [Mounts on `api: 4` services](#mounts-on-api-4-services) | No |
 | `api: 4` storage with `scope: global` | `unsupported`. See [Mounts on `api: 4` services](#mounts-on-api-4-services) | Yes |
 | `keys` | `dropped`. Lando 4 has no key list: the SSH agent sidecar loads your default `~/.ssh` keys, and hardware-backed or 1Password keys use [host agent forwarding](../subsystems/ssh-host-agent.mdx) with `sshAgent: { sidecar: false }` | No |
@@ -336,6 +338,29 @@ Converted `build` hooks run the same way where file sync accelerates the service
 An exact release such as `node:24.7.0` converts to the version line Lando 4 ships that contains it, here `node:24`, which tracks the newest 24.x release. The `needs-review` note tells you to check the app on that line.
 
 When a Lando 3 service names no version, Lando 3 used its plugin's default, such as `mysql` 5.7, `postgres` 10, or `node` 14. Conversion keeps that version when Lando 4 ships it. When Lando 4 doesn't, the service stays unversioned and a `needs-review` note explains that Lando 4 will choose the version itself (for `node`, from `.nvmrc` or `package.json` `engines.node`). Pin the version that matches your data before you start the app. `php`, `go`, `python`, and `ruby` always need a version in Lando 4, so an unversioned one is `unsupported` until you set it in the Lando 3 file.
+
+## What works differently
+
+A converted app starts on Lando 4's terms in a few places. Most need nothing from you:
+
+| In Lando 3 | In Lando 4 |
+| --- | --- |
+| `lando db-import` and `lando db-export` | `lando db:import` and `lando db:export`. No event runs around them, so commands from `pre-db-import` and the like are `dropped`; put them in a tooling task |
+| `lando mysql` logged in as `root` | It logs in as the app's user |
+| An app's `http://` address served pages | It redirects to `https://` |
+| `lando drush` in a `backdrop` app | Gone. Use `lando bee` |
+| `lando yarn` in a `mean` app on any Node.js version | Works up to Node.js 24. Later images don't include Yarn; add it under `globals` |
+| A web root with no index file listed its files | It returns an error |
+| `php.ini` threw away mail from PHP | Lando 4 leaves mail to your app. Add a [mail catcher](../services/mailpit.mdx) to read it |
+
+These can need a change in your project:
+
+- **`LANDO_INFO`.** App code can't read it, and `settings.php` and `wp-config.php` often do. Write the values out: the host is the service's name, such as `database`, and the user, password, and database name are under `services.database.creds` in the converted file. The `LANDO_DB_*` variables hold the same login, but Lando 4 sets them only in the database's own container. A `drupal11`, `backdrop`, or `wordpress` app gets a `needs-review` note.
+- **`LANDO_MOUNT` and Lando 3's Composer variables.** Lando 4 doesn't set `LANDO_MOUNT`. Write `/app`. It doesn't set `COMPOSER_ALLOW_SUPERUSER` or `COMPOSER_MEMORY_LIMIT` either; add one under `services.appserver.environment` if a script needs it.
+- **Laravel's `.env`.** Lando 4 writes the app's database settings into `.env` at each start, with a `needs-review` note. To keep Lando out of the file, set `services.appserver.dotenv` to `!reset` in `.lando.local.yml`.
+- **Laravel's `node` service.** Lando 4's recipe builds front-end assets there. If you don't, delete the service and its tasks from the converted file.
+- **`node_modules`.** Each Node.js service keeps `/app/node_modules` in its own volume, so packages installed on your computer aren't seen there. Install them in the service, for example with `npm ci` under `build.prepare`. A service that runs a command with no install step gets a `needs-review` note.
+- **`/var/www`.** Files a Node.js service keeps there no longer survive a rebuild. Use a folder under `/app` or a volume. You get a `needs-review` note when the service's commands name the path.
 
 ## Tooling questions
 
@@ -430,11 +455,11 @@ services:
 
 When a Node.js, Python, Ruby, Go, or .NET service sets no port, Lando 3 sent traffic to port 80, and Lando 4 picks another. Conversion writes the port Lando 3 used and says so in a `generated` note. If all the service's routes and published ports name one other port, such as `app.lndo.site:3000`, it writes that one. A service that runs no command and has no route or published port gets no `port:`.
 
-Lando 3 never read `PORT`. If your app sets `PORT` to a value that no route or published port names, and the service runs a command or something reaches it, conversion keeps the Lando 3 port and removes `PORT`, with a `needs-review` note. Otherwise the value becomes `port:`.
+Lando 3 never read `PORT`. If your app sets `PORT` to a value that no route or published port names, and the service runs a command or something reaches it, conversion keeps the Lando 3 port and removes `PORT`, with a `needs-review` note. Otherwise the value becomes `port:`. If you set both and they disagree, `port:` stays and `PORT` is removed, also with a `needs-review` note.
 
 The note is `needs-review` because this changes behavior. Lando 3 never read these variables, so its server kept the default port while clients in that container used the variable. If the variable only pointed those clients at another server, remove `port:` after converting and configure that connection instead. A `portforward` publishes the service's `port:`, as it did in Lando 3.
 
-A variable that disagrees with the service's `port:`, or a value that isn't a port number, is `unsupported`, because Lando 4 refuses to plan either one. That includes a `${...}` reference, which conversion can't resolve. Make the two values agree in the Lando 3 file, or replace the variable with `port:`, then convert again. The same variable on any other service type stays in `environment` unchanged.
+Any variable but `PORT` that disagrees with the service's `port:`, or a value that isn't a port number, is `unsupported`, because Lando 4 refuses to plan either one. That includes a `${...}` reference, which conversion can't resolve. Make the two values agree in the Lando 3 file, or replace the variable with `port:`, then convert again. The same variable on any other service type stays in `environment` unchanged.
 
 ## Mounts on `api: 4` services
 
@@ -517,7 +542,7 @@ A small file can be valid in both versions, such as one that only sets a service
 lando app:config:translate --from lando3 --file .lando.local.yml --write
 ```
 
-Your file can't switch the app to a different recipe, for example from `lamp` to `lemp`. Remove the `recipe:` line, or create the other app with `lando init --recipe <recipe>`.
+Your file can switch the app to a different recipe only from a recipe with no optional services, such as `lemp` to `lamp`. From others, such as `lamp` to `lemp`, Lando stops. Remove the `recipe:` line, or create the other app with `lando init --recipe <recipe>`.
 
 An explicit service value still takes precedence over a recipe option. If Lando reports that a value no longer follows the option, remove the override to use the recipe setting. Review the preview before writing, especially if the bundled recipe definition has changed or a retained Composer pin isn't supported by the new PHP version.
 
@@ -558,7 +583,7 @@ Every `lando` app command (`info`, `start`, `exec`, `app:config:lint`) fails the
       <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "\"layer\":\\s*\"local\"" } }} />
       <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "\"kind\":\\s*\"generated\"[\\s\\S]*Lando 4 recipe lamp generated this layer" } }} />
       <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "\"kind\":\\s*\"rewritten\"[\\s\\S]*Rewrote portforward as a ports publication" } }} />
-      <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "\"kind\":\\s*\"needs-review\"[\\s\\S]*settings\\.lando\\.php or wp-config may parse LANDO_INFO" } }} />
+      <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "\"kind\":\\s*\"needs-review\"[\\s\\S]*settings\\.lando\\.php or wp-config may read LANDO_INFO" } }} />
       <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "\"layer\":\\s*\"local\"[^}]*ports: !reset" } }} />
       <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { not: { regex: "cannot remove it later" } } }} />
       <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "\"deletions\":\\s*\\[\\s*\\{\\s*\"sourceId\":\\s*\"\\.lando\\.recipe\\.yml\"" } }} />
@@ -604,7 +629,7 @@ Every `lando` app command (`info`, `start`, `exec`, `app:config:lint`) fails the
       <Run command="lando app:config:translate --from lando3 --write --format=json" />
       <Verify file=".lando.yml" expect={{ regex: "    database: mysql:8\\.0 # mariadb:11\\.4, mysql:8\\.0, postgres:16 or postgres:18\n" }} />
       <Verify file=".lando.yml" expect={{ regex: "    webroot: web\n    webserver: nginx # apache or nginx\n" }} />
-      <Verify file=".lando.yml" expect={{ regex: "  database:\n    ports: \\[3307:3306\\]\n    type: \"\\{\\{ recipe\\.database \\}\\}\"\n" }} />
+      <Verify file=".lando.yml" expect={{ regex: "  database:\n    creds:\n      database: drupal11\n      password: drupal11\n      user: drupal11\n    ports: \\[3307:3306\\]\n    type: \"\\{\\{ recipe\\.database \\}\\}\"\n" }} />
       <Verify file=".lando.yml" expect={{ regex: "  - when: '\\{\\{ eq\\(recipe\\.webserver, \"nginx\"\\) \\}\\}'\n    config:\n      tooling:\n        reload:\n          cmd: \"nginx -s reload\"\n          service: edge\n          wrapper: true\n" }} />
       <Verify command="lando app:config:lint --format=json --jq '.result.valid'" expect={{ stdout: "true\n" }} />
       <Verify command={`lando app:config --format=json --jq '.result.landofile | [(.services | keys), (.tooling | has("reload"))]'`} expect={{ stdout: "[[\"appserver\",\"database\",\"edge\"],true]\n" }} />

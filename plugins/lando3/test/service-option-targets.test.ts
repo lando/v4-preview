@@ -6,7 +6,7 @@ import { lowerCatalogCommon } from "../src/lower-catalog-common.ts";
 import { lowerPhpOptions } from "../src/lower-php.ts";
 import { type ServiceLoweringContext, mergePatches } from "../src/lowering-contract.ts";
 import { document, documentSet, fakeDecomposers } from "./fixtures/fake-decomposers.ts";
-import { LANDO3_PHP } from "./fixtures/lando3-defaults.ts";
+import { LANDO3_PHP_APACHE } from "./fixtures/lando3-defaults.ts";
 import { makeTestTranslator as makeLando3ConfigTranslator, testPorts } from "./fixtures/test-ports.ts";
 
 const ctx: ServiceLoweringContext = {
@@ -216,10 +216,10 @@ test("translates memory and Xdebug targets into a decodable authoring fragment",
       cache: { type: "memcached", command: ["memcached", "-p", "11211", "-m", "128"] },
       php: {
         type: "php:8.3",
-        ...LANDO3_PHP,
+        ...LANDO3_PHP_APACHE,
         xdebug: true,
         environment: {
-          ...LANDO3_PHP.environment,
+          ...LANDO3_PHP_APACHE.environment,
           XDEBUG_CONFIG: "client_host=host.lando.internal client_port=9005",
         },
       },

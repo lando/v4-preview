@@ -286,6 +286,55 @@ const withPhpSettings = (
   };
 };
 
+const INSTALLS_PACKAGES =
+  /\b(?:npm|yarn|pnpm|bun)\s+(?:install|ci|i)\b(?!.*\s(?:-g|--global)\b)|\b(?:yarn|pnpm)\s*(?:$|[";&|])/u;
+
+/** The Node.js images that come without Yarn. Lando 3 installed it there. */
+const WITHOUT_YARN = /^node:(?:lts|2[6-9]|[3-9]\d)/u;
+
+/** What a Node.js service's own commands miss in Lando 4. */
+const reviewNodeCommands = (
+  name: string,
+  { appMount, build, command, globals, type }: V4Wire,
+  ctx: DefaultsContext,
+): void => {
+  const { app, prepare } = mapping(build);
+  const commands = [prepare, app, command].flat().map((step) => JSON.stringify(step) ?? "");
+  // The recipe's own command installs packages first.
+  if (command !== undefined && appMount !== false && !commands.some((text) => INSTALLS_PACKAGES.test(text)))
+    ctx.report(
+      "needs-review",
+      `Lando 4 keeps ${name}'s node_modules in its own volume, which starts empty, not in the project folder.`,
+      `If the app has packages, install them before ${name} starts, for example with npm ci under services.${name}.build.prepare.`,
+    );
+  if (
+    WITHOUT_YARN.test(String(type)) &&
+    mapping(globals).yarn === undefined &&
+    commands.some((text) => /\byarn\b/u.test(text))
+  )
+    ctx.report(
+      "needs-review",
+      `${name} runs yarn, which Node.js 26 and later images don't include.`,
+      `Name the Yarn version as packageManager in package.json, or add yarn to services.${name}.globals.`,
+    );
+  if (commands.some((text) => text.includes("/var/www")))
+    ctx.report(
+      "needs-review",
+      `Lando 3 kept ${name}'s files in /var/www across rebuilds. Lando 4 doesn't.`,
+      `Use a folder under /app, or a volume mounted at /var/www in services.${name}.volumes.`,
+    );
+};
+
+/** Lando 3's Apache read .htaccess files, which carry the rewrite rules of most PHP apps. */
+const withHtaccess = (name: string, patch: V4Wire, { effective }: DefaultsContext): V4Wire => {
+  const { allowOverride, build, command, entrypoint, image, via } = { ...effective(name), ...patch };
+  // Lando 4 refuses the setting for a server it does not configure.
+  const isOwn = [mapping(build).context, command, entrypoint, image].some((own) => own !== undefined);
+  return isOwn || allowOverride !== undefined || (via !== undefined && via !== "apache")
+    ? patch
+    : { ...patch, allowOverride: true };
+};
+
 /** A service's settings with what Lando 3 ran, under what the app sets. */
 export const withLando3Defaults = (name: string, patch: V4Wire, ctx: DefaultsContext): V4Wire => {
   const type = patch.type ?? ctx.effective(name).type;
@@ -294,12 +343,16 @@ export const withLando3Defaults = (name: string, patch: V4Wire, ctx: DefaultsCon
     return withDatabaseLogin(name, withPublishedPort(name, patch, family, ctx), family, ctx);
   const id = typeId(type);
   const isNew = ctx.established(name) === undefined;
-  if (id === "php") return withPhpSettings(name, isNew ? withPath(id, patch) : patch, ctx);
+  if (id === "php")
+    return withPhpSettings(name, isNew ? withHtaccess(name, withPath(id, patch), ctx) : patch, ctx);
   if (!isNew) return patch;
   switch (id) {
+    case "apache":
+      return withHtaccess(name, patch, ctx);
     case "phpmyadmin":
       return withAdminLogin(patch, ctx);
     case "node":
+      reviewNodeCommands(name, patch, ctx);
       return withPath(id, patch);
     // Apps connect to this core.
     case "solr":

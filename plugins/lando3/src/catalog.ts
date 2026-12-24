@@ -7,6 +7,8 @@ export interface CatalogEntry {
   readonly lando3Default?: string;
   /** Runs the app's own server, which Lando 3 reached on port 80 when the file named none. */
   readonly isServer?: true;
+  /** Served its pages on port 80 in Lando 3 and on another port in Lando 4. */
+  readonly movedFromPort80?: true;
   /** The server answers HTTP on its listener, which the Lando 4 type declares as plain TCP. */
   readonly speaksHttp?: true;
 }
@@ -25,7 +27,7 @@ export const CATALOG: Readonly<Record<string, CatalogEntry>> = {
   meilisearch: {},
   phpmyadmin: { configMounts: { config: "/etc/phpmyadmin/config.user.inc.php" }, lando3Default: "5.1" },
   varnish: { configKeys: { vcl: "drop" }, lando3Default: "6.0" },
-  tomcat: { lando3Default: "8" },
+  tomcat: { lando3Default: "8", movedFromPort80: true },
   python: { lando3Default: "3.7", isServer: true },
   ruby: { lando3Default: "2.7", isServer: true },
   go: { lando3Default: "1.26", isServer: true },
@@ -47,8 +49,8 @@ export const CATALOG: Readonly<Record<string, CatalogEntry>> = {
   compose: {},
   lando: {},
   memcached: { lando3Default: "1" },
-  mailpit: { lando3Default: "1.31" },
-  mailhog: {},
+  mailpit: { lando3Default: "1.31", movedFromPort80: true },
+  mailhog: { movedFromPort80: true },
   minio: {},
   localstack: {},
   valkey: {},
