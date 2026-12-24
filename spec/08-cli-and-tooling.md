@@ -993,9 +993,11 @@ Preparation selects a view with defaults and supplied answers for authoring vali
 # Matching entries override the settings above them.
 ```
 
+When an encoded fragment carries an authored layout (§7.4.1), the encoder MUST omit the choice comment or the `variants:` note where the author already has a comment.
+
 Comments are presentation only. They MUST NOT affect parsed configuration, recipe identity, or recipe content and asset digests. A digest of the actual output bytes still covers the whole file.
 
-Init, the lando4 translator, and recipe migration emit nonempty, untagged lists as a single flow sequence when every item is a string, number, or boolean, no string item contains whitespace, and the complete quoted line including indentation fits within 80 columns. Other lists retain their existing spelling; use the shared YAML scalar quoting policy so flow punctuation cannot change a value.
+Init, the lando4 translator, and recipe migration emit nonempty, untagged lists as a single flow sequence when every item is a string, number, or boolean, no string item contains whitespace, and the complete quoted line including indentation fits within 80 columns. A list with an authored comment on one of its items stays a block list. Other lists retain their existing spelling; use the shared YAML scalar quoting policy so flow punctuation cannot change a value.
 
 **Candidate validation.** Only `meta:recipes:validate` lints prepared candidates. It checks at most 256 complete answer sets, including the default when complete. This limit applies to validation, not compilation or the number of layers. Vary finite ordinary domains, including omission for an optional option without a default. Hold other options at their default or permitted absence and list them in `fixedOptions`. A missing required free-form or secret answer prevents speculative preparation; never invent a secret. Missing finite answers MAY still yield candidates without changing default readiness. When the product exceeds the limit, prioritize single-option changes, giving variant selectors precedence, then combinations; report `truncated: true` when combinations remain unchecked.
 
