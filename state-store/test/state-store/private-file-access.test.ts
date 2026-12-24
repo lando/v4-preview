@@ -15,6 +15,7 @@ import {
   OWNER_ONLY_FILE_ACL_WORKER_SCRIPT,
   VERIFY_OWNER_ONLY_FILE_ACL_BODY,
 } from "../../src/private-file-worker.ts";
+import { applyEarlierDirectoryRule, windowsAccessRules } from "../../src/testing.ts";
 import { nativeProcessRunner } from "../private-file-access.ts";
 import { makeRecordingWorkerSpawn } from "../private-file-worker.ts";
 
@@ -426,37 +427,17 @@ test.skipIf(process.platform !== "win32")(
   120_000,
 );
 
-/** The rules `icacls` prints for a path. */
-const accessRules = (path: string): readonly string[] =>
-  Bun.spawnSync(["icacls", path])
-    .stdout.toString()
-    .match(/:\(\S+\)/gu) ?? [];
-
 test.skipIf(process.platform !== "win32")(
   "a directory gets the inherited rule without being named one, and can be enforced again",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "lando-private-directory-"));
     const dir = join(root, "run");
     const child = join(dir, "container");
-    const rules = () => ({ dir: accessRules(dir), child: accessRules(child) });
-    // Given the rule an earlier Lando gave directories: this user only, not inherited.
-    const earlierRule = [
-      "$ErrorActionPreference = 'Stop'",
-      "$acl = New-Object Security.AccessControl.DirectorySecurity",
-      "$acl.SetAccessRuleProtection($true, $false)",
-      "$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User",
-      "$acl.SetAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, 'FullControl', 'Allow')))",
-      "[IO.Directory]::SetAccessControl($env:LANDO_TEST_ACL_DIRECTORY, $acl)",
-    ].join("\n");
+    const rules = () => ({ dir: windowsAccessRules(dir), child: windowsAccessRules(child) });
     try {
       await mkdir(child, { recursive: true });
-      const applied = Bun.spawnSync(
-        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", earlierRule],
-        {
-          env: { ...process.env, LANDO_TEST_ACL_DIRECTORY: dir },
-        },
-      );
-      expect(applied.exitCode, applied.stderr.toString()).toBe(0);
+      // Given the rule an earlier Lando gave directories.
+      applyEarlierDirectoryRule(dir);
       await runWithAccess({ platform: "win32", env: process.env }, async (access) => {
         const before = rules();
         // Then it still counts as private, but not as a directory whose entries are.

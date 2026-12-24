@@ -3,6 +3,7 @@ import { chmod, lstat, mkdtemp, readdir, rename, rm, symlink, writeFile } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { applyEarlierDirectoryRule, windowsAccessRules } from "@lando/state-store/testing";
 import { Effect } from "effect";
 import { writeHostProxyCredentials } from "../../../src/subsystems/host-proxy/credentials-file.ts";
 import {
@@ -266,12 +267,6 @@ test("a session is not published into a run directory whose access cannot be enf
   }
 });
 
-/** The rules `icacls` prints for a path. */
-const accessRules = (path: string): readonly string[] =>
-  Bun.spawnSync(["icacls", path])
-    .stdout.toString()
-    .match(/:\(\S+\)/gu) ?? [];
-
 test.skipIf(process.platform !== "win32")(
   "a session publishes again into a Windows run directory whose rule was not inherited",
   async () => {
@@ -279,32 +274,24 @@ test.skipIf(process.platform !== "win32")(
     const runDir = join(root, "run");
     const credentials = (token: string) => ({ app: "demo", session: "session", token });
     const read = () => Bun.file(join(runDir, "container", "credentials")).json();
+    const rules = () => ({
+      run: windowsAccessRules(runDir),
+      container: windowsAccessRules(join(runDir, "container")),
+    });
     try {
       await Effect.runPromise(
         Effect.gen(function* () {
           const native = yield* PrivateFileAccessService;
-          // Given the rule an earlier Lando applied: this user only, not inherited.
+          // Given the rule an earlier Lando gave the directory.
           yield* Effect.promise(() => ensureHostProxyContainerDirectory(runDir));
-          const legacy = Bun.spawnSync([
-            "icacls",
-            runDir,
-            "/inheritance:r",
-            "/grant:r",
-            `${process.env.USERDOMAIN}\\${process.env.USERNAME}:F`,
-          ]);
-          expect(legacy.exitCode, legacy.stderr.toString()).toBe(0);
-          // Not every Windows host passes that change down, so make the entry inherit it.
-          expect(Bun.spawnSync(["icacls", join(runDir, "container"), "/reset"]).exitCode).toBe(0);
-          expect({ run: accessRules(runDir), container: accessRules(join(runDir, "container")) }).toEqual({
-            run: [":(F)"],
-            container: [],
-          });
+          applyEarlierDirectoryRule(runDir);
+          expect(rules()).toEqual({ run: [":(F)"], container: [] });
           // When the next start clears the directory and publishes, twice.
           for (const token of ["first", "second"]) {
             yield* Effect.promise(() => resetHostProxyRunDirectory(runDir, native));
             yield* writeHostProxyCredentials(runDir, credentials(token));
             expect(yield* Effect.promise(read)).toMatchObject({ token });
-            expect({ run: accessRules(runDir), container: accessRules(join(runDir, "container")) }).toEqual({
+            expect(rules()).toEqual({
               run: [":(OI)(CI)(F)"],
               container: [":(I)(OI)(CI)(F)"],
             });
