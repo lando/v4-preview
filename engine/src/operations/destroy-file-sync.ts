@@ -191,9 +191,15 @@ export const prepareDestroyFileSync = Effect.fn("AppOperation.prepareDestroyFile
   const dispose = Effect.gen(function* () {
     if (phase === "completed") return {};
     const receipt = !retainedUnapplied && quiesce !== undefined ? yield* quiesce({ app: plan.id, plan }) : {};
-    if (lifecycle !== undefined && phase !== undefined) {
+    const remaining = phase === undefined ? undefined : planFileSyncDisposal(phase);
+    // The final flush goes through the sync targets, which an engine restart may have stopped.
+    if (
+      (remaining === undefined || remaining.includes("drain")) &&
+      provider.prepareFileSyncTargets !== undefined
+    )
+      yield* provider.prepareFileSyncTargets(cleanupPlan);
+    if (lifecycle !== undefined && remaining !== undefined) {
       // Provider target cleanup sits between disposal and the completed receipt.
-      const remaining = planFileSyncDisposal(phase);
       for (const operation of remaining) {
         if (operation === "dispose") yield* markUpgradeTeardown(cleanupPlan.id);
         if (operation !== "completeDisposal") yield* lifecycle[operation](app);
