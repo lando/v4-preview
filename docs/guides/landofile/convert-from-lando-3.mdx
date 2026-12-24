@@ -286,6 +286,12 @@ services:
 
 See [Replace or remove a value with `!override` and `!reset`](./your-landofile.mdx#replace-or-remove-a-value-with-override-and-reset) for how layers consume them.
 
+### Files that change a service
+
+A Lando 3 file can give a service another type, or take it away. The converted file then also changes what depended on that service. If `.lando.local.yml` makes the `appserver` of a Laravel app a Node.js service, for example, the file also turns off `lando artisan` and removes the settings only PHP has. A `needs-review` note lists each change.
+
+Convert all of an app's files together when you can. An earlier file that is already in Lando 4 form doesn't show which values you wrote and which came from the recipe. When Lando 3 would have needed to know, a `needs-review` note names the settings to compare with your Lando 3 files.
+
 ## Read the diagnostics
 
 | Kind | Meaning | Blocks `--write` |
@@ -350,6 +356,11 @@ Nothing falls through silently. When a key has both a supported form and a rejec
 | `varnish` in front of a service without a health check | `depends_on` with that service, so Varnish waits only for it to start, as in Lando 3 | No |
 | `moreHttpPorts`, `plugins`, `pluginDirs`, and tooling `level`, `usage`, and `examples` | `dropped`, with where to set it by hand | No |
 | `PGPORT`, `MYSQL_TCP_PORT`, `MSSQL_TCP_PORT`, `RABBITMQ_NODE_PORT`, or `APACHE_PORT` on the service type that owns it | `port:`, with a `needs-review` note. See [Service ports](#service-ports) | No |
+| `port` on `solr` or `elasticsearch`, or `webroot` on a service that serves no files | `dropped`. Lando 3 did nothing with them there | No |
+| Your own MySQL image, as in `type: mysql:8.0` with `overrides.image` | `type: mysql` with that image. PHP services in the app get `dbClient`, with a `needs-review` note | No |
+| `persist: true` on `redis` beside your own `command` | Your command. `persist` was part of the one it replaces, so it goes with a `needs-review` note | No |
+| Two mail servers that catch the mail of one service | The last one gets it, as in Lando 3, with a `needs-review` note | No |
+| Two `proxy` routes of one service with the same address and different ports | The last one, with a `needs-review` note. Lando 4 sends an address to one port | No |
 | `ssl: true` on a catalog service | `certs: true`, plus a `needs-review` note when Lando 3 also published the HTTPS port | No |
 | `ssl: <port>` on a `node` service | `certs: true` and an HTTPS endpoint on that port, which the app serves as it did in Lando 3 | No |
 | A `proxy` route to the port of a database, cache, or other server that doesn't speak HTTP, such as `db.my-site.lndo.site:3306` | `dropped`. Lando 3 routes only carried HTTP, so it never worked | No |
