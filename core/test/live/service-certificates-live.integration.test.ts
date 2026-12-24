@@ -93,7 +93,8 @@ describe.serial("generated service certificates and router-less teardown", () =>
             "services:",
             "  web:",
             "    type: nginx",
-            "    tls: { cert: true }",
+            "    tls:",
+            "      cert: true",
             "",
           ].join("\n"),
         );
