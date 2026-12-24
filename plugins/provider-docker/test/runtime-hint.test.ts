@@ -59,9 +59,13 @@ describe("Docker socket access remediation", () => {
     ["unix:///home/alice/.colima/default/docker.sock", "linux", "Colima"],
     ["unix:///home/alice/.docker/desktop/docker.sock", "linux", "Docker Desktop"],
     ["unix:///Users/alice/.orbstack/run/docker.sock", "darwin", "OrbStack"],
+    ["unix:///run/user/1000/podman/podman.sock", "linux", "Podman"],
+    ["unix:///home/alice/.local/share/lando/runtime/run/podman.sock", "linux", "Podman"],
+    ["npipe:////./pipe/podman-machine-default", "win32", "Podman"],
   ] as const)("%s on %s belongs to one user, so no group is suggested", (endpoint, platform, runtime) => {
     const remediation = dockerSocketAccessRemediation(endpoint, platform);
-    expect(remediation).toContain(`Run Lando as the user that started ${runtime}`);
+    expect(remediation).toContain(`run Lando as the user that started ${runtime}`);
+    expect(remediation).toContain("`DOCKER_HOST` or your Docker context");
     expect(remediation).not.toContain("group");
     expect(remediation).not.toContain("alice");
   });
