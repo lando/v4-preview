@@ -48,7 +48,7 @@ The path can also be an expression, such as `file: dumps/{{ item }}`. Your appro
 
 A file you name yourself, such as `lando db:import ../dump.sql`, needs no approval.
 
-A step that needs a secret can hold `${secret:...}` in its command text, whether it's a plain string, a `cmd`, or a `defer`. Lando passes the value to that one step when it runs. See [Use a secret in a command or build](../config/secret-stores.mdx#use-a-secret-in-a-command-or-build).
+A step that needs a secret can hold `${secret:...}` in its command text, whether it's a plain string, a `cmd`, or a `defer`. Lando passes the value to that one step when it runs. See [Use a secret in a command](../config/secret-stores.mdx#use-a-secret-in-a-command).
 
 App mutations hold a process-owned lock. A hook that launches a child `lando`
 cannot lend it the running command's lock for the same app. Recognized parent
@@ -279,6 +279,8 @@ What it does not have:
 - The other services, the app's network, published ports, and routes.
 - Steps from `services.<name>.build.app`, which run in the service container after it starts.
 - What the service's `build.prepare` steps produce. An ephemeral `pre-start` step runs before the service's `build.prepare` job, so it does not see what the prepare steps produce; use `post-start` for steps that need them.
+
+The temporary container gets the service's [secret files](../config/secret-stores.mdx#put-a-secret-in-a-file), so their sources must be available when the step runs.
 
 `ephemeral: true` works in any event, including `pre-<task>` and `post-<task>` steps. Lando refuses it with `service: ":host"` and in `post-destroy`, where the services and their storage are gone. `lando destroy` runs `post-stop` after it removes the app, so it skips an ephemeral `post-stop` step with a `LANDO_EVENT_STEP_SKIPPED` warning; `lando stop`, `lando restart`, and `lando rebuild` run it. The `lando`, Docker, and Podman providers all run these containers; a provider that cannot fails `lando start` with a `CapabilityError` that names `ephemeralServiceRun`.
 
