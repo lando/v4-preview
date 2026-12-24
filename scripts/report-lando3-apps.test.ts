@@ -450,10 +450,11 @@ test("planning lint reads neither project code nor accompanying files and never 
     expect(await Bun.file(join(root, name)).text()).toBe(content);
 });
 
-test("planning lint keeps a bad route invalid, but reports missing Node inference files as incomplete", async () => {
+test("planning lint keeps a bad route invalid, reports missing files as incomplete, and needs none for type: node", async () => {
   const root = await fixture();
   for (const [name, config] of [
     ["node", "services: {web: {api: 3, type: node}}\n"],
+    ["files", "services: {web: {api: 3, type: nginx}}\ncompose: [compose.yml]\n"],
     ["route", "services: {web: {api: 3, type: nginx}}\nproxy: {gone: ['web.example.test']}\n"],
   ] as const) {
     await mkdir(join(root, name));
@@ -462,7 +463,7 @@ test("planning lint keeps a bad route invalid, but reports missing Node inferenc
   const result = run(root, "--lint", "--format=json");
   expect(result.exitCode).toBe(0);
   const { lint } = JSON.parse(result.stdout.toString());
-  expect(lint.outcomes).toEqual({ valid: 0, invalid: 1, incomplete: 1, failed: 0 });
+  expect(lint.outcomes).toEqual({ valid: 1, invalid: 1, incomplete: 1, failed: 0 });
   expect(lint.invalidFindings).toEqual({ "error: landofile.route (proxy.<key>.<index>)": 1 });
 });
 

@@ -527,8 +527,8 @@ describe("recipe option parity", () => {
       // App identity is planner-owned; discovery preserves its binding.
       expect(landofile.name).toBe("backdrop-defaults");
       expect(settings).toContain('"database":"{{ services.database.creds.database }}"');
-      expect(settings).toContain('"username":"lando"');
-      expect(settings).toContain('"password":"lando"');
+      expect(settings).toContain('"username":"{{ services.database.creds.user }}"');
+      expect(settings).toContain('"password":"{{ services.database.creds.password }}"');
       expect(appserver?.via).toBeUndefined();
       expect(appserver?.framework).toBeUndefined();
       expect(appserver).toMatchObject({ type: "php:8.4", composer: "2", webroot: ".", allowOverride: true });
