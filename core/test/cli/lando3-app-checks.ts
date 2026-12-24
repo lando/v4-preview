@@ -231,6 +231,7 @@ const NEW_NAMES: Readonly<Record<string, readonly string[]>> = {
   "config.composer_version": ["composer"],
   "config.via": ["webserver", "via"],
   "config.database": ["database", "type"],
+  "config.drush_uri": ["DRUSH_OPTIONS_URI", "environment"],
 };
 const NEW_SERVICES: Readonly<Record<string, readonly string[]>> = {
   appserver: ["api"],
@@ -381,6 +382,10 @@ const lostRoutes = (
     .map((route) => `lost without a note: ${route}`);
 };
 
+/** The recipe the last file to name one names. */
+const recipeOf = (files: Readonly<Record<string, unknown>>): string =>
+  String(Object.values(files).reduce<unknown>((last, file) => mapping(file).recipe ?? last, undefined));
+
 /** What the last file's notes say that the converted app shows is not so. */
 const falseNotes = (
   files: Readonly<Record<string, unknown>>,
@@ -390,7 +395,13 @@ const falseNotes = (
   const written = writtenRoutes(files);
   const { services, proxy } = mapping(document);
   const routes = Object.values(mapping(proxy)).flatMap((list) => (Array.isArray(list) ? list : []));
+  const recipe = recipeOf(files);
+  const drupalKeys = [
+    ...(recipe.startsWith("drupal") ? ["drush_uri"] : []),
+    ...(["drupal7", "drupal8"].includes(recipe) ? ["drush"] : []),
+  ];
   return notes.filter((note) => {
+    if (drupalKeys.some((key) => note.includes(`did nothing with config.${key},`))) return true;
     const [, kept = ""] = /([^.]*(?:\.[^\s.][^.]*)*) (?:stays?|still set)\b/u.exec(note) ?? [];
     const [, gone = ""] = /Removed the routes? (.*?) under/u.exec(note) ?? [];
     return (
@@ -595,6 +606,10 @@ const comparable = (document: unknown): unknown => {
 /** Notes any service gets, which name it without saying what a file changed. */
 const ALWAYS_SAID = /home directory across rebuilds|^Build hooks were split/u;
 
+/** The URL of a site's Drush, in an app where an earlier file or none named a Drupal recipe. */
+const LEFT_DRUSH_URI =
+  /\.environment(?:\.DRUSH_OPTIONS_URI: "[^"]*"|: \{"DRUSH_OPTIONS_URI":"[^"]*"\}) instead of undefined$/u;
+
 const isSameUrl = (values: string): boolean => {
   const [left, right] = values
     .replaceAll('services[\\"appserver-nginx\\"].url', "services.appserver.url")
@@ -702,6 +717,13 @@ export const checkApp = async (
             .filter(
               ([path = "", values = ""]) =>
                 !isNamed(path, notes) &&
+                // Only Drush reads this, and a lamp app has none unless its author added it.
+                !(recipeOf(app) === "lamp" && LEFT_DRUSH_URI.test(`${path}: ${values}`)) &&
+                !(
+                  path === "recipe.options.php" && notes.some((note) => note.includes("names no PHP version"))
+                ) &&
+                // An app with a Drush task of its own gets no part of the recipe's.
+                path !== "tooling.drush.description" &&
                 // Tasks read the URL of the web server that a note says stays or goes.
                 !(notes.some((note) => note.includes("services.appserver-nginx")) && isSameUrl(values)) &&
                 // A step that a file dropped, with a note, needs no PATH.

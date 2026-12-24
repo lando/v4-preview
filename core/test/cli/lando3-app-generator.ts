@@ -380,6 +380,64 @@ const fileOf = (
   };
 };
 
+/** Recipes that Lando 4 has one recipe for, so an app can go from one to another. */
+const LIKE_LAMP = ["drupal7", "drupal9", "drupal10", "lamp"] as const;
+
+/**
+ * The app with what a Drupal site often sets itself: its login, its Drush, and the recipe again in a later
+ * file. It picks from numbers of its own, so the other apps stay the same.
+ */
+const withDrupalSettings = (
+  seed: number,
+  recipe: string | undefined,
+  files: Readonly<Record<string, Mapping>>,
+): Readonly<Record<string, Mapping>> => {
+  if (recipe === undefined || (recipe !== "lamp" && !recipe.startsWith("drupal"))) return files;
+  const { chance, pick } = randomOf(seed + 0x10000);
+  const naming = Object.values(files).findIndex((file) => file.recipe !== undefined);
+  return Object.fromEntries(
+    Object.entries(files).map(([name, file], index) => {
+      const { config, services, tooling } = mapping(file);
+      const database = mapping(services).database;
+      const ownsLogin = index === 0 && chance(0.5) && (database === undefined || isPlainRecord(database));
+      const drush = pick<unknown>([false, { service: "appserver", cmd: "drush --root=/app/web" }]);
+      const added = {
+        ...(chance(0.3) ? { drush_uri: "https://app.lndo.site" } : {}),
+        ...(chance(0.2) ? { drush: pick<unknown>([8, "^8", "8.4.12", false]) } : {}),
+      };
+      const again =
+        index > naming && chance(0.4)
+          ? recipe !== "drupal8" && recipe !== "drupal11" && chance(0.3)
+            ? pick(LIKE_LAMP)
+            : recipe
+          : undefined;
+      return [
+        name,
+        {
+          ...file,
+          ...(again === undefined ? {} : { recipe: again }),
+          ...(Object.keys(added).length === 0 ? {} : { config: { ...mapping(config), ...added } }),
+          ...(ownsLogin
+            ? {
+                services: {
+                  ...mapping(services),
+                  database: {
+                    ...mapping(database),
+                    creds: { user: "bob", password: "secret", database: "shop" },
+                  },
+                },
+              }
+            : {}),
+          // The Lando 4 Drupal recipe replaces a task of an earlier file, like every recipe does.
+          ...(index === 0 && (naming === 0 || recipe !== "drupal11") && chance(0.4)
+            ? { tooling: { ...mapping(tooling), drush } }
+            : {}),
+        },
+      ];
+    }),
+  );
+};
+
 const RECIPE_SERVICES: ReadonlySet<string> = new Set(["appserver", "appserver_nginx", "database"]);
 
 /** The files of one app, lowest first. */
@@ -408,7 +466,7 @@ export const generateApp = (seed: number): Readonly<Record<string, Mapping>> => 
   const typed = new Map<string, unknown>(
     recipe === undefined ? [] : [...names].map(([name]) => [name, recipe]),
   );
-  return Object.fromEntries(
+  const app = Object.fromEntries(
     files.map((file, index) => {
       const own = fileOf(random, { recipe, names, isFirst: index === 0 });
       const services = Object.entries(mapping(own.services)).map(([name, service]) => {
@@ -433,6 +491,7 @@ export const generateApp = (seed: number): Readonly<Record<string, Mapping>> => 
       ];
     }),
   );
+  return withDrupalSettings(seed, recipe, app);
 };
 
 /** A file with a setting of every kind a recipe app can have. */

@@ -651,7 +651,7 @@ A small file can be valid in both versions, such as one that only sets a service
 lando app:config:translate --from lando3 --file .lando.local.yml --write
 ```
 
-Your file can switch the app to a different recipe only from a recipe with no optional services, such as `lemp` to `lamp`. From others, such as `lamp` to `lemp`, Lando stops. Remove the `recipe:` line, or create the other app with `lando init --recipe <recipe>`.
+Your file can switch the app to a different recipe only from a recipe with no optional services, such as `lemp` to `lamp`. From others, such as `lamp` to `lemp`, Lando stops. Remove the `recipe:` line, or create the other app with `lando init --recipe <recipe>`. `lamp` and `drupal7` to `drupal10` all run as `lamp`, so your file can name any of them over another. The PHP version stays, and a note says so when the recipe you name would get another one.
 
 An explicit service value still takes precedence over a recipe option. If Lando reports that a value no longer follows the option, remove the override to use the recipe setting. Review the preview before writing, especially if the bundled recipe definition has changed or a retained Composer pin isn't supported by the new PHP version.
 

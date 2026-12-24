@@ -89,6 +89,8 @@ export const LANDO3_RECIPES: Readonly<Record<string, RecipeDefaults>> = {
 
 /** The Drupal majors that convert to the lamp recipe, because the Lando 4 Drupal recipe starts at 11. */
 export const LAMP_DRUPALS: ReadonlySet<string> = new Set(["drupal7", "drupal8", "drupal9", "drupal10"]);
+/** An app on the lamp recipe that was `lamp` or one of `LAMP_DRUPALS` in Lando 3, and doesn't show which. */
+export const UNKNOWN_LAMP = "lamp or drupal";
 /** The task the Lando 4 Drupal recipe has, for the ones on lamp. */
 const DRUSH_TASK = {
   service: "appserver",
@@ -96,12 +98,24 @@ const DRUSH_TASK = {
   cmd: [":drupal-local", "drush"],
   wrapper: true,
 } as const;
+const drushOf = ({ tooling }: V4Wire): unknown => mapping(tooling).drush;
+const runsDrush = (app: V4Wire): boolean => asList(mapping(drushOf(app)).cmd)[0] === DRUSH_TASK.cmd[0];
+const withDrush = (fragment: V4Wire): V4Wire => ({
+  ...fragment,
+  tooling: { ...mapping(fragment.tooling), drush: DRUSH_TASK },
+});
 
-/** What the recipe generates, with the tasks that Lando 4 has only on another recipe. */
-export const withRecipeTasks = (fragment: V4Wire, lando3Id: string): V4Wire =>
-  LAMP_DRUPALS.has(lando3Id)
-    ? { ...fragment, tooling: { ...mapping(fragment.tooling), drush: DRUSH_TASK } }
-    : fragment;
+/** What the recipe generates, with the task Lando 4 has only on another one, unless `below` has its own. */
+export const withRecipeTasks = (fragment: V4Wire, lando3Id: string, below: V4Wire): V4Wire => {
+  const isDrupal = LAMP_DRUPALS.has(lando3Id);
+  const hasDrush =
+    drushOf(below) === undefined ? isDrupal : runsDrush(below) && (isDrupal || lando3Id === UNKNOWN_LAMP);
+  return hasDrush ? withDrush(fragment) : fragment;
+};
+
+/** What the recipe generated for a converted lamp app, with that task if the app has it. */
+export const withEstablishedTasks = (fragment: V4Wire, below: V4Wire): V4Wire =>
+  runsDrush(below) ? withDrush(fragment) : fragment;
 
 export interface Lando3Login {
   readonly creds: Readonly<Record<string, string>>;
@@ -339,18 +353,20 @@ export const lando3Defaults = (name: string, service: V4Wire, world: Lando3World
   };
 };
 
-/** The recipe whose name conversion gave a database, which the login still shows. */
-export const spelledRecipe = (id: string | undefined, database: V4Wire): string | undefined => {
-  if (id === undefined) return undefined;
-  const names = Object.values(mapping(database.creds)).map(String);
-  return (
-    names.find(
+/** The recipe whose name conversion gave a database, if the login still shows it. */
+const recipeInLogin = (id: string, { creds }: V4Wire): string | undefined => {
+  // An app can call its database anything, so that name decides only when the rest says nothing.
+  const { user, password, database } = mapping(creds);
+  return [user, password, database]
+    .map(String)
+    .find(
       (value) =>
         (id === "lamp" && LAMP_DRUPALS.has(value)) ||
         (value.startsWith(id) && /^\d*$/u.test(value.slice(id.length))),
-    ) ?? id
-  );
+    );
 };
+export const spelledRecipe = (id: string | undefined, database: V4Wire): string | undefined =>
+  id === undefined ? undefined : (recipeInLogin(id, database) ?? id);
 
 /** A recipe by its Lando 4 id, and by the one that the tables of Lando 3 recipes have. */
 export interface AppRecipe {
@@ -366,12 +382,14 @@ export const establishedAppRecipe = (
   if (!Schema.is(LandofileRecipeProvenance)(recipe)) return undefined;
   const { id } = recipe;
   if (id !== "lamp") return { recipeId: id, lando3Id: id };
-  const runsDrush = asList(mapping(mapping(tooling).drush).cmd)[0] === DRUSH_TASK.cmd[0];
-  if (named === id && !runsDrush) return { recipeId: id, lando3Id: id };
-  const spelled = spelledRecipe(id, mapping(mapping(services).database)) ?? id;
-  // An app that sets its whole login hides which Drupal it is.
-  const major = named !== undefined && LAMP_DRUPALS.has(named) ? named : "drupal10";
-  return { recipeId: id, lando3Id: runsDrush && !LAMP_DRUPALS.has(spelled) ? major : spelled };
+  const spelled = recipeInLogin(id, mapping(mapping(services).database));
+  if (spelled !== undefined && (LAMP_DRUPALS.has(spelled) || !runsDrush({ tooling })))
+    return { recipeId: id, lando3Id: spelled };
+  const isLamp = named !== undefined && (named === id || LAMP_DRUPALS.has(named));
+  if (!isLamp) return { recipeId: id, lando3Id: UNKNOWN_LAMP };
+  // Conversion gives every Drupal a drush task, so an app without one hasn't been the Drupal a file names now.
+  if (named === id) return { recipeId: id, lando3Id: runsDrush({ tooling }) ? UNKNOWN_LAMP : id };
+  return { recipeId: id, lando3Id: drushOf({ tooling }) === undefined ? id : named };
 };
 
 /** The login conversion gave a recipe's database. */

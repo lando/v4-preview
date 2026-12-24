@@ -768,20 +768,103 @@ test("a later file over a converted Drupal app still means what it did in Lando 
   );
 });
 
-test("the last Drupal recipe an app names wins, and a converted app says it can't change", async () => {
+const OWN_LOGIN = "services: {database: {creds: {user: me, password: secret, database: shop}}}\n";
+const OWN_DRUSH = "tooling: {drush: {service: appserver, cmd: drush --root=/app/web}}\n";
+
+test.each([
+  ["an app with its own login", OWN_LOGIN],
+  ["an app with its own login and Drush task", `${OWN_LOGIN}${OWN_DRUSH}`],
+])(
+  "a later file means what it did in Lando 3 over %s, whether or not it names the recipe",
+  async (_, own) => {
+    for (const recipe of ["drupal7", "drupal9", "drupal10"]) {
+      const base = { ".lando.yml": `name: app\nrecipe: ${recipe}\n${own}` };
+      const { outputs, document } = await convert(base);
+      for (const naming of ["", `recipe: ${recipe}\n`]) {
+        const later = {
+          ".lando.local.yml": `${naming}config: {drush_uri: "https://a.test", drush: 8.4.12}\n`,
+        };
+        const local = await convert(later, outputs);
+        expect(local.services).toHaveProperty("appserver.environment.DRUSH_OPTIONS_URI", "https://a.test");
+        expect(local.document).toHaveProperty("tooling.drush", mapping(document.tooling).drush);
+        expect(local.services.database).toEqual(mapping(document.services).database);
+        const about = local.diagnostics.filter(({ keyPath }) => keyPath[1] === "drush");
+        expect(about).toHaveLength(1);
+        if (naming === "" || recipe === "drupal7")
+          expect(about).toEqual([
+            expect.objectContaining({
+              message: expect.stringContaining("the project's own, vendor/bin/drush"),
+            }),
+          ]);
+        expect(local.document).toEqual((await convert({ ...base, ...later })).document);
+      }
+    }
+  },
+);
+
+test("a later file can name another recipe that Lando 4 runs as lamp", async () => {
+  for (const [below, above, stays] of [
+    ["drupal9", "drupal10", undefined],
+    ["lamp", "drupal10", "PHP 8.4"],
+    ["drupal10", "lamp", "PHP 8.1"],
+  ] as const) {
+    const base = { ".lando.yml": `name: app\nrecipe: ${below}\n` };
+    const local = { ".lando.local.yml": `recipe: ${above}\n` };
+    const together = await convert({ ...base, ...local });
+    const later = await convert(local, (await convert(base)).outputs);
+    expect(together.services.database).toMatchObject({
+      creds: { user: above, password: above, database: above },
+    });
+    expect(later.services.database).toEqual(together.services.database);
+    expect(later.document.tooling).toEqual(together.document.tooling);
+    expect(mapping(later.document.tooling).drush === undefined).toBe(above === "lamp");
+    const about = later.notes.filter((note) => note.includes("stays"));
+    expect(about).toEqual(stays === undefined ? [] : [expect.stringContaining(stays)]);
+    if (stays === undefined) expect(later.document).toEqual(together.document);
+  }
+});
+
+test("a later file keeps the Drush task the app has, and can still ask for Drupal 8", async () => {
+  const lamp = await convert({ ".lando.yml": `name: app\nrecipe: lamp\n${OWN_DRUSH}` });
+  const local = await convert({ ".lando.local.yml": "recipe: drupal10\n" }, lamp.outputs);
+  expect(local.document).toHaveProperty("tooling.drush", mapping(lamp.document.tooling).drush);
+  expect(local.notes).not.toContainEqual(expect.stringContaining("tooling.drush"));
+  const none = await convert({ ".lando.yml": "name: app\nrecipe: drupal10\ntooling: {drush: false}\n" });
+  const again = await convert({ ".lando.local.yml": "recipe: drupal10\n" }, none.outputs);
+  expect(mapping(again.document.tooling).drush).toEqual(mapping(none.document.tooling).drush);
+  const eight = (text: string) => convert({ ".lando.local.yml": `recipe: drupal8\n${text}` }, lamp.outputs);
+  expect((await eight("")).diagnostics).toContainEqual(expect.objectContaining({ kind: "unsupported" }));
+  expect((await eight('config: {php: "8.1"}\n')).services.appserver).toHaveProperty("type", "php:8.1");
+});
+
+test.each([
+  { database: "drupal10", password: "lamp", user: "lamp" },
+  { user: "lamp", password: "lamp", database: "drupal10" },
+])("a lamp app stays one when its database is called drupal10, in any order", async (creds) => {
+  const { fragment } = (await convert({ ".lando.yml": "name: app\nrecipe: lamp\n" })).outputs[0] ?? {};
+  const services = mapping(mapping(fragment).services);
+  const local = await convert(
+    { ".lando.local.yml": "config: {drush_uri: 'https://a.test'}\n" },
+    established({
+      ...mapping(fragment),
+      services: { ...services, database: { ...mapping(services.database), creds } },
+    }),
+  );
+  expect(local.notes).toContainEqual(
+    expect.stringContaining("lamp recipe did nothing with config.drush_uri"),
+  );
+});
+
+test("only another Lando 4 recipe is a change a converted app can't make", async () => {
   for (const [below, above, id, php] of [
-    ["drupal9", "drupal10", "lamp", "8.1"],
     ["drupal10", "drupal11", "drupal", "8.3"],
     ["drupal11", "drupal10", "lamp", "8.1"],
-    ["lamp", "drupal10", "lamp", "8.1"],
-    ["drupal10", "lamp", "lamp", "8.4"],
   ] as const) {
     const base = { ".lando.yml": `name: app\nrecipe: ${below}\n` };
     const local = { ".lando.local.yml": `recipe: ${above}\n` };
     const { document, services } = await convert({ ...base, ...local });
     expect(document).toMatchObject({ recipe: { id, options: { php } } });
     expect(services.database).toMatchObject({ creds: { user: above, password: above, database: above } });
-    expect(mapping(document.tooling).drush === undefined).toBe(above === "lamp");
     await expect(convert(local, (await convert(base)).outputs)).rejects.toThrow(
       `can't switch the app from the ${below === "drupal11" ? "drupal" : below} recipe to ${id === "drupal" ? "drupal" : above}`,
     );

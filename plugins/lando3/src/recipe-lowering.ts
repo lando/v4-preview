@@ -7,7 +7,12 @@ import type { Lando3TranslatorPorts } from "./contract.ts";
 import { generatedRecipe, invalidOptionValue, unsupportedRecipe } from "./diagnostics.ts";
 import { type LegacyPrefixView, requiredOptionViews } from "./effective-views.ts";
 import { establishedRecipe, reconcileEstablishedRecipe } from "./established-recipe.ts";
-import { establishedAppRecipe, withRecipeTasks } from "./lando3-defaults.ts";
+import {
+  UNKNOWN_LAMP,
+  establishedAppRecipe,
+  withEstablishedTasks,
+  withRecipeTasks,
+} from "./lando3-defaults.ts";
 import { record, sorted } from "./layer-delta-values.ts";
 import { occurrencesAt } from "./legacy-merge.ts";
 import { type V4Wire, mapping } from "./lowering-contract.ts";
@@ -66,8 +71,9 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
   const generation = recipeGeneration(ports);
   let establishedDefaults: V4Wire | undefined;
   const layers = established.map(({ fragment }) => fragment);
-  const current = establishedRecipe(mergeLandofiles(layers));
-  const recipeBelow = establishedAppRecipe(mergeLandofiles(layers), namedRecipe(folded));
+  const below = mergeLandofiles(layers);
+  const current = establishedRecipe(below);
+  const recipeBelow = establishedAppRecipe(below, namedRecipe(folded));
   const live = current === undefined && folded.some(({ recipe }) => recipe !== undefined);
   for (const view of live ? requiredOptionViews(folded) : folded) {
     let classification = classifyRecipe(view.recipe);
@@ -118,7 +124,7 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
         ? undefined
         : { recipeId: current.provenance.id, options: oldOptions };
     const isLive = liveRecipeVariantMatcher(layers);
-    const switching = recipeBelow !== undefined && lando3Id !== recipeBelow.lando3Id;
+    const switching = recipeBelow !== undefined && recipeId !== recipeBelow.recipeId;
     const switchVariants =
       switching && oldInput !== undefined && isLive !== undefined
         ? (yield* generation.generate(oldInput, view)).fragment.variants
@@ -126,7 +132,8 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
     if (switching && isLive !== undefined && Array.isArray(switchVariants) && switchVariants.some(isLive)) {
       const span = spanOf(occurrence);
       const location = `${occurrence.sourceId}${span.span === undefined ? "" : `:${span.span.start.line}`}`;
-      const message = `${location}: This file can't switch the app from the ${recipeBelow.lando3Id} recipe to ${lando3Id}.`;
+      const from = recipeBelow.lando3Id === UNKNOWN_LAMP ? recipeBelow.recipeId : recipeBelow.lando3Id;
+      const message = `${location}: This file can't switch the app from the ${from} recipe to ${lando3Id}.`;
       const remediation = `Remove the recipe line from this file, or create a new app with lando init --recipe ${recipeId}.`;
       return yield* new ConfigTranslateError({
         translator: "lando3",
@@ -227,6 +234,7 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
       fragment: withRecipeTasks(
         mapped.composerOff ? withoutComposerTooling(withComposer) : withComposer,
         lando3Id,
+        below,
       ),
     };
     const rebased =
@@ -235,7 +243,13 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
         : reconcileEstablishedRecipe({
             established: current,
             establishedVariants: layers.map(({ variants }) => variants),
-            before: { ...before, fragment: withRecipeTasks(before.fragment, recipeBelow?.lando3Id ?? "") },
+            before: {
+              ...before,
+              fragment:
+                current.provenance.id === "lamp"
+                  ? withEstablishedTasks(before.fragment, current.fragment)
+                  : before.fragment,
+            },
             after,
             occurrence,
             optionOccurrences: mapped.optionOccurrences,
