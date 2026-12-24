@@ -171,7 +171,7 @@ const absent = (identity: ShutdownIdentity): ContainerBringDown => ({
   shutdownObservations: [absentShutdown(identity)],
 });
 
-export interface StopContainerOptions {
+interface StopContainerOptions {
   readonly api: EngineHttpApi;
   readonly ctx: ProviderErrorContext;
 }
