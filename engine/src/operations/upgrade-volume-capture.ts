@@ -28,7 +28,8 @@ export const decideContainerCapture = Effect.fn("AppActivation.decideContainerCa
   const { plan, provider, mover, undos, handles, discarded } = context;
   const { appliedPlan, service, target: destination, label, from, to } = upgrade;
   const app = plan.name;
-  const fail = (reason: string, remediation?: string) => captureError(app, upgrade, reason, remediation);
+  const fail = (reason: string, remediation?: string, cause?: unknown) =>
+    captureError(app, upgrade, reason, remediation, cause);
   const rollbackError = (message: string, remediation: string, cause: unknown) =>
     new ServiceRestorePointError({
       app,
@@ -54,9 +55,11 @@ export const decideContainerCapture = Effect.fn("AppActivation.decideContainerCa
     locked?.identity === undefined
   )
     return yield* fail("the provider could not prove the coordinated database storage.", STORAGE_REMEDIATION);
+  const unobserved = (cause?: unknown) =>
+    fail("the applied database container could not be observed.", undefined, cause);
   const inspect = provider.inspect(target).pipe(
-    Effect.timeout("2 seconds"),
-    mapFailures(() => fail("the applied database container could not be observed.")),
+    mapFailures((cause) => unobserved(cause)),
+    Effect.timeoutOrElse({ duration: "2 seconds", orElse: () => Effect.fail(unobserved()) }),
   );
   const runtime = yield* inspect;
   const { containerId, imageIdentity } = runtime;
