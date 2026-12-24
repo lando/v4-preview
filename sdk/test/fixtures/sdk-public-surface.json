@@ -2297,6 +2297,7 @@
       "TunnelStopRequest",
       "TunnelTarget",
       "UPLOAD_DIR_PATTERN",
+      "URL_CHECK_USER_AGENT",
       "UninstallPlanStep",
       "UninstallStepResult",
       "UnreadableAppliedState",
