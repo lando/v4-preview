@@ -47,6 +47,7 @@ const app = async (services: string, file = landofile) => {
         providerCapabilities: {
           ...TestRuntimeProvider.capabilities,
           artifactBuild: true,
+          buildSecrets: true,
           composeKnobs: {
             ...TestRuntimeProvider.capabilities.composeKnobs,
             supported: [
@@ -78,9 +79,9 @@ const app = async (services: string, file = landofile) => {
     );
   };
   /** The settings lint says need approval. */
-  const lint = () =>
-    run(lintProjectHostAccess(loaded, landofile)).then((found) => found.map(({ path }) => path.join(".")));
-  return { plan, review, lint, trust: () => run(admitProjectExposures(loaded)) };
+  const findings = () => run(lintProjectHostAccess(loaded, landofile));
+  const lint = () => findings().then((found) => found.map(({ path }) => path.join(".")));
+  return { plan, review, lint, findings, trust: () => run(admitProjectExposures(loaded)) };
 };
 
 const WEB = `  web:
@@ -228,4 +229,52 @@ test.each([
   await rm(link);
   await symlink(join(temp, "elsewhere"), link);
   expect(await review(plan.services)).toEqual([include]);
+});
+
+test("lint and app:trust name outside secret files the way they name an outside mount", async () => {
+  await Bun.write(join(temp, "outside/token"), "a token");
+  const { plan, review, trust, findings } = await app(`  web:
+    type: compose
+    image: alpine:3.22
+    command: sleep infinity
+    mounts:
+      - type: bind
+        source: OUTSIDE
+        target: /srv/outside
+    secrets: [runtime]
+    build:
+      secrets: [build_only]
+      artifact: ["true"]
+secrets:
+  runtime:
+    file: ../outside/token
+  build_only:
+    file: ../outside/token
+  unused:
+    file: ../outside/token
+`);
+  const finding = (reason: string, line: number, ...path: string[]) => ({
+    severity: "info",
+    rule: "landofile.host-access",
+    reason,
+    scopes: ["effective"],
+    line,
+    path,
+    source: { file: landofile, layer: "canonical", path },
+  });
+  const found = await findings();
+  expect(found).toHaveLength(3);
+  expect(found).toMatchObject([
+    finding("bind-mount", 7, "services", "web", "mounts"),
+    finding("secret-file", 17, "secrets", "runtime", "file"),
+    finding("secret-file", 19, "secrets", "build_only", "file"),
+  ]);
+
+  expect(await review(plan.services)).toEqual([
+    "services.web.mounts",
+    "secrets.runtime.file",
+    "secrets.build_only.file",
+  ]);
+  await trust();
+  expect(await review(plan.services)).toEqual([]);
 });
