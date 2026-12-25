@@ -1311,8 +1311,9 @@ const ComposeNamedNetworkConfig = Schema.Union([ComposeNamedResourceConfig, Sche
   ),
 );
 
+/** `content` is left unannotated: under a secret-looking name it can be the secret. */
 const ComposeConfigConfig = Schema.Struct({
-  file: Schema.optionalKey(Schema.String).annotateKey({
+  file: Schema.optionalKey(NotCredentialText).annotateKey({
     description: "Host file whose contents are mounted as a config by services that reference it.",
   }),
   content: Schema.optionalKey(Schema.String).annotateKey({
@@ -1323,7 +1324,7 @@ const ComposeConfigConfig = Schema.Struct({
     description:
       "Compose's marker for a config the container engine already holds. Lando does not read those and refuses true; set content or file instead.",
   }),
-  name: Schema.optionalKey(Schema.String).annotateKey({
+  name: Schema.optionalKey(NotCredentialText).annotateKey({
     description: "Accepted for Compose compatibility and has no effect. Services use the key of this entry.",
   }),
 });
@@ -1402,12 +1403,12 @@ const LandofileShapeBase = Schema.Struct({
     description: "Named networks that services can join in addition to the app network.",
   }),
   configs: Schema.optionalKey(
-    Schema.Record(Schema.String, layerMerge(ComposeConfigConfig, REPLACE)).annotate(userNamedKeys),
+    Schema.Record(Schema.String, layerMerge(ComposeConfigConfig, REPLACE)),
   ).annotateKey({
     description: "Named Compose configs that services can reference and mount.",
   }),
   secrets: Schema.optionalKey(
-    Schema.Record(Schema.String, layerMerge(ComposeSecretConfig, REPLACE)).annotate(userNamedKeys),
+    Schema.Record(Schema.String, layerMerge(ComposeSecretConfig, REPLACE)),
   ).annotateKey({
     description:
       "Named secrets that services can read from files. An entry replaces the same entry from a lower layer.",

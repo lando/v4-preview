@@ -74,18 +74,25 @@ interface ChildEntry {
 }
 
 /**
- * An annotated position carries no credential bytes: a published reference
- * descriptor, a declared name/path/id, or a Lando-authored diagnostic field.
- * Only an annotated candidate proves that, so `BoundText` (whose parts mix
- * literal bytes with references) is deliberately not annotated.
+ * An annotated position carries no credential bytes: a reference, a declared
+ * name/path/id, or a Lando-authored diagnostic field. The annotation belongs on
+ * each safe field: on a struct, record, or list it proves nothing, because a key
+ * the schema does not know can hold the secret.
  */
 const isNotCredentialAst = (ast: AST.AST): boolean =>
-  ast.annotations?.[SchemaNotCredentialAnnotationId] === true ||
-  ast.context?.annotations?.[SchemaNotCredentialAnnotationId] === true;
+  !AST.isObjects(ast) &&
+  !AST.isArrays(ast) &&
+  // Annotating a schema that has checks annotates its last check.
+  [ast.annotations, AST.resolve(ast), ast.context?.annotations].some(
+    (annotations) => annotations?.[SchemaNotCredentialAnnotationId] === true,
+  );
 
 /** An expression stands in for the value beside it, so on its own it says nothing about the position. */
 const isExpressionSlotAst = (ast: AST.AST): boolean =>
   ast.annotations?.[SchemaExpressionSlotAnnotationId] === true;
+
+/** A candidate that accepts anything proves nothing about the position. */
+const isOpaqueAst = (ast: AST.AST): boolean => AST.isUnknown(ast) || AST.isAny(ast);
 
 const compiled = new WeakMap<AST.AST, Map<StructuralRedactionSide, StructuralRedactionNode>>();
 
@@ -301,27 +308,14 @@ const makeNode = (
 
   /**
    * Every live candidate that accepts this value's JSON kind must be annotated
-   * as holding no credential bytes. Objects narrow by discriminator first, so a
-   * descriptor in a union proves only the value it selects; a position no
-   * candidate accepts proves nothing.
+   * as holding no credential bytes; a position no candidate accepts proves nothing.
    */
   const holdsNoCredential = (value: unknown): boolean => {
-    let live: readonly AST.AST[];
-    if (value !== null && typeof value === "object") {
-      let array: boolean;
-      try {
-        array = Array.isArray(value);
-      } catch {
-        return false;
-      }
-      live = array ? arrays() : forObject(value);
-    } else {
-      const kind = jsonKind(value);
-      if (kind === undefined) return false;
-      live = candidates().filter(
-        (candidate) => acceptsKind(candidate, kind) && !isExpressionSlotAst(candidate),
-      );
-    }
+    const kind = jsonKind(value);
+    if (kind === undefined) return false;
+    const live = candidates().filter(
+      (candidate) => acceptsKind(candidate, kind) && !isExpressionSlotAst(candidate),
+    );
     return live.length > 0 && live.every(isNotCredentialAst);
   };
 
@@ -340,8 +334,7 @@ const makeNode = (
     }
     return candidates().some(
       (candidate) =>
-        candidate._tag !== "Unknown" &&
-        candidate._tag !== "Any" &&
+        !isOpaqueAst(candidate) &&
         !isExpressionSlotAst(candidate) &&
         (AST.isLiteral(candidate) ? candidate.literal === value : acceptsKind(candidate, typeof value)),
     );

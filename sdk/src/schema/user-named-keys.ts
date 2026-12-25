@@ -1,3 +1,4 @@
+// ==== Records whose keys are names a user chose
 export const SchemaUserNamedKeysAnnotationId = "lando/schema/UserNamedKeys" as const;
 
 /**

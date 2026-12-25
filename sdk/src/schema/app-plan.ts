@@ -6,7 +6,7 @@ import { DatabaseConnection, KeyValueEndpoint, ServiceCreds } from "./database-c
 import { ServiceDotenvPlan } from "./dotenv-plan.ts";
 import { EngineIdentity } from "./engine-identity.ts";
 import { EQUALS_IN_ENVIRONMENT_NAME, isAssignableEnvironmentName } from "./environment-name.ts";
-import { Environment, SchemaNotCredentialAnnotationId } from "./environment-value.ts";
+import { Environment } from "./environment-value.ts";
 import { EventsPlan } from "./event-plan.ts";
 import { FileSyncSessionSpec } from "./file-sync-engine.ts";
 import { FileSyncPolicy } from "./file-sync-policy.ts";
@@ -149,12 +149,10 @@ const ServicePlanFields = {
   secretFiles: Schema.optionalKey(Schema.Array(SecretFilePlan)).annotate({
     description:
       "Secrets written into the container as files before it first starts; names where each value comes from, never the value.",
-    [SchemaNotCredentialAnnotationId]: true,
   }),
   buildSecrets: Schema.optionalKey(Schema.Array(BuildSecretPlan)).annotate({
     description:
       "Secrets the service's image build can read, sorted by id; names where each value comes from, never the value.",
-    [SchemaNotCredentialAnnotationId]: true,
   }),
   endpoints: Schema.Array(EndpointPlan),
   plannedPort: Schema.optionalKey(PortNumber).annotate({

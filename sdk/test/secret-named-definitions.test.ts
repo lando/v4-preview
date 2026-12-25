@@ -3,15 +3,26 @@ import { redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-r
 import { encodeLandofileSourceValue, isLandofileOverride, override, reset } from "@lando/sdk/landofile";
 import {
   AppPlan,
+  BoundTextReference,
+  BuildSecretPlan,
+  CommandWarningDescriptor,
+  ConfigTranslateSecretReference,
+  DeprecationNotice,
   GlobalConfigView,
   LandofileShape,
   LandofileSourceTree,
+  RouteUrlPart,
+  SchemaNotCredentialAnnotationId,
+  SecretFilePlan,
+  SecretRef,
+  SecretStoreContribution,
   ServiceName,
+  ServicePlan,
   TaggedErrorJson,
 } from "@lando/sdk/schema";
 import { REDACTED, createRedactor, isSecretFieldName } from "@lando/sdk/secrets";
 import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
-import { SchemaAST as AST, type Schema } from "effect";
+import { SchemaAST as AST, Schema } from "effect";
 import { normalizeCandidates } from "../src/command-result/structural-redaction-ast.ts";
 import { VARIANT_EXCLUDED_FIELDS } from "../src/landofile/variant-path.ts";
 import { isMergeDirectiveMemberAst } from "../src/schema/landofile-directive.ts";
@@ -85,7 +96,6 @@ describe("definitions under a secret-looking name", () => {
     { key: "tooling", definition: "drush upwd admin" },
     { key: "volumes", definition: { name: "shared", external: true } },
     { key: "networks", definition: { driver: "bridge" } },
-    { key: "configs", definition: { file: "./token.conf" } },
     { key: "sync", definition: { service: "db", path: "/data" } },
     { key: "proxy", definition: ["tokens.lndo.site:8080", { hostname: "t.lndo.site", port: 80 }] },
     { key: "events", definition: ["echo done", { cmd: "echo two" }] },
@@ -109,6 +119,18 @@ describe("definitions under a secret-looking name", () => {
     expect(mask({ tooling: { "reset-password": task } }, "type")).toEqual({
       tooling: { "reset-password": { ...task, env: { DB_PASSWORD: REDACTED } } },
     });
+  });
+
+  test.each([
+    [
+      "password",
+      { password: { file: "./db.conf", name: "db" } },
+      { password: { file: "./db.conf", name: "db" } },
+    ],
+    ["content", { db_password: { content: "hunter2" } }, { db_password: { content: REDACTED } }],
+    ["ordinary name", { nginx_conf: { content: "listen 80;" } }, { nginx_conf: { content: "listen 80;" } }],
+  ])("a config keeps its file and name, and its content follows its name: %s", (_, configs, reads) => {
+    expect(mask({ configs })).toEqual({ configs: reads });
   });
 
   test("a free-form extension still hides everything under a secret name", () => {
@@ -231,6 +253,25 @@ describe("an authored Landofile, before Lando resolves it", () => {
       form: "content misplaced in a build secret",
       written: { services: { web: { build: { secrets: [{ source: "db_password", bogus: "hunter2" }] } } } },
     },
+    {
+      form: "a default misplaced in a flag's prompt",
+      written: {
+        tooling: { a: { flags: { password: { prompt: { message: "Pw?", default: "hunter2" } } } } },
+      },
+    },
+    {
+      form: "options misplaced in an argument's prompt",
+      written: { tooling: { a: { args: { api_token: { prompt: { options: [{ value: "hunter2" }] } } } } } },
+    },
+    {
+      form: "a key a deprecation notice does not know",
+      written: {
+        tooling: {
+          a: { flags: { password: { deprecated: { since: "1.0.0", note: "Old", default: "hunter2" } } } },
+        },
+      },
+    },
+    { form: "a config's content", written: { configs: { db_password: { content: "hunter2" } } } },
     { form: "a document that is a list", written: [{ services: { "auth-token": { command: "hunter2" } } }] },
     {
       form: "a mapping that looks like a directive",
@@ -243,6 +284,93 @@ describe("an authored Landofile, before Lando resolves it", () => {
   ])("$form stays masked", ({ written }) => {
     expect(JSON.stringify(authored(written))).not.toContain("hunter2");
   });
+});
+
+const reference = { _tag: "SecretRef", reference: "DB" };
+const notice = { since: "1.0.0", note: "Use the other", docsUrl: "https://lando.dev", severity: "warn" };
+test.each<{ readonly name: string; readonly schema: Schema.Top; readonly known: object }>([
+  { name: "SecretRef", schema: SecretRef, known: reference },
+  { name: "BoundTextReference", schema: BoundTextReference, known: { reference: "DB", encoding: "raw" } },
+  { name: "RouteUrlPart", schema: RouteUrlPart, known: { service: "web", encoding: "raw" } },
+  { name: "DeprecationNotice", schema: DeprecationNotice, known: notice },
+  {
+    name: "SecretStoreContribution",
+    schema: SecretStoreContribution,
+    known: { id: "vault", module: "./store.ts", schemes: ["vault"], summary: "Vault", deprecated: notice },
+  },
+  {
+    name: "ConfigTranslateSecretReference",
+    schema: ConfigTranslateSecretReference,
+    known: { disposition: "secret-store", reference: "${secret:DB}" },
+  },
+  {
+    name: "SecretFilePlan",
+    schema: SecretFilePlan,
+    known: {
+      name: "dsn",
+      target: "/run/secrets/dsn",
+      uid: 0,
+      gid: 0,
+      mode: 292,
+      source: { kind: "value", value: reference },
+    },
+  },
+  {
+    name: "BuildSecretPlan",
+    schema: BuildSecretPlan,
+    known: {
+      name: "dsn",
+      id: "dsn",
+      uid: 0,
+      gid: 0,
+      mode: 292,
+      source: { kind: "file", path: "/app/dsn", relativeTo: "app" },
+    },
+  },
+  {
+    name: "CommandWarningDescriptor",
+    schema: CommandWarningDescriptor,
+    known: {
+      summary: "Raised",
+      remediation: "Fix it",
+      context: { login: "Which login" },
+      owner: "@lando/core",
+    },
+  },
+])("$name under a secret name shows the fields it knows and nothing else", ({ schema, known }) => {
+  const policy = structuralRedaction(Schema.Struct({ password: schema, tokens: Schema.Array(schema) }));
+  const shown = (value: object) =>
+    redactValueWithPolicy(createRedactor("secrets"), policy, { password: value, tokens: [value] });
+  expect(shown(known)).toEqual({ password: known, tokens: [known] });
+  expect(
+    JSON.stringify(shown({ ...known, default: "hunter2", options: [{ value: "hunter2" }] })),
+  ).not.toContain("hunter2");
+});
+
+test("a plan shows where a secret comes from and masks the text around a reference", () => {
+  const value = (parts: readonly unknown[]) => ({ kind: "value", value: { _tag: "BoundText", parts } });
+  const part = { reference: "DB", encoding: "raw" };
+  const file = { name: "dsn", uid: 0, gid: 0, mode: 292 };
+  const service = (parts: readonly unknown[]) => ({
+    secretFiles: [{ ...file, target: "/run/secrets/dsn", source: value(parts) }],
+    buildSecrets: [
+      { ...file, id: "dsn", source: value(parts) },
+      { ...file, id: "npm", source: { kind: "environment", variable: "NPM_TOKEN" } },
+    ],
+  });
+  for (const side of ["encoded", "type"] as const)
+    for (const [schema, wrap] of [
+      [ServicePlan, (plan: object) => plan],
+      [AppPlan, (plan: object) => ({ services: { web: plan } })],
+      [Schema.Struct({ plan: AppPlan }), (plan: object) => ({ plan: { services: { web: plan } } })],
+    ] as const)
+      expect(
+        redactValueWithPolicy(
+          createRedactor("secrets"),
+          structuralRedaction(schema, side),
+          wrap(service(["words hunter2 ", part])),
+        ),
+      ).toEqual(wrap(service([REDACTED, part])));
 });
 
 test("an error keeps the objects in its other fields and masks the secrets inside them", () => {
@@ -292,13 +420,11 @@ const namedRecords = (root: Schema.Top, side: "encoded" | "type") => {
 
 const LANDOFILE_RECORDS = [
   "commandAliases.custom.*",
-  "configs.*",
   "events.*",
   "networks.*",
   "proxy.*",
   "recipe.services.*",
   "remotes.*",
-  "secrets.*",
   "services.*",
   "services.*.composer.packages.*",
   "services.*.depends_on.*",

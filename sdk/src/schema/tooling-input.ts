@@ -7,12 +7,12 @@ import { ToolingVarLiteral } from "./primitives.ts";
 const PROMPT_DESCRIPTION =
   "Ask for this value on an interactive terminal when the caller leaves it out: yes or no for a boolean, a list for choices, masked input for a sensitive value, text otherwise. A supplied value is never asked for, and other runs use the default or report the missing input.";
 const prompt = Schema.Struct({
-  message: Schema.String.annotate({ description: "Question shown when the value is asked for." }),
+  message: Schema.String.annotate({
+    description: "Question shown when the value is asked for.",
+    [SchemaNotCredentialAnnotationId]: true,
+  }),
 }).annotate({ description: PROMPT_DESCRIPTION });
-const promptKey = Schema.optionalKey(prompt).annotateKey({
-  description: PROMPT_DESCRIPTION,
-  [SchemaNotCredentialAnnotationId]: true,
-});
+const promptKey = Schema.optionalKey(prompt).annotateKey({ description: PROMPT_DESCRIPTION });
 
 // A secret-named input keeps its help text readable; `default` and `choices` can hold the secret itself.
 export const ToolingFlagShape = Schema.Struct({

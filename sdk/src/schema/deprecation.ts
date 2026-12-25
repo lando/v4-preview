@@ -86,19 +86,20 @@ const DESCRIPTION = {
   ticket: "Tracker id or URL for the deprecation or removal work.",
 } as const;
 
+const helpText = (description: string) => ({ description, [SchemaNotCredentialAnnotationId]: true });
+
 export const DeprecationNoticeJsonShape = Schema.Struct({
-  since: SemverString.annotate({ description: DESCRIPTION.since }),
-  removeIn: Schema.optionalKey(SemverString.annotate({ description: DESCRIPTION.removeIn })),
+  since: SemverString.annotate(helpText(DESCRIPTION.since)),
+  removeIn: Schema.optionalKey(SemverString.annotate(helpText(DESCRIPTION.removeIn))),
   severity: DeprecationSeverity.pipe(withDefaultKey("warn", { description: DESCRIPTION.severity })),
-  replacement: Schema.optionalKey(Schema.String.annotate({ description: DESCRIPTION.replacement })),
-  note: Schema.String.annotate({ description: DESCRIPTION.note }),
-  docsUrl: Schema.optionalKey(OptionalHttpUrl.annotate({ description: DESCRIPTION.docsUrl })),
-  ticket: Schema.optionalKey(Schema.String.annotate({ description: DESCRIPTION.ticket })),
+  replacement: Schema.optionalKey(Schema.String.annotate(helpText(DESCRIPTION.replacement))),
+  note: Schema.String.annotate(helpText(DESCRIPTION.note)),
+  docsUrl: Schema.optionalKey(OptionalHttpUrl.annotate(helpText(DESCRIPTION.docsUrl))),
+  ticket: Schema.optionalKey(Schema.String.annotate(helpText(DESCRIPTION.ticket))),
 }).annotate({
   identifier: "DeprecationNotice",
   title: "Deprecation Notice",
   description: "A structured deprecation declaration attached to a public surface.",
-  [SchemaNotCredentialAnnotationId]: true,
 });
 
 const isRemovalLaterThanSince = (notice: typeof DeprecationNoticeJsonShape.Type): boolean => {

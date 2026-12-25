@@ -1,6 +1,7 @@
 import { SchemaAST as AST, Schema } from "effect";
 import { userNamedKeys } from "./user-named-keys.ts";
 
+// ==== Values a command masked when it read them
 // A masked copy was judged where its document was known, so no key in it is judged again.
 const masked = new AST.Suspend(() => members);
 const members = new AST.Union([
