@@ -6,7 +6,7 @@ import * as Writes from "@lando/engine/operations/app-config-write";
 import { collectAuthoredRedactionTokens } from "@lando/engine/services/app-plan-redaction";
 import { findAppRoot } from "@lando/landofile/discovery";
 import { discoveryCwd } from "@lando/landofile/operation-discovery";
-import { decodeLandofileSourceValue, isPlainRecord } from "@lando/sdk/landofile";
+import { isPlainRecord } from "@lando/sdk/landofile";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { LandofileShape } from "@lando/sdk/schema";
 import {
@@ -38,7 +38,7 @@ import {
   resultPanel,
 } from "./config-text";
 import { presentConfigWriteResult } from "./config-write-render";
-import { formatConfigValueYaml } from "./config-yaml";
+import { formatAuthoredYaml, formatConfigValueYaml } from "./config-yaml";
 import { hostEventStatusesForPlan, renderHostEventStatuses } from "./host-event-status";
 import { countLabel } from "./panel-counts";
 
@@ -146,9 +146,6 @@ const summaryResult = (items: UiKvItem[], subtitle: string, footer: string) =>
 type AppConfigViewResult = Extract<AppConfigResult, { readonly source: "resolved" | "merged" | "raw" }> &
   LayerMetadata;
 
-/** Panel YAML for an authored document in its encoded form, which spells merge directives as tagged objects. */
-const authoredYaml = (document: unknown) => formatConfigValueYaml(decodeLandofileSourceValue(document));
-
 /** Builds a view from the masked, encoded result. */
 const presentAppConfigView = (result: AppConfigViewResult, summary: boolean): UiDocumentResult => {
   const field = (text: string) => (summary ? escapeDiagnosticText(text) : text);
@@ -167,7 +164,7 @@ const presentAppConfigView = (result: AppConfigViewResult, summary: boolean): Ui
       if (layer.document === undefined) {
         blocks.push(uiText("(not set in this layer)", { dim: true }));
       } else {
-        const yaml = authoredYaml(layer.document);
+        const yaml = formatAuthoredYaml(layer.document);
         lines += yaml.split("\n", 24).length;
         blocks.push(uiCode(yaml, { language: "yaml" }));
       }
@@ -223,7 +220,7 @@ const presentAppConfigView = (result: AppConfigViewResult, summary: boolean): Ui
       const yaml =
         result.source === "resolved"
           ? formatConfigValueYaml(result.landofile)
-          : authoredYaml(result.landofile);
+          : formatAuthoredYaml(result.landofile);
       lines = yaml.split("\n", 24).length;
       sections.push(uiSection("Landofile", [uiCode(yaml, { language: "yaml" })]));
     }

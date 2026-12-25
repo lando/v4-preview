@@ -396,6 +396,57 @@ describe("the terminal panel", () => {
   });
 });
 
+describe("merge directives in the raw view", () => {
+  const authored = {
+    services: {
+      web: {
+        environment: { _tag: "LandofileOverride", value: { ACCESS_TOKEN: "hunter2", MODE: "dev" } },
+        command: { _tag: "LandofileReset" },
+        ports: { _tag: "LandofileOverride", value: ["8080"] },
+        labels: { _tag: "LandofileOverride", value: { "x-old": { _tag: "LandofileReset" } } },
+      },
+    },
+  };
+  const whole = "app:config --source raw";
+  const selected = "app:config --source raw --path x-app";
+  /** The YAML inside the panel, without its frame. */
+  const code = (command: typeof whole | typeof selected, document: unknown) => {
+    const lines = show(command, document, makeRedactionService(), [])
+      .split("\n")
+      .map((line) => line.replace(/^│ ?/u, "").trimEnd());
+    return lines.slice(lines.findIndex((line) => line.startsWith("File")) + 2, -1).join("\n");
+  };
+
+  test("the panel prints them as the tags the file uses", () => {
+    expect(code(whole, authored)).toBe(`services:
+  web:
+    environment: !override
+      ACCESS_TOKEN: "[redacted]"
+      MODE: dev
+    command: !reset null
+    ports: !override
+      - "8080"
+    labels: !override
+      x-old: !reset null`);
+  });
+
+  test.each([
+    [authored.services.web.environment, '!override\nACCESS_TOKEN: "[redacted]"\nMODE: dev'],
+    [authored.services.web.ports, '!override\n- "8080"'],
+    [authored.services.web.command, "!reset null"],
+    [["8080", "8443"], '- "8080"\n- "8443"'],
+    ["dev", "dev"],
+  ])("the panel prints the selected value %j", (document, expected) => {
+    expect(code(selected, document)).toBe(expected);
+  });
+
+  test("piped text keeps the tagged objects", () => {
+    expect(show(whole, authored, makeRedactionService(), [], "piped")).toContain(
+      '"command":{"_tag":"LandofileReset"}',
+    );
+  });
+});
+
 describe("piped config text", () => {
   const example = {
     FIRST: 'PASSWORD="first-value\n',
