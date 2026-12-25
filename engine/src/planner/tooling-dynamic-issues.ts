@@ -3,7 +3,7 @@ import {
   serviceUrlPlacementIssues,
   toolingInvocationIssues,
 } from "@lando/landofile/compiled-sites";
-import type { ParsedPendingSite } from "@lando/sdk/schema";
+import { ConfigLintRule, type ParsedPendingSite } from "@lando/sdk/schema";
 import type { ResolvedLandofile } from "./event-set.ts";
 import { pathIsBlocked } from "./landofile-scopes.ts";
 import type { PlannerIssue } from "./resolved-validation.ts";
@@ -29,7 +29,7 @@ export const toolingDynamicIssues = (
       const source = toolingIssueSource(provenance, name, issue.path);
       return {
         ...issue,
-        rule: "landofile.tooling" as const,
+        rule: ConfigLintRule.LandofileTooling,
         path: ["tooling", name, ...issue.path],
         ...(source === undefined ? {} : { source }),
       };

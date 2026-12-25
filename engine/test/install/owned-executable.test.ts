@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type InstallOwnershipError,
+  clearPendingInstallCandidate,
   isLandoExecutableName,
+  recordPendingInstallCandidate,
   refreshInstallRecord,
   resolveOwnedExecutable,
 } from "@lando/engine/install/owned-executable";
@@ -196,6 +198,153 @@ describe("resolveOwnedExecutable", () => {
       }),
     );
     expect(owned.path).toBe(fixture.executablePath);
+  });
+});
+
+describe("pending install candidate (#2090)", () => {
+  const candidateBytes = "the-candidate-binary";
+  const candidate = {
+    sha256: sha256(candidateBytes),
+    size: Buffer.byteLength(candidateBytes),
+    releaseVersion: "4.3.0",
+  };
+  const readRecord = async (recordFile: string) =>
+    Effect.runPromise(decodeInstallRecord(await readFile(recordFile, "utf8"), recordFile));
+
+  test("an update interrupted after publishing the candidate still owns it", async () => {
+    // Given the candidate recorded before publication, then published with
+    // no refresh (the process died in the window).
+    const fixture = await seed();
+    await Effect.runPromise(
+      recordPendingInstallCandidate({
+        recordFile: fixture.recordFile,
+        destination: fixture.executablePath,
+        candidate,
+      }),
+    );
+    await writeFile(fixture.executablePath, candidateBytes);
+    // When the next run resolves ownership / Then the candidate is owned,
+    // so update and uninstall proceed instead of refusing it as foreign.
+    const owned = await Effect.runPromise(
+      resolveOwnedExecutable({ recordFile: fixture.recordFile, platform: "linux" }),
+    );
+    expect(owned.sha256).toBe(candidate.sha256);
+    expect(owned.record.data.executable.sha256).toBe(sha256(fixture.bytes));
+    expect(owned.record.data.executable.pending).toEqual(candidate);
+  });
+
+  test("an update interrupted before publishing still owns the installed binary", async () => {
+    const fixture = await seed();
+    await Effect.runPromise(
+      recordPendingInstallCandidate({
+        recordFile: fixture.recordFile,
+        destination: fixture.executablePath,
+        candidate,
+      }),
+    );
+    const owned = await Effect.runPromise(
+      resolveOwnedExecutable({ recordFile: fixture.recordFile, platform: "linux" }),
+    );
+    expect(owned.sha256).toBe(sha256(fixture.bytes));
+    // Recording the candidate changed nothing else in the record.
+    const record = await readRecord(fixture.recordFile);
+    expect(record.data.executable).toMatchObject({
+      path: fixture.executablePath,
+      sha256: sha256(fixture.bytes),
+      size: Buffer.byteLength(fixture.bytes),
+      releaseVersion: "4.2.0",
+      pending: candidate,
+    });
+    expect(record.data.shellProfiles).toEqual(owned.record.data.shellProfiles);
+    const stat = await Bun.file(fixture.recordFile).stat();
+    expect(stat.mode & 0o777).toBe(0o600);
+  });
+
+  test("refresh clears the pending candidate it promotes", async () => {
+    const fixture = await seed();
+    const owned = await Effect.runPromise(
+      resolveOwnedExecutable({ recordFile: fixture.recordFile, platform: "linux" }),
+    );
+    await Effect.runPromise(
+      recordPendingInstallCandidate({
+        recordFile: fixture.recordFile,
+        destination: fixture.executablePath,
+        candidate,
+      }),
+    );
+    await writeFile(fixture.executablePath, candidateBytes);
+    await Effect.runPromise(
+      refreshInstallRecord({
+        recordFile: fixture.recordFile,
+        record: owned.record,
+        sha256: candidate.sha256,
+        size: candidate.size,
+        releaseVersion: candidate.releaseVersion,
+      }),
+    );
+    const record = await readRecord(fixture.recordFile);
+    expect(record.data.executable.sha256).toBe(candidate.sha256);
+    expect(record.data.executable.pending).toBeUndefined();
+  });
+
+  test("clearing drops the candidate only while another binary is installed", async () => {
+    const fixture = await seed();
+    const pending = { recordFile: fixture.recordFile, destination: fixture.executablePath, candidate };
+    await Effect.runPromise(recordPendingInstallCandidate(pending));
+    // The candidate landed: clearing must keep its only ownership proof.
+    await writeFile(fixture.executablePath, candidateBytes);
+    await Effect.runPromise(clearPendingInstallCandidate(pending));
+    expect((await readRecord(fixture.recordFile)).data.executable.pending).toEqual(candidate);
+    // Rollback restored the previous binary: the candidate is dropped.
+    await writeFile(fixture.executablePath, fixture.bytes);
+    await Effect.runPromise(clearPendingInstallCandidate(pending));
+    expect((await readRecord(fixture.recordFile)).data.executable.pending).toBeUndefined();
+  });
+
+  test("clearing never drops a different candidate", async () => {
+    const fixture = await seed();
+    await Effect.runPromise(
+      recordPendingInstallCandidate({
+        recordFile: fixture.recordFile,
+        destination: fixture.executablePath,
+        candidate,
+      }),
+    );
+    await Effect.runPromise(
+      clearPendingInstallCandidate({
+        recordFile: fixture.recordFile,
+        destination: fixture.executablePath,
+        candidate: { ...candidate, releaseVersion: "4.4.0" },
+      }),
+    );
+    expect((await readRecord(fixture.recordFile)).data.executable.pending).toEqual(candidate);
+  });
+
+  test("recording refuses a foreign path and a missing record", async () => {
+    const fixture = await seed();
+    expect(
+      (
+        await refusal(
+          recordPendingInstallCandidate({
+            recordFile: fixture.recordFile,
+            destination: join(fixture.root, "bin", "other-cli"),
+            candidate,
+          }),
+        )
+      ).reason,
+    ).toBe("path-mismatch");
+    expect(
+      (
+        await refusal(
+          recordPendingInstallCandidate({
+            recordFile: join(fixture.root, "install", "absent.json"),
+            destination: fixture.executablePath,
+            candidate,
+          }),
+        )
+      ).reason,
+    ).toBe("no-record");
+    expect((await readRecord(fixture.recordFile)).data.executable.pending).toBeUndefined();
   });
 });
 

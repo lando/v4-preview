@@ -1,10 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ProcessRunner, Telemetry } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
+import { resolveOwnedExecutable } from "../../src/install/owned-executable";
 import { withPluginMutationLock } from "../../src/plugins/mutation-lock";
 import { guardCoreReplacement } from "../../src/update/compatibility";
 import { type UpdateOptions, update } from "../../src/update/operation";
@@ -208,11 +209,66 @@ test("failed re-exec cannot restore old core beneath a plugin activated after re
   expect(result.coreFailure?.tag).toBe("UpdatePermissionError");
   expect(await Bun.file(executablePath).text()).toBe("candidate");
   expect(await Bun.file(`${executablePath}.bak`).text()).toBe("old");
-  expect((await Bun.file(join(root, "install", "record.json")).json()).data.executable).toMatchObject({
+  const refreshed = (await Bun.file(join(root, "install", "record.json")).json()).data.executable;
+  expect(refreshed).toMatchObject({
     sha256: binarySha,
     size: binaryBytes.length,
     releaseVersion: "4.2.0",
   });
+  expect(refreshed.pending).toBeUndefined();
+});
+
+test("records the candidate before POSIX publication so an interruption still owns it (#2090)", async () => {
+  const options = await fixture();
+  const root = roots[roots.length - 1];
+  const fetchManifest = options.fetchManifestBytes;
+  if (root === undefined || fetchManifest === undefined) throw new Error("missing fixture");
+  const executablePath = join(root, "bin", "lando4");
+  const recordFile = join(root, "install", "record.json");
+  let publications = 0;
+  const result = await run({
+    ...options,
+    verifyChecksumSignature: () => Effect.void,
+    fetchManifestBytes: async (url) =>
+      url === "https://fixture.invalid/lando"
+        ? binaryBytes
+        : url === "https://fixture.invalid/SHA256SUMS"
+          ? new TextEncoder().encode(`${binarySha}  lando\n`)
+          : fetchManifest(url),
+    selfUpdate: {
+      platform: "linux",
+      arch: "x64",
+      argv: [],
+      execve: () => Effect.void,
+      rename: async (from, to) => {
+        if (to === executablePath && from !== `${executablePath}.bak`) {
+          publications += 1;
+          // Before the rename the record already owns both binaries.
+          const atPublication = (await Bun.file(recordFile).json()).data.executable;
+          expect(atPublication.sha256).toBe(createHash("sha256").update("old").digest("hex"));
+          expect(atPublication.pending).toEqual({
+            sha256: binarySha,
+            size: binaryBytes.length,
+            releaseVersion: "4.2.0",
+          });
+          await rename(from, to);
+          // Interruption window: published, not yet refreshed, still owned.
+          const owned = await Effect.runPromise(
+            resolveOwnedExecutable({ recordFile, platform: "linux", destination: executablePath }),
+          );
+          expect(owned.sha256).toBe(binarySha);
+          return;
+        }
+        await rename(from, to);
+      },
+    },
+  });
+  expect(result.updatedCore).toBe(true);
+  expect(publications).toBe(1);
+  expect(await readFile(executablePath, "utf8")).toBe("candidate");
+  const refreshed = (await Bun.file(recordFile).json()).data.executable;
+  expect(refreshed.sha256).toBe(binarySha);
+  expect(refreshed.pending).toBeUndefined();
 });
 
 test.each(["post-swap-probe", "record-refresh"] as const)(
@@ -278,7 +334,24 @@ test.each(["post-swap-probe", "record-refresh"] as const)(
         failure === "record-refresh" ? "InstallOwnershipError" : "UpdateLaunchProbeError",
       );
       expect(await readFile(executablePath, "utf8")).toBe("old");
-      expect(await readFile(recordFile, "utf8")).toBe(originalRecord);
+      const record = await Bun.file(recordFile).json();
+      if (failure === "post-swap-probe") {
+        // The candidate never landed, so its pending entry is dropped and
+        // the original record content is restored (#2090).
+        expect(record).toEqual(JSON.parse(originalRecord));
+      } else {
+        // The record directory was unwritable, so the pending candidate
+        // could not be dropped either; the restored binary is still owned
+        // through the record's current digest.
+        expect(record.data.executable).toMatchObject({
+          sha256: createHash("sha256").update("old").digest("hex"),
+          pending: { sha256: binarySha, size: binaryBytes.length, releaseVersion: "4.2.0" },
+        });
+        const owned = await Effect.runPromise(
+          resolveOwnedExecutable({ recordFile, platform: "linux", destination: executablePath }),
+        );
+        expect(owned.sha256).toBe(createHash("sha256").update("old").digest("hex"));
+      }
       expect(probes).toBe(2);
       expect(execs).toBe(0);
       expect((await readdir(join(root, "bin"))).sort()).toEqual(["lando", "lando4"]);

@@ -1,4 +1,4 @@
-import { suggestionForUnknownKey } from "@lando/sdk/schema";
+import { ConfigLintRule, suggestionForUnknownKey } from "@lando/sdk/schema";
 import { unmovableAliasFindings } from "../commands/unmovable-aliases.ts";
 import { builtInCommandFacts } from "../composition.ts";
 import { isEphemeralStep } from "../operations/event-step-availability.ts";
@@ -20,7 +20,7 @@ const unmovableCommandAliasIssues = (resolution: ResolvedLandofile): ReadonlyArr
     },
   }).map((finding) =>
     attributePlannerIssue(resolution.provenance, {
-      rule: "landofile.tooling",
+      rule: ConfigLintRule.LandofileTooling,
       reason: finding.rule,
       path: finding.path,
       message: finding.message,
@@ -38,7 +38,7 @@ const ephemeralStepIssues = (resolution: ResolvedLandofile): ReadonlyArray<Plann
       if (!host && event !== "post-destroy") return [];
       return [
         attributePlannerIssue(resolution.provenance, {
-          rule: "landofile.event",
+          rule: ConfigLintRule.LandofileEvent,
           path: [...path, host ? "service" : "ephemeral"],
           message: host
             ? `events.${event}[${index}] sets ephemeral: true with service: ":host"; a one-off container copies a service.`
@@ -65,7 +65,7 @@ export const toolingAndEventIssues = (resolution: ResolvedLandofile): ReadonlyAr
     const serviceTypeId = provenance[name]?.serviceTypeId;
     const source = toolingIssueSource(provenance, name, []);
     const issue = (message: string, suggestion: string): PlannerIssue => ({
-      rule: "landofile.tooling",
+      rule: ConfigLintRule.LandofileTooling,
       path: ["tooling", name],
       message,
       suggestion,
@@ -94,7 +94,7 @@ export const toolingAndEventIssues = (resolution: ResolvedLandofile): ReadonlyAr
       const suggestion = suggestionForUnknownKey(name, valid);
       issues.push(
         attributePlannerIssue(resolution.provenance, {
-          rule: "landofile.event",
+          rule: ConfigLintRule.LandofileEvent,
           path: ["events", name],
           message: `Unknown app event ${name}.`,
           suggestion: suggestion ?? `Use one of: ${valid.join(", ")}.`,

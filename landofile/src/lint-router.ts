@@ -1,5 +1,5 @@
 import { isPlainRecord, valueOriginAt } from "@lando/sdk/landofile";
-import type { ConfigLintViolation } from "@lando/sdk/schema";
+import { ConfigLintRule, type ConfigLintViolation } from "@lando/sdk/schema";
 import { attributeLintIssue } from "./lint-source.ts";
 import type { AuthoredDocument } from "./provenance.ts";
 
@@ -13,7 +13,7 @@ export const routerBindWarnings = (document: AuthoredDocument): readonly ConfigL
   return [
     attributeLintIssue(
       {
-        rule: "router.bind-address-global-only",
+        rule: ConfigLintRule.RouterBindAddressGlobalOnly,
         severity: "warning",
         path: [...BIND_PATH],
         message: "router.bindAddress is global-only and does not change the shared router bind.",

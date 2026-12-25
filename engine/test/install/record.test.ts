@@ -27,6 +27,11 @@ const record = {
   data: { executable, shellProfiles: [{ path: "/home/test/.profile", blockSha256: digest }] },
 } as const;
 const regular = { isFile: true, isSymbolicLink: false, isDirectory: false, size: 4 };
+const pending = { sha256: "b".repeat(64), size: 9, releaseVersion: "4.3.0" };
+const recordWithPending = {
+  ...record,
+  data: { ...record.data, executable: { ...executable, pending } },
+} as const;
 
 describe("install record decoding", () => {
   test.each([undefined, "4.0.0-dev.1"])("accepts canonical v1 with releaseVersion %s", (releaseVersion) => {
@@ -42,6 +47,14 @@ describe("install record decoding", () => {
     const result = Effect.runSync(decodeInstallRecord(JSON.stringify(input), "record.json"));
     // Then
     expect(result).toEqual(input);
+    expect(Schema.is(InstallRecord)(result)).toBe(true);
+  });
+
+  test("accepts a v1 record carrying a pending update candidate", () => {
+    // Given a candidate recorded before publication (#2090) / When decoded
+    const result = Effect.runSync(decodeInstallRecord(JSON.stringify(recordWithPending), "record.json"));
+    // Then it round-trips whole.
+    expect(result).toEqual(recordWithPending);
     expect(Schema.is(InstallRecord)(result)).toBe(true);
   });
 
@@ -72,6 +85,21 @@ describe("install record decoding", () => {
     },
     { name: "missing version", value: { data: record.data }, reason: "schema" },
     { name: "null", value: null, reason: "schema" },
+    ...[
+      { ...pending, sha256: "bad" },
+      { ...pending, size: -1 },
+      { ...pending, size: 1.5 },
+      { sha256: pending.sha256, size: pending.size },
+      { ...pending, extra: true },
+      "candidate",
+    ].map((candidate) => ({
+      name: `pending ${JSON.stringify(candidate)}`,
+      value: {
+        ...record,
+        data: { ...record.data, executable: { ...executable, pending: candidate } },
+      },
+      reason: "schema",
+    })),
   ];
   test.each(cases)("rejects $name", ({ value, reason }) => {
     // Given / When
@@ -101,6 +129,44 @@ describe("destination ownership", () => {
       expect(result).toEqual({ owned: true });
     },
   );
+  test.each([
+    { name: "installed binary while a candidate is pending", stat: regular, hash: digest },
+    {
+      name: "pending candidate published before an interruption (#2090)",
+      stat: { ...regular, size: pending.size },
+      hash: pending.sha256,
+    },
+  ])("owns $name", ({ stat, hash }) => {
+    // Given a record whose update was interrupted around publication / When judged
+    const result = installRecordOwnsDestination(recordWithPending, executable.path, stat, hash);
+    // Then either whole candidate proves ownership.
+    expect(result).toEqual({ owned: true });
+  });
+  test.each([
+    {
+      name: "pending digest with the installed size",
+      stat: regular,
+      hash: pending.sha256,
+      reason: "size-mismatch",
+    },
+    {
+      name: "installed digest with the pending size",
+      stat: { ...regular, size: pending.size },
+      hash: digest,
+      reason: "size-mismatch",
+    },
+    {
+      name: "foreign digest with the pending size",
+      stat: { ...regular, size: pending.size },
+      hash: "c".repeat(64),
+      reason: "digest-mismatch",
+    },
+  ])("rejects $name", ({ stat, hash, reason }) => {
+    // Given a digest/size pair split across candidates / When judged
+    const result = installRecordOwnsDestination(recordWithPending, executable.path, stat, hash);
+    // Then no candidate matches whole.
+    expect(result).toEqual({ owned: false, reason });
+  });
   test.each([
     {
       name: "different path",
@@ -261,6 +327,44 @@ describe("install record filesystem integration", () => {
       }
     },
   );
+
+  test("verifies a destination matching only the pending candidate", async () => {
+    // Given an update interrupted after publishing the candidate (#2090):
+    // the binary on disk is the candidate, the record still names the old
+    // executable as current.
+    const root = await mkdtemp(join(tmpdir(), "lando-install-pending-"));
+    try {
+      const file = join(root, "record.json");
+      const destination = join(root, "lando4");
+      const candidate = "candidate-binary";
+      await writeFile(destination, candidate);
+      await writeFile(
+        file,
+        JSON.stringify({
+          ...record,
+          data: {
+            ...record.data,
+            executable: {
+              ...executable,
+              path: destination,
+              pending: {
+                sha256: new Bun.CryptoHasher("sha256").update(candidate).digest("hex"),
+                size: candidate.length,
+                releaseVersion: "4.3.0",
+              },
+            },
+          },
+        }),
+      );
+      // When ownership is verified / Then the candidate is owned.
+      const result = await Effect.runPromise(
+        verifyInstallRecordOwnership(file, destination).pipe(Effect.provide(BunFileSystem.layer)),
+      );
+      expect(result).toEqual({ owned: true });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("recording shell profiles", () => {
@@ -341,6 +445,26 @@ describe("recording shell profiles", () => {
         size: 5,
         releaseVersion: "4.1.0",
       });
+      expect(result.data.shellProfiles).toEqual([profile(1)]);
+    }));
+
+  test("recording a profile keeps a pending update candidate", () =>
+    withRecord(async (file) => {
+      // Given a candidate recorded before publication (#2090).
+      await writeFile(
+        file,
+        JSON.stringify({
+          ...record,
+          data: { ...record.data, executable: { ...executable, pending }, shellProfiles: [] },
+        }),
+      );
+      // When setup records a shell profile meanwhile.
+      await Effect.runPromise(
+        recordInstallShellProfile(file, profile(1)).pipe(Effect.provide(BunFileSystem.layer)),
+      );
+      // Then the candidate survives for the interrupted update.
+      const result = await recorded(file);
+      expect(result.data.executable.pending).toEqual(pending);
       expect(result.data.shellProfiles).toEqual([profile(1)]);
     }));
 

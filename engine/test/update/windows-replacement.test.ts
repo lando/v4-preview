@@ -105,7 +105,25 @@ test.each(["lando.exe", "LANDO.EXE", "lando4.exe", "LANDO4.EXE"])(
         moves.push([from, to]);
         expect(await Bun.file(f.input.executablePath).text()).toBe("old");
         expect(await Bun.file(f.input.backupPath).text()).toBe("old");
+        // The candidate is recorded before publication (#2090), so dying
+        // after this rename leaves a binary the record already owns.
+        const atPublication = await Bun.file(f.input.installRecordFile).json();
+        expect(atPublication.data.executable.sha256).toBe(Bun.SHA256.hash("old", "hex"));
+        expect(atPublication.data.executable.pending).toEqual({
+          sha256: Bun.SHA256.hash("new-version-bytes", "hex"),
+          size: 17,
+          releaseVersion: "4.2.0",
+        });
         await rename(from, to);
+        // Interruption window: published, not yet refreshed, still owned.
+        const owned = await Effect.runPromise(
+          resolveOwnedExecutable({
+            recordFile: f.input.installRecordFile,
+            platform: "win32",
+            destination: f.input.executablePath,
+          }),
+        );
+        expect(owned.sha256).toBe(Bun.SHA256.hash("new-version-bytes", "hex"));
       }),
     );
     // Then only Lando 4 is replaced and its durable ownership follows the new bytes.
@@ -127,6 +145,42 @@ test.each(["lando.exe", "LANDO.EXE", "lando4.exe", "LANDO4.EXE"])(
     expect(finish).toHaveBeenCalledWith(f.input.token, undefined);
   },
 );
+
+test("refuses staged bytes that differ from the recorded pending candidate", async () => {
+  // Given the scheduling process recorded a candidate, then the staged file
+  // was swapped for different bytes before the helper ran.
+  const f = await fixture();
+  const recorded = {
+    ...f.record,
+    data: {
+      ...f.record.data,
+      executable: {
+        ...f.record.data.executable,
+        pending: {
+          sha256: Bun.SHA256.hash("recorded candidate", "hex"),
+          size: "recorded candidate".length,
+          releaseVersion: "4.2.0",
+        },
+      },
+    },
+  };
+  await writeFile(f.input.installRecordFile, JSON.stringify(recorded), { mode: 0o600 });
+  // When the helper runs, it must not adopt the swapped bytes by re-recording.
+  const moves: string[][] = [];
+  const ok = await Effect.runPromise(
+    runWindowsReplacement(f.input, f.handoff, async (from, to) => {
+      moves.push([from, to]);
+      await rename(from, to);
+    }),
+  );
+  expect(ok).toBe(false);
+  expect(moves).toEqual([]);
+  expect(await Bun.file(f.input.executablePath).text()).toBe("old");
+  expect(await Bun.file(f.input.stagedBinaryPath).text()).toBe("new");
+  expect(await Bun.file(f.input.installRecordFile).json()).toEqual(recorded);
+  const receipt = await Effect.runPromise(f.handoff.consumeDeferred(f.input.token));
+  expect(receipt?.coreFailure?.message).toContain("not the recorded candidate");
+});
 
 test.each(["other.exe", "lando4", "digest-drift", "path-mismatch"])(
   "refuses %s at swap time without moving anything",
@@ -202,7 +256,11 @@ test.each(["replacement", "record-refresh"])(
           ],
     );
     expect(await Bun.file(f.input.executablePath).text()).toBe("old");
-    if (failure === "replacement") expect(await Bun.file(f.input.installRecordFile).text()).toBe(before);
+    // A replacement that never published drops its recorded candidate
+    // (#2090), restoring the original record content.
+    if (failure === "replacement") {
+      expect(await Bun.file(f.input.installRecordFile).json()).toEqual(JSON.parse(before));
+    }
     const coreFailure = (await Effect.runPromise(f.handoff.consumeDeferred(f.input.token)))?.coreFailure;
     expect(coreFailure?.tag).toBe(
       failure === "replacement" ? "UpdatePermissionError" : "InstallOwnershipError",

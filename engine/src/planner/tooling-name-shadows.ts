@@ -1,8 +1,9 @@
-import type {
-  AppPlanBase,
-  LandoCommandWarning,
-  PluginManifest,
-  ValidationIssueSource,
+import {
+  type AppPlanBase,
+  ConfigLintRule,
+  type LandoCommandWarning,
+  type PluginManifest,
+  type ValidationIssueSource,
 } from "@lando/sdk/schema";
 import type { CommandAliasPolicy } from "../commands/alias-policy.ts";
 import { type CommandNamespace, type CommandOwner, resolveCommandNamespace } from "../commands/ownership.ts";
@@ -174,7 +175,7 @@ export const toolingNameShadowIssues = (
   policy: CommandAliasPolicy | undefined,
 ): ReadonlyArray<PlannerIssue & { readonly severity: "warning" }> =>
   toolingNameShadows(resolution.toolingResolution, policy, resolution.manifests).map((shadow) => ({
-    rule: "landofile.tooling",
+    rule: ConfigLintRule.LandofileTooling,
     reason: shadow.reason,
     severity: "warning",
     path: ["tooling", shadow.task],

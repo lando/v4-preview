@@ -2,7 +2,7 @@ import { bunShellScriptPaths } from "@lando/landofile/bun-sh-discovery";
 import { attributeLintIssue } from "@lando/landofile/lint";
 import { provenanceOf } from "@lando/landofile/provenance";
 import { valueOriginAt } from "@lando/sdk/landofile";
-import type { LoadScopedLandofile } from "@lando/sdk/schema";
+import { ConfigLintRule, type LoadScopedLandofile } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import type { HostCodeDocument } from "../planner/planned-host-code.ts";
 import { installedPluginCommands } from "../plugins/contribution-graph.ts";
@@ -34,7 +34,7 @@ export const lintProjectHostCode = Effect.fnUntraced(function* (
     .map(({ kind, path, detail }) =>
       attributeLintIssue(
         {
-          rule: "landofile.host-access",
+          rule: ConfigLintRule.LandofileHostAccess,
           severity: "info",
           reason: kind,
           path,
