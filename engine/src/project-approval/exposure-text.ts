@@ -25,8 +25,8 @@ const ENGINE_SOCKET = /^(?:(?:docker|podman|containerd)[\w.-]*\.sock|docker_engi
 const socketLines = (place: string, isSocket: boolean): readonly string[] =>
   ENGINE_SOCKET.test(basename(place))
     ? [
-        "  This socket controls a container engine. It gives the service almost full",
-        "  control of this computer, even when it is read-only.",
+        "  This socket controls a container engine.",
+        "  It gives the service almost full control of this computer, even read-only.",
       ]
     : isSocket || place.endsWith(".sock")
       ? ["  This is a socket, so the service can talk to the program behind it."]

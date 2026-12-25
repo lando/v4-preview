@@ -331,8 +331,8 @@ router:
     "services.web.mounts.2": [
       `Let service web read ${shared}/docker.sock`,
       "  The service sees it as /s.sock.",
-      "  This socket controls a container engine. It gives the service almost full",
-      "  control of this computer, even when it is read-only.",
+      "  This socket controls a container engine.",
+      "  It gives the service almost full control of this computer, even read-only.",
     ],
     "services.web.mounts.3": [
       "Let service web read and change /nowhere/app.sock",
