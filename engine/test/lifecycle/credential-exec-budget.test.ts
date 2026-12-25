@@ -172,6 +172,19 @@ test.each(["mysql", "mariadb"] as const)(
   },
 );
 
+test.each(["mysql", "mariadb"] as const)(
+  "a first %s start on a volume an earlier failed start created reports no credential change",
+  async (family) => {
+    const fixture = await seededActivation(family, { rootPassword: "RootPassword1!" });
+    const server = coldMysqlServer(family);
+
+    expect(await fixture.run("created", mysqlExec(server), false)).toEqual([]);
+
+    expect(server.writes.filter((write) => write.includes("app_user"))).toHaveLength(2);
+    expect(await Effect.runPromise(fixture.warnings.list)).toEqual([]);
+  },
+);
+
 test("a cold PostgreSQL start adopts the administrator within its exec budget", async () => {
   const fixture = await seededActivation("postgres");
   const server = coldPostgresServer();
