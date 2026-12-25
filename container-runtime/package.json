@@ -136,6 +136,7 @@
     "./container-provider": "./src/container-provider.ts",
     "./project-user-realization": "./src/project-user-realization.ts",
     "./purge-placement": "./src/purge-placement.ts",
+    "./engine-liveness": "./src/engine-liveness.ts",
     "./quiet-volume": "./src/quiet-volume.ts"
   },
   "files": ["./src", "./dist", "!./dist/**/*.tsbuildinfo"],

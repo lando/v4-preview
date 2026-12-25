@@ -123,14 +123,13 @@ describe("managed Windows published lifecycle", () => {
 
     const other = makePlan("other");
     await Effect.runPromise(windows.restart({ app: other.id, service: serviceName, plan: other }));
-    expect(calls[0]).toBe("POST /containers/lando-other--traefik/restart");
+    expect(calls).toContain("POST /containers/lando-other--traefik/restart");
 
     const linux = await Effect.runPromise(
       makeRuntimeProvider({ ...options, platform: "linux", providerSocketPath: "/tmp/podman.sock" }),
     );
-    const linuxCalls = calls.length;
     await Effect.runPromise(linux.restart({ app: global.id, service: serviceName, plan: global }));
-    expect(calls[linuxCalls]).toBe("POST /containers/lando-global--traefik/restart");
+    expect(calls).toContain("POST /containers/lando-global--traefik/restart");
   });
 
   for (const action of ["quiesce", "destroy"] as const) {

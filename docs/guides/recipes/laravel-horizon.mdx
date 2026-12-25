@@ -14,11 +14,11 @@ This builds on [Run the Laravel recipe](./laravel-workflow.mdx). The app name be
 ## Scaffold Laravel with a worker
 
 ```sh
-lando init --recipe laravel --name=horizon-demo --yes --answer=worker=true
+lando init --recipe laravel --name=horizon-demo --yes --answer=worker=true --answer=redis=true
 cd horizon-demo
 ```
 
-`--answer=worker=true` adds a `worker` service that mounts the same project directory as `appserver`, `vendor` included. In an app you already initialized, set `recipe.options.worker` to `true` instead, as [Change recipe options after init](./recipe-options.mdx) shows.
+`--answer=worker=true` adds a `worker` service that mounts the same project directory as `appserver`, `vendor` included. `--answer=redis=true` adds the `cache` service, gives both PHP services the phpredis extension, and sets `REDIS_HOST` in `.env`. In an app you already initialized, set `recipe.options.worker` and `recipe.options.redis` to `true` instead, as [Change recipe options after init](./recipe-options.mdx) shows.
 
 Before the first start, give both services the app's URL and run Horizon in the worker:
 
@@ -56,35 +56,32 @@ lando app:config:lint
 
 Don't run `lando start` yet. The worker's command needs Laravel and Horizon, so install them first.
 
-## Install Laravel, Horizon, and Predis
+## Install Laravel and Horizon
 
-From the app directory on your host, scaffold Laravel and install the queue packages. The app is stopped, so the first command starts `appserver` and the services it depends on, `database` and `cache`, then runs. The worker stays down:
+From the app directory on your host, scaffold Laravel and install Horizon. The app is stopped, so the first command builds the PHP image with phpredis, starts `appserver` and the services it depends on, `database` and `cache`, then runs. The worker stays down:
 
 ```sh
 lando create-project laravel/laravel
 lando artisan --version
-lando composer require laravel/horizon predis/predis --no-interaction
+lando composer require laravel/horizon --no-interaction
 lando artisan horizon:install
 ```
 
-`horizon:install` writes `config/horizon.php` and registers its service provider. Stock PHP includes Horizon's required `pcntl` and `posix` extensions, but not `phpredis`; use the Composer-installed Predis client.
+`horizon:install` writes `config/horizon.php` and registers its service provider. Stock PHP already loads Horizon's required `pcntl` and `posix` extensions, and the recipe's `redis` option added phpredis, so you don't need the Predis package.
 
 On Linux with the default provider, Composer, Artisan, PHP web workers, and the Horizon worker run as `www-data`. Files they write to the app mount belong to you on the host. If Laravel can't write to a directory on another platform or provider, see [Who owns your app files](../services/file-ownership.mdx).
 
 ## Point Laravel at Redis
 
-The MariaDB settings are already in `.env`, in a block Lando keeps there, and `create-project` ran the first migration with them. Each start, including the one `create-project` triggered, appends that block if `.env` has none, updates it in place if its values changed, and leaves the file untouched otherwise. The password isn't in that block: Lando sets `DB_PASSWORD` in the service's environment. See [Write service settings to a dotenv file](../services/dotenv-files.mdx). Set the rest yourself, replacing the lines `.env` already has for these names:
+The MariaDB settings and `REDIS_HOST=cache` are already in `.env`, in a block Lando keeps there, and `create-project` ran the first migration with them. Each start, including the one `create-project` triggered, appends that block if `.env` has none, updates it in place if its values changed, and leaves the file untouched otherwise. The password isn't in that block: Lando sets `DB_PASSWORD` in the service's environment. See [Write service settings to a dotenv file](../services/dotenv-files.mdx). Set the rest yourself, replacing the lines `.env` already has for these names:
 
 ```dotenv
 APP_ENV=local
 LOG_CHANNEL=stderr
 QUEUE_CONNECTION=redis
-REDIS_CLIENT=predis
-REDIS_HOST=cache
-REDIS_PORT=6379
 ```
 
-Leave the `APP_URL` line `.env` ships with. Laravel never lets `.env` replace a variable the container already has, so the value from `.lando.yml` wins. Use the service key `cache`, not `127.0.0.1`. Horizon only drives the `redis` queue connection, so `QUEUE_CONNECTION=redis` is the switch that matters. `LOG_CHANNEL=stderr` puts job logs in `lando logs`.
+Leave the `APP_URL` line `.env` ships with. Laravel never lets `.env` replace a variable the container already has, so the value from `.lando.yml` wins. Leave the `REDIS_` lines as Laravel ships them; the `REDIS_HOST` in Lando's block comes later in the file and wins. Horizon only drives the `redis` queue connection, so `QUEUE_CONNECTION=redis` is the switch that matters. `LOG_CHANNEL=stderr` puts job logs in `lando logs`.
 
 ## Start Horizon
 
@@ -210,7 +207,7 @@ lando destroy --keep-data
   <Scenario id="reader-path" render>
     <Hidden reason="The reader already ran init and the edits above">
       <Step name="scaffold">
-        <Run command="lando init . --recipe laravel --name=laravel-horizon --yes --answer=worker=true" />
+        <Run command="lando init . --recipe laravel --name=laravel-horizon --yes --answer=worker=true --answer=redis=true" />
         <Verify command="lando app:config --jq .result.landofile.services.worker.command" expect={{ stdout: "php artisan queue:work\n" }} />
       </Step>
       <Step name="run-horizon">
@@ -227,6 +224,7 @@ lando destroy --keep-data
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"restart\":\\s*\"unless-stopped\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"APP_URL\":\\s*\"\\{\\{ services\\.appserver\\.url \\}\\}\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"cache\":\\s*\\{[^}]*\"type\":\\s*\"redis\"" } }} />
+      <Verify command={`lando app:config --jq '[.result.landofile.services.appserver.extensions, .result.landofile.services.worker.extensions] | flatten | join(",")'`} expect={{ stdout: "redis,redis\n" }} />
       <Verify command={`lando app:config --jq '.result.landofile.services.worker.depends_on | [.cache.condition, .database.condition] | join(",")'`} expect={{ stdout: "service_healthy,service_healthy\n" }} />
     </Step>
     <Step name="start">
@@ -240,20 +238,24 @@ lando destroy --keep-data
   </Scenario>
   <Scenario id="runtime-horizon" layer="e2e" timeout={900000} render={false} reason="Check that the edited worker starts Horizon on Redis and Apache routes to its dashboard">
     <Step name="install-horizon">
-      <Run command="lando init . --recipe laravel --name=laravel-horizon --yes --answer=worker=true" />
+      <Run command="lando init . --recipe laravel --name=laravel-horizon --yes --answer=worker=true --answer=redis=true" />
       <Run command={`lando app:config:set services.appserver.environment.APP_URL '{{ services.appserver.url }}'`} />
       <Run command={`lando app:config:set services.worker.environment.APP_URL '{{ services.appserver.url }}'`} />
       <Run command={`lando app:config:set services.worker.command "php artisan horizon"`} />
       <Run command={`lando app:config:set 'variants[+]' '\nwhen: "{{ recipe.worker }}"\nconfig:\n  services:\n    worker:\n      depends_on:\n        database:\n          condition: service_healthy\n        cache:\n          condition: service_healthy\n' --type yaml`} />
       <Verify command="lando app:config --jq .result.landofile.services.worker.command" expect={{ stdout: "php artisan horizon\n" }} />
       <Run command={`lando create-project laravel/laravel "^13"`} />
-      <Run command="lando exec appserver -- composer require laravel/horizon predis/predis --no-interaction" />
+      <Run command="lando composer require laravel/horizon --no-interaction" />
+      <Verify command="lando exec appserver -- php -m" expect={{ stdout: { regex: "\\nredis\\r?\\n" } }} />
+      <Verify command="lando composer show --name-only" expect={{ stdout: { not: { regex: "predis" } } }} />
       <Run command="lando exec appserver -- php artisan horizon:install" />
-      <Run command={`lando exec appserver -- sed -i 's/^QUEUE_CONNECTION=.*/QUEUE_CONNECTION=redis/;s/^REDIS_CLIENT=.*/REDIS_CLIENT=predis/;s/^REDIS_HOST=.*/REDIS_HOST=cache/' .env`} />
+      <Run command={`lando exec appserver -- sed -i 's/^QUEUE_CONNECTION=.*/QUEUE_CONNECTION=redis/' .env`} />
+      <Verify command="lando exec appserver -- grep ^REDIS_CLIENT= .env" expect={{ stdout: "REDIS_CLIENT=phpredis\n" }} />
     </Step>
     <Step name="check-worker">
       <Run command="lando start --format=json" />
       <Verify command="lando exec worker -- php artisan horizon:status" expect={{ stdout: { regex: "Horizon is running" } }} />
+      <Verify command={`lando exec worker -- php artisan tinker --execute 'echo get_class(app("redis")->connection()->client());'`} expect={{ stdout: { regex: "^Redis\\b" } }} />
       <Verify command="lando exec appserver -- curl -s -o /dev/null -w '%{http_code}' http://localhost/horizon" expect={{ stdout: "200" }} />
     </Step>
     <Step name="cleanup">

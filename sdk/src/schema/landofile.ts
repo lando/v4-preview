@@ -669,6 +669,14 @@ export const UploadDir = Schema.String.pipe(
 });
 export type UploadDir = typeof UploadDir.Type;
 
+// Grammar only: the service type knows which extensions exist, and names the closest one.
+const PhpExtensionName = Schema.String.check(
+  Schema.isPattern(/^[A-Za-z][A-Za-z0-9_-]*$/u, {
+    message:
+      "extensions entries are PHP extension names: a letter, then letters, digits, _ and -, such as soap or pdo_pgsql. Leave out versions and file names.",
+  }),
+).annotate({ description: "PHP extension name, such as soap, redis, or pdo_pgsql." });
+
 /**
  * ServiceConfig — what a user authors under `services.<name>:` in a Landofile.
  * Covers the fields consumed by downstream provider logic.
@@ -849,6 +857,12 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
     ini: Schema.optionalKey(IniSettings).annotate({ description: INI_SETTINGS_DESCRIPTION }),
     cnf: Schema.optionalKey(CnfSettings).annotate({ description: CNF_SETTINGS_DESCRIPTION }),
     conf: Schema.optionalKey(ConfSettings).annotate({ description: CONF_SETTINGS_DESCRIPTION }),
+    extensions: Schema.optionalKey(
+      layerMerge(Schema.Array(PhpExtensionName), keyedMerge("extension-name")),
+    ).annotate({
+      description:
+        "PHP services: extra PHP extensions to install in the service image, by name (soap, redis, imagick). A higher Landofile layer adds names to the inherited list; !override replaces it and an empty list clears it.",
+    }),
     schedule: Schema.optionalKey(ScheduleConfig).annotate({
       description:
         "Scheduled jobs for this service. Lando compiles them into one <service>-schedule sidecar cloned from this service image and build. Mounts, environment, user, and networks are copied onto that sidecar.",

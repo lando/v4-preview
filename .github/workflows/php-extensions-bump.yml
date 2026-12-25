@@ -1,0 +1,43 @@
+name: php-extensions-bump
+
+on:
+  schedule:
+    - cron: '13 5 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: php-extensions-bump
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  contents: read
+  issues: write
+  pull-requests: read
+
+jobs:
+  bump:
+    uses: ./.github/workflows/_maintenance.yml
+    secrets:
+      LANDO_AUTOMATION_APP_PRIVATE_KEY: ${{ secrets.LANDO_AUTOMATION_APP_PRIVATE_KEY }}
+    with:
+      name: php-extensions-bump
+      branch: automation/php-extensions-bump
+      owned-paths: plugins/service-lando/src/services/php-extension-pins.json
+      test-selection: php-extensions-bump
+      prepare: |
+        CANDIDATE="plugins/service-lando/src/services/php-extension-pins.json"
+        git show "origin/main:$CANDIDATE" > "$MAINT_STATE_DIR/php-extensions-baseline.json"
+        bun run update:php-extensions "$MAINT_STATE_DIR/php-extensions-baseline.json"
+      check-and-report: |
+        CANDIDATE="plugins/service-lando/src/services/php-extension-pins.json"
+        printf '%s\n' "bump PHP extension pins" > "$MAINT_TITLE_FILE"
+        bun run scripts/report-php-extensions-update.ts "$MAINT_STATE_DIR/php-extensions-baseline.json" "$CANDIDATE" > "$MAINT_BODY_FILE"
+      verify: |
+        CANDIDATE="plugins/service-lando/src/services/php-extension-pins.json"
+        git show "$BASE_REVISION:$CANDIDATE" > "$RUNNER_TEMP/php-extensions-baseline.json"
+        CHANGED="$(bun run scripts/report-php-extensions-update.ts "$RUNNER_TEMP/php-extensions-baseline.json" "$CANDIDATE" --build-targets)"
+        if [ -n "$CHANGED" ]; then
+          mapfile -t TARGETS <<< "$CHANGED"
+          bun run scripts/check-php-extensions-build.ts "${TARGETS[@]}"
+        fi
