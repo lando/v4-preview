@@ -246,9 +246,10 @@ export interface RedactedPrefix {
 export const redactSecretsPrefix = (text: string, onLineMerge?: LineMergeObserver): RedactedPrefix => {
   const staged = redactStaged(text);
   const scan = scanSecretText(staged);
-  const floor = scan.spans;
   const open = openConstruct(staged, scan.open);
   const openStart = open === undefined ? staged.length : Math.min(open.start, open.maskStart ?? open.start);
+  // As written, a color code can hide that the value goes on, so nothing in it is masked yet.
+  const floor = open === scan.open ? scan.spans : scan.spans.filter((span) => span.start < openStart);
   const held = floor.every((span) => span.end <= openStart) ? staged.length - openStart : 0;
   const readAgain = (output: string): Pass => {
     const settledEnd = output.length - held;

@@ -48,6 +48,18 @@ describe("line continuation: a released Bearer introducer", () => {
     expect(stream.push("public")).toEqual(["public"]);
   });
 
+  test("holds a colored value over a doubled quote that would close it as written", () => {
+    // Given
+    const lines = ["\u001b[1mdb_password: 'first", "it''s hunter2", "end'", "service: web\u001b[0m"];
+    // When / Then
+    const redactor = createRedactor("secrets");
+    const output = redactLineSequence({ redactor, payloadValues: () => [] }, lines);
+    expect(output.filter((line) => line !== undefined)).toEqual([
+      "\u001b[1mdb_password: [redacted]",
+      "service: web\u001b[0m",
+    ]);
+  });
+
   test("masks a token after a colored introducer was released", () => {
     // Given a color code right before the introducer.
     const time = clock();
