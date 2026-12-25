@@ -83,13 +83,14 @@ export const matchFlag = (
   if (
     isEmptyQuotedValue(raw) ||
     isQuotedOrBarePublishedDefault(raw) ||
+    isTokenCount(name, raw) ||
     keepsReference(raw, text.charCodeAt(value.end), isFlagStop)
   )
     return keptSpan(runStart, value.end);
   if (!isQuoted) {
     const word = bareWord(raw);
     if (text.charCodeAt(valueStart) === DASH || !/[\p{L}\p{N}]/u.test(word)) return undefined;
-    if (!looksLikeCredential(word) || SECRET_MOUNT.test(raw) || isTokenCount(name, raw)) return undefined;
+    if (!looksLikeCredential(word) || SECRET_MOUNT.test(raw)) return undefined;
   }
   return maskedSpan(runStart, valueStart, value.end, REDACTED);
 };

@@ -4,6 +4,7 @@ import {
   isPublicDefaultCredential,
   isSecretEnvName,
   isSecretStructuralName,
+  isTokenCountField,
   isUsableExactRedactionValue,
 } from "@lando/sdk/secrets";
 
@@ -35,6 +36,12 @@ const collectHeuristicValues = (
 };
 
 type AcceptsEnvValue = (name: string, value: string) => boolean;
+
+/** The built-in secret store reads variables with this prefix, so naming one declares its value a secret. */
+export const DEFAULT_SECRET_ENV_PREFIX = "LANDO_SECRET_";
+
+const isEnvSecret: AcceptsEnvValue = (name, value) =>
+  isSecretEnvName(name) && (name.startsWith(DEFAULT_SECRET_ENV_PREFIX) || !isTokenCountField(name, value));
 
 /** `acceptsWithin` receives the outer variable's name and judges the entries of a JSON object it holds. */
 const collectEnvValues = (
@@ -70,10 +77,7 @@ const collectEnvValues = (
 export const collectSecretEnvValues = (
   env: Readonly<Record<string, string | undefined>> | undefined,
   publicValues?: ReadonlySet<string>,
-): string[] => collectEnvValues(env, publicValues, isSecretEnvName, () => isSecretEnvName);
-
-/** The built-in secret store reads variables with this prefix, so naming one declares its value a secret. */
-export const DEFAULT_SECRET_ENV_PREFIX = "LANDO_SECRET_";
+): string[] => collectEnvValues(env, publicValues, isEnvSecret, () => isEnvSecret);
 
 const PLAIN_WORD = /^(?:[a-z]+|[A-Z]+|[A-Z][a-z]+)$/u;
 
@@ -86,7 +90,7 @@ export const looksLikeCredential = (value: string): boolean => {
 };
 
 const isHostSecret: AcceptsEnvValue = (name, value) =>
-  isSecretEnvName(name) && (name.startsWith(DEFAULT_SECRET_ENV_PREFIX) || looksLikeCredential(value));
+  isEnvSecret(name, value) && (name.startsWith(DEFAULT_SECRET_ENV_PREFIX) || looksLikeCredential(value));
 
 /**
  * For the host shell, where a secret-looking name is only a guess: `DB_PASSWORD=root` or `APP_SECRET=true`
@@ -102,4 +106,9 @@ export const collectHostSecretEnvValues = (
 export const collectSecretStructuralValues = (
   fields: Record<string, string | undefined> | undefined,
   publicValues?: ReadonlySet<string>,
-): string[] => collectHeuristicValues(fields, publicValues, isSecretStructuralName);
+): string[] =>
+  collectHeuristicValues(
+    fields,
+    publicValues,
+    (name, value) => isSecretStructuralName(name) && !isTokenCountField(name, value),
+  );

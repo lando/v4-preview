@@ -4,6 +4,7 @@ import {
   credentialTokenKind,
   isPublicDefaultCredential,
   isSecretStructuralName,
+  isTokenCountField,
   nameSegments,
   parseSecretReference,
 } from "@lando/sdk/secrets";
@@ -111,7 +112,7 @@ const literalKind = (
     return !hostsComplete || isLocalHost(url.host, hosts) || isPublicDefaultCredential(url.password)
       ? undefined
       : { kind: "url-credential", description: "holds a URL with a password," };
-  if (!isSecretStructuralName(name)) return undefined;
+  if (!isSecretStructuralName(name) || isTokenCountField(name, value)) return undefined;
   const segments = nameSegments(name);
   if (segments.some((segment) => segment === "public" || segment === "publishable")) return undefined;
   if (

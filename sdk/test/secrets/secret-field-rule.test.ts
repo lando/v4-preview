@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import {
   REDACTED,
   type ValueRedactionScope,
+  collectSensitiveInputTokens,
   createRedactor,
   redactSecretField,
   redactValueWith,
@@ -62,12 +63,12 @@ describe("one secret-named-field rule", () => {
     expect(secrets.redactValue(usage)).toEqual({
       total_tokens: 1234,
       tokenCount: 7,
-      max_tokens: REDACTED,
+      max_tokens: "4096",
       access_token: REDACTED,
       pin_token: REDACTED,
     });
     expect(secrets.redactString('{"total_tokens":1234,"max_tokens":"4096"}')).toBe(
-      '{"total_tokens":1234,"max_tokens":"[redacted]"}',
+      '{"total_tokens":1234,"max_tokens":"4096"}',
     );
   });
 
@@ -212,4 +213,15 @@ describe("exotic and schema-typed values under a secret-named key", () => {
       text: REDACTED,
     });
   });
+});
+
+test("collects no count of tokens from an input unless the input is declared sensitive", () => {
+  const values = { maxTokens: "4096", apiToken: "4097", seedTokens: "4098" };
+  expect(collectSensitiveInputTokens(values, { seedTokens: { sensitive: true } })).toEqual(["4097", "4098"]);
+});
+
+test("masks a registered value even where it is a count of tokens", () => {
+  const redactor = createRedactor("secrets", { values: ["128000"] });
+  expect(redactor.redactValue({ max_tokens: "128000" })).toEqual({ max_tokens: REDACTED });
+  expect(redactor.redactString("max_tokens=128000")).toBe(`max_tokens=${REDACTED}`);
 });

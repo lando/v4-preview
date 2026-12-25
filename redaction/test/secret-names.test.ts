@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { collectSecretEnvValues, collectSecretStructuralValues } from "../src/service.ts";
+import {
+  collectHostSecretEnvValues,
+  collectSecretEnvValues,
+  collectSecretStructuralValues,
+} from "../src/service.ts";
 
 test("collects env-specific keys without collecting tokenizer settings", () => {
   const env = {
@@ -40,4 +44,16 @@ test("collects secret-named string members from flat JSON environment maps", () 
     "label-private",
     "cache-private",
   ]);
+});
+
+test("collects no count of tokens unless its name declares it a secret", () => {
+  const env = {
+    MAX_TOKENS: "128000",
+    LANDO_SECRET_MAX_TOKENS: "64000000",
+    ACCESS_TOKEN: "12345678",
+    MODEL: '{"max_tokens":"4096","api_token":"87654321"}',
+  };
+  expect(collectSecretEnvValues(env)).toEqual(["64000000", "12345678", "87654321"]);
+  expect(collectHostSecretEnvValues(env)).toEqual(["64000000", "12345678", "87654321"]);
+  expect(collectSecretStructuralValues({ maxTokens: "128000", apiToken: "128001" })).toEqual(["128001"]);
 });

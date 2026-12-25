@@ -266,3 +266,13 @@ test("a host without an output boundary gets config text and panels masked", () 
   expect(panel).toContain("platform");
   expect(panel).not.toContain(canary);
 });
+
+test("a count of tokens stays readable in a config view and collects no value", () => {
+  const environment = { MAX_TOKENS: "128000", ACCESS_TOKEN: "128001" };
+  expect(configRedactionTokens({ config: { services: { web: { environment } } } })).toEqual(["128001"]);
+  expect(configRedactionTokens({ key: "services.web.environment.MAX_TOKENS", value: "128000" })).toEqual([]);
+  expect(configRedactionTokens({ key: "services.web.environment.ACCESS_TOKEN", value: "128001" })).toEqual([
+    "128001",
+  ]);
+  expect(configRedactionTokens({ key: "plugin.tokens", value: { main: "128002" } })).toEqual(["128002"]);
+});

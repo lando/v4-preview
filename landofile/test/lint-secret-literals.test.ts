@@ -684,3 +684,10 @@ describe("app config lint", () => {
     expect(findings).toHaveLength(1);
   });
 });
+
+test("does not call a count of tokens secret-named", () => {
+  const environment = { MAX_TOKENS: 128000, TOKEN_LIMIT: "4096", ACCESS_TOKEN: "128001" };
+  expect(warningsFor({ document: serviceEnv(environment) }).map(({ path }) => path.at(-1))).toEqual([
+    "ACCESS_TOKEN",
+  ]);
+});

@@ -131,7 +131,7 @@ describe("bounded MCP JSON", () => {
     // Then
     expect(redacted).toEqual({
       total_tokens: 1234,
-      max_tokens: "[redacted]",
+      max_tokens: "4096",
       access_token: "[redacted]",
     });
   });

@@ -204,3 +204,16 @@ test.each([
   );
   expect([...committedSensitiveLiterals(prepared.value, prepared.provenance)]).toEqual([...committed]);
 });
+
+test("a count of tokens is no sensitive occurrence, as a map or as a list", () => {
+  const document = {
+    services: {
+      web: { environment: { MAX_TOKENS: 128000, ACCESS_TOKEN: 128001 } },
+      worker: { environment: ["MAX_TOKENS=128000", "ACCESS_TOKEN=128002"] },
+    },
+  };
+  expect(Array.from(sensitiveLandofileOccurrences(document), ({ value }) => value)).toEqual([
+    "128001",
+    "128002",
+  ]);
+});

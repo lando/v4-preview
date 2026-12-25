@@ -393,6 +393,7 @@ export const matchAssignment = (
         isEmptyQuotedValue(raw) ||
         isQuotedOrBarePublishedDefault(raw) ||
         isQuotedSymbol(raw, text.charCodeAt(quoted.end)) ||
+        isTokenCount(name, raw) ||
         keepsReference(raw, text.charCodeAt(quoted.end), isAssignmentStop)
       )
         return keptSpan(runStart, quoted.end);

@@ -90,16 +90,16 @@ const TYPE_NAME =
   "(?:string|number|boolean|bool|bigint|symbol|object|unknown|any|void|never|undefined|null|nil|None|str|int|float|bytes|String)(?:\\[\\])*";
 const TYPE = new RegExp(`^${TYPE_NAME}(?:\\s*\\|\\s*${TYPE_NAME})*[,;]?$`, "u");
 const YAML_TAG = /^(?:!reset(?: null)?|!override)$/u;
-const COUNT = /^\d+(?:\.\d+)?\)*$/u;
+const COUNT = /^(\\*["']?)\d+(?:\.\d+)?\1\)*$/u;
 const COUNT_NAME = /(?:^|\.)tokens$|(?:^|\.)tokens?\.(?:counts?|used|usage|limit|budget|total|remaining)$/u;
 
 /** True for a number of tokens, as language models and parsers print it: `prompt_tokens`, `tokenCount`. */
 export const isTokenCount = (name: string, value: string): boolean =>
   COUNT.test(value) && COUNT_NAME.test(nameSegments(name).join("."));
 
-/** The same rule for one field of a structured value, so text and data agree. */
+/** The same rule for a structured or collected value, so text and data agree. */
 export const isTokenCountField = (name: string, value: unknown): boolean =>
-  typeof value === "number" && isTokenCount(name, String(value));
+  (typeof value === "number" || typeof value === "string") && isTokenCount(name, String(value));
 
 /** A bare value after `=` that says there is no secret. */
 export const isEmptyLiteral = (value: string): boolean => NULL_LIKE.test(value);

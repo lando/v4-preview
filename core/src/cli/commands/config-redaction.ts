@@ -13,7 +13,7 @@ import {
   parseConfigSelector,
   parseValidationIssuePath,
 } from "@lando/sdk/schema";
-import { isSecretFieldName, isSecretStructuralName } from "@lando/sdk/secrets";
+import { isSecretFieldName, isSecretStructuralName, isTokenCountField } from "@lando/sdk/secrets";
 import { Effect, Schema } from "effect";
 
 const collectConfigValues = (
@@ -32,7 +32,8 @@ const collectConfigValues = (
   if (typeof result !== "object" || result === null) return [];
   const tokens: string[] = [];
   for (const [key, value] of Object.entries(result)) {
-    tokens.push(...collectConfigValues(value, [...path, key], sensitive || isSecretStructuralName(key)));
+    const isSecret = isSecretStructuralName(key) && !isTokenCountField(key, value);
+    tokens.push(...collectConfigValues(value, [...path, key], sensitive || isSecret));
   }
   return tokens;
 };
@@ -55,7 +56,12 @@ export const configRedactionTokens = (result: unknown): readonly string[] => {
       collectConfigValues(
         "value" in result ? result.value : undefined,
         path,
-        path?.some((part) => typeof part === "string" && isSecretStructuralName(part)),
+        path?.some(
+          (part, index) =>
+            typeof part === "string" &&
+            isSecretStructuralName(part) &&
+            !(index === path.length - 1 && "value" in result && isTokenCountField(part, result.value)),
+        ),
       ),
     ),
   ];
