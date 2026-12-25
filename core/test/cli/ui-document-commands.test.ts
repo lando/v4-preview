@@ -835,10 +835,7 @@ const surfaces: ReadonlyArray<{
     name: "app:trust",
     compact: true,
     render: (ctx) =>
-      renderedText(
-        appTrustSpec.render({ appRoot: "/tmp/demo", action: "revoked", files: [], outsideFiles: [] }),
-        ctx,
-      ) ?? "",
+      renderedText(appTrustSpec.render({ appRoot: "/tmp/demo", action: "revoked", items: [] }), ctx) ?? "",
   },
   {
     name: "apps:scratch:list",
@@ -1878,31 +1875,38 @@ describe("app:config, global:config, and config edge cases and redaction", () =>
   });
 });
 
-test("app:trust escapes the paths of outside files", () => {
+test("app:trust shows each approved item whole, with its control characters written out", () => {
   const text = renderedText(
     appTrustSpec.render({
       appRoot: "/tmp/demo",
       action: "approved",
-      files: ["/tmp/demo/.lando.yml"],
-      outsideFiles: [
+      items: [
         {
-          step: { file: "/tmp/demo/.lando.yml", path: ["events", "post-start", 0] },
-          path: "a\u001b[2J.sql",
-          leadsTo: { kind: "file", target: "/home/me/b\nc.sql" },
+          kind: "event-command",
+          file: "/tmp/demo/.lando.yml",
+          path: ["events", "post-start", 0],
+          detail: "Run after the app starts\n    echo a\u001b[2J\n    echo b\u202e",
         },
         {
-          setting: { file: "/tmp/demo/.lando.yml", path: ["services", "web", "mounts"] },
-          path: "data\u001b[2J",
-          leadsTo: { kind: "path", target: "/home/me/private" },
+          kind: "bind-mount",
+          file: "/tmp/demo/more\n.yml",
+          path: ["services", "web", "mounts", 1],
+          detail: "Let service web read /srv",
         },
       ],
     }),
   );
-  expect(text).toContain(
-    "events.post-start[0]: a\\u001b[2J.sql leads to /home/me/b\\u000ac.sql, outside the project",
+  expect(text).toBe(
+    [
+      "Approved for /tmp/demo:",
+      "",
+      "  Run after the app starts",
+      "      echo a\\u001b[2J",
+      "      echo b\\u202e",
+      "    from .lando.yml, events.post-start[0]",
+      "",
+      "  Let service web read /srv",
+      "    from more\\u000a.yml, services.web.mounts[1]",
+    ].join("\n"),
   );
-  expect(text).toContain(
-    "services.web.mounts: data\\u001b[2J leads to /home/me/private, outside the project",
-  );
-  expect(text).not.toContain("\u001b[2J");
 });

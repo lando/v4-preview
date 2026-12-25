@@ -5,8 +5,8 @@ import { provenanceOf } from "@lando/landofile/provenance";
 import { isPathWithin } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
-import { isErrnoCode } from "@lando/sdk/errors";
-import { escapeDiagnosticText } from "@lando/sdk/renderer";
+import { type HostApprovalRequest, isErrnoCode } from "@lando/sdk/errors";
+import { hostApprovalItemLines } from "@lando/sdk/renderer";
 import type { LoadScopedLandofile } from "@lando/sdk/schema";
 import { StateStore } from "@lando/sdk/services";
 import { Effect } from "effect";
@@ -22,14 +22,15 @@ import {
 } from "../templates/consent-policy.ts";
 import { type RootPin, verifyNativeProjectRootPin } from "./authorize.ts";
 import {
-  type Exposure,
   collectBindExposures,
   collectConfigurationExposures,
   collectSecretFileExposures,
   exposureGrant,
+  exposureItem,
   physicalBind,
   refused,
 } from "./exposure-facts.ts";
+import { itemsForReport } from "./masking.ts";
 import { coveredContentDigest, makeHostApprovalStore } from "./store.ts";
 
 type TemplateFinalFile = {
@@ -39,7 +40,7 @@ type TemplateFinalFile = {
 
 interface PreparedTemplateExposure {
   readonly fingerprint: string;
-  readonly locations: readonly Pick<Exposure, "kind" | "file" | "path">[];
+  readonly items: readonly HostApprovalRequest[];
   readonly hostExposures: readonly string[];
 }
 
@@ -131,7 +132,7 @@ const projectTemplateFacts = Effect.fnUntraced(function* (
     return yield* refusal;
   return {
     grants: exposure.map((item) => exposureGrant(root, input, item)),
-    locations: exposure.map(({ kind, path, file }) => ({ kind, path, file })),
+    items: exposure.map(exposureItem),
     checks: exposure.flatMap(({ verifyUnchanged }) =>
       verifyUnchanged === undefined ? [] : [verifyUnchanged],
     ),
@@ -171,7 +172,7 @@ export const prepareTemplateProjectExposures = Effect.fnUntraced(function* (inpu
     )
   )
     return yield* refusal;
-  const { grants, locations } = yield* projectTemplateFacts(root, input.projectedLandofile, finalFiles);
+  const { grants, items } = yield* projectTemplateFacts(root, input.projectedLandofile, finalFiles);
   const fingerprint = coveredContentDigest("template-exposure", [
     input.actionFingerprint,
     rootIdentity,
@@ -179,9 +180,9 @@ export const prepareTemplateProjectExposures = Effect.fnUntraced(function* (inpu
     grants,
   ]);
   const hostExposures = Object.freeze(
-    locations.map(({ kind, file, path }) => escapeDiagnosticText(`${kind}: ${file}#${JSON.stringify(path)}`)),
+    (yield* itemsForReport(items)).map((item) => hostApprovalItemLines(item, root).join("\n")),
   );
-  const review = Object.freeze({ fingerprint, locations, hostExposures });
+  const review = Object.freeze({ fingerprint, items, hostExposures });
   templateExposureReviews.set(review, {
     rootPin: input.rootPin,
     rootIdentity,

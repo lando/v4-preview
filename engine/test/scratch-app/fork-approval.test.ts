@@ -260,7 +260,7 @@ test("a refused fork names the source app, and approving that app fixes it", asy
           kind: "bind-mount",
           file: app.landofile,
           path: ["services", "web", "mounts", 0],
-          detail: app.shared,
+          detail: expect.stringContaining(app.shared),
         },
       ],
     });
@@ -497,7 +497,11 @@ test("a question that only the copy raises names the source app, as its refusal 
         ),
       }),
     );
-    const named = { appRoot: app.root, items: [{ kind: "git-credentials", file: app.landofile, path }] };
+    const detail = expect.stringContaining("git@example.test:a/b.git");
+    const named = {
+      appRoot: app.root,
+      items: [{ kind: "git-credentials", file: app.landofile, path, detail }],
+    };
     expect(copy).not.toBe("");
     expect(questions).toEqual([named]);
     expect(refusals).toEqual([expect.objectContaining(named)]);
@@ -519,13 +523,14 @@ test("a copy is named by its source app when Lando's data directory is behind a 
       trusted: false,
       answered: new Set<string>(),
     };
+    const request = { kind: "typescript", path: [], detail: "Run it" } as const;
     for (const root of [managed, directory])
       expect(
         forkSubject(fork, {
           appRoot: root,
-          items: [{ kind: "x", file: join(root, ".lando.yml"), path: [] }],
+          items: [{ ...request, file: join(root, ".lando.yml") }],
         }),
-      ).toEqual({ appRoot: source, items: [{ kind: "x", file: join(source, ".lando.yml"), path: [] }] });
+      ).toEqual({ appRoot: source, items: [{ ...request, file: join(source, ".lando.yml") }] });
   } finally {
     await rm(temp, { recursive: true, force: true });
   }

@@ -287,10 +287,21 @@ const approveHostEvent =
   (index, reached) =>
     options.approveHostEvent?.(index, reached) ??
     Effect.fail(
-      missingEventApproval(
-        { appRoot: options.plan.root, file: options.plan.metadata.source, event: options.event, index },
-        reached,
-      ),
+      missingEventApproval({
+        appRoot: options.plan.root,
+        file: options.plan.metadata.source,
+        event: options.event,
+        index,
+        step: options.plan.events?.[options.event]?.find(
+          ({ source, sourceIndex }) => source === "project" && sourceIndex === index,
+        )?.step,
+        sites: sitesUnder(invocationAuthorityForPlan(options.plan)?.sites ?? [], [
+          "events",
+          options.event,
+          index,
+        ]),
+        ...(reached === undefined ? {} : { reached }),
+      }),
     );
 
 const runCmd = Effect.fnUntraced(function* (options: EventRuntimeOptions, leaf: ResolvedToolingCmdStepLeaf) {

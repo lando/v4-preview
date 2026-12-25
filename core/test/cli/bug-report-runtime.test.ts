@@ -15,7 +15,12 @@ import {
 
 test("approval refusals retain location lists in plain and JSON diagnostics", () => {
   const items = [
-    { kind: "tooling-command", file: "/fixture/.lando.yml", path: ["tooling", "sample", "cmd"] },
+    {
+      kind: "tooling-command",
+      file: "/fixture/.lando.yml",
+      path: ["tooling", "sample", "cmd"],
+      detail: "Run when you use `lando sample`\n    echo one\n    echo two",
+    },
   ] as const satisfies HostApprovalRequiredError["items"];
   const report = buildBugReport({
     error: new HostApprovalRequiredError({
@@ -27,7 +32,14 @@ test("approval refusals retain location lists in plain and JSON diagnostics", ()
     context: { commandId: "app:sample" },
     sourceEnv: {},
   });
-  expect(renderPlainBugReport(report)).toContain("tooling-command — /fixture/.lando.yml#tooling.sample.cmd");
+  expect(renderPlainBugReport(report)).toContain(
+    [
+      "  Run when you use `lando sample`",
+      "      echo one",
+      "      echo two",
+      "    from .lando.yml, tooling.sample.cmd",
+    ].join("\n"),
+  );
   expect(JSON.parse(renderJsonBugReport(report)).items).toEqual(items);
 });
 
@@ -261,7 +273,8 @@ test("names the file outside the project that a refused event step leads to", ()
           kind: "event-command",
           file: "/fixture/.lando.yml",
           path: ["events", "post-start", 0],
-          detail: "dumps/shop.sql leads to /elsewhere/shop.sql, outside the project",
+          detail:
+            "Run this Lando command after the app starts\n    db:import\n  dumps/shop.sql leads to /elsewhere/shop.sql, outside the project",
         },
       ],
       message: "Approval required.",
@@ -271,6 +284,6 @@ test("names the file outside the project that a refused event step leads to", ()
     sourceEnv: {},
   });
   expect(renderPlainBugReport(report)).toContain(
-    "#events.post-start[0]: dumps/shop.sql leads to /elsewhere/shop.sql, outside the project",
+    "    dumps/shop.sql leads to /elsewhere/shop.sql, outside the project\n    from .lando.yml, events.post-start[0]",
   );
 });

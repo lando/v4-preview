@@ -13,6 +13,10 @@ export const lintComponent =
   (component: string): string =>
     escapeDiagnosticText(redact(component));
 
+/** A message can hold several lines, such as a command. It is masked whole, then escaped line by line. */
+export const lintMessage = (redact: RedactComponent, message: string, indent = ""): string =>
+  redact(message).split("\n").map(escapeDiagnosticText).join(`\n${indent}`);
+
 const formatPath = (path: ConfigLintViolation["path"], text: (component: string) => string): string => {
   const formatted = formatValidationIssuePath(path);
   return formatted.length === 0 ? "(root)" : text(formatted);
@@ -40,7 +44,9 @@ const renderViolation = (
     violation.displayPath,
   );
   const where = primary === "" ? "(root)" : text(primary);
-  const lines = [`  ${where}: ${violation.severity} [${text(violation.rule)}] ${text(violation.message)}`];
+  const lines = [
+    `  ${where}: ${violation.severity} [${text(violation.rule)}] ${lintMessage(redact, violation.message, "    ")}`,
+  ];
   const scopeText = violation.scopes?.join(" and ") ?? "";
   if (source !== undefined) {
     const line = violation.line === undefined ? "" : `:${violation.line}`;

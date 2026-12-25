@@ -1,9 +1,11 @@
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
+import { typeScriptApproval } from "@lando/landofile/approval-text";
 import { attributeLintIssue } from "@lando/landofile/lint";
 import { provenanceOf } from "@lando/landofile/provenance";
 import { mapFailures } from "@lando/sdk/command-result";
 import {
+  type HostApprovalRequest,
   HostApprovalRequiredError,
   type LandofileValidationError,
   type StateStoreError,
@@ -31,13 +33,16 @@ import {
   collectBindExposures,
   collectConfigurationExposures,
   collectSecretFileExposures,
+  configurationDetail,
   effectiveComposeSecurity,
   exposureGrant,
+  exposureItem,
   projectInventory,
   refused,
 } from "./exposure-facts.ts";
+import { readinessDetail } from "./exposure-text.ts";
 import { managedGlobalRootPin } from "./global-defaults.ts";
-import { type ApprovedOutsidePath, describeOutsideFile } from "./outside-files.ts";
+import { lintMessages } from "./masking.ts";
 import { rememberReviewedSecretFiles } from "./reviewed-secret-files.ts";
 import { ScratchForkApproval, reportAtSource } from "./scratch-fork.ts";
 import { PendingProjectApprovals, makeHostApprovalStore } from "./store.ts";
@@ -142,22 +147,16 @@ const approveExposures = Effect.fnUntraced(function* (
   const [first, ...remaining] = items;
   if (first === undefined) {
     rememberSecretFiles();
-    return { files: [], outsideFiles: [] };
+    return [];
   }
   yield* verifyRoot;
-  const location = ({ kind, file, path, detail }: Exposure) => ({
-    kind,
-    file,
-    path,
-    ...(detail === undefined ? {} : { detail }),
-  });
-  const locations = [location(first), ...remaining.map(location)] as const;
+  const locations = [exposureItem(first), ...remaining.map(exposureItem)] as const;
   if (stateStore === undefined) return yield* missingProjectApproval(root, locations);
   const [unresolved, ...otherUnresolved] = items.filter((item) => item.unresolved === true);
   if (unresolved !== undefined)
     return yield* new HostApprovalRequiredError({
       appRoot: root,
-      items: [location(unresolved), ...otherUnresolved.map(location)],
+      items: [exposureItem(unresolved), ...otherUnresolved.map(exposureItem)],
       message: "Lando can't tell what the listed settings allow, so nobody can approve them.",
       remediation:
         "Give each listed setting a plain value that Lando supports, in the service that uses it, then run the command again.",
@@ -177,7 +176,7 @@ const approveExposures = Effect.fnUntraced(function* (
   const reviewLocations =
     firstUnapproved === undefined
       ? locations
-      : ([location(firstUnapproved), ...otherUnapproved.map(location)] as const);
+      : ([exposureItem(firstUnapproved), ...otherUnapproved.map(exposureItem)] as const);
   let answer: boolean | undefined;
   const decision: DecideProjectApproval =
     explicitRoot === approvalRoot || input.explicit === true
@@ -207,20 +206,7 @@ const approveExposures = Effect.fnUntraced(function* (
     );
   }
   rememberSecretFiles();
-  return {
-    files: [...new Set(items.map((item) => item.file))],
-    outsideFiles: items.flatMap(({ file, path, outside }): ApprovedOutsidePath[] =>
-      outside === undefined
-        ? []
-        : [
-            {
-              setting: { file, path },
-              path: outside.path,
-              leadsTo: { kind: "path", target: outside.target },
-            },
-          ],
-    ),
-  };
+  return items.map(exposureItem);
 });
 
 const approvePlan = (...request: Parameters<typeof approveExposures>) => {
@@ -241,7 +227,7 @@ export const projectExposureApprovalLayer = (explicitRoot?: string, decide?: Dec
     ),
   );
 
-/** Approve what the project exposes. Returns the files that declare it, and the paths outside the project it reaches. */
+/** Approve everything the project exposes, and return it. */
 export const admitProjectExposures = Effect.fnUntraced(function* (landofile: LoadScopedLandofile) {
   const config = yield* Effect.serviceOption(ConfigService);
   const globalConfig = Option.isSome(config) ? yield* config.value.load : undefined;
@@ -295,7 +281,8 @@ export const recheckProjectExposure = Effect.fnUntraced(function* (plan: AppPlan
   }
   const services = Object.entries(plan.services);
   const [security, ...otherSecurity] = effectiveComposeSecurity(plan, file);
-  if (security !== undefined) return yield* refused(plan.root, [security, ...otherSecurity]);
+  if (security !== undefined)
+    return yield* refused(plan.root, [exposureItem(security), ...otherSecurity.map(exposureItem)]);
   for (const [name, service] of services) {
     const probe = effectiveReadiness(service);
     if (
@@ -308,6 +295,7 @@ export const recheckProjectExposure = Effect.fnUntraced(function* (plan: AppPlan
           kind: "readiness-command",
           file,
           path: ["services", name, service.readiness === undefined ? "healthcheck" : "readiness"],
+          detail: readinessDetail(name, probe.command),
         },
       ]);
     }
@@ -331,16 +319,16 @@ export const recheckProjectExposure = Effect.fnUntraced(function* (plan: AppPlan
   const [first, ...rest] = yield* collectBindExposures({ plan }, [root], file).pipe(
     Effect.catchTag("LandofileValidationError", (error) => Effect.fail(landofileInvalid(root, file, error))),
   );
-  if (first !== undefined) return yield* refused(root, [first, ...rest]);
+  if (first !== undefined) return yield* refused(root, [exposureItem(first), ...rest.map(exposureItem)]);
   const secretFiles = yield* collectSecretFileExposures({ plan }, [root], file);
   const [secret, ...otherSecrets] = secretFiles.exposures;
-  if (secret !== undefined) return yield* refused(root, [secret, ...otherSecrets]);
+  if (secret !== undefined)
+    return yield* refused(root, [exposureItem(secret), ...otherSecrets.map(exposureItem)]);
   rememberReviewedSecretFiles(plan, secretFiles.paths);
 });
 
 /**
- * Location-only diagnostics for everything but tooling and event steps, which `lintProjectHostCode`
- * lists. Lint does not grant approval or run an authored command.
+ * What a project asks to use, except for tooling and event steps, which `lintProjectHostCode` lists. Lint does not grant approval or run an authored command.
  */
 export const lintProjectHostAccess = Effect.fnUntraced(function* (
   landofile: LoadScopedLandofile,
@@ -370,25 +358,36 @@ export const lintProjectHostAccess = Effect.fnUntraced(function* (
       inventory.provenance.documents,
     );
   const approvals: ConfigLintViolation[] = [];
-  for (const item of inventory.items) {
-    if (["bind-mount", "secret-file", "unavailable-authority"].includes(item.kind)) continue;
-    if (item.path[0] === "tooling" || item.path[0] === "events") continue;
-    approvals.push(
-      report({
-        reason: item.kind,
-        path: item.path,
-        source: item.source,
-        message: "Project host access requires approval before it takes effect.",
-      }),
-    );
+  const messageFor = (item: HostApprovalRequest) => Effect.map(lintMessages([item]), (texts) => texts.join());
+  for (const { kind, path, source } of inventory.items) {
+    if (path[0] === "tooling" || path[0] === "events") continue;
+    const place = { reason: kind, path, source };
+    switch (kind) {
+      case "container-security":
+      case "router-bind":
+      case "agent-forwarding":
+      case "readiness-command": {
+        const at = { file: "file" in source ? (source.file ?? file) : file, path: source.path };
+        const detail = configurationDetail(kind, path, inventory);
+        approvals.push(report({ ...place, message: yield* messageFor({ kind, ...at, detail }) }));
+        break;
+      }
+      case "agent-sandbox":
+        approvals.push(
+          report({ ...place, message: "Project host access requires approval before it takes effect." }),
+        );
+        break;
+      default:
+    }
   }
   for (const mount of mounts) {
+    const message = yield* messageFor(mount);
     const at = (path: Exposure["path"]) =>
       report({
         reason: mount.kind,
         path: mount.composedPath,
         source: { file: mount.file, layer: mount.layer, path },
-        message: `${mount.outside === undefined ? "" : `${describeOutsideFile(mount.outside.path, { kind: "path", target: mount.outside.target })}. `}Project host access requires approval before it takes effect.`,
+        message,
       });
     const finding = at(mount.path);
     // An entry of an inline list has no line of its own, so point at the list.
@@ -406,7 +405,7 @@ export const lintProjectHostAccess = Effect.fnUntraced(function* (
         reason: "typescript",
         path: [],
         source: { file: source.file, layer: source.layer, path: [] },
-        message: "A TypeScript Landofile layer requires approval before evaluation.",
+        message: yield* messageFor(typeScriptApproval(source.file)),
       }),
     );
   }

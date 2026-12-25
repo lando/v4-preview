@@ -127,6 +127,7 @@ secrets:
       file: file(name),
       path: [...path],
       detail: expect.stringContaining(outside(target)),
+      outside: [{ path: outside(target), leadsTo: { kind: "path", target: outside(target) } }],
     });
 
   const linted = await app.lint();
@@ -141,15 +142,9 @@ secrets:
       }),
     );
 
-  const { files, outsideFiles } = await app.trust();
-  expect([...files].sort()).toEqual([".lando.local.yml", ".lando.yml", "services.yml"].map(file).sort());
-  expect(outsideFiles).toHaveLength(declared.length);
-  for (const [target, name, path] of declared)
-    expect(outsideFiles).toContainEqual({
-      setting: { file: file(name), path: [...path] },
-      path: outside(target),
-      leadsTo: { kind: "path", target: outside(target) },
-    });
+  const approved = await app.trust();
+  expect(approved).toHaveLength(declared.length);
+  expect(approved).toEqual(expect.arrayContaining([...refused.items]));
   await app.accepted();
 
   // An approval saved by an earlier version covers the bytes of the main Landofile, and still counts.
@@ -203,12 +198,12 @@ test("a mount that a local layer replaces is reported in that layer", async () =
   );
   await Bun.write(file(".lando.local.yml"), `services:\n  web:\n${mount("replaced")}`);
   const app = await open();
-  expect((await app.refused()).items).toEqual([
+  expect((await app.refused()).items).toMatchObject([
     {
       kind: "bind-mount",
       file: file(".lando.local.yml"),
       path: ["services", "web", "mounts", 0],
-      detail: outside("replaced"),
+      detail: `Let service web read and change ${outside("replaced")}\n  It is /data in the container.`,
     },
   ]);
 });

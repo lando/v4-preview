@@ -1,7 +1,8 @@
 import { realpath } from "node:fs/promises";
+import { gitCredentialsApproval } from "@lando/landofile/approval-text";
 import { AuthorizeProjectGitHostAccess } from "@lando/landofile/ports";
 import { mapFailures } from "@lando/sdk/command-result";
-import { HostApprovalRequiredError } from "@lando/sdk/errors";
+import { type HostApprovalRequest, HostApprovalRequiredError } from "@lando/sdk/errors";
 import { InteractionService, Renderer, StateStore } from "@lando/sdk/services";
 import { Effect, Layer, Option } from "effect";
 import {
@@ -16,7 +17,7 @@ import { coveredContentDigest, makeHostApprovalStore } from "./store.ts";
 export const projectGitApprovalLayer = (
   explicitRoot?: string,
   decide?: DecideProjectApproval,
-  onAdmittedFile?: (file: string) => void,
+  onAdmitted?: (item: HostApprovalRequest) => void,
 ) =>
   Layer.effect(
     AuthorizeProjectGitHostAccess,
@@ -26,7 +27,8 @@ export const projectGitApprovalLayer = (
       const renderer = yield* Effect.serviceOption(Renderer);
       const reserve = yield* ReserveProjectApprovalPrompt;
       return ({ appRoot, origin, url, authentication }) => {
-        const items = [{ kind: "git-credentials", file: origin.file, path: origin.path }] as const;
+        const item = gitCredentialsApproval(origin, { url, authentication });
+        const items = [item] as const;
         const root = Effect.tryPromise(() => realpath(appRoot));
         const currentRoot = root.pipe(Effect.orElseSucceed(() => undefined));
         return Effect.gen(function* () {
@@ -62,7 +64,7 @@ export const projectGitApprovalLayer = (
               );
             },
           );
-          onAdmittedFile?.(origin.file);
+          onAdmitted?.(item);
         }).pipe(
           mapFailures((error) =>
             error._tag === "HostApprovalRequiredError"

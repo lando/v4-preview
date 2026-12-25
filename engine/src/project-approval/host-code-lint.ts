@@ -7,6 +7,7 @@ import { Effect } from "effect";
 import type { HostCodeDocument } from "../planner/planned-host-code.ts";
 import { installedPluginCommands } from "../plugins/contribution-graph.ts";
 import { projectHostCodeGrants } from "./host-code.ts";
+import { lintMessages } from "./masking.ts";
 import { findOutsideFiles } from "./outside-files.ts";
 
 /**
@@ -22,6 +23,7 @@ export const lintProjectHostCode = Effect.fnUntraced(function* (
   // The script lint reports the scripts, and a directory it cannot read. Here they only name event targets.
   const scripts = yield* bunShellScriptPaths(appRoot).pipe(Effect.orElseSucceed(() => []));
   const grants = projectHostCodeGrants({
+    appRoot,
     document: { value: document.value, sites: document.sites },
     file,
     scripts: scripts.map(({ absolutePath }) => absolutePath),
@@ -29,25 +31,25 @@ export const lintProjectHostCode = Effect.fnUntraced(function* (
     pluginCommands: yield* installedPluginCommands,
   });
   const provenance = provenanceOf(landofile);
-  return grants
-    .flatMap(({ items }) => items)
-    .map(({ kind, path, detail }) =>
-      attributeLintIssue(
-        {
-          rule: "landofile.host-access",
-          severity: "info",
-          reason: kind,
-          path,
-          source: document.originAt?.(path) ??
-            (provenance && valueOriginAt(provenance.origins, path).source) ?? {
-              file,
-              layer: "canonical",
-              path,
-            },
-          message: `${detail === undefined ? "" : `${detail}. `}Project host access requires approval before it takes effect.`,
-        },
-        "effective",
-        provenance?.documents ?? [],
-      ),
-    );
+  const located = grants.flatMap(({ items }) => items);
+  const messages = yield* lintMessages(located);
+  return located.map(({ kind, path }, index) =>
+    attributeLintIssue(
+      {
+        rule: "landofile.host-access",
+        severity: "info",
+        reason: kind,
+        path,
+        source: document.originAt?.(path) ??
+          (provenance && valueOriginAt(provenance.origins, path).source) ?? {
+            file,
+            layer: "canonical",
+            path,
+          },
+        message: messages[index] ?? "",
+      },
+      "effective",
+      provenance?.documents ?? [],
+    ),
+  );
 });

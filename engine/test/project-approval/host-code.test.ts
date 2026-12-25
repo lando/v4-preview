@@ -49,6 +49,7 @@ const compose = async (content: string) => {
 const grants = async (content: string, scripts: readonly string[] = []) =>
   projectHostCodeGrants({
     document: { ...(await compose(content)), sites: [] },
+    appRoot: root,
     file,
     scripts,
     outsideFiles: new Map(),
@@ -66,7 +67,15 @@ describe("projectHostCodeGrants", () => {
       {
         scope: "event:post-start:0",
         digest: expect.stringMatching(/^[0-9a-f]{64}$/u),
-        items: [{ kind: "event-command", file, path: ["events", "post-start", 0] }],
+        items: [
+          {
+            kind: "event-command",
+            file,
+            path: ["events", "post-start", 0],
+            detail:
+              "Run the task deploy after the app starts\n    echo deploy\n  with these values:\n    LEVEL=1\n    TOKEN=${secret:TOKEN}",
+          },
+        ],
       },
     ]);
   });
@@ -135,7 +144,10 @@ describe("projectHostCodeGrants", () => {
       const stored = await Effect.runPromise(
         Effect.gen(function* () {
           const loaded = yield* loadLandofileFile(landofile);
-          expect(yield* admitProjectHostCode(loaded)).toEqual({ files: [landofile], outsideFiles: [] });
+          expect(yield* admitProjectHostCode(loaded)).toMatchObject([
+            { kind: "tooling-command", file: landofile },
+            { kind: "event-command", file: landofile },
+          ]);
           const bucket = yield* store.open({
             root: "userConf",
             key: "host-approvals.json",

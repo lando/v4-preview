@@ -18,7 +18,11 @@ import { EnvironmentValueResolver, EventService, ShellRunner } from "@lando/sdk/
 import { Effect, Option } from "effect";
 import { reservedToolingNameOwner } from "../commands/reserved-tokens.ts";
 import { confirmProjectHostApproval, missingProjectApproval } from "../project-approval/authorize.ts";
-import { readApprovedProjectScript, stageApprovedProjectScript } from "../project-approval/scripts.ts";
+import {
+  readApprovedProjectScript,
+  scriptApproval,
+  stageApprovedProjectScript,
+} from "../project-approval/scripts.ts";
 import { HostExecutionDefaults } from "../services/host-execution-context.ts";
 import { validateHostShellScript } from "../services/host-shell-validation.ts";
 import { resolveScriptPath, runHostScript } from "../services/host-tooling-engine.ts";
@@ -85,7 +89,7 @@ const executePreparedBunShellScript = Effect.fnUntraced(function* (
   const authorize = yield* readApprovedProjectScript;
   const decide = options.hostIo === "terminal" ? confirmProjectHostApproval : undefined;
   if (authorize === undefined) {
-    return yield* missingProjectApproval(appRoot, [{ kind: "script", file: script.path, path: [] }]);
+    return yield* missingProjectApproval(appRoot, [scriptApproval(script.path)]);
   }
   const staged = yield* stageApprovedProjectScript(
     appRoot,

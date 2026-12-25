@@ -14,7 +14,7 @@ import {
   RouterPortFailure,
   RouterPortHolder,
 } from "@lando/sdk/errors";
-import { describeFailure, escapeDiagnosticText } from "@lando/sdk/renderer";
+import { describeFailure, escapeDiagnosticText, hostApprovalItemLines } from "@lando/sdk/renderer";
 import {
   type FailureRole,
   ListenerObservation,
@@ -256,12 +256,12 @@ const diagnosticFields = (
       error._tag === "HostApprovalRequiredError" &&
       Schema.is(HostApprovalRequiredError.fields.items)(value)
     ) {
-      const entries = value.map(({ kind, file, path, detail }) => {
-        const location = path.length === 0 ? file : `${file}#${formatDiagnosticPath(path)}`;
-        const reaches = detail === undefined ? "" : `: ${escapeDiagnosticText(detail)}`;
-        return `  ${escapeDiagnosticText(kind)} — ${escapeDiagnosticText(location)}${reaches}`;
-      });
-      push(key, `\n${entries.join("\n")}`);
+      const root = asString(error.appRoot) ?? "";
+      // The projection has masked these. Masking the block again could hide the note that says so.
+      out.push([
+        key,
+        `\n${value.map((item) => hostApprovalItemLines(item, root).join("\n")).join("\n\n")}\n`,
+      ]);
     } else if (key === "listener" && Schema.is(ListenerObservation)(value)) {
       const ports = [...new Set(value.listening.map((binding) => binding.port))];
       push(
@@ -292,6 +292,9 @@ const contextFields = (
     return text === "" ? [] : [[key, redact(text)] as const];
   });
 
+/** What failed or needs an answer, which reads before the advice about it. */
+const LEADING_FIELDS: ReadonlySet<string> = new Set(["failures", "items"]);
+
 export const renderPlainBugReport = (
   envelope: BugReportEnvelope,
   options: PlainBugReportOptions = {},
@@ -302,7 +305,7 @@ export const renderPlainBugReport = (
       .split("\n")
       .map((line) => `  ↳ ${escapeDiagnosticText(line)}`);
   const lines = [renderText(envelope.body)];
-  for (const [key, value] of envelope.extra) if (key === "failures") lines.push(renderText(value));
+  for (const [key, value] of envelope.extra) if (LEADING_FIELDS.has(key)) lines.push(renderText(value));
   const steps = envelope[plainSteps] ?? [];
   if (steps.length > 0)
     lines.push("This would:", ...steps.map((step) => `  - ${escapeDiagnosticText(step)}`));
@@ -312,10 +315,10 @@ export const renderPlainBugReport = (
       error.role
     ];
     lines.push(`${label} (${renderText(error.code)}): ${renderText(error.body).replaceAll("\n", "\n  ")}`);
-    for (const [key, value] of error.extra) if (key === "failures") lines.push(renderText(value));
+    for (const [key, value] of error.extra) if (LEADING_FIELDS.has(key)) lines.push(renderText(value));
     lines.push(...renderAdvice(error));
     for (const [key, value] of error.extra)
-      if (key !== "failures")
+      if (!LEADING_FIELDS.has(key))
         lines.push(`  ${renderText(key)}: ${renderText(value).replaceAll("\n", "\n  ")}`);
   }
   const details = [`code: ${renderText(envelope.code)}`, `commandId: ${renderText(envelope.commandId)}`];
@@ -323,7 +326,7 @@ export const renderPlainBugReport = (
   if (envelope.providerId !== undefined) details.push(`providerId: ${renderText(envelope.providerId)}`);
   for (const [key, value] of envelope.extra)
     if (
-      key !== "failures" &&
+      !LEADING_FIELDS.has(key) &&
       !(key === "steps" && envelope.code === "CommandConfirmationError") &&
       value !== ""
     )

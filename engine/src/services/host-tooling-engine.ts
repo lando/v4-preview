@@ -59,7 +59,7 @@ const decodeCommandToHostStep = (command: ReadonlyArray<string>): ToolingHostSte
 };
 
 /** Prefer explicit hostSteps; otherwise decode legacy commands structurally. */
-const resolveHostSteps = (invocation: ToolingInvocation): ReadonlyArray<ToolingHostStep> => {
+export const resolveHostSteps = (invocation: ToolingInvocation): ReadonlyArray<ToolingHostStep> => {
   if (invocation.hostSteps !== undefined && invocation.hostSteps.length > 0) {
     return invocation.hostSteps;
   }

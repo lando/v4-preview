@@ -187,3 +187,85 @@ export const captureTemplate = (site: ParsedPendingSite, context: ExpressionCont
   if (new TextEncoder().encode(JSON.stringify(captures)).byteLength > 65536) fail();
   return { template, captures };
 };
+
+const literalNode = (value: LandofileSourceValue): ExpressionNode => {
+  if (value === null || typeof value !== "object") return { kind: "Literal", value };
+  if (Array.isArray(value)) return { kind: "ArrayLiteral", elements: value.map(literalNode) };
+  return {
+    kind: "ObjectLiteral",
+    entries: Object.entries(value).map(([key, entry]) => ({ key, value: literalNode(entry) })),
+  };
+};
+
+/**
+ * A template as people read it: every value that `captureTemplate` froze is filled in, except the user's
+ * own environment and secrets, and what only a run knows stays an expression. In a `command` a value that
+ * is more than one plain word stays quoted, because a shell gets it as data and not as code.
+ */
+export const knownTemplateSource = (
+  {
+    template,
+    captures,
+  }: {
+    readonly template: ExpressionTemplate;
+    readonly captures: Readonly<Record<string, LandofileSourceValue>>;
+  },
+  command: boolean,
+): string => {
+  const segments = (parts: readonly PathSegment[]) =>
+    parts.map((part) => (part.type === "dynamic" ? { ...part, expr: node(part.expr) } : part));
+  const node = (value: ExpressionNode): ExpressionNode => {
+    switch (value.kind) {
+      case "Literal":
+        return value;
+      case "Path": {
+        const [capture, key, ...tail] = value.segments;
+        if (value.head !== "services" || capture?.type !== "prop" || capture.name !== "__invocationCaptures")
+          return { ...value, segments: segments(value.segments) };
+        const authored = authoredCapturePath(value);
+        if (authored?.head === "env" || authored?.head === "secrets") return authored;
+        const known = key?.type === "key" ? captures[key.key] : undefined;
+        if (known === undefined) return authored ?? value;
+        return tail.length === 0
+          ? literalNode(known)
+          : { kind: "Access", target: literalNode(known), segments: segments(tail) };
+      }
+      case "Access":
+        return { ...value, target: node(value.target), segments: segments(value.segments) };
+      case "ArrayLiteral":
+        return { ...value, elements: value.elements.map(node) };
+      case "ObjectLiteral":
+        return { ...value, entries: value.entries.map((entry) => ({ ...entry, value: node(entry.value) })) };
+      case "Call":
+        return { ...value, args: value.args.map(node) };
+      case "Conditional":
+        return {
+          ...value,
+          test: node(value.test),
+          consequent: node(value.consequent),
+          alternate: node(value.alternate),
+        };
+      default:
+        return value satisfies never;
+    }
+  };
+  return template.segments
+    .map((segment) => {
+      if (segment.kind !== "InterpolationSegment")
+        return templateSource({ ...template, segments: [segment] });
+      const expression = node(segment.expression);
+      const [name, ...rest] = expression.kind === "Path" ? expression.segments : [];
+      if (
+        expression.kind === "Path" &&
+        expression.head === "secrets" &&
+        name?.type === "prop" &&
+        rest.length === 0
+      )
+        return `\${secret:${name.name}}`;
+      const text = expression.kind === "Literal" ? String(expression.value) : undefined;
+      return text !== undefined && (!command || /^[\w./:@%+=,~-]+$/u.test(text))
+        ? text
+        : templateSource({ ...template, segments: [{ ...segment, expression }] });
+    })
+    .join("");
+};

@@ -274,11 +274,18 @@ secrets:
     finding("secret-file", 19, "secrets", "build_only", "file"),
   ]);
 
-  const token = `${join(await realpath(temp), "outside/token")} for web`;
+  const outside = join(await realpath(temp), "outside");
+  const token = `Let service web read ${join(outside, "token")}`;
   expect(await asked(plan.services)).toEqual([
-    { setting: "services.web.mounts.0", detail: await realpath(join(temp, "outside")) },
-    { setting: "secrets.runtime.file", detail: token },
-    { setting: "secrets.build_only.file", detail: token },
+    {
+      setting: "services.web.mounts.0",
+      detail: `Let service web read and change ${outside}\n  It is /srv/outside in the container.`,
+    },
+    { setting: "secrets.runtime.file", detail: `${token}\n  web gets it as /run/secrets/runtime.` },
+    {
+      setting: "secrets.build_only.file",
+      detail: `${token}\n  web gets it as build_only while its image is built.`,
+    },
   ]);
   await trust();
   expect(await review(plan.services)).toEqual([]);
@@ -402,40 +409,29 @@ secrets:
     { setting: "services.web.appMount.includes.0", path: "data", target: outside },
     { setting: "secrets.token.file", path: "token", target: join(outside, "token") },
   ];
+  // One item names the real place, and the project's own name for it when that differs.
   const says = ({ path, target }: (typeof reached)[number]) =>
-    path === target ? target : `${path} leads to ${target}`;
+    path === target ? [target] : [target, `The project calls it ${path}, which leads there.`];
+  const expected = reached.map((item) => ({ setting: item.setting, texts: says(item) }));
+  const shows = (found: readonly { readonly setting: string; readonly detail: string | undefined }[]) => {
+    expect(found).toHaveLength(expected.length);
+    for (const { setting, texts } of expected) {
+      const detail = found.find((item) => item.setting === setting)?.detail;
+      for (const text of texts) expect(detail).toContain(text);
+      expect(detail?.includes("The project calls it")).toBe(texts.length > 1);
+    }
+  };
 
-  const prompted = await asked(plan.services);
-  expect(prompted).toHaveLength(reached.length);
-  expect(prompted).toEqual(
-    expect.arrayContaining(
-      reached.map((item) => ({
-        setting: item.setting,
-        detail: item.path === "token" ? `${says(item)} for web` : says(item),
-      })),
-    ),
-  );
+  shows(await asked(plan.services));
+  shows((await findings()).map(({ path, message }) => ({ setting: path.join("."), detail: message })));
 
-  const linted = (await findings()).map(({ path, message }) => ({ setting: path.join("."), message }));
-  expect(linted).toHaveLength(reached.length);
+  const approved = await trust();
+  shows(approved.map(({ path, detail }) => ({ setting: path.join("."), detail })));
+  expect(approved.map(({ file }) => file)).toEqual(reached.map(() => landofile));
   for (const { setting, path, target } of reached)
-    expect(linted).toContainEqual({
-      setting,
-      message: `${path === target ? `${target} is outside the project` : `${path} leads to ${target}, outside the project`}. Project host access requires approval before it takes effect.`,
-    });
-
-  const { files, outsideFiles } = await trust();
-  expect(files).toEqual([landofile]);
-  expect(outsideFiles).toHaveLength(reached.length);
-  for (const { setting, path, target } of reached)
-    expect(outsideFiles).toContainEqual({
-      setting: {
-        file: landofile,
-        path: setting.split(".").map((part) => (/^\d+$/u.test(part) ? Number(part) : part)),
-      },
-      path,
-      leadsTo: { kind: "path", target },
-    });
+    expect(approved.find((item) => item.path.join(".") === setting)?.outside).toEqual([
+      { path, leadsTo: { kind: "path", target } },
+    ]);
 });
 
 test("app:trust reports no outside path for a project that stays inside", async () => {
@@ -447,5 +443,8 @@ test("app:trust reports no outside path for a project that stays inside", async 
     mounts: ["./data:/data"]
 `);
   expect(await findings()).toHaveLength(1);
-  expect(await trust()).toEqual({ files: [landofile], outsideFiles: [] });
+  const [approved, ...rest] = await trust();
+  expect(rest).toEqual([]);
+  expect(approved).toMatchObject({ kind: "container-security", file: landofile });
+  expect(approved).not.toHaveProperty("outside");
 });

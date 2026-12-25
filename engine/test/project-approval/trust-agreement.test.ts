@@ -681,7 +681,10 @@ ${services}tooling:
     const content = `name: trust-probe\n${helper}${hostStep("echo {{ app.name }}")}`;
     await write({ ".lando.yml": content });
     const { trust, start } = machine();
-    expect(await trust()).toEqual({ files: [join(project, ".lando.yml")], outsideFiles: [] });
+    expect(await trust()).toMatchObject([
+      { path: ["events", "post-start", 0], detail: expect.stringContaining("echo trust-probe") },
+      { path: ["events", "post-start", 1], detail: expect.stringContaining("echo literal") },
+    ]);
     await write({ ".lando.yml": content.replace(helper, "") });
     expect(await start()).toMatchObject({ host: ["echo trust-probe", "echo literal"], refused: [] });
   });

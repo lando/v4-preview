@@ -1,9 +1,10 @@
 import { realpath, stat } from "node:fs/promises";
 import { mapFailures } from "@lando/sdk/command-result";
 import { HostApprovalRequiredError } from "@lando/sdk/errors";
-import { escapeDiagnosticText } from "@lando/sdk/renderer";
+import { escapeDiagnosticText, hostApprovalItemLines } from "@lando/sdk/renderer";
 import { InteractionService, Renderer, StateStore } from "@lando/sdk/services";
 import { Context, Effect, Option } from "effect";
+import { itemsForPrompt } from "./masking.ts";
 import { ScratchForkApproval, forkCovers, forkRefusal, forkSubject } from "./scratch-fork.ts";
 import { PendingProjectApprovals, makeHostApprovalStore } from "./store.ts";
 
@@ -176,15 +177,14 @@ export const confirmProjectHostApproval: DecideProjectApproval = ({ appRoot, ite
     if (!(yield* interaction.value.isInteractive)) return false;
     const reserve = yield* ReserveProjectApprovalPrompt;
     if (reserve?.() === false) return false;
+    const shown = yield* itemsForPrompt(items);
     const message = [
-      `Allow host access for ${escapeDiagnosticText(appRoot)}?`,
-      ...items.map(
-        ({ kind, file, path, detail }) =>
-          `  ${escapeDiagnosticText(kind)} — ${escapeDiagnosticText(file)}${path.length === 0 ? "" : `#${escapeDiagnosticText(path.join("."))}`}${detail === undefined ? "" : `: ${escapeDiagnosticText(detail)}`}`,
-      ),
-    ].join("\n");
+      `${escapeDiagnosticText(appRoot)} wants to use your computer:`,
+      ...shown.map((item) => hostApprovalItemLines(item, appRoot).join("\n")),
+      shown.length === 1 ? "Allow this?" : `Allow all ${shown.length}?`,
+    ].join("\n\n");
     return yield* interaction.value
-      .confirm({ message, default: false })
+      .confirm({ message, default: false, masking: "registered-values" })
       .pipe(Effect.orElseSucceed(() => false));
   }).pipe(Effect.scoped);
 
@@ -215,7 +215,7 @@ export const requireProjectApproval = Effect.fnUntraced(function* <E>(
     return yield* new HostApprovalRequiredError({
       appRoot: canonicalRoot,
       items,
-      message: "This project needs approval before its configuration can use the host.",
+      message: "This project needs your approval to use your computer.",
       remediation: `Review the listed items, then ${yield* approvalCommands}.`,
     });
   }

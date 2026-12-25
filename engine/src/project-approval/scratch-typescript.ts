@@ -1,4 +1,5 @@
 import { join, relative } from "node:path";
+import { typeScriptApproval } from "@lando/landofile/approval-text";
 import { readFileContent } from "@lando/landofile/source";
 import {
   AuthorizeProjectTypeScript,
@@ -32,9 +33,7 @@ export const withScratchTypeScriptApproval = <A, E, R>(
     const { sourceRoot, copiedRoot, sourcePin, copiedPin, sourceFiles, runner } = input;
     return compile.pipe(
       Effect.provideService(AuthorizeProjectTypeScript, (appRoot, copied) => {
-        const refuse = missingProjectApproval(copiedRoot, [
-          { kind: "typescript", file: copied.filePath, path: [] },
-        ]);
+        const refuse = missingProjectApproval(copiedRoot, [typeScriptApproval(copied.filePath)]);
         const verifyRoots = Effect.tryPromise({
           try: async () => {
             const source = await verifyNativeProjectRootPin(sourcePin, sourceRoot);

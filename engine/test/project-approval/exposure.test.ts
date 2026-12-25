@@ -530,7 +530,12 @@ test("the Compose settings selected by the service planner are reviewed with the
       );
     const denied = await Effect.runPromise(Effect.flip(verify()));
     expect(denied.items).toEqual([
-      { kind: "container-security", file, path: ["services", "web", "privileged"] },
+      {
+        kind: "container-security",
+        file,
+        path: ["services", "web", "privileged"],
+        detail: "Give service web almost full control of this computer\n    privileged: true",
+      },
     ]);
     await Effect.runPromise(verify(() => Effect.succeed(true)));
     await Effect.runPromise(verify());
@@ -957,7 +962,13 @@ test.each([
           expectedFinalFiles: [{ path: ".lando.yml", digest: sha256Hex(yaml) }],
         }),
       );
-      expect(review.hostExposures).toEqual([`secret-file: ${file}#["secrets","token","file"]`]);
+      expect(review.hostExposures).toEqual([
+        [
+          `  Let service web read ${outside}`,
+          `    web gets it as ${grant.includes("build:") ? "token while its image is built" : "/run/secrets/token"}.`,
+          "    from .lando.yml, secrets.token.file",
+        ].join("\n"),
+      ]);
 
       const scope: TemplateConsentScope = {
         source: { provenance: ["remote"], locator: "synthetic", runnableDigest: "reviewed-template" },

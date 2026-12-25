@@ -5,13 +5,15 @@ import { StateStore } from "@lando/sdk/services";
 import { Context, Effect, Layer } from "effect";
 import { type DecideProjectApproval, missingProjectApproval } from "./authorize.ts";
 import { type HostCodeGrant, eventGrant, requireHostCodeGrants } from "./host-code.ts";
-import type { CoveredFile } from "./outside-files.ts";
-import { reviewProjectScript } from "./scripts.ts";
+import { type CoveredFile, outsideApproval } from "./outside-files.ts";
+import { reviewProjectScript, scriptApproval } from "./scripts.ts";
 
 /** What a step reaches beyond its own command. Each grant and script keeps its own approval. */
 export interface ReachedHostCode {
   /** The places the step's own approval covers. */
   readonly files: readonly CoveredFile[];
+  /** What the step makes run, in words. */
+  readonly runs: readonly string[];
   readonly grants: readonly HostCodeGrant[];
   readonly scripts: readonly { readonly file: string; readonly relativePath: string }[];
 }
@@ -34,14 +36,25 @@ export const requireProjectEvent = Context.Reference<ProjectEventApproval | unde
   { defaultValue: () => undefined },
 );
 
-export const missingEventApproval = (
-  { appRoot, file, event, index }: Omit<ProjectEvent, "step" | "sites" | "reached">,
-  reached: Pick<ReachedHostCode, "grants" | "scripts"> = { grants: [], scripts: [] },
-) =>
-  missingProjectApproval(appRoot, [
-    { kind: "event-command", file, path: ["events", event, index] },
-    ...reached.grants.flatMap(({ items }) => items),
-    ...reached.scripts.map((script) => ({ kind: "script", file: script.file, path: [] })),
+const stepGrant = ({ file, reached, ...step }: ProjectEvent) => {
+  const files = reached?.files ?? [];
+  return eventGrant(step, { file, path: ["events", step.event, step.index] }, files, {
+    runs: reached?.runs ?? [],
+    outside: files.flatMap(({ named, outside }) => outsideApproval(named.path, outside)),
+  });
+};
+
+/** `step` is undefined when the plan no longer has it, so nobody can say what it would run. */
+export const missingEventApproval = ({
+  step,
+  ...input
+}: Omit<ProjectEvent, "step"> & { readonly step: EventStep | undefined }) =>
+  missingProjectApproval(input.appRoot, [
+    ...(step === undefined
+      ? ([{ kind: "plan-exposure", file: input.file, path: ["events", input.event, input.index] }] as const)
+      : stepGrant({ ...input, step }).items),
+    ...(input.reached?.grants ?? []).flatMap(({ items }) => items),
+    ...(input.reached?.scripts ?? []).map(({ file }) => scriptApproval(file)),
   ]);
 
 export const projectEventApprovalLayer = (explicitRoot?: string, decide?: DecideProjectApproval) =>
@@ -50,19 +63,17 @@ export const projectEventApprovalLayer = (explicitRoot?: string, decide?: Decide
     Effect.map(
       StateStore,
       (stateStore): ProjectEventApproval =>
-        Effect.fnUntraced(function* ({ appRoot, file, event, index, step, sites, reached }: ProjectEvent) {
-          const own = eventGrant(
-            { event, index, step, sites },
-            { file, path: ["events", event, index] },
-            reached?.files ?? [],
-          );
+        Effect.fnUntraced(function* (input: ProjectEvent) {
+          const { appRoot, reached } = input;
           const scripts = yield* Effect.forEach(reached?.scripts ?? [], (script) =>
             reviewProjectScript(appRoot, script.file, script.relativePath),
           );
-          yield* requireHostCodeGrants(stateStore, appRoot, [own, ...(reached?.grants ?? []), ...scripts], {
-            explicitRoot,
-            decide,
-          });
+          yield* requireHostCodeGrants(
+            stateStore,
+            appRoot,
+            [stepGrant(input), ...(reached?.grants ?? []), ...scripts],
+            { explicitRoot, decide },
+          );
         }),
     ),
   );

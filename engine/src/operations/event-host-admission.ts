@@ -8,6 +8,7 @@ import {
   eventStepHostSites,
   projectScriptId,
 } from "@lando/landofile/host-code";
+import { reachedHostCode } from "@lando/landofile/host-code-text";
 import type { HostApprovalRequiredError } from "@lando/sdk/errors";
 import type { AppPlan, LandofileEventName } from "@lando/sdk/schema";
 import { Effect } from "effect";
@@ -15,7 +16,12 @@ import { effectiveToolingForPlan, toolingSourceResolverForPlan } from "../planne
 import { invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
 import { installedPluginCommands } from "../plugins/contribution-graph.ts";
 import type { ReachedHostCode } from "../project-approval/events.ts";
-import { type HostCodeGrant, eventGrant, toolingGrant } from "../project-approval/host-code.ts";
+import {
+  type HostCodeGrant,
+  eventGrant,
+  stepOutsidePaths,
+  toolingGrant,
+} from "../project-approval/host-code.ts";
 import { coveredEventFiles, findOutsideFiles, literalTargets } from "../project-approval/outside-files.ts";
 import type { ResolvedToolingCommandStepLeaf, ResolvedToolingTaskStepLeaf } from "../tooling/step-runner.ts";
 import { eventStepFile } from "./event-step-identity.ts";
@@ -27,27 +33,32 @@ export type ApproveHostEvent = (
 
 const siteGrant = (
   plan: AppPlan,
-  {
-    tasks,
-    outsideFiles,
-    program,
-  }: Pick<EventHostTargets, "tasks" | "outsideFiles"> & { readonly program: InvocationProgram },
+  targets: EventHostTargets,
+  program: InvocationProgram,
   site: EventHostSite,
 ): HostCodeGrant | undefined => {
+  const { tasks, outsideFiles } = targets;
+  const appRoot = String(plan.root);
+  const own = site.kind === "event" ? sitesUnder(program, ["events", site.event, site.index]) : [];
   if (site.kind === "event")
     return eventGrant(
-      { ...site, sites: sitesUnder(program, ["events", site.event, site.index]) },
+      { ...site, appRoot, sites: own },
       {
         file: eventStepFile("project", plan.metadata.source),
         path: ["events", site.event, site.index],
       },
       literalTargets(site.step, outsideFiles),
+      {
+        runs: reachedHostCode(site.step, targets, { sites: program, appRoot }, own),
+        outside: stepOutsidePaths(site.step, outsideFiles),
+      },
     );
   const task = site.kind === "task" ? tasks[site.name] : undefined;
   if (site.kind !== "task" || task === undefined) return undefined;
   const source = toolingSourceResolverForPlan(plan)(site.name);
   return toolingGrant(
     {
+      appRoot,
       name: site.name,
       task,
       sites: sitesUnder(program, ["tooling", site.name]),
@@ -110,7 +121,7 @@ export const withHostStepApproval = Effect.fnUntraced(function* <
     ...Object.values(events).flatMap((steps) => steps.map((declared) => declared.step)),
   ]);
   const program = invocationAuthorityForPlan(plan)?.sites ?? [];
-  const sites = eventStepHostSites(step, {
+  const targets: EventHostTargets = {
     tasks,
     events,
     sites: program,
@@ -118,7 +129,8 @@ export const withHostStepApproval = Effect.fnUntraced(function* <
     isScript: (id) => scripts.has(id),
     // Without the plugin list, a command nobody else claims may be one of theirs.
     isPluginCommand: (id) => pluginCommands?.has(id) ?? true,
-  });
+  };
+  const sites = eventStepHostSites(step, targets);
   const files = yield* coveredEventFiles({
     appRoot: String(plan.root),
     writable: Object.values(plan.services).flatMap(({ mounts }) =>
@@ -148,13 +160,14 @@ export const withHostStepApproval = Effect.fnUntraced(function* <
   if (sites.length === 0) return yield* scopedRun;
   const grants = new Map(
     sites.flatMap((site) => {
-      const grant = siteGrant(plan, { tasks, outsideFiles, program }, site);
+      const grant = siteGrant(plan, targets, program, site);
       return grant === undefined ? [] : [[grant.scope, grant] as const];
     }),
   );
   const scriptIds = new Set(sites.flatMap((site) => (site.kind === "script" ? [site.id] : [])));
   yield* approve(leaf.authoredIndex, {
     files,
+    runs: reachedHostCode(step, targets, { sites: program, appRoot: String(plan.root) }),
     grants: [...grants.values()],
     scripts: [...scriptIds].flatMap((id) => scripts.get(id) ?? []),
   });

@@ -204,6 +204,7 @@ const refuseAddedHostAccess = Effect.fnUntraced(function* (
   const pluginCommands = yield* installedPluginCommands;
   const grants = Effect.fnUntraced(function* (document: AuthoredDocument) {
     return projectHostCodeGrants({
+      appRoot: root,
       // Templates are checked before planning, so nothing is captured yet.
       document: { ...document, sites: [] },
       pluginCommands,

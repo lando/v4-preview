@@ -85,7 +85,7 @@ export const forkRefusal = (fork: ForkApproval, subject: ApprovalSubject) => {
   const { root } = fork.source;
   return new HostApprovalRequiredError({
     ...forkSubject(fork, subject),
-    message: `The fork of ${root} needs approval before its configuration can use the host.`,
+    message: `The fork of ${root} needs your approval to use your computer.`,
     remediation:
       subject.appRoot === root
         ? `Review the listed items, then run \`lando app:trust\` in ${root}, or pass \`--trust-project\` to approve only this fork. Approving the app doesn't cover an item that differs in the fork.`

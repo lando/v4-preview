@@ -548,11 +548,12 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
           file: eventStepFile("project", plan.metadata.source),
           event,
           index,
+          sites: sitesUnder(planSites, ["events", event, index]),
+          ...(reached === undefined ? {} : { reached }),
         };
-        const sites = sitesUnder(planSites, ["events", event, index]);
         return authorize === undefined || entry === undefined
-          ? Effect.fail(missingEventApproval(at, reached))
-          : authorize({ ...at, step: entry.step, sites, ...(reached === undefined ? {} : { reached }) });
+          ? Effect.fail(missingEventApproval({ ...at, step: entry?.step }))
+          : authorize({ ...at, step: entry.step });
       };
 
       yield* runToolingStepProgram(

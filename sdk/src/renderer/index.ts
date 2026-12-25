@@ -65,6 +65,7 @@ export {
   type StyledSpanTone as StyledSpanToneType,
 } from "../schema/renderer-panel.ts";
 export * from "./format.ts";
+export { hostApprovalItemLines, maskHostApprovalItem } from "./host-approval-text.ts";
 export {
   describeFailure,
   escapeDiagnosticText,
