@@ -550,6 +550,27 @@ describe("meta:doctor combined report", () => {
     }
   });
 
+  test("an approval that lint reports keeps its lines in the text of the report", async () => {
+    const checks = appConfigFindings({
+      app: "demo",
+      file: "/app/.lando.yml",
+      landofile: "/app/.lando.yml",
+      valid: true,
+      violations: [
+        {
+          rule: "landofile.host-access",
+          severity: "info",
+          path: ["tooling", "go", "cmd"],
+          message: "Lando asks first:",
+          detail: ["Run when you use `lando go`", "    ./deploy.sh"],
+        },
+      ],
+    });
+    expect(checks[0]?.context.message).toBe(
+      "Lando asks first:\nRun when you use `lando go`\n    ./deploy.sh",
+    );
+  });
+
   test("app-config violations name their file and location as the subject", () => {
     const findings = appConfigFindings({
       app: "demo",
