@@ -41,6 +41,8 @@ const isFlagStop: StopCode = (code) => isAssignmentStop(code) || code === BACKTI
 const AUTH_SCHEME = /^(?:bearer|basic|token)$/iu;
 /** `docker build --secret id=npm,src=.npmrc` names a secret, it does not hold one. */
 const SECRET_MOUNT = /^(?:id|type)=/u;
+/** `<your-password>`, `YOUR_TOKEN`, and the type `docker build --help` prints say what to write there. */
+const USAGE = /^(?:<[^<>]*>|[A-Z]+(?:_[A-Z]+)+|stringArray)[)\]}.,:;!?]*$/u;
 
 /** A word without the brackets and sentence punctuation around it: `(see`, `<token>`, `flag.` */
 const bareWord = (raw: string): string => {
@@ -90,7 +92,7 @@ export const matchFlag = (
   if (!isQuoted) {
     const word = bareWord(raw);
     if (text.charCodeAt(valueStart) === DASH || !/[\p{L}\p{N}]/u.test(word)) return undefined;
-    if (!looksLikeCredential(word) || SECRET_MOUNT.test(raw)) return undefined;
+    if (!looksLikeCredential(word) || SECRET_MOUNT.test(raw) || USAGE.test(raw)) return undefined;
   }
   return maskedSpan(runStart, valueStart, value.end, REDACTED);
 };
