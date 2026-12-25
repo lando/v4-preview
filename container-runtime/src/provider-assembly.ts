@@ -21,7 +21,7 @@ import {
 } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
 import { type AppliedPlanCacheOptions, makeAppliedPlanCache } from "./applied-plan-cache.ts";
-import { adoptLegacyDataRoot } from "./data-root-adoption.ts";
+import { adoptLegacyDataRoot, judgeLegacyDataRoot } from "./data-root-adoption.ts";
 import { refuseOtherAppsResources } from "./foreign-owner.ts";
 import { volumeCoordinationKey } from "./native-volume-identity.ts";
 import { removeOrphanedNetworks } from "./orphaned-networks.ts";
@@ -109,9 +109,20 @@ const makeOwnership = (options: ProviderPlanStateOptions) => {
         ),
     });
   });
+  /** The receipts a launch would judge containers and networks with, once it has adopted them. */
+  const previewReceipts = Effect.fnUntraced(function* (plan: AppPlanBase, previous: AppPlanBase | undefined) {
+    const recorded = yield* receiptsFor(plan);
+    const request = options.api?.request;
+    if (request === undefined) return recorded;
+    const adoption = yield* judgeLegacyDataRoot(plan, previous, { request, store });
+    // Only a launch can compare a volume with the generation Lando initialized.
+    const adopted = adoption?.batch.receipts.filter(({ kind }) => kind !== "volume") ?? [];
+    return [...recorded, ...adopted];
+  });
   return {
     ...store,
     adopt,
+    previewReceipts,
     receiptsFor,
     receiptsAt,
     prepare: Effect.fn("ProviderOwnership.prepare")(function* (plan: AppPlanBase, previous?: AppPlanBase) {

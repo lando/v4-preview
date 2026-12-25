@@ -476,23 +476,19 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
       { reconcile, ...preview }: PreviewApplyOptions,
     ) {
       const physicalPlan = yield* transformPlan(plan);
+      const recorded = yield* appliedPlans.resolvePlan(plan.id);
+      const applied = recorded === undefined ? undefined : yield* transformPlan(recorded);
       return yield* previewBringUp(
         physicalPlan,
         {
-          adoptionReceipts: yield* planState.ownership.receiptsFor(physicalPlan),
+          adoptionReceipts: yield* planState.ownership.previewReceipts(physicalPlan, applied),
           ...apiOptions,
           ...(dialect.lifecycle === undefined ? {} : { dialect: dialect.lifecycle }),
           ctx,
           helperTarget: execHelper.helperTarget,
           locateContainerHelper: options.locateContainerHelper,
           reconcile,
-          applied: appliedPlans
-            .resolvePlan(plan.id)
-            .pipe(
-              Effect.flatMap((applied) =>
-                applied === undefined ? Effect.succeed(undefined) : transformPlan(applied),
-              ),
-            ),
+          ...(applied === undefined ? {} : { applied }),
           sanitize: appliedState.sanitize,
         },
         preview,

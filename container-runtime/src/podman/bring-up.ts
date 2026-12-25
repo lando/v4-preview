@@ -2199,14 +2199,14 @@ export const previewBringUp = Effect.fn("RuntimeProvider.previewBringUp")(functi
   logicalPlan: AppPlanBase,
   options: Omit<BringUpOptions, "resolveContainerHelper" | "resolveSecretFiles"> & {
     readonly locateContainerHelper?: BringUpOptions["resolveContainerHelper"];
-    readonly applied?: Effect.Effect<AppPlanBase | undefined, ProviderError>;
+    readonly applied?: AppPlanBase;
     readonly sanitize?: ((plan: AppPlanBase) => AppPlanBase) | undefined;
   },
   preview: Omit<PreviewApplyOptions, "reconcile">,
 ): Effect.fn.Return<Readonly<Record<string, ServiceChangePreview>>, ProviderError> {
   const { api } = options;
   if (api?.request === undefined) return yield* missingApi(options.ctx, "previewApply");
-  const { sanitize = (recorded) => recorded } = options;
+  const { applied, sanitize = (recorded) => recorded } = options;
   const withHelperMounts = (unmounted: AppPlanBase) =>
     prepareContainerHelperMounts(unmounted, {
       ...options,
@@ -2224,12 +2224,8 @@ export const previewBringUp = Effect.fn("RuntimeProvider.previewBringUp")(functi
     ...(uncompared.has(service.name) ? (["other-settings"] as const) : []),
   ];
   const reads = serviceChangeReads(deps, plan, inspectPlanned);
-  // The record only explains or settles an answer, so an unreadable one costs nothing but that.
-  const readApplied = yield* Effect.cached(
-    (options.applied ?? Effect.succeed(undefined)).pipe(Effect.orElseSucceed(() => undefined)),
-  );
   const desired = sanitize(logicalPlan);
-  const recordedChanges = (applied: AppPlanBase | undefined, name: ServiceName): ReadonlyArray<string> => {
+  const recordedChanges = (name: ServiceName): ReadonlyArray<string> => {
     const before = applied?.services[name];
     const after = desired.services[name];
     return applied === undefined || before === undefined || after === undefined
@@ -2264,7 +2260,6 @@ export const previewBringUp = Effect.fn("RuntimeProvider.previewBringUp")(functi
       }
       if (reasons.success.length > 0 || !hidesCreateConfig(facts)) return reasons.success;
       // The open fact hides every other setting too. Only the record of this very container shows them.
-      const applied = yield* readApplied;
       const creations = yield* Effect.forEach(
         applied === undefined
           ? []
@@ -2297,16 +2292,10 @@ export const previewBringUp = Effect.fn("RuntimeProvider.previewBringUp")(functi
         taken ? (["host-port"] as const) : [],
       ),
   });
-  const applied = [...decided.values()].some(
-    ({ change }) => change.action === "replace" && change.reason === "config",
-  )
-    ? yield* readApplied
-    : undefined;
   return Object.fromEntries(
     [...decided].map(([name, { inspected: _inspected, ...decision }]) => {
       const { change } = decision;
-      const settings =
-        change.action === "replace" && change.reason === "config" ? recordedChanges(applied, name) : [];
+      const settings = change.action === "replace" && change.reason === "config" ? recordedChanges(name) : [];
       return [name, { ...decision, ...(settings.length === 0 ? {} : { changedSettings: settings }) }];
     }),
   );

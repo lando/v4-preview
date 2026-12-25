@@ -402,7 +402,7 @@ describe("another setting that changed while the image is not known yet", () => 
       plan,
       engineFor(plan, [{ service: seeded }]),
       { open: { web: ["image-build"] } },
-      { applied: Effect.succeed(applied) },
+      applied === undefined ? {} : { applied },
     );
 
   test("settles a replacement when the record describes the container", async () => {
@@ -443,7 +443,7 @@ describe("a difference that no setting names", () => {
       plan,
       engineFor(plan, [{ service: before }]),
       { open: { web: [fact] } },
-      { applied: Effect.succeed(appWith([before])) },
+      { applied: appWith([before]) },
     );
     return answer.web;
   };
@@ -476,7 +476,7 @@ describe("the settings that changed since the last start", () => {
       plan,
       engineFor(plan, [{ service: seeded }]),
       { afterStop: true },
-      { applied: Effect.succeed(appWith([seeded])) },
+      { applied: appWith([seeded]) },
     );
     expect(answer.web?.change).toEqual({ action: "replace", reason: "config" });
     expect(JSON.stringify(answer)).not.toContain("hunter2");
@@ -501,8 +501,8 @@ describe("the settings that changed since the last start", () => {
   test("are not guessed when the record already has them", async () => {
     const plan = appWith([service({ command: ["new"] })]);
     const fixture = engineFor(plan, [{ service: planned }]);
-    for (const applied of [Effect.succeed(plan), Effect.succeed(undefined)])
-      expect((await preview(plan, fixture, { afterStop: true }, { applied })).web).toEqual({
+    for (const record of [{ applied: plan }, {}])
+      expect((await preview(plan, fixture, { afterStop: true }, record)).web).toEqual({
         change: { action: "replace", reason: "config" },
       });
   });

@@ -1,3 +1,4 @@
+import { legacyContainerReceipts } from "@lando/container-runtime/data-root-adoption";
 import { adoptionReceiptsFromSummary } from "@lando/container-runtime/native-ownership";
 import type { PreviewAppOptions } from "@lando/sdk/app";
 import type {
@@ -157,11 +158,16 @@ const removedContainers = Effect.fnUntraced(function* (
       ),
     ];
   const registry = yield* RuntimeProviderRegistry;
+  const observations = yield* provider.list({ app: plan.id, includeUnplanned: true });
   const current = yield* removedServiceContainers(
     plan,
-    yield* provider.list({ app: plan.id, includeUnplanned: true }),
+    observations,
     (registry.resourceOwnership?.(plan.provider, plan.root) ?? Effect.succeed(undefined)).pipe(
       Effect.map(adoptionReceiptsFromSummary),
+      // The operation adopts containers from before Lando recorded data roots before it removes any.
+      Effect.map((receipts) =>
+        receipts.length > 0 ? receipts : legacyContainerReceipts(plan, applied, observations),
+      ),
     ),
   );
   const earlier = yield* Effect.forEach(superseded, (old) =>

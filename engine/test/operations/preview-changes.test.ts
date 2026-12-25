@@ -163,7 +163,7 @@ const makeWorld = (
         reconcile,
         platform: "linux",
         probeBind: () => Effect.succeed({ kind: "success" }),
-        applied: Effect.succeed(applied),
+        ...(applied === undefined ? {} : { applied }),
       },
       rest,
     );

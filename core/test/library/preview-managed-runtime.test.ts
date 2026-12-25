@@ -26,7 +26,7 @@ import { stubContainerHelper } from "@lando/engine/testing/container-helper";
 import { makeLandoPaths } from "@lando/paths";
 import { type PodmanApiClient, makeRuntimeProvider, plugin } from "@lando/provider-lando";
 import type { LandoPluginContext } from "@lando/sdk/plugins";
-import { GlobalConfig, appliedPlanRecord } from "@lando/sdk/schema";
+import { GlobalConfig, LANDO_DATA_ROOT_LABEL, appliedPlanRecord } from "@lando/sdk/schema";
 import { TestRouterService, makeAppPlanFixture } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { layerAt } from "@lando/state-store/service";
@@ -285,11 +285,27 @@ const preview = async (operation: (typeof operations)[number], services?: readon
   return result;
 };
 
-/** Puts the app on the engine and in Lando's records, as a finished start leaves it. */
-const startedApp = async () => {
+const OLD = ServiceName.make("old");
+const beforeDataRoots = ({ identity, ...plan }: AppPlan): AppPlan => {
+  if (identity === undefined) throw new TypeError("The plan has no identity.");
+  const { dataRoot: _unrecorded, ...recorded } = identity;
+  const [service] = Object.values(plan.services);
+  if (service === undefined) throw new TypeError("The plan has no services.");
+  return {
+    ...plan,
+    identity: recorded,
+    services: { ...plan.services, [OLD]: { ...service, name: OLD, mounts: [] } },
+  };
+};
+
+/**
+ * Puts the app on the engine and in Lando's records, as a finished start leaves it: the current one, or
+ * one from before Lando recorded data roots that also ran a service the app no longer has.
+ */
+const startedApp = async (version: "current" | "before-data-roots" = "current") => {
   await preview("start");
-  const plan = planned;
-  if (plan === undefined) throw new TypeError("The preview asked the provider about no plan.");
+  if (planned === undefined) throw new TypeError("The preview asked the provider about no plan.");
+  const plan = version === "current" ? planned : beforeDataRoots(planned);
   engine = seededEngine(
     plan,
     Object.values(plan.services).map((service) => ({ service })),
@@ -357,6 +373,29 @@ test.each(operations)("a %s preview of one running service only reads", async (o
   const { services } = await preview(operation, [ServiceName.make("web")]);
   expect(services.map(({ service }) => service)).toEqual(["web"]);
 });
+
+test.each(operations)(
+  "a %s preview accepts containers from before data roots were recorded",
+  async (operation) => {
+    await startedApp("before-data-roots");
+    const whole = await preview(operation);
+    expect(whole.services.map(({ action }) => action)).toEqual(["replace", "replace"]);
+    expect(whole.removed).toEqual([{ service: "old", observed: true }]);
+    const selected = await preview(operation, [ServiceName.make("web")]);
+    expect(selected.services).toMatchObject([{ service: "web", action: "replace" }]);
+  },
+);
+
+test.each(["web", "old"])(
+  "a preview refuses the %s container when it names another data root",
+  async (service) => {
+    await startedApp("before-data-roots");
+    const container = engine.engine.containers.get(`lando-managed-preview--${service}`);
+    Object.assign(container?.config.Labels ?? {}, { [LANDO_DATA_ROOT_LABEL]: "/another/data/root" });
+    const refused = await withApp((app) => Effect.flip(app.previewChanges({ operation: "start" })));
+    expect(refused).toMatchObject({ _tag: "ProviderUnavailableError" });
+  },
+);
 
 test("a real start of the same app prepares the runtime first", async () => {
   await withApp((app) => Effect.exit(app.start()));
