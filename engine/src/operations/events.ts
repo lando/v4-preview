@@ -512,7 +512,7 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
                   const suffix =
                     typeof remediation === "string" && remediation.length > 0 ? ` ${remediation}` : "";
                   return new ToolingCompileError({
-                    message: `Failed to validate canonical command ${leaf.command}: ${detail}${suffix}`,
+                    message: `Failed to validate ${leaf.command}: ${detail}${suffix}`,
                     tool: leaf.command,
                     cause,
                   });

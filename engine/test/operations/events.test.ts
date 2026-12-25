@@ -1089,7 +1089,7 @@ describe("runAppEvent tooling-step kernel", () => {
       "pre-start": ["echo earlier", { command: "app:info", flags: { bogus: true } }],
     });
     const literalFailure = new ToolingCompileError({
-      message: "Unknown flag bogus for canonical command app:info.",
+      message: "Unknown flag bogus for app:info.",
       tool: "app:info",
     });
 

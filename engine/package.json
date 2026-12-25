@@ -36,6 +36,7 @@
     "./commands/alias-registration": "./src/commands/alias-registration.ts",
     "./commands/alias-registration-error": "./src/commands/alias-registration-error.ts",
     "./commands/command-typo-budget": "./src/commands/command-typo-budget.ts",
+    "./commands/event-command-input": "./src/commands/event-command-input.ts",
     "./commands/event-command-owner": "./src/commands/event-command-owner.ts",
     "./commands/event-command-policy": "./src/commands/event-command-policy.ts",
     "./commands/global-alias-policy": "./src/commands/global-alias-policy.ts",
