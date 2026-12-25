@@ -1,6 +1,7 @@
 import { inlineMountContentMask } from "./inline-content.ts";
 import { isPublicDefaultCredential } from "./public-default-credentials.ts";
 import { REDACTED } from "./redactor.ts";
+import { isTokenCountField } from "./secret-code.ts";
 
 /**
  * Structural knowledge about a runtime value that a schema-backed caller can
@@ -357,7 +358,10 @@ export const redactValueWith = (
           const field = Reflect.get(current, key);
           // Re-encoding sees the projected key, not the original.
           const fieldMode =
-            mode === "secret" || isSecretKey(key) || isSecretKey(outputKey) ? "secret" : "ordinary";
+            mode === "secret" ||
+            ((isSecretKey(key) || isSecretKey(outputKey)) && !isTokenCountField(key, field))
+              ? "secret"
+              : "ordinary";
           output[outputKey] = visit(field, childScope, fieldMode);
         } catch {
           output[outputKey] = REDACTED;

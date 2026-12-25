@@ -683,7 +683,7 @@ describe("assignment grammar forms (#2399)", () => {
     { input: "- api_key: abc", expected: "- api_key: [redacted]" },
     { input: "db_password: s3cret", expected: "db_password: [redacted]" },
     { input: "Token: expired", expected: "Token: [redacted]" },
-    { input: "PASSWORD=true", expected: "PASSWORD=[redacted]" },
+    { input: "PASSWORD=trueish", expected: "PASSWORD=[redacted]" },
     // A whole-name secret that is not a strong substring.
     { input: "auth=hunter2", expected: "auth=[redacted]" },
     { input: "authorization=hunter2", expected: "authorization=[redacted]" },
@@ -697,6 +697,7 @@ describe("assignment grammar forms (#2399)", () => {
   ] as const;
 
   const unchanged = [
+    "PASSWORD=true",
     "The password is required",
     "Failed to read token: file not found",
     "SecretNotFoundError: missing DB_PASSWORD",

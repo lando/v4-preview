@@ -55,6 +55,22 @@ describe("one secret-named-field rule", () => {
     expect(output.token).toBe(REDACTED);
   });
 
+  test("keeps a number of tokens, as the text form does, and masks any other value there", () => {
+    // Given
+    const usage = { total_tokens: 1234, tokenCount: 7, max_tokens: "4096", access_token: 1234, pin_token: 5 };
+    // When / Then
+    expect(secrets.redactValue(usage)).toEqual({
+      total_tokens: 1234,
+      tokenCount: 7,
+      max_tokens: REDACTED,
+      access_token: REDACTED,
+      pin_token: REDACTED,
+    });
+    expect(secrets.redactString('{"total_tokens":1234,"max_tokens":"4096"}')).toBe(
+      '{"total_tokens":1234,"max_tokens":"[redacted]"}',
+    );
+  });
+
   test("keeps an array's type and applies the same rule to each element", () => {
     // Given
     const input = { apiToken: [1, true, "hunter2", null, ["nested"]], tags: ["prod"] };

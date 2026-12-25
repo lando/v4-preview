@@ -15,6 +15,7 @@
  */
 
 import { REDACTED } from "./redactor.ts";
+import { isCodeValue, isEmptyLiteral, isOperator, isQuotedSymbol, isTokenCount } from "./secret-code.ts";
 import {
   type ClosedValue,
   type EnclosingQuote,
@@ -365,6 +366,7 @@ export const matchAssignment = (
   while (isBlank(text.charCodeAt(separator))) separator += 1;
   const separatorCode = text.charCodeAt(separator);
   if (separatorCode === EQUALS && isSecretFieldName(name)) {
+    if (isOperator(text, separator)) return undefined;
     let valueStart = separator + 1;
     while (isBlank(text.charCodeAt(valueStart))) valueStart += 1;
     const valueQuoteAt = valueStart + countBackslashes(text, valueStart);
@@ -387,6 +389,7 @@ export const matchAssignment = (
       if (
         isEmptyQuotedValue(raw) ||
         isQuotedOrBarePublishedDefault(raw) ||
+        isQuotedSymbol(raw, text.charCodeAt(quoted.end)) ||
         keepsReference(raw, text.charCodeAt(quoted.end), isAssignmentStop)
       )
         return keptSpan(runStart, quoted.end);
@@ -397,9 +400,13 @@ export const matchAssignment = (
     const raw = text.slice(valueStart, value.end);
     if (
       isQuotedOrBarePublishedDefault(raw) ||
+      isEmptyLiteral(raw) ||
+      isTokenCount(name, raw) ||
       keepsReference(raw, text.charCodeAt(value.end), isAssignmentStop)
     )
       return keptSpan(runStart, value.end);
+    const isSpaced = separator > runEnd && valueStart > separator + 1;
+    if (isSpaced && isCodeValue(text, valueStart, value.end)) return undefined;
     return maskedSpan(runStart, valueStart, value.end, REDACTED);
   }
   if (separatorCode !== COLON || !isStructuralRun(name)) return undefined;
@@ -435,6 +442,7 @@ export const matchAssignment = (
   if (
     isEmptyQuotedValue(raw) ||
     isQuotedOrBarePublishedDefault(raw) ||
+    isQuotedSymbol(raw, terminator) ||
     keepsReference(raw, escapedSpace ? NEWLINE : terminator, isAssignmentStop)
   )
     return keptSpan(runStart, value.end);
@@ -486,6 +494,8 @@ export const matchMember = (
     MEMBER_TYPED_LITERAL.test(raw) ||
     isEmptyQuotedValue(raw) ||
     isQuotedOrBarePublishedDefault(raw) ||
+    isQuotedSymbol(raw, text.charCodeAt(value.end)) ||
+    isTokenCount(name, raw) ||
     keepsReference(raw, text.charCodeAt(value.end), isMemberStop)
   )
     return keptSpan(runStart, value.end);

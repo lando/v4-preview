@@ -4,6 +4,7 @@ import type { Redactor, SecretFieldRedaction } from "@lando/sdk/secrets";
 import {
   inlineMountContentMask,
   isSecretFieldName,
+  isTokenCountField,
   redactSecretField,
   resolveRedactedObjectKey,
 } from "@lando/sdk/secrets";
@@ -212,7 +213,10 @@ class BoundedJsonWriter {
         const child = scope?.child(key, value);
         const isDeclared = scope?.keyIsDeclared(key, value) === true;
         let projectedKey = isDeclared ? key : this.#projectString(key);
-        const secretField = secret || isSecretFieldName(key) || isSecretFieldName(projectedKey);
+        const secretField =
+          secret ||
+          ((isSecretFieldName(key) || isSecretFieldName(projectedKey)) &&
+            !isTokenCountField(key, fieldValue));
         const inlineMask = inlineMountContentMask(value, key);
         const decision: SecretFieldRedaction | undefined =
           inlineMask !== undefined
