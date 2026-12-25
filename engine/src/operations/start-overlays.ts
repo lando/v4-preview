@@ -63,30 +63,32 @@ export const prepareStartOverlays = Effect.fn("StartOverlays.prepare")(function*
 
 /**
  * The overlays a launch would add, without starting a worker or touching a session, and the facts per
- * service that only a session settles.
+ * service that only a session settles. `agents` is what a preview established about the agents; a real
+ * operation passes nothing and leaves each one open, because its own session can still fail.
  */
 export const projectStartOverlays = Effect.fn("StartOverlays.project")(function* <P extends AppPlanBase>(
   plan: P,
   app: AppRef,
   prepared: PreparedStartOverlays,
   { capabilities }: RuntimeProviderShape,
+  agents?: { readonly sshVolume: string | undefined },
 ) {
-  const agents = yield* projectGpgAgentOverlay(plan, app, prepared.gpgIntent).pipe(
-    Effect.flatMap((gpgPlan) => projectSshAgentOverlay(gpgPlan, app, capabilities, prepared.sshIntent)),
+  const forwarded = yield* projectGpgAgentOverlay(plan, app, prepared.gpgIntent).pipe(
+    Effect.flatMap((gpgPlan) => projectSshAgentOverlay(gpgPlan, app, capabilities, agents?.sshVolume)),
     Effect.orElseSucceed(() => ({ plan, settled: false })),
   );
-  const proxied = yield* projectHostProxyOverlay(agents.plan, app, capabilities);
+  const proxied = yield* projectHostProxyOverlay(forwarded.plan, app, capabilities);
   const open: Record<string, ServiceChangeFact[]> = {};
   const add = (services: ReadonlyArray<ServicePlan>, fact: ServiceChangeFact) => {
     for (const { name } of services) open[name] = [...(open[name] ?? []), fact];
   };
   const agentServices = new Set([
-    ...(prepared.gpgIntent.forward ? startOverlayRegistry.gpg.eligible(plan) : []),
-    ...(agents.settled ? [] : startOverlayRegistry.ssh.eligible(plan)),
+    ...(agents !== undefined && !prepared.gpgIntent.forward ? [] : startOverlayRegistry.gpg.eligible(plan)),
+    ...(agents !== undefined && forwarded.settled ? [] : startOverlayRegistry.ssh.eligible(plan)),
   ]);
   if (capabilities.agentSocket !== undefined) add([...agentServices], "agent-forwarding");
   if (proxied === undefined) add(startOverlayRegistry.hostProxy.eligible(plan), "host-proxy");
-  return { plan: projectDebuggerOverlay(proxied ?? agents.plan, prepared), open };
+  return { plan: projectDebuggerOverlay(proxied ?? forwarded.plan, prepared), open };
 });
 
 interface StartOverlayOptions<A, E, R> {

@@ -300,31 +300,41 @@ export const withStartedSshAgent = Effect.fnUntraced(function* <A, E, R>(
   );
 });
 
-/** The volume every session mounts while the app's own runtime runs the sidecar, read without a session. */
-const sidecarVolume = Effect.fnUntraced(
+/**
+ * The volume every session mounts while the app's own runtime runs the sidecar and its agent answers.
+ * The sidecar's readiness command would run inside it, so only the socket it publishes on the host is
+ * asked: `undefined` means a start may still find no agent.
+ */
+export const answeringSidecarVolume = Effect.fnUntraced(
   function* (plan: AppPlanBase, intent: SshAgentIntent) {
     const ssh = yield* Effect.serviceOption(SshService);
     const globalApp = yield* Effect.serviceOption(GlobalAppService);
     if (intent.mode !== "sidecar" || Option.isNone(ssh) || Option.isNone(globalApp)) return undefined;
     if ((yield* globalApp.value.providerId) !== plan.provider) return undefined;
-    const { runtimeVolume } = yield* ssh.value.getAgentSocket(plan.id);
-    return runtimeVolume !== undefined && (yield* runtimeSshAgentRunning) ? runtimeVolume : undefined;
+    const { runtimeVolume, socketPath } = yield* ssh.value.getAgentSocket(plan.id);
+    return runtimeVolume !== undefined &&
+      (yield* runtimeSshAgentRunning) &&
+      (yield* sidecarSocketReachable({ _tag: "unix", path: socketPath }))
+      ? runtimeVolume
+      : undefined;
   },
   Effect.orElseSucceed(() => undefined),
 );
 
-/** The plan as a start with a working agent gives it. Unless `settled`, only a session has its socket mount. */
+/**
+ * The plan as a start with a working agent gives it. Unless `settled`, a session can still find no
+ * agent, and only it has the socket mount. `volume` is what `answeringSidecarVolume` found.
+ */
 export const projectSshAgentOverlay = Effect.fnUntraced(function* <P extends AppPlanBase>(
   plan: P,
   app: AppRef,
   capabilities: Capabilities,
-  intent: SshAgentIntent,
+  volume: string | undefined,
 ) {
   if (app.kind === "global" || plan.id === "global" || !sshAgentWorkerNeeded(plan))
     return { plan, settled: true };
   if (capabilities.agentSocket === undefined) return { plan: stripSshAgentOverlay(plan), settled: true };
   const knownHosts = yield* hostKnownHostsFile(homedir());
-  const volume = yield* sidecarVolume(plan, intent);
   const overlaid = yield* withSshAgentOverlay(
     plan,
     {

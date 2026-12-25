@@ -59,6 +59,7 @@ import { judgeServiceChanges, projectServiceImages } from "./service-change-judg
 import { selectRebuildPlan, selectRestartPlan } from "./service-selection.ts";
 import { removedServiceContainers } from "./start-convergence.ts";
 import { prepareStartOverlays, projectStartOverlays } from "./start-overlays.ts";
+import { answeringSidecarVolume } from "./start-ssh-agent.ts";
 import { validateSelectedRename } from "./superseded-realizations.ts";
 
 type Previews = Readonly<Record<string, ServiceChangePreview>>;
@@ -330,7 +331,9 @@ const previewTarget = Effect.fnUntraced(function* (options: PreviewAppOptions, t
     builds: [],
   };
   if (live !== undefined && overlays !== undefined) {
-    const projected = yield* projectStartOverlays(certificates.plan, target.app, overlays, live);
+    const projected = yield* projectStartOverlays(certificates.plan, target.app, overlays, live, {
+      sshVolume: yield* answeringSidecarVolume(selected, overlays.sshIntent),
+    });
     images = rebuild
       ? { ...images, plan: projected.plan }
       : yield* projectServiceImages({ provider: live, app: plan }, projected.plan, services);
