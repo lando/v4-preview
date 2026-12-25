@@ -1,4 +1,3 @@
-import { mapFailures } from "@lando/sdk/command-result";
 import { engineEndpointDisplay } from "@lando/sdk/engine-placement";
 import { Effect, Result } from "effect";
 import { removeRuntimeContainer } from "./container-removal.ts";
@@ -10,6 +9,7 @@ import { apiResponseFailure, missingApi, missingRequest } from "./engine-errors.
 import { APP_LABEL, APP_ROOT_LABEL, VOLUME_INSTANCE_LABEL } from "./labels.ts";
 import { redactString, redactorFor } from "./redact.ts";
 import { readDataRootAdoptionReceipts } from "./resource-ownership-records.ts";
+import { withinStopDeadline } from "./stop-container.ts";
 
 const operation = "uninstall.purge";
 export type DataRootPurgeOptions = {
@@ -53,16 +53,8 @@ export const preflightDataRootPurge = Effect.fn("DataRootPurge.preflight")(funct
   }
 
   const invalid = (message: string) => missingRequest(ctx, operation, message);
-  const request = (input: EngineHttpRequest) =>
-    send(input).pipe(
-      Effect.timeout("60 seconds"),
-      mapFailures((error) =>
-        error._tag === "TimeoutError" ? invalid(`Engine request timed out: ${input.path}`) : error,
-      ),
-    );
-  const boundedApi = { request };
   const read = Effect.fnUntraced(function* (input: EngineHttpRequest, absentOk = false) {
-    const response = yield* request(input);
+    const response = yield* send(input);
     if (!isSuccessStatus(response.status) && !(absentOk && response.status === 404)) {
       return yield* apiResponseFailure(
         ctx,
@@ -78,7 +70,7 @@ export const preflightDataRootPurge = Effect.fn("DataRootPurge.preflight")(funct
     ctx.providerId,
     { read, invalid },
   );
-  const imagePurge = makeDataRootPurgeImages(boundedApi, ctx, {
+  const imagePurge = makeDataRootPurgeImages(api, ctx, {
     buildStore: options.buildStore,
     read,
     listUsers: (id) => list("container", { ancestor: [id] }),
@@ -143,16 +135,18 @@ export const preflightDataRootPurge = Effect.fn("DataRootPurge.preflight")(funct
               }
             }
             if (kind === "container") {
-              const stopped = yield* request({
-                method: "POST",
-                path: `/containers/${encodeURIComponent(ref)}/stop?t=10`,
-              });
+              const outcome = yield* withinStopDeadline(
+                send({ method: "POST", path: `/containers/${encodeURIComponent(ref)}/stop` }),
+                found.stopGrace,
+              );
+              if (outcome._tag === "TimedOut")
+                return yield* invalid(`${outcome.message} It was not removed.`);
+              const stopped = outcome.value;
               if (stopped.status === 404) return;
               if (!isSuccessStatus(stopped.status) && stopped.status !== 304) {
                 return yield* apiResponseFailure(ctx, operation, stopped, `Cannot stop ${resource}.`);
               }
-              if (yield* removeRuntimeContainer(boundedApi, ref, { ...ctx, operation }))
-                removed.push(resource);
+              if (yield* removeRuntimeContainer(api, ref, { ...ctx, operation })) removed.push(resource);
               return;
             }
             if (kind === "volume") {

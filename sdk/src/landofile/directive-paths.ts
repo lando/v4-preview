@@ -72,9 +72,10 @@ export const directivePathProblem = (input: unknown, authored: DirectivePath): s
       if (index > 0 && typeof path[index - 1] === "number") {
         const rule = resolveLayerMergeRule(LandofileShape, path.slice(0, index - 1)).descriptor;
         if (rule.kind === "keyed") {
-          const identityFields = {
+          const identityFields: Readonly<Record<typeof rule.identity, readonly string[]>> = {
             "route-match": ["hostname", "scheme", "pathPrefix"],
             "dependency-service": ["service"],
+            "extension-name": [],
             "filter-name-or-kind": ["name", "kind"],
             "endpoint-name": ["name"],
             "port-name": ["name"],

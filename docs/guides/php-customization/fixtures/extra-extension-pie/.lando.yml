@@ -1,12 +1,10 @@
 name: php-customization-extra-extension-pie
-primary: app
 services:
   app:
-    type: "php:8.3"
+    type: "php:8.6"
     build:
       artifact:
-        - "apt-get update && apt-get install -y --no-install-recommends $PHPIZE_DEPS automake libtool git libmagickwand-dev && rm -rf /var/lib/apt/lists/*"
-        - "curl -fL --output /usr/local/bin/pie https://github.com/php/pie/releases/latest/download/pie.phar"
+        - "curl -fsSL --output /usr/local/bin/pie https://github.com/php/pie/releases/download/1.6.4/pie.phar"
+        - "echo '16e87b4e3870dc3045690afaf0b6833dab4af23b418cebd121aedb96ffe1946d  /usr/local/bin/pie' | sha256sum -c -"
         - "chmod +x /usr/local/bin/pie"
-        - "pie self-verify"
-        - "pie install --no-interaction imagick/imagick"
+        - "pie install --no-interaction nikic/php-ast:1.1.4"

@@ -190,10 +190,16 @@ describe("bring-down failure contract", () => {
     );
     expect(details.service).toBe("web");
     expect(details.notAttemptedServices).toEqual(["db"]);
-    expect(details.shutdownObservations?.map((entry) => entry.service)).toEqual(["cache"]);
+    // The earlier success and the failed service's own post-stop observation are both retained.
+    expect(details.shutdownObservations?.map((entry) => entry.service)).toEqual(["cache", "web"]);
     expect(details.shutdownObservations?.[0]?.status).toBe("exited");
     expect(details.shutdownObservations?.[0]?.exitCode).toBe(0);
-    expect(failure.message.startsWith('Service "web": ')).toBe(true);
+    expect(details.shutdownObservations?.[1]?.status).toBe("unknown");
+    if (!(failure.cause instanceof ProviderUnavailableError)) throw new Error("Expected the stop failure");
+    // The report skips a cause only when its sentences appear unchanged in the outer message.
+    expect(failure.message).toBe(
+      `Service "web" failed to shut down (1 not attempted). ${failure.cause.message}`,
+    );
     expect(fake.requests.some((request) => request.path.endsWith("/id-cache/stop"))).toBe(true);
     expect(fake.requests.some((request) => request.path.endsWith("/id-db/stop"))).toBe(false);
     expect(fake.requests.some((request) => request.path.includes("--db/json"))).toBe(false);
@@ -208,7 +214,7 @@ describe("bring-down failure contract", () => {
     expect(failure._tag).toBe("ProviderUnavailableError");
     expect(failure.operation).toBe("bringDown.remove");
     expect(details.service).toBe("beta");
-    expect(failure.message.startsWith('Service "beta": ')).toBe(true);
+    expect(failure.message.startsWith('Service "beta" failed to shut down (1 more failed). ')).toBe(true);
     expect(details.failedServices?.map((peer) => peer.service)).toEqual(["alpha"]);
     expect(details.shutdownObservations?.map((entry) => entry.containerId)).toEqual(["id-beta", "id-alpha"]);
   });
@@ -265,8 +271,9 @@ describe("bring-down failure contract", () => {
     const failure = await failureOf(bringDown(plan, { api: fake.api, ctx, volumes: false }));
 
     // Then the message counts every failure and every unattempted service, not the bounded slices.
-    expect(failure.message.startsWith('Service "s39": ')).toBe(true);
-    expect(failure.message.endsWith("(40 failed, 40 not attempted)")).toBe(true);
+    expect(
+      failure.message.startsWith('Service "s39" failed to shut down (39 more failed, 40 not attempted). '),
+    ).toBe(true);
 
     // And the redactor kept the structured details instead of collapsing them to "[redacted]".
     expect(failure.details).not.toBe("[redacted]");

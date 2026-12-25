@@ -3,13 +3,14 @@ import { describe, expect, test } from "bun:test";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
 import type { MysqlFamily } from "@lando/sdk/database-creds";
 import { type AppPlan, ServiceName } from "@lando/sdk/schema";
-import { Effect, Schedule } from "effect";
+import { Effect } from "effect";
 
 import { MARIADB_VERSIONS, mariadbServiceType } from "../src/services/mariadb.ts";
 import { MYSQL_VERSIONS, mysqlServiceType } from "../src/services/mysql.ts";
 import { composeCatalogConfigPlan } from "./support/catalog-config-app.ts";
 import {
   acquireLiveApp,
+  acquireRefusedApp,
   acquireTempAppRoot,
   defaultLiveAppLifecycle,
   execUntil,
@@ -255,15 +256,12 @@ live("cnf settings through real database servers", () => {
               return extraArgs === undefined ? plan : withExtraArgs(plan, extraArgs);
             });
             // Given: a new database whose first start names the option it refuses.
-            const app = yield* acquireLiveApp({ plan: yield* planWith(refused), socketPath });
-            yield* Effect.suspend(() => app.diagnose?.("db") ?? Effect.succeed("")).pipe(
-              Effect.repeat({
-                schedule: Schedule.spaced("250 millis"),
-                until: (report) =>
-                  report.startsWith("state=exited") && report.includes("unknown variable 'no_such_option=5'"),
-              }),
-              Effect.timeout("60 seconds"),
-            );
+            const app = yield* acquireRefusedApp({
+              plan: yield* planWith(refused),
+              socketPath,
+              service: "db",
+              refusal: "unknown variable 'no_such_option=5'",
+            });
             // When: only the option changes; the data volume stays.
             const next = yield* planWith(corrected);
             yield* defaultLiveAppLifecycle.bringDown(app.plan, app.api, {});

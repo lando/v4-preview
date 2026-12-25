@@ -74,7 +74,7 @@ test("a derived service keeps the source build and storage but replaces the runt
   expect(app.primaryService).toBe(worker);
   expect(derived).toMatchObject({
     entrypoint: ["sh", "-c", "bin/jobs"],
-    environment: { LANDO_SERVICE_NAME: worker },
+    environment: { LANDO_SERVICE_NAME: worker, LANDO_SERVICE_FROM: web },
     artifact: source.artifact,
     dependsOn: source.dependsOn,
     healthcheck: { kind: "none" },

@@ -133,4 +133,33 @@ describe("provider-podman isAvailable", () => {
       }
     },
   );
+
+  test("fails with the engine's own message when a connected Podman stops answering", async () => {
+    const silent = new ProviderUnavailableError({
+      providerId: "podman",
+      operation: "engine-liveness",
+      message: "Podman stopped answering: no reply for 60 seconds while checking the engine.",
+      remediation: "Restart Podman.",
+    });
+    let infoCalls = 0;
+    const info = Effect.suspend(() =>
+      infoCalls++ === 0 ? Effect.succeed({ version: { Version: "6.0.2" } }) : Effect.fail(silent),
+    );
+    const provider = await Effect.runPromise(
+      RuntimeProvider.pipe(
+        Effect.provide(makeProviderLayer({ platform: "linux", podmanApi: withPing({ info }) })),
+      ),
+    );
+    expect(await Effect.runPromise(provider.isAvailable.pipe(Effect.flip))).toEqual(silent);
+
+    const connecting = await Effect.runPromise(
+      RuntimeProvider.pipe(
+        Effect.provide(
+          makeProviderLayer({ platform: "linux", podmanApi: withPing({ info: Effect.fail(silent) }) }),
+        ),
+        Effect.flip,
+      ),
+    );
+    expect(connecting).toEqual(silent);
+  });
 });

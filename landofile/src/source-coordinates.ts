@@ -132,7 +132,8 @@ export const authoredSelector = (
     if (
       descriptor.kind !== "keyed" ||
       descriptor.identity === "route-match" ||
-      descriptor.identity === "dependency-service"
+      descriptor.identity === "dependency-service" ||
+      descriptor.identity === "extension-name"
     )
       continue;
     const list = valueAtPath(document, prefix);
