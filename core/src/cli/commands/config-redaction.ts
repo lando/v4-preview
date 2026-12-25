@@ -5,12 +5,7 @@ import { collectAuthoredRedactionTokens } from "@lando/engine/services/app-plan-
 import { collectSecretEnvValues, collectSecretStructuralValues } from "@lando/redaction/service";
 import { maskedSelections, redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-result";
 import { decodeLandofileSourceValue, encodeLandofileSourceValue } from "@lando/sdk/landofile";
-import {
-  type ValidationIssuePath,
-  formatValidationIssuePath,
-  parseConfigSelector,
-  parseValidationIssuePath,
-} from "@lando/sdk/schema";
+import { type ValidationIssuePath, parseConfigSelector, parseValidationIssuePath } from "@lando/sdk/schema";
 import { isSecretFieldName, isSecretStructuralName, isWholeReference } from "@lando/sdk/secrets";
 import { Effect, Schema } from "effect";
 import type { LandoCommandSpec } from "../spec/command-spec";
@@ -22,13 +17,20 @@ const collectConfigValues = (
   sensitive = false,
   shown?: unknown,
 ): string[] => {
-  if (typeof result === "string") {
-    const [root, second, third] = path;
+  const [root, second, third] = path;
+  const isText = typeof result === "string";
+  // A number in a variable map is text written without quotes.
+  if (
+    (isText || typeof result === "number") &&
+    root === "serviceDefaults" &&
+    (second === "environment" || second === "labels")
+  )
+    return isWholeReference(String(result))
+      ? []
+      : collectSecretEnvValues({ [String(third ?? "")]: String(result) });
+  if (isText) {
     if (root === "tracing" && second === "otlp" && third === "headers") return [result];
-    if (isWholeReference(result)) return [];
-    if (root === "serviceDefaults" && (second === "environment" || second === "labels"))
-      return collectSecretEnvValues({ [String(third ?? "")]: result });
-    if (shown === result) return [];
+    if (isWholeReference(result) || shown === result) return [];
     const name = sensitive ? "password" : String(path.at(-1) ?? "");
     return collectSecretStructuralValues({ [name]: result });
   }
@@ -55,10 +57,18 @@ const maskDocument = (
 const collectDocument = (config: unknown) =>
   collectConfigValues(config, [], false, maskDocument(config, configMasking));
 
-export const configRedactionTokens = (result: unknown, shown?: unknown): readonly string[] => {
+const attachedTokens = (result: unknown): readonly string[] | undefined =>
+  typeof result === "object" &&
+  result !== null &&
+  "redactionTokens" in result &&
+  Array.isArray(result.redactionTokens)
+    ? result.redactionTokens.filter((token): token is string => typeof token === "string")
+    : undefined;
+
+export const configRedactionTokens = (result: unknown): readonly string[] => {
+  const attached = attachedTokens(result);
+  if (attached !== undefined) return attached;
   if (typeof result !== "object" || result === null) return [];
-  if ("redactionTokens" in result && Array.isArray(result.redactionTokens))
-    return result.redactionTokens.filter((token): token is string => typeof token === "string");
   const path =
     "key" in result && typeof result.key === "string" ? parseValidationIssuePath(result.key) : undefined;
   const paths = [path];
@@ -74,7 +84,6 @@ export const configRedactionTokens = (result: unknown, shown?: unknown): readonl
         "value" in result ? result.value : undefined,
         path,
         path?.some((part) => typeof part === "string" && isSecretStructuralName(part)),
-        shown,
       ),
     ),
   ];
@@ -95,28 +104,24 @@ export const readMasked: ConfigReader = (document, path, masking) => {
 };
 
 /**
- * Runs a config command with {@link readMasked}, so no output format sees the unmasked value. The redaction tokens
- * still come from the unmasked value, so the output boundary masks other copies of it. A Landofile adds the tokens of
- * the whole document, as its views do: a variable list or a name like `MYSQL_PASS` is secret only to them.
+ * Runs a config command with {@link readMasked}, so no output format sees the unmasked value. The output boundary
+ * masks other copies of any secret in the document the value came from, as the views of that document do.
  */
 const maskSelection = <A, E, R>(command: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
   Effect.suspend(() => {
-    let selected: { readonly key: string; readonly value: unknown; readonly shown: unknown } | undefined;
-    let authored: readonly string[] = [];
+    let tokens: readonly string[] | undefined;
     const read: ConfigReader = (document, path, masking) => {
-      const shown = readMasked(document, path, masking);
-      selected = { key: formatValidationIssuePath(path), value: getAtPath(document, path), shown };
-      if (masking?.native === true) authored = collectAuthoredRedactionTokens(document, undefined).substring;
-      return shown;
+      if (masking?.native === true) tokens = collectAuthoredRedactionTokens(document, undefined).substring;
+      else tokens = masking === configMasking ? collectDocument(document) : [];
+      return readMasked(document, path, masking);
     };
     return command.pipe(
       Effect.provideService(SelectionReader, read),
-      Effect.map((result) => {
-        if (selected === undefined) return result;
-        const { shown, ...original } = selected;
-        const tokens = configRedactionTokens({ ...result, ...original }, shown);
-        return { ...result, redactionTokens: [...tokens, ...authored] };
-      }),
+      Effect.map((result) =>
+        tokens === undefined
+          ? result
+          : { ...result, redactionTokens: [...(attachedTokens(result) ?? []), ...tokens] },
+      ),
     );
   });
 
