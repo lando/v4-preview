@@ -397,9 +397,9 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
-    feature: "doctor-template-runs",
+    feature: "doctor-template-consents",
     guide: "docs/guides/subsystems/doctor-walkthrough.mdx",
-    sources: ["core/src/cli/commands/doctor-template-runs.ts"],
+    sources: ["core/src/cli/commands/doctor-template-consents.ts"],
   },
   {
     feature: "doctor-unused-volumes",

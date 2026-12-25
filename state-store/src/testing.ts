@@ -184,3 +184,27 @@ export const recordInterruptedPublication = (
       });
     }),
   );
+
+const EARLIER_DIRECTORY_RULE = [
+  "$ErrorActionPreference = 'Stop'",
+  "$acl = New-Object Security.AccessControl.DirectorySecurity",
+  "$acl.SetAccessRuleProtection($true, $false)",
+  "$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User",
+  "$acl.SetAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, 'FullControl', 'Allow')))",
+  "[IO.Directory]::SetAccessControl($env:LANDO_TEST_ACL_DIRECTORY, $acl)",
+].join("\n");
+
+/** Gives a Windows directory the rule an earlier Lando gave it: this user only, not inherited by its entries. */
+export const applyEarlierDirectoryRule = (path: string): void => {
+  const applied = Bun.spawnSync(
+    ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", EARLIER_DIRECTORY_RULE],
+    { env: { ...process.env, LANDO_TEST_ACL_DIRECTORY: path } },
+  );
+  if (applied.exitCode !== 0) throw new Error(applied.stderr.toString());
+};
+
+/** The access rules `icacls` prints for a Windows path, without the accounts they name. */
+export const windowsAccessRules = (path: string): readonly string[] =>
+  Bun.spawnSync(["icacls", path])
+    .stdout.toString()
+    .match(/:\(\S+\)/gu) ?? [];

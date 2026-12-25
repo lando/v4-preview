@@ -1,7 +1,5 @@
 import { homedir } from "node:os";
-import { resolve } from "node:path";
 import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
-import { withTemplateRunJournal } from "@lando/engine/template-run/journal";
 import type { McpRunInput } from "@lando/mcp/dispatch";
 import type { McpCommandSpec } from "@lando/mcp/registry";
 import { CommandInputValidationError, InteractionRequiredError, McpToolInputError } from "@lando/sdk/errors";
@@ -38,38 +36,9 @@ import {
   inlineTemplateAnswers,
   projectName,
   templateAnswersFile,
-  templateUsageError,
 } from "../templates/questions";
 import { loadReviewedIndex, reviewedTemplates } from "../templates/reviewed-index";
 import { uiDocumentResult } from "../ui-render";
-
-const CheckpointInspection = Schema.Struct({
-  inspection: Schema.Literal("verified"),
-  destination: Schema.String,
-  phase: Schema.String,
-  entries: Schema.Array(
-    Schema.Struct({
-      kind: Schema.Literals(["file", "directory"]),
-      path: Schema.String,
-      mode: Schema.Number,
-    }),
-  ),
-  emptyDirectories: Schema.Array(Schema.String),
-  exportScope: Schema.Union([
-    Schema.Struct({ status: Schema.Literal("unrecorded") }),
-    Schema.Struct({
-      status: Schema.Literals(["inspection-only", "authorized"]),
-      allowed: Schema.Number,
-      excluded: Schema.Number,
-      protected: Schema.Number,
-    }),
-  ]),
-});
-const ManagedCheckpointExport = Schema.Struct({
-  export: Schema.Literal("published"),
-  folder: Schema.String,
-});
-const CreateCommandResult = Schema.Union([CreateResult, CheckpointInspection, ManagedCheckpointExport]);
 
 const warnIndexUnavailable = (error: Effect.Error<ReturnType<typeof loadReviewedIndex>>, showing: string) =>
   publishCommandWarnings([
@@ -162,32 +131,17 @@ export const listSpec: LandoCommandSpec<typeof List.Type> = {
     ),
 };
 
-const approvedPaths = (input: unknown) => (Schema.is(Schema.Array(Schema.String))(input) ? input : []);
-
-const hasCheckpointFlag = (flags: Readonly<Record<string, unknown>>): boolean =>
-  flags["checkpoint-for-export"] === true ||
-  flags["capture-export-checkpoint"] === true ||
-  flags["inspect-checkpoint"] === true ||
-  flags["export-checkpoint"] !== undefined ||
-  flags["approve-export-file"] !== undefined ||
-  flags["approve-export-empty-directory"] !== undefined;
-
 /** Validate `--approve` before acquisition, including every flag it conflicts with. */
 const validateApprove = Effect.fnUntraced(function* (flags: Readonly<Record<string, unknown>>) {
   const value = stringFlag(flags, "approve");
   if (value === undefined) return;
-  if (
-    flags.trust === true ||
-    flags.describe === true ||
-    flags["dry-run"] === true ||
-    hasCheckpointFlag(flags)
-  )
+  if (flags.trust === true || flags.describe === true || flags["dry-run"] === true)
     return yield* new CommandInputValidationError({
       target: "apps:create",
       kind: "flag",
       field: "approve",
       reason: "conflict",
-      message: "--approve cannot be combined with --trust, --describe, --dry-run, or a checkpoint flag.",
+      message: "--approve cannot be combined with --trust, --describe, or --dry-run.",
       remediation: "Use --approve alone to apply a reviewed plan, or drop --approve to use this flag.",
     });
   if (!isPlanDigest(value))
@@ -276,7 +230,6 @@ const prepareCommand = Effect.fnUntraced(function* (input: unknown, operation: T
     caller,
     ref,
     indexUrl,
-    exportCheckpoint: flags["checkpoint-for-export"] === true,
   });
   const { cwd } = yield* CliInvocation;
   const describing = operation === "describe" || flags.describe === true;
@@ -285,13 +238,6 @@ const prepareCommand = Effect.fnUntraced(function* (input: unknown, operation: T
   const { destination, named } = yield* bindTemplateTokens(acquired.questions.known, tokens, commandId);
   const dryRun = operation === "validate" || flags["dry-run"] === true;
   const approve = stringFlag(flags, "approve");
-  const exportCheckpoint =
-    flags["checkpoint-for-export"] === true
-      ? {
-          files: approvedPaths(flags["approve-export-file"]),
-          directories: approvedPaths(flags["approve-export-empty-directory"]),
-        }
-      : undefined;
   const planInput: TemplatePlanInput = {
     mode: addMode ? "add" : "new",
     destination,
@@ -310,7 +256,6 @@ const prepareCommand = Effect.fnUntraced(function* (input: unknown, operation: T
       ...(approve === undefined ? {} : { approve }),
     },
     dryRun,
-    ...(exportCheckpoint === undefined ? {} : { exportCheckpoint }),
   };
   return { acquired, planInput };
 });
@@ -323,106 +268,15 @@ const createTemplate = Effect.fnUntraced(function* (input: unknown) {
   return run.dryRun ? run.planned : yield* run.apply;
 });
 
-const renderCreateCommand = (result: typeof CreateCommandResult.Type, cwd?: string) => {
-  if ("export" in result) return `Checkpoint exported to ${escapeDiagnosticText(result.folder)}.`;
-  if ("inspection" in result) {
-    const heading = `Verified initial checkpoint for ${escapeDiagnosticText(result.destination)} (run phase ${result.phase})`;
-    const lines = result.entries.map(
-      ({ kind, path, mode }) => `  ${mode.toString(8).padStart(4, "0")}  ${kind}  ${path}`,
-    );
-    const coverage =
-      result.exportScope.status === "unrecorded"
-        ? "Export authorization was not recorded for this checkpoint."
-        : `Export authorization covers ${result.exportScope.allowed} entries. Capture excluded ${result.exportScope.excluded} and withheld ${result.exportScope.protected} from export.`;
-    return [heading, ...lines, coverage, "No files were restored or exported."].join("\n");
-  }
-  return result.status === "described" ? renderTemplateDescription(result) : renderCreateResult(result, cwd);
-};
+const renderCreateCommand = (result: CreateResult, cwd?: string) =>
+  result.status === "described" ? renderTemplateDescription(result) : renderCreateResult(result, cwd);
 
-export const createSpec: LandoCommandSpec<typeof CreateCommandResult.Type> = {
+export const createSpec: LandoCommandSpec<CreateResult> = {
   ...builtInMeta("apps:create"),
-  resultSchema: CreateCommandResult,
+  resultSchema: CreateResult,
   run: Effect.fn("CreateCommand.run")(function* (input: unknown) {
-    const options = request(input);
-    const { flags } = options;
+    const flags = specFlagsOf(input);
     yield* validateApprove(flags);
-    const capture = flags["capture-export-checkpoint"] === true;
-    const inspect = flags["inspect-checkpoint"] === true;
-    const approvals = approvedPaths(flags["approve-export-file"]);
-    const directoryApprovals = approvedPaths(flags["approve-export-empty-directory"]);
-    const withExportCheckpoint = flags["checkpoint-for-export"] === true;
-    const exportFolder = stringFlag(flags, "export-checkpoint");
-    if (withExportCheckpoint) {
-      if (
-        !Predicate.isObject(input) ||
-        input.hostIo !== "cli" ||
-        !options.ref ||
-        capture ||
-        inspect ||
-        exportFolder !== undefined ||
-        flags.describe ||
-        flags["dry-run"] ||
-        flags.add ||
-        approvals.length + directoryApprovals.length === 0
-      )
-        return yield* templateUsageError(
-          "apps:create",
-          "Run a native local create with explicit checkpoint approval.",
-        );
-      return yield* createTemplate(input);
-    }
-    if (
-      capture ||
-      inspect ||
-      exportFolder !== undefined ||
-      approvals.length + directoryApprovals.length > 0
-    ) {
-      const field = capture
-        ? "capture-export-checkpoint"
-        : inspect
-          ? "inspect-checkpoint"
-          : exportFolder !== undefined
-            ? "export-checkpoint"
-            : "approve-export-file";
-      if (
-        Number(capture) + Number(inspect) + Number(exportFolder !== undefined) !== 1 ||
-        ((capture || exportFolder !== undefined) && !(Predicate.isObject(input) && input.hostIo === "cli")) ||
-        (capture && approvals.length === 0) ||
-        directoryApprovals.length > 0 ||
-        (!capture && approvals.length > 0) ||
-        !options.ref ||
-        options.tokens.length > 0 ||
-        flags.name !== undefined ||
-        flags["index-url"] !== undefined ||
-        flags.interactive ||
-        flags["no-interactive"] ||
-        flags.describe ||
-        flags["dry-run"] ||
-        flags.add ||
-        flags.trust ||
-        flags.yes ||
-        flags.answer !== undefined ||
-        flags.answers !== undefined
-      ) {
-        return yield* new CommandInputValidationError({
-          target: "apps:create",
-          kind: "flag",
-          field,
-          reason: "conflict",
-          message: "Choose one checkpoint operation and pass one destination.",
-          remediation:
-            "Use --inspect-checkpoint, --capture-export-checkpoint with --approve-export-file, or --export-checkpoint <folder-name>.",
-        });
-      }
-      const { cwd } = yield* CliInvocation;
-      return yield* withTemplateRunJournal(resolve(cwd, options.ref), (journal) =>
-        Effect.gen(function* () {
-          if (exportFolder !== undefined) return yield* journal.exportInitialCheckpoint(exportFolder);
-          if (capture) yield* journal.captureApprovedCheckpoint(approvals);
-          return yield* journal.inspectInitialCheckpoint();
-        }),
-      );
-    }
     if (flags.describe === true && flags["dry-run"] === true)
       return yield* new CommandInputValidationError({
         target: "apps:create",
@@ -529,7 +383,6 @@ const prepareMcpTemplate = Effect.fnUntraced(function* (
     ref,
     indexUrl: undefined,
     sessionCwd: input.sessionCwd,
-    exportCheckpoint: false,
   });
   const acquired = yield* acquire(located, {
     cwd: callCwd,

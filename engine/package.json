@@ -347,7 +347,6 @@
     "./subsystems/ssh/api": "./src/subsystems/ssh/api.ts",
     "./subsystems/ssh/intent": "./src/subsystems/ssh/intent.ts",
     "./subsystems/ssh/registry": "./src/subsystems/ssh/registry.ts",
-    "./template-run/journal": "./src/template-run/journal.ts",
     "./templates/consent-policy": "./src/templates/consent-policy.ts",
     "./templates/consent-receipts": "./src/templates/consent-receipts.ts",
     "./templates/source-index": "./src/templates/source-index.ts",

@@ -60,7 +60,7 @@ that would select different plugins, without importing them to check.
 
 ## Choose a copy or a shared tree
 
-By default a fork uses `--isolate=full`: Lando copies your project, loads the Landofile from that copy, and mounts the copy. Edits inside the fork stay in the copy, and edits to your project after startup don't reach the fork. See [Control a full fork copy](./mount-and-share-flags.mdx#control-a-full-fork-copy) for which files Lando copies.
+By default a fork uses `--isolate=full`: Lando copies your project, loads the Landofile from that copy, and mounts the copy. Edits inside the fork stay in the copy, and edits to your project after startup don't reach the fork. A scratch app always mounts its files directly, on every platform, even when the original app uses [accelerated file sync](../setup/file-sync-mutagen.mdx). See [Control a full fork copy](./mount-and-share-flags.mdx#control-a-full-fork-copy) for which files Lando copies.
 
 On macOS, Lando marks scratch directories for exclusion from Time Machine when the filesystem supports it.
 

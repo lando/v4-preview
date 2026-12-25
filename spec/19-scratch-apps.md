@@ -181,8 +181,10 @@ Acquisition wraps materialization and start; scratch start wraps the standard Ap
 | Mode | `appMount` and relative mounts | Absolute mounts |
 |---|---|---|
 | `full` | Resolve against the copied scratch root. Default for fork mode. | Pass through unchanged. |
-| `baked` | Recipe mode (the default there): resolve against the Lando-owned materialized recipe root. Fork mode: suppressed, with the exclude shadows, nested includes, and file-sync sessions that belonged to them. | Pass through unchanged. |
+| `baked` | Recipe mode (the default there): resolve against the Lando-owned materialized recipe root. Fork mode: suppressed, with the exclude shadows and nested includes that belonged to them. | Pass through unchanged. |
 | `cwd` | Resolve against the cwd captured at start, in every service. | Pass through unchanged. |
+
+Every host directory a scratch app mounts is an ordinary bind, in every mode and with `--mount-cwd`: a scratch app is never accelerated (§6.4), so on a host whose user apps sync through Mutagen its files are still bound directly. Exclude shadows and declared stores stay volumes, as in a user app.
 
 "Relative mounts" are the bind entries planning marked `relativeTo: app` (§6.4). Under `full` and recipe `baked`, a relative mount whose source leaves the scratch root, lexically or through a symlink on an existing ancestor, is not mounted, and acquisition publishes a warning naming the service and target; the scratch root is Lando-owned, so mounting inside it exposes no host files.
 
@@ -190,7 +192,7 @@ An app-relative secret `file` (§6.4.1) resolves against the same root as a rela
 
 An omitted mode resolves at admission to `full` for fork sources and `baked` for recipe sources; config sources follow §21.4.3. Only an explicit `cwd` rebinds app-relative mounts to the caller's directory. Because sharing is always requested by name, no start downgrades a copy implicitly and acquisition publishes no isolation-override warning.
 
-`--mount-cwd=<path>` does not change the mode. Validate and canonicalize the destination (§6.4) before source admission; reject a relative, root, or empty target with `ScratchAppError` (`acquire`) before registration. Apply the mode, then bind the captured cwd at exactly that canonical target in the app primary (§6.2.5). If there is no primary, acquisition MUST fail with remediation to omit `--mount-cwd`. Replace only the mount at that target and drop only its file-sync session. `--source` never changes the captured cwd.
+`--mount-cwd=<path>` does not change the mode. Validate and canonicalize the destination (§6.4) before source admission; reject a relative, root, or empty target with `ScratchAppError` (`acquire`) before registration. Apply the mode, then bind the captured cwd at exactly that canonical target in the app primary (§6.2.5). If there is no primary, acquisition MUST fail with remediation to omit `--mount-cwd`. Replace only the mount at that target. `--source` never changes the captured cwd.
 
 An explicit `--mount-cwd=<path>` or library `cwdMountTarget` authorizes only that invocation's bind of the verified caller directory into the planned primary service at the canonical target. Lando MUST pin the native caller directory identity when it selects the cwd at acquisition and retain that witness through source resolution and materialization. It MUST recheck that original identity when certifying the bind and before applying the plan. A changed identity, source, service, or target MUST NOT use this authority. The request creates no project approval and gives no authority to any other mount or Landofile declaration (§7.9).
 
