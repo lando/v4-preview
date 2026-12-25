@@ -1,14 +1,7 @@
 import { Effect, Redacted, Result, Schema } from "effect";
 import { AppId, type AppPlan, PortablePath, ProviderId, type SecretFilePlan } from "../schema/index.ts";
 import type { ResolvedSecretFile, RuntimeProviderShape } from "../services/index.ts";
-import {
-  TEST_APP_ID,
-  TEST_SERVICE_NAME,
-  bytesEqual,
-  makeTestServicePlan,
-  requireContract,
-  utf8,
-} from "./_shared.ts";
+import { TEST_SERVICE_NAME, bytesEqual, makeTestServicePlan, requireContract, utf8 } from "./_shared.ts";
 import { providerContractStep } from "./provider-contract-step.ts";
 import { waitForProviderFixture } from "./provider-fixture-logs.ts";
 
@@ -42,10 +35,7 @@ export const checkSecretFiles = Effect.fnUntraced(function* (provider: RuntimePr
   };
   const bringDown = (containers: "stop" | "remove") =>
     provider
-      .bringDown(
-        { app: TEST_APP_ID },
-        containers === "stop" ? { containers } : { containers, volumes: false },
-      )
+      .bringDown({ app: plan.id }, containers === "stop" ? { containers } : { containers, volumes: false })
       .pipe(providerContractStep(`bringDown ${containers} around secret files`));
   const start = (value: string, reconcile = false) => {
     const file: ResolvedSecretFile = {
@@ -60,7 +50,7 @@ export const checkSecretFiles = Effect.fnUntraced(function* (provider: RuntimePr
     ).pipe(providerContractStep("apply succeeds with a secret file"));
   };
   const expectContent = Effect.fnUntraced(function* (value: string, step: string) {
-    const files = yield* read({ app: TEST_APP_ID }, { [TEST_SERVICE_NAME]: [TARGET] }).pipe(
+    const files = yield* read({ app: plan.id }, { [TEST_SERVICE_NAME]: [TARGET] }).pipe(
       providerContractStep(step),
     );
     yield* requireContract(
@@ -85,7 +75,7 @@ export const checkSecretFiles = Effect.fnUntraced(function* (provider: RuntimePr
   );
   yield* start("contract-secret-one", true);
   yield* waitForProviderFixture(provider, {
-    app: TEST_APP_ID,
+    app: plan.id,
     service: TEST_SERVICE_NAME,
     plan: secretPlan,
   });
@@ -106,7 +96,7 @@ export const checkSecretFiles = Effect.fnUntraced(function* (provider: RuntimePr
   );
   yield* expectContent("contract-secret-two", "the replacement holds the current value");
   const unwritten = yield* read(
-    { app: TEST_APP_ID },
+    { app: plan.id },
     { [TEST_SERVICE_NAME]: [Schema.decodeUnknownSync(PortablePath)("/run/secrets/unplanned")] },
   ).pipe(providerContractStep("readSecretFiles accepts a path no container holds"));
   yield* requireContract(
@@ -114,13 +104,13 @@ export const checkSecretFiles = Effect.fnUntraced(function* (provider: RuntimePr
     "readSecretFiles returns nothing for a path Lando did not write",
   );
   const listed = yield* provider
-    .list({ app: TEST_APP_ID })
+    .list({ app: plan.id })
     .pipe(providerContractStep("list finds the container that holds secret files"));
   const containerId = listed.find(({ service }) => service === TEST_SERVICE_NAME)?.containerId;
   if (containerId === undefined)
     return yield* requireContract(false, "list names the container that holds secret files");
   const byId = yield* read(
-    { app: TEST_APP_ID, containerId },
+    { app: plan.id, containerId },
     { [TEST_SERVICE_NAME]: [Schema.decodeUnknownSync(PortablePath)("/run/secrets/unplanned")] },
   ).pipe(providerContractStep("readSecretFiles reads one container by id"));
   yield* requireContract(
