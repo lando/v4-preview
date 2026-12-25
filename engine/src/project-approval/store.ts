@@ -23,15 +23,16 @@ type Approval = typeof Approval.Type;
 type Covered = Pick<Approval, "scope" | "digest">;
 
 /** Approvals that are saved together, once everything they came from is read. */
-export const PendingProjectApprovals = Context.Reference<
-  | {
-      readonly entries: Approval[];
-      /** The project whose saved approvals these take the place of. */
-      readonly replaces: string;
-      readonly checks: Effect.Effect<void, HostApprovalRequiredError>[];
-    }
-  | undefined
->("@lando/engine/PendingProjectApprovals", { defaultValue: () => undefined });
+export interface PendingApprovals {
+  readonly entries: Approval[];
+  /** The project whose saved approvals these take the place of. */
+  readonly replaces?: string;
+  readonly checks: Effect.Effect<void, HostApprovalRequiredError>[];
+}
+export const PendingProjectApprovals = Context.Reference<PendingApprovals | undefined>(
+  "@lando/engine/PendingProjectApprovals",
+  { defaultValue: () => undefined },
+);
 
 export const hostApprovalTransitions = defineTransitions<"absent" | "present">()({
   approve: { from: ["absent"], to: "present", settledIn: ["present"] },

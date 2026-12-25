@@ -254,6 +254,28 @@ test("a refusal without a question lists its items, and says how to approve them
   );
 });
 
+test("nobody can approve anything in a preview, and it advises only app:trust", async () => {
+  const state = makeTestStateStore().service;
+  const yes = () => Effect.succeed(true);
+  const preview = { allowed: false, dryRun: "preview" } as const;
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const refused = yield* require(state, first, yes).pipe(
+        Effect.provideService(ProjectApprovalPrompt, preview),
+        Effect.flip,
+      );
+      expect(refused).toMatchObject({ remediation: "Review the listed items, then run `lando app:trust`." });
+      expect(yield* has(state, first)).toBe(false);
+      // While Lando looks for the command, a `--trust-project` that was given still counts.
+      yield* require(state, first, yes).pipe(
+        Effect.provideService(ProjectApprovalPrompt, { allowed: false, dryRun: "routing" }),
+      );
+      expect(yield* has(state, first)).toBe(true);
+      yield* require(state, first, undefined).pipe(Effect.provideService(ProjectApprovalPrompt, preview));
+    }),
+  );
+});
+
 test("one question covers everything that is missing, and names a covered approval nowhere else", async () => {
   const state = makeTestStateStore().service;
   const grant = (scope: string) => ({

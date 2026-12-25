@@ -2,6 +2,7 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { type PendingApproval, writeApproval } from "@lando/landofile/approval-text";
+import { bunShellScriptPaths } from "@lando/landofile/bun-sh-discovery";
 import { projectScriptId } from "@lando/landofile/host-code";
 import { readFileContent } from "@lando/landofile/source";
 import { mapFailures } from "@lando/sdk/command-result";
@@ -25,6 +26,8 @@ export const scriptApproval = (file: string): PendingApproval => {
   };
 };
 
+const scriptScope = (relativePath: string) => `script:${relativePath}`;
+
 /** One script's approval, with the content it covers. */
 export const reviewProjectScript = Effect.fnUntraced(
   function* (appRoot: string, file: string, relativePath: string) {
@@ -41,7 +44,7 @@ export const reviewProjectScript = Effect.fnUntraced(
     }).pipe(mapFailures(() => denied(canonicalRoot, file)));
     return {
       canonicalRoot,
-      scope: `script:${relativePath}`,
+      scope: scriptScope(relativePath),
       digest: coveredContentDigest("script", [physical, digest]),
       items: [scriptApproval(file)] as const,
       verifyUnchanged,
@@ -61,6 +64,19 @@ const denied = (appRoot: string, file: string) =>
     message: "Lando could not verify the reviewed project script.",
     remediation: "Review the script and run `lando app:trust` again.",
   });
+
+/** The digest an approval of each script would cover now, by its scope. One that can't be read has none. */
+export const projectScriptDigests = Effect.fnUntraced(function* (appRoot: string) {
+  const paths = yield* bunShellScriptPaths(appRoot).pipe(Effect.orElseSucceed(() => []));
+  const digests = yield* Effect.forEach(paths, ({ absolutePath, relativePath }) =>
+    reviewProjectScript(appRoot, absolutePath, relativePath).pipe(
+      Effect.map(({ digest }) => digest),
+      Effect.orElseSucceed(() => ""),
+      Effect.map((digest) => [scriptScope(relativePath), digest] as const),
+    ),
+  );
+  return new Map(digests);
+});
 
 /** The content of a script that is about to run, once it is approved. */
 export const readApprovedProjectScript = Effect.fnUntraced(function* (

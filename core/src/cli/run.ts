@@ -1,4 +1,4 @@
-import { refusePreviewApproval, refuseRoutedPrompt } from "@lando/engine/project-approval/authorize";
+import type { PendingApprovals } from "@lando/engine/project-approval/store";
 import { withCliOutputSelections } from "@lando/engine/runtime/cli-options";
 import { HOST_PROXY_WORKER_COMMAND } from "@lando/engine/subsystems/host-proxy/worker";
 import { AGENT_RELAY_WORKER_COMMAND } from "@lando/engine/subsystems/ssh-agent/worker-protocol";
@@ -6,7 +6,6 @@ import { type DiscoveryOperation, runDiscoveryOperation } from "@lando/landofile
 import { makeAppDiscoveryResolver } from "@lando/landofile/traversal-policy";
 import { type ColdConfigSnapshot, acquireColdConfig } from "@lando/paths";
 import { CommandInputValidationError, ToolingInputError } from "@lando/sdk/errors";
-import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { collectSensitiveInputTokens } from "@lando/sdk/secrets";
 import { Effect, Layer, Result } from "effect";
 import { type CliInvocationContext, processInvocationContext } from "../runtime/invocation-context";
@@ -257,7 +256,8 @@ const runCompiledCli = async (
       throw reviewed.cause;
     }
     if (reviewed.value !== undefined) {
-      const { pin, root, explicit } = reviewed.value;
+      const { pin, root, explicit, trustedScripts } = reviewed.value;
+      if (trustedScripts !== undefined) prompt.trustedScripts = trustedScripts;
       const { explicitlyTrustedProjectRoot: previousRoot, ...previousContext } = context;
       context = {
         ...previousContext,
@@ -279,10 +279,7 @@ const runCompiledCli = async (
     aliasPolicyFailure: configGlobals.aliasPolicyFailure,
   });
   const inferStdout = () => inferFailurePayloadStdout(rawArgv, head, context);
-  const heldProjectApprovals: NonNullable<CliInvocationContext["heldProjectApprovals"]> = {
-    entries: [],
-    checks: [],
-  };
+  const heldProjectApprovals: PendingApprovals = { entries: [], checks: [] };
   const owner = await resolveInvocationOwner({
     head,
     rawArgv,
@@ -301,7 +298,7 @@ const runCompiledCli = async (
       context = {
         ...context,
         heldProjectApprovals,
-        ...(previews ? { reserveProjectApprovalPrompt: refuseRoutedPrompt } : {}),
+        ...(previews ? { projectApprovalPrompt: { allowed: false, dryRun: "routing" } } : {}),
       };
       return reviewProject();
     },
@@ -314,7 +311,7 @@ const runCompiledCli = async (
       })) === "handled",
   });
   const { heldProjectApprovals: _held, ...routedContext } = context;
-  context = { ...routedContext, reserveProjectApprovalPrompt };
+  context = { ...routedContext, projectApprovalPrompt: prompt };
   if (owner === "handled") return;
 
   const policy = ownerPolicy(owner);
@@ -603,7 +600,8 @@ const runCompiledCli = async (
           return;
         }
         // A preview never asks for approval, in routing or in any later phase.
-        if (previewsLifecycle) context = { ...context, reserveProjectApprovalPrompt: refusePreviewApproval };
+        if (previewsLifecycle)
+          context = { ...context, projectApprovalPrompt: { allowed: false, dryRun: "preview" } };
         else await saveHeldApprovals();
 
         if (selections.jsonControl.mode === "list") {

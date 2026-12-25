@@ -9,6 +9,8 @@ import {
   saveHeldProjectApprovals,
   verifyNativeProjectRootPin,
 } from "@lando/engine/project-approval/authorize";
+import { projectScriptDigests } from "@lando/engine/project-approval/scripts";
+import { type PendingApprovals, PendingProjectApprovals } from "@lando/engine/project-approval/store";
 import { admitProjectTypeScript } from "@lando/engine/project-approval/typescript";
 import { layer as processRunnerLayer } from "@lando/engine/services/process-runner";
 import { CORE_VERSION } from "@lando/engine/version";
@@ -29,7 +31,6 @@ import { projectApprovalPromptEligible } from "./project-approval-interaction.ts
 export const saveRoutedProjectApprovals = (held: PendingApprovals, context: CliInvocationContext) =>
   saveHeldProjectApprovals(held).pipe(
     Effect.provideService(ProjectApprovalRootPin, context.projectApprovalRootPin),
-    Effect.provideService(ProjectApprovalWrites, context.observeProjectApprovalWrite),
     Effect.provide(layerAt(makeLandoPaths(context).roots, { writer: CORE_VERSION })),
   );
 
@@ -74,7 +75,11 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
   const split = staticDispatcherSplit(argv, head);
   const globals = input.dispatcherGlobals ?? head.headGlobals;
   const explicit = globals.includes("--trust-project");
-  if (files.length === 0) return { pin, root, explicit };
+  // Routing doesn't know the command yet, and any of the scripts can be it.
+  const trustedScripts =
+    explicit && context.heldProjectApprovals !== undefined ? yield* projectScriptDigests(root) : undefined;
+  const reviewed = { pin, root, explicit, trustedScripts };
+  if (files.length === 0) return reviewed;
   const output = preCommandOutputMode({
     argv: globals,
     env: context.env,
@@ -90,13 +95,12 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
   yield* admitProjectTypeScript(root, files, (request) =>
     explicit
       ? Effect.succeed(true)
-      : confirmProjectHostApproval(request).pipe(
-          Effect.provideService(InteractionService, interaction),
-          Effect.provideService(ProjectApprovalPrompt, context.projectApprovalPrompt),
-        ),
+      : confirmProjectHostApproval(request).pipe(Effect.provideService(InteractionService, interaction)),
   ).pipe(
+    Effect.provideService(ProjectApprovalPrompt, context.projectApprovalPrompt),
     Effect.provideService(ProjectApprovalRootPin, pin),
+    Effect.provideService(PendingProjectApprovals, context.heldProjectApprovals),
     Effect.provide(Layer.merge(processRunnerLayer, layerAt(roots, { writer: CORE_VERSION }))),
   );
-  return { pin, root, explicit };
+  return reviewed;
 });

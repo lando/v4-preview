@@ -8,7 +8,7 @@ import { Array as Arr, Context, Effect, Layer, Option } from "effect";
 import { rememberDeclined } from "./declined.ts";
 import { itemsForDecision, reportApprovals } from "./masking.ts";
 import { ScratchForkApproval, forkCovers, forkRefusal, forkSubject } from "./scratch-fork.ts";
-import { PendingProjectApprovals, makeHostApprovalStore } from "./store.ts";
+import { type PendingApprovals, PendingProjectApprovals, makeHostApprovalStore } from "./store.ts";
 
 const readProjectIdentity = async (directory: string) => {
   const root = await realpath(directory);
@@ -62,7 +62,7 @@ export const withProjectApprovalTransaction = Effect.fnUntraced(function* <A, E,
   work: Effect.Effect<A, E, R>,
   replaces: string,
 ) {
-  const pending: NonNullable<typeof PendingProjectApprovals.Service> = {
+  const pending: PendingApprovals = {
     entries: [],
     checks: [],
     replaces,
@@ -78,19 +78,37 @@ export const withProjectApprovalTransaction = Effect.fnUntraced(function* <A, E,
   return result;
 });
 
+const verifyPinnedRoot = (
+  pin: RootPin | undefined,
+  canonicalRoot: string,
+  items: () => HostApprovalRequiredError["items"],
+) =>
+  pin === undefined
+    ? Effect.void
+    : Effect.tryPromise({
+        try: async () => {
+          const anchored = await verifyNativeProjectRootPin(pin);
+          if (anchored.root !== canonicalRoot) throw new Error("Project identity changed");
+        },
+        catch: () => projectRootChanged(canonicalRoot, items()),
+      });
+
 /**
  * Save the approvals routing held, exactly as they were reviewed. Each covers a digest that is checked
  * again at use, so a file that changed since needs a new approval instead of getting one here.
  */
-export const saveHeldProjectApprovals = (held: PendingApprovals) =>
-  saveApprovals(
-    held.entries,
+export const saveHeldProjectApprovals = Effect.fnUntraced(function* ({ entries }: PendingApprovals) {
+  const pin = yield* ProjectApprovalRootPin;
+  const store = yield* makeHostApprovalStore(yield* StateStore);
+  yield* store.commit(
+    entries,
     Effect.forEach(
-      new Set(held.entries.map(({ canonicalRoot }) => canonicalRoot)),
-      (root) => verifyProjectApprovalRoot(root, () => [{ kind: "project-root", file: root, path: [] }]),
+      new Set(entries.map(({ canonicalRoot }) => canonicalRoot)),
+      (root) => verifyPinnedRoot(pin, root, () => [{ kind: "project-root", file: root, path: [] }]),
       { discard: true },
     ),
   );
+});
 
 export const missingProjectApproval = (appRoot: string, items: HostApprovalRequiredError["items"]) =>
   new HostApprovalRequiredError({
@@ -140,25 +158,26 @@ export type DecideProjectApproval = (request: {
   readonly items: Items;
 }) => Effect.Effect<boolean>;
 
-/**
- * Shared by everything one invocation asks. A "no" ends the asking, and what is left is refused. `declined`
- * is what the question with the "no" was about.
- */
-export const ProjectApprovalPrompt = Context.Reference<
-  { allowed: boolean; declined?: ReadonlySet<string> } | undefined
->("@lando/engine/ProjectApprovalPrompt", { defaultValue: () => undefined });
-
-/** Marks a preview: whoever decides, it asks nothing and approves nothing. */
-export const refusePreviewApproval = (): boolean => false;
-
-/** Marks routing with `--dry-run`: it never asks, and the command may turn out to take no `--trust-project`. */
-export const refuseRoutedPrompt = (): boolean => false;
-
-/** The commands that approve a project from this invocation, for an error's remediation. */
-export const approvalCommands = Effect.map(ReserveProjectApprovalPrompt, (reserve) =>
-  reserve === refusePreviewApproval || reserve === refuseRoutedPrompt
-    ? "run `lando app:trust`"
-    : "run `lando app:trust` or explicitly pass `--trust-project`",
+/** Shared by everything one invocation asks. */
+interface ApprovalPrompt {
+  /** A "no" ends the asking, and what is left is refused. */
+  allowed: boolean;
+  /** What the question with the "no" was about. */
+  declined?: ReadonlySet<string>;
+  /**
+   * A dry run may not ask, and its errors name only `lando app:trust`. While `routing` looks for the command,
+   * `--trust-project` still counts, for a task with a `--dry-run` of its own. In a `preview` nobody can approve.
+   */
+  readonly dryRun?: "routing" | "preview";
+  /**
+   * The scripts that routing found under `--trust-project`, with the digest of each. The flag approves no
+   * other content of theirs, so one that changes before it runs is refused.
+   */
+  trustedScripts?: ReadonlyMap<string, string>;
+}
+export const ProjectApprovalPrompt = Context.Reference<ApprovalPrompt | undefined>(
+  "@lando/engine/ProjectApprovalPrompt",
+  { defaultValue: () => undefined },
 );
 
 /** No terminal or a cancelled prompt leaves the current content unapproved. */
@@ -226,18 +245,12 @@ export const requireProjectApprovals = Effect.fnUntraced(function* (
   const missing = yield* store.missing(canonicalRoot, wanted).pipe(stored);
   const items = () => report(itemsOf(orAll(missing, wanted)));
   const pin = rootPin ?? (yield* ProjectApprovalRootPin);
-  const verifyRoot =
-    pin === undefined
-      ? Effect.void
-      : Effect.tryPromise({
-          try: async () => {
-            const anchored = await verifyNativeProjectRootPin(pin);
-            if (anchored.root !== canonicalRoot) throw new Error("Project identity changed");
-          },
-          catch: () => projectRootChanged(canonicalRoot, items()),
-        });
   const verify = Effect.forEach(
-    [verifyRoot, verifyRequest, ...wanted.map(({ verifyUnchanged = Effect.void }) => verifyUnchanged)],
+    [
+      verifyPinnedRoot(pin, canonicalRoot, items),
+      verifyRequest,
+      ...wanted.map(({ verifyUnchanged = Effect.void }) => verifyUnchanged),
+    ],
     (check) => check,
     { discard: true },
   );
@@ -258,8 +271,13 @@ export const requireProjectApprovals = Effect.fnUntraced(function* (
   };
   const prompt = yield* ProjectApprovalPrompt;
   const mayPrompt = prompt?.allowed;
+  const changed = missing.some(
+    ({ scope, digest }) => (prompt?.trustedScripts?.get(scope) ?? digest) !== digest,
+  );
   const approved =
     decide !== "check" &&
+    prompt?.dryRun !== "preview" &&
+    !changed &&
     (fork?.trusted === true ||
       (yield* decide?.(fork === undefined ? subject : forkSubject(fork, subject)) ?? Effect.succeed(false)));
   if (!approved) {
@@ -279,11 +297,13 @@ export const requireProjectApprovals = Effect.fnUntraced(function* (
     return yield* new HostApprovalRequiredError({
       ...refused,
       message:
-        decide === "check"
+        decide === "check" || changed
           ? "The listed items are not approved, or they changed after Lando asked about them."
           : "This project needs your approval to use your computer.",
       remediation:
-        "Review the listed items, then run `lando app:trust`, or pass `--trust-project` to a command that asks for approval, such as `lando start`.",
+        prompt?.dryRun === undefined
+          ? "Review the listed items, then run `lando app:trust`, or pass `--trust-project` to a command that asks for approval, such as `lando start`."
+          : "Review the listed items, then run `lando app:trust`.",
     });
   }
   // Checked again while the store is locked: the question and the lock can both take any time.
