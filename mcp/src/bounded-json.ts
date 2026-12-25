@@ -212,7 +212,13 @@ class BoundedJsonWriter {
         const child = scope?.child(key, value);
         const isDeclared = scope?.keyIsDeclared(key, value) === true;
         let projectedKey = isDeclared ? key : this.#projectString(key);
-        const secretField = secret || isSecretFieldName(key) || isSecretFieldName(projectedKey);
+        // Reject a proxy before the policy reads it; its traps must never run.
+        if (typeof fieldValue === "object" && fieldValue !== null && isRuntimeProxy(fieldValue))
+          throw serializationFailure(this.#context);
+        const secretField =
+          secret ||
+          ((isSecretFieldName(key) || isSecretFieldName(projectedKey)) &&
+            scope?.keyIsName(key, value, fieldValue) !== true);
         const inlineMask = inlineMountContentMask(value, key);
         const decision: SecretFieldRedaction | undefined =
           inlineMask !== undefined

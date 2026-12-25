@@ -4,7 +4,12 @@ import { configEditRecoveryDir, resolveLandoRoots } from "@lando/paths";
 import { type ConfigLayer, InvalidConfigFile, mergeGlobalConfigSources } from "@lando/paths/config-sources";
 import { shellArg } from "@lando/paths/shell-quote";
 import { DuplicateYamlKeyError, MinimalYamlError } from "@lando/paths/yaml-min";
-import { mapFailures, structuralRedaction } from "@lando/sdk/command-result";
+import {
+  SchemaDeclarationInputAnnotationId,
+  mapFailures,
+  selectedValue,
+  structuralRedaction,
+} from "@lando/sdk/command-result";
 import {
   ConfigError,
   type ConfigWriteConflictError,
@@ -13,13 +18,7 @@ import {
   NotImplementedError,
   StateStoreError,
 } from "@lando/sdk/errors";
-import {
-  ConfigAffectedPaths,
-  GlobalConfigView,
-  SchemaDeclarationInputAnnotationId,
-  selectedValue,
-  validationIssue,
-} from "@lando/sdk/schema";
+import { ConfigAffectedPaths, GlobalConfigView, validationIssue } from "@lando/sdk/schema";
 import { withAdvisoryLockUsing } from "@lando/state-store/lock";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Result, Schema } from "effect";

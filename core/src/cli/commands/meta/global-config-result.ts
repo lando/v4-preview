@@ -1,5 +1,6 @@
 import { ConfigDescribeResultSchema } from "@lando/engine/config-write/key-schema";
-import { AbsolutePath, ConfigAffectedPaths, LandofileShape, selectedValue } from "@lando/sdk/schema";
+import { selectedValue } from "@lando/sdk/command-result";
+import { AbsolutePath, ConfigAffectedPaths, LandofileShape } from "@lando/sdk/schema";
 import { Schema } from "effect";
 
 export const GlobalAppPathsSchema = Schema.Struct({

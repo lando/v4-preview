@@ -76,6 +76,7 @@ import { ServiceDependencyCondition as ServiceDependencyConditionSchema } from "
 import { SqliteTargetConfig } from "./sqlite.ts";
 import { ToolingAuthoredInputFields } from "./tooling-input.ts";
 import { toolingTaskStringConstraints } from "./tooling-task-string.ts";
+import { userNamedKeys } from "./user-named-keys.ts";
 
 export { ToolingArgShape, ToolingFlagShape } from "./tooling-input.ts";
 
@@ -264,7 +265,9 @@ const ServiceDependencyInput = Schema.Struct({
 
 const RESERVED_KEY_PROPERTY_NAMES = { not: { const: "__proto__" } } as const;
 
-const ReservedDependencyMapInput = Schema.Record(Schema.String, ServiceDependencyInput);
+const ReservedDependencyMapInput = Schema.Record(Schema.String, ServiceDependencyInput).annotate(
+  userNamedKeys,
+);
 
 const reservedMapKeyFailure = (input: unknown) =>
   Effect.fail(
@@ -438,16 +441,18 @@ const ComposeNetworkAttachment = Schema.StructWithRest(
     }),
   }),
   [ExtensionRecord],
-).annotate({ [SchemaNotCredentialAnnotationId]: true });
+);
 
-const ComposeNetworkAttachmentRecord = Schema.Record(Schema.String, ComposeNetworkAttachment);
+const ComposeNetworkAttachmentRecord = Schema.Record(Schema.String, ComposeNetworkAttachment).annotate(
+  userNamedKeys,
+);
 
 const COMPOSE_NETWORKS_DESCRIPTION =
   "Extra networks this service joins, as a name list or long mapping keyed by a top-level networks: entry or default (the app network). Membership is additive: the service always stays on its app network. aliases add DNS names on that network; address and interface settings are rejected. Normalized into AppPlan.networking, with no preserved Compose copy. Attachment x-* keys remain inert metadata.";
 
 const ComposeNetworksInput = Schema.Union([
   Schema.Array(Schema.String),
-  Schema.Record(Schema.String, Schema.Union([ComposeNetworkAttachment, Schema.Null])),
+  Schema.Record(Schema.String, Schema.Union([ComposeNetworkAttachment, Schema.Null])).annotate(userNamedKeys),
 ])
   .annotate({ description: COMPOSE_NETWORKS_DESCRIPTION })
   .pipe(
@@ -622,9 +627,6 @@ export const ServiceFileConfig = Schema.Struct({
 });
 export type ServiceFileConfig = typeof ServiceFileConfig.Type;
 
-/** Keyed by a package name, which can look secret (`auth-token`); the version itself never is. */
-const PackageVersion = Schema.String.annotate({ [SchemaNotCredentialAnnotationId]: true });
-
 /**
  * The additive object form of `services.<name>.composer`, selecting a Composer
  * release and the global Composer packages installed alongside it.
@@ -634,7 +636,7 @@ export const PhpComposerConfig = Schema.Struct({
     description:
       "Composer major channel or exact checksum-pinned version; omitted selects the bundled release.",
   }),
-  packages: Schema.optionalKey(Schema.Record(Schema.String, PackageVersion)).annotate({
+  packages: Schema.optionalKey(Schema.Record(Schema.String, Schema.String).annotate(userNamedKeys)).annotate({
     description: "Global Composer packages installed at build time, package name to version constraint.",
   }),
 }).annotate({
@@ -831,10 +833,12 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
       description:
         "PHP Composer selection: a major channel, an exact checksum-pinned version, false to skip install, or an object carrying a version and global packages.",
     }),
-    globals: Schema.optionalKey(Schema.Record(Schema.String, PackageVersion)).annotate({
-      description:
-        "Global npm packages installed at build time, package name to version specifier; authored order is normalized.",
-    }),
+    globals: Schema.optionalKey(Schema.Record(Schema.String, Schema.String).annotate(userNamedKeys)).annotate(
+      {
+        description:
+          "Global npm packages installed at build time, package name to version specifier; authored order is normalized.",
+      },
+    ),
     via: Schema.optionalKey(Schema.String).annotate({
       description: 'PHP serving mode: "apache" (default), "fpm", or "cli".',
     }),
@@ -964,7 +968,6 @@ export const ServiceConfig = Object.assign(
   ServiceConfigWithExtensions.annotate({
     description:
       "Configuration of one named Landofile service, including its type, image and build inputs, mounts, endpoints, dependencies and supported extension fields.",
-    [SchemaNotCredentialAnnotationId]: true,
   }),
   {
     fields: ServiceConfigWithExtensions.schema.fields,
@@ -1137,7 +1140,6 @@ export const ToolingTaskShape = Schema.Struct({
 })
   .annotate({
     description: "Structured tooling task declaration in a Landofile or tooling include.",
-    [SchemaNotCredentialAnnotationId]: true,
   })
   .pipe(Schema.annotateEncoded({ landoAuthoredInput: "ToolingTaskShape" }));
 export type ToolingTaskShape = typeof ToolingTaskShape.Type;
@@ -1148,12 +1150,7 @@ const TOOLING_TASK_FORMS = {
 };
 const ToolingTaskShorthand = Schema.Union([
   Schema.Literal(false),
-  executionSite(
-    admitsSecretReference(Schema.String, "lowered-command").annotate({
-      [SchemaNotCredentialAnnotationId]: true,
-    }),
-    "tooling-task",
-  ).check(
+  executionSite(admitsSecretReference(Schema.String, "lowered-command"), "tooling-task").check(
     Schema.isMinLength(toolingTaskStringConstraints.minLength, {
       message: "Expected a non-empty command string; use false to disable a task",
     }),
@@ -1305,7 +1302,7 @@ const ComposeNamedResourceConfig = Schema.Struct({
   driver: Schema.optionalKey(Schema.String).annotateKey({
     description: "Runtime storage or network driver to use when creating the resource.",
   }),
-}).annotate({ [SchemaNotCredentialAnnotationId]: true });
+});
 
 const ComposeNamedNetworkConfig = Schema.Union([ComposeNamedResourceConfig, Schema.Null]).pipe(
   Schema.decodeTo(
@@ -1329,7 +1326,7 @@ const ComposeConfigConfig = Schema.Struct({
   name: Schema.optionalKey(Schema.String).annotateKey({
     description: "Accepted for Compose compatibility and has no effect. Services use the key of this entry.",
   }),
-}).annotate({ [SchemaNotCredentialAnnotationId]: true });
+});
 
 const primaryServiceDescription =
   "Default service for exec (including ssh), tooling and event steps without a service, and share. If omitted, use the only service or, in a multi-service app, the service named web if present.";
@@ -1386,25 +1383,31 @@ const LandofileShapeBase = Schema.Struct({
   include: Schema.optionalKey(Schema.Array(Schema.String)).annotateKey({
     description: "Compose shorthand: local paths or source strings for fragments to include during loading.",
   }),
-  remotes: Schema.optionalKey(Schema.Record(Schema.String, RemoteConfig)).annotateKey({
-    description: "Named data sources and destinations available to app data-transfer commands.",
-  }),
-  sync: Schema.optionalKey(Schema.Record(Schema.String, DatasetBinding)).annotateKey({
+  remotes: Schema.optionalKey(Schema.Record(Schema.String, RemoteConfig).annotate(userNamedKeys)).annotateKey(
+    {
+      description: "Named data sources and destinations available to app data-transfer commands.",
+    },
+  ),
+  sync: Schema.optionalKey(Schema.Record(Schema.String, DatasetBinding).annotate(userNamedKeys)).annotateKey({
     description: "Named dataset bindings that select the service and path for app data transfers.",
   }),
-  volumes: Schema.optionalKey(Schema.Record(Schema.String, ComposeNamedResourceConfig)).annotateKey({
+  volumes: Schema.optionalKey(
+    Schema.Record(Schema.String, ComposeNamedResourceConfig).annotate(userNamedKeys),
+  ).annotateKey({
     description: "Named volumes that services can reference in their volume mounts.",
   }),
-  networks: Schema.optionalKey(Schema.Record(Schema.String, ComposeNamedNetworkConfig)).annotateKey({
+  networks: Schema.optionalKey(
+    Schema.Record(Schema.String, ComposeNamedNetworkConfig).annotate(userNamedKeys),
+  ).annotateKey({
     description: "Named networks that services can join in addition to the app network.",
   }),
   configs: Schema.optionalKey(
-    Schema.Record(Schema.String, layerMerge(ComposeConfigConfig, REPLACE)),
+    Schema.Record(Schema.String, layerMerge(ComposeConfigConfig, REPLACE)).annotate(userNamedKeys),
   ).annotateKey({
     description: "Named Compose configs that services can reference and mount.",
   }),
   secrets: Schema.optionalKey(
-    Schema.Record(Schema.String, layerMerge(ComposeSecretConfig, REPLACE)),
+    Schema.Record(Schema.String, layerMerge(ComposeSecretConfig, REPLACE)).annotate(userNamedKeys),
   ).annotateKey({
     description:
       "Named secrets that services can read from files. An entry replaces the same entry from a lower layer.",
@@ -1424,7 +1427,7 @@ const LandofileShapeBase = Schema.Struct({
   }),
   services: Schema.optionalKey(
     propertyNameCheckedRecord(
-      Schema.Record(ServiceName, ServiceConfigDecode),
+      Schema.Record(ServiceName, ServiceConfigDecode).annotate(userNamedKeys),
       indexedPropertyNameCheck(
         HOST_ALIAS_NAME_PATTERN,
         "Expected a service key with dot-separated labels of letters, digits, hyphens, or underscores, without leading or trailing hyphens (at most 63 characters per label and 253 total).",
@@ -1432,10 +1435,7 @@ const LandofileShapeBase = Schema.Struct({
     ),
   ).annotateKey({ description: "Services to build and run, keyed by service name." }),
   proxy: Schema.optionalKey(
-    Schema.Record(
-      ServiceName,
-      layerMerge(Schema.Array(RouteInput), ROUTE_MERGE).annotate({ [SchemaNotCredentialAnnotationId]: true }),
-    ),
+    Schema.Record(ServiceName, layerMerge(Schema.Array(RouteInput), ROUTE_MERGE)).annotate(userNamedKeys),
   ).annotateKey({ description: "Router routes keyed by the names of their target services." }),
   router: Schema.optionalKey(RouterConfig).annotate({
     description: "App-authored shared-router bind address and port policy.",
@@ -1446,11 +1446,15 @@ const LandofileShapeBase = Schema.Struct({
   toolingDefaults: Schema.optionalKey(ToolingDefaultsShape).annotate({
     description: "App-wide service, directory, environment, and variable defaults for tooling tasks.",
   }),
-  tooling: Schema.optionalKey(Schema.Record(Schema.String, ToolingTaskInput)).annotateKey({
+  tooling: Schema.optionalKey(
+    Schema.Record(Schema.String, ToolingTaskInput).annotate(userNamedKeys),
+  ).annotateKey({
     description: "Named app commands exposed through Lando's tooling dispatcher.",
   }),
   events: Schema.optionalKey(LandofileEvents),
-  toolingIncludes: Schema.optionalKey(Schema.Record(Schema.String, ToolingIncludeShape)).annotate({
+  toolingIncludes: Schema.optionalKey(
+    Schema.Record(Schema.String, ToolingIncludeShape).annotate(userNamedKeys),
+  ).annotate({
     description:
       "Shorthand map of tooling-fragment includes keyed by include namespace; equivalent to includes: entries with kind: tooling.",
   }),

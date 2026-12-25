@@ -1,5 +1,4 @@
 import { Schema } from "effect";
-import { SchemaNotCredentialAnnotationId } from "./environment-value.ts";
 import { ToolingVarLiteral } from "./primitives.ts";
 
 const INCLUDE_WHEN_DESCRIPTION =
@@ -36,7 +35,6 @@ export const ToolingIncludeShape = Schema.Struct({
   }),
 }).annotate({
   description: "External tooling fragment included into a Landofile.",
-  [SchemaNotCredentialAnnotationId]: true,
 });
 export type ToolingIncludeShape = typeof ToolingIncludeShape.Type;
 

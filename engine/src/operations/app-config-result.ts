@@ -1,3 +1,4 @@
+import { selectedValue } from "@lando/sdk/command-result";
 import {
   ConfigAffectedPaths,
   LandofileShape,
@@ -5,7 +6,6 @@ import {
   LandofileSourceProjection,
   LandofileSourceTree,
   LandofileSourceValue,
-  selectedValue,
 } from "@lando/sdk/schema";
 import { Schema } from "effect";
 import { ConfigDescribeResultSchema } from "../config-write/key-schema.ts";

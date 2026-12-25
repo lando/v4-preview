@@ -46,6 +46,7 @@ import { BuildSecretPlan, SecretFilePlan } from "./secret-files.ts";
 import { ServiceDataVersion } from "./service-data-version.ts";
 import { SqliteTargetConfig } from "./sqlite.ts";
 import { SHA256_HEX_PATTERN, patternString } from "./string-forms.ts";
+import { userNamedKeys } from "./user-named-keys.ts";
 
 // ServicePlan + AppPlan — the frozen, schema-validated, provider-neutral
 // Description of what a provider must realize.
@@ -209,7 +210,7 @@ export const ServicePlan = Schema.Union([
     nonSqlCreds: Schema.optionalKey(Schema.Never).annotate({
       description: "Non-SQL credentials cannot coexist with a database connection.",
     }),
-  }).annotate({ [SchemaNotCredentialAnnotationId]: true }),
+  }),
   Schema.Struct({
     ...ServicePlanFields,
     sqlite: Schema.optionalKey(Schema.Never).annotate({
@@ -219,7 +220,7 @@ export const ServicePlan = Schema.Union([
     nonSqlCreds: ServiceCreds.annotate({
       description: "Published non-SQL credentials, mutually exclusive with a database connection.",
     }),
-  }).annotate({ [SchemaNotCredentialAnnotationId]: true }),
+  }),
   Schema.Struct({
     ...ServicePlanFields,
     sqlite: SqliteTargetConfig.annotate({
@@ -227,7 +228,7 @@ export const ServicePlan = Schema.Union([
     }),
     connection: Schema.optionalKey(Schema.Never),
     nonSqlCreds: Schema.optionalKey(Schema.Never),
-  }).annotate({ [SchemaNotCredentialAnnotationId]: true }),
+  }),
 ]).annotate({
   description:
     "Resolved description of one service in an application plan. Includes its selected type, artifact, mounts, listeners, dependencies and configuration; it does not report whether the service is running.",
@@ -565,6 +566,7 @@ const appPlanBaseFields = {
   }),
   provider: ProviderId.annotate({ description: "Provider selected to realize this application." }),
   services: Schema.Record(ServiceName, ServicePlan).annotate({
+    ...userNamedKeys,
     description: "Service plans keyed by service name.",
   }),
   primaryService: Schema.optionalKey(ServiceName).annotate({

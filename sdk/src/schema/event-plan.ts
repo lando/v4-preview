@@ -1,6 +1,7 @@
 import { Schema } from "effect";
-import { Environment, SchemaNotCredentialAnnotationId } from "./environment-value.ts";
+import { Environment } from "./environment-value.ts";
 import { PortablePath, ToolingVarLiteral } from "./primitives.ts";
+import { userNamedKeys } from "./user-named-keys.ts";
 
 const forbidden = Schema.optionalKey(Schema.Never);
 export const EventCommandInputValue = Schema.Union([
@@ -136,10 +137,8 @@ export const EventStepPlan = Schema.Struct({
 });
 export type EventStepPlan = typeof EventStepPlan.Type;
 
-export const EventsPlan = Schema.Record(
-  Schema.String,
-  Schema.Array(EventStepPlan).annotate({ [SchemaNotCredentialAnnotationId]: true }),
-).annotate({
+export const EventsPlan = Schema.Record(Schema.String, Schema.Array(EventStepPlan)).annotate({
+  ...userNamedKeys,
   identifier: "EventsPlan",
   title: "Events Plan",
   description:

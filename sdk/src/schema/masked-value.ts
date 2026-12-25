@@ -1,15 +1,15 @@
 import { SchemaAST as AST, Schema } from "effect";
-import { SchemaNotCredentialAnnotationId } from "./environment-value.ts";
+import { userNamedKeys } from "./user-named-keys.ts";
 
-const readable = { [SchemaNotCredentialAnnotationId]: true };
+// A masked copy was judged where its document was known, so no key in it is judged again.
 const masked = new AST.Suspend(() => members);
 const members = new AST.Union([
   new AST.Null(),
-  new AST.Boolean(readable),
-  new AST.Number(readable),
-  new AST.String(readable),
-  new AST.Arrays(false, [], [masked], readable),
-  new AST.Objects([], [new AST.IndexSignature(Schema.String.ast, masked)], readable),
+  new AST.Boolean(),
+  new AST.Number(),
+  new AST.String(),
+  new AST.Arrays(false, [], [masked]),
+  new AST.Objects([], [new AST.IndexSignature(Schema.String.ast, masked)], userNamedKeys),
 ]);
 
 export const SchemaSelectedValueAnnotationId = "lando/schema/SelectedValue" as const;

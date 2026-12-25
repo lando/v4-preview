@@ -1,9 +1,21 @@
 import { describe, expect, test } from "bun:test";
 import { redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-result";
-import { encodeLandofileSourceValue, override, reset } from "@lando/sdk/landofile";
-import { AppPlan, LandofileShape, LandofileSourceTree, ServiceName } from "@lando/sdk/schema";
-import { REDACTED, createRedactor } from "@lando/sdk/secrets";
+import { encodeLandofileSourceValue, isLandofileOverride, override, reset } from "@lando/sdk/landofile";
+import {
+  AppPlan,
+  GlobalConfigView,
+  LandofileShape,
+  LandofileSourceTree,
+  ServiceName,
+  TaggedErrorJson,
+} from "@lando/sdk/schema";
+import { REDACTED, createRedactor, isSecretFieldName } from "@lando/sdk/secrets";
 import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { SchemaAST as AST, type Schema } from "effect";
+import { normalizeCandidates } from "../src/command-result/structural-redaction-ast.ts";
+import { VARIANT_EXCLUDED_FIELDS } from "../src/landofile/variant-path.ts";
+import { isMergeDirectiveMemberAst } from "../src/schema/landofile-directive.ts";
+import { SchemaUserNamedKeysAnnotationId } from "../src/schema/user-named-keys.ts";
 
 const redactor = createRedactor("secrets", { values: ["registered-value"] });
 const mask = (value: unknown, side?: "type") =>
@@ -201,13 +213,24 @@ describe("an authored Landofile, before Lando resolves it", () => {
 
   test.each<{ readonly form: string; readonly written: unknown }>([
     { form: "text where a service belongs", written: { services: { "auth-token": "hunter2" } } },
-    { form: "a list where a service belongs", written: { services: { "auth-token": ["hunter2"] } } },
     {
-      form: "a key the schema does not know",
-      written: { services: { "auth-token": { image: "node", bogus: "hunter2" } } },
+      form: "text a directive carries where a service belongs",
+      written: { services: { "auth-token": override("hunter2") } },
     },
     { form: "a misspelled section", written: { service: { "auth-token": { command: "hunter2" } } } },
     { form: "a secret's content", written: { secrets: { db_password: { content: "hunter2" } } } },
+    {
+      form: "text around a reference in a secret's content",
+      written: { secrets: { web: { content: "app:hunter2@${secret:DB}" } } },
+    },
+    {
+      form: "content misplaced in a service secret",
+      written: { services: { web: { secrets: [{ source: "db_password", content: "hunter2" }] } } },
+    },
+    {
+      form: "content misplaced in a build secret",
+      written: { services: { web: { build: { secrets: [{ source: "db_password", bogus: "hunter2" }] } } } },
+    },
     { form: "a document that is a list", written: [{ services: { "auth-token": { command: "hunter2" } } }] },
     {
       form: "a mapping that looks like a directive",
@@ -219,5 +242,224 @@ describe("an authored Landofile, before Lando resolves it", () => {
     },
   ])("$form stays masked", ({ written }) => {
     expect(JSON.stringify(authored(written))).not.toContain("hunter2");
+  });
+});
+
+test("an error keeps the objects in its other fields and masks the secrets inside them", () => {
+  const detail = { tokenPath: { file: "./token.txt", password: "hunter2" } };
+  const shown = { tokenPath: { file: "./token.txt", password: REDACTED } };
+  const error = (fields: object) => ({ _tag: "ExampleError", message: "Failed", ...fields });
+  const masked = redactValueWithPolicy(createRedactor("secrets"), structuralRedaction(TaggedErrorJson), {
+    ...error(detail),
+    additionalErrors: [{ ...error(detail), role: "cleanup" }],
+  });
+  expect(masked).toEqual({ ...error(shown), additionalErrors: [{ ...error(shown), role: "cleanup" }] });
+});
+
+/** Every record of user-chosen names in a schema, as the path to one of its entries; `*` stands for any name. */
+const namedRecords = (root: Schema.Top, side: "encoded" | "type") => {
+  const found = new Map<string, { readonly path: readonly string[]; readonly fields: readonly string[] }>();
+  const seen = new Set<AST.AST>();
+  const walk = (ast: AST.AST, path: readonly string[]): void => {
+    for (const member of normalizeCandidates([ast], side)) {
+      if (seen.has(member)) continue;
+      seen.add(member);
+      if (AST.isArrays(member))
+        for (const item of [...member.elements, ...member.rest]) walk(item, [...path, "0"]);
+      if (!AST.isObjects(member)) continue;
+      // An override carries the same record; the tests below wrap it themselves.
+      const directive = isMergeDirectiveMemberAst(member);
+      for (const { name, type } of member.propertySignatures)
+        walk(type, directive ? path : [...path, String(name)]);
+      for (const { type } of member.indexSignatures) {
+        const entry = [...path, "*"];
+        if (member.annotations?.[SchemaUserNamedKeysAnnotationId] === true && !found.has(entry.join(".")))
+          found.set(entry.join("."), {
+            path,
+            fields: normalizeCandidates([type], side).flatMap((value) =>
+              AST.isObjects(value) && !isMergeDirectiveMemberAst(value)
+                ? value.propertySignatures.map(({ name }) => String(name))
+                : [],
+            ),
+          });
+        walk(type, entry);
+      }
+    }
+  };
+  walk(root.ast, []);
+  return found;
+};
+
+const LANDOFILE_RECORDS = [
+  "commandAliases.custom.*",
+  "configs.*",
+  "events.*",
+  "networks.*",
+  "proxy.*",
+  "recipe.services.*",
+  "remotes.*",
+  "secrets.*",
+  "services.*",
+  "services.*.composer.packages.*",
+  "services.*.depends_on.*",
+  "services.*.extra_hosts.*",
+  "services.*.globals.*",
+  "services.*.networks.*",
+  "sync.*",
+  "tooling.*",
+  "toolingIncludes.*",
+  "volumes.*",
+];
+const PLAN_RECORDS = [
+  "events.*",
+  "fileSyncPolicy.services.*",
+  "networking.authoredNetworks.0.members.*",
+  "networking.perAppBridge.aliases.*",
+  "networking.sharedNetworkMembership.aliases.*",
+  "services.*",
+];
+const schemas = [
+  { name: "an authored Landofile", schema: LandofileSourceTree, side: "encoded", records: LANDOFILE_RECORDS },
+  { name: "a resolved Landofile", schema: LandofileShape, side: "encoded", records: LANDOFILE_RECORDS },
+  // Decoding turns the dependency map into a list.
+  {
+    name: "a resolved Landofile",
+    schema: LandofileShape,
+    side: "type",
+    records: LANDOFILE_RECORDS.filter((path) => path !== "services.*.depends_on.*"),
+  },
+  { name: "an app plan", schema: AppPlan, side: "encoded", records: PLAN_RECORDS },
+  { name: "an app plan", schema: AppPlan, side: "type", records: PLAN_RECORDS },
+  { name: "config.yml", schema: GlobalConfigView, side: "encoded", records: ["commandAliases.custom.*"] },
+] as const;
+
+describe.each(schemas)("renaming a definition in $name ($side)", (entry) => {
+  const { schema, side, records } = entry;
+  const found = namedRecords(schema, side);
+  const policy = structuralRedaction(schema, side);
+  const secretNames = ["auth-token", "db-password", "api_key"];
+
+  /** What is shown for one definition, by any name, in the place its record is written. */
+  const shown = (
+    path: readonly string[],
+    name: string,
+    value: unknown,
+    wrap = (record: unknown) => record,
+  ) => {
+    const document = path.reduceRight<unknown>(
+      (inner, key) => (key === "0" ? [inner] : { [key === "*" ? "parent" : key]: inner }),
+      wrap({ [name]: value }),
+    );
+    const masked = redactValueWithPolicy(
+      createRedactor("secrets"),
+      policy,
+      side === "encoded" ? encodeLandofileSourceValue(document) : document,
+    );
+    // Every key is checked with the value, so only the renamed one may differ.
+    return JSON.stringify(masked).replaceAll(JSON.stringify(name), '"NAME"');
+  };
+
+  test("the annotated records are the ones whose keys a user chooses", () => {
+    expect([...found.keys()].sort()).toEqual([...records]);
+    for (const name of secretNames) expect(isSecretFieldName(name)).toBe(true);
+    expect(isSecretFieldName("web")).toBe(false);
+  });
+
+  test("never changes what is masked", () => {
+    let state = 7;
+    const pick = <A>(items: readonly A[]): A => {
+      state = (state * 48_271) % 2_147_483_647;
+      return items[state % items.length] as A;
+    };
+    const texts = [
+      "hunter2",
+      "a b hunter2",
+      "password=hunter2",
+      "${secret:REF}",
+      "lando",
+      "DB_PASSWORD=x hunter2",
+    ];
+    const leaves = [...texts, 80_000_001, 0, true, false, null];
+    const loose = [
+      "environment",
+      "password",
+      "api_token",
+      "content",
+      "source",
+      "x-note",
+      "x-secret",
+      "bogus",
+    ];
+    const directives = schema === LandofileSourceTree;
+    const generate = (fields: readonly string[], depth: number): unknown => {
+      const shape = pick(depth === 0 ? ["leaf"] : ["leaf", "object", "object", "list", "directive"]);
+      if (shape === "directive" && directives) return pick([reset(), override(generate(fields, depth - 1))]);
+      if (shape === "list") return [generate(loose, depth - 1), generate(loose, depth - 1)];
+      if (shape === "leaf") return pick(leaves);
+      return Object.fromEntries(
+        Array.from({ length: 4 }, () => [pick(pick([fields, loose])), generate(loose, depth - 1)] as const),
+      );
+    };
+    const isScalar = (value: unknown): boolean => {
+      const payload = isLandofileOverride(value) ? value.value : value;
+      return typeof payload === "string" || typeof payload === "number" || isLandofileOverride(payload);
+    };
+    const excluded = new Set<string | undefined>(VARIANT_EXCLUDED_FIELDS);
+    let compared = 0;
+    let masked = 0;
+    for (const { path, fields } of found.values()) {
+      const known = fields.length === 0 ? loose : fields;
+      const definitions = [
+        null,
+        true,
+        [],
+        {},
+        // One key the schema does not know, one extension, and one wrong type beside each other.
+        ...known.map((field) => ({ [field]: "hunter2", bogus: "hunter2", "x-token": { note: "hunter2" } })),
+        ...known.map((field) => ({ [field]: [80_000_001, { password: "hunter2" }] })),
+        ...Array.from({ length: 150 }, () => generate(known, 4)),
+      ].filter((definition) => !isScalar(definition));
+      const wraps = [
+        (record: unknown) => record,
+        ...(directives ? [(record: unknown) => override(record)] : []),
+      ];
+      // A variant holds most of a Landofile again; only the authored schema has them.
+      const places = [
+        path,
+        ...(schema === LandofileSourceTree && !excluded.has(path[0])
+          ? [["variants", "0", "config", ...path]]
+          : []),
+      ];
+      for (const definition of definitions)
+        for (const wrap of wraps)
+          for (const place of places) {
+            const ordinary = shown(place, "web", definition, wrap);
+            if (ordinary.includes(REDACTED)) masked += 1;
+            for (const name of secretNames) {
+              expect(shown(place, name, definition, wrap), place.join(".")).toBe(ordinary);
+              compared += 1;
+            }
+          }
+    }
+    expect(compared).toBeGreaterThan(400);
+    expect(masked).toBeGreaterThan(30);
+  });
+
+  test("text directly under the name is shown only where the schema takes text", () => {
+    const takesText = [...found.values()].filter(({ path }) =>
+      shown(path, "auth-token", "hunter2").includes("hunter2"),
+    );
+    expect(takesText.map(({ path }) => path.join(".")).sort()).toEqual(
+      [
+        "commandAliases.custom",
+        "recipe.services",
+        "services.*.composer.packages",
+        "services.*.extra_hosts",
+        "services.*.globals",
+        ...(side === "encoded" ? ["tooling"] : []),
+      ].filter((path) => found.has(`${path}.*`)),
+    );
+    for (const { path } of found.values())
+      expect(shown(path, "auth-token", 80_000_001), path.join(".")).not.toContain("80000001");
   });
 });

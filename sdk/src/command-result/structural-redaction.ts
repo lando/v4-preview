@@ -35,9 +35,10 @@ import {
 } from "@lando/sdk/secrets";
 import { SchemaAST as AST, type Schema } from "effect";
 import { SchemaNotCredentialAnnotationId } from "../schema/environment-value.ts";
-import { SchemaExpressionSlotAnnotationId } from "../schema/landofile-authoring-expression.ts";
+import { SchemaExpressionSlotAnnotationId } from "../schema/expression-slot.ts";
 import { isMergeDirectiveMemberAst } from "../schema/landofile-directive.ts";
 import { SchemaMaskedSelectionsAnnotationId } from "../schema/masked-value.ts";
+import { SchemaUserNamedKeysAnnotationId } from "../schema/user-named-keys.ts";
 import {
   type ObjectDiscriminatorIndex,
   type StructuralRedactionSide,
@@ -55,6 +56,10 @@ export interface StructuralRedactionNode extends ValueRedactionScope {
   readonly element: (index: number, length: number) => StructuralRedactionNode | undefined;
   /** True when every live candidate declares `key` as a property signature. */
   readonly keyIsDeclared: (key: string, value: object) => boolean;
+  /** True when every live candidate is a record of user-chosen names and accepts a value like `field` there. */
+  readonly keyIsName: (key: string, value: object, field: unknown) => boolean;
+  /** True when some candidate accepts a value of this kind; an expression string proves nothing. */
+  readonly accepts: (value: unknown) => boolean;
   /** True when every live candidate that accepts the value's JSON kind holds no credential bytes. */
   readonly holdsNoCredential: (value: unknown) => boolean;
   /** True when every live candidate accepting a number is a number schema or numeric literal. */
@@ -276,7 +281,6 @@ const makeNode = (
   const numberIsExempt = (value: number): boolean => {
     let proven = false;
     for (const candidate of candidates()) {
-      if (isExpressionSlotAst(candidate)) continue;
       // Where free text is accepted too, the number is that text written without quotes.
       if (acceptsKind(candidate, "string") && finiteStringSet(candidate) === undefined) return false;
       if (AST.isNumber(candidate)) {
@@ -299,8 +303,7 @@ const makeNode = (
    * Every live candidate that accepts this value's JSON kind must be annotated
    * as holding no credential bytes. Objects narrow by discriminator first, so a
    * descriptor in a union proves only the value it selects; a position no
-   * candidate accepts proves nothing, and neither does an object with a key the
-   * schema does not know. A merge directive is as harmless as what it carries.
+   * candidate accepts proves nothing.
    */
   const holdsNoCredential = (value: unknown): boolean => {
     let live: readonly AST.AST[];
@@ -312,14 +315,6 @@ const makeNode = (
         return false;
       }
       live = array ? arrays() : forObject(value);
-      if (!array) {
-        if (live.length > 0 && live.every(isMergeDirectiveMemberAst))
-          return Object.entries(value).every(
-            ([key, entry]) =>
-              key === "_tag" || childEntry(key, value).child?.holdsNoCredential(entry) === true,
-          );
-        if (Object.keys(value).some((key) => childEntry(key, value).child === undefined)) return false;
-      }
     } else {
       const kind = jsonKind(value);
       if (kind === undefined) return false;
@@ -330,7 +325,41 @@ const makeNode = (
     return live.length > 0 && live.every(isNotCredentialAst);
   };
 
+  /**
+   * Whether a definition can take this shape. Any object or list can, since its own fields are judged one by one,
+   * but a merge directive only if what it carries can. A scalar must be of a kind the schema accepts here.
+   */
+  const accepts = (value: unknown): boolean => {
+    if (value === null) return true;
+    if (typeof value === "object") {
+      if (Array.isArray(value)) return true;
+      const live = forObject(value);
+      if (live.length === 0 || !live.every(isMergeDirectiveMemberAst)) return true;
+      const payload = Object.getOwnPropertyDescriptor(value, "value");
+      return payload === undefined || childEntry("value", value).child?.accepts(payload.value) === true;
+    }
+    return candidates().some(
+      (candidate) =>
+        candidate._tag !== "Unknown" &&
+        candidate._tag !== "Any" &&
+        !isExpressionSlotAst(candidate) &&
+        (AST.isLiteral(candidate) ? candidate.literal === value : acceptsKind(candidate, typeof value)),
+    );
+  };
+
+  /** A key the user chose to name something is not a field name, so the secret-name rule does not judge it. */
+  const keyIsName = (key: string, value: object, field: unknown): boolean => {
+    const live = forObject(value);
+    return (
+      live.length > 0 &&
+      live.every((candidate) => candidate.annotations?.[SchemaUserNamedKeysAnnotationId] === true) &&
+      childEntry(key, value).child?.accepts(field) === true
+    );
+  };
+
   return {
+    keyIsName,
+    accepts,
     keyIsDeclared: (key, value) => childEntry(key, value).declared,
     child: (key, value) => childEntry(key, value).child,
     holdsNoCredential,

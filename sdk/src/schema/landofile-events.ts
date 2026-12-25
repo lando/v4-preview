@@ -1,11 +1,11 @@
 import { Schema } from "effect";
 import { ToolingEnvironment } from "./environment-input.ts";
-import { SchemaNotCredentialAnnotationId } from "./environment-value.ts";
 import { EventCommandInputValue, EventForSelector } from "./event-plan.ts";
 import { executionSite, executionSiteKey } from "./execution-site.ts";
 import { layerMerge } from "./layer-merge.ts";
 import { PortablePath, ToolingVarLiteral } from "./primitives.ts";
 import { admitsSecretReference } from "./secret-site-annotation.ts";
+import { userNamedKeys } from "./user-named-keys.ts";
 
 const REPLACE = { kind: "replace" } as const;
 const Forbidden = Schema.optionalKey(Schema.Never);
@@ -315,13 +315,9 @@ export const LandofileEvents = Schema.StructWithRest(
     "pre-destroy": lifecycleEventSteps("before app destroy"),
     "post-destroy": lifecycleEventSteps("after app destroy"),
   }),
-  [
-    Schema.Record(
-      Schema.String,
-      layerMerge(Schema.Array(EventStep), REPLACE).annotate({ [SchemaNotCredentialAnnotationId]: true }),
-    ),
-  ],
+  [Schema.Record(Schema.String, layerMerge(Schema.Array(EventStep), REPLACE))],
 ).annotate({
+  ...userNamedKeys,
   identifier: "LandofileEvents",
   description: "Ordered tasks keyed by lifecycle or tooling event name, validated after tooling resolution.",
 });

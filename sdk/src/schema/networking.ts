@@ -13,6 +13,7 @@ import { AbsolutePath, PortNumber, ServiceName } from "./primitives.ts";
 import { RouteFilter } from "./route-filter.ts";
 import { scanFields } from "./scan-fields.ts";
 import { ServiceDependencyCondition } from "./service-dependency.ts";
+import { userNamedKeys } from "./user-named-keys.ts";
 
 export { HealthcheckPlan } from "./healthcheck-plan.ts";
 
@@ -279,8 +280,6 @@ export const DependencyPlan = Schema.Struct({
 });
 export type DependencyPlan = typeof DependencyPlan.Type;
 
-const NetworkAliases = Schema.Array(Schema.String).annotate({ [SchemaNotCredentialAnnotationId]: true });
-
 /**
  * Per-app bridge network — the isolated network every service in an app joins
  * so intra-app service-name DNS (`<service>`) resolves.
@@ -294,7 +293,9 @@ export const PerAppBridgePlan = Schema.Struct({
    * Extra per-service DNS aliases on this network, from a service's
    * `networks.default.aliases`. Every service also keeps its service name.
    */
-  aliases: Schema.optionalKey(Schema.Record(ServiceName, NetworkAliases)).annotate({
+  aliases: Schema.optionalKey(
+    Schema.Record(ServiceName, Schema.Array(Schema.String)).annotate(userNamedKeys),
+  ).annotate({
     description: "Extra per-service DNS aliases on the per-app bridge from networks.default.aliases.",
   }),
 }).annotate({
@@ -319,7 +320,7 @@ export const SharedNetworkMembershipPlan = Schema.Struct({
    * `<service>.<app>.internal` so siblings and global services resolve it on
    * the shared network.
    */
-  aliases: Schema.Record(ServiceName, NetworkAliases),
+  aliases: Schema.Record(ServiceName, Schema.Array(Schema.String)).annotate(userNamedKeys),
 }).annotate({
   description:
     "Planned membership in a shared cross-application network, with the network name and DNS aliases for each service.",
@@ -350,8 +351,11 @@ export const AuthoredNetworkPlan = Schema.Struct({
       aliases: Schema.Array(Schema.String).annotate({
         description: "DNS aliases: <service>.<slug>.internal, then authored aliases.",
       }),
-    }).annotate({ [SchemaNotCredentialAnnotationId]: true }),
-  ).annotate({ description: "Services that join this network, keyed by service name." }),
+    }),
+  ).annotate({
+    ...userNamedKeys,
+    description: "Services that join this network, keyed by service name.",
+  }),
 });
 export type AuthoredNetworkPlan = typeof AuthoredNetworkPlan.Type;
 

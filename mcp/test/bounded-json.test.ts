@@ -2,9 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { redactBoundedJsonValue, stringifyBoundedJson } from "@lando/mcp/bounded-json";
 import { MAX_OUTBOUND_QUEUED_BYTES } from "@lando/mcp/stdio-limits";
 import { createStandaloneRedactor } from "@lando/redaction/service";
-import { structuralRedaction } from "@lando/sdk/command-result";
+import { redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-result";
 import { McpTransportError } from "@lando/sdk/errors";
-import { BoundText, SecretRef, TaggedErrorJson } from "@lando/sdk/schema";
+import { BoundText, LandofileSourceTree, SecretRef, TaggedErrorJson } from "@lando/sdk/schema";
 import { REDACTED, createRedactor } from "@lando/sdk/secrets";
 import { Cause, Effect, Option, Schema } from "effect";
 
@@ -58,6 +58,32 @@ describe("bounded MCP JSON", () => {
       },
     });
     expect(projected).toEqual(JSON.parse(JSON.stringify(redactor.redactValue(value))));
+  });
+
+  test("judges a user-chosen name exactly as value redaction does", async () => {
+    const redactor = createRedactor("secrets");
+    const policy = structuralRedaction(LandofileSourceTree);
+    const service = {
+      command: "npm start",
+      environment: { DB_PASSWORD: "hunter2" },
+      secrets: [{ source: "db_password", content: "hunter2" }],
+      "x-note": "kept",
+      bogus: 7,
+    };
+    const project = (value: unknown) =>
+      Effect.runPromise(redactBoundedJsonValue(value, redactor, "names", policy));
+    const shown = (name: string) => ({
+      services: {
+        [name]: { ...service, environment: { DB_PASSWORD: REDACTED }, secrets: [REDACTED] },
+      },
+    });
+    for (const name of ["web", "auth-token"]) {
+      const value = { services: { [name]: service } };
+      expect(await project(value)).toEqual(shown(name));
+      expect(redactValueWithPolicy(redactor, policy, value)).toEqual(shown(name));
+    }
+    const misplaced = { services: { password: "hunter2" }, tooling: { "reset-password": "npm run reset" } };
+    expect(await project(misplaced)).toEqual({ ...misplaced, services: { password: REDACTED } });
   });
 
   test("matches native JSON string semantics for astral and surrogate strings", async () => {

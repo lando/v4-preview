@@ -16,6 +16,12 @@ export interface ValueRedactionScope {
   readonly element: (index: number, length: number) => ValueRedactionScope | undefined;
   readonly stringIsExempt: (value: string) => boolean;
   /**
+   * True when `key` is a name the user chose (a service, a task, a package) and
+   * not a field name, so the secret-name rule does not judge it. False for a
+   * scalar the schema does not accept there.
+   */
+  readonly keyIsName?: ((key: string, value: object, field: unknown) => boolean) | undefined;
+  /**
    * True when every live schema candidate at this position that accepts the
    * value is a concrete number schema or a matching numeric literal. A number
    * is data under a secret-named key unless the schema types this position as
@@ -361,7 +367,11 @@ export const redactValueWith = (
           const field = Reflect.get(current, key);
           // Re-encoding sees the projected key, not the original.
           const fieldMode =
-            mode === "secret" || isSecretKey(key) || isSecretKey(outputKey) ? "secret" : "ordinary";
+            mode === "secret" ||
+            ((isSecretKey(key) || isSecretKey(outputKey)) &&
+              currentScope?.keyIsName?.(key, current, field) !== true)
+              ? "secret"
+              : "ordinary";
           output[outputKey] = visit(field, childScope, fieldMode);
         } catch {
           output[outputKey] = REDACTED;
