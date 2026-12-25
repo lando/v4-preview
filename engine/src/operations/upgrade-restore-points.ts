@@ -32,6 +32,7 @@ import type { ReturningServices } from "../lifecycle/interrupted-restores.ts";
 import { coordinatedVolume } from "../lifecycle/volume-coordination.ts";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
 import {
+  type MigratingUpgrade,
   isMigrating,
   migrateDatabase,
   prepareOldImage,
@@ -43,6 +44,7 @@ import type { assessDataVersions } from "./data-version-admission.ts";
 import {
   type DataUpgrade,
   type OfflineDataVersionCheck,
+  awaitsImage,
   dataMount,
   withContracts,
 } from "./data-version-types.ts";
@@ -98,12 +100,6 @@ export type OpenData<E = OpenDataError> = (
 export type DataVersionTransition = Pick<DataUpgrade, "service" | "label" | "from" | "to"> & {
   readonly restorePoint: SnapshotId | undefined;
 };
-
-/** A version this engine reads from the image, for a service whose image nobody has looked at yet. */
-export const awaitsImage = ({ dataVersion }: ServicePlan) =>
-  dataVersion?.series?.imageVersion !== undefined &&
-  dataVersion.series.image === undefined &&
-  dataVersion.series.imageId === undefined;
 
 const withService = (plan: AppPlanBase, services: readonly ServicePlan[]): AppPlanBase => ({
   ...plan,
@@ -368,17 +364,13 @@ export const withUpgradeRestorePoints =
         // Build steps can't change a version that admission already judged on the image they start from.
         if (!awaited && stamped.series?.image !== undefined) return;
         const mount = dataMount(service, contract.target);
-        if (mount?.type !== "volume" || discardedStores.has(mount.store)) return;
+        if (mount === undefined || discardedStores.has(mount.store)) return;
         yield* judge([{ ...service, dataVersion: stamped }]);
       });
 
-      const migrate = Effect.fnUntraced(function* (services: readonly ServicePlan[]) {
-        const moving = services.flatMap((service) => {
-          const upgrade = applicable.get(service.name);
-          return upgrade !== undefined && isMigrating(upgrade) && !phases.has(service.name)
-            ? [{ service, upgrade }]
-            : [];
-        });
+      const migrate = Effect.fnUntraced(function* (
+        moving: readonly { readonly service: ServicePlan; readonly upgrade: MigratingUpgrade }[],
+      ) {
         if (moving.length === 0 || dataMover === undefined) return;
         yield* notice(
           "You can press Ctrl-C while Lando copies the data. It stays unchanged until Lando switches to the finished copy.",
@@ -428,12 +420,14 @@ export const withUpgradeRestorePoints =
           if (readsVersion) for (const service of versioned) yield* readBuilt(service);
           yield* prepareUpgrade;
           const stamped = Object.values(withContracts(plan, contracts).services);
-          const migrating = stamped.filter(({ name }) => {
-            const upgrade = applicable.get(name);
-            return upgrade !== undefined && isMigrating(upgrade) && !phases.has(name);
+          const moving = stamped.flatMap((service) => {
+            const upgrade = applicable.get(service.name);
+            return upgrade !== undefined && isMigrating(upgrade) && !phases.has(service.name)
+              ? [{ service, upgrade }]
+              : [];
           });
           // A missing secret would fail the apply anyway, and must do so before the data moves.
-          if (migrating.length > 0)
+          if (moving.length > 0)
             for (const service of Object.values(plan.services)) {
               yield* session.resolveEnvironment(service.environment);
               yield* session.resolveSecretFiles(plan, service);
@@ -444,12 +438,11 @@ export const withUpgradeRestorePoints =
             if (contract?.series === undefined) continue;
             const mount = dataMount(service, contract.target);
             if (mount === undefined || discardedStores.has(mount.store)) continue;
-            if (yield* databaseMigrationUnsettled(stateStore, mount.store)) {
-              yield* requireNoMigrationHelper(provider, plan, service.name, mount.store);
-              unsettled.push(mount.store);
-            } else if (migrating.some(({ name }) => name === service.name)) unsettled.push(mount.store);
+            const recorded = yield* databaseMigrationUnsettled(stateStore, mount.store);
+            if (recorded) yield* requireNoMigrationHelper(provider, plan, service.name, mount.store);
+            if (recorded || moving.some((move) => move.service === service)) unsettled.push(mount.store);
           }
-          yield* migrate(migrating);
+          yield* migrate(moving);
           const opened = Effect.forEach(
             unsettled,
             (store) =>

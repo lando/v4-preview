@@ -25,8 +25,7 @@ export const transitions = defineTransitions<MigrationPresence>()(edges);
 
 type Write = StateWrite<DatabaseMigrations | null, void>;
 
-/** Pure planner shared by the locked store and tests. */
-export const planDatabaseMigrationWrite = (
+const planDatabaseMigrationWrite = (
   current: DatabaseMigrations | null,
   coordinationKey: string,
   operation: keyof typeof edges,
@@ -60,8 +59,7 @@ const openMigrations = (store: StateStoreShape, nativeName: string) =>
   });
 
 /**
- * Whether a migration or restore of a volume with this native name has not been followed by a
- * successful start.
+ * Whether a migration or restore of a volume with this native name still awaits a successful start.
  * Asks for the name alone, so it costs a local file check and no engine call. An unreadable record
  * counts as one.
  */

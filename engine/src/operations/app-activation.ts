@@ -39,7 +39,7 @@ import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
 import { claimAppDataIdentity, claimDataIdentityBeforeRetirement } from "./data-identity-claim.ts";
 import { reconcileDesiredDataIdentity } from "./data-identity-reconcile.ts";
 import { assessDataVersions } from "./data-version-admission.ts";
-import { type DataUpgrade, withContracts } from "./data-version-types.ts";
+import { type DataUpgrade, awaitsImage, withContracts } from "./data-version-types.ts";
 import { runAppInitEvents } from "./events.ts";
 import { validateDesiredFileSyncEngine } from "./file-sync-acquire.ts";
 import { preflightSelectedStartFileSync } from "./file-sync-plan.ts";
@@ -75,7 +75,6 @@ import {
   type JudgeAcquired,
   type OpenData,
   type PrepareUpgrade,
-  awaitsImage,
   withUpgradeRestorePoints,
 } from "./upgrade-restore-points.ts";
 import { AuthoredServices, warnDatabaseVersionUnverified } from "./upgrade-restore-remediation.ts";

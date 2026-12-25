@@ -1882,7 +1882,7 @@ export const layerWithPrivateFileAccess: Layer.Layer<
         read: (from) => service(from).read(from),
         snapshot: (store, opts, onCommit) => service(store).snapshot(store, opts, onCommit),
         restore: (handle, store, opts) => service(store).restore(handle, store, opts),
-        upgradeVolume: (target, archive, opts) => service(target).upgradeVolume(target, archive, opts),
+        upgradeVolume: (target, fill, opts) => service(target).upgradeVolume(target, fill, opts),
         listSnapshots: (filter) => service().listSnapshots(filter),
         resolveSnapshot: (reference, scope) => service().resolveSnapshot(reference, scope),
         findOrphanedSnapshots: Effect.suspend(() => service().findOrphanedSnapshots),

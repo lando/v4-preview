@@ -95,18 +95,6 @@ export const requireWholeVolume = Effect.fnUntraced(function* (
   });
 });
 
-const oldImageError = (
-  context: Pick<CaptureContext, "plan">,
-  upgrade: MigratingUpgrade,
-  version: string,
-  tried: readonly string[],
-) =>
-  migrationError(context.plan.name, upgrade, {
-    reason: "old-image-unavailable" satisfies MigrationProblem,
-    problem: `it needs ${upgrade.label} ${version} to read the data, and ${tried.length === 0 ? "Lando found no image that has it" : `none of these images has it or could be downloaded: ${tried.join(", ")}`}.`,
-    remediation: "Check network access to the container registry, then retry.",
-  });
-
 /** Gets the old server's image and the storage helper while nothing has stopped yet. */
 export const prepareOldImage = Effect.fnUntraced(function* (
   context: CaptureContext,
@@ -119,7 +107,14 @@ export const prepareOldImage = Effect.fnUntraced(function* (
     desired === undefined
       ? Result.fail<readonly string[]>([])
       : yield* acquireOldImage({ provider: context.provider, upgrade, version, desired, announce });
-  if (Result.isFailure(found)) return yield* oldImageError(context, upgrade, version, found.failure);
+  if (Result.isFailure(found)) {
+    const tried = found.failure;
+    return yield* migrationError(context.plan.name, upgrade, {
+      reason: "old-image-unavailable" satisfies MigrationProblem,
+      problem: `it needs ${upgrade.label} ${version} to read the data, and ${tried.length === 0 ? "Lando found no image that has it" : `none of these images has it or could be downloaded: ${tried.join(", ")}`}.`,
+      remediation: "Check network access to the container registry, then retry.",
+    });
+  }
   yield* prepareSnapshotHelper(context.provider).pipe(
     Effect.catch((cause) =>
       Effect.fail(
@@ -134,6 +129,8 @@ export const prepareOldImage = Effect.fnUntraced(function* (
   );
   return found.success;
 });
+
+const DATA_STATE = { committing: "unknown", moved: "moved" } as const;
 
 const SPACE_REMEDIATION =
   "Free disk space where the container runtime keeps its images and volumes, then retry.";
@@ -420,7 +417,7 @@ export const migrateDatabase = Effect.fn("AppActivation.migrateDatabase")(functi
       if (cause._tag === "ServiceRestorePointError" || cause._tag === "ServiceDataMigrationError")
         return Effect.fail(cause);
       const phase = phases.get(upgrade.service);
-      const dataState = phase === "moved" ? "moved" : phase === "committing" ? "unknown" : "unchanged";
+      const dataState = phase === undefined ? "unchanged" : DATA_STATE[phase];
       const text =
         cause._tag === "MigrationStreamFailure"
           ? {

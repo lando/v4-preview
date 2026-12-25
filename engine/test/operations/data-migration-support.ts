@@ -408,13 +408,8 @@ export const makeMachine = (
       world.actions.push("load");
       if (spec.mounts?.length !== 1 || spec.mounts[0]?.subpath !== STAGING)
         throw new Error("The loader must get the staging directory and nothing else of the volume.");
-      if (options.at === "load-reason" && !spent) {
-        spent = true;
-        return Stream.make<ExecChunk[]>(
-          chunk("stderr", "noise\nlando-data-migration-reason missing-extension postgis\n"),
-          { exitCode: 3 },
-        );
-      }
+      if (options.at === "load-reason" && !spent)
+        return endsWith(["noise\nlando-data-migration-reason missing-extension postgis\n"]);
       if (options.at === "load-failed" && !spent) return endsWith(options.says?.load);
       if (options.at === "load-early-exit" && !spent) {
         spent = true;
@@ -758,6 +753,11 @@ export const makeMachine = (
       infos: () => harness.events.flatMap((event) => (event._tag === "message.info" ? [event.body] : [])),
     };
   };
+  const recordMove = withPhysicalVolumeLock(
+    stateStore.service,
+    { key: identity.coordinationKey, name: identity.nativeName, mode: "exclusive" },
+    recordDatabaseMigration(stateStore.service, identity),
+  );
   return {
     world,
     /** What the runtime was asked to run for one side. The two sides start in either order. */
@@ -766,23 +766,15 @@ export const makeMachine = (
     command,
     stateStore,
     /** What SIGKILL leaves: the record of a move, with nothing of it finished. */
-    killDuringDump: withPhysicalVolumeLock(
-      stateStore.service,
-      { key: identity.coordinationKey, name: identity.nativeName, mode: "exclusive" },
-      recordDatabaseMigration(stateStore.service, identity),
-    ),
+    killDuringDump: recordMove,
     /** What `db:restore --any-series` leaves: other data under a server that nothing changed. */
     restore: (data: Data) =>
-      withPhysicalVolumeLock(
-        stateStore.service,
-        { key: identity.coordinationKey, name: identity.nativeName, mode: "exclusive" },
-        recordDatabaseMigration(stateStore.service, identity).pipe(
-          Effect.tap(() =>
-            Effect.sync(() => {
-              world.data = data;
-              if (world.container !== undefined) world.container.status = "exited";
-            }),
-          ),
+      recordMove.pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            world.data = data;
+            if (world.container !== undefined) world.container.status = "exited";
+          }),
         ),
       ),
     publication: readVolumePublication(stateStore.service, identity.coordinationKey),

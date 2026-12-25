@@ -31,6 +31,15 @@ export const migrationField = ({
 }: Pick<DataVersionSeries, "upgrade">): Pick<DataUpgradeBase, "migration"> =>
   typeof upgrade === "string" ? {} : { migration: upgrade };
 
+/** A version this engine reads from the image, for a service whose image nobody has looked at yet. */
+export const awaitsImage = ({ dataVersion }: ServicePlan) =>
+  dataVersion?.series?.imageVersion !== undefined &&
+  dataVersion.series.image === undefined &&
+  dataVersion.series.imageId === undefined;
+
+export const sameImageName = (left: ServicePlan, right: ServicePlan): boolean =>
+  left.artifact?.kind === "ref" && right.artifact?.kind === "ref" && left.artifact.ref === right.artifact.ref;
+
 export type ContainerDataUpgrade = DataUpgradeBase & {
   readonly kind: "container";
   readonly appliedPlan: AppPlanBase;

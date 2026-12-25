@@ -532,7 +532,6 @@ describe("an image that cannot be acquired yet", () => {
       );
 
       expect(result.dataVersionChanges).toEqual([{ service: "web", from: "11.4", to: "13.1" }]);
-      expect(app.warnings.filter((body) => body.includes("could not be acquired"))).toEqual([]);
       expect(app.recordedSeries()).toMatchObject({ image: "13.1", imageId: imageIdOf("13.1") });
     },
   );

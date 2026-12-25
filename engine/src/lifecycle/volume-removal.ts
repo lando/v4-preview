@@ -33,9 +33,9 @@ const forgetInterruptedRestore = Effect.fnUntraced(
     store: StateStoreShape,
     volume: { readonly coordinationKey: string; readonly nativeName: string },
   ) {
-    const { coordinationKey, nativeName } = volume;
-    if (yield* databaseMigrationUnsettled(store, nativeName))
-      yield* settleDatabaseMigration(store, { coordinationKey, nativeName });
+    const { coordinationKey } = volume;
+    if (yield* databaseMigrationUnsettled(store, volume.nativeName))
+      yield* settleDatabaseMigration(store, volume);
     if ((yield* readVolumePublication(store, coordinationKey)) === null) return;
     const hold = yield* requireExclusiveVolumeLock(coordinationKey, "volume-publication.retire");
     yield* (yield* volumePublication(store, coordinationKey)).retire(hold);

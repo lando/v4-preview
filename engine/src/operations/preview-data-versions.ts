@@ -4,11 +4,7 @@ import { StateStore } from "@lando/sdk/services";
 import { databaseMigrationUnsettled } from "@lando/state-store/database-migration";
 import { Effect } from "effect";
 import { type CoveringPlan, storedDataCheck, versionedData } from "./data-version-admission.ts";
-
-const sameImageName = (applied: ServicePlan, planned: ServicePlan): boolean =>
-  applied.artifact?.kind === "ref" &&
-  planned.artifact?.kind === "ref" &&
-  applied.artifact.ref === planned.artifact.ref;
+import { awaitsImage, sameImageName } from "./data-version-types.ts";
 
 const isPinned = ({ artifact }: ServicePlan): boolean =>
   artifact?.kind === "ref" && artifact.ref.includes("@");
@@ -64,13 +60,13 @@ export const uncheckedDataVersions = Effect.fnUntraced(function* (input: {
       continue;
     }
     const source = planned[service.name] ?? service;
-    const unread = series.image === undefined && series.imageId === undefined;
     const refreshed = pulling.has(service.name) && (series.image === undefined || !isPinned(source));
     if (
       unsettled ||
       changed.length > 0 ||
       covering.length === 0 ||
-      ((unread || refreshed) && !covering.every((covered) => namesSameVersion(source, series.depth, covered)))
+      ((awaitsImage(service) || refreshed) &&
+        !covering.every((covered) => namesSameVersion(source, series.depth, covered)))
     )
       unchecked.push(service.name);
   }

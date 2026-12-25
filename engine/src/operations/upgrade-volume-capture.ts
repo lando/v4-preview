@@ -76,6 +76,8 @@ export const decideContainerCapture = Effect.fn("AppActivation.decideContainerCa
   );
   const runtime = yield* inspect;
   const { containerId, imageIdentity } = runtime;
+  // A selected stop only knows the app's current name.
+  const stop = `lando stop${appliedPlan.id === plan.id ? ` --service ${service}` : ""}`;
   // A lifecycle state the user can end. Neither can be stopped and resumed around a copy.
   if (
     (runtime.status === "restarting" || runtime.status === "paused") &&
@@ -84,12 +86,7 @@ export const decideContainerCapture = Effect.fn("AppActivation.decideContainerCa
     return yield* fail({
       reason: "container-not-ready",
       problem: `its container is ${runtime.status}.`,
-      retry: `${
-        runtime.status === "paused"
-          ? "Unpause it with your container runtime"
-          : // A selected stop only knows the app's current name.
-            `Run \`lando stop${appliedPlan.id === plan.id ? ` --service ${service}` : ""}\``
-      }, then retry`,
+      retry: `${runtime.status === "paused" ? "Unpause it with your container runtime" : `Run \`${stop}\``}, then retry`,
     });
   if (
     containerId === undefined ||

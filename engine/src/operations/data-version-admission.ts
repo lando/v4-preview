@@ -37,6 +37,7 @@ import {
   dataMount,
   migrationField,
   mountShadowsRecords,
+  sameImageName,
 } from "./data-version-types.ts";
 import { refuseDataVersion } from "./upgrade-restore-remediation.ts";
 
@@ -72,21 +73,18 @@ const awaitsBuild = (service: ServicePlan): boolean =>
 const isSameImage = (left: string | undefined, right: string | undefined): boolean =>
   left !== undefined && right !== undefined && sameImageId(left, right);
 
-/** Whether two plans of a service give no sign that its image changed. A built image leaves it open. */
-const plansNoImageChange = (applied: ServicePlan, desired: ServicePlan): boolean =>
-  applied.artifact?.kind === "ref" &&
-  (applied.artifact.origin === "build" ||
-    (desired.artifact?.kind === "ref" && desired.artifact.ref === applied.artifact.ref));
-
 /**
  * Whether an applied service leaves open which image it ran, from before Lando recorded image ids, and
- * its plan gives no sign of a change either.
+ * its plan gives no sign of a change either. The name of a built image gives none.
  */
 const imageChangeUnknown = (
   applied: ServicePlan,
   appliedSeries: DataVersionSeries | undefined,
   desired: ServicePlan,
-): boolean => appliedSeries?.imageId === undefined && plansNoImageChange(applied, desired);
+): boolean =>
+  appliedSeries?.imageId === undefined &&
+  ((applied.artifact?.kind === "ref" && applied.artifact.origin === "build") ||
+    sameImageName(applied, desired));
 
 /** Whether the container shows the image change that its record left open. */
 const ranAnotherImage = (
