@@ -415,7 +415,7 @@ const applyScratchStartFlags = Effect.fnUntraced(function* <P extends AppPlanBas
       mapFailures((cause) => scratchAppError("start", cause.message, cause, cause.remediation)),
     );
   }
-  yield* recheckProjectExposure(final).pipe(
+  yield* recheckProjectExposure(final, "ask").pipe(
     mapFailures((cause) => scratchAppError("start", cause.message, cause, cause.remediation)),
   );
   return final;
@@ -976,6 +976,10 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
                   );
         const admitPlan = admitWorkspacePlan ?? prepared.admitPlan;
         yield* admitPlan(final);
+        yield* recheckProjectExposure(final, "ask").pipe(
+          mapFailures((cause) => scratchAppError("start", cause.message, cause, cause.remediation)),
+          Effect.provide(context),
+        );
         return {
           id,
           plan: final,

@@ -17,19 +17,22 @@ import { makeStateStore } from "@lando/state-store/service";
 import { Cause, Effect, Exit, Layer } from "effect";
 import { HostMountPoints } from "../../src/lifecycle/host-mount-points.ts";
 import * as Plugins from "../../src/plugins/registry.ts";
-import { pinProjectApprovalRoot } from "../../src/project-approval/authorize.ts";
-import { projectEventApprovalLayer, requireProjectEvent } from "../../src/project-approval/events.ts";
 import {
-  admitProjectExposures,
-  projectExposureApprovalLayer,
-  recheckProjectExposure,
-} from "../../src/project-approval/exposure.ts";
+  pinProjectApprovalRoot,
+  projectApprovalLayer,
+  requireApprovals,
+} from "../../src/project-approval/authorize.ts";
+import { admitProjectExposures, recheckProjectExposure } from "../../src/project-approval/exposure.ts";
 import { projectGitApprovalLayer } from "../../src/project-approval/git.ts";
+import { type HostCode, eventGrant } from "../../src/project-approval/host-code.ts";
 import { itemsForDecision } from "../../src/project-approval/masking.ts";
 import { TrustScratchFork, forkSubject } from "../../src/project-approval/scratch-fork.ts";
-import { projectScriptApprovalLayer, readApprovedProjectScript } from "../../src/project-approval/scripts.ts";
-import { HostApprovals, makeHostApprovalStore } from "../../src/project-approval/store.ts";
-import { projectToolingApprovalLayer, requireProjectTooling } from "../../src/project-approval/tooling.ts";
+import { readApprovedProjectScript } from "../../src/project-approval/scripts.ts";
+import {
+  HOST_APPROVAL_VERSION,
+  HostApprovals,
+  makeHostApprovalStore,
+} from "../../src/project-approval/store.ts";
 import { projectTypeScriptApprovalLayer } from "../../src/project-approval/typescript.ts";
 import * as Scratch from "../../src/scratch-app/service.ts";
 import * as FileSystem from "../../src/services/file-system.ts";
@@ -140,7 +143,7 @@ ${rest}`;
           const bucket = yield* (yield* StateStore).open({
             root: "userConf",
             key: "host-approvals.json",
-            version: 1,
+            version: HOST_APPROVAL_VERSION,
             schema: HostApprovals,
           });
           return ((yield* bucket.get) ?? []).filter(({ canonicalRoot }) => canonicalRoot.startsWith(f.root));
@@ -148,7 +151,12 @@ ${rest}`;
       ),
     savedBytes: () => readFile(join(makeLandoPaths().roots.userConfRoot, "host-approvals.json"), "utf8"),
     stateStore: makeStateStore({ privateFileAccess: ownerOnlyFileAccess }),
-    trust: () => inStore(Effect.flatMap(loadLandofileLayers(root, landofile), admitProjectExposures)),
+    trust: () =>
+      inStore(
+        Effect.flatMap(loadLandofileLayers(root, landofile), (landofile) =>
+          admitProjectExposures({ landofile }),
+        ),
+      ),
     revoke: () =>
       inStore(
         Effect.gen(function* () {
@@ -184,7 +192,7 @@ ${rest}`;
               ),
           }),
           Effect.provide(
-            projectExposureApprovalLayer(undefined, ({ appRoot, items }) =>
+            projectApprovalLayer(undefined, ({ appRoot, items }) =>
               Effect.map(itemsForDecision(items), (shown) => {
                 questions.push({ appRoot, items: shown });
                 beforeAnswer?.();
@@ -298,7 +306,7 @@ test("later operations on a fork ask nothing, and stop when the approval or a li
         use: (plan) =>
           Effect.gen(function* () {
             const start = recheckProjectExposure(plan);
-            const reuse = recheckProjectExposure(plan, "lookup-only");
+            const reuse = recheckProjectExposure(plan);
             yield* start;
             yield* reuse;
             const refused = Effect.gen(function* () {
@@ -352,13 +360,18 @@ test("a targeted cwd mount and the app's approval hold side by side", async () =
   });
 });
 
+const code = (at: ReturnType<HostCode["locate"]>): HostCode => ({
+  targets: { tasks: {}, events: {}, isScript: () => false, outsideFiles: new Map() },
+  shownSites: [],
+  locate: () => at,
+});
+
 /** Asks every approval gate about the project at `appRoot`, and says which ones let it through. */
 const askEveryGate = (app: App, appRoot: string, answer?: true) => {
   const decide = () => Effect.succeed(answer === true);
   const file = join(appRoot, ".lando.ts");
   const at = { file, layer: "canonical" as const, path: [] };
   const missing = Effect.die("The gate has no approval service.");
-  const command = { cmd: "echo host", service: ":host" };
   const gates = {
     git: Effect.flatMap(AuthorizeProjectGitHostAccess, (gate) =>
       gate === undefined
@@ -372,25 +385,13 @@ const askEveryGate = (app: App, appRoot: string, answer?: true) => {
             gate(appRoot, { filePath: file, digest }),
           ),
     ),
-    script: Effect.flatMap(readApprovedProjectScript, (gate) =>
-      gate === undefined ? missing : gate(appRoot, join(appRoot, ".lando/scripts/hi.bun.sh"), "hi.bun.sh"),
-    ),
-    event: Effect.flatMap(requireProjectEvent, (gate) =>
-      gate === undefined
-        ? missing
-        : gate({ appRoot, file, event: "post-start", index: 0, step: command, sites: [], shownSites: [] }),
-    ),
-    tooling: Effect.flatMap(requireProjectTooling, (gate) =>
-      gate === undefined
-        ? missing
-        : gate({
-            appRoot,
-            name: "hi",
-            task: { cmd: "echo host", service: ":host" },
-            sites: [],
-            shownSites: [],
-            locate: () => at,
-          }),
+    script: readApprovedProjectScript(appRoot, join(appRoot, ".lando/scripts/hi.bun.sh"), "hi.bun.sh"),
+    event: requireApprovals(
+      {
+        canonicalRoot: appRoot,
+        grants: [eventGrant(code(at), "post-start", 0, { cmd: "echo host", service: ":host" })],
+      },
+      "ask",
     ),
   };
   return Effect.forEach(Object.entries(gates), ([name, gate]) =>
@@ -403,9 +404,7 @@ const askEveryGate = (app: App, appRoot: string, answer?: true) => {
       Layer.mergeAll(
         projectGitApprovalLayer(undefined, decide),
         projectTypeScriptApprovalLayer(decide),
-        projectScriptApprovalLayer(decide),
-        projectEventApprovalLayer(undefined, decide),
-        projectToolingApprovalLayer(undefined, decide),
+        projectApprovalLayer(undefined, decide),
       ).pipe(Layer.provide(Layer.merge(ProcessRunnerLive.layer, Layer.succeed(StateStore, app.stateStore)))),
     ),
   );
@@ -415,7 +414,6 @@ const everyGate = <A>(result: A) => ({
   typescript: result,
   script: result,
   event: result,
-  tooling: result,
 });
 
 test.each(

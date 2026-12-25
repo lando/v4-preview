@@ -9,11 +9,9 @@ import {
   verifyNativeProjectRootPin,
   withProjectApprovalTransaction,
 } from "@lando/engine/project-approval/authorize";
-import { admitProjectExposures } from "@lando/engine/project-approval/exposure";
 import { projectGitApprovalLayer } from "@lando/engine/project-approval/git";
 import { admitProjectHostCode } from "@lando/engine/project-approval/host-code";
 import { itemsForReport } from "@lando/engine/project-approval/masking";
-import { admitProjectScripts } from "@lando/engine/project-approval/scripts";
 import { admitProjectTypeScript, revokeProjectHostApproval } from "@lando/engine/project-approval/typescript";
 import { layerDefault as landofileLayer, loadLandofileLayers } from "@lando/engine/services/landofile-live";
 import { type PendingApproval, typeScriptApproval } from "@lando/landofile/approval-text";
@@ -76,7 +74,6 @@ const run = Effect.fn("AppTrustCommand.run")(function* (input: unknown) {
       const layers = yield* presentLandofileLayers(root);
       const files = layers.filter(({ filePath }) => filePath.endsWith(".ts")).map(({ filePath }) => filePath);
       yield* admitProjectTypeScript(root, files, () => Effect.succeed(true));
-      const scriptItems = yield* admitProjectScripts(root, () => Effect.succeed(true));
       const gitItems: PendingApproval[] = [];
       const loadAuthored = Effect.gen(function* () {
         if (!managed) return yield* (yield* LandofileService).discover;
@@ -96,21 +93,14 @@ const run = Effect.fn("AppTrustCommand.run")(function* (input: unknown) {
           }),
         ),
       );
-      // Before host code: resolving the tasks that service types add reads files a mount can expose.
-      const exposures = yield* admitProjectExposures(authored);
       const hostCode = yield* admitProjectHostCode(authored);
       return {
         appRoot: root,
         action: "approved" as const,
-        items: yield* itemsForReport([
-          ...files.map(typeScriptApproval),
-          ...scriptItems,
-          ...gitItems,
-          ...exposures,
-          ...hostCode,
-        ]),
+        items: yield* itemsForReport([...files.map(typeScriptApproval), ...gitItems, ...hostCode]),
       };
     }),
+    root,
   ).pipe(Effect.provideService(ProjectApprovalRootPin, pin));
 });
 

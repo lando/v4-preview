@@ -59,7 +59,7 @@ export const runEventToolingCommand = Effect.fnUntraced(function* (input: EventT
       task: name,
     },
   };
-  return yield* prepareToolingInvocation({ plan, options, sites: client.sites }).pipe(
+  return yield* prepareToolingInvocation({ plan, options, sites: client.sites, bracketed: true }).pipe(
     Effect.flatMap((compiled) =>
       runBracketedInvocations({
         plan,

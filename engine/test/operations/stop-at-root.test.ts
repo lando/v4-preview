@@ -64,12 +64,12 @@ import { withProjectEvents } from "../../src/planner/effective-events.ts";
 import { FileSyncResolver } from "../../src/plugins/file-sync-resolver.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import {
+  ProjectApprovalPrompt,
   ProjectApprovalRootPin,
-  ReserveProjectApprovalPrompt,
   pinProjectApprovalRoot,
+  projectApprovalLayer,
   verifyNativeProjectRootPin,
 } from "../../src/project-approval/authorize.ts";
-import { projectEventApprovalLayer } from "../../src/project-approval/events.ts";
 import { admitProjectHostCode } from "../../src/project-approval/host-code.ts";
 import { TeardownProvider } from "../../src/providers/app-placement.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
@@ -375,19 +375,18 @@ describe("stopAppAtRoot", () => {
           const pin = yield* ProjectApprovalRootPin;
           if (pin === undefined) return yield* Effect.die("Missing recorded project pin");
           const selected = yield* Effect.promise(() => verifyNativeProjectRootPin(pin));
-          const reserve = yield* ReserveProjectApprovalPrompt;
-          reads.push({ root: selected.root, mayPrompt: reserve?.() });
+          reads.push({ root: selected.root, mayPrompt: (yield* ProjectApprovalPrompt)?.allowed });
           return landofile;
         });
         const shellCalls: string[] = [];
         const invalidCall = () => Effect.die("Unexpected host dispatch");
         const stop = stopAppAtRoot(root, { providerId }, "poweroff").pipe(
-          Effect.provide(projectEventApprovalLayer()),
+          Effect.provide(projectApprovalLayer()),
           Effect.provideService(StateStore, store),
           Effect.provideService(LandofileService, LandofileService.of({ discover })),
           Effect.provideService(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(plan) })),
           Effect.provideService(ProjectApprovalRootPin, invocation),
-          Effect.provideService(ReserveProjectApprovalPrompt, () => true),
+          Effect.provideService(ProjectApprovalPrompt, { allowed: true }),
           Effect.provideService(ToolingEngine, ToolingEngine.of({ id: "sentry", run: invalidCall })),
           Effect.provideService(
             ShellRunner,

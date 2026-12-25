@@ -1,6 +1,6 @@
 import type { InvocationProgram } from "@lando/landofile/compiled-sites";
 import { eventHostChoices } from "@lando/landofile/event-host-data";
-import { RESERVED_EVENT_NAMES } from "./event-names.ts";
+import { eventHasData } from "./event-names.ts";
 import type { ResolvedLandofile } from "./event-set.ts";
 import { bracketDisabled } from "./event-step-reach.ts";
 import { pathIsBlocked } from "./landofile-scopes.ts";
@@ -24,9 +24,11 @@ export const eventHostChoiceIssues = (
       .filter(([event]) => !bracketDisabled(tasks, event))
       .map(([event, steps]) => [event, (steps ?? []).map((step, index) => ({ index, step }))]),
   );
-  const hasData = (event: string) => RESERVED_EVENT_NAMES.has(event);
   // A service type that could not load may add the task, so only a complete list shows that nobody has it.
-  const choices = eventHostChoices({ tasks, events, isScript: () => unavailable.size === 0, hasData }, sites);
+  const choices = eventHostChoices(
+    { tasks, events, isScript: () => unavailable.size === 0, hasData: eventHasData },
+    sites,
+  );
   return choices
     .filter(({ path }) => !pathIsBlocked(blocked, path))
     .map((choice) => {

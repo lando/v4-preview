@@ -373,7 +373,7 @@ Lando doesn't guess at what it can't know before the real command:
 - Lando reads host files, host variables, and the `env` store. A secret from any other store is `not checked`, so a dry run never asks you to unlock one.
 - If the container runtime isn't running, Lando says so and leaves it off. You still see the services and secrets, but not what would happen to each container.
 
-If a project needs your approval before it uses your machine, the dry run fails without asking. Review it with `lando app:trust` first. You can't combine `--dry-run` with `--trust-project`.
+If a project needs your approval before it uses your machine, the dry run fails without asking. The error lists everything `lando start` would ask about. Review it with `lando app:trust` first. You can't combine `--dry-run` with `--trust-project`.
 
 ## Remove a service
 

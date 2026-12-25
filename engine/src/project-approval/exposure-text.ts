@@ -36,12 +36,13 @@ export interface MountFacts {
   readonly source: string;
   readonly target: string;
   readonly readOnly: boolean;
+  readonly excludes?: readonly string[] | undefined;
 }
 
 export const mountDetail = (
   text: ApprovalText,
   service: string,
-  { source, target, readOnly }: MountFacts,
+  { source, target, readOnly, excludes = [] }: MountFacts,
   outside?: OutsideApproval,
   isSocket = false,
 ): ApprovalDetail => {
@@ -49,6 +50,7 @@ export const mountDetail = (
   return [
     `Let service ${text.quoted(service)} ${readOnly ? "read" : "read and change"} ${text.quoted(place)}`,
     `  The service sees it as ${text.quoted(target)}.`,
+    ...(excludes.length === 0 ? [] : [`  Not included: ${excludes.map(text.quoted).join(", ")}.`]),
     ...socketLines(place, isSocket),
     ...writtenAs,
   ];
@@ -123,20 +125,15 @@ export const readinessDetail = (
     : [...text.lines(commandText(command, path, sites)), folderLine(text, undefined, "app")]),
 ];
 
-/** Without `services`, nobody has planned yet which ones use the agent. */
+/** An approval does not cover which services use the agent, so the text names none. */
 export const agentDetail = (
   text: ApprovalText,
   agent: "ssh" | "gpg",
-  services: readonly string[] | undefined,
   socket: string | undefined,
-): ApprovalDetail => {
-  const who = services === undefined ? "the app's services" : serviceList(text, services);
-  const they = services?.length === 1 ? "It" : "They";
-  return [
-    `Let ${who} ${agent === "ssh" ? "sign in with your SSH keys" : "sign and decrypt with your GPG keys"}`,
-    agent === "ssh"
-      ? `  ${they} can sign in as you, but can't copy the keys.`
-      : `  ${they} can sign as you and read what is encrypted for you, but can't copy the keys.`,
-    ...(socket === undefined ? [] : [`  This uses the agent at ${text.quoted(socket)}.`]),
-  ];
-};
+): ApprovalDetail => [
+  `Let the app's services ${agent === "ssh" ? "sign in with your SSH keys" : "sign and decrypt with your GPG keys"}`,
+  agent === "ssh"
+    ? "  They can sign in as you, but can't copy the keys."
+    : "  They can sign as you and read what is encrypted for you, but can't copy the keys.",
+  ...(socket === undefined ? [] : [`  This uses the agent at ${text.quoted(socket)}.`]),
+];
