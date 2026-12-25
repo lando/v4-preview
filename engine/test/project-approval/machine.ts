@@ -111,6 +111,11 @@ export interface MachineOptions {
   readonly runs?: boolean;
 }
 
+interface StartOptions {
+  /** Whether each event step runs by itself before the tasks do. */
+  readonly events?: boolean;
+}
+
 /** One user's machine with a project on it: the approvals it stored, and what it ran on the host. */
 export const makeMachine = (
   project: string,
@@ -158,7 +163,11 @@ export const makeMachine = (
   const everything: unknown[] = [];
   const printed: string[] = [];
   const load = loadLandofileLayers(project, join(project, ".lando.yml"));
-  const start = Effect.fnUntraced(function* (loaded: LoadScopedLandofile, tasks: readonly string[]) {
+  const start = Effect.fnUntraced(function* (
+    loaded: LoadScopedLandofile,
+    tasks: readonly string[],
+    { events = true }: StartOptions,
+  ) {
     const approvals = projectApprovalLayer(undefined, decide).pipe(Layer.provide(base));
     const plan = yield* planApp(
       { purpose: "create", landofile: loaded, providerCapabilities: capabilities },
@@ -256,7 +265,7 @@ export const makeMachine = (
       );
     yield* Effect.gen(function* () {
       // One step at a time, so a refused step cannot hide the ones after it.
-      for (const [event, steps] of Object.entries(plan.events ?? {}))
+      for (const [event, steps] of events ? Object.entries(plan.events ?? {}) : [])
         for (const step of steps)
           yield* attempt(
             `${event}:${step.sourceIndex}`,
@@ -360,8 +369,8 @@ export const makeMachine = (
             Effect.map((stored) => (stored ?? []).map(({ scope }) => scope).sort()),
           ),
       ),
-    start: (tasks: readonly string[] = []) =>
-      inProject(Effect.flatMap(load, (loaded) => start(loaded, tasks))),
+    start: (tasks: readonly string[] = [], options: StartOptions = {}) =>
+      inProject(Effect.flatMap(load, (loaded) => start(loaded, tasks, options))),
   };
 };
 

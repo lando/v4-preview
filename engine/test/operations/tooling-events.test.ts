@@ -438,7 +438,7 @@ test("one prompt lists and covers everything a new event step reaches", async ()
     expect(step).toContain(command);
 });
 
-test("a refused event step lists everything it reaches and runs none of it", async () => {
+test("a refused step after a task lists everything it reaches, and the task does not run either", async () => {
   const h = harness({ ...reachingBuild, approval: realApproval() });
   const exit = await h.runWithSignal("build", new AbortController().signal);
   if (!Exit.isFailure(exit)) throw new Error("Expected the host approval refusal");
@@ -447,7 +447,7 @@ test("a refused event step lists everything it reaches and runs none of it", asy
   expect(refusal.items.map(({ file, path }) => path.join(".") || file)).toEqual(
     reachedItems.map((item) => expect.stringContaining(item)),
   );
-  expect(h.executed).toEqual(["body"]);
+  expect(h.executed).toEqual([]);
 });
 
 test("an embedding host's approval callback decides once for an event step", async () => {

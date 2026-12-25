@@ -16,6 +16,7 @@ import {
   type AppPlan,
   type AppRef,
   type CurrentExecutableAppPlan,
+  type LandofileEventName,
   type LoadScopedLandofile,
 } from "@lando/sdk/schema";
 import type { AppPlanPurpose } from "@lando/sdk/services";
@@ -52,9 +53,10 @@ export const planHostCode = Effect.fnUntraced(function* (plan: AppPlan, step?: R
       ),
     ]),
   );
-  const steps = Object.values(events).flatMap((declared) => declared.map((entry) => entry.step));
   // A step that runs a command of its own reaches no script, so a broken script can't get in its way.
-  const paths = steps.some((entry) => typeof entry !== "string" && ("task" in entry || "command" in entry))
+  const paths = Object.values(plan.events ?? {})
+    .flat()
+    .some(({ step }) => typeof step !== "string" && ("task" in step || "command" in step))
     ? yield* bunShellScriptPaths(appRoot).pipe(
         mapFailures(
           ({ message, remediation, path }) =>
@@ -82,7 +84,10 @@ export const planHostCode = Effect.fnUntraced(function* (plan: AppPlan, step?: R
       tasks: effectiveToolingForPlan(plan) ?? {},
       events,
       sites: invocationAuthorityForPlan(plan)?.sites ?? [],
-      outsideFiles: yield* findOutsideFiles(appRoot, [step, ...steps]),
+      outsideFiles: yield* findOutsideFiles(appRoot, [
+        step,
+        ...Object.values(events).flatMap((steps) => steps.map((entry) => entry.step)),
+      ]),
       isScript: (id) => scripts.has(id),
       // Without the plugin list, a command nobody else claims may be one of theirs.
       isPluginCommand: (id) => pluginCommands?.has(id) ?? true,
@@ -103,21 +108,9 @@ export const planHostCode = Effect.fnUntraced(function* (plan: AppPlan, step?: R
   const { targets } = code;
   const authored = (event: string, index: number) =>
     events[event]?.find((entry) => entry.index === index)?.step;
-  /**
-   * The approvals a step needs to reach `sites`: its own, for the text its author wrote, and one for each
-   * task, hook and script there.
-   */
-  const stepGrant = Effect.fnUntraced(function* (
-    event: string,
-    index: number,
-    sites: readonly EventHostSite[],
-  ) {
-    const step = authored(event, index);
-    if (step === undefined)
-      return yield* missingProjectApproval(appRoot, [
-        { kind: "plan-exposure", ...code.locate(["events", event, index]) },
-      ]);
-    const covers = yield* Effect.forEach(
+  /** The approvals of the tasks, hooks and scripts at `sites`. */
+  const reached = Effect.fnUntraced(function* (sites: readonly EventHostSite[]) {
+    const grants = yield* Effect.forEach(
       sites,
       (site): Effect.Effect<ApprovalGrant | undefined, HostApprovalRequiredError> => {
         switch (site.kind) {
@@ -141,35 +134,50 @@ export const planHostCode = Effect.fnUntraced(function* (plan: AppPlan, step?: R
         }
       },
     );
+    return grants.filter((grant) => grant !== undefined);
+  });
+  /** The approval of a step that reaches `sites`, for the text its author wrote. */
+  const stepGrant = Effect.fnUntraced(function* (
+    event: string,
+    index: number,
+    sites: readonly EventHostSite[],
+  ) {
+    const step = authored(event, index);
+    if (step === undefined)
+      return yield* missingProjectApproval(appRoot, [
+        { kind: "plan-exposure", ...code.locate(["events", event, index]) },
+      ]);
     return {
       ...eventGrant(code, event, index, step),
-      covers: covers.filter((grant) => grant !== undefined),
+      covers: yield* reached(sites),
     } satisfies ApprovalGrant;
   });
-  return { targets, authored, stepGrant };
+  return { targets, authored, reached, stepGrant };
 });
 
-/** What the project steps of `events` need, in the order they are written. */
+/** What the steps of `events` need, in the order they are written. */
 export const eventStepGrants = Effect.fnUntraced(function* (
   plan: AppPlan,
-  events: readonly AppLifecycleEventName[],
+  events: readonly LandofileEventName[],
 ) {
   const steps = events.flatMap((event) =>
     (plan.events?.[event] ?? []).flatMap(({ source, sourceIndex: index, step }) =>
-      source === "project" && typeof step !== "string" && !isInactiveEventStep(step)
-        ? [{ event, index, step }]
-        : [],
+      typeof step === "string" || isInactiveEventStep(step) ? [] : [{ source, event, index, step }],
     ),
   );
   // Most apps have no such step, so they never wait for a look at the disk.
   if (!steps.some(({ step }) => "task" in step || "command" in step || "service" in step)) return [];
-  const { targets, stepGrant } = yield* planHostCode(plan);
-  const grants = yield* Effect.forEach(steps, ({ event, index, step }) => {
+  const { targets, reached, stepGrant } = yield* planHostCode(plan);
+  const grants = yield* Effect.forEach(steps, ({ source, event, index, step }) => {
+    // A step from the user's own config needs no approval, but the project's task it runs does.
+    if (source === "host") return reached(eventStepHostSites(step, targets));
     const own = sitesUnder(targets.sites ?? [], ["events", event, index]);
     const sites = eventStepHostSites(step, targets, own);
-    return sites.length === 0 ? Effect.succeed(undefined) : stepGrant(event, index, sites);
+    return sites.length === 0
+      ? Effect.succeed([])
+      : Effect.map(stepGrant(event, index, sites), (grant) => [grant]);
   });
-  return grants.filter((grant) => grant !== undefined);
+  return grants.flat();
 });
 
 export const planExposureGate = Effect.fnUntraced(function* (

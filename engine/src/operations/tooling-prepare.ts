@@ -1,5 +1,6 @@
 import { type InvocationProgram, dynamicToolingNames, sitesUnder } from "@lando/landofile/compiled-sites";
 import type { EventData } from "@lando/landofile/event-host-data";
+import { toolingHostSites } from "@lando/landofile/host-code";
 import { RedactionService } from "@lando/redaction/service";
 import { mapFailureCause, projectToolingDiagnostic } from "@lando/sdk/command-result";
 import { ToolingCompileError, ToolingExecError } from "@lando/sdk/errors";
@@ -10,8 +11,9 @@ import { numberText } from "@lando/sdk/yaml";
 import { Effect, Option } from "effect";
 import { toolingSourceResolverForPlan } from "../planner/effective-tooling.ts";
 import { shownSitesForPlan } from "../planner/invocation-authority.ts";
-import { requireApprovals } from "../project-approval/authorize.ts";
+import { type ApprovalGrant, requireApprovals } from "../project-approval/authorize.ts";
 import { projectRequest, toolingGrant } from "../project-approval/host-code.ts";
+import { eventStepGrants } from "../project-approval/plan-exposure.ts";
 import { registerPlanRedaction } from "../services/plan-redaction.ts";
 import { preserveInvocationRefusal } from "../tooling/event-errors.ts";
 import { resolveToolingTaskShape } from "../tooling/step-runner.ts";
@@ -35,6 +37,8 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
   readonly environmentSites?: InvocationProgram;
   readonly context?: ExpressionContext;
   readonly eventData?: EventData | undefined;
+  /** Set when the steps before and after the task run too, so one question covers them all. */
+  readonly bracketed?: true;
 }) {
   const planValues = yield* registerPlanRedaction(input.plan);
   const normalizationSource = {
@@ -61,10 +65,14 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
       };
     },
   };
-  const authorizeHost = Effect.gen(function* () {
-    const grant = toolingGrant(approval, true);
-    const request = yield* projectRequest(String(input.plan.root), grant === undefined ? [] : [grant]);
-    yield* requireApprovals(request, "ask");
+  const authorize = Effect.fnUntraced(function* (
+    own: ApprovalGrant | undefined,
+    steps: readonly ApprovalGrant[],
+    mode: "ask" | "check",
+  ) {
+    const grants = own === undefined ? steps : [own, ...steps];
+    if (grants.length > 0)
+      yield* requireApprovals(yield* projectRequest(String(input.plan.root), grants), mode);
   });
   const redactionTokens: string[] = [];
   const redaction = yield* Effect.serviceOption(RedactionService);
@@ -93,6 +101,16 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
     source: normalizationSource,
   });
   redactionTokens.push(...admitted.redactionTokens);
+  const { lookupKey } = input.options;
+  const brackets =
+    input.bracketed === true
+      ? yield* eventStepGrants(input.plan, [`pre-${lookupKey}`, `post-${lookupKey}`])
+      : [];
+  // A task that only may reach this computer is asked about once its inputs say that it does.
+  const asks =
+    brackets.length > 0 || toolingHostSites(input.options.task).some(({ reach }) => reach === "host");
+  if (asks) yield* authorize(toolingGrant(approval, false), brackets, "ask");
+  const authorizeHost = authorize(toolingGrant(approval, true), [], asks ? "check" : "ask");
   return yield* Effect.gen(function* () {
     const preparedInput = { ...admitted, redactionTokens };
     const name = input.options.lookupKey;

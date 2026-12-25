@@ -114,6 +114,29 @@ test("app:trust covers all that a start asks about", async () => {
   expect({ refused, questions }).toEqual({ refused: [], questions: [] });
 });
 
+test("a task run by hand asks once about itself and the steps around it", async () => {
+  await Bun.write(
+    join(project, ".lando.yml"),
+    app(
+      {},
+      {
+        ...reaching,
+        events: {
+          "pre-build": [{ cmd: "echo before", service: ":host" }],
+          "post-build": [{ task: "leaf" }],
+        },
+      },
+    ),
+  );
+  const { questions, decide } = person();
+  const { host, refused } = await makeMachine(project, { decide }).start(["build"], { events: false });
+  expect(refused).toEqual([]);
+  expect(host).toEqual(["echo before", "echo build", "echo leaf"]);
+  expect(questions.map(({ paths }) => paths)).toEqual([
+    ["tooling.build.cmd", "events.pre-build.0", "events.post-build.0"],
+  ]);
+});
+
 test("a no stops the start before anything runs", async () => {
   await Bun.write(join(project, ".lando.yml"), twoStepsAndAMount);
   const { questions, decide } = person(false);
