@@ -382,6 +382,7 @@ export const apacheServiceType: ServiceType = {
   // sha256:7ed5668e2fb31c738bcd291847fbb313073998e561ac6d8dc63cfd061dd0fb4d
   // www-data:x:82:82::/home/www-data:/sbin/nologin
   // Image config User was empty and HOME was absent, so neither was used as the home source.
+  // No `artifacts`: `www-data` lives in `/home/www-data` only in the Alpine httpd images, so another tag is custom.
   identity: rootIdentity({ "www-data": "/home/www-data" }),
   schema: Schema.Unknown,
   resolve: (input) =>

@@ -3,6 +3,7 @@ import {
   type ServiceConfig,
   ServiceDataVersion,
   canonicalImageReference,
+  canonicalImageRepository,
 } from "@lando/sdk/schema";
 import type { FeatureRef, ServiceFeatureContext } from "@lando/sdk/services";
 import { Schema } from "effect";
@@ -81,11 +82,9 @@ const contracts = {
 
 export type Repository = keyof typeof contracts;
 
-const imageRepository = (image: string): string => canonicalImageReference(image).replace(/[:@][^/]*$/u, "");
-
 /** Whether a reference names Docker's official image of that repository, at any tag or digest. */
 export const isOfficialImage = (image: string, repository: Repository): boolean =>
-  imageRepository(image) === `docker.io/library/${repository}`;
+  canonicalImageRepository(image) === `docker.io/library/${repository}`;
 
 /** Images built on an official one that keep its entrypoint and default command. */
 const SAME_LAUNCHER_REPOSITORIES: Partial<Record<Repository, ReadonlyArray<string>>> = {
@@ -104,7 +103,7 @@ export const hasKnownLauncher = (
   if (service.image === undefined) return true;
   return (
     isOfficialImage(service.image, repository) ||
-    SAME_LAUNCHER_REPOSITORIES[repository]?.includes(imageRepository(service.image)) === true
+    SAME_LAUNCHER_REPOSITORIES[repository]?.includes(canonicalImageRepository(service.image)) === true
   );
 };
 
