@@ -88,6 +88,18 @@ const approvesEverything = async () => {
   return { questions, machine: makeMachine(project, { decide }) };
 };
 
+test("a start asks about the script behind a `lando:` step in an app without a `task:` step", async () => {
+  await Bun.write(join(project, ".lando/scripts/greet.bun.sh"), "echo hello\n");
+  await Bun.write(
+    join(project, ".lando.yml"),
+    app({}, { events: { "post-start": [{ lando: "app:greet" }] } }),
+  );
+  const { questions, decide } = person();
+  await makeMachine(project, { decide }).start();
+  expect(questions.map(({ paths }) => paths)).toEqual([["events.post-start.0"]]);
+  expect(questions[0]?.text).toContain("It runs the script behind `lando greet` in .lando/scripts.");
+});
+
 test("a step is listed once with everything it reaches, and a yes covers its task by hand", async () => {
   const { questions, machine } = await approvesEverything();
   const { refused } = await machine.start(["build", "leaf"]);

@@ -43,7 +43,7 @@ export const cases: readonly GuideCase[] = [
           },
         };
         const recipe = { title: "Sharing", description: "Mounts a folder of the host.", version: "1.0.0" };
-        const config = { runtime: 4, router: { enabled: false }, services };
+        const config = { lando: "^4", router: { enabled: false }, services };
         yield* Effect.promise(async () => {
           await Bun.write(join(shared, "note.txt"), "shared-note\n");
           await Bun.write(
@@ -57,7 +57,7 @@ title: ${recipe.title}
 description: ${recipe.description}
 version: ${recipe.version}
 config:
-  runtime: 4
+  lando: "^4"
   router:
     enabled: false
   services:
