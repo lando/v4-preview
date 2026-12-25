@@ -333,6 +333,16 @@ secrets:
     expect(await changed.review(changed.plan.services)).toEqual(secret);
   }
 
+  // A secret-store reference of the same name reads no host file, so it asks nothing.
+  for (const extra of [
+    worker("    secrets:\n      - '${secret:token}'\n"),
+    worker("    secrets:\n      - source: '${secret:op://team/npm/key}'\n        target: /etc/app/token\n"),
+    worker("    build:\n      secrets: ['${secret:token}']\n      artifact:\n        - 'true'\n"),
+  ]) {
+    const reference = await load(extra);
+    expect(await reference.review(reference.plan.services)).toEqual([]);
+  }
+
   const again = await load(unchanged);
   expect(await again.review(again.plan.services)).toEqual([]);
 });

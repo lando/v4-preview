@@ -1357,6 +1357,7 @@
       "routeInputKey",
       "routeInputObject",
       "routeMatchKey",
+      "secretReferenceSite",
       "splitComposeCommand",
       "validateConfigTranslateInput",
       "validateConfigTranslateResult",
