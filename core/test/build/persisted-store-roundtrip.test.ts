@@ -42,6 +42,7 @@ const STORE_WIRE_FIXTURES: Readonly<Record<string, unknown>> = {
     bootId: "boot-1",
     state: "stopped",
   },
+  "machine-network": { createdAt: ISO_TIMESTAMP, phase: "applied", digest: SHA256_HEX },
   "sqlite-snapshot-sidecar": {
     owner: { appRoot: "/tmp/app", ownerKey: SHA256_HEX },
     id: "snap-1",

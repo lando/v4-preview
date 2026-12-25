@@ -26,6 +26,7 @@ import {
   verifyReplacedServiceTransition,
 } from "./linux-runtime-health.ts";
 import { reapStaleLinuxRuntime } from "./linux-runtime-reaper.ts";
+import type { MachineNetworkSync } from "./machine-network.ts";
 import { validateManagedSocketPath } from "./managed-runtime-socket-path.ts";
 import { runtimeSchedulesNativeHealth } from "./native-health-runtime.ts";
 import { ensureManagedNft } from "./nft-provision.ts";
@@ -77,6 +78,7 @@ export interface EnsureRuntimeDeps extends Omit<LinuxRuntimeHealthDeps, "private
   };
   readonly catatonitProvision?: EnsureManagedCatatonitOptions;
   readonly machineRunner?: PodmanMachineRunner;
+  readonly machineNetwork?: MachineNetworkSync;
   readonly rootlessProbes?: RootlessProbes;
   readonly readinessPolicy?: RetryPolicy;
   readonly withLaunchLock?: <A, E>(body: Effect.Effect<A, E>) => Effect.Effect<A, E | StateStoreError>;
@@ -543,11 +545,15 @@ const ensureMachineRuntime = (
     const readiness = verifyRuntimeReachable(deps);
     yield* deps.setupProgress?.readiness(readiness) ?? readiness;
   });
+  const withLock = <A>(body: Effect.Effect<A, ProviderUnavailableError>) =>
+    (deps.withLaunchLock?.(body) ?? body).pipe(mapFailures((cause) => mapLaunchLockError(deps, cause)));
+  const syncNetwork =
+    deps.machineNetwork === undefined || machine.createdAt === undefined
+      ? Effect.void
+      : deps.machineNetwork({ createdAt: machine.createdAt, withLock });
   return healthy.pipe(
-    Effect.flatMap((ready) =>
-      ready ? completeProgress : (deps.withLaunchLock?.(launchAndReadiness) ?? launchAndReadiness),
-    ),
-    mapFailures((cause) => mapLaunchLockError(deps, cause)),
+    Effect.flatMap((ready) => (ready ? completeProgress : withLock(launchAndReadiness))),
+    Effect.andThen(syncNetwork),
   );
 };
 

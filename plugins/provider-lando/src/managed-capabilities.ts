@@ -18,6 +18,7 @@ import type { CatatonitPackage } from "./catatonit-pins.ts";
 import type { DelegatedScopeHost } from "./delegated-scope.ts";
 import { ensureRuntime } from "./ensure-runtime.ts";
 import type { RuntimeGenerationStore } from "./linux-runtime-generation.ts";
+import type { MachineNetworkSync } from "./machine-network.ts";
 import { managedResourceControl } from "./managed-resource-control.ts";
 import { managedNativeHealthScheduling, withNativeHealth } from "./native-health-runtime.ts";
 import { type PodmanServiceRunner, buildPodmanServiceArgs } from "./podman-service-runner.ts";
@@ -57,6 +58,7 @@ export interface ManagedRuntimeLifecycleDeps {
   readonly runtimeShutdownStore?: RuntimeShutdownStore;
   readonly runtimeGenerationStore?: RuntimeGenerationStore;
   readonly runtimeNetwork?: RuntimeNetwork;
+  readonly machineNetwork?: MachineNetworkSync;
   readonly readinessPolicy?: RetryPolicy;
   readonly artifactDownload?: ArtifactDownload;
   readonly nftCacheDir?: string;
@@ -105,6 +107,7 @@ export const makeManagedRuntimeEnsure = (deps: ManagedRuntimeLifecycleDeps): Man
     runtimeShutdownStore,
     runtimeGenerationStore,
     runtimeNetwork,
+    machineNetwork,
     readinessPolicy,
     artifactDownload,
     nftCacheDir,
@@ -154,6 +157,7 @@ export const makeManagedRuntimeEnsure = (deps: ManagedRuntimeLifecycleDeps): Man
           ...(runtimeShutdownStore === undefined ? {} : { admit: runtimeShutdownStore.admit }),
           ...(runtimeGenerationStore === undefined ? {} : { generationStore: runtimeGenerationStore }),
           ...(runtimeNetwork === undefined ? {} : { runtimeNetwork }),
+          ...(machineNetwork === undefined ? {} : { machineNetwork }),
           ...(readinessPolicy === undefined ? {} : { readinessPolicy }),
           ...(progress === undefined
             ? {}

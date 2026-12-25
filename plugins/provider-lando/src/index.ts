@@ -93,6 +93,7 @@ import { makeProviderHostMaintainer } from "./host-maintainer.ts";
 import { makeWindowsHostProxyBridge } from "./host-proxy-bridge.ts";
 import { rejectIntelMacHost } from "./host-support.ts";
 import type { RuntimeGenerationStore } from "./linux-runtime-generation.ts";
+import { type MachineNetworkSync, makeMachineNetworkSync } from "./machine-network.ts";
 import {
   makeManagedRuntimeEnsure,
   resolveManagedProviderCapabilities,
@@ -451,6 +452,7 @@ export interface ProviderLayerOptions {
   readonly runtimeGenerationStore?: RuntimeGenerationStore;
   readonly runtimeShutdownStore?: RuntimeShutdownStore;
   readonly runtimeNetwork?: RuntimeNetwork;
+  readonly machineNetwork?: MachineNetworkSync;
   readonly sanitizeAppliedPlan: (plan: AppPlanBase) => AppPlanBase;
 }
 
@@ -478,7 +480,7 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
   const effectiveEnv = options.env ?? process.env;
   const configuredProxy = options.runtimeNetwork?.settings.proxy;
   // The managed service gets the configured proxy here, in its environment, and nowhere else.
-  const serviceEnv =
+  const runtimeEnv =
     configuredProxy === undefined
       ? effectiveEnv
       : { ...effectiveEnv, ...configuredProxyEnv(configuredProxy) };
@@ -511,7 +513,7 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
       undefined,
       (runtimeDir, resolved) => prepareManagedRuntimeDir(runtimeDir, { env: effectiveEnv }, resolved),
       undefined,
-      serviceEnv,
+      runtimeEnv,
     );
   const skipSetupSocketProbe =
     externalSocketPath === undefined && managedSocketPath !== undefined && options.podmanApi === undefined;
@@ -525,6 +527,7 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
           platform,
           undefined,
           effectiveEnv,
+          runtimeEnv,
         ));
   const missingArtifactDownload: ArtifactDownload = () =>
     Effect.fail(
@@ -569,6 +572,7 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
       ? {}
       : { runtimeGenerationStore: options.runtimeGenerationStore }),
     ...(options.runtimeNetwork === undefined ? {} : { runtimeNetwork: options.runtimeNetwork }),
+    ...(options.machineNetwork === undefined ? {} : { machineNetwork: options.machineNetwork }),
     ...(options.readinessPolicy === undefined ? {} : { readinessPolicy: options.readinessPolicy }),
     ...(options.artifactDownload === undefined ? {} : { artifactDownload: options.artifactDownload }),
     ...(options.nftCacheDir === undefined ? {} : { nftCacheDir: options.nftCacheDir }),
@@ -785,6 +789,7 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
       platform,
       arch,
       effectiveEnv,
+      machineCreateEnv: runtimeEnv,
       shouldManageRuntime,
       canEnsure: managedEnsure.canEnsure,
       skipSetupSocketProbe,
@@ -1041,11 +1046,16 @@ export const plugin = definePlugin({
             yield* providerHostInputs;
           const downloader = yield* Downloader;
           const runtimeState = yield* makePluginRuntimeState(ctx);
-          const network = yield* RuntimeNetworkSettings;
+          const settings = yield* RuntimeNetworkSettings;
+          const network =
+            settings === undefined
+              ? {}
+              : { runtimeNetwork: { settings, digestKey: makeDigestKey(ctx.stateStore) } };
+          const stateDir = `${paths.roots.userDataRoot}/providers`;
           return yield* makeRuntimeProvider({
             platform,
             env,
-            stateDir: `${paths.roots.userDataRoot}/providers`,
+            stateDir,
             userDataRoot: paths.roots.userDataRoot,
             appliedPlanState: ctx.stateStore,
             appliedPlanStateDir: paths.pluginStateDir(PLUGIN_NAME),
@@ -1061,9 +1071,20 @@ export const plugin = definePlugin({
             nftCacheDir: paths.toolDownloadsDir("nft"),
             resolveContainerHelper,
             sanitizeAppliedPlan,
-            ...(network === undefined
+            ...network,
+            ...(hostPlatformFamily(platform) === "linux"
               ? {}
-              : { runtimeNetwork: { settings: network, digestKey: makeDigestKey(ctx.stateStore) } }),
+              : {
+                  machineNetwork: makeMachineNetworkSync({
+                    platform,
+                    podmanBin: managedRuntimePodmanArgv0(paths.runtimeBinDir, platform),
+                    env: env ?? process.env,
+                    stateDir,
+                    stateStore: ctx.stateStore,
+                    processRunner: yield* Effect.serviceOption(ProcessRunner),
+                    ...(network.runtimeNetwork === undefined ? {} : { network: network.runtimeNetwork }),
+                  }),
+                }),
             ...runtimeState,
           });
         }),

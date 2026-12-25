@@ -73,6 +73,11 @@ import {
   drainTransitions,
   receiptTransitions as sessionReceiptTransitions,
 } from "../../plugins/file-sync-mutagen/src/session-ledger.ts";
+import {
+  MACHINE_NETWORK_VERSION,
+  MachineNetworkRecord,
+  machineNetworkTransitions,
+} from "../../plugins/provider-lando/src/machine-network.ts";
 import { shutdownTransitions } from "../../plugins/provider-lando/src/runtime-shutdown.ts";
 import {
   PUBLISHED_CONTAINER_RECEIPT_VERSION,
@@ -204,6 +209,14 @@ export const INTERNAL_PERSISTED_STORES = [
     version: RUNTIME_SHUTDOWN_VERSION,
     source: { file: "plugins/provider-lando/src/runtime-shutdown.ts", schema: "RuntimeShutdownReceipt" },
     lifecycle: shutdownTransitions,
+    appOwnership: "not-per-app",
+  },
+  {
+    id: "machine-network",
+    schema: MachineNetworkRecord,
+    version: MACHINE_NETWORK_VERSION,
+    source: { file: "plugins/provider-lando/src/machine-network.ts", schema: "MachineNetworkRecord" },
+    lifecycle: machineNetworkTransitions,
     appOwnership: "not-per-app",
   },
   {
