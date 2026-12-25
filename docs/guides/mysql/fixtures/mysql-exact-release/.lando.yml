@@ -1,0 +1,5 @@
+name: mysql-exact-release
+services:
+  db:
+    type: "mysql:8.0"
+    image: mysql:8.0.36

@@ -74,6 +74,20 @@ describe("BuildBlock", () => {
     ]);
   });
 
+  test.each([
+    ["build scripts", { artifact: "make" }, { artifact: "make" }],
+    ["a Dockerfile build", { context: "docker" }, { context: "docker" }],
+    ["neither", {}, {}],
+  ])("normalizes secret names beside %s without choosing a build", (_label, input, expected) => {
+    expectAccepted(
+      { ...input, secrets: ["token", { source: "key", target: "id_key", uid: 1000, mode: "0400" }] },
+      {
+        ...expected,
+        secrets: [{ source: "token" }, { source: "key", target: "id_key", uid: 1000, mode: "0400" }],
+      },
+    );
+  });
+
   test("rejects an empty build block", () => {
     // Given / When / Then
     expectLandofileFailure({}, [

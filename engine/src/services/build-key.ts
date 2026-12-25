@@ -1,11 +1,13 @@
+import { relative } from "node:path";
 import { buildContextContentDigest } from "@lando/container-runtime/image-build";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { ProviderInternalError } from "@lando/sdk/errors";
-import type { Environment, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlanBase, Environment, ServicePlan } from "@lando/sdk/schema";
 import { type RuntimeProviderShape, ServiceBuildAcquisition } from "@lando/sdk/services";
 import { Effect, Predicate, Schema } from "effect";
 
 import { compareFingerprintText } from "../cache/canonical.ts";
+import { planProjectIdentity, scratchProjectRoot } from "../scratch-app/identity.ts";
 import { CORE_VERSION } from "../version.ts";
 
 interface StableBuildInput {
@@ -22,6 +24,7 @@ interface StableBuildInput {
     readonly user: string | undefined;
     readonly buildSteps: ReadonlyArray<unknown>;
     readonly configSources: ReadonlyArray<unknown>;
+    readonly buildSecrets?: ReadonlyArray<unknown>;
   };
 }
 
@@ -212,30 +215,76 @@ const configSourcesFor = (service: ServicePlan): ReadonlyArray<unknown> => {
     }));
 };
 
+interface BuildApp {
+  readonly identity: string;
+  readonly root: string;
+}
+
+/** The app whose Landofile a build uses: for a scratch app, the project it runs, not its scratch id. */
+export const buildAppFor = (plan: AppPlanBase): BuildApp => ({
+  identity: planProjectIdentity(plan),
+  root: scratchProjectRoot(plan),
+});
+
+/**
+ * Where each secret comes from, never its value: a rotated value does not rebuild the image. A file
+ * given relative to the app is named by the app's name and that path, so a copy of the app elsewhere
+ * shares the image and another app with a file at the same path does not. An app without a name is
+ * known by its root, so only its forks share its image.
+ */
+const buildSecretInput = (
+  { source, ...grant }: NonNullable<ServicePlan["buildSecrets"]>[number],
+  app: BuildApp | undefined,
+): unknown => ({
+  ...grant,
+  source:
+    source.kind === "file" && source.relativeTo === "app" && app !== undefined
+      ? { ...source, app: app.identity, path: relative(app.root, source.path) }
+      : source,
+});
+
 // Only what reaches the provider build is hashed here. Environment, command, entrypoint, working
 // directory, and mounts are applied when the container is created, so two apps that differ only there
 // share one image.
+const serviceBuildInput = (
+  service: ServicePlan,
+  artifact: unknown,
+  app: BuildApp | undefined,
+): StableBuildInput["service"] => ({
+  name: String(service.name),
+  type: service.type,
+  artifact,
+  user: service.user,
+  buildSteps: artifactBuildStepsFor(service),
+  configSources: configSourcesFor(service),
+  ...(service.buildSecrets === undefined
+    ? {}
+    : { buildSecrets: service.buildSecrets.map((secret) => buildSecretInput(secret, app)) }),
+});
+
 const stableBuildInput = (
   provider: RuntimeProviderShape,
   service: ServicePlan,
+  app: BuildApp | undefined,
 ): Effect.Effect<StableBuildInput, ProviderInternalError> =>
   stableArtifactBuildInput(service, provider).pipe(
     Effect.map((artifact) => ({
       landoVersion: CORE_VERSION,
       provider: { id: provider.id, version: provider.version, platform: provider.platform },
-      service: {
-        name: String(service.name),
-        type: service.type,
-        artifact,
-        user: service.user,
-        buildSteps: artifactBuildStepsFor(service),
-        configSources: configSourcesFor(service),
-      },
+      service: serviceBuildInput(service, artifact, app),
     })),
   );
+
+/** Whether two services of one app differ in nothing but their name for the artifact build. */
+export const sameArtifactBuild = (left: ServicePlan, right: ServicePlan): boolean => {
+  const inputs = ({ name: _name, ...service }: ServicePlan) =>
+    stableHash(serviceBuildInput({ ...service, name: left.name }, service.artifact, undefined));
+  return left.pullPolicy === right.pullPolicy && inputs(left) === inputs(right);
+};
 
 export const buildKeyForService = (
   provider: RuntimeProviderShape,
   service: ServicePlan,
+  app?: BuildApp,
 ): Effect.Effect<string, ProviderInternalError> =>
-  stableBuildInput(provider, service).pipe(Effect.map(stableHash));
+  stableBuildInput(provider, service, app).pipe(Effect.map(stableHash));

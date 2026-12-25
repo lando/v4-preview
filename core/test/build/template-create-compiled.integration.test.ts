@@ -2231,6 +2231,13 @@ test("refuses declarative exposure for both preview and create without writing",
         type: node:lts
         volumes:
           - "/fixture-only/outside:/container-path-sentinel"
+        secrets: [secret-key-sentinel]
+        build:
+          artifact: "true"
+          secrets: [secret-key-sentinel]
+    secrets:
+      secret-key-sentinel:
+        file: /fixture-only/secret-file
     agent:
       sandboxes:
         sandbox-key-sentinel:
@@ -2244,6 +2251,8 @@ test("refuses declarative exposure for both preview and create without writing",
       remediation: "Review the listed declarations before applying the fragment.",
       hostExposures: [
         "bind-mount: services.<redacted>.volumes.0",
+        "secret-file: services.<redacted>.secrets.0",
+        "secret-file: services.<redacted>.build.secrets.0",
         "agent-sandbox: agent.sandboxes.<redacted>",
       ],
     });
@@ -2261,6 +2270,8 @@ test("refuses declarative exposure for both preview and create without writing",
     expect(output).not.toContain("requires project approval");
     for (const sentinel of [
       "/fixture-only/outside",
+      "/fixture-only/secret-file",
+      "secret-key-sentinel",
       "/container-path-sentinel",
       "service-key-sentinel",
       "sandbox-key-sentinel",

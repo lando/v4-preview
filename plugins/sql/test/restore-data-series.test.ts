@@ -271,6 +271,8 @@ test("failing credential resolution on a running container series restore fails 
     environmentResolver: {
       openSession: () =>
         Effect.succeed({
+          resolveSecretFiles: () => Effect.succeed([]),
+          resolveBuildSecrets: () => Effect.succeed([]),
           resolveEnvironment: () => Effect.fail(secretError),
         }),
     },

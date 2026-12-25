@@ -24,12 +24,14 @@ import {
   type ExposureInput,
   collectBindExposures,
   collectConfigurationExposures,
+  collectSecretFileExposures,
   effectiveComposeSecurity,
   exposureGrant,
   projectInventory,
   refused,
 } from "./exposure-facts.ts";
 import { managedGlobalRootPin } from "./global-defaults.ts";
+import { rememberReviewedSecretFiles } from "./reviewed-secret-files.ts";
 import { PendingProjectApprovals, makeHostApprovalStore } from "./store.ts";
 
 export { rememberScratchInfrastructureMounts } from "./scratch-infrastructure.ts";
@@ -84,14 +86,31 @@ const approvePlan = Effect.fnUntraced(function* (
     catch: () => refused(root, [{ kind: "project-root", file, path: [] }]),
   });
   if (globalPin !== undefined) yield* verifyRoot;
+  const secretFiles =
+    input.agent === undefined
+      ? yield* collectSecretFileExposures(input, [...new Set([bindRoot, root])], file)
+      : undefined;
   const items = [
     ...collectConfigurationExposures(input, file),
     ...(input.agent === undefined ? yield* collectBindExposures(input, bindRoot, file) : []),
+    ...(secretFiles?.exposures ?? []),
   ];
+  const rememberSecretFiles = () => {
+    if (input.plan !== undefined && secretFiles !== undefined)
+      rememberReviewedSecretFiles(input.plan, secretFiles.paths);
+  };
   const [first, ...remaining] = items;
-  if (first === undefined) return [];
+  if (first === undefined) {
+    rememberSecretFiles();
+    return [];
+  }
   yield* verifyRoot;
-  const location = ({ kind, file, path }: Exposure) => ({ kind, file, path });
+  const location = ({ kind, file, path, detail }: Exposure) => ({
+    kind,
+    file,
+    path,
+    ...(detail === undefined ? {} : { detail }),
+  });
   const locations = [location(first), ...remaining.map(location)] as const;
   if (stateStore === undefined || items.some(({ unresolved }) => unresolved === true))
     return yield* refused(root, locations);
@@ -141,6 +160,7 @@ const approvePlan = Effect.fnUntraced(function* (
       ),
     );
   }
+  rememberSecretFiles();
   return [...new Set(items.map((item) => item.file))];
 });
 
@@ -219,14 +239,18 @@ export const recheckProjectExposure = Effect.fnUntraced(function* (plan: AppPlan
       ]);
     }
   }
-  const hasReviewedMounts = services.some(([, service]) =>
-    service.mounts.some(
-      (mount) =>
-        mount.type === "bind" &&
-        (mount.origin === "authored" || (mount.role === "app" && (mount.includes?.length ?? 0) > 0)),
-    ),
+  const hasReviewedSources = services.some(
+    ([, service]) =>
+      service.mounts.some(
+        (mount) =>
+          mount.type === "bind" &&
+          (mount.origin === "authored" || (mount.role === "app" && (mount.includes?.length ?? 0) > 0)),
+      ) ||
+      [...(service.secretFiles ?? []), ...(service.buildSecrets ?? [])].some(
+        ({ source }) => source.kind === "file",
+      ),
   );
-  if (!hasReviewedMounts) return;
+  if (!hasReviewedSources) return;
   const root = yield* Effect.tryPromise({
     try: () => realpath(plan.root),
     catch: () => refused(plan.root, [{ kind: "project-root", file, path: [] }]),
@@ -237,6 +261,10 @@ export const recheckProjectExposure = Effect.fnUntraced(function* (plan: AppPlan
     ),
   );
   if (first !== undefined) return yield* refused(root, [first, ...rest]);
+  const secretFiles = yield* collectSecretFileExposures({ plan }, [root], file);
+  const [secret, ...otherSecrets] = secretFiles.exposures;
+  if (secret !== undefined) return yield* refused(root, [secret, ...otherSecrets]);
+  rememberReviewedSecretFiles(plan, secretFiles.paths);
 });
 
 /**
@@ -250,8 +278,18 @@ export const lintProjectHostAccess = Effect.fnUntraced(function* (
   const appRoot = landofile.context.appRoot;
   const input = { landofile };
   const inventory = projectInventory(input, file);
+  // Each collection stands alone, so a broken secret path cannot hide a bind, or the other way around.
   const mounts = yield* Effect.tryPromise(() => realpath(appRoot)).pipe(
-    Effect.flatMap((root) => collectBindExposures(input, root, file)),
+    Effect.flatMap((root) =>
+      Effect.zipWith(
+        collectBindExposures(input, root, file).pipe(Effect.orElseSucceed(() => [])),
+        collectSecretFileExposures(input, [root], file).pipe(
+          Effect.map(({ exposures }) => exposures),
+          Effect.orElseSucceed(() => []),
+        ),
+        (binds, secrets) => [...binds, ...secrets],
+      ),
+    ),
     Effect.orElseSucceed(() => []),
   );
   const report = (finding: Pick<ConfigLintViolation, "reason" | "path" | "source" | "message">) =>
@@ -262,7 +300,7 @@ export const lintProjectHostAccess = Effect.fnUntraced(function* (
     );
   const approvals: ConfigLintViolation[] = [];
   for (const item of inventory.items) {
-    if (["bind-mount", "unavailable-authority"].includes(item.kind)) continue;
+    if (["bind-mount", "secret-file", "unavailable-authority"].includes(item.kind)) continue;
     if (item.path[0] === "tooling" || item.path[0] === "events") continue;
     approvals.push(
       report({
@@ -279,7 +317,10 @@ export const lintProjectHostAccess = Effect.fnUntraced(function* (
         reason: mount.kind,
         path: mount.path,
         source: { file: mount.file, layer: "canonical", path: mount.path },
-        message: "A project bind mount resolves outside the project root.",
+        message:
+          mount.kind === "secret-file"
+            ? "A secret reads a host file outside the project root."
+            : "A project bind mount resolves outside the project root.",
       }),
     );
   }

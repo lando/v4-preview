@@ -47,6 +47,12 @@ export const HELPER_SOURCE_LABEL = "dev.lando.helper-source" as const;
  * created, never a value. Nothing else says so once the plan that created the container is gone.
  */
 export const REDACTED_ENV_LABEL = "dev.lando.redacted-env" as const;
+/**
+ * JSON array naming the files Lando wrote from secrets before the container first started, never their
+ * content. Only a path named here is read back, so another file at a planned path is never taken for a
+ * secret.
+ */
+export const SECRET_FILES_LABEL = "dev.lando.secret-files" as const;
 /** Digest of the container-facing host-proxy contract a container was created with. */
 export const HOST_PROXY_CONTRACT_LABEL = "dev.lando.host-proxy-contract" as const;
 export const HOST_PROXY_TRANSPORT_EXTENSION_KEY = "@lando/core/host-proxy-transport";
