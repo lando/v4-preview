@@ -1125,6 +1125,262 @@ ${step("for: [boxed]", 'task: "{{ services.db.creds.user }}-{{ item }}"', "vars:
     expect(await start()).toMatchObject({ host: ["echo hosty"], containers: ["web"], refused: [] });
   });
 
+  test("the container parts of a task that also runs on the host may read the event", async () => {
+    const mixed = (extra: string) => `name: trust-probe
+${services}tooling:
+  mixed:
+${extra}    cmds:
+      - cmd: "echo ${root}"
+        service: web
+        env:
+          FOO: "${root}"
+      - cmd: echo host
+        service: ":host"
+events:
+  post-start:
+${step("task: mixed")}`;
+    await write({ ".lando.yml": mixed("") });
+    const { choices, start, trust } = machine();
+    expect(await choices()).toEqual([]);
+    await trust();
+    expect(await start()).toMatchObject({ host: ["echo host"], containers: ["web"], refused: [] });
+
+    await write({ ".lando.yml": mixed(`    dir: "${root}"\n    env:\n      FOO: "${root}"\n`) });
+    expect((await machine().choices()).map(({ path }) => path)).toEqual([
+      "tooling.mixed.dir",
+      "tooling.mixed.env.FOO",
+    ]);
+  });
+
+  test("a command gives its input to a container task, whatever the hooks of that task run", async () => {
+    await write({
+      ".lando.yml": app(
+        `  pre-plain:\n${literal}  post-start:\n${step("command: app:plain", "args:", `  word: "${root}"`)}`,
+      ),
+    });
+    const { choices, start, trust } = machine();
+    expect(await choices()).toEqual([]);
+    expect(await start()).toMatchObject({ host: [], asked: expect.arrayContaining(["events.pre-plain.0"]) });
+    await trust();
+    expect(await start()).toMatchObject({ containers: ["web"], refused: [] });
+  });
+
+  test.each([
+    [
+      "a task name that is nearly right",
+      step("task: boxd", "vars:", `  said: "${root}"`),
+      "No task is called `boxd`, so Lando treats it as a script that runs on your computer, and `vars.said` can't use `event.app.root`: the value could change after you approve the step.",
+      'Did you mean "boxed"?',
+    ],
+    [
+      "a task name with a prefix",
+      step("task: app:boxed", "vars:", `  said: "${root}"`),
+      "No task is called `app:boxed`, so Lando treats it as a script that runs on your computer, and `vars.said` can't use",
+      'Did you mean "boxed"?',
+    ],
+    [
+      "a command that is nearly right",
+      step("command: app:plian", "args:", `  word: "${root}"`),
+      "No task is called `plian`, so Lando treats `app:plian` as a script or plugin command that runs on your computer, and `args.word` can't use",
+      'Did you mean "app:plain"?',
+    ],
+    [
+      "a name like no other",
+      step("task: nobody", "vars:", `  said: "${root}"`),
+      "No task is called `nobody`, so Lando treats it as a script that runs on your computer, and",
+      "Write it as text, or replace this step",
+    ],
+  ])("%s is refused with the name as the reason", async (_name, refused, message, suggestion) => {
+    expect(await refusedAlike(`  post-start:\n${refused}`)).toEqual([
+      expect.objectContaining({
+        message: expect.stringContaining(message),
+        suggestion: expect.stringContaining(suggestion),
+      }),
+    ]);
+  });
+
+  const reading = (...lines: readonly string[]) => `tooling:
+  reading:
+    service: ":host"
+    ${lines.join("\n    ")}
+events:
+  post-start:
+`;
+  const only = (...lines: readonly string[]) => `events:\n  post-start:\n${step(...lines)}`;
+  const looped = (items: string) => ["for:", ...items.split("\n").map((line) => `  ${line}`), host];
+  const matrix = `matrix:\n  a: ["${id}"]\n  b: [text]`;
+  type Fix = readonly [name: string, broken: string, fixed: string, gets: Readonly<Record<string, string>>];
+  test.each<Fix>([
+    [
+      "two members of a list",
+      only('cmd: "echo {{ event.picks[0] }} {{ event.picks[1] }}"', host),
+      only(
+        'cmd: "echo $LANDO_EVENT_PICKS_0 $LANDO_EVENT_PICKS_1"',
+        host,
+        "env:",
+        '  LANDO_EVENT_PICKS_0: "{{ event.picks[0] }}"',
+        '  LANDO_EVENT_PICKS_1: "{{ event.picks[1] }}"',
+      ),
+      { LANDO_EVENT_PICKS_0: "one", LANDO_EVENT_PICKS_1: "two" },
+    ],
+    [
+      "two members of an item",
+      only('cmd: "echo {{ item.a }} {{ item.b }}"', ...looped(matrix)),
+      only(
+        'cmd: "echo $LANDO_EVENT_ITEM_A $LANDO_EVENT_ITEM_B"',
+        ...looped(matrix),
+        "env:",
+        '  LANDO_EVENT_ITEM_A: "{{ item.a }}"',
+        '  LANDO_EVENT_ITEM_B: "{{ item.b }}"',
+      ),
+      { LANDO_EVENT_ITEM_A: "trust-probe", LANDO_EVENT_ITEM_B: "text" },
+    ],
+    [
+      "an item and its key",
+      only('cmd: "echo {{ item }}-{{ key }}"', ...looped(`- "${root}"`)),
+      only(
+        'cmd: "echo $LANDO_EVENT_ITEM-$LANDO_EVENT_KEY"',
+        ...looped(`- "${root}"`),
+        "env:",
+        '  LANDO_EVENT_ITEM: "{{ item }}"',
+        '  LANDO_EVENT_KEY: "{{ key }}"',
+      ),
+      { LANDO_EVENT_ITEM: "/probe", LANDO_EVENT_KEY: "0" },
+    ],
+    [
+      "two values that spell the same name",
+      only("cmd: \"echo '{{ event.pair.first }}' '{{ event['pair']['first'] }}'\"", host),
+      only(
+        'cmd: \'echo "$LANDO_EVENT_PAIR_FIRST" "$LANDO_EVENT_PAIR_FIRST_2"\'',
+        host,
+        "env:",
+        '  LANDO_EVENT_PAIR_FIRST: "{{ event.pair.first }}"',
+        '  LANDO_EVENT_PAIR_FIRST_2: \'{{ event["pair"]["first"] }}\'',
+      ),
+      { LANDO_EVENT_PAIR_FIRST: "one", LANDO_EVENT_PAIR_FIRST_2: "one" },
+    ],
+    [
+      "a variable that the step has but doesn't use",
+      only(`defer: "echo ${root}"`, host, "env:", `  LANDO_EVENT_APP_ROOT: "${root}"`),
+      only('defer: "echo $LANDO_EVENT_APP_ROOT"', host, "env:", `  LANDO_EVENT_APP_ROOT: "${root}"`),
+      { LANDO_EVENT_APP_ROOT: "/probe" },
+    ],
+    [
+      "a variable whose new name is taken",
+      only("cmd: echo $FOO", host, "env:", `  FOO: "${root}"`, "  LANDO_EVENT_FOO: text"),
+      only(
+        "cmd: echo $LANDO_EVENT_FOO_2",
+        host,
+        "env:",
+        `  LANDO_EVENT_FOO_2: "${root}"`,
+        "  LANDO_EVENT_FOO: text",
+      ),
+      { LANDO_EVENT_FOO: "text", LANDO_EVENT_FOO_2: "/probe" },
+    ],
+    [
+      "a variable with the prefix in small letters",
+      only("cmd: echo $lando_event_x", host, "env:", `  lando_event_x: "${root}"`),
+      only("cmd: echo $LANDO_EVENT_X", host, "env:", `  LANDO_EVENT_X: "${root}"`),
+      { LANDO_EVENT_X: "/probe" },
+    ],
+    [
+      "a folder",
+      only("cmd: pwd", host, `dir: "${root}"`),
+      only('cmd: cd "$LANDO_EVENT_APP_ROOT" && pwd', host, "env:", `  LANDO_EVENT_APP_ROOT: "${root}"`),
+      { LANDO_EVENT_APP_ROOT: "/probe" },
+    ],
+    [
+      "the input of a command",
+      only("command: meta:bun", "raw:", `  - "${root}"`),
+      only('cmd: "bun $LANDO_EVENT_APP_ROOT"', host, "env:", `  LANDO_EVENT_APP_ROOT: "${root}"`),
+      { LANDO_EVENT_APP_ROOT: "/probe" },
+    ],
+    [
+      "the app id",
+      only(`cmd: "echo ${id}"`, host, "env:", '  LANDO_EVENT_X: "{{ event.picks[0] }}"'),
+      only('cmd: "echo {{ app.name }}"', host, "env:", '  LANDO_EVENT_X: "{{ event.picks[0] }}"'),
+      { LANDO_EVENT_X: "one" },
+    ],
+    [
+      "a project setting",
+      only("cmd: echo hi", host, "env:", '  LANDO_EVENT_X: "{{ event.plan.name }}"'),
+      only("cmd: echo hi", host, "env:", '  LANDO_EVENT_X: "{{ app.name }}"'),
+      { LANDO_EVENT_X: "trust-probe" },
+    ],
+    [
+      "the command of a task",
+      `${reading(`cmd: "echo ${root}"`)}${step("task: reading")}`,
+      `${reading('cmd: "echo $LANDO_EVENT_APP_ROOT"', "env:", `  LANDO_EVENT_APP_ROOT: "${root}"`)}${step("task: reading")}`,
+      { LANDO_EVENT_APP_ROOT: "/probe" },
+    ],
+    [
+      "one command of a task, beside a part that uses the name",
+      `${reading("cmds:", `  - "echo ${root}"`, "  - cmd: echo hi", "    env:", "      LANDO_EVENT_APP_ROOT: text")}${step("task: reading")}`,
+      `${reading("env:", `  LANDO_EVENT_APP_ROOT_2: "${root}"`, "cmds:", '  - "echo $LANDO_EVENT_APP_ROOT_2"', "  - cmd: echo hi", "    env:", "      LANDO_EVENT_APP_ROOT: text")}${step("task: reading")}`,
+      { LANDO_EVENT_APP_ROOT_2: "/probe" },
+    ],
+    [
+      "a task command written as a list",
+      `${reading(`cmd: [echo, "${root}"]`)}${step("task: reading")}`,
+      `${reading('cmd: "echo $LANDO_EVENT_APP_ROOT"', "env:", `  LANDO_EVENT_APP_ROOT: "${root}"`)}${step("task: reading")}`,
+      { LANDO_EVENT_APP_ROOT: "/probe" },
+    ],
+    [
+      "a variable of a task that a command fills",
+      `${reading("cmd: echo hi", "vars:", "  said:", `    sh: "echo ${root}"`)}${step("task: reading")}`,
+      `${reading("cmd: echo hi", "vars:", "  said:", '    sh: "echo $LANDO_EVENT_APP_ROOT"', "    env:", `      LANDO_EVENT_APP_ROOT: "${root}"`)}${step("task: reading")}`,
+      { LANDO_EVENT_APP_ROOT: "/probe" },
+    ],
+    [
+      "a variable of a task",
+      `${reading('cmd: "echo {{ vars.said }}"', "vars:", `  said: "${root}"`)}${step("task: reading")}`,
+      `${reading('cmd: "echo $LANDO_EVENT_APP_ROOT"', "env:", `  LANDO_EVENT_APP_ROOT: "${root}"`)}${step("task: reading")}`,
+      { LANDO_EVENT_APP_ROOT: "/probe" },
+    ],
+    [
+      "a task run as a command",
+      `${reading(`cmd: "echo ${root}"`)}${step("command: app:reading")}`,
+      `${reading('cmd: "echo $LANDO_EVENT_APP_ROOT"', "env:", `  LANDO_EVENT_APP_ROOT: "${root}"`)}${step("task: reading")}`,
+      { LANDO_EVENT_APP_ROOT: "/probe" },
+    ],
+    [
+      "a task name from the event",
+      `${reading("cmd: echo hi", "env:", "  FOO: found")}${step('task: "{{ event.picks[0] }}"')}`,
+      `${reading("cmd: echo hi", "env:", "  FOO: found")}${step('task: "{{ item }}"', "for: [reading]")}`,
+      { FOO: "found" },
+    ],
+    [
+      "a service that an item names",
+      only("cmd: echo hi", 'for: [":host"]', 'service: "{{ item }}"', "env:", "  FOO: found"),
+      only("cmd: echo hi", 'service: ":host"', "env:", "  FOO: found"),
+      { FOO: "found" },
+    ],
+    [
+      "a misspelled task",
+      `${reading('cmd: "echo {{ vars.said }}"', "vars:", "  said: text", "env:", "  FOO: found")}${step("task: raeding", "vars:", `  said: "${id}"`)}`,
+      `${reading('cmd: "echo {{ vars.said }}"', "vars:", "  said: text", "env:", "  FOO: found")}${step("task: reading")}`,
+      { FOO: "found" },
+    ],
+  ])("the fix for %s works as written", async (_name, broken, fixed, gets) => {
+    const document = (body: string) => `name: trust-probe\n${services}${body}`;
+    await write({ ".lando.yml": document(broken) });
+    const found = await machine().choices();
+    expect(found).toHaveLength(1);
+    // Everything the fix quotes is in the fixed file, apart from what it says to replace.
+    const quoted = [...(found[0]?.suggestion ?? "").matchAll(/`([^`]+)`|"(\w+)"/gu)].map(
+      ([, code, name]) => code ?? name ?? "",
+    );
+    const replaced = ["command:", "event.*", "events.post-start[0]"];
+    for (const text of quoted.filter((text) => !replaced.includes(text))) expect(fixed).toContain(text);
+
+    await write({ ".lando.yml": document(fixed) });
+    const { choices, start, trust, received } = machine();
+    expect(await choices()).toEqual([]);
+    await trust();
+    expect((await start()).refused).toEqual([]);
+    expect(received).toContainEqual(expect.objectContaining(gets));
+  });
+
   test("a step that can't run, and the hooks of a disabled task, are left alone", async () => {
     await write({
       ".lando.yml": `name: trust-probe
