@@ -40,7 +40,7 @@ export const MONGODB_CONFIG_TARGET = PortablePath.make("/etc/lando/mongod.conf")
 
 const credsFor = (
   input: {
-    readonly appName?: string | undefined;
+    readonly appName: string;
     readonly dataName?: string | undefined;
     readonly appRoot: string;
   },

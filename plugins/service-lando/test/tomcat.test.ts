@@ -77,6 +77,7 @@ describe("tomcat ServiceType", () => {
     const result = await Effect.runPromise(
       Effect.result(
         composeService({
+          appName: "myapp",
           base: {
             name: ServiceName.make("appserver"),
             type: "tomcat",

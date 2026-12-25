@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { buildProviderCapabilities } from "@lando/container-runtime/capabilities";
-import type { LandofileShape, ProviderCapabilities } from "@lando/sdk/schema";
+import type { NamedLandofile, ProviderCapabilities } from "@lando/sdk/schema";
 import { ServiceName } from "@lando/sdk/schema";
 
 import {
@@ -28,7 +28,7 @@ const base = (overrides: Partial<AppPlanCacheKeyInput> = {}): AppPlanCacheKeyInp
   landofile: {
     name: "project-user-app",
     services: { [ServiceName.make("web")]: { type: "php:8.3" } },
-  } as LandofileShape,
+  } as NamedLandofile,
   providerCapabilities: capabilities({
     projectUserMapping: "userns-keep-id",
     bindOwnership: "root-is-host-user",

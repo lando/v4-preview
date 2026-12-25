@@ -53,12 +53,7 @@ type AuthorityCase = {
 
 const resolveService = (serviceType: ServiceType, service: ServiceConfig): ServiceTypeResolution =>
   Effect.runSync(
-    serviceType.resolve({
-      name: "web",
-      service,
-      appRoot: APP_ROOT,
-      metadata: METADATA,
-    }),
+    serviceType.resolve({ appName: "myapp", name: "web", service, appRoot: APP_ROOT, metadata: METADATA }),
   );
 
 const applyFeature = (

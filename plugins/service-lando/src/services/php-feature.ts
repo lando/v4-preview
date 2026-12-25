@@ -138,7 +138,7 @@ const applyPhpFeature = (ctx: ServiceFeatureContext): void => {
               ? nativeTlsListener({
                   plainPort: mode.listener.port,
                   serviceName: ctx.serviceName,
-                  appName: ctx.appName ?? "app",
+                  appName: ctx.appName,
                   appRoot: ctx.appRoot,
                 })
               : undefined,

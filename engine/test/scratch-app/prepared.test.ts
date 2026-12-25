@@ -38,6 +38,7 @@ import { Cause, Context, DateTime, Deferred, Effect, Fiber, Layer, Result, Strea
 import { HostMountPoints } from "../../src/lifecycle/host-mount-points.ts";
 import { runEventToolingCommand } from "../../src/operations/event-tooling-command.ts";
 import { execApp } from "../../src/operations/exec.ts";
+import { infoApp } from "../../src/operations/info.ts";
 import { runTooling } from "../../src/operations/tooling.ts";
 import { effectiveToolingForPlan } from "../../src/planner/effective-tooling.ts";
 import * as Plugins from "../../src/plugins/registry.ts";
@@ -657,6 +658,35 @@ test.each(["invalid wire", "denied source", "shared storage"] as const)(
     });
   },
 );
+
+test("a config that sets no name is named after its scratch id, not Lando's folder", async () => {
+  await withStartupFixture(
+    { inspect: running },
+    async (f) => {
+      const { name: _name, ...config } = configWire;
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const mover = Context.get(yield* Layer.build(configMover(f)), DataMover);
+          const { acquireConfig } = yield* scratchRuntime.pipe(Effect.provideService(DataMover, mover));
+          const { handle, target } = yield* acquireConfig(
+            { name: "prepared", config, sourceRoot: f.sourceRoot },
+            { ...noMountAuthority, sourceRoots: [AbsolutePath.make(f.root)] },
+          );
+          expect(target.landofile.document.name).toBe(handle.id);
+          expect(target.plan.name).toBe(handle.id);
+          const info = yield* infoApp({ deep: true }, target);
+          expect(info.app).toBe(handle.id);
+        }).pipe(
+          Effect.provideService(HostExecutionDefaults, { cwd: f.sourceRoot, env: {}, platform: "linux" }),
+          Effect.scoped,
+          Effect.provide(invocation),
+          Effect.provide(f.dependencies),
+        ),
+      );
+    },
+    { planner },
+  );
+});
 
 test.each([
   "source only",

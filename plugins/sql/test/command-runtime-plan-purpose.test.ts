@@ -8,8 +8,8 @@ import { LandofileValidationError, ProviderUnavailableError } from "@lando/sdk/e
 import {
   AbsolutePath,
   AppId,
-  LandofileShape,
   LoadScopedLandofile,
+  NamedLandofile,
   PortNumber,
   PortablePath,
   ProviderId,
@@ -153,7 +153,7 @@ test("restore reads the desired series even when create planning would refuse th
   };
   const landofile = LoadScopedLandofile.make({
     stage: "load-scoped",
-    document: Schema.decodeUnknownSync(LandofileShape)({
+    document: Schema.decodeUnknownSync(NamedLandofile)({
       name: "sql-app",
       services: { database: { type: "mysql:8.0" } },
     }),

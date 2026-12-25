@@ -2,8 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AbsolutePath, normalizeAppSlug } from "@lando/core/schema";
+import { normalizeAppSlug } from "@lando/core/schema";
 import { ScratchAppService } from "@lando/core/services";
+import { AbsolutePath } from "@lando/sdk/schema";
 import { Effect } from "effect";
 
 import { makeLandoRuntime } from "../../src/runtime/layer.ts";
@@ -86,7 +87,7 @@ describe("ScratchAppServiceLayer.layer", () => {
         ),
       );
       expect(id).toMatch(/^scratch-[a-z0-9]+(?:-[a-z0-9]+)*-[0-9a-f]{6}$/u);
-      expect(normalizeAppSlug(id, "/unused")).toBe(id);
+      expect(normalizeAppSlug(id, AbsolutePath.make("/unused"))).toBe(id);
     });
   });
 
