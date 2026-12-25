@@ -1,4 +1,4 @@
-import type { InvocationProgram } from "@lando/landofile/compiled-sites";
+import { type InvocationProgram, sitesUnder } from "@lando/landofile/compiled-sites";
 import type {
   AppPlan,
   CompiledEventStep,
@@ -17,7 +17,6 @@ import {
   LANDO_HOST_EVENT_ENV,
   resolveLifecycleCommandId,
 } from "@lando/sdk/schema";
-import { sitesUnder } from "./invocation-authority.ts";
 
 const compareOrdinal = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);
 

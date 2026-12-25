@@ -61,6 +61,33 @@ test("defaults plain Compose services and retains fragment provenance", async ()
   });
 });
 
+test("loads one-line mappings in an included Compose file", async () => {
+  // Given
+  await writeFile(
+    join(root, ".lando.yml"),
+    `name: defaults\nincludes:\n  - {source: ./${fragment}, kind: compose}\n`,
+  );
+  await writeFile(
+    join(root, fragment),
+    `services:
+  mail:
+    image: axllent/mailpit:v1.27
+    environment: {MODE: dev, "LABEL": "two, words"}
+    healthcheck: {test: [CMD, "true"], interval: 5s}
+    volumes: [{type: bind, source: ./data, target: /data}]
+`,
+  );
+  // When
+  const { document } = await load();
+  // Then
+  expect(document.services?.[mail]).toMatchObject({
+    type: "compose",
+    environment: { MODE: "dev", LABEL: "two, words" },
+    healthcheck: { kind: "command", command: ["true"], intervalSeconds: 5 },
+    volumes: [{ type: "bind", source: "./sibling/data", target: "/data" }],
+  });
+});
+
 test("rebases compose include paths when the app root is a symlink alias", async () => {
   const alias = join(dirname(root), `alias-${basename(root)}`);
   await writeFile(join(root, ".lando.yml"), `name: defaults\n${include}`);

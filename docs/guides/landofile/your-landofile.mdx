@@ -188,34 +188,35 @@ range, and the marker location. Run `lando init` to create an app, or move/remov
 the marker if you meant to use a parent app. Without a marker, discovery stops at
 the filesystem root or the 64-parent limit.
 
-## Write maps as block YAML
+## Write maps in YAML
 
-Indent every map, and put a value that contains `#` in YAML quotes:
+Indent a map under its key, or write it on one line in braces. Both forms mean the same thing, and one-line maps and lists can hold each other:
 
-```yaml
+```yaml fixture="one-line-maps/.lando.yml"
+name: one-line-maps
 services:
-  app:
+  web:
     type: "node:22"
-    environment:
-      DEMO: "echo # hi"
-```
-
-Here `#` sits inside the YAML quotes, so it stays part of the value: `DEMO` is `echo # hi`. Outside YAML quotes, a `#` after whitespace starts a comment, and shell-style quotes inside a plain scalar do not change that: `DEMO: echo "# hi"` leaves `DEMO` holding only `echo "`.
-
-A one-line `{key: value}` flow mapping is not accepted anywhere in a Landofile, including when its only `#` is inside quotes:
-
-```yaml nolint
-services:
-  app:
-    environment:
-      DEMO: {key: "echo # hi"}
+    port: 3000
+    environment: { DEMO: "echo # hi", APP_HOST: "{{ app.name }}.test" } # shared
+    routes: [{ hostname: web.one-line-maps.lndo.site, scheme: both }]
 ```
 
 ```sh
 lando app:config --format=json
 ```
 
-That fails with `LandofileParseError`, the line number, and a remediation showing the block rewrite. Lando does not read the braces as text and does not cut the value at the `#`. `lando app:config:lint --format=json` reports the same problem as a `valid: false` violation with the line, so you can check a file before you start the app.
+Quote a value that contains `{{ }}` in either form. YAML reads an unquoted `{{ app.name }}` as a map inside a map, so Lando stops with `LandofileParseError` and shows the quoted value to write, such as `"{{ app.name }}"`.
+
+Quote a value that contains `#` too. `DEMO` above is `echo # hi` because the `#` sits inside YAML quotes. Outside them, a `#` after whitespace starts a comment, and shell-style quotes inside a plain value do not change that: `DEMO: echo "# hi"` leaves `DEMO` holding only `echo "`.
+
+In a one-line map or list:
+
+- Close the brace or bracket on the line where it opens. Use the indented form for anything longer.
+- Give every key a value, with a space after the colon. Write `null` for an empty value.
+- Put braces around a pair inside a list: `[{ a: b }]`, not `[a: b]`.
+
+`lando app:config:lint --format=json` reports a mistake as a `valid: false` violation with its line and column, so you can check a file before you start the app.
 
 ## Override a list in a local layer
 
@@ -618,7 +619,7 @@ services:
         run: "echo cleanup"
 ```
 
-An index equal to the list's length appends too, so `schedule[3]` on this three-entry list adds a fourth job. An index past the end, such as `schedule[5]`, fails with `LandofileWriteValidationError` before anything is written; its issue carries `reason: index-past-end` and names the list's length, so a list never gets a gap. When the list doesn't exist yet, `[+]` creates it. A one-line flow list such as `[web, worker]` stays a flow list when you append text or a number; appending a mapping rewrites it as a block list, because `.lando.yml` rejects flow mappings. Appending to an empty `[]` always writes a block list.
+An index equal to the list's length appends too, so `schedule[3]` on this three-entry list adds a fourth job. An index past the end, such as `schedule[5]`, fails with `LandofileWriteValidationError` before anything is written; its issue carries `reason: index-past-end` and names the list's length, so a list never gets a gap. When the list doesn't exist yet, `[+]` creates it. A one-line list such as `[web, worker]` stays on one line when you append text or a number. Appending a mapping rewrites it as an indented list. Appending to an empty `[]` always writes a block list.
 
 `[+]` works only with `set`, and only as the last segment. `unset`, `describe`, and a `set` with `[+]` anywhere else fail as malformed selectors, and `get` finds nothing there. Each run adds one entry, so running the same command twice adds two. If a script retries after an error, check the list with `lando app:config get 'services.web.schedule' --format=json` first.
 
@@ -659,7 +660,11 @@ lando app:config get 'x-items["display.name"=Report]'
 
 #### When Lando refuses an edit
 
-In a one-line list such as `[web, worker]`, `set` changes a scalar at its index and `unset` removes it along with its separator. Quotes, spacing and comments around the edit stay in place. Setting an item to a mapping or list turns the outer list into a block list. Lando refuses to expand a list if that would discard an anchor or alias, or to edit inside a nested flow collection.
+In a one-line list such as `[web, worker]`, `set` changes a scalar at its index and `unset` removes it along with its separator. Quotes, spacing and comments around the edit stay in place. Setting an item to a map or list, or changing a key inside an item such as `routes[0].hostname`, rewrites the outer list as an indented one. The other items keep the text you wrote, including anchors and aliases.
+
+In a one-line map such as `{ cert: false }`, setting or removing one key rewrites that map as an indented block. Its comment and the rest of the file stay as they were.
+
+Lando refuses with `flow-collection` when a list directly inside another list, such as the inner one in `[[{ a: 1 }], b]`, would have to be indented.
 
 If a mapping uses `<<: *base`, `set` edits its own key or adds a local override for an inherited key. Setting the current value leaves the file alone: the key still inherits future changes. `unset` refuses with `merged-key` if the merge source would still supply the key. If `environment` is inherited, Lando also refuses to set `environment.X` alone: YAML would replace the whole inherited mapping, not just `X`. Set `environment` to the complete mapping you want, or edit the merge source.
 
@@ -687,7 +692,7 @@ lando app:config set 'services.web.routes' "<value>" --type yaml
 
 ### Set a list or a mapping
 
-Use `--type yaml` to force a list or mapping when the field also accepts text. Write it as a YAML flow value and wrap the whole value in the shell's double quotes: a plain YAML scalar keeps `:`, `/`, and a leading `:` as written, and the value has no inner double quotes, so the same command works in bash, zsh, PowerShell, and `cmd.exe`. The flow spelling works in the command-line argument; `.lando.yml` itself rejects flow mappings, and Lando writes the accepted value back as block YAML.
+Use `--type yaml` to force a list or mapping when the field also accepts text. Write it as a YAML flow value and wrap the whole value in the shell's double quotes: a plain YAML scalar keeps `:`, `/`, and a leading `:` as written, and the value has no inner double quotes, so the same command works in bash, zsh, PowerShell, and `cmd.exe`. Lando writes the accepted value back as block YAML.
 
 ```sh
 lando app:config set services.web.command "[:node-install-run, dev]" --type yaml --format=json
@@ -1095,6 +1100,11 @@ const cases = [
   { lines: ["x-list:", "  -", "    a: 1"], line: 3, column: 3, remediation: /after the -/ },
   { lines: ["x-value: &a &b one"], line: 2, column: 13, remediation: /extra anchor/, message: /only one anchor/ },
   { lines: ["x-list: [a, b{c]"], line: 2, column: 14, remediation: quoteIt },
+  { lines: ["x-host: {{ app.name }}/web"], line: 2, column: 9, remediation: /: "{{ app\.name }}\/web"$/ },
+  { lines: ["x-map: { host: {{ app.name }} }"], line: 2, column: 16, remediation: /: "{{ app\.name }}"$/ },
+  { lines: ["x-list: [a: b]"], line: 2, column: 11, remediation: /\[{ key: value }\]/ },
+  { lines: ["x-map: {a, b: 1}"], line: 2, column: 9, remediation: /null for an empty value/ },
+  { lines: ["x-map: {", "  a: 1", "}"], line: 2, column: 8, remediation: /on the line it starts on/ },
   { lines: ["x-script: |2", "    text"], line: 2, column: 11, remediation: /indentation digit/ },
 ];
 for (const { lines, line, column, remediation, message } of cases) {
@@ -1114,16 +1124,26 @@ for (const { lines, line, column, remediation, message } of cases) {
 }`} />
     </Step>
   </Scenario>
-  <Scenario id="flow-mapping-rejected" render>
-    <Step name="scaffold-flow-mapping">
-      <UseFixture name="flow-mapping-rejected" />
+  <Scenario id="one-line-maps" render>
+    <Step name="scaffold-one-line-maps">
+      <UseFixture name="one-line-maps" />
     </Step>
-    <Step name="inspect-flow-mapping">
-      <Run command="lando app:config --format=json" expectExit={1} />
-      <Verify errorTag="LandofileParseError" expect={{ regex: "Inline objects are not supported" }} />
-      <Verify errorTag="LandofileParseError" expect={{ regex: "block mapping" }} />
+    <Step name="inspect-one-line-maps">
+      <Run command="lando app:config --format=json" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DEMO\":\\s*\"echo # hi\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"hostname\":\\s*\"web\\.one-line-maps\\.lndo\\.site\"" } }} />
     </Step>
-    <Step name="cleanup-flow-mapping">
+    <Hidden reason="Editing one key expands only the maps and lists around it and keeps every other byte">
+      <Step name="edit-inside-a-one-line-map">
+        <Run command="lando app:config set services.web.environment.APP_HOST web.test --format=json" />
+        <Verify file="one-line-maps/.lando.yml" expect={{ regex: "    environment: # shared\\n      DEMO: \"echo # hi\"\\n      APP_HOST: web\\.test\\n    routes: \\[\\{ hostname: web\\.one-line-maps\\.lndo\\.site, scheme: both \\}\\]\\n$" }} />
+        <Run command="lando app:config unset services.web.environment.DEMO --format=json" />
+        <Verify file="one-line-maps/.lando.yml" expect={{ regex: "    environment: # shared\\n      APP_HOST: web\\.test\\n    routes: " }} />
+        <Run command="lando app:config set 'services.web.routes[0].hostname' app.one-line-maps.lndo.site --format=json" />
+        <Verify file="one-line-maps/.lando.yml" expect={{ regex: "    routes:\\n      - hostname: app\\.one-line-maps\\.lndo\\.site\\n        scheme: both\\n$" }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup-one-line-maps">
       <Cleanup />
     </Step>
   </Scenario>
@@ -1137,7 +1157,7 @@ const heading = [
 ];
 const options = { env: { LANDO_RENDERED_YAML_TEST_UNSET: undefined } };
 const cases = [
-  { content: "services: { web: nginx }", column: 11, rewrite: "services:\n  web: nginx" },
+  { content: "services: [web: nginx]", column: 15, rewrite: "[{ key: value }]" },
   { content: 'x-value: "unterminated', column: 10 },
 ];
 for (const { content, column, rewrite } of cases) {
@@ -1805,13 +1825,8 @@ for (const first of ["*word","one"]) {
   yield* Effect.promise(() => Bun.write(file, source));
   const set = yield* context.runCli(["lando","app:config","set","x-items[1]","[two, three]","--type","yaml","--format=json"]);
   const final = yield* Effect.promise(() => Bun.file(file).text());
-  if (first === "*word") {
-    expect(JSON.parse(set.stdout).error.issues[0].reason).toBe("anchor-or-alias");
-    expect(final).toBe(source);
-  } else {
-    expect(JSON.parse(set.stdout)).toMatchObject({ok:true,result:{changed:true}});
-    expect(final).toBe(header + "x-items: # items\n  - one\n  - [two, three]\n");
-  }
+  expect(JSON.parse(set.stdout)).toMatchObject({ok:true,result:{changed:true}});
+  expect(final).toBe(header + "x-items: # items\n  - " + first + "\n  - [two, three]\n");
 }`} />
     </Step>
   </Scenario>

@@ -73,8 +73,11 @@ import { destroyApp, destroyAppAtRoot, destroyAppForTarget } from "../../src/ope
 import { stopApp, stopAppForTarget } from "../../src/operations/stop.ts";
 import { withProjectEvents } from "../../src/planner/effective-events.ts";
 import { attachEffectiveTooling } from "../../src/planner/effective-tooling.ts";
+import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import { TeardownProvider } from "../../src/providers/app-placement.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
+import * as LandofileLive from "../../src/services/landofile-live.ts";
+import * as Planner from "../../src/services/planner.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { approvedToolingFixture } from "../_support/project-tooling-approval.ts";
@@ -1780,7 +1783,7 @@ describe("Landofile events on applied-state teardown", () => {
         // Then
         expect(result.outcome).toBe(operation === "stop" ? "stopped" : "destroyed");
         expect(executed).toEqual([]);
-        const reason = `the Landofile in ${root} could not be loaded. The current Landofile is invalid`;
+        const reason = `the Landofile in ${root} could not be loaded. invalid test fixture`;
         expect(notices(harness.published)).toEqual([
           [
             "message.warn",
@@ -1791,6 +1794,61 @@ describe("Landofile events on applied-state teardown", () => {
         ]);
         expect(result.landofileEvents).toEqual({ status: "skipped", reason });
         expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
+      });
+    },
+  );
+
+  // The step that never runs shows that nothing else in this Landofile is wrong.
+  test.each([
+    ["stop", true, "skipped"],
+    ["destroy", true, "skipped"],
+    ["stop", false, "ran"],
+    ["destroy", false, "ran"],
+  ] as const)(
+    "%s still tears down when the current Landofile has a host step Lando refuses (it can run: %s)",
+    async (operation, runs, status) => {
+      await withTempRoot(async (root) => {
+        // Given an applied app whose Landofile now lets the event into a host command
+        await Bun.write(
+          join(root, ".lando.yml"),
+          `name: applied-teardown
+services: {}
+events:
+  pre-${operation}:
+    - cmd: "echo {{ event.app.root }}"
+      service: ":host"
+      if: ${runs}
+      dir: "{{ event.app.root }}"
+`,
+        );
+        const executed: string[] = [];
+        const appliedPlan = withWeb(planAt(root));
+        const harness = makeLayer({ appliedPlan });
+        const current = Layer.mergeAll(
+          Planner.layer.pipe(Layer.provide(Layer.mergeAll(PluginRegistryLayer.layer, harness.layer))),
+          LandofileLive.layerDefault.pipe(Layer.provide(harness.layer)),
+        );
+        // When
+        const result = await Effect.runPromise(
+          withResolvedCwd(
+            root,
+            teardown(operation).pipe(
+              Effect.provide(Layer.mergeAll(eventRuntime(executed), harness.layer, current)),
+            ),
+          ),
+        );
+        // Then
+        expect(result.outcome).toBe(operation === "stop" ? "stopped" : "destroyed");
+        expect(harness.destroyCalls).toEqual([appliedPlanRecord(appliedPlan)]);
+        expect(executed).toEqual([]);
+        expect(result.landofileEvents).toEqual(
+          status === "ran"
+            ? { status }
+            : {
+                status,
+                reason: `the Landofile in ${root} could not be loaded. events.pre-${operation}[0].cmd: This step runs on your computer, so \`cmd\` can't use \`event.app.root\`: the value could change after you approve the step (and 1 more)`,
+              },
+        );
       });
     },
   );
@@ -2199,7 +2257,7 @@ describe("Landofile events on applied-state teardown", () => {
         const { executed, exit, harness } = await destroy(root, false);
         expect(Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined).toMatchObject({
           _tag: "LandofileEventsSkippedError",
-          reason: "Lando can't tell which service events.pre-stop[0] runs in: event.nope is not available",
+          reason: "Lando can't use the `service` of events.pre-stop[0]: event.nope is not available",
           remediation: `Change events.pre-stop[0].service to one of: ${web.name}, ":host", or to an expression Lando can resolve when pre-stop runs. Or rerun with --yes to remove the data without them.`,
         });
         expect(executed).toEqual([]);
@@ -2224,7 +2282,7 @@ describe("Landofile events on applied-state teardown", () => {
         );
         expect(error).toMatchObject({
           _tag: "LandofileEventsSkippedError",
-          reason: expect.stringContaining("Lando can't tell which service events.pre-stop[0] runs in"),
+          reason: expect.stringContaining("Lando can't use the `service` of events.pre-stop[0]"),
         });
         expect(JSON.stringify(error)).not.toContain("hunter2secret");
       });
