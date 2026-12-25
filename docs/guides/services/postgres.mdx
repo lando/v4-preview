@@ -519,7 +519,7 @@ lando start --restore-point <id>
 
 ## Fix a move Lando refuses
 
-When Lando can't move the data, the command fails with `ServiceDataMigrationError`. The data is unchanged and the old database is running again, so your app keeps working while you fix the cause. The message says what stopped the move and the remediation says what to do. With `--format=json`, `error.reason` holds the cause and `error.dataState` is `unchanged`. If a failure interrupts the last step, which swaps the copy into the volume, `dataState` is `unknown` or `moved` and the remediation says to run `lando start` to finish.
+When Lando can't move the data, the command fails with `ServiceDataMigrationError`. The data is unchanged, and a database that was running before the move is running again on the old version. After a failed `lando restart` or `lando rebuild`, the app's other services stay stopped; fix the cause, or go back to the old version, and run `lando start`. The message says what stopped the move and the remediation says what to do. With `--format=json`, `error.reason` holds the cause and `error.dataState` is `unchanged`. If a failure interrupts the last step, which swaps the copy into the volume, `dataState` is `unknown` or `moved` and the remediation says to run `lando start` to finish.
 
 | `error.reason` | What stopped the move | Fix |
 | --- | --- | --- |
