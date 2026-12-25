@@ -1,3 +1,4 @@
+import { expect } from "bun:test";
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { makeLandoPaths } from "@lando/paths";
@@ -24,7 +25,6 @@ const providerCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -57,3 +57,6 @@ export const planMysqlApp = (servicesInput: NonNullable<LandofileShape["services
       Effect.provide(registryLayer),
     ),
   );
+
+/** The start of the launcher that checks authored server options before a first start. */
+export const CHECKED_MYSQLD_LAUNCHER: readonly string[] = ["sh", "-c", expect.any(String), "lando-mysql"];

@@ -37,7 +37,8 @@ export const ListenerAuthority = Schema.Union([
   }),
   Schema.Struct({
     owner: Schema.Literal("image").annotate({
-      description: "A custom image or build owns the daemon configuration that sets the listener.",
+      description:
+        "An authored image, build, or mounted file owns the daemon configuration that sets the listener.",
     }),
     ...authorityFields,
     setting: NonEmptyString.annotate({ description: "Configuration setting for the planned port." }),
@@ -63,6 +64,6 @@ export const formatListenerAuthority = (authority: ListenerAuthority): string =>
     case "launcher":
       return `Pass \`${authority.setting}\` to ${authority.daemon} in your command or entrypoint; Lando sets the listener from port: only in its own launcher.`;
     case "image":
-      return `Set \`${authority.setting}\`${authority.file === undefined ? "" : ` in ${authority.file}`} for ${authority.daemon} in your image or build; Lando sets the listener from port: only in configuration it owns.`;
+      return `Set \`${authority.setting}\`${authority.file === undefined ? "" : ` in ${authority.file}`} for ${authority.daemon} in your image, build, or mounted file; Lando sets the listener from port: only in configuration it owns.`;
   }
 };

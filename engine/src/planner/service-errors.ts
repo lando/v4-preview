@@ -76,16 +76,20 @@ export const servicePlanError = ({ appRoot, serviceName, cause, projectFiles }: 
           const attributed = attributeProjectFileIssue(appRoot, issue, projectFiles);
           return {
             ...attributed,
+            rule: attributed.rule ?? "landofile.service",
             path: ["services", serviceName, ...attributed.path],
             suggestion: attributed.suggestion ?? cause.remediation,
           };
         })
       : [
-          validationIssue(
-            ["services", serviceName],
-            cause instanceof Error ? cause.message : `Invalid service ${serviceName}.`,
-            remediation,
-          ),
+          {
+            ...validationIssue(
+              ["services", serviceName],
+              cause instanceof Error ? cause.message : `Invalid service ${serviceName}.`,
+              remediation,
+            ),
+            rule: "landofile.service",
+          },
         ];
   return new LandofileValidationError({
     message: cause instanceof Error ? cause.message : `Invalid service ${serviceName}.`,

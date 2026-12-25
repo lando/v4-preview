@@ -43,6 +43,8 @@ const fixture = (
     }>;
     /** Another running service of this app mounting the database volume. */
     readonly sharer?: "companion" | "authored";
+    /** The runtime fails to describe the container after admission read it, or its mounted volume. */
+    readonly unreadable?: "container" | "volume";
     /** Replaces the volume after admission read the running container. */
     readonly replacedAfterAdmission?: boolean;
     readonly recordBuild?: boolean;
@@ -97,6 +99,7 @@ const fixture = (
   const original = { containerId: "database-original", imageIdentity: "sha256:original" };
   let status = input.state ?? "running";
   let native = original;
+  let looks = 0;
   const actions: string[] = [];
   const captured: Parameters<DataMover["Service"]["snapshot"]>[1][] = [];
   const snapshots = new Set<SnapshotId>();
@@ -195,8 +198,9 @@ const fixture = (
               identity: { ...physical },
             },
       ),
-    inspect: (target) =>
-      Effect.sync(
+    inspect: (target) => {
+      if (input.unreadable === "container" && looks++ > 0) return Effect.fail(failure);
+      return Effect.sync(
         () =>
           ({
             ...databaseRuntime(applied, target.service),
@@ -205,7 +209,8 @@ const fixture = (
             status,
             ...(target.service === sharerName ? { containerId: "sharer-container", status: "running" } : {}),
           }) satisfies ServiceRuntimeInfo,
-      ),
+      );
+    },
     exec: (_target, command) =>
       Effect.succeed({
         exitCode: 0,
@@ -228,7 +233,7 @@ const fixture = (
               return { ref, providerId: plan.provider, digest: ref.slice(ref.indexOf("@") + 1) };
             }),
       observeBoundVolume: (target) =>
-        target.expectedContainerId === native.containerId
+        target.expectedContainerId === native.containerId && input.unreadable !== "volume"
           ? Effect.sync(() => {
               const identity = { ...physical };
               if (input.replacedAfterAdmission === true) physical.generation = "another-volume";
@@ -621,6 +626,28 @@ test.each([
   expect(f.actions.slice(0, 2)).toEqual(["suspend", "capture"]);
   expect(result.dataVersionChanges).toEqual([
     { service: web.name, from: "10.11", to: "11.4", restorePoint: id },
+  ]);
+});
+
+test("a runtime that fails to describe the container before an upgrade stays in the error as its cause", async () => {
+  const f = fixture({ unreadable: "container" });
+  const error = await Effect.runPromise(startApp({}, f.target).pipe(Effect.provide(f.layer), Effect.flip));
+  expect(error).toMatchObject({
+    _tag: "ServiceRestorePointError",
+    cause: { _tag: "ProviderUnavailableError" },
+  });
+  expect(f.actions).toEqual([]);
+});
+
+test("a stopped database whose volume the runtime cannot describe is not reported as another volume", async () => {
+  const f = fixture({ unreadable: "volume", state: "exited" });
+  await Effect.runPromise(startApp({}, f.target).pipe(Effect.provide(f.layer), Effect.exit));
+  expect(unverifiedWarnings(f)).toMatchObject([
+    {
+      body: expect.stringContaining(
+        "the container runtime did not say which volume the database container mounts",
+      ),
+    },
   ]);
 });
 

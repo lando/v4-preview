@@ -61,7 +61,6 @@ const stubCapabilities: ProviderCapabilities = {
   persistentStorage: false,
   bindMounts: false,
   bindMountPerformance: "none" as const,
-  copyMounts: false,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",

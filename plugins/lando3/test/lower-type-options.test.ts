@@ -33,18 +33,9 @@ describe("lowerTypeOptions", () => {
         expect(result.diagnostics).toEqual([diagnostic("dropped", "authentication")]);
         return;
       }
-      const directive = "default_authentication_plugin=mysql_native_password";
+      // The bare type leaves the version to Lando, so the option must be one any server starts with.
       expect(result.diagnostics).toEqual([diagnostic("rewritten", "authentication")]);
-      expect(result.patch).toEqual({
-        build: {
-          artifact: [
-            {
-              user: "root",
-              run: `mkdir -p /etc/mysql/conf.d && printf '%s\\n' '[mysqld]' '${directive}' > /etc/mysql/conf.d/99-lando.cnf`,
-            },
-          ],
-        },
-      });
+      expect(result.patch).toEqual({ cnf: { loose_default_authentication_plugin: "mysql_native_password" } });
     });
   }
 
