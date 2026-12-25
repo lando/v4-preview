@@ -35,7 +35,7 @@ import { type SelectedFileSyncPolicy, serviceFileSyncPolicy } from "../plugins/f
 import { finalizeDataVersion } from "../services/data-version.ts";
 import { validateServiceDependencies } from "../services/dependency-validation.ts";
 import { endpointValidationError, normalizeEndpointFacts } from "../services/endpoint-normalizer.ts";
-import { TRUST_STORE_STEP_ID } from "../services/network-inject.ts";
+import { trustStoreFirst } from "../services/network-inject.ts";
 import { redirectLogSourceBuildSteps, runtimeFollowLogSources } from "../services/redirect-log-sources.ts";
 import { applyHostReachability } from "../subsystems/networking.ts";
 import { withAppNoProxy } from "./app-no-proxy.ts";
@@ -392,15 +392,12 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       projectUser: projectUserResolution.projectUser,
       host: input.host,
     });
-    // Then the injected CAs, whatever order features ran in, so every later step can download through
-    // a proxy that re-signs TLS.
     const draftForPlan = {
       ...draft,
       storageOwnership,
       buildSteps: [
         ...(renumberStep === undefined ? [] : [renumberStep]),
-        ...draft.buildSteps.filter((step) => step.id === TRUST_STORE_STEP_ID),
-        ...draft.buildSteps.filter((step) => step.id !== TRUST_STORE_STEP_ID),
+        ...trustStoreFirst(draft.buildSteps),
         ...redirectSteps,
       ],
     };
@@ -575,13 +572,8 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
   const dependencyServices = environments.finish();
   if (dependencyServices instanceof LandofileValidationError) return yield* dependencyServices;
   const prepared = yield* createBuildPrepareJobs(input, environments.consumers, dependencyServices);
-  const finalized = withAppNoProxy(new Map([...environments.consumers, ...dependencyServices, ...prepared]), {
-    planned: input.serviceNoProxy,
-    appSlug: input.appSlug,
-    ...(input.nativeSlug === undefined ? {} : { nativeSlug: input.nativeSlug }),
-    drafts: input.plannedServiceDrafts,
-  });
-  for (const [name, service] of finalized)
+  const finalized = new Map([...environments.consumers, ...dependencyServices, ...prepared]);
+  for (const [name, service] of withAppNoProxy(finalized, input))
     services[name] = yield* encodeServicePlan(input.appRoot, name, service);
   for (const store of environments.stores.values()) {
     const error = stores.add(store, "dependency environments");

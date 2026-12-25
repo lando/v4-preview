@@ -15,7 +15,15 @@ import type { RouteTrust } from "../planner/local-ca-trust.ts";
 const CERTIFICATE_PEM_PATTERN = /^(?:\s*-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----\s*)+$/u;
 export const SECURITY_FEATURE_ID = "lando.security" as const;
 /** The image build step in which `lando.security` installs the injected CAs. */
-export const TRUST_STORE_STEP_ID = "lando.security:trust-store" as const;
+const TRUST_STORE_STEP_ID = "lando.security:trust-store" as const;
+
+/** Puts the injected CAs first, so every later step can download through a proxy that re-signs TLS. */
+export const trustStoreFirst = <Step extends { readonly id?: string | undefined }>(
+  steps: readonly Step[],
+): Step[] => [
+  ...steps.filter((step) => step.id === TRUST_STORE_STEP_ID),
+  ...steps.filter((step) => step.id !== TRUST_STORE_STEP_ID),
+];
 
 interface SecurityFeatureConfig extends Readonly<Record<string, unknown>> {
   readonly injectCa: boolean;
