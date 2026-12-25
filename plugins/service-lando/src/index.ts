@@ -25,12 +25,7 @@ import { memcachedServiceType } from "./services/memcached.ts";
 import { minioServiceType } from "./services/minio.ts";
 import { mongodbServiceType } from "./services/mongodb.ts";
 import { mssql2019ServiceType, mssql2022ServiceType, mssqlServiceType } from "./services/mssql.ts";
-import {
-  mysql80ServiceType,
-  mysql84ServiceType,
-  mysql97ServiceType,
-  mysqlServiceType,
-} from "./services/mysql.ts";
+import { mysqlServiceType } from "./services/mysql.ts";
 import { nginxServiceType } from "./services/nginx.ts";
 import {
   node22ServiceType,
@@ -98,9 +93,6 @@ export const serviceTypes: ReadonlyMap<string, ServiceType> = new Map<string, Se
   ["mssql:2019", mssql2019ServiceType],
   ["mssql:2022", mssql2022ServiceType],
   ["mysql", mysqlServiceType],
-  ["mysql:8.0", mysql80ServiceType],
-  ["mysql:8.4", mysql84ServiceType],
-  ["mysql:9.7", mysql97ServiceType],
   ["nginx", nginxServiceType],
   ["node", nodeServiceType],
   ["node:lts", nodeLtsServiceType],

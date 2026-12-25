@@ -65,6 +65,19 @@ const recipeOptionKind = ({
   return kind === "boolean" || kind === "number" || kind === "string" ? kind : undefined;
 };
 
+/** The task normalizer reads a default as text unless the flag beside it declares `boolean: true`. */
+const isTextInputDefault = ({
+  tree,
+  path,
+  schema,
+}: EditLocation & { readonly schema?: ConfigSchemaName | undefined }) => {
+  if (schema !== "LandofileShape" || path.at(-1) !== "default" || path.at(-5) !== "tooling") return false;
+  const group = path.at(-3);
+  return (
+    group === "args" || (group === "flags" && getAtPath(tree, [...path.slice(0, -1), "boolean"]) !== true)
+  );
+};
+
 export const setCandidates = (
   document: ReturnType<typeof readEditDocument>,
   input: EditLocation & {
@@ -109,8 +122,10 @@ export const setCandidates = (
   ];
   if (input.checkedValue === undefined && input.type === undefined && inferred === undefined) {
     const parsed = parseTypedValue(input.raw, "yaml");
-    if (Result.isSuccess(parsed) && typeof parsed.success !== "string")
-      values.push(modeValue(parsed.success));
+    if (Result.isSuccess(parsed) && typeof parsed.success !== "string") {
+      const prefersBoolean = (input.raw === "true" || input.raw === "false") && !isTextInputDefault(input);
+      values.splice(prefersBoolean ? 0 : 1, 0, modeValue(parsed.success));
+    }
   }
   const candidates = [];
   let refusal: LandofileWriteValidationError | undefined;

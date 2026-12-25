@@ -9,9 +9,10 @@ export const outputRegisteredTestProvider = (
   provider: RuntimeProviderShape,
   plan?: AppPlanBase,
 ): RuntimeProviderShape =>
-  withOutputRegistration(provider, (target) =>
+  withOutputRegistration(provider, (target, origin) =>
     registerProviderOutput({
       provider,
+      origin,
       target: target.plan === undefined && plan?.id === target.app ? { ...target, plan } : target,
       appliedPlans: plan === undefined ? [] : [plan],
     }).pipe(Effect.provide(RedactionService.layer)),

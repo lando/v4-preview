@@ -38,6 +38,8 @@ test.each(["lando", "wp"])(
       }).pipe(
         Effect.provideService(RedactionService, redaction),
         Effect.provideService(SqlEnvironmentSession, {
+          resolveSecretFiles: () => Effect.succeed([]),
+          resolveBuildSecrets: () => Effect.succeed([]),
           resolveEnvironment: (env) =>
             Effect.succeed(Object.fromEntries(Object.keys(env).map((key) => [key, resolved]))),
         }),

@@ -443,7 +443,11 @@ export const ProviderCapabilities = Schema.Struct({
   }),
   artifactBuild: Schema.Boolean,
   artifactPull: Schema.Boolean,
-  buildSecrets: Schema.Boolean,
+  buildSecrets: Schema.Boolean.annotate({
+    description:
+      "Whether an image build can read secrets by id without keeping them in the image (`ArtifactBuildRequest.secrets`).",
+    [SchemaNotCredentialAnnotationId]: true,
+  }),
   buildSsh: Schema.Boolean,
   multiServiceApply: Schema.Boolean,
   serviceExec: Schema.Boolean,
@@ -488,7 +492,12 @@ export const ProviderCapabilities = Schema.Struct({
   fileSyncTargets: Schema.optionalKey(Schema.Literal("prepared-volume")).annotate({
     description: "Provider implements preparation and inspection of owned file-sync volume targets.",
   }),
-  copyMounts: Schema.Boolean,
+  secretFiles: Schema.optionalKey(Schema.Literals(["none", "writable-root", "any-root"])).annotate({
+    title: "Secret Files",
+    description:
+      "Where the provider can write secret files before a container starts: any-root includes a read-only root filesystem and a path beneath a tmpfs, writable-root includes neither, and none (or omission) means unsupported.",
+    [SchemaNotCredentialAnnotationId]: true,
+  }),
   copyOnWriteAppRoot: Schema.Boolean,
   serializesVolumeCopyUp: Schema.optionalKey(Schema.Boolean).annotate({
     title: "Serializes Volume Copy-Up",

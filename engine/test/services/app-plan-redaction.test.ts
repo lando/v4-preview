@@ -212,7 +212,7 @@ test("retained invocations read current containers again instead of caching regi
     readAppEnvironment: () =>
       Effect.sync(() => {
         reads += 1;
-        return [Redacted.make(reads === 1 ? "old-container-private" : "new-container-private")];
+        return [{ value: Redacted.make(reads === 1 ? "old-container-private" : "new-container-private") }];
       }),
   };
   const output = await Effect.runPromise(

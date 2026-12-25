@@ -58,7 +58,21 @@ export const PROVIDER_SUITE_IMAGES: ReadonlyMap<string, readonly string[]> = new
   ["core-live-3", []],
   ["engine", []],
   ["engine-2", [`docker.io/library/${phpImageFor("8.3", "apache")}`]],
-  ["services", IDENTITY_IMAGES],
+  [
+    "services",
+    [
+      ...IDENTITY_IMAGES,
+      "docker.io/library/mysql:8.0.36",
+      "docker.io/library/mysql:8.4",
+      "docker.io/library/mysql:9.7",
+      "docker.io/library/postgres:13",
+      "docker.io/library/postgres:15",
+      "docker.io/library/postgres:17",
+      "docker.io/library/postgres:19",
+      "docker.io/pgvector/pgvector:pg18",
+      "docker.io/postgis/postgis:17-3.5",
+    ],
+  ],
   ["services-2", IDENTITY_IMAGES],
 ]);
 

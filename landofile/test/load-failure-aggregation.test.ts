@@ -79,7 +79,7 @@ test.each([
   ).toEqual([["x-a"], ["x-b"]]);
 });
 
-test("lint reports build argument secrets as load failures with safe runtime guidance", async () => {
+test("lint reports build argument secrets as load failures with build secret guidance", async () => {
   // Given
   const file = join(root, ".lando.yml");
   const path = ["services", "app", "build", "args", "TOKEN"];
@@ -99,7 +99,7 @@ test("lint reports build argument secrets as load failures with safe runtime gui
       path,
       reason: "unsupported-secret-reference",
       message: expect.stringContaining("image history"),
-      suggestion: expect.stringContaining("services.app.environment.TOKEN"),
+      suggestion: expect.stringContaining("services.app.build.secrets"),
       source: { file, layer: "canonical", path },
     },
   ]);

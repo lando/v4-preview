@@ -5,6 +5,13 @@ import { GpgAgentConfig, SshAgentConfig } from "./agent-forwarding.ts";
 import { BuildBlock } from "./build-block.ts";
 import { CommandAliasesShape } from "./command-aliases.ts";
 import { ToolingWhenStopped } from "./compiled-tooling-task.ts";
+import {
+  ComposeConfigEntry,
+  ComposeSecretEntry,
+  ExtensionRecord,
+  PERMISSION_MODE,
+  composeGrantInput,
+} from "./compose-grants.ts";
 import { HealthcheckInput } from "./compose-healthcheck.ts";
 import { COMPOSE_PORTS_DESCRIPTION, ComposeExposeField, ComposePortsField } from "./compose-ports.ts";
 import {
@@ -23,7 +30,7 @@ import {
   ToolingEnvironment,
   assignableEnvironmentNames,
 } from "./environment-input.ts";
-import { SchemaNotCredentialAnnotationId } from "./environment-value.ts";
+import { EnvironmentValue, SchemaNotCredentialAnnotationId } from "./environment-value.ts";
 import { executionSite, executionSiteKey } from "./execution-site.ts";
 import { HOST_ALIAS_NAME_PATTERN } from "./hostname.ts";
 import { ContainerImageReference } from "./image-reference.ts";
@@ -32,7 +39,14 @@ import { IncludeEntry, ToolingIncludeShape } from "./landofile-includes.ts";
 import { LandofileInertFields } from "./landofile-inert-fields.ts";
 import { isNpmSemverRange } from "./npm-semver-range.ts";
 import { admitsSecretReference } from "./secret-site-annotation.ts";
-import { INI_SETTINGS_DESCRIPTION, IniSettings } from "./settings.ts";
+import {
+  CNF_SETTINGS_DESCRIPTION,
+  CONF_SETTINGS_DESCRIPTION,
+  CnfSettings,
+  ConfSettings,
+  INI_SETTINGS_DESCRIPTION,
+  IniSettings,
+} from "./settings.ts";
 
 export { IncludeEntry, ToolingIncludeShape } from "./landofile-includes.ts";
 
@@ -133,7 +147,23 @@ export type RouteInput = typeof RouteInput.Type;
 
 /** Mount input — short ("./src:/app") or expanded form. */
 const MOUNT_INPUT_DESCRIPTION =
-  "Service mount as a short source:target string or an expanded bind, tmpfs, or volume object.";
+  "Service mount as a short source:target string or an expanded bind, tmpfs, volume, or inline object.";
+
+const InlineMountInput = Schema.Struct({
+  type: Schema.Literal("inline").annotate({
+    description: "Mount kind: inline for a read-only file whose text is written in the Landofile.",
+  }),
+  target: Schema.String.annotate({ description: "Absolute in-container path of the file." }),
+  content: Schema.String.annotate({
+    description:
+      "Text of the file, at most 64 KiB; {{ ... }} expressions work, and secret references are refused.",
+  }),
+  mode: Schema.optionalKey(PERMISSION_MODE).annotate({
+    description:
+      "File permissions as an octal integer or string from 0400 to 0555 with no write bits; defaults to 0444.",
+  }),
+});
+
 export const MountInput = Schema.Union([
   Schema.String,
   Schema.Struct({
@@ -162,6 +192,7 @@ export const MountInput = Schema.Union([
         "Bind mounts only: exact paths cancel excludes; literal relative paths nested beneath a shadow reopen host directories. No ! entries or glob patterns.",
     }),
   }),
+  InlineMountInput,
 ]).annotate({ description: MOUNT_INPUT_DESCRIPTION, expected: "a source:target string or a mount object" });
 export type MountInput = typeof MountInput.Type;
 
@@ -400,13 +431,6 @@ const ComposeDependsOnInput = Schema.Union([
   .pipe((schema) => layerMerge(schema, DEPENDENCY_MERGE))
   .annotate({ description: COMPOSE_DEPENDS_ON_DESCRIPTION });
 
-const ExtensionRecord = Schema.Record(Schema.TemplateLiteral(["x-", Schema.String]), Schema.Unknown).annotate(
-  {
-    description:
-      "preserved losslessly; never interpreted by Lando or the provider; implies no vendor-specific behavior.",
-  },
-);
-
 const ComposeNetworkAttachment = Schema.StructWithRest(
   Schema.Struct({
     aliases: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
@@ -440,55 +464,11 @@ const ComposeNetworksInput = Schema.Union([
   )
   .annotate({ description: COMPOSE_NETWORKS_DESCRIPTION });
 
-const ComposeConfigOrSecretEntry = Schema.StructWithRest(
-  Schema.Struct({
-    source: Schema.optionalKey(Schema.String).annotate({
-      description: "Top-level configs or secrets entry name this grant references.",
-    }),
-    target: Schema.optionalKey(Schema.String).annotate({
-      description: "In-container path or name for the mounted grant; defaults to /<source> for configs.",
-    }),
-    uid: Schema.optionalKey(Schema.String).annotate({
-      description: "Optional numeric user id applied to the mounted grant.",
-    }),
-    gid: Schema.optionalKey(Schema.String).annotate({
-      description: "Optional numeric group id applied to the mounted grant.",
-    }),
-    mode: Schema.optionalKey(Schema.Union([Schema.Number, Schema.String])).annotate({
-      description: "Optional file mode as an integer or octal string applied to the mounted grant.",
-    }),
-  }),
-  [ExtensionRecord],
-);
-
-/** Source-name strings or long entries carry a reference and layout, never secret bytes. */
-const ComposeConfigOrSecretEntryList = layerMerge(Schema.Array(ComposeConfigOrSecretEntry), REPLACE).annotate(
-  { [SchemaNotCredentialAnnotationId]: true },
-);
-
-const composeConfigOrSecretInput = (description: string) =>
-  layerMerge(Schema.Array(Schema.Union([Schema.String, ComposeConfigOrSecretEntry])), REPLACE)
-    .annotate({ description, [SchemaNotCredentialAnnotationId]: true })
-    .pipe(
-      Schema.decodeTo(
-        ComposeConfigOrSecretEntryList,
-        SchemaTransformation.transform<
-          ReadonlyArray<typeof ComposeConfigOrSecretEntry.Encoded>,
-          ReadonlyArray<string | typeof ComposeConfigOrSecretEntry.Type>
-        >({
-          decode: (entries) =>
-            entries.map((entry) => (typeof entry === "string" ? { source: entry } : entry)),
-          encode: (entries) => entries,
-        }),
-      ),
-    )
-    .annotate({ description, [SchemaNotCredentialAnnotationId]: true });
-
 const COMPOSE_CONFIGS_DESCRIPTION =
-  "Service config grants as source-name strings or long entries; capability-checked and normalized into authored read-only file binds in ServicePlan.mounts, honoring source, target (default /<name>), and numeric or octal-string mode. Lando mounts, storage, and tmpfs take precedence; duplicate Compose volume/config destinations are rejected.";
+  "Service config grants as source-name strings or long entries; capability-checked and normalized into authored read-only file mounts in ServicePlan.mounts, honoring source, target (default /<name>), and numeric or octal-string mode. Lando mounts, storage, and tmpfs take precedence; duplicate Compose volume/config destinations are rejected.";
 
 const COMPOSE_SECRETS_DESCRIPTION =
-  "Service secret grants as source-name strings or long entries; canonicalized to long entries, carried losslessly into ServicePlan.extensions.compose and capability-checked; no Lando-side activation.";
+  "Secrets this service reads from files, as source-name strings or long entries; each becomes a file in the container, /run/secrets/<name> by default with mode 0444 and owner 0:0, written before the container first starts and never put in the environment.";
 
 const SERVICE_CERTS_DESCRIPTION =
   "Leaf TLS certificate for this service: true issues one from the active certificate authority, false disables issuance, a path supplies a custom certificate, and an object supplies an explicit certificate and key. Separate from security.ca, which adds trusted certificate authorities.";
@@ -863,6 +843,8 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
         'PHP Xdebug selection: true installs with mode "debug", a comma-separated Xdebug 3 mode string, or false to skip install.',
     }),
     ini: Schema.optionalKey(IniSettings).annotate({ description: INI_SETTINGS_DESCRIPTION }),
+    cnf: Schema.optionalKey(CnfSettings).annotate({ description: CNF_SETTINGS_DESCRIPTION }),
+    conf: Schema.optionalKey(ConfSettings).annotate({ description: CONF_SETTINGS_DESCRIPTION }),
     schedule: Schema.optionalKey(ScheduleConfig).annotate({
       description:
         "Scheduled jobs for this service. Lando compiles them into one <service>-schedule sidecar cloned from this service image and build. Mounts, environment, user, and networks are copied onto that sidecar.",
@@ -897,10 +879,10 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
     networks: Schema.optionalKey(ComposeNetworksInput).annotate({
       description: COMPOSE_NETWORKS_DESCRIPTION,
     }),
-    configs: Schema.optionalKey(composeConfigOrSecretInput(COMPOSE_CONFIGS_DESCRIPTION)).annotate({
+    configs: Schema.optionalKey(composeGrantInput(ComposeConfigEntry, COMPOSE_CONFIGS_DESCRIPTION)).annotate({
       description: COMPOSE_CONFIGS_DESCRIPTION,
     }),
-    secrets: Schema.optionalKey(composeConfigOrSecretInput(COMPOSE_SECRETS_DESCRIPTION)).annotate({
+    secrets: Schema.optionalKey(composeGrantInput(ComposeSecretEntry, COMPOSE_SECRETS_DESCRIPTION)).annotate({
       description: COMPOSE_SECRETS_DESCRIPTION,
     }),
     profiles: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
@@ -1272,17 +1254,25 @@ export const BunShellScriptFrontMatter = Schema.Struct({
 export type BunShellScriptFrontMatter = typeof BunShellScriptFrontMatter.Type;
 
 export const ComposeSecretConfig = Schema.Struct({
+  content: Schema.optionalKey(EnvironmentValue).annotateKey({
+    description:
+      "Secret contents as a secret store reference such as ${secret:NAME}, or text around references. Set exactly one of content, file, and environment.",
+  }),
   file: Schema.optionalKey(Schema.String).annotateKey({
-    description: "Host file supplying the secret contents.",
+    description:
+      "Host file supplying the secret contents, relative to the app root and read when a container starts or an image is built.",
   }),
   environment: Schema.optionalKey(Schema.String).annotateKey({
-    description: "Host environment variable supplying the secret contents.",
+    description:
+      "Host environment variable supplying the secret contents, read when a container starts or an image is built.",
   }),
   external: Schema.optionalKey(Schema.Boolean).annotateKey({
-    description: "Use an existing runtime secret instead of creating it from a file or environment variable.",
+    description:
+      "Compose's marker for a secret the container engine already holds. Lando does not read those and refuses true; set content, file, or environment instead.",
   }),
   name: Schema.optionalKey(Schema.String).annotateKey({
-    description: "Runtime secret name, independent of the key services use to reference it.",
+    description:
+      "Accepted for Compose compatibility and has no effect. Services and builds use the key of this entry.",
   }),
 }).annotate({ [SchemaNotCredentialAnnotationId]: true });
 export type ComposeSecretConfig = typeof ComposeSecretConfig.Type;
@@ -1325,11 +1315,16 @@ const ComposeConfigConfig = Schema.Struct({
   file: Schema.optionalKey(Schema.String).annotateKey({
     description: "Host file whose contents are mounted as a config by services that reference it.",
   }),
+  content: Schema.optionalKey(Schema.String).annotateKey({
+    description:
+      "Text of the config, at most 64 KiB, instead of a host file; {{ ... }} expressions work, and secret references are refused.",
+  }),
   external: Schema.optionalKey(Schema.Boolean).annotateKey({
-    description: "Reference a runtime-managed config instead of reading a project file.",
+    description:
+      "Compose's marker for a config the container engine already holds. Lando does not read those and refuses true; set content or file instead.",
   }),
   name: Schema.optionalKey(Schema.String).annotateKey({
-    description: "Runtime config name, independent of the key services use to reference it.",
+    description: "Accepted for Compose compatibility and has no effect. Services use the key of this entry.",
   }),
 }).annotate({ [SchemaNotCredentialAnnotationId]: true });
 
@@ -1400,11 +1395,16 @@ const LandofileShapeBase = Schema.Struct({
   networks: Schema.optionalKey(Schema.Record(Schema.String, ComposeNamedNetworkConfig)).annotateKey({
     description: "Named networks that services can join in addition to the app network.",
   }),
-  configs: Schema.optionalKey(Schema.Record(Schema.String, ComposeConfigConfig)).annotateKey({
+  configs: Schema.optionalKey(
+    Schema.Record(Schema.String, layerMerge(ComposeConfigConfig, REPLACE)),
+  ).annotateKey({
     description: "Named Compose configs that services can reference and mount.",
   }),
-  secrets: Schema.optionalKey(Schema.Record(Schema.String, ComposeSecretConfig)).annotateKey({
-    description: "Named Compose secrets that services can reference and mount.",
+  secrets: Schema.optionalKey(
+    Schema.Record(Schema.String, layerMerge(ComposeSecretConfig, REPLACE)),
+  ).annotateKey({
+    description:
+      "Named secrets that services can read from files. An entry replaces the same entry from a lower layer.",
   }),
   serviceDefaults: Schema.optionalKey(LandofileServiceDefaults).annotate({
     description:

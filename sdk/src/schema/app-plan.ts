@@ -42,6 +42,7 @@ import {
   ServiceProcessUser,
   ServiceProjectUser,
 } from "./primitives.ts";
+import { BuildSecretPlan, SecretFilePlan } from "./secret-files.ts";
 import { ServiceDataVersion } from "./service-data-version.ts";
 import { SqliteTargetConfig } from "./sqlite.ts";
 import { SHA256_HEX_PATTERN, patternString } from "./string-forms.ts";
@@ -143,6 +144,16 @@ const ServicePlanFields = {
   mounts: Schema.Array(MountPlan).annotate({
     description:
       "Every container mount, sorted shallow to deep with unique targets; the app-source bind has role app.",
+  }),
+  secretFiles: Schema.optionalKey(Schema.Array(SecretFilePlan)).annotate({
+    description:
+      "Secrets written into the container as files before it first starts; names where each value comes from, never the value.",
+    [SchemaNotCredentialAnnotationId]: true,
+  }),
+  buildSecrets: Schema.optionalKey(Schema.Array(BuildSecretPlan)).annotate({
+    description:
+      "Secrets the service's image build can read, sorted by id; names where each value comes from, never the value.",
+    [SchemaNotCredentialAnnotationId]: true,
   }),
   endpoints: Schema.Array(EndpointPlan),
   plannedPort: Schema.optionalKey(PortNumber).annotate({

@@ -210,6 +210,7 @@ export const runEphemeralToolingInvocation = Effect.fn("ToolingEngine.runEphemer
         {
           ...target,
           resolveServiceEnvironment: (service) => session.resolveEnvironment(service.environment),
+          resolveSecretFiles: (service) => session.resolveSecretFiles(plan, service),
           ...(onVolumeCreated === undefined ? {} : { onVolumeCreated }),
         },
         spec,

@@ -14,9 +14,9 @@ services:
     image: ghcr.io/perftools/xhgui:0.26
     appMount: false
     mounts:
-      - source: "./xhgui-php.ini"
-        target: "/etc/php83/conf.d/zz-xhgui.ini"
-        readOnly: true
+      - type: inline
+        target: /etc/php83/conf.d/zz-xhgui.ini
+        content: memory_limit = -1
     environment:
       XHGUI_SAVE_HANDLER: pdo
       XHGUI_PDO_DSN: "pgsql:host=profiles;dbname=xhgui"

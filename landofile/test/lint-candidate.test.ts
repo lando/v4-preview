@@ -182,14 +182,19 @@ test("uncached includes past the skip bound collapse into one counted entry", as
   expect(Schema.is(ConfigLintResult)(result)).toBe(true);
 });
 
-test("an ordinary read-only lint still reports an uncached include as a load failure", async () => {
+test("a read-only lint skips an uncached include, and an ordinary lint reports the failed fetch", async () => {
   await writeFile(join(cache, ".lando.yml"), remote);
+  const fetches: string[] = [];
+  const lint = (readOnly: boolean) =>
+    Effect.runPromise(lintLandofileSnapshot({ cwd: cache }, { ...inputs(fetches), readOnly }));
 
-  const { result } = await Effect.runPromise(
-    lintLandofileSnapshot({ cwd: cache }, { ...inputs(), readOnly: true }),
-  );
+  const { result: skipped } = await lint(true);
+  expect(fetches).toEqual([]);
+  expect(skipped.violations).toEqual([]);
+  expect(skipped.skipped).toMatchObject([{ reason: "unavailable", path: ["includes", 0] }]);
 
-  expect(result.violations).toContainEqual(
+  const { result: failed } = await lint(false);
+  expect(failed.violations).toContainEqual(
     expect.objectContaining({ rule: "landofile.load", reason: "LandofileIncludeError" }),
   );
 });

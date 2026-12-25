@@ -50,6 +50,11 @@ describe("per-site ${secret:...} authoring parity (#3663)", () => {
       input: { name: "demo", services: { db: { type: "mariadb:11", creds: { rootPassword: SECRET } } } },
     },
     {
+      label: "secrets.<name>.content",
+      path: ["secrets", "api_key", "content"],
+      input: { name: "demo", secrets: { api_key: { content: `token=${SECRET}` } } },
+    },
+    {
       label: "tooling.<task>.env.<KEY>",
       path: ["tooling", "deploy", "env", "API_TOKEN"],
       input: { name: "demo", tooling: { deploy: { cmd: "echo ok", env: { API_TOKEN: SECRET } } } },
@@ -201,6 +206,11 @@ describe("per-site ${secret:...} authoring parity (#3663)", () => {
           web: { type: "nginx", schedule: [{ name: "job", every: "@hourly", run: `echo ${SECRET}` }] },
         },
       },
+    },
+    {
+      label: "secrets.<name>.file",
+      path: ["secrets", "api_key", "file"],
+      input: { name: "demo", secrets: { api_key: { file: SECRET } } },
     },
     {
       label: "tooling.<task>.cmd[0] (argv)",

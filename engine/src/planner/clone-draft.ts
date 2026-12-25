@@ -271,6 +271,8 @@ export const clonePlannedDraft = (
     plannedPort: "drop",
     keyValueEndpoint: "drop",
     dotenv: "drop",
+    secretFiles: "inherit",
+    buildSecrets: "inherit",
     routes: { replace: undefined },
     extensions: {
       replace:
