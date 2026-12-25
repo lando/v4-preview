@@ -45,6 +45,7 @@ export const failingProvider = (): Required<RuntimeProviderShape> => {
     prepareFileSyncTargets: fail,
     quiesceRetainedFileSync: fail,
     disposeFileSyncTargets: fail,
+    previewApply: fail,
     apply: fail,
     restart: fail,
     reconcileAppNetworks: fail,

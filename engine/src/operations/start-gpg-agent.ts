@@ -72,6 +72,9 @@ export const validateGpgAgentSocketCapability = (capabilities: Capabilities) =>
 const gpgAgentWorkerNeeded = (plan: AppPlanBase, intent: Pick<GpgAgentIntent, "forward">): boolean =>
   intent.forward !== false && gpgAgentEligibleServices(plan).length > 0;
 
+const agentKeyringDir = (paths: typeof PathsService.Service, plan: AppPlanBase) =>
+  join(paths.agentRelayRunDir("gpg", plan.id, plan.root), AGENT_RELAY_KEYRING_DIRECTORY);
+
 export const startGpgAgentSession = Effect.fnUntraced(function* (
   plan: AppPlan,
   app: AppRef,
@@ -91,7 +94,7 @@ export const startGpgAgentSession = Effect.fnUntraced(function* (
     ...options.discovery,
   });
   const privateFileAccess = yield* PrivateFileAccessService;
-  const keyringDir = join(paths.agentRelayRunDir("gpg", plan.id, plan.root), AGENT_RELAY_KEYRING_DIRECTORY);
+  const keyringDir = agentKeyringDir(paths, plan);
   return yield* withRetainedSession(
     (publish: PublishSession<AgentRelaySession>) =>
       startDetachedAgentRelayWorker({
@@ -184,6 +187,21 @@ export const withStartedGpgAgent = Effect.fnUntraced(function* <A, E, R>(
       );
   return yield* options.use(yield* withGpgAgentOverlay(plan, agent.session, agent.keyringDir), (applied) =>
     prepareGpgHome(applied, options.exec),
+  );
+});
+
+/** The plan as a start gives it, except the socket mount that only a session has. */
+export const projectGpgAgentOverlay = Effect.fnUntraced(function* <P extends AppPlanBase>(
+  plan: P,
+  app: AppRef,
+  intent: GpgAgentIntent,
+) {
+  if (app.kind === "global" || plan.id === "global" || !gpgAgentWorkerNeeded(plan, intent)) return plan;
+  const paths = yield* PathsService;
+  return yield* withGpgAgentOverlay(
+    plan,
+    { kind: "gpg", socketName: GPG_AGENT_SOCKET_NAME, mount: { _tag: "volume", volume: "unsettled" } },
+    agentKeyringDir(paths, plan),
   );
 });
 

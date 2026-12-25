@@ -60,6 +60,7 @@ export const providerMemberPolicy = {
   prepareFileSyncTargets: ["lifecycle", "effect"],
   quiesceRetainedFileSync: ["lifecycle", "effect"],
   disposeFileSyncTargets: ["lifecycle", "effect"],
+  previewApply: ["metadata", "effect"],
   apply: ["lifecycle", "effect"],
   restart: ["lifecycle", "effect"],
   reconcileAppNetworks: ["lifecycle", "effect"],

@@ -1,6 +1,6 @@
 import type { GpgAgentTransportError } from "@lando/sdk/errors";
-import type { AppPlan, AppPlanBase } from "@lando/sdk/schema";
-import type { RuntimeProviderShape } from "@lando/sdk/services";
+import type { AppPlan, AppPlanBase, AppRef, ServicePlan } from "@lando/sdk/schema";
+import type { RuntimeProviderShape, ServiceChangeFact } from "@lando/sdk/services";
 import { Effect } from "effect";
 import type { DesiredAppTarget } from "../landofile/app-resolution.ts";
 import type { GpgAgentIntent } from "../subsystems/gpg-agent/intent.ts";
@@ -10,13 +10,26 @@ import { validateSshAgentOverlay } from "../subsystems/ssh-agent/overlay.ts";
 import {
   type PreparedDebuggerOverlay,
   prepareDebuggerOverlay,
+  projectDebuggerOverlay,
   startOverlayRegistry,
 } from "../subsystems/start-overlay-registry.ts";
 import type { StartManagedScope } from "./start-file-sync.ts";
-import { validateGpgAgentSocketCapability, withStartedGpgAgent } from "./start-gpg-agent.ts";
+import {
+  projectGpgAgentOverlay,
+  validateGpgAgentSocketCapability,
+  withStartedGpgAgent,
+} from "./start-gpg-agent.ts";
 import { resolveStartGpgAgentIntent } from "./start-gpg-agent-intent.ts";
-import { validateHostProxyOverlay, withStartedHostProxy } from "./start-host-proxy.ts";
-import { validateAgentSocketCapability, withStartedSshAgent } from "./start-ssh-agent.ts";
+import {
+  projectHostProxyOverlay,
+  validateHostProxyOverlay,
+  withStartedHostProxy,
+} from "./start-host-proxy.ts";
+import {
+  projectSshAgentOverlay,
+  validateAgentSocketCapability,
+  withStartedSshAgent,
+} from "./start-ssh-agent.ts";
 import { resolveStartSshAgentIntent } from "./start-ssh-agent-intent.ts";
 import { adoptStepRelays } from "./step-relay-handoff.ts";
 
@@ -46,6 +59,34 @@ export const prepareStartOverlays = Effect.fn("StartOverlays.prepare")(function*
     yield* validateHostProxyOverlay(target.plan, provider.capabilities, provider.platform);
   }
   return { ...debuggerOverlay, sshIntent, gpgIntent } satisfies PreparedStartOverlays;
+});
+
+/**
+ * The overlays a launch would add, without starting a worker or touching a session, and the facts per
+ * service that only a session settles.
+ */
+export const projectStartOverlays = Effect.fn("StartOverlays.project")(function* <P extends AppPlanBase>(
+  plan: P,
+  app: AppRef,
+  prepared: PreparedStartOverlays,
+  { capabilities }: RuntimeProviderShape,
+) {
+  const agents = yield* projectGpgAgentOverlay(plan, app, prepared.gpgIntent).pipe(
+    Effect.flatMap((gpgPlan) => projectSshAgentOverlay(gpgPlan, app, capabilities)),
+    Effect.orElseSucceed(() => plan),
+  );
+  const proxied = yield* projectHostProxyOverlay(agents, app, capabilities);
+  const open: Record<string, ServiceChangeFact[]> = {};
+  const add = (services: ReadonlyArray<ServicePlan>, fact: ServiceChangeFact) => {
+    for (const { name } of services) open[name] = [...(open[name] ?? []), fact];
+  };
+  const agentServices = new Set([
+    ...startOverlayRegistry.gpg.eligible(plan),
+    ...startOverlayRegistry.ssh.eligible(plan),
+  ]);
+  if (capabilities.agentSocket !== undefined) add([...agentServices], "agent-forwarding");
+  if (proxied === undefined) add(startOverlayRegistry.hostProxy.eligible(plan), "host-proxy");
+  return { plan: projectDebuggerOverlay(proxied ?? agents, prepared), open };
 });
 
 interface StartOverlayOptions<A, E, R> {

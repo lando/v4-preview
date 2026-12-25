@@ -43,6 +43,20 @@ const errors = [
   new Errors.SecretNotFoundError({ ...text, secret: canary }),
   new Errors.SecretReferenceInvalidError({ ...text, reference: canary }),
   new Errors.SecretStoreUnavailableError({ ...text, storeId: canary, reason: "locked" }),
+  new Errors.SecretsUnavailableError({
+    ...text,
+    failures: [
+      { ...text, _tag: "SecretNotFoundError", id: canary, services: [canary] },
+      {
+        ...text,
+        _tag: "SecretStoreUnavailableError",
+        storeId: canary,
+        reason: "locked",
+        services: [canary, canary],
+      },
+      { ...text, _tag: "SecretReferenceInvalidError", reference: canary, services: [canary] },
+    ],
+  }),
   new Errors.EnvironmentValueResolutionError({
     ...text,
     variable: canary,

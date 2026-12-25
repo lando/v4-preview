@@ -294,6 +294,15 @@ describe("RuntimeProvider contract", () => {
     );
   });
 
+  test("rejects an apply preview that differs from what apply does", async () => {
+    const provider = {
+      ...TestRuntimeProvider,
+      previewApply: () => Effect.succeed({ [TEST_SERVICE_NAME]: { change: { action: "keep" } } }),
+    } satisfies typeof TestRuntimeProvider;
+
+    await expectContractFailure(provider, "previewApply answers create before the first apply");
+  });
+
   test("rejects an image build that ignores secrets the provider does not support", async () => {
     const provider = {
       ...TestRuntimeProvider,

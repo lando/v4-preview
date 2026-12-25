@@ -1,17 +1,26 @@
 import { expect, test } from "bun:test";
+import { rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import {
+  AbsolutePath,
   type AppPlan,
   FileSyncSessionRef,
   PortNumber,
   PortablePath,
   ServiceName,
+  type ServicePlan,
   SnapshotId,
   type SnapshotInfo,
   appliedPlanRecord,
   planAppIdentity,
   planDataId,
 } from "@lando/sdk/schema";
-import { DataMover, type FileSyncEngineShape, RuntimeProviderRegistry } from "@lando/sdk/services";
+import {
+  DataMover,
+  type FileSyncEngineShape,
+  RuntimeProviderRegistry,
+  ToolingEngine,
+} from "@lando/sdk/services";
 import { TestFileSyncEngine, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Cause, DateTime, Effect, Exit, Layer } from "effect";
 import {
@@ -527,3 +536,103 @@ test.each([true, false])(
     expect(harness.applied()).toEqual(fresh ? undefined : appliedPlanRecord(oldPlan));
   },
 );
+
+const secretSource = join(changedPlan.root, "rotation-token.txt");
+const secretEntry = {
+  name: "token",
+  uid: 0,
+  gid: 0,
+  mode: 0o444,
+  source: { kind: "file", path: AbsolutePath.make(secretSource) },
+} as const;
+const web = changedPlan.services[ServiceName.make("web")];
+if (web === undefined) throw new Error("Missing web service");
+const secretServices = [
+  [
+    "a secret file",
+    { ...web, secretFiles: [{ ...secretEntry, target: PortablePath.make("/run/secrets/token") }] },
+  ],
+  [
+    "a build secret",
+    {
+      ...web,
+      artifact: { kind: "build" as const, context: changedPlan.root },
+      buildSecrets: [{ ...secretEntry, id: "token" }],
+    },
+  ],
+] as const;
+const rotationWith = (service: ServicePlan, events: AppPlan["events"]) =>
+  Effect.runPromise(
+    rotationHarness({
+      desired: {
+        ...syncPlan({ ...changedPlan, services: { ...changedPlan.services, [service.name]: service } }),
+        events,
+      },
+    }),
+  );
+
+test.each(secretServices)(
+  "a rotation waits for the pre-start step that writes the source of %s",
+  async (_, service) => {
+    const harness = await rotationWith(service, {
+      "pre-start": [
+        { step: { cmd: "write-token", service: "web" }, source: "host", sourceIndex: 0, status: "active" },
+      ],
+    });
+    const steps = Layer.succeed(
+      ToolingEngine,
+      ToolingEngine.of({
+        id: "test",
+        run: ({ tool }) =>
+          Effect.sync(() => {
+            writeFileSync(secretSource, "token");
+            return { tool, service: ":host", exitCode: 0, stdout: "", stderr: "" };
+          }),
+      }),
+    );
+    try {
+      await Effect.runPromise(start(harness).pipe(Effect.provide(steps)));
+    } finally {
+      rmSync(secretSource, { force: true });
+    }
+    expect(harness.calls).toContain("retire");
+    expect(harness.calls.at(-1)).toBe("apply");
+  },
+);
+
+test.each(secretServices)("a rotation keeps the old app when nothing can write %s", async (_, service) => {
+  const harness = await rotationWith(service, {});
+  expect(await Effect.runPromise(Effect.flip(start(harness)))).toMatchObject({
+    _tag: "SecretNotFoundError",
+    secret: "token",
+  });
+  expect(harness.calls).toEqual([]);
+});
+
+test("a rotation leaves a file that an earlier service's build can write to the apply that needs it", async () => {
+  const worker = changedPlan.services[ServiceName.make("worker")];
+  if (worker === undefined) throw new Error("Missing worker service");
+  const harness = await Effect.runPromise(
+    rotationHarness({
+      desired: syncPlan({
+        ...changedPlan,
+        services: {
+          [web.name]: {
+            ...web,
+            extensions: {
+              ...web.extensions,
+              "@lando/core/service-features": { buildSteps: [{ phase: "app", command: "install" }] },
+            },
+          },
+          [worker.name]: {
+            ...worker,
+            provenance: { derivedFrom: web.name },
+            secretFiles: [{ ...secretEntry, target: PortablePath.make("/run/secrets/token") }],
+          },
+        },
+      }),
+    }),
+  );
+  await Effect.runPromiseExit(start(harness));
+  expect(harness.calls).toContain("apply");
+});

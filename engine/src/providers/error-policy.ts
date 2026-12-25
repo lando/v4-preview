@@ -32,6 +32,7 @@ export const withProviderErrorRedaction = (
     prepareFileSyncTargets,
     quiesceRetainedFileSync,
     disposeFileSyncTargets,
+    previewApply,
     reconcileAppNetworks,
     resume,
     suspend,
@@ -107,6 +108,9 @@ export const withProviderErrorRedaction = (
     ...(disposeFileSyncTargets === undefined
       ? {}
       : { disposeFileSyncTargets: (plan) => effect(disposeFileSyncTargets.call(runtime, plan)) }),
+    ...(previewApply === undefined
+      ? {}
+      : { previewApply: (plan, options) => effect(previewApply.call(runtime, plan, options)) }),
     apply: (plan, options) => effect(runtime.apply(plan, options)),
     restart: (target) => effect(runtime.restart(target)),
     ...(reconcileAppNetworks === undefined

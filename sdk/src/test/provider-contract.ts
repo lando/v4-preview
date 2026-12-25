@@ -54,6 +54,7 @@ import { checkProviderFixtureLogs, waitForProviderFixture } from "./provider-fix
 import { checkHealthyDependencyContinuation } from "./provider-healthy-continuation.ts";
 import { checkHostChangeProposals } from "./provider-host-changes.ts";
 import { checkParkedServices } from "./provider-parked-services.ts";
+import { checkPreviewApply } from "./provider-preview-apply.ts";
 import { checkSecretFiles } from "./provider-secret-files.ts";
 import { checkProviderStartupDns } from "./provider-startup-dns.ts";
 
@@ -66,7 +67,8 @@ export const CONTRACT_MATRIX_PLATFORMS: ReadonlyArray<HostPlatform> = ["darwin",
  * shape, re-apply idempotency, list shape, both bring-down dispositions for the
  * whole app and for one observed container, volume-preserving removal, and no
  * logs for a planned service whose container was removed, and, for a provider that declares
- * `parkedServices`, that a parked service holds its container without running its own program.
+ * `parkedServices`, that a parked service holds its container without running its own program. For a
+ * provider with `previewApply`, each answer must match what the next apply reports.
  * Supply a digest-qualified fixture reference to also verify artifact pull integrity.
  *
  * Each run uses its own app id and app root. It removes its fixtures even when an assertion fails,
@@ -664,6 +666,7 @@ const checkAppliedFixture = Effect.fnUntraced(function* (
       .pipe(providerContractStep("bringDown remove after configs realization"));
   }
 
+  yield* checkPreviewApply(provider, testAppPlan);
   yield* checkSecretFiles(provider, testAppPlan);
   yield* checkBuildSecrets(provider, testAppPlan);
 

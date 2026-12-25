@@ -963,6 +963,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["sdk/src/test/plan-fixtures.ts"],
   },
   {
+    feature: "secret-checks",
+    guide: "docs/guides/config/secret-stores.mdx",
+    sources: ["engine/src/operations/secret-check.ts", "engine/src/services/needed-secrets.ts"],
+  },
+  {
     feature: "secret-commands",
     guide: "docs/guides/config/secrets-in-commands.mdx",
     sources: [
@@ -978,6 +983,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "container-runtime/src/container-secrets.ts",
       "container-runtime/src/secret-file-targets.ts",
       "container-runtime/src/secret-files.ts",
+      "engine/src/operations/stale-secret-files.ts",
       "engine/src/planner/authored-secret-files.ts",
       "engine/src/planner/secret-file-capabilities.ts",
       "engine/src/project-approval/reviewed-secret-files.ts",

@@ -24,6 +24,8 @@ const replacementReason = (reason: ServiceContainerChange["reason"]): string => 
       return "because its host port was taken";
     case "secret-file":
       return "because the value of a secret file changed";
+    case "data-root":
+      return "because an earlier Lando version created it";
     case "reconcile":
     case undefined:
       return "because it was recreated on request";
