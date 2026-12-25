@@ -118,6 +118,10 @@
       "digest": "3f0228e70dc16cda2980564a6e3cb110d0624f370904310031f950a6028eaf36"
     },
     {
+      "fixture": "docs/guides/build-steps/fixtures/build-steps-https-token",
+      "digest": "c5495b5c613eb8c5c5946b2226abf579b911c484290952f225767e215446ad95"
+    },
+    {
       "fixture": "docs/guides/build-steps/fixtures/build-steps-invalid-user",
       "invalid": {
         "status": "invalid",
@@ -253,6 +257,17 @@
       "digest": "4ebcae72dcf5a49539cc758cb2a75a05fe18eff3244d8789a12e16ad23a7ebd0"
     },
     {
+      "fixture": "docs/guides/compose-service-block/fixtures/compose-inline-files-refused",
+      "invalid": {
+        "status": "invalid",
+        "tag": "LandofileValidationError"
+      }
+    },
+    {
+      "fixture": "docs/guides/compose-service-block/fixtures/compose-inline-files",
+      "digest": "70332a7c6153aa794ee0d2b0495bb8358437a8a43bfbfef3f2b0c582d0498dd1"
+    },
+    {
       "fixture": "docs/guides/compose-service-block/fixtures/compose-log-size",
       "digest": "3c7c8bf6c875ca9a3c89a7a26be28b6c03db56adaf98e8db11b73534f6a9646c"
     },
@@ -273,6 +288,10 @@
         "status": "invalid",
         "tag": "ComposeKeyRejectedError"
       }
+    },
+    {
+      "fixture": "docs/guides/compose-service-block/fixtures/compose-secrets",
+      "digest": "c67f045917164e2050d49912f0e5575999a67714adbfb873c4265f0c51b0b1b4"
     },
     {
       "fixture": "docs/guides/compose-service-block/fixtures/compose-service-block-demo",
@@ -1735,7 +1754,7 @@
     },
     {
       "fixture": "docs/guides/php-deployer/fixtures/deployer-demo",
-      "digest": "4dce638500d4d2be30b990ad49d356062f9156771308fcd82e621eb79a6011c3"
+      "digest": "3dd5e111164bd7755a3609f11d8a8cda716fb36f4ae277b332ce571d35e6b604"
     },
     {
       "fixture": "docs/guides/php-ffmpeg-worker/fixtures/ffmpeg-demo",
@@ -2069,6 +2088,10 @@
       }
     },
     {
+      "fixture": "docs/guides/secret-stores/fixtures/secret-stores-build-secrets",
+      "digest": "2aa349976529e9a663e12776de17d3702f55cbee103a45eb1fb40e7ccb161551"
+    },
+    {
       "fixture": "docs/guides/secret-stores/fixtures/secret-stores-commands",
       "digest": "fdcbb2c31af9d73c7b9f5a98b5dd8f48de01d0beb5bfe8f20cb3fea0af887657"
     },
@@ -2097,11 +2120,23 @@
       "digest": "9defe54efdcb4dcfb11290c7eff5ebe8905de3cddc6e1ce470ffe07466172ec7"
     },
     {
+      "fixture": "docs/guides/secret-stores/fixtures/secret-stores-private-packages",
+      "digest": "79ffbbd782c734f69613e280875f105bb93b8885ab14c0a8d4f87a49cb7c0d40"
+    },
+    {
       "fixture": "docs/guides/secret-stores/fixtures/secret-stores-refused-position",
       "invalid": {
         "status": "invalid",
         "tag": "LandofileValidationError"
       }
+    },
+    {
+      "fixture": "docs/guides/secret-stores/fixtures/secret-stores-secret-files",
+      "digest": "db1d8098350f2ebfa77a182ec68dba3e3e0bff7ac534e9e45e1ff1b5c6899992"
+    },
+    {
+      "fixture": "docs/guides/secret-stores/fixtures/secret-stores-secret-refused",
+      "digest": "37137bdc32f4dec032107aacb457b543bfd1cb1a5aa1b61511b5f1d02fa849d6"
     },
     {
       "fixture": "docs/guides/secret-stores/fixtures/secret-stores-whole-token",
@@ -2208,7 +2243,7 @@
     },
     {
       "fixture": "docs/guides/ssh-server/fixtures/ssh-demo",
-      "digest": "a828ee58c9cbe339f471365ed8524cd4e7848c7ecf4f46e4392e9e4875cf6f29"
+      "digest": "ecc9b458fb54d750255b8cfa417cd019ca75519ee4a0965650a7131a93ecd26b"
     },
     {
       "fixture": "docs/guides/ssh-sidecar/fixtures/sidecar-default",
@@ -2483,7 +2518,7 @@
     },
     {
       "fixture": "docs/guides/xhprof-xhgui/fixtures/xhprof-demo",
-      "digest": "3fac56025926e86dfdd682e896a9bfb7506c4943894ec16bbf4bb4ea6e3ec0d2"
+      "digest": "91bd3273a289aa51f8f493533cd73b4ba334cebade955db094a86f7edd8d0c3c"
     },
     {
       "fixture": "docs/guides/your-landofile/fixtures/anchor-edit",

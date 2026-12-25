@@ -81,7 +81,8 @@ const plan: CurrentExecutableAppPlan = makeExecutableAppPlanFixture({
 });
 const provider: RuntimeProviderShape = {
   ...TestRuntimeProvider,
-  readAppEnvironment: () => Effect.succeed([Redacted.make(password), Redacted.make(slashPassword)]),
+  readAppEnvironment: () =>
+    Effect.succeed([{ value: Redacted.make(password) }, { value: Redacted.make(slashPassword) }]),
   execStream: () =>
     Stream.fromIterable<ExecChunk>([
       { kind: "stdout", chunk: new TextEncoder().encode(bareLine.slice(0, 8)) },
