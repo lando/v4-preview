@@ -34,7 +34,11 @@ import { composeKnobsForDialect } from "@lando/container-runtime/podman/compose-
 import { getContainerDiedEvents as getRuntimeContainerDiedEvents } from "@lando/container-runtime/podman/container-events";
 import { crunExecAdvisory } from "@lando/container-runtime/podman/crun-exec-oom-score-adj";
 import type { MachineSshBridgeHost } from "@lando/container-runtime/podman/machine-ssh-bridge";
-import { podmanDoctor, podmanSocketUnavailable } from "@lando/container-runtime/podman/socket-guidance";
+import {
+  podmanDoctor,
+  podmanSocketAccess,
+  podmanSocketUnavailable,
+} from "@lando/container-runtime/podman/socket-guidance";
 import {
   MINIMUM_PODMAN_VERSION,
   podmanVersionMeetsFloor,
@@ -94,6 +98,7 @@ const providerIdBranded = ProviderId.make(PROVIDER_ID);
 const PODMAN_CTX_BASE = {
   providerId: "podman",
   remediation: podmanDoctor,
+  socketAccessRemediation: podmanSocketAccess,
 } as const;
 
 const unreachablePodman = (error: ProviderUnavailableError) =>
@@ -583,7 +588,10 @@ const podmanUnavailable = (
     providerId: PROVIDER_ID,
     operation,
     message: redactString(`The Podman socket "${socketPath}" is not reachable.`, redactor),
-    remediation: podmanSocketUnavailable,
+    remediation:
+      cause instanceof ProviderUnavailableError && cause.remediation === podmanSocketAccess
+        ? podmanSocketAccess
+        : podmanSocketUnavailable,
     ...(cause === undefined ? {} : { cause }),
   });
 };

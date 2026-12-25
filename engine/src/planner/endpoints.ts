@@ -257,7 +257,9 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       authoredCommand: entry.authoredCommand,
       extensions: { ...extensions, ...projectUserMapping },
     });
+    // A scratch start runs no sync sessions, so a planned sync volume would stay empty.
     const engine =
+      input.appKind !== "scratch" &&
       appMount !== undefined &&
       input.providerCapabilities.bindMountPerformance === "slow" &&
       draft.normalizedConfig.appMount !== false &&

@@ -1,5 +1,4 @@
 import { basename, join, relative, sep } from "node:path";
-import { assertNoTemplateRun, withTemplateRunJournal } from "@lando/engine/template-run/journal";
 import { CORE_VERSION } from "@lando/engine/version";
 import { satisfiesRange } from "@lando/landofile/version-constraint";
 import {
@@ -29,7 +28,6 @@ import {
 import { unadmitted } from "./consent-evidence";
 import {
   type DestinationTarget,
-  type OccupiedDestinationPolicy,
   requireMcpDestination,
   resolveAddDestination,
   resolveDestination,
@@ -37,18 +35,7 @@ import {
 } from "./destination";
 import { emptyExistingFileReader } from "./existing-file";
 import { type AddProjectContext, resolveAddProjectRoot } from "./existing-project";
-import {
-  type LoadedTemplate,
-  checkOutputPath,
-  conflict,
-  observeDestination,
-  publish,
-  publishAdd,
-  publishInPlace,
-  sameDestination,
-  templateBatchRequest,
-  templateBatches,
-} from "./files";
+import { type LoadedTemplate, checkOutputPath, publish, publishAdd } from "./files";
 import { TEMPLATE_LANDOFILE } from "./lando-part";
 import { observeTemplateAcquire, observeTemplatePublication } from "./lifecycle";
 import { planFiles } from "./plan";
@@ -158,7 +145,6 @@ interface LocateRequest {
   readonly ref: string;
   readonly indexUrl?: string | undefined;
   readonly sessionCwd?: string | undefined;
-  readonly exportCheckpoint: boolean;
 }
 
 export const locate = Effect.fnUntraced(function* (request: LocateRequest) {
@@ -174,11 +160,6 @@ export const locate = Effect.fnUntraced(function* (request: LocateRequest) {
   const remote = location.kind === "git" || location.kind === "index";
   if (remote && request.operation === "create" && request.caller === "embedded")
     return yield* consentRequired("caller-not-authorized", [], request.caller);
-  if (remote && request.exportCheckpoint)
-    return yield* templateUsageError(
-      request.commandId,
-      "Export checkpoints require a standalone local template.",
-    );
   return {
     [locatedBrand]: true as const,
     location,
@@ -283,44 +264,10 @@ export interface TemplatePlanInput {
   readonly interaction: TemplatePlanInteraction;
   readonly approval: { readonly yes: boolean; readonly trust: boolean; readonly approve?: string };
   readonly dryRun: boolean;
-  readonly exportCheckpoint?: { readonly files: readonly string[]; readonly directories: readonly string[] };
   readonly pluginAuthoringKit?: AuthoringKitSource;
 }
 
-type PluginPlan = Effect.Success<ReturnType<typeof planPluginFiles>>;
-
-type PublicationIntent =
-  | { readonly kind: "files" }
-  | { readonly kind: "plugin-authoring-kit" }
-  | {
-      readonly kind: "export-checkpoint";
-      readonly files: readonly string[];
-      readonly directories: readonly string[];
-    };
-
-type PublicationPlan =
-  | { readonly kind: "files" }
-  | { readonly kind: "plugin-authoring-kit"; readonly plan: PluginPlan }
-  | {
-      readonly kind: "export-checkpoint";
-      readonly files: readonly string[];
-      readonly directories: readonly string[];
-    };
-
 const fileMode = (mode: number | undefined) => (mode ?? 0o644).toString(8).padStart(4, "0");
-
-const occupiedPolicy = (intent: PublicationIntent, dryRun: boolean): OccupiedDestinationPolicy => {
-  switch (intent.kind) {
-    case "export-checkpoint":
-      return "export-checkpoint";
-    case "plugin-authoring-kit":
-      return dryRun ? "refuse" : "resume-bundled-plugin";
-    case "files":
-      return "refuse";
-    default:
-      return intent satisfies never;
-  }
-};
 
 /** The folder `addTo` names for this run, checked like any other output path. `.` is the project root. */
 const addToFolder = Effect.fnUntraced(function* (
@@ -351,7 +298,7 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
   const { commandId, caller, cwd, sessionCwd, template } = acquired;
   const mode = input.mode;
   const { source } = template;
-  const { id, title, description, version, target, values } = source;
+  const { id, title, description, version, target } = source;
   const capabilities = TEMPLATE_CAPABILITIES[template.kind];
   if (mode === "new" && target === "existing")
     return yield* modeTargetError("new", id, templateRef(acquired.location));
@@ -373,36 +320,9 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
     if (question.type === "secret") yield* checkSecretAnswer(answer, value);
   }
   const dryRun = input.dryRun;
-  const publicationIntent: PublicationIntent =
-    input.exportCheckpoint !== undefined
-      ? {
-          kind: "export-checkpoint",
-          files: input.exportCheckpoint.files,
-          directories: input.exportCheckpoint.directories,
-        }
-      : template.kind === "bundled" && id === "plugin"
-        ? { kind: "plugin-authoring-kit" }
-        : { kind: "files" };
-  if (mode === "add" && publicationIntent.kind === "plugin-authoring-kit")
+  const isPluginTemplate = template.kind === "bundled" && id === "plugin";
+  if (mode === "add" && isPluginTemplate)
     return yield* modeTargetError("add", id, templateRef(acquired.location));
-  if (
-    publicationIntent.kind === "export-checkpoint" &&
-    (template.kind !== "local" ||
-      template.parent !== undefined ||
-      questions.length > 0 ||
-      source.lando !== undefined ||
-      Object.keys(values ?? {}).length > 0)
-  )
-    return yield* templateUsageError(
-      commandId,
-      "Export checkpoints require a standalone local template with static files and no answers.",
-    );
-  if (publicationIntent.kind === "export-checkpoint" && input.destination === undefined)
-    return yield* templateUsageError(
-      commandId,
-      "Export checkpoint approval requires an existing destination.",
-      "Name the existing project directory, for example . for the working directory.",
-    );
 
   // Restricted sources see the destination as spelled, without host or project context.
   const projectScopes = ({ root, identity }: DestinationTarget) =>
@@ -445,18 +365,16 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
       fallback: id,
       picking: input.picked,
       policy: capabilities.destination,
-      onOccupied: occupiedPolicy(publicationIntent, dryRun),
+      resumeBundledPlugin: isPluginTemplate && !dryRun,
     });
     destinationTarget = resolved.target;
     projectTarget = resolved.target;
     recovering = resolved.recovering;
     project = yield* projectScopes(projectTarget);
-    yield* assertNoTemplateRun(destinationTarget.root);
   }
 
   const projectRoot = projectTarget.root;
   const destination = destinationTarget.root;
-  const destinationIdentity = destinationTarget.identity;
   const outputPrefix =
     mode === "add" && destination !== projectRoot
       ? relative(projectRoot, destination).split(sep).join("/")
@@ -470,11 +388,6 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
       }),
     );
   const appName = mode === "add" ? basename(projectRoot) : instance;
-  if (publicationIntent.kind === "export-checkpoint" && destinationIdentity === undefined)
-    return yield* templateUsageError(
-      commandId,
-      "Export checkpoint approval requires an existing destination.",
-    );
   const scopePath = capabilities.scopes === "full" ? destination : destinationTarget.requested;
   const { root, children, answers } = yield* resolveTemplatePrompts(
     template,
@@ -509,51 +422,21 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
     ...(addProject === undefined ? {} : { loadedConfigPaths: addProject.loadedConfigPaths }),
     preview: dryRun,
   });
-  const publication: PublicationPlan =
-    publicationIntent.kind === "plugin-authoring-kit"
-      ? {
-          kind: "plugin-authoring-kit",
-          plan: yield* planPluginFiles(root.scopes, ordinary.outputs, input.pluginAuthoringKit, verifyOutput),
-        }
-      : publicationIntent;
+  const pluginPlan = isPluginTemplate
+    ? yield* planPluginFiles(root.scopes, ordinary.outputs, input.pluginAuthoringKit, verifyOutput)
+    : undefined;
   const { steps, fragments } = ordinary;
-  const messages = (applied: boolean): readonly string[] => {
-    switch (publication.kind) {
-      case "plugin-authoring-kit":
-        return [
+  const messages = (applied: boolean): readonly string[] =>
+    pluginPlan === undefined
+      ? ordinary.messages
+      : [
           ...ordinary.messages,
           applied
             ? "After the authored files, Lando materialized its bundled SDK, compiler and types offline in node_modules/ (ignored by Git)."
             : "After the authored files, Lando will materialize its bundled SDK, compiler and types offline in node_modules/ (ignored by Git); dependency files are not listed.",
         ];
-      case "files":
-      case "export-checkpoint":
-        return ordinary.messages;
-      default:
-        return publication satisfies never;
-    }
-  };
-  const outputs = publication.kind === "plugin-authoring-kit" ? publication.plan.outputs : ordinary.outputs;
+  const outputs = pluginPlan?.outputs ?? ordinary.outputs;
   const missing = yield* missingTemplatePlugins([root, ...children.values()]);
-  if (publication.kind === "export-checkpoint") {
-    const approved = new Set([...publication.files, ...publication.directories]);
-    if (
-      !dryRun &&
-      (outputs.length === 0 ||
-        outputs.some(
-          ({ action, path, replaced, mode }) =>
-            action !== "copy" ||
-            replaced ||
-            path.includes("/") ||
-            approved.has(path) ||
-            ((mode ?? 0o644) & 0o004) === 0,
-        ))
-    )
-      return yield* templateUsageError(
-        commandId,
-        "Checkpoint-approved creation requires new, publicly readable static root files.",
-      );
-  }
   const [firstMissing] = missing;
   if (dryRun && firstMissing !== undefined) return yield* missingPlugin(firstMissing);
   const nothingToWrite = mode === "add" && outputs.length === 0;
@@ -660,72 +543,32 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
     approval: plannedApproval,
   };
   const publishAll = Effect.gen(function* () {
-    switch (publication.kind) {
-      case "files": {
-        if (addProject !== undefined) {
-          const writtenPaths = new Set(outputs.map(({ path }) => path));
-          const readConditions = addProject.trackedFiles.readConditions(writtenPaths);
-          const verifyTarget =
-            destinationTarget === projectTarget
-              ? verifyDestination(projectTarget)
-              : verifyDestination(projectTarget).pipe(Effect.andThen(verifyDestination(destinationTarget)));
-          yield* publishAdd(projectRoot, outputs, verifyTarget, readConditions);
-        } else {
-          yield* publish(destination, outputs, verifyDestination(destinationTarget));
-        }
-        return [
-          ...(ordinary.hasFileOutputs ? (["files"] as const) : []),
-          ...(outputs.some(
-            ({ landoOrigin, path }) => landoOrigin !== undefined || path === TEMPLATE_LANDOFILE,
-          )
-            ? (["lando"] as const)
-            : []),
-        ] satisfies readonly TemplatePublicationStepKind[];
-      }
-      case "plugin-authoring-kit": {
-        const { recovered } = yield* publishPluginFiles(destination, publication.plan);
-        return recovered ? ([] as const) : (["files"] as const);
-      }
-      case "export-checkpoint": {
-        const verifyDestinationTarget = Effect.gen(function* () {
-          const observed = yield* observeDestination(destination);
-          if (
-            destinationIdentity === undefined ||
-            observed.identity === undefined ||
-            !sameDestination(destinationIdentity, observed.identity)
-          )
-            return yield* conflict(destination);
-        });
-        yield* withTemplateRunJournal(destination, (journal) =>
-          Effect.gen(function* () {
-            yield* verifyDestinationTarget;
-            const batches = yield* templateBatches();
-            if ((yield* batches.readJournal(destination)) !== null) return yield* conflict(destination);
-            return yield* journal.runWithExportCheckpoint(
-              publication.files,
-              publication.directories,
-              {
-                mode: "add",
-                templateDigest: sha256Hex(JSON.stringify({ id, version, source: template.kind })),
-                planDigest: sha256Hex(JSON.stringify(outputs.map(({ path, mode }) => [path, mode]))),
-                answerDigest: sha256Hex("[]"),
-              },
-              verifyDestinationTarget.pipe(
-                Effect.andThen(publishInPlace(templateBatchRequest(destination, outputs), true, batches)),
-              ),
-            );
-          }),
-        );
-        return ["files"] as const;
-      }
-      default:
-        return publication satisfies never;
+    if (pluginPlan !== undefined) {
+      const { recovered } = yield* publishPluginFiles(destination, pluginPlan);
+      return recovered ? ([] as const) : (["files"] as const);
     }
+    if (addProject !== undefined) {
+      const writtenPaths = new Set(outputs.map(({ path }) => path));
+      const readConditions = addProject.trackedFiles.readConditions(writtenPaths);
+      const verifyTarget =
+        destinationTarget === projectTarget
+          ? verifyDestination(projectTarget)
+          : verifyDestination(projectTarget).pipe(Effect.andThen(verifyDestination(destinationTarget)));
+      yield* publishAdd(projectRoot, outputs, verifyTarget, readConditions);
+    } else {
+      yield* publish(destination, outputs, verifyDestination(destinationTarget));
+    }
+    return [
+      ...(ordinary.hasFileOutputs ? (["files"] as const) : []),
+      ...(outputs.some(({ landoOrigin, path }) => landoOrigin !== undefined || path === TEMPLATE_LANDOFILE)
+        ? (["lando"] as const)
+        : []),
+    ] satisfies readonly TemplatePublicationStepKind[];
   });
   const apply = Effect.gen(function* () {
     if (
       caller === "mcp" &&
-      (publication.kind !== "files" ||
+      (isPluginTemplate ||
         source.lando !== undefined ||
         steps.some((step) => step.active && step.kind !== "files" && step.kind !== "message"))
     )
@@ -756,7 +599,6 @@ export const plan = Effect.fn("Template.plan")(function* (acquired: Acquired, in
       if (first === undefined) return [];
       const refresh = yield* Effect.serviceOption(PluginGraphRefresh);
       if (
-        publication.kind === "export-checkpoint" ||
         dryRun ||
         caller !== "native-cli" ||
         input.interaction.noPrompt ||

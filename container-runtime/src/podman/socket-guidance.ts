@@ -5,6 +5,7 @@ const socketSetup =
   "Ensure your user-installed Podman is running (e.g. `systemctl --user start podman.socket` on Linux). Verify the socket path or `DOCKER_HOST` env.";
 const genericDoctorSentence = "Run `lando doctor` for a full diagnostic.";
 export const podmanSocketUnavailable = `${socketSetup} ${genericDoctorSentence}`;
+export const podmanSocketAccess = `Your user can't open the Podman socket. If \`DOCKER_HOST\` names another user's socket, unset it to use your own, then retry. ${genericDoctorSentence}`;
 export const podmanDoctor =
   "Run `lando doctor --provider=podman` to inspect the Podman socket, then retry the failing command.";
 

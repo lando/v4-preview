@@ -303,16 +303,18 @@ describe("selected app stop", () => {
     const drained: string[] = [];
     const paused: string[] = [];
     const terminated: string[] = [];
+    const synced: string[] = [];
     const selected = runSelectedStop(plannedApp, {
       services: [redis.name],
       appliedFileSyncState: "accelerated",
       appliedFileSyncSessions: [webSession.spec, redisSession.spec],
+      onPrepareFileSync: () => void synced.push("targets"),
       fileSync: {
         ...TestFileSyncEngine,
         id: "mutagen",
         isAvailable: Effect.succeed(true),
         listSessions: () => Effect.sync(() => [...sessions.values()]),
-        flushSession: () => Effect.void,
+        flushSession: (ref) => Effect.sync(() => void synced.push(String(ref))),
         pauseSession: (ref) =>
           Effect.sync(() => {
             paused.push(String(ref));
@@ -340,6 +342,8 @@ describe("selected app stop", () => {
       await Effect.runPromise(selected.stop());
       expect(drained).toEqual([]);
       expect(terminated).toEqual([]);
+      // An engine restart may have stopped the sync targets, so they are readied before the last sync.
+      expect(synced).toEqual(["targets", String(redisSession.ref)]);
       expect(paused).toEqual([String(redisSession.ref)]);
       expect(sessions.get(webSession.ref)?.status).toBe("running");
     } finally {

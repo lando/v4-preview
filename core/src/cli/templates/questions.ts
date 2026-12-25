@@ -53,8 +53,6 @@ const reserved = new Set([
   "checksum",
   "index-url",
   "no-start",
-  "keep-failed",
-  "abort",
 ]);
 // The describe wire envelope deliberately projects only its documented fields.
 const describedKeys = [

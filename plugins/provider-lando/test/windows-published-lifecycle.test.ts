@@ -19,6 +19,7 @@ import {
 } from "@lando/sdk/schema";
 import { makeAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
+import { loadPublishedContainerReceipt, savePublishedContainerReceipt } from "../src/windows-nft-receipt.ts";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
 import { makeRuntimeProvider } from "./provider-fixture.ts";
 
@@ -139,6 +140,7 @@ describe("managed Windows published lifecycle", () => {
       const releaseLock = deferred();
       const teardownWaiting = deferred();
       const calls: string[] = [];
+      let removed = false;
       const baseState = makePluginStateStore(
         makeTestStateStore().service,
         AbsolutePath.make(directory),
@@ -160,7 +162,7 @@ describe("managed Windows published lifecycle", () => {
             return Effect.succeed({
               status: 200,
               body: JSON.stringify(
-                Object.values(newer.services).map((service) => {
+                Object.values(removed ? {} : newer.services).map((service) => {
                   const name = landoServiceContainerName(newer.slug, service.name);
                   return {
                     Id: `${name}-id`,
@@ -184,8 +186,11 @@ describe("managed Windows published lifecycle", () => {
               const name = landoServiceContainerName(newer.slug, service.name);
               return reference === name || reference === `${name}-id`;
             });
+            if (calls.includes(`DELETE /containers/${reference}?force=true&v=true`))
+              return Effect.succeed({ status: 404, body: "{}" });
+            if (reference === "a-replacement-container") return Effect.succeed({ status: 200, body: "{}" });
             return Effect.succeed(
-              service === undefined
+              service === undefined || removed
                 ? { status: 404, body: "{}" }
                 : {
                     status: 200,
@@ -222,6 +227,9 @@ describe("managed Windows published lifecycle", () => {
             upgrade: Effect.void,
             teardown: Effect.void,
             matchingPublishPorts: (ports) => Effect.succeed(ports),
+            publishedRuleSnapshot: Effect.succeed({ kernelBootId: "boot", nftJson: '{"nftables":[]}' }),
+            hostPortOwners: () => Effect.succeed(new Map()),
+            deletePublishedRule: () => Effect.void,
           },
           appliedPlanState: stateStore,
           sanitizeAppliedPlan: (plan) => plan,
@@ -240,6 +248,25 @@ describe("managed Windows published lifecycle", () => {
         primaryService: stale.primaryService,
       });
       await Effect.runPromise(persistAppliedPlan(stateStore, stale));
+      const portReceipt = (service: string) =>
+        Effect.runPromise(loadPublishedContainerReceipt(stateStore, "global", service));
+      const savePortReceipt = (service: string, containerId: string) =>
+        Effect.runPromise(
+          savePublishedContainerReceipt(stateStore, {
+            machineCreated: "created",
+            kernelBootId: "boot",
+            networkId: "3a".repeat(32),
+            networkName: "lando-vm-generation",
+            subnet: "10.89.3.0/24",
+            containerId,
+            appId: "global",
+            serviceId: service,
+            containerAddress: "10.89.3.8",
+            rules: [],
+          }),
+        );
+      await savePortReceipt(serviceName, "lando-global--traefik-id");
+      await savePortReceipt(extraName, "a-replacement-container");
       const hold = Effect.runPromise(
         baseState.withLock(
           "windows-published-lifecycle",
@@ -270,6 +297,25 @@ describe("managed Windows published lifecycle", () => {
           ]),
         );
         expect(calls).toContain("POST /containers/lando-global--metrics-id/stop");
+        // Destroy drops the port receipt of a container it removed, never one naming another container.
+        if (action === "destroy") expect(await portReceipt(serviceName)).toBeUndefined();
+        expect(await portReceipt(extraName)).toMatchObject({ containerId: "a-replacement-container" });
+        if (action === "quiesce") return;
+        // A retry that finds the containers already gone drops the receipts an earlier attempt left.
+        removed = true;
+        await Effect.runPromise(persistAppliedPlan(stateStore, newer));
+        await savePortReceipt(serviceName, "lando-global--traefik-id");
+        const retried = await Effect.runPromise(
+          provider.bringDown({ app: stale.id, plan: newer }, { containers: "remove", volumes: false }),
+        );
+        expect(retried).toMatchObject({
+          containers: expect.arrayContaining([
+            expect.objectContaining({ service: serviceName, action: "absent" }),
+            expect.objectContaining({ service: extraName, action: "absent" }),
+          ]),
+        });
+        expect(await portReceipt(serviceName)).toBeUndefined();
+        expect(await portReceipt(extraName)).toMatchObject({ containerId: "a-replacement-container" });
       } finally {
         releaseLock.resolve();
         await hold;

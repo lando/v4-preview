@@ -175,7 +175,11 @@ describe("provider-lando system machine runner argv", () => {
       "",
       Array.from("WSL 2 requires an update to its kernel component.").join("\0"),
     ],
-    ["WSL guest OS import failure", "", "Error: the WSL import of guest OS failed: exit status 0xffffffff"],
+    [
+      "WSL guest OS import failure",
+      "",
+      "Error: the WSL import of guest OS failed: command C:\\WINDOWS\\system32\\wsl.exe [C:\\WINDOWS\\system32\\wsl.exe --import podman-lando dist rootfs.tar --version 2] failed: exit status 0xffffffff",
+    ],
   ] as const) {
     test(`win32 create recognizes Podman's ${name} as a virtualization prerequisite`, async () => {
       const failingSpawn: MachineSpawn = () => ({

@@ -1053,7 +1053,6 @@
       "TemplateManifestError",
       "TemplatePolicyError",
       "TemplateRequirementError",
-      "TemplateRunStateError",
       "TemplateSourceError",
       "TemplateTargetError",
       "ToolExtractError",
