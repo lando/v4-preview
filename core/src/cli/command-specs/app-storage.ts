@@ -48,7 +48,7 @@ const runStoragePruneCommand = Effect.fn("StoragePruneCommand.run")(function* (i
   const approved = preview.volumes.flatMap(({ approval }) => (approval === undefined ? [] : [approval]));
   if (approved.length > 0) {
     const redaction = yield* RedactionService;
-    const redactor = yield* redaction.forProfile("secrets", { sourceEnv: (yield* CliInvocation).env });
+    const redactor = yield* redaction.forProfile("secrets", { hostEnv: (yield* CliInvocation).env });
     yield* confirmCommand(input, {
       commandId: "app:storage:prune",
       ...storagePruneQuestion(preview, redactor, DateTime.zoneMakeLocal()),
@@ -125,7 +125,7 @@ const runStorageResetCommand = Effect.fn("StorageResetCommand.run")(function* (i
     );
   const preview = yield* previewAppStorageReset(options);
   const redaction = yield* RedactionService;
-  const redactor = yield* redaction.forProfile("secrets", { sourceEnv: (yield* CliInvocation).env });
+  const redactor = yield* redaction.forProfile("secrets", { hostEnv: (yield* CliInvocation).env });
   yield* confirmCommand(input, {
     commandId: resetId,
     ...storageResetQuestion(preview, redactor),

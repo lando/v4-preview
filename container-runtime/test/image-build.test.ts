@@ -167,7 +167,7 @@ test("buildContainerArtifact preserves shell and exec RUN forms and rejects cont
         return { status: 200, body: "" };
       }),
   };
-  const providerOptions = { providerId, api, sourceEnv: {} };
+  const providerOptions = { providerId, api, hostEnv: {} };
 
   await Effect.runPromise(
     buildContainerArtifact(
@@ -272,7 +272,7 @@ test("buildContainerArtifact renders an authored build step over a referenced ar
         labels: { "dev.lando.test": "build" },
         ref: "lando-build-docker-web-authored-build-step",
       },
-      { providerId, api, sourceEnv: {} },
+      { providerId, api, hostEnv: {} },
     ),
   );
 
@@ -310,7 +310,7 @@ test("buildContainerArtifact pins a resolved base digest in derived Dockerfiles"
         labels: { "dev.lando.test": "build" },
         ref: "lando-build-docker-web-resolved-base",
       },
-      { providerId, api, sourceEnv: {} },
+      { providerId, api, hostEnv: {} },
     ),
   );
 
@@ -352,7 +352,7 @@ test("buildContainerArtifact redacts raw and encoded build args from provider er
           buildKey: "secret-error",
           ref: "lando-build-docker-web-secret-error",
         },
-        { providerId, api, sourceEnv: {} },
+        { providerId, api, hostEnv: {} },
       ),
     ),
   );
@@ -398,7 +398,7 @@ test("buildContainerArtifact keeps a build error readable when it contains an or
           buildKey: "ordinary-arg",
           ref: "lando-build-docker-web-ordinary-arg",
         },
-        { providerId, api, sourceEnv: {} },
+        { providerId, api, hostEnv: {} },
       ),
     ),
   );
@@ -442,7 +442,7 @@ test("injects the inline Dockerfile into the packed context and preserves real c
         buildKey: "inline-preserves-context",
         ref: "lando-build-docker-web-inline-preserves-context",
       },
-      { providerId, api, sourceEnv: {} },
+      { providerId, api, hostEnv: {} },
     ),
   );
 
@@ -492,7 +492,7 @@ test("uses a root-owned inline Dockerfile when the context contains a .lando sym
         buildKey: "inline-symlink-parent",
         ref: "lando-build-docker-web-inline-symlink-parent",
       },
-      { providerId, api, sourceEnv: {} },
+      { providerId, api, hostEnv: {} },
     ),
   );
 
@@ -536,7 +536,7 @@ test("points the daemon dockerfile param at the Lando owned path", async () => {
         buildKey: "inline-daemon-path",
         ref: "lando-build-docker-web-inline-daemon-path",
       },
-      { providerId, api, sourceEnv: {} },
+      { providerId, api, hostEnv: {} },
     ),
   );
 
@@ -576,7 +576,7 @@ test("drops a colliding user entry at the Lando owned path", async () => {
         buildKey: "inline-collision",
         ref: "lando-build-docker-web-inline-collision",
       },
-      { providerId, api, sourceEnv: {} },
+      { providerId, api, hostEnv: {} },
     ),
   );
 
@@ -619,7 +619,7 @@ test("builds from the packed context unchanged when specInline is absent", async
         buildKey: "file-spec-regression",
         ref: "lando-build-docker-web-file-spec-regression",
       },
-      { providerId, api, sourceEnv: {} },
+      { providerId, api, hostEnv: {} },
     ),
   );
 

@@ -1,28 +1,26 @@
 import { dirname } from "node:path";
 import { describeConfigKey } from "@lando/engine/config-write/key-schema";
 import { editConfig, mutateConfig } from "@lando/engine/config-write/mutation";
-import { selectConfigValue } from "@lando/engine/config-write/selector";
+import { readConfigValue } from "@lando/engine/config-write/selector";
 import { runEditVerb, runSetVerb, runUnsetVerb } from "@lando/engine/config-write/verbs";
 import type { ValueType } from "@lando/engine/config-write/write-core";
 import { readGlobalLandofile } from "@lando/engine/global-app/catalog";
 import type { GlobalMutationServices } from "@lando/engine/global-app/placement";
 import { registerResolvedLandofileRedaction } from "@lando/engine/services/app-plan-redaction";
+import { structuralRedaction } from "@lando/sdk/command-result";
 import { LandofileWriteValidationError } from "@lando/sdk/errors";
-import { type NamedLandofile, validationIssue } from "@lando/sdk/schema";
+import { LandofileShape, type NamedLandofile, validationIssue } from "@lando/sdk/schema";
 import { GlobalAppService } from "@lando/sdk/services";
 import { type UiKvItem, type UiSection, uiCode, uiDocument, uiKv, uiSection } from "@lando/sdk/ui";
 import { Effect } from "effect";
 import { type EditorRunner, createDefaultEditorRunner } from "../../../recipes/prompts/editor-command";
 import { CliInvocation } from "../../../runtime/invocation-context";
-import {
-  type RenderContext,
-  type UiDocumentResult,
-  renderDocumentOrText,
-  uiDocumentResult,
-} from "../../renderer-boundary";
+import { type RenderContext, uiDocumentResult } from "../../renderer-boundary";
 import { presentConfigKeyDescription } from "../config-key-render";
+import { configRedactionTokens, maskSelectionByName } from "../config-redaction";
+import { type ConfigPresentation, presentConfigValue, renderConfigPresentation } from "../config-text";
 import { presentConfigWriteResult } from "../config-write-render";
-import { formatResolvedLandofileYaml } from "../config-yaml";
+import { formatResolvedLandofileYaml, panelRedactor } from "../config-yaml";
 import { countFooter } from "../panel-counts";
 import {
   compileGlobalConfigDocument,
@@ -30,10 +28,11 @@ import {
   globalConfigStore,
   type requireMutableGlobalLandofile,
 } from "./global-config-document";
-import type {
-  GlobalConfigResult,
-  GlobalConfigViewResultSchema,
-  GlobalConfigWriteResultSchema,
+import {
+  type GlobalConfigResult,
+  GlobalConfigResultSchema,
+  type GlobalConfigViewResultSchema,
+  type GlobalConfigWriteResultSchema,
 } from "./global-config-result";
 
 export const GLOBAL_CONFIG_SUBCOMMANDS = [
@@ -105,7 +104,13 @@ export const globalConfigSet = Effect.fn("GlobalConfig.set")(function* (
     globalConfigStore(filePath, "set"),
     { verb: "set", dryRun },
     (attempt) =>
-      runSetVerb({ ...globalConfigDocument(filePath, "set", attempt), key, raw, type: options.type, dryRun }),
+      runSetVerb({
+        ...globalConfigDocument(filePath, "set", attempt),
+        key,
+        raw,
+        type: options.type,
+        dryRun,
+      }),
   );
   return {
     subcommand: "set",
@@ -194,14 +199,13 @@ export const globalConfigEdit = Effect.fn("GlobalConfig.edit")(function* (
 
 export const presentGlobalConfigResult = (
   result: GlobalConfigResult,
-  _format: "json" | "table" = "table",
-): UiDocumentResult | string => {
+  _format: "json" | "table",
+  redact: NonNullable<RenderContext["redact"]>,
+): ConfigPresentation => {
   void _format;
   if (result.subcommand === "describe") return presentConfigKeyDescription(result, "Global Landofile");
   if (result.subcommand === "get" || "path" in result) {
-    const { value } = result;
-    if (value === undefined) return "";
-    return typeof value === "object" && value !== null ? JSON.stringify(value) : String(value);
+    return presentConfigValue(result.value);
   }
   if (result.subcommand !== undefined) {
     return (
@@ -231,7 +235,7 @@ export const presentGlobalConfigResult = (
   ];
   const sections: UiSection[] = [];
   if (result.materialized) {
-    const yaml = formatResolvedLandofileYaml(result.landofile);
+    const yaml = formatResolvedLandofileYaml(result.landofile, redact);
     if (yaml.length > 0) sections.push(uiSection("Landofile", [uiCode(yaml, { language: "yaml" })]));
   }
   return uiDocumentResult(
@@ -257,7 +261,16 @@ export const renderGlobalConfigResult = (
   result: GlobalConfigResult,
   format: "json" | "table" = "table",
   ctx?: RenderContext,
-): string => renderDocumentOrText(presentGlobalConfigResult(result, format), ctx);
+): string => {
+  const masked = maskSelectionByName(result);
+  return renderConfigPresentation(
+    presentGlobalConfigResult(masked, format, panelRedactor(ctx)),
+    GlobalConfigResultSchema,
+    masked,
+    ctx,
+    configRedactionTokens(result),
+  );
+};
 
 /** Describes a global Landofile key from the Landofile schema; reads no global app state. */
 export const describeGlobalConfig = (options: Pick<GlobalConfigOptions, "key" | "path">) =>
@@ -294,17 +307,9 @@ export const globalConfig = Effect.fn("GlobalConfig.run")(function* (
   GlobalConfigServices
 > {
   const subcommand = options.subcommand ?? "view";
-  if (subcommand === "view") {
-    const view = yield* globalConfigView();
-    if (options.path === undefined) return view;
-    const value = yield* Effect.fromResult(
-      selectConfigValue(view.landofile, options.path, view.userLandofile),
-    );
-    return { source: "global", path: options.path, ...(value === undefined ? {} : { value }) };
-  }
-  if (subcommand === "get") {
-    const key = options.key ?? options.path;
-    if (key === undefined) {
+  if (subcommand === "view" || subcommand === "get") {
+    const selector = subcommand === "get" ? (options.key ?? options.path) : options.path;
+    if (subcommand === "get" && selector === undefined) {
       return yield* Effect.fail(
         new LandofileWriteValidationError({
           message: "`lando global:config get` requires a selector.",
@@ -314,9 +319,18 @@ export const globalConfig = Effect.fn("GlobalConfig.run")(function* (
         }),
       );
     }
-    const { landofile, userLandofile } = yield* globalConfigView();
-    const value = yield* Effect.fromResult(selectConfigValue(landofile, key, userLandofile));
-    return { subcommand, key, ...(value === undefined ? {} : { value }) };
+    const view = yield* globalConfigView();
+    if (selector === undefined) return view;
+    const value = yield* readConfigValue(
+      view.landofile,
+      selector,
+      view.userLandofile,
+      structuralRedaction(LandofileShape, "type"),
+    );
+    return {
+      ...(subcommand === "get" ? { subcommand, key: selector } : { source: "global", path: selector }),
+      ...(value === undefined ? {} : { value }),
+    };
   }
   let filePath = options.userLandofilePath;
   if (filePath === undefined) {

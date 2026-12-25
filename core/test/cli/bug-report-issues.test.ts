@@ -54,7 +54,7 @@ test("renders failure members once with paths, locations, issues and individual 
   const report = buildBugReport({
     error,
     context: { commandId: "app:start", cacheRoot: "/tmp/lando-cache" },
-    sourceEnv: { SECRET_TOKEN: "private-token" },
+    hostEnv: { SECRET_TOKEN: "private-token" },
   });
   const output = renderPlainBugReport(report);
   // Then each member is actionable without duplicating the list or becoming a Cause peer.
@@ -207,7 +207,7 @@ describe("diagnostics at secret-named paths (#3191)", () => {
       buildBugReport({
         error,
         context: { commandId: "app:start", cacheRoot: "/tmp/lando-cache" },
-        sourceEnv: { SECRET_TOKEN: "registered-secret" },
+        hostEnv: { SECRET_TOKEN: "registered-secret" },
       }),
     );
 

@@ -465,14 +465,14 @@ export const buildBugReport = (
     readonly failureContext?: ProjectedFailure["failureContext"];
     readonly context: BugReportContext;
     readonly redactor?: Redactor;
-    readonly sourceEnv?: Readonly<Record<string, string | undefined>>;
+    readonly hostEnv?: Readonly<Record<string, string | undefined>>;
   },
   human = false,
 ): BugReportEnvelope => {
   const redactor =
     input.redactor ??
     createStandaloneRedactor("secrets", {
-      sourceEnv: { ...(input.sourceEnv ?? process.env) },
+      hostEnv: { ...(input.hostEnv ?? process.env) },
     });
   const error = projectCommandDiagnostic(input.error, redactor);
   const templateExposures =
@@ -494,7 +494,7 @@ export const buildBugReport = (
   let cacheDir = ctx.cacheRoot;
   if (cacheDir === undefined) {
     try {
-      cacheDir = resolveLandoRoots({ env: input.sourceEnv ?? process.env, coldConfig: ctx.coldConfig }, [
+      cacheDir = resolveLandoRoots({ env: input.hostEnv ?? process.env, coldConfig: ctx.coldConfig }, [
         "userCacheRoot",
       ]).userCacheRoot;
     } catch (error) {
@@ -638,7 +638,7 @@ export const formatBugReport = (
     readonly context: BugReportContext;
     readonly rendererMode: RendererMode;
     readonly redactor?: Redactor;
-    readonly sourceEnv?: Readonly<Record<string, string | undefined>>;
+    readonly hostEnv?: Readonly<Record<string, string | undefined>>;
     readonly usage?: boolean;
     /** Where the report goes, when that can be a terminal. */
     readonly io?: Pick<RendererIO, "isTTY" | "terminalColumns"> | undefined;

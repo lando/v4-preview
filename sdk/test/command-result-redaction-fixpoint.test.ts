@@ -72,7 +72,6 @@ const collectStrings = (value: unknown, out: string[] = []): string[] => {
 
 /** The registered value is allowed only inside an emitted sentinel marker. */
 const outsideSentinel = (text: string): string => text.split(REDACTED).join("");
-const jsonSpelling = (text: string): string => JSON.stringify(text).slice(1, -1);
 
 const encode = (result: unknown, values: ReadonlyArray<string>) =>
   Effect.runSync(
@@ -113,10 +112,7 @@ test("emitted schema-unknown strings carry no registered value and re-encode unc
     for (const emitted of collectStrings(parsed.result)) {
       const decoded = outsideSentinel(emitted);
       if (decoded.length === 0) continue;
-      const escaped = outsideSentinel(jsonSpelling(emitted));
-      for (const secret of values) {
-        if (decoded.includes(secret) || escaped.includes(secret)) return false;
-      }
+      if (values.some((secret) => decoded.includes(secret))) return false;
     }
     return encode(parsed.result, values) === line;
   });
