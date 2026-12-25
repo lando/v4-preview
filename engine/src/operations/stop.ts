@@ -19,13 +19,14 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Effect, Result } from "effect";
+import { Effect, Exit, Result } from "effect";
 
 import {
   type ResolvedAppTarget,
   resolveDesiredAppTarget,
   resolveDesiredAppTargetAtRoot,
 } from "../landofile/app-resolution.ts";
+import { runAllAndMergeFailures } from "../lifecycle/failure-compensation.ts";
 import { routeOwnerFromPlan, routeOwnerFromRoot } from "../lifecycle/route-owner.ts";
 import { withdrawOwnerRoutes } from "../lifecycle/route-withdrawal.ts";
 import {
@@ -56,6 +57,7 @@ import { listLeftovers } from "./owned-containers.ts";
 import { validateRequested } from "./service-selection.ts";
 import { withShutdownObservations } from "./shutdown-observations.ts";
 import {
+  type StoppedRuntime,
   preflightStopApp,
   resolveStopEvidence,
   runStopPlan,
@@ -126,8 +128,6 @@ const withSuperseded = (result: StopAppResult, superseded: StoppedRealizations |
         superseded.shutdownObservations,
         result.shutdownObservations,
       );
-
-type StoppedRuntime = { readonly result: StopAppResult; readonly plan: AppPlanBase };
 
 /** Shared stop body; callers hold the app mutation lock and decide what happens to routes. */
 const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
@@ -333,10 +333,13 @@ const stopAppWithResolvedPlan = (
   withAppMutationLock(
     appLockTarget(target.plan),
     stopResolvedRuntime(options, target, execution).pipe(
-      Effect.tap(({ plan }) =>
+      Effect.tap(({ plan, completion = Exit.void }) =>
         requestedStopServices(options) === undefined
-          ? withdrawOwnerRoutes(routeOwnerFromPlan(plan))
-          : Effect.void,
+          ? runAllAndMergeFailures<SdkStopAppError, StopAppServices>([
+              completion,
+              withdrawOwnerRoutes(routeOwnerFromPlan(plan)),
+            ])
+          : completion,
       ),
     ),
   );
@@ -345,7 +348,10 @@ const haltResolvedRuntime = <E>(
   target: ResolvedAppTarget,
   execution: StopExecution<E>,
 ): Effect.Effect<StoppedRuntime, SdkStopAppError | E, StopAppServices> =>
-  withAppMutationLock(appLockTarget(target.plan), stopResolvedRuntime({}, target, execution));
+  withAppMutationLock(
+    appLockTarget(target.plan),
+    stopResolvedRuntime({}, target, execution).pipe(Effect.tap(({ completion = Exit.void }) => completion)),
+  );
 
 /**
  * Halts the app runtime for restart and rebuild. Containers are stopped and kept, and published

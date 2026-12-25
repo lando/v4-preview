@@ -1,12 +1,13 @@
 import { expect, test } from "bun:test";
 import { lstat, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { failureOutcomeFromCause } from "@lando/sdk/command-result";
+import { ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
 import { AbsolutePath, ProviderId, ServiceName } from "@lando/sdk/schema";
 import { PathsService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { Effect } from "effect";
-import { destroyApp } from "../../src/operations/destroy.ts";
+import { Effect, Exit } from "effect";
+import { destroyApp, destroyAppForTarget } from "../../src/operations/destroy.ts";
 import { artifactBuildStoreKey } from "../../src/services/build-artifact-name.ts";
 import {
   openArtifactBuildResults,
@@ -14,8 +15,13 @@ import {
 } from "../../src/services/build-artifact-results.ts";
 import { BuildOwner } from "../../src/services/build-owner.ts";
 import { openAppBuildResults, recordBuildResult } from "../../src/services/build-results.ts";
+import { EventCommandExecutor } from "../../src/services/event-command-executor.ts";
+import * as BunFileSystem from "../../src/services/file-system.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
+import { literalTestLandofile } from "../compiled-landofile.ts";
 import { makeHarness, plan, runDestroyTarget } from "./destroy-progress-topology-support.ts";
+import { withAuthoredProjectEvents } from "./event-plan.ts";
+import { plan as appliedPlan, makeHarness as makeAppliedHarness } from "./start-progress-topology-support.ts";
 
 const buildEntry = (phase: "app", transcriptPath: string, step?: string) => ({
   buildKey: `${phase}-key`,
@@ -254,3 +260,70 @@ for (const scoped of [false, true])
     );
     expect(await Effect.runPromise(bucket.exists)).toBe(false);
   });
+
+test.each([false, true])(
+  "a post-stop crash still runs post-destroy and reports a build-output failure (locked=%s)",
+  async (locked) => {
+    // Given post-stop and post-destroy commands, the first of which crashes
+    const state = makeTestStateStore();
+    const hooked = withAuthoredProjectEvents(appliedPlan, {
+      "post-stop": [{ command: "app:info" }],
+      "post-destroy": [{ command: "app:logs" }],
+    });
+    const harness = makeAppliedHarness({
+      plannedApp: hooked,
+      appliedPlans: [hooked],
+      stateStore: {
+        ...state,
+        service: {
+          ...state.service,
+          open: (spec) =>
+            locked && spec.namespace === "build-results-owned"
+              ? Effect.fail(
+                  new StateStoreError({
+                    reason: "lock",
+                    operation: "open",
+                    message: "build results are locked",
+                    remediation: "Retry.",
+                  }),
+                )
+              : state.service.open(spec),
+        },
+      },
+    });
+    const commands: string[] = [];
+
+    // When destroy runs
+    const exit = await Effect.runPromiseExit(
+      destroyAppForTarget(
+        { volumes: true, yes: true },
+        {
+          plan: hooked,
+          root: hooked.root,
+          app: { kind: "user", id: hooked.id, root: hooked.root },
+          landofile: literalTestLandofile({ name: hooked.name, services: {} }, hooked.root),
+        },
+      ).pipe(
+        Effect.provideService(EventCommandExecutor, {
+          run: ({ command }) => {
+            commands.push(command);
+            return command === "app:info"
+              ? Effect.die(new TypeError("post-stop command crashed"))
+              : Effect.succeed({ exitCode: 0, stdout: "", stderr: "" });
+          },
+        }),
+        Effect.provide(harness.layer),
+        Effect.provide(BunFileSystem.layer),
+      ),
+    );
+
+    // Then teardown finishes and the crash leads the report
+    expect(commands).toEqual(["app:info", "app:logs"]);
+    if (!Exit.isFailure(exit)) throw new TypeError("expected destroy to fail");
+    const outcome = failureOutcomeFromCause(exit.cause);
+    expect(outcome).toMatchObject({ kind: "defect", error: { message: "post-stop command crashed" } });
+    expect(outcome.additionalErrors.map(({ error }) => error)).toMatchObject(
+      locked ? [{ _tag: "StateStoreError", reason: "lock", operation: "open" }] : [],
+    );
+  },
+);
