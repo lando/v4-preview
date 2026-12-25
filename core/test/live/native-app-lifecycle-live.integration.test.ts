@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdir, open, readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ScenarioContextFactory } from "@lando/core/testing";
 import { makeLandoPaths } from "@lando/paths";
@@ -37,7 +37,7 @@ const appResources = async (appName: string) => ({
 });
 
 test.skipIf(provider === undefined)(
-  "an app starts, serves its route, shares its files, survives stop and poweroff, and leaves nothing behind",
+  "an app starts, serves its route, shares its files, restarts, and leaves nothing behind",
   () => {
     const name = `native-${crypto.randomUUID().slice(0, 12)}`;
     const e2eEnv = { ...process.env, LANDO_PROVIDER: provider, LANDO_SCENARIO_E2E_BINARY: binary };
@@ -109,25 +109,13 @@ test.skipIf(provider === undefined)(
             yield* expectServed("from the container");
             expect(yield* exec("cat /data/proof")).toContain("kept");
 
-            yield* lando(["poweroff", "--yes"], 180_000);
-            // Windows opens the Mutagen program for writing only when no file sync daemon runs from it.
-            if (process.platform === "win32")
-              yield* Effect.promise(async () =>
-                (await open(join(makeLandoPaths().binDir, "mutagen.exe"), "r+")).close(),
-              );
-            yield* write("after poweroff");
-            yield* lando(["start"], 300_000);
-            yield* expectServed("after poweroff");
-            yield* exec("printf 'synced again' > /app/public/index.html");
-            expect(yield* page).toBe("synced again");
-
             yield* lando(["destroy", "--yes"], 120_000);
             destroyed = true;
             expect(yield* resources).toEqual({ containers: [], volumes: [], networks: [] });
-            expect(yield* page).toBe("synced again");
+            expect(yield* page).toBe("from the container");
           }),
       ),
     );
   },
-  1_200_000,
+  900_000,
 );

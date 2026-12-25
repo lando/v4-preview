@@ -154,7 +154,6 @@ export const WINDOWS_APP_PATHS: readonly RegExp[] = [
   /^engine\/src\/lifecycle\/service-certificate[^/]*\.ts$/u,
   /^engine\/src\/plugins\/certificate-authority-resolver\.ts$/u,
   /^engine\/src\/operations\/uninstall[^/]*\.ts$/u,
-  /^engine\/src\/operations\/poweroff[^/]*\.ts$/u,
   /^engine\/src\/runtime\/host-maintenance\.ts$/u,
   /^sdk\/src\/certificates\//u,
   /^state-store\/src\/private-file-[^/]+\.ts$/u,

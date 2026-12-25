@@ -53,7 +53,7 @@ test("the Linux matrix runs exactly the plan's Linux cells on their runners", ()
   const rows = jobs["provider-contracts"]?.strategy?.matrix.include ?? [];
   expect(rows.map((row) => [row.cell, row["runs-on"]]).sort()).toEqual(
     PROVIDER_ACCEPTANCE_CELLS.filter((cell) => cell.platform === "linux")
-      .map((cell) => [cell.id, cell.runsOn])
+      .map((cell) => [cell.id, cell.runsOn ?? ""])
       .sort(),
   );
 });
