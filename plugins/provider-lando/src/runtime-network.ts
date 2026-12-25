@@ -145,8 +145,8 @@ const HOST_ROOT_BUNDLES = [
   "/etc/ssl/cert.pem",
 ] as const;
 
-const readHostRoots = async (bundles: ReadonlyArray<string>): Promise<string> => {
-  for (const path of bundles) {
+const readHostRoots = async (inherited: string | undefined): Promise<string> => {
+  for (const path of [...(inherited ? [inherited] : []), ...HOST_ROOT_BUNDLES]) {
     try {
       return await readFile(path, "utf8");
     } catch (cause) {
@@ -158,12 +158,13 @@ const readHostRoots = async (bundles: ReadonlyArray<string>): Promise<string> =>
 
 /**
  * Writes the certificates the service about to launch trusts, or removes them when none are
- * configured. `SSL_CERT_FILE` replaces Go's bundle, so the host's roots go in the same file.
+ * configured. `SSL_CERT_FILE` replaces Go's bundle, so the host's roots go in the same file. They
+ * come from the `SSL_CERT_FILE` the service would otherwise inherit, when there is one.
  */
 export const writeCaBundle = (
   configDir: string,
   ca: LoadedRuntimeNetwork["ca"],
-  hostRootBundles: ReadonlyArray<string> = HOST_ROOT_BUNDLES,
+  env: Readonly<Record<string, string | undefined>>,
 ): Effect.Effect<void, ProviderUnavailableError> =>
   Effect.tryPromise({
     try: async () => {
@@ -173,7 +174,7 @@ export const writeCaBundle = (
         return;
       }
       const certificates = [
-        ...(ca.trustHost ? [await readHostRoots(hostRootBundles)] : []),
+        ...(ca.trustHost ? [await readHostRoots(env.SSL_CERT_FILE)] : []),
         ...ca.certificates,
       ];
       await mkdir(dirname(path), { recursive: true, mode: 0o755 });

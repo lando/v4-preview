@@ -51,10 +51,15 @@ const makeRuntime = (root: string) => {
   let nextPid = 5000;
   let running: number | undefined;
   let marker: string | null = null;
-  const ensure = (settings?: RuntimeNetworkSettingsShape, key = "key") =>
+  const ensure = (
+    settings?: RuntimeNetworkSettingsShape,
+    key = "key",
+    env: Readonly<Record<string, string | undefined>> = process.env,
+  ) =>
     Effect.runPromise(
       ensureRuntime({
         ...paths,
+        env,
         privateRuntimeDir: join(root, "private"),
         platform: "linux",
         podmanApi: {
@@ -186,6 +191,25 @@ describe("the managed Linux service", () => {
       expect(bundle.endsWith(CORP_PEM)).toBe(true);
       expect(bundle.match(/BEGIN CERTIFICATE/gu)?.length ?? 0).toBeGreaterThan(20);
       expect(launches[0]?.env).not.toHaveProperty("SSL_CERT_DIR");
+    }));
+
+  test("keeps the roots the user's own SSL_CERT_FILE supplies, and the host's when that file is gone", () =>
+    withRoot(async (root) => {
+      const { paths, ensure } = makeRuntime(root);
+      const own = join(root, "own-roots.pem");
+      const ownPem = CORP_PEM.replace("corp", "own");
+      await writeFile(own, ownPem);
+      const bundle = join(paths.configDir, "ca", "ca-bundle.pem");
+      const ca = (pem: string) => ({ ca: { trustHost: true, certificates: certificates(pem) } });
+      await ensure(ca(CORP_PEM), "key", { ...process.env, SSL_CERT_FILE: own });
+      expect(await readFile(bundle, "utf8")).toBe(ownPem + CORP_PEM);
+
+      await rm(own);
+      const next = CORP_PEM.replace("corp", "next");
+      await ensure(ca(next), "key", { ...process.env, SSL_CERT_FILE: own });
+      const fallback = await readFile(bundle, "utf8");
+      expect(fallback.endsWith(next)).toBe(true);
+      expect(fallback.match(/BEGIN CERTIFICATE/gu)?.length ?? 0).toBeGreaterThan(20);
     }));
 
   test("an unreadable certificate stops the command and leaves the running service alone", () =>

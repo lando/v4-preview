@@ -203,7 +203,7 @@ const launchRuntime = Effect.fn("ProviderLando.launchRuntime")(function* (
     ...(deps.network === undefined ? {} : { network: deps.network }),
   });
 
-  yield* writeCaBundle(deps.configDir, deps.loadedNetwork?.ca);
+  yield* writeCaBundle(deps.configDir, deps.loadedNetwork?.ca, deps.env ?? process.env);
   yield* deps.admit ?? Effect.void;
   const pid = yield* deps.serviceRunner.launch(spec, scope, resolution).pipe(
     Effect.catch((launchError: RuntimeLaunchError) => {
