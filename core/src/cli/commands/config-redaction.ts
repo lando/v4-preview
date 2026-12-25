@@ -1,13 +1,13 @@
 import { getAtPath } from "@lando/engine/config-write/dot-path";
 import { type ConfigMasking, type ConfigReader, SelectionReader } from "@lando/engine/config-write/selector";
 import { configMasking } from "@lando/engine/operations/config";
+import { collectAuthoredRedactionTokens } from "@lando/engine/services/app-plan-redaction";
 import { collectSecretEnvValues, collectSecretStructuralValues } from "@lando/redaction/service";
-import { redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-result";
+import { maskedSelections, redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-result";
 import { decodeLandofileSourceValue, encodeLandofileSourceValue } from "@lando/sdk/landofile";
 import {
   type ValidationIssuePath,
   formatValidationIssuePath,
-  maskedSelections,
   parseConfigSelector,
   parseValidationIssuePath,
 } from "@lando/sdk/schema";
@@ -96,14 +96,17 @@ export const readMasked: ConfigReader = (document, path, masking) => {
 
 /**
  * Runs a config command with {@link readMasked}, so no output format sees the unmasked value. The redaction tokens
- * still come from the unmasked value, so the output boundary masks other copies of it.
+ * still come from the unmasked value, so the output boundary masks other copies of it. A Landofile adds the tokens of
+ * the whole document, as its views do: a variable list or a name like `MYSQL_PASS` is secret only to them.
  */
 const maskSelection = <A, E, R>(command: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
   Effect.suspend(() => {
     let selected: { readonly key: string; readonly value: unknown; readonly shown: unknown } | undefined;
+    let authored: readonly string[] = [];
     const read: ConfigReader = (document, path, masking) => {
       const shown = readMasked(document, path, masking);
       selected = { key: formatValidationIssuePath(path), value: getAtPath(document, path), shown };
+      if (masking?.native === true) authored = collectAuthoredRedactionTokens(document, undefined).substring;
       return shown;
     };
     return command.pipe(
@@ -111,7 +114,8 @@ const maskSelection = <A, E, R>(command: Effect.Effect<A, E, R>): Effect.Effect<
       Effect.map((result) => {
         if (selected === undefined) return result;
         const { shown, ...original } = selected;
-        return { ...result, redactionTokens: configRedactionTokens({ ...result, ...original }, shown) };
+        const tokens = configRedactionTokens({ ...result, ...original }, shown);
+        return { ...result, redactionTokens: [...tokens, ...authored] };
       }),
     );
   });

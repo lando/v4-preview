@@ -2,13 +2,13 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { override, withValueOrigins } from "@lando/sdk/landofile";
 import {
-  AbsolutePath,
-  LandofileShape,
   SchemaDeclarationInputAnnotationId,
-  SchemaNotCredentialAnnotationId,
-} from "@lando/sdk/schema";
+  redactValueWithPolicy,
+  structuralRedaction,
+} from "@lando/sdk/command-result";
+import { override, withValueOrigins } from "@lando/sdk/landofile";
+import { AbsolutePath, LandofileShape } from "@lando/sdk/schema";
 import { SchemaAST as AST, Effect, type Schema } from "effect";
 import {
   authoredLiteralAt,
@@ -229,14 +229,11 @@ test("a name the author gives a task, package, or alias does not make its text a
   expect(values({ "x-data": { tooling: { password: "kept" } }, token: "top" })).toEqual(["kept", "top"]);
 });
 
-/** Every string-valued map in a schema that is annotated as holding no credential, as a path to one of its entries. */
-const readableStringMaps = (root: Schema.Top): ReadonlySet<string> => {
+/** Every map in a schema, as a path to one of its entries. */
+const mapEntries = (root: Schema.Top): ReadonlySet<string> => {
   const found = new Set<string>();
   const seen = new Set<string>();
   const ids = new Map<AST.AST, number>();
-  const isReadable = (ast: AST.AST) =>
-    (ast.annotations?.[SchemaNotCredentialAnnotationId] ??
-      ast.context?.annotations?.[SchemaNotCredentialAnnotationId]) === true;
   const members = (ast: AST.AST): readonly AST.AST[] => {
     if (ast.encoding !== undefined) return members(AST.toEncoded(ast));
     if (AST.isSuspend(ast)) return members(ast.thunk());
@@ -255,10 +252,9 @@ const readableStringMaps = (root: Schema.Top): ReadonlySet<string> => {
         for (const item of [...member.elements, ...member.rest]) walk(item, [...path, "0"]);
       if (!AST.isObjects(member)) continue;
       for (const { name, type } of member.propertySignatures) walk(type, [...path, String(name)]);
-      for (const { type } of member.indexSignatures) {
-        const entry = [...path, "auth-token"];
-        const strings = members(type).filter(AST.isString);
-        if (strings.length > 0 && strings.every(isReadable)) found.add(JSON.stringify(entry));
+      for (const { parameter, type } of member.indexSignatures) {
+        const entry = [...path, AST.isTemplateLiteral(parameter) ? "x-auth-token" : "auth-token"];
+        found.add(JSON.stringify(entry));
         walk(type, entry);
       }
     }
@@ -267,16 +263,48 @@ const readableStringMaps = (root: Schema.Top): ReadonlySet<string> => {
   return found;
 };
 
-test("no string-valued map the schema marks as holding no credential is collected as secret", () => {
-  const maps = readableStringMaps(LandofileShape);
-  expect(maps).toContain(JSON.stringify(["tooling", "auth-token"]));
-  const collected = [...maps].filter((entry) => {
+test("text under a secret-looking key is collected exactly where the schema masks it", () => {
+  const maps = mapEntries(LandofileShape);
+  const policy = structuralRedaction(LandofileShape);
+  const readable: string[] = [];
+  const disagreeing = [...maps].filter((entry) => {
     const path: readonly string[] = JSON.parse(entry);
     const document = path.reduceRight<unknown>(
       (value, key) => (key === "0" ? [value] : { [key]: value }),
       "planted",
     );
-    return Array.from(sensitiveLandofileOccurrences(document)).length > 0;
+    const shown = JSON.stringify(redactValueWithPolicy({ redactString: (text) => text }, policy, document));
+    if (shown.includes("planted")) readable.push(path.join("."));
+    return shown.includes("planted") === Array.from(sensitiveLandofileOccurrences(document)).length > 0;
   });
-  expect(collected).toEqual([]);
+  expect(disagreeing).toEqual([]);
+  expect(readable.sort()).toEqual([
+    "commandAliases.custom.auth-token",
+    "recipe.services.auth-token",
+    "services.auth-token.composer.packages.auth-token",
+    "services.auth-token.extra_hosts.auth-token",
+    "services.auth-token.globals.auth-token",
+    "tooling.auth-token",
+  ]);
+  expect(maps.size).toBeGreaterThan(readable.length + 10);
+});
+
+test("build arguments are collected in both forms, and never as committed literals", async () => {
+  const build = (args: unknown) => ({ services: { web: { build: { context: ".", args } } } });
+  const args = { NPM_TOKEN: "a b private", MYSQL_PASS: "private-pass", TEAM: "ops" };
+  for (const document of [build(args), build(Object.entries(args).map((entry) => entry.join("=")))]) {
+    const values = Array.from(sensitiveLandofileOccurrences(document), ({ value }) => value);
+    expect(values).toEqual(["a b private", "private-pass"]);
+    const prepared = await Effect.runPromise(
+      authoredSourceDocument({
+        file: "/app/.lando.yml",
+        form: "yaml",
+        layer: "canonical",
+        document,
+        content: "",
+        digest: landofileSourceDigest(new Uint8Array()),
+      }),
+    );
+    expect([...committedSensitiveLiterals(prepared.value, prepared.provenance)]).toEqual([]);
+  }
 });

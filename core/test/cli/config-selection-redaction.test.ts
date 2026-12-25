@@ -7,9 +7,9 @@ import * as FileSystemLayer from "@lando/engine/services/file-system";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { stripAnsi } from "@lando/renderer/console-layout";
 import { createBufferedRendererIO } from "@lando/renderer/io";
-import { redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-result";
+import { maskedSelections, redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-result";
 import { emitLandofileYaml } from "@lando/sdk/landofile";
-import { SchemaMaskedSelectionsAnnotationId, formatValidationIssuePath } from "@lando/sdk/schema";
+import { formatValidationIssuePath } from "@lando/sdk/schema";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Arbitrary, Effect, Layer, Schema } from "effect";
 import {
@@ -623,13 +623,168 @@ test.each([
   });
 });
 
+// One canary per leak: what each document plants must stay hidden in the whole view and in every value it selects.
+const literalContent = "postgres://app:literalcanary@db/${secret:DB_NAME}";
+test.each<{ readonly planted: string; readonly document: Record<string, unknown>; readonly invalid?: true }>([
+  {
+    planted: "a misplaced content in a service secret",
+    invalid: true,
+    document: {
+      services: {
+        web: { type: "node:22", secrets: [{ source: "db_password", content: "literalcanary" }] },
+        "auth-token": { type: "node:22", secrets: [{ source: "db_password", content: "literalcanary" }] },
+      },
+      secrets: { db_password: { file: "./db.txt" } },
+    },
+  },
+  {
+    planted: "the text around a reference in a secret's content",
+    document: {
+      services: { web: { type: "node:22", secrets: ["dsn"] } },
+      secrets: { dsn: { content: literalContent } },
+    },
+  },
+  {
+    planted: "build args as a list",
+    document: {
+      services: {
+        web: { build: { context: ".", args: ["NPM_TOKEN=a b literalcanary", "MYSQL_PASS=literalcanary2"] } },
+      },
+    },
+  },
+  {
+    planted: "build args as a map",
+    document: {
+      services: {
+        web: {
+          build: { context: ".", args: { NPM_TOKEN: "a b literalcanary", MYSQL_PASS: "literalcanary2" } },
+        },
+      },
+    },
+  },
+])("$planted is masked in every view and selection", async ({ document, invalid }) => {
+  await withRoot(async (root) => {
+    await writeDocument(root, document);
+    const service = makeRedactionService();
+    let shown = 0;
+    for (const read of reads) {
+      // config.yml has no services, and only the authored views show a document that does not decode.
+      if (read.name.startsWith("meta:config")) continue;
+      if (invalid && !/ (?:raw|merged)$/u.test(read.name)) continue;
+      const whole = await envelope(root, service, read.documentSpec ?? read.spec, read.document);
+      expect(JSON.stringify(whole), read.name).not.toContain("literalcanary");
+      for (const path of pathsOf(read.documentOf(whole))) {
+        const input = read.select(formatValidationIssuePath(path));
+        const value = await envelope(root, service, read.spec, input);
+        expect(JSON.stringify(value), `${read.name} ${path.join(".")}`).not.toContain("literalcanary");
+        for (const text of await texts(root, service, read.spec, input)) {
+          expect(text, `${read.name} ${path.join(".")}`).not.toContain("literalcanary");
+          shown += 1;
+        }
+      }
+    }
+    expect(shown).toBeGreaterThan(20);
+  });
+});
+
+test.each([
+  ["app:config:set", appConfigSetSpec],
+  ["meta:global:config:set", metaGlobalConfigSetSpec],
+])("%s hides the variables it wrote", async (_, spec) => {
+  await withRoot(async (root) => {
+    await writeDocument(root, { services: { web: { type: "node:22" }, "auth-token": { type: "node:22" } } });
+    for (const name of ["web", "auth-token"])
+      for (const [field, value] of [
+        ["environment", ["DB_PASSWORD=a b literalcanary", "TEAM=ops"]],
+        ["environment", { MYSQL_PASS: "literalcanary", TEAM: "ops" }],
+        ["build", { context: ".", args: ["NPM_TOKEN=a b literalcanary", "TEAM=ops"] }],
+        ["build", { context: ".", args: { MYSQL_PASS: "literalcanary", TEAM: "ops" } }],
+      ] as const) {
+        const input = {
+          args: { key: `services.${name}.${field}`, value: JSON.stringify(value) },
+          flags: { type: "json" },
+        };
+        const service = makeRedactionService();
+        const shown = JSON.stringify(await envelope(root, service, spec, input));
+        expect(shown, `${name} ${JSON.stringify(value)}`).not.toContain("literalcanary");
+        expect(shown).toContain("ops");
+        for (const text of await texts(root, service, spec, input))
+          expect(text).not.toContain("literalcanary");
+      }
+  });
+});
+
+// `invalid` definitions are ones only the authored views show, because the Landofile does not load with them.
+const namedDefinitions: ReadonlyArray<{
+  readonly section: string;
+  readonly definitions: readonly unknown[];
+  readonly invalid?: true;
+}> = [
+  {
+    section: "services",
+    definitions: [
+      {
+        image: "node:22",
+        environment: { DB_PASSWORD: "hunter2canary" },
+        "x-note": { token: "hunter2canary" },
+      },
+    ],
+  },
+  { section: "tooling", definitions: [{ cmd: "npm run seed", env: { API_TOKEN: "hunter2canary" } }] },
+  { section: "volumes", definitions: [{ name: "shared", external: true }] },
+  {
+    section: "services",
+    invalid: true,
+    definitions: [
+      { image: "node:22", bogus: "plain" },
+      { image: "node:22", creds: "plain" },
+      { image: "node:22", environment: "plain" },
+      { image: "node:22", environment: ["plain"] },
+      { image: ["node:22"], ports: "8080", secrets: [{ source: "db", content: "hunter2canary" }] },
+      ["plain", { password: "hunter2canary" }],
+      null,
+    ],
+  },
+  { section: "tooling", invalid: true, definitions: [{ cmds: "npm run seed", bogus: { a: 1 } }, null] },
+];
+test("renaming a definition changes nothing a config command shows", async () => {
+  const names = ["auth-token", "db-password", "api_key"];
+  await withRoot(async (root) => {
+    const service = makeRedactionService();
+    for (const { section, definitions, invalid } of namedDefinitions)
+      for (const definition of definitions) {
+        const renamed = Object.fromEntries(["web", ...names].map((name) => [name, definition]));
+        await writeDocument(root, { [section]: renamed });
+        for (const read of reads) {
+          if (read.name.startsWith("meta:config")) continue;
+          if (invalid && !/ (?:raw|merged)$/u.test(read.name)) continue;
+          const label = `${read.name} ${section} ${JSON.stringify(definition)}`;
+          const whole = read.documentOf(
+            await envelope(root, service, read.documentSpec ?? read.spec, read.document),
+          );
+          const ordinary = at(whole, [section, "web"]);
+          expect(JSON.stringify(ordinary) ?? "", label).not.toContain("hunter2canary");
+          for (const name of names) {
+            expect(at(whole, [section, name]), label).toEqual(ordinary);
+            const input = read.select(formatValidationIssuePath([section, name]));
+            expect(read.valueOf(await envelope(root, service, read.spec, input)) ?? null, label).toEqual(
+              ordinary ?? null,
+            );
+          }
+        }
+      }
+  });
+}, 60_000);
+
 const selectedSecret = { plain: "kept", api_token: 80_000_001 };
 
 test("every command whose schema says its selections were masked masks them", async () => {
   const specs: ReadonlyArray<LandoCommandSpec> = [
     ...loadedBuiltIns.map(({ spec }) => spec),
     ...mcpRegistryFromBuiltIns(loadedBuiltIns).commandEntries.map(({ spec }) => spec as LandoCommandSpec),
-  ].filter(({ resultSchema }) => resultSchema.ast.annotations?.[SchemaMaskedSelectionsAnnotationId] === true);
+  ].filter(({ resultSchema }) =>
+    Object.keys(maskedSelections).every((id) => resultSchema.ast.annotations?.[id] === true),
+  );
   const selecting = new Set<string>();
   await withRoot(async (root) => {
     for (const spec of specs) {
