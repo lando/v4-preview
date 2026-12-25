@@ -461,7 +461,7 @@ a prompt transcript for your assertions.
 
 EventService.query(name, filter?) snapshots matching events from the bounded redacted in-memory history without blocking.
 
-GlobalConfig sets the positive per-subscriber delivery queue capacity; a full subscriber queue drops only that delivery so publish remains non-blocking.
+Each subscriber queues up to 64 events. When its queue is full, Lando drops new events for that subscriber only, so publishing never waits.
 
 @lando/core/testing exports expectEvent(name, options?) with a five second default timeout so missing test events fail fast.
 
