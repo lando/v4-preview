@@ -57,7 +57,7 @@ describe("postgres ServiceType", () => {
     const plan = await planPostgres({ type: "postgres" });
 
     expect(plan.type).toBe("postgres");
-    expect(plan.artifact).toEqual({ kind: "ref", ref: "postgres:16" });
+    expect(plan.artifact).toEqual({ kind: "ref", ref: "postgres:18" });
     expect(plan.environment).toMatchObject({
       POSTGRES_USER: "lando",
       POSTGRES_PASSWORD: DEFAULT_PASSWORD,
@@ -111,7 +111,7 @@ describe("postgres ServiceType", () => {
     ]);
   });
 
-  test("publishes catalog versions 15 through 19 with default 16", async () => {
+  test("publishes catalog versions 15 through 19 with default 18", async () => {
     expect(postgresServiceType.versions).toEqual(["15", "16", "17", "18", "19"]);
     expect(postgresServiceType.artifacts).toEqual({
       "15": "postgres:15",
@@ -121,7 +121,7 @@ describe("postgres ServiceType", () => {
       "19": "postgres:19",
     });
     const plan = await planPostgres({ type: "postgres" });
-    expect(plan.artifact).toEqual({ kind: "ref", ref: "postgres:16" });
+    expect(plan.artifact).toEqual({ kind: "ref", ref: "postgres:18" });
   });
 
   test("owns the launcher for extraArgs on an official image, but not on a custom one", async () => {

@@ -7,7 +7,7 @@ import { POSTGRES_CONFIG_TARGET, postgresServiceType } from "../src/services/pos
 import { composeCatalogConfigPlan } from "./support/catalog-config-app.ts";
 import { acquireLiveApp, acquireTempAppRoot, execUntil, writeFixture } from "./support/live-app-scope.ts";
 
-/** Well away from the 100 the stock postgres:16 image reports on its own. */
+/** Well away from the 100 the stock image reports on its own. */
 const MAX_CONNECTIONS = "137";
 const SLUG = `pgcfg638${crypto.randomUUID().slice(0, 8)}`;
 

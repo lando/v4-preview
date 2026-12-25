@@ -19,7 +19,7 @@ argument, and `--no-scripts` to skip the hooks and install scripts.
 ## Generated services
 
 - `appserver`: `php:<8.1-8.6>`, app-relative webroot `public`.
-- `database` defaults to `postgres:16`. Choose PostgreSQL (15 through 19), MariaDB (10.11, 11.4, 11.8), or MySQL (8.0, 8.4, 9.7).
+- `database` defaults to `postgres:18`. Choose PostgreSQL (15 through 19), MariaDB (10.11, 11.4, 11.8), or MySQL (8.0, 8.4, 9.7).
 - `cache`: `redis` (only when prompt `redis` answers `true`).
 
 The `appserver` service receives `DATABASE_URL` for the selected database

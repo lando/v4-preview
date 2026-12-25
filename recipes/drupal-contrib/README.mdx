@@ -67,8 +67,8 @@ as `11.4` to stay on one minor release. In `.lando.yml`, quote the version,
 for example `drupal: "12"`.
 
 Drupal 12 needs PHP 8.5 or newer, so pair `--answer=drupal=12` with
-`--answer=php=8.5` or later. With PostgreSQL it also needs
-`--answer=database=postgres:18`. `lando phpunit` doesn't run on Drupal 12 yet.
+`--answer=php=8.5` or later. With PostgreSQL it needs version 18 or newer, so
+it rejects the `postgres:16` and `postgres:17` choices. `lando phpunit` doesn't run on Drupal 12 yet.
 Follow [issue #3596](https://github.com/lando/v4-preview/issues/3596).
 
 This example keeps Drupal 11 on its 11.4 minor:
@@ -79,7 +79,7 @@ lando init . --recipe drupal-contrib --name=example --yes \
   --answer=type=module \
   --answer=php=8.5 \
   --answer=webserver=nginx \
-  --answer=database=postgres:16 \
+  --answer=database=postgres:18 \
   --answer=drupal=11.4
 ```
 
@@ -114,14 +114,14 @@ For dependency changes, switching Drupal core, and fixing a failed sync, see
   <Scenario id="non-default-options" render>
     <Step name="init">
       <Variable name="appName" value="drupal-contrib-nginx" display="example-theme" />
-      <Run command="lando init --recipe drupal-contrib --name={{appName}} --yes --answer=project=hello --answer=type=theme --answer=php=8.5 --answer=webserver=nginx --answer=database=postgres:16 --answer=drupal=11.4" />
+      <Run command="lando init --recipe drupal-contrib --name={{appName}} --yes --answer=project=hello --answer=type=theme --answer=php=8.5 --answer=webserver=nginx --answer=database=postgres:18 --answer=drupal=11.4" />
     </Step>
     <Step name="inspect">
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.5\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"via\":\\s*\"fpm\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "/app/web/themes/custom/hello" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"postgres:16\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"postgres:18\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"lando-drupal-contrib-sync\",\\s*\"theme\",\\s*\"hello\",\\s*\"11\\.4\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "pgsql\\W+:\\W+mysql\\W+\\}\\}://" } }} />
     </Step>

@@ -9,7 +9,7 @@ tags: [docs, recipes, drupal, php, database]
 
 `lando init --recipe drupal` writes PHP 8.4, Apache, MariaDB 11.4, Composer 2, and webroot `web`. To change one of those later, change its recipe option and run `lando restart`. For anything the options don't cover, set it on the service. Run the commands on this page from the app directory on your host.
 
-Init prompts for Drupal 11 (the default) or 12, PHP 8.1 through 8.6, Apache or nginx plus FPM, MariaDB, MySQL, or PostgreSQL 16 or 18, Composer, webroot, testing, and cron. Drupal 12 needs PHP 8.5 or newer and, if you use PostgreSQL, version 18. See [Run the Drupal recipe](./drupal-workflow.mdx#see-what-the-recipe-writes) for the Drush and Composer choices the scaffold makes for Drupal 12.
+Init prompts for Drupal 11 (the default) or 12, PHP 8.1 through 8.6, Apache or nginx plus FPM, MariaDB 10.11, 11.4, or 11.8, MySQL 8.0, 8.4, or 9.7, PostgreSQL 16 through 19, Composer, webroot, testing, and cron. Drupal 12 needs PHP 8.5 or newer and, if you use PostgreSQL, version 18 or newer: it rejects `postgres:16` and `postgres:17`. See [Run the Drupal recipe](./drupal-workflow.mdx#see-what-the-recipe-writes) for the Drush and Composer choices the scaffold makes for Drupal 12.
 
 ## See the generated defaults
 
@@ -31,7 +31,7 @@ The generated Landofile resolves to an Apache-backed `appserver` on `php:8.4`, w
 
 ## Change PHP, the web server, the database, or the webroot
 
-Each init answer is an option under `recipe.options` in `.lando.yml`, with the choices init offers beside it:
+Each init answer is an option under `recipe.options` in `.lando.yml`, with most of the choices init offers beside it:
 
 ```yaml
 recipe:
@@ -39,13 +39,15 @@ recipe:
   options:
     composer: "2" # "2" or 2.7.7
     cron: false # true or false
-    database: mariadb:11.4 # mariadb:11.4, mysql:8.0, postgres:16 or postgres:18
+    database: mariadb:11.4
     drupal: "11" # "11" or "12"
     php: "8.4" # "8.1", "8.2", "8.3", "8.4", "8.5" or "8.6"
     testing: false # true or false
     webroot: web
     webserver: apache # apache or nginx
 ```
+
+`database` takes `mariadb:10.11`, `mariadb:11.4`, `mariadb:11.8`, `mysql:8.0`, `mysql:8.4`, `mysql:9.7`, or `postgres:16` through `postgres:19`.
 
 Edit a value there, or set it from the command line, then restart:
 
@@ -91,10 +93,10 @@ To adopt an existing checkout that has no Landofile yet, run `lando init . --rec
 
 ## Use a database version the option doesn't offer
 
-The `database` option covers `mariadb:11.4`, `mysql:8.0`, `postgres:16`, and `postgres:18`. For another version, set the type of the `database` service:
+The `database` option leaves out `postgres:15`, because Drupal 11 needs PostgreSQL 16 or newer. For a Drupal 10 site that still runs on it, set the type of the `database` service instead:
 
 ```sh
-lando app:config:set services.database.type mysql:8.4
+lando app:config:set services.database.type postgres:15
 lando restart
 ```
 
@@ -115,9 +117,9 @@ lando app:config:set services.appserver.dbClient mysql:8.4
       </Step>
     </Hidden>
     <Step name="set-the-type">
-      <Run command="lando app:config:set services.database.type mysql:8.4" />
+      <Run command="lando app:config:set services.database.type postgres:15" />
       <Run command="lando app:config:lint" />
-      <Verify command="lando app:config --format=json --jq '.result.landofile.services.database.type'" expect={{ stdout: "mysql:8.4\n" }} />
+      <Verify command="lando app:config --format=json --jq '.result.landofile.services.database.type'" expect={{ stdout: "postgres:15\n" }} />
     </Step>
     <Step name="set-a-custom-image">
       <Run command="lando app:config:set services.database.type mysql" />

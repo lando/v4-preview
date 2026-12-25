@@ -61,7 +61,7 @@ lando start
 lando composer install
 ```
 
-`lando start` creates `.env` from `.env.example` when the checkout has none. If you already have a `.env`, Lando keeps every line in it and adds [its settings block](../services/dotenv-files.mdx) at the end. Later lines win, so the block's `DB_CONNECTION=sqlite` replaces a `DB_CONNECTION` line of your own. If your site runs on MySQL or PostgreSQL, pass `--answer=database=mariadb:11.4` or `--answer=database=postgres:16` to `init` instead, as in [the Laravel recipe guide](./laravel-workflow.mdx). `composer install` also republishes the control panel assets to `public/vendor/statamic`.
+`lando start` creates `.env` from `.env.example` when the checkout has none. If you already have a `.env`, Lando keeps every line in it and adds [its settings block](../services/dotenv-files.mdx) at the end. Later lines win, so the block's `DB_CONNECTION=sqlite` replaces a `DB_CONNECTION` line of your own. If your site runs on MySQL or PostgreSQL, pass `--answer=database=mariadb:11.4` or `--answer=database=postgres:18` to `init` instead, as in [the Laravel recipe guide](./laravel-workflow.mdx). `composer install` also republishes the control panel assets to `public/vendor/statamic`.
 
 Open `.env`. A `.env` copied from Statamic's `.env.example` has an empty `APP_KEY=` line. If yours does too, generate a key:
 
