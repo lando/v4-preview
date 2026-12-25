@@ -165,10 +165,14 @@ const readSuppliedInput = (
     default:
       return invocation satisfies never;
   }
-  if (Object.keys(supplied.flags).some((key) => !declaration.flags.some((flag) => flag.name === key)))
-    return fail("Unknown named tooling flag.");
-  if (Object.keys(supplied.args).some((key) => !declaration.args.some((arg) => arg.name === key)))
-    return fail("Unknown named tooling argument.");
+  const unknownFlag = Object.keys(supplied.flags).find(
+    (key) => !declaration.flags.some((flag) => flag.name === key),
+  );
+  if (unknownFlag !== undefined) return fail(`Unknown flag ${unknownFlag}.`, unknownFlag);
+  const unknownArg = Object.keys(supplied.args).find(
+    (key) => !declaration.args.some((arg) => arg.name === key),
+  );
+  if (unknownArg !== undefined) return fail(`Unknown argument ${unknownArg}.`, unknownArg);
   return Result.succeed(supplied);
 };
 

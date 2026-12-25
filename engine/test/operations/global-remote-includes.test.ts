@@ -87,6 +87,7 @@ services: { authored: { type: "compose", image: "authored:" + (++evaluations) } 
     bundledPluginModules: [],
     builtInCommands: { ids: [], aliases: [], topics: [] },
     builtInEventCommands: { refused: new Map(), asks: new Set() },
+    recordedCommandInputs: async () => new Map(),
     landofileRuntimeInputs: inputs,
     landofileSourcePorts: () => ({ sources: inputs.ports.sources }),
     hostProxyWorkerEntry: () => ({

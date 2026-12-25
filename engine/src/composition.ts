@@ -6,6 +6,7 @@ import type { ContainerHelperArtifact, ContainerHelperTarget } from "@lando/sdk/
 import type { Downloader, ProcessRunner } from "@lando/sdk/services";
 import type { Context, Effect } from "effect";
 import type * as HttpClient from "effect/http/HttpClient";
+import type { EventCommandInputSpec } from "./commands/event-command-input.ts";
 import type { BuiltInEventCommands } from "./commands/event-command-policy.ts";
 import type { BuiltInCommandFacts } from "./commands/ownership.ts";
 import type { HostConfigReadPolicy } from "./services/config.ts";
@@ -15,6 +16,7 @@ export interface EngineCompositionInputs {
   /** The host's built-in command ids, top-level aliases, and help topics. */
   readonly builtInCommands: BuiltInCommandFacts;
   readonly builtInEventCommands: BuiltInEventCommands;
+  readonly recordedCommandInputs: RecordedCommandInputs;
   readonly landofileRuntimeInputs: LandofileRuntimeInputs;
   readonly landofileSourcePorts: (
     client: HttpClient.HttpClient | undefined,
@@ -31,6 +33,24 @@ export interface EngineCompositionInputs {
     target: ContainerHelperTarget,
     options: { readonly cacheRoot: string },
   ) => Effect.Effect<ContainerHelperArtifact, ContainerHelperUnavailableError>;
+}
+
+/**
+ * Reads what commands accept without loading a command module. A command is left out when nothing
+ * recorded its inputs, as for an installed plugin's command that was never loaded.
+ */
+export type RecordedCommandInputs = (request: {
+  readonly ids: ReadonlyArray<string>;
+  /** The plugin that declares each id, for the ids a plugin declares. */
+  readonly plugins: ReadonlyMap<string, RecordedCommandOwner>;
+  readonly cacheRoot: string | undefined;
+}) => Promise<ReadonlyMap<string, EventCommandInputSpec>>;
+
+export interface RecordedCommandOwner {
+  readonly pluginName: string;
+  readonly bundled: boolean;
+  /** The installed files the plugin was loaded from. */
+  readonly implementation?: { readonly realpath: string; readonly identity: string };
 }
 
 /** Runtime capabilities that host-side source acquisition must honor. */
@@ -75,6 +95,9 @@ export const builtInCommandIds = (): ReadonlyArray<string> => requireComposition
 export const builtInCommandFacts = (): BuiltInCommandFacts => requireComposition().builtInCommands;
 
 export const builtInEventCommands = (): BuiltInEventCommands => requireComposition().builtInEventCommands;
+
+export const recordedCommandInputs: RecordedCommandInputs = (request) =>
+  requireComposition().recordedCommandInputs(request);
 
 export const landofileRuntimeInputs = (): LandofileRuntimeInputs =>
   requireComposition().landofileRuntimeInputs;

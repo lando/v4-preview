@@ -71,6 +71,78 @@ const rows = [
   },
   { reason: "refused-command", step: { command: "app:start" }, says: "reentered", hidden: false },
   { reason: "refused-command", step: { command: "app:start", ...LATE }, says: "reentered", hidden: false },
+  {
+    reason: "unknown-input",
+    step: { command: "app:cache:refresh", flags: { nope: true } },
+    says: "Unknown flag nope",
+    hidden: false,
+  },
+  {
+    reason: "unknown-input",
+    step: { command: "app:cache:refresh", flags: { nope: true }, ...LATE },
+    says: "Unknown flag nope",
+    hidden: true,
+  },
+  {
+    reason: "missing-input",
+    step: { command: "meta:recipes:describe" },
+    says: "Missing required argument ref",
+    hidden: false,
+  },
+  {
+    reason: "input-type",
+    step: { command: "apps:list", flags: { status: "active" } },
+    says: "must be an array",
+    hidden: false,
+  },
+  {
+    reason: "input-option",
+    step: { command: "apps:list", flags: { status: ["actve"] } },
+    says: "status takes one of",
+    hidden: false,
+  },
+  {
+    reason: "raw-input",
+    step: { command: "apps:list", raw: ["extra"] },
+    says: "does not accept raw arguments",
+    hidden: false,
+  },
+  {
+    reason: "unknown-input",
+    step: { command: "app:good", flags: { nope: true } },
+    says: "Unknown flag nope",
+    hidden: true,
+  },
+  {
+    reason: "unknown-input",
+    step: { command: "app:good", args: { nope: "x" } },
+    says: "Unknown argument nope",
+    hidden: true,
+  },
+  {
+    reason: "missing-input",
+    step: { command: "app:deploy", flags: { env: "prod" } },
+    says: "target",
+    hidden: true,
+  },
+  {
+    reason: "input-type",
+    step: { command: "app:deploy", args: { target: "a" }, flags: { env: 3 } },
+    says: "env",
+    hidden: true,
+  },
+  {
+    reason: "input-option",
+    step: { command: "app:deploy", args: { target: "a" }, flags: { env: "prd" } },
+    says: "env",
+    hidden: true,
+  },
+  {
+    reason: "raw-input",
+    step: { command: "app:deploy", raw: ["extra"] },
+    says: "raw argument tail",
+    hidden: true,
+  },
   { reason: "needs-yes", step: { task: "wipe" }, says: "does not approve", hidden: false },
   { reason: "needs-yes", step: { task: "clean" }, says: "does not approve", hidden: false },
   { reason: "needs-yes", step: { command: "app:wipe" }, says: "does not approve", hidden: false },
@@ -88,7 +160,16 @@ const withApp = async <A>(step: object, use: (root: string, landofile: object) =
     const landofile = {
       name: "ignore-error",
       services: { web: { type: "compose", image: "alpine:3" } },
-      tooling: { off: { ...task, disabled: true }, wipe: { ...task, destructive: true }, good: task },
+      tooling: {
+        off: { ...task, disabled: true },
+        wipe: { ...task, destructive: true },
+        good: task,
+        deploy: {
+          ...task,
+          flags: { env: { choices: ["dev", "prod"] } },
+          args: { target: { required: true } },
+        },
+      },
       events: { "pre-start": [step] },
     };
     await mkdir(join(root, ".lando/scripts"), { recursive: true });
@@ -204,6 +285,8 @@ test("a command Lando can check only when its step runs is never refused in a st
   for (const [step, runs] of [
     [{ command: "app:nosuch", ...LATE, if: false }, true],
     [{ command: "app:nosuch", if: false }, false],
+    [{ command: "apps:list", flags: { nope: true }, ...LATE, if: false }, true],
+    [{ command: "apps:list", flags: { nope: true }, if: false }, false],
   ] as const)
     await withApp(step, async (root, landofile) => {
       expect(Result.isSuccess(await run(root, landofile))).toBe(runs);

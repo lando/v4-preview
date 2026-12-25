@@ -192,6 +192,7 @@
     "./planner/data-identity": "./src/planner/data-identity.ts",
     "./planner/effective-events": "./src/planner/effective-events.ts",
     "./planner/effective-tooling": "./src/planner/effective-tooling.ts",
+    "./planner/event-command-inputs": "./src/planner/event-command-inputs.ts",
     "./planner/home": "./src/planner/home.ts",
     "./planner/home-assessment": "./src/planner/home-assessment.ts",
     "./planner/home-expectations": "./src/planner/home-expectations.ts",

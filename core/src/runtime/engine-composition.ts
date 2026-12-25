@@ -40,6 +40,8 @@ export const baseEngineCompositionInputs: EngineCompositionInputs = {
   bundledPluginModules: [],
   builtInCommands: BUILT_IN_COMMAND_FACTS,
   builtInEventCommands: BUILT_IN_EVENT_COMMANDS,
+  recordedCommandInputs: async (request) =>
+    (await import("../cli/recorded-command-inputs")).recordedCommandInputs(request),
   landofileSourcePorts: (client, downloader, runtime) => {
     const archive = makeArchiveTransport(downloader, runtime?.requestContext);
     const npmClient = defaultNpmRegistryClient({
