@@ -15,6 +15,7 @@ import {
   AppId,
   type AppPlan,
   BUILD_PREPARE_JOB_EXTENSION_KEY,
+  CertificateName,
   PortablePath,
   type PreviewAppResult,
   type SecretFilePlan,
@@ -22,25 +23,31 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import type {
-  ApplyOptions,
-  RuntimeProviderShape,
-  SecretStoreShape,
-  ServiceRuntimeInfo,
+import {
+  type ApplyOptions,
+  PathsService,
+  type RuntimeProviderShape,
+  type SecretStoreShape,
+  type ServiceRuntimeInfo,
 } from "@lando/sdk/services";
 import {
+  TEST_CERTIFICATES,
   TestFileSyncEngine,
   TestRuntimeProvider,
   makeAppPlanFixture,
   makeServicePlanFixture,
 } from "@lando/sdk/test";
-import { Effect, Result } from "effect";
+import { Effect, Layer, Result } from "effect";
 
+import { routeOwnerFromPlan } from "../../src/lifecycle/route-owner.ts";
+import { serviceCertificatePaths } from "../../src/lifecycle/service-certificate-paths.ts";
 import { previewAppChanges } from "../../src/operations/preview-changes.ts";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
 import { startApp } from "../../src/operations/start.ts";
+import { CertificateAuthorityResolver } from "../../src/plugins/certificate-authority-resolver.ts";
 import { makeEnvSecretStore } from "../../src/services/secret-store.ts";
+import { leafBind } from "../lifecycle/service-certificates-support.ts";
 import {
   acceleratedPlan,
   target as recovered,
@@ -96,6 +103,7 @@ const makeWorld = (
     readonly applied?: AppPlan;
     readonly secretStore?: SecretStoreShape;
     readonly provider?: Partial<RuntimeProviderShape>;
+    readonly layer?: Layer.Layer<CertificateAuthorityResolver | PathsService>;
     readonly records?: Pick<
       NonNullable<Parameters<typeof makeHarness>[0]>,
       "appliedPlans" | "locateVolume" | "resourceOwnership" | "resolveAppliedPlan"
@@ -196,7 +204,11 @@ const makeWorld = (
     harness,
     preview: (request: PreviewAppOptions) =>
       Effect.runPromise(
-        Effect.result(previewAppChanges(request, appTarget)).pipe(Effect.provide(harness.layer)),
+        Effect.result(previewAppChanges(request, appTarget)).pipe(
+          Effect.provide(
+            options.layer === undefined ? harness.layer : Layer.merge(harness.layer, options.layer),
+          ),
+        ),
       ),
     run: async ({ operation, services, reconcile }: PreviewAppOptions) => {
       const outcome = await Effect.runPromise(
@@ -562,6 +574,45 @@ describe("secrets", () => {
     expect(previewed.services.map(({ action }) => action)).toEqual(["keep", "keep"]);
     expect(previewed.secrets).toEqual([]);
   });
+});
+
+test("a due certificate replaces its container and is noted, even while the image is open", async () => {
+  const paths = await Effect.runPromise(PathsService.pipe(Effect.provide(makeHarness().layer)));
+  const { certPath, keyPath } = serviceCertificatePaths(
+    paths.certsDir,
+    routeOwnerFromPlan(plan).ownerKey,
+    "web",
+  );
+  const withLeaf = (sourceIdentity?: string) =>
+    service("web", {
+      pullPolicy: "always",
+      certs: { cn: CertificateName.make("web"), sans: [CertificateName.make("web")], caId: "fake" },
+      mounts: [
+        { ...leafBind(certPath, "/etc/lando/certs/leaf/web.crt"), ...(sourceIdentity && { sourceIdentity }) },
+        { ...leafBind(keyPath, "/etc/lando/certs/leaf/web.key"), ...(sourceIdentity && { sourceIdentity }) },
+      ],
+    });
+  const before = withLeaf("expired");
+  const world = makeWorld(appWith([withLeaf()]), {
+    applied: appWith([before]),
+    seeds: seeded([before]),
+    provider: { capabilities: { ...TestRuntimeProvider.capabilities, artifactPull: true } },
+    layer: Layer.merge(
+      Layer.succeed(PathsService, paths),
+      Layer.succeed(CertificateAuthorityResolver, {
+        resolve: Effect.succeed({
+          id: "fake",
+          setup: () => Effect.die("the preview set up the authority"),
+          root: Effect.succeed({ certificate: TEST_CERTIFICATES.rootA, trusted: true }),
+          trustStores: Effect.succeed([]),
+          issueCert: () => Effect.die("the preview issued a certificate"),
+        }),
+      }),
+    ),
+  });
+  const previewed = Result.getOrThrow(await world.preview({ operation: "start" }));
+  expect<unknown>(previewed.services).toEqual([{ service: "web", action: "replace", reason: "config" }]);
+  expect(previewed.notes.map(({ code }) => code)).toEqual(["certificate-renewal"]);
 });
 
 test("the app's event steps are named once and not run", async () => {

@@ -35,7 +35,6 @@ import {
   LANDO_SHARED_CROSS_APP_NETWORK,
   type ListenerObservation,
   ProviderId,
-  type ServiceChangeFact,
   type ServiceContainerChange,
   type ServiceDataVersionFinding,
   ServiceName,
@@ -79,7 +78,12 @@ import { serviceProcessIntent } from "../command-supervision.ts";
 import { prepareContainerHelperMounts, wantsServiceEnvironmentSnapshot } from "../container-helper-mount.ts";
 import { removeRuntimeContainer } from "../container-removal.ts";
 import { readOneContainerSecrets } from "../container-secrets.ts";
-import { CREATE_CONFIG_LABEL, changedCreateSettings, isSessionMountTarget } from "../create-fingerprint.ts";
+import {
+  CREATE_CONFIG_LABEL,
+  changedCreateSettings,
+  createConfigDiffers,
+  isSessionMountTarget,
+} from "../create-fingerprint.ts";
 import type { ServiceRunCreate } from "../data-plane.ts";
 import { sharedNetworkLabels } from "../data-root-labels.ts";
 import { type AdoptionReceipt, dataRootRefusal, decideDataRootOwnership } from "../data-root-ownership.ts";
@@ -2176,28 +2180,15 @@ const recordedCreations = (applied: AppPlanBase, planned: ServicePlan): Readonly
   ];
 };
 
-const givesCreateConfig = (
-  plan: AppPlanBase,
-  { name }: ServicePlan,
-  { labels }: InspectedContainer,
-): boolean => {
+const labelled = (plan: AppPlanBase, name: ServiceName) => {
   const service = plan.services[name];
-  return (
-    service !== undefined &&
-    Result.match(commonContainerLabels(plan, service), {
-      onFailure: () => false,
-      onSuccess: (expected) =>
-        expected[CREATE_CONFIG_LABEL] !== undefined &&
-        expected[CREATE_CONFIG_LABEL] === labels?.[CREATE_CONFIG_LABEL],
-    })
-  );
+  return service === undefined
+    ? undefined
+    : Result.match(commonContainerLabels(plan, service), {
+        onFailure: () => undefined,
+        onSuccess: (labels) => ({ plan, service, labels }),
+      });
 };
-
-/** Whether one of the open `facts` can still change the named setting. */
-const mayStillChange = (setting: string, facts: ReadonlySet<ServiceChangeFact>): boolean =>
-  (facts.has("image-build") && ["image", "build", "build.prepare"].includes(setting)) ||
-  (facts.has("route-urls") && setting.startsWith("environment.")) ||
-  (facts.has("private-file-copies") && setting.startsWith("mounts."));
 
 /**
  * What `bringUp` would do to each service's container, by the decision it makes itself. Private file
@@ -2280,13 +2271,16 @@ export const previewBringUp = Effect.fn("RuntimeProvider.previewBringUp")(functi
           : recordedCreations(applied, logicalPlan.services[service.name] ?? service),
         withHelperMounts,
       );
-      if (!creations.some((creation) => givesCreateConfig(creation, service, inspected))) {
+      const created = inspected.labels?.[CREATE_CONFIG_LABEL];
+      const origin = creations
+        .map((creation) => labelled(creation, service.name))
+        .find((creation) => created !== undefined && creation?.labels[CREATE_CONFIG_LABEL] === created);
+      const desired = labelled(plan, service.name);
+      if (origin === undefined || desired === undefined) {
         uncompared.add(service.name);
         return [];
       }
-      return recordedChanges(applied, service.name).some((name) => !mayStillChange(name, facts))
-        ? ["config" as const]
-        : [];
+      return createConfigDiffers(origin, desired, facts) ? ["config" as const] : [];
     }),
     secretFilesChanged: Effect.fnUntraced(
       function* (service, inspected) {

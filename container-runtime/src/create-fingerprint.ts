@@ -6,6 +6,7 @@ import {
   BuildPrepareStamp,
   GPG_AGENT_SOCKET_NAME,
   SSH_AGENT_SOCKET_NAME,
+  type ServiceChangeFact,
   type ServicePlan,
   isCoreServiceEnvKey,
   landoServiceNetworkAttachments,
@@ -383,3 +384,36 @@ export const changedCreateSettings = (
       ...changedKeys(before.knobs, after.knobs),
     ];
   }).pipe(Result.getOrElse((): ReadonlyArray<string> => []));
+
+interface LabelledService extends PlannedService {
+  readonly labels: Readonly<Record<string, string>>;
+}
+
+/** Whether two plans of one service give it different create configs, whatever the `open` facts turn out to be. */
+export const createConfigDiffers = (
+  previous: LabelledService,
+  desired: LabelledService,
+  open: ReadonlySet<ServiceChangeFact>,
+): boolean => {
+  // Without an agent the service starts without the mounts its overlay adds.
+  const mayGo = new Set(
+    open.has("agent-forwarding")
+      ? desired.service.mounts.flatMap(({ origin, target }) => (origin === "integration" ? [target] : []))
+      : [],
+  );
+  const settled = ({ plan, service, labels }: LabelledService) =>
+    Result.map(createConfigProjection(plan, service, labels), (projection) => ({
+      ...projection,
+      ...(open.has("image-build")
+        ? { artifact: undefined, artifactProvenance: undefined, prepare: undefined }
+        : {}),
+      ...(open.has("route-urls") ? { environment: undefined } : {}),
+      mounts: open.has("private-file-copies")
+        ? undefined
+        : projection.mounts.filter(({ target }) => !mayGo.has(target)),
+    }));
+  return Result.match(Result.all([settled(previous), settled(desired)]), {
+    onFailure: () => false,
+    onSuccess: ([before, after]) => !same(before, after),
+  });
+};

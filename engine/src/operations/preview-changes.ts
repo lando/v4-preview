@@ -361,9 +361,6 @@ const previewTarget = Effect.fnUntraced(function* (options: PreviewAppOptions, t
   const reported = services.map((service) =>
     previewedService(service.name, previews?.[service.name], rotated),
   );
-  const renewed = certificates.due.filter((name) =>
-    reported.some(({ service, action }) => service === name && action === "replace"),
-  );
   const secrets =
     secretUsers.length === 0
       ? []
@@ -403,12 +400,12 @@ const previewTarget = Effect.fnUntraced(function* (options: PreviewAppOptions, t
             message: `The preview does not read the stored data of ${versions.join(", ")}. The command compares its version with the planned one, and refuses if it cannot use that data.`,
           },
         ]),
-    ...(renewed.length === 0
+    ...(certificates.due.length === 0
       ? []
       : [
           {
             code: "certificate-renewal" as const,
-            message: `Lando issues a new certificate for ${renewed.join(", ")}.`,
+            message: `Lando issues a new certificate for ${certificates.due.join(", ")}.`,
           },
         ]),
     ...eventNote(plan, options, scoped),

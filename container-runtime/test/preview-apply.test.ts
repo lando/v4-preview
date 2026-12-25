@@ -422,6 +422,52 @@ describe("another setting that changed while the image is not known yet", () => 
   });
 });
 
+describe("a difference that no setting names", () => {
+  const leaf = (sourceIdentity: string) =>
+    service({
+      mounts: [
+        {
+          type: "bind",
+          origin: "service",
+          source: "/certs/web.crt",
+          target: PortablePath.make("/etc/lando/certs/leaf/web.crt"),
+          readOnly: true,
+          realization: "passthrough",
+          sourceIdentity,
+        },
+      ],
+    });
+  const judge = async (before: ServicePlan, after: ServicePlan, fact: ServiceChangeFact) => {
+    const plan = appWith([after]);
+    const answer = await preview(
+      plan,
+      engineFor(plan, [{ service: before }]),
+      { open: { web: [fact] } },
+      { applied: Effect.succeed(appWith([before])) },
+    );
+    return answer.web;
+  };
+
+  test.each<ServiceChangeFact>(["image-build", "route-urls"])(
+    "such as a new certificate settles a replacement while %s is open",
+    async (fact) => {
+      expect(await judge(leaf("issued"), leaf("not-issued"), fact)).toEqual({
+        change: { action: "replace", reason: "config" },
+      });
+      expect(await judge(leaf("issued"), leaf("issued"), fact)).toEqual({
+        change: { action: "undecided", otherwise: "keep", open: [fact] },
+      });
+    },
+  );
+
+  test("is not claimed for what the open fact itself can change", async () => {
+    const image = (ref: string) => service({ artifact: { kind: "ref", ref } });
+    expect((await judge(image("old"), image("new"), "image-build"))?.change.action).toBe("undecided");
+    const url = (value: string) => service({ environment: { SITE_URL: value } });
+    expect((await judge(url("old"), url("new"), "route-urls"))?.change.action).toBe("undecided");
+  });
+});
+
 describe("the settings that changed since the last start", () => {
   const changesOf = async (before: Partial<ServicePlan>, after: Partial<ServicePlan>) => {
     const [seeded, desired] = [service(before), service(after)];
