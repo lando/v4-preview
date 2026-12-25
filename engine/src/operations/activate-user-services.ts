@@ -1,5 +1,5 @@
 import type { GpgAgentTransportError } from "@lando/sdk/errors";
-import type { AppPlanBase, RouterConfig, ServiceName, VolumeCreationFact } from "@lando/sdk/schema";
+import type { AppPlanBase, RouterConfig, ServiceName } from "@lando/sdk/schema";
 import {
   BuildOrchestrator,
   EnvironmentValueResolver,
@@ -14,11 +14,7 @@ import { makeActivationCredentialWorker } from "../lifecycle/activation-credenti
 import { lowerRouteUrls } from "../lifecycle/route-url-bindings.ts";
 import { stampPreparedCertificates } from "../lifecycle/service-certificates.ts";
 import { completeStartup } from "../lifecycle/startup-completion.ts";
-import {
-  ActiveLocatedVolumes,
-  bindCreatedVolumes,
-  verifyActiveVolumeCoordination,
-} from "../lifecycle/volume-coordination.ts";
+import { verifyActiveVolumeCoordination } from "../lifecycle/volume-coordination.ts";
 import { isGeneratedJob } from "../planner/dependency-environments.ts";
 import { applyAndObserveServices } from "./apply-observe.ts";
 import { publishApplyOutcomeNotices } from "./apply-outcome-notices.ts";
@@ -97,7 +93,6 @@ export const activateUserServices = Effect.fn("AppOperation.activateUserServices
   const credentialChanges: NonNullable<Applied["credentialChanges"]>[number][] = [];
   let outcomes: Applied["services"];
   let servicesRemoved: readonly string[] = [];
-  let bindings = yield* ActiveLocatedVolumes;
   // A kept consumer can leave a shared job idle. Its old exit is not this activation's
   // result: inspect it when a later consumer runs it, or at its last opportunity.
   const lastJobWave = new Map<ServiceName, number>();
@@ -120,7 +115,6 @@ export const activateUserServices = Effect.fn("AppOperation.activateUserServices
       yield* flushFileSyncSessions(wave.fileSync);
     }
     const services = Object.values(wave.services);
-    const created: VolumeCreationFact[] = [];
     const work = Effect.gen(function* () {
       if (first && input.policy !== "selected" && reset === undefined) {
         yield* verifyActiveVolumeCoordination(provider);
@@ -164,14 +158,6 @@ export const activateUserServices = Effect.fn("AppOperation.activateUserServices
           ...(signal === undefined ? {} : { signal }),
           beforeApply,
           ...reset,
-          ...(!last
-            ? {
-                onVolumeCreated: (fact: VolumeCreationFact) => {
-                  created.push(fact);
-                  return reset?.onVolumeCreated(fact) ?? Effect.void;
-                },
-              }
-            : {}),
           ...(reset === undefined || pending === undefined
             ? {}
             : {
@@ -194,7 +180,7 @@ export const activateUserServices = Effect.fn("AppOperation.activateUserServices
               applied.services[service.name] !== undefined,
           ),
       });
-    }).pipe(Effect.provideService(ActiveLocatedVolumes, bindings));
+    });
     const observed = yield* input.policy === "selected" && waves.length === 1
       ? work
       : withApplyProgress({
@@ -252,7 +238,6 @@ export const activateUserServices = Effect.fn("AppOperation.activateUserServices
       };
     }
     yield* completeStartup({ policy: "user-wave", request: completion });
-    bindings = bindCreatedVolumes(bindings, wave, created);
   }
   return yield* Effect.die("An activation must have at least one apply wave.");
 }, Effect.scoped);

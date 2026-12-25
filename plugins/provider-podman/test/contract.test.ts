@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { EngineHttpRequest, EngineHttpResponse } from "@lando/container-runtime/engine-api";
+import { installBuildSecretSteps } from "@lando/container-runtime/testing/build-secret-steps";
 import {
   installSupervisedExecFixture,
   profileSnapshotPutResponse,
@@ -14,6 +15,7 @@ import {
   createsUnavailableImage,
   settleContainerWait,
 } from "@lando/container-runtime/testing/park-holder";
+import { installSecretFileArchives } from "@lando/container-runtime/testing/secret-file-archives";
 import {
   inspectNamedVolumeBinds,
   makeVolumeArchiveFakeState,
@@ -410,6 +412,8 @@ const makeFakeApi = () => {
   };
 
   installSupervisedExecFixture(api);
+  installSecretFileArchives(api);
+  installBuildSecretSteps(api);
   return { api, calls };
 };
 
@@ -729,6 +733,7 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
   };
 
   installSupervisedExecFixture(api);
+  installSecretFileArchives(api);
   return { api, calls };
 };
 
@@ -947,7 +952,16 @@ const makeFakeApiWithHooks = (hooks: FakePodmanApiHooks = {}) => {
   };
 
   installSupervisedExecFixture(api);
-  return { api, calls, running, existing, volumes, containerIds, retentionHooks };
+  installSecretFileArchives(api);
+  return {
+    api,
+    calls,
+    running,
+    existing,
+    volumes,
+    containerIds,
+    retentionHooks,
+  };
 };
 
 const dbServiceName = ServiceName.make("db");

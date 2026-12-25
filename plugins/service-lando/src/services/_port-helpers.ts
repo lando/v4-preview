@@ -79,7 +79,7 @@ export const launcherAuthority = (
   setting: contract.launcher.setting(port),
 });
 
-/** A custom image or build owns the configuration that sets the listener. */
+/** An authored image, build, or mounted file owns the configuration that sets the listener. */
 export const imageAuthority = (
   contract: ListenerContract & Pick<Required<ListenerContract>, "image">,
   port: number,

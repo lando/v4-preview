@@ -24,7 +24,7 @@ const LOG_REDIRECTS = [
 ] as const;
 const PHP = [
   "service-lando.php:baseline", // php.ini baseline
-  "service-lando.php:prerequisites", // pinned apt packages and common extensions
+  "service-lando.php:prerequisites", // Debian packages and common extensions
   "service-lando.php:composer", // verified Composer phar
   "service-lando.php:apache-default-site", // Apache vhost serving the webroot
   "service-lando.apache:ssl-ports", // HTTPS listener ports

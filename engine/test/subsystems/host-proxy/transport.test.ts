@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/pro
 import { type IncomingMessage, createServer, request as httpRequest } from "node:http";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 
 import {
@@ -278,9 +278,11 @@ const expectMissingPath = async (path: string): Promise<void> => {
   throw new Error(`Expected ${path} to be removed.`);
 };
 
-/** A closed session leaves only the container-facing directory that containers bind, and its generation. */
-const expectOnlyContainerFacingDirectory = async (stateDir: string): Promise<void> => {
-  expect(await readdir(stateDir)).toEqual(["container"]);
+/** A closed session leaves only what containers bind: the shim, and their directory with its generation. */
+const expectOnlyContainerBinds = async (shimPath: string): Promise<void> => {
+  const stateDir = dirname(shimPath);
+  expect((await stat(shimPath)).isFile()).toBe(true);
+  expect((await readdir(stateDir)).sort()).toEqual(["container", basename(shimPath)]);
   expect(await readdir(join(stateDir, "container"))).toEqual([".generation"]);
 };
 
@@ -634,8 +636,8 @@ describe("host-proxy runLando physical transport", () => {
     const shutdown = await controlHttpExchange(socketPathOf(session), "POST", "/_lando/host-proxy/shutdown", {
       "x-lando-host-proxy-control": session.controlToken,
     });
-    await waitForMissingPath(session.shimPath);
-    await expectOnlyContainerFacingDirectory(dirname(session.shimPath));
+    await waitForMissingPath(join(dirname(session.shimPath), "container", "credentials"));
+    await expectOnlyContainerBinds(session.shimPath);
 
     expect(shutdown.statusCode).toBe(202);
   });
@@ -674,10 +676,8 @@ describe("host-proxy runLando physical transport", () => {
     });
     expect(capturedCwd).toBe("/srv/apps/demo/web");
 
-    const stateDir = hostProxyRunLandoStateDir(app, { platform: "win32", userDataRoot: dataRoot });
     await session.close();
-    await expectMissingPath(session.shimPath);
-    await expectOnlyContainerFacingDirectory(stateDir);
+    await expectOnlyContainerBinds(session.shimPath);
   });
 
   test("rejects missing, stale, and cross-app tokens with tagged failures", async () => {
@@ -1253,7 +1253,7 @@ describe("host-proxy runLando physical transport", () => {
     }
   });
 
-  test("cleans socket and shim artifacts on close and failed setup", async () => {
+  test("removes the socket but not the shim on close, and both on failed setup", async () => {
     const session = await sessionFor(() =>
       Effect.succeed({ stdout: JSON.stringify(envelope), stderr: "", exitCode: 0 }),
     );
@@ -1262,7 +1262,7 @@ describe("host-proxy runLando physical transport", () => {
     await session.close();
 
     await expectMissingPath(socketPathOf(session));
-    await expectMissingPath(session.shimPath);
+    expect((await stat(session.shimPath)).isFile()).toBe(true);
 
     const failedRoot = await tempRoot();
     const failedPaths = { userCacheRoot: await tempRoot(), userDataRoot: failedRoot };
@@ -1323,7 +1323,7 @@ describe("host-proxy runLando physical transport", () => {
     await expectMissingPath(socketPath);
   });
 
-  test("cleans socket and shim artifacts on Effect scope close", async () => {
+  test("removes the socket but not the shim on Effect scope close", async () => {
     let socketPath = "";
     let shimPath = "";
     await run(
@@ -1350,7 +1350,7 @@ describe("host-proxy runLando physical transport", () => {
     );
 
     await expectMissingPath(socketPath);
-    await expectMissingPath(shimPath);
+    expect((await stat(shimPath)).isFile()).toBe(true);
   });
 
   test("release-shaped compiled host CLI ignores leaked host-proxy shim env", async () => {

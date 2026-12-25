@@ -101,9 +101,11 @@ const plan: AppPlan = makeAppPlanFixture({
   primaryService: undefined,
 });
 
+/** A companion that runs as another user, so it can't share its parent's image. */
 const companionOf = (parent: ServicePlan): ServicePlan =>
   makeServicePlanFixture({
     ...parent,
+    user: "companion",
     name: ServiceName.make(`${String(parent.name)}-schedule`),
     dependsOn: [{ service: parent.name, condition: "service_started", required: true }],
     provenance: { clonedBy: { feature: "test.clone", from: String(parent.name) } },

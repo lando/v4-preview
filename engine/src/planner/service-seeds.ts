@@ -2,10 +2,17 @@ import {
   type CapabilityError,
   type LandofileLoadFailure,
   LandofileLoadOutsideRootError,
-  type LandofileValidationError,
+  LandofileValidationError,
 } from "@lando/sdk/errors";
-import { type LogSource, type PortNumber, ServiceName, type ValidationIssuePath } from "@lando/sdk/schema";
+import {
+  type LogSource,
+  type PortNumber,
+  ServiceName,
+  type ValidationIssuePath,
+  validationIssue,
+} from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
+import { configSource } from "./config-definition.ts";
 import { resolveDerivedServiceConfig } from "./derived-service-config.ts";
 import { loadTopLevelEnvFiles } from "./env-files.ts";
 import { normalizeBuildScripts } from "./extensions.ts";
@@ -102,6 +109,25 @@ export const resolveServiceSeeds = Effect.fn("AppPlanner.resolveServices")(funct
   const topLevelEnvFiles = Result.isSuccess(loadedTopLevelEnvFiles)
     ? loadedTopLevelEnvFiles.success
     : { environment: {}, inputs: [] };
+  const granted = new Set(
+    Object.values(landofile.services ?? {}).flatMap(({ configs = [] }) =>
+      configs.map(({ source }) => source),
+    ),
+  );
+  // A granted definition is checked with its grant, which names the service it breaks.
+  for (const [name, definition] of Object.entries(landofile.configs ?? {})) {
+    if (granted.has(name)) continue;
+    const source = configSource(name, definition);
+    if (source.kind === "invalid")
+      record(
+        new LandofileValidationError({
+          message: source.message,
+          remediation: source.remediation,
+          file: input.landofilePath,
+          issues: [{ ...validationIssue(source.path, source.message), suggestion: source.remediation }],
+        }),
+      );
+  }
   // URL descriptors exist independently of service resolution; credentials do not.
   const serviceCredsScope: Record<string, ServiceCredsScope[string]> = Object.fromEntries(
     Object.keys(landofile.services ?? {}).map((name) => [name, serviceExpressionFacts(name)]),
@@ -213,6 +239,7 @@ export const resolveServiceSeeds = Effect.fn("AppPlanner.resolveServices")(funct
       seed,
       { appRoot, appSlug, serviceName: name, configs: landofile.configs },
       input.landofilePath,
+      landofile.secrets,
     );
     for (const error of checked.errors) record(error);
     documents[key] = seed.authoredService;

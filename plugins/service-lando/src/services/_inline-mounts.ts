@@ -7,6 +7,20 @@ export interface InlineFileMount {
   readonly content: string;
 }
 
+type AuthoredMountContext = Pick<ServiceFeatureContext, "authoredMounts" | "normalizedConfig">;
+
+/** Whether an authored mount at `target` or an ancestor, the app mount included, owns that path. */
+export const authorMountsOver = (ctx: AuthoredMountContext, target: string): boolean => {
+  const appMount = ctx.normalizedConfig.appMount;
+  return (
+    ctx.authoredMounts.some((mount) => mountTargetCovers(mount.target, target)) ||
+    (appMount !== undefined &&
+      appMount !== false &&
+      typeof appMount === "object" &&
+      mountTargetCovers(appMount.target, target))
+  );
+};
+
 /**
  * Add read-only inline mounts for Lando-owned configuration files.
  *
@@ -18,21 +32,12 @@ export interface InlineFileMount {
  * so the service still runs its stock image.
  */
 export const addInlineFileMounts = (
-  ctx: Pick<ServiceFeatureContext, "addMount" | "authoredMounts" | "normalizedConfig">,
+  ctx: AuthoredMountContext & Pick<ServiceFeatureContext, "addMount">,
   files: ReadonlyArray<InlineFileMount>,
 ): ReadonlyArray<string> => {
-  const appMount = ctx.normalizedConfig.appMount;
-  const appMountTarget =
-    appMount !== undefined && appMount !== false && typeof appMount === "object"
-      ? appMount.target
-      : undefined;
   const added: string[] = [];
   for (const file of files) {
-    if (
-      ctx.authoredMounts.some((mount) => mountTargetCovers(mount.target, file.target)) ||
-      (appMountTarget !== undefined && mountTargetCovers(appMountTarget, file.target))
-    )
-      continue;
+    if (authorMountsOver(ctx, file.target)) continue;
     ctx.addMount({
       type: "inline",
       target: PortablePath.make(file.target),

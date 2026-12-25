@@ -32,6 +32,7 @@ import {
   observeUnmanagedCredentials,
   publishAdminSeedUnavailable,
 } from "./activation-credential-warnings.ts";
+import { createdVolumes as operationCreatedVolumes } from "./created-volumes.ts";
 import {
   type CredentialConvergenceOutcome,
   failedBefore,
@@ -231,7 +232,7 @@ export const makeActivationCredentialWorker = Effect.fn("Activation.makeCredenti
           clock,
           ...(previous?.family === desired.family ? { previous } : {}),
           ...admission,
-          createdVolumes,
+          createdVolumes: [...createdVolumes, ...(yield* operationCreatedVolumes).values()],
           adminSeedRoot,
           onAdminSeedUnavailable,
         });

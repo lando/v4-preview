@@ -1075,7 +1075,11 @@ test("each global group reserves its selected IDs inside provider apply while sh
     openSession: () =>
       Effect.sync(() => {
         sessions++;
-        return { resolveEnvironment: () => Effect.succeed({}) };
+        return {
+          resolveEnvironment: () => Effect.succeed({}),
+          resolveSecretFiles: () => Effect.succeed([]),
+          resolveBuildSecrets: () => Effect.succeed([]),
+        };
       }),
   });
   const provider: RuntimeProviderShape = {
@@ -1106,4 +1110,140 @@ test("each global group reserves its selected IDs inside provider apply while sh
   );
   expect(sessions).toBe(1);
   expect(observed).toEqual([["first"], ["second"]]);
+});
+
+describe("the volumes of a global group", () => {
+  const withVolumes = (name: string, ...stores: ReadonlyArray<string>): ServicePlan => ({
+    ...service(name),
+    mounts: stores.map((store) => ({
+      type: "volume",
+      store,
+      target: PortablePath.make(`/data/${store}`),
+      readOnly: false,
+    })),
+  });
+  const services = [
+    withVolumes("first", "first-data", "shared-data"),
+    withVolumes("second", "second-data", "shared-data"),
+    withVolumes("idle", "idle-data"),
+  ];
+  const plan: AppPlan = {
+    ...planWith(services),
+    stores: ["first-data", "second-data", "shared-data", "idle-data"].map((name) => ({
+      name,
+      scope: "app",
+      kind: "data",
+    })),
+    networking: {
+      perAppBridge: { name: "global-bridge", driver: "bridge", aliases: {} },
+      authoredNetworks: [
+        {
+          name: "second-net",
+          key: "second-net",
+          external: false,
+          members: { [ServiceName.make("second")]: { aliases: [] } },
+        },
+      ],
+    },
+  };
+  const names = (applied: AppPlanBase | undefined) => applied?.stores.map(({ name }) => name);
+
+  /** Applies `first` and `second`, each in its own group, against a provider that keeps its record. */
+  const run = async (input: Pick<ApplyOptions, "complete"> & { readonly recordedPlan?: AppPlanBase }) => {
+    const groups: AppPlan[] = [];
+    const completions: Array<AppPlanBase | undefined> = [];
+    const built: AppPlan[] = [];
+    let saved: AppliedAppPlan | undefined;
+    const outcome = await Effect.runPromise(
+      applyGlobalServiceGroups(
+        plan,
+        {
+          services: services.slice(0, 2),
+          ...(input.recordedPlan === undefined ? {} : { recordedPlan: input.recordedPlan }),
+          options: {
+            reconcile: false,
+            ...(input.complete === undefined ? {} : { complete: input.complete }),
+          },
+          provider: {
+            ...TestRuntimeProvider,
+            locateVolume: ({ store }) => Effect.succeed({ coordinationKey: store, nativeName: store }),
+            apply: (group, options) =>
+              Effect.sync(() => {
+                groups.push(group);
+                completions.push(options.completionPlan);
+                saved = mergeAppliedPlan(saved, options.recordedPlan ?? group, options);
+                return { changed: true };
+              }),
+          },
+        },
+        (group) => {
+          built.push(group);
+          return build(group);
+        },
+      ),
+    );
+    return { groups, completions, built, saved, outcome };
+  };
+
+  test("reach the provider only with the group that mounts them", async () => {
+    const { groups, built } = await run({});
+
+    const expected = [
+      ["first-data", "shared-data"],
+      ["second-data", "shared-data"],
+    ];
+    expect(groups.map(names)).toEqual(expected);
+    expect(built.map(names)).toEqual(expected);
+  });
+
+  test("stay known to the plan a group completes against", async () => {
+    const { completions, outcome } = await run({});
+
+    for (const completion of completions) {
+      expect(names(completion)).toEqual(names(plan));
+      expect(Object.keys(completion?.services ?? {})).toEqual(["first", "second", "idle"]);
+    }
+    expect(names(outcome.builtPlan)).toEqual(names(plan));
+  });
+
+  test("and every started service and network end up in the saved record", async () => {
+    const fresh = await run({});
+    const recorded = await run({ recordedPlan: planWith([]) });
+
+    for (const { saved } of [fresh, recorded]) {
+      expect(Object.keys(saved?.services ?? {})).toEqual(["first", "second"]);
+      expect([...(names(saved) ?? [])].sort()).toEqual(["first-data", "second-data", "shared-data"]);
+      expect(saved?.networking?.authoredNetworks?.map(({ name }) => name)).toEqual(["second-net"]);
+    }
+  });
+
+  test("of a service that is not started do not count as left behind by a replaced app", async () => {
+    const warnings = makeCommandWarnings();
+    const start = (replacement: AppPlan) =>
+      Effect.runPromise(
+        applyGlobalServiceGroups(
+          plan,
+          {
+            services: services.slice(0, 1),
+            replacement,
+            options: { reconcile: false },
+            provider: {
+              ...TestRuntimeProvider,
+              locateVolume: ({ store }) => Effect.succeed({ coordinationKey: store, nativeName: store }),
+              bringDown: () =>
+                Effect.succeed({ kind: "removed", containers: [], volumesRemoved: { data: 0, cache: 0 } }),
+              apply: () => Effect.succeed({ changed: true }),
+            },
+          },
+          build,
+        ).pipe(Effect.provideService(CommandWarnings, CommandWarnings.of(warnings))),
+      );
+
+    const outcome = await start(plan);
+
+    expect(outcome.failures).toEqual([]);
+    expect((await Effect.runPromise(warnings.list)).map(({ code }) => code)).not.toContain(
+      "LANDO_GLOBAL_VOLUMES_RETAINED",
+    );
+  });
 });

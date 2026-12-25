@@ -175,6 +175,7 @@ interface HarnessOptions {
   readonly exitedServices?: ReadonlyArray<string>;
   readonly completedServices?: ReadonlyArray<string>;
   readonly failRouterSetup?: boolean;
+  readonly setupRouterHostPort?: string;
   readonly failRoutes?: boolean;
   readonly failRouteRemoval?: boolean;
   readonly missingRouteObservation?: boolean;
@@ -327,6 +328,7 @@ const makeHarness = async (
   const events: Array<LandoEvent> = [];
   let appliedPlan: AppliedAppPlan | undefined;
   const runningServices = new Set<ServiceName>();
+  let routerHostPort = "8080";
   const providerId = options.providerId ?? ProviderId.make("lando");
   const provider: RuntimeProviderShape = {
     ...TestRuntimeProvider,
@@ -413,7 +415,16 @@ const makeHarness = async (
           ...applyOptions,
           resolveServiceEnvironment: (service) => Effect.succeed(environments[service.name] ?? {}),
         });
-        return { changed: true };
+        return {
+          changed: true,
+          ...(options.setupRouterHostPort === undefined
+            ? {}
+            : {
+                services: Object.fromEntries(
+                  Object.keys(plan.services).map((name) => [name, { action: "kept" as const }]),
+                ),
+              }),
+        };
       }).pipe(
         Effect.flatMap((result) => {
           const failed = Object.values(plan.services).find((service) =>
@@ -524,8 +535,16 @@ const makeHarness = async (
           ? { status: "running" as const }
           : { status: "exited" as const, exitCode }),
         lastStartedAt: DateTime.toDate(DateTime.makeUnsafe(-10_000)),
+        ...(options.setupRouterHostPort === undefined
+          ? {}
+          : { containerId: target.service === "proxy" ? `proxy-${routerHostPort}` : String(target.service) }),
         publications: publicationObservationFromInspect({
-          NetworkSettings: { Ports: { "443/tcp": [{ HostIp: "127.0.0.1", HostPort: "8443" }] } },
+          NetworkSettings: {
+            Ports:
+              options.setupRouterHostPort === undefined
+                ? { "443/tcp": [{ HostIp: "127.0.0.1", HostPort: "8443" }] }
+                : { "8080/tcp": [{ HostIp: "127.0.0.1", HostPort: routerHostPort }] },
+          },
         }),
       });
     },
@@ -652,6 +671,24 @@ const makeHarness = async (
         setup: () =>
           Effect.sync(() => {
             calls.routerSetups.push(1);
+            const moved = options.setupRouterHostPort;
+            const router = appliedPlan?.services[ServiceName.make("proxy")];
+            if (moved === undefined || appliedPlan === undefined || router === undefined) return;
+            routerHostPort = moved;
+            appliedPlan = {
+              ...appliedPlan,
+              services: {
+                ...appliedPlan.services,
+                [router.name]: {
+                  ...router,
+                  endpoints: router.endpoints.map((endpoint) =>
+                    endpoint.kind === "published"
+                      ? { ...endpoint, publication: { ...endpoint.publication, hostPort: Number(moved) } }
+                      : endpoint,
+                  ),
+                },
+              },
+            };
           }).pipe(
             Effect.andThen(
               options.failRouterSetup
@@ -984,6 +1021,27 @@ describe("meta:global command effects", () => {
       );
     },
   );
+  test.each(["start", "rebuild"] as const)(
+    "%s reports the host port and container replacement of a router that setup moved",
+    async (command) => {
+      await withHarness(
+        async (harness) => {
+          const result =
+            command === "start"
+              ? await Effect.runPromise(globalStart().pipe(Effect.provide(harness.layer)))
+              : await Effect.runPromise(globalRebuild().pipe(Effect.provide(harness.layer)));
+          const rows = "servicesStarted" in result ? result.servicesStarted : result.servicesRebuilt;
+          const urls = rows.find(({ name }) => name === "proxy")?.connections.map(({ url }) => url);
+          expect(urls).toEqual(["http://proxy.global.internal:8080", "http://localhost:18080"]);
+          expect(rows.map(({ name, container }) => [name, container])).toEqual([
+            ["mail", { action: "kept" }],
+            ["proxy", { action: "replaced", reason: "publish-port" }],
+          ]);
+        },
+        { routerId: "proxy", setupRouterHostPort: "18080" },
+      );
+    },
+  );
   test("starts and applies the global plan on the Docker host", async () => {
     await withHarness(
       async (harness) => {
@@ -1258,7 +1316,7 @@ describe("meta:global command effects", () => {
     // Given a routed mailpit and a router group that fails to start.
     await withHarness(
       async (harness) => {
-        // When publication follows the group attempts without router setup.
+        // When publication follows the group attempts.
         const exit = await Effect.runPromiseExit(globalStart({}).pipe(Effect.provide(harness.layer)));
         // Then the partial-start error remains primary and inspect is skipped.
         expect(failureOf(exit)).toMatchObject({
@@ -1371,7 +1429,7 @@ describe("meta:global command effects", () => {
             message: "route publication failed",
           });
           expect(harness.calls.routes).toHaveLength(1);
-          expect(harness.calls.routerSetups).toEqual([]);
+          expect(harness.calls.routerSetups).toEqual([1]);
           const eventTags = harness.events.map((event) => event._tag);
           expect(eventTags).not.toContain("post-global-start");
           expect(eventTags).not.toContain("post-global-rebuild");
@@ -1723,7 +1781,7 @@ describe("meta:global command effects", () => {
       );
 
       expect(Object.keys(harness.calls.apply[0]?.plan.services ?? {})).toEqual(["mail"]);
-      expect(harness.calls.routerSetups).toEqual([]);
+      expect(harness.calls.routerSetups).toEqual([1]);
       expect(harness.calls.routes).toEqual([{ app: "global", hostnames: ["mail.global.lndo.site"] }]);
       expect(result.servicesStarted[0]?.routes).toContainEqual(
         expect.objectContaining({
@@ -1780,9 +1838,9 @@ describe("meta:global command effects", () => {
       harness.calls.routes.length = 0;
       // When only mail is started again.
       await Effect.runPromise(globalStart({ services: ["mail"] }).pipe(Effect.provide(harness.layer)));
-      // Then stopped sibling routes stay withdrawn and setup never runs.
+      // Then stopped sibling routes stay withdrawn.
       expect(harness.calls.routes).toEqual([{ app: "global", hostnames: ["mail.global.lndo.site"] }]);
-      expect(harness.calls.routerSetups).toEqual([]);
+      expect(harness.calls.routerSetups).toEqual([1, 1]);
     });
   });
 
@@ -1793,11 +1851,11 @@ describe("meta:global command effects", () => {
       harness.calls.routes.length = 0;
       // When mail starts independently.
       await Effect.runPromise(globalStart({ services: ["mail"] }).pipe(Effect.provide(harness.layer)));
-      // Then both running services remain routed without setup.
+      // Then both running services remain routed.
       expect(harness.calls.routes).toEqual([
         { app: "global", hostnames: ["mail.global.lndo.site", "proxy.global.lndo.site"] },
       ]);
-      expect(harness.calls.routerSetups).toEqual([]);
+      expect(harness.calls.routerSetups).toEqual([1, 1]);
     });
   });
 
@@ -1820,7 +1878,7 @@ describe("meta:global command effects", () => {
           "traefik",
           "traefik-diagnostics",
         ]);
-        expect(harness.calls.routerSetups).toEqual([]);
+        expect(harness.calls.routerSetups).toEqual([1]);
       },
       { routerId: "traefik", serviceNames: ["traefik", "mail", "traefik-diagnostics"] },
     );
@@ -3972,7 +4030,7 @@ describe("meta:global command effects", () => {
         "pre-global-start",
         "post-global-start",
       ]);
-      expect(harness.calls.routerSetups).toEqual([]);
+      expect(harness.calls.routerSetups).toEqual([1]);
     });
   });
 
@@ -4125,7 +4183,7 @@ describe("meta:global command effects", () => {
     );
   });
 
-  test("rebuild publishes rebuilt routes and reports route URLs without router setup", async () => {
+  test("rebuild sets up the router, publishes rebuilt routes, and reports route URLs", async () => {
     await withHarness(async (harness) => {
       await authorGlobalSecretBindings(harness.dataRoot, ["mail", "proxy"]);
       const result = await Effect.runPromise(globalRebuild({}).pipe(Effect.provide(harness.layer)));
@@ -4165,7 +4223,7 @@ describe("meta:global command effects", () => {
       ]);
       expect(result.materialized).toBe(true);
       expect(result.servicesRebuilt.map((service) => service.name).sort()).toEqual(["mail", "proxy"]);
-      expect(harness.calls.routerSetups).toEqual([]);
+      expect(harness.calls.routerSetups).toEqual([1]);
       expect(harness.calls.routes).toEqual([
         { app: "global", hostnames: ["mail.global.lndo.site", "proxy.global.lndo.site"] },
       ]);
@@ -4206,7 +4264,7 @@ describe("meta:global command effects", () => {
           url: "https://changed.lndo.site:444",
         }),
       );
-      expect(harness.calls.routerSetups).toEqual([]);
+      expect(harness.calls.routerSetups).toEqual([1, 1]);
     });
   });
 
@@ -4239,7 +4297,7 @@ describe("meta:global command effects", () => {
       expect(harness.calls.routes).toEqual([
         { app: "global", hostnames: ["kept.lndo.site", "proxy.global.lndo.site"] },
       ]);
-      expect(harness.calls.routerSetups).toEqual([]);
+      expect(harness.calls.routerSetups).toEqual([1, 1]);
     });
   });
 

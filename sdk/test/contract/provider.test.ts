@@ -293,6 +293,29 @@ describe("RuntimeProvider contract", () => {
     );
   });
 
+  test("rejects an image build that ignores secrets the provider does not support", async () => {
+    const provider = {
+      ...TestRuntimeProvider,
+      // Runs the authored steps the way an engine would: a step that needs the secret fails without it.
+      buildArtifact: ({ secrets: _ignored, ...spec }) =>
+        JSON.stringify(spec.plan.services).includes("/run/secrets/")
+          ? Effect.fail(
+              new ProviderUnavailableError({
+                providerId: "test",
+                operation: "buildArtifact",
+                message: "The build step failed.",
+                remediation: "Fix the step.",
+              }),
+            )
+          : TestRuntimeProvider.buildArtifact(spec),
+    } satisfies typeof TestRuntimeProvider;
+
+    await expectContractFailure(
+      provider,
+      "buildArtifact refuses build secrets when buildSecrets is not declared",
+    );
+  });
+
   test("rejects compose knob support when composeSpec is not native", async () => {
     const provider = {
       ...TestRuntimeProvider,
@@ -521,7 +544,7 @@ describe("RuntimeProvider contract", () => {
   });
 
   test("fails with ContractFailure when a ProviderCapabilities field is missing", async () => {
-    const { copyMounts: _omitted, ...partialCapabilities } = TestRuntimeProvider.capabilities;
+    const { bindMounts: _omitted, ...partialCapabilities } = TestRuntimeProvider.capabilities;
     const incompleteProvider = {
       ...TestRuntimeProvider,
       capabilities: partialCapabilities,

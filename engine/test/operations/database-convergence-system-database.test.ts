@@ -23,6 +23,8 @@ const provider = untouchable<RuntimeProviderShape>({
 });
 const session = untouchable<EnvironmentValueResolverSession>({
   resolveEnvironment: () => Effect.die(new Error("unexpected")),
+  resolveSecretFiles: () => Effect.succeed([]),
+  resolveBuildSecrets: () => Effect.succeed([]),
 });
 
 const { command: _command, sqlite: _sqlite, nonSqlCreds: _nonSqlCreds, ...base } = web;

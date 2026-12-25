@@ -204,13 +204,17 @@ export const awaitRuntimeSshAgent = Effect.fnUntraced(function* (
   return { state, ...(state === "ready" || detail === undefined ? {} : { detail }) };
 });
 
+/** The directories of a relay's state that containers bind. */
+export const AGENT_RELAY_SOCKET_DIRECTORY = "socket";
+export const AGENT_RELAY_KEYRING_DIRECTORY = "keyring";
+
 export const sshAgentSessionPaths = (
   app: Pick<AppRef, "id" | "root">,
   paths: RootOverrides | undefined,
   kind: AgentSocketKind,
 ) => {
   const stateDir = makeLandoPaths(paths).agentRelayRunDir(kind, app.id, app.root);
-  const socketDir = join(stateDir, "socket");
+  const socketDir = join(stateDir, AGENT_RELAY_SOCKET_DIRECTORY);
   return {
     stateDir,
     socketDir,

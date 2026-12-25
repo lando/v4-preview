@@ -46,12 +46,14 @@ import {
   requireContract,
   utf8,
 } from "./_shared.ts";
+import { checkBuildSecrets } from "./provider-build-secrets.ts";
 import { removingContractFixture } from "./provider-contract-cleanup.ts";
 import { providerContractStep } from "./provider-contract-step.ts";
 import { checkProviderFixtureLogs, waitForProviderFixture } from "./provider-fixture-logs.ts";
 import { checkHealthyDependencyContinuation } from "./provider-healthy-continuation.ts";
 import { checkHostChangeProposals } from "./provider-host-changes.ts";
 import { checkParkedServices } from "./provider-parked-services.ts";
+import { checkSecretFiles } from "./provider-secret-files.ts";
 import { checkProviderStartupDns } from "./provider-startup-dns.ts";
 
 export const CONTRACT_MATRIX_PLATFORMS: ReadonlyArray<HostPlatform> = ["darwin", "linux", "win32", "wsl"];
@@ -487,12 +489,18 @@ const checkAppliedFixture = Effect.fnUntraced(function* (
     .readAppEnvironment({ app: appId }, { [TEST_SERVICE_NAME]: ["REQUESTED"] })
     .pipe(providerContractStep("readAppEnvironment resolves after apply"));
   yield* requireContract(
-    environment.length === 1 && environment.every(Redacted.isRedacted),
+    environment.length === 1 && environment.every(({ value }) => Redacted.isRedacted(value)),
     "readAppEnvironment returns exactly one Redacted requested value after apply",
   );
   yield* requireContract(
-    environment.map(Redacted.value).join() === "contract=requested",
+    environment.map(({ value }) => Redacted.value(value)).join() === "contract=requested",
     "readAppEnvironment returns the applied value without unrequested values",
+  );
+  yield* requireContract(
+    environment.every(
+      ({ variable }) => variable?.service === TEST_SERVICE_NAME && variable.name === "REQUESTED",
+    ),
+    "readAppEnvironment names the variable that held the value",
   );
   const missingEnvironment = yield* provider
     .readAppEnvironment({ app: appId }, { [TEST_SERVICE_NAME]: ["MISSING"] })
@@ -677,6 +685,9 @@ const checkAppliedFixture = Effect.fnUntraced(function* (
       .bringDown({ app: appId }, { containers: "remove", volumes: false })
       .pipe(providerContractStep("bringDown remove after configs realization"));
   }
+
+  yield* checkSecretFiles(provider, testAppPlan);
+  yield* checkBuildSecrets(provider, testAppPlan);
 
   const completingAppPlan = {
     ...testAppPlan,
