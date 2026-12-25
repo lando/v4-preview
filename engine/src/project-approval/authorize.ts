@@ -285,9 +285,8 @@ export const requireProjectApprovals = Effect.fnUntraced(function* (
         "Review the listed items, then run `lando app:trust`, or pass `--trust-project` to a command that asks for approval, such as `lando start`.",
     });
   }
-  yield* verify;
-  yield* store.approve(canonicalRoot, missing, verify).pipe(stored);
-  yield* verify;
+  // Checked again while the store is locked: the question and the lock can both take any time.
+  yield* store.approve(canonicalRoot, wanted, verify).pipe(stored);
 });
 
 type RequireApprovals = (

@@ -55,15 +55,47 @@ test("approvals belong to one project, scope and digest, and revoke leaves other
   );
 });
 
+const grantOf = (scope: string, content = scope): ApprovalGrant => ({
+  scope,
+  digest: digest(content),
+  items: [{ kind: "bind-mount", file: "/app/.lando.yml", path: [], describe: () => [""] }],
+});
+
 test("a project keeps its newest approvals, and other projects keep theirs", async () => {
   await Effect.runPromise(
     Effect.gen(function* () {
       const store = yield* makeHostApprovalStore(makeTestStateStore().service);
       const grants = Array.from({ length: 1010 }, (_, at) => ({ scope: `at:${at}`, digest: digest("same") }));
       yield* store.approve("/other", grants.slice(0, 1), verified);
-      yield* store.approve("/app", grants, verified);
+      yield* store.approve("/app", grants.slice(0, 10), verified);
+      yield* store.approve("/app", grants.slice(10), verified);
       expect(yield* store.missing("/app", grants)).toEqual(grants.slice(0, 10));
       expect(yield* store.missing("/other", grants.slice(0, 1))).toEqual([]);
+    }),
+  );
+});
+
+test("an approval that every start uses outlives a thousand edits of another one", async () => {
+  const state = makeTestStateStore().service;
+  const start = (...grants: readonly ApprovalGrant[]) =>
+    requireProjectApprovals(state, { canonicalRoot: "/app", grants }, () => Effect.succeed(true));
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      for (let edit = 0; edit < 1000; edit += 1)
+        yield* start(grantOf("bind:web"), grantOf("event:pre-start", `echo ${edit}`));
+      const store = yield* makeHostApprovalStore(state);
+      expect(yield* store.missing("/app", [grantOf("bind:web")])).toEqual([]);
+    }),
+  );
+}, 30_000);
+
+test("one request may need more approvals than a project keeps", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const store = yield* makeHostApprovalStore(makeTestStateStore().service);
+      const grants = Array.from({ length: 1010 }, (_, at) => grantOf(`at:${at}`));
+      yield* store.approve("/app", grants, verified);
+      expect(yield* store.missing("/app", grants)).toEqual([]);
     }),
   );
 });

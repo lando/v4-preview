@@ -7,7 +7,7 @@ import { ScratchForkApproval, forkCovers } from "./scratch-fork.ts";
 
 export const HOST_APPROVAL_VERSION = 2;
 
-/** A project keeps its newest approvals. One that drops out is only asked about again. */
+/** How many approvals a project keeps. What the last yes was given for always stays, however much it is. */
 const PROJECT_LIMIT = 1000;
 
 const CoveredDigest = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u));
@@ -96,17 +96,19 @@ export const makeHostApprovalStore = Effect.fnUntraced(function* (store: StateSt
     change(
       "approve",
       (entries) => {
-        const kept = entries.filter((entry) => !replaced.some((old) => same(old, entry)));
-        const all = [...kept, ...added.filter((approval) => !kept.some((entry) => same(entry, approval)))];
-        const newest = new Map<string, number>();
-        return all
-          .reverse()
-          .filter(({ canonicalRoot }) => {
-            const count = (newest.get(canonicalRoot) ?? 0) + 1;
-            newest.set(canonicalRoot, count);
-            return count <= PROJECT_LIMIT;
-          })
-          .reverse();
+        const renewed = new Map(added.map((approval) => [answerKey(approval), approval]));
+        const gone = new Set(replaced.map(answerKey));
+        const room = new Map<string, number>();
+        const take = ({ canonicalRoot }: Approval) => {
+          const left = room.get(canonicalRoot) ?? PROJECT_LIMIT;
+          room.set(canonicalRoot, left - 1);
+          return left > 0;
+        };
+        for (const approval of renewed.values()) take(approval);
+        const older = entries.filter(
+          (entry) => !renewed.has(answerKey(entry)) && !gone.has(answerKey(entry)),
+        );
+        return [...older.reverse().filter(take).reverse(), ...renewed.values()];
       },
       verify,
     );
@@ -138,7 +140,10 @@ export const makeHostApprovalStore = Effect.fnUntraced(function* (store: StateSt
         return false;
       });
     }),
-    /** An answer for a scratch fork is only remembered. */
+    /**
+     * Save a yes. `grants` are all that its request needs, also what was approved before, so nothing in use
+     * is older than what it is used with. An answer for a scratch fork is only remembered.
+     */
     approve: Effect.fnUntraced(function* (
       canonicalRoot: string,
       grants: readonly Covered[],
