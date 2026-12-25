@@ -177,7 +177,7 @@ const views = {
     result: (document: unknown) => ({
       source: "raw",
       path: "x-app",
-      layers: [{ layer: "local", file: "/app/.lando.local.yml", form: "yaml", document }],
+      layers: [{ layer: "local", file: "/app/.lando.local.yml", form: "yaml", document: read(document) }],
     }),
   },
   "meta:config --source raw": {

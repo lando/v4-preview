@@ -400,6 +400,20 @@ describe("a number that spells a known secret", () => {
   });
 });
 
+test("a present key a union member forbids rules that member out", () => {
+  const schema = Schema.Union([
+    Schema.Struct({ path: Schema.optionalKey(Schema.Never), data: Schema.Struct({ token: Schema.String }) }),
+    Schema.Struct({
+      path: Schema.String,
+      data: Schema.Struct({ token: Schema.String.annotate({ [SchemaNotCredentialAnnotationId]: true }) }),
+    }),
+  ]);
+  const shown = (value: object) =>
+    redactValueWithPolicy(createRedactor("secrets"), structuralRedaction(schema), value);
+  expect(shown({ path: "a", data: { token: "name" } })).toEqual({ path: "a", data: { token: "name" } });
+  expect(shown({ data: { token: "hunter2" } })).toEqual({ data: { token: REDACTED } });
+});
+
 test("an error keeps the objects in its other fields and masks the secrets inside them", () => {
   const detail = { tokenPath: { file: "./token.txt", password: "hunter2" } };
   const shown = { tokenPath: { file: "./token.txt", password: REDACTED } };

@@ -1,10 +1,15 @@
 import { createStandaloneRedactor } from "@lando/redaction/service";
 import { redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-result";
 import { isPlainRecord } from "@lando/sdk/landofile";
-import { type UiDocument, redactUiDocument } from "@lando/sdk/ui";
+import { redactUiDocument } from "@lando/sdk/ui";
 import { Schema } from "effect";
-import type { ResultDocument, ResultUiDocument } from "../diagnostic-report";
-import { type RenderContext, type UiDocumentResult, renderUiResult } from "../ui-render";
+import type { RedactComponent, ResultDocument, ResultUiDocument } from "../diagnostic-report";
+import {
+  type RenderContext,
+  type UiDocumentResult,
+  renderDocumentOrText,
+  renderUiResult,
+} from "../ui-render";
 
 export type ConfigPresentation = UiDocumentResult | ResultUiDocument | ResultDocument | string;
 
@@ -13,10 +18,13 @@ export const resultDocument = (serialize: ResultDocument["serialize"]): ResultDo
   serialize,
 });
 
-export const resultUiDocument = (doc: UiDocument, plain: ResultDocument): ResultUiDocument => ({
-  _tag: "UiDocument",
-  doc,
-  plain,
+/** A panel and its plain fallback, both built from the masked result, so neither shows what JSON hides. */
+export const resultPanel = (
+  compose: (result: unknown, redact: RedactComponent) => UiDocumentResult,
+): ResultDocument => ({
+  _tag: "ResultDocument",
+  serialize: (result, redact) => renderDocumentOrText(compose(result, redact)),
+  doc: (result, redact) => compose(result, redact).doc,
 });
 
 /** The `value` of an encoded result. */

@@ -15,12 +15,17 @@ import { type UiKvItem, type UiSection, uiCode, uiDocument, uiKv, uiSection } fr
 import { Effect } from "effect";
 import { type EditorRunner, createDefaultEditorRunner } from "../../../recipes/prompts/editor-command";
 import { CliInvocation } from "../../../runtime/invocation-context";
-import { type RenderContext, uiDocumentResult } from "../../renderer-boundary";
+import { type RenderContext, type UiDocumentResult, uiDocumentResult } from "../../renderer-boundary";
 import { presentConfigKeyDescription } from "../config-key-render";
 import { configRedactionTokens, maskSelectionByName } from "../config-redaction";
-import { type ConfigPresentation, presentConfigValue, renderConfigPresentation } from "../config-text";
+import {
+  type ConfigPresentation,
+  presentConfigValue,
+  renderConfigPresentation,
+  resultPanel,
+} from "../config-text";
 import { presentConfigWriteResult } from "../config-write-render";
-import { formatResolvedLandofileYaml, panelRedactor } from "../config-yaml";
+import { formatConfigValueYaml } from "../config-yaml";
 import { countFooter } from "../panel-counts";
 import {
   compileGlobalConfigDocument,
@@ -198,12 +203,7 @@ export const globalConfigEdit = Effect.fn("GlobalConfig.edit")(function* (
   return { subcommand: "edit", ...outcome, filePath };
 });
 
-export const presentGlobalConfigResult = (
-  result: GlobalConfigResult,
-  _format: "json" | "table",
-  redact: NonNullable<RenderContext["redact"]>,
-): ConfigPresentation => {
-  void _format;
+export const presentGlobalConfigResult = (result: GlobalConfigResult): ConfigPresentation => {
   if (result.subcommand === "describe") return presentConfigKeyDescription(result, "Global Landofile");
   if (result.subcommand === "get" || "path" in result) {
     return presentConfigValue(result.value);
@@ -223,6 +223,12 @@ export const presentGlobalConfigResult = (
       }) ?? ""
     );
   }
+  return resultPanel((masked) => presentGlobalConfigView(masked as GlobalConfigView));
+};
+
+/** The view's fields read the same encoded or decoded. */
+type GlobalConfigView = typeof GlobalConfigViewResultSchema.Type;
+const presentGlobalConfigView = (result: GlobalConfigView): UiDocumentResult => {
   const services = Object.keys(result.landofile.services ?? {});
   const sourceLabel = result.materialized ? "generated" : "not installed";
   const kv: UiKvItem[] = [
@@ -236,8 +242,9 @@ export const presentGlobalConfigResult = (
   ];
   const sections: UiSection[] = [];
   if (result.materialized) {
-    const yaml = formatResolvedLandofileYaml(result.landofile, redact);
-    if (yaml.length > 0) sections.push(uiSection("Landofile", [uiCode(yaml, { language: "yaml" })]));
+    const yaml = formatConfigValueYaml(result.landofile);
+    if (Object.keys(result.landofile).length > 0)
+      sections.push(uiSection("Landofile", [uiCode(yaml, { language: "yaml" })]));
   }
   return uiDocumentResult(
     uiDocument({
@@ -260,12 +267,12 @@ export const presentGlobalConfigResult = (
 
 export const renderGlobalConfigResult = (
   result: GlobalConfigResult,
-  format: "json" | "table" = "table",
+  _format: "json" | "table" = "table",
   ctx?: RenderContext,
 ): string => {
   const masked = maskSelectionByName(result);
   return renderConfigPresentation(
-    presentGlobalConfigResult(masked, format, panelRedactor(ctx)),
+    presentGlobalConfigResult(masked),
     GlobalConfigResultSchema,
     masked,
     ctx,

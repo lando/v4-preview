@@ -45,7 +45,6 @@ import { Effect } from "effect";
 import { builtInMeta } from "../built-in-command-meta";
 import { presentConfigKeyDescription } from "../commands/config-key-render";
 import { configRedactionTokens, withMaskedSelection } from "../commands/config-redaction";
-import { panelRedactor } from "../commands/config-yaml";
 import {
   type GlobalConfigOptions,
   describeGlobalConfig,
@@ -116,9 +115,6 @@ export const globalPolicyOptionsFromInput = (input: unknown) => {
   };
 };
 
-export const globalConfigFormatFromInput = (input: unknown): "json" | "table" =>
-  commandResultFormatAmong(input, ["json", "table"], "table");
-
 export const globalConfigOptionsFromInput = (input: unknown): GlobalConfigOptions => {
   if (typeof input !== "object" || input === null) return {};
   const opts = configWriteOptionsFromInput(input, { formats: ["json", "table"], defaultFormat: "table" });
@@ -131,8 +127,7 @@ export const metaGlobalConfigSpec: LandoCommandSpec<GlobalConfigResult> =
     resultSchema: GlobalConfigResultSchema,
     redactionTokens: configRedactionTokens,
     run: (input) => runGlobalConfig(globalConfigOptionsFromInput(input)),
-    render: (result, input, ctx) =>
-      presentGlobalConfigResult(result, globalConfigFormatFromInput(input), panelRedactor(ctx)),
+    render: (result) => presentGlobalConfigResult(result),
   });
 
 export const metaGlobalConfigDescribeSpec: LandoCommandSpec<
@@ -154,8 +149,7 @@ const makeGlobalConfigVerbSpec = (
     resultSchema: GlobalConfigResultSchema,
     redactionTokens: configRedactionTokens,
     run: (input) => runGlobalConfig({ ...globalConfigOptionsFromInput(input), subcommand }),
-    render: (result, input, ctx) =>
-      presentGlobalConfigResult(result, globalConfigFormatFromInput(input), panelRedactor(ctx)),
+    render: (result) => presentGlobalConfigResult(result),
   });
 
 export const metaGlobalConfigSetSpec = makeGlobalConfigVerbSpec("set");

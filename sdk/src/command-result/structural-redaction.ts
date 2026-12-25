@@ -185,21 +185,24 @@ const jsonKind = (value: unknown): string | undefined => {
 /**
  * A struct candidate cannot describe a value that lacks one of its required
  * properties: decoding that value fails. Optional keys, including a key with a
- * decoding default on the side that accepts omitted input, stay livable. An
- * unreadable property counts as present so an exotic value stays conservative.
+ * decoding default on the side that accepts omitted input, stay livable. A key
+ * typed `Never` is the opposite: having it at all fails. An unreadable property
+ * counts as present so an exotic value stays conservative.
  */
 const describesValue = (candidate: AST.AST, value: object): boolean => {
   if (!AST.isObjects(candidate)) return true;
   for (const signature of candidate.propertySignatures) {
-    if (AST.isOptional(signature.type)) continue;
+    const forbidden = AST.isNever(signature.type);
+    if (AST.isOptional(signature.type) && !forbidden) continue;
     let present: boolean;
     try {
       const descriptor = Object.getOwnPropertyDescriptor(value, signature.name);
       present = descriptor !== undefined && "value" in descriptor;
+      if (forbidden && descriptor?.value === undefined) continue;
     } catch {
       present = true;
     }
-    if (!present) return false;
+    if (present === forbidden) return false;
   }
   return true;
 };

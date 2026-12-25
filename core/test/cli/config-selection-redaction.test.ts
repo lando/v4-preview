@@ -624,6 +624,8 @@ test.each([
 });
 
 // One canary per leak: what each document plants must stay hidden in the whole view and in every value it selects.
+const numberCanary = 78_124_321;
+const canary = /literalcanary|78124321/u;
 const literalContent = "postgres://app:literalcanary@db/${secret:DB_NAME}";
 test.each<{ readonly planted: string; readonly document: Record<string, unknown>; readonly invalid?: true }>([
   {
@@ -662,6 +664,35 @@ test.each<{ readonly planted: string; readonly document: Record<string, unknown>
       },
     },
   },
+  {
+    planted: "a number under a variable whose name only a variable list reads as secret",
+    invalid: true,
+    document: {
+      services: {
+        web: {
+          build: { context: ".", args: { MYSQL_PASS: numberCanary } },
+          environment: { MYSQL_PASS: numberCanary },
+        },
+      },
+      tooling: { a: { cmd: "seed", env: { MYSQL_PASS: numberCanary } } },
+    },
+  },
+  {
+    planted: "a config's content",
+    document: {
+      services: { web: { type: "node:22", configs: ["db_password"] } },
+      configs: { db_password: { content: "literalcanary" } },
+    },
+  },
+  {
+    planted: "a default misplaced in a flag's prompt",
+    invalid: true,
+    document: {
+      tooling: {
+        a: { cmd: "seed", flags: { password: { prompt: { message: "?", default: "literalcanary" } } } },
+      },
+    },
+  },
 ])("$planted is masked in every view and selection", async ({ document, invalid }) => {
   await withRoot(async (root) => {
     await writeDocument(root, document);
@@ -672,13 +703,13 @@ test.each<{ readonly planted: string; readonly document: Record<string, unknown>
       if (read.name.startsWith("meta:config")) continue;
       if (invalid && !/ (?:raw|merged)$/u.test(read.name)) continue;
       const whole = await envelope(root, service, read.documentSpec ?? read.spec, read.document);
-      expect(JSON.stringify(whole), read.name).not.toContain("literalcanary");
+      expect(JSON.stringify(whole), read.name).not.toMatch(canary);
       for (const path of pathsOf(read.documentOf(whole))) {
         const input = read.select(formatValidationIssuePath(path));
         const value = await envelope(root, service, read.spec, input);
-        expect(JSON.stringify(value), `${read.name} ${path.join(".")}`).not.toContain("literalcanary");
+        expect(JSON.stringify(value), `${read.name} ${path.join(".")}`).not.toMatch(canary);
         for (const text of await texts(root, service, read.spec, input)) {
-          expect(text, `${read.name} ${path.join(".")}`).not.toContain("literalcanary");
+          expect(text, `${read.name} ${path.join(".")}`).not.toMatch(canary);
           shown += 1;
         }
       }
@@ -692,7 +723,9 @@ test.each([
   ["meta:global:config:set", metaGlobalConfigSetSpec],
 ])("%s hides the variables it wrote", async (_, spec) => {
   await withRoot(async (root) => {
-    await writeDocument(root, { services: { web: { type: "node:22" }, "auth-token": { type: "node:22" } } });
+    await writeDocument(root, {
+      services: { web: { type: "node:22" }, "auth-token": { type: "node:22" } },
+    });
     for (const name of ["web", "auth-token"])
       for (const [field, value] of [
         ["environment", ["DB_PASSWORD=a b literalcanary", "TEAM=ops"]],
@@ -706,22 +739,71 @@ test.each([
         };
         const service = makeRedactionService();
         const shown = JSON.stringify(await envelope(root, service, spec, input));
-        expect(shown, `${name} ${JSON.stringify(value)}`).not.toContain("literalcanary");
+        expect(shown, `${name} ${JSON.stringify(value)}`).not.toMatch(canary);
         expect(shown).toContain("ops");
-        for (const text of await texts(root, service, spec, input))
-          expect(text).not.toContain("literalcanary");
+        for (const text of await texts(root, service, spec, input)) expect(text).not.toMatch(canary);
       }
+    for (const key of ["services.web.environment.MYSQL_PASS", "services.auth-token.environment.MYSQL_PASS"]) {
+      const input = { args: { key, value: String(numberCanary) }, flags: { type: "number" } };
+      const service = makeRedactionService();
+      expect(await envelope(root, service, spec, input), key).toMatchObject({ value: "[redacted]" });
+      for (const text of await texts(root, service, spec, input)) expect(text, key).not.toMatch(canary);
+    }
+  });
+});
+
+test("a host config command masks copies of any secret in its document", async () => {
+  await withRoot(async (root) => {
+    await writeFile(
+      join(root, "conf/config.yml"),
+      emitLandofileYaml({
+        defaultSecretStore: "literalcanary",
+        serviceDefaults: { environment: { API_TOKEN: "literalcanary" } },
+        commandAliases: { custom: { deploy: "app:start literalcanary" } },
+      }),
+    );
+    const service = makeRedactionService();
+    for (const input of [
+      {
+        args: { subcommand: "set", key: "defaultSecretStore", value: "literalcanary" },
+        flags: { "dry-run": true },
+      },
+      ...["raw", "resolved"].flatMap((source) => [
+        { flags: { source } },
+        ...["defaultSecretStore", "commandAliases.custom", "serviceDefaults.environment"].flatMap((key) => [
+          { args: { subcommand: "get", key }, flags: { source } },
+          { flags: { source, path: key } },
+        ]),
+      ]),
+    ]) {
+      const shown = JSON.stringify(await envelope(root, service, metaConfigSpec, input));
+      expect(shown, JSON.stringify(input)).toContain("[redacted]");
+      expect(shown, JSON.stringify(input)).not.toMatch(canary);
+      for (const text of await texts(root, service, metaConfigSpec, input))
+        expect(text, JSON.stringify(input)).not.toMatch(canary);
+    }
+    // config.yml refuses a number there, so only the raw view can show one.
+    await writeFile(
+      join(root, "conf/config.yml"),
+      emitLandofileYaml({ serviceDefaults: { environment: { MYSQL_PASS: numberCanary } } }),
+    );
+    for (const path of [undefined, "serviceDefaults", "serviceDefaults.environment.MYSQL_PASS"]) {
+      const input = { flags: { source: "raw", ...(path === undefined ? {} : { path }) } };
+      expect(JSON.stringify(await envelope(root, service, metaConfigSpec, input)), path).not.toMatch(canary);
+      for (const text of await texts(root, service, metaConfigSpec, input))
+        expect(text, path).not.toMatch(canary);
+    }
   });
 });
 
 // `invalid` definitions are ones only the authored views show, because the Landofile does not load with them.
 const namedDefinitions: ReadonlyArray<{
-  readonly section: string;
+  readonly section: Path;
   readonly definitions: readonly unknown[];
   readonly invalid?: true;
 }> = [
   {
-    section: "services",
+    section: ["services"],
     definitions: [
       {
         image: "node:22",
@@ -730,10 +812,11 @@ const namedDefinitions: ReadonlyArray<{
       },
     ],
   },
-  { section: "tooling", definitions: [{ cmd: "npm run seed", env: { API_TOKEN: "hunter2canary" } }] },
-  { section: "volumes", definitions: [{ name: "shared", external: true }] },
+  { section: ["tooling"], definitions: [{ cmd: "npm run seed", env: { API_TOKEN: "hunter2canary" } }] },
+  { section: ["volumes"], definitions: [{ name: "shared", external: true }] },
+  { section: ["commandAliases", "custom"], definitions: ["app:info"] },
   {
-    section: "services",
+    section: ["services"],
     invalid: true,
     definitions: [
       { image: "node:22", bogus: "plain" },
@@ -745,36 +828,67 @@ const namedDefinitions: ReadonlyArray<{
       null,
     ],
   },
-  { section: "tooling", invalid: true, definitions: [{ cmds: "npm run seed", bogus: { a: 1 } }, null] },
+  { section: ["tooling"], invalid: true, definitions: [{ cmds: "npm run seed", bogus: { a: 1 } }, null] },
 ];
-test("renaming a definition changes nothing a config command shows", async () => {
+/** `lando config` without a source; it drops the keys config.yml does not have. */
+const hostReads: typeof reads = (["get", "view"] as const).map((verb) => ({
+  name: `meta:config ${verb} resolved`,
+  spec: metaConfigSpec,
+  document: {},
+  select: (path) => (verb === "get" ? { args: { subcommand: "get", key: path } } : { flags: { path } }),
+  documentOf: (result) => result.config,
+  valueOf: (result) => result.value,
+}));
+test("renaming a definition changes nothing a config command shows, in any format", async () => {
   const names = ["auth-token", "db-password", "api_key"];
+  const masks = (text: string) => text.split("[redacted]").length - 1;
   await withRoot(async (root) => {
     const service = makeRedactionService();
     for (const { section, definitions, invalid } of namedDefinitions)
       for (const definition of definitions) {
-        const renamed = Object.fromEntries(["web", ...names].map((name) => [name, definition]));
-        await writeDocument(root, { [section]: renamed });
-        for (const read of reads) {
-          if (read.name.startsWith("meta:config")) continue;
-          if (invalid && !/ (?:raw|merged)$/u.test(read.name)) continue;
-          const label = `${read.name} ${section} ${JSON.stringify(definition)}`;
-          const whole = read.documentOf(
-            await envelope(root, service, read.documentSpec ?? read.spec, read.document),
-          );
-          const ordinary = at(whole, [section, "web"]);
-          expect(JSON.stringify(ordinary) ?? "", label).not.toContain("hunter2canary");
-          for (const name of names) {
-            expect(at(whole, [section, name]), label).toEqual(ordinary);
-            const input = read.select(formatValidationIssuePath([section, name]));
-            expect(read.valueOf(await envelope(root, service, read.spec, input)) ?? null, label).toEqual(
-              ordinary ?? null,
+        const shown = new Map<string, unknown>();
+        for (const name of ["web", ...names]) {
+          const record = section.reduceRight<unknown>((inner, key) => ({ [key]: inner }), {
+            [name]: definition,
+          });
+          await writeDocument(root, record as Record<string, unknown>);
+          for (const read of [...reads, ...hostReads]) {
+            if (read.name.startsWith("meta:config") && section[0] !== "commandAliases") continue;
+            if (invalid && !/ (?:raw|merged)$/u.test(read.name)) continue;
+            const path = [...section, name];
+            const inputs = [
+              { at: "document", spec: read.documentSpec ?? read.spec, input: read.document },
+              { at: "section", spec: read.spec, input: read.select(formatValidationIssuePath(section)) },
+              { at: "definition", spec: read.spec, input: read.select(formatValidationIssuePath(path)) },
+            ];
+            const whole = read.documentOf(
+              await envelope(root, service, read.documentSpec ?? read.spec, read.document),
             );
+            for (const { at: place, spec, input } of inputs) {
+              const label = `${read.name} ${place} ${section.join(".")} ${JSON.stringify(definition)}`;
+              const result = await envelope(root, service, spec, input);
+              if (place !== "document")
+                expect(read.valueOf(result) ?? null, label).toEqual(
+                  at(whole, place === "section" ? section : path) ?? null,
+                );
+              const formats = [JSON.stringify(result), ...(await texts(root, service, spec, input))];
+              for (const [index, text] of formats.entries()) {
+                expect(text, label).not.toContain("hunter2canary");
+                // The panel and the plain text hide exactly what JSON hides; a piped Landofile view is a summary.
+                if (place !== "document" || index < 2)
+                  expect(masks(text), `${label} ${index}`).toBe(masks(formats[0] ?? ""));
+                // Quoting and box widths follow the name's spelling, not the rule.
+                const normal = text.replaceAll(name, "NAME").replace(/["'\\[\]. ─]+/gu, " ");
+                const key = `${label} ${index}`;
+                if (name === "web") shown.set(key, normal);
+                else expect(normal, key).toBe(shown.get(key));
+              }
+            }
           }
         }
       }
   });
-}, 60_000);
+}, 120_000);
 
 const selectedSecret = { plain: "kept", api_token: 80_000_001 };
 
@@ -847,5 +961,10 @@ test("config.yml as written shows settings whose names look secret and masks eve
       expect(
         await envelope(root, service, metaConfigSpec, { args: { subcommand: "get", key }, flags }),
       ).toMatchObject({ value });
+    for (const text of await texts(root, service, metaConfigSpec, { flags })) {
+      expect(text).toMatch(/defaultSecretStore:? +env/u);
+      expect(text).toMatch(/auth-token:? +app:info/u);
+      expect(text).not.toMatch(/literalsecret80|80000005/u);
+    }
   });
 });
