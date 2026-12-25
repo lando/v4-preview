@@ -49,7 +49,7 @@ export const POSTGRES_FEATURE_ID = "service-lando.postgres";
 export const POSTGRES_CONFIG_TARGET = PortablePath.make("/etc/lando/postgresql.conf");
 
 const credsFor = (input: {
-  readonly appName?: string | undefined;
+  readonly appName: string;
   readonly dataName?: string | undefined;
   readonly appRoot: string;
   readonly service: ServiceConfig;

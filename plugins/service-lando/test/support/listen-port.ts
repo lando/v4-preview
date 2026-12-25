@@ -87,6 +87,7 @@ export const nativeListenPortSuite = (input: {
       const result = await Effect.runPromise(
         Effect.result(
           input.serviceType.resolve({
+            appName: "myapp",
             name: "db",
             service: Schema.decodeUnknownSync(ServiceConfig)({
               type,
@@ -139,6 +140,7 @@ export const nativeListenPortSuite = (input: {
       test("routes generated tooling to the planned port", async () => {
         const resolution = await Effect.runPromise(
           input.serviceType.resolve({
+            appName: "myapp",
             name: "db",
             service: Schema.decodeUnknownSync(ServiceConfig)({
               type,

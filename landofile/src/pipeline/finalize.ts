@@ -1,7 +1,14 @@
 import { isPlainRecord, mergeValuesWithOrigins, valueOriginAt } from "@lando/sdk/landofile";
-import { AbsolutePath, LandofileShape, LoadScopedLandofile, type ParsedPendingSite } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  LandofileShape,
+  LoadScopedLandofile,
+  type NamedLandofile,
+  type ParsedPendingSite,
+} from "@lando/sdk/schema";
 import type { Logger } from "@lando/sdk/services";
 import { type Context, Effect, Result } from "effect";
+import { folderAppName, folderNameOrigin } from "../app-name.ts";
 import { captureCompilationContext, composedCarrier } from "../compilation.ts";
 import { survivingSites } from "../compiled-sites.ts";
 import { composeKeyRejectedError, firstComposeRejection } from "../compose/rejections.ts";
@@ -53,6 +60,8 @@ export const finalizeLandofile = Effect.fn("Landofile.finalize")(function* (
   context: {
     readonly recorder?: LoadFailureRecorder | undefined;
     readonly appRoot: string;
+    /** Name for a document that sets none, when `appRoot` is a copy. Defaults to `appRoot`'s folder. */
+    readonly folderName?: string | undefined;
     readonly rootDocuments?: readonly SourceDocument[];
     readonly overrides?: LandofileFinalizeOverrides | undefined;
     readonly pendingSites?: ParsedPendingSite[] | undefined;
@@ -249,9 +258,24 @@ export const finalizeLandofile = Effect.fn("Landofile.finalize")(function* (
       effective: effectiveOrigins,
     });
     const decoded = defaults.document;
+    let document: NamedLandofile;
+    let origins = defaults.origins;
+    if (decoded.name === undefined) {
+      const layer =
+        assembled.provenance.documents.find((source) => source.file === file)?.layer ?? "canonical";
+      document = { ...decoded, name: context.folderName ?? (yield* folderAppName(context.appRoot)) };
+      origins = {
+        ...origins,
+        children: new Map(origins.children).set("name", {
+          source: folderNameOrigin(file, layer),
+          deleted: false,
+          children: new Map(),
+        }),
+      };
+    } else document = { ...decoded, name: decoded.name };
     const compiled = LoadScopedLandofile.make({
       stage: "load-scoped",
-      document: decoded,
+      document,
       pendingSites: [
         ...decodedPendingSites(extraHosts.value, decoded, {
           sites: effectiveSites,
@@ -263,7 +287,7 @@ export const finalizeLandofile = Effect.fn("Landofile.finalize")(function* (
       provenance: {
         ...assembled.provenance,
         landofilePath: file,
-        origins: defaults.origins,
+        origins,
         appRoot: context.appRoot,
         environmentDependencies: unionEnvironmentDependencies(
           assembled.provenance.environmentDependencies,

@@ -3,9 +3,8 @@ import { dirname, join } from "node:path";
 import { type LandofileProvenance, versionConstraintsFor } from "@lando/landofile/provenance";
 import { hasSkippedUnsatisfiedVersionConstraint } from "@lando/landofile/version-constraint";
 import { CacheError, type LandofileFormConflictError } from "@lando/sdk/errors";
-import type { LandofileShape } from "@lando/sdk/schema";
+import type { NamedLandofile } from "@lando/sdk/schema";
 import { DateTime, Effect } from "effect";
-import { DEFAULT_APP_NAME } from "../planner/naming.ts";
 import { CORE_VERSION } from "../version.ts";
 import { writeFileAtomicViaRename } from "./atomic.ts";
 import {
@@ -67,7 +66,7 @@ export const invalidateAppToolingCaches = (options: {
 
 export interface WriteAppCommandCacheOptions extends CommandIndexScopeOptions {
   readonly recordedDataName?: string | null;
-  readonly landofile: LandofileShape;
+  readonly landofile: NamedLandofile;
   readonly provenance?: LandofileProvenance | undefined;
   readonly entries: ReadonlyArray<CommandIndexEntry>;
   /** Plan service names when entries were compiled against the plan rather than only the Landofile. */
@@ -95,7 +94,7 @@ const readAppCommandCacheTask = async (
   if (source === undefined) return null;
   const { filePath, stats } = source;
   const cacheRoot = options.cacheRoot;
-  const appName = options.landofile.name ?? DEFAULT_APP_NAME;
+  const appName = options.landofile.name;
   const cachePath = appCommandCachePath(cacheRoot, appName, dirname(filePath));
   try {
     const payload = decodeAppCommandIndex(new Uint8Array(await readFile(cachePath)));
@@ -155,7 +154,7 @@ const writeAppCommandCacheTask = async (
 ): Promise<string | undefined> => {
   const { filePath, stats } = source;
   const cacheRoot = options.cacheRoot;
-  const appName = options.landofile.name ?? DEFAULT_APP_NAME;
+  const appName = options.landofile.name;
   const appRoot = dirname(filePath);
   const cachePath = appCommandCachePath(cacheRoot, appName, appRoot);
   const toolingCompilationCachePath = appToolingCompilationCachePath(cacheRoot, appRoot);

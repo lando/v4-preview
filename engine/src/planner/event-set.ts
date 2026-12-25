@@ -4,6 +4,7 @@ import { landofileValidationError, unavailableEntryPath } from "@lando/landofile
 import { mapFailures } from "@lando/sdk/command-result";
 import { LandofileValidationError, causeMessage } from "@lando/sdk/errors";
 import {
+  type AbsolutePath,
   type AppIdentity,
   type LandofileShape,
   type LoadScopedLandofile,
@@ -39,7 +40,6 @@ import { validEventNames } from "./event-names.ts";
 import { planningHostShellIssues } from "./host-shell-issues.ts";
 import { effectiveInvocationSites } from "./invocation-authority.ts";
 import { materializeLandofileScopes, pathIsBlocked, serviceScopeContext } from "./landofile-scopes.ts";
-import { DEFAULT_APP_NAME } from "./naming.ts";
 import { ExcludedGlobalPrimaryTargets, electPrimaryService } from "./primary-service.ts";
 import {
   type PlannerIssue,
@@ -71,7 +71,7 @@ export interface KnownEventSetInput<P extends ProviderPlacement | undefined, E> 
    */
   readonly placement: (provider: ProviderId) => Effect.Effect<P, E>;
   readonly file?: string;
-  readonly appRoot?: string;
+  readonly appRoot?: AbsolutePath;
   /** Isolated load failures to keep unavailable during lint resolution. */
   readonly unavailableSites?: readonly PlanningUnavailableSite[];
 }
@@ -97,7 +97,7 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
   let landofile = input.landofile.document;
   const appRoot = input.appRoot ?? input.landofile.context.appRoot;
   const landofilePath = input.file ?? provenanceOf(input.landofile)?.landofilePath ?? appRoot;
-  const appName = landofile.name ?? DEFAULT_APP_NAME;
+  const appName = landofile.name;
   const dataName = input.dataName ?? appName;
   const host = resolveHostFacts();
   const encodedMetadata = {

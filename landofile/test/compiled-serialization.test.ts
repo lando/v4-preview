@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseLandofile } from "@lando/sdk/landofile";
 import { compileRecipeSource, renderCompiledRecipeSnapshot } from "@lando/sdk/recipes";
-import { AbsolutePath, LandofileShape } from "@lando/sdk/schema";
+import { AbsolutePath, NamedLandofile } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
 import { loadCompiledLandofile } from "../src/compiled-loader.ts";
 import { consumeSites } from "../src/compiled-sites.ts";
@@ -239,7 +239,7 @@ test("serializes materialized route facts by their member and reloads them uncha
   // When
   const yaml = emitCompiledLandofileYaml({
     ...compiled,
-    document: Schema.decodeUnknownSync(LandofileShape)(consumed.document),
+    document: Schema.decodeUnknownSync(NamedLandofile)(consumed.document),
     pendingSites: consumed.pendingSites,
   });
   // Then each part is spelled by its member and reloading reproduces the descriptors

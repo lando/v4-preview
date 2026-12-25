@@ -1,4 +1,4 @@
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import {
   AppIdReservedError,
   type LandofileParseError,
@@ -15,9 +15,10 @@ import type {
   LandofileShape,
   LoadScopedLandofile,
 } from "@lando/sdk/schema";
-import { isLandoGlobalNativeSlug, isLandoScratchSlug, normalizeAppSlug } from "@lando/sdk/schema";
+import { asciiAppSlug, isLandoGlobalNativeSlug, isLandoScratchSlug } from "@lando/sdk/schema";
 import type { LandofileService, UserLandofileError } from "@lando/sdk/services";
 import { type Context, Effect } from "effect";
+import { type LandofileNameSource, folderAppName, landofileNameSource } from "./app-name.ts";
 import { type LandofileProvenance, provenanceOf } from "./provenance.ts";
 
 export type { UserLandofileError };
@@ -100,23 +101,41 @@ export const withTargetPlan = (target: ResolvedAppTarget, plan: AppPlan): Desire
   return { ...base, plan };
 };
 
-/** The refusal for a name whose app id belongs to the global app or to scratch apps. */
-export const reservedAppNameError = (name: string): AppIdReservedError | undefined => {
-  const reserved = normalizeAppSlug(name, "");
-  if (isLandoScratchSlug(reserved)) {
-    const base = reserved.replace(/^(?:scratch-)+/u, "");
-    return new AppIdReservedError({ reserved, suggested: /^[a-z]/u.test(base) ? base : `app-${base}` });
-  }
-  return reserved === "global" || isLandoGlobalNativeSlug(reserved)
-    ? new AppIdReservedError({ reserved })
-    : undefined;
+/**
+ * The refusal for a name whose app id belongs to the global app or to scratch apps. `source` says
+ * whether to change the Landofile's `name` or to add one.
+ */
+export const reservedAppNameError = (
+  name: string,
+  source: LandofileNameSource["kind"] = "landofile",
+): AppIdReservedError | undefined => {
+  const reserved = asciiAppSlug(name);
+  let base: string;
+  if (isLandoScratchSlug(reserved)) base = reserved.replace(/^(?:scratch-)+/u, "");
+  else if (reserved === "global" || isLandoGlobalNativeSlug(reserved)) base = "";
+  else return undefined;
+  const suggested = /^[a-z]/u.test(base) ? base : `app-${base || reserved}`;
+  return new AppIdReservedError({
+    reserved,
+    suggested,
+    ...(source === "folder"
+      ? {
+          remediation: `The Landofile has no \`name:\`, so the app is named after its folder, ${JSON.stringify(name)}. Set another name in the Landofile, e.g. name: ${suggested}.`,
+        }
+      : {}),
+  });
 };
+
+/** The refusal for the name a Landofile loaded with, authored or taken from its folder. */
+export const reservedLandofileNameError = (landofile: LoadScopedLandofile): AppIdReservedError | undefined =>
+  reservedAppNameError(landofile.document.name, landofileNameSource(landofile).kind);
 
 /**
  * The refusal for the name an app root ends up with, read from its layers' text so it works on a
  * Landofile that does not validate. `replaced` stands in for the layers a write would change; an
- * `undefined` document is one that cannot be read. Includes cannot declare a name. Returns nothing
- * at a TypeScript or unreadable layer; loading still refuses the name with a clear error.
+ * `undefined` document is one that cannot be read. Includes cannot declare a name, and a root whose
+ * layers set none is named after its folder. Returns nothing at a TypeScript or unreadable layer;
+ * loading still refuses the name with a clear error.
  */
 export const findReservedAppName = Effect.fnUntraced(function* (
   appRoot: string,
@@ -138,15 +157,25 @@ export const findReservedAppName = Effect.fnUntraced(function* (
     const name = isLandofileOverride(document.name) ? document.name.value : document.name;
     if (typeof name !== "string" || containsExpressionOpener(name)) return undefined;
     const refusal = reservedAppNameError(name);
-    return refusal === undefined ? undefined : { layer, file: yamlPath, refusal };
+    return refusal === undefined
+      ? undefined
+      : { layer, file: yamlPath, refusal, source: "landofile" as const };
   }
-  return undefined;
+  const refusal = reservedAppNameError(yield* folderAppName(appRoot), "folder");
+  return refusal === undefined
+    ? undefined
+    : {
+        layer: "canonical" as const,
+        file: join(appRoot, ".lando.yml"),
+        refusal,
+        source: "folder" as const,
+      };
 });
 
 export const assertUserAppIdNotReserved = (
-  landofile: Pick<LandofileShape, "name">,
+  landofile: LoadScopedLandofile,
 ): Effect.Effect<void, AppIdReservedError> => {
-  const error = landofile.name === undefined ? undefined : reservedAppNameError(landofile.name);
+  const error = reservedLandofileNameError(landofile);
   return error === undefined ? Effect.void : Effect.fail(error);
 };
 
@@ -192,7 +221,7 @@ export const makeUserAppResolution = (options: UserAppResolutionOptions): UserAp
           Effect.map((layers) => ({ landofile, sourcePath: representativeLandofileLayer(layers)?.filePath })),
         );
       }),
-      Effect.tap(({ landofile }) => assertUserAppIdNotReserved(landofile.document)),
+      Effect.tap(({ landofile }) => assertUserAppIdNotReserved(landofile)),
       Effect.tap(({ landofile, sourcePath }) =>
         options.assertVersionConstraint(landofile.document, provenanceOf(landofile), sourcePath),
       ),
@@ -213,7 +242,7 @@ export const makeUserAppResolution = (options: UserAppResolutionOptions): UserAp
             Effect.map(({ landofile }) => landofile),
           )
     ).pipe(
-      Effect.tap((landofile) => assertName(landofile.document)),
+      Effect.tap(assertName),
       Effect.tap((landofile) =>
         options.assertVersionConstraint(landofile.document, provenanceOf(landofile), filePath),
       ),
@@ -227,7 +256,7 @@ export const makeUserAppResolution = (options: UserAppResolutionOptions): UserAp
     loadUserLandofileFile: (filePath) => loadFile(filePath, assertUserAppIdNotReserved),
     loadScratchLandofileFile: (filePath, scratchId) =>
       loadFile(filePath, (landofile) =>
-        landofile.name === scratchId ? Effect.void : assertUserAppIdNotReserved(landofile),
+        landofile.document.name === scratchId ? Effect.void : assertUserAppIdNotReserved(landofile),
       ),
   };
 };

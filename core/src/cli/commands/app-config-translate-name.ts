@@ -40,7 +40,7 @@ export const reservedTranslatedNameDiagnostics = Effect.fnUntraced(function* (
         ConfigTranslateSourceId.make(relative(appRoot, found.file).replaceAll("\\", "/")),
       keyPath: ["name"],
       message: found.refusal.message,
-      remediation: `Change the app name${suggested === undefined ? "" : `, for example to name: ${suggested}`}, then convert again.`,
+      remediation: `${found.source === "folder" ? "Add an app name" : "Change the app name"}${suggested === undefined ? "" : `, for example to name: ${suggested}`}, then convert again.`,
     },
   ];
 });

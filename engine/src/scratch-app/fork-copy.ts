@@ -1,6 +1,7 @@
 import { chmod } from "node:fs/promises";
 import { basename, join, relative } from "node:path";
 import { type HostTreeCopyEntry, HostTreeCopyGuard } from "@lando/data-mover/host-tree-copy-guard";
+import { folderAppName } from "@lando/landofile/app-name";
 import { isLocalOverrideLayer, landofileLayerPaths } from "@lando/landofile/layers";
 import { OperationDiscovery, withDiscoveryCwd } from "@lando/landofile/operation-discovery";
 import type { LandofileRuntimeInputs } from "@lando/landofile/ports";
@@ -265,7 +266,9 @@ export const materializeScratchFork = Effect.fnUntraced(function* (
     inputs,
     omitLocalOverrides: copy.omitLocalOverrides,
   });
-  const compileCopied = compileScratchForkRoot(copied, inputs, "publish").pipe(
+  // The copy sits in Lando's own folder, so an unnamed app keeps the name of the folder it came from.
+  const folderName = yield* folderAppName(source.appRoot);
+  const compileCopied = compileScratchForkRoot(copied, { ...inputs, folderName }, "publish").pipe(
     mapFailures((error) => explainExcludedForkInputs(error, copied.appRoot, findRule)),
   );
   const compile =

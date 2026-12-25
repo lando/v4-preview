@@ -2216,11 +2216,11 @@
     },
     {
       "fixture": "docs/guides/storage/fixtures/share-storage-refused",
-      "digest": "9fc05deeacc75428b6a51f6e71fd857e84de0075af35b8dc78eba7c821a47f9d"
+      "digest": "d679ebe547ca48452042071d3830a358c9802528dacea8669fa2e68ee44356a1"
     },
     {
       "fixture": "docs/guides/storage/fixtures/share-storage",
-      "digest": "59e909575eec319c410dd96477e08d1981262a9d83bbdf76685a22377b1b1bb9"
+      "digest": "e61eb796470465f60334a286e7281084637d95f541736f34a38c81f6f5b08fdb"
     },
     {
       "fixture": "docs/guides/storage/fixtures/storage-reset",

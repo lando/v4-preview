@@ -1,5 +1,5 @@
 import { dirname } from "node:path";
-import { reservedAppNameError } from "@lando/landofile/app-resolution";
+import { reservedLandofileNameError } from "@lando/landofile/app-resolution";
 import { inspectBunShellScripts } from "@lando/landofile/bun-sh-discovery";
 import {
   type LandofileReplacement,
@@ -246,8 +246,8 @@ const lintConfig = Effect.fnUntraced(function* (
       }
     }
   }
-  const name = candidate === undefined ? landofile?.document.name : undefined;
-  const reservedName = name === undefined ? undefined : reservedAppNameError(name);
+  const reservedName =
+    candidate !== undefined || landofile === undefined ? undefined : reservedLandofileNameError(landofile);
   const violations = mergeLintFindings([
     ...snapshot.result.violations,
     ...(landofile === undefined || reservedName === undefined
@@ -302,7 +302,7 @@ const lintConfig = Effect.fnUntraced(function* (
           ownerKey: appIdentityKey("owner", candidate.destination),
         };
   const dataName =
-    candidate?.dataName ?? (yield* readAppDataIdentity(identity))?.name ?? landofile.document.name ?? "app";
+    candidate?.dataName ?? (yield* readAppDataIdentity(identity))?.name ?? landofile.document.name;
   const declared = declaredCapabilitiesFrom(
     pluginRegistry,
     pathsService?.platform ?? normalizeHostPlatform(),
@@ -319,7 +319,7 @@ const lintConfig = Effect.fnUntraced(function* (
       return Effect.succeed(capabilities === undefined ? undefined : { provider, capabilities });
     },
     file: snapshot.landofilePath,
-    appRoot: dirname(snapshot.landofilePath),
+    appRoot: AbsolutePath.make(dirname(snapshot.landofilePath)),
     unavailableSites: loadUnavailable,
   }).pipe(
     mapFailures((error) => attributePlanningFailure(error, { landofile, file: snapshot.landofilePath })),

@@ -16,7 +16,6 @@ import {
 import { resolveAppIdentity } from "../../src/planner/app-identity.ts";
 import { clearAppDataIdentity, recordAppDataIdentity } from "../../src/planner/data-identity.ts";
 import { APP_DATA_IDENTITY_VERSION } from "../../src/planner/data-identity-location.ts";
-import { DEFAULT_APP_NAME } from "../../src/planner/naming.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 
 test("tooling source reports upgrade guidance for newer app data identity", async () => {
@@ -126,7 +125,7 @@ test("plan cache keys distinguish the raw data name and app kind", () => {
   expect(deriveAppPlanCacheKey({ ...input, dataName: "Original", kind: "global" })).not.toBe(user);
 });
 
-test("claiming the default data name of an unnamed app keeps its commands current", async () => {
+test("claiming an app's own name as its data name keeps its commands current", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-data-tooling-unnamed-"));
   const { roots } = makeLandoPaths({
     userDataRoot: join(root, "data"),
@@ -138,10 +137,12 @@ test("claiming the default data name of an unnamed app keeps its commands curren
   try {
     await writeFile(join(root, ".lando.yml"), "runtime: 4\n");
     await Effect.runPromise(
-      writeAppCommandCacheStrict({ ...options, landofile: {}, entries: [] }).pipe(Effect.provide(store)),
+      writeAppCommandCacheStrict({ ...options, landofile: { name: "folder" }, entries: [] }).pipe(
+        Effect.provide(store),
+      ),
     );
     const identity = await Effect.runPromise(resolveAppIdentity(root));
-    await Effect.runPromise(recordAppDataIdentity(identity, DEFAULT_APP_NAME).pipe(Effect.provide(store)));
+    await Effect.runPromise(recordAppDataIdentity(identity, "folder").pipe(Effect.provide(store)));
 
     const read = await Effect.runPromise(readAppCommandCacheForCwdDetailed(options));
     expect(read.status).toBe("fresh");

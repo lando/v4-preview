@@ -216,8 +216,8 @@ export interface ServiceFeatureContext {
   readonly base: "l337" | "lando";
   /** Whether this is the app's primary service. */
   readonly primary: boolean;
-  /** The app name, when known. */
-  readonly appName?: string | undefined;
+  /** The app name. */
+  readonly appName: string;
   /** Derive persisted defaults (databases, passwords, buckets) from this name so they survive a rename. Defaults to appName. */
   readonly dataName?: string | undefined;
   /** Absolute host path of the app root. */

@@ -360,7 +360,7 @@ export const collectBindExposures = Effect.fnUntraced(function* (
       const mounts = compileAuthoredMounts(
         {
           appRoot: root,
-          appSlug: document.name ?? "project",
+          appSlug: document.name,
           serviceName: name,
           ...(document.configs === undefined ? {} : { configs: document.configs }),
         },

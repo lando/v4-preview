@@ -600,9 +600,9 @@ describe("applied-state teardown", () => {
       await Bun.write(join(root, ".lando.yml"), "name: 日本語サイト\n");
       const current = {
         ...planAt(root),
-        id: AppId.make(normalizeAppSlug("日本語サイト", root)),
+        id: AppId.make(normalizeAppSlug("日本語サイト", AbsolutePath.make(root))),
         name: "日本語サイト",
-        slug: normalizeAppSlug("日本語サイト", root),
+        slug: normalizeAppSlug("日本語サイト", AbsolutePath.make(root)),
       };
       const old = { ...planAt(root), id: AppId.make("old-realization"), name: "old", slug: "old" };
       const harness = makeLayer({ appliedPlans: [old, current], desiredPlan: current, ambiguous: true });
