@@ -130,15 +130,15 @@ export const metaConfigOptionsFromInput = (
   return opts as MetaConfigOptions;
 };
 
-export const metaConfigSpec: LandoCommandSpec<ConfigResult> = {
+export const metaConfigSpec: LandoCommandSpec<ConfigResult> = withMaskedSelection<ConfigResult>({
   ...builtInMeta("meta:config"),
   resultSchema: ConfigResultSchema,
   redactionTokens: configRedactionTokens,
   run: Effect.fn("ConfigCommand.run")(function* (input: unknown) {
     return yield* runConfig(metaConfigOptionsFromInput(input, yield* CliInvocation));
-  }, withMaskedSelection),
+  }),
   render: (result, _input, ctx) => presentConfigResult(result, panelRedactor(ctx)),
-};
+});
 
 const metaEventsFollowMeta = builtInMeta("meta:events:follow");
 

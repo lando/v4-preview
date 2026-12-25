@@ -1,4 +1,4 @@
-import { RecipeOptionValue, RecipeProducer, maskedWhenRead } from "@lando/sdk/schema";
+import { RecipeOptionValue, RecipeProducer } from "@lando/sdk/schema";
 import {
   type UiBlock,
   type UiField,
@@ -50,7 +50,7 @@ export const ExplainReference = Schema.Struct({
 export const ExplainTakenOverSite = Schema.Struct({
   path: Schema.String,
   generatedExpression: Schema.String,
-  currentValue: Schema.optionalKey(Schema.Unknown.annotate(maskedWhenRead)),
+  currentValue: Schema.optionalKey(Schema.Unknown),
 });
 
 export const ExplainOption = Schema.Struct({

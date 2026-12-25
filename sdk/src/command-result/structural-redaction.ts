@@ -37,6 +37,7 @@ import { SchemaAST as AST, type Schema } from "effect";
 import { SchemaNotCredentialAnnotationId } from "../schema/environment-value.ts";
 import { SchemaExpressionSlotAnnotationId } from "../schema/landofile-authoring-expression.ts";
 import { isMergeDirectiveMemberAst } from "../schema/landofile-directive.ts";
+import { SchemaMaskedSelectionsAnnotationId } from "../schema/masked-value.ts";
 import {
   type ObjectDiscriminatorIndex,
   type StructuralRedactionSide,
@@ -126,7 +127,12 @@ const elementSlot = (live: readonly AST.AST[], index: number, length: number): s
   return slots.join("|");
 };
 
-const resolveChild = (key: string, live: readonly AST.AST[], side: StructuralRedactionSide): ChildEntry => {
+const resolveChild = (
+  key: string,
+  live: readonly AST.AST[],
+  side: StructuralRedactionSide,
+  selectionsMasked: boolean,
+): ChildEntry => {
   if (live.length === 0) return { declared: false, child: undefined };
   const children: AST.AST[] = [];
   let declared = true;
@@ -144,7 +150,7 @@ const resolveChild = (key: string, live: readonly AST.AST[], side: StructuralRed
     if (indexed.length === 0) return { declared, child: undefined };
     children.push(...indexed);
   }
-  return { declared, child: children.length === 0 ? undefined : makeNode(children, side) };
+  return { declared, child: children.length === 0 ? undefined : makeNode(children, side, selectionsMasked) };
 };
 
 /** The JSON kind a value presents; a value JSON cannot carry has no kind. */
@@ -184,7 +190,13 @@ const describesValue = (candidate: AST.AST, value: object): boolean => {
   return true;
 };
 
-const makeNode = (raw: readonly AST.AST[], side: StructuralRedactionSide): StructuralRedactionNode => {
+const makeNode = (
+  raw: readonly AST.AST[],
+  side: StructuralRedactionSide,
+  inherited = false,
+): StructuralRedactionNode => {
+  const selectionsMasked =
+    inherited || raw.every((ast) => ast.annotations?.[SchemaMaskedSelectionsAnnotationId] === true);
   let normalized: readonly AST.AST[] | undefined;
   let objectCandidates: readonly AST.AST[] | undefined;
   let arrayCandidates: readonly AST.AST[] | undefined;
@@ -195,7 +207,7 @@ const makeNode = (raw: readonly AST.AST[], side: StructuralRedactionSide): Struc
   let elementNodes: Map<string, StructuralRedactionNode | undefined> | undefined;
 
   const candidates = (): readonly AST.AST[] => {
-    normalized ??= normalizeCandidates(raw, side);
+    normalized ??= normalizeCandidates(raw, side, selectionsMasked);
     return normalized;
   };
   const objects = (): readonly AST.AST[] => {
@@ -256,7 +268,7 @@ const makeNode = (raw: readonly AST.AST[], side: StructuralRedactionSide): Struc
     }
     const cached = perKey.get(key);
     if (cached !== undefined) return cached;
-    const entry = resolveChild(key, live, side);
+    const entry = resolveChild(key, live, side, selectionsMasked);
     perKey.set(key, entry);
     return entry;
   };
@@ -342,7 +354,7 @@ const makeNode = (raw: readonly AST.AST[], side: StructuralRedactionSide): Struc
         }
         children.push(element);
       }
-      const node = makeNode(children, side);
+      const node = makeNode(children, side, selectionsMasked);
       elementNodes.set(slot, node);
       return node;
     },

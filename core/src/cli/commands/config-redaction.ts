@@ -6,11 +6,13 @@ import { decodeLandofileSourceValue, encodeLandofileSourceValue } from "@lando/s
 import {
   type ValidationIssuePath,
   formatValidationIssuePath,
+  maskedSelections,
   parseConfigSelector,
   parseValidationIssuePath,
 } from "@lando/sdk/schema";
 import { isSecretFieldName, isSecretStructuralName, isWholeReference } from "@lando/sdk/secrets";
 import { Effect, Schema } from "effect";
+import type { LandoCommandSpec } from "../spec/command-spec";
 
 /** `shown` is the masked copy: text it keeps under a secret name is a definition, which holds no secret. */
 const collectConfigValues = (
@@ -92,9 +94,7 @@ export const readMasked: ConfigReader = (document, path, masking) => {
  * Runs a config command with {@link readMasked}, so no output format sees the unmasked value. The redaction tokens
  * still come from the unmasked value, so the output boundary masks other copies of it.
  */
-export const withMaskedSelection = <A extends object, E, R>(
-  command: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> =>
+const maskSelection = <A, E, R>(command: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
   Effect.suspend(() => {
     let selected: { readonly key: string; readonly value: unknown; readonly shown: unknown } | undefined;
     const read: ConfigReader = (document, path, masking) => {
@@ -111,6 +111,18 @@ export const withMaskedSelection = <A extends object, E, R>(
       }),
     );
   });
+
+/**
+ * Masks the values a config command selects and says so in its result schema. Doing both here means a command that
+ * skips this keeps the schema's own rule, which masks by name.
+ */
+export const withMaskedSelection = <A, E = unknown, R = unknown>(
+  spec: LandoCommandSpec<A, E, R>,
+): LandoCommandSpec<A, E, R> => ({
+  ...spec,
+  resultSchema: spec.resultSchema.annotate(maskedSelections),
+  run: (input) => maskSelection(spec.run(input)),
+});
 
 /** Masks a value that has a name but no document. */
 export const maskNamedField = <A>(name: string, value: A): A => readMasked({ [name]: value }, [name]) as A;

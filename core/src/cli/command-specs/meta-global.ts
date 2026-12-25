@@ -125,14 +125,15 @@ export const globalConfigOptionsFromInput = (input: unknown): GlobalConfigOption
   return opts as GlobalConfigOptions;
 };
 
-export const metaGlobalConfigSpec: LandoCommandSpec<GlobalConfigResult> = {
-  ...builtInMeta("meta:global:config"),
-  resultSchema: GlobalConfigResultSchema,
-  redactionTokens: configRedactionTokens,
-  run: (input) => runGlobalConfig(globalConfigOptionsFromInput(input)).pipe(withMaskedSelection),
-  render: (result, input, ctx) =>
-    presentGlobalConfigResult(result, globalConfigFormatFromInput(input), panelRedactor(ctx)),
-};
+export const metaGlobalConfigSpec: LandoCommandSpec<GlobalConfigResult> =
+  withMaskedSelection<GlobalConfigResult>({
+    ...builtInMeta("meta:global:config"),
+    resultSchema: GlobalConfigResultSchema,
+    redactionTokens: configRedactionTokens,
+    run: (input) => runGlobalConfig(globalConfigOptionsFromInput(input)),
+    render: (result, input, ctx) =>
+      presentGlobalConfigResult(result, globalConfigFormatFromInput(input), panelRedactor(ctx)),
+  });
 
 export const metaGlobalConfigDescribeSpec: LandoCommandSpec<
   ConfigDescribeResult,
@@ -147,15 +148,15 @@ export const metaGlobalConfigDescribeSpec: LandoCommandSpec<
 
 const makeGlobalConfigVerbSpec = (
   subcommand: "set" | "unset" | "edit" | "validate",
-): LandoCommandSpec<GlobalConfigResult> => ({
-  ...builtInMeta(`meta:global:config:${subcommand}`),
-  resultSchema: GlobalConfigResultSchema,
-  redactionTokens: configRedactionTokens,
-  run: (input) =>
-    runGlobalConfig({ ...globalConfigOptionsFromInput(input), subcommand }).pipe(withMaskedSelection),
-  render: (result, input, ctx) =>
-    presentGlobalConfigResult(result, globalConfigFormatFromInput(input), panelRedactor(ctx)),
-});
+): LandoCommandSpec<GlobalConfigResult> =>
+  withMaskedSelection<GlobalConfigResult>({
+    ...builtInMeta(`meta:global:config:${subcommand}`),
+    resultSchema: GlobalConfigResultSchema,
+    redactionTokens: configRedactionTokens,
+    run: (input) => runGlobalConfig({ ...globalConfigOptionsFromInput(input), subcommand }),
+    render: (result, input, ctx) =>
+      presentGlobalConfigResult(result, globalConfigFormatFromInput(input), panelRedactor(ctx)),
+  });
 
 export const metaGlobalConfigSetSpec = makeGlobalConfigVerbSpec("set");
 export const metaGlobalConfigUnsetSpec = makeGlobalConfigVerbSpec("unset");

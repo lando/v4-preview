@@ -11,6 +11,7 @@
 
 import { SchemaAST as AST } from "effect";
 import { SchemaDeclarationInputAnnotationId } from "../schema/map-input.ts";
+import { SchemaSelectedValueAnnotationId } from "../schema/masked-value.ts";
 
 /** Which side of a codec a policy describes: wire values or runtime values. */
 export type StructuralRedactionSide = "encoded" | "type";
@@ -64,6 +65,7 @@ const templatePattern = (ast: AST.TemplateLiteral): RegExp | undefined => {
 export const normalizeCandidates = (
   input: readonly AST.AST[],
   side: StructuralRedactionSide,
+  selectionsMasked = false,
 ): readonly AST.AST[] => {
   const output: AST.AST[] = [];
   const seen = new Set<AST.AST>();
@@ -86,9 +88,10 @@ export const normalizeCandidates = (
       continue;
     }
     // A custom declaration or an opaque value hides its input shape; read the one it publishes.
+    const annotation = (id: string) => ast.annotations?.[id] ?? ast.context?.annotations?.[id];
     const declaredInput =
-      ast.annotations?.[SchemaDeclarationInputAnnotationId] ??
-      ast.context?.annotations?.[SchemaDeclarationInputAnnotationId];
+      annotation(SchemaDeclarationInputAnnotationId) ??
+      (selectionsMasked ? annotation(SchemaSelectedValueAnnotationId) : undefined);
     if (AST.isAST(declaredInput)) {
       pending.push(declaredInput);
       continue;

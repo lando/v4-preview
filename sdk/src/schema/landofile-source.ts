@@ -2,7 +2,7 @@ import { Schema } from "effect";
 import { LandofileAuthoringFragmentWire } from "./landofile-authoring.ts";
 import { LandofileLayer } from "./landofile-reference.ts";
 import { SchemaDeclarationInputAnnotationId } from "./map-input.ts";
-import { maskedWhenRead } from "./masked-value.ts";
+import { selectedValue } from "./masked-value.ts";
 
 // ==== Authored inspection transport
 export const LandofileSourceValue = Schema.Json.annotate({
@@ -29,6 +29,6 @@ export type LandofileSourceDocument = typeof LandofileSourceDocument.Type;
 
 export const LandofileSourceProjection = Schema.Struct({
   ...LandofileSourceDocument.fields,
-  document: Schema.optionalKey(LandofileSourceValue.annotate(maskedWhenRead)),
+  document: Schema.optionalKey(LandofileSourceValue.annotate(selectedValue)),
 });
 export type LandofileSourceProjection = typeof LandofileSourceProjection.Type;

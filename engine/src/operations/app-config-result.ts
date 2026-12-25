@@ -5,7 +5,7 @@ import {
   LandofileSourceProjection,
   LandofileSourceTree,
   LandofileSourceValue,
-  maskedWhenRead,
+  selectedValue,
 } from "@lando/sdk/schema";
 import { Schema } from "effect";
 import { ConfigDescribeResultSchema } from "../config-write/key-schema.ts";
@@ -31,7 +31,7 @@ const metadata = {
   ),
   hostEvents: Schema.optionalKey(Schema.Array(HostEventAppStatus)),
 };
-const SelectedValue = LandofileSourceValue.annotate(maskedWhenRead);
+const SelectedValue = LandofileSourceValue.annotate(selectedValue);
 const selection = { value: Schema.optionalKey(SelectedValue) };
 const write = { filePath: Schema.String, dryRun: Schema.optionalKey(Schema.Boolean) };
 const fullView = { path: Schema.optionalKey(Schema.Never), subcommand: Schema.optionalKey(Schema.Never) };
