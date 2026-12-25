@@ -76,7 +76,7 @@ Run lint again to check the fix. This check doesn't edit your files or Git index
 
 ## What only start still catches
 
-When the resolve pass completes with no errors on a successfully loaded Landofile and the selected provider declares offline capabilities, lint runs the same final planning path as `lando start` and `lando app:cache:refresh`. Shared findings keep the same `rule`, `path`, `message`, `suggestion`, and `source`. The exception is `landofile.host-shell`: planning fails only for host steps of lifecycle events such as `pre-start` and for host readiness, so a broken host tooling task you never run doesn't stop `lando start`. Warnings about a service's own settings, such as a PHP `post_max_size` below `upload_max_filesize`, use [`service.settings`](../../reference/config-lint-rules.mdx#service-settings) and are lint-only. Tooling declaration findings and computed var findings under `landofile.tooling` are lint-only too: planning doesn't fail on them, and only the affected task refuses to run. The same goes for [unknown service, task, and command names](#read-unknown-service-task-and-command-names). Two [wildcard routes with no defined winner](../proxy/route-shorthand.mdx#find-wildcard-routes-that-overlap) are a warning in lint and at start.
+When the resolve pass completes with no errors on a successfully loaded Landofile and the selected provider declares offline capabilities, lint runs the same final planning path as `lando start` and `lando app:cache:refresh`. Shared findings keep the same `rule`, `path`, `message`, `suggestion`, and `source`. The exception is `landofile.host-shell`: planning fails only for host steps of lifecycle events such as `pre-start` and for host readiness, so a broken host tooling task you never run doesn't stop `lando start`. Warnings about a service's own settings, such as a PHP `post_max_size` below `upload_max_filesize`, use [`service.settings`](../../reference/config-lint-rules.mdx#service-settings) and are lint-only. Tooling declaration findings and computed var findings under `landofile.tooling` are lint-only too: planning doesn't fail on them, and only the affected task refuses to run. The same goes for [unknown service, task, and command names](#read-unknown-service-task-and-command-names) and [command input a run would refuse](#read-refused-command-input). Two [wildcard routes with no defined winner](../proxy/route-shorthand.mdx#find-wildcard-routes-that-overlap) are a warning in lint and at start.
 
 A Landofile that still has load findings never reaches final planning, even when resolve already reported independent service findings next to them. Final planning still needs offline capabilities on a clean load. Without them, lint skips that stage and leaves these checks for start:
 
@@ -308,6 +308,64 @@ A step with `ignoreError: true` can hide the failure. The finding is then a warn
 Lint checks only names it can read from the file. It skips `:host`, a service chosen by an option, and any name that contains a `{{ }}` expression. It also skips a step with `if: false` or an empty `for` list, except for a command id that is unknown or that no event step can run, which Lando refuses even when the step would do nothing, unless its input contains an expression. It can't tell when a command such as `app:storage:prune` will ask, because that depends on what the command finds.
 
 Plugins can add services of their own, such as the ones that run [scheduled jobs](../services/schedule.mdx), and only final planning knows their names. When another error keeps that planning from running, an unknown service is a warning instead of an error, and its message says that plugin services weren't checked. Fix the other error and lint again.
+
+## Read refused command input
+
+A `command:` step can name a real command and still give it input the command refuses. Lint checks each step's `flags`, `args`, and `raw` with the same check the run uses, so you see the refusal before the event fires. Every step in this app would fail:
+
+```yaml fixture="config-lint-command-input/.lando.yml"
+name: config-lint-command-input
+services:
+  db:
+    type: "postgres:17"
+tooling:
+  report:
+    service: db
+    flags:
+      level:
+        choices: [short, full]
+    cmd: echo report
+events:
+  post-start:
+    - command: app:config:unset
+      flags:
+        nope: true
+    - command: app:logs
+      flags:
+        timestamps: "yes"
+    - command: app:info
+      raw: [extra]
+    - command: app:report
+      flags:
+        level: verbose
+    - command: app:logs
+      for: [db]
+      flags:
+        service: "{{ item }}"
+        folow: true
+```
+
+Each finding uses the `landofile.event` rule, sits at the flag or argument, and carries the fix in `suggestion`:
+
+| `reason` | What it means | In this example |
+| --- | --- | --- |
+| `unknown-input` | The command has no flag or argument with that name. | `events.post-start[0].flags.nope`: `app:config:unset` takes only `dry-run`. `events.post-start[4].flags.folow` gets `Did you mean "follow"?` |
+| `missing-input` | A flag or argument the command requires is missing. The finding points at the step, because the missing value has no line of its own. | `events.post-start[0].args.key`: `app:config:unset` needs a `key`. |
+| `input-type` | The value is the wrong kind, such as text for a true-or-false flag. | `events.post-start[1].flags.timestamps` is `"yes"`, not `true`. |
+| `input-option` | The value is outside the ones the flag or argument accepts. | `events.post-start[3].flags.level` is `verbose`, and `report` declares `short` and `full`. |
+| `raw-input` | The step sets `raw`, and the command takes no raw arguments. | `events.post-start[2].raw` on `app:info`. |
+
+Lint leaves a value that holds a `{{ }}` expression to the run, because only the run knows what it becomes. The last step shows both halves: `service: "{{ item }}"` isn't judged, and the misspelled `folow` beside it still is.
+
+Which commands lint can check:
+
+- Built-in commands and the commands of bundled plugins, such as `db:import`.
+- Your own tooling tasks, run as `command: app:<task>`, against the `flags` and `args` the task declares in the Landofile. Lint reports the first input the task would refuse, and only when no input of the step holds an expression.
+- An installed plugin's command, once Lando has recorded its inputs. Lando records them when you add or link the plugin, and when you run the command or its `--help`. Without a record for the plugin's current files, lint reports nothing about that command's input.
+
+A built-in or plugin command checks its input before the first step of the event runs, so `ignoreError: true` on the step doesn't hide the failure and the finding stays an error. It becomes a warning only when the step's input holds an expression, because then the check waits for the step. A tooling task reads its input when its step runs, so `ignoreError: true` turns its finding into a warning.
+
+Like a wrong name, refused input doesn't stop Lando from planning the app. `lando app:cache:refresh` and `lando start` print each one as a `LANDO_EVENT_TARGET_INVALID` warning with the same `reason`.
 
 ## Read reserved tooling names
 
@@ -854,6 +912,19 @@ expect(JSON.parse(run.stdout).error.issues).toContainEqual(expect.objectContaini
       </Step>
     </Hidden>
     <Step name="cleanup-unknown-targets"><Cleanup /></Step>
+  </Scenario>
+  <Scenario id="command-input-findings" render>
+    <Step name="lint-command-input">
+      <UseFixture name="config-lint-command-input" />
+      <Run command="lando app:config:lint" expectExit={1} />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | [.reason, .line, .suggestion]]'`} expectExit={1} expect={{ stdout: "[[\"unknown-input\",17,\"Remove nope, or use one of: dry-run.\"],[\"missing-input\",15,\"Provide key.\"],[\"input-type\",20,\"Pass true or false for timestamps.\"],[\"raw-input\",22,\"Remove raw arguments.\"],[\"input-option\",25,\"Check the declared inputs for lando report.\"],[\"unknown-input\",30,\"Did you mean \\\"follow\\\"?\"]]\n" }} />
+    </Step>
+    <Hidden reason="Refresh reports the same refused input as warnings and still succeeds">
+      <Step name="refresh-warns-for-command-input">
+        <Verify command={`lando app:cache:refresh --format=json --jq '[.ok, (.warnings | map([.code, .context.reason, .context.target]))]'`} expect={{ stdout: "[true,[[\"LANDO_EVENT_TARGET_INVALID\",\"unknown-input\",\"nope\"],[\"LANDO_EVENT_TARGET_INVALID\",\"missing-input\",\"key\"],[\"LANDO_EVENT_TARGET_INVALID\",\"input-type\",\"timestamps\"],[\"LANDO_EVENT_TARGET_INVALID\",\"raw-input\",\"app:info\"],[\"LANDO_EVENT_TARGET_INVALID\",\"input-option\",\"level\"],[\"LANDO_EVENT_TARGET_INVALID\",\"unknown-input\",\"folow\"]]]\n" }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup-command-input"><Cleanup /></Step>
   </Scenario>
   <Scenario id="tooling-include-points-at-entry" render>
     <Step name="lint-tooling-include">
