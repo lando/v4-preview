@@ -524,6 +524,53 @@ describe("Windows installer ownership", () => {
     });
   }
 
+  for (const kind of ["pending-owned", "pending-mixed"] as const) {
+    powershellTest(`bounds replacement when destination is ${kind}`, async () => {
+      // Given an interrupted self-update: the destination holds the pending
+      // candidate, the recorded executable still names the previous binary.
+      const fixture = await ownershipFixture();
+      const previous = new TextEncoder().encode("previous binary");
+      await writeFile(fixture.destination, fixture.bytes);
+      await mkdir(join(fixture.env.LANDO_USER_DATA_ROOT, "install"), { recursive: true });
+      await writeFile(
+        fixture.recordPath,
+        JSON.stringify({
+          ...fixture.record,
+          data: {
+            ...fixture.record.data,
+            executable: {
+              ...fixture.record.data.executable,
+              sha256: sha256(previous),
+              size: previous.length,
+              pending: {
+                sha256: sha256(fixture.bytes),
+                // Mixed pairs the pending digest with a size that is not the
+                // candidate's: that proves nothing.
+                size: kind === "pending-owned" ? fixture.bytes.length : fixture.bytes.length + 1,
+                releaseVersion: "4.0.0-test",
+              },
+            },
+          },
+        }),
+      );
+      const before = await treeSnapshot(fixture.installDir);
+      // When the installer attempts replacement.
+      const result = await runInstaller(fixture.env);
+      if (kind === "pending-owned") {
+        // Then recovery installs and rewrites the record, pending cleared.
+        expect(result).toMatchObject({ exitCode: 0, stderr: "" });
+        expect(await readFile(fixture.destination)).toEqual(fixture.bytes);
+        const record = JSON.parse(await readFile(fixture.recordPath, "utf8"));
+        expect(record.data.executable.sha256).toBe(sha256(fixture.bytes));
+        expect(record.data.executable.pending).toBeUndefined();
+      } else {
+        expect(result.exitCode).not.toBe(0);
+        expect(result.stderr).toContain(fixture.destination);
+        expect(await treeSnapshot(fixture.installDir)).toEqual(before);
+      }
+    });
+  }
+
   for (const source of ["override", "localappdata", "home", "userprofile"] as const) {
     powershellTest(
       `ignores the entire hostile legacy state tree with ${source} root resolution`,

@@ -100,6 +100,18 @@ const onlyKeys = (value: Readonly<Record<string, unknown>>, keys: readonly strin
   Object.keys(value).every((key) => keys.includes(key));
 const sha256Value = (value: unknown): value is string =>
   typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+// The candidate an interrupted self-update published before refreshing the
+// record (#2090); ownership accepts it alongside the installed executable.
+const pendingValue = (
+  value: unknown,
+): value is { readonly sha256: string; readonly size: number; readonly releaseVersion: string } =>
+  objectValue(value) &&
+  onlyKeys(value, ["sha256", "size", "releaseVersion"]) &&
+  sha256Value(value.sha256) &&
+  typeof value.size === "number" &&
+  Number.isInteger(value.size) &&
+  value.size >= 0 &&
+  typeof value.releaseVersion === "string";
 
 const parseExecutable = (json: string, file: string) => {
   let value: unknown;
@@ -133,7 +145,7 @@ const parseExecutable = (json: string, file: string) => {
         sha256Value(profile.blockSha256),
     ) ||
     !objectValue(executable) ||
-    !onlyKeys(executable, ["path", "sha256", "size", "channel", "platform", "releaseVersion"]) ||
+    !onlyKeys(executable, ["path", "sha256", "size", "channel", "platform", "releaseVersion", "pending"]) ||
     typeof executable.path !== "string" ||
     !sha256Value(executable.sha256) ||
     typeof executable.size !== "number" ||
@@ -141,7 +153,8 @@ const parseExecutable = (json: string, file: string) => {
     executable.size < 0 ||
     typeof executable.channel !== "string" ||
     typeof executable.platform !== "string" ||
-    ("releaseVersion" in executable && typeof executable.releaseVersion !== "string")
+    ("releaseVersion" in executable && typeof executable.releaseVersion !== "string") ||
+    ("pending" in executable && !pendingValue(executable.pending))
   ) {
     throw new ShellenvInstallRecordError(
       "schema",
@@ -149,7 +162,13 @@ const parseExecutable = (json: string, file: string) => {
       "Install record does not match the version 1 schema.",
     );
   }
-  return { path: executable.path, sha256: executable.sha256, size: executable.size };
+  const pending = "pending" in executable ? executable.pending : undefined;
+  return {
+    path: executable.path,
+    sha256: executable.sha256,
+    size: executable.size,
+    ...(pendingValue(pending) ? { pending: { sha256: pending.sha256, size: pending.size } } : {}),
+  };
 };
 
 export const shellenvCurrentExecutablePath = (
@@ -200,11 +219,12 @@ export const shellenvBinDir = (
       );
     }
     const digest = createHash("sha256").update(readFileSync(target)).digest("hex");
-    if (digest !== executable.sha256) {
-      throw new ShellenvInstallRecordError("schema", file, "Executable ownership failed: digest-mismatch.");
-    }
-    if (stat.size !== executable.size) {
-      throw new ShellenvInstallRecordError("schema", file, "Executable ownership failed: size-mismatch.");
+    const candidates = executable.pending === undefined ? [executable] : [executable, executable.pending];
+    if (!candidates.some((candidate) => candidate.sha256 === digest && candidate.size === stat.size)) {
+      const reason = candidates.some((candidate) => candidate.sha256 === digest)
+        ? "size-mismatch"
+        : "digest-mismatch";
+      throw new ShellenvInstallRecordError("schema", file, `Executable ownership failed: ${reason}.`);
     }
     return dirname(executable.path);
   } catch (error) {

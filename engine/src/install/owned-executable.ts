@@ -18,6 +18,7 @@ import { Effect, Result, Schema } from "effect";
 import { writeFileAtomicViaRename } from "../cache/atomic";
 import {
   type InstallRecord,
+  type PendingInstallCandidate,
   decodeInstallRecord,
   installRecordOwnsDestination,
   withInstallRecordLock,
@@ -206,53 +207,163 @@ export interface RefreshInstallRecordOptions {
 }
 
 /**
- * Re-point the record at the bytes now on disk. Without this an update leaves
- * the record describing the binary it just replaced, and the next update or
- * uninstall refuses to touch the copy Lando itself installed. The rewrite holds
- * the record's lock and keeps the shell profiles the record lists by then, so a
- * setup that recorded one since `options.record` was read keeps it.
+ * One locked, atomic record rewrite. `next` decides from the record on disk
+ * at write time and returns the record to publish, or undefined to leave the
+ * file untouched; throwing an `InstallOwnershipError` refuses the rewrite.
  */
-export const refreshInstallRecord = (
-  options: RefreshInstallRecordOptions,
+const rewriteInstallRecord = (
+  recordFile: string,
+  operation: string,
+  destination: string | undefined,
+  next: (current: Result.Result<InstallRecord, InstallOwnershipError>) => InstallRecord | undefined,
 ): Effect.Effect<void, InstallOwnershipError> => {
   const write = Effect.suspend(() => {
-    const current = readRecord(options.recordFile);
-    const data = options.record.data;
-    const next: InstallRecord = {
-      version: 1,
-      data: {
-        ...data,
-        executable: {
-          ...data.executable,
-          sha256: options.sha256,
-          size: options.size,
-          releaseVersion: options.releaseVersion,
-        },
-        shellProfiles: Result.isSuccess(current) ? current.success.data.shellProfiles : data.shellProfiles,
-      },
-    };
+    const current = readRecord(recordFile);
+    let record: InstallRecord | undefined;
+    try {
+      record = next(current);
+    } catch (cause) {
+      // A refusal decided from the record on disk is a typed failure, not a defect.
+      if (cause instanceof InstallOwnershipError) return Effect.fail(cause);
+      throw cause;
+    }
+    if (record === undefined) return Effect.void;
     return Effect.tryPromise({
       try: () =>
-        writeFileAtomicViaRename(options.recordFile, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 }),
+        writeFileAtomicViaRename(recordFile, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 }),
       catch: () =>
         refuse(
           "record-unreadable",
-          options.recordFile,
+          recordFile,
           "Cannot rewrite the install record for the installed executable.",
-          options.record.data.executable.path,
+          destination,
         ),
     });
   });
-  return withInstallRecordLock(options.recordFile, "refresh-install-record", write).pipe(
+  return withInstallRecordLock(recordFile, operation, write).pipe(
     mapFailures((cause: InstallOwnershipError | StateStoreError) =>
       cause instanceof InstallOwnershipError
         ? cause
         : refuse(
             "record-unreadable",
-            options.recordFile,
+            recordFile,
             "Cannot lock the install record to rewrite it.",
-            options.record.data.executable.path,
+            destination,
           ),
     ),
   );
 };
+
+const withoutPending = (record: InstallRecord): InstallRecord => {
+  const { pending: _pending, ...executable } = record.data.executable;
+  return { version: 1, data: { ...record.data, executable } };
+};
+
+export interface RecordPendingInstallCandidateOptions {
+  readonly recordFile: string;
+  /** The executable the candidate will replace; must be the recorded path. */
+  readonly destination: string;
+  readonly candidate: PendingInstallCandidate;
+}
+
+/**
+ * Record the candidate a self-update is about to publish, before publication
+ * (#2090). From here until `refreshInstallRecord` clears it, ownership
+ * accepts either the installed binary or this candidate, so dying after the
+ * swap (or before it) never leaves a binary the record refuses. The rewrite
+ * re-reads the record under its lock, so shell profiles recorded meanwhile
+ * survive, and a stale candidate from an earlier interrupted attempt is
+ * replaced. A missing or foreign record refuses: only the installer creates
+ * a record, and a candidate is never recorded against another path.
+ */
+export const recordPendingInstallCandidate = (
+  options: RecordPendingInstallCandidateOptions,
+): Effect.Effect<void, InstallOwnershipError> =>
+  rewriteInstallRecord(
+    options.recordFile,
+    "record-pending-install-candidate",
+    options.destination,
+    (read) => {
+      if (Result.isFailure(read)) throw read.failure;
+      const current = read.success;
+      if (resolve(current.data.executable.path) !== resolve(options.destination)) {
+        throw refuse(
+          "path-mismatch",
+          options.recordFile,
+          `${options.destination} is not the executable recorded by Lando 4.`,
+          options.destination,
+        );
+      }
+      return {
+        version: 1,
+        data: {
+          ...current.data,
+          executable: { ...current.data.executable, pending: options.candidate },
+        },
+      };
+    },
+  );
+
+/**
+ * Drop a recorded candidate after a failed replacement put the previous
+ * binary back, so a candidate that never landed does not stay an accepted
+ * digest. Best-effort hygiene, never a correctness step: callers ignore its
+ * failure, because a retained candidate still accepts the restored binary
+ * through the record's current digest. It clears only the candidate it is
+ * given, and never while that candidate is the binary on disk — then the
+ * pending entry is the only ownership proof an interrupted publication left.
+ */
+export const clearPendingInstallCandidate = (
+  options: RecordPendingInstallCandidateOptions,
+): Effect.Effect<void, InstallOwnershipError> =>
+  rewriteInstallRecord(options.recordFile, "clear-pending-install-candidate", options.destination, (read) => {
+    if (Result.isFailure(read)) return undefined;
+    const current = read.success;
+    const pending = current.data.executable.pending;
+    if (pending === undefined) return undefined;
+    if (
+      pending.sha256 !== options.candidate.sha256 ||
+      pending.size !== options.candidate.size ||
+      pending.releaseVersion !== options.candidate.releaseVersion
+    ) {
+      return undefined;
+    }
+    const onDisk = hashFile(current.data.executable.path);
+    if (Result.isFailure(onDisk) || onDisk.success === pending.sha256) return undefined;
+    return withoutPending(current);
+  });
+
+/**
+ * Re-point the record at the bytes now on disk, clearing any pending
+ * candidate. Without this an update leaves the record describing the binary
+ * it just replaced, and the next update or uninstall refuses to touch the
+ * copy Lando itself installed. The rewrite holds the record's lock and keeps
+ * the shell profiles the record lists by then, so a setup that recorded one
+ * since `options.record` was read keeps it.
+ */
+export const refreshInstallRecord = (
+  options: RefreshInstallRecordOptions,
+): Effect.Effect<void, InstallOwnershipError> =>
+  rewriteInstallRecord(
+    options.recordFile,
+    "refresh-install-record",
+    options.record.data.executable.path,
+    (read) => {
+      const current = Result.isSuccess(read) ? read.success : undefined;
+      const data = options.record.data;
+      const { pending: _pending, ...executable } = data.executable;
+      return {
+        version: 1,
+        data: {
+          ...data,
+          executable: {
+            ...executable,
+            sha256: options.sha256,
+            size: options.size,
+            releaseVersion: options.releaseVersion,
+          },
+          shellProfiles: current === undefined ? data.shellProfiles : current.data.shellProfiles,
+        },
+      };
+    },
+  );

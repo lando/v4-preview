@@ -290,6 +290,8 @@ describe("scripts/install.sh", () => {
     "corrupt",
     "version",
     "wrong-path",
+    "pending-owned",
+    "pending-mixed",
   ])("bounds replacement when destination is %s", async (kind) => {
     // Given a destination with independently seeded ownership evidence.
     const root = await makeTempRoot();
@@ -312,7 +314,9 @@ describe("scripts/install.sh", () => {
         await symlink(join(root, "missing"), destination);
         break;
       default:
-        await writeFile(destination, bytes, { mode: kind === "owned" ? 0o755 : 0o700 });
+        await writeFile(destination, bytes, {
+          mode: kind === "owned" || kind === "pending-owned" ? 0o755 : 0o700,
+        });
     }
     const recordPath = join(root, "data/install/record.json");
     if (kind !== "no-record") {
@@ -326,10 +330,30 @@ describe("scripts/install.sh", () => {
               data: {
                 executable: {
                   path: kind === "wrong-path" ? target : destination,
-                  sha256: sha256(bytes),
-                  size: bytes.length,
+                  // An interrupted self-update published the pending candidate
+                  // (the destination bytes) before refreshing the record, so
+                  // the recorded executable still names the previous binary.
+                  sha256:
+                    kind === "pending-owned" || kind === "pending-mixed"
+                      ? sha256(new TextEncoder().encode("previous binary"))
+                      : sha256(bytes),
+                  size:
+                    kind === "pending-owned" || kind === "pending-mixed"
+                      ? "previous binary".length
+                      : bytes.length,
                   channel: "stable",
                   platform: "linux-x64",
+                  ...(kind === "pending-owned" || kind === "pending-mixed"
+                    ? {
+                        pending: {
+                          sha256: sha256(bytes),
+                          // Mixed pairs the pending digest with a size that
+                          // is not the candidate's: that proves nothing.
+                          size: kind === "pending-owned" ? bytes.length : bytes.length + 1,
+                          releaseVersion: "4.0.0-test",
+                        },
+                      }
+                    : {}),
                 },
                 shellProfiles: [],
               },
@@ -356,8 +380,9 @@ describe("scripts/install.sh", () => {
     const result = await runInstaller(env);
     if (kind === "owned") expect((await runInstaller(env)).exitCode).toBe(0);
     // Then only record-owned, unchanged files may be replaced.
-    if (kind === "owned") expect(result).toMatchObject({ exitCode: 0, stderr: "" });
-    else {
+    if (kind === "owned" || kind === "pending-owned") {
+      expect(result).toMatchObject({ exitCode: 0, stderr: "" });
+    } else {
       expect(result.exitCode).not.toBe(0);
       expect(result.stderr).toContain(destination);
       expect(result.stderr).toContain("LANDO_INSTALL_DIR");
@@ -370,6 +395,12 @@ describe("scripts/install.sh", () => {
     if (beforeLink) expect(await readlink(destination)).toBe(beforeLink);
     expect(await readFile(target, "utf8")).toBe("untouched target");
     expect(await readdir(installDir)).toEqual(["lando"]);
+    if (kind === "pending-owned") {
+      // Recovery rewrites the record for the installed bytes, pending cleared.
+      const record = JSON.parse(await readFile(recordPath, "utf8"));
+      expect(record.data.executable.sha256).toBe(sha256(bytes));
+      expect(record.data.executable.pending).toBeUndefined();
+    }
   });
   test("verifies SHA256SUMS.asc with the vendored GPG trust root", async () => {
     const root = await makeTempRoot();

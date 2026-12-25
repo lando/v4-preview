@@ -1,6 +1,7 @@
 import { appConfigLint } from "@lando/engine/operations/app-config-lint";
 import {
   type ConfigLintResult,
+  ConfigLintRule,
   type ConfigLintViolation,
   formatValidationIssuePath,
 } from "@lando/sdk/schema";
@@ -17,7 +18,7 @@ export const appConfigForReport = () =>
         valid: false,
         violations: [
           {
-            rule: "landofile.discovery",
+            rule: ConfigLintRule.LandofileDiscovery,
             severity: "error",
             path: [],
             scopes: ["fragment"],
@@ -34,7 +35,7 @@ export const appConfigForReport = () =>
         valid: false,
         violations: [
           {
-            rule: "landofile.discovery",
+            rule: ConfigLintRule.LandofileDiscovery,
             severity: "error",
             path: [],
             scopes: ["fragment"],

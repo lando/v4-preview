@@ -1,4 +1,4 @@
-import type { ValidationIssueSource } from "@lando/sdk/schema";
+import { ConfigLintRule, type ValidationIssueSource } from "@lando/sdk/schema";
 import type { CommandLoadError } from "./command-index.ts";
 
 export const cacheMapping = (value: unknown): value is Readonly<Record<string, unknown>> =>
@@ -83,7 +83,7 @@ const issue = (value: unknown): boolean =>
   path(value.path) &&
   typeof value.message === "string" &&
   ["suggestion", "reason"].every((key) => optionalText(value, key)) &&
-  (!Object.hasOwn(value, "rule") || value.rule === "landofile.tooling") &&
+  (!Object.hasOwn(value, "rule") || value.rule === ConfigLintRule.LandofileTooling) &&
   (!Object.hasOwn(value, "kind") ||
     ["type", "value", "missing", "unexpected"].some((kind) => kind === value.kind)) &&
   (!Object.hasOwn(value, "source") || source(value.source)) &&
