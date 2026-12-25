@@ -1,5 +1,6 @@
 import type { AppPlan, AppPlanBase, ServiceChangeFact, ServiceName, ServicePlan } from "@lando/sdk/schema";
 import {
+  type EnvironmentValueResolverSession,
   PathsService,
   type PreviewApplyOptions,
   type ProviderError,
@@ -58,15 +59,20 @@ export const projectServiceImages = Effect.fnUntraced(function* (
  */
 export const judgeServiceChanges = Effect.fnUntraced(function* (
   provider: RuntimeProviderShape,
-  request: Omit<PreviewApplyOptions, "open"> & {
+  request: Omit<PreviewApplyOptions, "open" | "resolveSecretFiles"> & {
     readonly images: ServiceImages;
     readonly names: ReadonlyArray<ServiceName>;
     /** Facts that start overlays leave open. */
     readonly open: PreviewApplyOptions["open"];
+    /** Reads the secret files of a container that would start again; `readable` leaves out a service's. */
+    readonly secretFiles?: {
+      readonly session: EnvironmentValueResolverSession;
+      readonly readable?: (service: ServicePlan) => boolean;
+    };
   },
 ): Effect.fn.Return<Readonly<Record<string, ServiceChangePreview>> | undefined, ProviderError> {
   if (provider.previewApply === undefined) return undefined;
-  const { images, names, open, ...options } = request;
+  const { images, names, open, secretFiles, ...options } = request;
   const judged = filteredPlan(images.plan, names);
   const factsOf = (service: ServicePlan): ReadonlyArray<ServiceChangeFact> => [
     ...(open?.[service.name] ?? []),
@@ -79,6 +85,16 @@ export const judgeServiceChanges = Effect.fnUntraced(function* (
   ];
   return yield* provider.previewApply(judged, {
     ...options,
+    ...(secretFiles === undefined
+      ? {}
+      : {
+          resolveSecretFiles: (service) =>
+            secretFiles.readable?.(service) === false
+              ? Effect.succeed(undefined)
+              : secretFiles.session
+                  .resolveSecretFiles(images.plan, service)
+                  .pipe(Effect.orElseSucceed(() => undefined)),
+        }),
     open: Object.fromEntries(
       Object.values(judged.services).map((service) => [service.name, factsOf(service)]),
     ),

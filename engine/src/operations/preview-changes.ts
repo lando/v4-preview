@@ -318,7 +318,7 @@ const previewTarget = Effect.fnUntraced(function* (options: PreviewAppOptions, t
   const afterStop = operation !== "start";
   const reconcile = rebuild || options.reconcile === true;
   const rotated = !scoped && rotatesFileSync(plan, placement.plan);
-  const { defaultStore: _store, readable } = yield* environmentStoreReferences;
+  const stores = yield* environmentStoreReferences;
   const secretUsers = services.filter(usesSecrets);
   if (secretUsers.length > 0) yield* recheckProjectExposure(plan);
   const session = yield* (yield* EnvironmentValueResolver).openSession();
@@ -342,13 +342,14 @@ const previewTarget = Effect.fnUntraced(function* (options: PreviewAppOptions, t
       reconcile,
       afterStop,
       open: projected.open,
-      resolveSecretFiles: (service) =>
-        readsOnlyHost(
-          (service.secretFiles ?? []).map(({ source }) => source),
-          readable,
-        )
-          ? session.resolveSecretFiles(plan, service).pipe(Effect.orElseSucceed(() => undefined))
-          : Effect.succeed(undefined),
+      secretFiles: {
+        session,
+        readable: ({ secretFiles = [] }) =>
+          readsOnlyHost(
+            secretFiles.map(({ source }) => source),
+            stores.readable,
+          ),
+      },
     });
   }
   const imageBuilds = rebuild
@@ -373,6 +374,7 @@ const previewTarget = Effect.fnUntraced(function* (options: PreviewAppOptions, t
             previews,
             images,
           ),
+          stores,
         );
   const notes: PreviewNote[] = [
     ...(live === undefined

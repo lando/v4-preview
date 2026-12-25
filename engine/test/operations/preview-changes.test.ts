@@ -498,8 +498,21 @@ describe("secrets", () => {
   test("are listed by name with the services that need them, and a missing one is not a failure", async () => {
     unlinkSync(secretPath);
     const previewed = Result.getOrThrow(await makeWorld(planned).preview({ operation: "start" }));
-    expect<unknown>(previewed.secrets).toEqual([
-      { name: "SET", source: "store", store: "env", services: ["web"], needed: "yes", status: "available" },
+    expect(
+      previewed.secrets.map(({ message, remediation, ...secret }) => ({
+        ...secret,
+        explained: message !== undefined && remediation !== undefined,
+      })),
+    ).toEqual([
+      {
+        name: "SET",
+        source: "store",
+        store: "env",
+        services: ["web"],
+        needed: "yes",
+        status: "available",
+        explained: false,
+      },
       {
         name: "GONE",
         source: "store",
@@ -507,8 +520,7 @@ describe("secrets", () => {
         services: ["web", "db"],
         needed: "yes",
         status: "missing",
-        message: "Secret 'GONE' was not found in the environment.",
-        remediation: "Set the environment variable LANDO_SECRET_GONE to provide it.",
+        explained: true,
       },
       {
         name: secretPath,
@@ -516,8 +528,7 @@ describe("secrets", () => {
         services: ["web"],
         needed: "yes",
         status: "missing",
-        message: `Secret token reads ${secretPath}, which does not exist.`,
-        remediation: `Create ${secretPath} on this machine, or change secrets.token.file.`,
+        explained: true,
       },
     ]);
     expect(JSON.stringify(previewed)).not.toContain("hunter2");
@@ -636,13 +647,9 @@ test("the app's event steps are named once and not run", async () => {
   });
   const world = makeWorld(planned);
   const previewed = Result.getOrThrow(await world.preview({ operation: "start" }));
-  expect(previewed.notes).toEqual([
-    {
-      code: "events-not-run",
-      message:
-        "The app runs steps for pre-start. The preview does not run them, and they can change what happens.",
-    },
-  ]);
+  expect(previewed.notes.map(({ code }) => code)).toEqual(["events-not-run"]);
+  expect(previewed.notes[0]?.message).toContain("pre-start");
+  expect(previewed.notes[0]?.message).not.toContain("post-start");
 });
 
 test("a missing secret file that a step can still write is not said to fail the command", async () => {

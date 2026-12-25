@@ -237,8 +237,8 @@ export const describeSecrets = Effect.fnUntraced(function* (
   session: EnvironmentValueResolverSession,
   plan: AppPlanBase,
   needs: { readonly certain: ReadonlyArray<SecretNeed>; readonly possible: ReadonlyArray<SecretNeed> },
+  { defaultStore, readable }: Effect.Success<typeof environmentStoreReferences>,
 ) {
-  const { defaultStore, readable } = yield* environmentStoreReferences;
   const certain = new Set(lookupsOf(session, plan, needs.certain).map(({ key }) => key));
   return yield* Effect.forEach(
     lookupsOf(session, plan, [...needs.certain, ...needs.possible]),

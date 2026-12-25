@@ -140,14 +140,7 @@ export const makeSecretCheck = (input: {
       reconcile: false,
       afterStop,
       open: request.open,
-      ...(delivered.some(hasSecretFiles)
-        ? {
-            resolveSecretFiles: (
-              (opened) => (service: ServicePlan) =>
-                opened.resolveSecretFiles(plan, service).pipe(Effect.orElseSucceed(() => undefined))
-            )(yield* open(plan)),
-          }
-        : {}),
+      ...(delivered.some(hasSecretFiles) ? { secretFiles: { session: yield* open(plan) } } : {}),
     }).pipe(
       Effect.map((judged): Previews => judged ?? {}),
       Effect.orElseSucceed((): Previews => ({})),
