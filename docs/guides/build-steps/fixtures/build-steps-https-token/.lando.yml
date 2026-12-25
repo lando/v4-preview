@@ -1,0 +1,11 @@
+name: build-steps-https-token
+primary: app
+services:
+  app:
+    type: "node:22"
+    build:
+      secrets:
+        - '${secret:GITHUB_TOKEN}'
+      artifact:
+        - run: 'mkdir -p /opt/tool && curl -fsSL -H "Authorization: Bearer $(cat /run/secrets/GITHUB_TOKEN)" https://api.github.com/repos/acme/tool/tarball/v1.2.0 | tar -xz -C /opt/tool --strip-components=1'
+          user: root

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { dirname } from "node:path";
 
 import { ServiceTypeError } from "@lando/sdk/errors";
 import { LandofileShape, type ServiceConfig, ServiceName, type ServicePlan } from "@lando/sdk/schema";
@@ -321,6 +322,25 @@ describe("static ServiceType", () => {
 
     expect(caddyConfigFrom(plan)).toContain("http://:80 {");
     expect(plan.command).toEqual(caddyLauncherCommand());
+  });
+
+  test.each([
+    ["the Caddyfile", `./Caddyfile:${CADDY_CONFIG_PATH}`],
+    ["its directory", `./caddy:${dirname(CADDY_CONFIG_PATH)}`],
+  ])("caddy names the site address an authored mount over %s must set", async (_label, volume) => {
+    const plan = await composeStaticPlan(
+      { type: "static:caddy", port: 8080, volumes: [volume] },
+      staticCaddyServiceType,
+    );
+
+    expect(inlineMountFrom(plan, CADDY_CONFIG_PATH)).toBeUndefined();
+    expect(plan.listenerAuthority).toMatchObject({
+      owner: "image",
+      daemon: "caddy",
+      port: 8080,
+      setting: "Caddyfile site address http://:8080",
+      file: CADDY_CONFIG_PATH,
+    });
   });
 
   test("caddy starts non-root from the read-only configuration", async () => {

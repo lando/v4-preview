@@ -102,9 +102,141 @@ A SQL file you wrote yourself can go straight into the client. This runs its sta
 lando mysql < changes.sql
 ```
 
-## Add server config
+## Change server settings
 
-Set `config.server` to an app-relative file when you need to tune the server:
+Set server options under `cnf:` on the service. Each key is the option name as `my.cnf` spells it, written directly under `cnf:`. Leave out the `[mysqld]` section:
+
+```yaml
+services:
+  db:
+    type: mysql
+    cnf:
+      max_allowed_packet: 256M
+      sql_mode: ""
+```
+
+Or set one option at a time from the app directory on your host:
+
+```sh
+lando app:config:set services.db.cnf.max_allowed_packet 256M
+lando app:config:set services.db.cnf.sql_mode ''
+```
+
+Then restart the app. On an app you haven't started yet, run `lando start` instead.
+
+```sh
+lando restart
+```
+
+Lando recreates the `db` container with the new settings. It doesn't rebuild an image, and your data stays in its volume. Ask the server what it uses now:
+
+```sh
+lando mysql -N -e 'SELECT @@global.max_allowed_packet, @@global.sql_mode'
+```
+
+The first column is `268435456`, which is 256M in bytes, and the second is empty.
+
+Values are text, numbers, or `true` and `false`, which the server gets as `ON` and `OFF`. Text arrives as you wrote it, so `sql_mode: ""` clears the SQL mode.
+
+A `.lando.local.yml` that sets `cnf:` changes the options it names and keeps the rest from `.lando.yml`. See [how layers merge](../landofile/your-landofile.mdx#override-a-list-in-a-local-layer).
+
+  <Scenario id="server-settings" layer="e2e" timeout={600000} render={false} reason="Set two cnf options, read them from the running server, change one, and apply it with restart; a misspelled option stops the first start without ruining the new database">
+    <Hidden reason="A misspelled option fails the first start with the server's message, and the corrected app starts on the same volume">
+      <Step name="misspelled-option">
+        <UseFixture name="mysql-demo" />
+        <Run command="lando app:config:set services.db.cnf.max_alowed_packet 256M" />
+        <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: "(?=[\\s\\S]*\"_tag\":\"ServiceNotReadyError\")(?=[\\s\\S]*unknown variable 'max_alowed_packet=256M')" } }} />
+        <Run command="lando app:config:unset services.db.cnf.max_alowed_packet" />
+      </Step>
+    </Hidden>
+    <Step name="set-and-start">
+      <Run command="lando app:config:set services.db.cnf.max_allowed_packet 256M" />
+      <Run command="lando app:config:set services.db.cnf.sql_mode ''" />
+      <Run command="lando start" />
+      <Verify command="lando mysql -N -e 'SELECT @@global.max_allowed_packet, @@global.sql_mode'" expect={{ stdout: { regex: "^268435456\\t\\s*$" } }} />
+    </Step>
+    <Step name="change-and-restart">
+      <Run command={`lando mysql -e "CREATE TABLE kept (id INT PRIMARY KEY); INSERT INTO kept VALUES (7);"`} />
+      <Run command="lando app:config:set services.db.cnf.max_allowed_packet 64M" />
+      <Run command="lando restart" />
+      <Verify command="lando mysql -N -e 'SELECT @@global.max_allowed_packet, @@global.sql_mode'" expect={{ stdout: { regex: "^67108864\\t\\s*$" } }} />
+      <Verify command="lando mysql -N -e 'SELECT id FROM kept'" expect={{ stdout: { regex: "^7\\s*$" } }} />
+      <Verify command="lando exec db -- cat /etc/mysql/lando/my.cnf" expect={{ stdout: { regex: "^\\[mysqld\\]\\n(?:#.*\\n)*max_allowed_packet = 64M\\nsql_mode = \"\"\\s*$" } }} />
+    </Step>
+    <Hidden reason="A changed password reaches the existing database through the launcher that cnf adds">
+      <Step name="change-password">
+        <Run command="lando app:config:set services.db.creds.password changed-pass" />
+        <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"changedMembers\":\\s*\\[\\s*\"password\"\\s*\\]", not: { regex: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED" } } }} />
+      </Step>
+    </Hidden>
+    <Hidden reason="A flag in extraArgs wins over the same option in cnf">
+      <Step name="extra-args-win">
+        <Run command={`lando app:config:set services.db.extraArgs '["--max-allowed-packet=32M"]' --type json`} />
+        <Run command="lando restart" />
+        <Verify command="lando mysql -N -e 'SELECT @@global.max_allowed_packet'" expect={{ stdout: { regex: "^33554432\\s*$" } }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup"><Cleanup /><Run command="lando destroy -y --volumes" /></Step>
+  </Scenario>
+
+## Fix a setting Lando or the server refuses
+
+`lando app:config:lint` checks `cnf:` without starting anything, and `lando start` makes the same checks. Each finding names the option and the fix.
+
+| You wrote | What happens |
+| --- | --- |
+| A section such as `mysqld:` with options under it | Error. Options go directly under `cnf:`. |
+| `port`, `socket`, `datadir`, `bind_address`, `skip_networking`, or `skip_grant_tables` | Error. Lando manages these. Set `port:` on the service to move the listener and `creds:` to change users and passwords. |
+| One option under two spellings, such as `max_allowed_packet` and `max-allowed-packet` or `loose_max_allowed_packet` | Error. The server reads `-` and `_` as the same character and ignores a `loose_` prefix, so only one would apply. Keep one spelling in every Landofile layer. |
+| `log_bin: "ON"`, `log_bin: 1`, `skip_log_bin`, or `disable_log_bin` | Error. Use `log_bin: true` or `log_bin: false`. See [Turn on binary logging](#turn-on-binary-logging). |
+| `cnf:` together with `image:` set to something other than an official `mysql` image, or with a build context | Error. Lando can't tell which option files that server reads. Mount your own file with `mounts:`. |
+| `cnf:` together with `MYSQL_HOME` in `environment:` | Error. Lando sets `MYSQL_HOME` so the server finds the `cnf:` file. |
+| `lower_case_table_names`, `innodb_page_size`, `innodb_data_file_path`, `innodb_data_home_dir`, `innodb_log_group_home_dir`, or `innodb_undo_directory` | Warning. See below. |
+
+The options in the last row have to keep the value the database was created with. Set them before the first `lando start`. To change one on an existing database, export it with `lando db:export`, change the option, run `lando storage:reset -s db`, then import the dump with `lando db:import`. The reset deletes the service's data, so check the export first.
+
+Lando doesn't know which options your MySQL version has. If the server doesn't know an option, or can't use its value, it stops, and `lando start` or `lando restart` fails with `ServiceNotReadyError` and the server's own message:
+
+```text
+[ERROR] [MY-000067] [Server] unknown variable 'max_alowed_packet=256M'.
+```
+
+Correct the option and run the command again. An existing database keeps its data. On a new database, Lando has the server check its options from `cnf:`, `config.server`, and `extraArgs:` before it creates the data directory, so a typo on the first start leaves nothing to clean up. That check needs MySQL 8.0.16 or later, so an older `image:` such as `mysql:5.7` doesn't get it. It doesn't cover options that belong to a server plugin, such as `validate_password_policy`.
+
+  <Scenario id="cnf-mistakes" render={false} reason="Lint refuses a [mysqld] section under cnf, an option Lando manages, and one option under two spellings, and warns about an option fixed when the database was created">
+    <Step name="section">
+      <UseFixture name="mysql-demo" />
+      <Run command={`lando app:config:set services.db.cnf '{"mysqld":{"max_allowed_packet":"256M"}}' --type json`} expectExit={1} />
+      <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "cnf options go directly under cnf, without a \\[mysqld\\] section" }} />
+      <Verify command="lando app:config get services.db --format=json --jq '.result.value'" expect={{ stdout: { not: { regex: "cnf" } } }} />
+    </Step>
+    <Step name="managed-option">
+      <Run command="lando app:config:set services.db.cnf.port 3307" />
+      <Verify command={`lando app:config:lint --jq '.result.violations[] | select(.reason == "settings.managed-key") | [.severity, (.path | join(".")), .suggestion] | join("|")'`} expectExit={1} expect={{ stdout: "error|services.db.cnf.port|Remove it from cnf and set port: on the service.\n" }} />
+      <Run command="lando app:config:unset services.db.cnf.port" />
+    </Step>
+    <Step name="two-spellings">
+      <Run command="lando app:config:set services.db.cnf.max_allowed_packet 256M" />
+      <Run command="lando app:config:set services.db.cnf.max-allowed-packet 64M" />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.reason == "settings.not-repeatable") | .path | join(".")] | join(",")'`} expectExit={1} expect={{ stdout: "services.db.cnf.max_allowed_packet,services.db.cnf.max-allowed-packet\n" }} />
+      <Run command="lando app:config:unset services.db.cnf.max-allowed-packet" />
+    </Step>
+    <Step name="switch-spelled-as-text">
+      <Run command="lando app:config:set services.db.cnf.log_bin ON" />
+      <Verify command={`lando app:config:lint --jq '.result.violations[] | select(.reason == "settings.value") | [(.path | join(".")), .suggestion] | join("|")'`} expectExit={1} expect={{ stdout: { regex: "^services\\.db\\.cnf\\.log_bin\\|Set log_bin: true to turn binary logging on, log_bin: false to turn it off" } }} />
+      <Run command="lando app:config:unset services.db.cnf.log_bin" />
+    </Step>
+    <Step name="fixed-at-creation">
+      <Run command="lando app:config:set services.db.cnf.lower_case_table_names 1 --type number" />
+      <Verify command={`lando app:config:lint --jq '.result.violations[] | select(.rule == "service.settings") | [.severity, .reason, (.path | join(".")), .suggestion] | join("|")'`} expect={{ stdout: { regex: "^warning\\|settings\\.fixed-at-creation\\|services\\.db\\.cnf\\.lower_case_table_names\\|.*lando storage:reset -s db" } }} />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.severity == "error")] | length'`} expect={{ stdout: "0\n" }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
+
+## Use a whole option file
+
+Keep `cnf:` for individual server options. Set `config.server` to an app-relative file when you already have a `my.cnf`, or need sections other than `[mysqld]`:
 
 ```yaml
 services:
@@ -116,12 +248,15 @@ services:
 
 Lando mounts that file read-only at `/etc/mysql/my.cnf`. MySQL reads it directly on startup, after the image's `/etc/my.cnf`, without relying on that file's include directives. It has to be a regular file, not a directory.
 
+The path has to stay inside the app root. Absolute paths, paths that climb out of the app root, and symlinks that point outside it are rejected when Lando plans the app, before anything starts.
+
 Without `config.server`, Lando starts the official image with `--socket=/var/run/mysqld/mysqld.sock` so `mysql` inside the container can connect even when the host blocks `/etc/my.cnf`. Your `config.server` file remains the socket source when you set one.
 
 Lando's generated launcher gives the planned port, `port:` or the default, precedence over a port line in your config file. If you replace the launcher, see [Change the port](#change-the-port).
 
-To add daemon flags without replacing Lando's launcher, use
-[`extraArgs:`](./extra-args.mdx):
+## Add daemon flags
+
+[`extraArgs:`](./extra-args.mdx) appends flags to the `mysqld` command line without replacing Lando's launcher. A flag wins over the same option in `cnf:` and in `config.server`, so prefer `cnf:` for settings and keep `extraArgs:` for a flag that has to win:
 
 ```yaml
 services:
@@ -137,19 +272,27 @@ your list. Set `port:` or `config.server` rather than passing `--port`, `-P`,
 or `--defaults-*`. `--datadir` is also reserved: keep the default data directory
 or use `command:` for a custom launcher. With `config.server`, Lando still
 reads the database version from `/var/lib/mysql`, the default data directory.
-Custom images and Compose builds reject `extraArgs:`.
+Images other than the official `mysql` one and Compose builds reject `extraArgs:`.
 
-The path has to stay inside the app root. Absolute paths, paths that climb out of the app root, and symlinks that point outside it are rejected when Lando plans the app, before anything starts.
+## Know which setting wins
+
+When more than one place sets an option, the later one in this list wins:
+
+1. The image's own defaults.
+2. Your `config.server` file.
+3. `cnf:`.
+4. The flags Lando's launcher passes: the port, the socket, and `--skip-log-bin` unless `config.server` or a `log_bin` option under `cnf:` decides about binary logging.
+5. `extraArgs:`.
+
+Lando mounts `cnf:` read-only at `/etc/mysql/lando/my.cnf` and points the server at it with `MYSQL_HOME`. Only the server reads that file. To see it:
+
+```sh
+lando exec db -- cat /etc/mysql/lando/my.cnf
+```
 
 ## Create triggers and stored functions
 
-Without `config.server`, Lando starts the catalog MySQL images with binary logging off. The `lando` app user has no `SUPER` privilege, and MySQL rejects triggers and non-deterministic stored functions from that user while binary logging is on:
-
-```text
-ERROR 1419 (HY000): You do not have the SUPER privilege and binary logging is enabled (you *might* want to use the less safe log_bin_trust_function_creators variable)
-```
-
-With binary logging off, `lando db:import` and app migrations can create them as the app user. Run this command from the app directory:
+Lando starts the official MySQL images with binary logging off, so `lando db:import` and app migrations can create triggers and stored functions as the `lando` app user. Run this command from the app directory:
 
 ```sh
 lando mysql -N -e 'SELECT @@log_bin'
@@ -157,28 +300,35 @@ lando mysql -N -e 'SELECT @@log_bin'
 
 The server reports `0`.
 
-To turn binary logging back on, add `--log-bin` to [`extraArgs:`](./extra-args.mdx). Lando appends it after its own `--skip-log-bin`, so the later flag wins:
+## Turn on binary logging
 
-```yaml
-services:
-  db:
-    type: mysql
-    extraArgs:
-      - --log-bin
+Set `log_bin: true` under `cnf:`, then run `lando restart`:
+
+```sh
+lando app:config:set services.db.cnf.log_bin true
+lando restart
 ```
 
-Alternatively, set `config.server` and enable binary logging in that file:
+The check above now prints `1`. `log_bin: false` turns it off again. Any other text is the base name of the log files, such as `log_bin: mysql-bin`. That's why Lando refuses `log_bin: "ON"`: the server would log to files named `ON`.
 
-```ini
-[mysqld]
-log-bin = mysql-bin
+With binary logging on, MySQL stops the `lando` app user from creating triggers and stored functions, because that user has no `SUPER` privilege. A statement, import, or migration that creates one fails:
+
+```text
+ERROR 1419 (HY000): You do not have the SUPER privilege and binary logging is enabled (you *might* want to use the less safe log_bin_trust_function_creators variable)
 ```
 
-With `config.server`, your file supplies the server settings and Lando leaves `--skip-log-bin` off the launcher. The MySQL image default is on, so `log-bin` keeps it on and `skip-log-bin` turns it off. Replacing the launcher with `command:` or `entrypoint:` also starts from the image default.
+To allow them, turn on the variable the message names and restart:
 
-Apply the change with `lando rebuild`, then run the check again. It prints `1`.
+```sh
+lando app:config:set services.db.cnf.log_bin_trust_function_creators true
+lando restart
+```
 
-  <Scenario id="trigger-and-function" layer="e2e" timeout={300000} render={false} reason="Check binary logging is off so the app user can create triggers and non-deterministic functions, and that extraArgs turns it back on">
+MySQL calls this less safe because it stops checking that a function is safe to replay from the binary log. That matters for replication, not for a local database nothing replicates from.
+
+`extraArgs: [--log-bin]` also turns binary logging on, because Lando appends it after its own `--skip-log-bin`. With `config.server`, your file decides instead: Lando leaves `--skip-log-bin` off the launcher and the MySQL image default is on, so add `skip-log-bin` to that file to turn it off. Replacing the launcher with `command:` or `entrypoint:` also starts from the image default.
+
+  <Scenario id="trigger-and-function" layer="e2e" timeout={600000} render={false} reason="Binary logging is off by default so the app user can create triggers and functions; log_bin: true turns it on, the app user then gets error 1419, and log_bin_trust_function_creators lifts it">
     <Step name="start">
       <UseFixture name="mysql-triggers" />
       <Run command="lando start" />
@@ -192,10 +342,29 @@ Apply the change with `lando rebuild`, then run the check again. It prints `1`.
       <Verify command={`lando mysql -N -e "SELECT account_label('ada')"`} expect={{ stdout: { regex: "^account:ada\\s*$" } }} />
     </Step>
     <Step name="turn-on-binary-logging">
-      <Run command={`lando app:config:set services.db.extraArgs '["--log-bin"]' --type json`} />
-      <Run command="lando rebuild -y" />
+      <Run command="lando app:config:set services.db.cnf.log_bin true" />
+      <Run command="lando restart" />
       <Verify command="lando mysql -N -e 'SELECT @@log_bin'" expect={{ stdout: { regex: "^1\\s*$" } }} />
     </Step>
+    <Step name="app-user-refused">
+      <Verify command={`lando mysql -e "CREATE TRIGGER accounts_after_delete AFTER DELETE ON accounts FOR EACH ROW INSERT INTO audit (account_id, action) VALUES (OLD.id, 'deleted')"`} expectExit={1} expect={{ stderr: { regex: "ERROR 1419 \\(HY000\\)" } }} />
+    </Step>
+    <Step name="trust-function-creators">
+      <Run command="lando app:config:set services.db.cnf.log_bin_trust_function_creators true" />
+      <Run command="lando restart" />
+      <Run command={`lando mysql -e "CREATE TRIGGER accounts_after_delete AFTER DELETE ON accounts FOR EACH ROW INSERT INTO audit (account_id, action) VALUES (OLD.id, 'deleted')"`} />
+      <Verify command={`lando mysql -N -e "DELETE FROM accounts WHERE id = 2; SELECT COUNT(*) FROM audit WHERE action = 'deleted'; SELECT @@log_bin;"`} expect={{ stdout: { regex: "^1\\s+1\\s*$" } }} />
+    </Step>
+    <Hidden reason="log_bin: false turns binary logging off again and a name becomes the log file base name">
+      <Step name="off-and-named">
+        <Run command="lando app:config:set services.db.cnf.log_bin false" />
+        <Run command="lando restart" />
+        <Verify command="lando mysql -N -e 'SELECT @@log_bin'" expect={{ stdout: { regex: "^0\\s*$" } }} />
+        <Run command="lando app:config:set services.db.cnf.log_bin mysql-bin" />
+        <Run command="lando restart" />
+        <Verify command="lando mysql -N -e 'SELECT @@log_bin_basename'" expect={{ stdout: { regex: "^/var/lib/mysql/mysql-bin\\s*$" } }} />
+      </Step>
+    </Hidden>
     <Step name="cleanup"><Cleanup /><Run command="lando destroy -y --volumes" /></Step>
   </Scenario>
 
@@ -240,7 +409,31 @@ services:
     type: "mysql:8.4"
 ```
 
-Use unversioned `type: mysql` for an image outside the catalog. Lando can [check the configured login](../tooling/db-creds-apply.mdx#check-credentials-for-a-custom-image-or-launcher), but it doesn't apply credential changes to that image. A versioned type can only use its catalog image.
+To run an exact release, add `image:`. The image decides which version runs, and Lando starts it the same way as its own:
+
+```yaml fixture="mysql-exact-release/.lando.yml"
+name: mysql-exact-release
+services:
+  db:
+    type: "mysql:8.0"
+    image: mysql:8.0.36
+```
+
+Any tag or digest of the official `mysql` image works this way, with every setting on this page. With another image, Lando leaves the image's own command alone and rejects `cnf:` and `extraArgs:`.
+
+Lando applies changes under `creds:` to the database only when `image:` is absent or names one of Lando's own tags (`mysql:8.0`, `mysql:8.4`, or `mysql:9.7`). On an exact release such as `mysql:8.0.36`, it can only [check the configured login](../tooling/db-creds-apply.mdx#check-credentials-for-a-custom-image-or-launcher).
+
+  <Scenario id="exact-release" render={false} reason="A versioned type with an exact official tag runs that image with Lando's own launcher (issue 4130)">
+    <Step name="scaffold-exact-release">
+      <UseFixture name="mysql-exact-release" />
+    </Step>
+    <Step name="lint-exact-release">
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+    </Step>
+    <Step name="cleanup-exact-release">
+      <Cleanup />
+    </Step>
+  </Scenario>
 
 Each MySQL service keeps its data in its own `lando-<data-name>--<service>--mysql-data` volume, independent of the server version. The data-name slug stays fixed when you rename the app.
 

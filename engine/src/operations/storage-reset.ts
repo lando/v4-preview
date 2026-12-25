@@ -1,7 +1,11 @@
 import { ROLE_LABEL } from "@lando/container-runtime/labels";
 import { adoptionReceiptsFromSummary, ownsServiceContainer } from "@lando/container-runtime/native-ownership";
 import { type PlannedVolumeProof, provePlannedVolume } from "@lando/container-runtime/planned-volume-proof";
-import type { NoProviderInstalledError, ServiceStorageResetError } from "@lando/sdk/errors";
+import {
+  type NoProviderInstalledError,
+  type ServiceStorageResetError,
+  VolumeOperationError,
+} from "@lando/sdk/errors";
 import {
   type AppPlanBase,
   type DataStorePlan,
@@ -16,8 +20,9 @@ import {
   type ServiceRuntimeInfo,
 } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
+import { createdVolumes } from "../lifecycle/created-volumes.ts";
 import { coordinatedVolume } from "../lifecycle/volume-coordination.ts";
-import { coordinationFailure, planAdoptionReceipts } from "../lifecycle/volume-location.ts";
+import { planAdoptionReceipts } from "../lifecycle/volume-location.ts";
 import { ownedContainers } from "./owned-containers.ts";
 import { unexpectedHolder, unprovenVolume } from "./storage-reset-refusals.ts";
 import { type SelectedStore, type StorageResetSelection, rowMayHold } from "./storage-reset-selection.ts";
@@ -56,10 +61,13 @@ export const proveOwnedVolume = Effect.fnUntraced(function* (input: {
   const ref: VolumeRef = { app: planDataId(plan), store: store.name, scope: store.scope };
   const binding = yield* coordinatedVolume(plan, store.name);
   if (binding === undefined)
-    return yield* coordinationFailure(
-      input.provider.id,
-      `Volume ${store.name} is not bound to the current volume coordination.`,
-    );
+    return yield* new VolumeOperationError({
+      providerId: input.provider.id,
+      operation: "coordinateVolume",
+      store: store.name,
+      message: `Volume ${store.name} is not bound to the current volume coordination.`,
+      remediation: "Run the command again. If it fails the same way, report it as a Lando bug.",
+    });
   // Observe again under the coordination: admission may have proved this store before hooks and
   // builds ran, and the deletion must act on the generation that exists when it is decided.
   const locator = yield* input.provider.locateVolume(ref);
@@ -92,12 +100,15 @@ export const preflightStorageReset = Effect.fn("StorageReset.preflight")(functio
     const checked = yield* proveOwnedVolume({ plan, store, provider });
     if (checked.kind === "unproven") return yield* proofRefusal(plan, entry, checked.detail);
     const prior = input.admitted?.find((admitted) => admitted.store === store.name);
-    if (
-      checked.kind === "present" &&
-      prior !== undefined &&
-      (prior.previous.kind !== "present" || prior.previous.generation !== checked.identity.generation)
-    )
-      return yield* proofRefusal(plan, entry, "its generation changed after admission");
+    if (checked.kind === "present" && prior !== undefined) {
+      // A volume absent at admission may since have been created by this command's own event step.
+      const admitted =
+        prior.previous.kind === "present"
+          ? prior.previous.generation
+          : (yield* createdVolumes).get(checked.identity.coordinationKey)?.generation;
+      if (admitted !== checked.identity.generation)
+        return yield* proofRefusal(plan, entry, "its generation changed after admission");
+    }
     proof.push({
       store: store.name,
       ref: { app: planDataId(plan), store: store.name, scope: store.scope },

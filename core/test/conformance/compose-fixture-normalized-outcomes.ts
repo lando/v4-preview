@@ -213,6 +213,20 @@ export const assertNormalizedMatch = (match: ComposeDispositionMatch, context: O
         });
       }
       return true;
+    case "secrets": {
+      const files = (service.secrets ?? []).map(({ source, target }) => {
+        const name = typeof source === "string" ? source : "";
+        const file = context.landofile.secrets?.[name]?.file;
+        if (file === undefined) throw new ComposeFixtureOutcomeError("Missing file-backed secret");
+        return expect.objectContaining({
+          name,
+          target: resolve("/run/secrets", target ?? name),
+          source: { kind: "file", path: resolve(context.appRoot, file), relativeTo: "app" },
+        });
+      });
+      expect(planService.secretFiles).toEqual(files);
+      return true;
+    }
     case "networks":
       for (const [key, attachment] of Object.entries(service.networks ?? {})) {
         if (key === "default") {

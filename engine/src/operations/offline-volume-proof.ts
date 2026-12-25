@@ -117,7 +117,10 @@ export const proveStoppedContainerVolume = Effect.fnUntraced(function* (
     return {
       kind: "unproven",
       containerState: "stopped",
-      reason: "the mounted database volume is not the locked physical volume",
+      reason:
+        bound.reason === "observation-failed"
+          ? "the container runtime did not say which volume the database container mounts"
+          : "the mounted database volume is not the locked physical volume",
     };
   const generation = bound.identity.generation;
   return {

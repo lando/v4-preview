@@ -19,7 +19,8 @@ import {
 import { readVolumePublication, volumePublication } from "@lando/state-store/volume-publication";
 import { Effect, Exit, Layer, Option } from "effect";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
-import { ActiveLocatedVolumes, rebindVolume } from "./volume-coordination.ts";
+import { forgetCreatedVolume } from "./created-volumes.ts";
+import { ActiveLocatedVolumes, activeLocatedVolumes, rebindVolume } from "./volume-coordination.ts";
 import { sameVolumeLocation } from "./volume-location.ts";
 
 /**
@@ -201,7 +202,7 @@ export const withHeldVolumesRemoved = Effect.fn("Lifecycle.withHeldVolumesRemove
   readonly body: Effect.Effect<A, E, R>;
 }): Effect.fn.Return<A, E | ProviderError, R> {
   const { provider } = input;
-  const active = yield* ActiveLocatedVolumes;
+  const active = yield* activeLocatedVolumes;
   const held = yield* heldVolumeLocks;
   const proven: Array<{
     readonly ref: VolumeRef;
@@ -341,5 +342,7 @@ export const withHeldVolumesRemoved = Effect.fn("Lifecycle.withHeldVolumesRemove
       );
     bindings = rebindVolume(bindings, volume.binding, volume.ref, after);
   }
+  for (const { locator } of bindings)
+    if (locator.presence === "absent") yield* forgetCreatedVolume(locator.coordinationKey);
   return yield* input.body.pipe(Effect.provideService(ActiveLocatedVolumes, bindings));
 });

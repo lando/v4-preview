@@ -171,12 +171,13 @@ the merged config and in the plan, the same as one written in `.lando.yml`. A ba
 1Password store. Lando reads the store only when it creates the container or
 runs a tooling command that needs the value; `lando app:config` shows the
 reference as a typed descriptor and never reads a store. A tooling or event
-command can hold a reference in its text too. A reference you write anywhere
-else, such as a `build.args` value or a `build.app` step, fails loading with
-`LandofileValidationError`, and the error says what to write instead. For a
-`build.app` step or a service `command`, bind the secret in the service
-`environment` and read `$NAME`; see
-[secret stores](../config/secret-stores.mdx#use-a-secret-in-a-command-or-build).
+command can hold a reference in its text too. A profile can also declare top-level `secrets:`
+that a service reads as [files](../config/secret-files.mdx)
+or during its [image build](../config/build-secrets.mdx).
+A reference you write anywhere else, such as a `build.args` value or a
+`build.app` step, fails loading with `LandofileValidationError`, and the error
+says what to write instead; see
+[Where Lando refuses a reference](../config/secrets-in-commands.mdx#where-lando-refuses-a-reference).
 
 No profile is loaded automatically. Opting in trusts its build and tooling
 commands, not just its environment values. Profiles must use `.yml` or `.yaml`;

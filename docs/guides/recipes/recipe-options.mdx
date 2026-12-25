@@ -120,7 +120,7 @@ recipe.options.php: warning [landofile.recipe-option] Lando read the number 8.3 
 
 Edit the service in `.lando.yml` instead.
 
-Lando doesn't check options for a recipe that came from Git, npm, or a directory. If `.lando.yml` doesn't list one of that recipe's `true` or `false` options yet, add `--type boolean` when you set it. Without it, Lando reads the word as text.
+Lando doesn't check options for a recipe that came from Git, npm, or a directory.
 
   <Scenario id="rejected-options" render={false} reason="Show the messages for a misspelled option, an unquoted version, and an option nothing reads">
     <Step name="misspelled-option">

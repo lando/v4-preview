@@ -28,6 +28,7 @@ import { physicalListenerPorts, physicalPublications } from "./physical-publicat
 import { composeKnobIdentity } from "./podman/compose-knobs.ts";
 import { fileModeMountIdentity, inlineMountDigest } from "./private-file-mounts.ts";
 import { serviceProjectUserMapping } from "./project-user-realization.ts";
+import { hasSecretFiles } from "./secret-files.ts";
 import { createUser } from "./service-create-lowering.ts";
 import { ServiceLoweringError } from "./service-lowering-error.ts";
 import { compileServiceProbe } from "./service-probe.ts";
@@ -212,6 +213,8 @@ export const createConfigFingerprint = (
             }),
           ),
       ),
+      // Descriptors only: a new value behind the same source is delivered at the next start.
+      secretFiles: hasSecretFiles(service) ? service.secretFiles : undefined,
       labels: Object.fromEntries(
         Object.entries(labels).filter(
           ([key]) =>

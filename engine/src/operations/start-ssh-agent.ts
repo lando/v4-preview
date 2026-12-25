@@ -33,6 +33,7 @@ import {
 } from "../subsystems/ssh-agent/overlay.ts";
 import type { AgentRelayUpstream } from "../subsystems/ssh-agent/relay.ts";
 import { type AgentRelaySession, runtimeSshAgentReady } from "../subsystems/ssh-agent/session.ts";
+import type { AgentRelayCleanupIntent } from "../subsystems/ssh-agent/worker-state.ts";
 import { type PublishSession, withRetainedSession } from "./retained-session.ts";
 import { startSshAgentTreeId } from "./start-progress.ts";
 import { sidecarSocketReachable, startSshSidecar } from "./start-ssh-sidecar.ts";
@@ -296,8 +297,12 @@ export const withStartedSshAgent = Effect.fnUntraced(function* <A, E, R>(
 });
 
 /** Retires the recorded SSH agent relay when the whole desired plan no longer needs one. */
-export const retireUnusedSshAgentWorker = Effect.fnUntraced(function* (plan: AppPlanBase, app: AppRef) {
+export const retireUnusedSshAgentWorker = Effect.fnUntraced(function* (
+  plan: AppPlanBase,
+  app: AppRef,
+  intent: AgentRelayCleanupIntent,
+) {
   if (app.kind === "global" || plan.id === "global" || sshAgentWorkerNeeded(plan)) return;
   const paths = yield* PathsService;
-  yield* cleanupAgentRelayState(app, { ...paths.roots, platform: paths.platform }, "ssh");
+  yield* cleanupAgentRelayState(app, { ...paths.roots, platform: paths.platform }, "ssh", intent);
 });

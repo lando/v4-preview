@@ -4,8 +4,8 @@ import { Effect, Schema } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject));
-const value = "pw with 'quotes' $HOME *";
-const env = { LANDO_SECRET_DB_PASSWORD: value };
+const quotedPassword = "pw with 'quotes' $HOME *";
+const quotedEnv = { LANDO_SECRET_DB_PASSWORD: quotedPassword };
 
 const decodeLint = Schema.decodeUnknownSync(
   Schema.fromJsonString(
@@ -50,19 +50,19 @@ export const cases: readonly GuideCase[] = [
         const lint = yield* context.runCli("lando app:config:lint --format=json");
         expect(decodeJson(lint.stdout).result).toMatchObject({ valid: true });
         expect(errorsIn(lint.stdout)).toEqual([]);
-        const config = yield* context.runCli("lando app:config --format=json", { env });
+        const config = yield* context.runCli("lando app:config --format=json", { env: quotedEnv });
         expect(config.stdout).toContain("{{ services.db.creds.password }}");
-        expect(config.stdout).not.toContain(value);
+        expect(config.stdout).not.toContain(quotedPassword);
 
-        const save = yield* context.runCli("lando save --trust-project", { env });
+        const save = yield* context.runCli("lando save --trust-project", { env: quotedEnv });
         expect(save.exitCode, save.stderr).toBe(0);
         expect(yield* Effect.promise(() => Bun.file(join(context.testDir, "saved.txt")).text())).toBe(
-          `${value}\n`,
+          `${quotedPassword}\n`,
         );
-        const show = yield* context.runCli("lando show --trust-project", { env });
+        const show = yield* context.runCli("lando show --trust-project", { env: quotedEnv });
         expect(show.exitCode, show.stderr).toBe(0);
         expect(show.stdout).toContain("before-[redacted]-after");
-        expect(show.stdout + show.stderr).not.toContain(value);
+        expect(show.stdout + show.stderr).not.toContain(quotedPassword);
       }),
   },
   {
@@ -92,9 +92,11 @@ export const cases: readonly GuideCase[] = [
         ]);
         const refresh = yield* context.runCli("lando app:cache:refresh");
         expect(refresh.exitCode, refresh.stderr).toBe(0);
-        const unrelated = yield* context.runCli("lando unrelated --trust-project", { env });
+        const unrelated = yield* context.runCli("lando unrelated --trust-project", { env: quotedEnv });
         expect(unrelated.stdout).toContain("unrelated");
-        const connect = yield* context.runCli("lando connect --format=json --trust-project", { env });
+        const connect = yield* context.runCli("lando connect --format=json --trust-project", {
+          env: quotedEnv,
+        });
         expect(connect.exitCode).toBe(1);
         expect(decodeJson(connect.stdout).error).toMatchObject({
           _tag: "ToolingCompileError",

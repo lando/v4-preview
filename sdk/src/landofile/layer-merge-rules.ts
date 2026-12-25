@@ -164,10 +164,11 @@ const ruleImplementation = (identity: Extract<LayerMergeRule, { kind: "keyed" }>
 
 /** Resolve a schema collection policy and its authored-value projection and identity. */
 export const resolveLayerMergeRule = (root: Schema.Top, path: ReadonlyArray<string | number> = []) => {
-  const descriptor = layerMergeRuleAt(root, path);
+  const { rule: descriptor, replacesRecord } = layerMergeRuleAt(root, path);
   return descriptor.kind === "replace"
     ? {
         descriptor,
+        replacesRecord,
         preserveDuplicates: false,
         requiresUniqueKeys: false,
         parts: (value: unknown): ReadonlyArray<unknown> => [value],
@@ -179,6 +180,7 @@ export const resolveLayerMergeRule = (root: Schema.Top, path: ReadonlyArray<stri
       }
     : {
         descriptor,
+        replacesRecord,
         parts: (value: unknown): ReadonlyArray<unknown> => [value],
         requiresUniqueKeys: false,
         normalizeEntry: identityEntry,
