@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rename, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, rename, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { deserialize, serialize } from "node:v8";
 import { landofileSourceDigest } from "@lando/landofile/source-file";
@@ -22,6 +21,7 @@ import { makeExecutableAppPlanFixture } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, Effect, Exit, Layer, Option, Schema } from "effect";
 import { TestClock } from "effect/testing";
+import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
 import {
   APP_PLAN_CACHE_HEADER_BYTES,
   type AppPlanCacheKeyInput,
@@ -96,7 +96,7 @@ const providerCapabilities: ProviderCapabilities = {
 
 describe("AppCacheService.layer", () => {
   test("uses the composed private-file service before publishing an atomic cache file", async () => {
-    const root = await mkdtemp(join(tmpdir(), "lando-cache-private-access-"));
+    const root = makeProcessTestDir("lando-cache-private-access-");
     const path = join(root, "plan.bin");
     const enforcedPaths: string[] = [];
     const cacheLayer = AppCacheService.layerWithPrivateFileAccess.pipe(
@@ -125,7 +125,7 @@ describe("AppCacheService.layer", () => {
   });
 
   test("six-layer source fingerprints are stable and invalidate when any layer changes", async () => {
-    const appRoot = await mkdtemp(join(tmpdir(), "lando-layer-fingerprint-"));
+    const appRoot = makeProcessTestDir("lando-layer-fingerprint-");
     await writeFile(join(appRoot, ".lando.yml"), "name: app\n");
     await writeFile(join(appRoot, ".lando.base.yml"), 'lando: ">=4"\n');
 
@@ -390,7 +390,7 @@ describe("AppCacheService.layer", () => {
   });
 
   test("writes and reads app-plan caches through CacheService.writeAtomic", async () => {
-    const cacheRoot = await mkdtemp(join(tmpdir(), "lando-app-plan-cache-"));
+    const cacheRoot = makeProcessTestDir("lando-app-plan-cache-");
     const appRoot = "/workspace/cache-plan";
     const key = "app-plan-key";
 
@@ -418,7 +418,7 @@ describe("AppCacheService.layer", () => {
   });
 
   test("treats app-plan caches without version-constraint provenance as stale", async () => {
-    const cacheRoot = await mkdtemp(join(tmpdir(), "lando-app-plan-cache-legacy-"));
+    const cacheRoot = makeProcessTestDir("lando-app-plan-cache-legacy-");
     const appRoot = "/workspace/cache-plan";
     const key = "app-plan-key";
 
@@ -448,7 +448,7 @@ describe("AppCacheService.layer", () => {
   });
 
   test("treats app-plan caches with unsatisfied version constraints as stale", async () => {
-    const cacheRoot = await mkdtemp(join(tmpdir(), "lando-app-plan-cache-version-"));
+    const cacheRoot = makeProcessTestDir("lando-app-plan-cache-version-");
     const appRoot = "/workspace/cache-plan";
     const key = "app-plan-key";
 
@@ -472,7 +472,7 @@ describe("AppCacheService.layer", () => {
   });
 
   test("treats app-plan caches with malformed version-constraint provenance as stale", async () => {
-    const cacheRoot = await mkdtemp(join(tmpdir(), "lando-app-plan-cache-malformed-version-"));
+    const cacheRoot = makeProcessTestDir("lando-app-plan-cache-malformed-version-");
     const appRoot = "/workspace/cache-plan";
     const key = "app-plan-key";
 
@@ -501,7 +501,7 @@ describe("AppCacheService.layer", () => {
   });
 
   test("preserves custom router requirements when reading cached app plans", async () => {
-    const cacheRoot = await mkdtemp(join(tmpdir(), "lando-app-plan-routed-cache-"));
+    const cacheRoot = makeProcessTestDir("lando-app-plan-routed-cache-");
     const appRoot = "/workspace/routed-cache-plan";
     const key = "app-plan-key";
     const routedPlan = {
@@ -540,7 +540,7 @@ describe("AppCacheService.layer", () => {
   });
 
   test("namespaces app-plan caches per app root to prevent cross-project collisions", async () => {
-    const cacheRoot = await mkdtemp(join(tmpdir(), "lando-app-plan-cross-"));
+    const cacheRoot = makeProcessTestDir("lando-app-plan-cross-");
     const rootA = "/workspace/proj-a";
     const rootB = "/workspace/proj-b";
 
@@ -585,7 +585,7 @@ describe("AppCacheService.layer", () => {
   });
 
   test("writeFileAtomicViaRename renames the temp file into place", async () => {
-    const cacheRoot = await mkdtemp(join(tmpdir(), "lando-atomic-rename-"));
+    const cacheRoot = makeProcessTestDir("lando-atomic-rename-");
     const target = join(cacheRoot, "apps", "atomic", "plan.bin");
     const renames: Array<{ from: string; to: string }> = [];
 

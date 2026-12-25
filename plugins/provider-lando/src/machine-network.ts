@@ -24,6 +24,7 @@ import {
 import { MANAGED_MACHINE_NAME, managedMachineCliEnv } from "./setup.ts";
 import { recordedMachineCreatedAt } from "./setup-machine-ownership.ts";
 import { wslGuestSystemdScript } from "./windows-guest-systemd.ts";
+import { WslUnresponsiveError, isUnexplainedWslExit, isWslTimeout } from "./windows-wsl-calls.ts";
 
 const DROP_IN = "podman.service.d/lando-network.conf";
 const SYSTEM_DROP_IN = `/etc/systemd/system/${DROP_IN}`;
@@ -212,8 +213,16 @@ export const makeMachineNetworkSync = (input: {
         ...(stdin === undefined ? {} : { stdin }),
       })
       .pipe(mapFailures(applyError));
-    if (result.exitCode !== 0)
-      return yield* Effect.fail(applyError({ exitCode: result.exitCode, stderr: result.stderr }));
+    if (result.exitCode !== 0) {
+      // wsl.exe writes its own messages as UTF-16.
+      const output = `${result.stdout}\n${result.stderr}`.replaceAll("\0", "");
+      const cause = { exitCode: result.exitCode, stderr: result.stderr };
+      return yield* Effect.fail(
+        isWslTimeout(output) || isUnexplainedWslExit(output)
+          ? new WslUnresponsiveError("setup", cause)
+          : applyError(cause),
+      );
+    }
     return result.stdout;
   });
   const isWsl =

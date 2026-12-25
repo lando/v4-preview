@@ -14,6 +14,7 @@ import { MAILHOG_IMAGE } from "../plugins/service-lando/src/services/mailhog.ts"
 import { DEFAULT_IMAGE as MEMCACHED_IMAGE } from "../plugins/service-lando/src/services/memcached.ts";
 import { STATIC_SERVER_IMAGES } from "../plugins/service-lando/src/services/static.ts";
 import { DEFAULT_IMAGE as VALKEY_IMAGE } from "../plugins/service-lando/src/services/valkey.ts";
+import { XHGUI_IMAGE } from "../plugins/service-lando/src/services/xhgui.ts";
 
 export const STOCK_DEFAULT_SERVICE_IMAGES: Readonly<Record<string, string>> = {
   apache: APACHE_IMAGE,
@@ -27,6 +28,7 @@ export const STOCK_DEFAULT_SERVICE_IMAGES: Readonly<Record<string, string>> = {
   "static:caddy": STATIC_SERVER_IMAGES.caddy,
   traefik: TRAEFIK_IMAGE,
   valkey: VALKEY_IMAGE,
+  xhgui: XHGUI_IMAGE,
 };
 
 export const stockArtifactReferences = (): readonly string[] => {

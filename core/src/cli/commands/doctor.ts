@@ -1,3 +1,4 @@
+import { findSilentEngine } from "@lando/container-runtime/engine-liveness";
 import { bundledPluginModules } from "@lando/engine/composition";
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
 import { pluginDoctorCheckIndex } from "@lando/engine/plugins/doctor-contributions";
@@ -80,9 +81,9 @@ export const doctor = Effect.fn("Doctor.collect")(
     const configService = yield* ConfigService;
     const paths = yield* PathsService;
     const registry = yield* RuntimeProviderRegistry;
-    const sourceEnv = { ...(options.env ?? (yield* CliInvocation).env) };
-    const { redactor, redact } = yield* resolveSecretsRedactor({ sourceEnv });
-    const sectionBudget = doctorSectionBudgetMs(sourceEnv);
+    const hostEnv = { ...(options.env ?? (yield* CliInvocation).env) };
+    const { redactor, redact } = yield* resolveSecretsRedactor({ hostEnv });
+    const sectionBudget = doctorSectionBudgetMs(hostEnv);
     const probeBudget = probeBudgetMs(sectionBudget);
     const selfFindings: DoctorSelfFinding[] = [];
     const catalogFindings: DoctorFinding[] = [];
@@ -135,13 +136,16 @@ export const doctor = Effect.fn("Doctor.collect")(
     }
     const platform = options.platform ?? paths.platform;
     const app = yield* probe("plugin-app-identity", resolveDoctorAppIdentity(), undefined);
+    const select = Effect.suspend(() => registry.select({ provider: resolution.providerId } as never));
+    // First, because the plugin checks and status probe give up too soon to tell silence from slowness.
+    const silent = yield* findSilentEngine(select.pipe(Effect.flatMap(({ getStatus }) => getStatus)));
     const resources = makeDoctorResourceInspector({
-      provider: Effect.suspend(() => registry.select({ provider: resolution.providerId } as never)),
+      provider: select,
       budgetMs: probeBudget,
       redact,
     });
     const executables = makeDoctorExecutableLocator({
-      env: sourceEnv,
+      env: hostEnv,
       platform,
       execPath: options.execPath ?? process.execPath,
     });
@@ -177,7 +181,7 @@ export const doctor = Effect.fn("Doctor.collect")(
         executables,
         platform,
         stateDir,
-        env: sourceEnv,
+        env: hostEnv,
         userDataRoot,
         ...(routerPortHelper === undefined ? {} : { routerPortHelper }),
         binDir: userDataRoot === undefined ? undefined : paths.binDir,
@@ -214,11 +218,7 @@ export const doctor = Effect.fn("Doctor.collect")(
       };
     }
 
-    const selected = yield* Effect.result(
-      registry.select({
-        provider: resolution.providerId,
-      } as never),
-    );
+    const selected = yield* Effect.result(silent === undefined ? select : Effect.fail(silent));
     if (Result.isFailure(selected)) {
       const stub = providerStubFor(providerId);
       return {
@@ -336,7 +336,7 @@ export const doctor = Effect.fn("Doctor.collect")(
             : { tcpHostGateway: provider.capabilities.hostProxy.tcpHostGateway }),
           exec: provider.exec,
         },
-        sourceEnv,
+        hostEnv,
       }).pipe(
         Effect.provide(
           Option.isSome(hostProxyFileSystem)

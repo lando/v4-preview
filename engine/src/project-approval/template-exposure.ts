@@ -115,7 +115,7 @@ const projectTemplateFacts = Effect.fnUntraced(function* (
   const file = provenance.landofilePath ?? join(root, ".lando.yml");
   const exposure = [
     ...collectConfigurationExposures(input, file),
-    ...(yield* collectBindExposures(input, root, file)),
+    ...(yield* collectBindExposures(input, [root], file)),
     ...(yield* collectSecretFileExposures(input, [root], file)).exposures,
   ];
   if (

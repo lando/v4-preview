@@ -24,6 +24,8 @@ services:
 
 Run `lando start` from the project directory to apply the configuration and install dependencies. `build.app` runs after the code is mounted, so Composer can read `composer.json`. Composer writes `vendor/` to your project directory, where your editor can read it; see [app mount excludes](../setup/file-sync-excludes.mdx) to give a service its own copy. The flags keep installation non-interactive and quiet, and `--no-dev` omits development dependencies. Remove that flag if your development workflow needs them.
 
+If the step fails because a package needs a PHP extension, its output ends with [the commands that add the extension](../services/php-customization.mdx#add-the-extension-composer-asks-for).
+
 Check the installed dependencies inside the service:
 
 ```sh

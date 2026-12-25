@@ -7,8 +7,6 @@ import {
   ContainerTransportError,
   type SocketHttpConnection,
   connectSocket,
-  decodeChunkedBody,
-  flushChunkedBufferAtEnd,
   makeSocketHttpClient,
 } from "@lando/container-runtime/transport";
 import { normalizeNamedPipePath } from "@lando/sdk/engine-placement";
@@ -742,6 +740,51 @@ describe("socket HTTP transport", () => {
     expect(connected).toBe(0);
   });
 
+  test.each(["request", "stream"] as const)("%s fails when the chunked body is cut off", async (method) => {
+    // Given: the engine sent its headers, then died before the body ended.
+    const connection = new FakeConnection([
+      bytes("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n"),
+    ]);
+    const client = makeSocketHttpClient({ apiPrefix: "/v1.43", connect: async () => connection });
+    const input = { method: "POST", path: "/containers/a/wait" } as const;
+
+    await expect(
+      method === "request" ? client.request(input) : Array.fromAsync(client.stream(input)),
+    ).rejects.toMatchObject({ _tag: "ContainerTransportError", kind: "read" });
+    expect(connection.destroyed).toBe(true);
+  });
+
+  test("ends a request whose body cannot be written although the connection stays open", async () => {
+    const connection = new WaitingConnection([], "");
+    const client = makeSocketHttpClient({ apiPrefix: "/v1.43", connect: async () => connection });
+    const body: { self?: unknown } = {};
+    body.self = body;
+
+    await expect(client.request({ method: "POST", path: "/containers/create", body })).rejects.toMatchObject({
+      _tag: "ContainerTransportError",
+      kind: "write",
+    });
+    expect(connection.writes).toEqual([]);
+    expect(connection.destroyed).toBe(true);
+  });
+
+  test("returns a response that arrived before the write failed", async () => {
+    class FailingWriteConnection extends WaitingConnection {
+      override write(): void {
+        throw new Error("write failed");
+      }
+    }
+    const connection = new FailingWriteConnection(
+      [],
+      "HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\n\r\n{}",
+    );
+    const client = makeSocketHttpClient({ apiPrefix: "/v1.43", connect: async () => connection });
+
+    const response = await client.request({ method: "PUT", path: "/containers/gone/archive" });
+
+    expect(response).toMatchObject({ status: 404, body: "{}" });
+  });
+
   test("throws a neutral transport error for malformed status lines", async () => {
     const connection = new FakeConnection([bytes("HTTP/1.1 OK\r\n\r\n{}")]);
     const client = makeSocketHttpClient({ apiPrefix: "/v1.43", connect: async () => connection });
@@ -762,29 +805,6 @@ describe("socket HTTP transport", () => {
       "\\\\.\\pipe\\podman-machine-default",
     );
     expect(normalizeNamedPipePath("/tmp/podman.sock")).toBe("/tmp/podman.sock");
-  });
-});
-
-describe("chunked body end-of-stream handling", () => {
-  test("keeps the final chunk even when the trailing CRLF is missing at end-of-stream", () => {
-    const chunks = flushChunkedBufferAtEnd(bytes("5\r\nhello"));
-
-    expect(chunks).toHaveLength(1);
-    expect(decoder.decode(chunks[0])).toBe("hello");
-  });
-
-  test("keeps complete chunked frames unchanged", () => {
-    const chunks = flushChunkedBufferAtEnd(bytes("5\r\nhello\r\n0\r\n\r\n"));
-
-    expect(chunks).toHaveLength(1);
-    expect(decoder.decode(chunks[0])).toBe("hello");
-  });
-
-  test("decodes the final chunk when the trailing CRLF is missing at end-of-stream", async () => {
-    const chunks = await Array.fromAsync(decodeChunkedBody(stdinBytes("5\r\nhello")));
-
-    expect(chunks).toHaveLength(1);
-    expect(decoder.decode(chunks[0])).toBe("hello");
   });
 });
 

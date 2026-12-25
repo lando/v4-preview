@@ -43,11 +43,6 @@ import {
 } from "../../engine/src/scratch-app/registry.ts";
 import { PULL_CHECK_VERSION, PullChecks } from "../../engine/src/services/artifact-refresh.ts";
 import {
-  TEMPLATE_RUN_JOURNAL_VERSION,
-  TemplateRunJournal,
-  templateRunTransitions,
-} from "../../engine/src/template-run/journal-state.ts";
-import {
   TEMPLATE_CONSENTS_VERSION,
   TemplateConsents,
   templateConsentTransitions,
@@ -191,17 +186,6 @@ export const INTERNAL_PERSISTED_STORES = [
     source: { file: "engine/src/templates/consent-receipts.ts", schema: "TemplateConsents" },
     lifecycle: { membership: { of: "[]", transitions: templateConsentTransitions } },
     appOwnership: "not-per-app",
-  },
-  {
-    id: "template-run",
-    schema: TemplateRunJournal,
-    version: TEMPLATE_RUN_JOURNAL_VERSION,
-    source: { file: "engine/src/template-run/journal.ts", schema: "TemplateRunJournal" },
-    lifecycle: templateRunTransitions,
-    appOwnership: {
-      retiredBy: "the run's own cleanup; an unfinished run and a capture hold the user's files",
-      foundBy: { notNeeded: "doctor lists template runs" },
-    },
   },
   {
     id: "runtime-shutdown",
@@ -433,7 +417,7 @@ export const INTERNAL_PERSISTED_STORES = [
     },
     lifecycle: "none",
     appOwnership: {
-      retiredBy: "the next container published for that service; destroy leaves it",
+      retiredBy: "teardown, once the container is removed, or the next container published for that service",
       foundBy: { notNeeded: "it names an app id and address, not a folder" },
     },
   },

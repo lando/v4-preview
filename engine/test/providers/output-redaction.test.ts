@@ -12,7 +12,7 @@ import {
 } from "@lando/sdk/schema";
 import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
-import { appOutputEnvironmentNames, registerProviderOutput } from "../../src/providers/output-redaction.ts";
+import { registerProviderOutput } from "../../src/providers/output-redaction.ts";
 
 const cache = ServiceName.make("cache");
 const cacheKeyPath = "/etc/lando/certs/leaf/cache.key";
@@ -48,15 +48,6 @@ const planWithCertificate = (environment: ServicePlan["environment"]): AppPlan =
     primaryService: cache,
   });
 
-test.each([
-  { _tag: "SecretRef", reference: "CACHE_KEY" },
-  { _tag: "BoundText", parts: ["literal-", { reference: "CACHE_KEY", encoding: "raw" }] },
-] as const)("requests a deferred LANDO_SERVICE_KEY secret reference for a certificate service", (value) => {
-  const plan = planWithCertificate({ LANDO_SERVICE_KEY: value });
-
-  expect(appOutputEnvironmentNames([plan])).toEqual({ cache: ["LANDO_SERVICE_KEY"] });
-});
-
 test("leaves the planned LANDO_SERVICE_KEY path readable in provider output", async () => {
   const plan = planWithCertificate({
     LANDO_SERVICE_KEY: cacheKeyPath,
@@ -69,9 +60,10 @@ test("leaves the planned LANDO_SERVICE_KEY path readable in provider output", as
       yield* registerProviderOutput({
         target: { app: plan.id, plan },
         appliedPlans: [],
+        origin: { kind: "one-off" },
         provider: {
           ...TestRuntimeProvider,
-          readAppEnvironment: () => Effect.succeed([]),
+          readContainerSecrets: () => Effect.succeed([]),
         },
       });
       return (yield* redaction.forProfile("secrets")).redactString(`${cacheKeyPath} db-private`);

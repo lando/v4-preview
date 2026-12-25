@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { LANDO_DATA_ROOT_LABEL } from "@lando/sdk/schema";
-import { Effect } from "effect";
+import { Effect, Fiber } from "effect";
+import { TestClock } from "effect/testing";
 import { makeDataRootResources } from "../src/data-root-resources.ts";
 import type { EngineHttpRequest, EngineHttpResponse } from "../src/engine-api.ts";
 
@@ -159,7 +160,7 @@ describe("makeDataRootResources", () => {
           Name: "/lando-a--web",
           Config: { Labels: { [LANDO_DATA_ROOT_LABEL]: "/roots/a" } },
         });
-      if (request.method === "POST" && request.path === "/containers/c1/stop?t=10")
+      if (request.method === "POST" && request.path === "/containers/c1/stop")
         return { status: 204, body: "" };
       if (request.method === "DELETE" && request.path === "/containers/c1?force=true&v=true")
         return { status: 204, body: "" };
@@ -175,9 +176,49 @@ describe("makeDataRootResources", () => {
     expect(outcome).toBe("removed");
     expect(calls).toEqual([
       { method: "GET", path: "/containers/c1/json" },
-      { method: "POST", path: "/containers/c1/stop?t=10" },
+      { method: "POST", path: "/containers/c1/stop" },
       { method: "DELETE", path: "/containers/c1?force=true&v=true" },
     ]);
+  });
+
+  test("keeps a container whose stop outlasts the grace it was created with", async () => {
+    const { api, calls } = respond((request) =>
+      request.method === "GET"
+        ? json({
+            Id: "c1",
+            Name: "/lando-a--web",
+            Config: { Labels: { [LANDO_DATA_ROOT_LABEL]: "/roots/a" }, StopTimeout: 60 },
+          })
+        : undefined,
+    );
+    const stalled: typeof api = {
+      ...api,
+      request: (request) =>
+        request.method === "POST" ? Effect.never : (api.request?.(request) ?? Effect.never),
+    };
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const child = yield* Effect.forkChild(
+          makeDataRootResources(stalled, ctx)
+            .remove(
+              { kind: "container", id: "c1", name: "lando-a--web", dataRoot: "/roots/a" },
+              Effect.succeed(true),
+            )
+            .pipe(Effect.flip),
+        );
+        yield* TestClock.adjust("89 seconds");
+        const early = child.pollUnsafe();
+        yield* TestClock.adjust("1 second");
+        return { early, failure: yield* Fiber.join(child) };
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+
+    expect(result.early).toBeUndefined();
+    expect(result.failure).toMatchObject({
+      _tag: "ProviderUnavailableError",
+      details: { containerId: "c1", stopDeadlineSeconds: 90 },
+    });
+    expect(calls.some((call) => call.method === "DELETE")).toBe(false);
   });
 
   test("fails when a network removal is refused by the engine", async () => {

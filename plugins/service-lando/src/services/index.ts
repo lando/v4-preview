@@ -63,3 +63,4 @@ export {
 } from "./tomcat.ts";
 export { valkeyServiceType } from "./valkey.ts";
 export { varnish6ServiceType, varnish7ServiceType, varnishServiceType } from "./varnish.ts";
+export { xhguiServiceType } from "./xhgui.ts";

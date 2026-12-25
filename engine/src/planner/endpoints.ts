@@ -35,7 +35,7 @@ import { type SelectedFileSyncPolicy, serviceFileSyncPolicy } from "../plugins/f
 import { finalizeDataVersion } from "../services/data-version.ts";
 import { validateServiceDependencies } from "../services/dependency-validation.ts";
 import { endpointValidationError, normalizeEndpointFacts } from "../services/endpoint-normalizer.ts";
-import { TRUST_STORE_STEP_ID } from "../services/network-inject.ts";
+import { trustStoreFirst } from "../services/network-inject.ts";
 import { redirectLogSourceBuildSteps, runtimeFollowLogSources } from "../services/redirect-log-sources.ts";
 import { applyHostReachability } from "../subsystems/networking.ts";
 import { withAppNoProxy } from "./app-no-proxy.ts";
@@ -54,7 +54,13 @@ import { derivedServiceSource } from "./derived-source.ts";
 import { endpointsForRoutes, resolveRoute } from "./endpoint-routes.ts";
 import { servicePlanFromDraft } from "./extensions.ts";
 import { collectFileSyncEntries, plannedFileSyncPolicy } from "./file-sync.ts";
-import { type GitHostCheck, readGitDirectories, worktreeGitMounts } from "./git-host-checks.ts";
+import { withGitAppMountTrust } from "./git-app-mount-trust.ts";
+import {
+  type GitHostCheck,
+  containerSeesGit,
+  readGitDirectories,
+  worktreeGitMounts,
+} from "./git-host-checks.ts";
 import { applyServiceHome, homeIntentForArtifact } from "./home.ts";
 import { withLocalCaTrust } from "./local-ca-trust.ts";
 import { deriveMountOverlays, prepareServiceMounts, realizeServiceMounts } from "./mounts.ts";
@@ -261,7 +267,9 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       authoredCommand: entry.authoredCommand,
       extensions: { ...extensions, ...projectUserMapping },
     });
+    // A scratch start runs no sync sessions, so a planned sync volume would stay empty.
     const engine =
+      input.appKind !== "scratch" &&
       appMount !== undefined &&
       input.providerCapabilities.bindMountPerformance === "slow" &&
       draft.normalizedConfig.appMount !== false &&
@@ -280,7 +288,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       ordinaryReason: input.ordinaryFileSyncReason,
     });
     let gitDirectories: GitHostCheck["directories"] = null;
-    if (!accelerate && appMount !== undefined) {
+    if (appMount !== undefined && containerSeesGit(appMount, accelerate)) {
       const gitPath = `${appMount.source}/.git`;
       gitDirectories = yield* readGitDirectories(gitPath, appMount.target, input.fileSystem);
       gitHostChecks.push({ path: gitPath, target: appMount.target, directories: gitDirectories });
@@ -384,15 +392,12 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       projectUser: projectUserResolution.projectUser,
       host: input.host,
     });
-    // Then the injected CAs, whatever order features ran in, so every later step can download through
-    // a proxy that re-signs TLS.
     const draftForPlan = {
       ...draft,
       storageOwnership,
       buildSteps: [
         ...(renumberStep === undefined ? [] : [renumberStep]),
-        ...draft.buildSteps.filter((step) => step.id === TRUST_STORE_STEP_ID),
-        ...draft.buildSteps.filter((step) => step.id !== TRUST_STORE_STEP_ID),
+        ...trustStoreFirst(draft.buildSteps),
         ...redirectSteps,
       ],
     };
@@ -414,7 +419,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       input.providerCapabilities.hostReachability,
     );
     const servicePlan = {
-      ...withLocalCaTrust(planned, input.localCaSource, draft.base),
+      ...withLocalCaTrust(withGitAppMountTrust(planned), input.localCaSource, draft.base),
       ...(logSources.length === 0 ? {} : { logSources }),
       ...(entry.plannedPort === undefined ? {} : { plannedPort: entry.plannedPort }),
       ...(entry.keyValueEndpoint === undefined ? {} : { keyValueEndpoint: entry.keyValueEndpoint }),
@@ -567,13 +572,8 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
   const dependencyServices = environments.finish();
   if (dependencyServices instanceof LandofileValidationError) return yield* dependencyServices;
   const prepared = yield* createBuildPrepareJobs(input, environments.consumers, dependencyServices);
-  const finalized = withAppNoProxy(new Map([...environments.consumers, ...dependencyServices, ...prepared]), {
-    planned: input.serviceNoProxy,
-    appSlug: input.appSlug,
-    ...(input.nativeSlug === undefined ? {} : { nativeSlug: input.nativeSlug }),
-    drafts: input.plannedServiceDrafts,
-  });
-  for (const [name, service] of finalized)
+  const finalized = new Map([...environments.consumers, ...dependencyServices, ...prepared]);
+  for (const [name, service] of withAppNoProxy(finalized, input))
     services[name] = yield* encodeServicePlan(input.appRoot, name, service);
   for (const store of environments.stores.values()) {
     const error = stores.add(store, "dependency environments");

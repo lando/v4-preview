@@ -1,5 +1,5 @@
 import type { RecipeConfigLayer, RecipeSourceOption } from "@lando/sdk/schema";
-import { createProjectTool } from "./source-php.ts";
+import { createProjectTool, phpRedisClient } from "./source-php.ts";
 import { defaultRoutes, redisOption } from "./source-web.ts";
 
 export const wordpressOptions = {
@@ -60,5 +60,5 @@ export const wordpressCronSchedule = [
 
 export const wordpressRedisVariant = {
   when: "{{ recipe.redis }}",
-  config: { services: { appserver: { depends_on: ["cache"] }, cache: { type: "redis" } } },
+  config: { services: { appserver: phpRedisClient, cache: { type: "redis" } } },
 } as const satisfies RecipeConfigLayer;

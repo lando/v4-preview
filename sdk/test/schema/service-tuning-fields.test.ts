@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { LandofileAuthoringFragment, ServiceConfig, validationIssuesFromCause } from "@lando/sdk/schema";
 import { MysqlServiceConfig } from "@lando/sdk/schema/services/mysql";
+import { PhpServiceConfig } from "@lando/sdk/schema/services/php";
 import { Result, Schema } from "effect";
 
 const strict = { onExcessProperty: "error", errors: "all" } as const;
@@ -70,15 +71,46 @@ describe("cnf", () => {
       `lando app:config:set 'services.<service>.cnf["validate_password.policy"]' <value>`,
     );
   });
+});
 
-  test("admit authored expressions", () => {
+describe("extensions and xhprof", () => {
+  test("decode on a PHP service in authored order", () => {
     // Given
-    const services = { db: { cnf: { max_allowed_packet: "{{ env.PACKET }}" } } };
-    // When
-    const result = Schema.decodeUnknownResult(LandofileAuthoringFragment)({ services }, strict);
-    // Then
-    expect(Result.isSuccess(result)).toBe(true);
+    const input = { type: "php:8.4", extensions: ["soap", "pdo_pgsql", "ext-redis"], xhprof: true };
+    // When / Then
+    expect<unknown>(Schema.decodeUnknownSync(PhpServiceConfig)(input, strict)).toEqual(input);
   });
+
+  test("xhprof also takes false and trigger", () => {
+    // Given / When / Then
+    expect(findings({ xhprof: false })).toEqual([]);
+    expect(findings({ xhprof: "trigger" })).toEqual([]);
+  });
+
+  test.each(["", "redis@6", "redis.so", "a b", "$(id)", "7zip"])("refuse the extension name %j", (name) => {
+    // Given / When / Then
+    expect(findings({ extensions: ["soap", name] }).map(({ path }) => path)).toEqual([["extensions", 1]]);
+  });
+
+  test("refuse a single extension name and another xhprof word", () => {
+    // Given / When / Then
+    expect(findings({ extensions: "soap", xhprof: "on" }).map(({ path }) => path)).toEqual([
+      ["extensions"],
+      ["xhprof"],
+    ]);
+  });
+});
+
+test("cnf, extensions, and xhprof admit authored expressions", () => {
+  // Given
+  const services = {
+    db: { cnf: { max_allowed_packet: "{{ env.PACKET }}" } },
+    web: { extensions: ["{{ env.EXTENSION }}"], xhprof: "{{ env.PROFILE == '1' }}" },
+  };
+  // When
+  const result = Schema.decodeUnknownResult(LandofileAuthoringFragment)({ services }, strict);
+  // Then
+  expect(Result.isSuccess(result)).toBe(true);
 });
 
 describe("conf", () => {

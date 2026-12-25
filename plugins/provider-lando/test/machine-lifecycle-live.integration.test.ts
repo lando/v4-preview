@@ -40,7 +40,7 @@ const resolveOwnedMachineTransport = async (
   machineName: string,
   platform: "darwin" | "win32",
 ): Promise<NativeInitTransport> => {
-  const proc = Bun.spawn([command, "machine", "inspect", machineName, "--format", "json"], {
+  const proc = Bun.spawn([command, "machine", "inspect", machineName], {
     stdout: "pipe",
     stderr: "pipe",
     stdin: "ignore",

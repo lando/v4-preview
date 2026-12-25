@@ -22,14 +22,14 @@ export const expectSqliteRecipePlan = (plan: AppPlan, recipeId: string): void =>
     expect(service?.dotenv).toEqual({
       file: ".env",
       seed: ".env.example",
-      values: { DB_CONNECTION: "sqlite" },
+      values: { DB_CONNECTION: "sqlite", REDIS_HOST: "cache" },
     });
     for (const planned of [service, plan.services[ServiceName.make("worker")]]) {
       if (planned === undefined) continue;
       expect(
         Object.fromEntries(Object.entries(planned.environment).filter(([key]) => key.startsWith("DB_"))),
       ).toEqual({});
-      expect(planned.dotenv?.values).toEqual({ DB_CONNECTION: "sqlite" });
+      expect(planned.dotenv?.values).toEqual({ DB_CONNECTION: "sqlite", REDIS_HOST: "cache" });
     }
   }
   if (recipeId === "rails") {

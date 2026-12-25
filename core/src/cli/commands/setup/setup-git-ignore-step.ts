@@ -86,7 +86,7 @@ export const runGitIgnoreSetupStep = Effect.fn("SetupCommand.runGitIgnoreStep")(
   env: Readonly<Record<string, string | undefined>>,
   userDataRoot: string,
 ) {
-  const { redact } = yield* resolveSecretsRedactor({ sourceEnv: env });
+  const { redact } = yield* resolveSecretsRedactor({ hostEnv: env });
   const plan = yield* planGitGlobalIgnore({ env, userDataRoot });
   switch (plan.status) {
     case "unavailable":

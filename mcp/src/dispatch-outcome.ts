@@ -81,7 +81,6 @@ export const encodeCallResult = Effect.fnUntraced(function* (
     output.redactor,
     "MCP tool result",
     commandResultEnvelopePolicy(output.resultSchema),
-    encoded.warnings,
   );
   if (!isProjectedEnvelope(safeEnvelope))
     return yield* Effect.fail(

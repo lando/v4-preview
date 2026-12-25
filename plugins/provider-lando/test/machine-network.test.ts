@@ -52,6 +52,7 @@ const makeMachine = async (options: {
   const spawned: ProcessSpawnOptions[] = [];
   let live = CREATED;
   let failGuest = false;
+  let guestOutput = "";
   let answers = true;
   const machineRunner: PodmanMachineRunner = {
     inspect: Effect.sync(() => status),
@@ -122,7 +123,7 @@ const makeMachine = async (options: {
               Effect.sync(() => {
                 spawned.push(spawn);
                 if (spawn.args.includes("info")) return { exitCode: 0, stdout: "wsl\n", stderr: "" };
-                return { exitCode: failGuest ? 1 : 0, stdout: "", stderr: "" };
+                return { exitCode: failGuest ? 1 : 0, stdout: guestOutput, stderr: "" };
               }),
             stream: () => Stream.die("unused"),
             streamWithExit: () => Stream.die("unused"),
@@ -143,8 +144,9 @@ const makeMachine = async (options: {
       status = "missing";
     },
     state: () => [...memory.snapshot().values()].map((bytes) => new TextDecoder().decode(bytes)).join("\n"),
-    failGuest: (fail: boolean) => {
+    failGuest: (fail: boolean, output = "") => {
       failGuest = fail;
+      guestOutput = output;
     },
     recreate: async (createdAt: string) => {
       live = createdAt;
@@ -229,6 +231,15 @@ describe("bringing the machine in line with Lando config", () => {
     expect(spawn?.args[7]?.trimEnd()).toEndWith("--mount --pid -- bash -s");
     expect(spawn?.args.join(" ")).not.toContain("s3cret");
     expect(spawn?.stdin).toBe(guestNetworkScript({ proxy: PROXY }, { wsl: true }));
+  });
+
+  test("says WSL stopped answering when WSL drops the call, and applies the settings next time", async () => {
+    await using machine = await makeMachine({ platform: "win32" });
+    machine.failGuest(true, "Error code: Wsl/Service/0x8007274c\r\n".split("").join("\0"));
+    await expect(machine.ensure({ proxy: PROXY })).rejects.toThrow("(WSL) stopped answering");
+    machine.failGuest(false);
+    await machine.ensure({ proxy: PROXY });
+    expect(machine.spawned.filter(({ cmd }) => cmd === "wsl.exe")).toHaveLength(2);
   });
 
   test("tries again after an interrupted change, even back to the settings before it", async () => {

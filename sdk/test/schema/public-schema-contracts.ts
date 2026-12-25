@@ -37,6 +37,8 @@ export const PUBLIC_SCHEMA_CONTRACT_FIXTURES = {
   StartedService: "sdk/test/schema/service-info.test.ts",
   LandofileEventsOutcome: "sdk/test/schema/app-results.test.ts",
   InfoAppResult: "sdk/test/schema/app-results.test.ts",
+  PreviewAppResult: "sdk/test/schema/app-results.test.ts",
+  PreviewedSecret: "sdk/test/schema/app-results.test.ts",
   ExecAppResult: "sdk/test/schema/app-results.test.ts",
   ShareStopAppResult: "sdk/test/schema/app-results.test.ts",
   RecipeSource: "sdk/test/recipes/source-compiler.test.ts",
@@ -55,6 +57,7 @@ export const PUBLIC_SCHEMA_CONTRACT_FIXTURES = {
   RabbitMQServiceConfig: "sdk/test/schema/catalog-service-configs.test.ts",
   TomcatServiceConfig: "sdk/test/schema/catalog-service-configs.test.ts",
   VarnishServiceConfig: "sdk/test/schema/catalog-service-configs.test.ts",
+  XhguiServiceConfig: "sdk/test/schema/catalog-service-configs.test.ts",
 } satisfies Partial<Record<JsonSchemaName, PublicSchemaContractFixture["testFile"]>>;
 
 export const publicSchemaContractTestFile = (

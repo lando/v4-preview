@@ -1,3 +1,4 @@
+import { PendingProjectApprovals } from "@lando/engine/project-approval/store";
 import {
   type BunShellScriptEmptyError,
   type BunShellScriptFrontMatterError,
@@ -172,7 +173,10 @@ const resolveToolingRouteExit = async (
         }),
       ),
       input.signal,
-    ).pipe(Effect.provideService(CliInvocation, input.context)),
+    ).pipe(
+      Effect.provideService(CliInvocation, input.context),
+      Effect.provideService(PendingProjectApprovals, input.context.heldProjectApprovals),
+    ),
   );
   if (Exit.isFailure(exit)) throw exit.cause;
   return exit.value;

@@ -20,6 +20,7 @@ const defaults = {
   database: "mariadb:11.4",
   composer: "2",
   webroot: "public",
+  redis: false,
   worker: false,
   scheduler: false,
 };
@@ -28,6 +29,7 @@ const alternate = {
   database: "postgres:16",
   composer: "2.7.7",
   webroot: "/app/web",
+  redis: true,
   worker: true,
   scheduler: true,
 };
@@ -44,7 +46,7 @@ const expected = {
       composer: "{{ recipe.composer }}",
       allowOverride: true,
       port: 80,
-      depends_on: ["cache", "database"],
+      depends_on: ["database"],
       dotenv: {
         seed: ".env.example",
         values: {
@@ -59,7 +61,6 @@ const expected = {
       routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
     },
     database: { type: "{{ recipe.database }}" },
-    cache: { type: "redis" },
     node: { type: "node:22", endpoints: [] },
   },
   tooling: {
@@ -71,6 +72,11 @@ const expected = {
     },
     "create-project": createProjectTool,
   },
+};
+
+const redisDotenv = {
+  ...expected.services.appserver.dotenv,
+  values: { ...expected.services.appserver.dotenv.values, REDIS_HOST: "cache" },
 };
 
 describe("Laravel deterministic decomposition", () => {
@@ -98,7 +104,7 @@ describe("Laravel deterministic decomposition", () => {
     });
   });
 
-  test("includes the CLI queue worker when enabled with non-default options", () => {
+  test("includes the CLI queue worker and a Redis client for both PHP services with non-default options", () => {
     // Given alternate options; when decomposed; then both PHP services share host vendor.
     const { fragment, provenance } = Effect.runSync(
       decomposer.decompose({ ...validInput, options: alternate }),
@@ -110,6 +116,9 @@ describe("Laravel deterministic decomposition", () => {
         ...expected.services,
         appserver: {
           ...expected.services.appserver,
+          depends_on: ["database", "cache"],
+          extensions: ["redis"],
+          dotenv: redisDotenv,
           schedule: [
             {
               name: "laravel-scheduler",
@@ -124,10 +133,12 @@ describe("Laravel deterministic decomposition", () => {
           via: "cli",
           command: "php artisan queue:work",
           restart: "unless-stopped",
-          depends_on: ["cache", "database"],
-          dotenv: expected.services.appserver.dotenv,
+          depends_on: ["database", "cache"],
+          extensions: ["redis"],
+          dotenv: redisDotenv,
           environment: { DB_PASSWORD: "{{ services.database.creds.password }}" },
         },
+        cache: { type: "redis" },
       },
     });
     expect(provenance.options).toEqual(alternate);
@@ -152,6 +163,28 @@ describe("Laravel deterministic decomposition", () => {
         },
       },
     });
+  });
+
+  test.each([
+    [false, undefined],
+    [true, ["cache"]],
+  ])("with SQLite and redis %p, the PHP services depend on %j", (redis, dependsOn) => {
+    const { fragment } = Effect.runSync(
+      decomposer.decompose({
+        ...validInput,
+        options: { ...defaults, database: "sqlite", worker: true, redis },
+      }),
+    );
+    const { services } = selectedFragment(fragment) as {
+      services: Record<string, { depends_on?: ReadonlyArray<string> }>;
+    };
+    expect([services.appserver?.depends_on, services.worker?.depends_on]).toEqual([dependsOn, dependsOn]);
+    expect(Object.keys(services).sort()).toEqual([
+      "appserver",
+      ...(redis ? ["cache"] : []),
+      "node",
+      "worker",
+    ]);
   });
 
   test("gives a MariaDB queue worker the same database settings as the appserver", () => {
@@ -186,6 +219,7 @@ describe("Laravel deterministic decomposition", () => {
     ["webroot", false],
     ["webroot", ""],
     ["webroot", "/app/unsafe path"],
+    ["redis", "true"],
     ["worker", "true"],
     ["scheduler", "true"],
   ] as const)("rejects invalid %s option %p with its typed path", (name, value) => {
@@ -230,6 +264,7 @@ describe("Laravel deterministic decomposition", () => {
       },
       composer: { kind: "enum", values: ["2", "2.7.7"] },
       webroot: { kind: "string", pattern: "^[A-Za-z0-9._/-]+$" },
+      redis: { kind: "boolean" },
       worker: { kind: "boolean" },
       scheduler: { kind: "boolean" },
     });

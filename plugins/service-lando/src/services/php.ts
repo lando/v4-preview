@@ -12,6 +12,7 @@ import { PHP_COMPOSER_CACHE } from "./php-composer-cache.ts";
 import { resolvePhpComposerPackages } from "./php-composer-packages.ts";
 import { phpComposerTooling } from "./php-composer-tooling.ts";
 import { resolvePhpDbClient } from "./php-db-client.ts";
+import { resolvePhpExtensions } from "./php-extensions.ts";
 import { PHP_FEATURE_ID } from "./php-feature.ts";
 import { phpLocalLauncher } from "./php-local-launcher.ts";
 import { assertPhpComposerCompatible, resolvePhpComposer } from "./php-prerequisites.ts";
@@ -19,10 +20,12 @@ import { PHP_RUNTIME_POLICY_KEY, resolvePhpRuntimePolicy } from "./php-runtime-p
 import { validatePhpConfigFile, validatePhpIni } from "./php-settings.ts";
 import { assertPhpViaKeys, phpListenPort, phpLogSources, phpPlannedPort, resolvePhpVia } from "./php-via.ts";
 import { phpXdebugTooling, resolvePhpXdebug } from "./php-xdebug.ts";
+import { phpXhprofStart, phpXhprofTooling, resolvePhpXhprof } from "./php-xhprof.ts";
 
 export { SUPPORTED_PHP_VERSIONS, type SupportedPhpVersion } from "./default-images.ts";
 export { PHP_BASELINE_STEP_ID } from "./php-baseline.ts";
 export { PHP_COMPOSER_PACKAGES_STEP_ID } from "./php-composer-packages.ts";
+export { PHP_EXTENSIONS_STEP_ID } from "./php-extensions.ts";
 export { PHP_FEATURE_ID, phpServiceFeature } from "./php-feature.ts";
 export {
   PHP_COMMON_EXTENSIONS,
@@ -102,9 +105,12 @@ const makePhpServiceType = (version: SupportedPhpVersion): ServiceType => ({
       const webroot = resolveWebroot("PHP", input.service.webroot, input.service.appMount);
       const allowOverride = input.service.allowOverride ?? false;
       const policy = resolvePhpRuntimePolicy(input.service, resolvedVersion, via);
+      resolvePhpExtensions({ extensions: input.service.extensions, version: resolvedVersion, policy });
       validatePhpIni({ ini: input.service.ini, policy, xdebug });
       validatePhpConfigFile(input.service.configFiles, policy);
       const installsComposer = policy.artifactSource === "stock" && composer !== false;
+      resolvePhpXhprof(input.service, policy);
+      const xhprof = phpXhprofStart(input.service);
       const owned = via === "apache" && policy.processAuthority === "lando";
       const generatedCertificateEndpoint = apacheGeneratedCertificateEndpoint({
         plainPort: phpListenPort("apache", input.service.port),
@@ -139,6 +145,9 @@ const makePhpServiceType = (version: SupportedPhpVersion): ServiceType => ({
         tooling: {
           ...(installsComposer ? phpComposerTooling(input.name) : {}),
           ...(xdebug === false ? {} : phpXdebugTooling(input.name, via, xdebug.mode)),
+          ...(xhprof === undefined
+            ? {}
+            : phpXhprofTooling(input.name, xhprof, { via, port: phpPlannedPort(input.service), webroot })),
         },
       };
     }),

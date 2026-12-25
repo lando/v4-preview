@@ -1,45 +1,19 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 
-import { buildKeyForService } from "@lando/engine/services/build-key";
-import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
-import { buildArtifactWithSources } from "@lando/engine/testing/build-source-store";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
-import { makePodmanApiClient, layer as makeProviderLayer } from "@lando/provider-lando";
-import {
-  AbsolutePath,
-  AppId,
-  type AppPlan,
-  LandofileShape,
-  ProviderId,
-  ServiceName,
-} from "@lando/sdk/schema";
-import { RuntimeProvider } from "@lando/sdk/services";
-import { makeAppPlanFixture } from "@lando/sdk/test";
-import { DateTime, Effect, Schema } from "effect";
-import { PHP_COMMON_EXTENSIONS, php82ServiceType, phpServiceFeature } from "../src/services/php.ts";
-import { PHP_COMPOSER } from "../src/services/php-prerequisites.ts";
+import { Schema } from "effect";
+import { PHP_COMMON_EXTENSIONS, php82ServiceType } from "../src/services/php.ts";
+import { PHP_COMPOSER_PHAR } from "../src/services/php-composer-cache.ts";
+import { PHP_COMPOSER, PHP_COMPOSER_RELEASES } from "../src/services/php-prerequisites.ts";
 import { PHP_WP_CLI } from "../src/services/php-wp-cli.ts";
-import { composeServicePlan } from "./support/compose-harness.ts";
+import { type BuiltServiceImage, buildServiceImage } from "./support/built-service-image.ts";
+import { loadedPhpModules } from "./support/php-modules.ts";
 import { runBuiltImage } from "./support/run-built-image.ts";
-
-const appId = AppId.make("php-prerequisites-smoke");
-const serviceName = ServiceName.make("web");
-const providerId = ProviderId.make("lando");
-const appRoot = AbsolutePath.make("/tmp/php-prerequisites-smoke");
-const metadata = {
-  resolvedAt: "2026-07-23T00:00:00Z",
-  source: "php-prerequisites.integration.test",
-  runtime: 4 as const,
-};
-const planMetadata = {
-  ...metadata,
-  resolvedAt: DateTime.makeUnsafe(metadata.resolvedAt),
-};
 
 const socket = resolveLiveProviderSocket();
 
 describe.skipIf(socket === undefined)("stock PHP prerequisites — live provider", () => {
-  let built: { readonly ref: string; readonly remove: () => Promise<string> } | undefined;
+  let built: BuiltServiceImage | undefined;
 
   // The built image runs without a network, so every tool it reports came from the host-acquired bytes.
   const runOffline = (command: readonly string[]) => {
@@ -49,54 +23,13 @@ describe.skipIf(socket === undefined)("stock PHP prerequisites — live provider
 
   beforeAll(async () => {
     if (socket === undefined) return;
-    const provider = await Effect.runPromise(
-      RuntimeProvider.pipe(
-        Effect.provide(
-          makeProviderLayer({
-            platform: "linux",
-            podmanApi: makePodmanApiClient(socket.socketPath),
-            sanitizeAppliedPlan: stripHostProxyRunLando,
-          }),
-        ),
-      ),
-    );
-    const configuredService = Schema.decodeUnknownSync(LandofileShape)({
-      name: String(appId),
-      services: { [serviceName]: { type: "php:8.2", framework: "wordpress", xdebug: true } },
-    }).services?.[serviceName];
-    if (configuredService === undefined) throw new Error("php:8.2 service did not decode");
-    const service = await composeServicePlan({
+    built = await buildServiceImage({
+      socketPath: socket.socketPath,
       serviceType: php82ServiceType,
-      service: configuredService,
-      appRoot,
-      appName: String(appId),
-      serviceName: String(serviceName),
-      metadata,
-      featureOverrides: new Map([[phpServiceFeature.id, phpServiceFeature]]),
+      slug: "php-prerequisites-smoke",
+      service: { type: "php:8.2", framework: "wordpress", xdebug: true },
+      source: "php-prerequisites.integration.test",
     });
-    const plan: AppPlan = makeAppPlanFixture({
-      id: appId,
-      name: String(appId),
-      slug: String(appId),
-      root: appRoot,
-      provider: providerId,
-      services: { [serviceName]: service },
-      metadata: planMetadata,
-    });
-    const buildKey = await Effect.runPromise(buildKeyForService(provider, service));
-    const artifact = await buildArtifactWithSources(provider, {
-      labels: { "dev.lando.test": crypto.randomUUID() },
-      app: appId,
-      service: serviceName,
-      plan,
-      buildKey,
-      ref: `lando-build-test-${crypto.randomUUID()}-php`,
-    });
-    built = {
-      ref: artifact.ref,
-      remove: async () =>
-        (await Effect.runPromise(provider.removeArtifact({ ...artifact, pruneParents: true }))).kind,
-    };
   }, 900_000);
 
   afterAll(async () => {
@@ -104,25 +37,166 @@ describe.skipIf(socket === undefined)("stock PHP prerequisites — live provider
   }, 120_000);
 
   test("builds the stock image with the pinned Composer, unzip, and common extensions", async () => {
+    if (socket === undefined || built === undefined) throw new Error("stock PHP image was not built");
     // When
     const composer = await runOffline(["composer", "--version"]);
     const unzip = await runOffline(["unzip", "-v"]);
-    const modules = await runOffline(["php", "-m"]);
+    const loaded = await loadedPhpModules(socket.socketPath, built.ref);
 
     // Then
     expect(composer.exitCode, composer.stderr).toBe(0);
     expect(composer.stdout).toContain(`Composer version ${PHP_COMPOSER.version}`);
     expect(unzip.exitCode, unzip.stderr).toBe(0);
     expect(unzip.stdout).toContain("UnZip 6.00");
-    expect(modules.exitCode, modules.stderr).toBe(0);
-    const loaded = new Set(
-      modules.stdout
-        .split("\n")
-        .map((module) => module.trim().toLowerCase())
-        .map((module) => (module === "zend opcache" ? "opcache" : module)),
-    );
     for (const extension of PHP_COMMON_EXTENSIONS) expect(loaded.has(extension)).toBe(true);
   }, 60_000);
+
+  test.each(Object.values(PHP_COMPOSER_RELEASES))(
+    "Composer $version: a missing extension prints how to add it, and nothing else changes",
+    async ({ url, sha256 }) => {
+      if (socket === undefined || built === undefined) throw new Error("stock PHP image was not built");
+      // `web/kit` 1.0 needs mongodb; `web/plain` needs nothing. No case reads a remote repository.
+      const repositories = [
+        { "packagist.org": false },
+        {
+          type: "package",
+          package: [
+            { name: "web/kit", version: "1.0.0", type: "metapackage", require: { "ext-mongodb": "*" } },
+            { name: "web/plain", version: "1.0.0", type: "metapackage" },
+          ],
+        },
+      ];
+      const project = (fields: Record<string, unknown>) => JSON.stringify({ repositories, ...fields });
+      const kit = { "web/kit": "1.0.0" };
+      const buildStep = "env -u LANDO_SERVICE_NAME -u LANDO_SERVICE_FROM ";
+      const futurePhp = {
+        type: "package",
+        package: { name: "web/future", version: "1.0.0", type: "metapackage", require: { php: ">=99" } },
+      };
+      const cases: Readonly<Record<string, readonly [json: string, args: string, prefix?: string]>> = {
+        spellings: [
+          project({
+            require: { "ext-REDIS": "*", "ext-zend-opcache": "*", "ext-ast": "*", "ext-soap": "*" },
+          }),
+          "install",
+        ],
+        ownKey: [project({ require: { "ext-soap": "*", "ext-xhprof": "*" } }), "install"],
+        package: [project({ require: kit }), "install"],
+        requireAnyVersion: [project({}), "require web/kit"],
+        requireOneVersion: [project({}), "require web/kit:1.0.0"],
+        createProject: [
+          "{}",
+          `create-project web/kit made --add-repository --repository '${JSON.stringify(repositories[1])}'`,
+        ],
+        createProjectOtherPhp: [
+          "{}",
+          `create-project web/future made --add-repository --repository '${JSON.stringify(futurePhp)}'`,
+        ],
+        imageBuild: [
+          project({ require: { "ext-ast": "*", "ext-redis": "*", "ext-soap": "*", "ext-xhprof": "*" } }),
+          "install",
+          buildStep,
+        ],
+        succeeds: [project({ require: { "web/plain": "*" } }), "update"],
+        polyfilled: [project({ require: kit, provide: { "ext-mongodb": "*" } }), "update"],
+        platformConfig: [
+          project({ require: kit, config: { platform: { "ext-mongodb": "2.0.0" } } }),
+          "update",
+        ],
+        ignored: [project({ require: kit }), "update --ignore-platform-req=ext-mongodb"],
+        otherFailure: [project({ require: { "web/plain": "^9" } }), "update"],
+        wrongVersion: [project({ require: { "ext-pdo": "^99" } }), "update"],
+        unknownPackage: [project({}), "require web/absent"],
+      };
+      const names = Object.keys(cases);
+      // Each case runs the bare phar and then the launcher on the same project.
+      const script = [
+        `set -e; curl -fsSL '${url}' -o ${PHP_COMPOSER_PHAR}; echo '${sha256}  ${PHP_COMPOSER_PHAR}' | sha256sum -c - >/dev/null`,
+        'cd "$(mktemp -d)"',
+        ...Object.values(cases).map(([json, args, prefix = ""]) =>
+          [
+            `for composer in ${PHP_COMPOSER_PHAR} /usr/local/bin/composer; do rm -rf ./*`,
+            `echo '${json}' > composer.json`,
+            `code=0; ${prefix}$composer ${args} >/tmp/out 2>/tmp/err || code=$?`,
+            `php -r 'echo json_encode(["code" => (int) $argv[1], "stdout" => file_get_contents("/tmp/out"), "stderr" => file_get_contents("/tmp/err")]), PHP_EOL;' $code`,
+            "done",
+          ].join("; "),
+        ),
+      ].join("\n");
+
+      // When
+      const result = await runBuiltImage(socket.socketPath, built.ref, [], {
+        asRoot: true,
+        script,
+        env: { COMPOSER_ALLOW_SUPERUSER: "1", LANDO_SERVICE_NAME: "worker", LANDO_SERVICE_FROM: "web" },
+      });
+
+      // Then
+      expect(result.exitCode, result.stderr).toBe(0);
+      const Run = Schema.Struct({ code: Schema.Number, stdout: Schema.String, stderr: Schema.String });
+      const runs = result.stdout
+        .trim()
+        .split("\n")
+        .map((line) => Schema.decodeUnknownSync(Run)(JSON.parse(line)));
+      expect(runs).toHaveLength(names.length * 2);
+      const hints = Object.fromEntries(
+        names.map((name, index) => {
+          const [bare, launched] = runs.slice(index * 2, index * 2 + 2);
+          if (bare === undefined || launched === undefined) throw new Error(`no output for ${name}`);
+          expect({ name, code: launched.code, stdout: launched.stdout }).toEqual({
+            name,
+            code: bare.code,
+            stdout: bare.stdout,
+          });
+          expect(launched.stderr.slice(0, bare.stderr.length), name).toBe(bare.stderr);
+          return [
+            name,
+            [
+              ...(launched.stderr
+                .slice(bare.stderr.length)
+                .match(/^Lando: if Composer says|^ {2}lando .+$|^Add .+$|https:\S+/gmu) ?? []),
+            ],
+          ];
+        }),
+      );
+      const add = (name: string) => `  lando app:config:set 'services.web.extensions[+]' ${name}`;
+      const buildStepGuide = expect.stringMatching(
+        /php-customization\/#install-an-extension-lando-doesnt-list$/u,
+      );
+      const xhprofGuide = expect.stringMatching(/tooling\/xhprof-xhgui\/$/u);
+      // Composer does not say which requirement a create-project missed, so this advice is conditional.
+      const unnamed = ["Lando: if Composer says", add("<extension>"), "  lando start"];
+      const mongodb = [add("mongodb"), "  lando start"];
+      expect(hints).toEqual({
+        spellings: [buildStepGuide, add("redis"), add("soap"), "  lando start"],
+        ownKey: [
+          xhprofGuide,
+          add("soap"),
+          "  lando app:config:set 'services.web.xhprof' true",
+          "  lando start",
+        ],
+        package: mongodb,
+        requireAnyVersion: mongodb,
+        requireOneVersion: mongodb,
+        createProject: unnamed,
+        createProjectOtherPhp: unnamed,
+        imageBuild: [
+          buildStepGuide,
+          xhprofGuide,
+          "Add redis, soap to this service's extensions: and set xhprof: true on this service in your Landofile, then run lando start.",
+        ],
+        succeeds: [],
+        polyfilled: [],
+        platformConfig: [],
+        ignored: [],
+        otherFailure: [],
+        wrongVersion: [],
+        unknownPackage: [],
+      });
+      expect(runs.filter(({ code }) => code === 0)).toHaveLength(8);
+    },
+    180_000,
+  );
 
   test("installs the pinned WP-CLI for a WordPress service", async () => {
     // When
