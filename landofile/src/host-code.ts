@@ -181,8 +181,8 @@ export const eventPathKey = ({ kind, path }: EventHostPath): string =>
 
 /**
  * Whether nothing in the project can change which path an approved step's text produces. The `for` items
- * are part of that text, and `env` is the user's own environment. Only the text is
- * read here, so a value from the project never counts, even one the approval covers.
+ * are part of that text, and `env` is the user's own environment. Only the text is read here, so a value
+ * from the project never counts, even one the approval covers.
  */
 export const eventPathIsSettled = (step: unknown, { path }: EventHostPath): boolean => {
   if (!isPlainRecord(step) || isTemplated(JSON.stringify(step.for ?? null))) return false;

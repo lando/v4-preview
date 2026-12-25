@@ -90,8 +90,10 @@ const suggestionFor = (
   if (reader === "input")
     return `Write it as text, or replace this step with a \`cmd\` step that has \`service: ":host"\` and ${entries} in \`env\`, and use ${names} in its command.`;
   const env = `the ${path[0] === "vars" ? "variable" : reader}'s \`env\``;
-  const isCommand = path.length === 0 || ["cmd", "defer", "cmds", "sh"].includes(String(path.at(-1)));
-  return isCommand || typeof path.at(-1) === "number"
+  if (path[0] === "cmd" && path.length > 1)
+    return `Add ${entries} to ${env}, and write the command as one line of text that uses ${names}, since a list doesn't read variables.`;
+  const field = path.at(-1) ?? "cmd";
+  return typeof field === "number" || ["cmd", "defer", "sh"].includes(field)
     ? `Add ${entries} to ${env}, and use ${names} in the command.`
     : `Write it as text. If the command needs the value, add ${entries} to ${env} and use ${names} in the command.`;
 };

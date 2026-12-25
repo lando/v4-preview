@@ -973,6 +973,33 @@ describe("event.* reaches a host step only in if, for, and LANDO_EVENT_ variable
     ]);
   });
 
+  test("a task written as a list or on one line gets a fix that works there", async () => {
+    await write({
+      ".lando.yml": `name: trust-probe
+${services}toolingDefaults:
+  service: ":host"
+tooling:
+  listed:
+    cmd: [echo, "${root}"]
+  short: "echo ${root}"
+events:
+  post-start:
+${step("task: listed")}${step("task: short")}`,
+    });
+    expect(await machine().choices()).toEqual([
+      {
+        path: "tooling.listed.cmd.1",
+        message: expect.stringContaining("so `cmd[1]` can't use `event.app.root`"),
+        suggestion: expect.stringContaining("write the command as one line of text"),
+      },
+      {
+        path: "tooling.short.cmd",
+        message: expect.stringContaining("so `cmd` can't use `event.app.root`"),
+        suggestion: expect.stringContaining("to the task's `env`"),
+      },
+    ]);
+  });
+
   test("the hooks of a task are judged where they are written, whether or not a start fires them", async () => {
     const found = await refusedAlike(`  pre-hosty:\n${step(`cmd: "echo ${root}"`, host)}`);
     expect(found.map(({ path }) => path)).toEqual(["events.pre-hosty.0.cmd"]);
