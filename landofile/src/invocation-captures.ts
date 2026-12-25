@@ -258,7 +258,8 @@ export const knownTemplateSource = (
         text += trimNext ? segment.text.trimStart() : segment.text;
         break;
       case "CommentSegment":
-        break;
+        // A comment leaves no text, so a trim before it goes on behind it.
+        continue;
       case "InterpolationSegment": {
         const expression = node(segment.expression);
         const known = expression.kind === "Literal" ? String(expression.value) : undefined;
