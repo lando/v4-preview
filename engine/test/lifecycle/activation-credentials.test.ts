@@ -88,7 +88,11 @@ test.each(["continuation", "exec", "volume-binding", "paths", "redaction"] as co
         provider,
         certificates,
         reconcile: false,
-        environment: { resolveEnvironment: () => Effect.succeed({}) },
+        environment: {
+          resolveSecretFiles: () => Effect.succeed([]),
+          resolveBuildSecrets: () => Effect.succeed([]),
+          resolveEnvironment: () => Effect.succeed({}),
+        },
       }),
     ).pipe(
       Effect.provide(HostMountPoints.layer),
@@ -248,7 +252,11 @@ test.each([
               provider,
               certificates,
               reconcile: false,
-              environment: { resolveEnvironment: () => Effect.succeed({ PGPASSWORD: "FixturePassword1!" }) },
+              environment: {
+                resolveSecretFiles: () => Effect.succeed([]),
+                resolveBuildSecrets: () => Effect.succeed([]),
+                resolveEnvironment: () => Effect.succeed({ PGPASSWORD: "FixturePassword1!" }),
+              },
             }),
           );
         }).pipe(
@@ -929,6 +937,33 @@ test("keeps retrying an unanswered database past one retry window until it answe
   expect(value.attempts).toEqual([undefined, undefined]);
 });
 
+test("gives up at once on a database that exited and has no restart policy to bring it back", async () => {
+  const { gated, warnings, calls } = activation("mysql", { inspectExited: () => true });
+  const { value, elapsedMs } = await Effect.runPromise(settleUnderTestClock(gated()));
+
+  expect(elapsedMs).toBeLessThan(5_000);
+  expect(calls.exec).toBe(0);
+  expect(taggedErrorJson(value.attempts[0])).toMatchObject({
+    _tag: "ServiceStartError",
+    details: { reason: "not-running", mutation: "none" },
+  });
+  expect(await Effect.runPromise(warnings.list)).toContainEqual(
+    expect.objectContaining({
+      code: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED",
+      context: expect.objectContaining({ reason: "not-running", mutation: "none" }),
+    }),
+  );
+});
+
+test("waits for a database that exited while its restart policy brings it back", async () => {
+  let looks = 0;
+  const { gated } = activation("postgres", { inspectExited: () => looks++ < 20, restart: "always" });
+  const { value } = await Effect.runPromise(settleUnderTestClock(gated()));
+
+  expect(looks).toBeGreaterThan(20);
+  expect(value.attempts).toEqual([undefined, undefined]);
+});
+
 test("reports readiness advice when SQL Server never accepts a login in time", async () => {
   const { gated, warnings, db } = activation("mssql");
   let tries = 0;
@@ -1020,7 +1055,11 @@ test("still reports a wrong SQL Server password as an authentication failure", a
 test.each([
   [
     "a credential reference that does not resolve",
-    { resolveEnvironment: () => Effect.succeed({}) },
+    {
+      resolveSecretFiles: () => Effect.succeed([]),
+      resolveBuildSecrets: () => Effect.succeed([]),
+      resolveEnvironment: () => Effect.succeed({}),
+    },
     "Check the database service's `creds` references",
     "credential-reference",
   ],
@@ -1243,6 +1282,8 @@ const withSecondDatabase = (fixture: ReturnType<typeof activation>): AppPlan => 
 };
 
 const resolvingSession = {
+  resolveSecretFiles: () => Effect.succeed([]),
+  resolveBuildSecrets: () => Effect.succeed([]),
   resolveEnvironment: (env: Record<string, unknown>) =>
     Effect.succeed(
       Object.fromEntries(
@@ -1489,6 +1530,8 @@ test("retries a kept database after a credential gate refused its consumer", asy
           reconcile: false,
           previousPlan: target,
           environment: {
+            resolveSecretFiles: () => Effect.succeed([]),
+            resolveBuildSecrets: () => Effect.succeed([]),
             resolveEnvironment: (env) =>
               Effect.succeed(
                 Object.fromEntries(

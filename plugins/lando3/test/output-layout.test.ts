@@ -248,3 +248,45 @@ test("lays out a near-limit file of comments and moved steps without a multi-sec
     })),
   );
 }, 30_000);
+
+test("comments stay with the secrets and configs a Compose block reads", async () => {
+  const { fragment, comments } = await layoutOf(
+    {
+      ".lando.yml": `services:
+  web:
+    type: compose
+    services:
+      image: nginx
+      command: nginx
+      # who reads it
+      secrets:
+        - token # shared
+      configs:
+        # the vhost
+        - source: vhost
+          target: /etc/nginx/conf.d/default.conf
+      build:
+        context: ./php
+        # private packages
+        secrets:
+          - token
+`,
+    },
+    "canonical",
+  );
+  expect(fragment).toMatchObject({
+    services: {
+      web: {
+        secrets: ["token"],
+        configs: [{ source: "vhost", target: "/etc/nginx/conf.d/default.conf" }],
+        build: { context: "./php", secrets: ["token"] },
+      },
+    },
+  });
+  expect(comments).toEqual([
+    ["services.web.secrets", { above: ["# who reads it"] }],
+    ["services.web.secrets.0", { inline: "# shared" }],
+    ["services.web.configs.0", { above: ["# the vhost"] }],
+    ["services.web.build.secrets", { above: ["# private packages"] }],
+  ]);
+});

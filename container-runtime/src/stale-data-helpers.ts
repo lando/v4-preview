@@ -33,7 +33,7 @@ export const STALE_DATA_HELPER_AGE_MS = 10 * 60 * 1000;
 export const STALE_DATA_HELPER_SWEEP_DEADLINE = Duration.seconds(5);
 
 export type StaleHelperRequester = (input: {
-  readonly method: "GET" | "DELETE" | "POST" | "PUT";
+  readonly method: "GET" | "HEAD" | "DELETE" | "POST" | "PUT";
   readonly path: `/${string}`;
 }) => Effect.Effect<{ readonly status: number; readonly body: string }, unknown>;
 

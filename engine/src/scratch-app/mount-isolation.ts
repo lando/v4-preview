@@ -3,11 +3,14 @@ import { posix, win32 } from "node:path";
 import { ScratchAppError } from "@lando/sdk/errors";
 import type { ExecutionPolicy } from "@lando/sdk/execution";
 import {
+  AbsolutePath,
   type AppPlan,
   type AppPlanBase,
   type BindMountPlan,
   type MountPlan,
   type PortablePath,
+  type SecretFileSource,
+  type ServicePlan,
   orderMounts,
 } from "@lando/sdk/schema";
 import { Effect } from "effect";
@@ -195,6 +198,16 @@ export const rebindScratchAppMounts = <P extends AppPlanBase>(
 ): P => {
   const path = rootPathApi(projectRoot);
   const removedSessions = new Set<string>();
+  const rebaseSecret = <S extends { readonly source: SecretFileSource }>(secret: S): S =>
+    secret.source.kind !== "file" || secret.source.relativeTo !== "app"
+      ? secret
+      : {
+          ...secret,
+          source: {
+            ...secret.source,
+            path: AbsolutePath.make(path.resolve(hostCwd, path.relative(projectRoot, secret.source.path))),
+          },
+        };
   const services = Object.fromEntries(
     Object.values(plan.services).map((service) => {
       const mounts = service.mounts.map((mount) => {
@@ -207,7 +220,17 @@ export const rebindScratchAppMounts = <P extends AppPlanBase>(
           realization: "passthrough" as const,
         };
       });
-      return [service.name, { ...service, mounts }];
+      const secretFiles = service.secretFiles?.map(rebaseSecret);
+      const buildSecrets = service.buildSecrets?.map(rebaseSecret);
+      return [
+        service.name,
+        {
+          ...service,
+          mounts,
+          ...(secretFiles === undefined ? {} : { secretFiles }),
+          ...(buildSecrets === undefined ? {} : { buildSecrets }),
+        },
+      ];
     }),
   );
   return {
@@ -266,13 +289,22 @@ export const assertScratchConfigBindSource = Effect.fnUntraced(function* (
 export const assertScratchConfigMounts = Effect.fnUntraced(function* (
   managedRoot: string,
   policy: Pick<ExecutionPolicy, "allowAbsoluteMounts" | "mountRoots">,
-  mounts: readonly MountPlan[],
+  services: readonly Pick<ServicePlan, "mounts" | "secretFiles" | "buildSecrets">[],
 ) {
-  for (const mount of mounts) {
-    if (mount.type !== "bind") continue;
-    const roots =
-      mount.relativeTo === "app" ? [managedRoot] : policy.allowAbsoluteMounts ? policy.mountRoots : [];
-    yield* assertScratchConfigBindSource(mount.source, roots);
+  for (const { mounts, secretFiles, buildSecrets } of services) {
+    const sources = [
+      ...mounts.flatMap((mount) =>
+        mount.type === "bind" ? [[mount.relativeTo, mount.source] as const] : [],
+      ),
+      ...[...(secretFiles ?? []), ...(buildSecrets ?? [])].flatMap(({ source }) =>
+        source.kind === "file" ? [[source.relativeTo, source.path] as const] : [],
+      ),
+    ];
+    for (const [relativeTo, source] of sources) {
+      const roots =
+        relativeTo === "app" ? [managedRoot] : policy.allowAbsoluteMounts ? policy.mountRoots : [];
+      yield* assertScratchConfigBindSource(source, roots);
+    }
   }
 });
 

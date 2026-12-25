@@ -2,6 +2,7 @@ export type ComposePlanAssertion =
   | "artifact-build"
   | "artifact-ref"
   | "configs"
+  | "secrets"
   | "dependencies"
   | "direct"
   | "environment"
@@ -32,6 +33,7 @@ export const COMPOSE_FIXTURE_ASSERTIONS: Readonly<Record<string, ComposeFixtureA
   networks: { assertion: "networks" },
   ports: { assertion: "published-endpoints" },
   pull_policy: { assertion: "direct" },
+  secrets: { assertion: "secrets" },
   tmpfs: { assertion: "tmpfs" },
   user: { assertion: "direct" },
   volumes: { assertion: "volumes" },

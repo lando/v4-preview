@@ -175,7 +175,8 @@ once, as a text warning or a `LANDO_CONFIG_PREEXISTING_ISSUES` warning in the
 JSON envelope, with the individual paths, messages and suggestions in its
 `issues` array. Comments stay in the file. Inferred values use the first
 interpretation that meets this rule. `edit` still validates the whole edited
-configuration before saving. Add `--dry-run` to any of the three to run that
+configuration before saving. After saving, all three
+[warn about anything the app would refuse](./your-landofile.mdx#fix-what-a-saved-change-breaks). Add `--dry-run` to any of the three to run that
 validation without writing; a change the file already holds reports
 `(no change)`. For the preview, no-op, and lockfile rules, see
 [Set, unset, and edit from the CLI](./your-landofile.mdx#set-unset-and-edit-from-the-cli).

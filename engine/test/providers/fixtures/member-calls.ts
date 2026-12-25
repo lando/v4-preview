@@ -91,6 +91,7 @@ export const memberCalls = {
     ),
   quiesceForFileSync: (p) => required(p.quiesceForFileSync)(target),
   readAppEnvironment: (p) => p.readAppEnvironment(target, {}),
+  readSecretFiles: (p) => required(p.readSecretFiles)(target, {}),
   exec: (p) => p.exec(target, command),
   execStream: (p) => Stream.runCollect(p.execStream(target, command)),
   run: (p) => p.run(run),

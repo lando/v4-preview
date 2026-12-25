@@ -90,6 +90,11 @@ export const SECRET_BINDING_SITES: ReadonlyArray<{
       (path[3] === "password" || path[3] === "rootPassword"),
   },
   {
+    label: "the `content` of a top-level secret",
+    paths: ["secrets.<name>.content"],
+    matches: (path) => path[0] === "secrets" && path[2] === "content" && path.length === 3,
+  },
+  {
     label: "a tooling `env` value",
     paths: ["tooling.<task>.env.<KEY>", "tooling.<task>.cmds.<index>.env.<KEY>", "toolingDefaults.env.<KEY>"],
     matches: (path) =>

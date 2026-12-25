@@ -794,7 +794,7 @@ describe("stopAppAtRoot", () => {
         expect(harness.destroyCalls).toEqual(kind === "applied" ? [appliedPlanRecord(plan)] : []);
         if (kind === "absent") expect(harness.statusReads).toEqual([]);
         for (const directory of workerDirs)
-          await expect(stat(directory)).rejects.toMatchObject({ code: "ENOENT" });
+          await expect(stat(join(directory, "credentials"))).rejects.toMatchObject({ code: "ENOENT" });
         const after = await Effect.runPromise(readJournal(app).pipe(Effect.provide(layer)));
         expect(after.pending).toEqual(before.pending);
         expect(await Effect.runPromise(harness.listVolumes())).toEqual(volumes);

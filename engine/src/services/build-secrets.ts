@@ -1,0 +1,46 @@
+import {
+  type EnvironmentValueResolutionError,
+  type HostApprovalRequiredError,
+  ProviderInternalError,
+  type SecretStoreError,
+} from "@lando/sdk/errors";
+import type { AppPlanBase, ServicePlan } from "@lando/sdk/schema";
+import type { EnvironmentValueResolver, ResolvedBuildSecret } from "@lando/sdk/services";
+import { type Context, Effect, Option, Scope } from "effect";
+import { recheckProjectExposure } from "../project-approval/exposure.ts";
+
+/** Reads a service's build secrets, called only once its image is about to be built. */
+export type BuildSecretSource = (
+  plan: AppPlanBase,
+  service: ServicePlan,
+) => Effect.Effect<
+  ReadonlyArray<ResolvedBuildSecret>,
+  SecretStoreError | EnvironmentValueResolutionError | HostApprovalRequiredError | ProviderInternalError
+>;
+
+/** One resolver session for every image an operation builds, opened by the first that needs it. */
+export const openBuildSecrets = Effect.fnUntraced(function* (
+  resolver: Option.Option<Context.Service.Shape<typeof EnvironmentValueResolver>>,
+  plan: AppPlanBase,
+) {
+  const scope = yield* Effect.scope;
+  const session = yield* Effect.cached(
+    Effect.gen(function* () {
+      if (Option.isNone(resolver))
+        return yield* new ProviderInternalError({
+          providerId: plan.provider,
+          operation: "buildArtifact",
+          message: "Build secrets cannot be resolved in this runtime.",
+          remediation: "Supply the environment value resolver in the runtime bootstrap.",
+        });
+      const sources = Object.values(plan.services).flatMap((service) => service.buildSecrets ?? []);
+      if (sources.some(({ source }) => source.kind === "file")) yield* recheckProjectExposure(plan);
+      return yield* Effect.provideService(resolver.value.openSession(), Scope.Scope, scope);
+    }),
+  );
+  const resolve: BuildSecretSource = (resolvedPlan, service) =>
+    (service.buildSecrets?.length ?? 0) === 0
+      ? Effect.succeed([])
+      : Effect.flatMap(session, ({ resolveBuildSecrets }) => resolveBuildSecrets(resolvedPlan, service));
+  return resolve;
+});

@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { chmod, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { buildKeyForService } from "@lando/engine/services/build-key";
 import { ServiceTypeError } from "@lando/sdk/errors";
 import { LandofileShape, ServiceName, type ServicePlan } from "@lando/sdk/schema";
@@ -6,22 +9,21 @@ import { ServiceBuildAcquisition, type ServiceType } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Schema } from "effect";
 import {
-  PHP_APT_PACKAGE_PINS,
   PHP_BASELINE_STEP_ID,
   PHP_COMMON_EXTENSIONS,
   PHP_COMPOSER,
   PHP_FEATURE_ID,
-  PHP_PREREQUISITES_COMMAND,
   php82ServiceType,
   php84ServiceType,
   php85ServiceType,
+  php86ServiceType,
   phpServiceFeature,
 } from "../src/services/php.ts";
 import {
   PHP_COMPOSER_RELEASES,
   PHP_PREREQUISITES_STEP_ID,
   phpPrerequisiteBuildSteps,
-  phpPrerequisitesBuildKeyInputs,
+  phpPrerequisitesCommand,
 } from "../src/services/php-prerequisites.ts";
 import { PHP_WP_CLI } from "../src/services/php-wp-cli.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
@@ -99,8 +101,22 @@ describe("stock PHP prerequisite plan", () => {
     const prerequisites = buildStepsFor(plan).find((step) => step.id === PHP_PREREQUISITES_STEP_ID);
 
     // Then: the extension is installed and participates in the build cache key.
-    expect(prerequisites?.command).toMatch(new RegExp(`docker-php-ext-install[^&]*\\b${extension}\\b`));
+    expect(prerequisites?.command).toMatch(new RegExp(`for ext in [^;]*\\b${extension}\\b`));
     expect(prerequisites?.buildKeyInputs?.extensions).toContain(extension);
+  });
+
+  test("builds mbstring only for the PHP version whose official image lacks it", async () => {
+    // Given / When
+    const prerequisites = async (serviceType: ServiceType) =>
+      buildStepsFor(await composePhpPlan({}, serviceType)).find(({ id }) => id === PHP_PREREQUISITES_STEP_ID);
+    const php85 = await prerequisites(php85ServiceType);
+    const php86 = await prerequisites(php86ServiceType);
+    // Then
+    expect(php86?.command).toMatch(/for ext in [^;]*\bmbstring\b/);
+    expect(php86?.command).toMatch(/apt-get [^&]*install [^&]*\blibonig-dev\b/);
+    expect(php86?.buildKeyInputs?.aptPackages).toContain("libonig-dev");
+    expect(php85?.command).not.toMatch(/mbstring|libonig/);
+    expect(php85?.buildKeyInputs?.aptPackages).not.toContain("libonig-dev");
   });
 
   test("installs verified WP-CLI and permits root when framework is wordpress", async () => {
@@ -236,11 +252,6 @@ describe("stock PHP prerequisite plan", () => {
       "service-lando.php:composer",
       "service-lando.php:apache-default-site",
     ]);
-    expect(steps[1]?.buildKeyInputs).toEqual({
-      aptPackages: PHP_APT_PACKAGE_PINS,
-      extensions: PHP_COMMON_EXTENSIONS,
-    });
-    expect(steps[1]?.command).toBe(PHP_PREREQUISITES_COMMAND);
     expect(steps[1]?.user).toBe("root");
     expect("privileged" in (rawPrereq ?? {})).toBe(false);
     expect(steps[2]?.buildKeyInputs).toEqual({ composer: composerIdentity(PHP_COMPOSER) });
@@ -350,15 +361,17 @@ describe("PHP Composer compatibility", () => {
 });
 
 describe("PHP prerequisites build key", () => {
-  test("keeps planned step inputs on the apt pins and extensions", () => {
-    const [step] = phpPrerequisiteBuildSteps(false);
+  test("installs Debian packages by name and keys the build on them and the extensions", () => {
+    const [step] = phpPrerequisiteBuildSteps("8.2", false);
+    const packages = (/apt-get [^&]*\binstall ([^&]*)/.exec(String(step?.command))?.[1] ?? "")
+      .trim()
+      .split(" ")
+      .filter((argument) => !argument.startsWith("-"));
 
-    expect(step?.id).toBe(PHP_PREREQUISITES_STEP_ID);
-    expect(step?.buildKeyInputs).toEqual(phpPrerequisitesBuildKeyInputs());
-    expect(step?.buildKeyInputs).toEqual({
-      aptPackages: PHP_APT_PACKAGE_PINS,
-      extensions: PHP_COMMON_EXTENSIONS,
-    });
+    expect(packages).toContain("unzip");
+    // Debian deletes superseded versions, so an exact one would fail the next cold build.
+    expect(packages.filter((name) => name.includes("="))).toEqual([]);
+    expect(step?.buildKeyInputs).toEqual({ aptPackages: packages, extensions: PHP_COMMON_EXTENSIONS });
   });
 });
 
@@ -400,5 +413,72 @@ describe("PHP build downloads and the build key", () => {
     // Then only the URLs changed, and the key did not.
     expect(urls).toHaveLength(3);
     expect(moved).toBe(original);
+  });
+});
+
+describe("PHP extension builds", () => {
+  /** Runs the step in the image's shell with stub tools; each `docker-php-ext-install` runs `build`. */
+  const runStep = async (build: string) => {
+    const root = await mkdtemp(join(tmpdir(), "lando-php-extensions-"));
+    const trace = join(root, "trace");
+    try {
+      const install = `ext="$2"; echo "start $ext" >> "$TRACE"; ${build}; echo "end $ext" >> "$TRACE"`;
+      const scripts = {
+        "apt-get": "exit 0",
+        "dpkg-query": "echo unzip=1",
+        nproc: "echo 2",
+        "docker-php-source": 'echo "source $1" >> "$TRACE"',
+        "docker-php-ext-configure": 'echo "configure $*" >> "$TRACE"',
+        "docker-php-ext-install": install,
+      };
+      for (const [name, script] of Object.entries(scripts)) {
+        await Bun.write(join(root, name), `#!/bin/sh\n${script}\n`);
+        await chmod(join(root, name), 0o700);
+      }
+      const command = phpPrerequisitesCommand("8.6")
+        .replaceAll("/usr/local/share/lando", join(root, "share"))
+        .replaceAll("/usr/src/php", join(root, "src"))
+        .replaceAll("/var/lib/apt", join(root, "apt"));
+      const child = Bun.spawn(["/bin/sh", "-c", command], {
+        env: { ...process.env, PATH: `${root}:${process.env.PATH}`, TRACE: trace, TMPDIR: root },
+        stdout: "ignore",
+        stderr: "pipe",
+      });
+      const [exit, output] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+      return { exit, output, trace: (await Bun.file(trace).text()).trim().split("\n") };
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  };
+  const starts = (trace: readonly string[]) => trace.filter((line) => line.startsWith("start "));
+
+  test("builds run at the same time from one source tree that is deleted after the last one", async () => {
+    // Each build waits until all nine have started, which only builds that overlap can reach.
+    const { exit, output, trace } = await runStep(
+      `echo "noise from $ext"; tries=0; while [ "$(grep -c "^start" "$TRACE")" -lt 9 ]; do tries=$((tries + 1)); [ "$tries" -lt 200 ] || exit 1; sleep 0.02; done`,
+    );
+    expect(exit).toBe(0);
+    expect(starts(trace).sort()).toEqual(
+      ["bcmath", "gd", "intl", "mbstring", "mysqli", "pcntl", "pdo_mysql", "pdo_pgsql", "zip"].map(
+        (ext) => `start ${ext}`,
+      ),
+    );
+    expect(trace.slice(0, 2)).toEqual(["source extract", "configure gd --with-freetype --with-jpeg"]);
+    expect(trace.at(-1)).toBe("source delete");
+    expect(output).not.toContain("noise from");
+  });
+
+  test("a failed build ends the output with its own log after every other build has finished", async () => {
+    const { exit, output, trace } = await runStep(
+      `if [ "$ext" = intl ]; then echo "intl: compiler error" >&2; exit 2; fi; sleep 0.2; echo "noise from $ext"`,
+    );
+    expect(exit).toBe(1);
+    expect(output.trimEnd().split("\n").slice(-2)).toEqual([
+      "intl: compiler error",
+      "Lando could not build the PHP extension intl. The output above shows why.",
+    ]);
+    expect(output).not.toContain("noise from");
+    expect(trace.filter((line) => line.startsWith("end "))).toHaveLength(8);
+    expect(trace).not.toContain("source delete");
   });
 });

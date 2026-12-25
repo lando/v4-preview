@@ -32,7 +32,8 @@ export const decideContainerCapture = Effect.fn("AppActivation.decideContainerCa
   const { plan, provider, mover, undos, handles, discarded } = context;
   const { appliedPlan, service, target: destination, label, from, to } = upgrade;
   const app = plan.name;
-  const fail = (reason: string, remediation?: string) => captureError(app, upgrade, reason, remediation);
+  const fail = (reason: string, remediation?: string, cause?: unknown) =>
+    captureError(app, upgrade, reason, remediation, cause);
   const rollbackError = (message: string, remediation: string, cause: unknown) =>
     new ServiceRestorePointError({
       app,
@@ -61,7 +62,9 @@ export const decideContainerCapture = Effect.fn("AppActivation.decideContainerCa
   const inspect = observeWithinLimit(provider.inspect(target), {
     providerId: provider.id,
     what: "the database container",
-  }).pipe(mapFailures(() => fail("the applied database container could not be observed.")));
+  }).pipe(
+    mapFailures((cause) => fail("the applied database container could not be observed.", undefined, cause)),
+  );
   const runtime = yield* inspect;
   const { containerId, imageIdentity } = runtime;
   // A lifecycle state the user can end. Neither can be stopped and resumed around a copy.

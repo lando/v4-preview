@@ -12,7 +12,7 @@ import {
   withGlobalRouterStartupPlanObserver,
 } from "@lando/engine/global-app/routing";
 import { hasDebuggerConsumer } from "@lando/engine/subsystems/debugger-host";
-import type { ProxyError, ProxySetupError, RouterWatcherError } from "@lando/sdk/errors";
+import type { ProxyError } from "@lando/sdk/errors";
 import type { RouterService } from "@lando/sdk/services";
 import { Effect, Ref } from "effect";
 import { StartAfterStop } from "../lifecycle/interrupted-restores.ts";
@@ -35,12 +35,7 @@ export interface GlobalRestartOptions {
 export type GlobalRestartResult = GlobalStartResult;
 export const GlobalRestartResultSchema = GlobalStartResultSchema;
 
-export type GlobalRestartError =
-  | GlobalStartError
-  | GlobalStopError
-  | ProxyError
-  | ProxySetupError
-  | RouterWatcherError;
+export type GlobalRestartError = GlobalStartError | GlobalStopError | ProxyError;
 export type GlobalRestartServices =
   | GlobalMutationServices
   | GlobalStartServices
