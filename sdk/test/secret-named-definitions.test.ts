@@ -25,6 +25,8 @@ import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { SchemaAST as AST, Schema } from "effect";
 import { normalizeCandidates } from "../src/command-result/structural-redaction-ast.ts";
 import { VARIANT_EXCLUDED_FIELDS } from "../src/landofile/variant-path.ts";
+import { deriveAuthoringAst } from "../src/schema/landofile-authoring-ast.ts";
+import { authoringExpressionSlot } from "../src/schema/landofile-authoring-expression.ts";
 import { isMergeDirectiveMemberAst } from "../src/schema/landofile-directive.ts";
 import { SchemaUserNamedKeysAnnotationId } from "../src/schema/user-named-keys.ts";
 
@@ -359,6 +361,73 @@ test.each<{ readonly name: string; readonly schema: Schema.Top; readonly known: 
   ).not.toContain("hunter2");
 });
 
+describe("values directly under a name the user chose", () => {
+  const show = (value: unknown) =>
+    redactValueWithPolicy(createRedactor("secrets"), structuralRedaction(LandofileSourceTree), value);
+
+  test.each<readonly [string, unknown, unknown]>([
+    ["a list of services", { services: { password: ["hunter2"] } }, { services: { password: [REDACTED] } }],
+    [
+      "a list of versions",
+      { services: { web: { globals: { npm_token: ["hunter2"] } } } },
+      { services: { web: { globals: { npm_token: [REDACTED] } } } },
+    ],
+    [
+      "a list an override carries",
+      encodeLandofileSourceValue({ services: { password: override(["hunter2"]) } }),
+      encodeLandofileSourceValue({ services: { password: override([REDACTED]) } }),
+    ],
+  ])("masks %s, which the schema does not take", (_label, written, shown) => {
+    expect(show(written)).toEqual(shown);
+  });
+
+  test("keeps a list the schema takes", () => {
+    const written = {
+      proxy: { "auth-token": ["tokens.lndo.site:8080"] },
+      events: { "post-reset-password": ["echo done"] },
+    };
+    expect(show(written)).toEqual(written);
+  });
+
+  test("keeps every known field of an input's deprecation notice and its position", () => {
+    const deprecated = { since: "1.0.0", removeIn: "2.0.0", note: "Use --new" };
+    const written = {
+      tooling: {
+        a: { flags: { password: { deprecated } }, args: { password: { order: 1, deprecated } } },
+      },
+    };
+    expect(show(written)).toEqual(written);
+  });
+
+  test("masks a number under a secret name, or one that spells a known secret, where the schema takes text", () => {
+    const known = createRedactor("secrets", { values: ["78124321"] });
+    const document = (named: unknown, registered: unknown) => {
+      const variables = { DB_PASSWORD: named, MYSQL_PASS: registered };
+      return { services: { web: { environment: variables, build: { args: variables } } } };
+    };
+    expect(
+      redactValueWithPolicy(
+        known,
+        structuralRedaction(LandofileSourceTree),
+        document(80_000_001, 78_124_321),
+      ),
+    ).toEqual(document(REDACTED, REDACTED));
+  });
+
+  test("an authored reference keeps the mark its schema carries", () => {
+    const reference = { _tag: "SecretRef", reference: "op://vault/item/key" };
+    const authored = deriveAuthoringAst(Schema.Struct({ password: SecretRef }).ast, {
+      partial: false,
+      slotFor: (kind) => authoringExpressionSlot(kind).ast,
+    });
+    expect(
+      redactValueWithPolicy(createRedactor("secrets"), structuralRedaction(authored), {
+        password: reference,
+      }),
+    ).toMatchObject({ password: { reference: "op://vault/item/key" } });
+  });
+});
+
 describe("the secrets a service or an image build reads", () => {
   const reference = "${secret:NPM_TOKEN}";
   const vendorToken = `glpat-${"a1B2c".repeat(4)}`;
@@ -682,9 +751,14 @@ describe.each(schemas)("renaming a definition in $name ($side)", (entry) => {
         Array.from({ length: 4 }, () => [pick(pick([fields, loose])), generate(loose, depth - 1)] as const),
       );
     };
-    const isScalar = (value: unknown): boolean => {
+    /** Text, numbers, and lists stand directly under the name, which judges them unless the schema takes them. */
+    const isDirect = (value: unknown): boolean => {
       const payload = isLandofileOverride(value) ? value.value : value;
-      return typeof payload === "string" || typeof payload === "number" || isLandofileOverride(payload);
+      return (
+        ["string", "number"].includes(typeof payload) ||
+        Array.isArray(payload) ||
+        isLandofileOverride(payload)
+      );
     };
     const excluded = new Set<string | undefined>(VARIANT_EXCLUDED_FIELDS);
     let compared = 0;
@@ -694,13 +768,12 @@ describe.each(schemas)("renaming a definition in $name ($side)", (entry) => {
       const definitions = [
         null,
         true,
-        [],
         {},
         // One key the schema does not know, one extension, and one wrong type beside each other.
         ...known.map((field) => ({ [field]: "hunter2", bogus: "hunter2", "x-token": { note: "hunter2" } })),
         ...known.map((field) => ({ [field]: [80_000_001, { password: "hunter2" }] })),
-        ...Array.from({ length: 150 }, () => generate(known, 4)),
-      ].filter((definition) => !isScalar(definition));
+        ...Array.from({ length: 200 }, () => generate(known, 4)),
+      ].filter((definition) => !isDirect(definition));
       const wraps = [
         (record: unknown) => record,
         ...(directives ? [(record: unknown) => override(record)] : []),

@@ -298,11 +298,20 @@ const makeNode = (
     return entry;
   };
 
+  const takesText = (): boolean =>
+    candidates().some(
+      (candidate) =>
+        !isOpaqueAst(candidate) &&
+        !isExpressionSlotAst(candidate) &&
+        acceptsKind(candidate, "string") &&
+        finiteStringSet(candidate) === undefined,
+    );
+
   const numberIsExempt = (value: number): boolean => {
+    // Where free text is accepted too, the number is that text written without quotes.
+    if (takesText()) return false;
     let proven = false;
     for (const candidate of candidates()) {
-      // Where free text is accepted too, the number is that text written without quotes.
-      if (acceptsKind(candidate, "string") && finiteStringSet(candidate) === undefined) return false;
       if (AST.isNumber(candidate)) {
         proven = true;
         continue;
@@ -332,23 +341,15 @@ const makeNode = (
     return live.length > 0 && live.every((candidate) => isNotCredentialAst(candidate, value));
   };
 
-  const takesText = (): boolean =>
-    candidates().some(
-      (candidate) =>
-        !isOpaqueAst(candidate) &&
-        !isExpressionSlotAst(candidate) &&
-        acceptsKind(candidate, "string") &&
-        finiteStringSet(candidate) === undefined,
-    );
-
   /**
-   * Whether a definition can take this shape. Any object or list can, since its own fields are judged one by one,
-   * but a merge directive only if what it carries can. A scalar must be of a kind the schema accepts here.
+   * Whether a definition can take this shape. Any object can, since its own fields are judged one by one, but a
+   * merge directive only if what it carries can. A scalar or a list, whose elements have no field name to judge,
+   * must be of a kind the schema accepts here.
    */
   const accepts = (value: unknown): boolean => {
     if (value === null) return true;
     if (typeof value === "object") {
-      if (Array.isArray(value)) return true;
+      if (Array.isArray(value)) return arrays().some((candidate) => !isOpaqueAst(candidate));
       const live = forObject(value);
       if (live.length === 0 || !live.every(isMergeDirectiveMemberAst)) return true;
       const payload = Object.getOwnPropertyDescriptor(value, "value");

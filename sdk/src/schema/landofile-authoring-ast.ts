@@ -7,6 +7,7 @@ import {
 } from "./authoring-issue-metadata.ts";
 import { authoringSemanticSite } from "./authoring-semantic-site.ts";
 import { secretShellFreeTextPattern, shellFreeTextPattern } from "./authoring-text-pattern.ts";
+import { SchemaNotCredentialAnnotationId } from "./environment-value.ts";
 import { executionSiteSources } from "./execution-site-source.ts";
 import {
   type AuthoringExpressionExpectedType,
@@ -54,16 +55,19 @@ const union = (members: readonly AST.AST[], annotations?: Schema.Annotations.Ann
     annotations,
   );
 
+/** Marks redaction reads. Resolving a checked schema gives its last check's annotations, so read both. */
+const redactionMarks = (ast: AST.AST): Schema.Annotations.Annotations =>
+  Object.fromEntries(
+    [SchemaUserNamedKeysAnnotationId, SchemaNotCredentialAnnotationId].flatMap((id) => {
+      const mark = AST.resolve(ast)?.[id] ?? ast.annotations?.[id];
+      return mark === undefined ? [] : [[id, mark]];
+    }),
+  );
+
 const authoringAnnotations = (ast: AST.AST, partial: boolean): Schema.Annotations.Annotations | undefined => {
   const identifier = AST.resolveIdentifier(ast);
-  // A checked record resolves to its check's annotations, which would lose what its keys are.
-  const names = ast.annotations?.[SchemaUserNamedKeysAnnotationId];
-  const annotations =
-    names === undefined
-      ? AST.resolve(ast)
-      : { ...AST.resolve(ast), [SchemaUserNamedKeysAnnotationId]: names };
-  if (annotations === undefined) return undefined;
-  const authored = { ...annotations };
+  const authored = { ...AST.resolve(ast), ...redactionMarks(ast) };
+  if (Reflect.ownKeys(authored).length === 0) return undefined;
   // The strict runtime projection cannot represent fragment expressions or merge directives.
   if (partial) authored.jsonSchemaProjection = undefined;
   if (identifier !== undefined)
@@ -243,7 +247,17 @@ const deriveTree = (
               }),
             }),
       });
-      const leaf = Schema.make<Schema.Codec<string>>(node).check(plainText).ast;
+      // The authoring forms drop or cover a leaf's own checks, so a mark that sits on one moves to the text itself.
+      const text =
+        AST.isString(node) && node.checks !== undefined
+          ? new AST.String(
+              { ...node.annotations, ...redactionMarks(node) },
+              node.checks,
+              node.encoding,
+              node.context,
+            )
+          : node;
+      const leaf = Schema.make<Schema.Codec<string>>(text).check(plainText).ast;
       if (mode === "plain") return leaf;
       recordPlainTextAlternative(plainText);
       return union([leaf, slot(kind, admission)]);
