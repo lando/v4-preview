@@ -13,9 +13,14 @@ import {
 import { Context, Effect, Inspectable, Layer, Redactable } from "effect";
 
 import { LONGEST_MATCHED_VALUE, cutLongValues, expandRedactionValues } from "./exact-values.ts";
-import { collectSecretEnvValues } from "./heuristic-values.ts";
+import { collectHostSecretEnvValues, collectSecretEnvValues } from "./heuristic-values.ts";
 
-export { collectSecretEnvValues, collectSecretStructuralValues } from "./heuristic-values.ts";
+export {
+  DEFAULT_SECRET_ENV_PREFIX,
+  collectHostSecretEnvValues,
+  collectSecretEnvValues,
+  collectSecretStructuralValues,
+} from "./heuristic-values.ts";
 
 export interface RedactionForProfileOptions {
   readonly redactionTokens?: Iterable<string> | undefined;
@@ -24,7 +29,10 @@ export interface RedactionForProfileOptions {
   readonly excludeWholeTokenValues?: boolean;
   /** Exact values masked like resolved secrets; an unusable one suppresses any text that contains it. */
   readonly authoritativeTokens?: Iterable<string> | undefined;
-  readonly sourceEnv?: Record<string, string | undefined> | undefined;
+  /** The inherited host shell. A secret-looking name is a guess, so weak values such as `root` are ignored. */
+  readonly hostEnv?: Readonly<Record<string, string | undefined>> | undefined;
+  /** Variables declared to Lando (service, tooling, or caller env): every secret-named value is masked. */
+  readonly declaredEnv?: Readonly<Record<string, string | undefined>> | undefined;
   readonly proxyUrls?: Iterable<string | undefined> | undefined;
   readonly transcriptEnv?: TranscriptRedactionEnv | undefined;
 }
@@ -135,7 +143,8 @@ export const collectProxyCredentialValues = (urls: Iterable<string | undefined> 
   );
 
 const collectOptionValues = (options: RedactionForProfileOptions | undefined): string[] => [
-  ...collectSecretEnvValues(options?.sourceEnv),
+  ...collectHostSecretEnvValues(options?.hostEnv),
+  ...collectSecretEnvValues(options?.declaredEnv),
   ...collectProxyCredentialValues(options?.proxyUrls),
   ...(options?.redactionTokens ?? []),
 ];

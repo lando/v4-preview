@@ -1,4 +1,3 @@
-import { redactStableString } from "@lando/sdk/command-result";
 import type { HostApprovalItem, HostApprovalRequest } from "@lando/sdk/errors";
 import { expressionScopeRoots, parseLandofileValueEither } from "@lando/sdk/expressions";
 import { projectTextLines, quoteProjectText } from "@lando/sdk/renderer";
@@ -48,7 +47,7 @@ export const reportApprovalMask = ({ redactString }: Pick<Redactor, "redactStrin
     const masked = redactString(`${name}=${value}`);
     return masked.startsWith(`${name}=`) ? masked.slice(name.length + 1) : REDACTED;
   },
-  line: (line) => redactStableString(line, redactString),
+  line: redactString,
 });
 
 const HIDDEN = "  Part of this is hidden. Read it in the file below.";

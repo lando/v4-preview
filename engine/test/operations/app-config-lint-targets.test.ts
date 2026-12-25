@@ -49,6 +49,11 @@ const REASONS = new Set([
   "disabled-task",
   "refused-command",
   "needs-yes",
+  "unknown-input",
+  "missing-input",
+  "input-type",
+  "input-option",
+  "raw-input",
 ]);
 
 const lint = async (files: Readonly<Record<string, string>>) => {

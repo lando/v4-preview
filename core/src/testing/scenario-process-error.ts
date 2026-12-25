@@ -53,9 +53,9 @@ const diagnosticLimit = 4 * 1024;
 export const timeoutError = (
   reason: ScenarioProcessTimeout,
   snapshot: typeof TimeoutSnapshot.Type & { readonly stderr: string },
-  sourceEnv: Readonly<Record<string, string | undefined>>,
+  hostEnv: Readonly<Record<string, string | undefined>>,
 ) => {
-  const redactor = createStandaloneRedactor("secrets", { sourceEnv });
+  const redactor = createStandaloneRedactor("secrets", { hostEnv });
   const excerpt = (text: string) => {
     const safe = redactor.redactString(text);
     return safe.length > diagnosticLimit ? `${safe.slice(0, diagnosticLimit)}\n[excerpt truncated]` : safe;

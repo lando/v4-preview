@@ -1008,7 +1008,7 @@ describe("runAppEvent tooling-step kernel", () => {
     });
   });
 
-  test("preserves lookup detail and remediation in the failure message", async () => {
+  test("preserves lookup detail and gives its remediation as the advice", async () => {
     // Given
     const invocations: ToolingInvocation[] = [];
     const plan = withProjectEvents(eventPlan(), {
@@ -1034,7 +1034,7 @@ describe("runAppEvent tooling-step kernel", () => {
     expect(error).toBeInstanceOf(LandofileEventStepFailedError);
     if (error._tag !== "LandofileEventStepFailedError") throw error;
     expect(error.message).toContain("Unknown canonical command app:confgi.");
-    expect(error.message).toContain("Did you mean app:config?");
+    expect(error.remediation).toBe("Did you mean app:config?");
   });
 
   test("reports a :host step refused at compile time with its diagnostic and no exit code", async () => {
@@ -1089,7 +1089,7 @@ describe("runAppEvent tooling-step kernel", () => {
       "pre-start": ["echo earlier", { lando: "app:info", flags: { bogus: true } }],
     });
     const literalFailure = new ToolingCompileError({
-      message: "Unknown flag bogus for canonical command app:info.",
+      message: "Unknown flag bogus for app:info.",
       tool: "app:info",
     });
 

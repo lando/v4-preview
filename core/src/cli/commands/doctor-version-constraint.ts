@@ -73,7 +73,7 @@ export const appVersionConstraintsForReport = Effect.fnUntraced(function* (): Ef
   never
 > {
   const { cwd, env } = yield* CliInvocation;
-  const { redactor } = yield* resolveSecretsRedactor({ sourceEnv: env });
+  const { redactor } = yield* resolveSecretsRedactor({ hostEnv: env });
   const redact = redactor.redactString;
   const discovery = yield* Effect.result(findDiscoveredLandofilePath(cwd));
   if (Result.isFailure(discovery)) {

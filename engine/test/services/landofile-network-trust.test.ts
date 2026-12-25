@@ -27,6 +27,7 @@ describe("landofile network trust wiring", () => {
       bundledPluginModules: [],
       builtInCommands: { ids: [], aliases: [], topics: [] },
       builtInEventCommands: { refused: new Map(), asks: new Set() },
+      recordedCommandInputs: async () => new Map(),
       landofileRuntimeInputs: {
         ports: {
           resolveUserCacheRoot: () => "/tmp/cache",
@@ -92,6 +93,7 @@ describe("landofile network trust wiring", () => {
       bundledPluginModules: [],
       builtInCommands: { ids: [], aliases: [], topics: [] },
       builtInEventCommands: { refused: new Map(), asks: new Set() },
+      recordedCommandInputs: async () => new Map(),
       landofileRuntimeInputs: {
         ports: {
           resolveUserCacheRoot: () => "/tmp/cache",

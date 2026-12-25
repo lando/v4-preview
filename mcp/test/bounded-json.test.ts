@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { redactBoundedJsonValue, stringifyBoundedJson } from "@lando/mcp/bounded-json";
 import { MAX_OUTBOUND_QUEUED_BYTES } from "@lando/mcp/stdio-limits";
+import { createStandaloneRedactor } from "@lando/redaction/service";
 import { structuralRedaction } from "@lando/sdk/command-result";
 import { McpTransportError } from "@lando/sdk/errors";
 import { BoundText, SecretRef, TaggedErrorJson } from "@lando/sdk/schema";
@@ -474,6 +475,26 @@ describe("bounded MCP JSON applies one secret-named-field rule", () => {
     );
     // Then registered bytes still mask; the name rule no longer hides remediation.
     expect(JSON.parse(encoded)).toEqual({ error: { ...error, registryToken: REDACTED } });
+  });
+});
+
+test("masks a value stored with literal escapes and keeps the lines around it", async () => {
+  const redactor = createStandaloneRedactor("secrets", {
+    redactionTokens: [String.raw`KEY\nab7\"c9\nEND`, "nightly7x"],
+  });
+  const projected = await Effect.runPromise(
+    redactBoundedJsonValue(
+      {
+        warnings: ['start\nKEY\nab7"c9\nEND\ndone', "build\nightly7x"],
+        stdout: "PASSWORD=hunter2\nnpm run seed\n",
+      },
+      redactor,
+      "stored escapes",
+    ),
+  );
+  expect(projected).toEqual({
+    warnings: [`start\n${REDACTED}\ndone`, "build\nightly7x"],
+    stdout: `PASSWORD=${REDACTED}\nnpm run seed\n`,
   });
 });
 

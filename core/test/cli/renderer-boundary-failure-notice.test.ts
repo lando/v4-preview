@@ -36,7 +36,7 @@ describe("failure notices", () => {
         resultFormat: "text",
         command: "app:start",
         io,
-        sourceEnv: {},
+        hostEnv: {},
         extraRedactionTokens: ["private-notice-token"],
         setExitCode: () => undefined,
         formatError: (failure) =>

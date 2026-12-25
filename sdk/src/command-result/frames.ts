@@ -27,7 +27,7 @@ export interface EncodeStreamChunkFrameOptions {
 
 export const identityRedactor: Redactor = {
   redactString: (text) => text,
-  redactPrefix: (text) => text,
+  redactPrefix: (text) => ({ text, open: undefined }),
   redactValue: (value) => value,
 };
 

@@ -281,7 +281,7 @@ describe("completing a plugin command", () => {
 
   test("a proven one completes what it declares", async () => {
     const inputs: Partial<PluginCommandInputs> = {
-      flags: { level: { name: "level", type: "string", options: ["low", "high"] } },
+      flags: { level: { type: "string", options: ["low", "high"] } },
       args: { mode: { type: "string", options: ["fast", "slow"] } },
     };
     const sources = { ...app(), plugins: [...bundled, plugin("fx:dump", inputs)] };
@@ -298,7 +298,7 @@ test("a sensitive input is offered by name and nothing else", async () => {
     ...app([deploy]),
     plugins: [
       plugin("fx:login", {
-        flags: { key: { name: "key", type: "string", ...sensitive } },
+        flags: { key: { type: "string", ...sensitive } },
         args: { token: { type: "string", ...sensitive } },
       }),
     ],

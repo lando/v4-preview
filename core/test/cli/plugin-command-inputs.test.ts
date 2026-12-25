@@ -32,11 +32,7 @@ describe("recording what a plugin command accepts", () => {
     expect(await (await f.find("fx:dump"))?.inputs()).toBeUndefined();
     expect((await f.invoke(argv)).code).toBe(0);
     expect(await (await f.find("fx:dump"))?.inputs()).toEqual({
-      flags: {
-        format: expect.objectContaining({ options: ["text", "json", "yaml", "ndjson"] }),
-        json: expect.objectContaining({ char: "j" }),
-        level: { name: "level", type: "number", description: "Level." },
-      },
+      flags: { level: { type: "number", description: "Level.", parse: true } },
       args: { file: { type: "string", required: true, stdio: "stdout" } },
       streamingMode: "live",
     });
@@ -56,17 +52,18 @@ describe("recording what a plugin command accepts", () => {
     });
   });
 
-  test("never writes a sensitive default to disk", async () => {
+  test("never writes a default to disk, marked sensitive or not", async () => {
     await f.install(
       "user",
       "@example/fx",
       [{ id: "fx:login" }],
       commandModule({
-        "fx:login": `args: { token: { type: "string", sensitive: true, default: "hunter2-hunter2" } },`,
+        "fx:login": `flags: { key: { type: "string", required: true, default: "hunter2-key" } }, args: { token: { type: "string", sensitive: true, default: "hunter2-hunter2" } },`,
       }),
     );
     await f.invoke(["fx:login", "--help"]);
-    expect(await (await f.find("fx:login"))?.inputs()).toMatchObject({
+    expect(await (await f.find("fx:login"))?.inputs()).toEqual({
+      flags: { key: { type: "string" } },
       args: { token: { type: "string", sensitive: true } },
     });
     expect(await readFile(await onlyStoredFile(), "utf8")).not.toContain("hunter2");
@@ -237,8 +234,8 @@ describe("reading plugin commands cold", () => {
 
   test.each([
     ["truncated", () => '{"version":1,"data":{'],
-    ["older", (text: string) => text.replace(/"version":\s*1/u, '"version":0')],
-    ["newer", (text: string) => text.replace(/"version":\s*1/u, '"version":2')],
+    ["older", (text: string) => text.replace(/"version":\s*2/u, '"version":1')],
+    ["newer", (text: string) => text.replace(/"version":\s*2/u, '"version":3')],
     [
       "from another Lando",
       (text: string) => text.replace(/"landoVersion":\s*"[^"]*"/u, '"landoVersion":"0.0.1"'),
