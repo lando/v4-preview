@@ -1,6 +1,7 @@
 import { expect } from "bun:test";
-import { mkdir, rename, rm, symlink } from "node:fs/promises";
+import { mkdir, realpath, rename, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
+import { shellArg } from "@lando/paths/shell-quote";
 import { Effect } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 
@@ -47,10 +48,11 @@ type Context = Parameters<GuideCase["run"]>[0];
 
 /** Creates an app folder with no `name:` and returns a runner for JSON commands in it. */
 const folderApp = Effect.fnUntraced(function* (context: Context, relative: string, landofile = services) {
-  const root = join(context.testDir, relative);
-  yield* Effect.promise(async () => {
-    await mkdir(root, { recursive: true });
-    await Bun.write(join(root, ".lando.yml"), landofile);
+  const root = yield* Effect.promise(async () => {
+    await mkdir(join(context.testDir, relative), { recursive: true });
+    const real = await realpath(join(context.testDir, relative));
+    await Bun.write(join(real, ".lando.yml"), landofile);
+    return real;
   });
   return {
     root,
@@ -58,8 +60,13 @@ const folderApp = Effect.fnUntraced(function* (context: Context, relative: strin
     read: (file: string) => Effect.promise(() => Bun.file(join(root, file)).text()),
     remove: (file: string) => Effect.promise(() => rm(join(root, file))),
     /** The command's result envelope; streamed commands print it in their last frame. */
-    run: Effect.fnUntraced(function* (exitCode: number, command: string, env?: Record<string, string>) {
-      const result = yield* context.runCli(`lando ${command} --format=json`, {
+    run: Effect.fnUntraced(function* (
+      exitCode: number,
+      command: string | readonly string[],
+      env?: Record<string, string>,
+    ) {
+      const args = typeof command === "string" ? command.split(" ") : command;
+      const result = yield* context.runCli(["lando", ...args, "--format=json"], {
         cwd: root,
         ...(env === undefined ? {} : { env }),
       });
@@ -132,9 +139,9 @@ export const cases: readonly GuideCase[] = [
           "That folder no longer exists. If you moved or renamed this app's folder, or its drive is not mounted, put it back to keep its data.",
           "If this is a different app, give it its own name: add this line to .lando.local.yml, then run `lando start` again.",
           "name: b-shop",
-          `To delete what the app in that folder left behind, including its data, run \`lando destroy --root ${first.root} --volumes\`. Then run \`lando start\` again.`,
+          `To delete what the app in that folder left behind, including its data, run \`lando destroy --root ${shellArg(first.root)} --volumes\`. Then run \`lando start\` again.`,
         ]);
-        yield* second.run(0, `destroy --root ${first.root} --volumes --yes`);
+        yield* second.run(0, ["destroy", "--root", first.root, "--volumes", "--yes"]);
         yield* second.run(0, "start");
       }),
   },
