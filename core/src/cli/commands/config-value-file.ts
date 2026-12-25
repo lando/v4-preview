@@ -1,10 +1,12 @@
 import { constants, fstatSync } from "node:fs";
 import { type FileHandle, open, stat } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
+import { type RendererIO, isStdioRendererIO } from "@lando/renderer/io";
 import { CommandInputValidationError, type CommandStdioError } from "@lando/sdk/errors";
 import { Effect } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
-import { stdinTerminalError } from "../command-stdio";
+import { type CommandStdioStdin, stdinTerminalError } from "../command-stdio";
+import { cancellableTerminalStdin } from "./terminal-stdin";
 
 /**
  * `--value-file` for the config `set` commands: the value text comes from a
@@ -101,22 +103,33 @@ const decodeValueBytes = (bytes: Uint8Array, command: string, source: string): s
   }
 };
 
-/** Read a stream only as far as the cap plus framing slack, then refuse. */
-const readBoundedStream = async (
-  stream: ReadableStream<Uint8Array>,
+/**
+ * Read chunks only as far as the cap plus framing slack, then refuse.
+ * `cancel` stops the source when the cap is exceeded or the read is
+ * interrupted, so neither an endless producer nor a Ctrl-C leaves a reader
+ * attached to stdin.
+ */
+const readBoundedChunks = async (
+  readNext: () => Promise<IteratorResult<Uint8Array>>,
+  cancel: () => Promise<void>,
   command: string,
   source: string,
+  signal: AbortSignal,
 ): Promise<string> => {
-  const reader = stream.getReader();
+  const stop = () => {
+    void cancel().catch(() => undefined);
+  };
+  if (signal.aborted) stop();
+  else signal.addEventListener("abort", stop, { once: true });
   const chunks: Uint8Array[] = [];
   let total = 0;
   try {
     while (true) {
-      const { done, value } = await reader.read();
+      const { done, value } = await readNext();
       if (done) break;
       total += value.byteLength;
       if (total >= READ_LIMIT) {
-        await reader.cancel().catch(() => undefined);
+        await cancel().catch(() => undefined);
         throw tooLargeError(command, source);
       }
       chunks.push(value);
@@ -125,7 +138,7 @@ const readBoundedStream = async (
     if (cause instanceof CommandInputValidationError) throw cause;
     throw unreadableError(command, source);
   } finally {
-    reader.releaseLock();
+    signal.removeEventListener("abort", stop);
   }
   const bytes = new Uint8Array(total);
   let offset = 0;
@@ -136,11 +149,70 @@ const readBoundedStream = async (
   return decodeValueBytes(bytes, command, source);
 };
 
-const readStdinValue = Effect.fnUntraced(function* (command: string, label: string) {
-  const { io } = yield* CliInvocation;
-  // Buffered IO without an explicit stdin inherits the host's, terminal and
-  // all, so the host's own TTY fact decides when no stream was injected.
-  const terminal = io.stdinIsTTY === true || (io.stdin === undefined && process.stdin.isTTY === true);
+/** Read an injected stdin stream (library or test IO) bounded. */
+const readBoundedStream = async (
+  stream: ReadableStream<Uint8Array>,
+  command: string,
+  signal: AbortSignal,
+): Promise<string> => {
+  const reader = stream.getReader();
+  try {
+    return await readBoundedChunks(
+      () => reader.read(),
+      () => reader.cancel(),
+      command,
+      "stdin",
+      signal,
+    );
+  } finally {
+    reader.releaseLock();
+  }
+};
+
+/**
+ * Read the host's stdin through the `process.stdin` event adapter, the way
+ * the `db:import` stdio grant does. A `Bun.stdin.stream()` reader attached
+ * this late, after command startup, does not reliably deliver a Windows
+ * pipe's data or EOF (the guide scenario hung with no output), and it
+ * cannot resume a stdin an earlier consumer paused; the adapter resumes
+ * it, detaches on cancel, and delivers EOF.
+ */
+const readBoundedHostStdin = async (
+  input: CommandStdioStdin,
+  command: string,
+  signal: AbortSignal,
+): Promise<string> => {
+  const iterator = cancellableTerminalStdin(input)[Symbol.asyncIterator]();
+  try {
+    return await readBoundedChunks(
+      () => iterator.next(),
+      async () => {
+        await iterator.return?.();
+      },
+      command,
+      "stdin",
+      signal,
+    );
+  } finally {
+    await iterator.return?.().catch(() => undefined);
+  }
+};
+
+/**
+ * Read a `set` value from stdin. Stdio IO and IO without an explicit stdin
+ * stream inherit the host's stdin, terminal and all, so they read through
+ * the host adapter above and the host's own TTY fact decides the terminal
+ * refusal; an injected stream (library or test IO) is read as given. The
+ * host input is injectable so the selection is testable off the real stdin.
+ */
+export const readStdinConfigValue = Effect.fnUntraced(function* (
+  command: string,
+  label: string,
+  io: RendererIO,
+  hostStdin: CommandStdioStdin = process.stdin,
+) {
+  const host = isStdioRendererIO(io) || io.stdin === undefined;
+  const terminal = io.stdinIsTTY === true || (host && hostStdin.isTTY === true);
   if (terminal)
     return yield* Effect.fail(
       stdinTerminalError(command, {
@@ -148,12 +220,20 @@ const readStdinValue = Effect.fnUntraced(function* (command: string, label: stri
         remediation: `Pipe or redirect the value, for example: producer | lando ${label} set <key.path> --value-file -`,
       }),
     );
-  const stream = io.stdin ?? Bun.stdin.stream();
+  const stream = host ? undefined : io.stdin;
   return yield* Effect.tryPromise({
-    try: () => readBoundedStream(stream, command, "stdin"),
+    try: (signal) =>
+      stream === undefined
+        ? readBoundedHostStdin(hostStdin, command, signal)
+        : readBoundedStream(stream, command, signal),
     catch: (cause) =>
       cause instanceof CommandInputValidationError ? cause : unreadableError(command, "stdin"),
   });
+});
+
+const readStdinValue = Effect.fnUntraced(function* (command: string, label: string) {
+  const { io } = yield* CliInvocation;
+  return yield* readStdinConfigValue(command, label, io);
 });
 
 interface FileIdentity {

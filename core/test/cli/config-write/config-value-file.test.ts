@@ -1,13 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
 import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createBufferedRendererIO } from "@lando/renderer/io";
-import { Effect, Result } from "effect";
+import { createBufferedRendererIO, createStdioRendererIO } from "@lando/renderer/io";
+import { Cause, Effect, Exit, Fiber, Result } from "effect";
 import {
   CONFIG_VALUE_FILE_MAX_BYTES,
+  readStdinConfigValue,
   resolveConfigSetValue,
 } from "../../../src/cli/commands/config-value-file.ts";
 import { CliInvocation } from "../../../src/runtime/invocation-context.ts";
@@ -312,5 +314,139 @@ describe("resolveConfigSetValue", () => {
     const result = await resolve({ value: "false" });
     expect(result).toMatchObject({ _tag: "Success", success: { value: "false" } });
     if (Result.isSuccess(result)) expect(result.success.redactValue).toBeUndefined();
+  });
+});
+
+/** A fake host stdin: the event-adapter surface, with listener accounting. */
+class FakeHostStdin extends EventEmitter {
+  isTTY = false;
+  readableFlowing: boolean | null = null;
+  pauses = 0;
+  resumes = 0;
+  onResume: (() => void) | undefined;
+  pause(): this {
+    this.pauses += 1;
+    this.readableFlowing = false;
+    return this;
+  }
+  resume(): this {
+    this.resumes += 1;
+    this.readableFlowing = true;
+    this.onResume?.();
+    return this;
+  }
+}
+
+const readStdin = (io: Parameters<typeof readStdinConfigValue>[2], host: FakeHostStdin) =>
+  Effect.runPromise(Effect.result(readStdinConfigValue("app:config:set", "app:config", io, host)));
+
+const feedHost = async (host: FakeHostStdin, text: string) => {
+  // Let the reader attach before the pipe delivers, as a producer would.
+  await new Promise((resolveWait) => setTimeout(resolveWait, 0));
+  host.emit("data", new TextEncoder().encode(text));
+  host.emit("end");
+};
+
+describe("readStdinConfigValue host selection", () => {
+  test("stdio IO reads the host stdin adapter, not its Bun.stdin stream", async () => {
+    // Stdio IO carries `Bun.stdin.stream()` as io.stdin; reading the value
+    // through it hung on a Windows pipe, so the host adapter must win.
+    const original = process.stdin.isTTY;
+    process.stdin.isTTY = false;
+    let io: ReturnType<typeof createStdioRendererIO>;
+    try {
+      io = createStdioRendererIO();
+    } finally {
+      process.stdin.isTTY = original;
+    }
+    expect(io.stdin).toBeDefined();
+    const host = new FakeHostStdin();
+    const pending = readStdin(io, host);
+    await feedHost(host, "from-host\n");
+    const result = await pending;
+    expect(Result.isSuccess(result) && result.success).toBe("from-host");
+    expect(host.listenerCount("data")).toBe(0);
+  });
+
+  test("buffered IO without stdin inherits the host stdin", async () => {
+    const host = new FakeHostStdin();
+    const pending = readStdin(createBufferedRendererIO(), host);
+    await feedHost(host, "inherited\n");
+    const result = await pending;
+    expect(Result.isSuccess(result) && result.success).toBe("inherited");
+  });
+
+  test("a paused host stdin is resumed instead of hanging", async () => {
+    const host = new FakeHostStdin();
+    host.readableFlowing = false;
+    host.onResume = () => {
+      queueMicrotask(() => {
+        host.emit("data", new TextEncoder().encode("resumed\n"));
+        host.emit("end");
+      });
+    };
+    const result = await readStdin(createBufferedRendererIO(), host);
+    expect(Result.isSuccess(result) && result.success).toBe("resumed");
+    expect(host.resumes).toBeGreaterThan(0);
+  });
+
+  test("an injected stdin stream wins and the host is never touched", async () => {
+    const host = new FakeHostStdin();
+    const result = await readStdin(createBufferedRendererIO({ stdin: "custom\n" }), host);
+    expect(Result.isSuccess(result) && result.success).toBe("custom");
+    expect(host.listenerCount("data")).toBe(0);
+    expect(host.resumes).toBe(0);
+  });
+
+  test("a terminal host stdin is refused without attaching a reader", async () => {
+    const host = new FakeHostStdin();
+    host.isTTY = true;
+    const result = await readStdin(createBufferedRendererIO(), host);
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "CommandStdioError", stream: "stdin", reason: "terminal" },
+    });
+    expect(host.listenerCount("data")).toBe(0);
+  });
+
+  test("host stdin past the cap is refused and the reader detaches", async () => {
+    const host = new FakeHostStdin();
+    const pending = readStdin(createBufferedRendererIO(), host);
+    await new Promise((resolveWait) => setTimeout(resolveWait, 0));
+    host.emit("data", new Uint8Array(CONFIG_VALUE_FILE_MAX_BYTES + 100).fill(0x78));
+    const result = await pending;
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "CommandInputValidationError", field: "value-file", reason: "too-large" },
+    });
+    expect(host.listenerCount("data")).toBe(0);
+    expect(host.pauses).toBeGreaterThan(0);
+  });
+
+  test("a host stdin read error is unreadable, not a hang", async () => {
+    const host = new FakeHostStdin();
+    const pending = readStdin(createBufferedRendererIO(), host);
+    await new Promise((resolveWait) => setTimeout(resolveWait, 0));
+    host.emit("error", new Error("pipe broke"));
+    const result = await pending;
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "CommandInputValidationError", field: "value-file", reason: "unreadable" },
+    });
+    expect(host.listenerCount("data")).toBe(0);
+  });
+
+  test("interrupting the read detaches from the host stdin", async () => {
+    const host = new FakeHostStdin();
+    const fiber = Effect.runFork(
+      readStdinConfigValue("app:config:set", "app:config", createBufferedRendererIO(), host),
+    );
+    await new Promise((resolveWait) => setTimeout(resolveWait, 0));
+    expect(host.listenerCount("data")).toBe(1);
+    await Effect.runPromise(Fiber.interrupt(fiber));
+    const exit = await Effect.runPromise(Fiber.await(fiber));
+    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
+    expect(host.listenerCount("data")).toBe(0);
+    expect(host.listenerCount("end")).toBe(0);
   });
 });
