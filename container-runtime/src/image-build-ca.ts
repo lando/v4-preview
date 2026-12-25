@@ -9,6 +9,7 @@ import {
 } from "@lando/sdk/services";
 import { Effect, Predicate, Result, Schema } from "effect";
 
+import { isAuthoredBuildStep } from "./authored-build-step.ts";
 import type { BuildContextEntry } from "./build-context.ts";
 import {
   fileArchivePath,
@@ -24,6 +25,8 @@ export interface PreparedBuildStep {
   readonly phase: string;
   readonly user?: string;
   readonly laterStepEnvironment: Readonly<Record<string, string>>;
+  /** Written in the Landofile, so it may read the service's build secrets. */
+  readonly authored: boolean;
   readonly caFiles: ReadonlyArray<ServiceCaFileDescriptor>;
   readonly acquisitions: ReadonlyArray<ServiceBuildAcquisition>;
 }
@@ -97,6 +100,7 @@ const parseStep = Effect.fnUntraced(function* (
     phase: "build",
     ...(user === undefined ? {} : { user }),
     laterStepEnvironment: laterStepEnvironment.success,
+    authored: isAuthoredBuildStep(value),
     caFiles: files,
     acquisitions: acquisitions.success,
   };

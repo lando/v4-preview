@@ -39,6 +39,7 @@ import { TRUST_STORE_STEP_ID } from "../services/network-inject.ts";
 import { redirectLogSourceBuildSteps, runtimeFollowLogSources } from "../services/redirect-log-sources.ts";
 import { applyHostReachability } from "../subsystems/networking.ts";
 import { withAppNoProxy } from "./app-no-proxy.ts";
+import { coveredSecretFileError, plannedSecretFiles } from "./authored-secret-files.ts";
 import { createBuildPrepareJobs } from "./build-prepare.ts";
 import { stampCommandSupervision } from "./command-supervision.ts";
 import {
@@ -418,6 +419,8 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       ...(entry.plannedPort === undefined ? {} : { plannedPort: entry.plannedPort }),
       ...(entry.keyValueEndpoint === undefined ? {} : { keyValueEndpoint: entry.keyValueEndpoint }),
       ...(entry.dotenv === undefined ? {} : { dotenv: entry.dotenv }),
+      ...plannedSecretFiles(entry.secretFiles),
+      ...(entry.buildSecrets === undefined ? {} : { buildSecrets: entry.buildSecrets }),
     };
 
     const withArtifact = resolveServiceArtifact(servicePlan, entry, input.manifests);
@@ -437,6 +440,13 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       input.providerCapabilities,
       accelerate,
     );
+
+    const coveredSecret = coveredSecretFileError(
+      context,
+      entry.secretFiles ?? [],
+      servicePlanWithHome.mounts,
+    );
+    if (coveredSecret !== undefined) return yield* coveredSecret;
 
     const generatedCertificate = draft.normalizedConfig.certs === true;
     const tls = { certificate: draft.certs, generated: generatedCertificate };

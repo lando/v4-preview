@@ -48,6 +48,8 @@ const launchSelectedStart = Effect.fnUntraced(function* (
   const resolvedOptions = options ?? {};
   const { selectedPlan, target, provider, overlays, appliedPlan, storageReset } = admitted;
   const serviceNames = Object.values(selectedPlan.services).map(({ name }) => name);
+  // A storage reset stops services and deletes their data before the apply.
+  if (storageReset !== undefined) yield* admitted.secrets.prepare;
   const { plan, certificates } = yield* preflightAppLaunch(
     withTargetPlan(target, selectedPlan),
     provider,
@@ -96,7 +98,8 @@ const launchSelectedStart = Effect.fnUntraced(function* (
               proof: routeUrls,
               operation: "start",
             });
-            const environment = yield* openDatabaseCredentialSession(runtimePlan);
+            const environment =
+              admitted.secrets.session() ?? (yield* openDatabaseCredentialSession(runtimePlan));
             const { pendingStart } = yield* prepareAcceleratedStart(builtPlan, provider, {
               app: target.app,
               events,

@@ -182,22 +182,38 @@ const AMBIGUOUS_DECIMAL_MODES: ReadonlySet<number> = new Set([
   400, 440, 444, 500, 550, 555, 600, 640, 644, 660, 664, 700, 750, 755, 770, 775, 777,
 ]);
 
+/** Authored permission modes in one Landofile layer, and how to spell the octal the author likely meant. */
+const permissionModes = (document: unknown) => {
+  const modes: { readonly path: ConfigLintViolation["path"]; readonly quoted: boolean }[] = [];
+  for (const { matrixPath, path } of analyzeComposeDispositions(document))
+    if (matrixPath === "volumes.tmpfs.mode") modes.push({ path, quoted: false });
+    else if (matrixPath === "configs.mode" || matrixPath === "secrets.mode")
+      modes.push({ path, quoted: true });
+  const services = valueAtPath(document, ["services"]);
+  // The disposition walk stops at Lando's own lists and at a build block that holds Lando steps.
+  for (const name of isPlainRecord(services) ? Object.keys(services) : [])
+    for (const field of [["mounts"], ["build", "secrets"]]) {
+      const entries = valueAtPath(document, ["services", name, ...field]);
+      for (const index of Array.isArray(entries) ? entries.keys() : [])
+        modes.push({ path: ["services", name, ...field, index, "mode"], quoted: true });
+    }
+  return modes;
+};
+
 const decimalModeWarnings = (source: SourceDocument): ConfigLintViolation[] => {
   const variants = valueAtPath(source.document, ["variants"]);
-  const matches = [...analyzeComposeDispositions(source.document)];
+  const modes = [...permissionModes(source.document)];
   if (Array.isArray(variants))
     for (const index of variants.keys()) {
       const prefix = ["variants", index, "config"];
-      for (const match of analyzeComposeDispositions(valueAtPath(source.document, prefix)))
-        matches.push({ ...match, path: [...prefix, ...match.path] });
+      for (const mode of permissionModes(valueAtPath(source.document, prefix)))
+        modes.push({ ...mode, path: [...prefix, ...mode.path] });
     }
-  return matches.flatMap(({ matrixPath, path }) => {
-    const tmpfs = matrixPath === "volumes.tmpfs.mode";
-    if (!tmpfs && matrixPath !== "configs.mode" && matrixPath !== "secrets.mode") return [];
+  return modes.flatMap(({ path, quoted }) => {
     const value = valueAtPath(source.document, path);
     if (typeof value !== "number" || !AMBIGUOUS_DECIMAL_MODES.has(value)) return [];
     if (isOctalMode(source, path, value)) return [];
-    const octal = source.form === "typescript" ? `0o${value}` : tmpfs ? `0${value}` : `"0${value}"`;
+    const octal = source.form === "typescript" ? `0o${value}` : quoted ? `"0${value}"` : `0${value}`;
     return [
       attributeLintIssue(
         {

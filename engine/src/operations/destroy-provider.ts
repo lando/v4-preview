@@ -83,8 +83,8 @@ export const destroyPlannedProvider = Effect.fn("AppOperation.destroyPlannedProv
 
 /**
  * Removes an app's host worker state: agent relays, then the host proxy. Each step is best-effort.
- * A `stop` keeps the host proxy's container-facing directory so the stopped containers that bind it
- * start again in place; `retire` removes everything.
+ * A `stop` removes sockets, credentials, and worker records but keeps the files and directories the
+ * stopped containers bind; `retire` removes everything.
  */
 export const cleanupAppWorkers = Effect.fn("AppOperation.cleanupAppWorkers")(function* (
   app: Pick<AppRef, "id" | "root">,
@@ -92,8 +92,8 @@ export const cleanupAppWorkers = Effect.fn("AppOperation.cleanupAppWorkers")(fun
 ) {
   const paths = yield* PathsService;
   const roots = { ...paths.roots, platform: paths.platform };
-  yield* cleanupAgentRelayState(app, roots, "ssh");
-  yield* cleanupAgentRelayState(app, roots, "gpg");
+  yield* cleanupAgentRelayState(app, roots, "ssh", intent);
+  yield* cleanupAgentRelayState(app, roots, "gpg", intent);
   yield* cleanupHostProxyRunLandoState(app, roots, intent);
 });
 

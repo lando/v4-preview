@@ -421,7 +421,12 @@ const makeFixture = async (directory: string) => {
     Layer.succeed(
       EnvironmentValueResolver,
       EnvironmentValueResolver.of({
-        openSession: () => Effect.succeed({ resolveEnvironment: () => Effect.succeed({}) }),
+        openSession: () =>
+          Effect.succeed({
+            resolveEnvironment: () => Effect.succeed({}),
+            resolveSecretFiles: () => Effect.succeed([]),
+            resolveBuildSecrets: () => Effect.succeed([]),
+          }),
       }),
     ),
     Layer.succeed(
