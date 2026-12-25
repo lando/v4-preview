@@ -1,16 +1,19 @@
 import { existsSync } from "node:fs";
 import { configRootFailure } from "@lando/engine/config/roots";
 import {
+  type PendingApprovals,
   ProjectApprovalRootPin,
   ProjectApprovalWrites,
   ReserveProjectApprovalPrompt,
   confirmProjectHostApproval,
   missingProjectApproval,
   pinProjectApprovalRoot,
+  saveHeldProjectApprovals,
   verifyNativeProjectRootPin,
   withProjectApprovalTransaction,
 } from "@lando/engine/project-approval/authorize";
 import { admitProjectScripts } from "@lando/engine/project-approval/scripts";
+import { PendingProjectApprovals } from "@lando/engine/project-approval/store";
 import { admitProjectTypeScript } from "@lando/engine/project-approval/typescript";
 import { layer as processRunnerLayer } from "@lando/engine/services/process-runner";
 import { CORE_VERSION } from "@lando/engine/version";
@@ -26,6 +29,14 @@ import type { CliInvocationContext } from "../runtime/invocation-context.ts";
 import { preCommandOutputMode, staticDispatcherSplit } from "./failure-output.ts";
 import type { InvocationHead } from "./invocation-parse.ts";
 import { projectApprovalPromptEligible } from "./project-approval-interaction.ts";
+
+/** Save what routing held, once the command it is for is known. */
+export const saveRoutedProjectApprovals = (held: PendingApprovals, context: CliInvocationContext) =>
+  saveHeldProjectApprovals(held).pipe(
+    Effect.provideService(ProjectApprovalRootPin, context.projectApprovalRootPin),
+    Effect.provideService(ProjectApprovalWrites, context.observeProjectApprovalWrite),
+    Effect.provide(layerAt(makeLandoPaths(context).roots, { writer: CORE_VERSION })),
+  );
 
 /** Native routing can read TypeScript while resolving aliases, even for help. */
 export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function* (input: {
@@ -83,10 +94,7 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
   const typeScript = admitProjectTypeScript(root, files, (request) =>
     explicit
       ? Effect.succeed(true)
-      : confirmProjectHostApproval(request).pipe(
-          Effect.provideService(InteractionService, interaction),
-          Effect.provideService(ReserveProjectApprovalPrompt, context.reserveProjectApprovalPrompt),
-        ),
+      : confirmProjectHostApproval(request).pipe(Effect.provideService(InteractionService, interaction)),
   );
   const roots = (globalPaths ?? makeLandoPaths(context)).roots;
   yield* withProjectApprovalTransaction(
@@ -97,6 +105,8 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
     }),
   ).pipe(
     Effect.provideService(ProjectApprovalRootPin, pin),
+    Effect.provideService(PendingProjectApprovals, context.heldProjectApprovals),
+    Effect.provideService(ReserveProjectApprovalPrompt, context.reserveProjectApprovalPrompt),
     Effect.provideService(ProjectApprovalWrites, context.observeProjectApprovalWrite),
     Effect.provide(Layer.merge(processRunnerLayer, layerAt(roots, { writer: CORE_VERSION }))),
   );

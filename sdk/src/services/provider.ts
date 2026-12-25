@@ -61,6 +61,7 @@ import type {
   ReclaimableStorageItem,
   ReclaimableStorageRemoval,
   RetainedFileSyncQuiescence,
+  ServiceChangeFact,
   ServiceContainerChange,
   ServiceCopyInSpec,
   ServiceCopyOutSpec,
@@ -302,19 +303,9 @@ export interface ApplyOptions {
 }
 
 /**
- * Something `apply` can still settle in more than one way, so whether it replaces the container is not
- * known yet: the image a build gives, the host-proxy or agent session a container binds, the public
- * URLs in its environment, the private copies of mounted files, or the content of its secret files.
+ * What `apply` would do to one service's container. `otherwise` holds when no open fact changed, and so
+ * does the `reason` of a replacement that is certain whatever those facts turn out to be.
  */
-export type ServiceChangeFact =
-  | "image-build"
-  | "host-proxy"
-  | "agent-forwarding"
-  | "route-urls"
-  | "private-file-copies"
-  | "secret-files";
-
-/** What `apply` would do to one service's container. `otherwise` holds when no open fact changed. */
 export type ServiceChange =
   | { readonly action: "keep" | "start" | "create" }
   | { readonly action: "replace"; readonly reason: NonNullable<ServiceContainerChange["reason"]> }
@@ -328,6 +319,13 @@ export interface ServiceChangePreview {
   readonly change: ServiceChange;
   /** A one-shot job this apply may leave alone, because no service that uses it needs it to run. */
   readonly idle?: true;
+  /** For an `idle` job that has to be created or replaced to run: the facts that can still make it run. */
+  readonly idleUnless?: readonly [ServiceChangeFact, ...ServiceChangeFact[]];
+  /**
+   * With `replace` for `config`: names of the settings whose create config differs from the service
+   * the provider last applied. Never values, and absent without a record or a named difference.
+   */
+  readonly changedSettings?: ReadonlyArray<string>;
 }
 
 export interface PreviewApplyOptions {
@@ -885,6 +883,12 @@ export class RuntimeProvider extends Context.Service<
       spec: ArtifactBuildRequest,
     ) => Effect.Effect<ProviderArtifactRef, ProviderError, Scope.Scope>;
     readonly pullArtifact: (spec: ArtifactPullSpec) => Effect.Effect<ProviderArtifactRef, ProviderError>;
+    /**
+     * The runtime's own copy of an image, or `undefined` when it has none, with the digest
+     * `pullArtifact` would report for it. Only reads: never contacts a registry, and never starts,
+     * repairs, or prepares the runtime, unlike `pullArtifact` with any policy.
+     */
+    readonly findArtifact: (ref: string) => Effect.Effect<ProviderArtifactRef | undefined, ProviderError>;
     /**
      * Removes exactly the requested image ref or ID. With pruneParents, the runtime may also reclaim
      * dangling parents; otherwise parent pruning is disabled. Never forces and never starts a runtime.

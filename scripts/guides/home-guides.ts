@@ -423,6 +423,17 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "dry-run-preview",
+    guide: "docs/guides/tutorial/app-lifecycle.mdx",
+    sources: [
+      "container-runtime/src/podman/service-change.ts",
+      "core/src/cli/commands/preview-changes.ts",
+      "engine/src/operations/preview-changes.ts",
+      "engine/src/operations/service-change-judgment.ts",
+      "sdk/src/schema/app-change-preview.ts",
+    ],
+  },
+  {
     feature: "ephemeral-event-steps",
     guide: "docs/guides/landofile/events.mdx",
     sources: ["engine/src/operations/event-ephemeral-step.ts"],

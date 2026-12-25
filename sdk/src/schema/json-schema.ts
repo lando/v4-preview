@@ -10,6 +10,7 @@ import {
   ExecutionProcessResult,
   ExecutionSessionOptions,
 } from "../execution/contracts.ts";
+import { PreviewAppResult, PreviewedSecret } from "./app-change-preview.ts";
 import { AppPlan } from "./app-plan.ts";
 import { ExecAppResult, InfoAppResult, LandofileEventsOutcome } from "./app-results.ts";
 import { CommandWarningCode } from "./command-warning-codes.ts";
@@ -181,6 +182,8 @@ const rawPublicSchemaRegistry = schemaRegistry({
   ReclaimableStorageInventory,
   ReclaimableStorageRemoval,
   InfoAppResult,
+  PreviewAppResult,
+  PreviewedSecret,
   ExecAppResult,
   ShareStopAppResult,
 });

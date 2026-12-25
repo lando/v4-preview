@@ -94,6 +94,7 @@ export const withProviderErrorRedaction = (
       : { openAgentSocketBridge: (input) => effect(openAgentSocketBridge.call(runtime, input)) }),
     buildArtifact: (spec) => effect(runtime.buildArtifact(spec)),
     pullArtifact: (spec) => effect(runtime.pullArtifact(spec)),
+    findArtifact: (ref) => effect(runtime.findArtifact(ref)),
     removeArtifact: (ref) => effect(runtime.removeArtifact(ref)),
     listArtifacts: (selector) => effect(runtime.listArtifacts(selector)),
     ...(inspectAppliedFileSync === undefined

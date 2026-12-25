@@ -1,4 +1,5 @@
 import {
+  locateBuiltContainerHelperForTest,
   resolveBuiltContainerHelperForTest,
   supervisedExecFixtureOptions,
 } from "@lando/container-runtime/testing/exec-supervision";
@@ -15,6 +16,7 @@ export const makeProviderLayer = (options: NonNullable<Parameters<typeof provide
   Layer.effect(RuntimeProvider, Effect.map(RuntimeProvider, withTestVolumeLocks)).pipe(
     Layer.provide(
       providerLayer({
+        locateContainerHelper: locateBuiltContainerHelperForTest,
         resolveContainerHelper: resolveBuiltContainerHelperForTest,
         ...(process.env.LANDO_USER_DATA_ROOT === undefined
           ? {}

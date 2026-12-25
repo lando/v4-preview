@@ -1,11 +1,10 @@
 import type { AppPlanBase, ServiceName, ServicePlan } from "@lando/sdk/schema";
-import type { RuntimeProviderShape, StateStore } from "@lando/sdk/services";
+import type { StateStore } from "@lando/sdk/services";
 import { type Context, DateTime, Effect, Option } from "effect";
 import { buildPrepareJobConsumer } from "../planner/build-prepare.ts";
 import {
   buildStepFor,
   cachedArtifact,
-  producedImagePresent,
   serviceWithResolvedDigest,
   sourceIdentityMatches,
 } from "./build-artifact-cache.ts";
@@ -27,10 +26,10 @@ import {
   withSharedArtifacts,
 } from "./build-artifact-sharing.ts";
 import { BuildOwner } from "./build-owner.ts";
-import { localSourceArtifact } from "./source-artifact.ts";
+import { type ImageLookupProvider, localSourceArtifact } from "./source-artifact.ts";
 
 interface ProjectionInput<P extends AppPlanBase = AppPlanBase> {
-  readonly provider: RuntimeProviderShape;
+  readonly provider: ImageLookupProvider;
   readonly plan: P;
   /** The whole app, so a generated service still finds the image it shares. */
   readonly app: PlannedServices;
@@ -67,10 +66,12 @@ const projectArtifact = Effect.fnUntraced(function* (
   if (
     entry !== undefined &&
     service.pullPolicy !== "build" &&
-    sourceIdentityMatches(entry, service, source) &&
-    (yield* producedImagePresent(provider, entry))
-  )
-    return { artifact: cachedArtifact(service, entry), builds: false } satisfies ProjectedArtifact;
+    sourceIdentityMatches(entry, service, source)
+  ) {
+    const reuses = { artifact: cachedArtifact(service, entry), builds: false } satisfies ProjectedArtifact;
+    if (entry.artifactOrigin !== "build") return reuses;
+    if ((yield* provider.findArtifact(entry.artifactRef)) !== undefined) return reuses;
+  }
   if (dispatchesArtifactBuild(resolved))
     return {
       artifact: {

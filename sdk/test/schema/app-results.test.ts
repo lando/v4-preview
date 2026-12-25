@@ -7,6 +7,7 @@ import {
   ExecAppResult,
   InfoAppResult,
   LandofileEventsOutcome,
+  PreviewAppResult,
   RebuildAppResult,
   RestartAppResult,
   ServiceName,
@@ -265,6 +266,39 @@ describe("InfoAppResult", () => {
     expect(
       Result.isFailure(decode(InfoAppResult, { app: "demo", services: [infoService], unexpected: true })),
     ).toBe(true);
+  });
+});
+
+describe("PreviewAppResult", () => {
+  const preview = {
+    dryRun: true,
+    app: "demo",
+    operation: "start",
+    runtime: "running",
+    services: [
+      { service: "web", action: "replace", reason: "config", changedSettings: ["environment.API_URL"] },
+      { service: "db", action: "undecided", otherwise: "keep", open: ["image-build"] },
+    ],
+    imageBuilds: ["db"],
+    removed: [{ service: "old", observed: true }],
+    volumesLeftUnused: ["old-data"],
+    secrets: [{ name: "TOKEN", source: "store", services: ["web"], needed: "yes", status: "unchecked" }],
+    notes: [{ code: "events-not-run", message: "The app runs steps for pre-start." }],
+  };
+
+  test("keeps every field through encode→decode", () => {
+    expect<unknown>(roundTrip(PreviewAppResult, preview)).toEqual(preview);
+  });
+
+  test.each([
+    ["a replacement without a reason", { service: "web", action: "replace" }],
+    [
+      "an undecided service without an open fact",
+      { service: "web", action: "undecided", otherwise: "keep", open: [] },
+    ],
+    ["a definite answer with open facts", { service: "web", action: "keep", open: ["image-build"] }],
+  ])("rejects %s", (_label, service) => {
+    expect(Result.isFailure(decode(PreviewAppResult, { ...preview, services: [service] }))).toBe(true);
   });
 });
 

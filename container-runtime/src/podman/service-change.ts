@@ -5,10 +5,11 @@ import {
   DEPENDENCY_ENVIRONMENT_EXTENSION_KEY,
   DependencyEnvironmentJob,
   LANDO_DATA_ROOT_LABEL,
+  type ServiceChangeFact,
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import type { ServiceChange, ServiceChangeFact, ServiceChangePreview } from "@lando/sdk/services";
+import type { ServiceChange, ServiceChangePreview } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import type { BringUpInspectSnapshot, BringUpRecreateReason } from "./bring-up-recreate.ts";
 import { startObservation } from "./start-observation.ts";
@@ -41,15 +42,24 @@ export interface ServiceChangeReads<E> {
     service: ServicePlan,
     inspected: InspectedContainer,
   ) => Effect.Effect<boolean | undefined, E>;
+  /** What can still keep a stopped container from starting again as it is. */
+  readonly openStartFacts: (
+    service: ServicePlan,
+    inspected: InspectedContainer,
+  ) => Effect.Effect<ReadonlyArray<ServiceChangeFact>, E>;
 }
 
-const undecided = (
-  otherwise: "keep" | "start",
-  [first, ...rest]: ReadonlyArray<ServiceChangeFact>,
-): ServiceChange =>
-  first === undefined
-    ? { action: otherwise }
-    : { action: "undecided", otherwise, open: [first, ...new Set(rest)] };
+const nonEmpty = (
+  facts: ReadonlyArray<ServiceChangeFact>,
+): readonly [ServiceChangeFact, ...ServiceChangeFact[]] | undefined => {
+  const [first, ...rest] = new Set(facts);
+  return first === undefined ? undefined : [first, ...rest];
+};
+
+const undecided = (otherwise: "keep" | "start", facts: ReadonlyArray<ServiceChangeFact>): ServiceChange => {
+  const open = nonEmpty(facts);
+  return open === undefined ? { action: otherwise } : { action: "undecided", otherwise, open };
+};
 
 /**
  * What an apply does to one service's container. `secretFiles: "ignore"` is for a one-shot job, which
@@ -71,10 +81,15 @@ export const decideServiceChange = Effect.fnUntraced(function* <E>(
   const open = reads.openFacts(service);
   const running = inspected.running && !reads.afterStop;
   if (running) return undecided("keep", open);
-  if (secretFiles === "ignore") return undecided("start", open);
+  if (secretFiles === "ignore")
+    return undecided("start", [...open, ...(yield* reads.openStartFacts(service, inspected))]);
   const changed = yield* reads.secretFilesChanged(service, { ...inspected, running });
   if (changed === true) return { action: "replace", reason: "secret-file" };
-  return undecided("start", changed === undefined ? [...open, "secret-files"] : open);
+  return undecided("start", [
+    ...open,
+    ...(changed === undefined ? (["secret-files"] as const) : []),
+    ...(yield* reads.openStartFacts(service, inspected)),
+  ]);
 });
 
 interface DecidedServiceChange extends ServiceChangePreview {
@@ -164,9 +179,12 @@ export const decideServiceChanges = Effect.fnUntraced(function* <E>(
     }
     const alone = yield* decideServiceChange(reads, service, inspected, "ignore");
     const left = alone.action === "create" || alone.action === "replace";
+    const open = need === false ? [] : need;
+    const idleUnless = left ? nonEmpty(open) : undefined;
     decided.set(service.name, {
-      change: left ? alone : undecided("keep", need === false ? [] : need),
+      change: left ? alone : undecided("keep", open),
       idle: true,
+      ...(idleUnless === undefined ? {} : { idleUnless }),
       inspected,
     });
   }

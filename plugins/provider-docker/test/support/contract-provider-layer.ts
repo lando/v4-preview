@@ -1,5 +1,6 @@
 import {
   fixtureHelperOptionsFor,
+  locateBuiltContainerHelperForTest,
   resolveBuiltContainerHelperForTest,
   supervisedExecFixtureOptions,
 } from "@lando/container-runtime/testing/exec-supervision";
@@ -23,6 +24,7 @@ export const makeProviderLayer = (options: NonNullable<Parameters<typeof provide
     Layer.provide(
       providerLayer({
         ...fixtureHelperOptionsFor(options.dockerApi),
+        locateContainerHelper: locateBuiltContainerHelperForTest,
         resolveContainerHelper: resolveBuiltContainerHelperForTest,
         ...(process.env.LANDO_USER_DATA_ROOT === undefined
           ? {}

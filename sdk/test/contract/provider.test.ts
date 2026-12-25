@@ -197,6 +197,19 @@ describe("RuntimeProvider contract", () => {
     },
   );
 
+  test.each([
+    ["finds nothing", undefined, "findArtifact finds the image of a container"],
+    [
+      "finds every image",
+      { providerId: TEST_PROVIDER_ID, ref: "node:22-alpine" },
+      "findArtifact reports nothing for an image the runtime does not have",
+    ],
+  ])("rejects a provider whose image lookup %s", async (_label, found, assertion) => {
+    const provider = { ...TestRuntimeProvider, findArtifact: () => Effect.succeed(found) };
+    const failure = await Effect.runPromise(runProviderContract(provider).pipe(Effect.flip));
+    expect(failure.assertion).toBe(assertion);
+  });
+
   test("skips the digest fixture when artifact pull is unsupported", async () => {
     // Given
     const provider = {

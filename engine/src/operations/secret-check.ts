@@ -1,25 +1,19 @@
 import { oneShotJobConsumers } from "@lando/container-runtime/podman/service-change";
-import type { AppPlan, AppPlanBase, ServiceName, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlan, AppPlanBase, ServiceChangeFact, ServiceName, ServicePlan } from "@lando/sdk/schema";
 import {
   EnvironmentValueResolver,
   type EnvironmentValueResolverSession,
-  PathsService,
-  type ProviderError,
   type RuntimeProviderShape,
-  type ServiceChangeFact,
   type ServiceChangePreview,
-  StateStore,
 } from "@lando/sdk/services";
 import { Effect, Scope } from "effect";
 import { buildPrepareJobConsumer } from "../planner/build-prepare.ts";
 import { recheckProjectExposure } from "../project-approval/exposure.ts";
-import { artifactBuildStoreKey } from "../services/build-artifact-name.ts";
-import { projectArtifacts } from "../services/build-artifact-projection.ts";
 import { type SecretNeed, hasSecretEnvironment, resolveNeededSecrets } from "../services/needed-secrets.ts";
-import { filteredPlan } from "./service-selection.ts";
+import { builtImages, judgeServiceChanges, projectServiceImages } from "./service-change-judgment.ts";
 
-const hasSecretFiles = ({ secretFiles = [] }: ServicePlan) => secretFiles.length > 0;
-const hasBuildSecrets = (service: ServicePlan) =>
+export const hasSecretFiles = ({ secretFiles = [] }: ServicePlan) => secretFiles.length > 0;
+export const hasBuildSecrets = (service: ServicePlan) =>
   (service.buildSecrets ?? []).length > 0 && buildPrepareJobConsumer(service) === undefined;
 
 export const usesSecrets = (service: ServicePlan): boolean =>
@@ -37,7 +31,7 @@ interface ChangeRequest {
 type Previews = Readonly<Record<string, ServiceChangePreview>>;
 
 /** What a container needs once it is known, or not yet known, what happens to it. */
-const containerNeed = (
+export const containerNeed = (
   service: ServicePlan,
   preview: ServiceChangePreview | undefined,
   afterStop: boolean,
@@ -93,40 +87,23 @@ export const makeSecretCheck = (input: {
     if (needed.length > 0) yield* resolveNeededSecrets(yield* open(plan), plan, needed);
   });
 
-  /** What the build before the next apply gives `services`, as far as the recorded results tell. */
-  const projectImages = Effect.fnUntraced(function* <P extends AppPlanBase>(
-    plan: P,
-    services: ReadonlyArray<ServicePlan>,
-  ) {
-    const images = yield* projectArtifacts(
-      {
-        provider,
-        plan,
-        app: app.services,
-        stateStore: yield* StateStore,
-        storeKey: yield* artifactBuildStoreKey((yield* PathsService).roots.userCacheRoot),
-      },
-      new Set(services.map(({ name }) => name)),
-    );
-    return { ...images, builds: images.builds.filter(hasBuildSecrets) };
-  });
   const buildNeeds = (services: ReadonlyArray<ServicePlan>) =>
-    services.map((service): SecretNeed => ({ service, build: true }));
+    services.filter(hasBuildSecrets).map((service): SecretNeed => ({ service, build: true }));
 
   /**
    * Every service gets a new container. `images` names the image builds to check with them, and
    * `files: false` leaves out secret files, for a caller that checks again before the apply.
    */
   const all = Effect.fnUntraced(function* (
-    plan: AppPlanBase,
+    plan: AppPlan,
     options: { readonly files?: false; readonly images: "every" | "projected" | "none" },
   ) {
     const services = Object.values(plan.services);
     const withBuildSecrets = options.images === "none" ? [] : services.filter(hasBuildSecrets);
     const builds =
-      options.images === "every" || withBuildSecrets.length === 0
-        ? withBuildSecrets
-        : (yield* projectImages(plan, withBuildSecrets)).builds;
+      options.images === "projected"
+        ? (yield* projectServiceImages({ provider, app }, plan, withBuildSecrets)).builds
+        : withBuildSecrets;
     yield* resolve(plan, [
       ...services.map((service) => ({ service, environment: true, files: options.files !== false })),
       ...buildNeeds(builds),
@@ -144,9 +121,10 @@ export const makeSecretCheck = (input: {
     const imageServices = services.filter(
       (service) => hasSecretEnvironment(service) || hasBuildSecrets(service),
     );
-    const images =
-      built || imageServices.length === 0 ? undefined : yield* projectImages(plan, imageServices);
-    const builds = buildNeeds(images?.builds ?? []);
+    const images = built
+      ? builtImages(plan)
+      : yield* projectServiceImages({ provider, app }, plan, imageServices);
+    const builds = buildNeeds(images.builds);
     if (delivered.length === 0) {
       yield* resolve(plan, builds);
       return false;
@@ -156,36 +134,17 @@ export const makeSecretCheck = (input: {
     const names = new Set<ServiceName>(
       delivered.flatMap((service) => [service.name, ...oneShotJobConsumers(service)]),
     );
-    const judged = filteredPlan(images?.plan ?? plan, [...names]);
-    const projected = new Set(imageServices.map(({ name }) => name));
-    const factsOf = (service: ServicePlan): ReadonlyArray<ServiceChangeFact> => [
-      ...(request.open?.[service.name] ?? []),
-      ...(!built && (!projected.has(service.name) || images?.unsettled.has(service.name) === true)
-        ? (["image-build"] as const)
-        : []),
-      ...(Object.values(service.environment).some(
-        (value) => typeof value !== "string" && value._tag === "RouteText",
-      )
-        ? (["route-urls"] as const)
-        : []),
-    ];
-    const preview: Effect.Effect<Previews, ProviderError> =
-      provider.previewApply?.(judged, {
-        reconcile: false,
-        afterStop,
-        open: Object.fromEntries(
-          Object.values(judged.services).map((service) => [service.name, factsOf(service)]),
-        ),
-        ...(delivered.some(hasSecretFiles)
-          ? {
-              resolveSecretFiles: (
-                (opened) => (service: ServicePlan) =>
-                  opened.resolveSecretFiles(plan, service).pipe(Effect.orElseSucceed(() => undefined))
-              )(yield* open(plan)),
-            }
-          : {}),
-      }) ?? Effect.succeed({});
-    const previews = yield* Effect.orElseSucceed(preview, (): Previews => ({}));
+    const previews = yield* judgeServiceChanges(provider, {
+      images,
+      names: [...names],
+      reconcile: false,
+      afterStop,
+      open: request.open,
+      ...(delivered.some(hasSecretFiles) ? { secretFiles: { session: yield* open(plan) } } : {}),
+    }).pipe(
+      Effect.map((judged): Previews => judged ?? {}),
+      Effect.orElseSucceed((): Previews => ({})),
+    );
     yield* resolve(plan, [
       ...delivered.map((service) => containerNeed(service, previews[service.name], afterStop)),
       ...builds,

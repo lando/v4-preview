@@ -1,22 +1,28 @@
 import { describe, expect, test } from "bun:test";
 import {
+  AGENT_SOCKET_CONTAINER_DIR,
   AbsolutePath,
   AppId,
   type AppPlan,
   BUILD_PREPARE_JOB_EXTENSION_KEY,
   DEPENDENCY_ENVIRONMENT_EXTENSION_KEY,
   LANDO_DATA_ROOT_LABEL,
+  PortNumber,
   PortablePath,
   ProviderId,
+  type RouteText,
+  SSH_AGENT_SOCKET_NAME,
   type SecretFilePlan,
   SecretReference,
+  type ServiceChangeFact,
   ServiceName,
   type ServicePlan,
   appIdentityKey,
 } from "@lando/sdk/schema";
-import type { PreviewApplyOptions, ServiceChange, ServiceChangeFact } from "@lando/sdk/services";
+import type { PreviewApplyOptions, ServiceChange } from "@lando/sdk/services";
 import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Redacted } from "effect";
+import { environmentSettingsExtension } from "../src/create-fingerprint.ts";
 import { CREATE_CONFIG_LABEL, HOST_PROXY_TRANSPORT_EXTENSION_KEY } from "../src/labels.ts";
 import { serviceContainerName } from "../src/plan.ts";
 import { previewBringUp } from "../src/podman/bring-up.ts";
@@ -49,6 +55,11 @@ const service = (overrides: Partial<ServicePlan> = {}): ServicePlan =>
     command: ["serve"],
     ...overrides,
   });
+/** Variables a service's own settings gave it, recorded as the planner records them. */
+const settingVariables = (environment: ServicePlan["environment"]) => ({
+  environment,
+  extensions: environmentSettingsExtension(Object.keys(environment)),
+});
 const prepareJob = service({
   name: job,
   extensions: { [BUILD_PREPARE_JOB_EXTENSION_KEY]: { consumer: web, digest: "steps" } },
@@ -81,9 +92,12 @@ const preview = (
   plan: AppPlan,
   { api }: ReturnType<typeof engineFor>,
   options: Partial<PreviewApplyOptions> = {},
+  bringUpOptions: Partial<Parameters<typeof previewBringUp>[1]> = {},
 ) => {
   const { reconcile = false, ...rest } = options;
-  return Effect.runPromise(previewBringUp(plan, { ...fixtureHelperOptions, api, ctx, reconcile }, rest));
+  return Effect.runPromise(
+    previewBringUp(plan, { ...fixtureHelperOptions, api, ctx, reconcile, ...bringUpOptions }, rest),
+  );
 };
 
 const actionOf = (change: ServiceChange | undefined): unknown =>
@@ -260,13 +274,32 @@ describe("a one-shot job", () => {
     expect(result.changed).toBe(false);
   });
 
+  test("that needs a new container names what would make it run", async () => {
+    const earlier = service({ command: ["earlier"] });
+    const environmentJob = service({
+      name: ServiceName.make("deps"),
+      extensions: {
+        [DEPENDENCY_ENVIRONMENT_EXTENSION_KEY]: { kind: "node", consumers: [web] },
+      },
+    });
+    const app = appWith([planned, environmentJob]);
+    const answer = await preview(app, engineFor(app, [{ service: earlier }]), {
+      open: { web: ["image-build"] },
+    });
+    expect(answer.deps).toEqual({
+      change: { action: "create" },
+      idle: true,
+      idleUnless: ["image-build", "other-settings"],
+    });
+  });
+
   test("is undecided while its service is", async () => {
     const earlier = service({ command: ["earlier"] });
     const answer = await preview(plan, engineFor(plan, [{ service: earlier }, finished]), {
       open: { web: ["image-build"] },
     });
     expect(answer[job]).toEqual({
-      change: { action: "undecided", otherwise: "keep", open: ["image-build"] },
+      change: { action: "undecided", otherwise: "keep", open: ["image-build", "other-settings"] },
       idle: true,
     });
   });
@@ -282,7 +315,11 @@ describe("an unsettled fact", () => {
       const answer = await preview(plan, engineFor(plan, [{ service: planned }]), {
         open: { web: [fact] },
       });
-      expect(answer.web?.change).toEqual({ action: "undecided", otherwise: "keep", open: [fact] });
+      expect(answer.web?.change).toEqual({
+        action: "undecided",
+        otherwise: "keep",
+        open: [fact, "other-settings"],
+      });
     },
   );
 
@@ -363,4 +400,348 @@ test("a secret reference is judged by its source, and is never asked for", async
   const plan = appWith([referenced]);
   const answer = await preview(plan, engineFor(plan, [{ service: referenced }]), { afterStop: true });
   expect(answer.web?.change).toEqual({ action: "start" });
+});
+
+describe("another setting that changed while the image is not known yet", () => {
+  const seeded = service(settingVariables({ API_URL: "hunter2-old" }));
+  const desired = service(settingVariables({ API_URL: "hunter2-new" }));
+  const plan = appWith([desired]);
+  const judge = (applied: AppPlan | undefined) =>
+    preview(
+      plan,
+      engineFor(plan, [{ service: seeded }]),
+      { open: { web: ["image-build"] } },
+      applied === undefined ? {} : { applied },
+    );
+
+  test("settles a replacement when the record describes the container", async () => {
+    expect((await judge(appWith([seeded]))).web).toEqual({
+      change: { action: "replace", reason: "config" },
+      changedSettings: ["environment.API_URL"],
+    });
+  });
+
+  test.each([
+    ["no record", undefined],
+    ["a record of another container", appWith([service({ command: ["older"] })])],
+  ] as const)("stays open with %s", async (_label, applied) => {
+    expect((await judge(applied)).web).toEqual({
+      change: { action: "undecided", otherwise: "keep", open: ["image-build", "other-settings"] },
+    });
+  });
+});
+
+describe("a difference that no setting names", () => {
+  const leaf = (sourceIdentity: string) =>
+    service({
+      mounts: [
+        {
+          type: "bind",
+          origin: "service",
+          source: "/certs/web.crt",
+          target: PortablePath.make("/etc/lando/certs/leaf/web.crt"),
+          readOnly: true,
+          realization: "passthrough",
+          sourceIdentity,
+        },
+      ],
+    });
+  const judge = async (before: ServicePlan, after: ServicePlan, fact: ServiceChangeFact) => {
+    const plan = appWith([after]);
+    const answer = await preview(
+      plan,
+      engineFor(plan, [{ service: before }]),
+      { open: { web: [fact] } },
+      { applied: appWith([before]) },
+    );
+    return answer.web;
+  };
+
+  test.each<ServiceChangeFact>(["image-build", "route-urls"])(
+    "such as a new certificate settles a replacement while %s is open",
+    async (fact) => {
+      expect(await judge(leaf("issued"), leaf("not-issued"), fact)).toEqual({
+        change: { action: "replace", reason: "config" },
+      });
+      expect(await judge(leaf("issued"), leaf("issued"), fact)).toEqual({
+        change: { action: "undecided", otherwise: "keep", open: [fact] },
+      });
+    },
+  );
+
+  test("is not claimed for what the open fact itself can change", async () => {
+    const image = (ref: string) => service({ artifact: { kind: "ref", ref } });
+    expect((await judge(image("old"), image("new"), "image-build"))?.change.action).toBe("undecided");
+  });
+});
+
+describe("parking or unparking a service while another fact is open", () => {
+  const normal = service(settingVariables({ API_URL: "old" }));
+  const parked: ServicePlan = { ...normal, parked: true };
+  const changed = settingVariables({ API_URL: "new" });
+
+  test.each<readonly [string, ServicePlan, ServicePlan, Exclude<ServiceChange, { action: "keep" }>]>([
+    ["parking", normal, parked, { action: "replace", reason: "park" }],
+    ["unparking", parked, normal, { action: "replace", reason: "unpark" }],
+    [
+      "unparking with another change",
+      parked,
+      { ...normal, ...changed },
+      { action: "replace", reason: "config" },
+    ],
+  ])("%s gives the reason it has without one", async (_label, seeded, desired, expected) => {
+    const plan = appWith([desired]);
+    for (const open of [undefined, ...(["image-build", "route-urls"] as const)]) {
+      const answer = await preview(
+        plan,
+        engineFor(plan, [{ service: seeded }]),
+        { afterStop: true, ...(open === undefined ? {} : { open: { web: [open] } }) },
+        { applied: appWith([seeded]) },
+      );
+      expect([open, answer.web?.change]).toEqual([open, expected]);
+      if (expected.action === "replace" && expected.reason !== "config")
+        expect(answer.web?.changedSettings).toBeUndefined();
+    }
+  });
+});
+
+describe("a service that reads public URLs, which only the start settles", () => {
+  const url = "https://web.lndo.site:8443";
+  /** What the plan and the record keep; the container was created with the text. */
+  const reading = (environment: ServicePlan["environment"], overrides: Partial<ServicePlan> = {}) =>
+    service({ ...settingVariables(environment), ...overrides });
+  const siteUrl = (...parts: RouteText["parts"]): RouteText => ({ _tag: "RouteText", parts });
+  const webUrl = { service: "web", encoding: "raw" } as const;
+  const recorded = reading({ SITE_URL: siteUrl(webUrl, "/app"), MODE: "old" });
+  const seeded = reading({ SITE_URL: `${url}/app`, MODE: "old" });
+  const record = appWith([
+    {
+      ...recorded,
+      extensions: { ...recorded.extensions, "@lando/engine/realized-route-urls": { web: url } },
+    },
+  ]);
+  const judge = async (desired: ServicePlan, applied: AppPlan | undefined = record) => {
+    const plan = appWith([desired]);
+    const answer = await preview(
+      plan,
+      engineFor(plan, [{ service: seeded }]),
+      { open: { web: ["route-urls"] } },
+      applied === undefined ? {} : { applied },
+    );
+    return answer.web;
+  };
+  const keptUnless = (...open: readonly [ServiceChangeFact, ...ServiceChangeFact[]]) => ({
+    change: { action: "undecided" as const, otherwise: "keep" as const, open },
+  });
+  const replaced = (...changedSettings: ReadonlyArray<string>) => ({
+    change: { action: "replace" as const, reason: "config" as const },
+    changedSettings,
+  });
+
+  test("keeps its container unless the URLs change", async () => {
+    expect(await judge(recorded)).toEqual(keptUnless("route-urls"));
+  });
+
+  test.each<readonly [string, ServicePlan, ReturnType<typeof replaced>]>([
+    [
+      "another variable",
+      reading({ SITE_URL: siteUrl(webUrl, "/app"), MODE: "new" }),
+      replaced("environment.MODE"),
+    ],
+    [
+      "another setting",
+      reading({ SITE_URL: siteUrl(webUrl, "/app"), MODE: "old" }, { command: ["serve", "--new"] }),
+      replaced("command"),
+    ],
+    [
+      "the set of variables",
+      reading({ SITE_URL: siteUrl(webUrl, "/app"), MODE: "old", API_URL: siteUrl(webUrl, "/api") }),
+      replaced("environment.API_URL"),
+    ],
+  ])("is replaced when %s changed", async (_label, desired, expected) => {
+    expect(await judge(desired)).toEqual(expected);
+  });
+
+  test("keeps its container when another expression gives the same text", async () => {
+    const origin = { ...webUrl, member: "origin" } as const;
+    expect(await judge(reading({ SITE_URL: siteUrl(origin, "/app"), MODE: "old" }))).toEqual(
+      keptUnless("route-urls"),
+    );
+  });
+
+  test("claims nothing when the text around the URL changed, because the route can change with it", async () => {
+    expect(await judge(reading({ SITE_URL: siteUrl(webUrl), MODE: "old" }))).toEqual(
+      keptUnless("route-urls", "other-settings"),
+    );
+  });
+
+  test("is not said to be only parked when the text around the URL changed too", async () => {
+    const parked = (path: string) =>
+      reading({ SITE_URL: siteUrl(webUrl, path), MODE: "old" }, { parked: true });
+    expect((await judge(parked("/app")))?.change).toEqual({ action: "replace", reason: "park" });
+    expect((await judge(parked("/other")))?.change).toEqual({ action: "replace", reason: "config" });
+  });
+
+  test("claims nothing about a URL that it was not started with", async () => {
+    const apiUrl = { ...webUrl, service: "api" };
+    expect(await judge(reading({ SITE_URL: siteUrl(apiUrl, "/app"), MODE: "old" }))).toEqual(
+      keptUnless("route-urls", "other-settings"),
+    );
+    expect(await judge(recorded, appWith([recorded]))).toEqual(keptUnless("route-urls", "other-settings"));
+  });
+});
+
+describe("a container from before its service got an SSH agent, while no agent is known to run", () => {
+  const overlaid = (overrides: Partial<ServicePlan> = {}) =>
+    service({
+      environment: { SSH_AUTH_SOCK: `${AGENT_SOCKET_CONTAINER_DIR.ssh}/${SSH_AGENT_SOCKET_NAME}` },
+      mounts: [
+        {
+          type: "bind",
+          origin: "integration",
+          source: "/keys/known_hosts",
+          target: PortablePath.make("/etc/ssh/ssh_known_hosts"),
+          readOnly: true,
+          realization: "passthrough",
+        },
+      ],
+      ...overrides,
+    });
+  const judge = async (desired: ServicePlan, record: { readonly applied?: AppPlan }) => {
+    const plan = appWith([desired]);
+    const answer = await preview(
+      plan,
+      engineFor(plan, [{ service: planned }]),
+      { open: { web: ["agent-forwarding"] } },
+      record,
+    );
+    return answer.web;
+  };
+  const applied = appWith([planned]);
+
+  test("stays unless the agent changes that", async () => {
+    expect(await judge(overlaid(), { applied })).toEqual({
+      change: { action: "undecided", otherwise: "keep", open: ["agent-forwarding"] },
+    });
+  });
+
+  test("is replaced when another setting changed too", async () => {
+    expect(await judge(overlaid({ command: ["serve", "--new"] }), { applied })).toEqual({
+      change: { action: "replace", reason: "config" },
+      changedSettings: ["command"],
+    });
+  });
+
+  test("is not said to match without a record of it", async () => {
+    expect(await judge(overlaid({ command: ["serve", "--new"] }), {})).toEqual({
+      change: { action: "undecided", otherwise: "keep", open: ["agent-forwarding", "other-settings"] },
+    });
+  });
+});
+
+describe("the settings that changed since the last start", () => {
+  const changesOf = async (before: Partial<ServicePlan>, after: Partial<ServicePlan>) => {
+    const [seeded, desired] = [service(before), service(after)];
+    const plan = appWith([desired]);
+    const answer = await preview(
+      plan,
+      engineFor(plan, [{ service: seeded }]),
+      { afterStop: true },
+      { applied: appWith([seeded]) },
+    );
+    expect(answer.web?.change).toEqual({ action: "replace", reason: "config" });
+    expect(JSON.stringify(answer)).not.toContain("hunter2");
+    return answer.web?.changedSettings;
+  };
+
+  test("are named without their values", async () => {
+    expect(
+      await changesOf(
+        settingVariables({ KEPT: "same", API_URL: "old", GONE: "hunter2" }),
+        settingVariables({ KEPT: "same", API_URL: "hunter2", ADDED: "hunter2" }),
+      ),
+    ).toEqual(["environment.API_URL", "environment.GONE", "environment.ADDED"]);
+    expect(await changesOf({}, { command: ["serve", "hunter2"] })).toEqual(["command"]);
+    expect(await changesOf({}, { artifact: { kind: "ref", ref: "other" } })).toEqual(["image"]);
+    expect(await changesOf({}, { user: "1000", workingDirectory: PortablePath.make("/srv") })).toEqual([
+      "user",
+      "working_dir",
+    ]);
+  });
+
+  test("are not guessed when the record already has them", async () => {
+    const plan = appWith([service({ command: ["new"] })]);
+    const fixture = engineFor(plan, [{ service: planned }]);
+    for (const record of [{ applied: plan }, {}])
+      expect((await preview(plan, fixture, { afterStop: true }, record)).web).toEqual({
+        change: { action: "replace", reason: "config" },
+      });
+  });
+});
+
+describe("a host port Lando chose earlier", () => {
+  const published = service({
+    endpoints: [
+      {
+        port: PortNumber.make(80),
+        protocol: "tcp",
+        kind: "published",
+        publication: { bindAddress: "127.0.0.1" },
+      },
+    ],
+  });
+  const plan = appWith([published]);
+  const answerWith = async (
+    status: NonNullable<Seed["status"]>,
+    bound: "success" | "EADDRINUSE",
+    afterStop = false,
+  ) => {
+    const fixture = engineFor(plan, [{ service: published, status, exitCode: 0 }]);
+    const { request } = fixture.api;
+    Object.assign(fixture.api, {
+      request: (input: Parameters<NonNullable<typeof request>>[0]) =>
+        (request?.(input) ?? Effect.die("no request")).pipe(
+          Effect.map((response) =>
+            /^\/containers\/[^/]+\/json$/u.test(input.path) && response.status === 200
+              ? {
+                  ...response,
+                  body: JSON.stringify({
+                    ...JSON.parse(response.body),
+                    HostConfig: { PortBindings: { "80/tcp": [{ HostIp: "127.0.0.1", HostPort: "30123" }] } },
+                  }),
+                }
+              : response,
+          ),
+        ),
+    });
+    const probed: number[] = [];
+    const answer = await preview(
+      plan,
+      fixture,
+      { afterStop },
+      {
+        platform: "linux",
+        probeBind: (_host, port) => {
+          probed.push(port);
+          return Effect.succeed(bound === "success" ? { kind: bound } : { kind: bound, code: bound });
+        },
+      },
+    );
+    return { change: answer.web?.change, probed };
+  };
+
+  test("keeps a start open when something else took it", async () => {
+    expect(await answerWith("exited", "EADDRINUSE")).toEqual({
+      change: { action: "undecided", otherwise: "start", open: ["host-port"] },
+      probed: [30123],
+    });
+    expect((await answerWith("exited", "success")).change).toEqual({ action: "start" });
+  });
+
+  test("is not probed while the service itself still holds it", async () => {
+    expect(await answerWith("running", "EADDRINUSE", true)).toEqual({
+      change: { action: "start" },
+      probed: [],
+    });
+  });
 });

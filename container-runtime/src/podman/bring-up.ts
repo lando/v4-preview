@@ -45,6 +45,7 @@ import {
   landoAppNetworkName,
   landoExternalNetworkNames,
   landoServiceNetworkAttachments,
+  orderMounts,
 } from "@lando/sdk/schema";
 import type {
   ApplyOptions,
@@ -77,6 +78,12 @@ import { serviceProcessIntent } from "../command-supervision.ts";
 import { prepareContainerHelperMounts, wantsServiceEnvironmentSnapshot } from "../container-helper-mount.ts";
 import { removeRuntimeContainer } from "../container-removal.ts";
 import { readOneContainerSecrets } from "../container-secrets.ts";
+import {
+  CREATE_CONFIG_LABEL,
+  changedCreateSettings,
+  createConfigDiffers,
+  isSessionMountTarget,
+} from "../create-fingerprint.ts";
 import type { ServiceRunCreate } from "../data-plane.ts";
 import { sharedNetworkLabels } from "../data-root-labels.ts";
 import { type AdoptionReceipt, dataRootRefusal, decideDataRootOwnership } from "../data-root-ownership.ts";
@@ -129,12 +136,14 @@ import {
 } from "../native-ownership.ts";
 import { parkedDependencyFinding } from "../parking.ts";
 import {
+  commonContainerLabels,
   fingerprintInspectPublishPorts,
   fingerprintPlannedPublishPorts,
   serviceContainerName,
 } from "../plan.ts";
 import { prepareEphemeralPrivateFileMounts, preparePrivateFileMounts } from "../private-file-mounts.ts";
 import { classifyPublishRefusal } from "../publish-refusal.ts";
+import { isRouteText, withRecordedRouteUrls } from "../recorded-route-urls.ts";
 import {
   StartFailureLogRedactor,
   redactDetails,
@@ -161,6 +170,8 @@ import {
   createAssignedHostPorts,
   isHostPortBindRejection,
   prepareCreatePublishEndpoints,
+  probeServicePublishBind,
+  publishTransport,
   shouldProbeServicePublishPort,
 } from "../service-publish-ports.ts";
 import {
@@ -205,8 +216,9 @@ import {
   preflightExternalNetwork,
 } from "./bring-up-networks.ts";
 import {
-  type BringUpRecreateReason,
   bringUpRecreateReasons,
+  createConfigDrift,
+  fingerprintIsOpen,
   inspectBindSources,
   inspectContainerLabels,
   inspectImageRef,
@@ -678,6 +690,12 @@ const loweringStartFailure = (deps: BringUpDeps, service: ServicePlan, error: Se
     details: { service: service.name, field: error.field, ...error.details },
   });
 
+/** The ports a stopped container was created with; its network settings no longer list them. */
+const hostConfigOf = (body: unknown) =>
+  typeof body === "object" && body !== null && "HostConfig" in body
+    ? { HostConfig: body.HostConfig }
+    : undefined;
+
 /** What this apply decides from. Its plan has settled every fact, so no answer is undecided. */
 const serviceChangeReads = (
   deps: BringUpDeps,
@@ -696,6 +714,7 @@ const serviceChangeReads = (
       ),
     ),
   secretFilesChanged: (service, inspected) => secretFilesChanged(deps, service, inspected),
+  openStartFacts: () => Effect.succeed([]),
 });
 
 const ensureNetwork = (
@@ -1514,10 +1533,7 @@ const startService = Effect.fnUntraced(function* (
       ...(exclude === undefined ? {} : { exclude }),
     });
   let changed = false;
-  const inspectedBindings =
-    typeof inspected.body === "object" && inspected.body !== null && "HostConfig" in inspected.body
-      ? { HostConfig: inspected.body.HostConfig }
-      : undefined;
+  const inspectedBindings = hostConfigOf(inspected.body);
   let createEndpoints =
     before.exists && shouldProbeServicePublishPort(publishHost)
       ? copyInspectHostPorts(service.endpoints, inspectedBindings)
@@ -2113,26 +2129,115 @@ const readPlannedContainers = Effect.fnUntraced(function* (
 });
 
 /**
+ * Whether something else took a host port Lando chose for a container that is stopped. Its start would
+ * then fail to bind, and `bringUp` recovers by replacing the container.
+ */
+const assignedHostPortTaken = Effect.fnUntraced(function* (
+  { options }: BringUpDeps,
+  service: ServicePlan,
+  inspected: InspectedContainer,
+) {
+  const host = classifyServicePublishHost({
+    platform: options.platform ?? process.platform,
+    ...(options.daemonUrl === undefined ? {} : { daemonUrl: options.daemonUrl }),
+  });
+  // While the container runs, it holds its ports itself.
+  if (inspected.running || !shouldProbeServicePublishPort(host)) return false;
+  const probe = options.probeBind ?? probeServicePublishBind;
+  for (const [index, endpoint] of copyInspectHostPorts(
+    service.endpoints,
+    hostConfigOf(inspected.body),
+  ).entries()) {
+    const planned = service.endpoints[index];
+    if (planned?.kind !== "published" || planned.publication.hostPort !== undefined) continue;
+    if (endpoint.kind !== "published" || endpoint.publication.hostPort === undefined) continue;
+    const { bindAddress, hostPort } = endpoint.publication;
+    if (
+      (yield* probe(bindAddress ?? "127.0.0.1", hostPort, publishTransport(endpoint))).kind === "EADDRINUSE"
+    )
+      return true;
+  }
+  return false;
+});
+
+/**
+ * The plans that a container made from the record could come from. A record leaves out the mounts an
+ * integration such as agent forwarding adds, so the second plan takes them from the planned service.
+ */
+const recordedCreations = (applied: AppPlanBase, planned: ServicePlan): ReadonlyArray<AppPlanBase> => {
+  const recorded = applied.services[planned.name];
+  if (recorded === undefined) return [];
+  const added = planned.mounts.filter(
+    ({ origin, target }) =>
+      origin === "integration" &&
+      !isSessionMountTarget(target) &&
+      !recorded.mounts.some((mount) => mount.target === target),
+  );
+  const mounts = orderMounts([...recorded.mounts, ...added]);
+  return [
+    applied,
+    ...(added.length === 0
+      ? []
+      : [{ ...applied, services: { ...applied.services, [planned.name]: { ...recorded, mounts } } }]),
+  ];
+};
+
+const labelled = (plan: AppPlanBase, name: ServiceName) => {
+  const service = plan.services[name];
+  return service === undefined
+    ? undefined
+    : Result.match(commonContainerLabels(plan, service), {
+        onFailure: () => undefined,
+        onSuccess: (labels) => ({ plan, service, labels }),
+      });
+};
+
+/**
  * What `bringUp` would do to each service's container, by the decision it makes itself. Private file
  * mounts are judged by content, so nothing is staged, and a read that fails leaves its fact open.
+ * `applied` and `sanitize` give the record of the last apply and a plan in the form it is recorded in.
  */
 export const previewBringUp = Effect.fn("RuntimeProvider.previewBringUp")(function* (
   logicalPlan: AppPlanBase,
-  options: Omit<BringUpOptions, "resolveSecretFiles">,
+  options: Omit<BringUpOptions, "resolveContainerHelper" | "resolveSecretFiles"> & {
+    readonly locateContainerHelper?: BringUpOptions["resolveContainerHelper"];
+    readonly applied?: AppPlanBase;
+    readonly sanitize?: ((plan: AppPlanBase) => AppPlanBase) | undefined;
+  },
   preview: Omit<PreviewApplyOptions, "reconcile">,
 ): Effect.fn.Return<Readonly<Record<string, ServiceChangePreview>>, ProviderError> {
   const { api } = options;
   if (api?.request === undefined) return yield* missingApi(options.ctx, "previewApply");
-  const plan = yield* prepareContainerHelperMounts(logicalPlan, options);
+  const { sanitize = (recorded) => recorded } = options;
+  // The record keeps route values as expressions, but the container was created with their text.
+  const applied = options.applied && withRecordedRouteUrls(options.applied, options.applied);
+  const withLastRouteUrls = (unsettled: AppPlanBase) =>
+    applied === undefined ? unsettled : withRecordedRouteUrls(unsettled, applied);
+  const withHelperMounts = (unmounted: AppPlanBase) =>
+    prepareContainerHelperMounts(unmounted, {
+      ...options,
+      resolveContainerHelper: options.locateContainerHelper,
+    });
+  const plan = yield* withHelperMounts(logicalPlan);
   const deps = bringUpDeps(api, options, plan);
   const { inspectPlanned } = yield* readPlannedContainers(deps, api, plan);
   const { afterStop = false, open = {}, resolveSecretFiles } = preview;
   const unread = new Set<ServiceName>();
+  const uncompared = new Set<ServiceName>();
   const openFacts = (service: ServicePlan) => [
     ...(open[service.name] ?? []),
     ...(unread.has(service.name) ? (["private-file-copies"] as const) : []),
+    ...(uncompared.has(service.name) ? (["other-settings"] as const) : []),
   ];
   const reads = serviceChangeReads(deps, plan, inspectPlanned);
+  const desired = withLastRouteUrls(sanitize(logicalPlan));
+  const recordedChanges = (name: ServiceName): ReadonlyArray<string> => {
+    const before = applied?.services[name];
+    const after = desired.services[name];
+    return applied === undefined || before === undefined || after === undefined
+      ? []
+      : changedCreateSettings({ plan: applied, service: before }, { plan: desired, service: after });
+  };
   const decided = yield* decideServiceChanges<ProviderError>({
     ...reads,
     afterStop,
@@ -2152,16 +2257,48 @@ export const previewBringUp = Effect.fn("RuntimeProvider.previewBringUp")(functi
         );
       return inspected;
     }),
-    recreateReasons: (service, inspected) =>
-      Effect.sync(() =>
-        Result.getOrElse(
-          bringUpRecreateReasons(plan, service, inspected, new Set(openFacts(service))),
-          (): ReadonlyArray<BringUpRecreateReason> => {
-            unread.add(service.name);
-            return [];
-          },
-        ),
-      ),
+    recreateReasons: Effect.fnUntraced(function* (service, inspected) {
+      const facts = new Set(openFacts(service));
+      const reasons = bringUpRecreateReasons(plan, service, inspected, facts);
+      const desired = labelled(plan, service.name);
+      if (Result.isFailure(reasons) || desired === undefined) {
+        unread.add(service.name);
+        return [];
+      }
+      if (reasons.success.length > 0 || !fingerprintIsOpen(desired.labels, inspected, facts))
+        return reasons.success;
+      // The open fact hides every other setting too. Only the record of this very container shows them.
+      const creations = yield* Effect.forEach(
+        applied === undefined
+          ? []
+          : recordedCreations(applied, logicalPlan.services[service.name] ?? service),
+        withHelperMounts,
+      );
+      const created = inspected.labels?.[CREATE_CONFIG_LABEL];
+      const origin = creations
+        .map((creation) => labelled(creation, service.name))
+        .find((creation) => created !== undefined && creation?.labels[CREATE_CONFIG_LABEL] === created);
+      if (origin === undefined) {
+        uncompared.add(service.name);
+        return [];
+      }
+      // A route value that reads differently even with the last URLs is no proof: its route can change too.
+      const last = withLastRouteUrls(plan).services[service.name]?.environment ?? {};
+      const rereads = Object.entries(service.environment).some(
+        ([key, value]) => isRouteText(value) && last[key] !== origin.service.environment[key],
+      );
+      if (createConfigDiffers(origin, desired, facts))
+        return [
+          createConfigDrift(
+            plan,
+            service,
+            inspected,
+            (candidate) => !rereads && !createConfigDiffers(origin, candidate, facts),
+          ),
+        ];
+      if (rereads) uncompared.add(service.name);
+      return [];
+    }),
     secretFilesChanged: Effect.fnUntraced(
       function* (service, inspected) {
         if (!hasSecretFiles(service)) return false;
@@ -2172,12 +2309,17 @@ export const previewBringUp = Effect.fn("RuntimeProvider.previewBringUp")(functi
       },
       Effect.catch(() => Effect.succeed(undefined)),
     ),
+    openStartFacts: (service, inspected) =>
+      Effect.map(assignedHostPortTaken(deps, service, inspected), (taken) =>
+        taken ? (["host-port"] as const) : [],
+      ),
   });
   return Object.fromEntries(
-    [...decided].map(([name, { change, idle }]) => [
-      name,
-      { change, ...(idle === undefined ? {} : { idle }) },
-    ]),
+    [...decided].map(([name, { inspected: _inspected, ...decision }]) => {
+      const { change } = decision;
+      const settings = change.action === "replace" && change.reason === "config" ? recordedChanges(name) : [];
+      return [name, { ...decision, ...(settings.length === 0 ? {} : { changedSettings: settings }) }];
+    }),
   );
 });
 

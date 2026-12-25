@@ -423,6 +423,7 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
+| `--dry-run` | Report what the command would change and which secrets it needs, without changing anything. |
 | `--no-snapshot` | Skip restore points before in-place database upgrades. |
 | `--service, -s` | Rebuild a specific planned service and its prerequisites (repeatable). |
 | `--yes, -y` | Skip the confirmation prompt. |
@@ -532,6 +533,7 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
+| `--dry-run` | Report what the command would change and which secrets it needs, without changing anything. |
 | `--no-snapshot` | Skip restore points before in-place database upgrades. |
 | `--service, -s` | Restart a specific planned service without pulling in dependencies (repeatable). |
 
@@ -632,6 +634,7 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
+| `--dry-run` | Report what the command would change and which secrets it needs, without changing anything. |
 | `--no-snapshot` | Skip restore points before in-place database upgrades. |
 | `--park` | Park the named services: run Lando's holding process instead of each service's own, so you can work in it before its command works. Prerequisites start normally; `lando start` runs the service's own process again. |
 | `--service, -s` | Service to start, with its prerequisites (repeatable). |

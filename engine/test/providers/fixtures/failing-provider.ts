@@ -39,6 +39,7 @@ export const failingProvider = (): Required<RuntimeProviderShape> => {
     openAgentSocketBridge: fail,
     buildArtifact: fail,
     pullArtifact: fail,
+    findArtifact: fail,
     removeArtifact: fail,
     listArtifacts: () => Effect.fail(availabilityError),
     inspectAppliedFileSync: fail,

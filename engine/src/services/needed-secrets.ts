@@ -5,10 +5,10 @@ import {
   type SecretStoreError,
   SecretsUnavailableError,
 } from "@lando/sdk/errors";
-import type { AppPlanBase, SecretFileSource, ServicePlan } from "@lando/sdk/schema";
+import type { AppPlanBase, PreviewedSecret, SecretFileSource, ServicePlan } from "@lando/sdk/schema";
 import { parseSecretReference } from "@lando/sdk/secrets";
-import type { EnvironmentValueResolverSession } from "@lando/sdk/services";
-import { Cause, Effect, Result } from "effect";
+import { ConfigService, type EnvironmentValueResolverSession, SecretStore } from "@lando/sdk/services";
+import { Cause, Effect, Option, Result } from "effect";
 
 /** What one service needs from its secret sources. */
 export interface SecretNeed {
@@ -42,8 +42,9 @@ export const hasSecretEnvironment = (service: ServicePlan): boolean =>
 /** One lookup: a store reference, or a host file or variable that only its own service entry can read. */
 interface Lookup {
   readonly key: string;
+  readonly name: string;
+  readonly source: PreviewedSecret["source"];
   readonly scheme?: string | undefined;
-  readonly fromStore: boolean;
   readonly services: Set<string>;
   readonly read: Effect.Effect<unknown, SecretStoreError | EnvironmentValueResolutionError>;
 }
@@ -63,8 +64,9 @@ const lookupsOf = (
     const parsed = parseSecretReference(reference);
     add(service, {
       key: `reference:${reference}`,
+      name: reference,
+      source: "store",
       scheme: Result.isSuccess(parsed) ? parsed.success.scheme : undefined,
-      fromStore: true,
       read: session.resolveEnvironment({ SECRET: { _tag: "SecretRef", reference } }),
     });
   };
@@ -73,7 +75,10 @@ const lookupsOf = (
     source: SecretFileSource,
     read: Effect.Effect<unknown, SecretStoreError | EnvironmentValueResolutionError>,
   ) => {
-    if (source.kind !== "value") add(service, { key: JSON.stringify(source), fromStore: false, read });
+    if (source.kind === "file")
+      add(service, { key: JSON.stringify(source), name: source.path, source: "host-file", read });
+    else if (source.kind === "environment")
+      add(service, { key: JSON.stringify(source), name: source.variable, source: "host-variable", read });
     else if (source.value._tag === "SecretRef") addReference(service, source.value.reference);
     else
       for (const part of source.value.parts)
@@ -129,8 +134,8 @@ export const unavailableSecrets = Effect.fnUntraced(function* (
 ) {
   const failed: { readonly error: SecretStoreError; readonly services: Set<string> }[] = [];
   const closed = new Map<string | undefined, Set<string>>();
-  for (const { read, scheme, fromStore, services } of lookupsOf(session, plan, needs)) {
-    const waiting = fromStore ? closed.get(scheme) : undefined;
+  for (const { read, scheme, source, services } of lookupsOf(session, plan, needs)) {
+    const waiting = source === "store" ? closed.get(scheme) : undefined;
     if (waiting !== undefined) {
       for (const name of services) waiting.add(name);
       continue;
@@ -196,3 +201,66 @@ export const resolveNeededSecrets = (
     }),
     { discard: true },
   ).pipe(reportAllUnavailable(unavailableSecrets(session, plan, needs)));
+
+/** Which store references a preview may read: only bare ids that the host's environment serves. */
+export const environmentStoreReferences = Effect.gen(function* () {
+  const store = Option.getOrUndefined(yield* Effect.serviceOption(SecretStore))?.id;
+  const config = yield* Effect.serviceOption(ConfigService);
+  const defaultStore =
+    store === "routed"
+      ? ((Option.isSome(config) ? yield* config.value.get("defaultSecretStore") : undefined) ?? "env")
+      : store;
+  return {
+    defaultStore,
+    readable: (reference: string) =>
+      defaultStore === "env" &&
+      Result.match(parseSecretReference(reference), {
+        onFailure: () => true,
+        onSuccess: ({ scheme }) => scheme === undefined,
+      }),
+  };
+});
+
+/** Whether every source of these files can be read without contacting a secret store. */
+export const readsOnlyHost = (
+  sources: ReadonlyArray<SecretFileSource>,
+  readable: (reference: string) => boolean,
+): boolean =>
+  sources.every((source) => {
+    if (source.kind !== "value") return true;
+    if (source.value._tag === "SecretRef") return readable(source.value.reference);
+    return source.value.parts.every((part) => typeof part === "string" || readable(part.reference));
+  });
+
+/** Every secret the needs name and whether it is there. A store other than the environment is not asked. */
+export const describeSecrets = Effect.fnUntraced(function* (
+  session: EnvironmentValueResolverSession,
+  plan: AppPlanBase,
+  needs: { readonly certain: ReadonlyArray<SecretNeed>; readonly possible: ReadonlyArray<SecretNeed> },
+  { defaultStore, readable }: Effect.Success<typeof environmentStoreReferences>,
+) {
+  const certain = new Set(lookupsOf(session, plan, needs.certain).map(({ key }) => key));
+  return yield* Effect.forEach(
+    lookupsOf(session, plan, [...needs.certain, ...needs.possible]),
+    Effect.fnUntraced(function* ({ key, name, source, scheme, services, read }) {
+      const storeId = source === "store" ? (scheme ?? defaultStore) : undefined;
+      const secret = {
+        name,
+        source,
+        ...(storeId === undefined ? {} : { store: storeId }),
+        services: [...services],
+        needed: certain.has(key) ? ("yes" as const) : ("maybe" as const),
+      };
+      if (source === "store" && !readable(name)) return { ...secret, status: "unchecked" as const };
+      return Result.match(yield* Effect.result(read), {
+        onSuccess: (): PreviewedSecret => ({ ...secret, status: "available" }),
+        onFailure: ({ message, remediation }): PreviewedSecret => ({
+          ...secret,
+          status: "missing",
+          message,
+          remediation,
+        }),
+      });
+    }),
+  );
+});

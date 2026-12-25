@@ -38,6 +38,7 @@ describe("ContainerHelperAssets tag", () => {
         return yield* assets.resolve(target);
       }).pipe(
         Effect.provideService(ContainerHelperAssets, {
+          locate: () => Effect.die("unused"),
           resolve: () => Effect.succeed(helper),
         }),
       ),

@@ -37,6 +37,8 @@ export const PUBLIC_SCHEMA_CONTRACT_FIXTURES = {
   StartedService: "sdk/test/schema/service-info.test.ts",
   LandofileEventsOutcome: "sdk/test/schema/app-results.test.ts",
   InfoAppResult: "sdk/test/schema/app-results.test.ts",
+  PreviewAppResult: "sdk/test/schema/app-results.test.ts",
+  PreviewedSecret: "sdk/test/schema/app-results.test.ts",
   ExecAppResult: "sdk/test/schema/app-results.test.ts",
   ShareStopAppResult: "sdk/test/schema/app-results.test.ts",
   RecipeSource: "sdk/test/recipes/source-compiler.test.ts",

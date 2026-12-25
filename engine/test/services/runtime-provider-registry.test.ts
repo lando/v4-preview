@@ -84,7 +84,10 @@ const registryLayer = (
     Layer.provideMerge(
       Layer.succeed(
         ContainerHelperAssets,
-        ContainerHelperAssets.of({ resolve: () => Effect.die("unused helper") }),
+        ContainerHelperAssets.of({
+          locate: () => Effect.die("unused helper"),
+          resolve: () => Effect.die("unused helper"),
+        }),
       ),
     ),
     Layer.provideMerge(Layer.succeed(ManagedFileService, managedFiles.service)),

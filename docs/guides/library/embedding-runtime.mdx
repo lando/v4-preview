@@ -137,6 +137,21 @@ An applied-only handle has no authored plan of its own, and each operation reads
 
 That is a privacy boundary: an existing handle does not observe a later app `agentEnv: false` edit. Invocation-time `ConfigService.get("agentEnv")` and the current `LANDO_AGENT_ENV=0` emergency veto still disable automatic forwarding. Global config is a snapshot taken when the runtime was built, so a later `config.yml` edit is not seen until you build a new runtime. Vetoes do not remove explicit service or command env and do not revoke commands already running. Provider status remains live, including shallow `info`, which does not load a Landofile for a supplied target.
 
+## Preview a start, restart, or rebuild
+
+`app.previewChanges()` tells you what an operation would do, and changes nothing. Pass the `operation`, and the `services`, `park`, or `reconcile` you would give it:
+
+```ts
+const preview = yield* app.previewChanges({ operation: "restart" });
+
+const replaced = preview.services.filter((entry) => entry.action === "replace");
+const missing = preview.secrets.filter((secret) => secret.status === "missing");
+```
+
+`preview.services` has one entry for each service the operation covers. An entry is `undecided` when only the real operation can tell, for example because Lando has to build an image first. Its `open` field lists what isn't settled. An entry is `unknown` when Lando couldn't look at the container, and `preview.notes` says why. A missing secret is part of the report, not an error, and no field holds a secret's value.
+
+The call fails where the operation would refuse to begin, for example when a service you named doesn't exist. It never asks for approval, starts a runtime, or publishes lifecycle events. [See what a command would change](../tutorial/app-lifecycle.mdx#see-what-a-command-would-change) shows the same report on the command line.
+
 ## Approve a destructive task or sync
 
 The library never asks on a terminal. A call that would delete or overwrite data needs your approval in its options, and without it fails with `CommandConfirmationError` before anything changes:
@@ -373,6 +388,64 @@ const program = openLandoRuntime({
 
 const info = await Effect.runPromise(Effect.scoped(program));
 console.log(info.app, info.services.map((service) => service.service));`}
+      />
+    </Step>
+  </Scenario>
+
+  <Scenario id="preview-changes">
+    <Step name="preview-then-start">
+      <Run
+        runtime="library"
+        code={`const [{ RouterService }, { TestRouterService }, { ServiceName }] = yield* Effect.promise(() =>
+  Promise.all([import("@lando/core/services"), import("@lando/sdk/test"), import("@lando/core/schema")]),
+);
+let applied = 0;
+const provider = LandoCore.RuntimeProvider.of({
+  ...LandoTesting.TestRuntimeProvider,
+  previewApply: ({ services }) => Effect.succeed(
+    Object.fromEntries(Object.keys(services).map((name) => [name, { change: { action: "create" as const } }])),
+  ),
+  apply: (plan, options) => LandoTesting.TestRuntimeProvider.apply(plan, options).pipe(
+    Effect.tap(() => Effect.sync(() => { applied += 1; })),
+  ),
+});
+yield* Effect.promise(() =>
+  Bun.write(
+    join(context.testDir, ".lando.yml"),
+    "name: embedded-preview\nruntime: 4\nprovider: test\nservices:\n  cache:\n    type: redis\n",
+  ),
+);
+const runtime = yield* LandoCore.openLandoRuntime({
+  cwd: context.testDir,
+  plugins: {
+    policy: "bundled-only",
+    layers: [
+      LandoTesting.withService(LandoCore.RuntimeProvider, provider),
+      LandoTesting.withService(LandoCore.RuntimeProviderRegistry, LandoTesting.makeTestRuntimeProviderRegistry({
+        select: () => Effect.succeed(provider),
+      })),
+      LandoTesting.withService(RouterService, TestRouterService),
+    ],
+  },
+});
+const app = yield* runtime.app();
+const preview = yield* app.previewChanges({ operation: "start" });
+expect(preview).toMatchObject({
+  dryRun: true,
+  app: "embedded-preview",
+  services: [{ service: "cache", action: "create" }],
+});
+expect(applied).toBe(0);
+const refused = yield* Effect.flip(
+  app.previewChanges({ operation: "restart", services: [ServiceName.make("nope")] }),
+);
+expect(refused._tag).toBe("ServiceNotFoundError");
+yield* app.start();
+expect(applied).toBe(1);`}
+        displayCode={`const app = yield* runtime.app();
+const preview = yield* app.previewChanges({ operation: "start" });
+
+for (const entry of preview.services) console.log(entry.service, entry.action);`}
       />
     </Step>
   </Scenario>
