@@ -14,16 +14,21 @@ import type { AppPlanBase } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
 import {
   AppPlanSanitizer,
+  type ConfigService,
   ContainerHelperAssets,
   Downloader,
   EventService,
   HostEnvironment,
   PathsService,
   ProcessRunner,
+  RuntimeNetworkSettings,
 } from "@lando/sdk/services";
 import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { type Context, Effect, Option } from "effect";
+import { Context, Effect, Option } from "effect";
+import { GlobalConfigSources } from "../services/config.ts";
 import { resolveScopedHostEnv } from "../services/host-execution-context.ts";
+import { proxyCredentialRedactions } from "../services/proxy-redaction.ts";
+import { resolveRuntimeNetworkSettings } from "../services/runtime-network.ts";
 import {
   type HostProbeRunners,
   interruptOnAbort,
@@ -45,6 +50,8 @@ interface ProviderRuntimeContext {
   readonly redaction: Option.Option<Context.Service.Shape<typeof RedactionService>>;
   readonly privateFileAccess: PrivateFileAccess;
   readonly errorRedactor: Redactor;
+  readonly configService: Context.Service.Shape<typeof ConfigService>;
+  readonly configSources: Option.Option<Context.Service.Shape<typeof GlobalConfigSources>>;
   readonly hostEnv?: Readonly<Record<string, string | undefined>>;
 }
 
@@ -59,6 +66,24 @@ export const makeProviderFactory = (services: ProviderRuntimeContext) => {
     privateFileAccess,
     errorRedactor,
   } = services;
+  const networkSettings = Effect.fnUntraced(function* (
+    env: Readonly<Record<string, string | undefined>> | undefined,
+  ) {
+    const settings = yield* resolveRuntimeNetworkSettings(services.configService, env ?? process.env).pipe(
+      Effect.provide(
+        Option.match(services.configSources, {
+          onNone: Context.empty,
+          onSome: (sources) => Context.make(GlobalConfigSources, sources),
+        }),
+      ),
+    );
+    const { http, https } = settings?.proxy ?? {};
+    if (Option.isSome(redaction))
+      yield* redaction.value.registerValues(
+        proxyCredentialRedactions([http, https].filter((url) => url !== undefined)),
+      );
+    return settings;
+  });
   return (
     descriptor: { readonly contribution: RuntimeProviderContribution; readonly context: LandoPluginContext },
     desired?: AppPlanBase,
@@ -89,17 +114,18 @@ export const makeProviderFactory = (services: ProviderRuntimeContext) => {
           Option.getOrUndefined(yield* Effect.serviceOption(ProcessRunner)),
           Option.getOrUndefined(yield* Effect.serviceOption(RedactionService)),
         ],
-        build: contribution
-          .make(context)
-          .pipe(
-            Effect.provideService(PathsService, paths),
-            Effect.provideService(Downloader, downloader),
-            Effect.provideService(ContainerHelperAssets, envContainerHelperAssets),
-            Effect.provideService(AppPlanSanitizer, appPlanSanitizer),
-            effectiveEnv === undefined
-              ? (effect) => effect
-              : Effect.provideService(HostEnvironment, effectiveEnv),
+        build: networkSettings(effectiveEnv).pipe(
+          Effect.flatMap((settings) =>
+            contribution.make(context).pipe(Effect.provideService(RuntimeNetworkSettings, settings)),
           ),
+          Effect.provideService(PathsService, paths),
+          Effect.provideService(Downloader, downloader),
+          Effect.provideService(ContainerHelperAssets, envContainerHelperAssets),
+          Effect.provideService(AppPlanSanitizer, appPlanSanitizer),
+          effectiveEnv === undefined
+            ? (effect) => effect
+            : Effect.provideService(HostEnvironment, effectiveEnv),
+        ),
       }).pipe(
         Effect.map((runtime) =>
           withProviderErrorRedaction(

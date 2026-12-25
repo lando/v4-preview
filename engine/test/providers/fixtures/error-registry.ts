@@ -51,6 +51,7 @@ export const errorFields = {
 interface RegistryOptions {
   readonly contribution?: Partial<RuntimeProviderContribution>;
   readonly redaction?: RedactionServiceShape;
+  readonly config?: Readonly<Record<string, unknown>>;
 }
 
 export const registryLayer = (provider: RuntimeProviderShape, options: RegistryOptions = {}) => {
@@ -82,7 +83,7 @@ export const registryLayer = (provider: RuntimeProviderShape, options: RegistryO
       ]),
     },
   ];
-  const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProvider: id });
+  const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProvider: id, ...options.config });
   const unsupported = (name: string) =>
     Effect.fail(
       new PluginLoadError({
