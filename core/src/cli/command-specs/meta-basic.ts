@@ -71,8 +71,7 @@ import {
   renderMetaXResult,
 } from "../commands/bun";
 import { presentConfigResult } from "../commands/config";
-import { configRedactionTokens, withMaskedSelection } from "../commands/config-redaction";
-import { panelRedactor } from "../commands/config-yaml";
+import { configRedactionTokens } from "../commands/config-redaction";
 import {
   ShellenvInstallRecordError,
   normalizeShellenvShell,
@@ -136,8 +135,8 @@ export const metaConfigSpec: LandoCommandSpec<ConfigResult> = {
   redactionTokens: configRedactionTokens,
   run: Effect.fn("ConfigCommand.run")(function* (input: unknown) {
     return yield* runConfig(metaConfigOptionsFromInput(input, yield* CliInvocation));
-  }, withMaskedSelection),
-  render: (result, _input, ctx) => presentConfigResult(result, panelRedactor(ctx)),
+  }),
+  render: (result) => presentConfigResult(result),
 };
 
 const metaEventsFollowMeta = builtInMeta("meta:events:follow");

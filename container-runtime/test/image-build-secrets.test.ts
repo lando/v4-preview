@@ -91,7 +91,7 @@ const build = (input: {
     {
       providerId: "podman",
       api: { request: input.api.request },
-      hostEnv: {},
+      sourceEnv: {},
       buildSecrets: input.supported ?? true,
     },
   );

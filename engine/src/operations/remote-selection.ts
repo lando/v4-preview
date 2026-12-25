@@ -27,7 +27,7 @@ const unavailable = (requested?: string): RemoteProviderUnavailableError =>
 
 export const outputRedactor = Effect.fnUntraced(function* (profile: RedactionProfile) {
   const service = yield* Effect.serviceOption(RedactionService);
-  const options = { hostEnv: yield* resolveScopedHostEnv(process.env) };
+  const options = { sourceEnv: yield* resolveScopedHostEnv(process.env) };
   return service._tag === "Some"
     ? yield* service.value.forProfile(profile, options)
     : createStandaloneRedactor(profile, options);

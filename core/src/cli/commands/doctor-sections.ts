@@ -92,11 +92,11 @@ export const selectedDoctorSections = (table: ReadonlyArray<DoctorSection>, opti
 
 export const doctorSections = (input: {
   readonly options: DoctorOptions;
-  readonly hostEnv: Readonly<Record<string, string | undefined>>;
+  readonly sourceEnv: Readonly<Record<string, string | undefined>>;
   readonly budgetMs: number;
   readonly redact: (value: string) => string;
 }): ReadonlyArray<DoctorSection> => {
-  const { options, hostEnv, budgetMs, redact } = input;
+  const { options, sourceEnv, budgetMs, redact } = input;
   return [
     runtimeSection({ id: "provider", run: doctor(options) }),
     runtimeSection({
@@ -126,7 +126,7 @@ export const doctorSections = (input: {
     }),
     configSection({
       id: "network-trust",
-      run: networkTrustDoctorStatus(hostEnv).pipe(
+      run: networkTrustDoctorStatus(sourceEnv).pipe(
         Effect.map((status): DoctorSectionResult => ({ checks: [status] })),
       ),
     }),
@@ -151,14 +151,14 @@ export const doctorSections = (input: {
         Effect.provide(BunFileSystem.layer),
         Effect.flatMap((roots) =>
           Effect.gen(function* () {
-            const git = yield* gitGlobalIgnoreDoctor(hostEnv, redact);
+            const git = yield* gitGlobalIgnoreDoctor(sourceEnv, redact);
             const seed = yield* databaseAdminSeedRootDoctor(redact, {
               fix: options.fix === true,
-              env: hostEnv,
+              env: sourceEnv,
             });
             const web = yield* webReportStorageDoctor(redact, {
               fix: options.fix === true,
-              env: hostEnv,
+              env: sourceEnv,
             });
             const fixes = [...(roots.fixes ?? []), ...(seed.fixes ?? []), ...(web.fixes ?? [])];
             return {

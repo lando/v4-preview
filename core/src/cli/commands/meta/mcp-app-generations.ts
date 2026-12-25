@@ -33,7 +33,7 @@ export const makeMcpAppGenerations = Effect.fnUntraced(function* (input: {
   readonly policy: McpAllowPolicy;
 }) {
   const redaction = Context.get(input.host, RedactionService);
-  const hostEnv = { ...(yield* CliInvocation).env };
+  const sourceEnv = { ...(yield* CliInvocation).env };
   const policy = input.runtime.pluginPolicy;
   const generations = yield* makeAppGenerations<
     GenerationHostServices,
@@ -46,7 +46,7 @@ export const makeMcpAppGenerations = Effect.fnUntraced(function* (input: {
     build: input.runtime.generation,
     project: Effect.fnUntraced(function* ({ key, context }) {
       const graph = Context.get(context, PluginContributionGraph);
-      const redactor = yield* redaction.forProfile("secrets", { hostEnv });
+      const redactor = yield* redaction.forProfile("secrets", { sourceEnv });
       const projection = yield* projectMcpPluginCommands(graph, redactor, input.policy);
       return {
         key,
@@ -56,7 +56,7 @@ export const makeMcpAppGenerations = Effect.fnUntraced(function* (input: {
       } satisfies McpAppGenerationRecord;
     }),
     refresh: Effect.fnUntraced(function* (record: McpAppGenerationRecord) {
-      const redactor = yield* redaction.forProfile("secrets", { hostEnv });
+      const redactor = yield* redaction.forProfile("secrets", { sourceEnv });
       const commands = yield* retryFailedMcpPluginCommands(
         Context.get(record.context, PluginContributionGraph),
         record.commands,

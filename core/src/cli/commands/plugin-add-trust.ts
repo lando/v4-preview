@@ -48,7 +48,7 @@ const trustRequired = (
 const formatPostinstallPreview = Effect.fnUntraced(function* (script: string) {
   const redaction = yield* Effect.serviceOption(RedactionService);
   const invocation = yield* Effect.serviceOption(CliInvocation);
-  const scoped = Option.isSome(invocation) ? { hostEnv: invocation.value.env } : {};
+  const scoped = Option.isSome(invocation) ? { sourceEnv: invocation.value.env } : {};
   const redactor = Option.isSome(redaction)
     ? yield* redaction.value.forProfile("secrets", scoped)
     : createStandaloneRedactor("secrets", scoped);

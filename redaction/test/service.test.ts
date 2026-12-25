@@ -137,7 +137,7 @@ describe("RedactionService.layer", () => {
     const redactor = await runWithStore(
       Effect.flatMap(RedactionService, (service) =>
         service.forProfile("secrets", {
-          hostEnv: {
+          sourceEnv: {
             US374_VERIFY_SECRET: secrets[0],
             API_TOKENS: secrets[1],
             "api-token": secrets[2],
@@ -159,7 +159,7 @@ describe("RedactionService.layer", () => {
     const redactor = await runWithStore(
       Effect.flatMap(RedactionService, (service) =>
         service.forProfile("secrets", {
-          hostEnv: {
+          sourceEnv: {
             "com.example.password": dotted,
             "dev.example.db-password": hyphenated,
             DB_PASSWORD: underscored,
@@ -180,7 +180,7 @@ describe("RedactionService.layer", () => {
     const redactor = await runWithStore(
       Effect.flatMap(RedactionService, (service) =>
         service.forProfile("secrets", {
-          hostEnv: { "com.example.password": "32", "com.example.token": "38;2;255;0;0" },
+          sourceEnv: { "com.example.password": "32", "com.example.token": "38;2;255;0;0" },
         }),
       ),
       {},
@@ -193,7 +193,7 @@ describe("RedactionService.layer", () => {
     const secret = "host-proxy-session-token";
     const redactor = await runWithStore(
       Effect.flatMap(RedactionService, (service) =>
-        service.forProfile("secrets", { hostEnv: { LANDO_HOST_PROXY_TOKEN: secret } }),
+        service.forProfile("secrets", { sourceEnv: { LANDO_HOST_PROXY_TOKEN: secret } }),
       ),
       {},
     );
@@ -204,7 +204,7 @@ describe("RedactionService.layer", () => {
   test("standalone redactor masks source env values for secret-bearing keys", () => {
     const secret = "us374-standalone-secret";
     const redactor = createStandaloneRedactor("secrets", {
-      hostEnv: { US374_VERIFY_SECRET: secret },
+      sourceEnv: { US374_VERIFY_SECRET: secret },
     });
 
     const redacted = redactor.redactString(`provider leaked ${secret}`);
@@ -229,7 +229,7 @@ describe("RedactionService.layer", () => {
     const redactor = await runWithStore(
       Effect.flatMap(RedactionService, (service) =>
         service.forProfile("secrets", {
-          hostEnv: { SOME_KEY: "32", OTHER_TOKEN: "95", REAL_SECRET: "real-secret-value" },
+          sourceEnv: { SOME_KEY: "32", OTHER_TOKEN: "95", REAL_SECRET: "real-secret-value" },
         }),
       ),
       {},

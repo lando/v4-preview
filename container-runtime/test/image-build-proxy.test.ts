@@ -69,7 +69,7 @@ const dispatch = async (
   await Effect.runPromise(
     buildContainerArtifact(request, {
       providerId,
-      hostEnv: {},
+      sourceEnv: {},
       ...(docker === undefined ? {} : { engine: "docker" as const }),
       api: {
         request: (http: ContainerBuildHttpRequest) =>
@@ -174,7 +174,7 @@ test("keeps the proxy password out of a failed build request's whole error", asy
   const exit = await Effect.runPromiseExit(
     buildContainerArtifact(requestFor({ kind: "ref", ref: "debian:12" }), {
       providerId,
-      hostEnv: {},
+      sourceEnv: {},
       api: {
         request: ({ method, path }) => {
           const details = { method, path };

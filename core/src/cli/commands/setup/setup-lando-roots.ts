@@ -114,7 +114,7 @@ export const applyLandoRootsPrivacy = Effect.fnUntraced(function* (
     return;
   }
 
-  const { redact } = yield* resolveSecretsRedactor({ hostEnv: (yield* CliInvocation).env });
+  const { redact } = yield* resolveSecretsRedactor({ sourceEnv: (yield* CliInvocation).env });
   const paths = left.map(({ path }) => redact(path));
   const manual = redact(rootPrivacyManualCommands(left));
   if (!approved) {

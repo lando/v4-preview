@@ -70,7 +70,7 @@ export const withHostProxyCall = Effect.fnUntraced(function* <A, E, R>(
 ) {
   const events = yield* EventService;
   const invocation = yield* CliInvocation;
-  const redactor = yield* (yield* RedactionService).forProfile("secrets", { hostEnv: invocation.env });
+  const redactor = yield* (yield* RedactionService).forProfile("secrets", { sourceEnv: invocation.env });
   const common = {
     app: call.app,
     callId: call.callId,

@@ -179,7 +179,7 @@ export const makeInitReview = Effect.fnUntraced(function* (input: {
   const interaction = yield* InteractionService;
   if (!(yield* interaction.isInteractive)) return undefined;
   const redaction = yield* RedactionService;
-  const redactor = yield* redaction.forProfile("secrets", { hostEnv: (yield* CliInvocation).env });
+  const redactor = yield* redaction.forProfile("secrets", { sourceEnv: (yield* CliInvocation).env });
   const config = yield* Effect.serviceOption(ConfigService);
   const onPrepared: NonNullable<InitAppOptions["onPrepared"]> = Effect.fnUntraced(function* (review) {
     const snapshot = Option.isSome(config) ? yield* config.value.load : undefined;

@@ -211,7 +211,7 @@ for (const stage of ["success", "invalid", "denied", "busy"] as const) {
     };
     await Effect.runPromise(
       Effect.gen(function* () {
-        const redactor = yield* redaction.forProfile("secrets", { hostEnv: {} });
+        const redactor = yield* redaction.forProfile("secrets", { sourceEnv: {} });
         yield* dispatchTool(
           { toolId: command.id, input },
           {
@@ -223,7 +223,7 @@ for (const stage of ["success", "invalid", "denied", "busy"] as const) {
             allowlistSource: "tooling",
             redactor,
             resultRedactor: (tokens) =>
-              redaction.forProfile("secrets", { authoritativeTokens: tokens, hostEnv: {} }),
+              redaction.forProfile("secrets", { authoritativeTokens: tokens, sourceEnv: {} }),
             execute: () =>
               Effect.sync(() => {
                 executions++;
@@ -319,7 +319,7 @@ test("actual MCP session rejects unknown tooling top-level names without retaini
   expect(text).not.toContain(canary);
   expect(text).not.toContain(JSON.stringify(canary).slice(1, -1));
   expect(text).not.toContain(JSON.stringify(JSON.stringify(canary).slice(1, -1)).slice(1, -1));
-  const redactor = await Effect.runPromise(redaction.forProfile("secrets", { hostEnv: {} }));
+  const redactor = await Effect.runPromise(redaction.forProfile("secrets", { sourceEnv: {} }));
   expect(redactor.redactString(canary)).toBe("[redacted]");
 });
 
@@ -358,9 +358,9 @@ for (const group of ["flags", "args"] as const) {
               registry: new Map([[command.id, entry]]),
               effective: new Set([command.id]),
               allowlistSource: "tooling",
-              redactor: yield* redaction.forProfile("secrets", { hostEnv: {} }),
+              redactor: yield* redaction.forProfile("secrets", { sourceEnv: {} }),
               resultRedactor: (tokens) =>
-                redaction.forProfile("secrets", { hostEnv: {}, authoritativeTokens: tokens }),
+                redaction.forProfile("secrets", { sourceEnv: {}, authoritativeTokens: tokens }),
               execute: () =>
                 Effect.sync(() => {
                   executions++;

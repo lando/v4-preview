@@ -100,3 +100,13 @@ export const orderByLayout = (
     ...added.filter(([, value]) => isNested(value)),
   ];
 };
+
+/** The block scalar the Lando 4 reader reads back as exactly `value`, or undefined when it needs quotes. */
+export const blockTextLines = (value: unknown): readonly [header: string, ...body: string[]] | undefined => {
+  if (typeof value !== "string" || !value.includes("\n") || !isWellFormedUtf16(value)) return undefined;
+  if (/^[ \t\n]|\n\n$|[^\P{Cc}\t\n]|[\u2028\u2029\ufeff\ufffe\uffff]/u.test(value)) return undefined;
+  const isClipped = value.endsWith("\n");
+  const body = (isClipped ? value.slice(0, -1) : value).split("\n");
+  if (body.some((line) => line !== "" && line.trim() === "")) return undefined;
+  return [isClipped ? "|" : "|-", ...body];
+};

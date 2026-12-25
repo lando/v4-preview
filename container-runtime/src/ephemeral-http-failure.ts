@@ -51,7 +51,7 @@ export const ensureEphemeral2xx = (
     const tokens = { authoritativeTokens: [...values, ...collectUrlCredentialValues(values)] };
     const redactor =
       options.redactorFor === undefined
-        ? createStandaloneRedactor("secrets", tokens)
+        ? createStandaloneRedactor("secrets", { ...tokens, sourceEnv: {} })
         : yield* options.redactorFor(tokens);
     const reason = boundedReason(apiReasonFromBody(response, redactor));
     const status = reason === undefined ? `HTTP ${response.status}` : `HTTP ${response.status}: ${reason}`;

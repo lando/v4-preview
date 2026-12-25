@@ -39,7 +39,7 @@ const capturedAt = DateTime.now.pipe(
 const snapshotOptions = Effect.fnUntraced(function* (selected: boolean) {
   const { env } = yield* CliInvocation;
   // Read after the operation so every secret it registered is masked.
-  const redactor = yield* (yield* RedactionService).forProfile("secrets", { hostEnv: env });
+  const redactor = yield* (yield* RedactionService).forProfile("secrets", { sourceEnv: env });
   return { selected, capturedAt: yield* capturedAt, redactor };
 });
 
@@ -82,7 +82,7 @@ const redactedFailure = (
   Effect.gen(function* () {
     const failure = Option.getOrUndefined(Cause.findErrorOption(cause));
     if (!(failure instanceof WebReportError)) return undefined;
-    const { redact } = yield* resolveSecretsRedactor({ hostEnv: env });
+    const { redact } = yield* resolveSecretsRedactor({ sourceEnv: env });
     if (failure.refusal !== undefined) {
       const advice =
         adviceContext === undefined ? "" : webReportPrivacyAdvice(failure.refusal, adviceContext);
@@ -134,7 +134,7 @@ const warnOperationFailure = (fallback: string) =>
 const present = Effect.fnUntraced(
   function* (report: WebReport) {
     const { env, io } = yield* CliInvocation;
-    const redactor = yield* (yield* RedactionService).forProfile("secrets", { hostEnv: env });
+    const redactor = yield* (yield* RedactionService).forProfile("secrets", { sourceEnv: env });
     yield* writeDiagnosticLine(`Web report: ${escapeDiagnosticText(redactor.redactString(report.path))}`);
     if (io.isTTY && io.stdoutIsTTY && canOpenHost({ platform: process.platform, env })) {
       yield* report.open.pipe(

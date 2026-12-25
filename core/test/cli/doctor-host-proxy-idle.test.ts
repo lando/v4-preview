@@ -95,7 +95,7 @@ test("idle report exposes host privacy and separately skips reachability without
       hostProxyTransportDoctorChecks({
         provider: TestRuntimeProvider,
         runtimeIdle: true,
-        hostEnv: {},
+        sourceEnv: {},
       }).pipe(Effect.provide(HostProxyDoctorFileSystem.layer), Effect.provideService(PathsService, paths)),
     );
     expect(

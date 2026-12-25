@@ -233,8 +233,8 @@ const makeHarness = async (surface: "renderer" | "mcp", secrets: readonly string
   await Effect.runPromise(service.registerValues([...secrets]));
   if (surface === "mcp") {
     const frames: OutputFrame[] = [];
-    const redactor = await Effect.runPromise(service.forProfile("secrets", { hostEnv: {} }));
-    const values = await Effect.runPromise(service.payloadValues({ hostEnv: {} }));
+    const redactor = await Effect.runPromise(service.forProfile("secrets", { sourceEnv: {} }));
+    const values = await Effect.runPromise(service.payloadValues({ sourceEnv: {} }));
     const owner = makeMcpSink(
       (frame) =>
         Effect.sync(() => {
@@ -249,8 +249,8 @@ const makeHarness = async (surface: "renderer" | "mcp", secrets: readonly string
   // Renderer production supplies process.env. Keep this corpus independent of the host's secrets.
   const isolated = Layer.succeed(RedactionService, {
     ...service,
-    forProfile: (profile, options) => service.forProfile(profile, { ...options, hostEnv: {} }),
-    payloadValues: (options) => service.payloadValues({ ...options, hostEnv: {} }),
+    forProfile: (profile, options) => service.forProfile(profile, { ...options, sourceEnv: {} }),
+    payloadValues: (options) => service.payloadValues({ ...options, sourceEnv: {} }),
   });
   const owner = await Effect.runPromise(
     makeRendererSink("json").pipe(Effect.provide(Layer.merge(layerJsonService(io), isolated))),

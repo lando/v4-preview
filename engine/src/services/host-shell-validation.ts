@@ -17,7 +17,7 @@ const dialectFailure = Effect.fnUntraced(function* (
   redactionTokens: ReadonlyArray<string>,
 ) {
   const service = yield* Effect.serviceOption(RedactionService);
-  const options = { hostEnv: process.env, redactionTokens };
+  const options = { sourceEnv: process.env, redactionTokens };
   const redactor = Option.isSome(service)
     ? yield* service.value.forProfile("secrets", options)
     : createStandaloneRedactor("secrets", options);

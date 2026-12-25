@@ -159,7 +159,7 @@ const followThrough = (endpoint: string) => {
       path: AbsolutePath.make(import.meta.filename),
       digest: "1".repeat(64),
     }),
-    hostEnv: {},
+    sourceEnv: {},
   });
   return logs(
     plan,

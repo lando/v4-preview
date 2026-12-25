@@ -198,7 +198,7 @@ const commandNotes = (
     const doctorOptions = { fix: options.fix, sections: ["lando-roots"] };
     const table = doctorSections({
       options: doctorOptions,
-      hostEnv: site.env,
+      sourceEnv: site.env,
       budgetMs: 10_000,
       redact,
     }).filter(({ id }) => id === "lando-roots");

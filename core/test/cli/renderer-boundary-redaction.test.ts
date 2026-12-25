@@ -223,11 +223,11 @@ describe("runWithRendererHandling redaction", () => {
   test("redacts diagnostics when the runtime layer fails before the command runs", async () => {
     const io = createBufferedRendererIO();
     const previous = process.env.BUN_AUTH_TOKEN;
-    process.env.BUN_AUTH_TOKEN = "outersecret7";
+    process.env.BUN_AUTH_TOKEN = "outersecret";
     try {
       const failingRuntime = Layer.effect(
         RedactionService,
-        Effect.fail("boot failed with outersecret7"),
+        Effect.fail("boot failed with outersecret"),
       ) as unknown as Layer.Layer<never, string>;
 
       await runWithRendererHandling(Effect.succeed("unreached"), {
@@ -343,22 +343,6 @@ describe("runWithRendererHandling redaction", () => {
     );
   });
 
-  test("masks a value that a field leaves open behind a value that spans lines", async () => {
-    // Given one field whose first mask changes how the quotes after it pair up.
-    const field = `token: "a\nb" "/secret="hunter2`;
-    const io = createBufferedRendererIO();
-    await runWithRendererHandling(Effect.succeed({ field, next: "ok" }), {
-      runtime: RedactionService.layer,
-      rendererMode: "plain",
-      io,
-      render: (result) => `log: ${result.field}\nnext: ${result.next}`,
-      formatError: ({ error }) => String(error),
-      setExitCode: () => undefined,
-    });
-    // Then no part of the open value prints, and the next field does.
-    expect(io.stdout()).toBe('log: token: "[redacted]" "/secret=[redacted]\nnext: ok\n');
-  });
-
   test("masks a result token that spans two rendered lines", async () => {
     // Given a registered value that the renderer splits across two result lines.
     const io = createBufferedRendererIO();
@@ -430,7 +414,7 @@ describe("runWithRendererHandling redaction", () => {
         forProfile: () =>
           Effect.succeed({
             redactString: (text: string) => text.split("32").join("[redacted]"),
-            redactPrefix: (text: string) => ({ text: text.split("32").join("[redacted]"), open: undefined }),
+            redactPrefix: (text: string) => text.split("32").join("[redacted]"),
             redactValue: (value: unknown) => value,
           }),
       }),

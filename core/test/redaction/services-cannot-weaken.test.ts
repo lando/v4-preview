@@ -22,7 +22,7 @@ import { buildHostDnsCheck } from "../../src/cli/commands/doctor-host-dns-check.
 import { redactDetails, redactString } from "../../src/cli/redact.ts";
 import { withProcess } from "../_support/process-runner.ts";
 
-const patternRedactor = () => createStandaloneRedactor("secrets", { hostEnv: {} });
+const patternRedactor = () => createStandaloneRedactor("secrets", { sourceEnv: {} });
 
 /**
  * These assertions target each surface's shipped redaction point:
@@ -83,7 +83,7 @@ const capturingDownloaderEvents = (): {
   return {
     events: makeDownloaderEvents(
       Option.some(eventService),
-      createStandaloneRedactor("secrets", { hostEnv: {} }),
+      createStandaloneRedactor("secrets", { sourceEnv: {} }),
     ),
     captured,
   };

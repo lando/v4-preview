@@ -70,7 +70,7 @@ test("payload values combine resolved values, tokens and late registrations with
   const getValues = await Effect.runPromise(
     service.payloadValues({
       redactionTokens: ["plan-value"],
-      hostEnv: { DB_PASSWORD: "landolando", AGENT_TOKEN: "agent-value" },
+      sourceEnv: { DB_PASSWORD: "landolando", AGENT_TOKEN: "agent-value" },
     }),
   );
   const redactor = createPayloadRedactor(getValues);
@@ -109,7 +109,7 @@ test.each([
     if (source === "resolved") await Effect.runPromise(service.registerValues([value]));
     const options = {
       redactionTokens: source === "plan" ? [value] : [],
-      declaredEnv: source === "env" ? { AGENT_TOKEN: value } : {},
+      sourceEnv: source === "env" ? { AGENT_TOKEN: value } : {},
     };
     const getValues = await Effect.runPromise(service.payloadValues(options));
     const strings = await Effect.runPromise(service.forProfile("secrets", options));
