@@ -6,9 +6,10 @@ import { Schema } from "effect";
 
 const appModule = new URL("../../src/app/index.ts", import.meta.url).pathname;
 const source = ts.createSourceFile(appModule, readFileSync(appModule, "utf8"), ts.ScriptTarget.Latest, true);
-const interfaces = new Map(
-  source.statements.filter(ts.isInterfaceDeclaration).map((entry) => [entry.name.text, entry.members]),
-);
+const interfaces = source.statements.filter(ts.isInterfaceDeclaration);
+
+// Members of `App` that hold data rather than an operation or a group of operations.
+const dataMembers: ReadonlySet<string> = new Set(["[AppBrand]", "id", "ref", "root", "plan"]);
 
 const successName = (type: ts.TypeNode): string => {
   if (ts.isTypeReferenceNode(type) && type.typeName.getText() === "ReadonlyArray") {
@@ -18,9 +19,8 @@ const successName = (type: ts.TypeNode): string => {
   return type.getText();
 };
 
-// Anything other than a named schema is returned as written, so an inline or union result fails the test.
-const operationResults = (type: ts.TypeNode | undefined): ReadonlyArray<string> => {
-  if (type === undefined) return [];
+// Whatever this walk cannot follow is returned as written, which is never a published name, so the test fails.
+const operationResults = (type: ts.TypeNode): ReadonlyArray<string> => {
   if (ts.isFunctionTypeNode(type)) {
     const returned = type.type;
     if (ts.isTypeReferenceNode(returned)) {
@@ -32,22 +32,26 @@ const operationResults = (type: ts.TypeNode | undefined): ReadonlyArray<string> 
     }
     return [returned.getText()];
   }
-  const members = ts.isTypeLiteralNode(type)
-    ? type.members
-    : ts.isTypeReferenceNode(type)
-      ? interfaces.get(type.typeName.getText())
-      : undefined;
-  return (members ?? []).flatMap((member) =>
-    ts.isPropertySignature(member) ? operationResults(member.type) : [member.getText()],
-  );
+  if (ts.isTypeLiteralNode(type)) return type.members.flatMap(memberResults);
+  return ts.isTypeReferenceNode(type) ? interfaceResults(type.typeName.getText()) : [type.getText()];
+};
+
+const memberResults = (member: ts.TypeElement): ReadonlyArray<string> =>
+  ts.isPropertySignature(member) && member.type !== undefined
+    ? operationResults(member.type)
+    : [member.getText()];
+
+const interfaceResults = (name: string, data: ReadonlySet<string> = new Set()): ReadonlyArray<string> => {
+  const declarations = interfaces.filter((entry) => entry.name.text === name);
+  if (declarations.length === 0) return [`unresolved type ${name}`];
+  return declarations.flatMap((entry) => [
+    ...(entry.heritageClauses ?? []).map((clause) => `${name} ${clause.getText()}`),
+    ...entry.members.filter((member) => !data.has(member.name?.getText() ?? "")).flatMap(memberResults),
+  ]);
 };
 
 test("every app operation result and storage reset contract is a published schema", () => {
-  const handle = interfaces.get("App");
-  if (handle === undefined) throw new Error("Missing App interface");
-  const handleResults = handle.flatMap((member) =>
-    ts.isPropertySignature(member) ? operationResults(member.type) : [member.getText()],
-  );
+  const handleResults = interfaceResults("App", dataMembers);
   const exported = Object.entries(sdkSchema)
     .filter(([name, value]) => /AppResult$|^StorageReset/.test(name) && Schema.isSchema(value))
     .map(([name]) => name);
