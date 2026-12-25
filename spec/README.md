@@ -47,7 +47,7 @@ The split is almost one section per file, with these principled merges and addit
 | 18 | [`18-global-app.md`](./18-global-app.md) | §20 | Defines global-app identity and Landofile, plugin contributions, lifecycle and CLI, networking, storage, proxy realization, errors, and non-goals. |
 | 19 | [`19-scratch-apps.md`](./19-scratch-apps.md) | §21 | Defines scratch identity and sources, the fork copy content contract, scoped lifecycle, isolation and the independent cwd bind, storage rewriting, routing, CLI and library access, cleanup, errors, and non-goals. |
 | 20 | [`20-programmable-execution.md`](./20-programmable-execution.md) | §22 | Defines opt-in execution sessions, borrowed/owned environments, programmatic configuration, admission, process handles, private artifacts, and local-development compatibility. |
-| 21 | [`21-templates-and-create.md`](./21-templates-and-create.md) | §23 | Defines templates, `lando create`, the shared source locator and reviewed index, questions, file rendering and merges, steps and step environments, composition, consent, run snapshots and rollback, and plugin extension points. |
+| 21 | [`21-templates-and-create.md`](./21-templates-and-create.md) | §23 | Defines templates, `lando create`, the shared source locator and reviewed index, questions, file rendering and merges, steps and step environments, composition, consent, interrupted creates, and plugin extension points. |
 | 22 | [`22-agent-development.md`](./22-agent-development.md) | §24 | Defines the vendor-neutral agent-based development foundation: service profiles, `AgentProvider` sandboxes, the secret-injecting `EgressProxy`, Streamable HTTP MCP, private-by-default tunnels, multi-store app checkpoints, parallel worktree environments, pre-trusted verification browsers, observability, and onboarding. |
 
 ---
@@ -373,7 +373,7 @@ If you are looking for a public surface or policy:
 | Applying a template to an existing project (`--add`): project root, destination, instance, publication, and approval | 21 | §23.2 + §23.9 + §23.10 + §23.11 + §23.12 |
 | Template inheritance, nested templates, answer mappings, effective step IDs, requirements, and instances | 21 | §23.10 |
 | Template consent, runnable digest, trust reasons, and `template-consents.json` receipts | 08 + 11 + 12 + 21 | §8.2 + §10.9 + §10.14 + §12.4 + §23.11 + §23.15 |
-| Run lifecycle, snapshots, resume, and rollback | 21 | §23.12 |
+| Run lifecycle, interrupted creates, and failed steps | 21 | §23.12 |
 | Template results (`CreateResult`, project-relative paths), lifecycle events, MCP tools, and completion telemetry | 03 + 11 + 21 | §3.5 + §10.14 + §23.13 |
 | Template plugin contributions and persistence | 12 + 21 | §12.4 + §23.14 + §23.15 |
 | Template tagged errors and non-goals | 21 | §23.16 + §23.17 |
