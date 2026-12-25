@@ -29,6 +29,9 @@ export const ConfigLintViolation = Schema.Struct({
   displayPath: ValidationIssue.fields.displayPath,
   /** Human-readable description of the violation. */
   message: Schema.String,
+  detail: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
+    description: "Lines under the message, such as what an approval allows. Their indentation has meaning.",
+  }),
   /** Likely fix, such as the closest allowed key or a Compose disposition. */
   suggestion: Schema.optionalKey(Schema.String),
   line: ValidationIssue.fields.line,

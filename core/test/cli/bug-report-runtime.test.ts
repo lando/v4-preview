@@ -15,7 +15,12 @@ import {
 
 test("approval refusals retain location lists in plain and JSON diagnostics", () => {
   const items = [
-    { kind: "tooling-command", file: "/fixture/.lando.yml", path: ["tooling", "sample", "cmd"] },
+    {
+      kind: "tooling-command",
+      file: "/fixture/.lando.yml",
+      path: ["tooling", "sample", "cmd"],
+      detail: ["Run when you use `lando sample`", "    echo one", "    echo two"],
+    },
   ] as const satisfies HostApprovalRequiredError["items"];
   const report = buildBugReport({
     error: new HostApprovalRequiredError({
@@ -27,7 +32,14 @@ test("approval refusals retain location lists in plain and JSON diagnostics", ()
     context: { commandId: "app:sample" },
     sourceEnv: {},
   });
-  expect(renderPlainBugReport(report)).toContain("tooling-command — /fixture/.lando.yml#tooling.sample.cmd");
+  expect(renderPlainBugReport(report)).toContain(
+    [
+      "  Run when you use `lando sample`",
+      "      echo one",
+      "      echo two",
+      "    from .lando.yml, tooling.sample.cmd",
+    ].join("\n"),
+  );
   expect(JSON.parse(renderJsonBugReport(report)).items).toEqual(items);
 });
 
@@ -261,7 +273,11 @@ test("names the file outside the project that a refused event step leads to", ()
           kind: "event-command",
           file: "/fixture/.lando.yml",
           path: ["events", "post-start", 0],
-          detail: "dumps/shop.sql leads to /elsewhere/shop.sql, outside the project",
+          detail: [
+            "Run this Lando command after the app starts",
+            "    db:import",
+            "  dumps/shop.sql leads to /elsewhere/shop.sql, outside the project",
+          ],
         },
       ],
       message: "Approval required.",
@@ -271,6 +287,36 @@ test("names the file outside the project that a refused event step leads to", ()
     sourceEnv: {},
   });
   expect(renderPlainBugReport(report)).toContain(
-    "#events.post-start[0]: dumps/shop.sql leads to /elsewhere/shop.sql, outside the project",
+    "    dumps/shop.sql leads to /elsewhere/shop.sql, outside the project\n    from .lando.yml, events.post-start[0]",
   );
+});
+
+test("a refusal wraps in a terminal with its indentation kept, and stays whole in a pipe", () => {
+  const line = `    echo ${"x".repeat(60)}   from .lando.yml, tooling.go.cmd`;
+  const error = new HostApprovalRequiredError({
+    appRoot: "/fixture",
+    items: [
+      {
+        kind: "tooling-command",
+        file: "/fixture/.lando.yml",
+        path: ["tooling", "go", "cmd"],
+        detail: ["Run when you use `lando go`", line],
+      },
+    ],
+    message: "Approval required.",
+    remediation: "Run `lando app:trust`.",
+  });
+  const report = (isTTY: boolean) =>
+    formatBugReport({
+      error,
+      additionalErrors: [],
+      context: { commandId: "app:go" },
+      rendererMode: "plain",
+      sourceEnv: {},
+      io: { isTTY, terminalColumns: 50 },
+    }).split("\n");
+  expect(report(false)).toContain(`  ${line}`);
+  const shown = report(true);
+  expect(shown.filter((row) => /^ {0,4}from /u.test(row))).toEqual(["    from .lando.yml, tooling.go.cmd"]);
+  expect(shown.filter((row) => row.includes("from "))).toHaveLength(2);
 });

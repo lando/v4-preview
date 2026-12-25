@@ -3,6 +3,7 @@ import { StateStore } from "@lando/sdk/services";
 import { Context, Effect, Layer } from "effect";
 import { type DecideProjectApproval, missingProjectApproval } from "./authorize.ts";
 import { type ToolingGrantInput, requireHostCodeGrants, toolingGrant } from "./host-code.ts";
+import { reportApprovals } from "./masking.ts";
 
 interface ProjectToolingRequest extends ToolingGrantInput {
   readonly appRoot: string;
@@ -19,7 +20,11 @@ export const requireProjectTooling = Context.Reference<ProjectToolingApproval | 
 
 export const denyProjectTooling: ProjectToolingApproval = (input) => {
   const grant = toolingGrant(input, input.force === true);
-  return grant === undefined ? Effect.void : Effect.fail(missingProjectApproval(input.appRoot, grant.items));
+  return grant === undefined
+    ? Effect.void
+    : Effect.flatMap(reportApprovals, (report) =>
+        Effect.fail(missingProjectApproval(input.appRoot, report(grant.items))),
+      );
 };
 
 export const projectToolingApprovalLayer = (explicitRoot?: string, decide?: DecideProjectApproval) =>

@@ -1106,6 +1106,60 @@ describe("runAppEvent tooling-step kernel", () => {
     expect(invocations).toEqual([]);
   });
 
+  test("gives a step the event's times as text, the same in every run", async () => {
+    // Given
+    const timestamp = "2026-08-16T01:02:03.456Z";
+    const resolvedAt = "2026-08-15T00:00:00.000Z";
+    const invocations: ToolingInvocation[] = [];
+    const canonical: EventCommandExecutorInput[] = [];
+    const app = eventPlan();
+    const plan = await compileAuthoredEventPlan(
+      { ...app, metadata: { ...app.metadata, resolvedAt: DateTime.makeUnsafe(resolvedAt) } },
+      {
+        "pre-start": [
+          { for: ["a", "b"], cmd: "{{ event.timestamp }}" },
+          { cmd: "{{ event.plan.metadata.resolvedAt }}" },
+          { cmd: "later", if: "{{ event.timestamp > '2026-08-16' && event.timestamp < '2026-08-17' }}" },
+          { cmd: "earlier", if: "{{ event.timestamp < '2026-08-16' }}" },
+          {
+            lando: "app:info",
+            args: {
+              file: "backups/{{ replace(event.timestamp, ':', '-') }}.sql",
+              at: "{{ event.timestamp }}",
+            },
+          },
+        ],
+      },
+    );
+    const event = PreStartEvent.make({
+      scope: "app",
+      triggeredBy: "app:start",
+      app: { kind: "user", id: plan.id, root: plan.root },
+      plan,
+      timestamp: DateTime.makeUnsafe(timestamp),
+    });
+
+    // When
+    const published = await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* publishAndRunAppEvent(plan, "pre-start", event);
+        return yield* (yield* EventService).query("pre-start");
+      }).pipe(Effect.provide(eventRuntime(invocations, canonical))),
+    );
+
+    // Then
+    expect(invocations.map(({ commands, env }) => env?.LANDO_BOUND_VALUE_0 ?? commands[0]?.[2])).toEqual([
+      timestamp,
+      timestamp,
+      resolvedAt,
+      "later",
+    ]);
+    expect(canonical.map(({ args }) => args)).toEqual([
+      { file: "backups/2026-08-16T01-02-03.456Z.sql", at: timestamp },
+    ]);
+    expect(published).toEqual([event]);
+  });
+
   test("rejects an invalid canonical input after its expression resolves and before invocation", async () => {
     // Given
     const invocations: ToolingInvocation[] = [];
@@ -1894,6 +1948,15 @@ describe("events that run while a service may be down", () => {
 
     test("runs in the service the template names", async () => {
       const run = await runAuthored(event, step, { payload: { target: "worker" } });
+      expect(run).toEqual({ failure: undefined, warnings: [], notices: [], ran: ["worker"] });
+    });
+
+    test("runs in the service a comparison with the event's time picks", async () => {
+      const run = await runAuthored(
+        event,
+        { cmd: "backup", service: "{{ event.timestamp > '2020' ? 'worker' : 'web' }}" },
+        { payload: { timestamp: DateTime.makeUnsafe("2026-08-16T01:02:03.456Z") } },
+      );
       expect(run).toEqual({ failure: undefined, warnings: [], notices: [], ran: ["worker"] });
     });
 

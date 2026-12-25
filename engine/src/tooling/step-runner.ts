@@ -23,6 +23,7 @@ import type { EnvironmentValue, PublicRouteFact } from "@lando/sdk/schema";
 import { Environment, EventForSelector, PortablePath } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
 import { eventDataError, hostByExpressionError } from "./event-errors.ts";
+import { eventExpressionContext } from "./event-expression-context.ts";
 import { compileSelector } from "./step-compiler.ts";
 import { runToolingStepProgramWith, selectorIterations } from "./step-executor.ts";
 import type {
@@ -300,7 +301,7 @@ export const resolveStepServices = Effect.fnUntraced(function* (
   const site = leaf.invocationSites?.find(isServiceSite);
   const condition =
     typeof leaf.condition === "object" && readsServiceUrl(leaf.condition.template) ? true : leaf.condition;
-  const context: ExpressionContext = event === undefined ? {} : { event };
+  const context = eventExpressionContext(event);
   let iterations: ReadonlyArray<{ readonly context: ExpressionContext; readonly key?: string | number }> = [
     { context },
   ];

@@ -1,4 +1,5 @@
 import { relative } from "node:path";
+import { typeScriptApproval, writeApproval, writeApprovals } from "@lando/landofile/approval-text";
 import { readFileContent } from "@lando/landofile/source";
 import {
   AuthorizeProjectTypeScript,
@@ -28,13 +29,13 @@ export const projectTypeScriptApprovalLayer = (decide?: DecideProjectApproval) =
       return (appRoot, source) =>
         withProjectApprovalTransaction(
           Effect.gen(function* () {
-            const items = [{ kind: "typescript", file: source.filePath, path: [] }] as const;
+            const items = [typeScriptApproval(source.filePath)] as const;
             const review = yield* prepareTypeScriptApprovalContent(appRoot, [source], runner);
             if (
               source.expectedApprovalDigest !== undefined &&
               review.digest !== source.expectedApprovalDigest
             )
-              return yield* missingProjectApproval(appRoot, items);
+              return yield* missingProjectApproval(appRoot, writeApprovals(items));
             const store = yield* makeHostApprovalStore(stateStore);
             yield* requireProjectApproval(
               store,
@@ -58,7 +59,7 @@ export const projectTypeScriptApprovalLayer = (decide?: DecideProjectApproval) =
                 : undefined;
             return new HostApprovalRequiredError({
               appRoot,
-              items: [{ kind: "typescript", file: source.filePath, path: [] }],
+              items: [writeApproval(typeScriptApproval(source.filePath))],
               message: diagnostic?.message ?? "Lando could not verify the reviewed TypeScript configuration.",
               remediation:
                 diagnostic?.remediation ??
@@ -79,8 +80,7 @@ export const admitProjectTypeScript = Effect.fnUntraced(function* (
   if (first === undefined) return;
   const runner = yield* ProcessRunner;
   const store = yield* makeHostApprovalStore(yield* StateStore);
-  const item = (file: string) => ({ kind: "typescript", file, path: [] as const });
-  const locations = [item(first), ...rest.map(item)] as const;
+  const locations = [typeScriptApproval(first), ...rest.map(typeScriptApproval)] as const;
   const reviews = yield* Effect.forEach(files, (filePath) =>
     readFileContent(filePath).pipe(
       Effect.flatMap(({ digest }) =>
@@ -89,7 +89,7 @@ export const admitProjectTypeScript = Effect.fnUntraced(function* (
             (error) =>
               new HostApprovalRequiredError({
                 appRoot,
-                items: [item(filePath)],
+                items: [writeApproval(typeScriptApproval(filePath))],
                 message: "Lando could not prepare a verified TypeScript snapshot.",
                 remediation:
                   error.remediation ?? "Use literal imports that can be resolved from the project.",
@@ -120,7 +120,7 @@ export const admitProjectTypeScript = Effect.fnUntraced(function* (
         (error) =>
           new HostApprovalRequiredError({
             appRoot,
-            items: locations,
+            items: writeApprovals(locations),
             message: "Lando could not prepare a verified TypeScript snapshot.",
             remediation: error.remediation ?? "Use literal imports that can be resolved from the project.",
           }),

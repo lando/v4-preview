@@ -25,6 +25,7 @@ import {
   recheckProjectExposure,
 } from "../../src/project-approval/exposure.ts";
 import { projectGitApprovalLayer } from "../../src/project-approval/git.ts";
+import { itemsForDecision } from "../../src/project-approval/masking.ts";
 import { TrustScratchFork, forkSubject } from "../../src/project-approval/scratch-fork.ts";
 import { projectScriptApprovalLayer, readApprovedProjectScript } from "../../src/project-approval/scripts.ts";
 import { HostApprovals, makeHostApprovalStore } from "../../src/project-approval/store.ts";
@@ -182,9 +183,9 @@ ${rest}`;
               ),
           }),
           Effect.provide(
-            projectExposureApprovalLayer(undefined, (question) =>
-              Effect.sync(() => {
-                questions.push(question);
+            projectExposureApprovalLayer(undefined, ({ appRoot, items }) =>
+              Effect.map(itemsForDecision(items), (shown) => {
+                questions.push({ appRoot, items: shown });
                 beforeAnswer?.();
                 return answer === true;
               }),
@@ -260,7 +261,7 @@ test("a refused fork names the source app, and approving that app fixes it", asy
           kind: "bind-mount",
           file: app.landofile,
           path: ["services", "web", "mounts", 0],
-          detail: app.shared,
+          detail: expect.arrayContaining([expect.stringContaining(app.shared)]),
         },
       ],
     });
@@ -376,7 +377,7 @@ const askEveryGate = (app: App, appRoot: string, answer?: true) => {
     event: Effect.flatMap(requireProjectEvent, (gate) =>
       gate === undefined
         ? missing
-        : gate({ appRoot, file, event: "post-start", index: 0, step: command, sites: [] }),
+        : gate({ appRoot, file, event: "post-start", index: 0, step: command, sites: [], shownSites: [] }),
     ),
     tooling: Effect.flatMap(requireProjectTooling, (gate) =>
       gate === undefined
@@ -386,6 +387,7 @@ const askEveryGate = (app: App, appRoot: string, answer?: true) => {
             name: "hi",
             task: { cmd: "echo host", service: ":host" },
             sites: [],
+            shownSites: [],
             locate: () => at,
           }),
     ),
@@ -487,9 +489,9 @@ test("a question that only the copy raises names the source app, as its refusal 
           );
         }).pipe(
           Effect.provide(
-            projectGitApprovalLayer(undefined, (question) =>
-              Effect.sync(() => {
-                questions.push(question);
+            projectGitApprovalLayer(undefined, ({ appRoot, items }) =>
+              Effect.map(itemsForDecision(items), (shown) => {
+                questions.push({ appRoot, items: shown });
                 return false;
               }),
             ).pipe(Layer.provide(Layer.succeed(StateStore, app.stateStore))),
@@ -497,7 +499,11 @@ test("a question that only the copy raises names the source app, as its refusal 
         ),
       }),
     );
-    const named = { appRoot: app.root, items: [{ kind: "git-credentials", file: app.landofile, path }] };
+    const detail = expect.arrayContaining([expect.stringContaining("git@example.test:a/b.git")]);
+    const named = {
+      appRoot: app.root,
+      items: [{ kind: "git-credentials", file: app.landofile, path, detail }],
+    };
     expect(copy).not.toBe("");
     expect(questions).toEqual([named]);
     expect(refusals).toEqual([expect.objectContaining(named)]);
@@ -519,13 +525,14 @@ test("a copy is named by its source app when Lando's data directory is behind a 
       trusted: false,
       answered: new Set<string>(),
     };
+    const request = { kind: "typescript", path: [], detail: ["Run it"] } as const;
     for (const root of [managed, directory])
       expect(
         forkSubject(fork, {
           appRoot: root,
-          items: [{ kind: "x", file: join(root, ".lando.yml"), path: [] }],
+          items: [{ ...request, file: join(root, ".lando.yml") }],
         }),
-      ).toEqual({ appRoot: source, items: [{ kind: "x", file: join(source, ".lando.yml"), path: [] }] });
+      ).toEqual({ appRoot: source, items: [{ ...request, file: join(source, ".lando.yml") }] });
   } finally {
     await rm(temp, { recursive: true, force: true });
   }
