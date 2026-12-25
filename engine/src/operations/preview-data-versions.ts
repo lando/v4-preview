@@ -1,5 +1,11 @@
 import { parseImageReference } from "@lando/container-runtime/dialect";
-import type { AppPlanBase, ServiceName, ServicePlan, VolumeLocator } from "@lando/sdk/schema";
+import {
+  type AppPlanBase,
+  type ServiceName,
+  type ServicePlan,
+  type VolumeLocator,
+  compareDataSeries,
+} from "@lando/sdk/schema";
 import { StateStore } from "@lando/sdk/services";
 import { databaseMigrationUnsettled } from "@lando/state-store/database-migration";
 import { Effect } from "effect";
@@ -8,6 +14,15 @@ import { awaitsImage, sameImageName } from "./data-version-types.ts";
 
 const isPinned = ({ artifact }: ServicePlan): boolean =>
   artifact?.kind === "ref" && artifact.ref.includes("@");
+
+const namedVersions = (reference: string): readonly string[] =>
+  parseImageReference(reference).tag.match(/\d+(?:\.\d+)*/gu) ?? [];
+
+/** Whether a reference can only mean an image with this version. */
+const namesVersion = (service: ServicePlan, version: string): boolean =>
+  service.artifact?.kind === "ref" &&
+  !isPinned(service) &&
+  namedVersions(service.artifact.ref).some((name) => `${name}.`.startsWith(`${version}.`));
 
 /**
  * Whether the name of an image alone tells that it has the version the service ran before. The tags
@@ -22,11 +37,11 @@ const namesSameVersion = (
 ): boolean => {
   if (planned.artifact?.kind !== "ref") return false;
   if (isPinned(planned)) return sameImageName(applied, planned);
-  const named = parseImageReference(planned.artifact.ref).tag.match(/\d+(?:\.\d+)*/gu) ?? [];
   const version = appliedSeries?.image;
   return version === undefined
-    ? sameImageName(applied, planned) && named.some((name) => name.split(".").length >= depth)
-    : named.some((name) => `${name}.`.startsWith(`${version}.`));
+    ? sameImageName(applied, planned) &&
+        namedVersions(planned.artifact.ref).some((name) => name.split(".").length >= depth)
+    : namesVersion(planned, version);
 };
 
 /**
@@ -51,16 +66,24 @@ export const uncheckedDataVersions = Effect.fnUntraced(function* (input: {
     const { contract, series, mount, covering } = data;
     if (located.get(mount.store)?.presence === "absent") continue;
     const unsettled = yield* databaseMigrationUnsettled(stateStore, mount.store);
+    const source = planned[service.name] ?? service;
+    const refreshed = pulling.has(service.name) && (series.image === undefined || !isPinned(source));
     const changed = ((yield* storedDataCheck(stateStore, plan, service, applied))?.changed ?? []).filter(
-      (covered) => !covered.unknownChange || !sameImageName(covered.applied, service),
+      (covered) => !covered.unknownChange || !namesSameVersion(source, series.depth, covered),
     );
     const from = changed[0]?.appliedSeries?.image;
-    if (!unsettled && from !== undefined && series.image !== undefined) {
+    // The versions are stated only where the command cannot end up with another image or refuse them.
+    if (
+      !unsettled &&
+      from !== undefined &&
+      series.image !== undefined &&
+      series.upgrade !== "unsupported" &&
+      compareDataSeries(from, series.image, series.depth) === -1 &&
+      (!refreshed || namesVersion(source, series.image))
+    ) {
       unchecked.push(`${service.name} (${contract.label} ${from} to ${series.image})`);
       continue;
     }
-    const source = planned[service.name] ?? service;
-    const refreshed = pulling.has(service.name) && (series.image === undefined || !isPinned(source));
     if (
       unsettled ||
       changed.length > 0 ||

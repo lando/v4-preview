@@ -11,7 +11,6 @@ import type { ArtifactPullSpec, PulledArtifact, ServiceRuntimeInfo } from "@land
 import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { DateTime } from "effect";
 
-const dataTarget = PortablePath.make("/var/lib/mysql");
 const store = "version-test-data";
 const digest = `sha256:${"1".repeat(64)}`;
 
@@ -50,40 +49,63 @@ export const pulledDatabaseImage = (
   };
 };
 
+/** How each server names its data, its version record, and the version in its image. */
+const FAMILIES = {
+  mariadb: {
+    label: "MariaDB",
+    target: "/var/lib/mysql",
+    imagePattern: String.raw`^(?:\d+:)?(\d+\.\d+)`,
+    depth: 2,
+    record: { file: "mariadb_upgrade_info", pattern: String.raw`^(\d+\.\d+\.\d+)` },
+  },
+  postgres: {
+    label: "PostgreSQL",
+    target: "/var/lib/postgresql/data",
+    imagePattern: String.raw`^(\d+)`,
+    depth: 1,
+    record: { file: "PG_VERSION", pattern: String.raw`^(\d+)` },
+  },
+} as const;
+export type DatabaseFamily = keyof typeof FAMILIES;
+
 export type UpgradePolicy = NonNullable<ServiceDataVersion["series"]>["upgrade"];
 
 /** A service whose contract mount is a data store, applied with the `image` version. */
 export const versionedService = (
   base: ServicePlan,
-  input: { readonly image: string; readonly store?: string; readonly upgrade?: UpgradePolicy },
-): ServicePlan =>
-  makeServicePlanFixture({
+  input: {
+    readonly image: string;
+    readonly store?: string;
+    readonly upgrade?: UpgradePolicy;
+    readonly family?: DatabaseFamily;
+  },
+): ServicePlan => {
+  const { family = "mariadb" } = input;
+  const { label, target, imagePattern, depth, record } = FAMILIES[family];
+  const dataTarget = PortablePath.make(target);
+  return makeServicePlanFixture({
     ...base,
-    serviceTypeId: `mariadb:${input.image}`,
-    artifact: { kind: "ref", ref: `mariadb:${input.image}`, digest },
+    serviceTypeId: `${family}:${input.image}`,
+    artifact: { kind: "ref", ref: `${family}:${input.image}`, digest },
     mounts: [
       ...base.mounts,
       { type: "volume", target: dataTarget, store: input.store ?? store, readOnly: false },
     ],
     dataVersion: {
       target: dataTarget,
-      label: "MariaDB",
+      label,
       series: {
-        imageVersion: { env: "MARIADB_VERSION", pattern: String.raw`^(?:\d+:)?(\d+\.\d+)` },
+        imageVersion: { env: VERSION_ENV[family], pattern: imagePattern },
         image: input.image,
         imageId: imageIdOf(input.image),
-        depth: 2,
-        records: [
-          {
-            path: PortablePath.make(`${dataTarget}/mariadb_upgrade_info`),
-            pattern: String.raw`^(\d+\.\d+\.\d+)`,
-          },
-        ],
+        depth,
+        records: [{ path: PortablePath.make(`${target}/${record.file}`), pattern: record.pattern }],
         upgrade: input.upgrade ?? "in-place",
       },
       refusals: [],
     },
   });
+};
 
 export const versionedPlan = (
   plan: AppPlan,
