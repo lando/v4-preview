@@ -224,6 +224,26 @@ test("projectBunChildNetwork merges parent NODE_EXTRA only when host trust is re
   }
 });
 
+test.each([
+  ["darwin", "1"],
+  ["win32", "1"],
+  ["linux", undefined],
+] as const)(
+  "on %s, a child that trusts this computer gets NODE_USE_SYSTEM_CA=%p",
+  async (platform, expected) => {
+    const projected = await Effect.runPromise(
+      projectBunChildNetwork({
+        env: {},
+        argv: ["install"],
+        verb: "install",
+        platform,
+        plan: { proxy: { noProxy: [] }, caCertPaths: [], trustHost: true },
+      }),
+    );
+    expect(projected.env.NODE_USE_SYSTEM_CA).toBe(expected);
+  },
+);
+
 test("projectBunChildNetwork fails empty strict trust and confines bunx with --no-install", async () => {
   const empty = await Effect.runPromise(
     Effect.flip(
@@ -248,11 +268,13 @@ test("projectBunChildNetwork fails empty strict trust and confines bunx with --n
         env,
         argv: ["x", "hello-bin"],
         verb: "x",
+        platform: "darwin",
         plan: { proxy: { noProxy: [] }, caCertPaths: [custom], trustHost: false },
       }),
     );
     expect(bunx.argv).toEqual(["x", BUN_NO_INSTALL_FLAG, "hello-bin"]);
     expect(bunx.env[NODE_EXTRA_CA_CERTS_ENV]).toBeUndefined();
+    expect(bunx.env.NODE_USE_SYSTEM_CA).toBeUndefined();
   } finally {
     await rm(root, { recursive: true, force: true });
   }

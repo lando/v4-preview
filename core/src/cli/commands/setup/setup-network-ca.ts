@@ -34,7 +34,7 @@ export interface HostCaRootsShape {
 export const HostCaRoots = Context.Reference<HostCaRootsShape>("@lando/core/HostCaRoots", {
   defaultValue: () => ({
     bundled: () => tls.rootCertificates,
-    trusted: () => [...defaultSystemCaPems(), ...tls.getCACertificates("system")],
+    trusted: defaultSystemCaPems,
   }),
 });
 

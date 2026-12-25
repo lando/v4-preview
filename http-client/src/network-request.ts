@@ -4,6 +4,7 @@ import { applyConnectionTarget } from "./connection-target.ts";
 import { type DirectHttpTransport, dialPinnedAddresses } from "./direct-http.ts";
 import {
   type ResolvedNetworkTrust,
+  defaultStoreOmitsHostRoots,
   fetchInitForNetwork,
   resolveNetworkTrustPlan,
   shouldBypassProxy,
@@ -72,7 +73,7 @@ export const requestWithNetworkTrust = async (
           trustHost: true,
         }
       : undefined;
-  const defaultCa = process.platform === "win32" && systemCaPems.length > 0 ? systemCaPems : undefined;
+  const defaultCa = defaultStoreOmitsHostRoots() && systemCaPems.length > 0 ? systemCaPems : undefined;
   const extraPem = (hop: URL): readonly string[] =>
     hop.protocol === "https:" && localCa !== undefined && localCa.isLocalHost(hop.hostname)
       ? [localCa.pem]

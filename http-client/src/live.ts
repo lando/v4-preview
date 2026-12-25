@@ -16,9 +16,10 @@ import { requestWithNetworkTrust } from "./network-request.ts";
 import {
   NetworkTrust,
   type SystemCaProvider,
+  defaultStoreOmitsHostRoots,
   defaultSystemCaPems,
   resolveTrust,
-  withWindowsHostTrust,
+  withHostTrust,
 } from "./network-trust.ts";
 import {
   RequestPolicy,
@@ -194,10 +195,10 @@ export const layerWith = (options: ClientOptions = {}): Layer.Layer<HttpClient.H
                 ? undefined
                 : { pem: accepted[0], isLocalHost: prepared.isLocalHost };
             const hostCaPems =
-              process.platform === "win32" || resolved !== undefined || localCa !== undefined
+              defaultStoreOmitsHostRoots() || resolved !== undefined || localCa !== undefined
                 ? systemCaPems()
                 : [];
-            const trust = resolved === undefined ? undefined : withWindowsHostTrust(resolved, hostCaPems);
+            const trust = resolved === undefined ? undefined : withHostTrust(resolved, hostCaPems);
             const body = yield* requestBody(request);
             const web = yield* Effect.tryPromise({
               try: () =>
