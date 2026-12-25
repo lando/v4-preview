@@ -86,6 +86,19 @@ describe("bounded MCP JSON", () => {
     expect(await project(misplaced)).toEqual({ ...misplaced, services: { password: REDACTED } });
   });
 
+  test("judges the secrets a service reads exactly as value redaction does", async () => {
+    const redactor = createRedactor("secrets");
+    const policy = structuralRedaction(LandofileSourceTree);
+    const document = (undeclared: string) => {
+      const secrets = ["db", "${secret:NPM_TOKEN}", undeclared, { source: undeclared, target: "x" }];
+      return { services: { web: { secrets, build: { secrets } } }, secrets: { db: { file: "./db" } } };
+    };
+    const value = document("hunter2");
+    const shown = document(REDACTED);
+    expect(await Effect.runPromise(redactBoundedJsonValue(value, redactor, "grants", policy))).toEqual(shown);
+    expect(redactValueWithPolicy(redactor, policy, value)).toEqual(shown);
+  });
+
   test("masks a number that spells a known secret where the schema takes text", async () => {
     const redactor = createRedactor("secrets", { values: ["78124321"] });
     const policy = structuralRedaction(LandofileSourceTree);

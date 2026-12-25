@@ -3,6 +3,7 @@ import { redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-r
 import { encodeLandofileSourceValue, isLandofileOverride, override, reset } from "@lando/sdk/landofile";
 import {
   AppPlan,
+  BoundText,
   BoundTextReference,
   BuildSecretPlan,
   CommandWarningDescriptor,
@@ -25,6 +26,7 @@ import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { SchemaAST as AST, Schema } from "effect";
 import { normalizeCandidates } from "../src/command-result/structural-redaction-ast.ts";
 import { VARIANT_EXCLUDED_FIELDS } from "../src/landofile/variant-path.ts";
+import { declaredSecretName, declaresSecrets } from "../src/schema/declared-names.ts";
 import { isMergeDirectiveMemberAst } from "../src/schema/landofile-directive.ts";
 import { SchemaUserNamedKeysAnnotationId } from "../src/schema/user-named-keys.ts";
 
@@ -328,6 +330,18 @@ test.each<{ readonly name: string; readonly schema: Schema.Top; readonly known: 
     },
   },
   {
+    name: "BuildSecretPlan from a store",
+    schema: BuildSecretPlan,
+    known: {
+      name: "npm",
+      id: "npmrc",
+      uid: 0,
+      gid: 0,
+      mode: 256,
+      source: { kind: "value", value: reference },
+    },
+  },
+  {
     name: "CommandWarningDescriptor",
     schema: CommandWarningDescriptor,
     known: {
@@ -345,6 +359,89 @@ test.each<{ readonly name: string; readonly schema: Schema.Top; readonly known: 
   expect(
     JSON.stringify(shown({ ...known, default: "hunter2", options: [{ value: "hunter2" }] })),
   ).not.toContain("hunter2");
+});
+
+describe("the secrets a service or an image build reads", () => {
+  const declared = { db_password: { file: "./db.txt" }, "odd name": { environment: "ODD" } };
+  const reference = "${secret:NPM_TOKEN}";
+  const long = { source: "${secret:op://vault/item/key}", target: "npmrc", uid: 1000, mode: "0400" };
+  const document = (grant: unknown) => ({
+    services: { web: { secrets: [grant], build: { secrets: [grant] } } },
+    secrets: declared,
+  });
+  const show = (value: unknown, schema: Schema.Top = LandofileSourceTree, side?: "type") =>
+    redactValueWithPolicy(
+      createRedactor("secrets", { values: ["registered-name"] }),
+      structuralRedaction(schema, side),
+      value,
+    );
+
+  test.each<readonly [string, unknown, unknown]>([
+    ["a declared name", "db_password", "db_password"],
+    ["a reference", reference, reference],
+    [
+      "a long entry with a declared name",
+      { source: "db_password", mode: 256 },
+      { source: "db_password", mode: 256 },
+    ],
+    ["a long entry with a reference", long, long],
+    ["an undeclared name", "hunter2", REDACTED],
+    ["an undeclared source", { source: "hunter2", target: "npmrc" }, { source: REDACTED, target: "npmrc" }],
+    ["text around a reference", `hunter2${reference}`, REDACTED],
+    ["a name on the prototype", "constructor", REDACTED],
+  ])("%s", (_label, grant, shown) => {
+    expect(show(document(grant))).toEqual(document(shown));
+  });
+
+  test("a decoded Landofile shows a declared source and masks another", () => {
+    for (const side of [undefined, "type"] as const) {
+      const entries = [{ source: "db_password" }, long];
+      for (const entry of entries)
+        expect(show(document(entry), LandofileShape, side)).toEqual(document(entry));
+      expect(show(document({ source: "hunter2" }), LandofileShape, side)).toEqual(
+        document({ source: REDACTED }),
+      );
+    }
+  });
+
+  test("names come from replaced tables and variants, and from no other document", () => {
+    const grants = (...secrets: unknown[]) => ({ services: { web: { secrets } } });
+    const replaced = encodeLandofileSourceValue({
+      secrets: override(declared),
+      services: { web: { secrets: override(["db_password"]) } },
+    });
+    expect(show(replaced)).toEqual(replaced);
+    const variant = { variants: [{ when: true, config: { secrets: declared, ...grants("db_password") } }] };
+    expect(show({ ...variant, ...grants("odd name") })).toEqual({ ...variant, ...grants("odd name") });
+    expect(show(grants("db_password", "odd name"))).toEqual(grants(REDACTED, REDACTED));
+    expect(show({ secrets: { other: { file: "./o" } }, ...grants("db_password", "other") })).toEqual({
+      secrets: { other: { file: "./o" } },
+      ...grants(REDACTED, "other"),
+    });
+  });
+
+  test("a registered value is masked even as a declared name", () => {
+    const grants = { services: { web: { secrets: ["registered-name"] } } };
+    const shown = show({ ...grants, secrets: { "registered-name": { file: "./a" } } });
+    expect(JSON.stringify(shown)).not.toContain("registered-name");
+  });
+
+  test("a grant list that takes descriptors shows the reference and masks text beside it", () => {
+    const source = Schema.Union([Schema.String.annotate(declaredSecretName), SecretRef, BoundText]);
+    const entry = Schema.Struct({ source: Schema.optionalKey(source) });
+    const schema = Schema.Struct({
+      secrets: Schema.Record(Schema.String, Schema.Unknown),
+      web: Schema.Struct({ secrets: Schema.Array(Schema.Union([source, entry])) }),
+    }).annotate(declaresSecrets);
+    const ref = { _tag: "SecretRef", reference: "NPM_TOKEN" };
+    const part = { reference: "NPM_TOKEN", encoding: "raw" };
+    const text = (literal: string) => ({ _tag: "BoundText", parts: [literal, part] });
+    const value = (...secrets: unknown[]) => ({ secrets: {}, web: { secrets } });
+    for (const side of [undefined, "type"] as const)
+      expect(
+        show(value(ref, { source: ref }, text("hunter2"), { ...ref, content: "hunter2" }), schema, side),
+      ).toEqual(value(ref, { source: ref }, text(REDACTED), REDACTED));
+  });
 });
 
 test("a plan shows where a secret comes from and masks the text around a reference", () => {

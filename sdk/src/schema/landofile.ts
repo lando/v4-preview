@@ -22,6 +22,7 @@ import {
 } from "./compose-service-knobs.ts";
 import { ComposeVolumesField } from "./compose-volumes.ts";
 import { ServiceCredsConfig } from "./database-connection.ts";
+import { declaresSecrets } from "./declared-names.ts";
 import { DeprecationNotice } from "./deprecation.ts";
 import { ServiceDotenvConfig } from "./dotenv.ts";
 import { EndpointInput } from "./endpoint.ts";
@@ -1464,8 +1465,9 @@ const LandofileShapeBase = Schema.Struct({
 export const LandofileShape = LandofileShapeBase.pipe((self) =>
   Schema.StructWithRest(self, [Schema.Record(Schema.TemplateLiteral(["x-", Schema.String]), Schema.Unknown)]),
 )
-  .pipe(Schema.annotateEncoded({ landoAuthoredInput: "LandofileShape" }))
+  .pipe(Schema.annotateEncoded({ landoAuthoredInput: "LandofileShape", ...declaresSecrets }))
   .annotate({
+    ...declaresSecrets,
     description:
       "Resolved Landofile configuration for an application, including its identity, services, networks, storage, tooling and events. This is the canonical runtime configuration shape, not a single authored overlay or an observed application.",
   });

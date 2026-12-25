@@ -565,6 +565,48 @@ test.each(["raw", "merged", "resolved"] as const)(
   },
 );
 
+test.each(["raw"] as const)(
+  "the %s view and what it selects show secret references and declared names, not other text",
+  async (source) => {
+    await withRoot(async (root) => {
+      const long = { source: "${secret:op://vault/item/key}", target: "npmrc" };
+      const grants = (undeclared: string) => [
+        "db",
+        "${secret:NPM_TOKEN}",
+        long,
+        undeclared,
+        { source: undeclared },
+      ];
+      const services = (undeclared: string) => ({
+        web: { type: "node:22", secrets: grants(undeclared), build: { secrets: grants(undeclared) } },
+      });
+      await writeDocument(root, {
+        services: services("literalcanary"),
+        secrets: { db: { file: "./db.txt" } },
+      });
+      const redaction = makeRedactionService();
+      const view = { flags: { source } };
+      const read = async (input: Parameters<typeof envelope>[3]) =>
+        envelope(root, redaction, appConfigSpec, input);
+      const shown = await read(view);
+      expect(source === "raw" ? layerDocument(shown.layers) : shown.landofile).toMatchObject({
+        services: services("[redacted]"),
+      });
+      for (const [key, expected] of [
+        ["services.web.secrets", grants("[redacted]")],
+        ["services.web.build.secrets", grants("[redacted]")],
+      ] as const) {
+        const { value } = await read({ args: { subcommand: "get", key }, flags: { source } });
+        expect(source === "raw" ? layerDocument(value) : value).toEqual(expected);
+      }
+      const panel = (await texts(root, redaction, appConfigSpec, view))[0];
+      for (const text of ["${secret:NPM_TOKEN}", "${secret:op://vault/item/key}", "- db\n"])
+        expect(panel).toContain(text);
+      expect(panel).not.toContain("literalcanary");
+    });
+  },
+);
+
 test("a host that renders a library result masks secret names inside the selected value", () => {
   const services = { web: { environment: { DB_PASSWORD: 80_000_001, TEAM: "web" } } };
   const layer = { layer: "canonical", file: "/app/.lando.yml", form: "yaml", document: services } as const;
