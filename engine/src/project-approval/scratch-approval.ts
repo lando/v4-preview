@@ -5,6 +5,7 @@ import { HostApprovalRequiredError } from "@lando/sdk/errors";
 import { quoteProjectText } from "@lando/sdk/renderer";
 import { Context, type Effect } from "effect";
 import type { RootPin } from "./authorize.ts";
+import { wasDeclined } from "./declined.ts";
 
 export interface PinnedRoot {
   /** The directory as the caller named it, which `root` resolves. */
@@ -84,13 +85,16 @@ export const recipeScratchName = (scratch: ScratchApproval): string | undefined 
     ? `The scratch app from recipe ${quoteProjectText(scratch.recipe)}`
     : undefined;
 
-/** Report a failed check of a fork at its source app. The cause and its remediation stay as raised. */
+/**
+ * Report a failed check of a fork at its source app. The cause and its remediation stay as raised. The
+ * refusal after a no is there already, and a terminal recognizes its items by identity.
+ */
 export const reportAtSource =
   (scratch: ScratchApproval | undefined) =>
   <A, E, R>(check: Effect.Effect<A, E | HostApprovalRequiredError, R>) =>
     check.pipe(
       mapFailures((error) =>
-        scratch !== undefined && error instanceof HostApprovalRequiredError
+        scratch !== undefined && error instanceof HostApprovalRequiredError && !wasDeclined(error.items)
           ? new HostApprovalRequiredError({
               ...scratchSubject(scratch, error),
               message: error.message,

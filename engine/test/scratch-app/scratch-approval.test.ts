@@ -19,10 +19,12 @@ import { HostMountPoints } from "../../src/lifecycle/host-mount-points.ts";
 import * as Plugins from "../../src/plugins/registry.ts";
 import {
   ApprovalsSettled,
+  ProjectApprovalPrompt,
   pinProjectApprovalRoot,
   projectApprovalLayer,
   requireApprovals,
 } from "../../src/project-approval/authorize.ts";
+import { wasDeclined } from "../../src/project-approval/declined.ts";
 import { admitProjectExposures, recheckProjectExposure } from "../../src/project-approval/exposure.ts";
 import { projectGitApprovalLayer } from "../../src/project-approval/git.ts";
 import { type HostCode, eventGrant } from "../../src/project-approval/host-code.ts";
@@ -66,7 +68,7 @@ interface Fork {
   /** Starts it from an event step of a project. */
   readonly eventStep?: true;
   /** The answer to a question about host access. Without one, a question refuses the fork. */
-  readonly answer?: true;
+  readonly answer?: boolean;
   /** Runs while the question is on screen. */
   readonly beforeAnswer?: () => unknown;
   /** Runs after the start checked its approvals once and before the last check and the apply. */
@@ -191,8 +193,9 @@ ${rest}`;
       recipe,
       eventStep,
       ...options
-    }: Fork = {}) =>
-      Effect.runPromiseExit(
+    }: Fork = {}) => {
+      const prompt = answer === false ? { allowed: true } : undefined;
+      return Effect.runPromiseExit(
         Effect.gen(function* () {
           const service = yield* ScratchAppService;
           const before = f.applied.length;
@@ -220,15 +223,18 @@ ${rest}`;
               Effect.map(itemsForDecision(items), (shown) => {
                 questions.push({ appRoot, items: shown, ...(name === undefined ? {} : { name }) });
                 beforeAnswer?.();
+                if (prompt !== undefined) prompt.allowed = false;
                 return answer === true;
               }),
             ).pipe(Layer.provide(f.dependencies)),
           ),
+          Effect.provideService(ProjectApprovalPrompt, prompt),
           Effect.provideService(TrustScratch, trust === true),
           Effect.provideService(ApprovalsSettled, eventStep === true),
           Effect.provideService(HostExecutionDefaults, { cwd: root, env: {}, platform: "linux" }),
         ),
-      ),
+      );
+    },
   };
 };
 
@@ -739,6 +745,19 @@ test("a refused recipe scratch names the recipe, lists its items, and offers onl
       { name: expect.stringContaining(`recipe "${RECIPE}"`), items: [{ kind: "bind-mount" }] },
     ]);
     expect(app.applied).toEqual([]);
+  });
+});
+
+test.each(["fork", "recipe"])("a no to a %s isn't followed by the same list again", async (kind) => {
+  await withApp(async (app) => {
+    const recipe = kind === "recipe" ? app.text([`${app.shared}:/shared`]) : undefined;
+    const error = refusal(
+      await app.fork({ answer: false, ...(recipe === undefined ? {} : { recipe }) }),
+    ) as HostApprovalRequiredError;
+    expect(error).toMatchObject({ ...needsApproval, message: expect.stringContaining("didn't approve") });
+    expect(error.items).toMatchObject([{ kind: "bind-mount" }]);
+    expect(wasDeclined(error.items)).toBe(true);
+    expect(app.questions).toHaveLength(1);
   });
 });
 
