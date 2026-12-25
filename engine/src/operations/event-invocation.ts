@@ -1,15 +1,16 @@
+import { annotateFailureContext, failureOutcomeFromCause } from "@lando/sdk/command-result";
 import {
   LandofileEventInvocationDepthError,
   LandofileEventLifecycleReentryError,
   ToolingCompileError,
 } from "@lando/sdk/errors";
 import type { AppId, AppPlan, LandofileEventName } from "@lando/sdk/schema";
-import { Context, Effect, Option } from "effect";
+import { type Cause, Context, Effect, Option } from "effect";
 import { REENTRY_REMEDIATION, reenteredEvent } from "../commands/event-command-policy.ts";
 import { effectiveToolingForPlan } from "../planner/effective-tooling.ts";
 import { EventCommandExecutor } from "../services/event-command-executor.ts";
 import type { ResolvedToolingCommandStepLeaf } from "../tooling/step-runner.ts";
-import { eventStepFile } from "./event-step-identity.ts";
+import { eventStepFile, eventStepLabel } from "./event-step-identity.ts";
 
 export const MAX_EVENT_INVOCATION_DEPTH = 16;
 
@@ -84,6 +85,20 @@ export const withinEventInvocation = Effect.fnUntraced(function* <A, E, R>(
   return yield* work.pipe(Effect.provideService(ActiveEventFrames, [...active, frame]));
 });
 
+/** Names the event step a nested command crashed in. The innermost step wins. */
+const locateCrash = <E>(
+  cause: Cause.Cause<E>,
+  leaf: ResolvedToolingCommandStepLeaf,
+  event: LandofileEventName | undefined,
+): Cause.Cause<E> => {
+  const { kind, failureContext } = failureOutcomeFromCause(cause);
+  if (event === undefined || kind !== "defect" || failureContext?.eventStep !== undefined) return cause;
+  return annotateFailureContext(cause, {
+    eventStep: eventStepLabel(event, leaf.source, leaf.authoredIndex),
+    eventCommand: leaf.command,
+  });
+};
+
 export const runCanonicalCommand = Effect.fnUntraced(function* (
   plan: AppPlan,
   leaf: ResolvedToolingCommandStepLeaf,
@@ -139,6 +154,7 @@ export const runCanonicalCommand = Effect.fnUntraced(function* (
     .pipe(
       Effect.provideService(ActiveEventFrames, invokingFrames),
       Effect.provideService(EventInvocationSignal, signal),
+      Effect.catchCause((cause) => Effect.failCause(locateCrash(cause, leaf, active.at(-1)?.event))),
     );
   return { ...result, tool: leaf.command, service: ":lando" };
 });

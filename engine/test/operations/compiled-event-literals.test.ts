@@ -166,7 +166,7 @@ test.each([
       await h.event();
       await h.event({ ...h.plan, extensions: JSON.parse(JSON.stringify(h.plan.extensions)) });
       // Then neither entrypoint interprets the semantic task again.
-      expect(h.specs.map((spec) => spec.command[2])).toEqual(Array(3).fill(`${literal} "$@"`));
+      expect(h.specs.map((spec) => spec.command[2])).toEqual(Array(3).fill(literal));
       expect(h.reads).toEqual([]);
     } finally {
       await h.close();
@@ -200,9 +200,9 @@ events:
     await h.event();
     // Then all executable bytes and canonical input data retain their literal meaning.
     expect(h.specs.map((spec) => spec.command[2])).toEqual([
-      '{{ env.CANARY }} "$@"',
-      'echo check "$@"',
-      '{{ env.CANARY }} ${secret:CANARY} "$@"',
+      "{{ env.CANARY }}",
+      "echo check",
+      "{{ env.CANARY }} ${secret:CANARY}",
     ]);
     expect(h.specs[0]?.env?.TOKEN).toBe("${secret:CANARY}");
     expect(h.canonical[0]).toMatchObject({
@@ -226,7 +226,7 @@ test("retains authored host expressions while project expressions use captured c
     await h.event();
     // Then only the authored host expression consumes it.
     expect(h.canonical[0]?.command).toBe("runtime-canary");
-    expect(h.specs[0]?.command[2]).toBe('captured-canary "$@"');
+    expect(h.specs[0]?.command[2]).toBe("captured-canary");
     expect(h.reads).toEqual([]);
   } finally {
     await h.close();

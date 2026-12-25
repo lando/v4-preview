@@ -107,7 +107,7 @@ export const makeTerminalPlanners = <A>(deps: TerminalPlanDeps<A>) => {
     const redactor = yield* redaction.forProfile("secrets", { hostEnv, redactionTokens: extraTokens });
     yield* recordCliDefect(cause, redactor, deps.io);
     const outcome = commandFailureOutcome(cause, signal);
-    const { kind, error, additionalErrors } = outcome;
+    const { kind, error } = outcome;
     const exitCode =
       retained?.exitCode ??
       (Cause.hasInterruptsOnly(cause)
@@ -134,7 +134,7 @@ export const makeTerminalPlanners = <A>(deps: TerminalPlanDeps<A>) => {
       retained === undefined || deps.liveOutput
         ? undefined
         : yield* humanResultWrite(retained.value, undefined);
-    const formatted = deps.formatError({ error, additionalErrors }, redactor);
+    const formatted = deps.formatError(outcome, redactor);
     const message = deps.formatErrorAlreadyRedacted === true ? formatted : redactor.redactString(formatted);
     // Failure notices (for example what an incomplete start left in place) follow the error.
     const notices = (yield* deps.commandWarnings.failureNotices).map((notice) =>

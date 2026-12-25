@@ -276,12 +276,12 @@ describe("HostToolingEngine.layer", () => {
   });
 
   test("decodes commands-only normalized sh -c arrays into structural shell without spawning sh", async () => {
-    // Given a legacy commands form with the lando-tooling marker and appended $@ sentinel
+    // Given a legacy commands form with the lando-tooling marker
     const plan = makePlan();
     const recording = makeRecordingShell();
     const invocation: ToolingInvocation = {
       tool: "normalized-shell",
-      commands: [["sh", "-c", 'printf %s "$@"', "lando-tooling", "hello"]],
+      commands: [["sh", "-c", "printf %s", "lando-tooling", "hello"]],
     };
 
     // When the host engine runs with only commands (no hostSteps)
@@ -292,32 +292,6 @@ describe("HostToolingEngine.layer", () => {
     // Then it decodes to structural Bun Shell source/argv and never launches sh -c
     expect(result.exitCode).toBe(0);
     expect(recording.calls()).toEqual([{ source: "printf %s", argv: ["hello"] }]);
-  });
-
-  test("does not strip the $@ sentinel without the lando-tooling marker", async () => {
-    // Given a plain sh -c array whose source ends with the sentinel text but lacks the marker
-    const plan = makePlan();
-    const recording = makeRecordingShell();
-    const invocation: ToolingInvocation = {
-      tool: "no-marker",
-      commands: [["sh", "-c", 'echo "$@"']],
-    };
-
-    // When decoded without the lando-tooling marker, the sentinel stays and is treated as authored $@
-    const exit = await Effect.runPromiseExit(
-      runHostToolingWith(recording.shell, invocation, plan, stubProvider),
-    );
-
-    // Then positional rejection fires (proves we did not strip to bare `echo`) and shell is never invoked
-    expect(Exit.isFailure(exit)).toBe(true);
-    if (Exit.isFailure(exit)) {
-      const failure = Cause.findErrorOption(exit.cause);
-      expect(failure._tag).toBe("Some");
-      if (failure._tag === "Some") {
-        expect(failure.value._tag).toBe("ToolingCompileError");
-      }
-    }
-    expect(recording.calls()).toEqual([]);
   });
 
   test("decodes plain argv command arrays and executes them through ProcessRunner instead of ShellRunner", async () => {

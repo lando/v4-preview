@@ -177,7 +177,7 @@ test("publishes a post event and warns instead of failing when its step fails", 
       const events = yield* EventService;
       yield* publishAndRunPostAppEvent(plan, "post-start", event);
       return { post: yield* events.query("post-start"), warnings: yield* events.query("message.warn") };
-    }).pipe(Effect.provide(eventRuntime(invocations, [], new Set(['fatal "$@"'])))),
+    }).pipe(Effect.provide(eventRuntime(invocations, [], new Set(["fatal"])))),
   );
   // Then the warning says why the step failed, not just which one
   expect(observed.post).toEqual([event]);
@@ -553,7 +553,7 @@ describe("runAppEvent tooling-step kernel", () => {
     await Effect.runPromise(runAppEvent(plan, "pre-build").pipe(Effect.provide(eventRuntime(invocations))));
     // Then
     expect(invocations).toHaveLength(1);
-    expect(invocations[0]?.commands[0]?.[2]).toBe('echo build "$@"');
+    expect(invocations[0]?.commands[0]?.[2]).toBe("echo build");
   });
 
   test("preserves the resolved user and working directory on direct command event steps", async () => {
@@ -610,7 +610,7 @@ describe("runAppEvent tooling-step kernel", () => {
       expect(binding).toBeDefined();
       expect(invocation?.commands[0]?.[2]).toContain(binding?.[0] ?? "<missing>");
     }
-    expect(invocations[2]?.commands[0]?.[2]).toBe('cleanup "$@"');
+    expect(invocations[2]?.commands[0]?.[2]).toBe("cleanup");
   });
 
   test("publishes resolved task output only after redacting task variables", async () => {
@@ -808,11 +808,11 @@ describe("runAppEvent tooling-step kernel", () => {
 
     // Then
     expect(invocations.map(({ commands }) => commands.map((argv) => argv[2] ?? argv[0]).join("|"))).toEqual([
-      'body "$@"',
-      'named-one "$@"',
-      'named-two "$@"',
-      'cleanup-second "$@"',
-      'cleanup-first "$@"',
+      "body",
+      "named-one",
+      "named-two",
+      "cleanup-second",
+      "cleanup-first",
     ]);
     expect(canonical).toHaveLength(1);
     expect(canonical[0]).toMatchObject({ command: "info", args: { target: "one" } });
@@ -1144,7 +1144,7 @@ describe("runAppEvent tooling-step kernel", () => {
       // When
       const error = await Effect.runPromise(
         Effect.flip(
-          runAppEvent(plan, "pre-start").pipe(Effect.provide(eventRuntime([], [], new Set(['fatal "$@"'])))),
+          runAppEvent(plan, "pre-start").pipe(Effect.provide(eventRuntime([], [], new Set(["fatal"])))),
         ),
       );
 
@@ -1169,7 +1169,7 @@ describe("runAppEvent tooling-step kernel", () => {
     const error = await Effect.runPromise(
       Effect.flip(
         runAppEvent(plan, "pre-start").pipe(
-          Effect.provide(eventRuntime(invocations, [], new Set(['ignored "$@"', 'fatal "$@"']))),
+          Effect.provide(eventRuntime(invocations, [], new Set(["ignored", "fatal"]))),
         ),
       ),
     );
@@ -1201,7 +1201,7 @@ describe("runAppEvent tooling-step kernel", () => {
         const events = yield* EventService;
         yield* Effect.flip(runAppEvent(plan, "pre-start"));
         return yield* events.query("task.detail");
-      }).pipe(Effect.provide(eventRuntime(invocations, [], new Set(['quiet-fail "$@"'])))),
+      }).pipe(Effect.provide(eventRuntime(invocations, [], new Set(["quiet-fail"])))),
     );
 
     // Then
@@ -1294,9 +1294,7 @@ describe("hostEvents runtime", () => {
     const plan = hostPlan({ "pre-stop": [{ cmd: "fatal", service: ":host" }] });
     const error = await Effect.runPromise(
       Effect.flip(
-        runAppEvent(plan, "pre-stop").pipe(
-          Effect.provide(eventRuntime(invocations, [], new Set(['fatal "$@"']))),
-        ),
+        runAppEvent(plan, "pre-stop").pipe(Effect.provide(eventRuntime(invocations, [], new Set(["fatal"])))),
       ),
     );
     expect(error).toBeInstanceOf(LandofileEventStepFailedError);
@@ -2245,7 +2243,7 @@ describe("ephemeral event steps", () => {
       artifact: { kind: "ref", ref: "built/web" },
       mounts: [{ type: "bind", source: "/tmp/ephemeral-app", target: "/app", realization: "passthrough" }],
     });
-    expect(oneOff?.command.command).toEqual(["sh", "-c", 'composer install "$@"', "lando-tooling"]);
+    expect(oneOff?.command.command).toEqual(["sh", "-c", "composer install", "lando-tooling"]);
   });
 
   test("a pre-start one-off holds the physical lock of each volume its service mounts", async () => {
@@ -2693,7 +2691,7 @@ describe("ephemeral event steps with the app runtime", () => {
     expect(command?.slice(0, 2)).toEqual(["sh", "-c"]);
     expect(command?.[2]).toContain('ln -sf "$LANDO_GPG_AGENT_SOCKET" "$GNUPGHOME/S.gpg-agent"');
     expect(command?.[2]).toEndWith('exec "$@"');
-    expect(command?.slice(4)).toEqual(["sh", "-c", 'composer install "$@"', "lando-tooling"]);
+    expect(command?.slice(4)).toEqual(["sh", "-c", "composer install", "lando-tooling"]);
   });
 
   test("relays a step started for a stopped app are stopped after it, unless its launch adopts them", async () => {

@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, unlink, writeFile } fr
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { builtInEventCommands, bundledPluginModules } from "@lando/engine/composition";
-import { runAppEvent } from "@lando/engine/operations/events";
+import { runAppEvent, runPostAppEvent } from "@lando/engine/operations/events";
 import { withProjectEvents } from "@lando/engine/planner/effective-events";
 import { attachEffectiveTooling } from "@lando/engine/planner/effective-tooling";
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
@@ -43,6 +43,7 @@ import { makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/
 import { prepareDumpFile } from "@lando/sql/dump-file";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, Context, Effect, Exit, Layer, Queue, Schema, Stream } from "effect";
+import { formatBugReport } from "../../src/cli/bug-report.ts";
 import {
   type BuiltInCommandEntry,
   builtInCommandEntries,
@@ -53,6 +54,7 @@ import { metaBunSpec, metaXSpec } from "../../src/cli/command-specs/meta-basic.t
 import { metaRecipesValidateSpec } from "../../src/cli/command-specs/meta-recipes.ts";
 import { makeEventCommandExecutor } from "../../src/cli/event-command-executor.ts";
 import { validateEventCommandInput } from "../../src/cli/event-command-input.ts";
+import { invokeOperation } from "../../src/cli/operations.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import { ResultTerminal } from "../../src/cli/result-terminal.ts";
 import { extractSpecParsedArgv } from "../../src/cli/spec/command-boundary.ts";
@@ -609,6 +611,89 @@ describe("EventCommandExecutorLayer.layer", () => {
       source: "elected",
       error: primary,
       additionalErrors: [{ role: "cleanup", error: defect }],
+    });
+  });
+
+  describe("a crash in a post-start command", () => {
+    const crash = new TypeError("nested command crashed");
+    const crashingStart = (step: Record<string, unknown> = {}) => {
+      const harness = makeHarness();
+      const executor = makeEventCommandExecutor(harness.context, [
+        entryFor({ ...testSpec(() => Effect.void), id: "meta:test:quiet" }),
+        entryFor(testSpec(() => Effect.die(crash))),
+      ]);
+      const plan = withProjectEvents(eventPlan(), {
+        "post-start": [{ command: "meta:test:quiet" }, { command: "meta:test:event-command", ...step }],
+      });
+      return {
+        harness,
+        start: runPostAppEvent(plan, "post-start").pipe(
+          Effect.provideService(EventCommandExecutor, executor),
+          Effect.provideService(requireProjectEvent, () => Effect.void),
+          Effect.provide(harness.context),
+        ),
+      };
+    };
+    const eventStep = "post-start step 2";
+
+    test.each([{}, { ignoreError: true }])("fails the start instead of warning (%j)", async (step) => {
+      // Given
+      const { harness, start } = crashingStart(step);
+      // When
+      const exit = await Effect.runPromiseExit(start);
+      // Then
+      if (!Exit.isFailure(exit)) throw new Error("expected the crash to fail the start");
+      expect(failureOutcomeFromCause(exit.cause)).toMatchObject({
+        kind: "defect",
+        failureContext: { eventStep, eventCommand: "meta:test:event-command" },
+      });
+      expect(Cause.squash(exit.cause)).toBe(crash);
+      expect(harness.events.filter((event) => event._tag === "message.warn")).toEqual([]);
+    });
+
+    test.each(["text", "json"] as const)("reports the crash and its step in %s output", async (format) => {
+      // Given
+      const io = createBufferedRendererIO();
+      const exitCodes: number[] = [];
+      // When
+      await runWithRendererHandling(crashingStart().start, {
+        runtime: Layer.empty,
+        rendererMode: format === "json" ? "json" : "plain",
+        resultFormat: format,
+        command: "app:start",
+        resultSchema: Schema.Unknown,
+        io,
+        sourceEnv: {},
+        setExitCode: (code) => {
+          exitCodes.push(code);
+        },
+        formatError: (failure) =>
+          formatBugReport({
+            ...failure,
+            context: { commandId: "app:start", cacheRoot: "/cache" },
+            rendererMode: "plain",
+          }),
+      });
+      // Then
+      expect(exitCodes).toEqual([1]);
+      if (format === "json") {
+        expect(JSON.parse(io.stdout())).toMatchObject({
+          ok: false,
+          error: {
+            _tag: "LandoInternalError",
+            context: { eventStep, eventCommand: "meta:test:event-command" },
+          },
+        });
+        return;
+      }
+      expect(io.stdout()).toBe("");
+      expect(io.stderr()).toContain("nested command crashed");
+      expect(io.stderr()).toContain(`eventStep: ${eventStep}`);
+      expect(io.stderr()).toContain("eventCommand: meta:test:event-command");
+    });
+
+    test("reaches a library caller as the crash itself", async () => {
+      await expect(Effect.runPromise(invokeOperation(crashingStart().start))).rejects.toBe(crash);
     });
   });
 
