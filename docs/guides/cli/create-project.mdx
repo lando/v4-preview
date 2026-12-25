@@ -81,11 +81,11 @@ Save this line in `starter/files/example.txt.tmpl`. For each of `render`, `mode`
 literal {{ template.id }}
 ```
 
-Set `mode: "0755"` on a rule in `starter/template.yml` to make its output executable on POSIX. Match the source path inside the file set, including any template suffix. Use a quoted four-digit octal mode from `"0400"` to `"0777"`. Lando needs owner-read permission to verify the file after an interrupted creation.
+Set `mode: "0755"` on a rule in `starter/template.yml` to make its output executable on POSIX. Match the source path inside the file set, including any template suffix. Use a quoted four-digit octal mode from `"0400"` to `"0777"`. Lando needs owner-read permission to verify the file after an interrupted `--add`.
 
 An additive merge into the same output keeps its mode. Files without a matching mode use `0644` on POSIX. Windows accepts the same template syntax and cannot preserve the full POSIX permissions.
 
-If you're building an editor or validator for templates, use `TemplateSource` from `@lando/sdk/schema` to check the authored `template.yml`. It checks the declaration's shape. Use `lando templates:validate` to catch mistakes that require compiling the template, such as a merge assigned to an unknown step.
+If you're building an editor or validator for templates, use `TemplateSource` from `@lando/sdk/schema` to check the authored `template.yml`. It checks the declaration's shape. Use `lando templates:validate` to catch mistakes that require compiling the template, such as a merge assigned to an unknown step. Without a destination, it checks the template as a new project and ignores what is in the default folder, so you can run it from the folder that holds the template. With `--add`, it checks the template against your project instead.
 
 A merge path that names an undeclared answer fails validation even if its files step is disabled. If the error names `Merge 1 path`, check the path on the first entry under `merges` for a misspelled answer or value.
 
@@ -199,8 +199,6 @@ Open `shop/.env.local` and check for your key. Lando creates the file readable a
 The steps below list the questions, preview the files and write them. The last command lists every `lando create` option, including the ones the Git sections use.
 
 When telemetry is enabled, Lando records the source category, confirmed step categories, and outcome of a CLI or MCP attempt to write template files. The event can include the ID of a known bundled template, but never the template location, destination, answers, or file contents. Previewing, describing, validating, or stopping before writing because of a consent, policy, or requirement refusal does not record an attempt. See the [telemetry inventory](../../telemetry/events.md#template-completion) for the fields and how to opt out.
-
-If `lando create ./starter my-site` reports that Lando recorded a pending file update for the path, the update may have written files. The same check runs with `--dry-run`. Leave the destination and Lando's private state in place and choose another empty directory to continue.
 
   <Scenario id="local-files" render>
     <Step name="questions">
@@ -380,6 +378,16 @@ expect(yield* Effect.promise(() => Bun.file(join(context.testDir, "site", "READM
   </Scenario>
 
 Open `my-site/README.md` and check for `Run the browser tests.` If the destination contains files or directories, Lando refuses it with `TemplateTargetError`. Choose another destination, or use `--add` when you mean to change that project.
+
+### If a create is interrupted
+
+Lando builds a new project in a hidden folder inside the destination, named `.lando-create-` and an ID, and moves it into place once every file is written. If you press Ctrl-C or the create fails before then, the destination ends up as it was: a new folder is gone, and an empty one is empty again.
+
+If the process is killed or the machine loses power, the hidden folder can stay behind. Run `lando create` again with any template and answers. Lando treats a folder that holds only its leftovers as empty, and removes them when it writes the project.
+
+The move itself usually takes about a millisecond, even with 100 files at the top level, and ignores Ctrl-C. On Windows it can take a few seconds when another program has one of the new files open. If the process is killed during the move, the destination can hold part of the project, and the next create refuses it like any other nonempty folder. Empty it and run the command again.
+
+If you add a file to the destination while Lando builds the project, Lando stops with `TemplateConflictError`, names your file, and leaves it there. If another `lando create` is working in the same folder, Lando waits for it to end first.
 
 ## Add a template to an existing project
 
@@ -622,7 +630,7 @@ Bundled and local templates need no approval. A Git or index template can only b
 
 ### Preview, and recover from an interrupted run
 
-`--dry-run` and `lando templates:validate <template> [destination] --add` both plan the change without writing. If an earlier Lando file update in this project was interrupted, the next real run finishes it before doing anything else. A `--dry-run` reports the pending update and asks you to run again without `--dry-run`.
+`--dry-run` and `lando templates:validate <template> [destination] --add` both plan the change without writing. If an earlier Lando file update in this project was interrupted, the next real run finishes it before doing anything else. If you emptied the folder since, that run drops the old update instead of bringing its files back. A `--dry-run` reports the pending update and asks you to run again without `--dry-run`.
 
 ## Create an API from a recipe
 
@@ -954,7 +962,7 @@ lando templates:trust --revoke <receipt-id>
 lando templates:trust --revoke-all
 ```
 
-Without `--add`, Lando reports `TemplateTargetError` for a nonempty directory instead of overwriting files. If a write fails partway through, the next `lando create` into that folder reports the [pending file update](#check-the-answers-and-create-the-files) instead of writing again.
+Without `--add`, Lando reports `TemplateTargetError` for a nonempty directory instead of overwriting files. A folder that holds only the leftovers of [an interrupted create](#if-a-create-is-interrupted) counts as empty.
 
 ### Read the result in a script
 

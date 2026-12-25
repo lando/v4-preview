@@ -107,6 +107,13 @@ export const isHardlinkUnsupported = (cause: unknown): boolean => {
   );
 };
 
+/** What a failed exclusive link to `targetPath` means. */
+export const linkFailure = (cause: unknown, targetPath: string): unknown => {
+  if (isErrnoCode(cause, "EEXIST")) return new PublishConflictError(targetPath, "Target already exists.");
+  if (isHardlinkUnsupported(cause)) return new HardlinkUnsupportedError(targetPath);
+  return cause;
+};
+
 /**
  * Atomically publish a complete temp inode onto `targetPath` without ever
  * replacing an existing occupant (including a dangling symlink). Fails closed
@@ -114,17 +121,9 @@ export const isHardlinkUnsupported = (cause: unknown): boolean => {
  */
 export const publishNoReplace = async (temp: StagedTempFile, targetPath: string): Promise<void> => {
   try {
-    try {
-      await link(temp.path, targetPath);
-    } catch (cause) {
-      if (isErrnoCode(cause, "EEXIST")) {
-        throw new PublishConflictError(targetPath, "Target already exists.");
-      }
-      if (isHardlinkUnsupported(cause)) {
-        throw new HardlinkUnsupportedError(targetPath);
-      }
-      throw cause;
-    }
+    await link(temp.path, targetPath);
+  } catch (cause) {
+    throw linkFailure(cause, targetPath);
   } finally {
     await removeOwnedTemp(temp);
   }

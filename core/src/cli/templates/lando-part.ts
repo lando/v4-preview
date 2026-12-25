@@ -16,7 +16,7 @@ import { emitYamlDocument } from "@lando/sdk/yaml";
 import { Effect, Result, Schema } from "effect";
 import type { OutputAdmission } from "./already-applied";
 import type { ExistingFileReader } from "./existing-file";
-import { type Output, conflict } from "./files";
+import { type Output, TEMPLATE_LANDOFILE, conflict } from "./files";
 import { portableTemplateInstancePattern, templateFragmentPath } from "./instance-name";
 import {
   type PlannedFragmentInfo,
@@ -32,8 +32,6 @@ type LandoPart = NonNullable<TemplateSource["lando"]>;
 
 // A destination-derived name can contain spaces or dots. Keep it literal in generated YAML.
 const literalLandoName = /^[a-zA-Z0-9._ -]+$/u;
-
-export const TEMPLATE_LANDOFILE = ".lando.yml";
 
 const templateScopes = new Set([
   "host",

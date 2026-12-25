@@ -1,9 +1,10 @@
 import type { BigIntStats } from "node:fs";
-import { lstat, mkdir, readFile, readdir, realpath, rmdir } from "node:fs/promises";
-import { dirname, join, resolve, sep } from "node:path";
+import { lstat, readFile, readdir, realpath } from "node:fs/promises";
+import { join, resolve, sep } from "node:path";
 import { canonicalMissingAppRoot, withAppMutationLock } from "@lando/engine/operations/app-mutation-lock";
 import { LANDOFILE_LAYER_POSITIONS } from "@lando/landofile/layers";
-import { type BatchCheckpoint, type BatchRequest, makeManagedFileBatches } from "@lando/managed-file/batch";
+import { type BatchRequest, makeManagedFileBatches } from "@lando/managed-file/batch";
+import { createStaged, inspectNewDestination, isCreateStageName } from "@lando/managed-file/staged-create";
 import { isPathWithin } from "@lando/paths";
 import { isHomeRelativeSource, parseLocalSourceLocator } from "@lando/scaffold/local-source-locator";
 import {
@@ -23,6 +24,7 @@ import {
 } from "@lando/scaffold/template";
 import { mapFailures } from "@lando/sdk/command-result";
 import {
+  ManagedFileTransactionError,
   TemplateConflictError,
   type TemplateManifestError,
   TemplatePolicyError,
@@ -33,9 +35,8 @@ import {
 import type { TemplateProvenance, TemplateSource } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Effect, Exit, Result } from "effect";
+import { Effect, Result } from "effect";
 import { isSafePathSegment } from "../../plugins/authoring-kit/path-segment";
-import { CliInvocation } from "../../runtime/invocation-context";
 import { recipeQuestions, resolveTemplateRecipe } from "./lando-recipe";
 
 export const conflict = (
@@ -69,6 +70,9 @@ const statIfPresent = (path: string) =>
     throw error;
   });
 const stat = (path: string) => io(() => statIfPresent(path));
+/** The root Landofile a template can write. */
+export const TEMPLATE_LANDOFILE = ".lando.yml";
+
 const reservedFiles = new Set([
   ...LANDOFILE_LAYER_POSITIONS.flatMap(({ basename }) => [
     `${basename}.yml`,
@@ -100,45 +104,35 @@ export const observeDestination = Effect.fnUntraced(function* (directory: string
   if (!info) return { status: "missing" as const, identity: undefined };
   if (info.isSymbolicLink()) return yield* Effect.fail(policy(directory));
   if (!info.isDirectory()) return yield* Effect.fail(conflict(directory));
-  const names = yield* Effect.tryPromise({
-    try: () => readdir(directory),
+  const { occupant } = yield* Effect.tryPromise({
+    try: () => inspectNewDestination(directory),
     catch: () => conflict(directory),
   });
   const { dev, ino, birthtimeNs } = info;
   return {
-    status: names.length > 0 ? ("occupied" as const) : ("empty" as const),
+    status: occupant === undefined ? ("empty" as const) : ("occupied" as const),
     identity: { dev, ino, birthtimeNs },
   };
 });
 
-export const inspectDestination = (directory: string) =>
-  observeDestination(directory).pipe(Effect.map(({ status }) => status));
-
-/** Creation only owns an absent or empty directory. Repeat this check under the mutation lock. */
-export const checkDestination = Effect.fnUntraced(function* (directory: string) {
-  const status = yield* inspectDestination(directory);
-  if (status === "occupied") return yield* Effect.fail(conflict(directory));
-  return status === "empty";
-});
-
 /** Check the output path policy independently of whether the destination exists. */
-export const checkOutputPath = Effect.fnUntraced(function* (_root: string, path: string) {
+export const checkOutputPath = Effect.fnUntraced(function* (path: string) {
   const parts = path.split("/");
   const normalized = path.toLowerCase().split("/");
   if (
     !parts.every(isSafePathSegment) ||
     reservedDirectory(normalized) ||
+    // A folder that holds nothing else would count as empty, and the next create there would delete it.
+    parts.some(isCreateStageName) ||
     reservedFiles.has(normalized.at(-1) ?? "")
   )
     return yield* Effect.fail(policy(path));
 });
 
-export const checkOutput = Effect.fnUntraced(function* (
-  root: string,
-  path: string,
-  mode: "new" | "add" = "new",
-) {
-  yield* checkOutputPath(root, path);
+/** Also refuse an existing file at the path. Only an existing project has any while planning. */
+export const checkOutput = Effect.fnUntraced(function* (root: string, path: string, mode: "new" | "add") {
+  yield* checkOutputPath(path);
+  if (mode === "new") return;
   const parts = path.split("/");
   let current = root;
   for (const [i, part] of parts.entries()) {
@@ -562,7 +556,7 @@ export interface Output {
   readonly added?: readonly string[];
 }
 
-export const withTemplateMutation = <A, E, R>(
+const withTemplateMutation = <A, E, R>(
   root: string,
   body: Effect.Effect<A, E, R>,
   verifyDestination: Effect.Effect<void, TemplateTargetError> = Effect.void,
@@ -576,31 +570,17 @@ export const withTemplateMutation = <A, E, R>(
     }),
   );
 
-export const templateBatches = Effect.fnUntraced(function* (
-  checkpoint?: (point: BatchCheckpoint, index: number) => Effect.Effect<void, unknown>,
-  parallelCreateTail?: string,
-) {
+export const templateBatches = Effect.fnUntraced(function* () {
   const paths = yield* PathsService;
   const privateFileAccess = yield* PrivateFileAccessService;
-  const { observeAuthoring } = yield* CliInvocation;
   return makeManagedFileBatches({
-    ...(observeAuthoring === undefined
-      ? {}
-      : {
-          observePhase: (phase, elapsedMs) =>
-            observeAuthoring(
-              elapsedMs === undefined ? { phase, kind: "start" } : { phase, kind: "elapsed", elapsedMs },
-            ),
-        }),
     journalRoot: () => paths.roots.userDataRoot,
     privateFileAccess,
     backupRetention: "transaction",
-    ...(checkpoint === undefined ? {} : { checkpoint }),
-    ...(parallelCreateTail === undefined ? {} : { parallelCreateTail }),
   });
 });
 
-export const templateBatchRequest = (
+const templateBatchRequest = (
   appRoot: string,
   outputs: readonly Output[],
   readConditions?: BatchRequest["readConditions"],
@@ -626,80 +606,36 @@ export const templateBatchRequest = (
   ),
 });
 
-/** Commit a plan inside the caller's template mutation lock. */
-export const publishInPlace = Effect.fn("Template.publishInPlace")(function* (
-  request: BatchRequest,
-  existed: boolean,
-  coordinator?: Effect.Success<ReturnType<typeof templateBatches>>,
-  restartMissingCreate = false,
-  mode: "new" | "add" = "new",
-) {
-  const root = request.appRoot;
-  // A recursive mkdir cannot distinguish a newly created leaf from an adopted one.
-  const created = existed
-    ? undefined
-    : yield* Effect.tryPromise({
-        try: async () => {
-          await mkdir(dirname(root), { recursive: true });
-          try {
-            await mkdir(root);
-          } catch (error) {
-            if (isErrnoCode(error, "EEXIST")) return undefined;
-            throw error;
-          }
-          return lstat(root, { bigint: true });
-        },
-        catch: () => conflict(root),
-      });
-  if (!existed && created === undefined) yield* checkDestination(root);
-  if ((yield* canonicalMissingAppRoot(root)) !== root) return yield* Effect.fail(policy(root));
-  const batches = coordinator ?? (yield* templateBatches());
-  const restart = restartMissingCreate && created?.isDirectory() && created.ino !== 0n ? created : undefined;
-  let prepared = false;
-  const receipt = yield* Effect.scoped(
-    Effect.gen(function* () {
-      if (restart !== undefined) yield* Effect.scoped(batches.restartEmptyCreate(request, restart));
-      const batch = yield* batches.prepare(request);
-      prepared = true;
-      return yield* batches.commit(batch);
-    }),
-  ).pipe(
-    // The inner scope has cleaned its stages before this runs. Under the app
-    // mutation lock, only discard our own empty leaf when no file landed;
-    // retain any recovery journal, adopted root or independently added contents.
-    // A failed restart may remove its own empty leaf without touching the older journal.
-    Effect.onExit((exit) =>
-      Exit.isFailure(exit) && created?.isDirectory() && created.ino !== 0n
-        ? Effect.gen(function* () {
-            if ((yield* canonicalMissingAppRoot(root)) !== root) return;
-            if ((restart === undefined || prepared) && (yield* batches.readJournal(root)) !== null) return;
-            yield* Effect.tryPromise({
-              try: async () => {
-                const current = await lstat(root, { bigint: true });
-                if (current.isDirectory() && current.dev === created.dev && current.ino === created.ino)
-                  await rmdir(root);
-              },
-              catch: () => conflict(root),
-            });
-          }).pipe(Effect.ignore)
-        : Effect.void,
-    ),
-    mapFailures((error) => (error.reason === "conflict" ? conflict(error.path, { mode }) : error)),
-  );
-  return receipt.backups;
-});
-
-export const publish = (
+/** Publish a new project. The destination stays as it was unless the whole project lands. */
+export const publish = <E = never, R = never>(
   root: string,
   outputs: readonly Output[],
-  verifyDestination: Effect.Effect<void, TemplateTargetError> = Effect.void,
+  options: {
+    readonly verifyDestination?: Effect.Effect<void, TemplateTargetError>;
+    /** Adds files to the folder the project is built in, once `outputs` are written there. */
+    readonly fill?: (stage: string) => Effect.Effect<void, E, R>;
+  } = {},
 ) =>
   withTemplateMutation(
     root,
     Effect.gen(function* () {
-      return yield* publishInPlace(templateBatchRequest(root, outputs), yield* checkDestination(root));
+      const paths = yield* PathsService;
+      yield* createStaged({
+        root,
+        files: outputs,
+        last: TEMPLATE_LANDOFILE,
+        fill: options.fill,
+        journalRoot: paths.roots.userDataRoot,
+        privateFileAccess: yield* PrivateFileAccessService,
+      });
     }),
-    verifyDestination,
+    options.verifyDestination,
+  ).pipe(
+    mapFailures((error) =>
+      error instanceof ManagedFileTransactionError && error.reason === "conflict"
+        ? conflict(error.path)
+        : error,
+    ),
   );
 
 export const publishAdd = (
@@ -710,14 +646,16 @@ export const publishAdd = (
 ) =>
   withTemplateMutation(
     projectRoot,
-    outputs.length === 0
-      ? Effect.succeed<readonly string[]>([])
-      : publishInPlace(
-          templateBatchRequest(projectRoot, outputs, readConditions),
-          true,
-          undefined,
-          false,
-          "add",
-        ),
+    Effect.gen(function* () {
+      if (outputs.length === 0) return;
+      const batches = yield* templateBatches();
+      yield* batches
+        .run(templateBatchRequest(projectRoot, outputs, readConditions))
+        .pipe(
+          mapFailures((error) =>
+            error.reason === "conflict" ? conflict(error.path, { mode: "add" }) : error,
+          ),
+        );
+    }),
     verifyProject,
   );

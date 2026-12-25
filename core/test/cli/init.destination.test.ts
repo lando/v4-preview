@@ -1,10 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, realpath, rm, stat } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { makeManagedFileBatches } from "@lando/managed-file/batch";
 import { LANDOFILE_EDITOR_SCHEMA_URL } from "@lando/sdk/schema";
+import { Effect } from "effect";
 
-import { initAppWithOwnerOnlyFileAccess as initApp } from "../_support/private-file-access.ts";
+import {
+  initAppWithOwnerOnlyFileAccess as initApp,
+  ownerOnlyFileAccess,
+} from "../_support/private-file-access.ts";
 import { withEnvVar } from "../_support/temp-cwd.ts";
 
 const withTempDir = async <T>(prefix: string, run: (dir: string) => Promise<T>): Promise<T> => {
@@ -67,6 +73,49 @@ describe("initApp destination", () => {
 
       expect(result.directory).toBe(join(cwd, "not-yet-created"));
       expect(await fileExists(join(cwd, "not-yet-created", ".lando.yml"))).toBe(true);
+    });
+  });
+
+  test("starts over in an emptied folder without bringing back an interrupted run's files", async () => {
+    await withTempDir("lando-init-emptied-", async (cwd) => {
+      const destination = join(cwd, "site");
+      const userDataRoot = join(cwd, "state");
+      await mkdir(destination);
+      const interrupted = makeManagedFileBatches({
+        journalRoot: () => userDataRoot,
+        privateFileAccess: ownerOnlyFileAccess,
+        checkpoint: (point) => (point === "after-mutation" ? Effect.fail("interrupted") : Effect.void),
+      });
+      const stopped = await Effect.runPromiseExit(
+        interrupted.run({
+          appRoot: destination,
+          operations: ["old-a.txt", "old-b.txt"].map((path) => ({ kind: "create", path, content: path })),
+        }),
+      );
+      expect(stopped._tag).toBe("Failure");
+      expect(await readdir(destination)).toEqual(["old-a.txt"]);
+      await rm(join(destination, "old-a.txt"));
+
+      await initApp({ cwd, destination, userDataRoot, recipe: "empty", name: "site", nonInteractive: true });
+
+      expect(await readdir(destination)).toEqual([".lando.yml"]);
+      expect(await Effect.runPromise(interrupted.pending(destination))).toBeNull();
+    });
+  });
+
+  test("removes a killed create's leftovers from a folder that holds nothing else", async () => {
+    await withTempDir("lando-init-leftovers-", async (cwd) => {
+      const destination = join(cwd, "site");
+      await mkdir(join(destination, `.lando-create-${randomUUID()}`, "docs"), { recursive: true });
+      await initApp({
+        cwd,
+        destination,
+        userDataRoot: join(cwd, "state"),
+        recipe: "empty",
+        name: "site",
+        nonInteractive: true,
+      });
+      expect(await readdir(destination)).toEqual([".lando.yml"]);
     });
   });
 
