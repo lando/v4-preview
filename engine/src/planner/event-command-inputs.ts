@@ -5,6 +5,7 @@ import { PathsService } from "@lando/sdk/services";
 import { Effect, Option, Result } from "effect";
 import { type EventCommandInputSpec, eventCommandInputErrors } from "../commands/event-command-input.ts";
 import { type RecordedCommandSpec, recordedCommandInputs } from "../composition.ts";
+import { validateToolingTargets } from "../operations/tooling-targets.ts";
 import { PluginContributionGraph } from "../plugins/contribution-graph.ts";
 import { compileEventStepLeaf } from "../tooling/step-compiler.ts";
 import type { ToolingCommandStepLeaf } from "../tooling/step-program.ts";
@@ -117,8 +118,8 @@ export const taskInputFindings = (
       args: leaf.args,
       passthroughArgv: leaf.raw,
     }),
-  );
-  if (Result.isSuccess(bound)) return [];
+  ).pipe(Result.flatMap((values) => validateToolingTargets(task, values, name)));
+  if (Result.isSuccess(bound) || bound.failure._tag !== "ToolingInputError") return [];
   const { reason, kind, field, message, remediation } = bound.failure;
   const known = reason === undefined ? undefined : REASONS[reason];
   if (known === undefined || kind === undefined) return [];

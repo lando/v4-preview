@@ -350,7 +350,7 @@ Each finding uses the `landofile.event` rule, sits at the flag or argument, and 
 | `reason` | What it means | In this example |
 | --- | --- | --- |
 | `unknown-input` | The command has no flag or argument with that name. | `events.post-start[0].flags.nope`: `app:config:unset` takes only `dry-run`. `events.post-start[4].flags.folow` gets `Did you mean "follow"?` |
-| `missing-input` | A flag or argument the command requires is missing. The finding points at the step, because the missing value has no line of its own. | `events.post-start[0].args.key`: `app:config:unset` needs a `key`. |
+| `missing-input` | A flag or argument the command requires is missing. A missing value has no line of its own, so `line` points at the step's `flags` or `args`, whichever should hold it, or at the step when it doesn't set that. | `events.post-start[0].args.key`: `app:config:unset` needs a `key`. |
 | `input-type` | The value is the wrong kind, such as text for a true-or-false flag. | `events.post-start[1].flags.timestamps` is `"yes"`, not `true`. |
 | `input-option` | The value is outside the ones the flag or argument accepts. | `events.post-start[3].flags.level` is `verbose`, and `report` declares `short` and `full`. |
 | `raw-input` | The step sets `raw`, and the command takes no raw arguments. | `events.post-start[2].raw` on `app:info`. |
@@ -360,7 +360,7 @@ Lint leaves a value that holds a `{{ }}` expression to the run, because only the
 Which commands lint can check:
 
 - Built-in commands and the commands of bundled plugins, such as `db:import`.
-- Your own tooling tasks, run as `command: app:<task>`, against the `flags` and `args` the task declares in the Landofile. Lint reports the first input the task would refuse, and only when no input of the step holds an expression.
+- Your own tooling tasks, run as `command: app:<task>`, against the `flags` and `args` the task declares in the Landofile. That includes a flag that picks the service, as in `service: :svc`: the step has to set it unless it has a default. Lint reports the first input the task would refuse, and only when no input of the step holds an expression.
 - An installed plugin's command, once Lando has recorded its inputs. Lando records them when you add or link the plugin, when you run the command or its `--help`, and when an event step runs it. Without a record for the plugin's current files, lint reports nothing about that command's input. These findings are warnings that say `Checked against what Lando last saw of <command>.`, because the command may accept something else by now.
 
 Lint leaves these to the run, so a clean lint doesn't rule them out:
@@ -369,6 +369,10 @@ Lint leaves these to the run, so a clean lint doesn't rule them out:
 - Inputs that are fine alone but not together, such as `build` with `follow` on `app:logs`, or `keep-data` with `purge` on `app:destroy`.
 - A task argument left out before a later one that the step does set.
 - The input of a `.bun.sh` script.
+- The input of a task that a service type adds.
+- The input of a task whose own `flags`, `args`, `arguments`, `wrapper`, or `destructive` holds an expression.
+
+For a disabled task, lint reports only `disabled-task`, because the run refuses the step before it reads any input.
 
 A built-in or plugin command checks its input before the first step of the event runs, so `ignoreError: true` on the step doesn't hide the failure and the finding stays an error, or a warning for an installed plugin. An error becomes a warning only when the step's input holds an expression, because then the check waits for the step. A tooling task reads its input when its step runs, so `ignoreError: true` turns its finding into a warning.
 
