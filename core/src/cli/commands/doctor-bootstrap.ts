@@ -70,22 +70,22 @@ const collectResilientDoctorReport = Effect.fnUntraced(function* (
   options: DoctorOptions,
 ): Effect.fn.Return<DoctorReport, never, RuntimeLayerFactory | Scope.Scope> {
   const cliInvocation = yield* CliInvocation;
-  const hostEnv = { ...(options.env ?? cliInvocation.env) };
+  const sourceEnv = { ...(options.env ?? cliInvocation.env) };
   const withInvocationEnv = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => {
-    const withEnv = effect.pipe(Effect.provideService(HostEnvironment, hostEnv));
+    const withEnv = effect.pipe(Effect.provideService(HostEnvironment, sourceEnv));
     if (options.env === undefined) return withEnv;
     return withEnv.pipe(
       Effect.provideService(HostExecutionDefaults, {
         cwd: cliInvocation.cwd,
-        env: hostEnv,
+        env: sourceEnv,
         platform: process.platform,
       }),
     );
   };
-  const { redactor } = yield* withInvocationEnv(resolveSecretsRedactor({ hostEnv }));
+  const { redactor } = yield* withInvocationEnv(resolveSecretsRedactor({ sourceEnv }));
   const redact = redactor.redactString;
-  const budgetMs = doctorSectionBudgetMs(hostEnv);
-  const table = doctorSections({ options, hostEnv, budgetMs, redact });
+  const budgetMs = doctorSectionBudgetMs(sourceEnv);
+  const table = doctorSections({ options, sourceEnv, budgetMs, redact });
   const captured = yield* Effect.serviceOption(LandoConfigService.GlobalConfigSources);
   const configLayer = Option.isSome(captured)
     ? LandoConfigService.layerWith(captured.value)

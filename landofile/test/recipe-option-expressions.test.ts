@@ -110,7 +110,7 @@ describe("recipe option expressions in a loaded Landofile", () => {
         {
           ".lando.yml": "name: typed\n",
           ".lando.base.yml": 'services:\n  web:\n    init: "{{ recipe.flag }}"\n',
-          [brokenFile]: "mounts:\n  - {a: 1\n",
+          [brokenFile]: "mounts:\n  - {a: 1}\n",
         },
         async (root) => {
           // When

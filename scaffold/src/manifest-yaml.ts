@@ -1,9 +1,4 @@
-import {
-  type YamlPosition,
-  type YamlProblem,
-  plainYamlScalarProblem,
-  yamlFlowProblemText,
-} from "@lando/sdk/yaml";
+import { type YamlPosition, type YamlProblem, plainYamlScalarProblem } from "@lando/sdk/yaml";
 
 export interface ManifestYamlDiagnostic {
   /** Names the construct and its line, never the authored value. */
@@ -64,10 +59,13 @@ export const describeManifestYamlProblem = (file: string, problem: YamlProblem):
       if (!indicator) throw new TypeError("Expected a YAML indicator diagnostic");
       return located(indicator.message, indicator.remediation);
     }
-    case "flow": {
-      const { message, remediation } = yamlFlowProblemText(problem);
-      return located(message, remediation);
-    }
+    case "flow":
+      return located(`Malformed YAML flow ${problem.opener === "{" ? "mapping" : "array"}`);
+    case "flow-mapping":
+      return located(
+        `Inline objects are not supported in ${file}`,
+        "Write an indented block mapping instead.",
+      );
     case "duplicate-key":
       return {
         message: `Duplicate key ${JSON.stringify(problem.key)} at line ${at.line}, column ${at.column} (first declared at line ${problem.first.line}, column ${problem.first.column}).`,

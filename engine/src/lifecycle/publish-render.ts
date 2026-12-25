@@ -12,7 +12,7 @@ export const makePublishRender = (
   redaction: RedactionServiceShape,
 ): PublishRender =>
   Effect.fnUntraced(function* (event) {
-    const redactor = yield* redaction.forProfile("secrets", { hostEnv: process.env });
+    const redactor = yield* redaction.forProfile("secrets", { sourceEnv: process.env });
     const decoded = yield* Schema.decodeUnknownEffect(RenderEvent)(
       redactValueWithPolicy(redactor, structuralRedaction(RenderEvent, "type"), event),
     ).pipe(

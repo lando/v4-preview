@@ -7,19 +7,13 @@ describe("config flow values", () => {
     expect(parseMinimalYaml("items: [1,2]")).toEqual({ items: [1, 2] });
   });
 
-  test("reads a populated flow mapping", () => {
-    expect(parseMinimalYaml('meta: {"a":"b", c: [1, {d: false}]}')).toEqual({
-      meta: { a: "b", c: [1, { d: false }] },
-    });
-  });
-
-  test("rejects an unquoted expression without exposing its contents", () => {
-    const parse = () => parseMinimalYaml("meta: {{ private-value }}");
+  test("rejects a populated flow mapping without exposing its contents", () => {
+    const parse = () => parseMinimalYaml('meta: {"a":"private-value"}');
     expect(parse).toThrow(
       expect.objectContaining({
         message: expect.not.stringContaining("private-value"),
         column: 7,
-        remediation: expect.stringContaining('"{{ name }}"'),
+        remediation: expect.stringContaining("block mapping"),
       }),
     );
     expect(parse).toThrow(
@@ -133,7 +127,7 @@ describe("parseMinimalYaml", () => {
     // When parsing the document.
     const parse = () => parseMinimalYaml(yaml);
     // Then only the category and source location are exposed.
-    expect(parse).toThrow("Unclosed inline list at line 3, column 14");
+    expect(parse).toThrow("Unsupported YAML value at line 3, column 14");
     try {
       parse();
     } catch (error) {

@@ -19,7 +19,7 @@ const unsignedDecimalPattern = /^(0|[1-9][0-9]*)$/;
 export interface DockerLogFileAccessOptions {
   readonly redactor?: Redactor;
   /** Explicit host env snapshot when building a standalone redactor. Never process.env. */
-  readonly hostEnv: Readonly<Record<string, string | undefined>>;
+  readonly sourceEnv: Readonly<Record<string, string | undefined>>;
   readonly providerId: string;
   readonly api: DataPlaneApiClient;
   readonly container: string;
@@ -132,7 +132,7 @@ export const scopedDockerLogFileAccess = (
           Effect.gen(function* () {
             const service = yield* Effect.serviceOption(RedactionService);
             const redactionOptions = {
-              hostEnv: options.hostEnv,
+              sourceEnv: options.sourceEnv,
             };
             const redactor =
               options.redactor ??

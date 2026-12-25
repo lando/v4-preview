@@ -22,7 +22,7 @@ const DEFAULT_LIMITS: HostProxyDoctorLimits = {
 
 export interface HostProxyTransportDoctorOptions {
   readonly provider: HostProxyDoctorProvider;
-  readonly hostEnv?: Record<string, string | undefined>;
+  readonly sourceEnv?: Record<string, string | undefined>;
   readonly limits?: HostProxyDoctorLimits;
   readonly runtimeIdle?: boolean;
 }
@@ -39,7 +39,7 @@ export const hostProxyTransportDoctorChecks = Effect.fnUntraced(function* (
   const fileSystem = yield* HostProxyDoctorFileSystem;
   const paths = yield* PathsService;
   const { redactor } = yield* resolveSecretsRedactor({
-    hostEnv: { ...(options.hostEnv ?? (yield* CliInvocation).env) },
+    sourceEnv: { ...(options.sourceEnv ?? (yield* CliInvocation).env) },
   });
   const checks: DoctorFinding[] = [];
   const skipped: DoctorSkipInput[] = [];

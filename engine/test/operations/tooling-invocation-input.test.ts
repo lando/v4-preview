@@ -50,7 +50,7 @@ test.each([
       failure: { _tag: "ToolingDisabledError", tool: "retired" },
     });
     expect(JSON.stringify(result)).not.toContain("private-");
-    const redactor = await Effect.runPromise(redaction.forProfile("secrets", { hostEnv: {} }));
+    const redactor = await Effect.runPromise(redaction.forProfile("secrets", { sourceEnv: {} }));
     expect(redactor.redactString("private-note private-password")).toBe("[redacted] [redacted]");
   },
 );
@@ -86,7 +86,7 @@ test.each(
       _tag: "Failure",
       failure: { _tag: "ToolingCompileError", message: expect.stringContaining("wrapper:") },
     });
-    const redactor = await Effect.runPromise(redaction.forProfile("secrets", { hostEnv: {} }));
+    const redactor = await Effect.runPromise(redaction.forProfile("secrets", { sourceEnv: {} }));
     switch (input._tag) {
       case "RawArgv":
         for (const token of input.argv) {
@@ -206,7 +206,7 @@ test("successful admission masks even one-letter sensitive inputs inside words",
     }).pipe(Effect.result, Effect.provideService(RedactionService, redaction)),
   );
   expect(result._tag).toBe("Success");
-  const redactor = await Effect.runPromise(redaction.forProfile("secrets", { hostEnv: {} }));
+  const redactor = await Effect.runPromise(redaction.forProfile("secrets", { sourceEnv: {} }));
   expect(redactor.redactString("public-label q request")).toBe("public-label [redacted] re[redacted]uest");
 });
 

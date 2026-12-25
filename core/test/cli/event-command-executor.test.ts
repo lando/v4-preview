@@ -479,7 +479,7 @@ describe("EventCommandExecutorLayer.layer", () => {
       command: spec.id,
       resultSchema: SecretResultSchema,
       io: directIo,
-      hostEnv: {},
+      sourceEnv: {},
       render: (result) => {
         const typed = result as { readonly password: string; readonly note: string };
         return `password=${typed.password}\nnote=${typed.note}`;

@@ -15,7 +15,7 @@ const emptySecretStore = Layer.succeed(
 );
 const redactor = await Effect.runPromise(
   Effect.flatMap(RedactionService, (redaction) =>
-    redaction.forProfile("secrets", { hostEnv: { DEPLOY_TOKEN: envSecret } }),
+    redaction.forProfile("secrets", { sourceEnv: { DEPLOY_TOKEN: envSecret } }),
   ).pipe(Effect.provide(RedactionService.layer), Effect.provide(emptySecretStore)),
 );
 export const context = (selected = false) => ({ selected, capturedAt: "11:15 UTC", redactor });

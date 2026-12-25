@@ -29,16 +29,20 @@ test.each([
   expect(parsed).toEqual(expected);
 });
 
-test.each(["value: {key: echo # hi}", "value: [a", "value: [a,,b]", "value: [,a]"])(
-  "retains recipe grammar rejection for %s",
-  async (content) => {
-    // Given / When
-    const result = await Effect.runPromise(Effect.result(parseRecipeYaml({ source: "recipe.yml", content })));
-    // Then
-    expect(Result.isFailure(result)).toBe(true);
-    if (Result.isFailure(result)) expect(result.failure).toBeInstanceOf(RecipeManifestParseError);
-  },
-);
+test.each([
+  'value: {key: "echo # hi"}',
+  "value: {key: 'it''s # literal'}",
+  'value:\n  - {key: "echo # hi"}',
+  "value: [a",
+  "value: [a,,b]",
+  "value: [,a]",
+])("retains recipe grammar rejection for %s", async (content) => {
+  // Given / When
+  const result = await Effect.runPromise(Effect.result(parseRecipeYaml({ source: "recipe.yml", content })));
+  // Then
+  expect(Result.isFailure(result)).toBe(true);
+  if (Result.isFailure(result)) expect(result.failure).toBeInstanceOf(RecipeManifestParseError);
+});
 
 test.each([
   ["id: first\nid: second", "id", 1, 1, 2, 1],

@@ -5,9 +5,15 @@ import { LANDOFILE_EDITOR_SCHEMA_URL } from "../schema/editor.ts";
 import { LANDOFILE_MERGE_DIRECTIVE } from "../schema/landofile-directive.ts";
 import type { RecipeOptionType } from "../schema/recipe-option.ts";
 import { decimalNumberText, quoteYamlScalar, yamlMappingKeyText, yamlScalarText } from "../yaml/index.ts";
-import { blockTextLines } from "../yaml/scalar.ts";
 import { isWellFormedUtf16 } from "../yaml/scalar-codec.ts";
-import { type EmitLayout, hasComment, indexLayout, orderByLayout, writeLayoutBlock } from "./emit-layout.ts";
+import {
+  type EmitLayout,
+  blockTextLines,
+  hasComment,
+  indexLayout,
+  orderByLayout,
+  writeLayoutBlock,
+} from "./emit-layout.ts";
 import { LandofileEmitError } from "./errors.ts";
 import { isLandofileOverride, isLandofileReset, isMergeDirective } from "./merge-directives.ts";
 

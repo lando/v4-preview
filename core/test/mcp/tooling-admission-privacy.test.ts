@@ -52,9 +52,9 @@ test("tooling events stay value-free when current admission newly marks retained
             registry: new Map([[command.id, entry]]),
             effective: new Set([command.id]),
             allowlistSource: "tooling",
-            redactor: yield* redaction.forProfile("secrets", { hostEnv: {} }),
+            redactor: yield* redaction.forProfile("secrets", { sourceEnv: {} }),
             resultRedactor: (tokens) =>
-              redaction.forProfile("secrets", { authoritativeTokens: tokens, hostEnv: {} }),
+              redaction.forProfile("secrets", { authoritativeTokens: tokens, sourceEnv: {} }),
             execute: () =>
               runBunShellScript(script, root, {
                 input: { _tag: "NamedMaps", flags: { note: root }, args: {} },
@@ -91,7 +91,7 @@ test("tooling events stay value-free when current admission newly marks retained
       envelope: { ok: false, error: { _tag: "ToolingInputError" } },
     });
     expect(JSON.stringify(call.envelope)).not.toContain(root);
-    const redactor = await Effect.runPromise(redaction.forProfile("secrets", { hostEnv: {} }));
+    const redactor = await Effect.runPromise(redaction.forProfile("secrets", { sourceEnv: {} }));
     expect(redactor.redactString(root)).toBe("[redacted]");
     expect(events.map((event) => event._tag)).toEqual(["pre-mcp-call", "post-mcp-call"]);
     for (const event of events) {

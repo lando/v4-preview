@@ -41,7 +41,7 @@ import {
 
 const passthroughRedactor = {
   redactString: (value: string) => value,
-  redactPrefix: (value: string) => ({ text: value, open: undefined }),
+  redactPrefix: (value: string) => value,
   redactValue: (value: unknown) => value,
 } satisfies Redactor;
 

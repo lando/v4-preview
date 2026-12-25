@@ -407,13 +407,13 @@ files:
 
   test.each([
     ["{", "mapping"],
-    ["[", "list"],
+    ["[", "array"],
   ])("names the unterminated %s collection", async (opener, kind) => {
     const failure = expectFailure(await runParse("recipe.yml", `x: ${opener}`));
     expect(failure).toMatchObject({ message: expect.stringContaining(kind), line: 1, column: 4 });
   });
 
-  test.each(["{{ private-value }}", "{a: [{{ private-value }}, two]}"])(
+  test.each(["{a: private-value}", "{a: [private-value, two]}"])(
     "gives value-free advice for %s",
     async (mapping) => {
       const error = expectFailure(await runParse("recipe.yml", `meta: ${mapping}`));
@@ -421,9 +421,9 @@ files:
       expect(error).toMatchObject({
         _tag: "RecipeManifestParseError",
         line: 1,
-        column: 6 + mapping.indexOf("{{") + 1,
+        column: 7,
         message: expect.not.stringContaining("private-value"),
-        remediation: expect.stringContaining('"{{ name }}"'),
+        remediation: expect.stringContaining("block mapping"),
       });
     },
   );

@@ -4,7 +4,7 @@ import { type YamlDocument, type YamlNode, yamlLine } from "@lando/sdk/yaml";
 export const headerEnd = (doc: YamlDocument, node: YamlNode): number => {
   if (node.anchor) {
     const first =
-      node.kind === "mapping" && node.style === "block"
+      node.kind === "mapping"
         ? node.entries[0]?.keySpan
         : node.kind === "sequence" && node.style === "block"
           ? node.items[0]?.marker
@@ -13,7 +13,6 @@ export const headerEnd = (doc: YamlDocument, node: YamlNode): number => {
   }
   switch (node.kind) {
     case "mapping": {
-      if (node.style === "flow") return node.end;
       const first = node.entries[0];
       if (!first) return node.end;
       if (first.explicit) return first.keySpan.end;

@@ -59,8 +59,8 @@ test("unset preserves YAML parser detail instead of wrapping ConfigError twice",
   expect(result.failure).toBeInstanceOf(ConfigError);
   if (!(result.failure instanceof ConfigError)) return;
   expect(result.failure.cause).not.toBeInstanceOf(ConfigError);
-  expect(result.failure.message).toContain("Unclosed inline list at line 2, column 13");
-  expect(result.failure.remediation).toContain("Close the list");
+  expect(result.failure.message).toContain("Unsupported YAML value at line 2, column 13");
+  expect(result.failure.remediation).toContain("lando config edit");
 });
 
 for (const [key, value] of [

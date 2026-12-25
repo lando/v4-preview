@@ -32,7 +32,7 @@ export const makeTestEventService = (recorded: LandoEvent[], deliveryCapacity = 
   const redact = (event: LandoEvent): LandoEvent =>
     Object.assign(
       { _tag: event._tag },
-      createStandaloneRedactor("secrets", { hostEnv: process.env }).redactValue(event),
+      createStandaloneRedactor("secrets", { sourceEnv: process.env }).redactValue(event),
       { timestamp: event.timestamp },
     );
   const matches = <Name extends string>(name: Name, event: LandoEvent): event is EventFor<Name> =>

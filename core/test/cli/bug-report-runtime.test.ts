@@ -25,7 +25,7 @@ test("approval refusals retain location lists in plain and JSON diagnostics", ()
       remediation: "Run lando app:trust after review.",
     }),
     context: { commandId: "app:sample" },
-    hostEnv: {},
+    sourceEnv: {},
   });
   expect(renderPlainBugReport(report)).toContain("tooling-command — /fixture/.lando.yml#tooling.sample.cmd");
   expect(JSON.parse(renderJsonBugReport(report)).items).toEqual(items);
@@ -44,7 +44,7 @@ test("an unreachable runtime renders runtime guidance once without a bug-report 
     }),
   });
 
-  const report = buildBugReport({ error, context: { commandId: "db:import" }, hostEnv: {} });
+  const report = buildBugReport({ error, context: { commandId: "db:import" }, sourceEnv: {} });
   const lines = renderPlainBugReport(report).split("\n");
   const remediation = lines.filter((line) => line.startsWith("  ↳ "));
 
@@ -84,7 +84,7 @@ test("only human reports prefer the scoped socket check, including additional fa
     error: socketError,
     additionalErrors: [{ role: "cleanup" as const, error: socketError }],
     context,
-    hostEnv: {},
+    sourceEnv: {},
   };
   const report = buildBugReport(input);
   const lines = advice(renderPlainBugReport(report));
@@ -109,7 +109,7 @@ test("only human reports prefer the scoped socket check, including additional fa
 });
 
 const expectHumanAdvice = (error: unknown, expected: string[]) => {
-  const input = { error, context, additionalErrors: [], hostEnv: {} };
+  const input = { error, context, additionalErrors: [], sourceEnv: {} };
   expect(advice(renderPlainBugReport(buildBugReport(input)))).toEqual(expected);
   expect(advice(formatBugReport({ ...input, rendererMode: "plain" }))).toEqual(expected);
 };
@@ -218,7 +218,7 @@ test.each(["readiness", "healthcheck"] as const)(
       message: `Provider "docker" does not support ${probeRole} target "host" for service "web".`,
       remediation: "Use target: service.",
     });
-    const report = buildBugReport({ error, context, hostEnv: {} });
+    const report = buildBugReport({ error, context, sourceEnv: {} });
     expect(renderPlainBugReport(report)).toContain(`probeRole: ${probeRole}`);
     expect(JSON.parse(renderJsonBugReport(report))).toMatchObject({
       code: "HealthcheckTargetUnsupportedError",
@@ -268,7 +268,7 @@ test("names the file outside the project that a refused event step leads to", ()
       remediation: "Run `lando app:trust`.",
     }),
     context: { commandId: "app:start" },
-    hostEnv: {},
+    sourceEnv: {},
   });
   expect(renderPlainBugReport(report)).toContain(
     "#events.post-start[0]: dumps/shop.sql leads to /elsewhere/shop.sql, outside the project",

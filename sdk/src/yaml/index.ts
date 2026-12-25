@@ -1,6 +1,5 @@
 export { emitYamlDocument } from "./document.ts";
 export { YamlEmitError } from "./error.ts";
-export { yamlFlowProblemText } from "./flow-problem.ts";
 export {
   LANDOFILE_YAML_POLICY,
   PLAIN_YAML_POLICY,

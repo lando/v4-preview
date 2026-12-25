@@ -182,11 +182,11 @@ export const awaitRuntimeSshAgent = Effect.fnUntraced(function* (
 ) {
   const lastState = yield* Ref.make<SshSidecarState>("starting");
   const lastFailure = yield* Ref.make<string | undefined>(undefined);
-  const hostEnv = process.env;
+  const sourceEnv = process.env;
   const redaction = yield* Effect.serviceOption(RedactionService);
   const redactor = Option.isSome(redaction)
-    ? yield* redaction.value.forProfile("secrets", { hostEnv })
-    : createStandaloneRedactor("secrets", { hostEnv });
+    ? yield* redaction.value.forProfile("secrets", { sourceEnv })
+    : createStandaloneRedactor("secrets", { sourceEnv });
   const result = yield* runProbe(
     {
       id: "ssh-sidecar-ready",

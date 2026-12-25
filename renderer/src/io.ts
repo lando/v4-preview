@@ -165,14 +165,14 @@ export const createStdioRendererIO = (
 ): RendererIO => {
   const platform = options.platform ?? process.platform;
   // Snapshot the color inputs so reconstruction keeps the facts resolved at construction.
-  const hostEnv = options.env ?? process.env;
+  const sourceEnv = options.env ?? process.env;
   const env = Object.freeze({
-    NO_COLOR: hostEnv.NO_COLOR,
-    TERM: hostEnv.TERM,
-    CLICOLOR_FORCE: hostEnv.CLICOLOR_FORCE,
-    FORCE_COLOR: hostEnv.FORCE_COLOR,
-    LANDO_COLOR: hostEnv.LANDO_COLOR,
-    COLUMNS: hostEnv.COLUMNS,
+    NO_COLOR: sourceEnv.NO_COLOR,
+    TERM: sourceEnv.TERM,
+    CLICOLOR_FORCE: sourceEnv.CLICOLOR_FORCE,
+    FORCE_COLOR: sourceEnv.FORCE_COLOR,
+    LANDO_COLOR: sourceEnv.LANDO_COLOR,
+    COLUMNS: sourceEnv.COLUMNS,
   });
   const colorMode = options.colorMode ?? envColorMode(env);
   // A styled pipe has no terminal width; `COLUMNS` supplies one.

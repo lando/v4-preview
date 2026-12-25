@@ -6,7 +6,6 @@ import {
   plainYamlScalarProblem,
   readYamlDocument,
   yamlDocumentValue,
-  yamlFlowProblemText,
 } from "@lando/sdk/yaml";
 import { retainConfigReferences } from "./config-yaml-reference.ts";
 export class MinimalYamlError extends Error {
@@ -84,10 +83,10 @@ const configError = (problem: YamlProblem): MinimalYamlError => {
       if (!indicator) throw new TypeError("Expected a sequence indicator diagnostic");
       return error(indicator.message, indicator.remediation);
     }
-    case "flow": {
-      const { message, remediation } = yamlFlowProblemText(problem);
-      return error(message, remediation);
-    }
+    case "flow":
+      return new MinimalYamlError("Unsupported YAML value", problem.at, {
+        detail: `: malformed YAML flow ${problem.opener === "{" ? "mapping" : "array"}.`,
+      });
     case "block-scalar":
       return error(
         "Block scalar indentation indicators are not supported",
@@ -107,6 +106,8 @@ const configError = (problem: YamlProblem): MinimalYamlError => {
         `config.yml nesting depth exceeds the maximum depth of ${problem.limit}`,
         "Reduce block and flow nesting or raise the configured maximum depth.",
       );
+    case "flow-mapping":
+      return error("Inline objects are not supported", "Write an indented block mapping instead.");
     case "anchor":
       return problem.form === "second"
         ? error("A YAML value can have only one anchor", "Remove the extra anchor.")

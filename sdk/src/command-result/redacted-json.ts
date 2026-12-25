@@ -8,20 +8,46 @@ import {
 
 const maskedToken = JSON.stringify(REDACTED);
 
-/** A redactor that throws must not leak its input, so the whole string is masked instead. */
-const redactOrMask = (text: string, redactor: Pick<Redactor, "redactString">): string => {
+const REDACTION_PASSES = 4;
+
+/** Check both the decoded string and its JSON token. A bounded redactor signals exhaustion with undefined. */
+export function redactStableString(text: string, redact: (text: string) => string): string;
+export function redactStableString(
+  text: string,
+  redact: (text: string) => string | undefined,
+): string | undefined;
+export function redactStableString(
+  text: string,
+  redact: (text: string) => string | undefined,
+): string | undefined {
+  let current = text;
   try {
-    return redactor.redactString(text);
+    for (let pass = 0; pass < REDACTION_PASSES; pass++) {
+      const redacted = redact(current);
+      if (redacted === undefined) return undefined;
+      const token = JSON.stringify(redacted);
+      const safeToken = redact(token);
+      if (safeToken === undefined) return undefined;
+      if (token === safeToken) {
+        if (redacted === current) return current;
+        current = redacted;
+      } else {
+        const decoded: unknown = JSON.parse(safeToken);
+        if (typeof decoded !== "string" || decoded === current) return REDACTED;
+        current = decoded;
+      }
+    }
   } catch {
     return REDACTED;
   }
-};
+  return REDACTED;
+}
 
 const redactStringToken = (token: string, redactor: Pick<Redactor, "redactString">): string => {
   try {
     const decoded: unknown = JSON.parse(token);
     if (typeof decoded !== "string") return maskedToken;
-    return JSON.stringify(redactOrMask(decoded, redactor));
+    return JSON.stringify(redactStableString(decoded, (text) => redactor.redactString(text)));
   } catch {
     return maskedToken;
   }
@@ -67,11 +93,11 @@ export const encodeRedactedJson = (
   if (json === undefined) throw new Error("Expected a JSON document.");
   if (policy === undefined) return redactTokens(json, redactor);
   if (!json.includes('"')) return json;
-  const redact = (text: string): string => redactOrMask(text, redactor);
+  const redact = (text: string): string => redactStableString(text, (part) => redactor.redactString(part));
   return JSON.stringify(redactValueWith(redact, isSecretFieldName, JSON.parse(json), policy));
 };
 
-/** The wire model whose decoded strings the serializer has already redacted. */
+/** The wire model whose string tokens have already passed the serializer's redaction checks. */
 export const canonicalRedactedValue = (
   value: unknown,
   redactor: Pick<Redactor, "redactString">,

@@ -262,11 +262,7 @@ describe.each(modes)("$file", ({ file, syntax, configCommand }) => {
       readonly reason: UnsupportedEditReason;
     }
   > = {
-    "nested flow list": {
-      lines: ["pz: [[{ q: p1 }], p2]"],
-      path: ["pz", 0, 0, "q"],
-      reason: "flow-collection",
-    },
+    "nested flow list": { lines: ["pz: [[p1], p2]"], path: ["pz", 0, 0], reason: "flow-collection" },
     anchor: { lines: ["pz: &anc", "  q: w1"], path: ["pz", "q"], reason: "anchor-or-alias" },
     alias: { lines: ["pa: &anc w1", "pz: *anc"], path: ["pz"], reason: "anchor-or-alias" },
     tag: { lines: ["pz: !override", "  q: w1"], path: ["pz", "q"], reason: "tag-or-merge-key" },
