@@ -318,6 +318,7 @@ export const makeRuntimeProviderRegistry = (
         redaction,
         privateFileAccess,
         errorRedactor,
+        errorRedactorEnv: redactorOptions.hostEnv,
         ...(capturedEnv === undefined ? {} : { hostEnv: capturedEnv }),
       });
 

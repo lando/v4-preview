@@ -107,7 +107,7 @@ export const runtimeProviderService: Context.Service.Shape<typeof RuntimeProvide
   waitForExit: () => Effect.fail(unsupportedProviderOperation("waitForExit")),
   bringDown: () => Effect.fail(unsupportedProviderOperation("bringDown")),
   bringDownObserved: () => Effect.fail(unsupportedProviderOperation("bringDownObserved")),
-  readAppEnvironment: () => Effect.fail(unsupportedProviderOperation("readAppEnvironment")),
+  readContainerSecrets: () => Effect.fail(unsupportedProviderOperation("readContainerSecrets")),
   exec: () => Effect.fail(unsupportedProviderOperation("exec")),
   execStream: () => Stream.fail(unsupportedProviderOperation("execStream")),
   run: () => Effect.fail(unsupportedProviderOperation("run")),

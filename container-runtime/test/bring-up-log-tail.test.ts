@@ -989,12 +989,12 @@ describe("bringUp start-failure log tail", () => {
   > = {
     "supplied by the engine": (secret, plan, api) =>
       bringUp(plan, { api, ctx, ...supervisedExecFixtureOptions(api) }).pipe(
-        Effect.provideService(StartFailureLogRedactor, (authoritativeTokens) =>
+        Effect.provideService(StartFailureLogRedactor, (own) =>
           Effect.succeed(
             createStandaloneRedactor("secrets", {
               redactionTokens: [secret],
-              wholeTokenValues: ["drupal"],
-              authoritativeTokens,
+              authoritativeTokens: own.authoritativeTokens,
+              wholeTokenValues: ["drupal", ...own.wholeTokenValues],
             }),
           ),
         ),
@@ -1072,19 +1072,28 @@ describe("bringUp start-failure log tail", () => {
     },
   );
 
-  test("omits the tail when the container's secrets cannot be read", async () => {
+  test.each([
+    ["label is not a list of names", { "dev.lando.redacted-env": "not a list of names" }],
+    // The fake engine answers every file read with an empty archive.
+    ["files are all unreadable", { "dev.lando.secret-files": '["/run/secrets/a","/run/secrets/b"]' }],
+  ])("omits the tail and adds no other error when a container's %s", async (_label, extraLabels) => {
     const plan = standalonePlan();
     const web = serviceContainerName(plan, "web");
     const { api } = makeApi({
       failedStarts: [web],
-      extraLabels: { "dev.lando.redacted-env": "not a list of names" },
+      extraLabels,
       logsFor: { [web]: [rawConsole("walnut-harp")] },
     });
 
-    const error = expectServiceStartError(await flipBringUp(plan, api));
+    const exit = await Effect.runPromiseExit(
+      bringUp(plan, { api, ctx, ...supervisedExecFixtureOptions(api) }),
+    );
+    if (Exit.isSuccess(exit)) throw new Error("Expected start failure");
+    const { error, additionalErrors } = failureOutcomeFromCause(exit.cause);
 
+    expect(additionalErrors ?? []).toEqual([]);
     expect(error).toMatchObject({ service: "web", operation: "bringUp.start" });
-    expect(error.logTail).toBeUndefined();
+    expect(expectServiceStartError(error).logTail).toBeUndefined();
   });
 
   test("keeps at most 50 entries, markers included, and survives provider redaction unchanged", async () => {

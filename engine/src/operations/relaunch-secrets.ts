@@ -56,24 +56,22 @@ export const makeRelaunchSecrets = Effect.fnUntraced(function* (input: {
       const replaced = new Set<ServiceName>(replacesAll ? starting.map(({ name }) => name) : []);
       if (!replacesAll) {
         // A container that can't be read counts as changed. The apply that follows decides.
-        const held = yield* (
-          provider.readSecretFiles?.(
-            { app: plan.id, plan },
-            Object.fromEntries(
-              withFiles.map(({ name, secretFiles }) => [
-                name,
-                (secretFiles ?? []).map(({ target }) => target),
-              ]),
-            ),
-          ) ?? Effect.succeed([])
-        ).pipe(Effect.orElseSucceed(() => []));
+        const held =
+          withFiles.length === 0
+            ? []
+            : yield* provider
+                .readContainerSecrets({ app: plan.id, plan }, { services: withFiles.map(({ name }) => name) })
+                .pipe(Effect.orElseSucceed(() => []));
         for (const [index, { name }] of withFiles.entries()) {
           const same = (files[index] ?? []).every(({ target, content }) =>
             held.some(
-              (file) =>
-                file.service === name &&
-                file.target === target &&
-                Buffer.from(Redacted.value(content)).equals(Redacted.value(file.content)),
+              ({ service, files }) =>
+                service === name &&
+                files.some(
+                  (file) =>
+                    file.target === target &&
+                    Buffer.from(Redacted.value(content)).equals(Redacted.value(file.content)),
+                ),
             ),
           );
           if (!same) replaced.add(name);

@@ -1,3 +1,4 @@
+import { containerRedaction, plannedSecrets } from "@lando/redaction/container-values";
 import { planRedactionValues } from "@lando/redaction/plan-values";
 import { redactProviderError } from "@lando/redaction/provider-error";
 import {
@@ -69,11 +70,11 @@ import {
   type Scope,
   Stream,
 } from "effect";
-import { readContainerSecrets } from "../app-environment.ts";
-import { holdsSecretFiles, readContainerSecretFiles } from "../app-secret-files.ts";
+import { holdsSecretFiles } from "../app-secret-files.ts";
 import { serviceProcessIntent } from "../command-supervision.ts";
 import { prepareContainerHelperMounts, wantsServiceEnvironmentSnapshot } from "../container-helper-mount.ts";
 import { removeRuntimeContainer } from "../container-removal.ts";
+import { readOneContainerSecrets } from "../container-secrets.ts";
 import type { ServiceRunCreate } from "../data-plane.ts";
 import { sharedNetworkLabels } from "../data-root-labels.ts";
 import { type AdoptionReceipt, dataRootRefusal, decideDataRootOwnership } from "../data-root-ownership.ts";
@@ -140,6 +141,7 @@ import {
   withApiReason,
 } from "../redact.ts";
 import { hasSecretFiles, writeSecretFiles } from "../secret-files.ts";
+import { secretLabels } from "../service-create-labels.ts";
 import {
   type CreateUser,
   createNetworks,
@@ -1900,21 +1902,11 @@ const captureServiceLogTail = Effect.fnUntraced(
     const { wholeToken, publicValues } = planRedactionValues(plan);
     // A container kept from an earlier start can hold secrets this start never resolved. When they
     // cannot be read the capture fails, which omits the tail.
-    const environmentSecrets = yield* readContainerSecrets(
-      deps.api,
-      ctx,
-      container,
-      new Set([...wholeToken, ...publicValues]),
-    );
-    const authoritativeTokens = [
-      ...environmentSecrets,
-      ...(yield* readContainerSecretFiles(
-        deps.api,
-        ctx,
-        { container, service: service.name },
-        service.secretFiles ?? [],
-      )),
-    ];
+    const held = yield* readOneContainerSecrets(deps.api, ctx, container);
+    const own =
+      held === undefined
+        ? undefined
+        : containerRedaction(held, plannedSecrets([service]), new Set([...wholeToken, ...publicValues]));
     const collected = yield* Stream.runCollect(
       containerConsoleLogs(deps.api, ctx, container, service.name, {
         follow: false,
@@ -1924,9 +1916,12 @@ const captureServiceLogTail = Effect.fnUntraced(
       }),
     );
     const provided = yield* Effect.serviceOption(StartFailureLogRedactor);
-    const tokens = { authoritativeTokens, wholeTokenValues: wholeToken };
+    const tokens = {
+      authoritativeTokens: own?.substring ?? [],
+      wholeTokenValues: [...wholeToken, ...(own?.wholeToken ?? [])],
+    };
     const redactor = Option.isSome(provided)
-      ? yield* provided.value(authoritativeTokens)
+      ? yield* provided.value(tokens)
       : ctx.redactorFor === undefined
         ? standaloneSecretsRedactor(ctx.env, tokens)
         : yield* ctx.redactorFor(tokens);
@@ -2885,6 +2880,7 @@ export const prepareEphemeralServiceRun = Effect.fn("RuntimeProvider.prepareEphe
           hostConfig: hostConfigBody,
         };
       },
+      labels: secretLabels(service),
       beforeStart: (name) =>
         writeSecretFiles({
           container: name,

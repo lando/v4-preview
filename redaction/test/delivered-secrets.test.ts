@@ -114,6 +114,34 @@ describe("secret file output", () => {
   });
 
   test.each([
+    ["the rest of the URL", composed("postgres://", reference("REST"))],
+    ["the user and password", composed("postgres://", reference("LOGIN"), "@db/app")],
+  ])("masks a URL's password alone when a reference supplies %s", async (_label, source) => {
+    expect(await printed(source, "postgres://app:hazel-dune@db/app", "password hazel-dune, host db")).toBe(
+      "password [redacted], host db",
+    );
+  });
+
+  test.each([
+    ["the URL up to it", composed(reference("START"), "@git.example/app")],
+    ["the URL after its scheme", composed("https:", reference("REST"))],
+  ])("masks a token used as a URL's user name when a reference supplies %s", async (_label, source) => {
+    expect(await printed(source, "https://glpat-canary-77@git.example/app", "token glpat-canary-77")).toBe(
+      "token [redacted]",
+    );
+  });
+
+  test("shows a password that the Landofile itself holds, next to a secret host", async () => {
+    const source = composed("postgres://app:drupal11@", reference("HOST"), "/app");
+    const output = await printed(
+      source,
+      "postgres://app:drupal11@my-drupal11/app",
+      "drupal11 at my-drupal11",
+    );
+    expect(output).toBe("drupal11 at [redacted]");
+  });
+
+  test.each([
     ["alone", (value: string) => value],
     ["as a shell assignment", (value: string) => `DB_PASSWORD='${value}'`],
     ["as JSON", (value: string) => JSON.stringify({ password: value, user: "app" })],
