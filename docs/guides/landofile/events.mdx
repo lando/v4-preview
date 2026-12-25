@@ -265,6 +265,33 @@ Earlier Lando 4 versions ran no stop steps on `lando destroy`. If your `pre-stop
 
 Every non-internal tooling task also gets `pre-<task>` and `post-<task>`. Unlike lifecycle events, a bare command in a tooling bracket follows the task's resolved container service, including a flag-selected service. Earlier Lando 4 versions used the primary service for those commands. Name the primary service on a step to preserve that behavior. See [Run steps before and after a tooling task](../events/task-events.mdx).
 
+## Use the event's values in a step
+
+A step can read what Lando knows about its event through `event.*` [expressions](./expressions.mdx):
+
+| Value | What it holds | Example |
+| --- | --- | --- |
+| `event._tag` | The event's name | `pre-stop` |
+| `event.app.id` | The app's id | `events-demo` |
+| `event.app.root` | The app's folder on your computer | `/home/me/events-demo` |
+| `event.services` | A list of the services this start or restart covers | `["web"]` |
+| `event.timestamp` | When the event started, in UTC | `2026-12-25T06:20:58.242Z` |
+
+The time is text, so you can use it in a file name. This step copies `settings.json` each time the app stops. Windows doesn't allow `:` in a file name, so `replace` changes each one to `-`:
+
+```yaml
+events:
+  pre-stop:
+    - cmd: mkdir -p backups && cp settings.json "backups/settings-$LANDO_EVENT_TIME.json"
+      service: ":host"
+      env:
+        LANDO_EVENT_TIME: "{{ replace(event.timestamp, ':', '-') }}"
+```
+
+Every step in an event gets the same time, and so does every item of a `for` step. `pre-stop` and `post-stop` are separate events, so their times differ. You can also compare times in `if`, for example `if: "{{ event.timestamp < '2027-01-01' }}"`.
+
+`event.services` exists only in the start and restart events, and only when you pick services, as in `lando start -s web`. Steps in `pre-<task>` and `post-<task>` have no `event.*` values at all. Reading a missing value fails the step, so give it a fallback: `{{ join(default(event.services, ['all']), ',') }}`.
+
 ## Steps and stopped services
 
 Three events run while the app's services are not running: `pre-start` runs before Lando starts them, `post-stop` after it stops them, and `post-destroy` after it removes them. A container step there fails whenever its service is not running. `lando app:config:lint` warns about each one as a `landofile.event` finding with reason `container-step-unavailable`, and a step that fails this way names the same alternatives:
