@@ -525,6 +525,13 @@ test.each([
     containerCommonDir: "/mnt/c/Users/u/repo/.git",
     gitFileContent: "gitdir: /mnt/c/Users/u/repo/.git/worktrees/app\n",
   },
+  // A folder renamed only in case: the disk ignores it, but the container's copy uses the stored name.
+  {
+    gitFile: "gitdir: C:/Users/u/repo/.git/worktrees/App\n",
+    recorded: "C:/Users/u/app/.git\n",
+    containerCommonDir: "/mnt/c/Users/u/repo/.git",
+    gitFileContent: "gitdir: /mnt/c/Users/u/repo/.git/worktrees/app\n",
+  },
   {
     gitFile: "gitdir: ../repo/.git/worktrees/app\n",
     recorded: "../../../../app/.git\n",

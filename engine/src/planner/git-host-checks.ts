@@ -139,9 +139,9 @@ const readWorktree = Effect.fnUntraced(
 
     const containerGitDir = containerPath(target, gitPath);
     const containerCommonDir = posix.resolve(containerGitDir, "../..");
+    const containerWorktree = posix.join(containerCommonDir, "worktrees", host.basename(gitDir));
     // The disk resolved the gitfile's spelling to `gitDir`, so a difference it ignored is the same folder.
-    const layout = posix.join(containerCommonDir, "worktrees", host.basename(gitDir));
-    if (foldPath(containerGitDir) !== foldPath(layout)) return null;
+    if (foldPath(containerGitDir) !== foldPath(containerWorktree)) return null;
     if (!parseContainerDestination(containerCommonDir).ok) return null;
 
     const read = (name: string) =>
@@ -172,7 +172,7 @@ const readWorktree = Effect.fnUntraced(
       directories: {
         commonDir,
         containerCommonDir,
-        gitFileContent: windowsDrivePath.test(gitPath) ? `gitdir: ${containerGitDir}\n` : null,
+        gitFileContent: windowsDrivePath.test(gitPath) ? `gitdir: ${containerWorktree}\n` : null,
       },
     };
   },
