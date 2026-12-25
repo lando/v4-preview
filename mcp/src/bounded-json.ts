@@ -3,8 +3,8 @@ import { McpTransportError } from "@lando/sdk/errors";
 import type { Redactor, SecretFieldRedaction } from "@lando/sdk/secrets";
 import {
   inlineMountContentMask,
+  isReadableTokenCount,
   isSecretFieldName,
-  isTokenCountField,
   redactSecretField,
   resolveRedactedObjectKey,
 } from "@lando/sdk/secrets";
@@ -216,7 +216,7 @@ class BoundedJsonWriter {
         const secretField =
           secret ||
           ((isSecretFieldName(key) || isSecretFieldName(projectedKey)) &&
-            !isTokenCountField(key, fieldValue));
+            !isReadableTokenCount(key, fieldValue, (text) => this.#projectString(text)));
         const inlineMask = inlineMountContentMask(value, key);
         const decision: SecretFieldRedaction | undefined =
           inlineMask !== undefined

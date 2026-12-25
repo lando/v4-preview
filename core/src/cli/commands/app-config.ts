@@ -329,7 +329,7 @@ export const renderAppConfigResult = (
   format: "json" | "yaml" | "table" = "table",
   ctx?: RenderContext,
 ): string => {
-  const masked = maskSelectionByName(result);
+  const masked = maskSelectionByName(result, panelRedactor(ctx));
   return renderConfigPresentation(
     presentAppConfigResult(masked, format, false, panelRedactor(ctx)),
     AppConfigResultSchema,

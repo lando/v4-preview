@@ -222,6 +222,10 @@ test("collects no count of tokens from an input unless the input is declared sen
 
 test("masks a registered value even where it is a count of tokens", () => {
   const redactor = createRedactor("secrets", { values: ["128000"] });
-  expect(redactor.redactValue({ max_tokens: "128000" })).toEqual({ max_tokens: REDACTED });
+  expect(redactor.redactValue({ max_tokens: "128000", tokenCount: 128000, total_tokens: 7 })).toEqual({
+    max_tokens: REDACTED,
+    tokenCount: REDACTED,
+    total_tokens: 7,
+  });
   expect(redactor.redactString("max_tokens=128000")).toBe(`max_tokens=${REDACTED}`);
 });

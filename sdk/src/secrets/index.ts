@@ -20,7 +20,7 @@ export * from "./public-default-credentials.ts";
 export * from "./redactor.ts";
 export * from "./redactor-profiles.ts";
 export { type ParsedSecretReference, parseSecretReference } from "./reference.ts";
-export { isTokenCountField } from "./secret-code.ts";
+export { isReadableTokenCount, isTokenCountField } from "./secret-code.ts";
 export type { OpenSecretConstruct } from "./secret-constructs.ts";
 export {
   type ContinuationBoundary,

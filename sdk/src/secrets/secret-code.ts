@@ -113,6 +113,13 @@ export const isTokenCount = (name: string, value: string): boolean =>
 export const isTokenCountField = (name: string, value: unknown): boolean =>
   (typeof value === "number" || typeof value === "string") && isTokenCount(name, String(value));
 
+/** True when an output field may show a count of tokens. One spelled like a registered secret is masked. */
+export const isReadableTokenCount = (
+  name: string,
+  value: unknown,
+  redactString: (text: string) => string,
+): boolean => isTokenCountField(name, value) && redactString(String(value)) === String(value);
+
 /** A bare value after `=` that says there is no secret. */
 export const isEmptyLiteral = (value: string): boolean => NULL_LIKE.test(value);
 
