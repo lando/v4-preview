@@ -549,7 +549,7 @@ services:
 tooling:
   plain:
     service: ":host"
-    cmd: echo {{ app.name }} {{ flags.services }}
+    cmd: echo {{ app.name }} {{ flags.services }} /etc/services.d
     flags:
       services: {}
   more:
@@ -610,7 +610,7 @@ events:
       .sort(),
   );
   expect(shown).toEqual({
-    "tooling.plain.cmd": "    echo shop {{ flags.services }}",
+    "tooling.plain.cmd": "    echo shop {{ flags.services }} /etc/services.d",
     "services.web.cap_add": '    cap_add: ["{{ services.db.creds.password }}"]',
     // Only a plan knows the credentials here, and lint has none.
     "services.web.readiness.command":

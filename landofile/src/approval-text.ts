@@ -1,8 +1,9 @@
 import { redactStableString } from "@lando/sdk/command-result";
 import type { HostApprovalItem, HostApprovalRequest } from "@lando/sdk/errors";
+import { expressionScopeRoots, parseLandofileValueEither } from "@lando/sdk/expressions";
 import { projectTextLines, quoteProjectText } from "@lando/sdk/renderer";
 import { REDACTED, type Redactor, createRedactor, isSecretFieldName } from "@lando/sdk/secrets";
-import { Array as Arr } from "effect";
+import { Array as Arr, Result } from "effect";
 
 /**
  * The only ways to put a project's text in an item. Each one hides what the reader of the item must not
@@ -50,8 +51,12 @@ export const reportApprovalMask = ({ redactString }: Pick<Redactor, "redactStrin
 
 const HIDDEN = "  Part of this is hidden. Read it in the file below.";
 
-/** Left as written because it can hold a value of the user's, or because nothing is planned yet. */
-const SERVICE_REFERENCE = /\{\{.*(?<![\w.'"-])services\s*[.[]/su;
+/** Whether planning left a service's value for a run to fill in. Text that cannot be read counts, to be safe. */
+const readsServices = (text: string): boolean => {
+  if (!/\{\{.*services/su.test(text)) return false;
+  const template = parseLandofileValueEither(text, { filePath: "" });
+  return Result.isFailure(template) || expressionScopeRoots(template.success).has("services");
+};
 const LATER =
   "  Lando fills in what comes from `services` when this runs. Check what the project sets it to.";
 
@@ -64,14 +69,17 @@ export const writeApproval = (
   let later = false;
   const hide = (text: string, shown: string) => {
     if (shown !== text) hidden = true;
-    if (SERVICE_REFERENCE.test(text)) later = true;
     return shown;
   };
-  const text = (value: string) => hide(value, mask.text(value));
+  const project = (value: string, shown: string) => {
+    if (readsServices(value)) later = true;
+    return hide(value, shown);
+  };
+  const text = (value: string) => project(value, mask.text(value));
   const [headline, ...body] = describe({
     quoted: (value) => quoteProjectText(text(value)),
     assigned: (name, value) =>
-      `${quoteProjectText(text(name))}=${quoteProjectText(hide(value, mask.assigned(name, value)))}`,
+      `${quoteProjectText(text(name))}=${quoteProjectText(project(value, mask.assigned(name, value)))}`,
     lines: (value) => projectTextLines(text(value)),
   });
   const settled = (line: string) => hide(line, mask.line(line));
