@@ -57,6 +57,13 @@ const teardown = (
 const stopped = { stopped: [{ plugin: "@lando/file-sync-mutagen" }], notStopped: [] };
 const refuse = Effect.die("no process may start");
 
+test.skipIf(process.getuid?.() === 0)("a binary that can't be opened for writing isn't proof of a daemon", async () => {
+  const install = await makeInstall("/bin/sh");
+  await chmod(install.binary, 0o555);
+  const host = { ...mutagenDaemonHost, requestStop: () => refuse, processId: () => refuse };
+  expect(await teardown(install, host)).toEqual({ stopped: [], notStopped: [] });
+});
+
 test("starts no process when Mutagen is not installed, or when nothing runs it", async () => {
   const host = { ...mutagenDaemonHost, requestStop: () => refuse, processId: () => refuse };
 

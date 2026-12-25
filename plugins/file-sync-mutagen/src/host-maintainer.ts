@@ -35,14 +35,14 @@ const spawn = (cmd: readonly string[], cwd: string, env: HostEnv) =>
   });
 
 export const mutagenDaemonHost: MutagenDaemonHost = {
-  // The system refuses to open a running executable for writing.
+  // The system refuses to open a running executable for writing: Windows says EBUSY, Linux ETXTBSY.
   inUse: (binary) =>
     Effect.promise(async () => {
       try {
         await (await open(binary, "r+")).close();
         return false;
       } catch (cause) {
-        return !isErrnoCode(cause, "ENOENT");
+        return isErrnoCode(cause, "EBUSY") || isErrnoCode(cause, "ETXTBSY");
       }
     }),
   requestStop: (binary, dataDir, env) =>
