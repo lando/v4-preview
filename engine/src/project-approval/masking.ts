@@ -53,7 +53,8 @@ export const itemsForDecision = (items: PendingItems) =>
     const values = createPayloadValues([], { hostEnv });
     const text = (value: string) => redactKnownValues(values, value);
     const mask: ApprovalMask = { text, assigned: (_name, value) => text(value), line: (line) => line };
-    return writeApprovals(items, mask);
+    const seen = new Set<string>();
+    return writeApprovals(items, mask, (key) => seen.size === seen.add(key).size);
   });
 
 /** Lint's words for something that `lando app:trust` or a yes would approve. */

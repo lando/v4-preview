@@ -3,20 +3,19 @@ import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeApproval } from "@lando/landofile/approval-text";
-import { sha256Hex } from "@lando/sdk/digest";
 import { StateStore } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect, Layer } from "effect";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
+import { projectApprovalLayer } from "../../src/project-approval/authorize.ts";
 import {
   admitProjectExposures,
   lintProjectHostAccess,
-  projectExposureApprovalLayer,
   recheckProjectExposure,
   rememberProjectExposure,
 } from "../../src/project-approval/exposure.ts";
-import { HostApprovals, coveredContentDigest } from "../../src/project-approval/store.ts";
+import { HOST_APPROVAL_VERSION, HostApprovals } from "../../src/project-approval/store.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { loadLandofileLayers } from "../../src/services/landofile-live.ts";
 import { planApp } from "../plan-app.ts";
@@ -50,9 +49,10 @@ const open = async () => {
   rememberProjectExposure(plan, { landofile: loaded });
   return {
     refused: () =>
-      run(recheckProjectExposure(plan).pipe(Effect.provide(projectExposureApprovalLayer()), Effect.flip)),
-    accepted: () => run(recheckProjectExposure(plan).pipe(Effect.provide(projectExposureApprovalLayer()))),
-    trust: async () => (await run(admitProjectExposures(loaded))).map((item) => writeApproval(item)),
+      run(recheckProjectExposure(plan).pipe(Effect.provide(projectApprovalLayer()), Effect.flip)),
+    accepted: () => run(recheckProjectExposure(plan).pipe(Effect.provide(projectApprovalLayer()))),
+    trust: async () =>
+      (await run(admitProjectExposures({ landofile: loaded }))).map((item) => writeApproval(item)),
     lint: () => run(lintProjectHostAccess(loaded, file(".lando.yml"))),
     saved: () =>
       run(
@@ -60,7 +60,7 @@ const open = async () => {
           const bucket = yield* (yield* StateStore).open({
             root: "userConf",
             key: "host-approvals.json",
-            version: 1,
+            version: HOST_APPROVAL_VERSION,
             schema: HostApprovals,
           });
           return (yield* bucket.get) ?? [];
@@ -69,7 +69,7 @@ const open = async () => {
   };
 };
 
-test("a mount, config, or secret is reported in the file that declares it, under an unchanged approval", async () => {
+test("a mount, config, or secret is reported in the file that declares it", async () => {
   const main = `name: declared-location
 includes: [./services.yml]
 services:
@@ -147,23 +147,6 @@ secrets:
   expect(approved).toHaveLength(declared.length);
   expect(approved).toEqual(expect.arrayContaining([...refused.items]));
   await app.accepted();
-
-  // An approval saved by an earlier version covers the bytes of the main Landofile, and still counts.
-  const digest = (content: unknown) => coveredContentDigest("exposure", [content, [sha256Hex(main)]]);
-  const bind = (service: string, target: string, source: string, readOnly = false) => ({
-    canonicalRoot: project,
-    scope: `bind:${service}:${target}`,
-    digest: digest([target, outside(source), readOnly]),
-  });
-  const saved = await app.saved();
-  expect(saved).toHaveLength(declared.length);
-  for (const approval of [
-    bind("base", "/main", "main"),
-    bind("web", "/local", "local"),
-    bind("other", "/included", "included"),
-    bind("web", "/settings", "app.conf", true),
-  ])
-    expect(saved).toContainEqual(approval);
 });
 
 test("a mount from a variant is reported where the variant writes it", async () => {

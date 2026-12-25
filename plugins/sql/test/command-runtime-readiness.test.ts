@@ -130,7 +130,11 @@ test.each(["readiness", "protected receipt", "foreign engine"] as const)(
     });
     const services = Layer.mergeAll(
       Layer.succeed(ServiceReadiness, {
-        wait: (options) => Deferred.succeed(entered, options).pipe(Effect.andThen(Deferred.await(release))),
+        // Without services it only asks whether a wait is allowed.
+        wait: (options) =>
+          options.services.length === 0
+            ? Effect.void
+            : Deferred.succeed(entered, options).pipe(Effect.andThen(Deferred.await(release))),
       }),
       Layer.succeed(UserAppResolver, {
         current: Effect.succeed({
