@@ -1,14 +1,20 @@
 import type { AppPlanBase, ServicePlan, StartedServiceArtifact } from "@lando/sdk/schema";
-import type { ProviderArtifactRef, PulledArtifact } from "@lando/sdk/services";
+import type { PulledArtifact } from "@lando/sdk/services";
 import { Context, Effect } from "effect";
 import type { RealizedArtifact } from "./build-artifact-runner.ts";
 
 export interface OperationBuild {
   readonly buildKey: string;
   /** The image the build started from. */
-  readonly source: ProviderArtifactRef | undefined;
+  readonly source: PulledArtifact | undefined;
   readonly artifact: RealizedArtifact;
   readonly outcome: StartedServiceArtifact;
+}
+
+interface OperationSource {
+  readonly image: PulledArtifact;
+  /** `eventSteps.ran` when the runtime last had this image under its name. */
+  readonly seenAt: number;
 }
 
 /**
@@ -18,7 +24,11 @@ export interface OperationBuild {
  */
 export interface OperationImages {
   readonly refresh: boolean;
-  readonly sources: Map<string, PulledArtifact>;
+  readonly sources: Map<string, OperationSource>;
+  /** Grows whenever steps ran that can have put another image under a name. */
+  readonly eventSteps: { ran: number };
+  /** Services whose source changed to an image without a digest, which the plan cannot tell apart. */
+  readonly replaced: Set<string>;
   /** Per app and service, because the global app can be built in the middle of another app's start. */
   readonly built: Map<string, OperationBuild>;
 }
@@ -37,6 +47,8 @@ export const withOperationImages = <A, E, R>(effect: Effect.Effect<A, E, R>): Ef
     Effect.provideService(effect, OperationImagesRef, {
       refresh: false,
       sources: new Map(),
+      eventSteps: { ran: 0 },
+      replaced: new Set(),
       built: new Map(),
     }),
   );
@@ -47,6 +59,13 @@ export const withRefreshedImages = <A, E, R>(effect: Effect.Effect<A, E, R>): Ef
     Effect.provideService(effect, OperationImagesRef, {
       refresh: true,
       sources: operation?.sources ?? new Map(),
+      eventSteps: operation?.eventSteps ?? { ran: 0 },
+      replaced: operation?.replaced ?? new Set(),
       built: new Map(),
     }),
   );
+
+/** Makes the operation look again at the images it acquired by name, because event steps ran. */
+export const noteEventSteps: Effect.Effect<void> = Effect.map(OperationImagesRef, (operation) => {
+  if (operation !== undefined) operation.eventSteps.ran += 1;
+});

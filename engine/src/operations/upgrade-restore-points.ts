@@ -31,6 +31,8 @@ import { mergeFailure, runAllAndMergeFailures } from "../lifecycle/failure-compe
 import type { ReturningServices } from "../lifecycle/interrupted-restores.ts";
 import { coordinatedVolume } from "../lifecycle/volume-coordination.ts";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
+import { OperationImagesRef } from "../services/operation-images.ts";
+import { isPinned } from "../services/source-artifact.ts";
 import {
   type MigratingUpgrade,
   isMigrating,
@@ -40,7 +42,7 @@ import {
   requireWholeVolume,
 } from "./data-migration.ts";
 import type { OldImage } from "./data-migration-image.ts";
-import type { assessDataVersions } from "./data-version-admission.ts";
+import type { UnverifiedDataVersion, assessDataVersions } from "./data-version-admission.ts";
 import {
   type DataUpgrade,
   type OfflineDataVersionCheck,
@@ -116,6 +118,9 @@ export const withUpgradeRestorePoints =
     readonly provider: PreparedRuntimeProvider;
     readonly upgrades: readonly DataUpgrade[];
     readonly offlineChecks: readonly OfflineDataVersionCheck[];
+    readonly unverified: readonly UnverifiedDataVersion[];
+    /** The operation stops the services before it applies them, as restart and rebuild do. */
+    readonly stopsFirst: boolean;
     readonly assess: (
       plan: AppPlanBase,
     ) => Effect.Effect<
@@ -143,6 +148,8 @@ export const withUpgradeRestorePoints =
       const { provider, noSnapshot, returning, discardedStores } = input;
       const unverified = new Set<ServiceName>();
       const warnedUnverified = new Set<ServiceName>();
+      /** Services whose running container gave no version. Their data is read again once they stopped. */
+      const unread = new Set<ServiceName>();
       const stateStore = yield* StateStore;
       const events = yield* EventService;
       const dataMover = Option.getOrUndefined(yield* Effect.serviceOption(DataMover));
@@ -229,6 +236,22 @@ export const withUpgradeRestorePoints =
           pending.add(upgrade.service);
         }
       });
+      const settleUnverified = Effect.fnUntraced(function* (
+        services: readonly UnverifiedDataVersion[],
+        final: boolean,
+      ) {
+        for (const { service, reason } of services) {
+          if (!final) unread.add(service);
+          else
+            yield* warnDatabaseVersionUnverified({
+              service,
+              reason,
+              savesRestorePoint: false,
+              warned: warnedUnverified,
+            });
+        }
+      });
+      yield* settleUnverified(input.unverified, !input.stopsFirst);
       yield* register(input.upgrades, input.offlineChecks);
       const upgrades: readonly DataUpgrade[] = [...applicable.values()];
       const changes = () =>
@@ -330,63 +353,61 @@ export const withUpgradeRestorePoints =
         );
       });
 
-      const judge = Effect.fnUntraced(function* (services: readonly ServicePlan[]) {
+      /** `final` when nothing looks at the data again before the apply opens it. */
+      const judge = Effect.fnUntraced(function* (services: readonly ServicePlan[], final: boolean) {
         const { dataUpgrades, offlineChecks, unverified } = yield* input.assess(
           withService(input.plan, services),
         );
-        for (const { service, reason } of unverified)
-          yield* warnDatabaseVersionUnverified({
-            service,
-            reason,
-            savesRestorePoint: false,
-            warned: warnedUnverified,
-          });
+        for (const { name } of services) unread.delete(name);
+        yield* settleUnverified(unverified, final);
         yield* register(dataUpgrades, offlineChecks);
       });
       const judgeAcquired: JudgeAcquired = Effect.fnUntraced(function* (acquired) {
         if (acquired.size === 0) return;
         for (const [name, contract] of acquired) contracts.set(name, contract);
-        yield* judge(Object.values(context().plan.services).filter(({ name }) => acquired.has(name)));
+        yield* judge(
+          Object.values(context().plan.services).filter(({ name }) => acquired.has(name)),
+          false,
+        );
       });
 
       const readsVersion = provider.capabilities.artifactPull;
-      /** By service, the id of the image read last. */
-      const readImages = new Map<ServiceName, string | undefined>();
+      /** Services whose contract states the image they run, not one it is built from. */
+      const readImages = new Set<ServiceName>();
       /**
        * Reads an image that only now exists: Lando built it, or it was downloaded late. An unchanged
-       * build is read too, because its name says what went in, not what a rebuild made of it. The name
-       * can also mean another image after the stop, which is judged again.
+       * build is read too, because its name says what went in, not what a rebuild made of it. An event
+       * step can put another image under any name that is not a digest, which is judged again.
        */
-      const readBuilt = Effect.fnUntraced(function* (service: ServicePlan) {
+      const readBuilt = Effect.fnUntraced(function* (service: ServicePlan, final: boolean) {
         const { artifact, name } = service;
         const contract = contracts.get(name) ?? service.dataVersion;
         if (contract === undefined || artifact?.kind !== "ref") return;
-        const read = readImages.has(name);
         const awaited = awaitsImage({ ...service, dataVersion: contract });
-        if (!read && !awaited && !isProducedArtifact(service)) return;
+        const admitted = !awaited && !isProducedArtifact(service);
+        const stepsRan = ((yield* OperationImagesRef)?.eventSteps.ran ?? 0) > 0;
+        if (admitted && (isPinned(service) || !stepsRan)) return;
         const image = yield* provider.pullArtifact(sourceImagePull(service, artifact.ref, "never"));
         const stamped = stampDataVersionImage(contract, image);
-        if (read && readImages.get(name) === stamped.series?.imageId) return;
+        if ((admitted || readImages.has(name)) && contract.series?.imageId === stamped.series?.imageId)
+          return;
         contracts.set(name, stamped);
-        readImages.set(name, stamped.series?.imageId);
-        // Build steps can't change a version that admission already judged on the image they start from.
-        const judged = read ? stamped.series?.image === contract.series?.image : !awaited;
-        if (judged && stamped.series?.image !== undefined) return;
+        readImages.add(name);
+        if (stamped.series?.image !== undefined && stamped.series.image === contract.series?.image) return;
         const mount = dataMount(service, contract.target);
         if (mount === undefined || discardedStores.has(mount.store)) return;
         // An upgrade to the version of the earlier image no longer applies.
-        if (read) {
-          applicable.delete(name);
-          pending.delete(name);
-          oldImages.delete(name);
-        }
-        yield* judge([{ ...service, dataVersion: stamped }]);
+        applicable.delete(name);
+        pending.delete(name);
+        oldImages.delete(name);
+        yield* judge([{ ...service, dataVersion: stamped }], final);
       });
-      const judgeBuilt: JudgeBuilt = Effect.fnUntraced(function* (plan) {
+      const readImagesOf = Effect.fnUntraced(function* (plan: AppPlanBase, final: boolean) {
         if (!readsVersion) return;
         for (const service of Object.values(plan.services))
-          if (service.dataVersion?.series !== undefined) yield* readBuilt(service);
+          if (service.dataVersion?.series !== undefined) yield* readBuilt(service, final);
       });
+      const judgeBuilt: JudgeBuilt = (plan) => readImagesOf(plan, false);
 
       const migrate = Effect.fnUntraced(function* (
         moving: readonly { readonly service: ServicePlan; readonly upgrade: MigratingUpgrade }[],
@@ -437,7 +458,12 @@ export const withUpgradeRestorePoints =
           for (const { name } of versioned) reached.add(name);
           const contractsReached = () => new Map([...contracts].filter(([name]) => reached.has(name)));
           if (versioned.length === 0) return { contracts: contractsReached(), opened: Effect.void };
-          yield* judgeBuilt(plan);
+          yield* readImagesOf(plan, true);
+          // Another applied plan can have settled the upgrade already, with its restore point saved.
+          const again = Object.values(withContracts(plan, contracts).services).filter(
+            ({ name }) => unread.has(name) && !applicable.has(name),
+          );
+          if (again.length > 0) yield* judge(again, true);
           yield* prepareUpgrade;
           const stamped = Object.values(withContracts(plan, contracts).services);
           const moving = stamped.flatMap((service) => {

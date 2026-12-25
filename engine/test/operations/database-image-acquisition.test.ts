@@ -6,12 +6,13 @@ import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   type AppPlan,
+  type LandofileEvents,
   SecretReference,
   type ServiceConfig,
   type ServiceDataVersion,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import type { ArtifactPullSpec } from "@lando/sdk/services";
+import { type ArtifactPullSpec, ToolingEngine } from "@lando/sdk/services";
 import { makeAppPlanFixture } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
@@ -28,6 +29,8 @@ import {
   unstamped,
   versionedPlan,
 } from "./data-version-support.ts";
+import { withAuthoredProjectEvents } from "./event-plan.ts";
+import { recordingEngine } from "./event-recording-engine.ts";
 import { harnessCapabilities, makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
 const editService = (base: AppPlan, edit: (service: ServicePlan) => ServicePlan): AppPlan => {
@@ -88,12 +91,15 @@ const databaseApp = (input: {
   readonly dockerfile?: boolean;
   /** Runs once the app is down. */
   readonly onHalt?: (image: { current: Image }) => void;
+  /** Event steps, which run `onStep` instead of their command. */
+  readonly events?: LandofileEvents;
+  readonly onStep?: (image: { current: Image }) => void;
   /** Gives the service an environment secret, read from here. */
   readonly secretEnvironment?: Readonly<Record<string, string>>;
   /** The database service as the Landofile writes it. */
   readonly authored?: ServiceConfig;
 }) => {
-  const desired = editService(
+  const edited = editService(
     withRef(unstamped(versionedPlan(plan, web, "11.4", input.upgrade)), input.ref),
     (service) => ({
       ...service,
@@ -119,6 +125,7 @@ const databaseApp = (input: {
           }),
     }),
   );
+  const desired = input.events === undefined ? edited : withAuthoredProjectEvents(edited, input.events);
   const calls: string[] = [];
   const pulls: ArtifactPullSpec[] = [];
   const recorded: AppPlan[] = [];
@@ -133,6 +140,9 @@ const databaseApp = (input: {
     imageId: image.current.id,
     env: image.current.env ?? {},
   });
+  /** A build on another image gives another image. */
+  const builtId = ({ imageId }: { readonly imageId: string }) =>
+    image.current === input.image ? imageId : imageIdOf(`99${image.current.id.slice(-64, -56)}`);
   const { layer } = makeHarness({
     plannedApp: desired,
     appliedPlans: [input.applied],
@@ -177,8 +187,8 @@ const databaseApp = (input: {
               : Effect.succeed({
                   ref: spec.ref,
                   providerId: plan.provider,
-                  imageId: input.built.imageId,
-                  env: input.image.env ?? {},
+                  imageId: builtId(input.built),
+                  env: image.current.env ?? {},
                 });
           if (failures > 0) {
             failures -= 1;
@@ -189,7 +199,7 @@ const databaseApp = (input: {
       findArtifact: ({ ref }) =>
         Effect.succeed({
           ...sourceImage(ref),
-          ...(ref !== input.ref && typeof input.built === "object" ? { imageId: input.built.imageId } : {}),
+          ...(ref !== input.ref && typeof input.built === "object" ? { imageId: builtId(input.built) } : {}),
         }),
       previewApply: (previewed, { reconcile: _reconcile, ...rest }) =>
         previewBringUp(
@@ -236,16 +246,25 @@ const databaseApp = (input: {
     pulls,
     warnings,
     advice,
-    layer: BuildOrchestrator.layer.pipe(Layer.provideMerge(layer)),
+    layer: Layer.merge(
+      BuildOrchestrator.layer,
+      Layer.succeed(
+        ToolingEngine,
+        recordingEngine([], undefined, () => input.onStep?.(image)),
+      ),
+    ).pipe(Layer.provideMerge(layer)),
     target: {
       app: { kind: "user" as const, id: desired.id, root: desired.root },
       root: desired.root,
       plan: desired,
-      ...(input.authored === undefined
+      ...(input.authored === undefined && input.events === undefined
         ? {}
         : {
             landofile: literalTestLandofile(
-              { name: desired.name, services: { [web.name]: input.authored } },
+              {
+                name: desired.name,
+                ...(input.authored === undefined ? {} : { services: { [web.name]: input.authored } }),
+              },
               desired.root,
             ),
           }),
@@ -496,6 +515,79 @@ describe("a database built from a Dockerfile", () => {
     expect(app.calls).toContain("stop");
     expect(app.calls).not.toContain("apply");
   });
+});
+
+describe.each([
+  ["runs", {}],
+  ["is built on", { built: { imageId: imageIdOf("99") } }],
+] as const)("a local image that a database %s, when an event step changes it", (_name, options) => {
+  const ref = "my-database";
+  const changing = (operation: "restart" | "rebuild", event: string, to: string, from = "11.4") =>
+    databaseApp({
+      ...options,
+      applied: withRef(applied, ref),
+      ref,
+      image: mariadb(from),
+      onDisk: "11.4",
+      events: { [event === "first" ? `pre-${operation}` : event]: ["change it"] },
+      onStep: (image) => {
+        image.current = mariadb(to);
+      },
+    });
+  const cases = [
+    ["restart", restartApp, undefined],
+    ["rebuild", rebuildApp, undefined],
+  ] as const;
+
+  test.each(cases)("%s refuses an older version from after the stop", async (operation, run) => {
+    const app = changing(operation, "post-stop", "10.6");
+    const error = await Effect.runPromise(run({}, app.target).pipe(Effect.provide(app.layer), Effect.flip));
+
+    expect(error).toMatchObject({
+      _tag: "ServiceDataVersionError",
+      dataVersion: { direction: "downgrade", dataVersion: "11.4", imageVersion: "10.6" },
+    });
+    expect(app.calls).toContain("stop");
+    expect(app.calls).not.toContain("apply");
+  });
+
+  test.each(cases)("%s upgrades to a newer version from after the stop", async (operation, run) => {
+    const app = changing(operation, "pre-start", "13.1");
+    const result = await Effect.runPromise(
+      run({ noSnapshot: true }, app.target).pipe(Effect.provide(app.layer)),
+    );
+
+    expect(result.dataVersionChanges).toEqual([{ service: "web", from: "11.4", to: "13.1" }]);
+    expect(app.recordedSeries()).toMatchObject({ image: "13.1" });
+    expect(app.pulls.filter((pull) => pull.ref === ref && pull.policy !== "never")).toHaveLength(1);
+  });
+
+  test.each(cases)("%s changes nothing when a step puts back the version it ran", async (operation, run) => {
+    const app = changing(operation, "first", "11.4", "13.1");
+    const result = await Effect.runPromise(
+      run({ noSnapshot: true }, app.target).pipe(Effect.provide(app.layer)),
+    );
+
+    expect(result.dataVersionChanges).toBeUndefined();
+    expect(app.recordedSeries()).toMatchObject({ image: "11.4" });
+  });
+
+  test.each([...cases, ["restart", restartApp, [web.name]], ["rebuild", rebuildApp, [web.name]]] as const)(
+    "%s refuses an older version from before the stop, with the app still running",
+    async (operation, run, services) => {
+      const app = changing(operation, "first", "10.6");
+      const error = await Effect.runPromise(
+        run(services === undefined ? {} : { services }, app.target).pipe(
+          Effect.provide(app.layer),
+          Effect.flip,
+        ),
+      );
+
+      expect(error).toMatchObject({ _tag: "ServiceDataVersionError", dataVersion: { imageVersion: "10.6" } });
+      expect(app.calls).not.toContain("stop");
+      expect(app.calls).not.toContain("apply");
+    },
+  );
 });
 
 describe("a record from before image ids", () => {

@@ -24,6 +24,7 @@ import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
 import { publishProviderAdvisories } from "../providers/provider-advisories.ts";
 import { buildAppKind } from "../services/build-app-kind.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
+import { OperationImagesRef } from "../services/operation-images.ts";
 import { interruptOnAbort } from "../subsystems/healthcheck/attempt.ts";
 import { type ActivationCredentialWorker, makeActivationCredentialWorker } from "./activation-credentials.ts";
 import { takeUnreportedCreations } from "./created-volumes.ts";
@@ -162,9 +163,11 @@ export const applyActivation = Effect.fn("Activation.apply")(
               data === undefined ? target : withContracts(target, data.contracts);
             const redactor = yield* redactorForReadiness;
             const failedPlan = request.completionPlan ?? plan;
+            const replaced = (yield* OperationImagesRef)?.replaced;
             const apply = request.provider
               .apply(stamp(plan), {
-                reconcile: request.reconcile,
+                reconcile:
+                  request.reconcile || Object.values(plan.services).some(({ name }) => replaced?.has(name)),
                 ...(complete === undefined ? {} : { complete }),
                 ...(recordedPlan === undefined ? {} : { recordedPlan: stamp(recordedPlan) }),
                 ...(request.completionPlan === undefined

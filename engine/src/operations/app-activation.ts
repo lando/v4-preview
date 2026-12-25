@@ -81,7 +81,7 @@ import {
   type PrepareUpgrade,
   withUpgradeRestorePoints,
 } from "./upgrade-restore-points.ts";
-import { AuthoredServices, warnDatabaseVersionUnverified } from "./upgrade-restore-remediation.ts";
+import { AuthoredServices } from "./upgrade-restore-remediation.ts";
 import {
   publishPlacementVolumeTransitionNotices,
   withVolumeTransitionNotices,
@@ -430,16 +430,14 @@ function activate<A, E, R, TE, TR>(
           });
           // Rotation and retirement can replace the original too. Hold their volumes before capture.
           const { offlineChecks, dataUpgrades, unverified } = assessment;
-          for (const { service, reason } of unverified)
-            yield* warnDatabaseVersionUnverified({ service, reason, savesRestorePoint: false }).pipe(
-              withAuthoredServices,
-            );
           const hasAppliedState = placement.plan !== undefined || placement.superseded.length > 0;
           // An offline check of a relaunch can stop the services that use the volume.
           if (request.operation !== "start" && offlineChecks.length > 0) yield* beforeStop;
           const judgedLater = Object.values(selectedPlan.services).some(awaitsImage);
           const capture =
-            (hasAppliedState && (offlineChecks.length > 0 || judgedLater)) || dataUpgrades.length > 0;
+            (hasAppliedState && (offlineChecks.length > 0 || judgedLater)) ||
+            dataUpgrades.length > 0 ||
+            (request.operation !== "start" && unverified.length > 0);
           const retiredBeforeCapture = capture
             ? undefined
             : yield* prepareTransitions(Effect.void).pipe(withIdCollisionAdvice(target, provider));
@@ -449,6 +447,8 @@ function activate<A, E, R, TE, TR>(
             provider,
             upgrades: dataUpgrades,
             offlineChecks,
+            unverified,
+            stopsFirst: request.operation !== "start",
             assess,
             discardedStores,
             noSnapshot: request.noSnapshot,

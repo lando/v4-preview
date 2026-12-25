@@ -47,7 +47,7 @@ import type { BuildTaskProgress } from "./build-task-progress.ts";
 import { buildTranscriptExists, makeBuildTranscriptPath } from "./build-transcript.ts";
 import { publishCommandWarnings } from "./command-warnings.ts";
 import type { OperationBuild } from "./operation-images.ts";
-import { resolveSourceArtifact } from "./source-artifact.ts";
+import { acquireSourceArtifact, artifactRef } from "./source-artifact.ts";
 
 const timestamp = DateTime.now;
 const encoder = new TextEncoder();
@@ -89,7 +89,7 @@ export const buildService = Effect.fn("BuildOrchestrator.buildService")(function
   return yield* Effect.scoped(
     Effect.gen(function* () {
       const context = redactedBuildContext(redaction.redactor, plan, service);
-      const sourceArtifact = yield* resolveSourceArtifact(provider, service, {
+      const sourceArtifact = yield* acquireSourceArtifact(provider, service, {
         refresh: input.refresh,
         stateStore,
         events,
@@ -228,7 +228,7 @@ export const buildService = Effect.fn("BuildOrchestrator.buildService")(function
         ...(inputs.files.length === 0 ? {} : { contextFiles: inputs.files }),
         ...(input.buildProxy.proxy === undefined ? {} : { proxy: input.buildProxy.proxy }),
         ...(secrets.length === 0 ? {} : { secrets }),
-        ...(sourceArtifact === undefined ? {} : { resolvedSource: sourceArtifact }),
+        ...(sourceArtifact === undefined ? {} : { resolvedSource: artifactRef(sourceArtifact) }),
         onOutput: (text) =>
           output.write("stdout", encoder.encode(text)).pipe(
             mapFailures((cause) =>

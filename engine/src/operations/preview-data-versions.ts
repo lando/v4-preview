@@ -9,11 +9,9 @@ import {
 import { StateStore } from "@lando/sdk/services";
 import { databaseMigrationUnsettled } from "@lando/state-store/database-migration";
 import { Effect } from "effect";
+import { isPinned } from "../services/source-artifact.ts";
 import { type CoveringPlan, storedDataCheck, versionedData } from "./data-version-admission.ts";
 import { awaitsImage, sameImageName } from "./data-version-types.ts";
-
-const isPinned = ({ artifact }: ServicePlan): boolean =>
-  artifact?.kind === "ref" && artifact.ref.includes("@");
 
 const namedVersions = (reference: string): readonly string[] =>
   parseImageReference(reference).tag.match(/\d+(?:\.\d+)*/gu) ?? [];

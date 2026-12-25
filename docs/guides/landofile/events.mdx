@@ -310,7 +310,7 @@ events:
       service: ":host"
 ```
 
-`lando start` builds after `pre-start`, so that step covers it. `lando rebuild` runs `pre-start` too, but only after it stopped the app. If the step changes a build input then, Lando builds again and your containers get the new image. If the first build fails because the file isn't there yet, Lando says so, stops the app, and builds after the step.
+`lando start` builds after `pre-start`, so that step covers it. `lando rebuild` runs `pre-start` too, but only after it stopped the app. If the step changes a build input then, or builds or tags a local image that a service names in `image`, Lando builds again and your containers get the new image. Lando can't see that an image in your Dockerfile's `FROM` line changed, so change that one in `pre-rebuild`. If the first build fails because the file isn't there yet, Lando says so, stops the app, and builds after the step.
 
 Earlier Lando 4 versions ran no stop steps on `lando destroy`. If your `pre-stop` steps should not run before a destroy, or a step is listed under both `pre-stop` and `pre-destroy` and should run once, keep it in one of them.
 

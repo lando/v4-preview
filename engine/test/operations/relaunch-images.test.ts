@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { sha256Hex } from "@lando/sdk/digest";
 import { ArtifactBuildError, ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
@@ -26,6 +27,7 @@ import { withIncompleteStartNotice } from "../../src/operations/start-incomplete
 import * as BuildOrchestrator from "../../src/services/build-orchestrator.ts";
 import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import * as ProviderExec from "../../src/services/tooling-engine.ts";
+import { literalTestLandofile } from "../compiled-landofile.ts";
 import { withAuthoredProjectEvents } from "./event-plan.ts";
 import { recordingEngine } from "./event-recording-engine.ts";
 import { byTag, harnessCapabilities, makeHarness, plan, web } from "./start-progress-topology-support.ts";
@@ -46,9 +48,11 @@ const app = (
     readonly services?: (built: ServicePlan) => readonly ServicePlan[];
     readonly events?: LandofileEvents;
     /** Runs with the name of an event step, as that step. */
-    readonly onStep?: (name: string, context: string) => void;
+    readonly onStep?: (name: string, context: string, images: Map<string, string>) => void;
     readonly onHalt?: (images: Map<string, string>) => void;
     readonly pullFails?: boolean;
+    /** The runtime gives images no digest, as Docker's older image store does for one built locally. */
+    readonly digests?: false;
     /** What every build ends with, whatever its context holds. */
     readonly buildEnds?: Effect.Effect<never, ProviderInternalError>;
     readonly applied?: (planned: AppPlan) => readonly AppPlan[];
@@ -72,7 +76,20 @@ const app = (
   const images = new Map<string, string>();
   const calls: string[] = [];
   const pulls: ArtifactPullSpec[] = [];
+  const lookups: string[] = [];
   const ran: Record<string, string | undefined> = {};
+  /** What the plan of the last apply says about the image of each service. */
+  const digests: Record<string, string | undefined> = {};
+  const reconciled: boolean[] = [];
+  const imageOf = (ref: string) => {
+    const id = `sha256:${sha256Hex(images.get(ref) ?? "")}`;
+    return {
+      ref,
+      providerId: plan.provider,
+      imageId: id,
+      ...(options.digests === false ? {} : { digest: id }),
+    };
+  };
   const harness = makeHarness({
     plannedApp: planned,
     ...(options.applied === undefined ? {} : { appliedPlans: options.applied(planned) }),
@@ -85,14 +102,22 @@ const app = (
           if (options.pullFails === true || (spec.policy === "never" && !images.has(ref)))
             return Effect.fail(registryDown);
           if (!images.has(ref)) images.set(ref, "pulled");
-          return Effect.succeed({ ref, providerId: plan.provider, digest: `sha256:${"a".repeat(64)}` });
+          return Effect.succeed(imageOf(ref));
         }),
       findArtifact: ({ ref }) =>
-        Effect.sync(() => (images.has(ref) ? { ref, providerId: plan.provider } : undefined)),
-      buildArtifact: ({ ref = "" }) =>
+        Effect.sync(() => {
+          lookups.push(ref);
+          return images.has(ref) ? imageOf(ref) : undefined;
+        }),
+      buildArtifact: ({ ref = "", plan: requested, service }) =>
         Effect.suspend((): Effect.Effect<ProviderArtifactRef, ArtifactBuildError | ProviderInternalError> => {
           calls.push("build");
           if (options.buildEnds !== undefined) return options.buildEnds;
+          const source = requested.services[service]?.artifact;
+          if (source?.kind === "ref") {
+            images.set(ref, `built on ${images.get(source.ref)}`);
+            return Effect.succeed({ ref, providerId: plan.provider });
+          }
           if (!existsSync(inputFile))
             return Effect.fail(
               new ArtifactBuildError({
@@ -117,10 +142,13 @@ const app = (
       calls.push(containers);
       options.onHalt?.(images);
     },
-    onApply: (applied) => {
+    onApply: (applied, applyOptions) => {
       calls.push("apply");
-      for (const { name, artifact } of Object.values(applied.services))
+      reconciled.push(applyOptions?.reconcile === true);
+      for (const { name, artifact } of Object.values(applied.services)) {
         ran[name] = artifact?.kind === "ref" ? images.get(artifact.ref) : undefined;
+        digests[name] = artifact?.kind === "ref" ? artifact.digest : undefined;
+      }
     },
   });
   const run = async (operation: keyof typeof operations) => {
@@ -129,7 +157,12 @@ const app = (
       withIncompleteStartNotice(
         operations[operation](
           {},
-          { plan: planned, root: planned.root, app: { kind: "user", id: planned.id, root: planned.root } },
+          {
+            plan: planned,
+            root: planned.root,
+            app: { kind: "user", id: planned.id, root: planned.root },
+            landofile: literalTestLandofile({ name: planned.name }, planned.root),
+          },
         ),
         { verb: operation },
       ).pipe(
@@ -137,7 +170,7 @@ const app = (
           ? (effect) => effect
           : Effect.provideService(
               ToolingEngine,
-              recordingEngine([], undefined, (name) => options.onStep?.(name, context)),
+              recordingEngine([], undefined, (name) => options.onStep?.(name, context, images)),
             ),
         Effect.provideService(CommandWarnings, warnings),
         Effect.provide(
@@ -152,7 +185,7 @@ const app = (
       infos: byTag(harness.events, "message.info").map(({ body }) => body),
     };
   };
-  return { run, calls, pulls, ran, images, inputFile, events: harness.events };
+  return { run, calls, pulls, lookups, ran, digests, reconciled, images, inputFile, events: harness.events };
 };
 
 const buildTrees = (events: ReturnType<typeof app>["events"]) =>
@@ -163,6 +196,22 @@ const pulled = (service: ServicePlan) =>
     artifact: { kind: "ref", ref: "example/web:1" },
     pullPolicy: "always",
   });
+
+const base = "my-base";
+const digestOf = (content: string) => `sha256:${sha256Hex(content)}`;
+const onBase = (service: ServicePlan) =>
+  makeServicePlanFixture({ ...service, artifact: { kind: "ref", ref: base } });
+const withBuildStep = (service: ServicePlan) =>
+  makeServicePlanFixture({
+    ...onBase(service),
+    extensions: {
+      ...service.extensions,
+      "@lando/core/service-features": { buildSteps: [{ phase: "image", command: "true" }] },
+    },
+  });
+const changeBase = (_name: string, _context: string, images: Map<string, string>) => {
+  images.set(base, "from the step");
+};
 
 describe.each(["restart", "rebuild"] as const)("a whole-app %s", (operation) => {
   test("whose build fails leaves the app as it was", async () => {
@@ -250,9 +299,79 @@ describe.each(["restart", "rebuild"] as const)("a whole-app %s", (operation) => 
     expect(error).toBeUndefined();
     expect(f.pulls.map(({ policy }) => policy)).toEqual(["always"]);
     expect(f.calls).toEqual(["build", "stop", "step", "apply"]);
+    expect(f.lookups.filter((ref) => ref === "example/web:1")).toHaveLength(1);
     expect(buildTrees(f.events)).toHaveLength(1);
     expect(byTag(f.events, "post-build")).toHaveLength(2);
     expect(f.ran).toEqual({ web: "same", other: "pulled" });
+  });
+
+  describe.each(["pre-stop", "post-stop", "pre-start"] as const)("whose %s step changed", (event) => {
+    test("a local image runs the new one", async () => {
+      const f = app({
+        services: (built) => [onBase(built)],
+        events: { [event]: ["change"] },
+        onStep: changeBase,
+      });
+      const { error } = await f.run(operation);
+
+      expect(error).toBeUndefined();
+      expect(f.digests).toEqual({ web: digestOf("from the step") });
+      expect(f.pulls).toHaveLength(1);
+    });
+
+    test("the image that build steps start from builds on the new one", async () => {
+      const f = app({
+        services: (built) => [withBuildStep(built)],
+        events: { [event]: ["change"] },
+        onStep: changeBase,
+      });
+      const { error } = await f.run(operation);
+
+      expect(error).toBeUndefined();
+      expect(f.calls).toEqual(["build", "stop", "build", "apply"]);
+      expect(f.ran).toEqual({ web: "built on from the step" });
+      expect(f.pulls.filter(({ ref }) => ref === base)).toHaveLength(1);
+    });
+  });
+
+  test("replaces the container when nothing in its plan shows that the image changed", async () => {
+    const f = app({
+      services: (built) => [onBase(built)],
+      events: { "post-stop": ["change"] },
+      onStep: changeBase,
+      digests: false,
+    });
+    const { error } = await f.run(operation);
+
+    expect(error).toBeUndefined();
+    expect(f.reconciled).toEqual([true]);
+  });
+
+  test("does not look again at an image named by its digest", async () => {
+    const f = app({
+      services: (built) => [
+        makeServicePlanFixture({
+          ...built,
+          artifact: { kind: "ref", ref: `example/web@sha256:${"a".repeat(64)}` },
+        }),
+      ],
+      events: { "post-stop": ["change"] },
+      onStep: changeBase,
+    });
+    const { error } = await f.run(operation);
+
+    expect(error).toBeUndefined();
+    expect(f.lookups).toEqual([]);
+  });
+
+  test("does not look at a source image again when no step ran", async () => {
+    const f = app({ services: (built) => [onBase(built)] });
+    const { error } = await f.run(operation);
+
+    expect(error).toBeUndefined();
+    expect(f.pulls).toHaveLength(1);
+    expect(f.lookups).toEqual([]);
+    expect(f.reconciled).toEqual([operation === "rebuild"]);
   });
 
   test("builds again an image that vanished during the stop", async () => {
@@ -275,6 +394,20 @@ test("a start whose ephemeral step runs in the service pulls its image once", as
   expect(error).toBeUndefined();
   expect(f.pulls).toHaveLength(1);
   expect(f.calls).toEqual(["step", "apply"]);
+});
+
+test("an ephemeral step builds on the image that an earlier step of its event changed", async () => {
+  const f = app({
+    services: (built) => [withBuildStep(built)],
+    events: { "pre-start": [{ cmd: "true", ephemeral: true }, "change", { cmd: "true", ephemeral: true }] },
+    onStep: changeBase,
+  });
+  const { error } = await f.run("start");
+
+  expect(error).toBeUndefined();
+  expect(f.calls).toEqual(["build", "step", "build", "step", "apply"]);
+  expect(f.ran).toEqual({ web: "built on from the step" });
+  expect(f.pulls.filter(({ ref }) => ref === base)).toHaveLength(1);
 });
 
 test("a restart that retired a renamed app does not say that nothing changed", async () => {

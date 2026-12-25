@@ -124,7 +124,7 @@ export const layer = Layer.effect(
         const reused =
           operationBuilds === undefined
             ? undefined
-            : yield* reuseOperationBuilds({ provider, plan, targets, built: operationBuilds });
+            : yield* reuseOperationBuilds({ provider, plan, targets, refresh, built: operationBuilds });
         if (reused !== undefined) return settle(reused);
         const progress = makeBuildTaskProgress(events, { ...plan, services: targets });
         const storeKey = yield* artifactBuildStoreKey(paths.roots.userCacheRoot).pipe(

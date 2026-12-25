@@ -297,6 +297,8 @@ export const makeMachine = (
     free: 1_000_000,
     /** The data lost its version record. */
     unreadable: false,
+    /** Why nothing can read the version while the current container is up. */
+    hidden: undefined as "no record" | "exec fails" | "restarting" | "paused" | undefined,
     /** Every look at the runtime. */
     asked: [] as string[],
     created: 0,
@@ -357,6 +359,7 @@ export const makeMachine = (
         } = databaseRuntime(first, target.service);
         const published = {
           ...runtime,
+          app: target.app,
           publications: {
             status: "present" as const,
             bindings: [{ port: 3000, transport: "tcp" as const, bindAddress: "127.0.0.1", hostPort: 3000 }],
@@ -368,6 +371,8 @@ export const makeMachine = (
         if (container === undefined) return { ...published, status: "absent" };
         const own = { containerId: container.id, imageIdentity: imageIdOf(container.version) };
         if (container.status !== "running") return { ...published, ...own, status: "exited" };
+        if (world.hidden === "restarting" || world.hidden === "paused")
+          return { ...published, ...own, status: world.hidden };
         return options.at === "unhealthy" && container.id !== "old"
           ? { ...published, ...own, health: "unhealthy" }
           : { ...published, ...own };
@@ -567,11 +572,18 @@ export const makeMachine = (
         }),
       ),
       exec: () =>
-        Effect.sync(() => ({
-          exitCode: 0,
-          stdout: world.unreadable ? "-\0" : `+${world.data.version}.7-MariaDB\n\0`,
-          stderr: "",
-        })),
+        Effect.suspend(() =>
+          world.hidden === "exec fails"
+            ? Effect.fail(failure)
+            : Effect.succeed({
+                exitCode: 0,
+                stdout:
+                  world.unreadable || world.hidden !== undefined
+                    ? "-\0"
+                    : `+${world.data.version}.7-MariaDB\n\0`,
+                stderr: "",
+              }),
+        ),
       providerOverrides: {
         capabilities: {
           ...harnessCapabilities,
@@ -744,6 +756,7 @@ export const makeMachine = (
           if (next.artifact?.kind !== "ref") throw new Error("fixture requires an image");
           const version = next.artifact.ref.split(":").at(-1) ?? "";
           world.created += 1;
+          world.hidden = undefined;
           world.container = { id: `new-${world.created}`, version, status: "exited" };
           yield* window("replacement");
           openData(version);
@@ -767,6 +780,12 @@ export const makeMachine = (
             }
           : {}),
       },
+      warnings: () =>
+        harness.events.flatMap((event) =>
+          event._tag === "message.warn" && event.code === "LANDO_DATABASE_VERSION_UNVERIFIED"
+            ? [event.body]
+            : [],
+        ),
       infos: () => harness.events.flatMap((event) => (event._tag === "message.info" ? [event.body] : [])),
     };
   };
