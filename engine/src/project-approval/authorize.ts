@@ -5,6 +5,7 @@ import { HostApprovalRequiredError, type StateStoreError } from "@lando/sdk/erro
 import { hostApprovalItemLines, hostApprovalLimits, quoteProjectText } from "@lando/sdk/renderer";
 import { InteractionService, Renderer, StateStore, type StateStoreShape } from "@lando/sdk/services";
 import { Array as Arr, Context, Effect, Layer, Option } from "effect";
+import { rememberDeclined } from "./declined.ts";
 import { itemsForDecision, reportApprovals } from "./masking.ts";
 import { ScratchForkApproval, forkCovers, forkRefusal, forkSubject } from "./scratch-fork.ts";
 import { PendingProjectApprovals, makeHostApprovalStore } from "./store.ts";
@@ -139,11 +140,13 @@ export type DecideProjectApproval = (request: {
   readonly items: Items;
 }) => Effect.Effect<boolean>;
 
-/** Shared by everything one invocation asks. A "no" ends the asking, and what is left is refused. */
-export const ProjectApprovalPrompt = Context.Reference<{ allowed: boolean } | undefined>(
-  "@lando/engine/ProjectApprovalPrompt",
-  { defaultValue: () => undefined },
-);
+/**
+ * Shared by everything one invocation asks. A "no" ends the asking, and what is left is refused. `declined`
+ * is what the question with the "no" was about.
+ */
+export const ProjectApprovalPrompt = Context.Reference<
+  { allowed: boolean; declined?: ReadonlySet<string> } | undefined
+>("@lando/engine/ProjectApprovalPrompt", { defaultValue: () => undefined });
 
 /** Marks a preview: whoever decides, it asks nothing and approves nothing. */
 export const refusePreviewApproval = (): boolean => false;
@@ -186,6 +189,7 @@ export const ApprovalsSettled = Context.Reference<boolean>("@lando/engine/Approv
   defaultValue: () => false,
 });
 
+const grantKey = ({ scope, digest }: ApprovalGrant) => `${scope} ${digest}`;
 const reachedBy = (grant: ApprovalGrant): Grants => [grant, ...(grant.covers ?? []).flatMap(reachedBy)];
 const itemsOf = (grants: Grants): Items => Arr.flatMap(grants, ({ items }) => items);
 const orAll = (some: readonly ApprovalGrant[], all: Grants): Grants =>
@@ -204,7 +208,7 @@ export const requireProjectApprovals = Effect.fnUntraced(function* (
   if (!Arr.isReadonlyArrayNonEmpty(grants)) return;
   const wanted = Arr.dedupeWith(
     Arr.flatMap(grants, reachedBy),
-    (left, right) => left.scope === right.scope && left.digest === right.digest,
+    (left, right) => grantKey(left) === grantKey(right),
   );
   const report = yield* reportApprovals;
   const stored = mapFailures(
@@ -251,25 +255,34 @@ export const requireProjectApprovals = Effect.fnUntraced(function* (
       ),
     ),
   };
+  const prompt = yield* ProjectApprovalPrompt;
+  const mayPrompt = prompt?.allowed;
   const approved =
     decide !== "check" &&
     (fork?.trusted === true ||
       (yield* decide?.(fork === undefined ? subject : forkSubject(fork, subject)) ?? Effect.succeed(false)));
   if (!approved) {
-    if (fork !== undefined) return yield* forkRefusal(fork, { appRoot: canonicalRoot, items: items() });
+    if (prompt !== undefined && mayPrompt === true && !prompt.allowed)
+      prompt.declined = new Set(missing.map(grantKey));
+    const refused = { appRoot: canonicalRoot, items: items() };
+    if (missing.every((grant) => prompt?.declined?.has(grantKey(grant)))) {
+      const refusal = new HostApprovalRequiredError({
+        ...(fork === undefined ? refused : forkSubject(fork, refused)),
+        message: "You didn't approve this, so Lando didn't do it.",
+        remediation: "Run the command again if you change your mind.",
+      });
+      rememberDeclined(refusal.items);
+      return yield* refusal;
+    }
+    if (fork !== undefined) return yield* forkRefusal(fork, refused);
     return yield* new HostApprovalRequiredError({
-      appRoot: canonicalRoot,
-      items: items(),
-      ...(decide === "check"
-        ? {
-            message: "The listed items are not approved, or they changed after Lando asked about them.",
-            remediation: "Review them, run `lando app:trust`, then run the command again.",
-          }
-        : {
-            message: "This project needs your approval to use your computer.",
-            remediation:
-              "Review the listed items, then run `lando app:trust` or explicitly pass `--trust-project`.",
-          }),
+      ...refused,
+      message:
+        decide === "check"
+          ? "The listed items are not approved, or they changed after Lando asked about them."
+          : "This project needs your approval to use your computer.",
+      remediation:
+        "Review the listed items, then run `lando app:trust`, or pass `--trust-project` to a command that asks for approval, such as `lando start`.",
     });
   }
   yield* verify;

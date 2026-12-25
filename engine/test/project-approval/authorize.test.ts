@@ -27,6 +27,7 @@ import {
   verifyNativeProjectRootPin,
   withProjectApprovalTransaction,
 } from "../../src/project-approval/authorize.ts";
+import { wasDeclined } from "../../src/project-approval/declined.ts";
 import { coveredContentDigest, makeHostApprovalStore } from "../../src/project-approval/store.ts";
 import { revokeProjectHostApproval } from "../../src/project-approval/typescript.ts";
 
@@ -189,6 +190,50 @@ test("a no ends the asking, and everything after it is refused without a questio
     }).pipe(Effect.provideService(ProjectApprovalPrompt, { allowed: true }), answering([true, false], asked)),
   );
   expect(asked).toHaveLength(2);
+});
+
+test("a refusal of what somebody just said no to is short, and still lists every item", async () => {
+  const state = makeTestStateStore().service;
+  const scoped = (scope: string) => ({ ...first, scope });
+  const both = { canonicalRoot: "/example", grants: [scoped("one"), scoped("two")] };
+  const refuse = (
+    grants: readonly ApprovalGrant[],
+    how: Parameters<typeof requireProjectApprovals>[2] = confirmProjectHostApproval,
+  ) => Effect.flip(requireProjectApprovals(state, { ...both, grants }, how));
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const no = yield* refuse(both.grants);
+      // An operation that goes on after the "no" only checks its steps.
+      const step = yield* refuse([scoped("two")], "check");
+      for (const { items, message } of [no, step]) {
+        expect(message).toBe("You didn't approve this, so Lando didn't do it.");
+        expect(items.length).toBeGreaterThan(0);
+        expect(wasDeclined(items)).toBe(true);
+      }
+      // Nobody was shown these.
+      for (const unseen of [
+        yield* refuse([scoped("two"), scoped("three")], "check"),
+        yield* refuse([scoped("three")]),
+      ]) {
+        expect(unseen.message).not.toContain("You didn't approve");
+        expect(wasDeclined(unseen.items)).toBe(false);
+      }
+    }).pipe(Effect.provideService(ProjectApprovalPrompt, { allowed: true }), answering([false], [])),
+  );
+});
+
+test("a refusal without a question lists its items, and says how to approve them", async () => {
+  const state = makeTestStateStore().service;
+  const refuse = (how: Parameters<typeof requireProjectApprovals>[2]) =>
+    Effect.flip(requireProjectApprovals(state, { canonicalRoot: "/example", grants: [first] }, how));
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const [asked, checked] = [yield* refuse(confirmProjectHostApproval), yield* refuse("check")];
+      expect(asked.remediation).toBe(checked.remediation);
+      for (const way of ["`lando app:trust`", "`--trust-project`"]) expect(asked.remediation).toContain(way);
+      expect(wasDeclined(asked.items)).toBe(false);
+    }).pipe(Effect.provideService(ProjectApprovalPrompt, { allowed: false }), answering([], [])),
+  );
 });
 
 test("one question covers everything that is missing, and names a covered approval nowhere else", async () => {

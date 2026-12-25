@@ -225,6 +225,7 @@
     "./plugins/setup-flags": "./src/plugins/setup-flags.ts",
     "./plugins/trust-store": "./src/plugins/trust-store.ts",
     "./project-approval/authorize": "./src/project-approval/authorize.ts",
+    "./project-approval/declined": "./src/project-approval/declined.ts",
     "./project-approval/exposure": "./src/project-approval/exposure.ts",
     "./project-approval/exposure-facts": "./src/project-approval/exposure-facts.ts",
     "./project-approval/git": "./src/project-approval/git.ts",
