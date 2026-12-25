@@ -135,3 +135,78 @@ https://host:8443#@user
 {"DB_PASSWORD":"{{ services.database.creds.password }}{{ env.FALLBACK }}"}
 DB_PASSWORD="{{-env.DB_PASSWORD-}}"
 the token: '' and it's fine
+
+# tsc and eslint --format=codeframe source excerpts
+12   if (token.type === TokenKind.Eof) {
+38   const tokens = tokenize(input, options);
+21   const secret = await readSecret(io);
+44 const tokens = [
+17   const authToken = credentials[0];
+  7 | export const parseToken = (
+> 9 |   if (password == null) {
+  10 |   token: string;
+  password: str | None
+  tokens: number,
+
+# jest and node stack-trace source excerpts
+    >  5 |   let token = null;
+      14 |   .filter((token) => token.length > 0)
+        const wholeToken = new Set(["wordpress"]);
+        this.token = this.scanner.scan();
+SyntaxError: Unexpected token: "<"
+
+# php error excerpts
+PHP Parse error:  syntax error, unexpected token ";", expecting "]" in /app/index.php on line 3
+        $token = $this->tokens->current();
+        if ($token === null) {
+
+# python tracebacks
+    token = self.advance()
+    credentials = get_credentials(
+    password: None
+
+# go vet and compiler excerpts
+./main.go:14:2: declared and not used: token
+	token = lexer.Next()
+	secret = nil
+
+# pip
+Collecting tokenizers==0.15.0
+Requirement already satisfied: secretstorage==3.3.3; sys_platform == "linux"
+
+# language-model usage logs
+CompletionUsage(completion_tokens=123, prompt_tokens=456, total_tokens=579)
+{"usage":{"input_tokens": 1234,"output_tokens":56,"token_count":1290}}
+max_tokens = 4096
+llama-server --max-tokens 4096 --port 8080
+prompt_tokens: 812
+
+# Landofile override tags and dotenv literals
+  API_TOKEN: !reset null
+  API_TOKEN: !override
+    tokens: {
+PASSWORD=true
+
+# flags named in prose and help text
+Enter password (use --password to skip the prompt)
+mysql --password db
+docker run app --password --verbose
+  --token <token>   Token for the API
+docker build --secret id=npm,src=.npmrc .
+DB_PASSWORD is empty; pass --password
+postgres --password-file /run/secrets/db1
+vault login --token-ttl 24h
+mysql --password \
+cmd = "mysql --password " + connection1
+sqlcmd --password Landolando1
+mysql --password '' db
+mysql --password $DB_PASSWORD1 db
+mysql --password *** db1
+
+# documentation placeholders and look-alikes of vendor tokens
+export GH=ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+STRIPE: sk_live_...
+Set NOTIFY to xoxb-your-token-here
+npm_config_cache=/home/lando/.npm npm_lifecycle_event=install
+task_test_implementationofthewholeshippingflow
+sk_test_example
