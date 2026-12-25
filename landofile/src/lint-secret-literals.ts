@@ -27,6 +27,8 @@ type Literal = {
   readonly path: ValidationIssuePath;
   readonly name: string;
   readonly kind: "secret-named" | "url-credential" | "credential-token";
+  /** What the message says the name is or holds. */
+  readonly description: string;
 };
 
 /** A Landofile YAML file and the credentials written in it as literals. */
@@ -99,15 +101,16 @@ const literalKind = (
   name: string,
   value: string,
   { publicValues, hosts, hostsComplete }: Context,
-): Literal["kind"] | undefined => {
-  if (credentialTokenKind(value) !== undefined) return "credential-token";
+): Pick<Literal, "kind" | "description"> | undefined => {
+  const token = credentialTokenKind(value);
+  if (token !== undefined) return { kind: "credential-token", description: `holds ${token}` };
   if (path[0] === "services" && path[2] === "creds") return undefined;
   if (value.trim().length === 0 || value.includes("{{") || value.includes("${")) return undefined;
   const url = urlCredential(value);
   if (url !== undefined)
     return !hostsComplete || isLocalHost(url.host, hosts) || isPublicDefaultCredential(url.password)
       ? undefined
-      : "url-credential";
+      : { kind: "url-credential", description: "holds a URL with a password," };
   if (!isSecretStructuralName(name)) return undefined;
   const segments = nameSegments(name);
   if (segments.some((segment) => segment === "public" || segment === "publishable")) return undefined;
@@ -117,7 +120,9 @@ const literalKind = (
     segments.some((segment) => BOOTSTRAP_SEGMENTS.has(segment))
   )
     return undefined;
-  return isPublicDefaultCredential(value) || publicValues.has(value) ? undefined : "secret-named";
+  return isPublicDefaultCredential(value) || publicValues.has(value)
+    ? undefined
+    : { kind: "secret-named", description: "is a secret-named value" };
 };
 
 /**
@@ -140,8 +145,8 @@ export const secretLiteralFiles = (
   return scanned.flatMap((source) => {
     const literals = [...authoredNamedLiterals(source.document, eligibleBindingPath)].flatMap(
       ({ path, name, value }) => {
-        const kind = literalKind(landofilePolicyPath(path), name, value, context);
-        return kind === undefined ? [] : [{ path, name, kind }];
+        const found = literalKind(landofilePolicyPath(path), name, value, context);
+        return found === undefined ? [] : [{ path, name, ...found }];
       },
     );
     return literals.length === 0 ? [] : [{ source, committed: COMMITTED_LAYERS.has(source.layer), literals }];
@@ -155,15 +160,10 @@ const committedSuggestion = ({ path, name, kind }: Literal): string => {
       : Result.isSuccess(parseSecretReference(name))
         ? `Set ${name} to \${secret:${name}}`
         : "Replace the value with a ${secret:...} reference";
+  const [root, , field] = landofilePolicyPath(path);
   const elsewhere =
-    landofilePolicyPath(path)[0] === "services" ? ".lando.local.yml or an env file" : ".lando.local.yml";
+    root === "services" && field !== "creds" ? ".lando.local.yml or an env file" : ".lando.local.yml";
   return `${reference}, or move the value to ${elsewhere}.${ROTATE} See ${GUIDE}.`;
-};
-
-const LITERAL_DESCRIPTION: Record<Literal["kind"], string> = {
-  "secret-named": "is a secret-named value",
-  "url-credential": "holds a URL with a password,",
-  "credential-token": "holds an access token or API key",
 };
 
 const committedFindings = (file: SecretLiteralFile, state: GitFileState | undefined) =>
@@ -176,7 +176,7 @@ const committedFindings = (file: SecretLiteralFile, state: GitFileState | undefi
             reason: "committed-file",
             severity: "warning",
             path: literal.path,
-            message: `${literal.name} ${LITERAL_DESCRIPTION[literal.kind]} written as a literal in a committed Landofile.`,
+            message: `${literal.name} ${literal.description} written as a literal in a committed Landofile.`,
             suggestion: committedSuggestion(literal),
             source: { file: file.source.file, layer: file.source.layer, path: literal.path },
           },
