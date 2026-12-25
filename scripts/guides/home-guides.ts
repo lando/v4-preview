@@ -957,6 +957,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "registry-mirrors",
+    guide: "docs/guides/config/corporate-network-trust.mdx",
+    sources: ["sdk/src/schema/registry-mirrors.ts"],
+  },
+  {
     feature: "service-certs",
     guide: "docs/guides/subsystems/certificates-mkcert.mdx",
     sources: ["plugins/service-lando/src/features/certs.ts"],

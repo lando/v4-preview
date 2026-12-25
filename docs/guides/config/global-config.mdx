@@ -171,6 +171,9 @@ Set `LANDO_SERVICE_DEFAULTS_ENVIRONMENT` or `LANDO_SERVICE_DEFAULTS_LABELS` to a
 
 `serviceDefaults.tls.ca.inherit` and `serviceDefaults.outboundProxy.inherit` decide whether services get your corporate CAs and proxy. Unlike `environment` and `labels`, they apply to every app, including the global app and scratch apps. See [Trust a corporate CA and proxy](./corporate-network-trust.mdx).
 
+To pull images through a proxy, a private CA, or a registry mirror (`registryMirrors`), see
+[Pull images behind a proxy or through a mirror](./corporate-network-trust.mdx#pull-images-behind-a-proxy-or-through-a-mirror).
+
 The installation config lives at `config.yml` under the resolved user config root, for example `/home/user/.config/lando/config.yml` on Linux. That root is fixed before any file is read, so a `userConfRoot` key inside `config.yml` or a drop-in is ignored. The other roots resolve as runtime option, then environment, then config files, then the platform default. Empty root variables count as unset. Commands that need an ambiguous or invalid root refuse instead of falling back to another directory. A valid host or runtime root override still selects its root, but full config validation reports the underlying error.
 
 `lando shellenv` exports `LANDO_USER_DATA_ROOT`. If you also set `LANDO_CONFIG__USER_DATA_ROOT` to a different path, unset one variable or make both values equal. `lando config validate --format=json` identifies both variables. `lando version` and built-in help still work, and `lando config set` and `lando config edit` can repair the file when the config root is known.
