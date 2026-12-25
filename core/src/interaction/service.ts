@@ -17,7 +17,12 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
+import {
+  RedactionService,
+  createPayloadValues,
+  createStandaloneRedactor,
+  redactKnownValues,
+} from "@lando/redaction/service";
 import { RendererHost, writePromptToHost } from "@lando/renderer/io";
 import {
   InteractionCancelledError,
@@ -227,6 +232,7 @@ type InternalPromptBatchOptions = PromptBatchOptions & {
   /** Mark standalone confirmations as contextual so drivers that cannot paint inline decline them. */
   readonly contextualConfirm?: boolean;
   readonly phpComposerCompat?: CollectPromptsOptions["phpComposerCompat"];
+  readonly masking?: ConfirmSpec["masking"];
 };
 
 const isTtyStdin = (stdin: NodeJS.ReadableStream): boolean =>
@@ -353,7 +359,10 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
 
   const runEngine = Effect.fnUntraced(function* (
     collect: Omit<CollectPromptsOptions, "io">,
-    output: Pick<PromptIoOptions, "renderer" | "host"> & { readonly intervene: Effect.Effect<void> },
+    output: Pick<PromptIoOptions, "renderer" | "host"> & {
+      readonly intervene: Effect.Effect<void>;
+      readonly masking: ConfirmSpec["masking"];
+    },
   ) {
     const batch = yield* CurrentBatch;
     const redaction = yield* Effect.serviceOption(RedactionService);
@@ -362,7 +371,14 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
       redaction._tag === "Some"
         ? yield* redaction.value.forProfile("secrets", scoped)
         : createStandaloneRedactor("secrets", scoped);
-    const redact = redactor.redactString;
+    const values =
+      output.masking === undefined
+        ? undefined
+        : Option.isSome(redaction)
+          ? yield* redaction.value.payloadValues(scoped)
+          : createPayloadValues([], scoped);
+    const redact = (text: string): string =>
+      values === undefined ? redactor.redactString(text) : redactKnownValues(values, text);
     const maskRequest = (request: PromptDriverRequest): PromptDriverRequest =>
       redactPromptRequest(request, redact);
     return yield* Effect.uninterruptibleMask((restore) =>
@@ -537,6 +553,7 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
           renderer: lease === undefined ? rendererOption : Option.some(lease.base),
           host,
           intervene: lease?.intervene ?? Effect.void,
+          masking: internal?.masking,
         });
         return canPaint ? suspendCommandProgress(engine) : engine;
       }).pipe(

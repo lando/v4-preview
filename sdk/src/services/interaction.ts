@@ -43,6 +43,11 @@ export interface ConfirmSpec extends PromptBatchOptions {
   readonly name?: string;
   readonly message: string;
   readonly default?: boolean;
+  /**
+   * `registered-values` masks only known secret values in the question. Set it when the message is text
+   * the user has to judge, where a masked pattern could hide what they agree to.
+   */
+  readonly masking?: "registered-values";
 }
 
 export interface SelectSpec<A extends PromptScalar = PromptScalar> extends PromptBatchOptions {
