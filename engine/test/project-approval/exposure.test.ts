@@ -635,12 +635,7 @@ test.each([
     /Keep only one mounts/u,
     { landofile: "invalid" },
   ],
-  [
-    "a mount reaches the host",
-    /could not confirm that you approved/u,
-    /run the command again so that Lando reads the project/u,
-    {},
-  ],
+  ["a mount reaches the host", /not approved, or they changed/u, /run `lando app:trust`/u, {}],
 ] as const)("a recheck refused because %s says so", async (_label, says, fix, given) => {
   const temp = await realpath(await mkdtemp(join(tmpdir(), "lando-recheck-refused-")));
   const root = join(temp, "project");

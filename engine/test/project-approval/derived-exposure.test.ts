@@ -4,11 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeApproval } from "@lando/landofile/approval-text";
 import { loadLandofileFile, loadLandofileLayers } from "@lando/landofile/service";
-import { type AppPlan, PortablePath, ServiceName, type ServicePlan } from "@lando/sdk/schema";
+import { type AppPlan, AppliedAppPlan, PortablePath, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import { StateStore } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { makeTestStateStore } from "@lando/state-store/testing";
-import { Effect, Layer, Result } from "effect";
+import { Effect, Layer, Result, Schema } from "effect";
+import { waitForServiceReadiness } from "../../src/operations/service-readiness.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import { projectApprovalLayer } from "../../src/project-approval/authorize.ts";
 import {
@@ -86,12 +87,33 @@ const app = async (services: string, file = landofile, store = makeTestStateStor
   };
   const review = (services: AppPlan["services"]) =>
     asked(services).then((items) => items.map(({ setting }) => setting));
+  /** What a command that only has the plan a provider recorded still asks to review. */
+  const recorded = () =>
+    run(
+      Effect.gen(function* () {
+        const codec = Schema.fromJsonString(Schema.toCodecJson(AppliedAppPlan));
+        const text = yield* Schema.encodeEffect(codec)(plan);
+        // Without services it waits for none, so only the check is left.
+        yield* waitForServiceReadiness({
+          provider: TestRuntimeProvider,
+          plan: yield* Schema.decodeEffect(codec)(text),
+          services: [],
+        });
+      }).pipe(Effect.provide(projectApprovalLayer()), Effect.result),
+    ).then((result) =>
+      Result.isSuccess(result)
+        ? []
+        : result.failure._tag === "HostApprovalRequiredError"
+          ? result.failure.items.map(({ path }) => path.join("."))
+          : [result.failure.message],
+    );
   /** The settings lint says need approval. */
   const findings = () => run(lintProjectHostAccess(loaded, landofile));
   const lint = () => findings().then((found) => found.map(({ path }) => path.join(".")));
   return {
     plan,
     asked,
+    recorded,
     review,
     lint,
     findings,
@@ -459,4 +481,57 @@ test("app:trust reports no outside path for a project that stays inside", async 
   expect(rest).toEqual([]);
   expect(approved).toMatchObject({ kind: "container-security", file: landofile });
   expect(approved).not.toHaveProperty("outside");
+});
+
+test.each([
+  [
+    "an outside mount, for a clone and a job too",
+    `    mounts: ["../outside:/outside:ro"]\n${SCHEDULE}${WORKER}`,
+  ],
+  [
+    "a mount with excluded paths",
+    "    mounts:\n      - source: ../outside\n        target: /outside\n        excludes: [./a/, b]\n",
+  ],
+  ["an include of the app mount", "    appMount:\n      target: /srv/app\n      includes: [./linked]\n"],
+  [
+    "an include of a read-only app mount",
+    "    appMount:\n      target: /srv/app\n      readOnly: true\n      includes: [./linked]\n",
+  ],
+  ["added capabilities, for a clone and a job too", `    cap_add: [NET_ADMIN]\n${SCHEDULE}${WORKER}`],
+  ["a privileged container", '    privileged: "yes"\n'],
+  ["a device", "    devices: [/dev/null:/dev/fixture]\n"],
+  ["a readiness command on the host", "    readiness:\n      target: host\n      command: echo ready\n"],
+  [
+    "an argv readiness command on the host",
+    '    readiness:\n      target: host\n      command: ["echo", "ready"]\n',
+  ],
+  [
+    "outside secret files, for a clone and a job too",
+    `    secrets:
+      - token
+      - source: other
+        target: /two
+        mode: 0400
+    build:
+      secrets: [token]
+      artifact: ["true"]
+${SCHEDULE}${WORKER}  db:
+    type: compose
+    image: alpine:3.22
+    command: sleep 1
+    secrets: [token]
+secrets:
+  token:
+    file: ../outside/token
+  other:
+    file: ../outside/token
+`,
+  ],
+])("the approval of %s holds for the plan that a provider recorded", async (_label, fields) => {
+  await Bun.write(join(temp, "outside/token"), "a token");
+  await symlink(join(temp, "outside"), join(temp, "project/linked"));
+  const { recorded, trust } = await app(SECURED(fields));
+  expect(await recorded()).not.toEqual([]);
+  await trust();
+  expect(await recorded()).toEqual([]);
 });

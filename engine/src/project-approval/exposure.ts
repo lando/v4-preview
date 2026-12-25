@@ -1,17 +1,12 @@
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
-import { type PendingApproval, typeScriptApproval } from "@lando/landofile/approval-text";
+import { typeScriptApproval } from "@lando/landofile/approval-text";
 import { attributeLintIssue } from "@lando/landofile/lint";
 import { provenanceOf } from "@lando/landofile/provenance";
 import { HostApprovalRequiredError, type LandofileValidationError } from "@lando/sdk/errors";
-import {
-  type AppPlanBase,
-  type ConfigLintViolation,
-  type LoadScopedLandofile,
-  effectiveReadiness,
-} from "@lando/sdk/schema";
+import type { AppPlanBase, ConfigLintViolation, LoadScopedLandofile } from "@lando/sdk/schema";
 import { ConfigService, StateStore } from "@lando/sdk/services";
-import { Array as Arr, Effect, Option } from "effect";
+import { Effect, Option } from "effect";
 import {
   type ApprovalGrant,
   type ApprovalRequest,
@@ -27,13 +22,11 @@ import {
   collectConfigurationExposures,
   collectSecretFileExposures,
   configurationDetail,
-  effectiveComposeSecurity,
   exposureGrant,
   exposureItem,
   projectInventory,
-  refused,
+  recordedConfigurationExposures,
 } from "./exposure-facts.ts";
-import { readinessDetail } from "./exposure-text.ts";
 import { managedGlobalRootPin } from "./global-defaults.ts";
 import { lintApproval, reportApprovals } from "./masking.ts";
 import { rememberReviewedSecretFiles } from "./reviewed-secret-files.ts";
@@ -53,6 +46,19 @@ const landofileInvalid = (
     message: `Lando can't check what the Landofile exposes, because it is invalid. ${message}`,
     remediation,
   });
+
+const exposureGrants = Effect.fnUntraced(function* (root: string, items: readonly Exposure[]) {
+  const [unresolved, ...otherUnresolved] = items.filter((item) => item.unresolved === true);
+  if (unresolved !== undefined)
+    return yield* new HostApprovalRequiredError({
+      appRoot: root,
+      items: (yield* reportApprovals)([exposureItem(unresolved), ...otherUnresolved.map(exposureItem)]),
+      message: "Lando can't tell what the listed settings allow, so nobody can approve them.",
+      remediation:
+        "Give each listed setting a plain value that Lando supports, in the service that uses it, then run the command again.",
+    });
+  return yield* Effect.forEach(items, exposureGrant);
+});
 
 /** What the project exposes, as one request to approve it. */
 const exposureRequest = Effect.fnUntraced(function* (input: ExposureInput) {
@@ -106,18 +112,9 @@ const exposureRequest = Effect.fnUntraced(function* (input: ExposureInput) {
     if (input.plan !== undefined && secretFiles !== undefined)
       rememberReviewedSecretFiles(input.plan, secretFiles.paths);
   };
-  const [unresolved, ...otherUnresolved] = items.filter((item) => item.unresolved === true);
-  if (unresolved !== undefined)
-    return yield* new HostApprovalRequiredError({
-      appRoot: root,
-      items: (yield* reportApprovals)([exposureItem(unresolved), ...otherUnresolved.map(exposureItem)]),
-      message: "Lando can't tell what the listed settings allow, so nobody can approve them.",
-      remediation:
-        "Give each listed setting a plain value that Lando supports, in the service that uses it, then run the command again.",
-    });
   const request: ApprovalRequest = {
     canonicalRoot: fork?.source.root ?? root,
-    grants: yield* Effect.forEach(items, exposureGrant),
+    grants: yield* exposureGrants(root, items),
     verify: Effect.asVoid(verifyRoot),
     rootPin: fork?.source.pin ?? globalPin,
   };
@@ -184,40 +181,15 @@ export const recheckProjectExposure = Effect.fnUntraced(function* (
     );
     return;
   }
-  const report = yield* reportApprovals;
-  const refuse = (root: string, items: readonly PendingApproval[]) =>
-    Arr.isReadonlyArrayNonEmpty(items) ? Effect.fail(refused(root, report(items))) : Effect.void;
-  const services = Object.entries(plan.services);
-  yield* refuse(plan.root, [
-    ...effectiveComposeSecurity(plan, file).map(exposureItem),
-    ...services.flatMap(([name, service]): PendingApproval[] => {
-      const probe = effectiveReadiness(service);
-      return probe?.kind === "command" &&
-        probe.executionTarget === "host" &&
-        (service.readiness === undefined || service.readinessSource !== "contributed")
-        ? [
-            {
-              kind: "readiness-command",
-              file,
-              path: ["services", name, service.readiness === undefined ? "healthcheck" : "readiness"],
-              describe: (text) => readinessDetail(text, name, probe.command),
-            },
-          ]
-        : [];
-    }),
-  ]);
-  const hasReviewedSources = services.some(
-    ([, service]) =>
-      service.mounts.some(
-        (mount) =>
-          mount.type === "bind" &&
-          (mount.origin === "authored" || (mount.role === "app" && (mount.includes?.length ?? 0) > 0)),
-      ) ||
-      [...(service.secretFiles ?? []), ...(service.buildSecrets ?? [])].some(
-        ({ source }) => source.kind === "file",
-      ),
+  // A plan that a provider recorded comes without its Landofile, but holds all that an approval covers.
+  const settings = recordedConfigurationExposures(plan, file);
+  const readsHost = Object.values(plan.services).some(
+    ({ mounts, secretFiles = [], buildSecrets = [] }) =>
+      mounts.some(
+        (mount) => mount.type === "bind" && (mount.origin === "authored" || mount.includes !== undefined),
+      ) || [...secretFiles, ...buildSecrets].some(({ source }) => source.kind === "file"),
   );
-  if (!hasReviewedSources) return;
+  if (settings.length === 0 && !readsHost) return;
   const root = yield* Effect.tryPromise({
     try: () => realpath(plan.root),
     catch: () => projectRootChanged(plan.root, [{ kind: "project-root", file, path: [] }]),
@@ -225,9 +197,10 @@ export const recheckProjectExposure = Effect.fnUntraced(function* (
   const binds = yield* collectBindExposures({ plan }, [root], file).pipe(
     Effect.catchTag("LandofileValidationError", (error) => Effect.fail(landofileInvalid(root, file, error))),
   );
-  const secretFiles = yield* collectSecretFileExposures({ plan }, [root], file);
-  yield* refuse(root, [...binds, ...secretFiles.exposures].map(exposureItem));
-  rememberReviewedSecretFiles(plan, secretFiles.paths);
+  const { exposures, paths } = yield* collectSecretFileExposures({ plan }, [root], file);
+  const grants = yield* exposureGrants(root, [...settings, ...binds, ...exposures]);
+  yield* requireApprovals({ canonicalRoot: root, grants }, "check");
+  rememberReviewedSecretFiles(plan, paths);
 });
 
 /**
