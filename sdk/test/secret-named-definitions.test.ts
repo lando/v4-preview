@@ -360,12 +360,11 @@ test.each<{ readonly name: string; readonly schema: Schema.Top; readonly known: 
 });
 
 describe("the secrets a service or an image build reads", () => {
-  const declared = { db_password: { file: "./db.txt" }, "odd name": { environment: "ODD" } };
   const reference = "${secret:NPM_TOKEN}";
+  const vendorToken = `glpat-${"a1B2c".repeat(4)}`;
   const long = { source: "${secret:op://vault/item/key}", target: "npmrc", uid: 1000, mode: "0400" };
   const document = (grant: unknown) => ({
     services: { web: { secrets: [grant], build: { secrets: [grant] } } },
-    secrets: declared,
   });
   const show = (value: unknown, schema: Schema.Top = LandofileSourceTree, side?: "type") =>
     redactValueWithPolicy(
@@ -375,53 +374,21 @@ describe("the secrets a service or an image build reads", () => {
     );
 
   test.each<readonly [string, unknown, unknown]>([
-    ["a declared name", "db_password", "db_password"],
+    ["a name", "db_password", "db_password"],
     ["a reference", reference, reference],
-    [
-      "a long entry with a declared name",
-      { source: "db_password", mode: 256 },
-      { source: "db_password", mode: 256 },
-    ],
+    ["a long entry with a name", { source: "db_password", mode: 256 }, { source: "db_password", mode: 256 }],
     ["a long entry with a reference", long, long],
-    ["an undeclared name", "hunter2", REDACTED],
-    ["an undeclared source", { source: "hunter2", target: "npmrc" }, { source: REDACTED, target: "npmrc" }],
-    ["text around a reference", `hunter2${reference}`, REDACTED],
-    ["a name on the prototype", "constructor", REDACTED],
+    ["text around a reference", `x${reference}hunter2`, REDACTED],
+    [
+      "a source around a reference",
+      { source: `x${reference}hunter2`, mode: 256 },
+      { source: REDACTED, mode: 256 },
+    ],
+    ["text that can be no name", "hunter2 hunter3", REDACTED],
+    ["a registered value", "registered-name", REDACTED],
+    ["a vendor token", vendorToken, REDACTED],
   ])("%s", (_label, grant, shown) => {
     expect(show(document(grant))).toEqual(document(shown));
-  });
-
-  test("a decoded Landofile shows a declared source and masks another", () => {
-    for (const side of [undefined, "type"] as const) {
-      const entries = [{ source: "db_password" }, long];
-      for (const entry of entries)
-        expect(show(document(entry), LandofileShape, side)).toEqual(document(entry));
-      expect(show(document({ source: "hunter2" }), LandofileShape, side)).toEqual(
-        document({ source: REDACTED }),
-      );
-    }
-  });
-
-  test("names come from replaced tables and variants, and from no other document", () => {
-    const grants = (...secrets: unknown[]) => ({ services: { web: { secrets } } });
-    const replaced = encodeLandofileSourceValue({
-      secrets: override(declared),
-      services: { web: { secrets: override(["db_password"]) } },
-    });
-    expect(show(replaced)).toEqual(replaced);
-    const variant = { variants: [{ when: true, config: { secrets: declared, ...grants("db_password") } }] };
-    expect(show({ ...variant, ...grants("odd name") })).toEqual({ ...variant, ...grants("odd name") });
-    expect(show(grants("db_password", "odd name"))).toEqual(grants(REDACTED, REDACTED));
-    expect(show({ secrets: { other: { file: "./o" } }, ...grants("db_password", "other") })).toEqual({
-      secrets: { other: { file: "./o" } },
-      ...grants(REDACTED, "other"),
-    });
-  });
-
-  test("a registered value is masked even as a declared name", () => {
-    const grants = { services: { web: { secrets: ["registered-name"] } } };
-    const shown = show({ ...grants, secrets: { "registered-name": { file: "./a" } } });
-    expect(JSON.stringify(shown)).not.toContain("registered-name");
   });
 
   test("a decoded reference is shown, and text beside one is masked", () => {
@@ -429,7 +396,11 @@ describe("the secrets a service or an image build reads", () => {
     const part = { reference: "NPM_TOKEN", encoding: "raw" };
     const text = (literal: string) => ({ _tag: "BoundText", parts: [literal, part] });
     for (const side of [undefined, "type"] as const) {
-      for (const grant of [{ source: ref }, { source: ref, target: "npmrc", uid: 1000 }])
+      for (const grant of [
+        { source: "db_password" },
+        { source: ref },
+        { source: ref, target: "npmrc", uid: 1000 },
+      ])
         expect(show(document(grant), LandofileShape, side)).toEqual(document(grant));
       expect(show(document({ source: text("hunter2") }), LandofileShape, side)).toEqual(
         document({ source: text(REDACTED) }),

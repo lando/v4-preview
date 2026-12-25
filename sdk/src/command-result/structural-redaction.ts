@@ -35,7 +35,6 @@ import {
   redactValueWith,
 } from "@lando/sdk/secrets";
 import { SchemaAST as AST, type Schema } from "effect";
-import { DECLARED_SECRET_NAME, SchemaDeclaresSecretsAnnotationId } from "../schema/declared-names.ts";
 import { SchemaNotCredentialAnnotationId } from "../schema/environment-value.ts";
 import { SchemaExpressionSlotAnnotationId } from "../schema/expression-slot.ts";
 import { isMergeDirectiveMemberAst } from "../schema/landofile-directive.ts";
@@ -48,7 +47,6 @@ import {
   buildDiscriminatorIndex,
   finiteStringSet,
   normalizeCandidates,
-  readProperty,
 } from "./structural-redaction-ast.ts";
 
 export type { StructuralRedactionSide } from "./structural-redaction-ast.ts";
@@ -87,53 +85,16 @@ interface ChildEntry {
  * each safe field: on a struct, record, or list it proves nothing, because a key
  * the schema does not know can hold the secret.
  *
- * A position marked as a secret's name proves it only for a name the document around it declares.
+ * A position marked with a pattern proves it only for a string that matches.
  */
-const isNotCredentialAst = (ast: AST.AST, value: unknown, names: ReadonlySet<unknown>): boolean =>
+const isNotCredentialAst = (ast: AST.AST, value: unknown): boolean =>
   !AST.isObjects(ast) &&
   !AST.isArrays(ast) &&
   // Annotating a schema that has checks annotates its last check.
   [ast.annotations, AST.resolve(ast), ast.context?.annotations].some((annotations) => {
     const mark = annotations?.[SchemaNotCredentialAnnotationId];
-    return mark === true || (mark === DECLARED_SECRET_NAME && names.has(value));
+    return mark === true || (mark instanceof RegExp && typeof value === "string" && mark.test(value));
   });
-
-const NO_NAMES: ReadonlySet<string> = new Set();
-
-/** An own data property of a JSON object, seen through a `LandofileOverride` around it; never runs a getter. */
-const readOwn = (value: unknown, key: string): unknown => {
-  if (typeof value !== "object" || value === null) return undefined;
-  const own: unknown = Object.getOwnPropertyDescriptor(value, key)?.value;
-  if (typeof own !== "object" || own === null || !Object.hasOwn(own, "_tag")) return own;
-  return Object.getOwnPropertyDescriptor(own, "_tag")?.value === "LandofileOverride"
-    ? Object.getOwnPropertyDescriptor(own, "value")?.value
-    : own;
-};
-
-/** The secrets a Landofile and its variants declare. A value that cannot be read declares none. */
-const declaredSecrets = (document: object): ReadonlySet<string> => {
-  try {
-    const variants = readOwn(document, "variants");
-    const configs = Array.isArray(variants) ? variants.map((variant) => readOwn(variant, "config")) : [];
-    const names = [document, ...configs].flatMap((config) => {
-      const secrets = readOwn(config, "secrets");
-      return typeof secrets === "object" && secrets !== null && !Array.isArray(secrets)
-        ? Object.keys(secrets)
-        : [];
-    });
-    return names.length === 0 ? NO_NAMES : new Set(names);
-  } catch {
-    return NO_NAMES;
-  }
-};
-
-/** What the positions above a node settle for everything below it. */
-interface NodeContext {
-  readonly side: StructuralRedactionSide;
-  readonly selectionsMasked: boolean;
-  /** Names of the secrets the enclosing document declares. */
-  readonly names: ReadonlySet<string>;
-}
 
 /** An expression stands in for the value beside it, so on its own it says nothing about the position. */
 const isExpressionSlotAst = (ast: AST.AST): boolean =>
@@ -187,7 +148,12 @@ const elementSlot = (live: readonly AST.AST[], index: number, length: number): s
   return slots.join("|");
 };
 
-const resolveChild = (key: string, live: readonly AST.AST[], context: NodeContext): ChildEntry => {
+const resolveChild = (
+  key: string,
+  live: readonly AST.AST[],
+  side: StructuralRedactionSide,
+  selectionsMasked: boolean,
+): ChildEntry => {
   if (live.length === 0) return { declared: false, child: undefined };
   const children: AST.AST[] = [];
   let declared = true;
@@ -205,7 +171,7 @@ const resolveChild = (key: string, live: readonly AST.AST[], context: NodeContex
     if (indexed.length === 0) return { declared, child: undefined };
     children.push(...indexed);
   }
-  return { declared, child: children.length === 0 ? undefined : makeNode(children, context) };
+  return { declared, child: children.length === 0 ? undefined : makeNode(children, side, selectionsMasked) };
 };
 
 /** The JSON kind a value presents; a value JSON cannot carry has no kind. */
@@ -234,7 +200,8 @@ const describesValue = (candidate: AST.AST, value: object): boolean => {
   if (!AST.isObjects(candidate)) return true;
   for (const signature of candidate.propertySignatures) {
     const forbidden = AST.isNever(signature.type);
-    if (AST.isOptional(signature.type) && !forbidden) continue;
+    // An authored union makes a tag optional, but a value without it still belongs to a member that has none.
+    if (AST.isOptional(signature.type) && !forbidden && signature.name !== "_tag") continue;
     let present: boolean;
     try {
       const descriptor = Object.getOwnPropertyDescriptor(value, signature.name);
@@ -248,21 +215,13 @@ const describesValue = (candidate: AST.AST, value: object): boolean => {
   return true;
 };
 
-const declaresTag = (ast: AST.AST): boolean =>
-  AST.isObjects(ast) && ast.propertySignatures.some((signature) => signature.name === "_tag");
-
-/** Any key fits here, so a tag says nothing about it. */
-const isOpenRecord = (ast: AST.AST): boolean => !AST.isObjects(ast) || indexTypes(ast, "_tag").length > 0;
-
-/** Compiled documents kept per node: enough for the layers of one app to alternate without compiling again. */
-const MAX_DOCUMENTS = 16;
-
-const makeNode = (raw: readonly AST.AST[], inherited: NodeContext): StructuralRedactionNode => {
-  const { side, names } = inherited;
+const makeNode = (
+  raw: readonly AST.AST[],
+  side: StructuralRedactionSide,
+  inherited = false,
+): StructuralRedactionNode => {
   const selectionsMasked =
-    inherited.selectionsMasked ||
-    raw.every((ast) => ast.annotations?.[SchemaMaskedSelectionsAnnotationId] === true);
-  const context: NodeContext = { side, names, selectionsMasked };
+    inherited || raw.every((ast) => ast.annotations?.[SchemaMaskedSelectionsAnnotationId] === true);
   let normalized: readonly AST.AST[] | undefined;
   let objectCandidates: readonly AST.AST[] | undefined;
   let arrayCandidates: readonly AST.AST[] | undefined;
@@ -270,7 +229,6 @@ const makeNode = (raw: readonly AST.AST[], inherited: NodeContext): StructuralRe
   let objectIndex: ObjectDiscriminatorIndex | undefined;
   let byObject: WeakMap<object, readonly AST.AST[]> | undefined;
   let childNodes: WeakMap<readonly AST.AST[], Map<string, ChildEntry>> | undefined;
-  let documents: Map<string, StructuralRedactionNode> | undefined;
   let elementNodes: Map<string, StructuralRedactionNode | undefined> | undefined;
 
   const candidates = (): readonly AST.AST[] => {
@@ -320,31 +278,10 @@ const makeNode = (raw: readonly AST.AST[], inherited: NodeContext): StructuralRe
       // Encoding escapes a mapping that only looks like a directive, so the record beside it is ruled out.
       const directives = live.filter(isMergeDirectiveMemberAst);
       if (directives.length > 0 && describers.length > 0) live = directives;
-      // A tag tells apart the members that declare it from those that do not know the key.
-      const tagged = readProperty(value, "_tag").present;
-      if (describers.some((candidate) => declaresTag(candidate) === tagged))
-        live = live.filter((candidate) => declaresTag(candidate) === tagged || isOpenRecord(candidate));
     }
     if (byObject === undefined) byObject = new WeakMap();
     byObject.set(value, live);
     return live;
-  };
-  /** The node that knows the names a document declares, or `undefined` when this one already does. */
-  const forDocument = (live: readonly AST.AST[], value: object): StructuralRedactionNode | undefined => {
-    if (names !== NO_NAMES) return undefined;
-    if (!live.some((candidate) => candidate.annotations?.[SchemaDeclaresSecretsAnnotationId] === true))
-      return undefined;
-    const declared = declaredSecrets(value);
-    if (declared === NO_NAMES) return undefined;
-    const id = JSON.stringify([...declared].sort());
-    documents ??= new Map();
-    let node = documents.get(id);
-    if (node === undefined) {
-      if (documents.size >= MAX_DOCUMENTS) documents.clear();
-      node = makeNode(raw, { ...context, names: declared });
-      documents.set(id, node);
-    }
-    return node;
   };
   const childEntry = (key: string, value: object): ChildEntry => {
     const live = forObject(value);
@@ -356,7 +293,7 @@ const makeNode = (raw: readonly AST.AST[], inherited: NodeContext): StructuralRe
     }
     const cached = perKey.get(key);
     if (cached !== undefined) return cached;
-    const entry = resolveChild(key, live, context);
+    const entry = resolveChild(key, live, side, selectionsMasked);
     perKey.set(key, entry);
     return entry;
   };
@@ -392,7 +329,7 @@ const makeNode = (raw: readonly AST.AST[], inherited: NodeContext): StructuralRe
     const live = candidates().filter(
       (candidate) => acceptsKind(candidate, kind) && !isExpressionSlotAst(candidate),
     );
-    return live.length > 0 && live.every((candidate) => isNotCredentialAst(candidate, value, names));
+    return live.length > 0 && live.every((candidate) => isNotCredentialAst(candidate, value));
   };
 
   const takesText = (): boolean =>
@@ -442,10 +379,7 @@ const makeNode = (raw: readonly AST.AST[], inherited: NodeContext): StructuralRe
     keyIsName,
     accepts,
     keyIsDeclared: (key, value) => childEntry(key, value).declared,
-    child: (key, value) => {
-      const document = forDocument(forObject(value), value);
-      return document === undefined ? childEntry(key, value).child : document.child(key, value);
-    },
+    child: (key, value) => childEntry(key, value).child,
     holdsNoCredential,
     numberIsExempt,
     takesText,
@@ -468,7 +402,7 @@ const makeNode = (raw: readonly AST.AST[], inherited: NodeContext): StructuralRe
         }
         children.push(element);
       }
-      const node = makeNode(children, context);
+      const node = makeNode(children, side, selectionsMasked);
       elementNodes.set(slot, node);
       return node;
     },
@@ -493,7 +427,7 @@ export const structuralRedaction = (
   }
   const cached = bySide.get(side);
   if (cached !== undefined) return cached;
-  const node = makeNode([ast], { side, selectionsMasked: false, names: NO_NAMES });
+  const node = makeNode([ast], side);
   bySide.set(side, node);
   return node;
 };

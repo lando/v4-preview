@@ -566,22 +566,16 @@ test.each(["raw", "merged", "resolved"] as const)(
 );
 
 test.each(["raw", "merged"] as const)(
-  "the %s view and what it selects show secret references and declared names, not other text",
+  "the %s view and what it selects show secret references and secret names, not other text",
   async (source) => {
     await withRoot(async (root) => {
       const long = { source: "${secret:op://vault/item/key}", target: "npmrc" };
-      const grants = (undeclared: string) => [
-        "db",
-        "${secret:NPM_TOKEN}",
-        long,
-        undeclared,
-        { source: undeclared },
-      ];
-      const services = (undeclared: string) => ({
-        web: { type: "node:22", secrets: grants(undeclared), build: { secrets: grants(undeclared) } },
+      const grants = (text: string) => ["db", "${secret:NPM_TOKEN}", long, text, { source: text }];
+      const services = (text: string) => ({
+        web: { type: "node:22", secrets: grants(text), build: { secrets: grants(text) } },
       });
       await writeDocument(root, {
-        services: services("literalcanary"),
+        services: services("hunter2 literalcanary"),
         secrets: { db: { file: "./db.txt" } },
       });
       const redaction = makeRedactionService();
@@ -600,8 +594,8 @@ test.each(["raw", "merged"] as const)(
         expect(source === "raw" ? layerDocument(value) : value).toEqual(expected);
       }
       const panel = (await texts(root, redaction, appConfigSpec, view))[0];
-      for (const text of ["${secret:NPM_TOKEN}", "${secret:op://vault/item/key}", "- db\n"])
-        expect(panel).toContain(text);
+      for (const shownText of ["${secret:NPM_TOKEN}", "${secret:op://vault/item/key}", "- db\n"])
+        expect(panel).toContain(shownText);
       expect(panel).not.toContain("literalcanary");
     });
   },

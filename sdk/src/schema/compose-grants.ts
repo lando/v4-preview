@@ -1,7 +1,7 @@
 import { Schema, SchemaTransformation } from "effect";
-import { declaredSecretName } from "./declared-names.ts";
 import { BoundText, SchemaNotCredentialAnnotationId, SecretRef } from "./environment-value.ts";
 import { layerMerge } from "./layer-merge.ts";
+import { SECRET_FILE_NAME_PATTERN } from "./secret-files.ts";
 import { admitsSecretReference } from "./secret-site-annotation.ts";
 
 const REPLACE = { kind: "replace" } as const;
@@ -51,8 +51,8 @@ const ComposeConfigEntry = composeGrantEntry(
   "In-container path for the mounted config; defaults to /<source>.",
 );
 
-// The source of a secret grant is safe only when it is a declared name; `secrets: [hunter2]` can hold the secret.
-const SecretName = Schema.String.annotate(declaredSecretName);
+// Only a string that can be a name is safe to show: text around a reference can hold the secret.
+const SecretName = Schema.String.annotate({ [SchemaNotCredentialAnnotationId]: SECRET_FILE_NAME_PATTERN });
 const SECRET_SOURCE = {
   schema: Schema.Union([admitsSecretReference(SecretName, "grant"), SecretRef, BoundText]),
   description:

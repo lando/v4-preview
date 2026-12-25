@@ -13,7 +13,8 @@ import { admitsSecretReference } from "./secret-site-annotation.ts";
  * bytes: a published reference descriptor, a declared name/path/id, or a
  * Lando-authored diagnostic field. Structural redaction walks an annotated
  * position with the ordinary rules under a secret-named key, so registered
- * values and patterns still mask; any other position masks free text.
+ * values and patterns still mask; any other position masks free text. The mark is
+ * `true`, or a pattern a string must match.
  */
 export const SchemaNotCredentialAnnotationId = "lando/schema/NotCredential" as const;
 
