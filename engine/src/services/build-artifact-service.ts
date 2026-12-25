@@ -37,6 +37,7 @@ import {
 } from "./build-artifact-results.ts";
 import { dispatchesArtifactBuild, runProviderBuild, serviceWithArtifact } from "./build-artifact-runner.ts";
 import { BuildOwner } from "./build-owner.ts";
+import { type BuildProxy, buildProxyUnreachableWarning } from "./build-proxy.ts";
 import type { BuildRedaction } from "./build-redaction.ts";
 import { buildResultsError } from "./build-results.ts";
 import type { BuildSecrets } from "./build-secrets.ts";
@@ -44,6 +45,7 @@ import { type BuildSourceStore, acquireBuildInputs } from "./build-source-store.
 import { openBuildStepOutput } from "./build-step-output.ts";
 import type { BuildTaskProgress } from "./build-task-progress.ts";
 import { buildTranscriptExists, makeBuildTranscriptPath } from "./build-transcript.ts";
+import { publishCommandWarnings } from "./command-warnings.ts";
 import { resolveSourceArtifact } from "./source-artifact.ts";
 
 const timestamp = DateTime.now;
@@ -66,6 +68,7 @@ export const buildService = Effect.fn("BuildOrchestrator.buildService")(function
   readonly progress: BuildTaskProgress;
   readonly plan: AppPlanBase;
   readonly redaction: BuildRedaction;
+  readonly buildProxy: BuildProxy;
   readonly service: ServicePlan;
   readonly stateStore: Context.Service.Shape<typeof StateStore>;
   readonly sourceStore: Option.Option<Context.Service.Shape<typeof BuildSourceStore>>;
@@ -193,7 +196,14 @@ export const buildService = Effect.fn("BuildOrchestrator.buildService")(function
       const secrets = builds
         ? yield* input.buildSecrets.resolve(resolvedPlan, resolvedService).pipe(noteFailure)
         : [];
-      if (builds) yield* recording.dispatch;
+      if (builds) {
+        if (input.buildProxy.unreachable.length > 0) {
+          yield* publishCommandWarnings([buildProxyUnreachableWarning(input.buildProxy.unreachable)], {
+            events,
+          });
+        }
+        yield* recording.dispatch;
+      }
       const artifact = yield* runProviderBuild({
         labels: { [BUILT_ARTIFACT_STORE_LABEL]: input.storeKey },
         provider,
@@ -203,6 +213,7 @@ export const buildService = Effect.fn("BuildOrchestrator.buildService")(function
         ref,
         ...(inputs.trees.length === 0 ? {} : { contextTrees: inputs.trees }),
         ...(inputs.files.length === 0 ? {} : { contextFiles: inputs.files }),
+        ...(input.buildProxy.proxy === undefined ? {} : { proxy: input.buildProxy.proxy }),
         ...(secrets.length === 0 ? {} : { secrets }),
         ...(sourceArtifact === undefined ? {} : { resolvedSource: sourceArtifact }),
         onOutput: (text) =>

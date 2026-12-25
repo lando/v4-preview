@@ -1417,6 +1417,7 @@
       "classifyIpLiteral",
       "fetchInitForNetwork",
       "isLexicalLoopbackHost",
+      "proxyVariables",
       "resolveNetworkTrustPlan",
       "shouldBypassProxy"
     ],

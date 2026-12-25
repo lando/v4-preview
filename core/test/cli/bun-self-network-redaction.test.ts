@@ -4,9 +4,14 @@ import { Effect } from "effect";
 import { bunSelfRun } from "../../src/cli/commands/bun-self-runner";
 import { withProcess } from "../_support/process-runner";
 
-test.each([false, true])(
-  "projected proxy credentials are masked before child observation with runtime service %s",
-  async (registered) => {
+test.each([
+  [false, "http://"],
+  [true, "http://"],
+  [false, ""],
+  [true, ""],
+])(
+  "projected proxy credentials are masked before child observation with runtime service %s and scheme %j",
+  async (registered, scheme) => {
     const owner = makeRedactionOwner();
     const password = "projected-proxy-credential-canary";
     const effect = bunSelfRun({
@@ -15,7 +20,7 @@ test.each([false, true])(
       networkPlan: {
         trustHost: true,
         caCertPaths: [],
-        proxy: { https: `http://proxy-user:${password}@proxy.invalid:8080`, noProxy: [] },
+        proxy: { https: `${scheme}proxy-user:${password}@proxy.invalid:8080`, noProxy: [] },
       },
     }).pipe(
       withProcess(async () => {

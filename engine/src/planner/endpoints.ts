@@ -35,8 +35,10 @@ import { type SelectedFileSyncPolicy, serviceFileSyncPolicy } from "../plugins/f
 import { finalizeDataVersion } from "../services/data-version.ts";
 import { validateServiceDependencies } from "../services/dependency-validation.ts";
 import { endpointValidationError, normalizeEndpointFacts } from "../services/endpoint-normalizer.ts";
+import { trustStoreFirst } from "../services/network-inject.ts";
 import { redirectLogSourceBuildSteps, runtimeFollowLogSources } from "../services/redirect-log-sources.ts";
 import { applyHostReachability } from "../subsystems/networking.ts";
+import { withAppNoProxy } from "./app-no-proxy.ts";
 import { coveredSecretFileError, plannedSecretFiles } from "./authored-secret-files.ts";
 import { createBuildPrepareJobs } from "./build-prepare.ts";
 import { stampCommandSupervision } from "./command-supervision.ts";
@@ -118,6 +120,8 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
   readonly selectFileSyncEngine: Effect.Effect<SelectedFileSyncPolicy | undefined, FileSyncSelectionError>;
   readonly fileSystem?: Context.Service.Shape<typeof FileSystem> | undefined;
   readonly localCaSource?: string | undefined;
+  /** The `NO_PROXY` entries `lando.security` was given for every service. */
+  readonly serviceNoProxy: readonly string[];
 }): Effect.fn.Return<
   FinalizedServices,
   | LandofileValidationError
@@ -393,7 +397,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       storageOwnership,
       buildSteps: [
         ...(renumberStep === undefined ? [] : [renumberStep]),
-        ...draft.buildSteps,
+        ...trustStoreFirst(draft.buildSteps),
         ...redirectSteps,
       ],
     };
@@ -565,14 +569,11 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
   }
 
   reconcileEachWriterStoreInitializations(environments.consumers);
-  for (const [name, service] of environments.consumers) {
-    services[name] = yield* encodeServicePlan(input.appRoot, name, service);
-  }
-
   const dependencyServices = environments.finish();
   if (dependencyServices instanceof LandofileValidationError) return yield* dependencyServices;
   const prepared = yield* createBuildPrepareJobs(input, environments.consumers, dependencyServices);
-  for (const [name, service] of [...dependencyServices, ...prepared])
+  const finalized = new Map([...environments.consumers, ...dependencyServices, ...prepared]);
+  for (const [name, service] of withAppNoProxy(finalized, input))
     services[name] = yield* encodeServicePlan(input.appRoot, name, service);
   for (const store of environments.stores.values()) {
     const error = stores.add(store, "dependency environments");

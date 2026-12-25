@@ -14,6 +14,16 @@ import type { RouteTrust } from "../planner/local-ca-trust.ts";
 
 const CERTIFICATE_PEM_PATTERN = /^(?:\s*-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----\s*)+$/u;
 export const SECURITY_FEATURE_ID = "lando.security" as const;
+/** The image build step in which `lando.security` installs the injected CAs. */
+const TRUST_STORE_STEP_ID = "lando.security:trust-store" as const;
+
+/** Puts the injected CAs first, so every later step can download through a proxy that re-signs TLS. */
+export const trustStoreFirst = <Step extends { readonly id?: string | undefined }>(
+  steps: readonly Step[],
+): Step[] => [
+  ...steps.filter((step) => step.id === TRUST_STORE_STEP_ID),
+  ...steps.filter((step) => step.id !== TRUST_STORE_STEP_ID),
+];
 
 interface SecurityFeatureConfig extends Readonly<Record<string, unknown>> {
   readonly injectCa: boolean;
@@ -29,8 +39,6 @@ interface ResolveSecurityFeatureInput {
   readonly serviceName: string;
   readonly security?: ServiceConfig["security"] | undefined;
   readonly network?: NetworkConfig | undefined;
-  /** Captured invocation environment; never ambient process.env. */
-  readonly env: Readonly<Record<string, string | undefined>>;
   readonly networkPlan: NetworkTrustPlan;
   readonly globalCas: ReadonlyArray<LoadedCaPem>;
   readonly fileSystem?: Context.Service.Shape<typeof FileSystem> | undefined;
@@ -181,20 +189,13 @@ export const resolveSecurityFeature = Effect.fnUntraced(function* (
 > {
   const resolved = resolveServiceNetworkInject({
     network: input.network,
-    env: input.env,
     security: input.security,
     plan: input.networkPlan,
   });
   const landofileCaPaths = resolved.landofileCaPaths ?? [];
   const hasCaInputs = resolved.caPaths.length > 0 || landofileCaPaths.length > 0;
-  // Hostnames the router answers stay off a configured proxy.
   const proxy = resolved.injectProxy
-    ? {
-        proxy: {
-          ...resolved.proxy,
-          noProxy: [...new Set([...resolved.proxy.noProxy, ...input.routeTrust.noProxy])],
-        },
-      }
+    ? { proxy: { ...resolved.proxy, noProxy: input.routeTrust.noProxy } }
     : {};
   if (!hasCaInputs) {
     return {

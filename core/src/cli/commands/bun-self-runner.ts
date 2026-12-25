@@ -2,7 +2,7 @@ import { captureHostExecutionContext } from "@lando/engine/services/host-executi
 import { withPreparedProcess } from "@lando/engine/services/process-runner";
 import {
   RedactionService,
-  collectUrlCredentialValues,
+  collectProxyCredentialValues,
   createStandaloneRedactor,
 } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
@@ -109,7 +109,7 @@ export const bunSelfRun = Effect.fn("BunSelfRunner.run")(function* (inputOptions
     parentEnv: captured.env,
     ...(options.networkPlan === undefined ? {} : { plan: options.networkPlan }),
   });
-  const proxyValues = collectUrlCredentialValues([projected.plan.proxy.http, projected.plan.proxy.https]);
+  const proxyValues = collectProxyCredentialValues([projected.plan.proxy.http, projected.plan.proxy.https]);
   if (service._tag === "Some") yield* service.value.registerValues(proxyValues);
   redactor =
     service._tag === "None"

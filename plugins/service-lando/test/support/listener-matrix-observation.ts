@@ -69,3 +69,30 @@ export const observeMatrixListener = Effect.fnUntraced(function* (
       stdout,
     ).toEqual([]);
 });
+
+/** What a corporate proxy and CA put in the container: the CA in the bundle its clients read, and the proxy. */
+export const observeInjectedTrust = Effect.fnUntraced(function* (
+  app: ListenerApp,
+  expected: { readonly ca: string; readonly proxy: string },
+) {
+  const bundle = yield* app.exec("subject", ["sh", "-c", 'cat "$SSL_CERT_FILE"']);
+  expect(bundle.replace(/\s/gu, "")).toContain(expected.ca.replace(/\s/gu, ""));
+  const variables = ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"];
+  const printed = yield* app.exec("subject", [
+    "sh",
+    "-c",
+    variables.map((name) => `echo "${name}=$${name}"`).join("; "),
+  ]);
+  const environment = Object.fromEntries(
+    printed.split("\n").map((line) => {
+      const [name = "", ...value] = line.trim().split("=");
+      return [name, value.join("=")];
+    }),
+  );
+  for (const name of ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy"])
+    expect(environment[name], printed).toBe(expected.proxy);
+  for (const name of ["NO_PROXY", "no_proxy"])
+    expect(environment[name]?.split(","), printed).toEqual(
+      expect.arrayContaining(["localhost", "subject", ".internal"]),
+    );
+});
