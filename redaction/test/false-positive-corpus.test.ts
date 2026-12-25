@@ -62,6 +62,31 @@ describe("false-positive corpus", () => {
   }
 });
 
+const FLAG = /(?:^|\s)--[a-z]/u;
+const COLORS = ["\u001b[0m", "\u001b[33m", "\u001b[38;5;203m", "\u009b1m"];
+
+describe("colored false-positive corpus", () => {
+  for (const { line } of falsePositives.filter((entry) => FLAG.test(entry.line))) {
+    test(line, () => {
+      const words = line.split(/(\s+)/u);
+      const paint = (chosen: (index: number) => boolean, color: string): string =>
+        words
+          .map((word, index) => (word.trim() !== "" && chosen(index) ? `${color}${word}\u001b[0m` : word))
+          .join("");
+      for (const color of COLORS) {
+        const painted = [
+          paint(() => true, color),
+          ...words.map((_, at) => paint((index) => index === at, color)),
+        ];
+        for (const text of painted) {
+          expect(redactor.redactString(text)).toBe(text);
+          expect(redactLineText(scope, text)).toBe(text);
+        }
+      }
+    });
+  }
+});
+
 describe("secret-bearing lines", () => {
   for (const entry of secretLines) {
     test(`${entry.group}: ${entry.input}`, () => {

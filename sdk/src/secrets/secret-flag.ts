@@ -32,6 +32,7 @@ import {
   keepsReference,
   looksLikeCredential,
 } from "./secret-value-mask.ts";
+import { holdsTerminalSequence } from "./terminal-text.ts";
 
 const DASH = 45;
 const BACKTICK = 96;
@@ -81,6 +82,8 @@ export const matchFlag = (
   if (value === undefined) return undefined;
   if (isQuoted && closesEnclosingQuote(text, valueStart, value, enclosing)) return undefined;
   if ("open" in value) return openQuotedConstruct(text, runStart, valueStart, false);
+  // The terminal reading sees the value without its colors.
+  if (holdsTerminalSequence(text, valueStart, value.end)) return undefined;
   const raw = text.slice(valueStart, value.end);
   if (
     isEmptyQuotedValue(raw) ||

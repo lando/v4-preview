@@ -15,6 +15,17 @@ const INTRODUCER = new RegExp(`[${ESC}\\u009b\\u009d]`, "u");
 /** Complete CSI and OSC sequences, and the character set that `tput sgr0` selects. */
 const SEQUENCE = new RegExp(`${CSI}[0-?]*[ -/]*[@-~]|${OSC}${OSC_BODY}${OSC_END}|${ESC}[()][0-9A-Z]`, "gu");
 
+const SEQUENCE_AT = new RegExp(SEQUENCE.source, "uy");
+
+/** True when a complete sequence starts between `start` and `end`. */
+export const holdsTerminalSequence = (text: string, start: number, end: number): boolean => {
+  for (let index = start; index < end; index += 1) {
+    SEQUENCE_AT.lastIndex = index;
+    if (INTRODUCER.test(text.charAt(index)) && SEQUENCE_AT.test(text)) return true;
+  }
+  return false;
+};
+
 export interface TerminalText {
   readonly shown: string;
   /** Where the character at `index` of `shown` stands in the source, past any sequence before it. */
