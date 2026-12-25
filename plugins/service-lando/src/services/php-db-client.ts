@@ -75,8 +75,13 @@ const compareVersions = (left: string, right: string): number =>
 
 type DatabaseVersion = { readonly serviceName: string; readonly version: string };
 
+const VERSIONED_CLIENT_PRODUCTS = { mariadb: "MariaDB", mysql: "MySQL" } as const;
+
 type UnresolvedDatabase =
-  | ({ readonly kind: "unsupported-mariadb" } & DatabaseVersion)
+  | ({
+      readonly kind: "unsupported-version";
+      readonly family: keyof typeof VERSIONED_CLIENT_PRODUCTS;
+    } & DatabaseVersion)
   | { readonly kind: "unknown-mysql"; readonly serviceName: string };
 
 /** Databases in the app for which no single client is the right automatic choice. */
@@ -102,15 +107,15 @@ const familyFromService = (view: AppFeatureServiceView): ClientDetection | undef
   const separator = serviceType.indexOf(":");
   const family = separator <= 0 ? serviceType : serviceType.slice(0, separator);
   if (!isFamily(family)) return undefined;
-  if (family === "mysql" && separator <= 0 && view.normalizedConfig.image !== undefined) {
-    return { kind: "unknown-mysql", serviceName: view.serviceName };
-  }
   const version = separator <= 0 ? resolvedVersionFor(family, view) : serviceType.slice(separator + 1);
   if (version !== undefined && versionsFor(family).includes(version)) {
     return { kind: "known", install: { family, version } };
   }
-  if (family === "mariadb" && version !== undefined) {
-    return { kind: "unsupported-mariadb", serviceName: view.serviceName, version };
+  if ((family === "mariadb" || family === "mysql") && version !== undefined) {
+    return { kind: "unsupported-version", family, serviceName: view.serviceName, version };
+  }
+  if (family === "mysql" && view.normalizedConfig.image !== undefined) {
+    return { kind: "unknown-mysql", serviceName: view.serviceName };
   }
   return separator <= 0
     ? { kind: "known", install: { family, version: PHP_DB_CLIENT_DEFAULTS[family] } }
@@ -168,14 +173,14 @@ const describeUndecidedClient = (
   undecided: UndecidedClient,
 ): { readonly failure: string; readonly fix: (target: string) => string } => {
   switch (undecided.kind) {
-    case "unsupported-mariadb":
+    case "unsupported-version":
       return {
-        failure: `for database service "${undecided.serviceName}" running MariaDB ${undecided.version}`,
+        failure: `for database service "${undecided.serviceName}" running ${VERSIONED_CLIENT_PRODUCTS[undecided.family]} ${undecided.version}`,
         fix: () =>
           `Set dbClient: false on the PHP service or check compatibility before choosing one of ${versionsFor(
-            "mariadb",
+            undecided.family,
           )
-            .map((version) => `mariadb:${version}`)
+            .map((version) => `${undecided.family}:${version}`)
             .join(", ")}.`,
       };
     case "unknown-mysql":

@@ -30,7 +30,7 @@ const authorities: ReadonlyArray<{ readonly authority: ListenerAuthority; readon
   {
     authority: { owner: "image", daemon: "nginx", port: 3000, setting: "listen 3000", file: "nginx.conf" },
     sentence:
-      "Set `listen 3000` in nginx.conf for nginx in your image or build; Lando sets the listener from port: only in configuration it owns.",
+      "Set `listen 3000` in nginx.conf for nginx in your image, build, or mounted file; Lando sets the listener from port: only in configuration it owns.",
   },
 ];
 const observation = (state: ListenerObservation["state"]): ListenerObservation => ({
