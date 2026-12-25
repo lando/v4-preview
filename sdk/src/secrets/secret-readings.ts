@@ -35,7 +35,7 @@ import {
 } from "./secret-spans.ts";
 import { keepsReference } from "./secret-value-mask.ts";
 import { shellWordSpans } from "./shell-word-spans.ts";
-import { readTerminalText } from "./terminal-text.ts";
+import { INTRODUCERS, readTerminalText } from "./terminal-text.ts";
 import { URL_USERINFO_REPLACEMENTS, redactUrlUserinfo, urlUserinfoSpans } from "./url-userinfo.ts";
 
 /** The two classes a pattern alone recognizes. They run before the scan, which reads their masks as opaque values. */
@@ -179,15 +179,18 @@ interface Pass {
   readonly unsettled: boolean;
 }
 
-/** Bare text or one plain quoted string: swapping one for the other leaves the quotes around it paired as before. */
-const PAIRS_ALONE = /^(["']?)[^"'\\\r\n]*\1$/u;
+/**
+ * Bare text or one plain quoted string: swapping one for the other leaves the quotes around it paired as before.
+ * It holds no terminal introducer either, because a mask that ends inside a color code leaves the rest as text.
+ */
+const READS_ALONE = new RegExp(`^(["']?)[^"'\\\\\\r\\n${INTRODUCERS}]*\\1$`, "u");
 
-/** True when a mask may change how the quotes around it pair up. */
-const changesPairing = (text: string, span: SecretSpan): boolean => {
+/** True when the text around a mask may read differently after it. */
+const changesReading = (text: string, span: SecretSpan): boolean => {
   const narrowed = narrowSpan(text, span);
   return (
     narrowed !== undefined &&
-    !(PAIRS_ALONE.test(text.slice(narrowed.start, narrowed.end)) && PAIRS_ALONE.test(narrowed.replacement))
+    !(READS_ALONE.test(text.slice(narrowed.start, narrowed.end)) && READS_ALONE.test(narrowed.replacement))
   );
 };
 
@@ -197,7 +200,7 @@ const readPass = (staged: string, scan: SecretScan, floor: readonly SecretSpan[]
   return {
     staged,
     spans: kept.length === 0 ? floor : mergeSecretSpans([...floor, ...kept]),
-    unsettled: kept.length > 0 || floor.some((span) => changesPairing(staged, span)),
+    unsettled: kept.length > 0 || floor.some((span) => changesReading(staged, span)),
   };
 };
 

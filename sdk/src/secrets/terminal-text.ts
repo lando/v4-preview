@@ -11,7 +11,9 @@ const CSI = `(?:${ESC}\\[|\\u009b)`;
 const OSC = `(?:${ESC}\\]|\\u009d)`;
 const OSC_BODY = `[^\\u0007${ESC}\\u009c\\u009d\\r\\n]*`;
 const OSC_END = `(?:\\u0007|\\u009c|${ESC}\\\\)`;
-const INTRODUCER = new RegExp(`[${ESC}\\u009b\\u009d]`, "u");
+/** Every character that starts a sequence, for a regular expression's character class. */
+export const INTRODUCERS = `${ESC}\\u009b\\u009d`;
+const INTRODUCER = new RegExp(`[${INTRODUCERS}]`, "u");
 /** Complete CSI and OSC sequences, and the character set that `tput sgr0` selects. */
 const SEQUENCE = new RegExp(`${CSI}[0-?]*[ -/]*[@-~]|${OSC}${OSC_BODY}${OSC_END}|${ESC}[()][0-9A-Z]`, "gu");
 

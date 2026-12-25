@@ -1083,3 +1083,17 @@ describe("the 256 characters a call may span", () => {
     expect(redactString(opened(257))).toContain(REDACTED);
   });
 });
+
+describe("a mask that cuts a color code", () => {
+  const { redactString, redactStringBounded } = createRedactor("secrets");
+
+  test.each([
+    "\u001b[36m?a=1&\u001b[2Kaccess_token=abc1\u001b[m&page=2\u001b[38;2;1;2;3m",
+    "?a=1&\u009b2Kaccess_token=abc1\u009b38;2;1;2;3m",
+  ])("leaves a text that reads the same again: %j", (text) => {
+    const once = redactString(text);
+    expect(once).not.toContain("abc1");
+    expect(redactString(once)).toBe(once);
+    expect(redactStringBounded?.(text, 10_000)).toBe(once);
+  });
+});
