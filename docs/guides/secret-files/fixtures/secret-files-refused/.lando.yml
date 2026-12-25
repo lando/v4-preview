@@ -1,0 +1,16 @@
+# lando-lint: expect-invalid app:config:lint landofile.secret@secrets.literal.content landofile.secret@secrets.engine.external landofile.service@services.db.environment.POSTGRES_PASSWORD_FILE landofile.service@services.db.secrets.1
+name: secret-refused
+primary: db
+secrets:
+  literal:
+    content: plain-text
+  engine:
+    external: true
+services:
+  db:
+    type: "postgres:17"
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/DB_PASSWORD
+    secrets:
+      - '${secret:DB_PASSWORD}'
+      - '${secret:op://team/npm/token}'
