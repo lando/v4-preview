@@ -24,6 +24,8 @@ import { LIFECYCLE_COMMAND_EVENTS } from "../commands/event-command-policy.ts";
 import {
   type DesiredAppTarget,
   type ResolvedAppTarget,
+  planLoadedApp,
+  plannedAppTarget,
   reloadAppliedTargetAsDesired,
   resolveDesiredAppTargetReadOnly,
   withTargetPlan,
@@ -486,7 +488,17 @@ export const previewAppChanges = Effect.fn("AppOperation.previewChanges")(
         ? yield* resolveDesiredAppTargetReadOnly(PLANNING.purpose)
         : resolved.phase === "applied"
           ? yield* reloadAppliedTargetAsDesired(resolved, PLANNING)
-          : resolved;
+          : resolved.landofile === undefined
+            ? resolved
+            : // An app handle plans for containers that exist, which asks for no approval.
+              {
+                ...resolved,
+                ...plannedAppTarget(
+                  yield* planLoadedApp(resolved.landofile, PLANNING),
+                  resolved.landofile,
+                  PLANNING,
+                ),
+              };
     return yield* previewTarget(options, yield* reconcileDesiredDataIdentity(target, PLANNING));
   },
   Effect.scoped,
