@@ -12,6 +12,8 @@ export interface WriteManagedRuntimeContainersConfOptions {
    * events, and a one-second check would otherwise append one to the events log every second.
    */
   readonly serviceHealthchecks?: boolean;
+  /** Extra `registries.conf` entries for the configured mirrors. */
+  readonly registryMirrors?: string;
 }
 
 const TOML_STRING_ESCAPES: Readonly<Record<string, string>> = {
@@ -145,7 +147,9 @@ export const writeManagedRuntimeContainersConf = (
       await ensureContentAndMode(`${configDir}/containers.conf`, body, MANAGED_CONFIG_MODE);
       await ensureContentAndMode(
         `${configDir}/registries.conf`,
-        MANAGED_REGISTRIES_CONF,
+        options.registryMirrors === undefined
+          ? MANAGED_REGISTRIES_CONF
+          : `${MANAGED_REGISTRIES_CONF}\n${options.registryMirrors}`,
         MANAGED_CONFIG_MODE,
       );
       await ensureContentAndMode(

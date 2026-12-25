@@ -70,6 +70,7 @@ import {
   type ExecTarget,
   PathsService,
   ProcessRunner,
+  RuntimeNetworkSettings,
   RuntimeProvider,
   type RuntimeProviderShape,
 } from "@lando/sdk/services";
@@ -111,6 +112,7 @@ import { LANDO_CTX, LANDO_CTX_BASE, providerContextForEnv } from "./provider-con
 import { providerStatus } from "./provider-status.ts";
 import { type RootlessProbes, makeSystemRootlessProbes } from "./rootless-preflight.ts";
 import type { ArtifactDownload } from "./runtime-bundle.ts";
+import { type RuntimeNetwork, configuredProxyEnv, makeDigestKey } from "./runtime-network.ts";
 import type { RuntimeShutdownStore } from "./runtime-shutdown.ts";
 import { teardownManagedRuntime } from "./runtime-shutdown-teardown.ts";
 import type { RuntimeServiceStatus } from "./runtime-status.ts";
@@ -448,6 +450,7 @@ export interface ProviderLayerOptions {
   readonly userDataRoot?: string;
   readonly runtimeGenerationStore?: RuntimeGenerationStore;
   readonly runtimeShutdownStore?: RuntimeShutdownStore;
+  readonly runtimeNetwork?: RuntimeNetwork;
   readonly sanitizeAppliedPlan: (plan: AppPlanBase) => AppPlanBase;
 }
 
@@ -473,6 +476,12 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
   const providerId = ProviderId.make("lando");
   const platform = options.platform;
   const effectiveEnv = options.env ?? process.env;
+  const configuredProxy = options.runtimeNetwork?.settings.proxy;
+  // The managed service gets the configured proxy here, in its environment, and nowhere else.
+  const serviceEnv =
+    configuredProxy === undefined
+      ? effectiveEnv
+      : { ...effectiveEnv, ...configuredProxyEnv(configuredProxy) };
   const family = hostPlatformFamily(platform);
   const externalSocketPath = options.socketPath;
   const managedSocketPath =
@@ -502,7 +511,7 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
       undefined,
       (runtimeDir, resolved) => prepareManagedRuntimeDir(runtimeDir, { env: effectiveEnv }, resolved),
       undefined,
-      effectiveEnv,
+      serviceEnv,
     );
   const skipSetupSocketProbe =
     externalSocketPath === undefined && managedSocketPath !== undefined && options.podmanApi === undefined;
@@ -559,6 +568,7 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
     ...(options.runtimeGenerationStore === undefined
       ? {}
       : { runtimeGenerationStore: options.runtimeGenerationStore }),
+    ...(options.runtimeNetwork === undefined ? {} : { runtimeNetwork: options.runtimeNetwork }),
     ...(options.readinessPolicy === undefined ? {} : { readinessPolicy: options.readinessPolicy }),
     ...(options.artifactDownload === undefined ? {} : { artifactDownload: options.artifactDownload }),
     ...(options.nftCacheDir === undefined ? {} : { nftCacheDir: options.nftCacheDir }),
@@ -1031,6 +1041,7 @@ export const plugin = definePlugin({
             yield* providerHostInputs;
           const downloader = yield* Downloader;
           const runtimeState = yield* makePluginRuntimeState(ctx);
+          const network = yield* RuntimeNetworkSettings;
           return yield* makeRuntimeProvider({
             platform,
             env,
@@ -1050,6 +1061,9 @@ export const plugin = definePlugin({
             nftCacheDir: paths.toolDownloadsDir("nft"),
             resolveContainerHelper,
             sanitizeAppliedPlan,
+            ...(network === undefined
+              ? {}
+              : { runtimeNetwork: { settings: network, digestKey: makeDigestKey(ctx.stateStore) } }),
             ...runtimeState,
           });
         }),

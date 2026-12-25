@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { delimiter } from "node:path";
+import { delimiter, dirname } from "node:path";
 import { isManagedPodmanSocketArg, managedPodmanSocketUrl } from "./socket-url.ts";
 
 export { isManagedPodmanSocketArg, managedPodmanSocketUrl };
@@ -65,10 +65,26 @@ export interface ManagedPodmanOverlayEnvParts {
    * identity, so a change relaunches the service.
    */
   readonly serviceHealthchecks?: boolean;
+  /** Absent unless Lando config sets a proxy, CA, or mirror, so nothing changes for anyone else. */
+  readonly network?: ManagedPodmanNetwork;
+}
+
+/** What the launch identity says about the configured network settings. It never holds a proxy URL. */
+export interface ManagedPodmanNetwork {
+  /** Changes whenever the settings do, so a running service that lacks them is relaunched. */
+  readonly digest: string;
+  readonly ca?: { readonly bundlePath: string; readonly trustHost: boolean };
 }
 
 /** Opt-in for the scheduler the managed runtime's Podman runs inside `podman system service`. */
 const MANAGED_SERVICE_HEALTHCHECKS_ENV = "PODMAN_SERVICE_HEALTHCHECKS";
+
+const managedNetworkEnv = ({ digest, ca }: ManagedPodmanNetwork): Readonly<Record<string, string>> => ({
+  LANDO_MANAGED_NETWORK_SETTINGS: digest,
+  ...(ca === undefined ? {} : { SSL_CERT_FILE: ca.bundlePath }),
+  // Go still reads the host's certificate directories unless this names another one.
+  ...(ca === undefined || ca.trustHost ? {} : { SSL_CERT_DIR: dirname(ca.bundlePath) }),
+});
 
 export const privateRuntimeDirName = (canonicalRuntimeDir: string): string => {
   const digest = createHash("sha256").update(canonicalRuntimeDir).digest("hex");
@@ -120,6 +136,7 @@ export const managedPodmanOverlayEnv = (
     DISABLE_HC_SYSTEMD: "true",
     LANDO_MANAGED_CONFIG_REVISION: "2-native-init",
     ...(parts.serviceHealthchecks === true ? { [MANAGED_SERVICE_HEALTHCHECKS_ENV]: "1" } : {}),
+    ...(parts.network === undefined ? {} : managedNetworkEnv(parts.network)),
     ...(parts.privateRuntimeDir === undefined ? {} : { XDG_RUNTIME_DIR: parts.privateRuntimeDir }),
     ...(pathValue === undefined ? {} : { PATH: pathValue }),
   };

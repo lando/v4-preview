@@ -47,11 +47,21 @@ import {
 import type { ArtifactDownload } from "./runtime-bundle.ts";
 import { writeManagedRuntimeContainersConf } from "./runtime-config.ts";
 import { writeLaunchState } from "./runtime-launch-state.ts";
+import {
+  type LoadedRuntimeNetwork,
+  type RuntimeNetwork,
+  loadRuntimeNetwork,
+  managedPodmanNetwork,
+  registryMirrorsToml,
+  writeCaBundle,
+} from "./runtime-network.ts";
 import { type PodmanMachineRunner, ensureMacOSPodmanMachine, ensureWindowsPodmanMachine } from "./setup.ts";
 
 const hostSecretsRedactor = () => standaloneSecretsRedactor({ ...process.env });
 
-export interface EnsureRuntimeDeps extends Omit<LinuxRuntimeHealthDeps, "privateRuntimeDir"> {
+export interface EnsureRuntimeDeps extends Omit<LinuxRuntimeHealthDeps, "privateRuntimeDir" | "network"> {
+  /** Lando config's proxy, CAs, and mirrors; absent when it sets none. */
+  readonly runtimeNetwork?: RuntimeNetwork;
   readonly privateRuntimeDir?: string | undefined;
   /** Invocation environment used to resolve the runtime base, matching rootless preflight. */
   readonly env?: Readonly<Record<string, string | undefined>>;
@@ -170,6 +180,7 @@ const mapLaunchLockError = (
 interface InstalledRuntime {
   /** Version marker of the runtime installed in the runtime bin directory, read once per ensure. */
   readonly installedRuntimeVersion: string;
+  readonly loadedNetwork?: LoadedRuntimeNetwork;
 }
 
 const launchRuntime = Effect.fn("ProviderLando.launchRuntime")(function* (
@@ -187,8 +198,10 @@ const launchRuntime = Effect.fn("ProviderLando.launchRuntime")(function* (
     privateRuntimeDir: deps.privateRuntimeDir,
     ...(deps.env === undefined ? {} : { env: deps.env }),
     ...(deps.serviceHealthchecks === true ? { serviceHealthchecks: true } : {}),
+    ...(deps.network === undefined ? {} : { network: deps.network }),
   });
 
+  yield* writeCaBundle(deps.configDir, deps.loadedNetwork?.ca);
   yield* deps.admit ?? Effect.void;
   const pid = yield* deps.serviceRunner.launch(spec, scope, resolution).pipe(
     Effect.catch((launchError: RuntimeLaunchError) => {
@@ -334,10 +347,19 @@ const ensureLinuxRuntime = Effect.fn("ProviderLando.ensureLinuxRuntime")(functio
     // its service in. An older runtime's launch identity stays unchanged, so it is never relaunched.
     const installedRuntimeVersion = install.version;
     const serviceHealthchecks = runtimeSchedulesNativeHealth(installedRuntimeVersion);
+    const { runtimeNetwork } = input;
+    const loadedNetwork =
+      runtimeNetwork === undefined ? undefined : yield* loadRuntimeNetwork(runtimeNetwork.settings);
     const deps: EnsureRuntimeDeps & LinuxRuntimeHealthDeps & InstalledRuntime = {
       ...input,
       installedRuntimeVersion,
       serviceHealthchecks,
+      ...(runtimeNetwork === undefined || loadedNetwork === undefined
+        ? {}
+        : {
+            loadedNetwork,
+            network: managedPodmanNetwork(yield* runtimeNetwork.digestKey, input.configDir, loadedNetwork),
+          }),
     };
     const helpers = Effect.gen(function* () {
       if (deps.catatonitProvision !== undefined) {
@@ -349,6 +371,9 @@ const ensureLinuxRuntime = Effect.fn("ProviderLando.ensureLinuxRuntime")(functio
           runtimeBinDir,
           runtimeConfigDir: deps.configDir,
           serviceHealthchecks,
+          ...(loadedNetwork?.registryMirrors === undefined
+            ? {}
+            : { registryMirrors: registryMirrorsToml(loadedNetwork.registryMirrors) }),
         });
       }
       if (deps.nftProvision !== undefined) {

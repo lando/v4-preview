@@ -1,5 +1,6 @@
 import { rm } from "node:fs/promises";
 import type { PodmanApiClient } from "@lando/container-runtime/engine-api";
+import type { ManagedPodmanNetwork } from "@lando/container-runtime/podman/managed-invocation";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { Effect, Schema } from "effect";
 import type { LinuxRuntimeFilesystem, RuntimeGenerationStore } from "./linux-runtime-generation.ts";
@@ -21,6 +22,8 @@ export interface LinuxRuntimeHealthDeps {
   readonly env?: Readonly<Record<string, string | undefined>>;
   /** The installed runtime schedules healthchecks in the service, so its launch opts in. */
   readonly serviceHealthchecks?: boolean;
+  /** The configured network settings the running service must have been launched with. */
+  readonly network?: ManagedPodmanNetwork;
   readonly generationStore?: RuntimeGenerationStore;
   readonly bootIdReader?: () => Effect.Effect<string, unknown>;
   readonly pidNamespaceReader?: () => Effect.Effect<string, unknown>;

@@ -24,6 +24,7 @@ import { type PodmanServiceRunner, buildPodmanServiceArgs } from "./podman-servi
 import type { RootlessProbes } from "./rootless-preflight.ts";
 import type { ArtifactDownload } from "./runtime-bundle.ts";
 import { readInstalledVersion } from "./runtime-extract.ts";
+import type { RuntimeNetwork } from "./runtime-network.ts";
 import type { RuntimeShutdownStore } from "./runtime-shutdown.ts";
 import {
   type RuntimeServiceStatus,
@@ -55,6 +56,7 @@ export interface ManagedRuntimeLifecycleDeps {
   readonly runtimeLock?: <A, E>(body: Effect.Effect<A, E>) => Effect.Effect<A, E | StateStoreError>;
   readonly runtimeShutdownStore?: RuntimeShutdownStore;
   readonly runtimeGenerationStore?: RuntimeGenerationStore;
+  readonly runtimeNetwork?: RuntimeNetwork;
   readonly readinessPolicy?: RetryPolicy;
   readonly artifactDownload?: ArtifactDownload;
   readonly nftCacheDir?: string;
@@ -102,6 +104,7 @@ export const makeManagedRuntimeEnsure = (deps: ManagedRuntimeLifecycleDeps): Man
     runtimeLock,
     runtimeShutdownStore,
     runtimeGenerationStore,
+    runtimeNetwork,
     readinessPolicy,
     artifactDownload,
     nftCacheDir,
@@ -150,6 +153,7 @@ export const makeManagedRuntimeEnsure = (deps: ManagedRuntimeLifecycleDeps): Man
           withLaunchLock: progress === undefined ? withLaunchLock : (body) => body,
           ...(runtimeShutdownStore === undefined ? {} : { admit: runtimeShutdownStore.admit }),
           ...(runtimeGenerationStore === undefined ? {} : { generationStore: runtimeGenerationStore }),
+          ...(runtimeNetwork === undefined ? {} : { runtimeNetwork }),
           ...(readinessPolicy === undefined ? {} : { readinessPolicy }),
           ...(progress === undefined
             ? {}

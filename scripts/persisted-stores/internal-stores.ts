@@ -477,6 +477,12 @@ export const UNREGISTERED_DURABLE_BUCKETS: ReadonlyArray<
     appOwnership: "not-per-app",
   },
   {
+    file: "plugins/provider-lando/src/runtime-network.ts",
+    schema: "Schema.String",
+    reason: "Opaque random key; any string decodes, and losing it only relaunches the runtime service once.",
+    appOwnership: "not-per-app",
+  },
+  {
     file: "plugins/proxy-traefik/src/route-reload-state.ts",
     schema: "AckSchema",
     reason: "Reload acknowledgement digest; discarding it only forces one extra Traefik reload.",
