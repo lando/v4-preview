@@ -1,6 +1,6 @@
 import { expect } from "bun:test";
 import { mkdir, rm, symlink } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { ScenarioContext } from "@lando/core/testing";
 import { Effect } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
@@ -368,7 +368,7 @@ events:
         const trusted = yield* context.runCli("lando app:trust --format=json", { cwd });
         expect(trusted.exitCode, trusted.stdout).toBe(0);
         expect(yield* startProject(context)).toEqual({ error: undefined, step: undefined });
-        expect((yield* marker(context)).trim()).toEndWith("/project");
+        expect(basename((yield* marker(context)).trim())).toBe("project");
       }),
   },
   {
