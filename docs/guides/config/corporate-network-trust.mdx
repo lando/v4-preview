@@ -363,8 +363,9 @@ tries the mirrors in order, then the registry. Write a mirror that has no TLS as
 `http://mirror.corp.example:5000`. For one command, put the whole map in
 `LANDO_CONFIG__REGISTRY_MIRRORS` as JSON.
 
-You don't need to run setup again or stop your apps. The next command that uses the runtime applies the
-change, and running containers keep running. An image pull or build that another terminal has in progress
+You don't need to run setup again or stop your apps. The next command that starts, builds, or pulls
+something, such as `lando start`, applies the change, and running containers keep running. Commands that
+only read, such as `lando info`, don't apply it. An image pull or build that another terminal has in progress
 at that moment is cut off, so run it again. To go back to the default, unset the key:
 
 ```sh
