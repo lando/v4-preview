@@ -202,7 +202,7 @@
       "snapshot:(store:VolumeRef,opts?:SnapshotOptions,onCommit?:(handle:SnapshotHandle) => void) => Effect.Effect<SnapshotHandle,DataMoverError,Scope.Scope>",
       "transfer:(spec:DataTransferSpec) => Effect.Effect<DataTransferResult,DataMoverError,Scope.Scope>",
       "transferWithProgress:(spec:DataTransferSpec) => Stream.Stream<DataTransferProgress,DataMoverError,Scope.Scope>",
-      "upgradeVolume:<E,R,CommitE = never,CommitR = never>(target:VolumeRef,fill:VolumeFill<E,R>,opts:{ expectedGeneration:string;beforeCommit?:Effect.Effect<void,CommitE,CommitR>;onCommit?:() => void;}) => Effect.Effect<void,DataMoverError|E|CommitE,Scope.Scope|R|CommitR>",
+      "upgradeVolume:<E,R,CommitE = never,CommitR = never>(target:VolumeRef,fill:VolumeFill<E,R>,opts:{ expectedGeneration:string;beforeCommit?:Effect.Effect<void,CommitE,CommitR>;onCommitting?:Effect.Effect<void>;onCommit?:() => void;}) => Effect.Effect<void,DataMoverError|E|CommitE,Scope.Scope|R|CommitR>",
       "volumeInitialization?:(identity:VolumeIdentity) => Effect.Effect<VolumeInitialization,StateStoreError>"
     ],
     "Dataset": [
