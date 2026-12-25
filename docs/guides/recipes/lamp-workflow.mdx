@@ -55,7 +55,7 @@ lando mariadb -e 'SELECT 1 AS ok;'
 | `database` | `type: mariadb:11.4` |
 | Tooling | `lando composer`, `lando create-project <package> [<version>] [--no-scripts]`, and `lando php` on `appserver`, plus `lando mariadb` from the database service. [Run a Craft CMS site](./craft-workflow.mdx) shows `create-project` installing a project. |
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pass `--answer=php=8.2` when you want PHP 8.2 instead. Other init answers: `database=mysql:8.0`, `composer=2.7.7` or `composer=false`, and `webroot=public`.
+Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pass `--answer=php=8.2` when you want PHP 8.2 instead. Other init answers: `database=mysql:8.0`, `composer=false` (or `composer=2.7.7` with PHP 8.4 or older), and `webroot=public`.
 
 `appserver` is Apache plus PHP in one service. That is the LAMP shape: no separate nginx front. A request that hits PHP reports `sapi=apache2handler`, not `cli`.
 

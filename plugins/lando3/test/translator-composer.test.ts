@@ -99,7 +99,7 @@ test("uses the authored appserver Composer version instead of a shadowed recipe 
 
 test("checks a recipe Composer pin against the PHP version authored on appserver", async () => {
   const result = await translate(
-    "recipe: lamp\nconfig: {composer_version: 2.7.7}\nservices: {appserver: {type: 'php:8.5'}}\n",
+    "recipe: lamp\nconfig: {php: '8.4', composer_version: 2.7.7}\nservices: {appserver: {type: 'php:8.5'}}\n",
   );
   expect(result.outputs[0]?.fragment).toHaveProperty("recipe.options.composer", "2");
   expect(result.diagnostics).toContainEqual(
