@@ -10,7 +10,7 @@ import * as Events from "@lando/engine/services/event-service";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import { layerWith as httpClientLayerWith } from "@lando/http-client/live";
 import { InteractionCancelledError } from "@lando/sdk/errors";
-import { ProviderId } from "@lando/sdk/schema";
+import { type GlobalConfig, ProviderId } from "@lando/sdk/schema";
 import {
   ConfigService,
   Downloader,
@@ -18,6 +18,7 @@ import {
   type InteractionServiceShape,
   type ProviderSetupOptions,
   RuntimeProviderRegistry,
+  SshService,
 } from "@lando/sdk/services";
 import { makeMintingCertificateAuthority, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Exit, Layer, Schema, type Scope } from "effect";
@@ -104,6 +105,31 @@ const runSetup = (scenario: Scenario) =>
           providerNetworks.push(tls);
         }),
     };
+    /** What services built before setup asked read from the config in each later step. */
+    const laterConfigs: Record<string, GlobalConfig> = {};
+    const laterServices = Layer.unwrap(
+      Effect.gen(function* () {
+        const { load } = yield* ConfigService;
+        const record = (step: string) =>
+          Effect.gen(function* () {
+            laterConfigs[step] = yield* Effect.orDie(load);
+          });
+        return Layer.mergeAll(
+          Layer.succeed(
+            RuntimeProviderRegistry,
+            makeTestRuntimeProviderRegistry({
+              list: Effect.succeed([ProviderId.make("lando")]),
+              select: () => Effect.as(record("provider"), provider),
+            }),
+          ),
+          Layer.succeed(SshService, {
+            id: "host",
+            setup: () => record("ssh"),
+            getAgentSocket: () => Effect.die("unused"),
+          }),
+        );
+      }),
+    );
     const warnings = makeCommandWarnings();
     const downloader = yield* makeTestDownloader();
     const publicRoot = yield* rootPem(publicCa);
@@ -126,13 +152,7 @@ const runSetup = (scenario: Scenario) =>
         }),
         Effect.provide(
           Layer.mergeAll(
-            Layer.succeed(
-              RuntimeProviderRegistry,
-              makeTestRuntimeProviderRegistry({
-                list: Effect.succeed([ProviderId.make("lando")]),
-                select: () => Effect.succeed(provider),
-              }),
-            ),
+            laterServices,
             BunFileSystem.layer,
             Events.layer,
             Layer.succeed(Downloader, downloader.service),
@@ -150,6 +170,7 @@ const runSetup = (scenario: Scenario) =>
       config,
       questions,
       providerNetworks,
+      laterConfigs,
       warnings: yield* warnings.list,
       caFile,
       savedPem: caFile === undefined ? undefined : yield* Effect.promise(() => readFile(caFile, "utf8")),
@@ -204,6 +225,27 @@ describe("setup on a network that re-signs HTTPS", () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  test("services that loaded their config earlier use the new CA in the same run", async () => {
+    const result = await run(behindInterceptor({ flags: { yes: true, "skip-shell-integration": false } }));
+
+    expect(result.exit._tag).toBe("Success");
+    const certs = [result.caFile ?? "no saved CA"];
+    expect(result.laterConfigs.provider?.tls?.ca?.certs).toEqual(certs);
+    expect(result.laterConfigs.ssh?.tls?.ca?.certs).toEqual(certs);
+  });
+
+  test("stops asking the network once it has found the CA", async () => {
+    const others = await run(
+      Effect.forEach(Array.from({ length: 40 }), () => rootPem(makeMintingCertificateAuthority())),
+    );
+    const result = await run(
+      behindInterceptor({ trusted: [await run(rootPem(corporateCa)), ...others], flags: { yes: true } }),
+    );
+
+    expect(result.caFile).toBeDefined();
+    expect(result.tunnels.length).toBeLessThan(others.length);
   });
 
   test("changes nothing when the person declines", async () => {
@@ -393,9 +435,10 @@ describe("setup on a computer that uses a proxy", () => {
   });
 
   test("--yes shares a proxy without credentials", async () => {
-    const result = await withProxy(PLAIN, { flags: { yes: true } });
+    const result = await withProxy(PLAIN, { flags: { yes: true, "skip-shell-integration": false } });
 
     expect(inherit(result)).toBe(true);
+    expect(result.laterConfigs.ssh?.serviceDefaults).toEqual(result.config.serviceDefaults);
     expect(result.warnings).toEqual([]);
   });
 

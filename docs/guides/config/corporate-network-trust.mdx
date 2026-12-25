@@ -95,9 +95,12 @@ before any request goes out. Convert a DER file with
 
 To change the global default for every app on this machine, run
 `lando config set serviceDefaults.tls.ca.inherit false`. It covers every app Lando runs, including
-the global app and scratch apps. For one invocation, set
-`LANDO_SERVICE_DEFAULTS_TLS_CA_INHERIT` or `LANDO_SERVICE_DEFAULTS_OUTBOUND_PROXY_INHERIT` to `true`
-or `false`. Any other value is rejected as invalid global config.
+the global app and scratch apps. The one exception is Lando's own SSH agent container: its image build
+downloads packages, so it always trusts your CAs.
+
+For one invocation, set `LANDO_SERVICE_DEFAULTS_TLS_CA_INHERIT` or
+`LANDO_SERVICE_DEFAULTS_OUTBOUND_PROXY_INHERIT` to `true` or `false`. Any other value is rejected as
+invalid global config.
 
 ## Configure a global proxy
 

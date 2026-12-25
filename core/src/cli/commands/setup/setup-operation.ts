@@ -15,7 +15,7 @@ import {
   readProviderEnvVar,
   resolveProviderSelection,
 } from "@lando/engine/providers/precedence";
-import { GlobalConfigSources } from "@lando/engine/services/config";
+import { GlobalConfigOverride, GlobalConfigSources } from "@lando/engine/services/config";
 import { resolveServiceInherit } from "@lando/http-client/network-trust";
 import { RedactionService } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
@@ -154,8 +154,7 @@ export const runSetupOperation: (
       );
     }
   }
-  const withHostProvider = Effect.provideService(HostProviderOverride, selectedProvider);
-  const provider = yield* registry.select(setupProviderPlan(selectedProvider));
+  const selectProvider = registry.select(setupProviderPlan(selectedProvider));
   const hostPrivilege = yield* Effect.serviceOption(PrivilegeService);
   const selectedProviderId = String(selectedProvider);
 
@@ -163,7 +162,7 @@ export const runSetupOperation: (
     return yield* planSetupDryRun({
       input,
       globalConfig,
-      provider,
+      provider: yield* selectProvider,
       selectedProvider,
       selectionSource: selection.source,
       privilege: Option.getOrUndefined(hostPrivilege),
@@ -188,12 +187,24 @@ export const runSetupOperation: (
     Effect.tapError((cause) => recorder.recordFailure("provider", cause)),
   );
 
-  const { network, save: saveNetworkAnswers } = yield* offerNetworkToContainers({
+  const {
+    network,
+    globalConfig: settledConfig,
+    save: saveNetworkAnswers,
+  } = yield* offerNetworkToContainers({
     input,
     globalConfig,
     network: hostNetwork,
     interaction,
   }).pipe(Effect.tapError((cause) => recorder.recordFailure("network", cause)));
+
+  // What this run settled on, for the steps below and for services that loaded their config before it.
+  const withSetupChoices = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    effect.pipe(
+      Effect.provideService(HostProviderOverride, selectedProvider),
+      Effect.provideService(GlobalConfigOverride, settledConfig),
+    );
+  const provider = yield* selectProvider.pipe(withSetupChoices);
 
   const plan = yield* planSetupHostChanges({
     input,
@@ -204,7 +215,7 @@ export const runSetupOperation: (
     recorder,
     rootRepair: rootRepair?.proposal,
     rootPrivacy: rootPrivacy?.proposal,
-  }).pipe(withHostProvider);
+  }).pipe(withSetupChoices);
   const hostChanges = yield* approveSetupHostChanges({ plan, input, interaction, privilege, recorder });
   if (rootRepair !== undefined) {
     yield* applyLandoRootsRepair(hostChanges.applier, rootRepair);
@@ -224,11 +235,14 @@ export const runSetupOperation: (
     inspectOptions: plan.inspectOptions,
     hostChanges: hostChanges.applier,
     recorder,
-  });
+  }).pipe(withSetupChoices);
 
   const providerSwitch = yield* switchGlobalProviderForSetup(selectedProvider, {
     checked: checkedSwitch,
-  }).pipe(Effect.tapError((cause) => recorder.recordFailure("provider", cause)));
+  }).pipe(
+    withSetupChoices,
+    Effect.tapError((cause) => recorder.recordFailure("provider", cause)),
+  );
   if (!inputBooleanFlag(input, "skip-provider") && shouldPersistProvider) {
     yield* writeConfig({ subcommand: "set", key: "defaultProvider", value: selectedProviderId }).pipe(
       Effect.tapError((cause) => recorder.recordFailure("provider", cause)),
@@ -241,13 +255,13 @@ export const runSetupOperation: (
     ),
   };
   const trustStores = yield* runCaSetupStep(input, caHostChanges, recorder, selectedProviderId).pipe(
-    withHostProvider,
+    withSetupChoices,
   );
   yield* runProxySetupStep(input, recorder, hostChanges.applier, selectedProviderId).pipe(
-    withHostProvider,
+    withSetupChoices,
     withRunPrivilege,
   );
-  yield* runShellServiceSetupStep(input, recorder, selectedProviderId).pipe(withHostProvider);
+  yield* runShellServiceSetupStep(input, recorder, selectedProviderId).pipe(withSetupChoices);
 
   if (userDataRoot !== undefined) {
     yield* runShellProfileSetupStep(input, userDataRoot, recorder);
@@ -263,7 +277,7 @@ export const runSetupOperation: (
     ...(globalConfig.defaultFileSyncEngine === undefined
       ? {}
       : { defaultEngine: globalConfig.defaultFileSyncEngine }),
-  }).pipe(withHostProvider);
+  }).pipe(withSetupChoices);
 
   const failedStep = recorder.firstFailedStep();
   if (failedStep !== undefined) {

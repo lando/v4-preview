@@ -159,10 +159,10 @@ const withCa = (
   },
 });
 
-/** Asks about each finding. Returns the network for later steps, and the effect that saves the answers. */
+/** Asks about each finding. Returns the config and network for later steps, and the effect that saves the answers. */
 export const offerNetworkToContainers = Effect.fn("SetupCommand.offerNetworkToContainers")(function* ({
   input,
-  globalConfig: { serviceDefaults },
+  globalConfig,
   network,
   interaction,
 }: {
@@ -171,6 +171,7 @@ export const offerNetworkToContainers = Effect.fn("SetupCommand.offerNetworkToCo
   readonly network: ResolvedSetupNetworkTrust;
   readonly interaction: InteractionServiceShape | undefined;
 }) {
+  const { serviceDefaults } = globalConfig;
   const run = {
     yes: inputBooleanFlag(input, "yes"),
     asking: yield* askingInteraction(interaction, inputBooleanFlag(input, "no-interactive")),
@@ -215,6 +216,27 @@ export const offerNetworkToContainers = Effect.fn("SetupCommand.offerNetworkToCo
       ? { ca, path: networkCaCertificatePath(userConfRoot, ca.fingerprint.slice(0, 16)) }
       : undefined;
   return {
+    globalConfig: {
+      ...globalConfig,
+      ...(accepted === undefined
+        ? {}
+        : {
+            tls: {
+              ca: {
+                trustHost: network.tls.ca.trustHost,
+                certs: [...(globalConfig.tls?.ca?.certs ?? []), accepted.path],
+              },
+            },
+          }),
+      ...(proxy === undefined || proxyAnswer === "unasked"
+        ? {}
+        : {
+            serviceDefaults: {
+              ...serviceDefaults,
+              outboundProxy: { ...serviceDefaults?.outboundProxy, inherit: proxyAnswer === "yes" },
+            },
+          }),
+    } satisfies GlobalConfig,
     network: accepted === undefined ? network : withCa(network, accepted.path, accepted.ca.pem),
     save: Effect.gen(function* () {
       if (accepted !== undefined) yield* saveCa(accepted.ca, accepted.path);

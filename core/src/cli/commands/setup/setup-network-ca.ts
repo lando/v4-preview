@@ -106,12 +106,15 @@ export const findInterceptingCa = Effect.fn("SetupCommand.findInterceptingCa")(
     const publicly = yield* verifyWith([...roots.bundled(), ...trust.caPems]);
     if (Result.isSuccess(publicly) || publicly.failure.kind !== "missing-custom-ca") return undefined;
 
-    const verified = yield* Effect.forEach(
+    // Flipped, so the first match ends the search and cancels the other requests.
+    return yield* Effect.forEach(
       addedRoots(roots, yield* Clock.currentTimeMillis),
-      (root) => Effect.map(verifyWith([root.pem]), (result) => (Result.isSuccess(result) ? [root] : [])),
-      { concurrency: SEARCH_CONCURRENCY },
-    );
-    return verified.flat()[0];
+      (root) =>
+        Effect.flatMap(verifyWith([root.pem]), (result) =>
+          Result.isSuccess(result) ? Effect.fail(root) : Effect.void,
+        ),
+      { concurrency: SEARCH_CONCURRENCY, discard: true },
+    ).pipe(Effect.flip, Effect.option, Effect.map(Option.getOrUndefined));
   },
   Effect.timeoutOption(SEARCH_TIMEOUT),
   Effect.map(Option.getOrUndefined),
