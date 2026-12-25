@@ -107,6 +107,12 @@ export interface MachineOptions {
   readonly from?: string;
   /** Decides on what a run asks for. Without it, a run is refused. */
   readonly decide?: DecideProjectApproval;
+  /** Plans the app as if nothing had to be asked about. */
+  readonly skipsGate?: boolean;
+  /** Runs with `--trust-project`. */
+  readonly trustsProject?: boolean;
+  /** Happens after the question, before anything runs. */
+  readonly meanwhile?: () => Promise<void>;
   /** Really runs a host command. Without it, every command succeeds and prints nothing. */
   readonly runs?: boolean;
 }
@@ -119,7 +125,7 @@ interface StartOptions {
 /** One user's machine with a project on it: the approvals it stored, and what it ran on the host. */
 export const makeMachine = (
   project: string,
-  { broken, from = project, decide, runs = false }: MachineOptions = {},
+  { broken, from = project, decide, skipsGate, trustsProject, meanwhile, runs = false }: MachineOptions = {},
 ) => {
   const working = makeTestStateStore().service;
   const store: typeof working =
@@ -168,12 +174,17 @@ export const makeMachine = (
     tasks: readonly string[],
     { events = true }: StartOptions,
   ) {
-    const approvals = projectApprovalLayer(undefined, decide).pipe(Layer.provide(base));
+    const approvals = projectApprovalLayer(trustsProject === true ? project : undefined, decide).pipe(
+      Layer.provide(base),
+    );
     const plan = yield* planApp(
       { purpose: "create", landofile: loaded, providerCapabilities: capabilities },
       // Without somebody to ask, planning would stop at the first thing that needs an approval.
-      decide === undefined ? base : Layer.merge(base, approvals),
+      skipsGate === true || (decide === undefined && trustsProject !== true)
+        ? base
+        : Layer.merge(base, approvals),
     );
+    yield* Effect.promise(async () => meanwhile?.());
     const host: string[] = [];
     /** The service of each step that ran in a container. */
     const containers: string[] = [];

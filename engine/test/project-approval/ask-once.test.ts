@@ -249,3 +249,56 @@ test("a link behind a device or a mount that leads somewhere else asks again", a
     );
   }
 });
+
+/** Everything below reaches this computer only after the question, and only a run can notice that. */
+const steps = {
+  "pre-start": [{ cmd: "echo step", service: ":host" }],
+  "post-start": [{ task: "greet" }],
+  "post-stop": [{ command: "db:import", flags: { service: "web" }, args: { file: "dump.sql" } }],
+};
+const withSteps = async () => {
+  await Bun.write(join(project, ".lando.yml"), app(broad, { events: steps }));
+  await Bun.write(join(project, ".lando/scripts/greet.bun.sh"), "echo hello\n");
+  for (const folder of ["outside", "app"]) await Bun.write(join(temp, folder, "real.sql"), folder);
+  await symlink(join(temp, "outside", "real.sql"), join(project, "dump.sql"));
+};
+
+test.each([
+  ["a person who says yes to everything", {}],
+  ["--trust-project", { trustsProject: true }],
+])("a start that never asked runs no step, even with %s", async (_who, options) => {
+  await withSteps();
+  const { questions, decide } = person();
+  const machine = makeMachine(project, { decide, skipsGate: true, ...options });
+  const { refused } = await machine.start();
+  expect(refused.map((refusal) => refusal.split(": asks for ")[0]).sort()).toEqual([
+    "post-start:0",
+    "post-stop:0",
+    "pre-start:0",
+  ]);
+  expect({ ran: machine.everything, questions, approved: await machine.approved() }).toEqual({
+    ran: [],
+    questions: [],
+    approved: [],
+  });
+});
+
+test.each([
+  ["a person who says yes to everything", {}, 1],
+  ["--trust-project", { trustsProject: true }, 0],
+])("a step that changed after the question does not run, even with %s", async (_who, options, asked) => {
+  await withSteps();
+  const { questions, decide } = person();
+  const machine = makeMachine(project, {
+    decide,
+    ...options,
+    meanwhile: async () => {
+      await Bun.write(join(project, ".lando/scripts/greet.bun.sh"), "echo something else\n");
+      await rm(join(project, "dump.sql"));
+      await symlink("/etc/hostname", join(project, "dump.sql"));
+    },
+  });
+  const { refused, host } = await machine.start();
+  expect(refused).toEqual(["post-start:0: asks for ", "post-stop:0: asks for events.post-stop.0"]);
+  expect({ host, asked: questions.length }).toEqual({ host: ["echo step"], asked });
+});

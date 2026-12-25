@@ -469,7 +469,7 @@ events:
   const { refused } = await machine.start();
   // A yes to a step covers its tasks too, so somebody who never saw that step runs them by hand.
   const alone = await open(withoutAppEvents(landofile), true);
-  const byHand = await alone.machine.start(tasks);
+  const byHand = await alone.machine.start(tasks, { events: false });
   questions.push(...alone.questions);
   expect([...refused, ...byHand.refused]).toEqual([]);
   const ran = await trace();
