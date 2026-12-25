@@ -818,7 +818,8 @@ test.each(["wordpress", "lemp"])(
 test.each(["wordpress", "lemp"])(
   "turns a pinned Composer off when a later layer asks for it in %s",
   async (recipe) => {
-    const { outputs } = await convertRecipe(recipe, 'config: {composer_version: "2.7.7"}\n');
+    const { outputs } = await convertRecipe(recipe, 'config: {php: "8.4", composer_version: "2.7.7"}\n');
+    expect(outputs[0]?.fragment).toHaveProperty("services.appserver.composer.version", "2.7.7");
     const result = await convertOverlay("config: {composer_version: false}\n", [
       { layerId: "canonical", fragment: outputs[0]?.fragment },
     ]);
