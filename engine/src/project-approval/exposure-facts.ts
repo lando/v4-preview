@@ -49,7 +49,7 @@ import {
 import { generatedGlobalService } from "./global-defaults.ts";
 import { type ReportApprovals, reportApprovals } from "./masking.ts";
 import type { OutsideApproval } from "./outside-files.ts";
-import type { ForkApproval } from "./scratch-fork.ts";
+import type { ScratchApproval } from "./scratch-approval.ts";
 import { verifiedScratchInfrastructure } from "./scratch-infrastructure.ts";
 import { coveredContentDigest } from "./store.ts";
 
@@ -75,8 +75,8 @@ export interface ExposureInput {
   readonly services?: ServiceCredsScope;
   readonly globalConfig?: GlobalConfig;
   readonly agent?: "ssh" | "gpg";
-  /** Set when the plan is a scratch fork, which uses the approvals of its source app. */
-  readonly fork?: ForkApproval;
+  /** Set when the plan is a scratch app made from a recipe or a source app. */
+  readonly scratch?: ScratchApproval;
 }
 
 /** What an exposure tells whoever approves it, without the facts that only the approval keeps. */
