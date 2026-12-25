@@ -268,17 +268,23 @@ export const effectiveExcludes = (bind: Pick<BindMountPlan, "excludes" | "includ
 /**
  * Ordered sync ignores for an accelerated bind: its effective excludes, the
  * relative target of every other mount beneath it, then `.git` unless included.
+ *
+ * Sync engines match a pattern without `/` at every depth and any other pattern
+ * from the root. Excludes and `.git` keep that rule; a mount covers one path, so
+ * its single-name target is written `/name`.
  */
 export const bindSyncIgnores = (service: MountListOwner, bind: BindMountPlan): readonly string[] => {
   const includes = new Set(bind.includes ?? []);
   const ignores = new Set(effectiveExcludes(bind));
+  const vcsIgnores = VCS_SYNC_IGNORES.filter((entry) => !includes.has(entry));
+  const everyDepth = new Set([...ignores, ...vcsIgnores]);
   const prefix = `${bind.target.replace(/\/+$/u, "")}/`;
   for (const mount of service.mounts) {
-    if (mount !== bind && mount.target.startsWith(prefix)) ignores.add(mount.target.slice(prefix.length));
+    if (mount === bind || !mount.target.startsWith(prefix)) continue;
+    const target = mount.target.slice(prefix.length);
+    ignores.add(target.includes("/") || everyDepth.has(target) ? target : `/${target}`);
   }
-  for (const entry of VCS_SYNC_IGNORES) {
-    if (!includes.has(entry)) ignores.add(entry);
-  }
+  for (const entry of vcsIgnores) ignores.add(entry);
   return [...ignores];
 };
 
@@ -407,7 +413,10 @@ export const hasStructuralFileSyncCoverage = (
       pathEquals(session.source, mount.source) &&
       session.mode === "two-way-safe" &&
       session.excludes.length === expectedExcludes.length &&
-      session.excludes.every((exclude, index) => exclude === expectedExcludes[index]) &&
+      // Plans recorded before single-name mount targets were anchored hold the bare name.
+      session.excludes.every(
+        (exclude, index) => exclude === expectedExcludes[index] || `/${exclude}` === expectedExcludes[index],
+      ) &&
       session.target._tag === "volume" &&
       session.target.name === mount.volumeName &&
       session.target.path === mount.targetPath

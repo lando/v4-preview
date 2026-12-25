@@ -133,6 +133,7 @@ test.each([false, true])("retained destroy purges before disposal (purge fails=%
     expect(harness.calls).toEqual([
       "quiesce-retained",
       "snapshots",
+      "prepare",
       "drain",
       "dispose",
       "dispose-targets",

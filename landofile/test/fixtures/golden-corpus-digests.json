@@ -69,6 +69,10 @@
       "digest": "a405b1cb3fd658d7c4e931719704002bdd2a02e25741f3ff034ec708a67e2358"
     },
     {
+      "fixture": "docs/guides/app-name-edge-cases/fixtures/scratch-id-name",
+      "digest": "3ba8427c557763ca5607a0284b30e9fab903dd4f074f183733e986a986cbb6e0"
+    },
+    {
       "fixture": "docs/guides/backdrop-workflow/fixtures/backdrop-dev",
       "digest": "f55dcfda3f10ba8e06a74523c62473ba0adcceada2cc7200c09f9c0a42a83cad"
     },
@@ -1060,6 +1064,10 @@
     {
       "fixture": "docs/guides/file-sync-excludes/fixtures/excludes-demo",
       "digest": "c0303dd0321e6fa593c41e482c20f012f11135ca0b0cc92e47586bf7665cda84"
+    },
+    {
+      "fixture": "docs/guides/file-sync-excludes/fixtures/git-any-user",
+      "digest": "3c68d4953a6ddcccf4d8f5f4e47188fea14727df1985d71f8fa66a8b13a841b3"
     },
     {
       "fixture": "docs/guides/file-sync-excludes/fixtures/nested-mounts",

@@ -41,7 +41,7 @@ import { resolvePendingAcceleratedStart } from "./accelerated-start-journal.ts";
 import { recordedSessionInventory } from "./accelerated-start-resume.ts";
 import { cleanupAppWorkers } from "./destroy-provider.ts";
 import { publishAndRunAppEvent, publishAndRunPostAppEvent, runAppInitEvents } from "./events.ts";
-import { hasStopFileSyncCoverage, terminateFileSyncSessions } from "./file-sync.ts";
+import { hasStopFileSyncCoverage, readyFileSyncTargets, terminateFileSyncSessions } from "./file-sync.ts";
 import { acquireFileSyncEngine } from "./file-sync-acquire.ts";
 import { fileSyncBundle } from "./file-sync-bundle.ts";
 import { type PreparedLandofileEventPlan, resolveLandofileEventPlan } from "./landofile-events.ts";
@@ -277,9 +277,14 @@ export const runStopPlan = Effect.fnUntraced(function* (
   } = plan;
   const quiesceRetained = provider.quiesceRetainedFileSync;
   const retainedWriters = plan.kind === "running" ? plan.retainedWriters : undefined;
-  // Windows still removes the retained writers of an unfinished accelerated start before stopping.
+  // Windows still removes the retained writers of an unfinished accelerated start before stopping, unless
+  // a session already failed: the drain below refuses then, and the containers must outlive that refusal.
   let retainedRemoved: readonly ContainerBringDownReceipt[] = [];
-  if (retainedWriters !== undefined && quiesceRetained !== undefined) {
+  if (
+    retainedWriters !== undefined &&
+    quiesceRetained !== undefined &&
+    sessions.every(({ status }) => status !== "errored")
+  ) {
     const before = yield* provider.list({ app: teardownPlan.id, includeUnplanned: true });
     yield* quiesceRetained(retainedWriters);
     retainedRemoved = before.flatMap((row) =>
@@ -331,6 +336,8 @@ export const runStopPlan = Effect.fnUntraced(function* (
         );
   const servicesStopped = servicesTakenDown(receipts);
 
+  if (plan.kind === "running" && appliedFileSync.status === "accelerated" && sessions.length > 0)
+    yield* readyFileSyncTargets(provider, teardownPlan);
   if (
     appliedFileSync.status === "accelerated" &&
     Option.isSome(maybeFileSync) &&

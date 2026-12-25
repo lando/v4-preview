@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-
+import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
 import {
   UNINSTALL_RUNTIME_DIR_LEFTOVER_MESSAGE,
   formatUninstallRuntimeDirStepError,
@@ -14,7 +13,7 @@ import {
 describe("preferLeftoverRuntimePath", () => {
   test("prefers a volume file under storage/volumes over runtimeDir", () => {
     // Given: a runtime tree with a nested volume leftover
-    const root = mkdtempSync(join(tmpdir(), "lando-uninstall-leftover-vol-"));
+    const root = makeProcessTestDir("lando-uninstall-leftover-vol-");
     try {
       const runtimeDir = join(root, "runtime");
       const volumeFile = join(runtimeDir, "storage", "volumes", "app", "data.img");
@@ -33,7 +32,7 @@ describe("preferLeftoverRuntimePath", () => {
 
   test("returns the volumes path when volumes is not a directory", () => {
     // Given: storage/volumes is a file so readdirSync throws ENOTDIR
-    const root = mkdtempSync(join(tmpdir(), "lando-uninstall-leftover-file-"));
+    const root = makeProcessTestDir("lando-uninstall-leftover-file-");
     try {
       const runtimeDir = join(root, "runtime");
       const volumesAsFile = join(runtimeDir, "storage", "volumes");
@@ -52,7 +51,7 @@ describe("preferLeftoverRuntimePath", () => {
 
   test("returns runtimeDir when storage/volumes is absent", () => {
     // Given: a runtime dir with no volumes tree
-    const root = mkdtempSync(join(tmpdir(), "lando-uninstall-leftover-none-"));
+    const root = makeProcessTestDir("lando-uninstall-leftover-none-");
     try {
       const runtimeDir = join(root, "runtime");
       mkdirSync(runtimeDir, { recursive: true });

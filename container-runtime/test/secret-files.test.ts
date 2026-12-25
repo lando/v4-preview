@@ -8,7 +8,7 @@ import {
   ServiceName,
   type ServicePlan,
 } from "@lando/sdk/schema";
-import type { ApplyOptions, ProviderError } from "@lando/sdk/services";
+import type { ApplyOptions, ContainerSecretsRequest, ProviderError } from "@lando/sdk/services";
 import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Cause, Effect, Redacted, Schema, Stream } from "effect";
 import { holdsSecretFiles } from "../src/app-secret-files.ts";
@@ -17,7 +17,7 @@ import { type LifecycleDialect, dockerLifecycleDialect, libpodLifecycleDialect }
 import type { EngineHttpApi } from "../src/engine-api.ts";
 import { prepareEphemeralServiceRun } from "../src/podman/bring-up.ts";
 import { redactorFor } from "../src/redact.ts";
-import { readSecretFiles } from "../src/runtime-provider.ts";
+import { readContainerSecrets } from "../src/runtime-provider.ts";
 import { encodeUstarHeader, endOfArchive, padToBlock } from "../src/tar.ts";
 import { ownedNetworkInspection } from "./network-inspection-fixture.ts";
 import { fixtureHelperOptions } from "./support/exec-supervision.ts";
@@ -285,7 +285,7 @@ describe("delivering secret files", () => {
 
     const error = await Effect.runPromise(Effect.flip(f.apply()));
 
-    expect(error).toMatchObject({ _tag: "ProviderUnavailableError", operation: "readSecretFiles" });
+    expect(error).toMatchObject({ _tag: "ProviderUnavailableError", operation: "readContainerSecrets" });
     expect(error.remediation).toContain(`lando rebuild --service ${name}`);
     expect(error.remediation).not.toContain("lando start");
     expect(f.engine.containers.get(containerName)?.status).toBe("exited");
@@ -607,6 +607,10 @@ describe("a one-off run of the service", () => {
     await Effect.runPromise(run(f));
 
     expect(held).toEqual([canary]);
+    // Another command's output can print them while this container exists.
+    expect(f.engine.containers.history.at(-1)?.config.Labels?.["dev.lando.secret-files"]).toBe(
+      JSON.stringify([TOKEN.target]),
+    );
   });
 
   test("never starts, and is removed, when they cannot be written", async () => {
@@ -648,7 +652,7 @@ describe("reading secret files back", () => {
             200,
             path.startsWith("/containers/json?")
               ? [{ Id: id, Labels: own }]
-              : { Config: { Labels: own }, State: { StartedAt: options.startedAt?.() ?? "one" } },
+              : { Config: { Labels: own, Env: [] }, State: { StartedAt: options.startedAt?.() ?? "one" } },
           );
         }),
       stream: ({ path }) => {
@@ -656,20 +660,16 @@ describe("reading secret files back", () => {
         return (options.file?.() ?? Stream.empty) as Stream.Stream<Uint8Array, never>;
       },
     } satisfies EngineHttpApi;
-    const read = (targets: ReadonlyArray<string> = [TOKEN.target]) =>
-      readSecretFiles({ app }, { [name]: targets.map((target) => decodeTarget(target)) }, { api, ctx }).pipe(
-        Effect.map((files) =>
-          files.map((file) => ({ ...file, content: new TextDecoder().decode(Redacted.value(file.content)) })),
+    const contents = (request: ContainerSecretsRequest) =>
+      readContainerSecrets({ app }, request, { api, ctx }).pipe(
+        Effect.map((held) =>
+          held.flatMap(({ service, files }) =>
+            files.map(({ target, content }) => ({ service, target, content: text(content) })),
+          ),
         ),
       );
-    const readById = (owner = app) =>
-      readSecretFiles(
-        { app: owner, containerId: id },
-        { other: [decodeTarget("/etc/passwd")] },
-        { api, ctx },
-      ).pipe(
-        Effect.map((files) => files.map(({ content, ...file }) => ({ ...file, content: text(content) }))),
-      );
+    const read = () => contents({ services: [name] });
+    const readById = () => contents({ services: [], containerIds: [id] });
     return { api, requests, read, readById };
   };
   const archived = (text: string) => {
@@ -701,7 +701,7 @@ describe("reading secret files back", () => {
     expect(await Effect.runPromise(read())).toEqual([{ ...first, content: "second" }]);
   });
 
-  test("one container read by id gives up what its label names, unless another app owns it", async () => {
+  test("one container read by id gives up what its label names", async () => {
     let started = "one";
     let archive = await archived("first");
     const { requests, readById } = engineHolding({
@@ -717,18 +717,13 @@ describe("reading secret files back", () => {
     started = "two";
     archive = await archived("second");
     expect(await Effect.runPromise(readById())).toEqual([{ ...first, content: "second" }]);
-    expect(await Effect.runPromise(readById(AppId.make("another-app")))).toEqual([]);
   });
 
-  test("reads only paths Lando wrote, and nothing when none are asked for", async () => {
+  test("reads no file its label does not name", async () => {
     const { requests, read } = engineHolding({ written: "[]" });
 
-    expect(await Effect.runPromise(read(["/etc/passwd"]))).toEqual([]);
+    expect(await Effect.runPromise(read())).toEqual([]);
     expect(requests.filter((path) => path.includes("/archive"))).toEqual([]);
-
-    requests.length = 0;
-    expect(await Effect.runPromise(read([]))).toEqual([]);
-    expect(requests).toEqual([]);
   });
 
   const unavailable = (status: number) =>
@@ -779,7 +774,7 @@ describe("reading secret files back", () => {
     const { read } = engineHolding({ file: () => Stream.make(archive) });
 
     const error = await Effect.runPromise(Effect.flip(read()));
-    expect(error).toMatchObject({ _tag: "ProviderUnavailableError", operation: "readSecretFiles" });
+    expect(error).toMatchObject({ _tag: "ProviderUnavailableError", operation: "readContainerSecrets" });
 
     archive = whole;
     expect(await Effect.runPromise(read())).toMatchObject([{ content: "current" }]);
@@ -791,7 +786,7 @@ describe("reading secret files back", () => {
     const files = [{ ...TOKEN, content: Redacted.make(new TextEncoder().encode("current")) }];
 
     const error = await Effect.runPromise(Effect.flip(holdsSecretFiles(api, ctx, holder, files)));
-    expect(error).toMatchObject({ _tag: "ProviderUnavailableError", operation: "readSecretFiles" });
+    expect(error).toMatchObject({ _tag: "ProviderUnavailableError", operation: "readContainerSecrets" });
   });
 
   test("a directory at the file's path is a changed file", async () => {
@@ -811,7 +806,7 @@ describe("reading secret files back", () => {
 
     for (const attempt of [read(), readById()]) {
       const error = await Effect.runPromise(Effect.flip(attempt));
-      expect(error).toMatchObject({ _tag: "ProviderUnavailableError", operation: "readSecretFiles" });
+      expect(error).toMatchObject({ _tag: "ProviderUnavailableError", operation: "readContainerSecrets" });
       expect(error.message).toContain(`can't open ${name}'s container`);
       expect(error.remediation).toContain("Run `lando start`.");
       expect(JSON.stringify(error)).not.toContain(canary);
@@ -821,15 +816,20 @@ describe("reading secret files back", () => {
   test("a container removed during the read contributes nothing", async () => {
     let inspected = false;
     const api: EngineHttpApi = {
-      request: ({ method }) =>
+      request: ({ method, path }) =>
         Effect.sync(() => {
+          if (path.startsWith("/containers/json?")) return json(200, []);
           if (method === "HEAD" || inspected) return json(404, {});
           inspected = true;
-          return json(200, { Config: { Labels: labels }, State: { StartedAt: "one" } });
+          return json(200, { Config: { Labels: labels, Env: [] }, State: { StartedAt: "one" } });
         }),
       stream: () => Stream.fail(unavailable(404)) as Stream.Stream<never, never> as Stream.Stream<Uint8Array>,
     };
-    const read = readSecretFiles({ app, containerId: `gone-${crypto.randomUUID()}` }, {}, { api, ctx });
-    expect(await Effect.runPromise(read)).toEqual([]);
+    const read = readContainerSecrets(
+      { app },
+      { services: [], containerIds: [`gone-${crypto.randomUUID()}`] },
+      { api, ctx },
+    );
+    expect((await Effect.runPromise(read)).flatMap(({ files }) => files)).toEqual([]);
   });
 });

@@ -81,6 +81,7 @@ export type FailurePoint =
   | "complete"
   | "retire"
   | "retire-after"
+  | "ready"
   | "prepare"
   | "flush";
 
@@ -295,8 +296,10 @@ export const rotationHarness = Effect.fnUntraced(function* (
       }),
     prepareFileSyncTargets: (plan: AppPlanBase) =>
       Effect.gen(function* () {
-        calls.push("prepare");
-        yield* trip("prepare");
+        // Before the final flush the old targets are made ready; later calls prepare the new ones.
+        const step = calls.includes("quiesce") && !calls.includes("drain") ? "ready" : "prepare";
+        calls.push(step);
+        yield* trip(step);
         if (base.prepareFileSyncTargets === undefined) return yield* Effect.die("no prepare hook");
         return yield* base.prepareFileSyncTargets(plan);
       }),

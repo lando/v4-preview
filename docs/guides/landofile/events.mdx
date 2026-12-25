@@ -309,7 +309,7 @@ A failed `post-start`, `post-stop`, or `post-destroy` step produces a warning wi
 
 A crash is not a failed step. If a Lando command that a `command:` step runs hits an internal error, the outer command exits `1` with `LandoInternalError`, and the report names the step as `eventStep` and the command as `eventCommand`. That holds in `post-start`, `post-stop`, and `post-destroy` too, and `ignoreError` doesn't hide it. `lando stop` and `lando destroy` finish their own work first, so the app is stopped or removed before the crash is reported. A crash in `post-stop` during `lando restart` or `lando rebuild` ends the command before the app starts again, so the app stays stopped until you run `lando start`.
 
-Event output uses Lando's normal secret redaction, including `command:` steps, which render through the same result redaction policy as direct commands and stay suppressed when the outer command writes machine output such as `--format=json`.
+Lando masks secrets in event output. The result of a `command:` step is masked as it is when you run that command yourself, and it isn't shown when the outer command writes machine output such as `--format=json`. Some plugin commands also print while they run. On a terminal, that text is masked the way `lando exec` output is: Lando masks each secret value it knows, even one split across writes or between stdout and stderr. Text that only looks like a credential, such as `password=example`, prints unchanged when its value isn't one of those. If you write such a command, see [Print output while `run` works](../plugins/authoring-new-plugin.mdx#print-output-while-run-works).
 
 ## Change stop and destroy hooks
 

@@ -2083,7 +2083,6 @@ test.skipIf(process.platform !== "linux").each([
         await expect(stat(join(pluginsRoot, "@fixture"))).rejects.toMatchObject({ code: "ENOENT" });
         await expect(stat(destination)).rejects.toMatchObject({ code: "ENOENT" });
       }
-      await expect(stat(join(userDataRoot, "template-runs"))).rejects.toMatchObject({ code: "ENOENT" });
     } finally {
       proc.terminal?.close();
       if (proc.exitCode === null) proc.kill("SIGKILL");

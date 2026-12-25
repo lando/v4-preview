@@ -99,6 +99,7 @@ export const TEST_SELECTIONS = [
     paths: [
       "state-store/test/state-store/private-file-access.test.ts",
       "state-store/test/state-store/replaced-access.test.ts",
+      "engine/test/subsystems/host-proxy/run-directory.test.ts",
     ],
     jobs: [{ workflow: "ci.yml", job: "static-checks-platform" }],
   },
@@ -122,6 +123,11 @@ export const TEST_SELECTIONS = [
       "data-mover/test/host-tree-projection-windows.test.ts",
       "data-mover/test/local-provider-free.test.ts",
     ],
+    jobs: [{ workflow: "ci.yml", job: "static-checks-platform" }],
+  },
+  {
+    id: "staged-create-portable",
+    paths: ["managed-file/test/staged-create.test.ts"],
     jobs: [{ workflow: "ci.yml", job: "static-checks-platform" }],
   },
   {

@@ -1,11 +1,12 @@
 import { expect } from "bun:test";
 
+import { allocateFreePort } from "@lando/container-runtime/testing/live-data-root";
 import { renderTraefikDiagnosticHtml } from "@lando/proxy-traefik";
 
 import type { DiagnosticCase, DiagnosticRequest } from "./proxy-diagnostics-cases.ts";
 
-export const TRAEFIK_WEB_PORT = 38086;
-export const TRAEFIK_WEBSECURE_PORT = 38446;
+export const TRAEFIK_WEB_PORT = await allocateFreePort();
+export const TRAEFIK_WEBSECURE_PORT = await allocateFreePort();
 export const BACKEND_CONTENT = "lando matched route backend\n";
 const PLAIN_404_BODY = "404 page not found\n";
 

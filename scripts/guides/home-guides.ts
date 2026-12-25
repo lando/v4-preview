@@ -397,9 +397,9 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
-    feature: "doctor-template-runs",
+    feature: "doctor-template-consents",
     guide: "docs/guides/subsystems/doctor-walkthrough.mdx",
-    sources: ["core/src/cli/commands/doctor-template-runs.ts"],
+    sources: ["core/src/cli/commands/doctor-template-consents.ts"],
   },
   {
     feature: "doctor-unused-volumes",
@@ -964,12 +964,14 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     guide: "docs/guides/config/secret-files.mdx",
     sources: [
       "container-runtime/src/app-secret-files.ts",
+      "container-runtime/src/container-secrets.ts",
       "container-runtime/src/secret-file-targets.ts",
       "container-runtime/src/secret-files.ts",
       "engine/src/planner/authored-secret-files.ts",
       "engine/src/planner/secret-file-capabilities.ts",
       "engine/src/project-approval/reviewed-secret-files.ts",
       "engine/src/services/secret-file-content.ts",
+      "redaction/src/container-values.ts",
       "redaction/src/delivered-secrets.ts",
       "sdk/src/schema/compose-grants.ts",
       "sdk/src/schema/secret-files.ts",

@@ -34,15 +34,8 @@ export const addScratchCwdMount = <P extends AppPlanBase>(
   const service = plan.primaryService === undefined ? undefined : plan.services[plan.primaryService];
   if (service === undefined) return undefined;
   const replaced = service.mounts.find((mount) => mount.target === containerTarget);
-  const mountKey = replaced?.type === "bind" ? replaced.mountKey : undefined;
   return {
     ...plan,
-    fileSync:
-      mountKey === undefined
-        ? plan.fileSync
-        : plan.fileSync.filter(
-            ({ session }) => !(session.service === service.name && session.mountKey === mountKey),
-          ),
     services: {
       ...plan.services,
       [service.name]: {
@@ -114,16 +107,10 @@ export const placeScratchConfigWorkspace = (plan: AppPlan, workspace: string) =>
     createHostPath: false,
     realization: "passthrough",
   };
-  const replaces = managedAppBind !== undefined && occupiesTarget(managedAppBind);
   const name = primary.name;
   return Effect.succeed({
     plan: {
       ...plan,
-      fileSync: !replaces
-        ? plan.fileSync
-        : plan.fileSync.filter(
-            ({ session }) => session.service !== name || session.mountKey !== managedAppBind.mountKey,
-          ),
       services: Object.fromEntries(
         Object.entries(plan.services).map(([key, service]) => {
           const mounts = service.mounts.map((mount) =>
@@ -198,7 +185,6 @@ export const rebindScratchAppMounts = <P extends AppPlanBase>(
   projectRoot: string = String(plan.root),
 ): P => {
   const path = rootPathApi(projectRoot);
-  const removedSessions = new Set<string>();
   const rebaseSecret = <S extends { readonly source: SecretFileSource }>(secret: S): S =>
     secret.source.kind !== "file" || secret.source.relativeTo !== "app"
       ? secret
@@ -213,8 +199,7 @@ export const rebindScratchAppMounts = <P extends AppPlanBase>(
     Object.values(plan.services).map((service) => {
       const mounts = service.mounts.map((mount) => {
         if (mount.type !== "bind" || mount.relativeTo !== "app") return mount;
-        const { mountKey, ...bind } = mount;
-        if (mountKey !== undefined) removedSessions.add(`${service.name}/${mountKey}`);
+        const { mountKey: _mountKey, ...bind } = mount;
         return {
           ...bind,
           source: path.resolve(hostCwd, path.relative(projectRoot, mount.source)),
@@ -234,13 +219,7 @@ export const rebindScratchAppMounts = <P extends AppPlanBase>(
       ];
     }),
   );
-  return {
-    ...plan,
-    services,
-    fileSync: plan.fileSync.filter(
-      ({ session }) => !removedSessions.has(`${session.service}/${session.mountKey}`),
-    ),
-  };
+  return { ...plan, services };
 };
 
 const sourceContained = async (root: string, source: string): Promise<boolean> => {
@@ -338,7 +317,6 @@ export const assertForkSecretFiles = Effect.fnUntraced(function* (plan: AppPlanB
 export const isolateScratchMounts = Effect.fn("ScratchAppService.isolateMounts")(function* <
   P extends AppPlanBase,
 >(plan: P, suppressRelative: boolean, projectRoot: string = String(plan.root)) {
-  const removedSessions = new Set<string>();
   const services = { ...plan.services };
   for (const service of Object.values(plan.services)) {
     const removedTargets: string[] = [];
@@ -385,19 +363,12 @@ export const isolateScratchMounts = Effect.fn("ScratchAppService.isolateMounts")
               undefined,
             )
           : undefined;
-      const removed =
-        removedTargets.includes(mount.target) || (owner !== undefined && removedTargets.includes(owner));
-      if (removed && mount.type === "bind" && mount.mountKey !== undefined)
-        removedSessions.add(`${service.name}/${mount.mountKey}`);
-      return !removed;
+      return !(
+        removedTargets.includes(mount.target) ||
+        (owner !== undefined && removedTargets.includes(owner))
+      );
     });
     services[service.name] = { ...service, mounts };
   }
-  return {
-    ...plan,
-    services,
-    fileSync: plan.fileSync.filter(
-      ({ session }) => !removedSessions.has(`${session.service}/${session.mountKey}`),
-    ),
-  };
+  return { ...plan, services };
 });
