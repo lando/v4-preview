@@ -174,7 +174,7 @@ export const collectSecretFileExposures = Effect.fnUntraced(function* (
     const reviewed = yield* physical;
     paths.add(reviewed);
     if (roots.some((candidate) => isPathWithin(candidate, reviewed))) continue;
-    const grants = authored.filter(([, grant]) => grant.name === name);
+    const grants = authored.filter(([, grant]) => grant.source.kind === "file" && grant.name === name);
     const services = [...new Set(grants.map(([service]) => service))].join(", ");
     exposures.push({
       ...item,
