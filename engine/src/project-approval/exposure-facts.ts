@@ -28,7 +28,7 @@ import {
 import { Effect } from "effect";
 import { compileBuildSecrets } from "../planner/authored-build-secrets.ts";
 import { bindSource } from "../planner/authored-mount-entry.ts";
-import { compileAuthoredMounts } from "../planner/authored-mounts.ts";
+import { canonicalBind, compileAuthoredMounts } from "../planner/authored-mounts.ts";
 import { compileSecretFiles } from "../planner/authored-secret-files.ts";
 import { derivedServiceSource } from "../planner/derived-source.ts";
 import { type ServiceCredsScope, loadedScopeContext } from "../planner/landofile-scopes.ts";
@@ -617,14 +617,14 @@ const landofileBinds = (
     // A granted config names its host file where the config is defined.
     const [, , field, index] = path;
     const config = field === "configs" ? service.configs?.[Number(index)]?.source : undefined;
-    return [{ mount, path: config === undefined ? path : ["configs", config, "file"] }];
+    return [{ mount: canonicalBind(mount), path: config === undefined ? path : ["configs", config, "file"] }];
   });
   const { appMount } = service;
   if (typeof appMount !== "object" || appMount.includes === undefined) return binds;
   return [
     ...binds,
     {
-      mount: {
+      mount: canonicalBind({
         type: "bind",
         origin: "service",
         role: "app",
@@ -632,8 +632,9 @@ const landofileBinds = (
         target: PortablePath.make(appMount.target),
         readOnly: appMount.readOnly ?? false,
         realization: "passthrough",
+        ...(appMount.excludes && { excludes: appMount.excludes }),
         includes: appMount.includes,
-      },
+      }),
       path: ["services", serviceName, "appMount"],
     },
   ];

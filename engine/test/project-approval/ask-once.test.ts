@@ -150,6 +150,29 @@ test("app:trust covers all that a start asks about", async () => {
   expect({ refused, questions }).toEqual({ refused: [], questions: [] });
 });
 
+test.each([
+  [
+    "mount",
+    { mounts: [{ type: "bind", source: "../outside", target: "/o", excludes: ["./keys/", "keys", "a//b"] }] },
+  ],
+  ["app mount", { appMount: { target: "/app/", excludes: ["./link/x/", "link/x"], includes: ["./link/"] } }],
+])("app:trust covers a %s however its excluded paths are spelled", async (_name, service) => {
+  await symlink(join(temp, "outside"), join(project, "link"));
+  await Bun.write(
+    join(project, ".lando.yml"),
+    Bun.YAML.stringify(
+      { name: "ask-once", services: { web: { type: "compose", image: "alpine", ...service } } },
+      null,
+      2,
+    ),
+  );
+  const { questions, decide } = person();
+  const machine = makeMachine(project, { decide });
+  expect(await machine.trust()).not.toEqual([]);
+  await machine.start();
+  expect(questions).toEqual([]);
+});
+
 test("app:trust shows the value it covers, not a reference to it", async () => {
   const check = (user: string) =>
     Bun.YAML.stringify(
