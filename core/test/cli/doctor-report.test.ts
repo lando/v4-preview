@@ -550,6 +550,51 @@ describe("meta:doctor combined report", () => {
     }
   });
 
+  test.each(["text", "json"] as const)(
+    "shows every line of an approval that lint reports in %s",
+    async (format) => {
+      // The whole message is one text to the redactor, which joins what follows a masked value to it.
+      const detail = ["Run when you use `lando go`", "    API_TOKEN=[redacted]", "    ./deploy.sh"];
+      const findings = appConfigFindings({
+        app: "demo",
+        file: "/app/.lando.yml",
+        landofile: "/app/.lando.yml",
+        valid: true,
+        violations: [
+          {
+            rule: "landofile.host-access",
+            severity: "info",
+            path: ["tooling", "go", "cmd"],
+            message: "Lando asks first:",
+            detail,
+          },
+        ],
+      });
+      const report = makeDoctorReport({
+        checks: findings.map((finding) => ({ section: "app-config" as const, ...finding })),
+        skipped: [],
+      });
+      const io = createBufferedRendererIO();
+      await runWithRendererHandling(Effect.succeed(report), {
+        runtime: Layer.empty,
+        rendererMode: format === "json" ? "json" : "plain",
+        resultFormat: format,
+        command: "meta:doctor",
+        resultSchema: DoctorReportSchema,
+        io,
+        render: (value) => renderDoctorReport(value, undefined, { all: true }),
+        formatError: ({ error }) => String(error),
+      });
+      const output = io.stdoutLines().join("\n");
+      if (format === "text") expect(output).toContain(["message: Lando asks first:", ...detail].join("\n"));
+      else {
+        const [check] = JSON.parse(output).result.checks;
+        expect(check.context.message).toBe("Lando asks first:");
+        expect(check.details.detail).toEqual(detail);
+      }
+    },
+  );
+
   test("app-config violations name their file and location as the subject", () => {
     const findings = appConfigFindings({
       app: "demo",

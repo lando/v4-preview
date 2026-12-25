@@ -7,6 +7,8 @@ import {
 import { type ColdConfigSnapshot, resolveLandoRoots } from "@lando/paths";
 import { InvalidConfigFile, InvalidConfigRoot, RejectedEnvRoot } from "@lando/paths/config-sources";
 import { createStandaloneRedactor } from "@lando/redaction/service";
+import { wrapIndentedToWidth } from "@lando/renderer/console-layout";
+import type { RendererIO } from "@lando/renderer/io";
 import { type ProjectedFailure, projectCommandDiagnostic } from "@lando/sdk/command-result";
 import {
   CommandConfirmationError,
@@ -14,7 +16,7 @@ import {
   RouterPortFailure,
   RouterPortHolder,
 } from "@lando/sdk/errors";
-import { describeFailure, escapeDiagnosticText } from "@lando/sdk/renderer";
+import { describeFailure, escapeDiagnosticText, hostApprovalItemLines } from "@lando/sdk/renderer";
 import {
   type FailureRole,
   ListenerObservation,
@@ -76,6 +78,8 @@ export interface BugReportEnvelope {
 export interface PlainBugReportOptions {
   /** A CLI usage failure ran nothing, so the report omits the log and cache locations. */
   readonly usage?: boolean;
+  /** The width of a terminal, where long lines about what failed go on indented. */
+  readonly columns?: number | undefined;
 }
 
 const consumedFields = new Set([
@@ -256,12 +260,9 @@ const diagnosticFields = (
       error._tag === "HostApprovalRequiredError" &&
       Schema.is(HostApprovalRequiredError.fields.items)(value)
     ) {
-      const entries = value.map(({ kind, file, path, detail }) => {
-        const location = path.length === 0 ? file : `${file}#${formatDiagnosticPath(path)}`;
-        const reaches = detail === undefined ? "" : `: ${escapeDiagnosticText(detail)}`;
-        return `  ${escapeDiagnosticText(kind)} — ${escapeDiagnosticText(location)}${reaches}`;
-      });
-      push(key, `\n${entries.join("\n")}`);
+      const root = asString(error.appRoot) ?? "";
+      const items = value.map((item) => hostApprovalItemLines(item, root).map(redact).join("\n"));
+      out.push([key, `\n${items.join("\n\n")}\n`]);
     } else if (key === "listener" && Schema.is(ListenerObservation)(value)) {
       const ports = [...new Set(value.listening.map((binding) => binding.port))];
       push(
@@ -292,6 +293,9 @@ const contextFields = (
     return text === "" ? [] : [[key, redact(text)] as const];
   });
 
+/** What failed or needs an answer, which reads before the advice about it. */
+const LEADING_FIELDS: ReadonlySet<string> = new Set(["failures", "items"]);
+
 export const renderPlainBugReport = (
   envelope: BugReportEnvelope,
   options: PlainBugReportOptions = {},
@@ -301,8 +305,16 @@ export const renderPlainBugReport = (
     (item[plainRemediation] ?? item.remediation)
       .split("\n")
       .map((line) => `  ↳ ${escapeDiagnosticText(line)}`);
+  const { columns } = options;
+  const renderLeading = (value: string) =>
+    columns === undefined
+      ? renderText(value)
+      : renderText(value)
+          .split("\n")
+          .flatMap((line) => wrapIndentedToWidth(line, columns))
+          .join("\n");
   const lines = [renderText(envelope.body)];
-  for (const [key, value] of envelope.extra) if (key === "failures") lines.push(renderText(value));
+  for (const [key, value] of envelope.extra) if (LEADING_FIELDS.has(key)) lines.push(renderLeading(value));
   const steps = envelope[plainSteps] ?? [];
   if (steps.length > 0)
     lines.push("This would:", ...steps.map((step) => `  - ${escapeDiagnosticText(step)}`));
@@ -312,10 +324,10 @@ export const renderPlainBugReport = (
       error.role
     ];
     lines.push(`${label} (${renderText(error.code)}): ${renderText(error.body).replaceAll("\n", "\n  ")}`);
-    for (const [key, value] of error.extra) if (key === "failures") lines.push(renderText(value));
+    for (const [key, value] of error.extra) if (LEADING_FIELDS.has(key)) lines.push(renderLeading(value));
     lines.push(...renderAdvice(error));
     for (const [key, value] of error.extra)
-      if (key !== "failures")
+      if (!LEADING_FIELDS.has(key))
         lines.push(`  ${renderText(key)}: ${renderText(value).replaceAll("\n", "\n  ")}`);
   }
   const details = [`code: ${renderText(envelope.code)}`, `commandId: ${renderText(envelope.commandId)}`];
@@ -323,7 +335,7 @@ export const renderPlainBugReport = (
   if (envelope.providerId !== undefined) details.push(`providerId: ${renderText(envelope.providerId)}`);
   for (const [key, value] of envelope.extra)
     if (
-      key !== "failures" &&
+      !LEADING_FIELDS.has(key) &&
       !(key === "steps" && envelope.code === "CommandConfirmationError") &&
       value !== ""
     )
@@ -622,10 +634,15 @@ export const formatBugReport = (
     readonly redactor?: Redactor;
     readonly sourceEnv?: Readonly<Record<string, string | undefined>>;
     readonly usage?: boolean;
+    /** Where the report goes, when that can be a terminal. */
+    readonly io?: Pick<RendererIO, "isTTY" | "terminalColumns"> | undefined;
   },
 ): string => {
   const envelope = buildBugReport(input, input.rendererMode !== "json");
   return input.rendererMode === "json"
     ? renderJsonBugReport(envelope)
-    : renderPlainBugReport(envelope, { usage: input.usage === true });
+    : renderPlainBugReport(envelope, {
+        usage: input.usage === true,
+        columns: input.io?.isTTY === true ? input.io.terminalColumns : undefined,
+      });
 };

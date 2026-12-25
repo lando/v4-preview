@@ -33,7 +33,7 @@ import { PrivateFileAccessService } from "@lando/state-store/private-file-access
 import { DateTime, Effect, Option } from "effect";
 import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
 import { effectiveToolingForPlan } from "../planner/effective-tooling.ts";
-import { invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
+import { eventStepSites, invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
 import { missingEventApproval, requireProjectEvent } from "../project-approval/events.ts";
 import { admitRecordedApp, planAppKind } from "../providers/app-placement.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
@@ -549,11 +549,12 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
           file: eventStepFile("project", plan.metadata.source),
           event,
           index,
+          ...eventStepSites(plan, event, index),
+          ...(reached === undefined ? {} : { reached }),
         };
-        const sites = sitesUnder(planSites, ["events", event, index]);
         return authorize === undefined || entry === undefined
-          ? Effect.fail(missingEventApproval(at, reached))
-          : authorize({ ...at, step: entry.step, sites, ...(reached === undefined ? {} : { reached }) });
+          ? missingEventApproval({ ...at, step: entry?.step })
+          : authorize({ ...at, step: entry.step });
       };
 
       yield* runToolingStepProgram(

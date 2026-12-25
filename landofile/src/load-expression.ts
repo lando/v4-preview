@@ -25,7 +25,7 @@ import type { ParsedPendingSite } from "@lando/sdk/schema";
 import { numberText } from "@lando/sdk/yaml";
 import { Effect, Predicate, Result } from "effect";
 import { authoredSiteId } from "./compiled-sites.ts";
-import { recordExpressionEnvironment } from "./environment-dependencies.ts";
+import { readsEnvironment, recordExpressionEnvironment } from "./environment-dependencies.ts";
 import { compileExtraHostParts } from "./extra-host-sites.ts";
 import {
   LANDOFILE_LOAD_HELPER_NAMES,
@@ -153,7 +153,7 @@ export const resolveLandofileLoadExpressions = (
                 : `${value.slice(0, value.indexOf("=") + 1)}${String(literal.success)}`;
             }
             const source = { file: options.source.sourcePath, layer: options.source.layer, path };
-            pendingSites.push({
+            const site = {
               id: authoredSiteId(source),
               path,
               source,
@@ -161,7 +161,9 @@ export const resolveLandofileLoadExpressions = (
                 decision.extraHost === undefined
                   ? template
                   : compileExtraHostParts(template, text, decision.extraHost),
-            });
+            };
+            pendingSites.push(site);
+            if (readsEnvironment(template)) options.environmentRecorder?.sites.push(site);
             return value;
           }
           const { refusal } = decision;
