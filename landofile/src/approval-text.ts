@@ -50,14 +50,21 @@ export const reportApprovalMask = ({ redactString }: Pick<Redactor, "redactStrin
 
 const HIDDEN = "  Part of this is hidden. Read it in the file below.";
 
+/** Left as written because it can hold a value of the user's, or because nothing is planned yet. */
+const SERVICE_REFERENCE = /\{\{(?:(?!\}\}).)*(?<![\w.'"-])services\b/su;
+const LATER =
+  "  Lando fills in what comes from `services` when this runs. Check what the project sets it to.";
+
 /** Write an item out. Without a mask, only what looks like a secret is hidden. */
 export const writeApproval = (
   { describe, ...item }: PendingApproval,
   mask: ApprovalMask = reportApprovalMask(createRedactor("secrets")),
 ): HostApprovalRequest => {
   let hidden = false;
+  let later = false;
   const hide = (text: string, shown: string) => {
     if (shown !== text) hidden = true;
+    if (SERVICE_REFERENCE.test(text)) later = true;
     return shown;
   };
   const text = (value: string) => hide(value, mask.text(value));
@@ -68,7 +75,7 @@ export const writeApproval = (
     lines: (value) => projectTextLines(text(value)),
   });
   const settled = (line: string) => hide(line, mask.line(line));
-  const detail: ApprovalDetail = [settled(headline), ...body.map(settled)];
+  const detail: ApprovalDetail = [settled(headline), ...body.map(settled), ...(later ? [LATER] : [])];
   return {
     ...item,
     file: mask.text(item.file),

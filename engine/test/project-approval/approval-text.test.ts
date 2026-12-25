@@ -547,6 +547,11 @@ services:
       target: host
       command: [check, "{{ services.db.creds.user }}", "{{ services.db.creds.password }}"]
 tooling:
+  plain:
+    service: ":host"
+    cmd: echo {{ app.name }} {{ flags.services }}
+    flags:
+      services: {}
   more:
     service: ":host"
     cmd: echo {{ services.native.creds.user }} {{ services.native.creds.password }} {{ services.ms.creds.password }}
@@ -591,7 +596,21 @@ events:
       rule === "landofile.host-access" ? [[path.join("."), detail?.[1]]] : [],
     ),
   );
+  // An expression can hide a command as well as a value of the user's, so each item says that it holds one.
+  const noted = lint.violations.flatMap(({ path, detail }) =>
+    detail?.includes(
+      "  Lando fills in what comes from `services` when this runs. Check what the project sets it to.",
+    )
+      ? [path.join(".")]
+      : [],
+  );
+  expect(noted.sort()).toEqual(
+    Object.keys(shown)
+      .filter((path) => path !== "tooling.plain.cmd")
+      .sort(),
+  );
   expect(shown).toEqual({
+    "tooling.plain.cmd": "    echo shop {{ flags.services }}",
     "services.web.cap_add": '    cap_add: ["{{ services.db.creds.password }}"]',
     // Only a plan knows the credentials here, and lint has none.
     "services.web.readiness.command":
