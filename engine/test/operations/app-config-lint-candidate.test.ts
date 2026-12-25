@@ -72,7 +72,7 @@ const recordingServices = (calls: string[]) =>
 
 /** The host's global config, with outside-root loads allowed. */
 const allowingOutsideLoads = () => {
-  const config = Schema.decodeUnknownSync(GlobalConfig)({ allowLoadOutsideRoot: true });
+  const config = Schema.decodeUnknownSync(GlobalConfig)({ landofileLoad: { allowOutsideRoot: true } });
   return Layer.succeed(
     ConfigService,
     ConfigService.of({

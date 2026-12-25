@@ -78,7 +78,7 @@ export interface RouteTrustService {
 }
 
 export interface RouteTrustInput {
-  /** The configured `network.proxy.noProxy` entries. */
+  /** The configured `outboundProxy.noProxy` entries. */
   readonly noProxy: readonly string[];
   /** The router is enabled and a router implementation is selected. */
   readonly routable: boolean;
@@ -155,7 +155,7 @@ export const appRouteTrust = (
         name: seed.name,
         generatedCertificate:
           seed.resolution.base === "lando" &&
-          (seed.resolution.normalizedConfig.certs ?? seed.service.certs) === true,
+          (seed.resolution.normalizedConfig.tls?.cert ?? seed.service.tls?.cert) === true,
         routes: known.routes.get(seed.name),
         endpoints: endpoints?._tag === "Available" ? endpoints.value : [],
       };

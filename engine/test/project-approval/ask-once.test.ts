@@ -558,7 +558,7 @@ const mount = (rest: object) => app({ mounts: [{ type: "bind", target: "/outside
 const secret = (file: string) => app({ secrets: ["key"] }, { secrets: { key: { file } } });
 const readiness = (...command: string[]) =>
   app({ readiness: { kind: "command", target: "host", command, intervalSeconds: 0 } });
-const agent = (socket: string) => app({ type: "lando" }, { sshAgent: { sidecar: false, socket } });
+const agent = (socket: string) => app({ type: "lando" }, { sshAgent: { mode: "host", socket } });
 const step = (cmd: string) => app({}, { events: { "pre-stop": [{ cmd, service: ":host" }] } });
 
 test.each<[string, before: string, after: string]>([

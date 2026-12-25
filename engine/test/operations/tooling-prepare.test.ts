@@ -117,6 +117,7 @@ const run = (
         task,
         input,
         source: { path: ".lando.yml", task: "probe" },
+        agentEnvAllowlist: [],
       },
       sites: authoredInvocationSites(task, "test"),
     }).pipe(Effect.provide(layer), Effect.result),

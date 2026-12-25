@@ -194,7 +194,7 @@ describe("landofile load-time route hostname expressions", () => {
   test("keeps an app/proxy hostname template unevaluated", async () => {
     await withApp(async (appRoot) => {
       // Given
-      const hostname = "{{ app.name }}.{{ proxy.defaultDomain }}";
+      const hostname = "{{ app.name }}.{{ router.defaultDomain }}";
       const value = {
         services: {
           appserver: {

@@ -59,7 +59,7 @@ test("keeps the authored list index when materialization consumes an earlier res
         {
           path: ["config", "x-values", 1],
           message: 'Expression scope "args" is not available at this field.',
-          suggestion: "Scopes this field can read: app, proxy, recipe, env, services.",
+          suggestion: "Scopes this field can read: app, router, recipe, env, services.",
         },
       ],
     },

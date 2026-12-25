@@ -169,7 +169,7 @@ export const finalizeLandofile = Effect.fn("Landofile.finalize")(function* (
     },
   );
   const tasks = isPlainRecord(merged.value) ? merged.value.tooling : undefined;
-  const { include: _include, includes: _includes, toolingIncludes: _toolingIncludes, ...rest } = value.value;
+  const { includes: _includes, ...rest } = value.value;
   const children = new Map(ownOrigins.children);
   const toolingOrigins = merged.origins.children.get("tooling");
   if (toolingOrigins !== undefined) children.set("tooling", toolingOrigins);

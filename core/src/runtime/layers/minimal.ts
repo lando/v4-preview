@@ -61,8 +61,8 @@ const makeMinimalBootstrapCoreLayer = (inputs: BootstrapLayerInputs) => {
   );
   const redactionLayer = RedactionService.layer;
   const privateFileAccessLayer = PrivateFileAccessService.layer;
-  const eventServiceLayer = LandoEventService.layerRuntimeWithConfig().pipe(
-    Layer.provide(Layer.mergeAll(configLayer, redactionLayer)),
+  const eventServiceLayer = LandoEventService.layerWith().pipe(
+    Layer.provide(redactionLayer),
     Layer.tap((context) => inputs.lifecycle.useBaseEventService(Context.get(context, EventService))),
   );
   const httpClientLayer = LandoHttpClient.layerWith({

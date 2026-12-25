@@ -34,7 +34,7 @@ const openTestApp = Effect.fnUntraced(function* (
       Layer.Layer<TunnelService> | Layer.Layer<RemoteSource> | Layer.Layer<Dataset>
     >;
     readonly webYaml?: string;
-    readonly network?: NonNullable<GlobalConfig["network"]>;
+    readonly config?: Pick<GlobalConfig, "outboundProxy" | "serviceDefaults" | "tls">;
   },
 ) {
   const provider = options.provider ?? TestRuntimeProvider;
@@ -52,7 +52,7 @@ const openTestApp = Effect.fnUntraced(function* (
       userConfRoot: join(cwd, "conf"),
       userDataRoot: join(cwd, "data"),
       userCacheRoot: join(cwd, "cache"),
-      ...(options.network === undefined ? {} : { network: options.network }),
+      ...options.config,
     },
     plugins: {
       policy: "bundled-only",
@@ -131,7 +131,7 @@ export const cases: readonly GuideCase[] = [
         const ambient = {
           HTTPS_PROXY: "http://ambient.example.test:3128",
           no_proxy: "ambient.example.test",
-          LANDO_NETWORK_CA_CERTS: "not a list, so reading it would fail the plan",
+          LANDO_TLS_CA_CERTS: "not a list, so reading it would fail the plan",
         };
         yield* Effect.acquireRelease(
           Effect.sync(() => {
@@ -151,9 +151,9 @@ export const cases: readonly GuideCase[] = [
         yield* Effect.promise(() => Bun.write(ca, testCaPem(1)));
         const { app } = yield* openTestApp(context.testDir, {
           webYaml: "    type: node:22\nrouter:\n  enabled: false\n",
-          network: {
-            ca: { certs: [ca], trustHost: true, injectIntoServices: true },
-            proxy: { noProxy: [], injectIntoServices: true },
+          config: {
+            tls: { ca: { certs: [ca], trustHost: true } },
+            serviceDefaults: { outboundProxy: { inherit: true } },
           },
         });
         const web = (yield* app.plan).services[ServiceName.make("web")];

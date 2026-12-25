@@ -108,7 +108,7 @@ const serveTrusted = Effect.fnUntraced(function* (
     LANDO_USER_DATA_ROOT: join(testDir, "data"),
     LANDO_USER_CACHE_ROOT: join(testDir, "cache"),
     LANDO_SYSTEM_PLUGIN_ROOT: join(testDir, "system-plugins"),
-    LANDO_NETWORK_CA_CERTS: JSON.stringify([caPath]),
+    LANDO_TLS_CA_CERTS: JSON.stringify([caPath]),
   };
   return { origin: server.url.origin, env };
 });
@@ -755,11 +755,11 @@ version: 1.0.0
         });
         expect(warnings[0].message).toContain("the connection was refused");
 
-        const { LANDO_NETWORK_CA_CERTS: _trusted, ...untrusted } = env;
+        const { LANDO_TLS_CA_CERTS: _trusted, ...untrusted } = env;
         const human = yield* createInTerminal({ cwd: testDir, env: untrusted }, [], ["templates"]);
         expect(human.exit, human.text).toBe(0);
         expect(human.text.replaceAll(/\s+/gu, " ")).toContain(
-          "Supply the issuer CA through network.ca.certs or LANDO_NETWORK_CA_CERTS.",
+          "Supply the issuer CA through tls.ca.certs or LANDO_TLS_CA_CERTS.",
         );
         expect(human.text).toContain("Hugo site");
         expect(requests).toEqual([]);
@@ -2690,7 +2690,7 @@ merges:
             join(root, ".lando.yml"),
             "# project\nname: demo\nruntime: 4\nincludes: # keep\n  - '.lando/base.yml' # retained\n",
           );
-          await writeFile(join(root, ".lando", "base.yml"), "agentEnv: false\n");
+          await writeFile(join(root, ".lando", "base.yml"), "agentEnv:\n  enabled: false\n");
           await writeFile(join(root, "README"), "unrelated\n");
           await writeFile(join(root, "package.json"), '{\n  "name": "demo"\n}\n');
           await chmod(join(root, "package.json"), 0o640);
@@ -2907,8 +2907,8 @@ merges:
           expect((yield* runAdd(1, ["create", badTpl, "--add"])).error._tag).toBe("TemplatePolicyError");
         }
 
-        // A merge into a file the configuration reaches indirectly is refused: a tooling include, a nested
-        // include and a linked include behind a fragment, and files a templated or TypeScript layer names without being evaluated.
+        // A merge into a file the configuration reaches indirectly is refused: a tooling include, a nested include,
+        // a linked include and a Compose file's own include behind a fragment, and files a templated or TypeScript layer names without being evaluated.
         const nestedProj = join(context.testDir, "nested-inc-proj");
         const nestedMergeTpl = join(context.testDir, "nested-merge-tpl");
         yield* Effect.promise(async () => {
@@ -2919,15 +2919,17 @@ merges:
           );
           await writeFile(
             join(nestedProj, ".lando", "frag.yml"),
-            "includes:\n  - sub/deep.yml\n  - linked/real.yml\ntoolingIncludes:\n  ops:\n    file: .lando/ops.yml\n",
+            "includes:\n  - sub/deep.yml\n  - linked/real.yml\n  - source: ./ops.yml\n    kind: tooling\n    namespace: ops\n  - source: ./compose.yml\n    kind: compose\n",
           );
+          await writeFile(join(nestedProj, ".lando", "compose.yml"), "include:\n  - ./compose.db.yml\n");
+          await writeFile(join(nestedProj, ".lando", "compose.db.yml"), "volumes:\n  data: {}\n");
           await writeFile(
             join(nestedProj, ".lando", "ops.yml"),
             "hello:\n  service: appserver\n  cmd: echo hi\n",
           );
-          await writeFile(join(nestedProj, ".lando", "sub", "deep.yml"), "agentEnv: false\n");
+          await writeFile(join(nestedProj, ".lando", "sub", "deep.yml"), "agentEnv:\n  enabled: false\n");
           await mkdir(join(nestedProj, "shared"));
-          await writeFile(join(nestedProj, "shared", "real.yml"), "agentEnv: false\n");
+          await writeFile(join(nestedProj, "shared", "real.yml"), "agentEnv:\n  enabled: false\n");
           await symlink(
             join(nestedProj, "shared"),
             join(nestedProj, ".lando", "linked"),
@@ -2941,18 +2943,19 @@ merges:
             join(nestedProj, ".lando.dist.yml"),
             "template: lando\nincludes:\n  - ./.lando/dist.yml\n  - source: .lando\\sub\\my größe.YML\n",
           );
-          await writeFile(join(nestedProj, ".lando", "sub", "my größe.YML"), "agentEnv: false\n");
-          await writeFile(join(nestedProj, ".lando", "local.yml"), "agentEnv: false\n");
-          await writeFile(join(nestedProj, ".lando", "dist.yml"), "agentEnv: false\n");
+          await writeFile(join(nestedProj, ".lando", "sub", "my größe.YML"), "agentEnv:\n  enabled: false\n");
+          await writeFile(join(nestedProj, ".lando", "local.yml"), "agentEnv:\n  enabled: false\n");
+          await writeFile(join(nestedProj, ".lando", "dist.yml"), "agentEnv:\n  enabled: false\n");
           await mkdir(join(nestedMergeTpl, "files"), { recursive: true });
         });
         for (const [label, targetPath, original] of [
           ["tooling-inc", ".lando/ops.yml", "hello:\n  service: appserver\n  cmd: echo hi\n"],
-          ["deep-frag", ".lando/sub/deep.yml", "agentEnv: false\n"],
-          ["ts-named", ".lando/local.yml", "agentEnv: false\n"],
-          ["template-named", ".lando/dist.yml", "agentEnv: false\n"],
-          ["template-named-odd", ".lando/sub/my größe.YML", "agentEnv: false\n"],
-          ["linked", "shared/real.yml", "agentEnv: false\n"],
+          ["deep-frag", ".lando/sub/deep.yml", "agentEnv:\n  enabled: false\n"],
+          ["compose-inc", ".lando/compose.db.yml", "volumes:\n  data: {}\n"],
+          ["ts-named", ".lando/local.yml", "agentEnv:\n  enabled: false\n"],
+          ["template-named", ".lando/dist.yml", "agentEnv:\n  enabled: false\n"],
+          ["template-named-odd", ".lando/sub/my größe.YML", "agentEnv:\n  enabled: false\n"],
+          ["linked", "shared/real.yml", "agentEnv:\n  enabled: false\n"],
         ] as const) {
           yield* Effect.promise(() =>
             writeFile(
@@ -4345,7 +4348,7 @@ includes:
           lando: { fragments: [{ path: ".lando/def.yml", included: true }] },
         });
 
-        // toolingIncludes creates an inspection gap even when all files are local.
+        // A tooling include creates an inspection gap even when all files are local.
         const toolingIncProject = join(context.testDir, "tooling-inc-project");
         yield* Effect.promise(async () => {
           await mkdir(join(toolingIncProject, ".lando"), { recursive: true });
@@ -4357,9 +4360,10 @@ includes:
             join(toolingIncProject, ".lando.yml"),
             `name: tooling-inc
 runtime: 4
-toolingIncludes:
-  ops:
-    file: .lando/ops.yml
+includes:
+  - source: .lando/ops.yml
+    kind: tooling
+    namespace: ops
 `,
           );
         });

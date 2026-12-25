@@ -54,7 +54,7 @@ test("classifies a RedirectError cause as the redirect reason", () => {
     urlOrigin: "https://origin.test",
     reason: "private",
     targetHost: "mirror.internal",
-    remediation: "Set network.redirects.allowPrivateHosts.",
+    remediation: "Set outboundRedirects.allowPrivateHosts.",
   });
   // When / Then it keeps its own category instead of becoming an unclassified transport failure.
   expect(transportFailure(cause)).toEqual({ reason: "redirect" });
@@ -79,8 +79,8 @@ test.each([
   // When / Then the shared remedy is usable text that does not send every kind to a CA.
   const remedy = trustRemediation(kind);
   expect(remedy.trim().length).toBeGreaterThan(0);
-  if (kind === "missing-custom-ca") expect(remedy).toContain("network.ca.certs");
-  if (kind === "certificate-invalid") expect(remedy).not.toContain("network.ca.certs");
+  if (kind === "missing-custom-ca") expect(remedy).toContain("tls.ca.certs");
+  if (kind === "certificate-invalid") expect(remedy).not.toContain("tls.ca.certs");
   if (kind === "blocked-endpoint") {
     expect(remedy).toContain("blocked");
     expect(remedy).not.toContain("refused the request");

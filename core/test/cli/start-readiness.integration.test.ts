@@ -201,7 +201,7 @@ const withReadinessApp = async <E>(
         const runtime = yield* openLandoRuntime({
           cwd: root,
           config: {
-            defaultProviderId: podman,
+            defaultProvider: podman,
             userDataRoot: AbsolutePath.make(owned.roots.LANDO_USER_DATA_ROOT),
             userCacheRoot: AbsolutePath.make(owned.roots.LANDO_USER_CACHE_ROOT),
             userConfRoot: AbsolutePath.make(owned.roots.LANDO_USER_CONF_ROOT),

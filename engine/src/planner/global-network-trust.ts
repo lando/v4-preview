@@ -1,7 +1,11 @@
-import { resolveNetworkTrustPlan } from "@lando/http-client/network-trust";
+import {
+  NetworkTrustResolutionError,
+  resolveNetworkTrustPlan,
+  resolveServiceInherit,
+} from "@lando/http-client/network-trust";
 import { sha256Hex } from "@lando/sdk/digest";
 import { LandofileValidationError, causeMessage } from "@lando/sdk/errors";
-import { validationIssue } from "@lando/sdk/schema";
+import type { GlobalConfig, LandofileShape } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { trustEnvironment } from "../services/config.ts";
 import { loadGlobalSecurityCas } from "../services/network-inject.ts";
@@ -20,19 +24,21 @@ export const planGlobalNetworkTrust = Effect.fnUntraced(function* (
 ) {
   const env = yield* trustEnvironment(invocationEnv);
   const configured = yield* Effect.try({
-    try: () => resolveNetworkTrustPlan({ network: known.globalConfig?.network }, env),
-    catch: (cause) =>
-      new LandofileValidationError({
-        message: `Global network trust configuration is invalid: ${causeMessage(cause)}`,
-        remediation: "Correct the global network trust configuration and retry planning.",
+    try: () => resolveNetworkTrustPlan(known.globalConfig ?? {}, env),
+    // Config decoding already checked the file, so only the environment variable can fail here.
+    catch: (cause) => {
+      const message = `Global network trust configuration is invalid: ${causeMessage(cause)}`;
+      const path = ["tls", "ca", "certs"];
+      return new LandofileValidationError({
+        message,
+        remediation:
+          cause instanceof NetworkTrustResolutionError
+            ? cause.remediation
+            : "Correct tls.ca.certs in the global config or LANDO_TLS_CA_CERTS, then retry.",
         file: known.landofilePath,
-        issues: [
-          validationIssue(
-            ["network"],
-            `Global network trust configuration is invalid: ${causeMessage(cause)}`,
-          ),
-        ],
-      }),
+        issues: [{ path, message, source: { layer: "env", variable: "LANDO_TLS_CA_CERTS", path } }],
+      });
+    },
   });
   const networkPlan = {
     ...configured,
@@ -44,18 +50,18 @@ export const planGlobalNetworkTrust = Effect.fnUntraced(function* (
 
 /**
  * The plan-cache input for resolved network trust: proxy endpoints digested
- * (they can carry credentials), CA digests, and the inject flags, so an
- * env-driven trust change invalidates cached plans.
+ * (they can carry credentials), CA digests, and what services inherit by default,
+ * so an env-driven trust change invalidates cached plans.
  */
 export const networkTrustCacheInput = (
   networkPlan: ReturnType<typeof resolveNetworkTrustPlan>,
   globalCas: ReadonlyArray<{ readonly digest: string }>,
-  network: Parameters<typeof resolveNetworkTrustPlan>[0]["network"],
+  landofile: Pick<LandofileShape, "serviceDefaults">,
+  globalConfig: Pick<GlobalConfig, "serviceDefaults"> | undefined,
 ) => ({
   proxyHttp: networkPlan.proxy.http === undefined ? null : sha256Hex(networkPlan.proxy.http),
   proxyHttps: networkPlan.proxy.https === undefined ? null : sha256Hex(networkPlan.proxy.https),
   noProxy: networkPlan.proxy.noProxy,
   caDigests: globalCas.map((ca) => ca.digest),
-  proxyInjectIntoServices: network?.proxy?.injectIntoServices ?? false,
-  caInjectIntoServices: network?.ca?.injectIntoServices ?? true,
+  inherit: resolveServiceInherit(landofile.serviceDefaults, globalConfig?.serviceDefaults),
 });

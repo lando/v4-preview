@@ -19,7 +19,7 @@ test("lists the static members read under one scope across every interpolation",
   expect([...result.members].sort()).toEqual(["database", "other"]);
   expect(result.analyzable).toBe(true);
   expect(expressionScopeMembers(ast, "app").members).toEqual(new Set(["name"]));
-  expect(expressionScopeMembers(ast, "proxy").members).toEqual(new Set());
+  expect(expressionScopeMembers(ast, "router").members).toEqual(new Set());
 });
 
 test("walks helper arguments, conditionals, and collections", () => {

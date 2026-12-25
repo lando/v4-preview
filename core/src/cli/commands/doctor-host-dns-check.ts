@@ -1,5 +1,5 @@
-import { resolveProxyDefaultDomain } from "@lando/engine/config/proxy-default-domain";
-import { DEFAULT_PROXY_DOMAIN } from "@lando/engine/planner/naming";
+import { resolveRouterDefaultDomain } from "@lando/engine/config/router-default-domain";
+import { DEFAULT_ROUTER_DOMAIN } from "@lando/engine/planner/naming";
 import { runProbe } from "@lando/sdk/probe";
 import { Duration, Effect, Ref, Result } from "effect";
 import type { DoctorFinding } from "./doctor-contract";
@@ -17,7 +17,7 @@ const resolvesToRouterLoopback = (addresses: ReadonlyArray<string>): boolean =>
 export const buildHostDnsCheck = Effect.fnUntraced(function* (
   fix: boolean,
 ): Effect.fn.Return<DoctorFinding, never, HostDnsResolver> {
-  const baseDomain = (yield* resolveProxyDefaultDomain).toLowerCase();
+  const baseDomain = (yield* resolveRouterDefaultDomain).toLowerCase();
   const loopback = HOST_DNS_LOOPBACK;
   const resolver = yield* HostDnsResolver;
   const hostname = `lando-doctor-probe.${baseDomain}`;
@@ -51,7 +51,7 @@ export const buildHostDnsCheck = Effect.fnUntraced(function* (
   if (dnsReady) return passCheck(HOST_DNS_SPEC, dnsContext);
 
   const cause =
-    baseDomain === DEFAULT_PROXY_DOMAIN
+    baseDomain === DEFAULT_ROUTER_DOMAIN
       ? `${baseDomain} relies on public DNS, which fails offline or behind a resolver that drops loopback answers (DNS-rebinding protection).`
       : `Lando does not configure DNS for ${baseDomain}.`;
   const ipv6OnlyLoopback =

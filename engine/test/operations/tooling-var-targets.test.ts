@@ -82,6 +82,7 @@ test.each([":host", "worker"])(
       lookupKey: "probe",
       task,
       source: { path: ".lando.yml", task: "probe" },
+      agentEnvAllowlist: [],
     };
     const result = await Effect.runPromise(
       Effect.gen(function* () {

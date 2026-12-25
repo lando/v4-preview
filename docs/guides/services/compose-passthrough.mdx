@@ -228,7 +228,7 @@ compose service. It adds only these variables:
 - `LANDO_HOST_IP`, the host alias `host.lando.internal`, when the provider can
   reach your host.
 - `LANDO_LOCAL_CA_CERT`, the path of the local Lando CA certificate, when the
-  app has an HTTPS route or a service with `certs: true`. See
+  app has an HTTPS route or a service with `tls.cert: true`. See
   [Trust the local CA inside services](../subsystems/certificates-mkcert.mdx#trust-the-local-ca-inside-services).
 - `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>`, and `GIT_CONFIG_VALUE_<n>`, when the
   service mounts the app, so git works there as any user. Your own
@@ -242,8 +242,8 @@ when you set one, and joins the service to the per-app network `lando-<slug>`
 so it can reach the rest of the app by service name. To put it on more
 networks as well, declare them under top-level `networks:` and list them on
 the service; see [Reach another project's services](../config/networks.mdx).
-To bring a whole compose file in as services of your app, use top-level
-`include:`; the same guide covers it.
+To bring a whole compose file in as services of your app, add it to
+`includes:` with `kind: compose`; the same guide covers it.
 
 ## Skip the app mount
 

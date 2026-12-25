@@ -978,7 +978,7 @@ yield* Effect.scoped(Effect.gen(function* () {
   const runtime = yield* LandoCore.openLandoRuntime({
     cwd: app,
     config: {
-      defaultProviderId: "test",
+      defaultProvider: "test",
       userDataRoot: join(context.testDir, "data"),
       userConfRoot: join(context.testDir, "config"),
       userCacheRoot: join(context.testDir, "cache"),

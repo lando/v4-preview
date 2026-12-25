@@ -48,9 +48,9 @@ const plan = makeAppPlanFixture({
   ),
 });
 
-/** Builds the two-service app with `network` configured and reports everything the run left behind. */
+/** Builds the two-service app with `outboundProxy` configured and reports everything the run left behind. */
 const build = async (input: {
-  readonly network: unknown;
+  readonly outboundProxy?: unknown;
   readonly env?: Readonly<Record<string, string>>;
   readonly envSource?: boolean;
 }) => {
@@ -58,7 +58,7 @@ const build = async (input: {
   try {
     const requests: ArtifactBuildRequest[] = [];
     const warnings = makeCommandWarnings();
-    const config = Schema.decodeUnknownSync(GlobalConfig)({ network: input.network });
+    const config = Schema.decodeUnknownSync(GlobalConfig)({ outboundProxy: input.outboundProxy ?? {} });
     const provider = {
       ...TestRuntimeProvider,
       buildArtifact: (request: ArtifactBuildRequest) =>
@@ -136,11 +136,9 @@ const REMOTE = `http://user:${PASSWORD}@proxy.example.test:8080`;
 test.each([REMOTE, REMOTE.slice("http://".length)])(
   "builds use the proxy %s although services do not take it, and its password stays out of every record",
   async (url) => {
-    const direct = await build({ network: {} });
+    const direct = await build({});
     const proxied = await build({
-      network: {
-        proxy: { http: url, https: url, noProxy: ["corp.example.test"], injectIntoServices: false },
-      },
+      outboundProxy: { http: url, https: url, noProxy: ["corp.example.test"] },
     });
 
     expect(direct.requests.map(({ proxy }) => proxy)).toEqual([undefined, undefined]);
@@ -166,7 +164,7 @@ test.each([
   ["127.0.0.1", ""],
 ])("leaves out a proxy at %s, which a build cannot reach, and warns once", async (host, scheme) => {
   const { requests, warnings } = await build({
-    network: { proxy: { http: `${scheme}user:${PASSWORD}@${host}:3128`, https: REMOTE } },
+    outboundProxy: { http: `${scheme}user:${PASSWORD}@${host}:3128`, https: REMOTE },
   });
 
   expect(requests.map(({ proxy }) => proxy)).toEqual([
@@ -187,7 +185,7 @@ test.each([
 ])(
   "reads proxy environment variables only when environment sources are on (%s)",
   async (envSource, https) => {
-    const { requests } = await build({ network: {}, env: { HTTPS_PROXY: REMOTE }, envSource });
+    const { requests } = await build({ env: { HTTPS_PROXY: REMOTE }, envSource });
 
     expect(requests.map(({ proxy }) => proxy?.https)).toEqual([https, https]);
   },

@@ -66,7 +66,7 @@ const document = (root: string): LandofileShape =>
   withAppRoot(
     {
       name: "exec-existing",
-      agentEnv: false,
+      agentEnv: { enabled: false },
       tooling: { probe: { service: "web", cmd: "echo tooling" } },
       services: {
         [ServiceName.make("web")]: {
@@ -88,7 +88,7 @@ const undeliverableStopDocument = (root: string): LandofileShape =>
   withAppRoot(
     {
       name: "exec-existing",
-      agentEnv: false,
+      agentEnv: { enabled: false },
       tooling: { probe: { service: "web", cmd: "echo tooling" } },
       services: {
         [ServiceName.make("web")]: {

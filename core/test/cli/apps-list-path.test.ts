@@ -241,7 +241,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")("apps:li
       "http_proxy",
       "https_proxy",
       "no_proxy",
-      "LANDO_NETWORK_CA_CERTS",
+      "LANDO_TLS_CA_CERTS",
       "DOCKER_HOST",
     ]) {
       Reflect.deleteProperty(env, key);

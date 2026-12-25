@@ -1,5 +1,5 @@
-import { expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { describe, expect, test } from "bun:test";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { discoveryCwd } from "@lando/landofile/operation-discovery";
@@ -24,6 +24,7 @@ import {
   loadObservedGlobalPlan,
   readGlobalLandofile,
 } from "../../src/global-app/catalog.ts";
+import { renderGlobalDist } from "../../src/global-app/dist-content.ts";
 import { type GlobalPolicy, globalPolicyBucket } from "../../src/global-app/enablement.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
@@ -757,5 +758,42 @@ test("global observation plans existing while lifecycle loading plans create", a
     expect(plannedPurposes).toEqual(["existing"]);
     await load();
     expect(plannedPurposes).toEqual(["existing", "create"]);
+  });
+});
+
+describe("a generated file from an older Lando", () => {
+  const olderDist = renderGlobalDist({
+    mailpit: {
+      type: "compose",
+      image: "docker.io/axllent/mailpit:v1.0.0",
+      routes: [{ hostname: "mailpit.{{ proxy.defaultDomain }}", endpoint: 8025 }],
+    },
+  });
+
+  test("reads as what this version generates, with the user's overrides", async () => {
+    await withGlobalFiles(async ({ root, read }) => {
+      const dist = join(root, ".lando.dist.yml");
+      await writeFile(dist, olderDist);
+      await writeFile(
+        join(root, ".lando.yml"),
+        "services:\n  mailpit:\n    environment:\n      KEEP: authored\n",
+      );
+      const result = await read();
+      if (!result.materialized) throw new Error("expected a materialized global app");
+      expect(result.landofile.document.services?.[ServiceName.make("mailpit")]).toMatchObject({
+        routes: [{ hostname: "mailpit.{{ router.defaultDomain }}", endpoint: 8025 }],
+        environment: { KEEP: "authored" },
+      });
+      // Reading never rewrites the file; only a global mutation publishes it.
+      expect(await readFile(dist, "utf8")).toBe(olderDist);
+    });
+  });
+
+  test("still reports the file when a user edited it", async () => {
+    await withGlobalFiles(async ({ root, read }) => {
+      const dist = join(root, ".lando.dist.yml");
+      await writeFile(dist, `${olderDist}# mine\n`);
+      await expect(read()).rejects.toMatchObject({ _tag: "LandofileValidationError", file: dist });
+    });
   });
 });

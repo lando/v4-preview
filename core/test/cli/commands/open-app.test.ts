@@ -626,7 +626,7 @@ describe("renderOpenAppResult", () => {
       ...printed,
       targets: [{ service: "web", hostname: "web.dev.example.test", scheme: "https" as const, url }],
     };
-    const context = { ...tty, proxyDefaultDomain: "dev.example.test" };
+    const context = { ...tty, routerDefaultDomain: "dev.example.test" };
     // When
     const output = renderOpenAppResult(result, context, { qr: true });
     // Then

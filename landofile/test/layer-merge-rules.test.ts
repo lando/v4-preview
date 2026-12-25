@@ -100,7 +100,7 @@ test("the layered loader retains the authored recipe route before template mater
   try {
     await Bun.write(
       canonical,
-      'name: layered\nservices:\n  web:\n    type: nginx\n    routes:\n      - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"\n        scheme: both\n',
+      'name: layered\nservices:\n  web:\n    type: nginx\n    routes:\n      - hostname: "{{ app.name }}.{{ router.defaultDomain }}"\n        scheme: both\n',
     );
     await Bun.write(
       join(root, ".lando.local.yml"),
@@ -116,7 +116,7 @@ test("the layered loader retains the authored recipe route before template mater
     );
     // Then the recipe route stays authored and the extra route appends.
     expect(result.services?.[ServiceName.make("web")]?.routes).toEqual([
-      { hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" },
+      { hostname: "{{ app.name }}.{{ router.defaultDomain }}", scheme: "both" },
       { hostname: "extra.test" },
     ]);
   } finally {

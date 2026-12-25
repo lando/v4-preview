@@ -136,7 +136,7 @@ const runSetup = async (options: {
     select: () => Effect.succeed(provider),
   });
   const config = Schema.decodeUnknownSync(GlobalConfig)({
-    defaultProviderId: ProviderId.make("lando"),
+    defaultProvider: ProviderId.make("lando"),
     telemetry: { enabled: false },
     userDataRoot: site.data,
   });
@@ -238,7 +238,7 @@ describe.skipIf(process.platform === "win32" || uid === 0 || temp.skipReason !==
         select: () => Effect.succeed(provider),
       });
       const config = Schema.decodeUnknownSync(GlobalConfig)({
-        defaultProviderId: ProviderId.make("lando"),
+        defaultProvider: ProviderId.make("lando"),
         telemetry: { enabled: false },
         userDataRoot: site.data,
       });
@@ -335,7 +335,7 @@ describe.skipIf(process.platform === "win32" || uid === 0 || temp.skipReason !==
         select: () => Effect.succeed(provider),
       });
       const config = Schema.decodeUnknownSync(GlobalConfig)({
-        defaultProviderId: ProviderId.make("lando"),
+        defaultProvider: ProviderId.make("lando"),
         telemetry: { enabled: false },
         userDataRoot: site.data,
       });

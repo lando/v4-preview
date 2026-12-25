@@ -18,7 +18,8 @@ test("list and both sync directions use the same effective remotes and dataset b
   const h = await makeExistingPlanHarness({
     document: { name: "unused" },
     yaml: `name: layered
-agentEnv: false
+agentEnv:
+  enabled: false
 includes: [remote.yml]
 services:
   web:

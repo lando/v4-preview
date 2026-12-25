@@ -115,7 +115,7 @@ lando exec appserver -- curl --fail --silent http://127.0.0.1:9090/
 
 Lando gives Tomcat a default hostname route and turns
 on `lando.certs`, so `lando info` shows an `https://` URL after start. Set
-`certs: false` if you do not want a leaf certificate.
+`tls.cert: false` if you do not want a leaf certificate.
 
 ```sh
 lando info --format=json

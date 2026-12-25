@@ -43,7 +43,6 @@ import {
   containerSecurityDetail,
   mountDetail,
   readinessDetail,
-  routerBindDetail,
   secretFileDetail,
 } from "./exposure-text.ts";
 import { generatedGlobalService } from "./global-defaults.ts";
@@ -471,7 +470,7 @@ const copiedService = (
 
 /** What a setting of these kinds allows. `path` is its place in the composed Landofile. */
 export const configurationDetail = (
-  kind: "container-security" | "router-bind" | "agent-forwarding" | "readiness-command",
+  kind: "container-security" | "agent-forwarding" | "readiness-command",
   path: ValidationIssuePath,
   {
     document,
@@ -486,8 +485,6 @@ export const configurationDetail = (
       return (text) => containerSecurityDetail(text, path, value, sites);
     case "readiness-command":
       return (text) => readinessDetail(text, String(path[1]), value, path, sites);
-    case "router-bind":
-      return (text) => routerBindDetail(text, value);
     case "agent-forwarding":
       return path[0] === "sshAgent"
         ? (text) => agentDetail(text, "ssh", ssh.socket)
@@ -541,12 +538,7 @@ export const collectConfigurationExposures = (input: ExposureInput, file: string
     const { kind, status, path, source } = item;
     if (input.agent !== undefined && (kind !== "agent-forwarding" || path[0] !== `${input.agent}Agent`))
       return [];
-    if (
-      kind !== "container-security" &&
-      kind !== "router-bind" &&
-      kind !== "agent-forwarding" &&
-      kind !== "readiness-command"
-    )
+    if (kind !== "container-security" && kind !== "agent-forwarding" && kind !== "readiness-command")
       return [];
     if (
       kind === "readiness-command" &&
@@ -557,7 +549,7 @@ export const collectConfigurationExposures = (input: ExposureInput, file: string
       return [];
     // Bind selection is verified separately on the actual mount list. Disabled or
     // unselected grants do not become active merely because they have a declaration.
-    if (status === "declared" && kind !== "router-bind") return [];
+    if (status === "declared") return [];
     if (status === "unresolved" && input.plan === undefined) return [];
     const declaringFile = "file" in source ? (source.file ?? file) : file;
     const agent = kind !== "agent-forwarding" ? undefined : path[0] === "sshAgent" ? ssh : gpg;

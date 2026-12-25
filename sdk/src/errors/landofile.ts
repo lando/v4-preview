@@ -155,9 +155,9 @@ export class LandofileLoadLimitError extends Schema.TaggedError<LandofileLoadLim
       description: "Human-readable Landofile load-limit failure message.",
     }),
     kind: Schema.Literals(["file-bytes", "files-per-expression", "recursion-depth"]).annotate({
-      description: "Configured load limit that was exceeded.",
+      description: "Load limit that was exceeded.",
     }),
-    limit: Schema.Number.annotate({ description: "Configured maximum value." }),
+    limit: Schema.Number.annotate({ description: "Maximum value." }),
     observed: Schema.Number.annotate({ description: "Observed value that exceeded the maximum." }),
     sourcePath: Schema.String.annotate({
       description: "Landofile or fragment containing the expression.",
@@ -166,7 +166,7 @@ export class LandofileLoadLimitError extends Schema.TaggedError<LandofileLoadLim
       description: "File path as authored, when applicable.",
     }),
     remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)).annotate({
-      description: "Global config adjustment or expression change required.",
+      description: "Expression or file change required.",
     }),
   },
 ) {}
@@ -325,7 +325,6 @@ export const HostApprovalRequest = Schema.Struct({
     "container-security",
     "readiness-command",
     "agent-forwarding",
-    "router-bind",
   ]),
   ...HostApprovalPlace,
   detail: Schema.NonEmptyArray(Schema.String).annotate({

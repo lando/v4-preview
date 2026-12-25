@@ -27,23 +27,22 @@ import { sha256Hex } from "@lando/sdk/digest";
 
 import { HttpTrustError } from "@lando/sdk/errors";
 import {
-  type NetworkTrustPlan,
+  NetworkTrustResolutionError,
   type ResolvedNetworkTrust,
   resolveNetworkTrustPlan,
 } from "@lando/sdk/network-trust";
-import type { NetworkConfig, ServiceConfig } from "@lando/sdk/schema";
+import type { ServiceInheritDefaults } from "@lando/sdk/schema";
 import { ConfigService } from "@lando/sdk/services";
-import { Context, Effect, Option, Schema } from "effect";
+import { Context, Effect, Option, Predicate, Schema } from "effect";
 
 export type { IpAddressClass, ResolvedNetworkTrust } from "@lando/sdk/network-trust";
 export {
-  NetworkTrustResolutionError,
   classifyIpLiteral,
   fetchInitForNetwork,
   isLexicalLoopbackHost,
   shouldBypassProxy,
 } from "@lando/sdk/network-trust";
-export { resolveNetworkTrustPlan };
+export { NetworkTrustResolutionError, resolveNetworkTrustPlan };
 
 export class CaPemLoadError extends Schema.TaggedError<CaPemLoadError>()("CaPemLoadError", {
   message: Schema.String,
@@ -88,7 +87,7 @@ export const loadCaPems = (
             message: `CA certificate could not be read: ${path}`,
             path,
             remediation:
-              "Point network.ca.certs or LANDO_NETWORK_CA_CERTS at readable host CA files, or fix the Landofile security.ca path.",
+              "Point tls.ca.certs or LANDO_TLS_CA_CERTS at readable host CA files, or fix the services.<name>.tls.ca.certs path in the Landofile.",
             cause,
           }),
       }).pipe(
@@ -100,7 +99,7 @@ export const loadCaPems = (
                   message: `CA certificate file does not contain a valid PEM certificate: ${path}`,
                   path,
                   remediation:
-                    "Point network.ca.certs or LANDO_NETWORK_CA_CERTS at PEM files with at least one -----BEGIN CERTIFICATE----- block (convert DER with `openssl x509 -inform der -in <file> -out <file>.pem`), or fix the Landofile security.ca path.",
+                    "Point tls.ca.certs or LANDO_TLS_CA_CERTS at PEM files with at least one -----BEGIN CERTIFICATE----- block (convert DER with `openssl x509 -inform der -in <file> -out <file>.pem`), or fix the services.<name>.tls.ca.certs path in the Landofile.",
                 }),
               ),
         ),
@@ -109,40 +108,15 @@ export const loadCaPems = (
     { concurrency: "unbounded" },
   );
 
-interface ServiceNetworkInjectInput {
-  readonly network?: NetworkConfig | undefined;
-  readonly env?: NodeJS.ProcessEnv | undefined;
-  readonly security?: ServiceConfig["security"] | undefined;
-  readonly plan?: NetworkTrustPlan | undefined;
-}
-
-interface ResolvedServiceNetworkInject {
-  readonly injectCa: boolean;
-  readonly injectProxy: boolean;
-  readonly caPaths: ReadonlyArray<string>;
-  readonly landofileCaPaths: NonNullable<ServiceConfig["security"]>["ca"];
-  readonly proxy: NetworkTrustPlan["proxy"];
-}
-
-export const resolveServiceNetworkInject = (
-  input: ServiceNetworkInjectInput,
-): ResolvedServiceNetworkInject => {
-  const plan = input.plan ?? resolveNetworkTrustPlan({ network: input.network }, input.env);
-  const injectCa = input.security?.inheritNetworkCa ?? input.network?.ca?.injectIntoServices ?? true;
-  const injectProxy =
-    input.security?.inheritNetworkProxy ?? input.network?.proxy?.injectIntoServices ?? false;
-  return {
-    injectCa,
-    injectProxy,
-    caPaths: injectCa ? plan.caCertPaths : [],
-    landofileCaPaths: input.security?.ca ?? [],
-    proxy: plan.proxy,
-  };
-};
+/** Whether a service gets the global CAs and proxy. The first of `layers` that says so wins. */
+export const resolveServiceInherit = (...layers: ReadonlyArray<ServiceInheritDefaults | undefined>) => ({
+  tlsCa: layers.map((layer) => layer?.tls?.ca?.inherit).find(Predicate.isBoolean) ?? true,
+  outboundProxy: layers.map((layer) => layer?.outboundProxy?.inherit).find(Predicate.isBoolean) ?? false,
+});
 
 /**
  * Supplies the host default CA roots (PEM strings) that `fetchInitForNetwork`
- * merges in when `network.ca.trustHost` is enabled. Injected so the pure SDK
+ * merges in when `tls.ca.trustHost` is enabled. Injected so the pure SDK
  * resolver never reads `node:tls`, and so tests can pass deterministic roots.
  */
 export type SystemCaProvider = () => ReadonlyArray<string>;
@@ -204,14 +178,16 @@ export const resolveTrust = Effect.fnUntraced(function* (
   if (Option.isNone(config)) return undefined;
   const globalConfig = yield* config.value.load;
   const plan = yield* Effect.try({
-    try: () => resolveNetworkTrustPlan({ network: globalConfig.network }, env),
+    try: () => resolveNetworkTrustPlan(globalConfig, env),
     catch: (cause) =>
       new HttpTrustError({
         message: cause instanceof Error ? cause.message : "Could not resolve network trust",
         urlOrigin: "unknown",
         kind: "missing-custom-ca",
         remediation:
-          "Check network.ca.certs, LANDO_NETWORK_CA_CERTS, and proxy trust settings (HTTPS_PROXY / network.proxy), then retry.",
+          cause instanceof NetworkTrustResolutionError
+            ? cause.remediation
+            : "Check tls.ca.certs, LANDO_TLS_CA_CERTS, and proxy settings (HTTPS_PROXY / outboundProxy), then retry.",
         cause,
       }),
   });

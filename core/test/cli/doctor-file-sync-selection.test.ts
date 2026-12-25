@@ -83,7 +83,7 @@ test.each([
     modules,
   ).pipe(Layer.provide(paths));
   const config = Schema.decodeUnknownSync(GlobalConfig)({
-    defaultProviderId: "lando",
+    defaultProvider: "lando",
     userDataRoot: root,
     ...(scenario.defaultEngine === undefined ? {} : { defaultFileSyncEngine: scenario.defaultEngine }),
   });

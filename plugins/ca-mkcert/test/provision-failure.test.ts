@@ -12,7 +12,7 @@ test("mkcert provisioning preserves download advice and appends the setup repair
       message: "Couldn't download mkcert from https://artifacts.test: the connection was reset.",
       urlOrigin: "https://artifacts.test",
       reason: "connection-reset",
-      remediation: "Check the network, VPN, or proxy (HTTPS_PROXY or network.proxy).",
+      remediation: "Check the network, VPN, or proxy (HTTPS_PROXY or outboundProxy).",
     });
     const ca = makeMkcertCertificateAuthority({
       ...harness,

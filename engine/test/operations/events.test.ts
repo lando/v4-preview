@@ -2726,7 +2726,7 @@ describe("ephemeral event steps with the app runtime", () => {
                       discover: compileTestLandofile(
                         {
                           name: plan.name,
-                          sshAgent: { sidecar: true },
+                          sshAgent: { mode: "managed" },
                           gpgAgent: { forward: true },
                         },
                         root,

@@ -10,7 +10,7 @@ import {
 
 const context = {
   app: { name: "dcms-demo", slug: "dcms-demo" },
-  proxy: { defaultDomain: "example.test" },
+  router: { defaultDomain: "example.test" },
   recipe: { flavor: "cms" },
   env: { FLAVOR: "host" },
 };
@@ -27,10 +27,10 @@ const success = <A, E>(result: Result.Result<A, E>): A => {
   return result.success;
 };
 
-test("materializes app, proxy, recipe, and env throughout nested values", async () => {
+test("materializes app, router, recipe, and env throughout nested values", async () => {
   const compiled = await compile({
     services: { database: { database: "{{ app.name }}" } },
-    tooling: { install: { cmd: 'echo "$PWD" {{ app.slug }}.{{ proxy.defaultDomain }}' } },
+    tooling: { install: { cmd: 'echo "$PWD" {{ app.slug }}.{{ router.defaultDomain }}' } },
     configs: [{ content: "{{ app.name }}-{{ recipe.flavor }}-{{ env.FLAVOR }}" }],
   });
   const result = success(

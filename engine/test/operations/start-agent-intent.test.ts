@@ -31,7 +31,7 @@ const ssh = resolveStartAgentIntent({
   error: SshAgentTransportError,
   eligibleServices: sshAgentEligibleServices,
   planExtension: sshAgentPlanExtension,
-  fallbackLandofile: (extension) => ({ sshAgent: { sidecar: extension.mode !== "host" } }),
+  fallbackLandofile: (extension) => ({ sshAgent: { mode: extension.mode } }),
   resolveIntent: resolveSshAgentIntent,
 });
 const gpg = resolveStartAgentIntent({
@@ -59,7 +59,7 @@ const cases: readonly {
     label: "SSH",
     resolve: ssh,
     existing: resolveStartSshAgentIntent,
-    defaults: { mode: "sidecar" },
+    defaults: { mode: "managed" },
     configured: { mode: "host", socket: "/app/agent" },
   },
   {
@@ -73,11 +73,11 @@ const cases: readonly {
 const landofile = literalTestLandofile({
   name: "agent",
   services: {},
-  sshAgent: { sidecar: false, socket: "/app/agent" },
+  sshAgent: { mode: "host", socket: "/app/agent" },
   gpgAgent: { forward: true, socket: "/app/agent" },
 });
 const globalConfig = Schema.decodeUnknownSync(GlobalConfig)({
-  sshAgent: { sidecar: true, socket: "/global/agent" },
+  sshAgent: { mode: "managed", socket: "/global/agent" },
   gpgAgent: { forward: false, socket: "/global/agent" },
 });
 const eligiblePlan = {

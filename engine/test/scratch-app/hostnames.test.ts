@@ -20,7 +20,7 @@ const id = "scratch-demo-123456";
 const longestId = `scratch-${"a".repeat(25)}-123456`;
 const VITE = "__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS";
 const WEB = ServiceName.make("web");
-const config = Schema.decodeUnknownSync(GlobalConfig)({ proxy: { defaultDomain: "lndo.site" } });
+const config = Schema.decodeUnknownSync(GlobalConfig)({ router: { defaultDomain: "lndo.site" } });
 const configLayer = Layer.succeed(
   ConfigService,
   ConfigService.of({

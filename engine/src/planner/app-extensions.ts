@@ -1,4 +1,5 @@
 import type { LandofileShape, ProviderCapabilities } from "@lando/sdk/schema";
+import { agentEnvPlanExtension } from "../config/agent-env-policy.ts";
 import { GPG_AGENT_PLAN_EXTENSION_KEY } from "../subsystems/gpg-agent/intent.ts";
 import {
   HOST_PROXY_PLAN_EXTENSION_KEY,
@@ -28,6 +29,7 @@ export const appPlanExtensions = (input: {
   return {
     [SSH_AGENT_PLAN_EXTENSION_KEY]: input.sshAgent,
     [GPG_AGENT_PLAN_EXTENSION_KEY]: { forward: input.gpgForward },
+    ...agentEnvPlanExtension(landofile.agentEnv),
     ...(input.folderNamed ? { [FOLDER_NAMED_PLAN_EXTENSION_KEY]: true } : {}),
     ...(hostProxy === undefined ? {} : { [HOST_PROXY_PLAN_EXTENSION_KEY]: hostProxy }),
     ...(Object.keys(compose).length === 0 ? {} : { compose }),

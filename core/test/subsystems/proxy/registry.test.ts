@@ -337,7 +337,7 @@ describe("RouterService registry selection", () => {
                 message: "selection must not run",
                 proxyId: "unavailable",
                 remediation:
-                  "Install or repair the `unavailable` router plugin and ensure `defaultRouterService` points at an installed id.",
+                  "Install or repair the `unavailable` router plugin and ensure `defaultRouter` points at an installed id.",
               }),
             ),
         },

@@ -28,7 +28,6 @@ const YAML_FENCE_LANGS = new Set(["yaml", "yml"]);
 const LANDOFILE_KEYS = new Set(Object.keys(LandofileShape.schema.fields));
 const SERVICE_KEYS = new Set([...Object.keys(ServiceConfig.fields), "working_dir", "env_file", "depends_on"]);
 const GLOBAL_CONFIG_KEYS = new Set(Object.keys(GlobalConfig.fields));
-const AmbiguousConfig = Schema.Union([LandofileAuthoringFragmentNative, GlobalConfig]);
 
 export type YamlFenceMdxNode = MdxNode;
 
@@ -41,7 +40,7 @@ export type ClassifiedForm =
   | { readonly kind: "full" }
   | { readonly kind: "fragment"; readonly value: unknown }
   | { readonly kind: "global" }
-  | { readonly kind: "ambiguous" }
+  | { readonly kind: "ambiguous"; readonly fragment: unknown }
   | { readonly kind: "skip" };
 
 /**
@@ -69,9 +68,11 @@ export const classifyYamlFenceDocument = (value: unknown): ClassifiedForm => {
     return { kind: "skip" };
   if (Object.hasOwn(value, "name")) return { kind: "full" };
   if (keys.length > 0 && keys.every((key) => LANDOFILE_KEYS.has(key) && GLOBAL_CONFIG_KEYS.has(key)))
-    return { kind: "ambiguous" };
+    return { kind: "ambiguous", fragment: value };
   if (hasLandofileKey || keys.every((key) => LANDOFILE_KEYS.has(key) || key.startsWith("x-")))
     return { kind: "fragment", value };
+  if (keys.every((key) => SERVICE_KEYS.has(key) && GLOBAL_CONFIG_KEYS.has(key)))
+    return { kind: "ambiguous", fragment: { services: { x: value } } };
   if (
     keys.every((key) => SERVICE_KEYS.has(key)) ||
     keys.some((key) => ["image", "type", "build", "healthcheck"].includes(key))
@@ -142,7 +143,9 @@ export const validateClassified = (context: YamlLintContext, value: unknown, for
       decoding = decodeStrict(GlobalConfig, value);
       break;
     case "ambiguous":
-      decoding = decodeStrict(AmbiguousConfig, value);
+      decoding = decodeStrict(LandofileAuthoringFragmentNative, form.fragment).pipe(
+        Effect.catch(() => decodeStrict(GlobalConfig, value)),
+      );
       break;
     case "fragment":
       decoding = decodeStrict(LandofileAuthoringFragmentNative, form.value);

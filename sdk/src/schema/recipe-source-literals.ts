@@ -54,19 +54,10 @@ export const validateReadIncludePayloads = (
   authoredPath: (path: Path) => Path,
 ): readonly RecipeCompileIssue[] => {
   if (!isPlainRecord(composed)) return [];
-  const entries: readonly (readonly [Path, unknown])[] = [
-    ...(Array.isArray(composed.includes)
-      ? composed.includes.map((entry, index): readonly [Path, unknown] => [["includes", index], entry])
-      : []),
-    ...(isPlainRecord(composed.toolingIncludes)
-      ? Object.entries(composed.toolingIncludes).map(([name, entry]): readonly [Path, unknown] => [
-          ["toolingIncludes", name],
-          entry,
-        ])
-      : []),
-  ];
-  return entries.flatMap(([path, entry]) =>
-    isPlainRecord(entry) && !unreadIncludePayload(path, entry)
+  const entries: readonly unknown[] = Array.isArray(composed.includes) ? composed.includes : [];
+  return entries.flatMap((entry, index) => {
+    const path: Path = ["includes", index];
+    return isPlainRecord(entry) && !unreadIncludePayload(path, entry)
       ? Object.entries(entry).flatMap(([key, child]) =>
           key === "when" || !Schema.is(LandofileSourceValue)(child)
             ? []
@@ -74,8 +65,8 @@ export const validateReadIncludePayloads = (
                 validateValue(source, value, at, { document: composed, authoredPath, unreadPayload: false }),
               ),
         )
-      : [],
-  );
+      : [];
+  });
 };
 
 const validateValue = (

@@ -51,7 +51,7 @@ export const acquireForwardProxy = Effect.acquireRelease(
     if (address === null || typeof address === "string") throw new Error("The forward proxy has no port.");
     return {
       server,
-      /** For `network.proxy`: the address Lando and image builds use. */
+      /** For `outboundProxy`: the address Lando and image builds use. */
       url: `http://${await reachableHostAddress()}:${address.port}`,
       /** The same proxy as Lando addresses it for a service on rootless Podman. */
       serviceUrl: `http://host.lando.internal:${address.port}`,

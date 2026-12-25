@@ -149,7 +149,7 @@ describe("global config router port pair validation", () => {
 
   test("config set warns instead of failing when the clash comes from an env override", async () => {
     const file = join(root, "config.yml");
-    await writeFile(file, "renderer: plain\n");
+    await writeFile(file, "defaultRenderer: plain\n");
     const { result, warnings } = await run(
       { subcommand: "set", key: "router.httpPort", value: "8080" },
       { LANDO_ROUTER_HTTPS_PORT: "8080" },

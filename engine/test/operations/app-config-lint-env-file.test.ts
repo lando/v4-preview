@@ -18,9 +18,9 @@ const lintApp = (cwd: string) =>
 
 test.each([
   { scope: "app.name", value: "demo", owner: "app" },
-  { scope: "proxy.defaultDomain", value: "lndo.site", owner: "app" },
+  { scope: "router.defaultDomain", value: "lndo.site", owner: "app" },
   { scope: "app.name", value: "demo", owner: "service" },
-  { scope: "proxy.defaultDomain", value: "lndo.site", owner: "service" },
+  { scope: "router.defaultDomain", value: "lndo.site", owner: "service" },
 ])("resolves $owner env-file paths from $scope before linting", async ({ scope, value, owner }) => {
   const root = await mkdtemp(join(tmpdir(), "lando-env-lint-deferred-"));
   try {

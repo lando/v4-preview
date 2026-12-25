@@ -88,11 +88,11 @@ Issued leaf certs list the service name and `<service>.<app>.internal` as SANs.
 
 ## Call a service over HTTPS
 
-When an app has an HTTPS route or a service with `certs: true`, and `lando setup` has created the local Lando CA, every service in it gets the CA that signs the router's and the services' certificates, at `$LANDO_LOCAL_CA_CERT`. A client in one service can then verify HTTPS to a service that serves its `certs: true` leaf, such as `https://web.service-dns-demo.internal`, with no `-k` or `--insecure`: pass it the file, as with `curl --cacert "$LANDO_LOCAL_CA_CERT"`. In a `type: lando` service, Node.js trusts it through `NODE_EXTRA_CA_CERTS` and clients that read the system trust store trust it with no flag. See [Trust the local CA inside services](./certificates-mkcert.mdx#trust-the-local-ca-inside-services).
+When an app has an HTTPS route or a service with `tls.cert: true`, and `lando setup` has created the local Lando CA, every service in it gets the CA that signs the router's and the services' certificates, at `$LANDO_LOCAL_CA_CERT`. A client in one service can then verify HTTPS to a service that serves its `tls.cert: true` leaf, such as `https://web.service-dns-demo.internal`, with no `-k` or `--insecure`: pass it the file, as with `curl --cacert "$LANDO_LOCAL_CA_CERT"`. In a `type: lando` service, Node.js trusts it through `NODE_EXTRA_CA_CERTS` and clients that read the system trust store trust it with no flag. See [Trust the local CA inside services](./certificates-mkcert.mdx#trust-the-local-ca-inside-services).
 
 ## Join another network
 
-To reach the containers of another Compose project on the same engine, or to give a few services a private network, declare it under top-level `networks:` and list it on the service. The service stays on its app network. On the extra network it answers to `<service>.<app>.internal` and any `aliases` you set, not to its bare service key, because other projects share that network. `<service>.<app>.internal` also resolves inside the app, so it's the safe name when a joined network has a service with the same bare name as one of yours. If the other stack is only used by this app, fold it in with `include:` instead and reach its services by key. See [Reach another project's services](../config/networks.mdx).
+To reach the containers of another Compose project on the same engine, or to give a few services a private network, declare it under top-level `networks:` and list it on the service. The service stays on its app network. On the extra network it answers to `<service>.<app>.internal` and any `aliases` you set, not to its bare service key, because other projects share that network. `<service>.<app>.internal` also resolves inside the app, so it's the safe name when a joined network has a service with the same bare name as one of yours. If the other stack is only used by this app, fold it in with `includes:` instead and reach its services by key. See [Reach another project's services](../config/networks.mdx).
 
 Routes need shared cross-app networking and the same provider as the host router. The default `lando` provider advertises shared networking on Linux, macOS, and Windows. A routed app pinned to a different provider fails planning with `RouteProviderMismatchError`. See [Routing needs one provider](../setup/provider-selection.mdx#routing-needs-one-provider).
 
@@ -117,7 +117,7 @@ When `lando setup`, `lando doctor --fix`, or a port helper change recreates the 
 
 ## Open `*.lndo.site` on this machine
 
-Public DNS answers `*.lndo.site` with `127.0.0.1`; Traefik routes the request on your app host. Lando does not configure host DNS. On another device, loopback points at that device, not the app host. Custom `proxy.defaultDomain` values need your own DNS rule. See [Reach an app from another device](./external-access.mdx) and [Resolve lndo.site on this machine](./host-dns.mdx).
+Public DNS answers `*.lndo.site` with `127.0.0.1`; Traefik routes the request on your app host. Lando does not configure host DNS. On another device, loopback points at that device, not the app host. Custom `router.defaultDomain` values need your own DNS rule. See [Reach an app from another device](./external-access.mdx) and [Resolve lndo.site on this machine](./host-dns.mdx).
 
 ## Keep host gateways separate
 

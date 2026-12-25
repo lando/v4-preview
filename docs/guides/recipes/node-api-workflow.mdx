@@ -106,7 +106,7 @@ That binds port `3000` inside `api` until you stop it.
 | `database` | `type: postgres` by default; omitted with `--answer=database=none` |
 | Tooling | `lando node` on `api`; `lando psql` on `database` when Postgres is present. The `api` service adds `lando npm` and `lando npx` |
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Framework choices are `express`, `fastify`, and `hono`.
+Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Framework choices are `express`, `fastify`, and `hono`.
 
 ## Init, start, and tear down
 

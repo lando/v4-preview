@@ -29,15 +29,15 @@ export interface BunChildNetworkProjectionInput {
 const resolvePlan = Effect.fnUntraced(function* (input: BunChildNetworkProjectionInput) {
   if (input.plan !== undefined) return input.plan;
   const config = yield* Effect.serviceOption(ConfigService);
-  const network = config._tag === "Some" ? yield* config.value.get("network") : undefined;
+  const globalConfig = config._tag === "Some" ? yield* config.value.load : {};
   return yield* Effect.try({
-    try: () => resolveNetworkTrustPlan({ network }, input.env),
+    try: () => resolveNetworkTrustPlan(globalConfig, input.env),
     catch: (cause) => {
       if (!(cause instanceof NetworkTrustResolutionError)) throw cause;
       return new BunChildNetworkPolicyError({
         kind: "invalid-ca",
         message: cause.message,
-        remediation: "Set LANDO_NETWORK_CA_CERTS to a JSON array of readable PEM certificate paths.",
+        remediation: cause.remediation,
       });
     },
   });

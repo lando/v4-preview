@@ -91,9 +91,9 @@ export const SSH_SPEC: SubsystemSpec = {
   name: "ssh",
   recovery: "automatic",
   automaticRemediation:
-    "SSH agent forwarding is degraded. In sidecar mode, run `lando doctor --fix` or `lando setup`. In host mode, start your agent and set sshAgent.socket or SSH_AUTH_SOCK.",
+    "SSH agent forwarding is degraded. In managed mode, run `lando doctor --fix` or `lando setup`. In host mode, start your agent and set sshAgent.socket or SSH_AUTH_SOCK.",
   manualRemediation:
-    "SSH agent forwarding is degraded. Run `lando setup` for sidecar mode, or start your host agent and set sshAgent.socket or SSH_AUTH_SOCK for host mode.",
+    "SSH agent forwarding is degraded. Run `lando setup` for managed mode, or start your host agent and set sshAgent.socket or SSH_AUTH_SOCK for host mode.",
 };
 
 export const HEALTHCHECK_SPEC: SubsystemSpec = {
@@ -115,7 +115,7 @@ export const HOST_DNS_SPEC: SubsystemSpec = {
   recovery: "manual",
   manualCommand: null,
   manualRemediation:
-    "Add a local DNS rule (dnsmasq or your OS resolver) that resolves *.<proxy.defaultDomain> to 127.0.0.1. The default lndo.site relies on public DNS, which fails offline or behind a resolver that drops loopback answers (DNS-rebinding protection).",
+    "Add a local DNS rule (dnsmasq or your OS resolver) that resolves *.<router.defaultDomain> to 127.0.0.1. The default lndo.site relies on public DNS, which fails offline or behind a resolver that drops loopback answers (DNS-rebinding protection).",
 };
 
 const SUBSYSTEM_SPECS: ReadonlyArray<SubsystemSpec> = [

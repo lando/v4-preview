@@ -93,7 +93,7 @@ test("an authored mount above the certificate leaf directory keeps certificate l
   // When: the planner composes it.
   const app = await plan({
     type: "node:22",
-    certs: true,
+    tls: { cert: true },
     mounts: [{ source: "./certs", target: "/etc/lando/certs", readOnly: true }],
   });
   const service = web(app);

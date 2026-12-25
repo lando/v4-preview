@@ -133,7 +133,7 @@ const runCommands = Effect.fnUntraced(function* (
   const session = yield* (yield* EnvironmentValueResolver).openSession();
   const typedEnv = withAgentContextEnv(invocation.env, hostEnv, {
     lowerThanEnv: service.environment,
-    ...(invocation.agentEnvAllowlist === undefined ? {} : { allowlist: invocation.agentEnvAllowlist }),
+    allowlist: invocation.agentEnvAllowlist ?? [],
   });
   const env = typedEnv === undefined ? undefined : yield* session.resolveEnvironment(typedEnv);
   const sink = yield* Effect.serviceOption(StreamFrameSink);

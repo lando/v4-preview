@@ -9,8 +9,8 @@ import { applyScratchHostnames } from "../../src/scratch-app/hostnames.ts";
 import { appPlannerCertsPaths, planAppPlannerCerts } from "../services/app-planner-certs-harness.ts";
 
 const id = "scratch-shop-a1b2c3";
-const node = { type: "node:22", certs: true, port: 3000 };
-const config = Schema.decodeUnknownSync(GlobalConfig)({ proxy: { defaultDomain: "lndo.site" } });
+const node = { type: "node:22", tls: { cert: true }, port: 3000 };
+const config = Schema.decodeUnknownSync(GlobalConfig)({ router: { defaultDomain: "lndo.site" } });
 const configLayer = Layer.succeed(
   ConfigService,
   ConfigService.of({ load: Effect.succeed(config), get: (key) => Effect.succeed(config[key]) }),

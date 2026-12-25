@@ -9,8 +9,8 @@ import { GlobalConfigSources } from "../../src/services/config.ts";
 
 let dir = "";
 const configPath = (): string => join(dir, "config.yml");
-const original = "# Keep this comment\nrenderer: plain # chosen\n";
-const edited = "# Keep this comment\nrenderer: json # chosen\n";
+const original = "# Keep this comment\ndefaultRenderer: plain # chosen\n";
+const edited = "# Keep this comment\ndefaultRenderer: json # chosen\n";
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "lando-config-edit-preview-"));
@@ -68,7 +68,7 @@ describe("installation config edit preview", () => {
   });
 
   test.each([
-    ["invalid YAML", "renderer: [\n"],
+    ["invalid YAML", "defaultRenderer: [\n"],
     ["schema-invalid config", "telemetry:\n  enabled: notbool\n"],
   ])("rejects %s when dryRun is true", async (_label, content) => {
     // Given

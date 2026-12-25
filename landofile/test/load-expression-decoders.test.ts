@@ -114,14 +114,14 @@ describe("YAML 1.2 boolean words", () => {
       );
       const imported = await Effect.runPromise(
         resolveValue(appRoot, {
-          services: { web: { security: { ca: "{{ import('./compose-on-yes.yml') }}" } } },
+          services: { web: { tls: { ca: { certs: ["{{ import('./compose-on-yes.yml') }}"] } } } },
         }),
       );
 
       // Then
       expect(loaded.value).toEqual(composeOnYes);
       expect(imported.value).toMatchObject({
-        services: { web: { security: { ca: { _tag: "ImportRef", value: composeOnYes } } } },
+        services: { web: { tls: { ca: { certs: [{ _tag: "ImportRef", value: composeOnYes }] } } } },
       });
     });
   });
@@ -401,7 +401,7 @@ describe("JSON5 / JSONC / JSONL decoders", () => {
       const imported = async (name: string) =>
         Effect.runPromise(
           resolveValue(appRoot, {
-            services: { web: { security: { ca: `{{ import('./${name}') }}` } } },
+            services: { web: { tls: { ca: { certs: [`{{ import('./${name}') }}`] } } } },
           }),
         );
 
@@ -412,18 +412,22 @@ describe("JSON5 / JSONC / JSONL decoders", () => {
 
       expect(json5.value).toMatchObject({
         services: {
-          web: { security: { ca: { _tag: "ImportRef", value: { unquoted: "yes", trailing: 1 } } } },
+          web: { tls: { ca: { certs: [{ _tag: "ImportRef", value: { unquoted: "yes", trailing: 1 } }] } } },
         },
       });
       expect(jsonc.value).toMatchObject({
-        services: { web: { security: { ca: { _tag: "ImportRef", value: { quoted: "yes", trailing: 1 } } } } },
+        services: {
+          web: { tls: { ca: { certs: [{ _tag: "ImportRef", value: { quoted: "yes", trailing: 1 } }] } } },
+        },
       });
       expect(jsonl.value).toMatchObject({
-        services: { web: { security: { ca: { _tag: "ImportRef", value: [{ a: 1 }, { b: 2 }, { c: 3 }] } } } },
+        services: {
+          web: { tls: { ca: { certs: [{ _tag: "ImportRef", value: [{ a: 1 }, { b: 2 }, { c: 3 }] }] } } },
+        },
       });
       expect(ndjson.value).toMatchObject({
         services: {
-          web: { security: { ca: { _tag: "ImportRef", value: [{ name: "one" }, { name: "two" }] } } },
+          web: { tls: { ca: { certs: [{ _tag: "ImportRef", value: [{ name: "one" }, { name: "two" }] }] } } },
         },
       });
     });

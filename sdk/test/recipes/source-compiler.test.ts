@@ -125,6 +125,41 @@ test("an inherited variant's positional argument precedes the child's argument",
   expect(Object.keys(tooling.run.args)).toEqual(["first", "second"]);
 });
 
+test("a child recipe's includes join its parent's, and replace the ones they name again", () => {
+  // Given a parent and a child that each include tooling and Landofile fragments.
+  const parent = {
+    includes: [
+      "./shared.yml",
+      { source: "./pinned.yml", version: "1" },
+      { source: "./ops.yml", kind: "tooling", namespace: "ops" },
+      { source: "./db.yml", kind: "tooling", namespace: "db" },
+    ],
+  };
+  const compose = (config: unknown) => {
+    const layers = [parent, config].map((layer) => ({
+      config: Schema.decodeUnknownSync(RecipeSource)({ ...base, config: layer }).config,
+    }));
+    const { snapshot } = Result.getOrThrow(compileRecipeSource(base, { ...context, configLayers: layers }));
+    const rendered = Result.getOrThrow(renderRecipeSnapshot(snapshot, {}));
+    return isPlainRecord(rendered) ? rendered.includes : undefined;
+  };
+  const child = [
+    { source: "./pinned.yml", version: "2" },
+    { source: "./our-ops.yml", kind: "tooling", namespace: "ops" },
+    { source: "./web.yml", kind: "tooling", namespace: "web" },
+  ];
+  // Then nothing the child did not name again is lost, and an override still starts over.
+  expect(compose({ includes: child })).toEqual(["./shared.yml", parent.includes[3], ...child]);
+  expect(compose(encodeLandofileSourceValue({ includes: override(child) }))).toEqual(child);
+  // And the short form names the same include as the long one.
+  const disabled = { source: "./shared.yml", when: false };
+  expect(compose({ includes: [disabled, "./pinned.yml"] })).toEqual([
+    ...parent.includes.slice(2),
+    disabled,
+    "./pinned.yml",
+  ]);
+});
+
 test("a child's config entry replaces an inherited variant's entry whole", () => {
   const layers: readonly RecipeConfigLayer[] = [
     { config: {} },

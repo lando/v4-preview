@@ -35,7 +35,7 @@ import {
 import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Option, Result } from "effect";
 import { resolveAgentEnvForwardAllowlist } from "../config/agent-env-policy.ts";
-import { readProxyDefaultDomain } from "../config/proxy-default-domain.ts";
+import { readRouterDefaultDomain } from "../config/router-default-domain.ts";
 import {
   type ResolvedAppTarget,
   loadUserLandofile,
@@ -189,7 +189,7 @@ export const runTooling = Effect.fn("AppOperation.tooling")(function* (
   const { tooling, sites, environmentSites, toolingSource } = yield* invocationToolingForPlan(
     serviceScoped,
     plan,
-    readProxyDefaultDomain(globalConfig),
+    readRouterDefaultDomain(globalConfig),
   );
   const task = tooling[toolingLookupKey];
   const reservedConflict = reservedToolingNameConflict(toolingLookupKey);
@@ -309,9 +309,7 @@ export const runTooling = Effect.fn("AppOperation.tooling")(function* (
     Option.getOrUndefined(events),
     options.name,
   );
-  const result = yield* inlineScratch
-    ? run.pipe(Effect.provideService(InlineScratchInvocation, { plan, agentEnvAllowlist }))
-    : run;
+  const result = yield* inlineScratch ? run.pipe(Effect.provideService(InlineScratchInvocation, plan)) : run;
   const inputRedactor = createRedactor("secrets", { values: compiled.redactionTokens });
 
   return {

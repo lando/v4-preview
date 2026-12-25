@@ -23,7 +23,7 @@ const withTempRoots = async <T>(run: (dataRoot: string) => Promise<T>): Promise<
   try {
     process.env.LANDO_USER_DATA_ROOT = dataRoot;
     process.env.LANDO_USER_CONF_ROOT = confRoot;
-    await writeFile(join(confRoot, "config.yml"), "defaultProviderId: docker\n");
+    await writeFile(join(confRoot, "config.yml"), "defaultProvider: docker\n");
     return await run(dataRoot);
   } finally {
     if (previousData === undefined) Reflect.deleteProperty(process.env, "LANDO_USER_DATA_ROOT");

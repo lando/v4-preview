@@ -3,6 +3,8 @@ primary: appserver
 services:
   appserver:
     type: "php:8.3"
-    security:
-      inheritNetworkCa: false
-      inheritNetworkProxy: false
+    tls:
+      ca:
+        inherit: false
+    outboundProxy:
+      inherit: false

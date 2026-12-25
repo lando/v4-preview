@@ -205,7 +205,7 @@ runServiceFeatureContract validates service feature requires entries, determinis
 
 runHttpClientContract accepts an optional timeout probe so HttpClient implementations prove timeoutMs aborts and reaps hung request or stream connections without leaking sockets.
 
-makeTestHttpClient records fetchInitForNetwork output with injected host roots so HttpClient contract tests can assert network.ca.trustHost merges default roots with custom CAs or fails closed when disabled.
+makeTestHttpClient records fetchInitForNetwork output with injected host roots so HttpClient contract tests can assert tls.ca.trustHost merges default roots with custom CAs or fails closed when disabled.
 
 ### Test an app feature
 
@@ -492,7 +492,7 @@ a prompt transcript for your assertions.
 
 EventService.query(name, filter?) snapshots matching events from the bounded redacted in-memory history without blocking.
 
-GlobalConfig sets the positive per-subscriber delivery queue capacity; a full subscriber queue drops only that delivery so publish remains non-blocking.
+Each subscriber queues up to 64 events. When its queue is full, Lando drops new events for that subscriber only, so publishing never waits.
 
 @lando/core/testing exports expectEvent(name, options?) with a five second default timeout so missing test events fail fast.
 

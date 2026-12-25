@@ -92,7 +92,7 @@ const registryLayer = (
       ]),
     },
   ];
-  const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProviderId: id });
+  const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProvider: id });
   const unsupported = (name: string) =>
     Effect.fail(
       new PluginLoadError({

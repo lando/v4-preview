@@ -19,7 +19,6 @@ import { healthcheckWarnings } from "./lint-healthcheck.ts";
 import { loadFailureViolation } from "./lint-load-failure.ts";
 import { deferredRefusalFinding, loadIssueFinding } from "./lint-load-findings.ts";
 import { mergeLoadFindings } from "./lint-merge.ts";
-import { routerBindWarnings } from "./lint-router.ts";
 import { secretLiteralFiles, secretLiteralWarnings } from "./lint-secret-literals.ts";
 import {
   type UnavailableSkipFact,
@@ -230,11 +229,7 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
     documents = finalizedDocuments;
     const available = Result.isSuccess(effective) ? effective.success : diagnostic?.landofile;
     const unavailable = diagnostic?.unavailable ?? [];
-    if (available !== undefined)
-      violations.push(
-        ...healthcheckWarnings(merged, unavailable),
-        ...routerBindWarnings(merged).filter((finding) => !overlapsUnavailable(finding.path, unavailable)),
-      );
+    if (available !== undefined) violations.push(...healthcheckWarnings(merged, unavailable));
     for (const [name, service] of Object.entries(available?.document.services ?? {})) {
       for (const role of ["healthcheck", "readiness"] as const) {
         const probe = service[role];

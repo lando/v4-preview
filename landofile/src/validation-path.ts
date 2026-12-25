@@ -6,7 +6,7 @@ export const pathHasPrefix = (path: ValidationIssuePath, prefix: ValidationIssue
 export const pathsOverlap = (left: ValidationIssuePath, right: ValidationIssuePath): boolean =>
   left.length < right.length ? pathHasPrefix(right, left) : pathHasPrefix(left, right);
 
-export const loadEntrySections: readonly string[] = ["services", "networks", "proxy", "tooling", "events"];
+export const loadEntrySections: readonly string[] = ["services", "networks", "tooling", "events"];
 
 export const unavailableEntryPath = (path: ValidationIssuePath): ValidationIssuePath =>
   loadEntrySections.includes(String(path[0])) ? path.slice(0, 2) : path;

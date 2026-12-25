@@ -307,7 +307,7 @@ const prepareCertificates = Effect.fnUntraced(function* <P extends AppPlanBase>(
         new CaError({
           message: `Service ${name} was planned for certificate authority ${certs.caId}, but the active certificate authority is ${ca.id}.`,
           caId: ca.id,
-          remediation: `Keep exactly one certificate authority plugin enabled, then retry. Use certs: false on ${name} to run it without a generated certificate.`,
+          remediation: `Keep exactly one certificate authority plugin enabled, then retry. Set services.${name}.tls.cert to false to run it without a generated certificate.`,
         }),
       );
     }

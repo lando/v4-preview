@@ -51,7 +51,8 @@ import type {
   LandoCommandWarning,
   LogSource,
   LogSourceId,
-  NetworkConfig,
+  OutboundProxyConfig,
+  OutboundRedirectsConfig,
   PortNumber,
   PortablePath,
   PreparedFileSyncTarget,
@@ -70,6 +71,7 @@ import type {
   ServicePlan,
   ServiceRunObservation,
   ServiceRunStatus,
+  TlsConfig,
   VolumeCreationFact,
   VolumeFilter,
   VolumeIdentity,
@@ -141,7 +143,9 @@ export interface ProviderSetupInspectOptions {
   readonly force: boolean;
   readonly runtimeBundleUrl?: string;
   readonly runtimeBundleSha256?: string;
-  readonly network?: NetworkConfig;
+  readonly tls?: TlsConfig;
+  readonly outboundProxy?: OutboundProxyConfig;
+  readonly outboundRedirects?: OutboundRedirectsConfig;
   /** Parsed values of the setup flags this provider's plugin contributed via `setup.flags`. */
   readonly setupFlags?: Readonly<Record<string, unknown>>;
 }

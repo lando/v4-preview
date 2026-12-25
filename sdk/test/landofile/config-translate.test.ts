@@ -90,7 +90,7 @@ describe("config translation validators", () => {
       outputs: [
         {
           ...output("a"),
-          fragment: { router: { httpPort: "{{ env.PORT }}" }, toolingIncludes: { shared: {} } },
+          fragment: { router: { httpPort: "{{ env.PORT }}" }, includes: [{ kind: "tooling" }] },
         },
       ],
       diagnostics: [],

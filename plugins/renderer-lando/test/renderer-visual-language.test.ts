@@ -134,7 +134,7 @@ const setupPlanEvents = (): ReadonlyArray<LandoEvent> => [
   taskStart("proxy", "Probe corporate proxy and custom CA trust"),
   detail(
     "proxy",
-    "using LANDO_NETWORK_CA_CERTS=/very/long/path/to/corporate/root/authority.pem with NO_PROXY=github.com,registry.npmjs.org",
+    "using LANDO_TLS_CA_CERTS=/very/long/path/to/the/corporate/root/authority.pem with NO_PROXY=github.com,registry.npmjs.org",
   ),
   taskComplete("proxy", "Proxy and CA trust ready"),
   taskStart("state", "Persist setup readiness summary"),
@@ -169,7 +169,7 @@ const longLabelEvents = (): ReadonlyArray<LandoEvent> => [
   taskStart("proxy", "Probe corporate proxy and custom CA trust with a long operational label"),
   detail(
     "proxy",
-    "using LANDO_NETWORK_CA_CERTS=/very/long/path/to/corporate/root/authority.pem with NO_PROXY=github.com,registry.npmjs.org,packages.example.internal",
+    "using LANDO_TLS_CA_CERTS=/very/long/path/to/the/corporate/root/authority.pem with NO_PROXY=github.com,registry.npmjs.org,packages.example.internal",
   ),
   taskTreeComplete("Lando runtime ready after validating proxy and CA configuration", 1, 0),
 ];
@@ -231,10 +231,10 @@ describe("lando renderer visual language", () => {
   test("preserves hanging indentation for wrapped detail rows", () => {
     const frame = drivePainter(longLabelEvents(), 80);
     const detailRows = frame.filter(
-      (line) => line.includes("LANDO_NETWORK_CA_CERTS") || line.includes("NO_PROXY"),
+      (line) => line.includes("LANDO_TLS_CA_CERTS") || line.includes("NO_PROXY"),
     );
     expect(detailRows.map((line) => line.trimEnd())).toEqual([
-      "│   using LANDO_NETWORK_CA_CERTS=/very/long/path/to/corporate/root/authority.pem",
+      "│   using LANDO_TLS_CA_CERTS=/very/long/path/to/the/corporate/root/authority.pem",
       "│   with NO_PROXY=github.com,registry.npmjs.org,packages.example.internal",
     ]);
   });

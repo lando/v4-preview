@@ -148,6 +148,7 @@ const prepare = (
       lookupKey: name,
       task,
       source: { ...SOURCE, task: name },
+      agentEnvAllowlist: [],
       ...(env === undefined ? {} : { env }),
     },
     sites: sitesUnder(loaded.sites, ["tooling", name]),
@@ -178,6 +179,7 @@ const compileResolved = async (loaded: Awaited<ReturnType<typeof load>>, name = 
       task: resolved.task,
       bindings: resolved.bindings,
       source: { ...SOURCE, task: name },
+      agentEnvAllowlist: [],
       admitted,
     }),
   );
@@ -201,6 +203,7 @@ test("a caller env that already sets the generated name to another value is refu
         task: resolved.task,
         bindings: resolved.bindings,
         source: { ...SOURCE, task: "deploy" },
+        agentEnvAllowlist: [],
         admitted,
         env: { [name]: "caller value" },
       }),
