@@ -119,6 +119,7 @@ export const sidebar = [
         collapsed: true,
         items: [
           { label: "Everyday commands", slug: "guides/cli/everyday-commands" },
+          { label: "Complete commands with Tab", slug: "guides/cli/shell-completion" },
           { label: "Inspect, reset, and prune storage", slug: "guides/cli/storage" },
           { label: "Check an app plan", slug: "guides/cli/cache-refresh" },
           { label: "Clean up the remote source cache", slug: "guides/cli/sources-gc" },

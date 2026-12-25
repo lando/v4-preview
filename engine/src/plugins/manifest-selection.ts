@@ -1,5 +1,5 @@
 import type { CommandContribution, PluginManifest } from "@lando/sdk/schema";
-import type { PluginPackageRoot } from "./plugin-module-path.ts";
+import type { PluginPackageRoot } from "./plugin-package-root.ts";
 
 export type PluginManifestSource = "bundled" | "system" | "user" | "app" | "explicit";
 export interface PluginManifestEntry {

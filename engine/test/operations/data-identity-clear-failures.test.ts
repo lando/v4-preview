@@ -9,7 +9,7 @@ import { destroyApp } from "../../src/operations/destroy.ts";
 import { readAppDataIdentity, recordAppDataIdentity } from "../../src/planner/data-identity.ts";
 import { EngineRecords } from "../../src/providers/engine-records.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
-import { identity, identityPlan, identityTarget } from "./data-identity-support.ts";
+import { identity, identityPlan, identityTarget, root } from "./data-identity-support.ts";
 import { makeHarness } from "./start-progress-topology-support.ts";
 
 test.each(["scoped", "observe", "select", "available", "status", "volumes", "list"] as const)(
@@ -85,7 +85,7 @@ test.each(["scoped", "observe", "select", "available", "status", "volumes", "lis
       expect(destroyed).toBe(true);
       expect(
         await Effect.runPromise(readAppDataIdentity(identity).pipe(Effect.provide(store.layer))),
-      ).toEqual({ name: "original" });
+      ).toEqual({ name: "original", appRoot: root });
       if (failureAt === "scoped") expect(observations).toBe(0);
     } finally {
       rmSync(harness.userDataRoot, { recursive: true, force: true });
@@ -142,6 +142,7 @@ test("an unreadable engine classification keeps the data identity", async () => 
     expect(result.outcome).toBe("destroyed");
     expect(await Effect.runPromise(readAppDataIdentity(identity).pipe(Effect.provide(store.layer)))).toEqual({
       name: "original",
+      appRoot: root,
     });
   } finally {
     rmSync(harness.userDataRoot, { recursive: true, force: true });

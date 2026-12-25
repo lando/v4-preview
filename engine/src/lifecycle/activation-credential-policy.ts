@@ -38,6 +38,7 @@ export type CredentialFailure = {
 export type CredentialAttempt =
   | {
       readonly kind: "verified";
+      readonly containerId: string;
       readonly change?: {
         readonly service: string;
         readonly family: DatabaseConnection["family"];

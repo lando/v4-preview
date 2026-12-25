@@ -73,7 +73,7 @@ To scaffold Drupal 12 instead of Drupal 11, pass `--answer=drupal=12`. Drupal 12
 
 Drush 13 doesn't install on Drupal 12, and Drush 15 has no `site:install`, so the scaffold installs `14.x-dev` (`drush/drush:^14@dev`). Its dependencies also need dev stability. The scaffold sets Composer's `minimum-stability` to `dev` and defaults `prefer-stable` to `true` so Composer still prefers stable releases.
 
-Nginx answers add an `edge` service in front of `appserver` (`via: fpm`). Both webserver choices set `uploadDirs: [sites/*/files]` on the service serving PHP to keep code out of Drupal's uploads. For `mysql:8.0`, use `lando mysql` instead of `lando mariadb`. For PostgreSQL, use `lando psql` instead of `lando mariadb`.
+Nginx answers add an `edge` service in front of `appserver` (`via: fpm`). Both webserver choices set `uploadDirs: ["sites/*/files"]` on the service serving PHP to keep code out of Drupal's uploads. For `mysql:8.0`, use `lando mysql` instead of `lando mariadb`. For PostgreSQL, use `lando psql` instead of `lando mariadb`.
 
 ## Connect Drupal to the database
 
@@ -325,13 +325,18 @@ lando exec appserver -- php -v
       <Variable name="appName" value="drupal-demo" display="drupal-demo" />
       <Run command="lando init --recipe drupal --name={{appName}} --yes" />
     </Step>
+    <Hidden reason="Init writes short dependency lists in flow style">
+      <Step name="check-generated-list-style">
+        <Verify file="drupal-demo/.lando.yml" expect={{ regex: "    depends_on: \\[database\\]" }} />
+      </Step>
+    </Hidden>
     <Step name="confirm-defaults">
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.5\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"mariadb:11\\.4\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"drush\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"dr\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"composer\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
+      <Verify command="lando help composer --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"appserver\"[\\s\\S]*\"program\":\\s*\"composer\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"phpcs\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"phpcbf\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"phpstan\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
@@ -445,9 +450,10 @@ lando exec appserver -- php -v
       <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
-  <Scenario id="warm-start-skips-scaffold" layer="e2e" timeout={1200000} render={false} reason="Stop then start leaves the scaffolded site and does not rerun Composer">
+  <Scenario id="warm-start-skips-scaffold" layer="e2e" timeout={1200000} render={false} reason="Composer before the first start scaffolds the site, and stop then start leaves it and does not rerun Composer">
     <Step name="first-start">
       <Run command="lando init --recipe drupal --name=drupal-warm --yes" />
+      <Verify command="lando composer show drupal/core-recommended" expect={{ stdout: { regex: "versions\\s*:\\s*\\* 11\\." } }} />
       <Run command="lando start" />
       <Verify command="lando exec appserver -- test -f /app/composer.json" />
       <Verify command="lando exec appserver -- test -x /app/vendor/bin/drush" />

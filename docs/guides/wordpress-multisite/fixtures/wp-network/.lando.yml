@@ -8,7 +8,7 @@ recipe:
     php: "8.5"
     redis: false
   producer:
-    contentDigest: sha256:13755ccbd356721d2416c9c45f876998c9911fea46a7fde064263fd0cb0395b8
+    contentDigest: sha256:d772cf414ea32c3d6bf41cf08656ddea2987d0935084721f8f01b3fb3f95379a
     manifestVersion: 0.1.0
     packageName: "@lando/recipe-wordpress"
     recipeId: wordpress
@@ -18,8 +18,7 @@ runtime: 4
 services:
   appserver:
     allowOverride: true
-    depends_on:
-      - database
+    depends_on: [database]
     environment:
       WP_HOME: "{{ service.url }}"
     framework: wordpress
@@ -28,17 +27,10 @@ services:
       - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
       - hostname: "*.{{ app.name }}.{{ proxy.defaultDomain }}"
     type: "php:{{ recipe.php }}"
-    uploadDirs:
-      - wp-content/uploads
+    uploadDirs: [wp-content/uploads]
   database:
     type: mariadb
 tooling:
-  composer:
-    cmds:
-      - composer
-    description: "Run Composer inside the appserver service."
-    service: appserver
-    wrapper: true
   create-project:
     args:
       package:
@@ -54,8 +46,7 @@ tooling:
         description: "Skip the project's Composer hooks and install scripts."
     service: appserver
   wp:
-    cmds:
-      - wp
+    cmds: [wp]
     description: "Run WP-CLI inside the appserver service."
     service: appserver
     wrapper: true

@@ -123,6 +123,47 @@ If none of these supplies an artifact, planning fails before provider work with
 type, and contributing plugin when known. Set `image:` or Compose `build:` in the
 Landofile, or fix your type's requested features, then rerun `lando start`.
 
+### Contribute a service feature
+
+An app-local, linked, or installed plugin can contribute a service feature. In
+the plugin manifest, add the service type and feature IDs to `contributes`:
+
+```json
+{
+  "serviceTypes": ["acme-example"],
+  "serviceFeatures": ["acme.env"]
+}
+```
+
+Export the feature in a named `serviceFeatures` map from your plugin's entry
+module. Use the same ID in the manifest, map key, and definition:
+
+```ts
+import type { ServiceFeatureDefinition } from "@lando/sdk/services";
+import { Effect } from "effect";
+
+const feature: ServiceFeatureDefinition = {
+  id: "acme.env",
+  priority: 100,
+  apply: (ctx) => Effect.sync(() => ctx.addEnv("ACME_MODE", "demo")),
+};
+
+export const serviceFeatures = new Map([[feature.id, feature]]);
+```
+
+If your entry module calls `definePlugin`, pass it the same `serviceFeatures`
+map.
+
+In your service type's `resolve` method, request `{ id: "acme.env" }` in the
+returned `features` array. Keep any existing features your type uses. For example,
+the `lando` base can use `service-lando.lando` to supply the service's authored
+image before `lando start`.
+
+From an app that uses `type: acme-example`, run `lando info --create-config` and
+look for `ACME_MODE` in the service's environment. If Lando reports a missing
+or invalid contribution, check the manifest declaration and the matching map
+entry in the plugin named by the error.
+
 ### Limit a project-user default to your launcher
 
 If your launcher uses an account from a known image, declare the account in the
@@ -583,10 +624,18 @@ Once the plugin is installed or linked, its commands appear in `lando help --all
 next to the built-ins, `lando help <namespace>` (here, `lando help db`) lists
 them under the manifest `description`, and the root `lando --help` adds that
 topic to its MORE section. In `lando help --format=json`, each plugin row carries
-`source: "plugin"` plus the `plugin` name and its `provenance`. Lando loads the
-module only when someone runs the command or asks for its `--help`, so a module
-that fails to load still appears in listings; the load error surfaces at that
-point, naming the problem.
+`source: "plugin"` plus the `plugin` name and its `provenance`. Listing never
+loads a command's module. Lando loads it when someone runs the command or asks
+for its `--help`, so a module that fails to load still appears in listings; the
+load error surfaces at that point, naming the problem.
+
+`lando plugin:add` and `lando meta:plugin:link` also load each command module
+once, in a separate process, to record the flags and arguments it declares.
+[Tab completion](../cli/shell-completion.mdx) reads that record, so your flags
+and their `options` complete without running your code again. Don't rely on
+side effects at module load. If the module throws, prints, or hangs there, the
+add or link still succeeds with the same output, and Lando records the inputs
+the next time the command or its `--help` runs.
 
 `lando <command> --help` and `lando help <command> --format=json` both list the
 flags and positional arguments the module declares. JSON help puts them under

@@ -29,6 +29,7 @@ import {
   EventService,
   type FileSyncEngine,
   LandofileService,
+  type ProviderError,
   RouterService,
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
@@ -135,7 +136,7 @@ export const makeHarness = (
     readonly resourceOwnership?: RegistryMember<"resourceOwnership">;
     readonly readAppliedPlanStrict?: AppliedStateOverride<"readAppliedPlanStrict">;
     readonly stateStore?: ReturnType<typeof makeTestStateStore>;
-    readonly applyEffect?: Effect.Effect<{ readonly changed: boolean }, ProviderUnavailableError>;
+    readonly applyEffect?: Effect.Effect<{ readonly changed: boolean }, ProviderError>;
     /** Container-level outcome a fake apply reports; absent means the provider cannot report one. */
     readonly applyOutcome?: (
       plan: AppPlan,
@@ -342,23 +343,25 @@ export const makeHarness = (
             action: containers === "stop" ? ("stopped" as const) : ("removed" as const),
           };
         })),
-    bringDown: (target, destroyOptions) =>
-      Effect.sync(() => options.onDestroy?.(target, destroyOptions)).pipe(
-        Effect.andThen(options.destroyEffect ?? Effect.void),
-        Effect.as(
-          destroyOptions.containers === "stop"
-            ? {
-                kind: "stopped" as const,
-                // Every planned service has a running container, as `list` reports, so stop stops each.
-                containers: Object.values(target.plan?.services ?? {}).map((service) => ({
-                  service: service.name,
-                  containerId: `cid-${String(service.name)}`,
-                  action: "stopped" as const,
-                })),
-              }
-            : { kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } },
-        ),
-      ),
+    bringDown:
+      options.providerOverrides?.bringDown ??
+      ((target, destroyOptions) =>
+        Effect.sync(() => options.onDestroy?.(target, destroyOptions)).pipe(
+          Effect.andThen(options.destroyEffect ?? Effect.void),
+          Effect.as(
+            destroyOptions.containers === "stop"
+              ? {
+                  kind: "stopped" as const,
+                  // Every planned service has a running container, as `list` reports, so stop stops each.
+                  containers: Object.values(target.plan?.services ?? {}).map((service) => ({
+                    service: service.name,
+                    containerId: `cid-${String(service.name)}`,
+                    action: "stopped" as const,
+                  })),
+                }
+              : { kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } },
+          ),
+        )),
     listVolumes: options.listVolumes ?? TestRuntimeProvider.listVolumes,
     locateVolume:
       options.locateVolume ??

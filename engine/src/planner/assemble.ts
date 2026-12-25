@@ -50,7 +50,7 @@ import { CORE_VERSION } from "../version.ts";
 import * as AppDefaults from "./app-defaults.ts";
 import { appPlanExtensions } from "./app-extensions.ts";
 import { appFeatureError } from "./app-feature-error.ts";
-import { planServiceDrafts } from "./authored.ts";
+import { planServiceDrafts, validateAuthoredInlineDockerfiles } from "./authored.ts";
 import { withCommittedLiteralDigests } from "./authored-literals.ts";
 import type { PlacementFor } from "./capability-source.ts";
 import { materializeClonedServiceDrafts } from "./cloned-services.ts";
@@ -343,6 +343,7 @@ function* assemblePlan(
   const eventContext = { landofile, primary, hostEvents, skipHostEvents, invocationSites: executableSites };
   const { sshAgent: _sshAgent, gpgAgent: _gpgAgent, ...cacheLandofile } = landofile;
   const host = input.host ?? resolveHostFacts();
+  yield* validateAuthoredInlineDockerfiles(resolvedServices, landofilePath);
   // Validation, unknown plugin code, and scratches (their plan.bin is the cache) skip the app plan cache.
   const cache = mode !== "validate" && plugins.cacheable && kind !== "scratch" ? cacheService : undefined;
   const planCache =
@@ -434,12 +435,9 @@ function* assemblePlan(
 
   const plannedServiceDrafts = yield* planServiceDrafts({
     landofilePath,
+    landofile,
     resolvedServices,
-    mountContext: {
-      appRoot,
-      appSlug: nativeDataSlug,
-      ...(landofile.configs === undefined ? {} : { configs: landofile.configs }),
-    },
+    mountContext: { appRoot, appSlug: nativeDataSlug, configs: landofile.configs },
   });
   const appFeatureResult = yield* applyPreparedAppFeatures(
     {
@@ -476,7 +474,7 @@ function* assemblePlan(
     providerCapabilities,
     metadata,
     selectFileSyncEngine,
-    ordinaryFileSyncReason: fileSyncOrdinaryReason({
+    ordinaryFileSyncReason: fileSyncOrdinaryReason(input.kind ?? "user", {
       capabilities: providerCapabilities,
       defaultEngine: globalConfig?.defaultFileSyncEngine,
     }),

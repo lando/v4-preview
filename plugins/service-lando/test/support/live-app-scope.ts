@@ -3,8 +3,11 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { serviceContainerName } from "@lando/container-runtime/plan";
+import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
-import { bringDown, bringUp, exec, logs, makePodmanApiClient, pullImage } from "@lando/provider-lando";
+import { bringDown, bringUp, exec, logs, makePodmanApiClient } from "@lando/provider-lando";
+import { ServiceStartError } from "@lando/sdk/errors";
+import { runProbe } from "@lando/sdk/probe";
 import { type AppPlan, ServiceName } from "@lando/sdk/schema";
 import type { ExecResult } from "@lando/sdk/services";
 import { Clock, Duration, Effect, Schema, type Scope, Stream } from "effect";
@@ -69,21 +72,7 @@ export const defaultLiveAppLifecycle: LiveAppLifecycle = {
       }
     }
   }),
-  bringUp: (plan, api) => {
-    const refs = [
-      ...new Set(
-        Object.values(plan.services).flatMap((service) =>
-          service.artifact?.kind === "ref" ? [service.artifact.ref] : [],
-        ),
-      ),
-    ];
-    return Effect.asVoid(
-      Effect.andThen(
-        Effect.forEach(refs, (ref) => pullImage(api, ref, { policy: "missing" }), { discard: true }),
-        bringUp(plan, { api }),
-      ),
-    );
-  },
+  bringUp: (plan, api) => Effect.asVoid(Effect.andThen(acquirePlanImages(plan, api), bringUp(plan, { api }))),
   bringDown: (plan, api, options) =>
     Effect.asVoid(
       // Volume deletion holds the physical-volume lock, which the runtime's StateStore provides.
@@ -165,14 +154,10 @@ export const writeFixture = (
   });
 
 /**
- * Starts an app and hands back an exec handle. The release step runs on every
- * exit path, including a failing assertion, and takes the named volumes with
- * it: a leftover data volume both blocks the next run that reuses the store and
- * makes a database skip initialization, which would let a later run pass on
- * stale state.
- *
- * A teardown failure is a defect rather than a swallowed warning, so a live
- * test can never leave provider resources behind quietly.
+ * Starts an app and hands back an exec handle. Teardown takes the named volumes
+ * with it: a leftover data volume makes a database skip initialization, which
+ * would let a later run pass on stale state. A teardown failure is a defect, so
+ * a live test can never leave provider resources behind quietly.
  */
 export const acquireLiveApp = (args: {
   readonly plan: AppPlan;
@@ -192,14 +177,55 @@ export const acquireLiveApp = (args: {
           diagnose: (service: string) => diagnose(args.plan, api, ServiceName.make(service)),
         }),
   };
-  return Effect.acquireRelease(
-    Effect.as(
-      Effect.andThen(lifecycle.clearPreviousRun(args.plan, api), lifecycle.bringUp(args.plan, api)),
-      app,
-    ),
-    () => Effect.orDie(lifecycle.bringDown(args.plan, api, { volumes: true })),
-  );
+  return Effect.gen(function* () {
+    yield* lifecycle.clearPreviousRun(args.plan, api);
+    // Not `acquireRelease`: its release never runs when bring-up fails partway.
+    yield* Effect.addFinalizer(() => Effect.orDie(lifecycle.bringDown(args.plan, api, { volumes: true })));
+    yield* lifecycle.bringUp(args.plan, api);
+    return app;
+  });
 };
+
+/**
+ * Starts an app whose service refuses its settings, and waits until that service
+ * has exited and logged `refusal`. A service that exits quickly fails the start
+ * itself and a slower one exits after it, so either order counts.
+ */
+export const acquireRefusedApp = Effect.fnUntraced(function* (args: {
+  readonly plan: AppPlan;
+  readonly socketPath: string;
+  readonly service: string;
+  readonly refusal: string;
+  readonly lifecycle?: LiveAppLifecycle;
+}) {
+  const lifecycle = args.lifecycle ?? defaultLiveAppLifecycle;
+  const app = yield* acquireLiveApp({
+    plan: args.plan,
+    socketPath: args.socketPath,
+    lifecycle: {
+      ...lifecycle,
+      bringUp: (plan, api) =>
+        lifecycle.bringUp(plan, api).pipe(Effect.catchIf(Schema.is(ServiceStartError), () => Effect.void)),
+    },
+  });
+  const refused = yield* runProbe(
+    {
+      id: "live-app.refused",
+      policy: { maxAttempts: 240, delay: Duration.millis(250), timeout: Duration.seconds(60) },
+    },
+    Effect.gen(function* () {
+      const report = app.diagnose === undefined ? "" : yield* app.diagnose(args.service);
+      if (!report.startsWith("state=exited") || !report.includes(args.refusal))
+        return yield* Effect.fail(
+          new Error(
+            `Service ${args.service} never exited with ${JSON.stringify(args.refusal)}. Last observation: ${report}`,
+          ),
+        );
+    }),
+  );
+  if (refused.outcome !== "green") return yield* Effect.fail(refused.lastError);
+  return app;
+});
 
 /**
  * Polls one command inside a running service until `accept` holds. A daemon

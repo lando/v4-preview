@@ -123,6 +123,13 @@ template plan and its `approval.planDigest`. `meta:templates:describe` and
 [Create from an MCP client](../cli/create-project.mdx#create-from-an-mcp-client)
 for the preview and exact-digest apply flow.
 
+Call `app:config:lint` with `{}` after you edit a Landofile. It checks the file
+without starting anything and is allowed by default. The result matches
+`lando app:config:lint --format=json`: read `result.valid`, then `violations` for
+each problem's `path`, `message`, and `suggestion`, and `skipped` for checks that
+couldn't run. An invalid file is still a successful call, so `isError` stays
+`false`.
+
 With MCP `2025-06-18`, every tool in `tools/list` carries a compact `outputSchema`.
 It describes the envelope and the result's first-level fields, required keys,
 simple types, and union variants. Nested objects are permissive summaries rather
@@ -652,10 +659,11 @@ break a working task, read the resource, and the tool leaves the list and gains
 a record. When a read changes the catalog, the server sends
 `notifications/tools/list_changed`.
 
-The session keeps the environment it started with. Editing a source file can
-take effect through a resource read, but changing a variable in your shell
-does not change a running server's environment. Start a new MCP session when
-you need it to use a different environment.
+Refreshing the catalog does not reload global configuration. A running
+`lando mcp` server keeps the global settings it read at startup. After you edit
+`config.yml`, run `lando config set`, or change a Lando environment variable,
+restart the Lando server from your MCP client so the next session uses the
+new settings.
 
 The records cover only commands this session is allowed to expose:
 
@@ -1012,6 +1020,7 @@ expect(result.stdout.trimEnd().split("\n").map((line) => decode(line)).filter((f
     <Step name="verify-read-only-tools">
       <Verify command="lando mcp --list --format=json" expect={{ stdout: { regex: "\"id\":\"app:config:get\"" } }} />
       <Verify command="lando mcp --list --format=json" expect={{ stdout: { regex: "\"id\":\"app:config:view\"" } }} />
+      <Verify command="lando mcp --list --format=json" expect={{ stdout: { regex: "\"id\":\"app:config:lint\"" } }} />
       <Verify command="lando mcp --list --format=json" expect={{ stdout: { not: { regex: "\"id\":\"app:config:set\"" } } }} />
     </Step>
   </Scenario>

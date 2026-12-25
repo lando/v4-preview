@@ -121,7 +121,7 @@ Init answers aren't final. Change `php`, `database`, `composer`, or `webroot` un
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"allowOverride\":\\s*true" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"webroot\":\\s*\"[.]\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"mariadb:11\\.4\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"composer\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
+      <Verify command="lando help composer --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"appserver\"[\\s\\S]*\"program\":\\s*\"composer\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"php\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
     </Step>
     <Step name="start">
@@ -173,5 +173,5 @@ Init answers aren't final. Change `php`, `database`, `composer`, or `webroot` un
 - [Add PHP](../services/php.mdx)
 - [Add Apache](../services/apache.mdx)
 - [Add MariaDB](../services/mariadb.mdx)
-- [Install an extra PHP extension](../services/php-customization.mdx)
+- [Add a PHP extension](../services/php-customization.mdx#add-a-php-extension)
 - [Import and export app databases](../tooling/db-import-export.mdx)

@@ -155,6 +155,12 @@ export const CODEGEN_CATALOG = [
     dependsOn: ["bundled-plugins", "setup-plugin-flags"],
   },
   {
+    id: "config-key-candidates",
+    ownership: "derived",
+    script: "build-config-key-candidates.ts",
+    workspace: "repo",
+  },
+  {
     id: "mcp-allowlist",
     ownership: "derived",
     script: "build-mcp-allowlist.ts",
@@ -240,6 +246,12 @@ export const CODEGEN_CATALOG = [
     id: "warning-code-reference",
     ownership: "derived",
     script: "build-warning-code-reference.ts",
+    workspace: "repo",
+  },
+  {
+    id: "php-extension-reference",
+    ownership: "derived",
+    script: "build-php-extension-reference.ts",
     workspace: "repo",
   },
   {

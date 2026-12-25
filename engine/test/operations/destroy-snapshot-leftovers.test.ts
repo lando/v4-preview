@@ -210,6 +210,9 @@ test("a purge that finds its only leftover already gone reports nothing destroye
   try {
     const result = await Effect.runPromise(destroy(harness, { purgeSnapshots: true }));
     expect(result).toMatchObject({ outcome: "unchanged", snapshotsRemoved: 0 });
+    expect(
+      byTag(harness.events, "task.start").map(({ taskId }) => taskId.endsWith("host-proxy")),
+    ).not.toContain(true);
   } finally {
     raced.mockRestore();
   }

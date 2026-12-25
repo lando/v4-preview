@@ -251,3 +251,26 @@ test("humanAdvice strips redundant generic doctor prompts across multi-cause cha
     "Start Podman first. Verify `DOCKER_HOST` points at the socket. Run `lando doctor --provider=podman` to inspect the Podman socket, then retry. Check socket permissions.",
   ]);
 });
+
+test("names the file outside the project that a refused event step leads to", () => {
+  const report = buildBugReport({
+    error: new HostApprovalRequiredError({
+      appRoot: "/fixture",
+      items: [
+        {
+          kind: "event-command",
+          file: "/fixture/.lando.yml",
+          path: ["events", "post-start", 0],
+          detail: "dumps/shop.sql leads to /elsewhere/shop.sql, outside the project",
+        },
+      ],
+      message: "Approval required.",
+      remediation: "Run `lando app:trust`.",
+    }),
+    context: { commandId: "app:start" },
+    sourceEnv: {},
+  });
+  expect(renderPlainBugReport(report)).toContain(
+    "#events.post-start[0]: dumps/shop.sql leads to /elsewhere/shop.sql, outside the project",
+  );
+});

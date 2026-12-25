@@ -5,13 +5,14 @@ import type {
   PluginRegistry,
   RuntimeProviderRegistry,
 } from "@lando/sdk/services";
+import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, type Layer } from "effect";
 import type { GlobalConfigSnapshot } from "../services/config.ts";
 import type { LandoRuntimeOptions } from "./runtime-options.ts";
 
 export type RuntimeLayer = Layer.Layer<never, ConfigError | LandoRuntimeBootstrapError>;
 export type ProviderRuntimeLayer = Layer.Layer<
-  PathsService | RuntimeProviderRegistry | PluginRegistry,
+  PathsService | RuntimeProviderRegistry | PluginRegistry | PrivateFileAccessService,
   ConfigError | LandoRuntimeBootstrapError
 >;
 

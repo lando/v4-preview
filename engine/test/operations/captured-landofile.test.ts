@@ -183,7 +183,7 @@ test("direct tooling instantiates authored vars without activating copied data a
     runTooling({ name: "probe" }, { ...f.target, landofile }).pipe(Effect.provide(f.layer)),
   );
   // Then
-  expect(f.calls[0]?.command[2]).toBe('{{ event.CANARY }} "$@"');
+  expect(f.calls[0]?.command[2]).toBe("{{ event.CANARY }}");
   expect(f.calls[0]?.env?.COUNT).toBe("17");
 });
 

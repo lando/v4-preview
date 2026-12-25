@@ -25,12 +25,6 @@ services:
     routes:
       - hostname: "vite.{{ app.name }}.{{ proxy.defaultDomain }}"
 tooling:
-  composer:
-    cmds:
-      - composer
-    description: "Run Composer inside the appserver service."
-    wrapper: true
-    service: appserver
   wp:
     cmds:
       - wp

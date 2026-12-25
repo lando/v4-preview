@@ -6,7 +6,8 @@ import { DateTime, Effect } from "effect";
 const joinItems = (items: ReadonlyArray<string>): string =>
   `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 
-const replacementReason = (reason: ServiceContainerChange["reason"]): string => {
+/** Completes "Lando replaced web's container ...". */
+export const replacementReason = (reason: ServiceContainerChange["reason"]): string => {
   switch (reason) {
     case "config":
       return "because its configuration changed";
@@ -22,6 +23,10 @@ const replacementReason = (reason: ServiceContainerChange["reason"]): string => 
       return "because it was missing a network";
     case "host-port":
       return "because its host port was taken";
+    case "secret-file":
+      return "because the value of a secret file changed";
+    case "data-root":
+      return "because an earlier Lando version created it";
     case "reconcile":
     case undefined:
       return "because it was recreated on request";
@@ -55,17 +60,16 @@ const createdNotice = (services: ReadonlyArray<string>): string =>
 export const publishApplyOutcomeNotices = Effect.fnUntraced(function* (
   events: Pick<EventService["Service"], "publish">,
   services: Readonly<Record<string, ServiceContainerChange>> | undefined,
-  options: { readonly created: boolean },
+  createdAcrossWaves: Readonly<Record<string, ServiceContainerChange>> | undefined,
 ) {
-  if (services === undefined) return;
-  for (const [name, change] of Object.entries(services)) {
+  for (const [name, change] of Object.entries(services ?? {})) {
     if (change.action !== "replaced") continue;
     yield* events.publish(
       MessageInfoEvent.make({ body: replacedNotice(name, change), timestamp: DateTime.nowUnsafe() }),
     );
   }
-  if (!options.created) return;
-  const created = Object.entries(services)
+  if (createdAcrossWaves === undefined) return;
+  const created = Object.entries(createdAcrossWaves)
     .filter(([, change]) => change.action === "created")
     .map(([name]) => name);
   if (created.length === 0) return;

@@ -33,7 +33,7 @@ import {
 import { type ManifestDiagnostic, selectPluginManifests } from "./manifest-selection.ts";
 import { type PluginCapabilityIndexError, makePluginCapabilityIndex } from "./module-set.ts";
 import { type DiscoveredPlugin, systemPluginsFromModules } from "./plugin-discovery.ts";
-import type { PluginPackageRoot } from "./plugin-module-path.ts";
+import type { PluginPackageRoot } from "./plugin-package-root.ts";
 import { pluginSelectionDirectories } from "./selection.ts";
 
 export type PluginContributionSource = "bundled" | "system" | "user" | "app" | "explicit";
@@ -44,8 +44,6 @@ export interface LoadedPluginContribution extends DiscoveredPlugin {
   readonly packageRoot?: PluginPackageRoot;
   readonly implementation?: PluginImplementation;
   readonly implementationStable?: boolean;
-  /** Why this selected plugin's entry failed to import; only its own contributions fail. */
-  readonly loadFailure?: PluginLoadError;
 }
 
 export type CertificateAuthorityAcquisition =
@@ -67,6 +65,8 @@ export interface GraphCommandCandidate {
   readonly source: PluginContributionSource;
   readonly load: ExecutableCommandLoader;
   readonly descriptor: import("@lando/sdk/schema").CommandContribution;
+  /** After `load`: the installed files its code came from, or undefined when none or they changed while loading. */
+  readonly loadedImplementation?: () => Promise<PluginImplementation | undefined>;
 }
 
 export interface PluginContributionGraphShape {

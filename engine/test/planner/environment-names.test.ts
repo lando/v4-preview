@@ -54,7 +54,7 @@ const planWithFeatureEnv = async (environment: Readonly<Record<string, string>>)
           Layer.succeed(PluginRegistry, {
             ...registry,
             loadServiceType: () => Effect.succeed(serviceType),
-            loadServiceFeature: () => Effect.succeed(feature),
+            loadServiceFeature: () => Effect.succeed({ definition: feature, pluginId: "test" }),
           }),
         );
       }).pipe(Effect.result, Effect.provide(Layer.mergeAll(PluginRegistryLayer.layer, BunFileSystem.layer))),

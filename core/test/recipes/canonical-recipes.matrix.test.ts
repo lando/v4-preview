@@ -28,9 +28,9 @@ const CANONICAL_ANSWERS: Readonly<Record<string, CanonicalAnswers>> = {
   bedrock: { name: "bedrock-canon", extras: { php: "8.3", redis: "true", cron: "true" } },
   laravel: {
     name: "laravel-canon",
-    extras: { php: "8.3", database: "postgres:16", worker: "true", scheduler: "true" },
+    extras: { php: "8.3", database: "postgres:16", redis: "true", worker: "true", scheduler: "true" },
   },
-  symfony: { name: "symfony-canon", extras: { php: "8.3", database: "postgres:16" } },
+  symfony: { name: "symfony-canon", extras: { php: "8.3", database: "postgres:16", redis: "true" } },
   lamp: { name: "lamp-canon", extras: { php: "8.3" } },
   lemp: { name: "lemp-canon", extras: { php: "8.3" } },
   "node-api": {
@@ -124,7 +124,6 @@ const providerCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native" as const,
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none" as const,
   serviceFileCopy: "none" as const,
@@ -229,6 +228,9 @@ describe("recipe layer — every bundled recipe parses, renders, discovers, and 
     ["postgres:18", "mariadb:11.4", "mysql", "3306", "11.4.0-MariaDB&charset=utf8mb4"],
     ["postgres:18", "mariadb:11.8", "mysql", "3306", "11.8.0-MariaDB&charset=utf8mb4"],
     ["mariadb:11.8", "postgres:16", "postgresql", "5432", "16&charset=utf8"],
+    ["mysql:8.4", "mysql:8.0", "mysql", "3306", "8.0.0&charset=utf8mb4"],
+    ["postgres:16", "mysql:8.4", "mysql", "3306", "8.4.0&charset=utf8mb4"],
+    ["mariadb:11.4", "mysql:9.7", "mysql", "3306", "9.7.0&charset=utf8mb4"],
   ] as const)(
     "plans the Symfony URL after changing %s to %s",
     async (initial, database, driver, port, version) => {
@@ -409,7 +411,7 @@ describe("recipe layer — every bundled recipe parses, renders, discovers, and 
                 expect(
                   Object.keys(planned?.environment ?? {}).filter((key) => key.startsWith("DB_")),
                 ).toEqual([]);
-                expect(planned?.dotenv?.values).toEqual({ DB_CONNECTION: "sqlite" });
+                expect(planned?.dotenv?.values).toEqual({ DB_CONNECTION: "sqlite", REDIS_HOST: "cache" });
                 continue;
               }
               // The password stays a runtime binding; every other DB_* name lives in .env.

@@ -44,6 +44,7 @@ Build-visible code and data MUST be statically imported or explicitly embedded. 
 |---|---|---|
 | `lando --version` / `lando version` | < 50 ms | < 30 ms |
 | `lando shellenv` | < 50 ms | < 30 ms |
+| `lando completion <shell>` and one shell completion reply (§8.4.3) | < 50 ms | < 30 ms |
 | `lando recipes` | < 80 ms | < 50 ms |
 | `lando list` with no apps | < 200 ms | < 100 ms |
 | `lando <tooling-cmd>` against a running app | < 600 ms including provider exec | < 250 ms including provider exec |
@@ -117,7 +118,7 @@ Schemas that decode authored input (Landofile, global config, plugin and recipe 
 | `lodash`, `underscore`, `ramda` | Effect `Array`, `Record`, and `Match` |
 | `dockerode`, `docker-modem`, any Docker-specific library | provider abstractions |
 | `dockerfile-generator`, `mkcert`, `node-forge` | plugins |
-| `js-yaml` | Effect-Schema-aware parsing behind `LandofileParser` |
+| `js-yaml` | The shared `@lando/sdk/yaml` reader; the Lando 3 reader for translation (§7.3) |
 | `inquirer`, `prompts` | `InteractionService` |
 | `yargs`, `commander` | native command dispatcher and registry |
 | `listr2` | `Renderer`; renderer plugins may use it internally |

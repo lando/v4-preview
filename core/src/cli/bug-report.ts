@@ -190,7 +190,8 @@ const logTailField = (value: unknown): readonly [string, string] | undefined => 
 
 // Only inventory categories and schema locations may cross the human diagnostic boundary.
 const hostExposureLocations = [
-  /^bind-mount: services\.<redacted>\.(?:(?:volumes|mounts|configs)(?:\.\d+)?|(?:mounts\.\d+|appMount)\.includes(?:\.\d+)?|appMount)$/u,
+  /^bind-mount: (?:services\.<redacted>\.(?:(?:volumes|mounts|configs)(?:\.\d+)?|(?:mounts\.\d+|appMount)\.includes(?:\.\d+)?|appMount)|configs\.<redacted>\.file)$/u,
+  /^secret-file: (?:services\.<redacted>\.(?:build\.)?secrets(?:\.\d+)?|secrets\.<redacted>\.file)$/u,
   /^container-security: services\.<redacted>\.(?:privileged|cap_add|cap_drop|devices|security_opt|gpus|deploy(?:\.resources\.reservations\.devices)?)$/u,
   /^agent-forwarding: (?:sshAgent(?:\.(?:socket|sidecar))?|gpgAgent(?:\.(?:socket|forward))?)$/u,
   /^router-bind: router\.bindAddress$/u,
@@ -255,9 +256,10 @@ const diagnosticFields = (
       error._tag === "HostApprovalRequiredError" &&
       Schema.is(HostApprovalRequiredError.fields.items)(value)
     ) {
-      const entries = value.map(({ kind, file, path }) => {
+      const entries = value.map(({ kind, file, path, detail }) => {
         const location = path.length === 0 ? file : `${file}#${formatDiagnosticPath(path)}`;
-        return `  ${escapeDiagnosticText(kind)} — ${escapeDiagnosticText(location)}`;
+        const reaches = detail === undefined ? "" : `: ${escapeDiagnosticText(detail)}`;
+        return `  ${escapeDiagnosticText(kind)} — ${escapeDiagnosticText(location)}${reaches}`;
       });
       push(key, `\n${entries.join("\n")}`);
     } else if (key === "listener" && Schema.is(ListenerObservation)(value)) {
@@ -280,6 +282,15 @@ const diagnosticFields = (
   }
   return out;
 };
+
+const contextFields = (
+  context: ProjectedFailure["failureContext"],
+  redact: RedactComponent,
+): ReadonlyArray<readonly [string, string]> =>
+  Object.entries(context ?? {}).flatMap(([key, value]) => {
+    const text = typeof value === "string" ? value : value.join(", ");
+    return text === "" ? [] : [[key, redact(text)] as const];
+  });
 
 export const renderPlainBugReport = (
   envelope: BugReportEnvelope,
@@ -436,6 +447,7 @@ export const buildBugReport = (
   input: {
     readonly error: unknown;
     readonly additionalErrors?: ProjectedFailure["additionalErrors"];
+    readonly failureContext?: ProjectedFailure["failureContext"];
     readonly context: BugReportContext;
     readonly redactor?: Redactor;
     readonly sourceEnv?: Readonly<Record<string, string | undefined>>;
@@ -518,7 +530,10 @@ export const buildBugReport = (
       ...(deepest === undefined ? [] : [["cause", redactor.redactString(deepest._tag)] as const]),
       ...causeFields,
     ],
-    diagnosticFields(error, redactor.redactString, templateExposures),
+    [
+      ...diagnosticFields(error, redactor.redactString, templateExposures),
+      ...contextFields(input.failureContext, redactor.redactString),
+    ],
   );
   const issues = diagnostics.flatMap((item) => item.issues ?? []);
   const failures = Array.isArray(error.failures) ? redactor.redactValue(error.failures) : undefined;
@@ -570,6 +585,7 @@ export const buildBugReport = (
               redactor,
               error: additionalError,
               additionalErrors: [],
+              failureContext: undefined,
             });
             const identity = [
               ["appId", additional.appId, appId],

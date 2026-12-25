@@ -5,7 +5,7 @@ recipe:
   options:
     database: postgres
   producer:
-    contentDigest: sha256:c71f1aaef3a6a9bc102305b5dabfb0c2322e2412412aa0f6f272adf2ddadb43e
+    contentDigest: sha256:51fddc5f82984392baf0ac2399cdf67462ae322c47a069d8f586a2a09e0f4d0e
     manifestVersion: 0.1.0
     packageName: "@lando/recipe-rails"
     recipeId: rails
@@ -24,16 +24,14 @@ services:
       artifact:
         - "apt-get update && apt-get install -y --no-install-recommends build-essential git libpq-dev libyaml-dev"
         - "gem install rails --no-document"
-    depends_on:
-      - cache
-      - database
+    depends_on: [cache, database]
     environment:
       PGHOST: database
       PGPASSWORD: "{{ services.database.creds.password }}"
       PGPORT: "{{ services.database.port }}"
       PGUSER: "{{ services.database.creds.user }}"
       RAILS_LOG_TO_STDOUT: "true"
-      REDIS_URL: redis://cache:6379
+      REDIS_URL: "{{ services.cache.connectionUrl }}"
     framework: rails
     port: 3000
     routes:
@@ -46,21 +44,17 @@ services:
     restart: unless-stopped
 tooling:
   bundle:
-    cmds:
-      - bundle
+    cmds: [bundle]
     description: "Run Bundler inside the web service."
     service: web
     wrapper: true
   rails:
-    cmds:
-      - rails
+    cmds: [rails]
     description: "Run the Rails CLI inside the web service."
     service: web
     wrapper: true
   rake:
-    cmd:
-      - :ruby-local
-      - rake
+    cmd: [":ruby-local", rake]
     description: "Run Rake inside the web service."
     service: web
     wrapper: true

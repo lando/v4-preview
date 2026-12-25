@@ -1,3 +1,6 @@
+import { withDeadline } from "@lando/sdk/command-result";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { runProbeDetailed } from "@lando/sdk/probe";
 import {
   type AppPlanBase,
   type DataStorePlan,
@@ -13,12 +16,44 @@ import {
   planDataId,
 } from "@lando/sdk/schema";
 import type { RuntimeProviderShape, ServiceRuntimeInfo } from "@lando/sdk/services";
-import { Effect, Result } from "effect";
+import { Duration, Effect, Result } from "effect";
 import type { AdoptionReceipt } from "./data-root-ownership.ts";
 import type { VolumeHolder } from "./ephemeral-data-helpers.ts";
 import { type PlannedVolumeLocation, provePlannedVolume } from "./planned-volume-proof.ts";
 
-const OBSERVE_TIMEOUT = "2 seconds";
+const OBSERVE_LIMIT = Duration.seconds(10);
+const OBSERVE_ATTEMPTS = 3;
+
+/**
+ * Bound one read of a database's container or volume. A busy host can take several seconds to answer,
+ * so a read that runs out of time is asked again; a read that fails is not.
+ */
+export const observeWithinLimit = <A, E>(
+  read: Effect.Effect<A, E>,
+  subject: { readonly providerId: string; readonly what: string },
+): Effect.Effect<A, E | ProviderUnavailableError> =>
+  runProbeDetailed(
+    {
+      id: "database-observation",
+      policy: { maxAttempts: OBSERVE_ATTEMPTS },
+      classify: ({ _tag }) => (_tag === "Completed" ? "green" : "red"),
+    },
+    withDeadline(Effect.interruptible(read), OBSERVE_LIMIT),
+  ).pipe(
+    Effect.flatMap(({ last }) =>
+      last?.value._tag === "Completed"
+        ? Effect.succeed(last.value.value)
+        : Effect.fail(
+            new ProviderUnavailableError({
+              providerId: subject.providerId,
+              operation: "observe-database",
+              message: `The container runtime did not finish reading ${subject.what} within ${OBSERVE_ATTEMPTS * Duration.toSeconds(OBSERVE_LIMIT)} seconds.`,
+              remediation:
+                "The container runtime may be busy. Wait for other work to finish, then try again. If it keeps happening, run `lando doctor`.",
+            }),
+          ),
+    ),
+  );
 
 /** A container that may be executing on the volume. `service` names one of the plans' own services. */
 export type QuietVolumeHolder = VolumeHolder & { readonly service?: ServiceName };
@@ -32,7 +67,7 @@ export type QuietVolumePurpose = "read" | "replace";
  * The app's own authored services block a replacement but not a read. Plan services are inspected
  * only when an executing holder other than the occupant is left.
  */
-const blockingVolumeHolders = Effect.fnUntraced(function* (input: {
+export const blockingVolumeHolders = Effect.fnUntraced(function* (input: {
   readonly provider: Pick<RuntimeProviderShape, "inspect">;
   readonly plans: readonly AppPlanBase[];
   readonly store: string;
@@ -54,9 +89,10 @@ const blockingVolumeHolders = Effect.fnUntraced(function* (input: {
         continue;
       inspected.add(key);
       const own = ServiceName.make(name);
-      const { containerId, status } = yield* input.provider
-        .inspect({ app: plan.id, service: own, plan })
-        .pipe(Effect.timeout(OBSERVE_TIMEOUT));
+      const { containerId, status } = yield* observeWithinLimit(
+        input.provider.inspect({ app: plan.id, service: own, plan }),
+        { providerId: plan.provider, what: "a service container" },
+      );
       const holder = containerId === undefined ? undefined : blocking.get(containerId);
       if (holder === undefined) continue;
       if (input.purpose === "read" || clonedServiceParent(service) !== undefined || isIdleRunStatus(status))
@@ -196,10 +232,10 @@ export const observeBoundContainerVolume = Effect.fnUntraced(function* (input: {
   const observe = provider.observeBoundVolume;
   if (observe === undefined)
     return { kind: "refused", reason: "capability-missing", capability: "observeBoundVolume" };
-  const observed = yield* observe(
-    { app: plan.id, service, plan, expectedContainerId: containerId },
-    target,
-  ).pipe(Effect.timeout(OBSERVE_TIMEOUT), Effect.result);
+  const observed = yield* observeWithinLimit(
+    observe({ app: plan.id, service, plan, expectedContainerId: containerId }, target),
+    { providerId: plan.provider, what: "the database volume" },
+  ).pipe(Effect.result);
   if (Result.isFailure(observed)) return observationFailed("volume", observed.failure);
   const volume = observed.success;
   const physical = volume.identity;
@@ -288,9 +324,10 @@ const observeQuiet = Effect.fnUntraced(function* (
         });
   if (volume.kind !== "matched") return volume;
 
-  const inspected = yield* provider
-    .inspect({ app: plan.id, service, plan })
-    .pipe(Effect.timeout(OBSERVE_TIMEOUT), Effect.result);
+  const inspected = yield* observeWithinLimit(provider.inspect({ app: plan.id, service, plan }), {
+    providerId: plan.provider,
+    what: "the database container",
+  }).pipe(Effect.result);
   if (Result.isFailure(inspected)) return observationFailed("container", inspected.failure);
   const runtime = inspected.success;
   if (occupant.kind === "none") {

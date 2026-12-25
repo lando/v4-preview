@@ -4,9 +4,6 @@ services:
   appserver:
     type: "php:8.3"
 tooling:
-  composer:
-    service: appserver
-    cmd: composer
   phpunit:
     service: appserver
     cmd: [":php-local", "phpunit"]

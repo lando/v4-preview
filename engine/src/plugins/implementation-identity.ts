@@ -2,7 +2,7 @@ import type { BigIntStats } from "node:fs";
 import { lstat, readdir, readlink, realpath, stat } from "node:fs/promises";
 import { join, relative } from "node:path";
 
-import { packageRootPath } from "./plugin-module-path.ts";
+import { packageRootPath } from "./plugin-package-root.ts";
 
 /** Machine-local executable identity. No file contents are read. */
 export interface PluginImplementation {

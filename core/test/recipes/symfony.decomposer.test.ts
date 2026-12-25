@@ -4,7 +4,7 @@ import type { RecipeDecomposeInput } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result } from "effect";
 import { createProjectTool } from "../../src/recipes/builtin/source-php.ts";
-import { bundledRecipe, recompiledBundledDigest } from "../_support/bundled-recipe.ts";
+import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
 
 const {
   decomposer: symfonyDecomposer,
@@ -13,8 +13,14 @@ const {
   manifest,
 } = bundledRecipe("symfony");
 
-const defaults = { php: "8.5", database: "postgres:16", composer: "2", webroot: "public" };
-const alternate = { php: "8.1", database: "mariadb:11.4", composer: "2.7.7", webroot: "/app/web" };
+const defaults = { php: "8.5", database: "postgres:16", composer: "2", webroot: "public", redis: false };
+const alternate = {
+  php: "8.1",
+  database: "mariadb:11.4",
+  composer: "2.7.7",
+  webroot: "/app/web",
+  redis: true,
+};
 const validInput: RecipeDecomposeInput = { producer: symfonyProducer, options: defaults, secrets: {} };
 const decomposer = symfonyDecomposer({
   redactor: { redactString: (text) => text, redactPrefix: (text) => text, redactValue: (value) => value },
@@ -25,32 +31,25 @@ const expected = {
   services: {
     appserver: {
       type: "php:{{ recipe.php }}",
+      framework: "symfony",
       webroot: "{{ recipe.webroot }}",
       composer: "{{ recipe.composer }}",
       allowOverride: true,
       port: 80,
       environment: {
         DATABASE_URL:
-          '{{ startsWith(recipe.database, "postgres:") ? "postgresql" : "mysql" }}://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}?serverVersion={{ split(recipe.database, ":")[1] }}{{ startsWith(recipe.database, "postgres:") ? "&charset=utf8" : ".0-MariaDB&charset=utf8mb4" }}',
-        REDIS_URL: "redis://cache:6379",
+          '{{ services.database.connectionUrl }}?serverVersion={{ split(recipe.database, ":")[1] }}{{ startsWith(recipe.database, "postgres:") ? "&charset=utf8" : startsWith(recipe.database, "mariadb:") ? ".0-MariaDB&charset=utf8mb4" : ".0&charset=utf8mb4" }}',
       },
-      depends_on: ["database", "cache"],
+      depends_on: ["database"],
       routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
     },
     database: { type: "{{ recipe.database }}" },
-    cache: { type: "redis" },
   },
   tooling: {
     console: {
       service: "appserver",
       description: "Run the Symfony console inside the appserver service.",
       cmd: [":php-local", "bin/console"],
-      wrapper: true,
-    },
-    composer: {
-      service: "appserver",
-      description: "Run Composer inside the appserver service.",
-      cmds: ["composer"],
       wrapper: true,
     },
     "create-project": createProjectTool,
@@ -78,15 +77,10 @@ describe("symfony decomposition", () => {
     const result = Effect.runSync(decomposer.decompose(validInput));
     // Then provenance is retained and Composer tooling is present.
     const provenance = { id: "symfony", version: "0.1.0", producer: symfonyProducer, options: defaults };
-    expect<unknown>(result).toEqual({ fragment: { ...expected, recipe: provenance }, provenance });
-    if (typeof result.fragment === "string") throw new TypeError("Expected an object fragment.");
-    const services = result.fragment.services;
-    if (services === undefined || typeof services === "string" || "_tag" in services)
-      throw new TypeError("Expected an object service map.");
-    const appserver = services.appserver;
-    if (appserver === undefined || typeof appserver === "string")
-      throw new TypeError("Expected an object appserver service.");
-    expect(Object.keys(appserver).sort()).toEqual(Object.keys(expected.services.appserver).sort());
+    expect<unknown>({ ...result, fragment: selectedFragment(result.fragment) }).toEqual({
+      fragment: { ...expected, recipe: provenance },
+      provenance,
+    });
   });
 
   test("returns the exact authoring fragment when non-default options are supplied", () => {
@@ -96,8 +90,22 @@ describe("symfony decomposition", () => {
     const result = Effect.runSync(decomposer.decompose({ ...validInput, options }));
     // Then option values stay in provenance, not interpolated service fields.
     const provenance = { id: "symfony", version: "0.1.0", producer: symfonyProducer, options };
-    expect<unknown>(result).toEqual({
-      fragment: { ...expected, recipe: provenance },
+    const { appserver } = expected.services;
+    expect<unknown>({ ...result, fragment: selectedFragment(result.fragment) }).toEqual({
+      fragment: {
+        ...expected,
+        recipe: provenance,
+        services: {
+          ...expected.services,
+          appserver: {
+            ...appserver,
+            extensions: ["redis"],
+            environment: { ...appserver.environment, REDIS_URL: "{{ services.cache.connectionUrl }}" },
+            depends_on: ["database", "cache"],
+          },
+          cache: { type: "redis" },
+        },
+      },
       provenance,
     });
   });

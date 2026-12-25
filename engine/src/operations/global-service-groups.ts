@@ -27,6 +27,7 @@ import {
   advanceGlobalRecordedPlan,
   retireGlobalReplacement,
 } from "./global-retained-plan.ts";
+import { selectGlobalGroupPlan } from "./global-selected-plan.ts";
 import { publishStartWarnings } from "./start-warnings.ts";
 
 export const serviceGroups = (
@@ -110,12 +111,7 @@ export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(
         );
         const result = yield* settleOrdinaryFailure(
           Effect.gen(function* () {
-            const built = yield* build({
-              ...plan,
-              services: Object.fromEntries(
-                Object.entries(plan.services).filter(([, service]) => names.has(service.name)),
-              ),
-            });
+            const built = yield* build(selectGlobalGroupPlan(plan, names));
             for (const [name, artifact] of built.artifacts) artifacts.set(name, artifact);
             const { plan: builtPlan, certificates } = yield* prepareServiceCertificates(built.plan);
             if (apply.beforeApply !== undefined) yield* apply.beforeApply;
@@ -141,6 +137,10 @@ export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(
                 provider: apply.provider,
                 plan: runtimePlan,
                 credentialPlan: plan,
+                alsoHandled: [
+                  ...apply.services.map(({ name }) => name),
+                  ...(apply.removals ?? []).map(({ observation }) => observation.service),
+                ],
                 previousPlan: apply.previousPlan,
                 ...(apply.volumeBaseline === undefined ? {} : { volumeBaseline: apply.volumeBaseline }),
                 certificates,
@@ -151,7 +151,7 @@ export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(
                 beforeApply: Effect.gen(function* () {
                   if (apply.beforeApply !== undefined) yield* apply.beforeApply;
                   if (apply.replacement !== undefined)
-                    yield* retireGlobalReplacement(apply.provider, apply.replacement, builtPlan);
+                    yield* retireGlobalReplacement(apply.provider, apply.replacement, plan);
                   for (const removal of removals)
                     yield* apply.provider.bringDownObserved(removal.observation, "remove");
                 }),

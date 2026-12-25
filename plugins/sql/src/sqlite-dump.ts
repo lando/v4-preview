@@ -1,10 +1,8 @@
-import { mapFailures } from "@lando/sdk/command-result";
 import { SqlDumpIncompleteError, SqlRecoveryUnavailableError } from "@lando/sdk/errors";
-import { persistVerifiedStream } from "@lando/sdk/verified-stream";
 import { Effect, Stream } from "effect";
 
-import type { ExportDestination } from "./actions.ts";
-import { type DumpCompression, compressDumpStream } from "./compression.ts";
+import type { DumpCompression } from "./compression.ts";
+import { type ExportDestination, publishDump } from "./dump-publication.ts";
 import { ensureSqliteExportDestination } from "./sqlite-export-destination.ts";
 import { runSqliteHelper, sqliteScratchFile, withSqliteHelper } from "./sqlite-helper.ts";
 import type { SqliteSnapshotDeps } from "./sqlite-snapshot.ts";
@@ -98,46 +96,22 @@ export const exportSqliteDump = Effect.fn("Sql.exportSqliteDump")(function* (inp
           input.target.name,
         );
       }
-      const destination = input.destination;
-      const source = Stream.fromReadableStream({
-        evaluate: () => Bun.file(dump.host).stream(),
-        onError: (cause) =>
-          new SqlRecoveryUnavailableError({
-            message: "Cannot read the staged SQLite dump.",
-            service: input.target.name,
-            reason: String(cause),
-            remediation: "Check snapshot scratch permissions and disk health, then retry the export.",
-          }),
-      });
-      const body =
-        input.compression === "none"
-          ? source
-          : compressDumpStream(source, input.compression, input.compressionLevel);
-      switch (destination._tag) {
-        case "stdout": {
-          let sizeBytes = 0;
-          yield* Stream.runForEach(body, (chunk) =>
-            Effect.suspend(() => {
-              sizeBytes += chunk.byteLength;
-              return destination.write(chunk);
+      const published = yield* publishDump({
+        source: Stream.fromReadableStream({
+          evaluate: () => Bun.file(dump.host).stream(),
+          onError: (cause) =>
+            new SqlRecoveryUnavailableError({
+              message: "Cannot read the staged SQLite dump.",
+              service: input.target.name,
+              reason: String(cause),
+              remediation: "Check snapshot scratch permissions and disk health, then retry the export.",
             }),
-          );
-          return { accelerated: false as const, sizeBytes, format };
-        }
-        case "file":
-          return yield* persistVerifiedStream({ body, destinationPath: destination.path, mode: 0o600 }).pipe(
-            Effect.map((result) => ({ accelerated: false as const, sizeBytes: result.sizeBytes, format })),
-            mapFailures(
-              (cause) =>
-                new SqlRecoveryUnavailableError({
-                  message: `Cannot publish SQLite export ${destination.path}.`,
-                  service: input.target.name,
-                  reason: String(cause),
-                  remediation: "Check destination permissions and available disk space, then retry.",
-                }),
-            ),
-          );
-      }
+        }),
+        destination: input.destination,
+        compression: input.compression,
+        ...(input.compressionLevel === undefined ? {} : { compressionLevel: input.compressionLevel }),
+      });
+      return { ...published, format };
     }),
   );
 });

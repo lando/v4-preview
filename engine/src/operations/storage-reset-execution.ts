@@ -9,9 +9,10 @@ import {
 } from "@lando/sdk/schema";
 import type { EventServiceShape, RuntimeProviderShape } from "@lando/sdk/services";
 import { DateTime, Effect } from "effect";
+import { StartAfterStop } from "../lifecycle/interrupted-restores.ts";
 import { withHeldVolumesRemoved } from "../lifecycle/volume-removal.ts";
 import type { AdmittedStorageReset } from "./app-activation.ts";
-import { bringDownSelectedServices } from "./selected-relaunch.ts";
+import { bringDownSelectedServices } from "./bring-down-services.ts";
 import { preflightStorageReset } from "./storage-reset.ts";
 import {
   recordStorageCreated,
@@ -78,7 +79,7 @@ export const withStorageResetExecution = Effect.fnUntraced(function* <A, E, R>(
   const absent = revalidated.proof.flatMap(({ ref, previous }) => (previous.kind === "absent" ? [ref] : []));
   // Selected start removes only the re-proved holder rows; it reconciles the rest normally.
   const holderServices = new Set([...revalidated.holderRows].map(({ service }) => service));
-  yield* bringDownSelectedServices({
+  const stopped = yield* bringDownSelectedServices({
     app: input.app,
     signal: input.signal,
     providerId: plan.provider,
@@ -110,7 +111,9 @@ export const withStorageResetExecution = Effect.fnUntraced(function* <A, E, R>(
       why === "in-use" ? recordStorageDeleteRefused(ref.store) : recordStorageDeleteAbsent(ref.store),
     recordRemoval: (ref: VolumeRef) => recordStorageDeleted(ref.store),
     body: Effect.suspend(() =>
-      input.apply({ ...(volumeBaseline === undefined ? {} : { volumeBaseline }), onVolumeCreated }),
+      input
+        .apply({ ...(volumeBaseline === undefined ? {} : { volumeBaseline }), onVolumeCreated })
+        .pipe(Effect.provideService(StartAfterStop, stopped ? "lando start" : undefined)),
     ),
   });
 });

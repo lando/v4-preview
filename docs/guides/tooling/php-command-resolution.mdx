@@ -16,9 +16,6 @@ services:
   appserver:
     type: "php:8.3"
 tooling:
-  composer:
-    service: appserver
-    cmd: composer
   phpunit:
     service: appserver
     cmd: [":php-local", "phpunit"]
@@ -62,7 +59,6 @@ For a full Drupal setup with Kernel, Functional, and browser tests, see [Run Dru
     <Step name="verify-config">
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"cmd\":\\s*\\[\\s*\":php-local\",\\s*\"phpunit\"\\s*\\]" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"cmd\":\\s*\"composer\"" } }} />
     </Step>
     <Step name="lint-config">
       <Run command="lando app:config:lint --format=json" />

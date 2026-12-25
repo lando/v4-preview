@@ -214,7 +214,7 @@ router:
 
 This Landofile prefers 8080 and 8443, then walks the rest of each list. The same port and fallback settings work in the installation `config.yml`. Env aliases are `LANDO_ROUTER_HTTP_PORT`, `LANDO_ROUTER_HTTPS_PORT`, `LANDO_ROUTER_HTTP_FALLBACKS`, and `LANDO_ROUTER_HTTPS_FALLBACKS`. Fallback env values must be JSON arrays such as `[8000,8888]`.
 
-Router ports are shared by every app. After changing the `router` block in `config.yml`, run `lando setup`. Setup rescans the candidate ports and moves Traefik to the pair it picks, even while Traefik is running. Starting an app that uses the router also picks up changed router ports; with unchanged config, app and scratch starts keep the owned pair so URLs stay stable. `lando global:restart` keeps the ports Traefik already has.
+Router ports are shared by every app. After changing the `router` block in `config.yml`, run `lando setup`. Setup rescans the candidate ports and moves Traefik to the pair it picks, even while Traefik is running. Starting an app that uses the router also picks up changed router ports, and so do `lando global:start`, `lando global:restart`, and `lando global:rebuild`. With unchanged config, they all keep the owned pair so URLs stay stable.
 
 ```sh
 lando setup
@@ -260,7 +260,7 @@ If you see Lando's **404** proxy page, run `lando open` from the app directory o
 
 The page means the request reached the proxy but matched no route. It can't tell which app you meant or whether it's running. The proxy doesn't replace errors from your app. On a matched route, the default `static:nginx` web server returns **404** for a missing file and **403** for a directory without an index. See [Read missing paths and directories](../services/static.mdx#read-missing-paths-and-directories).
 
-To identify the proxy's own **404**, look for `X-Lando-Router: no-route` in the response headers. The body depends on the request:
+To identify the proxy's own **404**, look for `X-Lando-Router: no-route` in the response headers. You won't see that header on Traefik's **502** or **504** responses. If you're troubleshooting one of those, see how the [URL scanner reports gateway errors](../services/router-and-scanner.mdx#tune-the-scanner-per-service). The **404** body depends on the request:
 
 - A GET that accepts `text/html` with a positive weight gets the HTML page. HEAD with the same `Accept` header gets the HTML content type and no body.
 - With curl's default headers, `Accept: application/json`, or `Accept: text/html;q=0`, a GET returns `text/plain; charset=utf-8` with `404 page not found` and a newline. POST returns the same text even if it accepts HTML.

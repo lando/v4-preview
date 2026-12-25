@@ -31,12 +31,14 @@ import { resolveCertsDir } from "../lifecycle/service-certificate-paths.ts";
 import { withPlanVolumeCoordination } from "../lifecycle/volume-coordination.ts";
 import { volumeCreationRecorder } from "../lifecycle/volume-initialization.ts";
 import { ephemeralStepsUnsupported } from "../planner/resource-capabilities.ts";
+import { recheckProjectExposure } from "../project-approval/exposure.ts";
 import { planAppKind } from "../providers/app-placement.ts";
 import { OperationBuildsRef, withBuildProvider } from "../services/build-orchestrator.ts";
 import { runEphemeralToolingInvocation } from "../services/tooling-engine.ts";
 import { gpgAgentEligibleServices } from "../subsystems/gpg-agent/overlay.ts";
 import { cleanupAppWorkers } from "./destroy-provider.ts";
 import { GPG_HOME_SEED_SCRIPT } from "./start-gpg-agent.ts";
+import { markStepVolume } from "./start-incomplete-notice.ts";
 import { prepareStartOverlays, projectDebuggerOverlay, withStartOverlays } from "./start-overlays.ts";
 import { StepRelayHandoffRef } from "./step-relay-handoff.ts";
 
@@ -248,6 +250,8 @@ export const runEphemeralEventInvocations = Effect.fnUntraced(function* (input: 
       service === undefined
         ? input.plan
         : yield* ephemeralServicePlan(input.plan, service, input.builds, provider);
+    if (service?.secretFiles?.some(({ source }) => source.kind === "file") === true)
+      yield* recheckProjectExposure(plan);
     const result = yield* withStepOverlays(
       input,
       plan,
@@ -260,7 +264,9 @@ export const runEphemeralEventInvocations = Effect.fnUntraced(function* (input: 
           service,
           provider,
           Effect.flatMap(volumeCreationRecorder(provider, overlaid), (recorder) =>
-            runEphemeralToolingInvocation(overlaidInvocation, overlaid, provider, run, recorder),
+            runEphemeralToolingInvocation(overlaidInvocation, overlaid, provider, run, (fact) =>
+              markStepVolume(overlaid, fact).pipe(Effect.andThen(recorder(fact))),
+            ),
           ),
         ),
     );

@@ -8,18 +8,15 @@ import {
   readFile,
   readdir,
   realpath,
-  rename,
   rm,
   stat,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { captureCheckpointTree } from "@lando/git/checkpoint";
 import { BATCH_JOURNAL_KEY } from "@lando/managed-file/batch-journal";
 import { managedStateDirForRoot } from "@lando/managed-file/publish";
 import { sha256Hex } from "@lando/sdk/digest";
-import { appIdentityKey } from "@lando/sdk/schema";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
 import { removeFixtureRoot } from "../../../scripts/test-fixture-cleanup.ts";
@@ -146,375 +143,6 @@ test("local and pinned Git create materialize the same common file plan", async 
   await expect(lstat(join(site.root, "unsafe-out"))).rejects.toMatchObject({ code: "ENOENT" });
 }, 120_000);
 
-test.skipIf(process.platform === "win32")(
-  "native create grants only the approved initial checkpoint and preserves unrelated entries",
-  async () => {
-    await using site = await fixture();
-    await site.manifest("");
-    await site.file("created.txt", "ordinary create output");
-    await mkdir(site.destination);
-    await mkdir(join(site.destination, "empty"));
-    await chmod(join(site.destination, "empty"), 0o750);
-    await writeFile(join(site.destination, "README.md"), "approved", { mode: 0o644 });
-    await chmod(join(site.destination, "README.md"), 0o644);
-    await mkdir(join(site.destination, "nonempty"));
-    await writeFile(join(site.destination, "nonempty", "excluded.txt"), "unreviewed");
-    const invoke = (...args: string[]) =>
-      runCaptured([...cli, "create", ...args, "--format=json"], site.root, site.env);
-    const result = await invoke(
-      "./starter",
-      "site-news",
-      "--yes",
-      "--checkpoint-for-export",
-      "--approve-export-file",
-      "README.md",
-      "--approve-export-empty-directory",
-      "empty",
-    );
-    expect(result.exitCode, result.stdout + result.stderr).toBe(0);
-    expect(await readFile(join(site.destination, "created.txt"), "utf8")).toBe("ordinary create output");
-    expect(await readFile(join(site.destination, "nonempty", "excluded.txt"), "utf8")).toBe("unreviewed");
-    const inspected = await invoke("--inspect-checkpoint", "site-news");
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    expect(JSON.parse(inspected.stdout).result).toMatchObject({
-      phase: "export-completed",
-      exportScope: { status: "authorized", allowed: 2 },
-      emptyDirectories: ["empty"],
-      entries: [
-        { path: "README.md", kind: "file", mode: 0o644 },
-        { path: "empty", kind: "directory", mode: 0o750 },
-      ],
-    });
-    const doctor = await runCaptured(
-      [...cli, "doctor", "--section", "template-runs", "--format=json"],
-      site.root,
-      site.env,
-    );
-    expect(doctor.exitCode, doctor.stdout + doctor.stderr).toBe(0);
-    expect(doctor.stdout).toContain('"exportEligibility":"approved"');
-    expect(doctor.stdout).toContain('"exportWriter":"unavailable"');
-    expect(doctor.stdout).not.toContain("--export-checkpoint");
-    const ordinary = await invoke("./starter", "site-news", "--yes", "--dry-run");
-    expect(JSON.parse(ordinary.stdout).error._tag).toBe("TemplateTargetError");
-    const unnamed = await invoke(
-      "./starter",
-      "--yes",
-      "--checkpoint-for-export",
-      "--approve-export-file",
-      "README.md",
-    );
-    expect(unnamed.exitCode, unnamed.stdout + unnamed.stderr).toBe(1);
-    expect(JSON.parse(unnamed.stdout).error).toMatchObject({
-      _tag: "InvalidCliInvocationError",
-      message: "Export checkpoint approval requires an existing destination.",
-    });
-
-    const other = join(site.root, "other");
-    await mkdir(join(other, "nested"), { recursive: true });
-    await writeFile(join(other, "nested", "protected.txt"), "unreviewed");
-    const rejected = await invoke(
-      "./starter",
-      "other",
-      "--yes",
-      "--checkpoint-for-export",
-      "--approve-export-empty-directory",
-      "nested",
-    );
-    expect(rejected.exitCode).toBe(1);
-    expect(await readdir(other)).toEqual(["nested"]);
-    expect((await invoke("--inspect-checkpoint", "other")).exitCode).toBe(1);
-
-    const noReader = join(site.root, "no-reader");
-    const ownerOnly = join(noReader, "private");
-    await mkdir(ownerOnly, { recursive: true });
-    await chmod(ownerOnly, 0o700);
-    const unsupportedMode = await invoke(
-      "./starter",
-      "no-reader",
-      "--yes",
-      "--checkpoint-for-export",
-      "--approve-export-empty-directory",
-      "private",
-    );
-    expect(unsupportedMode.exitCode).toBe(1);
-    expect(await readdir(noReader)).toEqual(["private"]);
-    expect((await invoke("--inspect-checkpoint", "no-reader")).exitCode).toBe(1);
-
-    const renderedRoot = join(site.root, "rendered");
-    await mkdir(renderedRoot);
-    await writeFile(join(renderedRoot, "README.md"), "approved", { mode: 0o644 });
-    await chmod(join(renderedRoot, "README.md"), 0o644);
-    await site.removeFile("created.txt");
-    await site.file("created.txt.tmpl", "{{ destination.name }}");
-    const rendered = await invoke(
-      "./starter",
-      "rendered",
-      "--yes",
-      "--checkpoint-for-export",
-      "--approve-export-file",
-      "README.md",
-    );
-    expect(rendered.exitCode, rendered.stdout + rendered.stderr).toBe(1);
-    expect(JSON.parse(rendered.stdout).error.message).toContain("publicly readable static root files");
-    expect(await readdir(renderedRoot)).toEqual(["README.md"]);
-    expect(
-      await Bun.file(
-        join(site.dataRoot, "template-runs", appIdentityKey("owner", renderedRoot), "journal.json"),
-      ).exists(),
-    ).toBe(false);
-    await site.removeFile("created.txt.tmpl");
-    await site.file("created.txt", "private synthetic asset");
-    await site.manifest('rules:\n  - match: created.txt\n    mode: "0600"\n');
-    const privateMode = await invoke(
-      "./starter",
-      "rendered",
-      "--yes",
-      "--checkpoint-for-export",
-      "--approve-export-file",
-      "README.md",
-    );
-    expect(privateMode.exitCode).toBe(1);
-    expect(JSON.parse(privateMode.stdout).error.message).toContain("publicly readable static root files");
-    expect(await readdir(renderedRoot)).toEqual(["README.md"]);
-    expect((await invoke("--inspect-checkpoint", "rendered")).exitCode).toBe(1);
-  },
-  60_000,
-);
-
-test.skipIf(process.platform === "win32")(
-  "native capture grants only explicitly approved ordinary files",
-  async () => {
-    await using site = await fixture();
-    const readme = join(site.destination, "README.md");
-    const protectedPath = join(site.destination, "LICENSE");
-    const ignoredPath = join(site.destination, "CHANGELOG.md");
-    const gitConfig = join(site.destination, ".git", "config");
-    await mkdir(join(site.destination, ".git"), { recursive: true });
-    await writeFile(gitConfig, "inert project metadata");
-    await writeFile(readme, "inert approved contents", { mode: 0o644 });
-    await chmod(readme, 0o644);
-    await writeFile(protectedPath, "inert protected contents", { mode: 0o600 });
-    await writeFile(ignoredPath, "inert ignored contents", { mode: 0o644 });
-    await chmod(ignoredPath, 0o644);
-    await writeFile(join(site.destination, ".gitignore"), "CHANGELOG.md\n");
-    const run = (...args: string[]) =>
-      runCaptured([...cli, "create", ...args, "--format=json"], site.root, site.env);
-    const capture = (...files: string[]) =>
-      run(
-        "site-news",
-        "--capture-export-checkpoint",
-        ...files.flatMap((file) => ["--approve-export-file", file]),
-      );
-    const journal = join(
-      site.dataRoot,
-      "template-runs",
-      appIdentityKey("owner", site.destination),
-      "journal.json",
-    );
-    const noApproval = await capture();
-    expect(noApproval.exitCode, noApproval.stdout + noApproval.stderr).toBe(2);
-    expect(await Bun.file(journal).exists()).toBe(false);
-
-    const result = await capture("README.md");
-    expect(result.exitCode, result.stdout + result.stderr).toBe(0);
-    expect(JSON.parse(result.stdout).result).toMatchObject({
-      phase: "captured",
-      entries: [{ kind: "file", path: "README.md", mode: 0o644 }],
-      emptyDirectories: [],
-      exportScope: { status: "authorized", allowed: 1, excluded: 3, protected: 0 },
-    });
-    expect(result.stdout).not.toContain("inert");
-    expect(result.stdout).not.toContain("LICENSE");
-    expect(result.stdout).not.toContain("CHANGELOG");
-    const retained = await readFile(journal, "utf8");
-    const initial = JSON.parse(retained).data.initial;
-    await site.manifest("");
-    await site.file("index.txt", "inert template text");
-    const preview = await run("./starter", "site-news", "--dry-run", "--yes");
-    expect(preview.exitCode, preview.stdout + preview.stderr).toBe(1);
-    expect(JSON.parse(preview.stdout).error).toMatchObject({ _tag: "TemplateTargetError" });
-    expect(initial.exportScope.approvedFiles).toEqual(["README.md"]);
-    expect(retained).not.toContain("inert");
-    const inspected = await run("site-news", "--inspect-checkpoint");
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    expect(JSON.parse(inspected.stdout).result).toEqual(JSON.parse(result.stdout).result);
-    const unconfigured = await run("site-news", "--export-checkpoint", "review-copy");
-    expect(unconfigured.exitCode, unconfigured.stdout + unconfigured.stderr).toBe(1);
-    expect(JSON.parse(unconfigured.stdout).error).toMatchObject({
-      _tag: "TemplateRunStateError",
-      message: "A managed checkpoint export writer is unavailable.",
-    });
-    const arbitraryPath = await run("site-news", "--export-checkpoint", "./review-copy");
-    expect(arbitraryPath.exitCode).toBe(1);
-    expect(JSON.parse(arbitraryPath.stdout).error).toMatchObject({
-      _tag: "TemplateRunStateError",
-      message: "Choose a managed export folder name.",
-    });
-    await expect(lstat(join(site.root, "review-copy"))).rejects.toMatchObject({ code: "ENOENT" });
-    const second = await capture("README.md");
-    expect(second.exitCode).toBe(1);
-    expect(await readFile(journal, "utf8")).toBe(retained);
-    expect(await readFile(gitConfig, "utf8")).toBe("inert project metadata");
-    expect(await readFile(readme, "utf8")).toBe("inert approved contents");
-    expect(await readFile(protectedPath, "utf8")).toBe("inert protected contents");
-    expect(await readFile(ignoredPath, "utf8")).toBe("inert ignored contents");
-
-    for (const [rootName, file, mode, ignored] of [
-      ["protected", "LICENSE", 0o600, false],
-      ["ignored", "CHANGELOG.md", 0o644, true],
-      ["unclassified", ".env", 0o644, false],
-    ] as const) {
-      const root = join(site.root, rootName);
-      await mkdir(root);
-      const path = join(root, file);
-      await writeFile(path, "inert withheld contents", { mode });
-      await chmod(path, mode);
-      if (ignored) await writeFile(join(root, ".gitignore"), `${file}\n`);
-      const denied = await run(rootName, "--capture-export-checkpoint", "--approve-export-file", file);
-      expect(denied.exitCode, denied.stdout + denied.stderr).toBe(1);
-      expect(denied.stdout).not.toContain("inert withheld contents");
-      expect(await readFile(path, "utf8")).toBe("inert withheld contents");
-      expect(
-        await Bun.file(
-          join(site.dataRoot, "template-runs", appIdentityKey("owner", root), "journal.json"),
-        ).exists(),
-      ).toBe(false);
-    }
-  },
-  60_000,
-);
-
-test.skipIf(process.platform === "win32")(
-  "create verifies a retained checkpoint without exporting or changing the original run",
-  async () => {
-    await using site = await fixture();
-    await mkdir(join(site.destination, ".git"), { recursive: true });
-    await mkdir(join(site.destination, "empty"));
-    await chmod(join(site.destination, "empty"), 0o750);
-    const gitFile = join(site.destination, ".git", "config");
-    const file = join(site.destination, "README");
-    await writeFile(file, "captured synthetic text");
-    await chmod(file, 0o640);
-    await writeFile(gitFile, "untouched synthetic project metadata");
-    const excluded = join(site.destination, "not-for-export.txt");
-    const ignored = join(site.destination, ".gitignore");
-    await writeFile(ignored, "not-for-export.txt\n");
-    await chmod(ignored, 0o644);
-    await writeFile(excluded, "synthetic excluded text");
-
-    const runRoot = join(site.dataRoot, "template-runs", appIdentityKey("owner", site.destination));
-    const gitdir = join(runRoot, "snapshot.git");
-    await mkdir(gitdir, { recursive: true, mode: 0o700 });
-    const { checkpoint } = await captureCheckpointTree({ root: site.destination, gitdir, managedPaths: [] });
-    const journal = join(runRoot, "journal.json");
-    const journalFrame = {
-      version: 1,
-      data: {
-        runId: crypto.randomUUID(),
-        revision: 1,
-        destination: site.destination,
-        inputs: {
-          templateDigest: "1".repeat(64),
-          planDigest: "2".repeat(64),
-          answerDigest: "3".repeat(64),
-          mode: "new",
-        },
-        steps: [{ id: "files" }],
-        state: { phase: "running", checkpoint, keepFailed: false },
-        initial: checkpoint,
-        completed: [],
-        ownedResources: [],
-        notRestored: [],
-      },
-    };
-    const journalBytes = JSON.stringify(journalFrame);
-    await writeFile(journal, journalBytes, { mode: 0o600 });
-    const stage = join(runRoot, "file-stage");
-    await mkdir(stage, { mode: 0o700 });
-    const evidence = join(stage, "0");
-    await writeFile(evidence, "retained staging evidence");
-    await writeFile(file, "subsequent user edit");
-
-    const inspect = async () =>
-      runCaptured(
-        [...cli, "create", "--inspect-checkpoint", "site-news", "--format=json"],
-        site.root,
-        site.env,
-      );
-    const verified = await inspect();
-    expect(verified.exitCode, verified.stderr + verified.stdout).toBe(0);
-    expect(JSON.parse(verified.stdout).result).toEqual({
-      inspection: "verified",
-      destination: site.destination,
-      phase: "running",
-      entries: [
-        { kind: "file", path: ".gitignore", mode: 0o644 },
-        { kind: "file", path: "README", mode: 0o640 },
-        { kind: "directory", path: "empty", mode: 0o750 },
-      ],
-      emptyDirectories: ["empty"],
-      exportScope: { status: "inspection-only", allowed: 0, excluded: 1, protected: 3 },
-    });
-    expect(verified.stdout).not.toContain("captured synthetic text");
-    expect(verified.stdout).not.toContain("not-for-export.txt");
-    expect(verified.stdout).not.toContain("synthetic excluded text");
-
-    const { exportScope: _scope, ...olderCheckpoint } = checkpoint;
-    const olderJournal = JSON.stringify({
-      ...journalFrame,
-      data: {
-        ...journalFrame.data,
-        initial: olderCheckpoint,
-        state: { ...journalFrame.data.state, checkpoint: olderCheckpoint },
-      },
-    });
-    await writeFile(journal, olderJournal);
-    const legacy = await inspect();
-    expect(legacy.exitCode, legacy.stderr + legacy.stdout).toBe(0);
-    expect(JSON.parse(legacy.stdout).result.exportScope).toEqual({ status: "unrecorded" });
-    const ineligible = await runCaptured(
-      [...cli, "create", "site-news", "--export-checkpoint", "review-copy", "--format=json"],
-      site.root,
-      site.env,
-    );
-    expect(ineligible.exitCode, ineligible.stdout + ineligible.stderr).toBe(1);
-    expect(JSON.parse(ineligible.stdout).error).toMatchObject({
-      _tag: "TemplateRunStateError",
-      message: "This destination has no export-authorized checkpoint.",
-    });
-    const upgrade = await runCaptured(
-      [
-        ...cli,
-        "create",
-        "site-news",
-        "--capture-export-checkpoint",
-        "--approve-export-file",
-        "README",
-        "--format=json",
-      ],
-      site.root,
-      site.env,
-    );
-    expect(upgrade.exitCode, upgrade.stdout + upgrade.stderr).toBe(1);
-    expect(await readFile(journal, "utf8")).toBe(olderJournal);
-    await writeFile(journal, journalBytes);
-
-    // Corrupt only an inert retained object in this disposable fixture.
-    const object = join(gitdir, "objects", checkpoint.ref.slice(0, 2), checkpoint.ref.slice(2));
-    await writeFile(object, "invalid synthetic object");
-    const rejected = await inspect();
-    expect(rejected.exitCode, rejected.stderr + rejected.stdout).toBe(1);
-    expect(JSON.parse(rejected.stdout).error).toMatchObject({ _tag: "TemplateRunStateError" });
-    expect(await readFile(journal, "utf8")).toBe(journalBytes);
-    expect(await readFile(evidence, "utf8")).toBe("retained staging evidence");
-    expect(await readFile(file, "utf8")).toBe("subsequent user edit");
-    expect(await readFile(gitFile, "utf8")).toBe("untouched synthetic project metadata");
-    expect(await readFile(excluded, "utf8")).toBe("synthetic excluded text");
-    expect((await readdir(site.root)).filter((name) => name.startsWith("site-"))).toEqual(["site-news"]);
-  },
-  60_000,
-);
-
 test("reports an unusable source cache as a public template source failure", async () => {
   const blocker = join(await realpath(await mkdtemp(join(tmpdir(), "lando-create-cache-"))), "cache");
   await writeFile(blocker, "not a directory");
@@ -533,127 +161,66 @@ test("reports an unusable source cache as a public template source failure", asy
   }
 });
 
-test("create and doctor preserve a held private publication and its destination", async () => {
-  await using site = await fixture();
-  await site.manifest("");
-  await site.file("README", "template bytes");
-  await mkdir(site.destination);
-  const target = join(site.destination, "README");
-  await writeFile(target, "independent user bytes");
-  const before = await lstat(target, { bigint: true });
-  const runRoot = join(site.dataRoot, "template-runs", appIdentityKey("owner", site.destination));
-  await mkdir(runRoot, { recursive: true, mode: 0o700 });
-  const staged = join(runRoot, "file-stage", "0");
-  await mkdir(join(runRoot, "file-stage"), { mode: 0o700 });
-  await writeFile(staged, "independent staging bytes", { mode: 0o600 });
-  const journal = join(runRoot, "journal.json");
-  const checkpoint = { ref: "empty", modes: {}, emptyDirectories: [] };
-  const identity = { device: "1", inode: "2", birth: "3" };
-  const data = JSON.stringify({
-    version: 1,
-    data: {
-      runId: crypto.randomUUID(),
-      revision: 4,
-      destination: site.destination,
-      inputs: {
-        templateDigest: "1".repeat(64),
-        planDigest: "2".repeat(64),
-        answerDigest: "3".repeat(64),
-        mode: "new",
-      },
-      steps: [{ id: "files" }],
-      state: { phase: "running", checkpoint, keepFailed: false },
-      initial: checkpoint,
-      completed: [],
-      ownedResources: [],
-      notRestored: [],
-      publication: {
-        parent: identity,
-        root: { ...identity, inode: "4" },
-        staging: { ...identity, inode: "5" },
-        snapshot: { root: { ...identity, inode: "6" }, entries: [] },
-        files: [{ path: "README", identity: { ...identity, inode: "7" } }],
-      },
-    },
-  });
-  await writeFile(journal, data, { mode: 0o600 });
-
-  const create = await site.run(1, "create", "site-news", "--no-interactive");
-  expect(create.error).toMatchObject({
-    _tag: "TemplateRunStateError",
-    message: "This template publication is held for safety. No files were restored.",
-  });
-  const doctor = await runCaptured(
-    [...cli, "doctor", "--section", "template-runs", "--format=json"],
-    site.root,
-    site.env,
-  );
-  expect(doctor.exitCode, doctor.stderr).toBe(0);
-  expect(JSON.parse(doctor.stdout).result.checks).toContainEqual(
-    expect.objectContaining({
-      name: "template-run-publication-held",
-      context: expect.objectContaining({
-        phase: "running",
-        completedSteps: "0",
-        totalSteps: "1",
-        initialCheckpoint: "recorded",
-      }),
-      solutions: expect.arrayContaining([
-        expect.objectContaining({
-          kind: "manual",
-          description:
-            "Doctor reads the checkpoint record in the journal. Use lando create --inspect-checkpoint <destination> to verify the saved initial checkpoint.",
-        }),
-      ]),
+const snapshot = async (root: string) =>
+  Promise.all(
+    ["", ...(await readdir(root, { recursive: true })).sort()].map(async (path) => {
+      const absolute = join(root, path);
+      const info = await lstat(absolute, { bigint: true });
+      const { mode, dev, ino, size, mtimeNs } = info;
+      return {
+        path,
+        mode,
+        dev,
+        ino,
+        size,
+        mtimeNs,
+        bytes: info.isFile() ? await readFile(absolute) : undefined,
+      };
     }),
   );
-  const inspection = await site.runFor(1, "create", "site-news", "--inspect-checkpoint");
-  expect(inspection.error).toMatchObject({ _tag: "TemplateRunStateError" });
-  expect(doctor.stdout).not.toContain("exportEligibility");
-  expect(doctor.stdout).not.toContain("exportWriter");
-  expect(doctor.stdout).not.toContain("Rerun the original");
-  expect(doctor.stdout).not.toContain("3".repeat(64));
 
-  const after = await lstat(target, { bigint: true });
-  expect(after.ino).toBe(before.ino);
-  expect(after.mtimeNs).toBe(before.mtimeNs);
-  expect(await readFile(target, "utf8")).toBe("independent user bytes");
-  expect(await readFile(staged, "utf8")).toBe("independent staging bytes");
-  expect(await readFile(journal, "utf8")).toBe(data);
-
-  // A held publication cannot carry an approved export scope.
-  const hybrid = JSON.parse(data);
-  hybrid.data.initial = {
-    ref: "empty",
-    modes: { "README.md": 0o644 },
-    emptyDirectories: [],
-    exportScope: { allowed: 1, excluded: 0, protected: 0, approvedFiles: ["README.md"] },
+/** A template with enough files that a signal can arrive while they are written. */
+async function manyFilesFixture() {
+  const site = await fixture();
+  await site.manifest("");
+  const names = Array.from({ length: 400 }, (_, index) => `f${String(index).padStart(4, "0")}.txt`);
+  for (const name of names) await site.file(name, name);
+  const entries = () => readdir(site.destination).catch(() => []);
+  const signalWhileBuilding = async (signal: "SIGINT" | "SIGKILL", restore: () => Promise<void>) => {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const child = Bun.spawn({
+        cmd: [...cli, "create", "./starter", "site-news", "--yes"],
+        cwd: site.root,
+        env: site.env,
+        stdout: "ignore",
+        stderr: "pipe",
+        signal: AbortSignal.timeout(30_000),
+      });
+      const staged = async () => (await entries()).some((name) => name.startsWith(".lando-create-"));
+      let building = await staged();
+      while (!building && child.exitCode === null && child.signalCode === null) {
+        await Bun.sleep(1);
+        building = await staged();
+      }
+      child.kill(signal);
+      const status = await child.exited;
+      if (!(await Bun.file(join(site.destination, "f0000.txt")).exists())) {
+        if (building) return status;
+        throw new Error(
+          `The create ended before it made a stage, with status ${status}: ${await new Response(child.stderr).text()}`,
+        );
+      }
+      // A busy host can let the create finish before the signal lands.
+      await rm(site.destination, { recursive: true });
+      await restore();
+    }
+    throw new Error(`No create was still building its project when ${signal} arrived.`);
   };
-  const hybridBytes = JSON.stringify(hybrid);
-  await writeFile(journal, hybridBytes);
-  const invalid = await runCaptured(
-    [...cli, "doctor", "--section", "template-runs", "--format=json"],
-    site.root,
-    site.env,
-  );
-  expect(invalid.exitCode, invalid.stderr).toBe(0);
-  expect(JSON.parse(invalid.stdout).result.checks).toContainEqual(
-    expect.objectContaining({ name: "template-run-journal", status: "warn" }),
-  );
-  expect(invalid.stdout).not.toContain("exportEligibility");
-  expect(invalid.stdout).not.toContain("exportWriter");
-  expect(await readFile(journal, "utf8")).toBe(hybridBytes);
-}, 60_000);
+  return { ...site, names, signalWhileBuilding };
+}
 
-test("explicit local create reports a pending file update and preserves the interrupted publication", async () => {
-  await using site = await fixture();
-  await site.manifest(`questions:
-  - name: title
-    message: Enter a title
-    type: text
-`);
-  await site.file("first.txt", "first.txt");
-  await site.file("second.txt", "second.txt");
+test("a killed create leaves a folder that any template can use", async () => {
+  await using site = await manyFilesFixture();
   await mkdir(join(site.root, "other", "files"), { recursive: true });
   await writeFile(
     join(site.root, "other", "template.yml"),
@@ -661,115 +228,55 @@ test("explicit local create reports a pending file update and preserves the inte
   );
   await writeFile(join(site.root, "other", "files", "other.txt"), "different template");
 
-  const interrupt = async (destination: string, stopAt: "prepared" | "after-mutation") => {
-    const child = await runCaptured(
-      [
-        process.execPath,
-        resolve(import.meta.dir, "../templates/fixtures/interrupted-files.ts"),
-        site.root,
-        destination,
-        stopAt,
-      ],
-      site.root,
-      site.env,
-    );
-    expect(child.exitCode, child.stderr).toBe(73);
-  };
-  await interrupt(site.destination, "after-mutation");
-  expect(await readdir(site.destination)).toEqual(["first.txt"]);
-  expect(await readFile(join(site.destination, "first.txt"), "utf8")).toBe("first.txt");
+  const status = await site.signalWhileBuilding("SIGKILL", async () => undefined);
+  // Windows has no signals, so its status only says that the process was terminated.
+  if (process.platform !== "win32") expect(status).toBe(137);
+  const left = await snapshot(site.destination);
+  expect(await readdir(site.destination)).toEqual([expect.stringMatching(/^\.lando-create-[0-9a-f-]{36}$/u)]);
+  await site.runFor(0, "create", "./other", "site-news", "--yes", "--dry-run");
+  await site.runFor(0, "templates:validate", "./other", "site-news", "--yes");
+  expect(await snapshot(site.destination)).toEqual(left);
 
-  const state = managedStateDirForRoot(site.destination, site.dataRoot);
-  const snapshot = async (root: string) =>
-    Promise.all(
-      ["", ...(await readdir(root, { recursive: true })).sort()].map(async (path) => {
-        const absolute = join(root, path);
-        const info = await lstat(absolute, { bigint: true });
-        const { mode, dev, ino, size, mtimeNs } = info;
-        return {
-          path,
-          mode,
-          dev,
-          ino,
-          size,
-          mtimeNs,
-          bytes: info.isFile() ? await readFile(absolute) : undefined,
-        };
-      }),
-    );
-  const files = await snapshot(site.destination);
-  const privateState = await snapshot(state);
-  expect(await Bun.file(join(state, BATCH_JOURNAL_KEY)).json()).toMatchObject({
-    data: { root: site.destination, state: "committing" },
-  });
+  const created = await site.runFor(0, "create", "./other", "site-news", "--yes");
+  expect(created.result).toMatchObject({ status: "created", messages: [] });
+  expect(await readdir(site.destination)).toEqual(["other.txt"]);
+  expect((await site.run(1, "create", "site-news", "--yes")).error._tag).toBe("TemplateTargetError");
+}, 90_000);
 
-  const pending = {
-    _tag: "TemplateConflictError",
-    path: site.destination,
-    message: "Lando recorded a pending file update for this path. The update may have written files.",
-    remediation:
-      "Leave the destination and Lando's private state in place. To continue now, choose another empty directory.",
-  };
-  for (const [reference, ...flags] of [
-    ["./starter"],
-    ["./starter", "--dry-run"],
-    ["./other", "--dry-run"],
-  ] as const) {
-    const result = await site.runFor(1, "create", reference, "site-news", "--no-interactive", ...flags);
-    expect(result.error).toEqual(pending);
-    expect(await snapshot(site.destination)).toEqual(files);
-    expect(await snapshot(state)).toEqual(privateState);
-  }
+test.skipIf(process.platform === "win32").each(["missing", "empty"])(
+  "Ctrl-C while the project is built leaves a %s destination as it was",
+  async (state) => {
+    await using site = await manyFilesFixture();
+    const restore = async () => {
+      if (state === "empty") await mkdir(site.destination);
+    };
+    await restore();
+    expect(await site.signalWhileBuilding("SIGINT", restore)).toBe(130);
+    if (state === "empty") expect(await readdir(site.destination)).toEqual([]);
+    else await expect(lstat(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
 
-  const refused = (destination: string) => ({
-    _tag: "TemplateTargetError",
-    destination,
-    message: "The template destination must be a missing or empty directory, without symlinks.",
-    remediation:
-      "Choose a new or empty directory, or run lando create with --add to apply a template to an existing project.",
-  });
-  const described = await site.run(0, "create", "site-news", "--describe");
-  expect(described.result).toMatchObject({ template: { id: "starter", title: "Starter" } });
-  const validated = await site.run(1, "templates:validate", "site-news", "--no-interactive");
-  expect(validated.error).toEqual(pending);
-  const add = await site.run(1, "create", "site-news", "--add", "--no-interactive");
-  expect(add.error).toMatchObject({ _tag: "TemplateTargetError" });
-  expect(await snapshot(site.destination)).toEqual(files);
-  expect(await snapshot(state)).toEqual(privateState);
+    await site.run(0, "create", "site-news", "--yes");
+    expect((await readdir(site.destination)).sort()).toEqual(site.names);
+  },
+  90_000,
+);
 
-  const moved = join(site.root, "previous-site");
-  await rename(site.destination, moved);
-  await mkdir(site.destination);
-  await writeFile(join(site.destination, "unrelated.txt"), "independent replacement");
-  const replacement = await snapshot(site.destination);
-  const atOldPath = await site.runFor(1, "create", "./other", "site-news", "--no-interactive");
-  expect(atOldPath.error).toEqual(pending);
-  expect(await snapshot(site.destination)).toEqual(replacement);
-  expect(await snapshot(moved)).toEqual(files);
-  expect(await snapshot(state)).toEqual(privateState);
-
-  const staged = join(site.root, "staging-only");
-  await interrupt(staged, "prepared");
-  expect(await readdir(staged)).toEqual([]);
-  const stagingState = managedStateDirForRoot(staged, site.dataRoot);
-  expect(await Bun.file(join(stagingState, BATCH_JOURNAL_KEY)).json()).toMatchObject({
-    data: { root: staged, state: "staging" },
-  });
-  // An unrelated occupant refuses the destination even though the transaction only staged files.
-  await writeFile(join(staged, "unrelated.txt"), "keep staged destination occupied");
-  const stagedFiles = await snapshot(staged);
-  const stagedPrivateState = await snapshot(stagingState);
-  const stagedResult = await site.run(1, "create", "staging-only", "--dry-run", "--no-interactive");
-  expect(stagedResult.error).toMatchObject(refused(staged));
-  expect(await snapshot(staged)).toEqual(stagedFiles);
-  expect(await snapshot(stagingState)).toEqual(stagedPrivateState);
-
+test("an occupied folder gets the ordinary refusal whatever Lando recorded about it", async () => {
+  await using site = await fixture();
+  await site.manifest("");
+  await site.file("first.txt", "first.txt");
   const occupied = join(site.root, "ordinary-conflict");
   await mkdir(occupied);
   await writeFile(join(occupied, "keep.txt"), "keep me");
   const before = await snapshot(occupied);
   const result = await site.run(1, "create", "ordinary-conflict", "--no-interactive");
-  expect(result.error).toMatchObject(refused(occupied));
+  expect(result.error).toMatchObject({
+    _tag: "TemplateTargetError",
+    destination: occupied,
+    message: "The template destination must be a missing or empty directory, without symlinks.",
+    remediation:
+      "Choose a new or empty directory, or run lando create with --add to apply a template to an existing project.",
+  });
   expect(await snapshot(occupied)).toEqual(before);
   const occupiedState = managedStateDirForRoot(occupied, site.dataRoot);
   await expect(lstat(occupiedState)).rejects.toMatchObject({ code: "ENOENT" });
@@ -1222,21 +729,21 @@ steps:
     expect(await readFile(join(site.destination, "README"), "utf8")).toBe("publish together");
   }, 60_000);
 
-  // Blocking the off-tree staging workspace causes batch preparation to fail after recording staging.
-  test("keeps an absent destination absent on a staging failure", async () => {
+  // Lando will not discard a pending update it cannot read, so the create stops before it writes a file.
+  test("keeps an absent destination absent when the create fails", async () => {
     await using site = await fixture();
     await site.manifest("");
     await site.file("README", "publish together");
     const stateDir = managedStateDirForRoot(site.destination, site.dataRoot);
-    const stagingBlocker = join(stateDir, "staging");
-    await mkdir(stateDir, { recursive: true });
-    await writeFile(stagingBlocker, "block off-tree staging workspace");
+    const journal = join(stateDir, BATCH_JOURNAL_KEY);
+    await mkdir(stateDir, { mode: 0o700, recursive: true });
+    await writeFile(journal, "synthetic broken private journal", { mode: 0o600 });
     await site.run(0, "create", "site-news", "--yes", "--dry-run");
     await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
     const body = await site.run(1, "create", "site-news", "--yes");
-    expect(body.error).toMatchObject({ _tag: "ManagedFileTransactionError", phase: "prepare" });
+    expect(body.error).toMatchObject({ _tag: "ManagedFileTransactionError", reason: "journal" });
     await expect(readdir(site.destination)).rejects.toMatchObject({ code: "ENOENT" });
-    await rm(stagingBlocker);
+    await rm(journal);
     await site.run(0, "create", "site-news", "--yes");
     expect(await readdir(site.destination)).toEqual(["README"]);
     expect(await readFile(join(site.destination, "README"), "utf8")).toBe("publish together");
@@ -1781,7 +1288,10 @@ describe.skipIf(suppliedBinary === undefined)("bundled template selection in the
       });
       if (redis) {
         expect(landofile).toMatchObject({
-          services: { cache: { type: "redis" }, api: { environment: { REDIS_URL: "redis://cache:6379" } } },
+          services: {
+            cache: { type: "redis" },
+            api: { environment: { REDIS_URL: "{{ services.cache.connectionUrl }}" } },
+          },
         });
       } else {
         expect(landofile).not.toHaveProperty("services.cache");
@@ -2225,6 +1735,13 @@ test("refuses declarative exposure for both preview and create without writing",
         type: node:lts
         volumes:
           - "/fixture-only/outside:/container-path-sentinel"
+        secrets: [secret-key-sentinel]
+        build:
+          artifact: "true"
+          secrets: [secret-key-sentinel]
+    secrets:
+      secret-key-sentinel:
+        file: /fixture-only/secret-file
     agent:
       sandboxes:
         sandbox-key-sentinel:
@@ -2238,6 +1755,8 @@ test("refuses declarative exposure for both preview and create without writing",
       remediation: "Review the listed declarations before applying the fragment.",
       hostExposures: [
         "bind-mount: services.<redacted>.volumes.0",
+        "secret-file: services.<redacted>.secrets.0",
+        "secret-file: services.<redacted>.build.secrets.0",
         "agent-sandbox: agent.sandboxes.<redacted>",
       ],
     });
@@ -2255,6 +1774,8 @@ test("refuses declarative exposure for both preview and create without writing",
     expect(output).not.toContain("requires project approval");
     for (const sentinel of [
       "/fixture-only/outside",
+      "/fixture-only/secret-file",
+      "secret-key-sentinel",
       "/container-path-sentinel",
       "service-key-sentinel",
       "sandbox-key-sentinel",

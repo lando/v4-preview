@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { discoverRecipeFixtureSpecs, recipeFixtureLandofilePath } from "./recipe-fixture-specs.ts";
 
+// Gitignored CLI tables are checked by regeneration tests, not by tracked-output drift.
 export const CATALOG_OUTPUT_PATHS = [
   "core/test/fixtures/compose/manifest.json",
   "docs/reference/commands.mdx",
@@ -8,6 +9,7 @@ export const CATALOG_OUTPUT_PATHS = [
   "images/php",
   "plugins/file-sync-mutagen/mutagen-versions.json",
   "plugins/file-sync-mutagen/docker-cli-versions.json",
+  "plugins/service-lando/src/services/php-extension-pins.json",
   "plugins/service-lando/src/services/php-msmtp-pins.json",
   "plugins/service-lando/src/services/php-xdebug-pins.json",
   "plugins/github-actions/src/pins.json",

@@ -32,6 +32,7 @@ export const withProviderErrorRedaction = (
     prepareFileSyncTargets,
     quiesceRetainedFileSync,
     disposeFileSyncTargets,
+    previewApply,
     reconcileAppNetworks,
     resume,
     suspend,
@@ -93,6 +94,7 @@ export const withProviderErrorRedaction = (
       : { openAgentSocketBridge: (input) => effect(openAgentSocketBridge.call(runtime, input)) }),
     buildArtifact: (spec) => effect(runtime.buildArtifact(spec)),
     pullArtifact: (spec) => effect(runtime.pullArtifact(spec)),
+    findArtifact: (ref) => effect(runtime.findArtifact(ref)),
     removeArtifact: (ref) => effect(runtime.removeArtifact(ref)),
     listArtifacts: (selector) => effect(runtime.listArtifacts(selector)),
     ...(inspectAppliedFileSync === undefined
@@ -107,6 +109,9 @@ export const withProviderErrorRedaction = (
     ...(disposeFileSyncTargets === undefined
       ? {}
       : { disposeFileSyncTargets: (plan) => effect(disposeFileSyncTargets.call(runtime, plan)) }),
+    ...(previewApply === undefined
+      ? {}
+      : { previewApply: (plan, options) => effect(previewApply.call(runtime, plan, options)) }),
     apply: (plan, options) => effect(runtime.apply(plan, options)),
     restart: (target) => effect(runtime.restart(target)),
     ...(reconcileAppNetworks === undefined
@@ -127,7 +132,7 @@ export const withProviderErrorRedaction = (
     ...(quiesceForFileSync === undefined
       ? {}
       : { quiesceForFileSync: (target) => effect(quiesceForFileSync.call(runtime, target)) }),
-    readAppEnvironment: (target, names) => effect(runtime.readAppEnvironment(target, names)),
+    readContainerSecrets: (target, request) => effect(runtime.readContainerSecrets(target, request)),
     exec: (target, command) => effect(runtime.exec(target, command)),
     execStream: (target, command) => stream(runtime.execStream(target, command)),
     ...(runEphemeralService === undefined
@@ -149,7 +154,7 @@ export const withProviderErrorRedaction = (
       : { listVolumeSnapshots: () => effect(listVolumeSnapshots.call(runtime)) }),
     restoreVolume: <E = never>(
       spec: Parameters<RuntimeProviderShape["restoreVolume"]>[0],
-      options?: { readonly beforeCommit?: Effect.Effect<void, E> },
+      options?: { readonly beforeCommit?: Effect.Effect<void, E>; readonly onCommit?: () => void },
     ) => effect(runtime.restoreVolume(spec, options)),
     listVolumes: (filter, options) => effect(runtime.listVolumes(filter, options)),
     locateVolume: (ref, options) => effect(runtime.locateVolume(ref, options)),

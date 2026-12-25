@@ -1,4 +1,8 @@
-import { resolveContainerHelper } from "@lando/container-runtime/container-helper/assets";
+import { resolve } from "node:path";
+import {
+  locateContainerHelper,
+  resolveContainerHelper,
+} from "@lando/container-runtime/container-helper/assets";
 import { resolveUserCacheRoot, resolveUserIncludesDir } from "@lando/engine/cache/paths";
 import { type EngineCompositionInputs, installEngineCompositionIfAbsent } from "@lando/engine/composition";
 import { makeSourceGitHttp } from "@lando/engine/runtime/source-git-http";
@@ -11,6 +15,7 @@ import { StateStore } from "@lando/sdk/services";
 import { makeSourceStore } from "@lando/source-acquisition";
 import { Context, Effect, Layer } from "effect";
 import { BUILT_IN_COMMAND_FACTS } from "../cli/built-in-command-facts";
+import { BUILT_IN_EVENT_COMMANDS } from "../cli/built-in-event-commands";
 import { makeArchiveTransport } from "../recipes/archive-transport";
 import { defaultNpmRegistryClient } from "../recipes/npm-registry-client";
 import { npmRegistryConfigSnapshot } from "../recipes/npm-registry-config";
@@ -34,6 +39,7 @@ export const buildSourceStoreLayer = Layer.effect(
 export const baseEngineCompositionInputs: EngineCompositionInputs = {
   bundledPluginModules: [],
   builtInCommands: BUILT_IN_COMMAND_FACTS,
+  builtInEventCommands: BUILT_IN_EVENT_COMMANDS,
   landofileSourcePorts: (client, downloader, runtime) => {
     const archive = makeArchiveTransport(downloader, runtime?.requestContext);
     const npmClient = defaultNpmRegistryClient({
@@ -72,8 +78,9 @@ export const baseEngineCompositionInputs: EngineCompositionInputs = {
   hostProxyWorkerEntry: () => ({
     execPath: process.execPath,
     entryPath: process.argv[1],
-    bunSourceEntryPath: new URL("../../bin/lando.ts", import.meta.url).pathname,
+    bunSourceEntryPath: resolve(import.meta.dir, "../../bin/lando.ts"),
   }),
+  locateContainerHelper,
   resolveContainerHelper,
 };
 

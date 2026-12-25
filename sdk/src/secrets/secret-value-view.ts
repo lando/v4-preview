@@ -16,6 +16,7 @@ import {
   type SecretConstruct,
   closesEnclosingQuote,
   enclosingQuoteAt,
+  isEncodedInside,
   keptSpan,
   maskedSpan,
   openQuotedConstruct,
@@ -154,7 +155,13 @@ export const signedQuery = (text: string, at: number, context?: ScanContext): Se
     if (closesEnclosingQuote(text, valueStart, quoted, enclosing)) return undefined;
     if ("open" in quoted) {
       const quote = text.charAt(valueQuoteAt);
-      if (at > 0 && text.charAt(at - 1) === quote) return undefined;
+      if (
+        at > 0 &&
+        text.charAt(at - 1) === quote &&
+        !quoted.holdsQuote &&
+        !isEncodedInside(text, at, valueStart)
+      )
+        return undefined;
       return openQuotedConstruct(text, at, valueStart, false);
     }
     const value = text.slice(valueStart, quoted.end);

@@ -26,6 +26,7 @@ import {
   databaseNotReadyRemediation,
   prepareReconciliation,
 } from "../operations/database-convergence/reconcile.ts";
+import { runningOrRestartExpected } from "../operations/service-readiness-supervision.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import type { CredentialAttempt, CredentialFailure } from "./activation-credential-policy.ts";
 import { settleOrdinaryFailure } from "./failure-compensation.ts";
@@ -151,6 +152,14 @@ export const attemptActivationCredential = Effect.fn("Activation.attemptCredenti
       (error.reason === "admin-password-required" || error.reason === "rejected")) ||
       (error instanceof SqlCredentialTargetError && error.reason === "not-running") ||
       (error instanceof SqlCredentialApplyError && error.phase === "preflight" && error.retryable === true));
+  // Nothing starts a server again that exited without a restart policy, so waiting for it is pointless.
+  const stoppedForGood = (error: unknown) =>
+    error instanceof SqlCredentialTargetError && error.reason === "not-running"
+      ? input.provider.inspect({ app: input.plan.id, service: service.name, plan: input.plan }).pipe(
+          Effect.map((runtime) => !runningOrRestartExpected(service, runtime)),
+          Effect.orElseSucceed(() => false),
+        )
+      : Effect.succeed(false);
   const { windowMs, delay } = credentialRetryWindow(desired.family);
   const delayMs = Duration.toMillis(delay);
   const { last } = yield* runProbeDetailed(
@@ -162,22 +171,24 @@ export const attemptActivationCredential = Effect.fn("Activation.attemptCredenti
       // only bounds a runaway, so it allows twice the attempts that ceiling could pace out and can
       // never be the terminator the deadline is racing with.
       policy: { maxAttempts: 2 * (Math.ceil(clock.startupBudgetMs / delayMs) + 1), delay },
-      classify: ({ result, settledAt }) => {
-        if (Result.isSuccess(result)) return "green";
-        if (!retriesBeforeWrite(result.failure)) return "green";
+      classify: ({ result, settledAt, retry }) => {
+        if (Result.isSuccess(result) || !retry) return "green";
         const answeredAt = clock.answeredAt();
         if (answeredAt === undefined) return "red";
         return settledAt + delayMs - answeredAt < windowMs ? "red" : "green";
       },
     },
-    Effect.all({ result: settleOrdinaryFailure(converge), settledAt: Clock.currentTimeMillis }).pipe(
+    Effect.gen(function* () {
+      const result = yield* settleOrdinaryFailure(converge);
+      const settledAt = yield* Clock.currentTimeMillis;
+      const retry =
+        Result.isFailure(result) &&
+        retriesBeforeWrite(result.failure) &&
+        !(yield* stoppedForGood(result.failure));
       // Nothing has answered while a retryable refusal keeps arriving, so raise the ceiling.
-      Effect.tap(({ result }) =>
-        Result.isFailure(result) && retriesBeforeWrite(result.failure) && clock.answeredAt() === undefined
-          ? clock.allowStartupWait
-          : Effect.void,
-      ),
-    ),
+      if (retry && clock.answeredAt() === undefined) yield* clock.allowStartupWait;
+      return { result, settledAt, retry };
+    }),
   );
   const result = last?.value.result;
   if (result === undefined)
@@ -192,7 +203,7 @@ export const attemptActivationCredential = Effect.fn("Activation.attemptCredenti
       fact.nativeName === nativeName && fact.generation === generation && fact.ownerRoot === ownerRoot,
   );
   if (fresh || updated.outcome !== "applied" || updated.changedMembers.length === 0) {
-    return { kind: "verified" } satisfies CredentialAttempt;
+    return { kind: "verified", containerId: ready.containerId } satisfies CredentialAttempt;
   }
   if (updated.databaseCreation !== undefined) {
     const { otherDatabases, omittedCount } = updated.databaseCreation;
@@ -225,6 +236,7 @@ export const attemptActivationCredential = Effect.fn("Activation.attemptCredenti
       .pipe(Effect.catch(() => Effect.void));
   return {
     kind: "verified",
+    containerId: ready.containerId,
     change: { service: service.name, family: desired.family, changedMembers: updated.changedMembers },
   } satisfies CredentialAttempt;
 });

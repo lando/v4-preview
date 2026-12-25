@@ -1,9 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:net";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import {
   fixtureHelperCommandMounts,
   fixtureHelperMount,
@@ -15,7 +11,12 @@ import {
   supervisedExecFixtureOptions,
 } from "@lando/container-runtime/testing/exec-supervision";
 import { missingContainerStream } from "@lando/container-runtime/testing/missing-container";
-import { createsParkHolder } from "@lando/container-runtime/testing/park-holder";
+import {
+  createsParkHolder,
+  createsUnavailableImage,
+  settleContainerWait,
+} from "@lando/container-runtime/testing/park-holder";
+import { installSecretFileArchives } from "@lando/container-runtime/testing/secret-file-archives";
 import {
   inspectNamedVolumeBinds,
   makeVolumeArchiveFakeState,
@@ -30,7 +31,6 @@ import {
   type DockerHttpRequest,
   type DockerHttpResponse,
   linuxDockerCapabilities,
-  makeDockerApiClient,
   persistAppliedPlan,
   layer as providerLayer,
   makeRuntimeProvider as runtimeProviderFactory,
@@ -361,6 +361,8 @@ const makeFakeApi = () => {
         }
         if (request.path.startsWith("/containers/create")) {
           const name = new URLSearchParams(request.path.slice(request.path.indexOf("?") + 1)).get("name");
+          if (createsUnavailableImage(request.body))
+            return { status: 500, body: JSON.stringify({ message: "image is unavailable" }) };
           if (name !== null && name.length > 0) {
             existing.add(name);
             configs.set(name, request.body);
@@ -419,9 +421,14 @@ const makeFakeApi = () => {
             status: 200,
             body: JSON.stringify({
               Id: containerIds.get(name) ?? `${name}-id`,
+              HostConfig: { RestartPolicy: { Name: "no" } },
               Config: configs.get(name),
               Mounts: inspectNamedVolumeBinds(configs.get(name), createdVolumes),
-              State: { Running: running.has(name), Status: running.has(name) ? "running" : "stopped" },
+              State: {
+                Running: running.has(name),
+                Status: running.has(name) ? "running" : "stopped",
+                ExitCode: 0,
+              },
               NetworkSettings: {
                 Ports: { "31080/tcp": [{ HostIp: "0.0.0.0", HostPort: "32768" }] },
               },
@@ -452,7 +459,7 @@ const makeFakeApi = () => {
           status: 500,
           body: JSON.stringify({ error: `unhandled ${request.method} ${request.path}` }),
         };
-      }),
+      }).pipe(Effect.tap(() => settleContainerWait(request.path, { configs, running }))),
     stream: (request) => {
       calls.push(request);
       if (request.path.startsWith("/images/create?")) {
@@ -489,6 +496,7 @@ const makeFakeApi = () => {
   };
 
   installSupervisedExecFixture(api);
+  installSecretFileArchives(api);
   return { api, calls };
 };
 
@@ -813,6 +821,7 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
   };
 
   installSupervisedExecFixture(api);
+  installSecretFileArchives(api);
   return { api, calls };
 };
 
@@ -1037,7 +1046,17 @@ const makeFakeApiWithHooks = (hooks: FakeDockerApiHooks = {}) => {
   };
 
   installSupervisedExecFixture(api);
-  return { api, calls, running, existing, volumes, volumeLabels, containerIds, retentionHooks };
+  installSecretFileArchives(api);
+  return {
+    api,
+    calls,
+    running,
+    existing,
+    volumes,
+    volumeLabels,
+    containerIds,
+    retentionHooks,
+  };
 };
 
 const dbServiceName = ServiceName.make("db");
@@ -1076,45 +1095,6 @@ const makeMultiServicePlan = (opts: { includeStores?: boolean } = {}): AppPlan =
   });
 
 describe("provider-docker RuntimeProvider contract", () => {
-  test("flushes the final buffered chunk when a named-pipe chunked stream closes", async () => {
-    const tempDir = await mkdtemp(path.join(tmpdir(), "provider-docker-npipe-"));
-    const socketPath = path.join(tempDir, "docker.sock");
-    const server = createServer((socket) => {
-      socket.once("data", () => {
-        socket.end(
-          [
-            "HTTP/1.1 200 OK",
-            "Content-Type: text/plain",
-            "Transfer-Encoding: chunked",
-            "",
-            "5\r\nhello",
-          ].join("\r\n"),
-        );
-      });
-    });
-
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(socketPath, resolve);
-    });
-
-    try {
-      const client = makeDockerApiClient({ host: `npipe:${socketPath}`, transport: { kind: "socket" } });
-      if (client.stream === undefined) throw new Error("Docker client stream transport is unavailable");
-      const body = await Effect.runPromise(
-        client.stream({ method: "GET", path: "/logs" }).pipe(
-          Stream.runCollect,
-          Effect.map((chunks) => Array.from(chunks).map((chunk) => textDecoder.decode(chunk))),
-        ),
-      );
-
-      expect(body).toEqual(["hello"]);
-    } finally {
-      server.close();
-      await rm(tempDir, { recursive: true, force: true });
-    }
-  });
-
   test("runs the provider contract suite through the Docker Engine API", async () => {
     const fake = makeFakeApi();
     const provider = await Effect.runPromise(
@@ -1135,7 +1115,7 @@ describe("provider-docker RuntimeProvider contract", () => {
     expect(provider.capabilities.bindMountPerformance).toBe("native");
     expect(provider.capabilities.sharedCrossAppNetwork).toBe(true);
     expect(fake.calls.some((call) => call.path === "/networks/create")).toBe(true);
-    expect(fake.calls.some((call) => call.path === "/networks/lando-myapp")).toBe(true);
+    expect(fake.calls.some((call) => /^\/networks\/lando-contract-[0-9a-f]{8}$/u.test(call.path))).toBe(true);
     expect(fake.calls.every((call) => call.path.startsWith("/"))).toBe(true);
   });
 

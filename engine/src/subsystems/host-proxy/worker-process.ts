@@ -15,16 +15,13 @@ export { writeWorkerDiagnostic } from "../detached-worker/log.ts";
 
 export const HOST_PROXY_WORKER_COMMAND = "__internal:host-proxy-worker";
 /**
- * Identifies the installed Lando executable without reading it: replacing or rebuilding the
- * binary changes its inode, size, or timestamps, so a worker started from an older build is
- * replaced on the next owning start. Hashing the compiled binary would add a full-file read to
- * every `lando start`.
+ * Identifies the installed Lando executable, or the entry script when run from source, without
+ * reading it: replacing or rebuilding the binary changes its inode, size, or timestamps, so a worker
+ * started from an older build is replaced on the next owning start. Hashing the compiled binary
+ * would add a full-file read to every `lando start`.
  */
 export const hostProxyExecutableIdentity = async (entry: HostProxyWorkerEntry): Promise<string> => {
-  const target =
-    entry.entryPath?.includes("$bunfs") === false && entry.execPath.includes("bun")
-      ? entry.bunSourceEntryPath
-      : entry.execPath;
+  const target = hostProxyWorkerArgv(entry).at(-2) ?? entry.execPath;
   const metadata = await stat(target);
   return `${target}:${metadata.dev}:${metadata.ino}:${metadata.size}:${metadata.mtimeMs}:${metadata.ctimeMs}`;
 };

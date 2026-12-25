@@ -8,6 +8,7 @@ import {
   planFileSyncDisposal,
 } from "@lando/sdk/schema";
 import {
+  type EventService,
   FileSyncEngine,
   type FileSyncEngineShape,
   type FileSyncError,
@@ -18,10 +19,15 @@ import {
 import { Effect, Option } from "effect";
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
 import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { acceleratedStartStopError, pendingStartDisposal } from "./accelerated-start-disposal.ts";
 import { recordedStartCommand } from "./accelerated-start-record.ts";
 import { recordedSessionInventory } from "./accelerated-start-resume.ts";
-import { hasExactFileSyncSessionCoverage, terminateFileSyncSessions } from "./file-sync.ts";
+import {
+  hasExactFileSyncSessionCoverage,
+  readyFileSyncTargets,
+  terminateFileSyncSessions,
+} from "./file-sync.ts";
 import { acquireFileSyncEngine } from "./file-sync-acquire.ts";
 import { fileSyncBundle } from "./file-sync-bundle.ts";
 import { sameFileSyncSessionSpec } from "./file-sync-paths.ts";
@@ -33,6 +39,11 @@ type DestroyFileSync = {
   readonly quiesceRetained: Effect.Effect<void, FileSyncStopError | ProviderError>;
   readonly dispose: Effect.Effect<FileSyncQuiesceResult, FileSyncError | ProviderError>;
   readonly complete: Effect.Effect<void, FileSyncStopError>;
+  /**
+   * Drops the engine's completion receipt, which only a retry of an unfinished teardown needs; a
+   * failure is a warning.
+   */
+  readonly forget: Effect.Effect<void, never, EventService>;
 };
 
 export const prepareDestroyFileSync = Effect.fn("AppOperation.prepareDestroyFileSync")(function* (
@@ -124,6 +135,7 @@ export const prepareDestroyFileSync = Effect.fn("AppOperation.prepareDestroyFile
         quiesceRetained: Effect.void,
         dispose: Effect.succeed({}),
         complete: retained?.clear ?? Effect.void,
+        forget: Effect.void,
       };
     case "accelerated":
       break;
@@ -183,9 +195,11 @@ export const prepareDestroyFileSync = Effect.fn("AppOperation.prepareDestroyFile
   const dispose = Effect.gen(function* () {
     if (phase === "completed") return {};
     const receipt = !retainedUnapplied && quiesce !== undefined ? yield* quiesce({ app: plan.id, plan }) : {};
-    if (lifecycle !== undefined && phase !== undefined) {
+    const remaining = phase === undefined ? undefined : planFileSyncDisposal(phase);
+    if (remaining === undefined || remaining.includes("drain"))
+      yield* readyFileSyncTargets(provider, cleanupPlan);
+    if (lifecycle !== undefined && remaining !== undefined) {
       // Provider target cleanup sits between disposal and the completed receipt.
-      const remaining = planFileSyncDisposal(phase);
       for (const operation of remaining) {
         if (operation === "dispose") yield* markUpgradeTeardown(cleanupPlan.id);
         if (operation !== "completeDisposal") yield* lifecycle[operation](app);
@@ -208,5 +222,17 @@ export const prepareDestroyFileSync = Effect.fn("AppOperation.prepareDestroyFile
     quiesceRetained: quiesceRetainedWriters,
     dispose,
     complete: retained?.clear ?? Effect.void,
+    forget: (lifecycle?.forgetDisposal?.(app) ?? Effect.void).pipe(
+      Effect.catch(({ message, remediation }) =>
+        publishCommandWarnings([
+          {
+            code: "LANDO_APP_RECORD_NOT_REMOVED",
+            message: `Unable to remove the file-sync record of ${plan.root}: ${message}`,
+            remediation,
+            context: { path: plan.root },
+          },
+        ]),
+      ),
+    ),
   };
 });

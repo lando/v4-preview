@@ -50,8 +50,8 @@ const stepSchemaChildren = (node: AST.AST, key: string | number): ReadonlyArray<
 
 /**
  * Where a Landofile value admits a direct `${secret:...}` reference, derived directly from the
- * canonical `LandofileShape` schema annotations: a `binding` site turns it into a secret binding,
- * a `lowered-command` site substitutes it when the command runs.
+ * canonical `LandofileShape` schema annotations: a `binding` or `grant` site turns it into a secret
+ * binding, a `lowered-command` site substitutes it when the command runs.
  */
 export const secretReferenceSite = (path: ConfigPath): SecretReferenceSiteKind | undefined => {
   let nodes: ReadonlyArray<AST.AST> = [LandofileShape.ast];
@@ -90,6 +90,30 @@ export const SECRET_BINDING_SITES: ReadonlyArray<{
       (path[3] === "password" || path[3] === "rootPassword"),
   },
   {
+    label: "the `content` of a top-level secret",
+    paths: ["secrets.<name>.content"],
+    matches: (path) => path[0] === "secrets" && path[2] === "content" && path.length === 3,
+  },
+  {
+    label: "an entry of a service's `secrets` or `build.secrets` list",
+    paths: [
+      "services.<name>.secrets.<index>",
+      "services.<name>.secrets.<index>.source",
+      "services.<name>.build.secrets.<index>",
+      "services.<name>.build.secrets.<index>.source",
+    ],
+    matches: (path) => {
+      const [index, leaf, ...rest] = path.slice(path[2] === "build" ? 4 : 3);
+      return (
+        path[0] === "services" &&
+        (path[2] === "secrets" || (path[2] === "build" && path[3] === "secrets")) &&
+        typeof index === "number" &&
+        (leaf === undefined || leaf === "source") &&
+        rest.length === 0
+      );
+    },
+  },
+  {
     label: "a tooling `env` value",
     paths: ["tooling.<task>.env.<KEY>", "tooling.<task>.cmds.<index>.env.<KEY>", "toolingDefaults.env.<KEY>"],
     matches: (path) =>
@@ -111,7 +135,10 @@ export const SECRET_BINDING_SITES: ReadonlyArray<{
   },
 ];
 
-export const eligibleBindingPath = (path: ConfigPath): boolean => secretReferenceSite(path) === "binding";
+export const eligibleBindingPath = (path: ConfigPath): boolean => {
+  const site = secretReferenceSite(path);
+  return site === "binding" || site === "grant";
+};
 
 /**
  * Shell command strings Lando lowers itself when the task or step runs: the generated command
@@ -186,5 +213,10 @@ const disjunction = (sites: ReadonlyArray<{ readonly label: string }>) =>
     sites.map((site) => site.label.replaceAll("`", "")),
   );
 
+const secretSites = `${disjunction(SECRET_BINDING_SITES)}, or in the command text of ${disjunction(SECRET_LOWERED_COMMAND_SITES)}`;
+
+/** The remediation for an expression that reads a secret at a site that admits none. */
+export const SECRET_EXPRESSION_SITES_SUGGESTION = `Use a secret, or an expression that reads one, only in ${secretSites}.`;
+
 /** The remediation for a secret reference at a site that admits none. */
-export const SECRET_BINDING_SITES_SUGGESTION = `Use \${secret:...} only in ${disjunction(SECRET_BINDING_SITES)}, or in the command text of ${disjunction(SECRET_LOWERED_COMMAND_SITES)}. Write $\${secret:...} to keep the text literal.`;
+export const SECRET_BINDING_SITES_SUGGESTION = `Use \${secret:...} only in ${secretSites}. Write $\${secret:...} to keep the text literal.`;

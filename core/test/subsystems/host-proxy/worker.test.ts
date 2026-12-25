@@ -17,7 +17,10 @@ import {
   terminateOwnedHostProxyWorkersInRoot as terminateOwnedHostProxyWorkersInRootWithPrivateFileAccess,
   workerStatePath,
 } from "@lando/engine/subsystems/host-proxy/worker";
-import { defaultSpawnWorker } from "@lando/engine/subsystems/host-proxy/worker-process";
+import {
+  defaultSpawnWorker,
+  hostProxyExecutableIdentity,
+} from "@lando/engine/subsystems/host-proxy/worker-process";
 import {
   type HostProxyControlRecord,
   HostProxyWorkerIdentity,
@@ -606,6 +609,26 @@ describe("detached host-proxy worker manager", () => {
     ]);
   });
 
+  test("identifies a compiled Windows executable by its own file, whatever its folder is called", async () => {
+    const root = await tempRoot();
+    try {
+      const folder = join(root, "bunny");
+      await mkdir(folder);
+      const execPath = join(folder, "lando.exe");
+      await writeFile(execPath, "lando");
+
+      const identity = await hostProxyExecutableIdentity({
+        entryPath: "B:\\~BUN\\root\\lando.exe",
+        execPath,
+        bunSourceEntryPath: "B:\\~BUN\\bin\\lando.ts",
+      });
+
+      expect(identity.startsWith(`${execPath}:`)).toBe(true);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   test("isolates worker state for the same app id in different app roots", async () => {
     const root = await tempRoot();
     const firstApp = { ...app, root: AbsolutePath.make("/srv/apps/first/demo") };
@@ -1069,9 +1092,9 @@ console.log(JSON.stringify({
       expect(output).not.toContain(first.sessionId);
       expect(output).not.toContain(first.controlToken);
       await second.close();
-      // Closing the session retires the worker but keeps the directory running containers bind, and its generation.
+      // Closing the session retires the worker but keeps what containers bind: the shim, and the directory with its generation.
       const runDir = dirname(workerStatePath(app, options.paths));
-      expect(await readdir(runDir)).toEqual(["container"]);
+      expect((await readdir(runDir)).sort()).toEqual(["container", "lando"]);
       expect(await readdir(join(runDir, "container"))).toEqual([".generation"]);
     } finally {
       await first.close();

@@ -77,13 +77,7 @@ describe("bedrock decomposition", () => {
 
   test("leaves out wp-config because Bedrock commits its own", () => {
     const { tooling } = render() as { readonly tooling: Readonly<Record<string, unknown>> };
-    expect(Object.keys(tooling).sort()).toEqual([
-      "composer",
-      "create-project",
-      "wp",
-      "wp-install",
-      "wp-replace-url",
-    ]);
+    expect(Object.keys(tooling).sort()).toEqual(["create-project", "wp", "wp-install", "wp-replace-url"]);
   });
 
   test("turns off page-load cron through .env when scheduled cron runs", () => {

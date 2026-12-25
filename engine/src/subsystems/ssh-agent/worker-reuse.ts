@@ -36,6 +36,7 @@ export const reuseAgentRelayWorker = Effect.fnUntraced(
       record.appId !== app.id ||
       record.appRoot !== app.root ||
       record.kind !== options.kind ||
+      record.providerId === undefined ||
       record.configDigest !== configDigest
     )
       return undefined;
@@ -78,7 +79,7 @@ export const reuseAgentRelayWorker = Effect.fnUntraced(
             Effect.fnUntraced(function* (claim) {
               const current = yield* readAgentRelayWorkerRecord(app, options);
               if (current?.sessionId === record.sessionId && current.pid === record.pid)
-                yield* disposeAgentRelayWorker(claim, app, options);
+                yield* disposeAgentRelayWorker(claim, app, options, "stop");
             }),
           ),
         ),

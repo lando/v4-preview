@@ -53,13 +53,15 @@ interface StartupFixtureOptions {
   readonly routes?: AppPlan["routes"];
   readonly defaultDomain?: string | undefined;
   /** Fields merged into the source app's `web` service. */
-  readonly web?: Partial<Pick<ServicePlan, "processUser" | "endpoints">>;
+  readonly web?: Partial<Pick<ServicePlan, "processUser" | "endpoints" | "environment">>;
   /** Model a replaced volume whose planful removal is skipped. */
   readonly changedVolume?: boolean;
 }
 
 export const withStartupFixture = async (
-  overrides: Partial<Pick<RuntimeProviderShape, "inspect" | "exec" | "execStream" | "apply" | "ensureReady">>,
+  overrides: Partial<
+    Pick<RuntimeProviderShape, "inspect" | "exec" | "execStream" | "apply" | "ensureReady" | "previewApply">
+  >,
   use: (fixture: Awaited<ReturnType<typeof makeFixture>>) => Promise<void>,
   options: StartupFixtureOptions = {},
 ) => {
@@ -164,6 +166,7 @@ const makeFixture = async (
                 skipped: [
                   {
                     appId: AppId.make(String(target.app)),
+                    kind: "volume" as const,
                     resource: "data",
                     reason: "volume changed after enumeration",
                   },

@@ -6,14 +6,37 @@ import {
   type ProviderError,
   type RuntimeProviderShape,
   StateStore,
+  type StateStoreShape,
   VolumeReceipts,
 } from "@lando/sdk/services";
 import { readVolumeInitialization, volumeInitialization } from "@lando/state-store/volume-initialization";
-import { heldVolumeLocks, holdsVolumeLock, withPhysicalVolumeLocks } from "@lando/state-store/volume-lock";
+import {
+  heldVolumeLocks,
+  holdsVolumeLock,
+  requireExclusiveVolumeLock,
+  withPhysicalVolumeLocks,
+} from "@lando/state-store/volume-lock";
+import { readVolumePublication, volumePublication } from "@lando/state-store/volume-publication";
 import { Effect, Exit, Layer, Option } from "effect";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
-import { ActiveLocatedVolumes, rebindVolume } from "./volume-coordination.ts";
+import { forgetCreatedVolume } from "./created-volumes.ts";
+import { ActiveLocatedVolumes, activeLocatedVolumes, rebindVolume } from "./volume-coordination.ts";
 import { sameVolumeLocation } from "./volume-location.ts";
+
+/**
+ * Forgets an interrupted restore of a volume that is gone. A record that stays is harmless: the next
+ * start retires one whose volume is absent or was recreated.
+ */
+const forgetInterruptedRestore = Effect.fnUntraced(
+  function* (store: StateStoreShape, coordinationKey: string) {
+    if ((yield* readVolumePublication(store, coordinationKey)) === null) return;
+    const hold = yield* requireExclusiveVolumeLock(coordinationKey, "volume-publication.retire");
+    yield* (yield* volumePublication(store, coordinationKey)).retire(hold);
+  },
+  Effect.catch((cause) =>
+    Effect.logWarning("Could not clear the interrupted restore of a deleted volume.", cause),
+  ),
+);
 
 /** The one function that retires a receipt. Best effort; warns
  *  LANDO_VOLUME_INITIALIZATION_RETIRE_FAILED when the store refuses. */
@@ -28,6 +51,7 @@ export const settleGoneVolume = Effect.fn("Lifecycle.settleGoneVolume")(function
     ]);
   const store = yield* Effect.serviceOption(StateStore);
   if (Option.isNone(store)) return yield* warnRetireFailed();
+  yield* forgetInterruptedRestore(store.value, identity.coordinationKey);
   const retired = yield* volumeInitialization(store.value, identity).pipe(
     Effect.flatMap((initialization) => initialization.retire),
     Effect.catch(() => Effect.succeed(false)),
@@ -45,6 +69,7 @@ export const settleAbsentVolume = Effect.fn("Lifecycle.settleAbsentVolume")(func
 }) {
   const store = yield* Effect.serviceOption(StateStore);
   if (Option.isNone(store)) return;
+  yield* forgetInterruptedRestore(store.value, volume.coordinationKey);
   const recorded = yield* readVolumeInitialization(store.value, volume.coordinationKey).pipe(
     Effect.catch(() => Effect.succeed(null)),
   );
@@ -177,7 +202,7 @@ export const withHeldVolumesRemoved = Effect.fn("Lifecycle.withHeldVolumesRemove
   readonly body: Effect.Effect<A, E, R>;
 }): Effect.fn.Return<A, E | ProviderError, R> {
   const { provider } = input;
-  const active = yield* ActiveLocatedVolumes;
+  const active = yield* activeLocatedVolumes;
   const held = yield* heldVolumeLocks;
   const proven: Array<{
     readonly ref: VolumeRef;
@@ -317,5 +342,7 @@ export const withHeldVolumesRemoved = Effect.fn("Lifecycle.withHeldVolumesRemove
       );
     bindings = rebindVolume(bindings, volume.binding, volume.ref, after);
   }
+  for (const { locator } of bindings)
+    if (locator.presence === "absent") yield* forgetCreatedVolume(locator.coordinationKey);
   return yield* input.body.pipe(Effect.provideService(ActiveLocatedVolumes, bindings));
 });

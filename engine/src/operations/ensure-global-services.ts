@@ -68,6 +68,7 @@ import {
   reconcileGlobalSiblings,
   retireGlobalReplacement,
 } from "./global-retained-plan.ts";
+import { selectGlobalGroupPlan } from "./global-selected-plan.ts";
 import { publishStartWarnings } from "./start-warnings.ts";
 
 const now = () => DateTime.nowUnsafe();
@@ -295,14 +296,7 @@ export const ensureGlobalServicesRunning = Effect.fnUntraced(
     }
     const selected = planServices.filter((service) => requestedSet.has(String(service.name)));
     const planToApply =
-      selected.length === planServices.length
-        ? plan
-        : {
-            ...plan,
-            services: Object.fromEntries(
-              Object.entries(plan.services).filter(([, service]) => requestedSet.has(String(service.name))),
-            ),
-          };
+      selected.length === planServices.length ? plan : selectGlobalGroupPlan(plan, requestedSet);
 
     const provider = retained.provider;
     const beforeStartup = yield* captureGlobalEnsureInputs(plan, loaded.landofile, provider);
@@ -332,6 +326,7 @@ export const ensureGlobalServicesRunning = Effect.fnUntraced(
         provider,
         plan: runtimePlan,
         credentialPlan: desiredFinalPlan,
+        alsoHandled: retained.removals.map(({ observation }) => observation.service),
         previousPlan: retained.recordedPlan,
         ...(retained.strictPlan === undefined ? {} : { volumeBaseline: retained.strictPlan }),
         certificates,
@@ -341,7 +336,7 @@ export const ensureGlobalServicesRunning = Effect.fnUntraced(
         beforeApply: Effect.gen(function* () {
           yield* verifyAdmission;
           if (retained.replacement !== undefined)
-            yield* retireGlobalReplacement(provider, retained.replacement, builtPlan);
+            yield* retireGlobalReplacement(provider, retained.replacement, plan);
           for (const removal of retained.removals)
             yield* provider.bringDownObserved(removal.observation, "remove");
         }),

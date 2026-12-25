@@ -111,7 +111,7 @@ describe("record-backed uninstall", () => {
                   listDiscoveredApps: async () => [],
                   teardownRuntimeService: async () => {
                     writeFileSync(binary, "v4 drifted!!!");
-                    return { terminated: true };
+                    return { stopped: [], notStopped: [] };
                   },
                   remove: async (path) => {
                     removals.push(path);
@@ -689,7 +689,7 @@ describe("uninstall keep-data ownership", () => {
             },
             teardownRuntimeService: async () => {
               calls.push("runtime");
-              return { terminated: true };
+              return { stopped: [], notStopped: [] };
             },
             teardownHostProxySessions: async () => {
               calls.push("host-proxy");
@@ -737,7 +737,7 @@ describe("uninstall machine and runtime ordering", () => {
               expect(existsSync(runtimeDir)).toBe(true);
               return { removed: true, name: "lando" };
             },
-            teardownRuntimeService: async () => ({ terminated: false }),
+            teardownRuntimeService: async () => ({ stopped: [], notStopped: [] }),
             terminateRuntimeBinProcesses: async () => {
               calls.push("processes");
             },

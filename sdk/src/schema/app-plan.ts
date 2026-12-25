@@ -1,12 +1,12 @@
 import { Predicate, Schema } from "effect";
 
-import { sha256Hex } from "../digest/index.ts";
+import { appIdentityKey } from "../digest/index.ts";
 import { ArtifactBuildSpec, ArtifactRef } from "./artifacts.ts";
-import { DatabaseConnection, ServiceCreds } from "./database-connection.ts";
+import { DatabaseConnection, KeyValueEndpoint, ServiceCreds } from "./database-connection.ts";
 import { ServiceDotenvPlan } from "./dotenv-plan.ts";
 import { EngineIdentity } from "./engine-identity.ts";
 import { EQUALS_IN_ENVIRONMENT_NAME, isAssignableEnvironmentName } from "./environment-name.ts";
-import { Environment } from "./environment-value.ts";
+import { Environment, SchemaNotCredentialAnnotationId } from "./environment-value.ts";
 import { EventsPlan } from "./event-plan.ts";
 import { FileSyncSessionSpec } from "./file-sync-engine.ts";
 import { FileSyncPolicy } from "./file-sync-policy.ts";
@@ -42,6 +42,7 @@ import {
   ServiceProcessUser,
   ServiceProjectUser,
 } from "./primitives.ts";
+import { BuildSecretPlan, SecretFilePlan } from "./secret-files.ts";
 import { ServiceDataVersion } from "./service-data-version.ts";
 import { SqliteTargetConfig } from "./sqlite.ts";
 import { SHA256_HEX_PATTERN, patternString } from "./string-forms.ts";
@@ -144,10 +145,24 @@ const ServicePlanFields = {
     description:
       "Every container mount, sorted shallow to deep with unique targets; the app-source bind has role app.",
   }),
+  secretFiles: Schema.optionalKey(Schema.Array(SecretFilePlan)).annotate({
+    description:
+      "Secrets written into the container as files before it first starts; names where each value comes from, never the value.",
+    [SchemaNotCredentialAnnotationId]: true,
+  }),
+  buildSecrets: Schema.optionalKey(Schema.Array(BuildSecretPlan)).annotate({
+    description:
+      "Secrets the service's image build can read, sorted by id; names where each value comes from, never the value.",
+    [SchemaNotCredentialAnnotationId]: true,
+  }),
   endpoints: Schema.Array(EndpointPlan),
   plannedPort: Schema.optionalKey(PortNumber).annotate({
     description:
       "Container listen port the service type planned for `service.port`, published to `services.<name>.port` when the service has no database connection.",
+  }),
+  keyValueEndpoint: Schema.optionalKey(KeyValueEndpoint).annotate({
+    description:
+      "Redis-protocol endpoint resolved by the service type, published as `services.<name>.connectionUrl`.",
   }),
   dotenv: Schema.optionalKey(ServiceDotenvPlan).annotate({
     description:
@@ -492,8 +507,7 @@ export type FileSyncPlan = typeof FileSyncPlan.Type;
  * as the owner input because cwd forks share a source root and their configured
  * instance path need not be canonical or survive until orphan cleanup.
  */
-export const appIdentityKey = (kind: "owner" | "repository", canonicalPath: string): string =>
-  sha256Hex(`${kind}\0${canonicalPath}`);
+export { appIdentityKey } from "../digest/index.ts";
 
 /** Resolve ownership from a planned identity or an older plan's canonical root. */
 export const planAppIdentity = (plan: Pick<AppPlan, "root" | "identity">): AppIdentity =>

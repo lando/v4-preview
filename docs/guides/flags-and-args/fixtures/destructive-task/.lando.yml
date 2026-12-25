@@ -1,3 +1,4 @@
+# lando-lint: expect-invalid app:config:lint landofile.event@events.pre-clean.0.task
 name: destructive-task
 tooling:
   wipe:

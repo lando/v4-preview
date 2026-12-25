@@ -119,6 +119,7 @@ export const startDetachedHostProxyWorker = Effect.fn("HostProxy.startDetachedWo
             (options.spawnWorker ?? defaultSpawnWorker)({
               redactor,
               argv: hostProxyWorkerArgv({ ...hostProxyWorkerEntry(), appId: options.app.id }),
+              app: options.app,
               logsDir: makeLandoPaths(options.paths).logsDir,
               privateFileAccess: options.privateFileAccess,
             }),
@@ -173,7 +174,9 @@ export const startDetachedHostProxyWorker = Effect.fn("HostProxy.startDetachedWo
                             shutdown: Effect.promise(() => worker.terminate()),
                             // Closing a session leaves its containers running; they keep the
                             // container-facing directory.
-                            remove: Effect.promise(() => resetHostProxyRunDirectory(dirname(closing.path))),
+                            remove: Effect.promise(() =>
+                              resetHostProxyRunDirectory(dirname(closing.path), options.privateFileAccess),
+                            ),
                           });
                         }),
                         options.privateFileAccess,

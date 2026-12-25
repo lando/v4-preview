@@ -12,6 +12,7 @@ import {
   isServiceDotenvValuePath,
   isServiceEnvironmentValuePath,
   readsServiceUrl,
+  secretCommandBinding,
 } from "@lando/sdk/landofile/execution-sites";
 import {
   EnvironmentValue,
@@ -20,12 +21,16 @@ import {
   SecretRef,
   type ValidationIssuePath,
   type ValidationIssueSource,
+  formatValidationIssuePath,
   validationIssuesFromCause,
 } from "@lando/sdk/schema";
 import { numberText } from "@lando/sdk/yaml";
 import { Effect, Result, Schema } from "effect";
 import { type InvocationProgram, evaluateInvocationSite, siteExpression } from "./invocation-sites.ts";
 import type { AuthoredOrigin } from "./provenance.ts";
+import { secretExpressionAdvice, secretReferenceIn } from "./secret-expression.ts";
+import { pathHasPrefix } from "./validation-path.ts";
+import { valueAtPath } from "./validation-suggestions.ts";
 
 export * from "./invocation-sites.ts";
 export { routeUrlSiteError } from "./route-url-expression.ts";
@@ -45,6 +50,8 @@ export const compiledValueError = (
   cause: unknown,
   input: {
     readonly filePath: string;
+    /** The value that failed to decode, rooted at `pathPrefix`. */
+    readonly value?: unknown;
     readonly pendingSites: readonly ParsedPendingSite[];
     readonly pathPrefix?: ValidationIssuePath;
   },
@@ -53,6 +60,30 @@ export const compiledValueError = (
     fallback: "Expression result does not match its destination type.",
   })[0];
   const path = [...(input.pathPrefix ?? []), ...(issue?.path ?? [])];
+  const secretAt = (site: ParsedPendingSite): string | undefined =>
+    eligibleBindingPath(site.path) || eligibleBindingPath(site.source.path)
+      ? undefined
+      : secretReferenceIn(valueAtPath(input.value, site.path.slice(input.pathPrefix?.length ?? 0)));
+  const holding = input.pendingSites.filter((site) => secretAt(site) !== undefined);
+  // A union can report the whole entry, or another field of the variant it judged closest, so the
+  // field holding the secret can sit below or beside the issue.
+  const refused =
+    holding.find((site) => pathHasPrefix(path, site.path)) ??
+    (issue === undefined || issue.path.length === 0
+      ? undefined
+      : holding.find(
+          (site) => pathHasPrefix(site.path, path) || pathHasPrefix(path, site.path.slice(0, -1)),
+        ));
+  const reference = refused === undefined ? undefined : secretAt(refused);
+  if (refused !== undefined && reference !== undefined)
+    return new ConfigExpressionError({
+      message: `This expression reads a secret, and ${formatValidationIssuePath(refused.source.path)} can't hold one.`,
+      path: refused.path,
+      source: refused.source,
+      expression: siteExpression(refused),
+      filePath: "file" in refused.source ? refused.source.file : input.filePath,
+      remediation: secretExpressionAdvice(refused, reference),
+    });
   const site = input.pendingSites.find((candidate) =>
     candidate.path.every((part, index) => path[index] === part),
   );
@@ -235,6 +266,11 @@ export const consumeSites = (input: {
         }),
       );
     const value = evaluated.success;
+    // Command text can't hold a secret; the shell binder reads it from the environment at run time.
+    if (secretReferenceIn(value) !== undefined && secretCommandBinding(site.path) !== undefined) {
+      pendingSites.push(site);
+      continue;
+    }
     const dotenvValue = isServiceDotenvValuePath(site.path);
     const renderNumber =
       (input.renderText || dotenvValue) && typeof value === "number" && Number.isFinite(value);

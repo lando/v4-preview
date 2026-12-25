@@ -14,6 +14,7 @@ import {
 import {
   type DataMover,
   type FileSyncEngineShape,
+  type LandoEvent,
   RuntimeProviderRegistry,
   type RuntimeProviderShape,
 } from "@lando/sdk/services";
@@ -81,6 +82,7 @@ export type FailurePoint =
   | "complete"
   | "retire"
   | "retire-after"
+  | "ready"
   | "prepare"
   | "flush";
 
@@ -125,10 +127,13 @@ export const rotationHarness = Effect.fnUntraced(function* (
     readonly missingSession?: boolean;
     readonly fresh?: boolean;
     readonly unknownApplied?: boolean;
+    /** The provider removes the old app but leaves one of its containers in place. */
+    readonly leavesContainer?: boolean;
     /** When set, the injected FileSyncEngine id (defaults to mutagen / applied). */
     readonly injectedEngineId?: string;
     /** Optional second engine used only when desired.engineId differs from applied. */
     readonly alternateEngines?: ReadonlyArray<FileSyncEngineShape>;
+    readonly onEvent?: (event: LandoEvent) => void;
   } = {},
 ) {
   const desired = options.desired ?? changedPlan;
@@ -211,6 +216,7 @@ export const rotationHarness = Effect.fnUntraced(function* (
           yield* trip("complete");
           yield* disposal.apply("completeDisposal");
         }),
+      forgetDisposal: () => disposal.apply("forgetDisposal"),
     },
     createSession: (spec) =>
       Effect.gen(function* () {
@@ -237,6 +243,7 @@ export const rotationHarness = Effect.fnUntraced(function* (
     onPublish: (event) =>
       Effect.sync(() => {
         if (event._tag === "pre-init") calls.push("init");
+        options.onEvent?.(event);
       }),
   });
   const base = yield* harness.runtimeProviderRegistry.select();
@@ -277,12 +284,25 @@ export const rotationHarness = Effect.fnUntraced(function* (
         yield* trip("retire");
         applied = undefined;
         yield* trip("retire-after");
-        return { kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } };
+        return {
+          kind: "removed" as const,
+          containers: [],
+          volumesRemoved: { data: 0, cache: 0 },
+          ...(options.leavesContainer === true
+            ? {
+                skipped: [
+                  { appId: previous.id, kind: "container" as const, resource: "web", reason: "not owned" },
+                ],
+              }
+            : {}),
+        };
       }),
     prepareFileSyncTargets: (plan: AppPlanBase) =>
       Effect.gen(function* () {
-        calls.push("prepare");
-        yield* trip("prepare");
+        // Before the final flush the old targets are made ready; later calls prepare the new ones.
+        const step = calls.includes("quiesce") && !calls.includes("drain") ? "ready" : "prepare";
+        calls.push(step);
+        yield* trip(step);
         if (base.prepareFileSyncTargets === undefined) return yield* Effect.die("no prepare hook");
         return yield* base.prepareFileSyncTargets(plan);
       }),

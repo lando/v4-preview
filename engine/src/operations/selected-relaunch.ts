@@ -1,35 +1,28 @@
 import { FileSyncStartError, ProviderUnavailableError } from "@lando/sdk/errors";
-import { PostServiceStopEvent, PreServiceStopEvent } from "@lando/sdk/events";
 import {
   type AppPlan,
   type AppPlanBase,
-  type AppRef,
   BUILD_PREPARE_EXTENSION_KEY,
   BuildPrepareStamp,
   type FileSyncSessionSpec,
-  type ProviderId,
-  type ServiceName,
 } from "@lando/sdk/schema";
-import type { EventServiceShape } from "@lando/sdk/services";
 import {
   BuildOrchestrator,
   EventService,
   RouterService,
   type RuntimeProviderShape,
-  type ServiceRuntimeInfo,
 } from "@lando/sdk/services";
-import { DateTime, Effect, Schema } from "effect";
+import { Effect, Schema } from "effect";
 import { routerEnabled } from "../config/router-config.ts";
 import { type ResolvedAppTarget, withTargetPlan } from "../landofile/app-resolution.ts";
-import { applyActivation, openDatabaseCredentialSession } from "../lifecycle/activation-apply.ts";
-import { prepareRouteUrlBindings } from "../lifecycle/route-url-bindings.ts";
-import { prepareServiceCertificates } from "../lifecycle/service-certificates.ts";
-import { completeStartup } from "../lifecycle/startup-completion.ts";
+import { openDatabaseCredentialSession } from "../lifecycle/activation-apply.ts";
+import { StartAfterStop } from "../lifecycle/interrupted-restores.ts";
+import { lowerRouteUrls, prepareRouteUrlBindings } from "../lifecycle/route-url-bindings.ts";
 import { resolveAppPlacement } from "../providers/app-placement.ts";
-import { withBuildProvider } from "../services/build-orchestrator.ts";
+import { withAppServices, withBuildProvider } from "../services/build-orchestrator.ts";
+import { activateUserServices } from "./activate-user-services.ts";
 import type { AdmittedServices } from "./app-activation.ts";
-import { applyAndObserveServices } from "./apply-observe.ts";
-import { publishApplyOutcomeNotices } from "./apply-outcome-notices.ts";
+import { bringDownSelectedServices } from "./bring-down-services.ts";
 import { collectPlanConnections, startedServices } from "./connection-collector.ts";
 import { fileSyncBundle } from "./file-sync-bundle.ts";
 import { sameFileSyncSessionSpec } from "./file-sync-paths.ts";
@@ -43,36 +36,6 @@ import { refuseRetainedRouteConsumers, retainedRouteReferences } from "./selecte
 import { type StartManagedScope, startFileSyncSessions } from "./start-file-sync.ts";
 import { markStartMutation } from "./start-incomplete-notice.ts";
 import { projectDebuggerOverlay, withAcquiredStartOverlays } from "./start-overlays.ts";
-
-export const bringDownSelectedServices = Effect.fnUntraced(function* (input: {
-  readonly app: AppRef;
-  readonly services: ReadonlyArray<ServiceName>;
-  readonly rows: ReadonlyArray<ServiceRuntimeInfo>;
-  readonly disposition: "remove" | "stop";
-  readonly providerId: ProviderId;
-  readonly provider: Pick<RuntimeProviderShape, "bringDownObserved">;
-  readonly events: Pick<EventServiceShape, "publish">;
-  readonly signal: AbortSignal | undefined;
-}) {
-  const { app, services, rows, disposition, providerId, provider, events, signal } = input;
-  for (const name of services.toReversed()) {
-    if (signal?.aborted === true) return yield* Effect.interrupt;
-    const event = { appRef: app, serviceName: name, providerId };
-    yield* events.publish(
-      PreServiceStopEvent.make({ ...event, eventName: "pre-service-stop", timestamp: DateTime.nowUnsafe() }),
-    );
-    for (const row of rows.filter((observed) => observed.service === name))
-      yield* provider.bringDownObserved(row, disposition);
-    yield* events.publish(
-      PostServiceStopEvent.make({
-        ...event,
-        eventName: "post-service-stop",
-        timestamp: DateTime.nowUnsafe(),
-      }),
-    );
-  }
-  if (signal?.aborted === true) return yield* Effect.interrupt;
-});
 
 export type SelectedRelaunchOperation = "restart" | "rebuild";
 
@@ -121,7 +84,8 @@ export const preflightSelectedRelaunch = Effect.fnUntraced(function* (
   selectedPlan: AppPlanBase,
   request: {
     readonly operation: SelectedRelaunchOperation;
-    readonly provider: Pick<RuntimeProviderShape, "inspect">;
+    /** `undefined` only for a preview that cannot read containers; it cannot see a parked one. */
+    readonly provider: Pick<RuntimeProviderShape, "inspect"> | undefined;
   },
 ) {
   const { operation, provider } = request;
@@ -137,7 +101,7 @@ export const preflightSelectedRelaunch = Effect.fnUntraced(function* (
     );
   }
   yield* requireUnchangedAcceleratedSessions(selectedPlan, appliedPlan, operation);
-  yield* refuseParkedDependencies(target.plan, selectedPlan, provider);
+  if (provider !== undefined) yield* refuseParkedDependencies(target.plan, selectedPlan, provider);
   return appliedPlan;
 });
 
@@ -152,13 +116,13 @@ export const relaunchSelectedServices = Effect.fnUntraced(function* (
   request: SelectedRelaunchRequest,
 ) {
   const { operation, signal, managed } = request;
-  const { selectedPlan, target, provider, overlays: preparedOverlays, appliedPlan } = admitted;
+  const { target, provider, overlays: preparedOverlays, appliedPlan } = admitted;
   const builds = yield* BuildOrchestrator;
   const events = yield* EventService;
   const router = yield* RouterService;
   const landofileRouter = target.landofile?.document.router;
-  // Prepare before anything stops, so a CA failure leaves the services running.
-  const { plan, certificates } = yield* prepareServiceCertificates(selectedPlan);
+  // Prepare before anything stops, so a CA failure or a missing secret leaves the services running.
+  const { plan, certificates, unsettled } = yield* admitted.beforeStop;
   yield* markStartMutation(target.plan);
   return yield* withAcquiredStartOverlays(withTargetPlan(target, plan), preparedOverlays, {
     provider,
@@ -168,7 +132,10 @@ export const relaunchSelectedServices = Effect.fnUntraced(function* (
     use: Effect.fnUntraced(function* (applyPlan: AppPlan, prepareGpgHome) {
       // Overlays first, then build, so build keys and cache hits match start.
       const { plan: builtPlan, artifacts } = yield* withBuildProvider(
-        builds.build(applyPlan, operation === "rebuild" ? { refresh: true } : undefined),
+        withAppServices(
+          builds.build(applyPlan, operation === "rebuild" ? { refresh: true } : undefined),
+          target.plan.services,
+        ),
         provider,
       );
       const runtimePlan = projectDebuggerOverlay(builtPlan, preparedOverlays);
@@ -197,7 +164,15 @@ export const relaunchSelectedServices = Effect.fnUntraced(function* (
               retainedTargets: new Set(retained.map(({ service }) => service)),
             });
             yield* refuseRetainedRouteConsumers({ retained, runtimePlan, proof: routeUrls, operation });
-            const environment = yield* openDatabaseCredentialSession(runtimePlan);
+            // Images, workers, and URLs are settled now, so what was open before is certain.
+            if (unsettled)
+              yield* admitted.secrets.changed({
+                plan: yield* Effect.fromResult(lowerRouteUrls(runtimePlan, routeUrls)),
+                afterStop: true,
+                built: true,
+              });
+            const environment =
+              admitted.secrets.session() ?? (yield* openDatabaseCredentialSession(runtimePlan));
             yield* verifyGlobalConsumerAdmission;
             yield* admitted.prepareUpgrade;
             // A build.prepare job writes through its service's sync volume during apply, so the
@@ -208,7 +183,7 @@ export const relaunchSelectedServices = Effect.fnUntraced(function* (
               )
             )
               yield* startFileSyncSessions(runtimePlan, events);
-            yield* bringDownSelectedServices({
+            const stopped = yield* bringDownSelectedServices({
               app: target.app,
               services: services.map(({ name }) => name),
               providerId: target.plan.provider,
@@ -222,57 +197,35 @@ export const relaunchSelectedServices = Effect.fnUntraced(function* (
               ),
               disposition: "stop",
             });
-            const launch = yield* applyAndObserveServices({
-              apply: applyActivation({
-                routeUrls,
-                provider,
-                plan: runtimePlan,
-                previousPlan: appliedPlan,
-                certificates,
-                reconcile: operation === "rebuild",
-                recordedPlan: record,
-                completionPlan: readinessPlan,
-                ...(environment === undefined ? {} : { environment }),
-                ...(signal === undefined ? {} : { signal }),
-                beforeApply: verifyGlobalConsumerAdmission,
-              }),
-              prepareGpgHome,
-              provider,
-              plan: readinessPlan,
-              services,
-            });
-            // Publish before completion so a later readiness failure still reports the replacement.
-            if (operation === "restart")
-              yield* publishApplyOutcomeNotices(events, launch.applied.services, { created: true });
-            const ready = yield* completeStartup({
+            const launch = yield* activateUserServices({
               policy: "selected",
+              waves: admitted.waves,
               routeUrls,
-              selectedPlan: runtimePlan,
-              routePlan: record,
-              builds,
-              router,
-              events,
-              ...(operation === "rebuild" ? { forceAppBuild: true } : {}),
               provider,
-              plan: readinessPlan,
-              services: services.map((service) => service.name),
-              initial: launch.initial,
-              credentialUnready: launch.applied.credentialUnready,
+              plan: runtimePlan,
+              previousPlan: appliedPlan,
+              certificates,
+              reconcile: operation === "rebuild",
+              readinessPlan,
+              record,
+              prepareGpgHome,
+              ...(operation === "rebuild" ? { forceAppBuild: true } : { notices: { created: true } }),
+              ...(environment === undefined ? {} : { environment }),
               ...(signal === undefined ? {} : { signal }),
               ...(landofileRouter === undefined ? {} : { landofileRouter }),
-            });
+            }).pipe(Effect.provideService(StartAfterStop, stopped ? "lando start" : undefined));
             const servicesStarted = startedServices(
-              yield* collectPlanConnections(readinessPlan, ready),
-              launch.applied.services,
+              yield* collectPlanConnections(readinessPlan, launch.ready),
+              launch.services,
               artifacts,
             );
             // Check the relaunched services before the operation's post hook, as a whole relaunch does.
             const checks = yield* scanAppUrls({ plan: runtimePlan, provider, services: servicesStarted });
             return {
               servicesStarted,
-              ...(launch.applied.credentialChanges === undefined
+              ...(launch.credentialChanges === undefined
                 ? {}
-                : { credentialChanges: launch.applied.credentialChanges }),
+                : { credentialChanges: launch.credentialChanges }),
               ...(checks === undefined ? {} : { checks }),
             };
           }),

@@ -7,8 +7,8 @@
  *   own, caches aside;
  * - change Lando itself, its plugins, or settings that every app shares.
  *
- * `flags` needs it when one of those flags is set, `outside` when that argument may name a path outside
- * the project, and `except` unless the subcommand is one of these.
+ * `flags` needs it when one of those flags is set, `outside` when that argument may name a file outside
+ * the project, directly or through a link, and `except` unless the subcommand is one of these.
  */
 export type CommandApproval =
   | "never"
@@ -81,6 +81,7 @@ export const EVENT_COMMAND_APPROVAL: Readonly<Record<string, CommandApproval>> =
   "apps:scratch:start": { flags: ["trust"] },
   "apps:scratch:stop": "never",
   "meta:bun": "always",
+  "meta:completion": "never",
   "meta:config": { except: ["view", "get", "validate", "describe"] },
   "meta:doctor": { flags: ["fix"] },
   "meta:global:config": { except: ["view", "get", "validate", "describe"] },
@@ -134,6 +135,8 @@ export const EVENT_COMMAND_APPROVAL: Readonly<Record<string, CommandApproval>> =
   "db:snapshots:prune": { flags: ["from-app", "from-path"] },
   "github-actions:list": "never",
   "github-actions:plan": "never",
+  "profile:list": "never",
+  "profile:show": "never",
   "schedule:list": "never",
   "schedule:run": "never",
 };

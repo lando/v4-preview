@@ -71,7 +71,6 @@ const capabilities: ProviderCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -760,7 +759,7 @@ describe("runTooling — CLI rendering", () => {
     );
 
     expect(calls.map((call) => call.command)).toEqual([
-      ["sh", "-c", 'composer install "$@"', "lando-tooling"],
+      ["sh", "-c", "composer install", "lando-tooling"],
       ["sh", "-c", 'phpunit "$@"', "lando-tooling", "--testdox"],
     ]);
     expect(result.exitCode).toBe(0);
@@ -977,7 +976,7 @@ describe("runTooling — .bun.sh script-backed tasks", () => {
 
       // Then
       expect(result.stdout).toBe("from-service\n");
-      expect(calls[0]?.command).toEqual(["sh", "-c", 'from-service "$@"', "lando-tooling"]);
+      expect(calls[0]?.command).toEqual(["sh", "-c", "from-service", "lando-tooling"]);
       expect(planCalls).toHaveLength(1);
     });
   });
@@ -1169,7 +1168,7 @@ describe("runTooling — .bun.sh script-backed tasks", () => {
       expect(result.service).toBe("appserver");
       expect(result.stdout).toBe("from-provider");
       expect(calls).toHaveLength(1);
-      expect(calls[0]?.command).toEqual(["sh", "-c", 'make "$@"', "lando-tooling"]);
+      expect(calls[0]?.command).toEqual(["sh", "-c", "make", "lando-tooling"]);
     });
   });
 
@@ -1200,7 +1199,7 @@ describe("runTooling — .bun.sh script-backed tasks", () => {
       expect(result.service).toBe("appserver");
       expect(result.stdout).toBe("from-provider");
       expect(calls).toHaveLength(1);
-      expect(calls[0]?.command).toEqual(["sh", "-c", 'make "$@"', "lando-tooling"]);
+      expect(calls[0]?.command).toEqual(["sh", "-c", "make", "lando-tooling"]);
     });
   });
 

@@ -110,10 +110,11 @@ export interface FinalizePluginInstallOptions {
 
 const defaultIo = { writeFileAtomic };
 
+/** Activate the package and return the path it replaced, observed under the registry lock. */
 export const finalizePluginInstall = Effect.fn("AppOperation.finalizePluginInstall")(function* (
   options: FinalizePluginInstallOptions,
   io: typeof defaultIo = defaultIo,
-): Effect.fn.Return<void, PluginOperationError> {
+): Effect.fn.Return<string | undefined, PluginOperationError> {
   const commandId = options.expectedActivation !== undefined ? "meta:update" : "meta:plugin:add";
   const finalize = (commit: () => Promise<void>) =>
     Effect.gen(function* () {
@@ -349,7 +350,7 @@ export const finalizePluginInstall = Effect.fn("AppOperation.finalizePluginInsta
     }).pipe(Effect.andThen(invalidateAppToolingCaches({ cacheRoot: options.cacheRoot })));
   return yield* mutateInstalledPluginRegistry(
     { pluginsRoot: options.pluginsRoot, mutation: { operation: "install", entry: options.entry } },
-    finalize,
+    (commit, previous) => finalize(commit).pipe(Effect.as(previous?.path)),
     io,
   ).pipe(
     mapFailures((cause) =>

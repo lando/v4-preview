@@ -13,10 +13,11 @@ import {
   PluginManifestError,
   PluginOperationError,
 } from "@lando/sdk/errors";
-import type { ConfigService } from "@lando/sdk/services";
+import type { ConfigService, ProcessRunner } from "@lando/sdk/services";
 import { uiVerdict } from "@lando/sdk/ui";
 import { Effect, Schema } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
+import { refreshPluginCommandInputs } from "../plugin-command-inputs-refresh";
 import { type RenderContext, renderUiResult } from "../renderer-boundary";
 import { resolvePluginToolingCacheRoot, resolvePluginsRoot } from "./plugin-roots";
 
@@ -48,7 +49,7 @@ export const pluginLink = Effect.fn("PluginLink.link")(function* (
 ): Effect.fn.Return<
   PluginLinkResult,
   ConfigError | LandoCommandError | PluginManifestError | PluginLinkConflictError | PluginOperationError,
-  ConfigService
+  ConfigService | ProcessRunner
 > {
   const pluginsRoot = yield* resolvePluginsRoot(options);
   const cwd = options.cwd ?? (yield* CliInvocation).cwd;
@@ -117,7 +118,9 @@ export const pluginLink = Effect.fn("PluginLink.link")(function* (
       });
     },
   });
-  yield* invalidateAppToolingCaches({ cacheRoot: yield* resolvePluginToolingCacheRoot(options.cacheRoot) });
+  const cacheRoot = yield* resolvePluginToolingCacheRoot(options.cacheRoot);
+  yield* invalidateAppToolingCaches({ cacheRoot });
+  yield* refreshPluginCommandInputs({ manifest, packageRoot: linkedPath, cacheRoot });
   return { pluginName: manifest.name, linkedPath, registryEntry };
 });
 

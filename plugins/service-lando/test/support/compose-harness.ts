@@ -6,6 +6,7 @@ import { LANDO_BASE_DEFAULT_FEATURE_IDS } from "@lando/engine/services/base/land
 import { type ComposeServiceFeature, composeService } from "@lando/engine/services/feature";
 import { applyAuthoredHealthcheck, validateAuthoredAppMount } from "@lando/engine/services/planner";
 import {
+  type AppPlan,
   type PlanMetadata,
   ProviderId,
   type ServiceConfig,
@@ -61,6 +62,15 @@ const composeFeatureFor = (
   ...(featureRef.config === undefined ? {} : { config: featureRef.config }),
   definition: featureDefinitionFor(featureRef.id, featureOverrides),
 });
+
+/**
+ * The named volumes a service asks for have to appear on the app plan as well. Without them the
+ * engine creates each volume unlabeled, so no teardown can find it and every run leaks its data.
+ */
+export const serviceVolumeStores = (service: ServicePlan): AppPlan["stores"] =>
+  service.mounts
+    .filter((mount) => mount.type === "volume")
+    .map((mount) => ({ name: mount.store, scope: "app" as const, kind: "data" as const }));
 
 export const composeServicePlan = async (args: ComposeServicePlanArgs): Promise<ServicePlan> => {
   const serviceName = args.serviceName ?? "web";

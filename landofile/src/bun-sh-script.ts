@@ -1,53 +1,39 @@
-import { lstat } from "node:fs/promises";
 import { join } from "node:path";
-import { BunShellScriptFrontMatterError, causeMessage, isErrnoCode } from "@lando/sdk/errors";
+import { BunShellScriptFrontMatterError, causeMessage } from "@lando/sdk/errors";
 import { Effect } from "effect";
 import {
-  SCRIPTS_DIRNAME,
   bunShellScriptPaths,
   canonicalIdFromRelativePath,
   parseScriptFile,
   scriptCollisionError,
 } from "./bun-sh-discovery.ts";
-import { readScriptContent, scriptServiceProblem } from "./bun-sh-inspection.ts";
+import { scriptServiceProblem } from "./bun-sh-inspection.ts";
+import { SCRIPTS_DIRNAME, checkedScriptPath, readDiskBunShellScript } from "./bun-sh-source.ts";
 
-const checkedScriptPath = Effect.fnUntraced(function* (appRoot: string, relativePath: string) {
-  const segments = relativePath.split(/[\\/]/);
-  if (segments.some((segment) => !segment || segment.startsWith(".") || segment.includes(":")))
-    return undefined;
-  let path = join(appRoot, SCRIPTS_DIRNAME);
-  for (const [index, segment] of segments.entries()) {
-    path = join(path, segment);
-    const stats = yield* Effect.tryPromise({
-      try: () =>
-        lstat(path).catch((cause: unknown) => {
-          if (isErrnoCode(cause, "ENOENT")) return undefined;
-          throw cause;
-        }),
-      catch: (cause) =>
-        new BunShellScriptFrontMatterError({
-          message: `Cannot inspect script path ${path}: ${causeMessage(cause)}`,
-          path,
-          cause,
-          remediation: "Check script path permissions and remove symlink loops before retrying.",
-        }),
-    });
-    if (index === segments.length - 1 ? stats?.isFile() !== true : stats?.isDirectory() !== true)
-      return undefined;
-  }
-  return path;
-});
+const scriptReadError = (appRoot: string, relativePath: string, cause: unknown) => {
+  const path = join(appRoot, SCRIPTS_DIRNAME, relativePath);
+  return new BunShellScriptFrontMatterError({
+    message: `Cannot inspect script path ${path}: ${causeMessage(cause)}`,
+    path,
+    cause,
+    remediation: "Check script path permissions and remove symlink loops before retrying.",
+  });
+};
 
 export const readBunShellScript = Effect.fnUntraced(function* (appRoot: string, relativePath: string) {
-  const path = yield* checkedScriptPath(appRoot, relativePath);
+  const path = yield* Effect.tryPromise({
+    try: () => checkedScriptPath(appRoot, relativePath),
+    catch: (cause) => scriptReadError(appRoot, relativePath, cause),
+  });
   return path === undefined ? undefined : yield* parseScriptFile(path, relativePath);
 });
 
 /** Reads a cached script path without parsing it, so freshness parses only what it must. */
-export const readBunShellScriptSource = Effect.fnUntraced(function* (appRoot: string, relativePath: string) {
-  const path = yield* checkedScriptPath(appRoot, relativePath);
-  return path === undefined ? undefined : { path, content: yield* readScriptContent(path) };
-});
+export const readBunShellScriptSource = (appRoot: string, relativePath: string) =>
+  Effect.tryPromise({
+    try: () => readDiskBunShellScript(appRoot, relativePath),
+    catch: (cause) => scriptReadError(appRoot, relativePath, cause),
+  });
 
 export const resolveBunShellScript = Effect.fnUntraced(function* (appRoot: string, name: string) {
   const id = name.startsWith("app:") ? name : `app:${name}`;

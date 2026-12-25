@@ -31,6 +31,7 @@ import {
 import { ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
 import { RuntimeProvider } from "@lando/sdk/services";
 import { Cause, Effect, Exit } from "effect";
+import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
 import type { PodmanMachineRunner, PodmanMachineStatus } from "../src/setup.ts";
 
 const podmanCommand = (version: string) => ({ version: Effect.succeed(version) });
@@ -1040,6 +1041,8 @@ describe("provider-lando setup runtime bundle extraction", () => {
       const archiveBytes = buildTarGz([
         { path: "podman", bytes: new TextEncoder().encode("podman"), mode: 0o755 },
         { path: "gvproxy", bytes: new TextEncoder().encode("gvproxy"), mode: 0o755 },
+        { path: "catatonit", bytes: helper.elf, mode: 0o755 },
+        { path: "licenses/catatonit/COPYING", bytes: helper.licenseBytes },
       ]);
       const result = await Effect.runPromise(
         setupProviderLando({
@@ -1049,8 +1052,7 @@ describe("provider-lando setup runtime bundle extraction", () => {
             ping: Effect.succeed(undefined),
           },
           podmanCommand: podmanCommand("podman version 6.0.2"),
-          runtimeBundleDownloader: downloaderFor(archiveBytes, "0.1.7"),
-          artifactDownload: helper.download,
+          runtimeBundleDownloader: downloaderFor(archiveBytes, "0.1.8"),
           _catatonitPackage: helper.pkg,
           stateDir,
           runtimeBinDir,
@@ -1086,7 +1088,7 @@ describe("provider-lando setup runtime bundle extraction", () => {
 
       const state = JSON.parse(await readFile(providerStatePath(stateDir), "utf8"));
       expect(state.runtimeBinDir).toBe(runtimeBinDir);
-      expect(state.runtimeBundleVersion).toBe("0.1.7");
+      expect(state.runtimeBundleVersion).toBe("0.1.8");
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -1171,7 +1173,7 @@ describe("provider-lando setup runtime bundle extraction", () => {
   });
 
   test("writes nothing into runtimeBinDir when the bundle checksum does not match", async () => {
-    const runtimeBinDir = join(await mkdtemp(join(tmpdir(), "lando-extract-mismatch-")), "runtime", "bin");
+    const runtimeBinDir = join(makeProcessTestDir("lando-extract-mismatch-"), "runtime", "bin");
     try {
       const archiveBytes = buildTarGz([{ path: "podman", bytes: new TextEncoder().encode("podman") }]);
       const exit = await Effect.runPromiseExit(
@@ -1204,7 +1206,7 @@ describe("provider-lando setup runtime bundle extraction", () => {
   });
 
   test("rejects a runtime bundle entry that escapes runtimeBinDir with remediation", async () => {
-    const runtimeBinDir = join(await mkdtemp(join(tmpdir(), "lando-extract-traversal-")), "runtime", "bin");
+    const runtimeBinDir = join(makeProcessTestDir("lando-extract-traversal-"), "runtime", "bin");
     try {
       const archiveBytes = buildTarGz([{ path: "../escape", bytes: new TextEncoder().encode("evil") }]);
       const exit = await Effect.runPromiseExit(
@@ -1237,7 +1239,7 @@ describe("provider-lando setup runtime bundle extraction", () => {
   });
 
   test("is version-idempotent and replaces the bin tree atomically on a version change", async () => {
-    const runtimeBinDir = join(await mkdtemp(join(tmpdir(), "lando-extract-idem-")), "runtime", "bin");
+    const runtimeBinDir = join(makeProcessTestDir("lando-extract-idem-"), "runtime", "bin");
     try {
       const v1 = buildTarGz([
         { path: "podman", bytes: new TextEncoder().encode("podman") },

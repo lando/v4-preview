@@ -263,6 +263,8 @@ lando start
 
 `lando stop` stops the app's containers and keeps them. The next `lando start` starts each one again in place, so files written inside a container, its anonymous volumes, and its `build.app` results are still there, and those steps report as cached. `lando start` also applies Landofile changes such as command, environment, image, and mounts: it replaces only a container whose settings changed, prints the reason, and names any anonymous volume the new container no longer uses. Bare `restart` is the same `stop` then `start` in one step, with the same replacement notices. Reach for `rebuild` when you need a forced image pull, fresh containers, or a forced rerun of build steps. `start` does not take `-y`.
 
+A service that reads [secret files](../config/secret-files.mdx#change-a-value) gets a new container when one of their values changed, so starting a stopped app needs each secret's store, host file, or host variable to be available.
+
 Because a stopped container stays in place, a service with a Compose `restart: always` policy can start again on its own when the container runtime or your machine restarts. Use `restart: unless-stopped` to keep a stopped app stopped.
 
 `lando restart --service web` (or `-s`, repeatable) restarts only the services you name and brings each one back the way `lando start` would. An unchanged container restarts in place; a container whose settings changed, or that is missing, is replaced or created, and Lando prints why, naming any anonymous volume the new container no longer uses. Route changes on the named services publish with the restart. It refuses only when the app was never started or was destroyed. See [Restart or rebuild one service](../cli/everyday-commands.mdx#restart-or-rebuild-one-service) for the full rules and the `--format=json` fields.
@@ -318,6 +320,59 @@ lando exec app -- printenv GREETING
       <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
+
+## See what a command would change
+
+Add `--dry-run` to `lando start`, `lando restart`, or `lando rebuild` to see what it would do. Lando changes nothing: it reads your Landofile and the app's containers, and it doesn't build, pull, stop, or start anything.
+
+Say you added two variables to `app`, one of them from a [secret store](../config/secret-stores.mdx), and removed `db` from the demo app:
+
+```yaml
+services:
+  app:
+    type: "node:22"
+    environment:
+      GREETING: hello
+      API_TOKEN: "${secret:API_TOKEN}"
+```
+
+```sh
+lando start --dry-run
+```
+
+```text
+What lando start would do
+app-lifecycle-demo: nothing was changed
+
+Services:
+  app: is replaced because its configuration changed
+    Changed since the last start: environment.API_TOKEN, environment.GREETING
+
+Containers removed:
+  db: no longer in the app
+
+Data volumes no service uses anymore:
+  lando-app-lifecycle-demo--db--home--root-e3a56899: Lando keeps its data
+  lando-app-lifecycle-demo--db--postgresql-data: Lando keeps its data
+
+Secrets:
+  API_TOKEN: missing
+    Needed by app, from the env secret store
+    Set the environment variable LANDO_SECRET_API_TOKEN to provide it.
+```
+
+The report names the settings that changed and the secrets the command needs. It never shows their values. Add `--service` to see what the command would do to the services you name.
+
+The command exits 0 whenever Lando can make the report, even if a secret is missing. In a script, add `--format=json` and read `result.services[].action` and `result.secrets[].status`. MCP clients pass `flags: { "dry-run": true }` to the `app:start` or `app:restart` tool.
+
+Lando doesn't guess at what it can't know before the real command:
+
+- Your [event steps](../landofile/events.mdx) don't run. If the app has steps for the command, the report says so once, because a step can change what happens next. A step can also write a missing secret file, and the report says that too.
+- When Lando has to build or pull an image first, a service can read `keeps running, unless the new image is different`. In JSON, its `action` is `undecided` and `open` lists what is still open.
+- Lando reads host files, host variables, and the `env` store. A secret from any other store is `not checked`, so a dry run never asks you to unlock one.
+- If the container runtime isn't running, Lando says so and leaves it off. You still see the services and secrets, but not what would happen to each container.
+
+If a project needs your approval before it uses your machine, the dry run fails without asking. Review it with `lando app:trust` first. You can't combine `--dry-run` with `--trust-project`.
 
 ## Remove a service
 

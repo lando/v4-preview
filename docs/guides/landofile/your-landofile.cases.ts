@@ -79,6 +79,129 @@ services:
 
 export const cases: readonly GuideCase[] = [
   {
+    id: "edit-under-translated-null-item",
+    reason: "Translation preserves nested edits that replace a null list item with a mapping",
+    tags: ["landofile"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const file = Bun.file(join(context.testDir, ".lando.yml"));
+        yield* Effect.promise(() => Bun.write(file, "name: edit-null\nruntime: 4\nx-items:\n  - null\n"));
+        const translation = yield* context.runCli(
+          "lando app:config:translate --from lando4 --write --format=json",
+        );
+        expect(translation.exitCode, translation.stderr || translation.stdout).toBe(0);
+        // A nearby comment makes a whole-document rewrite an invalid fallback.
+        const generated = yield* Effect.promise(() => file.text());
+        yield* Effect.promise(() => Bun.write(file, generated.replace(/^x-items:.*$/m, "$& # retain")));
+
+        const write = yield* context.runCli("lando app:config:set 'x-items[0].label' kept --format=json");
+        expect(write.exitCode, write.stderr || write.stdout).toBe(0);
+        const read = yield* context.runCli("lando app:config get x-items --jq '.result.value'");
+        expect(read.exitCode, read.stderr || read.stdout).toBe(0);
+        expect(JSON.parse(read.stdout)).toEqual([{ label: "kept" }]);
+        const edited = yield* Effect.promise(() => file.text());
+        expect(edited).toContain("x-items: # retain\n");
+      }),
+  },
+  {
+    id: "edit-block-and-flow-scalar-lists",
+    reason: "Indexed and appended edits have the same values for block and generated flow lists",
+    tags: ["landofile"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const file = Bun.file(join(context.testDir, ".lando.yml"));
+        const long = "x".repeat(90);
+        const edits = [
+          { items: ["one"], args: "unset 'x-items[0]'", expected: [] },
+          { items: ["one", "two"], args: "set 'x-items[1]' new", expected: ["one", "new"] },
+          { items: ["one"], args: "set 'x-items[1]' two", expected: ["one", "two"] },
+          {
+            items: ["one", "two"],
+            args: "set x-items '[one, new, two]' --type yaml",
+            expected: ["one", "new", "two"],
+          },
+          { items: ["one"], args: "set 'x-items[+]' 'two words'", expected: ["one", "two words"] },
+          {
+            items: ["one"],
+            args: "set 'x-items[+]' 'label: kept' --type yaml",
+            expected: ["one", { label: "kept" }],
+          },
+          {
+            items: ["one"],
+            args: "set 'x-items[1].label' kept",
+            expected: ["one", { label: "kept" }],
+          },
+          { items: ["one"], args: `set 'x-items[0]' ${long}`, expected: [long] },
+        ] as const;
+
+        for (const { items, args, expected } of edits) {
+          const source = `name: edit-list\nruntime: 4\nx-items:\n${items.map((item) => `  - ${item}\n`).join("")}`;
+          for (const style of ["block", "flow"] as const) {
+            yield* Effect.promise(() => Bun.write(file, source));
+            if (style === "flow") {
+              const translation = yield* context.runCli(
+                "lando app:config:translate --from lando4 --write --format=json",
+              );
+              expect(translation.exitCode, translation.stderr || translation.stdout).toBe(0);
+            }
+            const before = yield* Effect.promise(() => file.text());
+            expect(before).toContain(style === "flow" ? `x-items: [${items.join(", ")}]` : "x-items:\n");
+            yield* Effect.promise(() => Bun.write(file, before.replace(/^x-items:.*$/m, "$& # retain")));
+
+            const write = yield* context.runCli(`lando app:config ${args} --format=json`);
+            expect(write.exitCode, `${style}, ${args}: ${write.stderr || write.stdout}`).toBe(0);
+            const read = yield* context.runCli("lando app:config get x-items --jq '.result.value'");
+            expect(read.exitCode, read.stderr || read.stdout).toBe(0);
+            expect(JSON.parse(read.stdout), `${style}, ${args}`).toEqual(expected);
+            const after = yield* Effect.promise(() => file.text());
+            expect(after).toMatch(/^x-items:.* # retain$/m);
+          }
+        }
+      }),
+  },
+  {
+    id: "edit-generated-scalar-list",
+    reason: "Set, append and unset items in a generated list without changing nearby comments",
+    tags: ["config"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const init = yield* context.runCli("lando init . --recipe=drupal --name=edit-list --yes");
+        expect(init.exitCode, init.stderr || init.stdout).toBe(0);
+        const file = Bun.file(join(context.testDir, ".lando.yml"));
+        const generated = yield* Effect.promise(() => file.text());
+        const command = '    cmd: [":drupal-local", drush]';
+        const commented = `    # Use the project command\n${command} # Keep this note`;
+        const edit = "tooling.drush.cmd";
+        expect(generated).toContain(`  drush:\n${command}\n`);
+
+        for (const value of [
+          commented,
+          '    # Use the project command\n    cmd: # Keep this note\n      - ":drupal-local"\n      - drush',
+        ]) {
+          yield* Effect.promise(() =>
+            Bun.write(file, generated.replace(`  drush:\n${command}`, `  drush:\n${value}`)),
+          );
+          for (const [args, expected] of [
+            [`set '${edit}[1]' dr`, [":drupal-local", "dr"]],
+            [`set '${edit}[+]' status`, [":drupal-local", "dr", "status"]],
+            [`unset '${edit}[0]'`, ["dr", "status"]],
+          ] as const) {
+            const write = yield* context.runCli(`lando app:config ${args} --format=json`);
+            expect(write.exitCode, write.stderr || write.stdout).toBe(0);
+            const read = yield* context.runCli(`lando app:config get '${edit}' --jq '.result.value'`);
+            expect(read.exitCode, read.stderr || read.stdout).toBe(0);
+            expect(JSON.parse(read.stdout)).toEqual(expected);
+            const after = yield* Effect.promise(() => file.text());
+            expect(after).toContain("  drush:\n    # Use the project command\n");
+            expect(after).toMatch(/^ {4}cmd:.* # Keep this note$/m);
+          }
+        }
+      }),
+  },
+  {
     id: "set-octal-mode-comment",
     reason: "A trailing YAML comment does not change the permission bits written by config set.",
     tags: ["landofile"],

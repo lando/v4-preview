@@ -7,11 +7,12 @@ recipe:
     composer: "2"
     database: mariadb:11.4
     php: "8.5"
+    redis: false
     scheduler: false
     webroot: public
     worker: false
   producer:
-    contentDigest: sha256:66856c7921476431a08cabc89f912adf86e389a64985317c7e5e690361dcd68f
+    contentDigest: sha256:7a5981597bb5f0d7732228fed46f208bb93af9188e0dbc43199ebea2dba0ef94
     manifestVersion: 0.1.0
     packageName: "@lando/recipe-laravel"
     recipeId: laravel
@@ -22,9 +23,7 @@ services:
   appserver:
     allowOverride: true
     composer: "{{ recipe.composer }}"
-    depends_on:
-      - cache
-      - database
+    depends_on: [database]
     dotenv:
       seed: .env.example
       values:
@@ -40,11 +39,8 @@ services:
     routes:
       - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
     type: "php:{{ recipe.php }}"
-    uploadDirs:
-      - storage
+    uploadDirs: [storage]
     webroot: "{{ recipe.webroot }}"
-  cache:
-    type: redis
   database:
     type: "{{ recipe.database }}"
   node:
@@ -59,16 +55,8 @@ services:
     type: node:22
 tooling:
   artisan:
-    cmd:
-      - :php-local
-      - artisan
+    cmd: [":php-local", artisan]
     description: "Run a Laravel Artisan command inside the appserver service."
-    service: appserver
-    wrapper: true
-  composer:
-    cmds:
-      - composer
-    description: "Run Composer inside the appserver service."
     service: appserver
     wrapper: true
   create-project:

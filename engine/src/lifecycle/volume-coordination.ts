@@ -25,18 +25,21 @@ import {
   physicalVolumeLockDeadline,
   withPhysicalVolumeLocks,
 } from "@lando/state-store/volume-lock";
+import { readVolumePublication } from "@lando/state-store/volume-publication";
 import { Clock, Context, Effect } from "effect";
 
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
+import { createdVolumes, withCreatedVolumes } from "./created-volumes.ts";
 import {
   type LocatedPlanVolume,
-  coordinationFailure,
   isGlobalCache,
   keySetOf,
   locateCoordinatedVolumes,
   sameKeySet,
+  sameVolumeLocation,
   uniqueByCoordinationKey,
   verifyLocatedVolumes,
+  volumeChanged,
 } from "./volume-location.ts";
 
 export interface VolumeCoordination {
@@ -44,12 +47,33 @@ export interface VolumeCoordination {
   readonly verify: Effect.Effect<void, ProviderError>;
 }
 
+/** The bindings as located; read them through `activeLocatedVolumes`. */
 export const ActiveLocatedVolumes = Context.Reference<ReadonlyArray<LocatedPlanVolume>>(
   "@lando/engine/ActiveLocatedVolumes",
   {
     defaultValue: (): ReadonlyArray<LocatedPlanVolume> => [],
   },
 );
+
+/**
+ * Binds a volume that was absent when located to the exact generation this operation created since.
+ * A volume that was present keeps the generation it had, so any other change still fails.
+ */
+const withOwnCreations = (
+  volumes: ReadonlyArray<LocatedPlanVolume>,
+): Effect.Effect<ReadonlyArray<LocatedPlanVolume>> =>
+  Effect.map(createdVolumes, (created) =>
+    volumes.map((volume): LocatedPlanVolume => {
+      const { locator } = volume;
+      const identity = created.get(locator.coordinationKey);
+      return locatorIsPresent(locator) || identity === undefined || !sameVolumeLocation(identity, locator)
+        ? volume
+        : { ...volume, locator: { ...locator, presence: "present", identity } };
+    }),
+  );
+
+/** The active coordination's volumes, including those this operation has created since. */
+export const activeLocatedVolumes = Effect.flatMap(ActiveLocatedVolumes, withOwnCreations);
 
 /** Proven present: explicit present, or identity with no absent proof. */
 const locatorIsPresent = (locator: VolumeLocator): boolean =>
@@ -64,39 +88,38 @@ const volumeLockModeFor = (
   store: Pick<DataStorePlan, "scope" | "kind">,
   locator: VolumeLocator,
   sharedCaches: boolean,
-  pendingRootInit: ReadonlySet<string>,
+  exclusiveCaches: ReadonlySet<string>,
 ): VolumeLockMode => {
   if (
     sharedCaches &&
     isGlobalCache(store) &&
     locatorIsPresent(locator) &&
-    !pendingRootInit.has(locator.coordinationKey)
+    !exclusiveCaches.has(locator.coordinationKey)
   )
     return "shared";
   return "exclusive";
 };
 
-/** Global caches whose current generation still needs root initialization require an exclusive hold. */
-const pendingGlobalCacheRootInitKeys = Effect.fnUntraced(function* (
+/** Global caches that still need root initialization or have an interrupted restore need an exclusive hold. */
+const exclusiveGlobalCacheKeys = Effect.fnUntraced(function* (
   volumes: ReadonlyArray<LocatedPlanVolume>,
   stateStore: StateStoreShape,
   sharedCaches: boolean,
 ) {
-  const pending = new Set<string>();
-  if (!sharedCaches) return pending;
+  const exclusive = new Set<string>();
+  if (!sharedCaches) return exclusive;
   for (const volume of volumes) {
-    if (
-      !isGlobalCache(volume.store) ||
-      !locatorIsPresent(volume.locator) ||
-      volume.locator.identity === undefined
-    )
+    const { coordinationKey, identity } = volume.locator;
+    if (!isGlobalCache(volume.store) || !locatorIsPresent(volume.locator)) continue;
+    if ((yield* readVolumePublication(stateStore, coordinationKey)) !== null) {
+      exclusive.add(coordinationKey);
       continue;
-    const record = yield* readVolumeInitialization(stateStore, volume.locator.coordinationKey);
-    if (volumeNeedsRootInitialization(record, volume.locator.identity)) {
-      pending.add(volume.locator.coordinationKey);
     }
+    if (identity === undefined) continue;
+    const record = yield* readVolumeInitialization(stateStore, coordinationKey);
+    if (volumeNeedsRootInitialization(record, identity)) exclusive.add(coordinationKey);
   }
-  return pending;
+  return exclusive;
 });
 
 /**
@@ -108,13 +131,13 @@ export const cachePolicyForTeardown = (options: { readonly purgeCaches?: boolean
 const lockRequestsFor = (
   volumes: ReadonlyArray<LocatedPlanVolume>,
   sharedCaches: boolean,
-  pendingRootInit: ReadonlySet<string>,
+  exclusiveCaches: ReadonlySet<string>,
 ): ReadonlyArray<VolumeLockRequest> =>
   volumes.map((volume) => ({
     key: volume.locator.coordinationKey,
     name: volume.locator.nativeName,
     ...(volume.tier === undefined ? {} : { tier: volume.tier }),
-    mode: volumeLockModeFor(volume.store, volume.locator, sharedCaches, pendingRootInit),
+    mode: volumeLockModeFor(volume.store, volume.locator, sharedCaches, exclusiveCaches),
     resource: `volume ${volume.locator.nativeName}`,
   }));
 
@@ -122,12 +145,12 @@ export const verifyActiveVolumeCoordination = (
   provider: Pick<RuntimeProviderShape, "id" | "locateVolume">,
   allowedAbsent?: (volume: LocatedPlanVolume) => boolean,
 ): Effect.Effect<void, ProviderError> =>
-  ActiveLocatedVolumes.pipe(
+  activeLocatedVolumes.pipe(
     Effect.flatMap((volumes) => verifyLocatedVolumes(volumes, provider, allowedAbsent)),
   );
 
 export const coordinatedServiceVolume = (plan: AppPlanBase, store: string) =>
-  ActiveLocatedVolumes.pipe(
+  activeLocatedVolumes.pipe(
     Effect.map((volumes) => {
       const app = planDataId(plan);
       return volumes.find(({ ref }) => ref.app === app && ref.scope === "service" && ref.store === store)
@@ -137,7 +160,7 @@ export const coordinatedServiceVolume = (plan: AppPlanBase, store: string) =>
 
 /** The binding of `store` in any scope, as the active coordination currently observes it. */
 export const coordinatedVolume = (plan: AppPlanBase, store: string) =>
-  ActiveLocatedVolumes.pipe(
+  activeLocatedVolumes.pipe(
     Effect.map((volumes) => {
       const app = planDataId(plan);
       return volumes.find(({ ref }) => ref.app === app && ref.store === store)?.locator;
@@ -186,7 +209,8 @@ export const withPlanVolumeCoordination = Effect.fn("Lifecycle.withPlanVolumeCoo
   const runBody = (
     volumes: ReadonlyArray<LocatedPlanVolume>,
     body: Effect.Effect<A, E, R>,
-  ): Effect.Effect<A, E, R> => body.pipe(Effect.provideService(ActiveLocatedVolumes, volumes));
+  ): Effect.Effect<A, E, R> =>
+    withCreatedVolumes(body).pipe(Effect.provideService(ActiveLocatedVolumes, volumes));
 
   // Re-observe after acquire; if the locked key set changed, release and retry.
   while (true) {
@@ -195,21 +219,17 @@ export const withPlanVolumeCoordination = Effect.fn("Lifecycle.withPlanVolumeCoo
       for (const volume of located) {
         const expected = boundAtAdmission(volume);
         if (expected !== undefined && expected.locator.coordinationKey !== volume.locator.coordinationKey) {
-          return yield* coordinationFailure(
-            input.provider.id,
-            `Volume ${expected.locator.nativeName} changed during lifecycle coordination.`,
-          );
+          return yield* volumeChanged(input.provider.id, expected, volume.locator);
         }
       }
     }
-    const pendingRootInit = yield* pendingGlobalCacheRootInitKeys(located, input.stateStore, sharedCaches);
-    const requests = lockRequestsFor(located, sharedCaches, pendingRootInit);
+    const exclusiveCaches = yield* exclusiveGlobalCacheKeys(located, input.stateStore, sharedCaches);
+    const requests = lockRequestsFor(located, sharedCaches, exclusiveCaches);
     const coordination = (volumes: ReadonlyArray<LocatedPlanVolume>): VolumeCoordination => ({
       locators: volumes.map((volume) => volume.locator),
-      verify: verifyLocatedVolumes(
+      verify: withOwnCreations(
         input.cachePolicy === "apply" ? volumes.map((volume) => boundAtAdmission(volume) ?? volume) : volumes,
-        input.provider,
-      ),
+      ).pipe(Effect.flatMap((expected) => verifyLocatedVolumes(expected, input.provider))),
     });
 
     if (input.cachePolicy !== "apply" && requests.every((request) => holdsVolumeLock(held, request))) {
@@ -233,15 +253,11 @@ export const withPlanVolumeCoordination = Effect.fn("Lifecycle.withPlanVolumeCoo
       requests,
       Effect.gen(function* () {
         const fresh = yield* locateCoordinatedVolumes(input, input.provider);
-        const freshPendingRootInit = yield* pendingGlobalCacheRootInitKeys(
-          fresh,
-          input.stateStore,
-          sharedCaches,
-        );
+        const freshExclusiveCaches = yield* exclusiveGlobalCacheKeys(fresh, input.stateStore, sharedCaches);
         const currentHolds = yield* heldVolumeLocks;
         if (
           !sameKeySet(keySetOf(located), keySetOf(fresh)) ||
-          !lockRequestsFor(fresh, sharedCaches, freshPendingRootInit).every(
+          !lockRequestsFor(fresh, sharedCaches, freshExclusiveCaches).every(
             (request) =>
               holdsVolumeLock(currentHolds, request) &&
               (held.has(request.key) ||

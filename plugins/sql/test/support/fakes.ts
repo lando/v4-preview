@@ -22,16 +22,19 @@ import {
   AbsolutePath,
   AppId,
   PortNumber,
+  PortablePath,
   ProviderId,
   ServiceName,
   SnapshotInfo,
   planAppIdentity,
 } from "@lando/sdk/schema";
-import type { CommandConfirmation, LandoEvent } from "@lando/sdk/services";
+import type { CommandConfirmation, LandoEvent, ServiceRuntimeInfo } from "@lando/sdk/services";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { volumeInitialization } from "@lando/state-store/volume-initialization";
 import { type Context, DateTime, Effect, Stream, absurd } from "effect";
 import { familyFromServiceType } from "../../src/families.ts";
+import { makeDatabaseVolumeDeps } from "../../src/retained-target.ts";
 
 import type { SqlCommandDeps } from "../../src/run.ts";
 import type { SqlLandofile, SqlPlan } from "../../src/views.ts";
@@ -61,6 +64,90 @@ export const refuseConfirmation: Context.Service.Shape<typeof CommandConfirmatio
 
 export { FakeRestoreError } from "./errors.ts";
 export type * from "./types.ts";
+
+/** The production proof over the fake container and volume observations, so test overrides reach it. */
+const fakeVolumeDeps = (deps: SqlCommandDeps, volumeHolders: SqlTestOptions["volumeHolders"]) => {
+  const providerId = ProviderId.make(deps.providerId);
+  const root = AbsolutePath.make(deps.plan.root);
+  const identity = planAppIdentity({
+    root,
+    ...(deps.plan.identity === undefined
+      ? {}
+      : {
+          identity: {
+            ...deps.plan.identity,
+            appRoot: AbsolutePath.make(deps.plan.identity.appRoot),
+          },
+        }),
+  });
+  const plan = makeAppPlanFixture({
+    id: AppId.make(deps.plan.id),
+    root,
+    identity,
+    provider: providerId,
+    services: Object.fromEntries(
+      Object.values(deps.plan.services).map((service) => [
+        service.name,
+        makeServicePlanFixture({
+          name: ServiceName.make(service.name),
+          provider: providerId,
+          mounts: service.storage.map(({ store, target }) => ({
+            type: "volume",
+            store,
+            target: PortablePath.make(target ?? "/data"),
+            readOnly: false,
+          })),
+          ...(service.provenance === undefined ? {} : { provenance: service.provenance }),
+        }),
+      ]),
+    ),
+    primaryService: undefined,
+    stores: Object.values(deps.plan.services)
+      .flatMap(({ storage }) => storage)
+      .filter(({ store }, index, all) => all.findIndex((entry) => entry.store === store) === index)
+      .map(({ store }) => ({ name: store, scope: "service", kind: "data" })),
+  });
+  return makeDatabaseVolumeDeps({
+    plan,
+    registry: {},
+    provider: {
+      id: providerId,
+      inspect: ({ app, service }) =>
+        deps.inspect(service).pipe(
+          Effect.map(
+            ({ status, containerId, imageIdentity }): ServiceRuntimeInfo => ({
+              app,
+              appRoot: identity.appRoot,
+              service,
+              providerId,
+              status: status === "missing" ? "absent" : status === "running" ? "running" : "exited",
+              ...(containerId === undefined ? {} : { containerId }),
+              ...(imageIdentity === undefined ? {} : { imageIdentity }),
+              publications: { status: "unknown" },
+            }),
+          ),
+          Effect.orDie,
+        ),
+      locateVolume: () => Effect.die("The fixture only observes volumes through their container."),
+      observeBoundVolume: ({ service }, target) =>
+        deps
+          .inspectVolume(
+            service,
+            deps.plan.services[service]?.storage.find((entry) => entry.target === target)?.store ?? "",
+            target,
+          )
+          .pipe(
+            Effect.flatMap((volume) =>
+              volume === undefined
+                ? Effect.die("The fixture has no mounted volume.")
+                : Effect.succeed(volume),
+            ),
+            Effect.orDie,
+          ),
+      volumeHolders: () => Effect.sync(() => volumeHolders?.() ?? []),
+    },
+  });
+};
 
 const liveHarnesses: SqlTestHarness[] = [];
 
@@ -153,12 +240,15 @@ export const makeSqlTestDeps = (options: SqlTestOptions): SqlTestHarness => {
   const deps: SqlCommandDeps = {
     landofile,
     plan,
+    planSource: "applied",
     invocationDirectory: Effect.succeed(AbsolutePath.make(root)),
     hostEnvironment: {},
     providerId: "test",
     environmentResolver: {
       openSession: () =>
         Effect.succeed({
+          resolveSecretFiles: () => Effect.succeed([]),
+          resolveBuildSecrets: () => Effect.succeed([]),
           resolveEnvironment: (environment) =>
             Effect.sync(() =>
               Object.fromEntries(
@@ -272,11 +362,14 @@ export const makeSqlTestDeps = (options: SqlTestOptions): SqlTestHarness => {
           ownerKey: owner.ownerKey,
         };
       }),
-    restore: (handle, store, opts) => {
-      restores.push({ id: handle.id, handle, store, ...(opts === undefined ? {} : { opts }) });
+    // Runs the caller's last check before it replaces anything, like the real mover.
+    restore: Effect.fnUntraced(function* (handle, store, { beforeCommit, onCommit, ...opts } = {}) {
+      if (beforeCommit !== undefined) yield* beforeCommit;
+      restores.push({ id: handle.id, handle, store, ...(Object.keys(opts).length === 0 ? {} : { opts }) });
       lifecycle.push("restore");
-      return options.restoreFails === true ? Effect.fail(new FakeRestoreError()) : Effect.void;
-    },
+      if (options.restoreFails === true) return yield* Effect.fail(new FakeRestoreError());
+      onCommit?.();
+    }),
     listSnapshots: (filter) =>
       Effect.sync(() => {
         snapshotFilters.push(filter);
@@ -395,6 +488,13 @@ export const makeSqlTestDeps = (options: SqlTestOptions): SqlTestHarness => {
           origin: "created",
         },
       } satisfies VolumeInfo),
+    proveQuiet(input) {
+      return fakeVolumeDeps(this, options.volumeHolders).proveQuiet(input);
+    },
+    observeMounted(input) {
+      return fakeVolumeDeps(this, options.volumeHolders).observeMounted(input);
+    },
+    finishInterrupted: () => Effect.succeed({ kind: "none" }),
     withVolumeLock: (_request, body) =>
       Effect.sync(() => {
         lifecycle.push("lock");

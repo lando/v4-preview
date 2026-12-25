@@ -1,5 +1,12 @@
+import { mergeAppliedPlan } from "@lando/container-runtime/plan";
 import { mapFailures } from "@lando/sdk/command-result";
-import type { AppPlan, AppPlanBase, VolumeCreationFact } from "@lando/sdk/schema";
+import {
+  type AppPlan,
+  type AppPlanBase,
+  type ServiceName,
+  type VolumeCreationFact,
+  planAppIdentity,
+} from "@lando/sdk/schema";
 import {
   EnvironmentValueResolver,
   type EnvironmentValueResolverSession,
@@ -13,10 +20,12 @@ import { redactorForReadiness } from "../operations/service-readiness-error.ts";
 import { recheckProjectExposure } from "../project-approval/exposure.ts";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
 import { publishProviderAdvisories } from "../providers/provider-advisories.ts";
+import { buildAppKind } from "../services/build-app-kind.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
-import { makeActivationCredentialWorker } from "./activation-credentials.ts";
-import { compensateFailure } from "./failure-compensation.ts";
+import { type ActivationCredentialWorker, makeActivationCredentialWorker } from "./activation-credentials.ts";
+import { takeUnreportedCreations } from "./created-volumes.ts";
 import { HostMountPoints, prepareHostMountPoints } from "./host-mount-points.ts";
+import { finishInterruptedRestores } from "./interrupted-restores.ts";
 import { recreatedVolumeWarnings } from "./recreated-volumes.ts";
 import { type PreparedRouteUrls, lowerRouteUrls } from "./route-url-bindings.ts";
 import { recordRouteUrlEvidence } from "./route-url-evidence.ts";
@@ -35,11 +44,18 @@ export interface ActivationApply<E, R, JournalE = never, MountE = never> {
   readonly certificates: PreparedCertificates;
   readonly routeUrls?: PreparedRouteUrls | undefined;
   readonly reconcile: boolean;
-  /** The plan names every service of the app, so the provider records it as the whole applied plan. */
+  /** The record names every service of the app, even if this apply executes only the last wave. */
   readonly complete?: boolean;
   readonly recordedPlan?: AppPlanBase;
+  /** The previous record without services already removed. The apply writes the merged record itself. */
+  readonly recordBaseline?: AppPlanBase | undefined;
+  readonly activationServices?: readonly ServiceName[];
+  /** Shared by every apply of one activation. The caller's scope records its outcomes. */
+  readonly credentials?: ActivationCredentialWorker | undefined;
   readonly completionPlan?: AppPlanBase;
   readonly signal?: AbortSignal;
+  /** Services outside `plan` that this operation applies or removes itself. */
+  readonly alsoHandled?: ReadonlyArray<ServiceName>;
   readonly beforeApply?: Effect.Effect<void, E, R>;
   /** Recheck workspace identity around host preparation; provider binding itself is not atomic. */
   readonly verifyWorkspaceMounts?: (plan: AppPlan) => Effect.Effect<void, MountE>;
@@ -70,18 +86,26 @@ export const applyActivation = Effect.fn("Activation.apply")(
         const plan = yield* Effect.fromResult(lowerRouteUrls(stamped, request.routeUrls));
         yield* publishProviderAdvisories(request.provider);
         const record = request.recordedPlan ?? (plan === stamped ? undefined : stamped);
+        // A user-app record can include earlier waves. Keep their URL evidence when this
+        // apply replaces the record, without stamping unselected services from completionPlan.
+        const applied = record === undefined ? undefined : recordRouteUrlEvidence(record, request.routeUrls);
         const recordedPlan =
-          record === undefined ? undefined : recordRouteUrlEvidence(record, stamped, request.routeUrls);
+          request.recordBaseline === undefined
+            ? applied
+            : mergeAppliedPlan(request.recordBaseline, applied ?? stamped);
+        const complete = request.recordBaseline === undefined ? request.complete : true;
         const session = request.environment ?? (yield* (yield* EnvironmentValueResolver).openSession());
         const stateStore = yield* StateStore;
-        const credentials = yield* makeActivationCredentialWorker({
-          plan,
-          provider: request.provider,
-          previousPlan: request.previousPlan,
-          desiredPlan: request.credentialPlan ?? request.completionPlan,
-          complete: request.complete === true,
-          session,
-        });
+        const credentials =
+          request.credentials ??
+          (yield* makeActivationCredentialWorker({
+            plan,
+            provider: request.provider,
+            previousPlan: request.previousPlan,
+            desiredPlan: request.credentialPlan ?? request.completionPlan,
+            complete: request.complete === true,
+            session,
+          }));
         const coordinated = withPlanVolumeCoordination({
           plan,
           provider: request.provider,
@@ -89,6 +113,29 @@ export const applyActivation = Effect.fn("Activation.apply")(
           cachePolicy: "apply",
           body: Effect.fn("Activation.applyUnderVolumeLocks")(function* ({ verify }) {
             yield* verify;
+            yield* finishInterruptedRestores({
+              provider: request.provider,
+              stateStore,
+              returning:
+                request.complete === true || buildAppKind(plan) === "scratch"
+                  ? "all"
+                  : new Set([
+                      ...Object.values(plan.services).map(({ name }) => name),
+                      ...(request.alsoHandled ?? []),
+                      ...(request.activationServices ?? []),
+                    ]),
+              signal: request.signal,
+              plans: [
+                plan,
+                ...[
+                  request.completionPlan,
+                  request.credentialPlan,
+                  request.recordedPlan,
+                  request.previousPlan,
+                  request.volumeBaseline,
+                ].filter((candidate) => candidate !== undefined),
+              ],
+            });
             const recordVolumeCreation = yield* volumeCreationRecorder(request.provider, plan);
             const hostMountPoints = yield* Effect.serviceOption(HostMountPoints);
             yield* request.beforeApply ?? Effect.void;
@@ -107,11 +154,15 @@ export const applyActivation = Effect.fn("Activation.apply")(
             const apply = request.provider
               .apply(plan, {
                 reconcile: request.reconcile,
-                ...(request.complete === undefined ? {} : { complete: request.complete }),
+                ...(complete === undefined ? {} : { complete }),
                 ...(recordedPlan === undefined ? {} : { recordedPlan }),
                 ...(request.completionPlan === undefined ? {} : { completionPlan: request.completionPlan }),
+                ...(request.activationServices === undefined
+                  ? {}
+                  : { activationServices: request.activationServices }),
                 ...(request.signal === undefined ? {} : { signal: request.signal }),
                 resolveServiceEnvironment: (service) => session.resolveEnvironment(service.environment),
+                resolveSecretFiles: (service) => session.resolveSecretFiles(plan, service),
                 ...(credentials === undefined || request.provider.healthyDependencyContinuation !== true
                   ? {}
                   : { continueHealthyDependency: credentials.continueHealthyDependency }),
@@ -141,21 +192,23 @@ export const applyActivation = Effect.fn("Activation.apply")(
             );
           }),
         });
-        const applied = yield* compensateFailure(
-          coordinated,
-          credentials?.rememberGateOutcomes ?? Effect.void,
-          "cleanup",
-        );
+        const result = yield* coordinated;
         const baseline = request.volumeBaseline ?? request.previousPlan;
-        const facts = applied.createdVolumes ?? [];
-        if (baseline !== undefined && facts.length > 0) {
+        if (baseline !== undefined) {
+          const taken = yield* takeUnreportedCreations(planAppIdentity(plan).appRoot);
+          const facts = [
+            ...taken,
+            ...(result.createdVolumes ?? []).filter(
+              (fact) => !taken.some(({ generation }) => generation === fact.generation),
+            ),
+          ];
           yield* publishCommandWarnings(
             recreatedVolumeWarnings({ facts, baseline, engine: request.provider.engineIdentity }),
           );
         }
-        const proof = yield* credentials?.finish(applied) ?? Effect.succeed(undefined);
+        const proof = yield* credentials?.finish(result, plan) ?? Effect.succeed(undefined);
         return {
-          ...applied,
+          ...result,
           ...(proof === undefined || proof.credentialChanges.length === 0
             ? {}
             : { credentialChanges: proof.credentialChanges }),

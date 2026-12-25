@@ -6,7 +6,14 @@ import {
   type PluginManifestError,
   ServiceTypeCollisionError,
 } from "@lando/sdk/errors";
-import type { EndpointPlan, LogSource, ServiceConfig, ServicePlan, StorageScope } from "@lando/sdk/schema";
+import type {
+  BuildSecretPlan,
+  EndpointPlan,
+  LogSource,
+  ServiceConfig,
+  ServicePlan,
+  StorageScope,
+} from "@lando/sdk/schema";
 import { validationIssue } from "@lando/sdk/schema";
 import type {
   PluginRegistry,
@@ -20,6 +27,7 @@ import { L337_BASE_DEFAULT_FEATURE_IDS } from "../services/base/l337.ts";
 import { LANDO_BASE_DEFAULT_FEATURE_IDS } from "../services/base/lando.ts";
 import { isComposeBuild } from "../services/compose-build-artifact.ts";
 import type { ApplicationConfig, PreparedServiceComposition } from "../services/feature-preparation.ts";
+import type { AuthoredSecretFile } from "./authored-secret-files.ts";
 import type { ServiceHomeIntent } from "./home.ts";
 import type { ServiceConfigSource } from "./service-config-files.ts";
 
@@ -206,6 +214,9 @@ export const resolvedServiceCacheInput = (entry: ResolvedService) => ({
   connectionClientNames: entry.resolution.connectionClientNames ?? [],
   ...(entry.resolution.connection === undefined ? {} : { connection: entry.resolution.connection }),
   ...(entry.resolution.nonSqlCreds === undefined ? {} : { nonSqlCreds: entry.resolution.nonSqlCreds }),
+  ...(entry.resolution.keyValueEndpoint === undefined
+    ? {}
+    : { keyValueEndpoint: entry.resolution.keyValueEndpoint }),
   ...(entry.resolution.generatedCertificateEndpoint === undefined
     ? {}
     : { generatedCertificateEndpoint: entry.resolution.generatedCertificateEndpoint }),
@@ -271,7 +282,10 @@ export type PlannedServiceDraft = {
   readonly cloneLocalUser?: string;
   readonly logSources: ReadonlyArray<LogSource>;
   readonly plannedPort?: ServicePlan["plannedPort"];
+  readonly keyValueEndpoint?: ServicePlan["keyValueEndpoint"];
   readonly dotenv?: ServicePlan["dotenv"];
+  readonly secretFiles?: readonly AuthoredSecretFile[];
+  readonly buildSecrets?: readonly BuildSecretPlan[];
   readonly routes: ReadonlyArray<NormalizedRoute> | undefined;
   readonly extensions: ServicePlan["extensions"];
   /**

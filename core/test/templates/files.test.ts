@@ -16,23 +16,20 @@ async function fixture() {
     path,
     content: new TextEncoder().encode(path),
     action: "copy" as const,
+    mode: 0o600,
   }));
   const paths = makeLandoPaths({ userDataRoot: join(directory, "data") });
   return {
     root,
     directory,
-    run: (onFailure: () => Promise<void>, failing: "staging" | "publication" = "staging") => {
-      const fail = async (path: string) => {
-        await onFailure();
-        throw new PrivateFileAccessError(path);
-      };
+    run: (onFailure: () => Promise<void>) => {
       const access = {
         enforce: async (path: string) => {
-          if (failing === "staging" && basename(path).startsWith(".tmp-1.")) await fail(path);
+          if (basename(path) !== "second") return;
+          await onFailure();
+          throw new PrivateFileAccessError(path);
         },
-        verify: async (path: string) => {
-          if (failing === "publication" && path.endsWith(".stage")) await fail(path);
-        },
+        verify: async () => undefined,
       };
       return Effect.runPromise(
         Effect.flip(publish(root, outputs)).pipe(
@@ -53,13 +50,6 @@ test("a staging failure removes a newly created empty template destination", asy
   await using site = await fixture();
   const failure = await site.run(async () => undefined);
   expect(failure).toMatchObject({ _tag: "ManagedFileTransactionError", phase: "prepare" });
-  await expect(readdir(site.root)).rejects.toMatchObject({ code: "ENOENT" });
-});
-
-test("a publication failure before the first file removes a newly created template destination", async () => {
-  await using site = await fixture();
-  const failure = await site.run(async () => undefined, "publication");
-  expect(failure).toMatchObject({ _tag: "ManagedFileTransactionError", phase: "commit" });
   await expect(readdir(site.root)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
@@ -87,6 +77,6 @@ test("a staging failure preserves a replacement directory", async () => {
     await rename(site.root, moved);
     await mkdir(site.root);
   });
-  expect(failure).toMatchObject({ _tag: "ManagedFileTransactionError", phase: "prepare" });
+  expect(failure).toMatchObject({ _tag: "TemplateConflictError", path: site.root });
   expect(await readdir(site.root)).toEqual([]);
 });

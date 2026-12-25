@@ -1,10 +1,18 @@
 import { Effect, Predicate, Schema, SchemaTransformation } from "effect";
 
 import { ArtifactBuildScript, BuildScript } from "./artifacts.ts";
+import { BuildSecretEntry, secretGrantInput } from "./compose-grants.ts";
 import { executionSiteKey } from "./execution-site.ts";
 import { indexedPropertyNameCheck, propertyNameCheckedRecord } from "./property-name-check.ts";
 
 const anti = Schema.optionalKey(Schema.Never);
+
+const secretsField = Schema.optionalKey(
+  secretGrantInput(
+    BuildSecretEntry,
+    "Secrets the image build can read, as secret store references such as ${secret:NAME}, names of top-level secrets, or long entries. A Dockerfile reads one with RUN --mount=type=secret,id=<name>, and a build.artifact step reads it from /run/secrets/<name>. The value stays out of the image and its history. Changing where a secret comes from rebuilds the image; changing only its value does not.",
+  ),
+);
 
 const LandoBuildBlock = Schema.Struct({
   artifact: Schema.optionalKey(ArtifactBuildScript).annotate({
@@ -19,6 +27,7 @@ const LandoBuildBlock = Schema.Struct({
     description:
       "Build steps that run once per build in a one-off job container with the service's image, mounts and environment, before the service starts; a string or list of shell steps.",
   }),
+  secrets: Schema.toType(secretsField),
   context: anti,
   dockerfile: anti,
   dockerfileInline: anti,
@@ -45,6 +54,7 @@ const ComposeBuildBlock = Schema.Struct({
   artifact: LandoBuildBlock.fields.artifact,
   app: LandoBuildBlock.fields.app,
   prepare: LandoBuildBlock.fields.prepare,
+  secrets: LandoBuildBlock.fields.secrets,
 });
 
 const BuildBlockCanonical = Schema.Union([LandoBuildBlock, ComposeBuildBlock]);
@@ -95,6 +105,9 @@ const composeFields = {
   }),
 } as const;
 
+/** Keys shared by Dockerfile builds and Lando build scripts; they select neither on their own. */
+const sharedFields = { secrets: secretsField } as const;
+
 const presence = Schema.makeFilter(
   (value: unknown) => Predicate.isObject(value) && Object.keys(value).length > 0,
   {
@@ -109,6 +122,7 @@ const presence = Schema.makeFilter(
 const ObjectInput = Schema.Struct({
   ...composeFields,
   ...scriptFields,
+  ...sharedFields,
 }).check(
   presence,
   Schema.makeFilter(
@@ -123,14 +137,17 @@ const ObjectInput = Schema.Struct({
 );
 
 const knownKeys = indexedPropertyNameCheck(
-  new RegExp(`^(?:${Object.keys({ ...composeFields, ...scriptFields }).join("|")})(?![\\s\\S])`, "u"),
+  new RegExp(
+    `^(?:${Object.keys({ ...composeFields, ...scriptFields, ...sharedFields }).join("|")})(?![\\s\\S])`,
+    "u",
+  ),
   (key) =>
     `Unsupported Compose build key "${key}". Use a listed build key; spell an inline Dockerfile as "dockerfile_inline".`,
   "build.unsupported-key",
 );
 
 const BUILD_BLOCK_DESCRIPTION =
-  'Build configuration combining optional Lando build-script keys (artifact, prepare, app) with Compose image-build keys (context, dockerfile, dockerfile_inline, args, target). Compose accepts a bare context string and defaults an omitted object context to "." when an image-build key is present. The canonical decoded form keeps dockerfileInline and encodes it back to dockerfile_inline.';
+  'Build configuration combining optional Lando build-script keys (artifact, prepare, app) with Compose image-build keys (context, dockerfile, dockerfile_inline, args, target) and secrets for either. Compose accepts a bare context string and defaults an omitted object context to "." when an image-build key is present. The canonical decoded form keeps dockerfileInline and encodes it back to dockerfile_inline.';
 
 const BuildBlockFrom = Schema.Union([
   Schema.String,
@@ -149,6 +166,7 @@ const decodeBuildBlock = (input: BuildBlockInput): BuildBlockShape => {
     ...(input.artifact === undefined ? {} : { artifact: input.artifact }),
     ...(input.app === undefined ? {} : { app: input.app }),
     ...(input.prepare === undefined ? {} : { prepare: input.prepare }),
+    ...(input.secrets === undefined ? {} : { secrets: input.secrets }),
   };
   if (!Object.keys(composeFields).some((key) => Object.hasOwn(input, key))) return scripts;
 
@@ -176,6 +194,7 @@ const encodeBuildBlock = (input: BuildBlockShape): BuildBlockInput => {
     ...(input.artifact === undefined ? {} : { artifact: input.artifact }),
     ...(input.app === undefined ? {} : { app: input.app }),
     ...(input.prepare === undefined ? {} : { prepare: input.prepare }),
+    ...(input.secrets === undefined ? {} : { secrets: input.secrets }),
     context: input.context,
     ...(input.dockerfile === undefined ? {} : { dockerfile: input.dockerfile }),
     ...(input.dockerfileInline === undefined ? {} : { dockerfile_inline: input.dockerfileInline }),

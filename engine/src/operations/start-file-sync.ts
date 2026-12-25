@@ -204,6 +204,7 @@ export const startFileSyncSessions = Effect.fnUntraced(function* (
                       sessionSpec: session,
                       message: `Existing file-sync session for ${session.service}/${session.mountKey} is ${existingSession.status}`,
                       remediation:
+                        existingSession.detail ??
                         "Resolve the unhealthy session before retrying start. Lando has left it untouched.",
                     }),
                   );
@@ -291,10 +292,14 @@ export const startFileSyncSessions = Effect.fnUntraced(function* (
  * those services' sessions after apply so the job's writes are on the host before the
  * operation reports success.
  */
-export const flushPreparedFileSyncSessions = Effect.fnUntraced(function* (plan: AppPlanBase) {
-  const prepared = plan.fileSync.filter(({ session }) =>
-    Schema.is(BuildPrepareStamp)(plan.services[session.service]?.extensions[BUILD_PREPARE_EXTENSION_KEY]),
+export const flushPreparedFileSyncSessions = (plan: AppPlanBase) =>
+  flushFileSyncSessions(
+    plan.fileSync.filter(({ session }) =>
+      Schema.is(BuildPrepareStamp)(plan.services[session.service]?.extensions[BUILD_PREPARE_EXTENSION_KEY]),
+    ),
   );
+
+export const flushFileSyncSessions = Effect.fnUntraced(function* (prepared: AppPlanBase["fileSync"]) {
   const first = prepared[0];
   if (first === undefined) return;
   const engine = yield* acquireFileSyncEngine(first.engineId);
@@ -305,7 +310,12 @@ export const flushPreparedFileSyncSessions = Effect.fnUntraced(function* (plan: 
       mountKey: session.mountKey,
     });
     const live = listed[0];
-    if (listed.length !== 1 || live === undefined || live.status !== "running")
+    if (
+      listed.length !== 1 ||
+      live === undefined ||
+      live.status !== "running" ||
+      !sameFileSyncSessionSpec(session, live.spec)
+    )
       return yield* Effect.fail(
         new FileSyncStartError({
           engineId: engine.id,

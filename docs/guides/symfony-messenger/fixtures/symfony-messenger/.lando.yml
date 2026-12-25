@@ -7,9 +7,10 @@ recipe:
     composer: "2"
     database: postgres:16
     php: "8.5"
+    redis: false
     webroot: public
   producer:
-    contentDigest: sha256:b84b9216420d6fcbf06cd0657d63d30011159e5ad7616201c04c87af2aa8a3c1
+    contentDigest: sha256:bb7c283d12ad27c77080a97d22794350e3545acf54cf5a27ffa5ff744d96c427
     manifestVersion: 0.1.0
     packageName: "@lando/recipe-symfony"
     recipeId: symfony
@@ -19,43 +20,36 @@ runtime: 4
 services:
   appserver:
     allowOverride: true
+    build:
+      app:
+        - "composer install --no-interaction"
+        - "php bin/console doctrine:migrations:migrate --no-interaction"
     composer: "{{ recipe.composer }}"
-    depends_on:
-      - database
-      - cache
+    depends_on: [database]
     environment:
-      DATABASE_URL: '{{ startsWith(recipe.database, "postgres:") ? "postgresql" : "mysql" }}://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}?serverVersion={{ split(recipe.database, ":")[1] }}{{ startsWith(recipe.database, "postgres:") ? "&charset=utf8" : ".0-MariaDB&charset=utf8mb4" }}'
-      REDIS_URL: redis://cache:6379
+      DATABASE_URL: '{{ services.database.connectionUrl }}?serverVersion={{ split(recipe.database, ":")[1] }}{{ startsWith(recipe.database, "postgres:") ? "&charset=utf8" : startsWith(recipe.database, "mariadb:") ? ".0-MariaDB&charset=utf8mb4" : ".0&charset=utf8mb4" }}'
+    framework: symfony
     port: 80
     routes:
       - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
     type: "php:{{ recipe.php }}"
     webroot: "{{ recipe.webroot }}"
-  cache:
-    type: redis
   database:
     type: "{{ recipe.database }}"
   worker:
-    command: "php bin/console messenger:consume async --time-limit=3600 -vv"
-    depends_on:
-      database:
-        condition: service_healthy
-    environment:
-      DATABASE_URL: "postgresql://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}?serverVersion=16&charset=utf8"
-    restart: unless-stopped
-    type: "php:{{ recipe.php }}"
-    via: cli
-tooling:
-  composer:
-    cmds:
-      - composer
-    description: "Run Composer inside the appserver service."
-    service: appserver
-    wrapper: true
-  console:
-    cmd:
-      - :php-local
+    command:
+      - php
       - bin/console
+      - messenger:consume
+      - async
+      - --keepalive
+      - "--time-limit=3600"
+      - -vv
+    from: appserver
+    restart: unless-stopped
+tooling:
+  console:
+    cmd: [":php-local", bin/console]
     description: "Run the Symfony console inside the appserver service."
     service: appserver
     wrapper: true

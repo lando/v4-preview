@@ -11,6 +11,7 @@ import {
   certificateNameForHostname,
   getJsonSchemaWithDeprecations,
   hostnameMatchesRoute,
+  hostnamePatternsOverlap,
   isWildcardHostname,
   routeHostnameMatchSource,
   routeHostnameUrlProblem,
@@ -358,4 +359,54 @@ test("still decodes a route hostname recorded before planning refused it", () =>
   // Then
   expect(decoded.hostname).toBe("web.123");
   expect(Schema.decodeUnknownSync(RouteHostname)("web.123")).toBe("web.123");
+});
+
+/** Every string of one to `length` characters over `alphabet`. */
+const words = (alphabet: string, length: number): string[] => {
+  const all: string[] = [];
+  let last = [""];
+  for (let size = 1; size <= length; size += 1) {
+    last = last.flatMap((word) => [...alphabet].map((character) => word + character));
+    all.push(...last);
+  }
+  return all;
+};
+
+test("two route patterns overlap exactly when some host matches both", () => {
+  // Given every short pattern, and every host long enough to be the shortest one two of them share
+  const patterns = words("a-.*", 3);
+  const hosts = words("ab-.", 5);
+  const matches = new Map(
+    patterns.map((pattern) => [pattern, hosts.filter((host) => hostnameMatchesRoute(host, pattern))]),
+  );
+  // When
+  const disagreements = patterns.flatMap((left) => {
+    const shared = new Set(matches.get(left));
+    return patterns.flatMap((right) => {
+      const expected = matches.get(right)?.some((host) => shared.has(host)) ?? false;
+      return hostnamePatternsOverlap(left, right) === expected ? [] : [`${left} ${right}`];
+    });
+  });
+  // Then
+  expect(disagreements).toEqual([]);
+});
+
+test.each([
+  ["*.app.lndo.site", "docs*.app.lndo.site", true],
+  ["*.APP.lndo.site", "docs-*.app.lndo.site", true],
+  ["*-api.lndo.site", "docs-*.lndo.site", true],
+  ["*.app.lndo.site", "*.lndo.site", false],
+  ["a*.lndo.site", "b*.lndo.site", false],
+  ["*.app.lndo.site", "docs.app.lndo.site", true],
+  ["web.lndo.site", "web.lndo.site", true],
+] as const)("%s and %s overlap: %s", (left, right, expected) => {
+  expect(hostnamePatternsOverlap(left, right)).toBe(expected);
+  expect(hostnamePatternsOverlap(right, left)).toBe(expected);
+});
+
+test("comparing the longest patterns with many wildcards stays fast", () => {
+  const labels = (last: string) => [...Array.from({ length: 3 }, () => "*a".repeat(31)), last].join(".");
+  const started = performance.now();
+  expect(hostnamePatternsOverlap(labels("*b".repeat(30)), labels("*c".repeat(30)))).toBe(false);
+  expect(performance.now() - started).toBeLessThan(1000);
 });

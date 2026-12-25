@@ -12,6 +12,7 @@ import {
   DataTransferError,
   EnvironmentValueResolutionError,
   ProviderCapabilityError,
+  ProviderInternalError,
   VolumeOperationError,
 } from "../errors/index.ts";
 import { followLogSources, logFollowLineChunks, makeMemoryLogFileAccess } from "../log-follow/index.ts";
@@ -28,8 +29,14 @@ import {
   type VolumeSnapshotRef,
   planDataId,
 } from "../schema/index.ts";
-import { isSecretEnvName } from "../secrets/index.ts";
-import type { AppSelector, ExecChunk, LogChunk, RuntimeProviderShape } from "../services/index.ts";
+import type {
+  AppSelector,
+  ExecChunk,
+  LogChunk,
+  ProviderArtifactRef,
+  ResolvedSecretFile,
+  RuntimeProviderShape,
+} from "../services/index.ts";
 import {
   CONTRACT_LONG_LINE,
   CONTRACT_SPLIT_LINE,
@@ -305,9 +312,13 @@ export const runProviderDataPlaneContract = Effect.fnUntraced(function* (
     const betaPayload = sampleBytes(5, 6, 7, 8);
     const alpha = volumeArchiveFixture(alphaPayload);
     const beta = volumeArchiveFixture(betaPayload);
+    let commits = 0;
+    const onCommit = () => {
+      commits += 1;
+    };
     const importArchive = (archive: Stream.Stream<Uint8Array, never>) =>
       provider
-        .importVolume({ target: { app: TEST_APP_ID, store }, archive, beforeCommit: Effect.void })
+        .importVolume({ target: { app: TEST_APP_ID, store }, archive, beforeCommit: Effect.void, onCommit })
         .pipe(mapFailures(mapProviderFailure("importVolume succeeds")));
     const requirePayload = (expected: Uint8Array, label: string) =>
       Effect.gen(function* () {
@@ -322,6 +333,7 @@ export const runProviderDataPlaneContract = Effect.fnUntraced(function* (
 
     yield* importArchive(Stream.make(alpha));
     yield* requirePayload(alphaPayload, "importVolume publishes the archive's file bytes");
+    yield* requireContract(commits === 1, "importVolume reports its commit once", commits);
 
     const exported = yield* collectByteStream(provider.exportVolume({ app: TEST_APP_ID, store })).pipe(
       mapFailures(mapProviderFailure("exportVolume succeeds")),
@@ -381,6 +393,7 @@ export const runProviderDataPlaneContract = Effect.fnUntraced(function* (
         target: { app: TEST_APP_ID, store },
         archive: Stream.make(alpha),
         beforeCommit: Effect.fail(beforeCommitFailure),
+        onCommit,
       }),
     );
     yield* requireContract(
@@ -388,6 +401,7 @@ export const runProviderDataPlaneContract = Effect.fnUntraced(function* (
       "a beforeCommit failure fails importVolume with its own error",
       rejectedCommit,
     );
+    yield* requireContract(commits === 3, "a refused importVolume reports no commit", commits);
     yield* requirePayload(betaPayload, "a beforeCommit failure leaves volume contents unchanged");
 
     // Restore the fixture contents the snapshot section expects.
@@ -565,10 +579,13 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
   >();
   const testServicePathBytes = new Map<string, Uint8Array>();
   const testArtifactBytes = new Map<string, Uint8Array>();
+  // Images the runtime has: pulled, or used by an applied container.
+  const testImages = new Map<string, ProviderArtifactRef>();
   const testBuiltArtifacts = new Map<string, Readonly<Record<string, string>>>();
   let testArtifactImportCount = 0;
   // Variable names whose values a reference supplied, as the real providers' creation label records.
   const testSecretNames = new Map<string, ReadonlySet<string>>();
+  const testSecretFiles = new Map<string, ReadonlyMap<string, ReadonlyArray<ResolvedSecretFile>>>();
   const testAppliedEnvironments = new Map<string, ReadonlyMap<string, Readonly<Record<string, string>>>>();
 
   const provider: RuntimeProviderShape = {
@@ -586,18 +603,39 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
     getVersions: Effect.succeed({ provider: "0.0.0-test", runtime: "0.0.0-test" }),
 
     buildArtifact: (spec) =>
-      Effect.sync(() => {
+      Effect.suspend(() => {
+        if ((spec.secrets?.length ?? 0) > 0)
+          return Effect.fail(
+            new ProviderInternalError({
+              providerId: TEST_PROVIDER_ID,
+              operation: "buildArtifact",
+              message: "The test provider cannot give secrets to an image build.",
+              remediation: "Declare buildSecrets only on a provider that implements it.",
+            }),
+          );
         testBuiltArtifacts.set(spec.ref, spec.labels);
-        return { providerId: TEST_PROVIDER_ID, ref: spec.ref };
+        return Effect.succeed({ providerId: TEST_PROVIDER_ID, ref: spec.ref });
       }),
     pullArtifact: (spec) => {
       const digest = spec.ref.includes("@") ? spec.ref.slice(spec.ref.lastIndexOf("@") + 1) : undefined;
-      return Effect.succeed({
+      const image = {
         providerId: TEST_PROVIDER_ID,
         ref: spec.ref,
         ...(digest === undefined ? {} : { digest }),
+      };
+      return Effect.sync(() => {
+        testImages.set(spec.ref, image);
+        return image;
       });
     },
+    findArtifact: (ref) =>
+      Effect.sync(
+        () =>
+          testImages.get(ref) ??
+          (testBuiltArtifacts.has(ref) || testArtifactBytes.has(ref)
+            ? { providerId: TEST_PROVIDER_ID, ref }
+            : undefined),
+      ),
     listArtifacts: (selector) =>
       Effect.sync(() =>
         [...testBuiltArtifacts.entries()]
@@ -610,7 +648,8 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
       Effect.sync(() => {
         const built = testBuiltArtifacts.delete(ref.ref);
         const imported = testArtifactBytes.delete(ref.ref);
-        return built || imported ? { kind: "removed" as const } : { kind: "absent" as const };
+        const pulled = testImages.delete(ref.ref);
+        return built || imported || pulled ? { kind: "removed" as const } : { kind: "absent" as const };
       }),
 
     apply: (plan, options) =>
@@ -629,13 +668,31 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
                   ),
             ).pipe(Effect.map(Object.fromEntries))
           : options.resolveServiceEnvironment(service)
-        ).pipe(Effect.map((environment) => [service.name, environment] as const)),
+        ).pipe(
+          Effect.zip(
+            (service.secretFiles?.length ?? 0) === 0
+              ? Effect.succeed([])
+              : (options.resolveSecretFiles?.(service) ??
+                  Effect.fail(
+                    new EnvironmentValueResolutionError({
+                      message: "Secret files require resolution.",
+                      reason: "unresolved-binding",
+                      remediation: "Supply an operation-scoped secret file resolver.",
+                    }),
+                  )),
+          ),
+          Effect.map(([environment, files]) => [service.name, environment, files] as const),
+        ),
       ).pipe(
-        Effect.flatMap((environments) =>
+        Effect.flatMap((services) =>
           Effect.sync(() => {
-            const resolved = new Map(environments);
+            const resolved = new Map(services.map(([name, environment]) => [name, environment] as const));
+            testSecretFiles.set(plan.id, new Map(services.map(([name, , files]) => [name, files] as const)));
             testAppliedEnvironments.set(plan.id, resolved);
             for (const service of Object.values(plan.services)) {
+              const { artifact } = service;
+              if (artifact?.kind === "ref" && !testImages.has(artifact.ref))
+                testImages.set(artifact.ref, { providerId: TEST_PROVIDER_ID, ref: artifact.ref });
               testSecretNames.set(
                 `${plan.id}:${service.name}`,
                 new Set(
@@ -675,40 +732,34 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
       containers.bringDown(target, options).pipe(
         Effect.map((outcome) => {
           if (options.containers === "stop" || !testAppliedEnvironments.delete(target.app)) return outcome;
+          testSecretFiles.delete(target.app);
           return outcome.kind === "removed"
             ? outcome
             : { kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } };
         }),
       ),
 
-    readAppEnvironment: (target, names) =>
-      Effect.gen(function* () {
-        const observed = yield* containers.list({ app: target.app });
-        const applied = testAppliedEnvironments.get(target.app);
-        const values = new Set<string>();
-        if (target.containerId !== undefined) {
-          const service = observed.find(({ containerId }) => containerId === target.containerId)?.service;
-          if (service === undefined) return [];
-          const secretNames = testSecretNames.get(`${target.app}:${service}`);
-          for (const [name, value] of Object.entries(applied?.get(service) ?? {})) {
-            if (
-              value.length > 0 &&
-              (secretNames?.has(name) || (isSecretEnvName(name) && !target.knownLiterals?.has(value)))
-            )
-              values.add(value);
-          }
-          return [...values].map((value) => Redacted.make(value));
-        }
-        for (const [service, keys] of Object.entries(names)) {
-          if (!observed.some((container) => container.service === service)) continue;
-          const environment = applied?.get(service);
-          for (const key of keys) {
-            const value = environment?.[key];
-            if (value !== undefined && value.length > 0) values.add(value);
-          }
-        }
-        return [...values].map((value) => Redacted.make(value));
-      }),
+    readContainerSecrets: Effect.fnUntraced(function* (target, { services, containerIds = [] }) {
+      const observed = yield* containers.list({ app: target.app });
+      return observed.flatMap(({ containerId, service }) => {
+        const secretVariables = [...(testSecretNames.get(`${target.app}:${service}`) ?? [])];
+        const files = (testSecretFiles.get(target.app)?.get(service) ?? []).map(({ target, content }) => ({
+          target,
+          content,
+        }));
+        const read =
+          services.includes(service) || secretVariables.length > 0 || files.length > 0
+            ? containerId
+            : containerIds.find((id) => id === containerId);
+        if (read === undefined) return [];
+        const environment = Object.fromEntries(
+          Object.entries(testAppliedEnvironments.get(target.app)?.get(service) ?? {})
+            .filter(([, value]) => value.length > 0)
+            .map(([name, value]) => [name, Redacted.make(value)] as const),
+        );
+        return [{ containerId: read, service, environment, secretVariables, imageDefaults: [], files }];
+      });
+    }),
     exec: (target, command) =>
       Effect.scoped(
         provider.execStream(target, command).pipe(
@@ -865,7 +916,7 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
       }),
     restoreVolume: <E = never>(
       spec: Parameters<RuntimeProviderShape["restoreVolume"]>[0],
-      options?: { readonly beforeCommit?: Effect.Effect<void, E> },
+      options?: { readonly beforeCommit?: Effect.Effect<void, E>; readonly onCommit?: () => void },
     ) =>
       Effect.gen(function* () {
         const volume = volumes.get(spec.target);
@@ -886,6 +937,7 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
         if (options?.beforeCommit !== undefined) yield* options.beforeCommit;
         volume.fileBytes = cloneBytes(snapshot.fileBytes);
         volume.treeBytes = cloneBytes(snapshot.treeBytes);
+        options?.onCommit?.();
       }),
     listVolumes: (filter) => Effect.sync(() => volumes.list(filter)),
     locateVolume: (ref, lookup) => Effect.sync(() => volumes.locate(ref, lookup)),
@@ -913,6 +965,7 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
           const { volume } = volumes.ensure({ ref: spec.target });
           volume.treeBytes = cloneBytes(payload);
           if (fileBytes !== undefined) volume.fileBytes = cloneBytes(fileBytes);
+          spec.onCommit?.();
         });
       }),
     removeVolume: volumes.remove,

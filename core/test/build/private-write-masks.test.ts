@@ -45,22 +45,10 @@ const ALLOWED_WRITE_MASKS: readonly WriteMaskAllowlistEntry[] = [
       "Verifies the exact mode just written by fchmod in the descriptor-bound repair; not a refusal verdict.",
   },
   {
-    file: "engine/src/template-run/linux-managed-export.ts",
-    expression: "if (!info.isDirectory() || info.uid !== 0 || (info.mode & 0o022) !== 0) return false;",
-    reason:
-      "Trusts the root-installed export bridge only when every ancestor is root-owned with no group or other write, stricter than the user write rule.",
-  },
-  {
     file: "paths/src/testing.ts",
     expression: "if ((mode & 0o022) !== 0)",
     reason:
       "Test-only temp base selection rejects any group write, stricter than the rule, so fixture group hosts decide the verdicts.",
-  },
-  {
-    file: "plugins/provider-lando/src/catatonit-installation.ts",
-    expression: "if ((info.mode & 0o022) !== 0) await chmod(dir, info.mode & 0o755);",
-    reason:
-      "Tightens group/other write bits by chmod on a Lando-managed notices directory after its owner, directory, and symlink checks; not a refusal verdict.",
   },
   {
     file: "plugins/provider-lando/src/catatonit-provision.ts",

@@ -16,6 +16,7 @@ import { EventService, FileSyncEngine, type RuntimeProviderShape, StateStore } f
 import { quoteYamlScalar } from "@lando/sdk/yaml";
 import { DateTime, Effect } from "effect";
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
+import { leavesContainers } from "../lifecycle/app-records.ts";
 import { cachePolicyForTeardown, withPlanVolumeCoordination } from "../lifecycle/volume-coordination.ts";
 import { readJournal } from "./accelerated-start-journal.ts";
 import { prepareDestroyFileSync } from "./destroy-file-sync.ts";
@@ -55,6 +56,28 @@ export const validateSelectedRename = (
       )
     : Effect.void;
 
+/** A rename cannot retire an app whose accelerated start is unfinished. Only reads. */
+export const refuseUnfinishedRename = Effect.fnUntraced(function* (
+  app: ResolvedAppTarget["app"],
+  superseded: readonly AppPlanBase[],
+) {
+  if (superseded.length === 0) return;
+  // Read the root-keyed record without validating it against the desired name's plan.
+  const { pending, path } = yield* readJournal(app);
+  if (pending === null || pending.phase === "completed") return;
+  const recorded = superseded.find((plan) => plan.id === pending.appId);
+  return yield* new FileSyncStartError({
+    engineId: pending.engineId,
+    message: `App ${pending.appId} has an unfinished accelerated start in ${pending.appRoot}; rename cannot retire its realization.`,
+    remediation: `${recorded === undefined ? `Restore the original authored name of app id ${pending.appId}` : `Restore name: ${quoteYamlScalar(recorded.name)}`} and its recorded provider and mount settings, then run \`lando start\` in ${pending.appRoot} to finish the recorded app before renaming. Journal: \`${path}\`.`,
+    cause: {
+      appId: pending.appId,
+      appRoot: pending.appRoot,
+      ...(recorded === undefined ? {} : { appName: recorded.name }),
+    },
+  });
+});
+
 /** Runs under the root mutation lock, before acquiring any desired-plan volume locks. */
 export const prepareSupersededRealizations = Effect.fn("AppOperation.prepareSupersededRealizations")(
   function* (
@@ -70,23 +93,7 @@ export const prepareSupersededRealizations = Effect.fn("AppOperation.prepareSupe
   ) {
     if (superseded.length === 0) return Effect.succeed<RetirementReceipt | undefined>(undefined);
     yield* validateSelectedRename(target, superseded, execution.selectedServices === true);
-    // Read the root-keyed record without validating it against the desired name's plan.
-    const { pending, path } = yield* readJournal(target.app);
-    if (pending !== null && pending.phase !== "completed") {
-      const recorded = superseded.find((plan) => plan.id === pending.appId);
-      return yield* Effect.fail(
-        new FileSyncStartError({
-          engineId: pending.engineId,
-          message: `App ${pending.appId} has an unfinished accelerated start in ${pending.appRoot}; rename cannot retire its realization.`,
-          remediation: `${recorded === undefined ? `Restore the original authored name of app id ${pending.appId}` : `Restore name: ${quoteYamlScalar(recorded.name)}`} and its recorded provider and mount settings, then run \`lando start\` in ${pending.appRoot} to finish the recorded app before renaming. Journal: \`${path}\`.`,
-          cause: {
-            appId: pending.appId,
-            appRoot: pending.appRoot,
-            ...(recorded === undefined ? {} : { appName: recorded.name }),
-          },
-        }),
-      );
-    }
+    yield* refuseUnfinishedRename(target.app, superseded);
     const { provider } = execution;
     yield* validateDesiredFileSyncEngine(target.plan);
     yield* requireFileSyncProvider(yield* fileSyncBundle(target.plan), provider);
@@ -114,7 +121,7 @@ export const prepareSupersededRealizations = Effect.fn("AppOperation.prepareSupe
       }),
     );
     const context = yield* Effect.context<
-      | Effect.Services<Effect.Success<ReturnType<typeof prepareDestroyFileSync>>["dispose"]>
+      | Effect.Services<Effect.Success<ReturnType<typeof prepareDestroyFileSync>>["dispose" | "forget"]>
       | Effect.Services<ReturnType<typeof cleanupAppWorkers>>
     >();
     return Effect.gen(function* () {
@@ -158,6 +165,7 @@ export const prepareSupersededRealizations = Effect.fn("AppOperation.prepareSupe
             }
           }
           yield* disposal.complete;
+          if (outcome.kind !== "removed" || !leavesContainers(outcome.skipped)) yield* disposal.forget;
           const carriesData = planDataId(old) === planDataId(target.plan);
           const retained = carriesData
             ? []

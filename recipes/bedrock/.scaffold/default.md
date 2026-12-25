@@ -31,7 +31,7 @@ lando init --recipe bedrock --name=my-bedrock-cron --yes \
   --answer=cron=true
 ```
 
-`--answer=cron=true` runs due WP-Cron events every five minutes and sets `DISABLE_WP_CRON` in `.env`, so page loads stop spawning them. `--answer=redis=true` adds a `cache` service. Both follow `recipe.options`, so you can switch them later without editing `.env`.
+`--answer=cron=true` runs due WP-Cron events every five minutes and sets `DISABLE_WP_CRON` in `.env`, so page loads stop spawning them. `--answer=redis=true` adds a `cache` service and the phpredis extension. Both follow `recipe.options`, so you can switch them later without editing `.env`.
 
 To set up an existing checkout, turn on permalinks, or add plugins, see [Run a Bedrock WordPress site](https://lando.github.io/v4-preview/guides/recipes/wordpress-bedrock/).
 

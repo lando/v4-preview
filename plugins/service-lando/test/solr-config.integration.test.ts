@@ -9,7 +9,7 @@ import { acquireLiveApp, acquireTempAppRoot, execUntil, writeFixture } from "./s
 
 const CORE = "landocore";
 const PROBE_VALUE = "us-638-overlay";
-const SLUG = "solrcfg638";
+const SLUG = `solrcfg638${crypto.randomUUID().slice(0, 8)}`;
 
 describe("solr service type — live integration: file-backed core config", () => {
   test.skipIf(resolveLiveProviderSocket() === undefined)(

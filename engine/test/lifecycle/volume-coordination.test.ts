@@ -21,6 +21,7 @@ import {
 } from "@lando/sdk/test";
 import * as StateStoreLayer from "@lando/state-store/service";
 import { readVolumeInitialization, volumeInitialization } from "@lando/state-store/volume-initialization";
+import { heldVolumeLocks } from "@lando/state-store/volume-lock";
 import { Cause, Deferred, Effect, Exit, Fiber, Ref, Result, Schema, Stream } from "effect";
 import { applyActivation } from "../../src/lifecycle/activation-apply.ts";
 import { prepareServiceCertificates } from "../../src/lifecycle/service-certificates.ts";
@@ -31,6 +32,7 @@ import {
 } from "../../src/lifecycle/volume-coordination.ts";
 import { withHeldVolumesRemoved } from "../../src/lifecycle/volume-removal.ts";
 import { prepareProvider } from "../../src/providers/prepared.ts";
+import { makeTestStateStore, recordInterruptedPublication } from "../../src/testing/state-store.ts";
 import { session, unusedResolver } from "./activation-apply-support.ts";
 
 const coordinationKey = (name: string) => JSON.stringify(["endpoint:test", name]);
@@ -761,6 +763,30 @@ describe("physical volume lifecycle coordination", () => {
       physicalVolumeLockKey(coordinationKey("alpha")),
       physicalVolumeLockKey(coordinationKey("zeta")),
     ]);
+  });
+
+  test("a shared cache with an interrupted import is held exclusively until it is settled", async () => {
+    const stateStore = makeTestStateStore().service;
+    const cache = { ...plan, stores: plan.stores.filter(({ scope }) => scope === "global") };
+    const key = coordinationKey("alias");
+    const provider = {
+      ...TestRuntimeProvider,
+      capabilities: { ...TestRuntimeProvider.capabilities, serializesVolumeCopyUp: true },
+      locateVolume: () =>
+        Effect.succeed({ nativeName: "alias", coordinationKey: key, presence: "present" as const }),
+    };
+    const mode = withPlanVolumeCoordination({
+      plan: cache,
+      provider,
+      stateStore,
+      cachePolicy: "apply",
+      body: () => heldVolumeLocks.pipe(Effect.map((held) => held.get(key)?.mode)),
+    });
+    expect(await Effect.runPromise(mode)).toBe("shared");
+    await Effect.runPromise(
+      recordInterruptedPublication(stateStore, { key, nativeName: "alias", operation: "import" }),
+    );
+    expect(await Effect.runPromise(mode)).toBe("exclusive");
   });
 
   test("two present global-cache activations take shared locks and cross a barrier concurrently", async () => {

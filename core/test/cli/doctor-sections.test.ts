@@ -6,6 +6,7 @@ import { MalformedCliFlagValueError } from "@lando/sdk/errors";
 import { GlobalConfig } from "@lando/sdk/schema";
 import { ConfigService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as StateStore from "@lando/state-store/service";
 import { Context, Effect, Layer, Schema } from "effect";
 import { validateCliFlagValues } from "../../src/cli/command-input";
@@ -45,8 +46,10 @@ test.each(["none", "config", "runtime"] as const)(
       Effect.gen(function* () {
         const config = yield* Layer.build(configLayer);
         const registry = makeTestRuntimeProviderRegistry();
-        const plugins = yield* Layer.build(PluginRegistryLayer.layer);
-        const runtime = Context.merge(Context.add(config, RuntimeProviderRegistry, registry), plugins);
+        const services = yield* Layer.build(
+          Layer.merge(PluginRegistryLayer.layer, PrivateFileAccessService.layer),
+        );
+        const runtime = Context.merge(Context.add(config, RuntimeProviderRegistry, registry), services);
         const contexts: DoctorContexts =
           availability === "none" ? {} : availability === "config" ? { config } : { config, runtime };
         return yield* collectDoctorReport({ options: { env: {} }, contexts, table });

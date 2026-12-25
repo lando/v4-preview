@@ -1,16 +1,20 @@
 import { lstat, realpath } from "node:fs/promises";
 import { posix, win32 } from "node:path";
-import { ScratchAppError } from "@lando/sdk/errors";
+import { ScratchAppError, SecretNotFoundError } from "@lando/sdk/errors";
 import type { ExecutionPolicy } from "@lando/sdk/execution";
 import {
+  AbsolutePath,
   type AppPlan,
   type AppPlanBase,
   type BindMountPlan,
   type MountPlan,
   type PortablePath,
+  type SecretFileSource,
+  type ServicePlan,
   orderMounts,
 } from "@lando/sdk/schema";
 import { Effect } from "effect";
+import { physicalBind } from "../project-approval/exposure-facts.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 
 const rootPathApi = (root: string) =>
@@ -30,15 +34,8 @@ export const addScratchCwdMount = <P extends AppPlanBase>(
   const service = plan.primaryService === undefined ? undefined : plan.services[plan.primaryService];
   if (service === undefined) return undefined;
   const replaced = service.mounts.find((mount) => mount.target === containerTarget);
-  const mountKey = replaced?.type === "bind" ? replaced.mountKey : undefined;
   return {
     ...plan,
-    fileSync:
-      mountKey === undefined
-        ? plan.fileSync
-        : plan.fileSync.filter(
-            ({ session }) => !(session.service === service.name && session.mountKey === mountKey),
-          ),
     services: {
       ...plan.services,
       [service.name]: {
@@ -110,16 +107,10 @@ export const placeScratchConfigWorkspace = (plan: AppPlan, workspace: string) =>
     createHostPath: false,
     realization: "passthrough",
   };
-  const replaces = managedAppBind !== undefined && occupiesTarget(managedAppBind);
   const name = primary.name;
   return Effect.succeed({
     plan: {
       ...plan,
-      fileSync: !replaces
-        ? plan.fileSync
-        : plan.fileSync.filter(
-            ({ session }) => session.service !== name || session.mountKey !== managedAppBind.mountKey,
-          ),
       services: Object.fromEntries(
         Object.entries(plan.services).map(([key, service]) => {
           const mounts = service.mounts.map((mount) =>
@@ -194,29 +185,41 @@ export const rebindScratchAppMounts = <P extends AppPlanBase>(
   projectRoot: string = String(plan.root),
 ): P => {
   const path = rootPathApi(projectRoot);
-  const removedSessions = new Set<string>();
+  const rebaseSecret = <S extends { readonly source: SecretFileSource }>(secret: S): S =>
+    secret.source.kind !== "file" || secret.source.relativeTo !== "app"
+      ? secret
+      : {
+          ...secret,
+          source: {
+            ...secret.source,
+            path: AbsolutePath.make(path.resolve(hostCwd, path.relative(projectRoot, secret.source.path))),
+          },
+        };
   const services = Object.fromEntries(
     Object.values(plan.services).map((service) => {
       const mounts = service.mounts.map((mount) => {
         if (mount.type !== "bind" || mount.relativeTo !== "app") return mount;
-        const { mountKey, ...bind } = mount;
-        if (mountKey !== undefined) removedSessions.add(`${service.name}/${mountKey}`);
+        const { mountKey: _mountKey, ...bind } = mount;
         return {
           ...bind,
           source: path.resolve(hostCwd, path.relative(projectRoot, mount.source)),
           realization: "passthrough" as const,
         };
       });
-      return [service.name, { ...service, mounts }];
+      const secretFiles = service.secretFiles?.map(rebaseSecret);
+      const buildSecrets = service.buildSecrets?.map(rebaseSecret);
+      return [
+        service.name,
+        {
+          ...service,
+          mounts,
+          ...(secretFiles === undefined ? {} : { secretFiles }),
+          ...(buildSecrets === undefined ? {} : { buildSecrets }),
+        },
+      ];
     }),
   );
-  return {
-    ...plan,
-    services,
-    fileSync: plan.fileSync.filter(
-      ({ session }) => !removedSessions.has(`${session.service}/${session.mountKey}`),
-    ),
-  };
+  return { ...plan, services };
 };
 
 const sourceContained = async (root: string, source: string): Promise<boolean> => {
@@ -266,20 +269,54 @@ export const assertScratchConfigBindSource = Effect.fnUntraced(function* (
 export const assertScratchConfigMounts = Effect.fnUntraced(function* (
   managedRoot: string,
   policy: Pick<ExecutionPolicy, "allowAbsoluteMounts" | "mountRoots">,
-  mounts: readonly MountPlan[],
+  services: readonly Pick<ServicePlan, "mounts" | "secretFiles" | "buildSecrets">[],
 ) {
-  for (const mount of mounts) {
-    if (mount.type !== "bind") continue;
-    const roots =
-      mount.relativeTo === "app" ? [managedRoot] : policy.allowAbsoluteMounts ? policy.mountRoots : [];
-    yield* assertScratchConfigBindSource(mount.source, roots);
+  for (const { mounts, secretFiles, buildSecrets } of services) {
+    const sources = [
+      ...mounts.flatMap((mount) =>
+        mount.type === "bind" ? [[mount.relativeTo, mount.source] as const] : [],
+      ),
+      ...[...(secretFiles ?? []), ...(buildSecrets ?? [])].flatMap(({ source }) =>
+        source.kind === "file" ? [[source.relativeTo, source.path] as const] : [],
+      ),
+    ];
+    for (const [relativeTo, source] of sources) {
+      const roots =
+        relativeTo === "app" ? [managedRoot] : policy.allowAbsoluteMounts ? policy.mountRoots : [];
+      yield* assertScratchConfigBindSource(source, roots);
+    }
+  }
+});
+
+/**
+ * Refuse a full fork whose copy reads a relative secret `file` from outside the copy, unless the source
+ * app reads the same file. The path would otherwise reach whatever is beside the managed copy.
+ */
+export const assertForkSecretFiles = Effect.fnUntraced(function* (plan: AppPlanBase, sourceRoot: string) {
+  const root = String(plan.root);
+  const physical = (path: string) =>
+    Effect.tryPromise(() => physicalBind(path)).pipe(Effect.orElseSucceed(() => undefined));
+  for (const { secretFiles = [], buildSecrets = [] } of Object.values(plan.services)) {
+    for (const { name, source } of [...secretFiles, ...buildSecrets]) {
+      if (source.kind !== "file" || source.relativeTo !== "app") continue;
+      const path = rootPathApi(root);
+      const authored = path.relative(root, source.path);
+      const reached = yield* physical(source.path);
+      if (reached !== undefined && contains(root, reached)) continue;
+      const original = path.resolve(sourceRoot, authored);
+      if (reached !== undefined && reached === (yield* physical(original))) continue;
+      return yield* new SecretNotFoundError({
+        secret: name,
+        message: `The fork can't read secret ${name}: ${authored} leads outside its copy of the app.`,
+        remediation: `Set secrets.${name}.file to the absolute path ${original}, or move the file into the app.`,
+      });
+    }
   }
 });
 
 export const isolateScratchMounts = Effect.fn("ScratchAppService.isolateMounts")(function* <
   P extends AppPlanBase,
 >(plan: P, suppressRelative: boolean, projectRoot: string = String(plan.root)) {
-  const removedSessions = new Set<string>();
   const services = { ...plan.services };
   for (const service of Object.values(plan.services)) {
     const removedTargets: string[] = [];
@@ -326,19 +363,12 @@ export const isolateScratchMounts = Effect.fn("ScratchAppService.isolateMounts")
               undefined,
             )
           : undefined;
-      const removed =
-        removedTargets.includes(mount.target) || (owner !== undefined && removedTargets.includes(owner));
-      if (removed && mount.type === "bind" && mount.mountKey !== undefined)
-        removedSessions.add(`${service.name}/${mount.mountKey}`);
-      return !removed;
+      return !(
+        removedTargets.includes(mount.target) ||
+        (owner !== undefined && removedTargets.includes(owner))
+      );
     });
     services[service.name] = { ...service, mounts };
   }
-  return {
-    ...plan,
-    services,
-    fileSync: plan.fileSync.filter(
-      ({ session }) => !removedSessions.has(`${session.service}/${session.mountKey}`),
-    ),
-  };
+  return { ...plan, services };
 });

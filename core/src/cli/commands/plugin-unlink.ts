@@ -1,3 +1,5 @@
+import { realpath } from "node:fs/promises";
+import { resolve } from "node:path";
 import { invalidateAppToolingCaches } from "@lando/engine/cache/command-index-writer";
 import { isPluginUnlinkNotLinkedCause, revertPluginLink } from "@lando/engine/operations/plugin-link";
 import {
@@ -10,6 +12,7 @@ import {
 import type { ConfigService } from "@lando/sdk/services";
 import { uiVerdict } from "@lando/sdk/ui";
 import { Effect, Schema } from "effect";
+import { forgetPluginCommandInputs } from "../plugin-command-inputs-store";
 import { type RenderContext, renderUiResult } from "../renderer-boundary";
 import { resolvePluginToolingCacheRoot, resolvePluginsRoot } from "./plugin-roots";
 
@@ -44,6 +47,10 @@ export const pluginUnlink = Effect.fn("PluginUnlink.unlink")(function* (
 > {
   const pluginsRoot = yield* resolvePluginsRoot(options);
   const pluginName = options.name;
+  // Unlinking deletes the symlink that names the checkout, so follow it first.
+  const linkedRoot = yield* Effect.promise(() =>
+    realpath(resolve(pluginsRoot, pluginName)).catch(() => undefined),
+  );
 
   const revertedResult = yield* Effect.tryPromise({
     try: async (): Promise<PluginUnlinkResult> => {
@@ -79,7 +86,9 @@ export const pluginUnlink = Effect.fn("PluginUnlink.unlink")(function* (
       });
     },
   });
-  yield* invalidateAppToolingCaches({ cacheRoot: yield* resolvePluginToolingCacheRoot(options.cacheRoot) });
+  const cacheRoot = yield* resolvePluginToolingCacheRoot(options.cacheRoot);
+  yield* invalidateAppToolingCaches({ cacheRoot });
+  if (linkedRoot !== undefined) yield* forgetPluginCommandInputs(cacheRoot, linkedRoot);
   return revertedResult;
 });
 

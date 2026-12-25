@@ -12,10 +12,16 @@ import {
   fixtureHelperProfileStubBind,
   resolveBuiltContainerHelperForTest,
 } from "@lando/container-runtime/testing/exec-supervision";
+import {
+  type LiveDataRoot,
+  allocateFreePort,
+  withLiveDataRoot,
+} from "@lando/container-runtime/testing/live-data-root";
+import { acquirePlanImages } from "@lando/container-runtime/testing/live-images";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
-import { makePodmanApiClient } from "@lando/provider-lando";
+import { bringDown, makePodmanApiClient } from "@lando/provider-lando";
 import type { ServiceStartError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
@@ -147,12 +153,15 @@ const plan: AppPlan = makeExecutableAppPlanFixture({
   primaryService: undefined,
 });
 
-const makeAliasProbePlan = (): AppPlan =>
-  makeExecutableAppPlanFixture({
-    id: AppId.make("windows-host-alias-lando"),
+const makeAliasProbePlan = (root: LiveDataRoot): AppPlan => {
+  const slug = root.uniqueName("windows-host-alias");
+  return makeExecutableAppPlanFixture({
+    id: AppId.make(slug),
     name: "Windows Host Alias Lando",
-    slug: "windows-host-alias-lando",
-    root: AbsolutePath.make("/tmp/lando-windows-host-alias-lando"),
+    slug,
+    root: root.appRoot,
+    identity: root.identityFor(),
+    networking: root.networkingFor(slug, [node.name]),
     provider: providerId,
     services: {
       [node.name]: makeServicePlanFixture({
@@ -165,6 +174,7 @@ const makeAliasProbePlan = (): AppPlan =>
     },
     primaryService: undefined,
   });
+};
 
 const startLoopbackAuthServer = async (expectedToken: string) => {
   let observedAuthorization = "";
@@ -918,45 +928,77 @@ describe("provider-lando bringUp", () => {
       if (liveRequest === undefined) {
         throw new Error("missing request client");
       }
-      try {
+      await withLiveDataRoot({ api, prefix: "lando-bringup-live-" }, async (root) => {
+        const [nodeHostPort, dbHostPort] = await Promise.all([allocateFreePort(), allocateFreePort()]);
+        const slug = root.uniqueName("bringupapp");
+        const liveNode: ServicePlan = makeServicePlanFixture({
+          ...node,
+          mounts: [
+            {
+              type: "bind",
+              role: "app",
+              source: root.appRoot,
+              target: PortablePath.make("/app"),
+              readOnly: false,
+              excludes: [],
+              includes: [],
+              realization: "passthrough",
+            },
+          ],
+          endpoints: [
+            {
+              kind: "published",
+              port: 31080,
+              protocol: "http",
+              name: "http",
+              publication: { bindAddress: "127.0.0.1", hostPort: nodeHostPort },
+            },
+          ],
+        });
+        const liveDatabase: ServicePlan = makeServicePlanFixture({
+          ...database,
+          endpoints: [
+            {
+              kind: "published",
+              port: 55432,
+              protocol: "tcp",
+              name: "database",
+              publication: { bindAddress: "127.0.0.1", hostPort: dbHostPort },
+            },
+          ],
+        });
+        const livePlan: AppPlan = makeExecutableAppPlanFixture({
+          ...plan,
+          id: AppId.make(slug),
+          slug,
+          root: root.appRoot,
+          identity: root.identityFor(),
+          networking: root.networkingFor(slug, [liveDatabase.name, liveNode.name]),
+          services: { [liveDatabase.name]: liveDatabase, [liveNode.name]: liveNode },
+        });
         const helper = await Effect.runPromise(containerHelperTestOptions(api));
-        const result = await Effect.runPromise(bringUp(plan, { api, ...helper }));
+        await Effect.runPromise(acquirePlanImages(livePlan, api));
+        const result = await Effect.runPromise(bringUp(livePlan, { api, ...helper }));
         expect(result.changed).toBe(true);
 
-        for (const service of Object.values(plan.services)) {
+        for (const service of Object.values(livePlan.services)) {
           const response = await Effect.runPromise(
             liveRequest({
               method: "GET",
-              path: `/containers/${landoServiceContainerName(plan.slug, service.name)}/json`,
+              path: `/containers/${landoServiceContainerName(livePlan.slug, service.name)}/json`,
             }),
           );
           expect(response.status).toBe(200);
           expect(response.body).toContain('"Running":true');
         }
 
-        const responseBody = await waitForHttpBody("http://127.0.0.1:31080", "lando-bringup-ok");
+        const responseBody = await waitForHttpBody(`http://127.0.0.1:${nodeHostPort}`, "lando-bringup-ok");
         expect(responseBody).toBe("lando-bringup-ok");
-        await waitForTcpPort("127.0.0.1", 55432);
-      } finally {
-        for (const service of Object.values(plan.services)) {
-          await Effect.runPromise(
-            Effect.result(
-              liveRequest({
-                method: "POST",
-                path: `/containers/${landoServiceContainerName(plan.slug, service.name)}/stop`,
-              }),
-            ),
-          );
-          await Effect.runPromise(
-            Effect.result(
-              liveRequest({
-                method: "DELETE",
-                path: `/containers/${landoServiceContainerName(plan.slug, service.name)}?force=true`,
-              }),
-            ),
-          );
-        }
-      }
+        await waitForTcpPort("127.0.0.1", dbHostPort);
+        await Effect.runPromise(
+          bringDown(livePlan, { api, volumes: true }).pipe(Effect.provide(makeTestStateStore().layer)),
+        );
+      });
     },
     // Real Podman create/start/inspect via curl-per-call easily exceeds Bun's
     // default 5s test timeout; allow enough headroom for image-resident
@@ -971,45 +1013,40 @@ describe("provider-lando bringUp", () => {
       expect(socketPath).toBeTruthy();
       const token = "lando-alias-token";
       const server = await startLoopbackAuthServer(token);
+      const api = makePodmanApiClient(socketPath ?? "");
       const provider = await Effect.runPromise(
         RuntimeProvider.pipe(
           Effect.provide(
             makeProviderLayer({
               sanitizeAppliedPlan: stripHostProxyRunLando,
-              podmanApi: makePodmanApiClient(socketPath ?? ""),
+              podmanApi: api,
               platform: "win32",
               resolveContainerHelper: resolveBuiltContainerHelperForTest,
             }),
           ),
         ),
       );
-      const aliasPlan = makeAliasProbePlan();
-
       try {
-        await Effect.runPromise(Effect.scoped(provider.apply(aliasPlan, { reconcile: true })));
-        const result = await Effect.runPromise(
-          provider.exec(
-            { app: aliasPlan.id, service: node.name },
-            {
-              command: ["node", "-e", aliasProbeScript],
-              env: {
-                LANDO_ALIAS_PROBE_URL: `http://host.containers.internal:${server.port}/probe`,
-                LANDO_ALIAS_PROBE_TOKEN: token,
+        await withLiveDataRoot({ api, prefix: "lando-alias-live-" }, async (root) => {
+          const aliasPlan = makeAliasProbePlan(root);
+          await Effect.runPromise(Effect.scoped(provider.apply(aliasPlan, { reconcile: true })));
+          const result = await Effect.runPromise(
+            provider.exec(
+              { app: aliasPlan.id, service: node.name },
+              {
+                command: ["node", "-e", aliasProbeScript],
+                env: {
+                  LANDO_ALIAS_PROBE_URL: `http://host.containers.internal:${server.port}/probe`,
+                  LANDO_ALIAS_PROBE_TOKEN: token,
+                },
               },
-            },
-          ),
-        );
+            ),
+          );
 
-        expect(result).toEqual({ exitCode: 0, stdout: "alias-ok\n", stderr: "" });
-        expect(server.authorization()).toBe(`Bearer ${token}`);
+          expect(result).toEqual({ exitCode: 0, stdout: "alias-ok\n", stderr: "" });
+          expect(server.authorization()).toBe(`Bearer ${token}`);
+        });
       } finally {
-        await Effect.runPromise(
-          Effect.result(
-            provider
-              .bringDown({ app: aliasPlan.id }, { containers: "remove", volumes: true })
-              .pipe(Effect.provide(makeTestStateStore().layer)),
-          ),
-        );
         await server.close();
       }
     },

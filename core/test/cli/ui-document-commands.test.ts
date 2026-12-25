@@ -217,7 +217,7 @@ const surfaces: ReadonlyArray<{
           ],
           keptGlobalApp: true,
           keptScratchApps: 0,
-          runtimeServiceStopped: false,
+          backgroundServices: { stopped: [], notStopped: [] },
         },
         ctx,
       ),
@@ -233,6 +233,8 @@ const surfaces: ReadonlyArray<{
           roots: [],
           completedJournalsRemoved: 0,
           unreadableJournals: [],
+          unreadableRecords: [],
+          unattributableRecords: 0,
           orphanedDataRoots: [],
           orphanScans: [],
           orphans: [],
@@ -832,7 +834,10 @@ const surfaces: ReadonlyArray<{
     name: "app:trust",
     compact: true,
     render: (ctx) =>
-      renderedText(appTrustSpec.render({ appRoot: "/tmp/demo", action: "revoked", files: [] }), ctx) ?? "",
+      renderedText(
+        appTrustSpec.render({ appRoot: "/tmp/demo", action: "revoked", files: [], outsideFiles: [] }),
+        ctx,
+      ) ?? "",
   },
   {
     name: "apps:scratch:list",
@@ -1360,6 +1365,7 @@ const UI_DOCUMENT_EXEMPT_COMMANDS: Readonly<Record<string, string>> = {
   "apps:scratch:logs": "streaming scratch logs",
   "apps:scratch:run": "streaming scratch command payload",
   "meta:bun": "raw bun process passthrough",
+  "meta:completion": "raw shell completion script",
   "meta:events:follow": "unavailable / streaming event trace",
   "meta:global:logs": "streaming global logs",
   "meta:shellenv": "raw shell export snippet",
@@ -1866,4 +1872,33 @@ describe("app:config, global:config, and config edge cases and redaction", () =>
     expect(stripAnsi(rendered)).toContain("API_TOKEN: [redacted]");
     assertUnifiedRail(rendered, 80);
   });
+});
+
+test("app:trust escapes the paths of outside files", () => {
+  const text = renderedText(
+    appTrustSpec.render({
+      appRoot: "/tmp/demo",
+      action: "approved",
+      files: ["/tmp/demo/.lando.yml"],
+      outsideFiles: [
+        {
+          step: { file: "/tmp/demo/.lando.yml", path: ["events", "post-start", 0] },
+          path: "a\u001b[2J.sql",
+          leadsTo: { kind: "file", target: "/home/me/b\nc.sql" },
+        },
+        {
+          setting: { file: "/tmp/demo/.lando.yml", path: ["services", "web", "mounts"] },
+          path: "data\u001b[2J",
+          leadsTo: { kind: "path", target: "/home/me/private" },
+        },
+      ],
+    }),
+  );
+  expect(text).toContain(
+    "events.post-start[0]: a\\u001b[2J.sql leads to /home/me/b\\u000ac.sql, outside the project",
+  );
+  expect(text).toContain(
+    "services.web.mounts: data\\u001b[2J leads to /home/me/private, outside the project",
+  );
+  expect(text).not.toContain("\u001b[2J");
 });

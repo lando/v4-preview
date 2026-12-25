@@ -125,6 +125,7 @@ export const WORKSPACE_EDGE_TABLE: Readonly<Record<string, WorkspaceEdgePolicy>>
       "@lando/container-runtime",
       "@lando/data-mover",
       "@lando/landofile",
+      "@lando/managed-file",
       "@lando/source-acquisition",
       "@lando/redaction",
       "@lando/http-client",

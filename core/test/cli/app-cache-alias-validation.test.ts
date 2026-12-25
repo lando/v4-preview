@@ -24,7 +24,7 @@ import { attachEffectiveTooling } from "@lando/engine/planner/effective-tooling"
 import { commandWarningFromEvent } from "@lando/engine/services/command-warnings";
 import * as LandoEventService from "@lando/engine/services/event-service";
 import { CommandAliasConflictError, CommandAliasTargetError } from "@lando/sdk/errors";
-import { GlobalConfig, type LandofileShape } from "@lando/sdk/schema";
+import { type EventStep, GlobalConfig, type LandofileShape, ServiceName } from "@lando/sdk/schema";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { DateTime, Effect, Layer, Schema } from "effect";
 import { resolveToolingRoute } from "../../src/cli/tooling-router.ts";
@@ -46,7 +46,6 @@ const capabilities: ProviderCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -79,6 +78,7 @@ const withRefreshFixture = async <T>(
     readonly tooling?: NonNullable<LandofileShape["tooling"]>;
     /** Global `commandAliases`, under which the app's policy layers. */
     readonly global?: GlobalConfig["commandAliases"];
+    readonly plan?: Partial<Pick<AppPlan, "events" | "routes">>;
   } = {},
 ): Promise<T> => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "lando-app-cache-aliases-")));
@@ -107,6 +107,7 @@ const withRefreshFixture = async <T>(
         runtime: 4,
       },
       extensions: {},
+      ...options.plan,
     },
     landofile.tooling,
   );
@@ -436,4 +437,83 @@ test("refresh warns about a task whose bare name a global custom binding takes",
   );
   // Then
   expect(warnings).toEqual([{ task: "hello", reason: "custom-alias" }]);
+});
+
+/** The warnings one refresh publishes under `code`. */
+const refreshWarnings = async (code: string, plan: Partial<Pick<AppPlan, "events" | "routes">>) =>
+  withRefreshFixture(
+    {},
+    async ({ refresh }) => {
+      const warnings: NonNullable<ReturnType<typeof commandWarningFromEvent>>[] = [];
+      await Effect.runPromise(
+        refresh.pipe(
+          Effect.provide(LandoEventService.layer),
+          Effect.provideService(LandoEventService.EventPublicationObserver, (event) =>
+            Effect.sync(() => {
+              const warning = commandWarningFromEvent(event);
+              if (warning?.code === code) warnings.push(warning);
+            }),
+          ),
+        ),
+      );
+      return warnings;
+    },
+    ["report.bun.sh"],
+    { plan },
+  );
+
+test("refresh warns about project event targets a run would refuse and still writes its caches", async () => {
+  // Given
+  const project = (sourceIndex: number, step: EventStep) =>
+    ({ source: "project", sourceIndex, step, status: "active" }) as const;
+  // When
+  const warnings = await refreshWarnings("LANDO_EVENT_TARGET_INVALID", {
+    events: {
+      "post-start": [
+        project(0, { cmd: "echo hi", service: "nosuch" }),
+        project(1, { task: "hello" }),
+        project(2, { task: "helo" }),
+        project(3, { command: "start" }),
+        project(4, { command: "db:seed" }),
+        project(5, { task: "app:report" }),
+        project(6, { task: "app:hello" }),
+        project(7, { task: "helo", ignoreError: true }),
+        { source: "host", status: "active", sourceIndex: 0, step: { cmd: "echo hi", service: "nosuch" } },
+      ],
+    },
+  });
+  // Then
+  expect(
+    warnings.map(({ context }) => [context?.event, context?.index, context?.target, context?.reason]),
+  ).toEqual([
+    ["post-start", "0", "nosuch", "unknown-service"],
+    ["post-start", "2", "helo", "unknown-task"],
+    ["post-start", "3", "start", "unknown-command"],
+    ["post-start", "6", "app:hello", "unknown-task"],
+    ["post-start", "7", "helo", "unknown-task"],
+  ]);
+  expect(warnings[1]?.message).not.toContain("ignoreError");
+  expect(warnings[4]?.message).toEndWith("`ignoreError: true` hides the failure.");
+  expect(warnings[2]?.remediation).toBe('Did you mean "app:start"?');
+});
+
+test("refresh warns about tied wildcard routes", async () => {
+  // Given
+  const route = (hostname: string, name: string) => {
+    const service = ServiceName.make(name);
+    return {
+      hostname,
+      scheme: "https" as const,
+      priority: 3,
+      service,
+      backend: { service, protocol: "http" as const, port: 80 },
+    };
+  };
+  // When
+  const warnings = await refreshWarnings("LANDO_ROUTE_WILDCARD_TIE", {
+    routes: [route("*.app.lndo.site", "web"), route("w*.app.lndo.site", "docs")],
+  });
+  // Then
+  expect(warnings).toHaveLength(1);
+  expect(warnings[0]?.message).toContain("*.app.lndo.site (service web) and w*.app.lndo.site (service docs)");
 });

@@ -57,6 +57,151 @@ const drain = (
   }
 };
 
+const encodedValue = (prefix: string, value: string, terminator = "\n"): string =>
+  JSON.stringify({ content: `${prefix}DB_PASSWORD: "${value}"${terminator}next: ok` });
+
+const quotedCases = [
+  ["YAML scalar", "password: 'abc''hunter2'", "password: '[redacted]'"],
+  ["shell word", "password='abc''hunter2'", "password=[redacted]"],
+  ["quoted-key member", "{'password': 'abc''hunter2'}", "{'password': '[redacted]'}"],
+  [
+    "encoded value after newline",
+    encodedValue("x: 1\n", String.raw`ab\"hunter2`),
+    encodedValue("x: 1\n", REDACTED),
+  ],
+  ["encoded value at start", encodedValue("", String.raw`ab\"hunter2`), encodedValue("", REDACTED)],
+  [
+    "encoded value ending in a backslash before another secret",
+    encodedValue("", String.raw`ab\\`, '\nAPI_TOKEN: "hunter2"\n'),
+    encodedValue("", REDACTED, `\nAPI_TOKEN: "${REDACTED}"\n`),
+  ],
+  [
+    "twice-encoded value holding a quote and a trailing backslash",
+    JSON.stringify({ log: encodedValue("", String.raw`ab\"hunter2\\`) }),
+    JSON.stringify({ log: encodedValue("", REDACTED) }),
+  ],
+] as const;
+
+/** `''` here is the value's closer beside the closer of the message around it. */
+const quotedMessageCases = [
+  [
+    "value ending a quoted message",
+    "Invalid option 'password='hunter2''",
+    `Invalid option 'password=${REDACTED}'`,
+  ],
+  [
+    "value ending a quoted message before more text",
+    "'x password: 'hunter2'' isn't set",
+    `'x password: '${REDACTED}'' isn't set`,
+  ],
+  [
+    "value after another quoted field",
+    "'host='db' password='hunter2'' failed",
+    `'host='db' password=${REDACTED}' failed`,
+  ],
+  ["value in a message with a suffix", "b'password='hunter2''s", `b'password=${REDACTED}'s`],
+  [
+    "value before another quoted value",
+    "password: 'x'' token: 'hunter2'",
+    `password: '${REDACTED}'' token: '${REDACTED}'`,
+  ],
+  [
+    "value ending a quoted message inside JSON",
+    JSON.stringify({ c: "a: 1\n'password='hunter2''.", user: "bob" }),
+    JSON.stringify({ c: `a: 1\n'password=${REDACTED}'.`, user: "bob" }),
+  ],
+  ["doubled quote inside a quoted message", "'password='abc''hunter2' b'", `'password=${REDACTED} b'`],
+  [
+    "value ending a quoted message before a quoted path",
+    "'password='hunter2'' not found in '/etc/app.conf'",
+    `'password=${REDACTED}' not found in '/etc/app.conf'`,
+  ],
+  ["masked value before a doubled quote", `password: '${REDACTED}''x' y`, `password: '${REDACTED}''x' y`],
+] as const;
+
+const encodedLineCases = [
+  [
+    "encoded value holding an apostrophe before another line",
+    JSON.stringify({ c: "API_TOKEN='it''s'\nhost: db" }),
+    JSON.stringify({ c: `API_TOKEN=${REDACTED} db` }),
+  ],
+  [
+    "encoded value holding an apostrophe before another secret",
+    JSON.stringify({ c: "API_TOKEN='it''s'\nDB_PASSWORD='hunter2'" }),
+    JSON.stringify({ c: `API_TOKEN=${REDACTED}'s'\nDB_PASSWORD=${REDACTED}` }),
+  ],
+  [
+    "encoded value holding a quote before another secret in single-quoted JSON",
+    `curl -d '${JSON.stringify({ c: 'DB_PASSWORD="ab\\"cd"\nAPI_TOKEN="hunter2"' })}' https://h/x`,
+    `curl -d '${String.raw`{"c":"DB_PASSWORD=${REDACTED}\"\nAPI_TOKEN=${REDACTED}"}`}' https://h/x`,
+  ],
+  [
+    "encoded value holding a quote in a cut-off single-quoted line",
+    String.raw`curl -d '{"c":"DB_PASSWORD=\"ab\\\"hunter2`,
+    `curl -d '{"c":"DB_PASSWORD=${REDACTED}`,
+  ],
+  [
+    "shell word with a literal backslash in a quoted string",
+    String.raw`"API_TOKEN='abc'\tail\new" next`,
+    `"API_TOKEN=${REDACTED}" next`,
+  ],
+  [
+    "encoded value holding a quote in a cut-off line",
+    String.raw`{"c":"password=\"ab\\\"hunter2`,
+    `{"c":"password=${REDACTED}`,
+  ],
+] as const;
+
+const referenceCases = [
+  ["env", "$PASS", "\t", "x:\n  "],
+  ["secret store", "${secret:X}", "\n", "x:\n  "],
+  ["path expression", "{{ services.database.creds.password }}", "\r", "x:\n  "],
+  ["key-first reference", "${secret:X}", "\n", ""],
+] as const;
+
+for (const [name, input, expected] of [
+  ...quotedCases,
+  ...quotedMessageCases,
+  ...encodedLineCases,
+  ...referenceCases.map(([name, value, terminator, prefix]) => {
+    const input = encodedValue(prefix, value, terminator);
+    return [name, input, input] as const;
+  }),
+]) {
+  test(`redacts ${name} consistently in complete text and at every byte split`, () => {
+    const scope = { redactor: createRedactor("secrets"), payloadValues: () => [] };
+    expect(scope.redactor.redactString(input)).toBe(expected);
+    expect(scope.redactor.redactString(expected)).toBe(expected);
+    const bytes = encoder.encode(`${input}\n`);
+    for (let cut = 1; cut < bytes.length; cut += 1) {
+      const stream = createOutputLineRedactor(scope);
+      const live = createLiveChannel({ kind: "bytes", ...scope });
+      const lines = [bytes.subarray(0, cut), bytes.subarray(cut)].flatMap((chunk) => {
+        live.feed(chunk);
+        return stream.write(chunk);
+      });
+      live.end();
+      expect([...lines, ...stream.end()], `line stream at ${cut}`).toEqual([expected]);
+      expect(live.queue.map(({ chunk }) => chunk).join(""), `live at ${cut}`).toBe(`${expected}\n`);
+    }
+  });
+}
+
+test.each(quotedCases.filter(([name]) => name.includes("encoded")))(
+  "masks a capped %s without leaking its quoted tail",
+  (_, input, expected) => {
+    const scope = { redactor: createRedactor("secrets"), payloadValues: () => [] };
+    const bytes = encoder.encode(`${input}\n`);
+    const valueStart = input.indexOf("ab");
+    for (let cap = valueStart; cap < input.length; cap += 1) {
+      const live = createLiveChannel({ kind: "bytes", ...scope, maxPieceBytes: cap });
+      live.feed(bytes);
+      live.end();
+      expect(live.queue.map(({ chunk }) => chunk).join(""), `cap at ${cap}`).toBe(`${expected}\n`);
+    }
+  },
+);
+
 const runDocument = (doc: GeneratedDocument): void => {
   const redactor = createDocumentRedactor(doc);
   const scope = { redactor, payloadValues: payloadValues(doc) };

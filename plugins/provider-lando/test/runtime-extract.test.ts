@@ -5,8 +5,6 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { deflateRawSync, gzipSync } from "node:zlib";
 import { Cause, Effect, Exit } from "effect";
-
-import { CATATONIT_MANIFEST, LEGACY_NATIVE_INIT_BRIDGE_VERSION } from "../src/catatonit-provision.ts";
 import {
   type ExtractEntries,
   ProviderRuntimeExtractError,
@@ -14,6 +12,7 @@ import {
   installRuntimeBundle,
 } from "../src/runtime-extract.ts";
 import { catatonitFixture } from "./fixtures/catatonit.ts";
+import { TEST_INSTALLED_RUNTIME_VERSION } from "./support/installed-runtime-fixture.ts";
 
 const encoder = new TextEncoder();
 
@@ -663,7 +662,7 @@ describe("installRuntimeBundle", () => {
       const result = await Effect.runPromise(
         installRuntimeBundle({
           archiveBytes,
-          version: CATATONIT_MANIFEST.recipeRuntimeVersion,
+          version: TEST_INSTALLED_RUNTIME_VERSION,
           runtimeBinDir,
           platform: "linux",
           arch: "x64",
@@ -697,7 +696,7 @@ describe("installRuntimeBundle", () => {
       const exit = await Effect.runPromiseExit(
         installRuntimeBundle({
           archiveBytes,
-          version: CATATONIT_MANIFEST.recipeRuntimeVersion,
+          version: TEST_INSTALLED_RUNTIME_VERSION,
           runtimeBinDir,
           platform: "linux",
           arch: "x64",
@@ -719,7 +718,7 @@ describe("installRuntimeBundle", () => {
       const exit = await Effect.runPromiseExit(
         installRuntimeBundle({
           archiveBytes,
-          version: CATATONIT_MANIFEST.recipeRuntimeVersion,
+          version: TEST_INSTALLED_RUNTIME_VERSION,
           runtimeBinDir,
           platform: "linux",
           arch: "x64",
@@ -739,7 +738,7 @@ describe("installRuntimeBundle", () => {
       const exit = await Effect.runPromiseExit(
         installRuntimeBundle({
           archiveBytes: buildTarGz([{ path: "podman", bytes: encoder.encode("podman") }]),
-          version: CATATONIT_MANIFEST.recipeRuntimeVersion,
+          version: TEST_INSTALLED_RUNTIME_VERSION,
           runtimeBinDir,
           platform: "linux",
           arch: "riscv64",
@@ -764,7 +763,7 @@ describe("installRuntimeBundle", () => {
       await Effect.runPromise(
         installRuntimeBundle({
           archiveBytes,
-          version: CATATONIT_MANIFEST.recipeRuntimeVersion,
+          version: TEST_INSTALLED_RUNTIME_VERSION,
           runtimeBinDir,
           platform: "linux",
           arch: "x64",
@@ -776,7 +775,7 @@ describe("installRuntimeBundle", () => {
       const result = await Effect.runPromise(
         installRuntimeBundle({
           archiveBytes: new Uint8Array([1]),
-          version: CATATONIT_MANIFEST.recipeRuntimeVersion,
+          version: TEST_INSTALLED_RUNTIME_VERSION,
           runtimeBinDir,
           platform: "linux",
           arch: "x64",
@@ -813,7 +812,7 @@ describe("installRuntimeBundle", () => {
       const exit = await Effect.runPromiseExit(
         installRuntimeBundle({
           archiveBytes,
-          version: CATATONIT_MANIFEST.recipeRuntimeVersion,
+          version: TEST_INSTALLED_RUNTIME_VERSION,
           runtimeBinDir,
           platform: "linux",
           arch: "x64",
@@ -838,7 +837,7 @@ describe("installRuntimeBundle", () => {
       const exit = await Effect.runPromiseExit(
         installRuntimeBundle({
           archiveBytes,
-          version: CATATONIT_MANIFEST.recipeRuntimeVersion,
+          version: TEST_INSTALLED_RUNTIME_VERSION,
           runtimeBinDir,
           platform: "linux",
           arch: "x64",
@@ -864,7 +863,7 @@ describe("installRuntimeBundle", () => {
       await Effect.runPromise(
         installRuntimeBundle({
           archiveBytes,
-          version: CATATONIT_MANIFEST.recipeRuntimeVersion,
+          version: TEST_INSTALLED_RUNTIME_VERSION,
           runtimeBinDir,
           platform: "linux",
           arch: "x64",
@@ -875,7 +874,7 @@ describe("installRuntimeBundle", () => {
       const result = await Effect.runPromise(
         installRuntimeBundle({
           archiveBytes: new Uint8Array([1]),
-          version: CATATONIT_MANIFEST.recipeRuntimeVersion,
+          version: TEST_INSTALLED_RUNTIME_VERSION,
           runtimeBinDir,
           platform: "linux",
           arch: "x64",
@@ -889,7 +888,7 @@ describe("installRuntimeBundle", () => {
       expect(result).toEqual({
         installed: false,
         runtimeBinDir,
-        version: CATATONIT_MANIFEST.recipeRuntimeVersion,
+        version: TEST_INSTALLED_RUNTIME_VERSION,
       });
       expect(calls).toBe(0);
     } finally {
@@ -909,7 +908,7 @@ describe("installRuntimeBundle", () => {
       await Effect.runPromise(
         installRuntimeBundle({
           archiveBytes,
-          version: CATATONIT_MANIFEST.recipeRuntimeVersion,
+          version: TEST_INSTALLED_RUNTIME_VERSION,
           runtimeBinDir,
           platform: "linux",
           arch: "x64",
@@ -921,7 +920,7 @@ describe("installRuntimeBundle", () => {
       const result = await Effect.runPromise(
         installRuntimeBundle({
           archiveBytes: new Uint8Array([1]),
-          version: CATATONIT_MANIFEST.recipeRuntimeVersion,
+          version: TEST_INSTALLED_RUNTIME_VERSION,
           runtimeBinDir,
           platform: "linux",
           arch: "x64",
@@ -946,21 +945,18 @@ describe("installRuntimeBundle", () => {
     }
   });
 
-  test("legacy 0.1.7 same-version install does not require a bundled helper", async () => {
+  test("pre-helper 0.1.7 same-version install does not require a bundled helper", async () => {
     const { root, runtimeBinDir } = await makeTempRuntimeBinDir();
     try {
       await mkdir(runtimeBinDir, { recursive: true });
-      await writeFile(
-        join(runtimeBinDir, ".runtime-installed-version"),
-        `${LEGACY_NATIVE_INIT_BRIDGE_VERSION}\n`,
-      );
+      await writeFile(join(runtimeBinDir, ".runtime-installed-version"), "0.1.7\n");
       await writeFile(join(runtimeBinDir, "podman"), "podman");
       await chmod(join(runtimeBinDir, "podman"), 0o755);
       let calls = 0;
       const result = await Effect.runPromise(
         installRuntimeBundle({
           archiveBytes: new Uint8Array([1]),
-          version: LEGACY_NATIVE_INIT_BRIDGE_VERSION,
+          version: "0.1.7",
           runtimeBinDir,
           platform: "linux",
           extractImpl: () => {
@@ -972,7 +968,7 @@ describe("installRuntimeBundle", () => {
       expect(result).toEqual({
         installed: false,
         runtimeBinDir,
-        version: LEGACY_NATIVE_INIT_BRIDGE_VERSION,
+        version: "0.1.7",
       });
       expect(calls).toBe(0);
     } finally {

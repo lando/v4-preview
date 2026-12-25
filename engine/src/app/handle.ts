@@ -10,6 +10,7 @@ import type {
   InfoAppOptions,
   LandoRuntimeServices,
   LogsAppOptions,
+  PreviewAppOptions,
   PruneStorageOptions,
   PullAppOptions,
   PushAppOptions,
@@ -26,13 +27,14 @@ import { createPayloadRedactor } from "@lando/sdk/secrets";
 import type { BuildOrchestrator, RouterService, ShellRunner } from "@lando/sdk/services";
 import { type EnvironmentValueResolver, EventService, Renderer } from "@lando/sdk/services";
 import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import type { Context } from "effect";
+import type { Context, Scope } from "effect";
 import { Effect, Stream } from "effect";
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
+import type { StartManagedScope } from "../operations/start-file-sync.ts";
 import { requestedStopServices } from "../operations/stop-selection.ts";
 import { withProviderSelectionScope } from "../providers/selection-cache.ts";
 import { provideRuntime, provideRuntimeStream } from "../runtime/observability.ts";
-import type { AppLifecycle } from "./lifecycle.ts";
+import { type AppLifecycle, withStagedScope } from "./lifecycle.ts";
 import type { AppOperations } from "./operations.ts";
 import { confirmRemoteSyncWithInteraction } from "./remote-confirmation.ts";
 import { makeRemoteSnapshot } from "./remote-snapshot.ts";
@@ -60,24 +62,21 @@ export const makeAppHandle = (
   const remotes = makeRemoteSnapshot(target);
   const provide = <A, E, R>(program: Effect.Effect<A, E, R>) =>
     provideRuntime(withProviderSelectionScope(program), runtime);
-  const stageReplacement = Effect.fnUntraced(function* () {
-    const current = yield* lifecycle.current;
-    const resumeScope = current ?? (yield* lifecycle.stageFresh);
-    const scope = yield* lifecycle.stageFresh;
-    return {
-      managed: {
-        scope,
-        onStopped: lifecycle.replaceCurrent(scope),
-        resume: {
-          scope: resumeScope,
-          beforeStart: current === undefined ? lifecycle.replaceCurrent(resumeScope) : Effect.void,
-        },
-      },
-      discardUnused: lifecycle
-        .discardStaged(scope)
-        .pipe(Effect.andThen(lifecycle.discardStaged(resumeScope))),
-    };
-  });
+  const withReplacement = <A, E, R>(use: (managed: StartManagedScope) => Effect.Effect<A, E, R>) =>
+    Effect.flatMap(lifecycle.current, (current) => {
+      const replace = (resumeScope: Scope.Closeable) =>
+        withStagedScope(lifecycle, (scope) =>
+          use({
+            scope,
+            onStopped: lifecycle.replaceCurrent(scope),
+            resume: {
+              scope: resumeScope,
+              beforeStart: current === undefined ? lifecycle.replaceCurrent(resumeScope) : Effect.void,
+            },
+          }),
+        );
+      return current === undefined ? withStagedScope(lifecycle, replace) : replace(current);
+    });
   const implementation = {
     id: plan.id,
     ref,
@@ -97,20 +96,11 @@ export const makeAppHandle = (
           .startApp(options, target, undefined, { beforeStart: lifecycle.closeCurrent })
           .pipe(provide);
       }
-      const scope = yield* lifecycle.stageFresh;
-      return yield* ops
-        .startApp(
-          options,
-          target,
-          { scope },
-          {
-            beforeStart: lifecycle.replaceCurrent(scope),
-          },
-        )
-        .pipe(
-          provide,
-          Effect.onError(() => lifecycle.discardStaged(scope)),
-        );
+      return yield* withStagedScope(lifecycle, (scope) =>
+        ops
+          .startApp(options, target, { scope }, { beforeStart: lifecycle.replaceCurrent(scope) })
+          .pipe(provide),
+      );
     }, lifecycle.serialize),
     // A selected stop leaves the managed scope open: running siblings still hold its workers and sessions.
     stop: (options?: StopAppOptions) =>
@@ -123,23 +113,29 @@ export const makeAppHandle = (
           )
           .pipe(provide),
       ),
+    previewChanges: Effect.fn("App.previewChanges")((options: PreviewAppOptions) =>
+      ops.previewAppChanges(options, target).pipe(provide),
+    ),
     restart: Effect.fn("App.restart")(function* (options?: RestartAppOptions) {
       if (options?.services !== undefined && options.services.length > 0) {
         return yield* ops.restartApp(options, target).pipe(provide);
       }
-      const { managed, discardUnused } = yield* stageReplacement();
-      return yield* ops.restartApp(options, target, managed).pipe(provide, Effect.ensuring(discardUnused));
+      return yield* withReplacement((managed) => ops.restartApp(options, target, managed).pipe(provide));
     }, lifecycle.serialize),
     rebuild: Effect.fn("App.rebuild")(function* (options?: RebuildAppOptions) {
       if (options?.services !== undefined && options.services.length > 0) {
         // A worker a selected rebuild starts belongs to the handle's current managed scope.
-        const current = yield* lifecycle.current;
-        const scope = current ?? (yield* lifecycle.stageFresh);
-        if (current === undefined) yield* lifecycle.replaceCurrent(scope);
+        const scope = yield* Effect.uninterruptible(
+          Effect.gen(function* () {
+            const current = yield* lifecycle.current;
+            const staged = current ?? (yield* lifecycle.stageFresh);
+            if (current === undefined) yield* lifecycle.replaceCurrent(staged);
+            return staged;
+          }),
+        );
         return yield* ops.rebuildApp(options, target, { scope }).pipe(provide);
       }
-      const { managed, discardUnused } = yield* stageReplacement();
-      return yield* ops.rebuildApp(options, target, managed).pipe(provide, Effect.ensuring(discardUnused));
+      return yield* withReplacement((managed) => ops.rebuildApp(options, target, managed).pipe(provide));
     }, lifecycle.serialize),
     destroy: (options?: DestroyAppOptions) =>
       lifecycle.serialize(ops.destroyApp(options, target, lifecycle.closeCurrent).pipe(provide)),
@@ -207,11 +203,14 @@ export const makeAppHandle = (
         const current = yield* lifecycle.current;
         if (current !== undefined)
           return yield* ops.resetAppStorage(options, target, { scope: current }).pipe(provide);
-        const scope = yield* lifecycle.stageFresh;
-        const beforeStart = yield* Effect.cached(lifecycle.replaceCurrent(scope));
-        return yield* ops
-          .resetAppStorage(options, target, { scope, resume: { scope, beforeStart } }, { beforeStart })
-          .pipe(provide, Effect.ensuring(lifecycle.discardStaged(scope)));
+        return yield* withStagedScope(lifecycle, (scope) =>
+          Effect.gen(function* () {
+            const beforeStart = yield* Effect.cached(lifecycle.replaceCurrent(scope));
+            return yield* ops
+              .resetAppStorage(options, target, { scope, resume: { scope, beforeStart } }, { beforeStart })
+              .pipe(provide);
+          }),
+        );
       }, lifecycle.serialize),
     },
     config: {

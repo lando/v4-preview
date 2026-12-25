@@ -12,6 +12,7 @@ import type {
   ContainerUser,
   DatabaseConnection,
   HostPlatform,
+  KeyValueEndpoint,
   LogSource,
   PlanMetadata,
   PluginManifest,
@@ -32,6 +33,11 @@ import type { ProviderPlacement } from "./provider.ts";
 
 export type { RegisteredCommand } from "../schema/registered-command.ts";
 
+export interface LoadedFeature<Definition> {
+  readonly definition: Definition;
+  readonly pluginId: string;
+}
+
 export class PluginRegistry extends Context.Service<
   PluginRegistry,
   {
@@ -50,10 +56,11 @@ export class PluginRegistry extends Context.Service<
     ) => Effect.Effect<ServiceType, PluginLoadError | PluginManifestError | ServiceTypeCollisionError>;
     readonly loadServiceFeature: (
       id: string,
-    ) => Effect.Effect<ServiceFeatureDefinition, PluginLoadError | PluginManifestError>;
+      requestedBy: string,
+    ) => Effect.Effect<LoadedFeature<ServiceFeatureDefinition>, PluginLoadError | PluginManifestError>;
     readonly loadAppFeature: (
       id: string,
-    ) => Effect.Effect<AppFeatureDefinition, PluginLoadError | PluginManifestError>;
+    ) => Effect.Effect<LoadedFeature<AppFeatureDefinition>, PluginLoadError | PluginManifestError>;
   }
 >()("@lando/core/PluginRegistry") {}
 
@@ -136,6 +143,8 @@ export interface ServiceTypeResolution {
   readonly launchers?: ServiceLaunchersTable;
   readonly connection?: DatabaseConnection;
   readonly nonSqlCreds?: ServiceCreds;
+  /** Lets peers read a `redis://` `connectionUrl`; the password comes from `nonSqlCreds`. */
+  readonly keyValueEndpoint?: KeyValueEndpoint;
   readonly base: "l337" | "lando";
   readonly normalizedConfig: ServiceConfig;
   readonly features: ReadonlyArray<FeatureRef>;

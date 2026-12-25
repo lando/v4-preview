@@ -45,12 +45,6 @@ const authoring = {
     database: { type: "mariadb" },
   },
   tooling: {
-    composer: {
-      service: "appserver",
-      description: "Run Composer inside the appserver service.",
-      cmds: ["composer"],
-      wrapper: true,
-    },
     "create-project": createProjectTool,
     php: {
       service: "appserver",

@@ -1,4 +1,4 @@
-import type { StateStoreError } from "@lando/sdk/errors";
+import { StateStoreError } from "@lando/sdk/errors";
 import { type PhysicalVolumeLockTier, physicalVolumeLockTier } from "@lando/sdk/schema";
 import { type StateLockOptions, type StateStoreShape, physicalVolumeLockKey } from "@lando/sdk/services";
 import { Clock, Context, Effect } from "effect";
@@ -6,6 +6,16 @@ import { Clock, Context, Effect } from "effect";
 import { resolveOperationLockTimeoutMs } from "./lock.ts";
 
 export type VolumeLockMode = "exclusive" | "shared";
+
+/** Proof of an exclusive hold. The class stays private so only `requireExclusiveVolumeLock` mints one. */
+class ExclusiveVolumeLock {
+  declare protected readonly exclusiveVolumeHold: true;
+  constructor(
+    readonly coordinationKey: string,
+    readonly nativeName: string,
+  ) {}
+}
+export type ExclusiveVolumeLockHandle = ExclusiveVolumeLock;
 
 /** One physical-volume hold this fiber already owns. */
 export type HeldVolumeLock = {
@@ -81,6 +91,60 @@ export const holdsVolumeLock = (
   if (current === undefined) return false;
   return modeOf(request) === "shared" || current.mode === "exclusive";
 };
+
+const exclusiveHoldRefused = (
+  coordinationKey: string,
+  operation: string,
+  resource?: string,
+): StateStoreError =>
+  new StateStoreError({
+    reason: "lock",
+    lockFailure: "refused",
+    operation,
+    path: physicalVolumeLockKey(coordinationKey),
+    resource: (resource ?? coordinationKey).slice(0, 512),
+    message: `Exclusive physical-volume lock is not held for ${coordinationKey}.`,
+    remediation: "Acquire the exclusive physical-volume lock before mutating volume publication state.",
+  });
+
+/** Refuses unless this fiber holds `coordinationKey` exclusively; a shared hold is not enough. */
+export const requireExclusiveVolumeLock = (
+  coordinationKey: string,
+  operation = "volume-lock",
+): Effect.Effect<ExclusiveVolumeLockHandle, StateStoreError> =>
+  heldVolumeLocks.pipe(
+    Effect.flatMap((held) => {
+      const current = held.get(coordinationKey);
+      if (current === undefined || current.mode !== "exclusive") {
+        return Effect.fail(
+          exclusiveHoldRefused(
+            coordinationKey,
+            operation,
+            current === undefined ? undefined : `volume ${current.name}`,
+          ),
+        );
+      }
+      return Effect.succeed(new ExclusiveVolumeLock(coordinationKey, current.name));
+    }),
+  );
+
+/** A handle can outlive its lock, so every write checks the live hold again. */
+export const verifyExclusiveVolumeLock = (
+  hold: ExclusiveVolumeLockHandle,
+  coordinationKey: string,
+  operation = "volume-lock",
+): Effect.Effect<void, StateStoreError> =>
+  heldVolumeLocks.pipe(
+    Effect.flatMap((held) => {
+      if (!(hold instanceof ExclusiveVolumeLock) || hold.coordinationKey !== coordinationKey) {
+        return Effect.fail(exclusiveHoldRefused(coordinationKey, operation));
+      }
+      if (!holdsVolumeLock(held, { key: coordinationKey, name: hold.nativeName, mode: "exclusive" })) {
+        return Effect.fail(exclusiveHoldRefused(coordinationKey, operation, `volume ${hold.nativeName}`));
+      }
+      return Effect.void;
+    }),
+  );
 
 const upgradeDefect = (key: string): Error =>
   new Error(

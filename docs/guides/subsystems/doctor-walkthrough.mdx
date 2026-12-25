@@ -263,25 +263,17 @@ Doctor checks installed providers' records without selecting a provider or build
 
 Each `applied-state` warning gives the file's `path` and `reason` (`newer-version` or `unreadable`), plus `writtenBy` and format versions when available. Lando won't change the resources that file protects. Leave newer files in place and run the build that wrote them, or upgrade an installer-managed binary with `lando update`. For damaged files, restore a readable copy from a trusted backup.
 
-## Find saved template runs
+## Check saved template approvals
 
-If Lando says a saved template run owns your destination, inspect it without starting a provider:
+If Lando can't read the approvals that `--trust` saved, check the file without starting a provider:
 
 ```sh
-lando doctor --section template-runs
+lando doctor --section template-consents
 ```
 
-Doctor reports the saved phase, step counts, and whether the journal records an initial checkpoint. A `running` phase does not tell you whether the original process is still running. A cleanup warning means the run ended but its journal is still present. Keep the journal and its snapshot files. If you need another project now, create it in a different empty directory.
+A `template-consents` warning gives the file's `path` and the `reason` Lando couldn't read it, plus `writtenBy` and format versions when available. Follow the suggested repair in the finding. Doctor never changes the file, even with `--fix`. To list or revoke approvals Lando can read, use [`lando templates:trust`](../cli/create-project.mdx#approve-and-write-a-git-template).
 
-If the journal lists paths that were not restored, Doctor reports the count as `recordedNotRestoredPaths`. The count comes from the journal. Doctor leaves the live files unexamined.
-
-A `template-run-publication-held` warning means Lando cannot verify safe recovery. Keep the destination, staging data, and journal together.
-
-If the run has a saved initial checkpoint, `lando create --inspect-checkpoint <destination>` verifies and lists its captured paths and modes without restoring or exporting files.
-
-A `template-run-export-checkpoint` finding identifies a retained checkpoint from a standalone capture or a completed export-opted-in create. Inspect it to see its recorded scope. Doctor reports approval and writer availability separately. A configured writer remains unverified until export admission. Doctor leaves the checkpoint in place.
-
-An `export-running` journal can remain after a create is interrupted. Inspect the saved initial checkpoint before requesting a managed export. Doctor preserves both the checkpoint and any pending publication data. This section does not resume or undo a run, even with `--fix`. It reports unreadable run journals, unreadable saved template approval files, and warns if it stops before checking every candidate.
+This section runs only when you name it.
 
 ## Inspect leftover snapshot images
 
@@ -361,35 +353,29 @@ expect(report.checks.every((check: { readonly section: string }) => check.sectio
 expect(report.skipped).toEqual([]);`} />
     </Step>
   </Scenario>
-  <Scenario id="template-runs-read-only" render={false} reason="Verify template journal and approval-store inventory without a provider or repair.">
-    <Step name="inspect-template-run-journal">
-      <Run runtime="library" displayCode="lando doctor --section template-runs" code={`const data = join(context.testDir, "template-run-data");
-const conf = join(context.testDir, "template-run-conf");
-const file = join(data, "template-runs", "f".repeat(64), "journal.json");
+  <Scenario id="template-consents-read-only" render={false} reason="Verify the saved template approval check without a provider or repair.">
+    <Step name="inspect-template-consents">
+      <Run runtime="library" displayCode="lando doctor --section template-consents" code={`const data = join(context.testDir, "template-consent-data");
+const conf = join(context.testDir, "template-consent-conf");
 const consents = join(conf, "template-consents.json");
-const args = ["doctor", "--section", "template-runs", "--format=json"];
+const args = ["doctor", "--section", "template-consents", "--format=json"];
 const options = { env: { LANDO_USER_DATA_ROOT: data, LANDO_USER_CONF_ROOT: conf } };
 const clean = yield* context.runCli(args, options);
 expect(clean.exitCode).toBe(0);
-expect(JSON.parse(clean.stdout).result.checks.at(-1)).toMatchObject({ section: "template-runs", name: "template-runs", status: "pass" });
-const unreadable = "{private-template-data";
-yield* Effect.promise(() => Bun.write(file, unreadable));
+expect(JSON.parse(clean.stdout).result.checks.at(-1)).toMatchObject({ section: "template-consents", name: "template-consents", status: "pass" });
 yield* Effect.promise(() => Bun.write(consents, '{"version":2,"data":"private-consent-data"}'));
 const check = yield* context.runCli([...args, "--fix"], options);
 expect(check.exitCode).toBe(0);
 const checks = JSON.parse(check.stdout).result.checks;
-expect(checks).toContainEqual(expect.objectContaining({ section: "template-runs", name: "template-run-journal", status: "warn", recovery: "manual" }));
-expect(checks).toContainEqual(expect.objectContaining({ section: "template-runs", name: "template-consents", status: "warn", recovery: "manual" }));
-expect(check.stdout).not.toContain("private-template-data");
+expect(checks).toContainEqual(expect.objectContaining({ section: "template-consents", name: "template-consents", status: "warn", recovery: "manual" }));
 expect(check.stdout).not.toContain("private-consent-data");
-expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(unreadable);
 expect(yield* Effect.promise(() => Bun.file(consents).text())).toBe('{"version":2,"data":"private-consent-data"}');
 const legacy = '{"version":1,"writtenBy":"0.0.0","data":[]}';
 yield* Effect.promise(() => Bun.write(consents, legacy));
 const ignored = yield* context.runCli(args, options);
 expect(ignored.exitCode).toBe(0);
 const ignoredChecks = JSON.parse(ignored.stdout).result.checks;
-expect(ignoredChecks.some((check: { readonly name: string }) => check.name === "template-consents")).toBe(false);
+expect(ignoredChecks.at(-1)).toMatchObject({ section: "template-consents", name: "template-consents", status: "pass" });
 expect(yield* Effect.promise(() => Bun.file(consents).text())).toBe(legacy);`} />
     </Step>
   </Scenario>
@@ -463,7 +449,7 @@ The `legacy-snapshot-catalogs` check reads the filesystem only. It finds old `in
 lando doctor --format=json
 ```
 
-An `accelerated-start` warning means provider apply did not finish successfully; some app containers may already have run and written to the sync targets. The check lists the app ID, app root, phase, attempt ID, provider, file-sync engine, recorded sessions and volumes, and the journal path. It scans every app, even without `--app`. An attempt whose folder is gone appears in that root's `missing-app-root` finding instead. `doctor --fix` reports these records; it doesn't start or destroy apps for you.
+An `accelerated-start` warning means a start didn't finish applying the app. Creating or starting a container may have failed, or a `build.app` step may have failed while other services were waiting for it. Some app containers may already have run and written to the sync targets. The check lists the app ID, app root, phase, attempt ID, provider, file-sync engine, recorded sessions and volumes, and the journal path. It scans every app, even without `--app`. An attempt whose folder is gone appears in that root's `missing-app-root` finding instead. `doctor --fix` reports these records; it doesn't start or destroy apps for you.
 
 Change to the reported app root and run:
 
@@ -476,12 +462,14 @@ That finishes the attempt with its existing sync sessions and history. `lando re
 
 `lando stop` and `lando destroy` work from any phase, as long as Lando can verify the attempt's sessions and sync targets belong to this app and safely recover pending file changes. Stop pauses the sessions and keeps the attempt for the next start. Destroy syncs each session's pending changes back to the project, then discards the attempt's sync sessions and sync targets. **Destroy also deletes the app's named data volumes by default.** Use `lando destroy --keep-data` to keep them.
 
-Start refuses to finish an attempt in three cases:
+Lando refuses to continue in five cases:
 
-| Refusal | What to restore |
+| Refusal | What to do |
 | --- | --- |
 | The provider, file-sync engine, or mount settings changed since the attempt | Put the recorded provider, engine, and mount settings back, then run `lando start`. |
 | A sync session is missing after the app may have written to its target | Restore that session's synchronization history in the file-sync engine, then run `lando start`. `lando stop` still stops the app's writers. `lando destroy` refuses until the history is back, because the target may hold the only copy of what the app wrote. Lando leaves the target alone. |
+| A sync session stopped itself because the project folder or its copy in the volume was emptied, deleted, or replaced | Keep the app's volumes: they may hold the only copy of some files. Lando has deleted nothing, and can't restart such a session yet. See [When sync stops itself](../setup/file-sync-mutagen.mdx#when-sync-stops-itself). |
+| You named different services with `-s` while services in the attempt were waiting for a build | Finish the attempt with `lando start`, or run `lando destroy --keep-data` before changing the selection. |
 | The engine lists a session Lando didn't record for this app | Lando leaves that session untouched. Inspect it, and clear it only once you know what owns it. |
 
 Keep the journal file. It's what tells the next command which sessions and volumes belong to the attempt.
@@ -680,7 +668,7 @@ Each check has a `section`, a `name`, a `status` (`pass`, `warn`, or `fail`), a 
 
 Repeatable findings have a `subject`, such as an app root, journal path, or container name. Grouped text rows show up to three subjects and the number remaining, falling back to finding names when subjects are absent. Text shows the first three items of each context array unless you use `--all`, `--status`, or `--limit`, which print every record in full; it never splits scalar strings at commas. JSON and YAML preserve full arrays.
 
-The `section` is one of `global-config`, `provider`, `app-listeners`, `database-credentials`, `unused-volumes`, `certificate-authority`, `network-trust`, `subsystems`, `global-app`, `mcp`, `accelerated-starts`, `lando-roots`, `state-compatibility`, `template-runs`, `missing-app-roots`, `orphaned-volume-snapshots`, `legacy-snapshot-catalogs`, `filesystem-watch`, `debugger-host`, `app-version-constraints`, `deprecations`, or `app-config`. To read one section, filter on it:
+The `section` is one of `global-config`, `provider`, `app-listeners`, `database-credentials`, `unused-volumes`, `certificate-authority`, `network-trust`, `subsystems`, `global-app`, `mcp`, `accelerated-starts`, `lando-roots`, `state-compatibility`, `template-consents`, `missing-app-roots`, `orphaned-volume-snapshots`, `legacy-snapshot-catalogs`, `filesystem-watch`, `debugger-host`, `app-version-constraints`, `deprecations`, or `app-config`. To read one section, filter on it:
 
 ```sh
 lando doctor --format=json | jq '.result.checks[] | select(.section == "subsystems")'

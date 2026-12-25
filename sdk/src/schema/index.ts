@@ -12,6 +12,8 @@ export {
 } from "../execution/contracts.ts";
 export { override, reset } from "../landofile/merge-directives.ts";
 export * from "./agent-forwarding.ts";
+export * from "./app-change-preview.ts";
+export * from "./app-feature-selection.ts";
 export * from "./app-plan.ts";
 export * from "./app-results.ts";
 export * from "./applied-state.ts";
@@ -149,6 +151,7 @@ export {
   RoutePathPrefix,
   certificateNameForHostname,
   hostnameMatchesRoute,
+  hostnamePatternsOverlap,
   isWildcardHostname,
   routeHostnameMatchSource,
   routeHostnameUrlProblem,
@@ -214,6 +217,7 @@ export * from "./resource-ownership.ts";
 export { RouteFilter, RouteFilterKind } from "./route-filter.ts";
 export * from "./schedule.ts";
 export * from "./scratch-fork-excludes.ts";
+export * from "./secret-files.ts";
 export * from "./service-connection.ts";
 export * from "./service-create-config.ts";
 export * from "./service-data-version.ts";

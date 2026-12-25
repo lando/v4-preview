@@ -91,7 +91,11 @@ export const encodeTranslateOutputs = Effect.fnUntraced(function* (
             remediation: `Remove ${layer.typescriptPath} or convert it manually before writing YAML with --to lando4.`,
           }),
         );
-      const result = yield* encode({ context: merged, fragment: output.fragment });
+      const result = yield* encode({
+        context: merged,
+        fragment: output.fragment,
+        ...(output.layout === undefined ? {} : { layout: output.layout }),
+      });
       return {
         target: { layer: output.targetLayer, path: layer.yamlPath, content: result.text },
         diagnostics:

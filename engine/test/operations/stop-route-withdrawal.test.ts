@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { makeLandoPaths } from "@lando/paths";
-import { ProxyError } from "@lando/sdk/errors";
+import { failureOutcomeFromCause } from "@lando/sdk/command-result";
+import { HostApprovalRequiredError, ProxyError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
@@ -16,14 +17,16 @@ import {
 import { PathsService, RouterService } from "@lando/sdk/services";
 import { startChildTaskId } from "@lando/sdk/task-progress";
 import { TestRouterService, makeAppPlanFixture } from "@lando/sdk/test";
-import { Effect } from "effect";
+import { Effect, Exit } from "effect";
 
+import type { ResolvedAppTarget } from "../../src/landofile/app-resolution.ts";
 import { routeOwnerFromRoot } from "../../src/lifecycle/route-owner.ts";
 import { destroyAppForTarget } from "../../src/operations/destroy.ts";
 import { executeTeardown } from "../../src/operations/destroy-execute.ts";
 import type { TeardownPlan } from "../../src/operations/destroy-plan.ts";
 import { destroyTreeId } from "../../src/operations/destroy-progress.ts";
 import { haltAppRuntime, stopAppForTarget } from "../../src/operations/stop.ts";
+import { EventCommandExecutor } from "../../src/services/event-command-executor.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { layerUnavailable } from "../../src/subsystems/proxy/api.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";
@@ -31,6 +34,7 @@ import {
   plan as destroyPlan,
   makeHarness as makeDestroyHarness,
 } from "./destroy-progress-topology-support.ts";
+import { withAuthoredProjectEvents } from "./event-plan.ts";
 import { byTag, makeHarness, plan } from "./start-progress-topology-support.ts";
 
 const recordingRouter = (calls: string[]) => ({
@@ -73,6 +77,17 @@ const appAt = (root: AbsolutePath): AppPlan =>
     identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
     primaryService: plan.primaryService,
   });
+
+/** A target whose post-stop hook invokes a command, so a test decides how that command ends. */
+const postStopTarget = () => {
+  const hooked = withAuthoredProjectEvents(plan, { "post-stop": [{ command: "app:info" }] });
+  return {
+    plan: hooked,
+    root: hooked.root,
+    app: { kind: "user", id: hooked.id, root: hooked.root },
+    landofile: literalTestLandofile({ name: hooked.name, services: {} }, hooked.root),
+  } satisfies ResolvedAppTarget;
+};
 
 describe("public stop route withdrawal", () => {
   test("running stop withdraws the plan owner's routes after destroying containers", async () => {
@@ -208,6 +223,87 @@ describe("public stop route withdrawal", () => {
     expect(warnings[0]?.body).toContain("were not withdrawn");
   });
 
+  test.each([
+    [
+      "a crash",
+      "defect",
+      "post-stop command crashed",
+      Effect.die(new TypeError("post-stop command crashed")),
+    ],
+    [
+      "a refused host step",
+      "typed",
+      "Host steps need approval.",
+      Effect.fail(
+        new HostApprovalRequiredError({
+          appRoot: "/srv/app",
+          items: [{ kind: "event-command", file: ".lando.yml", path: ["events", "post-stop", 0] }],
+          message: "Host steps need approval.",
+          remediation: "Run lando app:trust.",
+        }),
+      ),
+    ],
+  ])(
+    "%s in post-stop still withdraws routes, then fails stop",
+    async (_name, kind, message, commandFailure) => {
+      // Given an app whose post-stop command cannot finish
+      const calls: string[] = [];
+      const target = postStopTarget();
+      const harness = makeHarness({
+        plannedApp: target.plan,
+        appliedPlans: [target.plan],
+        onDestroy: () => void calls.push("destroy"),
+      });
+
+      // When the public stop runs
+      const exit = await Effect.runPromiseExit(
+        stopAppForTarget({}, target).pipe(
+          Effect.provideService(EventCommandExecutor, { run: () => commandFailure }),
+          Effect.provideService(RouterService, recordingRouter(calls)),
+          Effect.provide(harness.layer),
+          Effect.provide(BunFileSystem.layer),
+        ),
+      );
+
+      // Then the routes of the stopped app are gone and the original failure is reported
+      expect(calls).toEqual(["destroy", `remove:${appIdentityKey("owner", plan.root)}`, "networks"]);
+      if (!Exit.isFailure(exit)) throw new TypeError("expected stop to fail");
+      expect(failureOutcomeFromCause(exit.cause)).toMatchObject({ kind, error: { message } });
+    },
+  );
+
+  test("a post-stop crash stays the main failure when routes cannot be withdrawn either", async () => {
+    // Given a post-stop command that crashes and a router that cannot withdraw
+    const target = postStopTarget();
+    const harness = makeHarness({ plannedApp: target.plan, appliedPlans: [target.plan] });
+    const failure = new ProxyError({
+      proxyId: "test",
+      message: "route withdrawal failed",
+      remediation: "Repair route storage.",
+    });
+
+    // When the public stop runs
+    const exit = await Effect.runPromiseExit(
+      stopAppForTarget({}, target).pipe(
+        Effect.provideService(EventCommandExecutor, {
+          run: () => Effect.die(new TypeError("post-stop command crashed")),
+        }),
+        Effect.provideService(RouterService, {
+          ...TestRouterService,
+          removeRoutes: () => Effect.fail(failure),
+        }),
+        Effect.provide(harness.layer),
+        Effect.provide(BunFileSystem.layer),
+      ),
+    );
+
+    // Then both are reported, the crash first
+    if (!Exit.isFailure(exit)) throw new TypeError("expected stop to fail");
+    const outcome = failureOutcomeFromCause(exit.cause);
+    expect(outcome.kind).toBe("defect");
+    expect(outcome.additionalErrors).toMatchObject([{ error: { _tag: "ProxyError" } }]);
+  });
+
   test("a failing router fails stop after host workers are cleaned", async () => {
     await withBase(async (base) => {
       // Given a running app with host worker state and a router that cannot withdraw
@@ -248,7 +344,7 @@ describe("public stop route withdrawal", () => {
       // Then the router failure surfaces and worker state is gone
       expect(result).toMatchObject({ _tag: "Failure", failure });
       for (const directory of directories)
-        await expect(stat(directory)).rejects.toMatchObject({ code: "ENOENT" });
+        await expect(stat(join(directory, "credentials"))).rejects.toMatchObject({ code: "ENOENT" });
     });
   });
 });
@@ -272,7 +368,10 @@ describe("destroy route withdrawal without an applied plan", () => {
       groups: [{ appId, providerId: ProviderId.make("lando"), services: [], volumes: [] }],
       inventory: [],
       snapshots: [],
+      workers: [],
+      otherProviderWorkers: [],
       leftoverRoots: [],
+      recordRoots: [],
       followUpOrphans: false,
       options: {},
     };
@@ -288,6 +387,11 @@ describe("destroy route withdrawal without an applied plan", () => {
     // Then the root-owned definition is withdrawn under a completed routes task, and the router
     // leaves the networks of apps that are gone
     expect(calls).toEqual([`remove:${appIdentityKey("owner", root)}`, "networks"]);
+    const workerTask = startChildTaskId(destroyTreeId(String(appId)), "host-proxy");
+    expect(
+      byTag(harness.events, "task.tree.start").flatMap(({ children }) => children.map(({ id }) => id)),
+    ).toContain(workerTask);
+    expect(byTag(harness.events, "task.complete").map(({ taskId }) => taskId)).toContain(workerTask);
     expect(byTag(harness.events, "task.complete").map((event) => event.taskId)).toContain(
       startChildTaskId(destroyTreeId(String(appId)), "routes"),
     );

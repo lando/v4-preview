@@ -87,7 +87,6 @@ const capabilities: ProviderCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -303,7 +302,16 @@ const makeDestroyLayer = (
           containers: [],
           volumesRemoved: removed,
           ...(options.sharedCacheInUse && destroyOptions.purgeCaches
-            ? { skipped: [{ appId: plannedApp.id, resource: "lando-cache-npm", reason: "in use" }] }
+            ? {
+                skipped: [
+                  {
+                    appId: plannedApp.id,
+                    kind: "volume" as const,
+                    resource: "lando-cache-npm",
+                    reason: "in use",
+                  },
+                ],
+              }
             : {}),
         })),
       ),
@@ -648,7 +656,10 @@ describe("lando destroy", () => {
       Effect.runPromise(destroyApp().pipe(Effect.provide(harness.layer))),
     );
     expect(result).toMatchObject({ outcome: "unchanged", servicesDestroyed: [], snapshotsRemoved: 0 });
-    expectRecordedBracket(harness, "inventory", { outcome: "unchanged", children: ["provider", "routes"] });
+    expectRecordedBracket(harness, "inventory", {
+      outcome: "unchanged",
+      children: ["provider", "host-proxy", "routes"],
+    });
     expect(harness.destroyCalls).toEqual([]);
     expect(harness.mutations.indexOf("inventory")).toBeLessThan(harness.mutations.indexOf("post-destroy"));
   });
@@ -1122,7 +1133,7 @@ describe("lando destroy", () => {
         servicesDestroyed: ["database", "web"],
         dataVolumesRemoved: true,
         cacheVolumesRemoved: false,
-        skipped: [{ appId: plan.id, resource: "lando-cache-npm", reason: "in use" }],
+        skipped: [{ appId: plan.id, kind: "volume", resource: "lando-cache-npm", reason: "in use" }],
       },
     });
   });
@@ -1293,7 +1304,7 @@ describe("lando destroy", () => {
         expect(harness.mutations).toContain("remove:orphan");
         expectRecordedBracket(harness, "orphans", {
           outcome: "destroyed",
-          children: ["snapshots", "provider", "routes"],
+          children: ["snapshots", "provider", "host-proxy", "routes"],
         });
       });
     },

@@ -152,7 +152,7 @@ logsDir: ~/.cache/lando/logs
 cacheDir: ~/.cache/lando
 ```
 
-The app's containers are already running by the time `build.app` steps run, which is why the warning after this excerpt says `Running: app`. To remove the containers without losing named data volumes, use `lando destroy --keep-data`. The step's lines appear under `Building app dependencies`, prefixed with the step id. A line the step wrote to stderr is marked with `!`.
+A service's container is already running by the time its `build.app` steps run, which is why the warning after this excerpt says `Running: app`. A [worker that uses `from`](./derived-services.mdx#start-a-worker-that-needs-installed-packages) isn't started when its source's steps fail. To remove the containers without losing named data volumes, use `lando destroy --keep-data`. The step's lines appear under `Building app dependencies`, prefixed with the step id. A line the step wrote to stderr is marked with `!`.
 
 One failing step doesn't stop the steps that don't depend on it. When they finish, Lando reports how many steps failed. For each one you get the step id, the service, the exit code, the last lines of its output, and the command that prints all of it.
 
@@ -275,9 +275,10 @@ Lando masks:
 - values of environment variables with secret-looking names
 - the username and password inside proxy URLs: `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, and `FTP_PROXY` in service environment and build args, and your host's own proxy variables
 - values of build args with secret-looking names, such as `NPM_TOKEN`
+- the text of [build secrets](../config/build-secrets.mdx) and of the service's secret files
 - credential-shaped text such as `scheme://user:pass@host` and `password=...`, even when Lando doesn't know the value
 
-Masking has limits. An ordinary build arg such as `NODE_MAJOR: "22"` is public and printed as written. Build args can also end up in image history, so a build arg is not a safe place for a secret, masked or not. Credential shapes are matched across the lines of one output stream, not one line at a time, so a quoted value or a `Bearer` token that wraps onto the next line is still masked. Lando holds output only as long as it needs to decide, at most 64 lines or 16 KiB. If the value still has not closed when that limit or the end of the step arrives, Lando masks what it held and hides the rest of the value until its closing quote, for at most another 64 lines or 16 KiB, so only a value longer than both limits can show its tail. A value Lando was never told about, with no recognizable shape, can't be masked.
+Masking has limits. An ordinary build arg such as `NODE_MAJOR: "22"` is public and printed as written. Build args can also end up in image history, so a build arg is not a safe place for a secret, masked or not. Use `build.secrets` for a value an image build needs. Credential shapes are matched across the lines of one output stream, not one line at a time, so a quoted value or a `Bearer` token that wraps onto the next line is still masked. Lando holds output only as long as it needs to decide, at most 64 lines or 16 KiB. If the value still has not closed when that limit or the end of the step arrives, Lando masks what it held and hides the rest of the value until its closing quote, for at most another 64 lines or 16 KiB, so only a value longer than both limits can show its tail. A value Lando was never told about, with no recognizable shape, can't be masked.
 
 ## Choose between `lando start` and `lando rebuild`
 

@@ -1131,7 +1131,7 @@
     "outcome": {
       "stage": "translate",
       "tag": "ConfigTranslateError",
-      "reason": "config.database is not a supported value for the Lando 4 laravel recipe option database. Allowed values: mariadb:11.4, mariadb:11.8, mariadb:10.11, postgres:16, postgres:17, postgres:18, postgres:19, postgres:15, sqlite."
+      "reason": "config.database is not a supported value for the Lando 4 laravel recipe option database. Allowed values: mariadb:11.4, mariadb:11.8, mariadb:10.11, postgres:16, postgres:17, postgres:18, postgres:19, postgres:15, sqlite, mysql:8.0, mysql:8.4, mysql:9.7."
     },
     "category": "expected-rejection",
     "reason": "The authored recipe or recipe-option value is outside the supported conversion policy. This is a tagged refusal, not an unhandled crash."
@@ -1163,6 +1163,22 @@
     "reason": "Translation emitted the exact blocking diagnostics recorded here; lint is deliberately not attempted. Catalog-version rejections include known hand-copied catalog drift, not just genuine unavailable versions."
   },
   {
+    "fixture": "lemp/examples/lemp-nginx",
+    "outcome": {
+      "stage": "lint",
+      "valid": false,
+      "violations": [
+        {
+          "rule": "landofile.tooling",
+          "path": ["tooling", "nginx", "service"],
+          "message": "tooling.nginx.service names service appserver_nginx, but this app has no such service."
+        }
+      ]
+    },
+    "category": "conversion-gap",
+    "reason": "The authored task targets the nginx service by its Lando 3 name. The Lando 4 lemp recipe names that service web, so the task cannot run until its service is renamed."
+  },
+  {
     "fixture": "mailhog/examples/mailhog",
     "outcome": {
       "stage": "unsupported",
@@ -1187,7 +1203,7 @@
         {
           "message": "A Compose service requires an image or build artifact.",
           "path": ["services", "node", "type"],
-          "rule": "landofile.validation"
+          "rule": "landofile.service"
         }
       ]
     },
@@ -3841,7 +3857,7 @@
     "outcome": {
       "stage": "translate",
       "tag": "ConfigTranslateError",
-      "reason": "config.database is not a supported value for the Lando 4 symfony recipe option database. Allowed values: postgres:16, postgres:17, postgres:18, postgres:19, postgres:15, mariadb:11.4, mariadb:11.8, mariadb:10.11."
+      "reason": "config.database is not a supported value for the Lando 4 symfony recipe option database. Allowed values: postgres:16, postgres:17, postgres:18, postgres:19, postgres:15, mariadb:11.4, mariadb:11.8, mariadb:10.11, mysql:8.0, mysql:8.4, mysql:9.7."
     },
     "category": "expected-rejection",
     "reason": "The authored recipe or recipe-option value is outside the supported conversion policy. This is a tagged refusal, not an unhandled crash."
@@ -3851,7 +3867,7 @@
     "outcome": {
       "stage": "translate",
       "tag": "ConfigTranslateError",
-      "reason": "config.database is not a supported value for the Lando 4 symfony recipe option database. Allowed values: postgres:16, postgres:17, postgres:18, postgres:19, postgres:15, mariadb:11.4, mariadb:11.8, mariadb:10.11."
+      "reason": "config.database is not a supported value for the Lando 4 symfony recipe option database. Allowed values: postgres:16, postgres:17, postgres:18, postgres:19, postgres:15, mariadb:11.4, mariadb:11.8, mariadb:10.11, mysql:8.0, mysql:8.4, mysql:9.7."
     },
     "category": "expected-rejection",
     "reason": "The authored recipe or recipe-option value is outside the supported conversion policy. This is a tagged refusal, not an unhandled crash."
@@ -3861,7 +3877,7 @@
     "outcome": {
       "stage": "translate",
       "tag": "ConfigTranslateError",
-      "reason": "config.database is not a supported value for the Lando 4 symfony recipe option database. Allowed values: postgres:16, postgres:17, postgres:18, postgres:19, postgres:15, mariadb:11.4, mariadb:11.8, mariadb:10.11."
+      "reason": "config.database is not a supported value for the Lando 4 symfony recipe option database. Allowed values: postgres:16, postgres:17, postgres:18, postgres:19, postgres:15, mariadb:11.4, mariadb:11.8, mariadb:10.11, mysql:8.0, mysql:8.4, mysql:9.7."
     },
     "category": "expected-rejection",
     "reason": "The authored recipe or recipe-option value is outside the supported conversion policy. This is a tagged refusal, not an unhandled crash."
@@ -3921,7 +3937,7 @@
         {
           "message": "A Compose service requires an image or build artifact.",
           "path": ["services", "node", "type"],
-          "rule": "landofile.validation"
+          "rule": "landofile.service"
         }
       ]
     },

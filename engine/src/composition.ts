@@ -6,6 +6,7 @@ import type { ContainerHelperArtifact, ContainerHelperTarget } from "@lando/sdk/
 import type { Downloader, ProcessRunner } from "@lando/sdk/services";
 import type { Context, Effect } from "effect";
 import type * as HttpClient from "effect/http/HttpClient";
+import type { BuiltInEventCommands } from "./commands/event-command-policy.ts";
 import type { BuiltInCommandFacts } from "./commands/ownership.ts";
 import type { HostConfigReadPolicy } from "./services/config.ts";
 
@@ -13,6 +14,7 @@ export interface EngineCompositionInputs {
   readonly bundledPluginModules: ReadonlyArray<LandoPluginModule>;
   /** The host's built-in command ids, top-level aliases, and help topics. */
   readonly builtInCommands: BuiltInCommandFacts;
+  readonly builtInEventCommands: BuiltInEventCommands;
   readonly landofileRuntimeInputs: LandofileRuntimeInputs;
   readonly landofileSourcePorts: (
     client: HttpClient.HttpClient | undefined,
@@ -20,6 +22,11 @@ export interface EngineCompositionInputs {
     runtime?: LandofileSourcePortRuntime,
   ) => Pick<LandofileRuntimeInputs["ports"], "sources">;
   readonly hostProxyWorkerEntry: () => HostProxyWorkerEntry;
+  /** Names the helper `resolveContainerHelper` delivers without writing it. */
+  readonly locateContainerHelper: (
+    target: ContainerHelperTarget,
+    options: { readonly cacheRoot: string },
+  ) => Effect.Effect<ContainerHelperArtifact, ContainerHelperUnavailableError>;
   readonly resolveContainerHelper: (
     target: ContainerHelperTarget,
     options: { readonly cacheRoot: string },
@@ -67,6 +74,8 @@ export const builtInCommandIds = (): ReadonlyArray<string> => requireComposition
 
 export const builtInCommandFacts = (): BuiltInCommandFacts => requireComposition().builtInCommands;
 
+export const builtInEventCommands = (): BuiltInEventCommands => requireComposition().builtInEventCommands;
+
 export const landofileRuntimeInputs = (): LandofileRuntimeInputs =>
   requireComposition().landofileRuntimeInputs;
 
@@ -77,6 +86,12 @@ export const landofileSourcePorts = (
 ) => requireComposition().landofileSourcePorts(client, downloader, runtime);
 
 export const hostProxyWorkerEntry = (): HostProxyWorkerEntry => requireComposition().hostProxyWorkerEntry();
+
+export const locateContainerHelper = (
+  target: ContainerHelperTarget,
+  options: { readonly cacheRoot: string },
+): Effect.Effect<ContainerHelperArtifact, ContainerHelperUnavailableError> =>
+  requireComposition().locateContainerHelper(target, options);
 
 export const resolveContainerHelper = (
   target: ContainerHelperTarget,

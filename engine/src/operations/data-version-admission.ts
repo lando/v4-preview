@@ -17,7 +17,8 @@ import {
   planAppIdentity,
   planDataId,
 } from "@lando/sdk/schema";
-import { EventService, type ProviderError } from "@lando/sdk/services";
+import { EventService, type ProviderError, StateStore, type StateStoreShape } from "@lando/sdk/services";
+import { readVolumePublication } from "@lando/state-store/volume-publication";
 import { DateTime, Effect } from "effect";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
 import { type DataVersionEvidence, judgeDataVersion } from "./data-version-judgment.ts";
@@ -66,8 +67,9 @@ const observeContainer = Effect.fnUntraced(
     readonly contract: ServiceDataVersion;
     readonly series: DataVersionSeries;
     readonly appliedSeries: string | undefined;
+    readonly stateStore: StateStoreShape;
   }) {
-    const { provider, appliedPlan, service, mount, contract, series, appliedSeries } = input;
+    const { stateStore, provider, appliedPlan, service, mount, contract, series, appliedSeries } = input;
     const target = { app: appliedPlan.id, service: service.name, plan: appliedPlan };
     const runtime = yield* provider
       .inspect(target)
@@ -89,6 +91,22 @@ const observeContainer = Effect.fnUntraced(
     if (absent) return { kind: "offline", container: "absent" } satisfies ContainerObservation;
     if (isIdleRunStatus(runtime.status))
       return { kind: "offline", container: "stopped" } satisfies ContainerObservation;
+    // Half-replaced data has no version to judge. Admission stops this container to finish the
+    // replacement, then checks the volume offline.
+    const interrupted = yield* provider
+      .locateVolume(
+        {
+          app: planDataId(appliedPlan),
+          store: mount.store,
+          scope: appliedPlan.stores.find(({ name }) => name === mount.store)?.scope ?? "service",
+        },
+        { metadataOnly: true },
+      )
+      .pipe(
+        Effect.flatMap(({ coordinationKey }) => readVolumePublication(stateStore, coordinationKey)),
+        mapFailures(() => unverified("Lando could not check whether a restore of the volume was cut short")),
+      );
+    if (interrupted !== null) return { kind: "offline", container: "stopped" } satisfies ContainerObservation;
     if (runtime.status !== "running")
       return unverified(
         runtime.status === "unknown"
@@ -183,56 +201,76 @@ const supersedes = (
     ? compareDataSeries(candidate.from, current.from, depth) === 1
     : candidate.admittedGeneration !== undefined;
 
+/**
+ * What about a service's stored data an apply has to check: the applied plans whose version of it
+ * differs, or none of them when no applied plan covers its volume. `undefined` when it needs no check.
+ */
+export const storedDataCheck = (
+  desired: AppPlanBase,
+  service: ServicePlan,
+  appliedPlans: readonly AppPlanBase[],
+) => {
+  const contract = service.dataVersion;
+  const series = contract?.series;
+  if (contract === undefined || series === undefined || series.image === undefined) return undefined;
+  const mount = dataMount(service, contract.target);
+  if (
+    mount === undefined ||
+    mount.type !== "volume" ||
+    !desired.stores.some(({ name, kind }) => name === mount.store && kind === "data")
+  )
+    return undefined;
+  const covering = appliedPlans.flatMap((appliedPlan) => {
+    const applied = appliedPlan.services[service.name];
+    const previousMount = applied === undefined ? undefined : dataMount(applied, contract.target);
+    if (
+      applied === undefined ||
+      previousMount?.type !== "volume" ||
+      previousMount.store !== mount.store ||
+      previousMount.subpath !== mount.subpath
+    )
+      return [];
+    const appliedSeries =
+      applied.dataVersion?.label === contract.label && applied.dataVersion.target === contract.target
+        ? applied.dataVersion.series?.image
+        : undefined;
+    return [{ appliedPlan, applied, previousMount, appliedSeries }];
+  });
+  const changed = covering.filter(({ appliedSeries }) => appliedSeries !== series.image);
+  return covering.length > 0 && changed.length === 0
+    ? undefined
+    : { contract, series: { ...series, image: series.image }, mount, changed };
+};
+
 export const assessDataVersions = Effect.fn("AppActivation.assessDataVersions")(function* (
   desired: AppPlanBase,
   appliedPlans: readonly AppPlanBase[],
   provider: Effect.Effect<PreparedRuntimeProvider, ProviderError>,
   discardedStores: ReadonlySet<string>,
 ) {
+  const stateStore = yield* StateStore;
   const dataUpgrades: DataUpgrade[] = [];
   const offlineChecks: OfflineDataVersionCheck[] = [];
   const unverifiedVersions: UnverifiedDataVersion[] = [];
   for (const service of Object.values(desired.services)) {
-    const contract = service.dataVersion;
-    const series = contract?.series;
-    if (contract === undefined || series === undefined || series.image === undefined) continue;
-    const mount = dataMount(service, contract.target);
-    if (
-      mount === undefined ||
-      mount.type !== "volume" ||
-      !desired.stores.some(({ name, kind }) => name === mount.store && kind === "data")
-    )
-      continue;
+    const check = storedDataCheck(desired, service, appliedPlans);
+    if (check === undefined) continue;
+    const { contract, series, mount, changed } = check;
     // This store's data is discarded by the reset, so there is no version to compare or preserve.
     if (discardedStores.has(mount.store)) continue;
     let upgrade: ContainerDataUpgrade | undefined;
     let unverifiedReason: string | undefined;
-    let coveredByAppliedPlan = false;
-    for (const appliedPlan of appliedPlans) {
-      const applied = appliedPlan.services[service.name];
-      if (applied === undefined) continue;
-      const previousMount = dataMount(applied, contract.target);
-      if (
-        previousMount?.type !== "volume" ||
-        previousMount.store !== mount.store ||
-        previousMount.subpath !== mount.subpath
-      )
-        continue;
-      coveredByAppliedPlan = true;
-      const appliedSeries =
-        applied.dataVersion?.label === contract.label && applied.dataVersion.target === contract.target
-          ? applied.dataVersion.series
-          : undefined;
-      if (appliedSeries?.image === series.image) continue;
+    for (const { appliedPlan, applied, previousMount, appliedSeries } of changed) {
       const runtime = yield* provider;
       const observation = yield* observeContainer({
         provider: runtime,
+        stateStore,
         appliedPlan,
         service: applied,
         mount: previousMount,
         contract,
         series,
-        appliedSeries: appliedSeries?.image,
+        appliedSeries,
       });
       const to = series.image;
       if (observation.kind === "offline") {
@@ -241,15 +279,15 @@ export const assessDataVersions = Effect.fn("AppActivation.assessDataVersions")(
           target: contract.target,
           store: mount.store,
           contract,
-          series: { ...series, image: to },
+          series,
           appliedPlan,
-          appliedSeries: appliedSeries?.image,
+          appliedSeries,
           container: observation.container,
         });
         continue;
       }
       const { read, evidence, generation } = observation;
-      const verdict = judgeDataVersion({ read, evidence, appliedSeries: appliedSeries?.image, series });
+      const verdict = judgeDataVersion({ read, evidence, appliedSeries, series });
       switch (verdict.kind) {
         case "current":
           break;
@@ -287,13 +325,13 @@ export const assessDataVersions = Effect.fn("AppActivation.assessDataVersions")(
           return verdict satisfies never;
       }
     }
-    if (!coveredByAppliedPlan) {
+    if (changed.length === 0) {
       offlineChecks.push({
         service: service.name,
         target: contract.target,
         store: mount.store,
         contract,
-        series: { ...series, image: series.image },
+        series,
         appliedPlan: undefined,
         appliedSeries: undefined,
         container: "absent",

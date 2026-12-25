@@ -305,6 +305,10 @@ export class HostApprovalRequiredError extends Schema.TaggedError<HostApprovalRe
         kind: Schema.String,
         file: Schema.String,
         path: ValidationIssuePath,
+        detail: Schema.optionalKey(Schema.String).annotate({
+          description:
+            "What the item reaches when its location alone does not show it, such as a host path or a link's target.",
+        }),
       }),
     ).annotate({ description: "Locations requiring approval, without command bodies or secrets." }),
     message: Schema.String,

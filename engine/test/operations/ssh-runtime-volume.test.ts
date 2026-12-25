@@ -1,4 +1,8 @@
 import { expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { RedactionService } from "@lando/redaction/service";
 import { GlobalAppError, SshError } from "@lando/sdk/errors";
@@ -21,7 +25,13 @@ import {
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
-import { resolveSshAgentUpstream, withStartedSshAgent } from "../../src/operations/start-ssh-agent.ts";
+import { projectStartOverlays } from "../../src/operations/start-overlays.ts";
+import {
+  answeringSidecarVolume,
+  projectSshAgentOverlay,
+  resolveSshAgentUpstream,
+  withStartedSshAgent,
+} from "../../src/operations/start-ssh-agent.ts";
 import { startSshSidecar } from "../../src/operations/start-ssh-sidecar.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
 import { globalPlanAt } from "../../src/testing/global-teardown.ts";
@@ -102,6 +112,36 @@ const registry = (state: "running" | "exited", selected: string[], providerId = 
       });
     },
   });
+
+/** An agent that lists no identities, or one that accepts a connection and never answers. */
+const listen = async (path: string, agent: "answers" | "silent") => {
+  const server = createServer((socket) => {
+    socket.on("error", () => {});
+    socket.on("data", () => {
+      if (agent === "answers") socket.write(Buffer.from([0, 0, 0, 5, 12, 0, 0, 0, 0]));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(path, resolve));
+  return {
+    [Symbol.asyncDispose]: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+};
+
+test("a real operation leaves agent forwarding open, whatever a preview could establish", async () => {
+  const prepared = {
+    sshIntent: { mode: "sidecar" },
+    gpgIntent: { forward: false },
+    debuggerHost: undefined,
+  } as const;
+  const provider = {
+    ...TestRuntimeProvider,
+    capabilities: { ...TestRuntimeProvider.capabilities, ...capabilities },
+  };
+  const project = (agents?: { readonly sshVolume: string }) =>
+    runWithPaths(projectStartOverlays(plan, app, prepared, provider, agents)).then(({ open }) => open.web);
+  expect(await project()).toContain("agent-forwarding");
+  expect((await project({ sshVolume: "plugin-owned-agent" })) ?? []).not.toContain("agent-forwarding");
+});
 
 test("Docker app uses the runtime volume when the global app is realized on Docker", async () => {
   const selected: string[] = [];
@@ -197,6 +237,53 @@ test.each(["win32", "linux", "darwin"] as const)(
     expect(setups).toBe(0);
     expect(selected).toEqual(["lando"]);
     expect(warnings).toEqual([]);
+  },
+);
+
+test.each([
+  { state: "running", agent: "answers", settled: true },
+  { state: "running", agent: "silent", settled: false },
+  { state: "exited", agent: "answers", settled: false },
+] as const)(
+  "a preview knows the agent volume only while the sidecar's agent answers, and starts nothing: $state, $agent",
+  async ({ state, agent, settled }) => {
+    const directory = await mkdtemp(join(tmpdir(), "lando-ssh-preview-"));
+    const socketPath = join(directory, "agent.sock");
+    await using _server = await listen(socketPath, agent);
+    const base = registry(state, []);
+    const projected = await runWithPaths(
+      answeringSidecarVolume(plan, { mode: "sidecar" }).pipe(
+        Effect.flatMap((volume) => projectSshAgentOverlay(plan, app, capabilities, volume)),
+        Effect.provideService(SshService, {
+          ...ssh,
+          getAgentSocket: (appId: AppId) =>
+            Effect.succeed({ appId, socketPath, runtimeVolume: "plugin-owned-agent" }),
+          setup: () => Effect.die("the preview started the sidecar"),
+        }),
+        Effect.provideService(GlobalAppService, globalApp),
+        Effect.provideService(
+          RuntimeProviderRegistry,
+          makeTestRuntimeProviderRegistry({
+            base,
+            select: (input) =>
+              base.select(input).pipe(
+                Effect.map((provider) => ({
+                  ...provider,
+                  exec: () => Effect.die("the preview ran a command in the sidecar"),
+                })),
+              ),
+          }),
+        ),
+      ),
+    );
+    await rm(directory, { recursive: true });
+    expect(projected.settled).toBe(settled);
+    expect(projected.plan.services[ServiceName.make("web")]?.mounts).toContainEqual(
+      expect.objectContaining({
+        type: "volume",
+        store: settled ? "plugin-owned-agent" : "unsettled",
+      }),
+    );
   },
 );
 

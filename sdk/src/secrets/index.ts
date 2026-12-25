@@ -35,6 +35,7 @@ export {
   isSignedQueryName,
   nameSegments,
 } from "./secret-names.ts";
+export { redactProseField } from "./secret-prose.ts";
 export { findOpenSecretConstruct, maskOpenSecretConstruct } from "./secret-scanner.ts";
 export { encodeUriComponent } from "./uri-component.ts";
 export {

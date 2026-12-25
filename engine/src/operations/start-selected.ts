@@ -10,19 +10,17 @@ import { BuildOrchestrator, EventService, RouterService } from "@lando/sdk/servi
 import { Effect } from "effect";
 import { routerEnabled } from "../config/router-config.ts";
 import { withTargetPlan } from "../landofile/app-resolution.ts";
-import { applyActivation, openDatabaseCredentialSession } from "../lifecycle/activation-apply.ts";
+import { openDatabaseCredentialSession } from "../lifecycle/activation-apply.ts";
 import { prepareRouteUrlBindings } from "../lifecycle/route-url-bindings.ts";
-import { completeStartup } from "../lifecycle/startup-completion.ts";
 import { verifyActiveVolumeCoordination } from "../lifecycle/volume-coordination.ts";
 import { withBuildProvider } from "../services/build-orchestrator.ts";
+import { activateUserServices } from "./activate-user-services.ts";
 import type {
   AdmittedServices,
   AdmittedStartServices,
   AdmittedStorageResetServices,
 } from "./app-activation.ts";
-import { applyAndObserveServices } from "./apply-observe.ts";
-import { publishApplyOutcomeNotices } from "./apply-outcome-notices.ts";
-import { collectPlanConnections, observeService, startedServices } from "./connection-collector.ts";
+import { collectPlanConnections, startedServices } from "./connection-collector.ts";
 import { withGlobalConsumerAdmission } from "./global-consumer-admission.ts";
 import { verifyGlobalConsumerAdmission } from "./global-consumer-lease.ts";
 import { prepareAcceleratedStart } from "./prepare-accelerated-start.ts";
@@ -32,9 +30,13 @@ import { refuseRetainedRouteConsumers, retainedRouteReferences } from "./selecte
 import { observeServices } from "./service-observation.ts";
 import type { StartManagedScope } from "./start-file-sync.ts";
 import { markStartMutation } from "./start-incomplete-notice.ts";
-import { announceAppLaunch, preflightAppLaunch, publishAppLaunchComplete } from "./start-internal.ts";
+import {
+  announceAppLaunch,
+  checkStartSecrets,
+  preflightAppLaunch,
+  publishAppLaunchComplete,
+} from "./start-internal.ts";
 import { projectDebuggerOverlay, withAcquiredStartOverlays } from "./start-overlays.ts";
-import { withApplyProgress } from "./start-progress-phases.ts";
 import { withStepRelayHandoff } from "./step-relay-handoff.ts";
 import { type ResetApplyOptions, withStorageResetExecution } from "./storage-reset-execution.ts";
 
@@ -68,6 +70,14 @@ const launchSelectedStart = Effect.fnUntraced(function* (
     reusePolicy: "adopt",
     ...(managed === undefined ? {} : { managed }),
     use: Effect.fnUntraced(function* (applyPlan: AppPlan, prepareGpgHome) {
+      // A storage reset deletes data before its apply, and builds before that.
+      if (storageReset !== undefined) yield* admitted.secrets.all(selectedPlan, { images: "none" });
+      else
+        yield* checkStartSecrets(
+          admitted,
+          projectDebuggerOverlay(applyPlan, overlays),
+          resolvedOptions.reconcile === true,
+        );
       const { plan: builtPlan, artifacts } = yield* withBuildProvider(builds.build(applyPlan), provider);
       const runtimePlan = projectDebuggerOverlay(builtPlan, overlays);
       const readinessPlan: AppPlanBase = {
@@ -75,7 +85,6 @@ const launchSelectedStart = Effect.fnUntraced(function* (
         services: { ...target.plan.services, ...runtimePlan.services },
       };
       const record = selectedAppliedRecord(target.plan, runtimePlan, appliedPlan);
-      const services = Object.values(runtimePlan.services);
       return yield* withGlobalConsumerAdmission(
         {
           plan: { ...readinessPlan, routes: record.routes },
@@ -100,7 +109,8 @@ const launchSelectedStart = Effect.fnUntraced(function* (
               proof: routeUrls,
               operation: "start",
             });
-            const environment = yield* openDatabaseCredentialSession(runtimePlan);
+            const environment =
+              admitted.secrets.session() ?? (yield* openDatabaseCredentialSession(runtimePlan));
             const { pendingStart } = yield* prepareAcceleratedStart(builtPlan, provider, {
               app: target.app,
               events,
@@ -112,74 +122,30 @@ const launchSelectedStart = Effect.fnUntraced(function* (
             });
             if (pendingStart !== undefined) yield* pendingStart.advance("record-sessions");
             const applyThroughStartup = Effect.fnUntraced(function* (resetOptions?: ResetApplyOptions) {
-              const launch = yield* withApplyProgress({
-                events,
-                plan: runtimePlan,
-                services,
-                rows: (result) => result.inspected.map((runtime) => observeService(readinessPlan, runtime)),
-                work: Effect.gen(function* () {
-                  if (resetOptions === undefined) {
-                    yield* verifyActiveVolumeCoordination(provider);
-                    if (pendingStart !== undefined) yield* pendingStart.advance("record-apply-intent");
-                  }
-                  const beforeApply =
-                    resetOptions === undefined
-                      ? verifyGlobalConsumerAdmission.pipe(Effect.andThen(admitted.prepareUpgrade))
-                      : verifyGlobalConsumerAdmission;
-                  return yield* applyAndObserveServices({
-                    apply: applyActivation({
-                      routeUrls,
-                      provider,
-                      plan: runtimePlan,
-                      previousPlan: appliedPlan,
-                      certificates,
-                      reconcile: resetOptions === undefined && resolvedOptions.reconcile === true,
-                      recordedPlan: record,
-                      completionPlan: readinessPlan,
-                      ...resetOptions,
-                      ...(environment === undefined ? {} : { environment }),
-                      ...(resolvedOptions.signal === undefined ? {} : { signal: resolvedOptions.signal }),
-                      beforeApply,
-                      ...(resetOptions === undefined || pendingStart === undefined
-                        ? {}
-                        : {
-                            applyJournal: {
-                              recordIntent: pendingStart.advance("record-apply-intent"),
-                              complete: pendingStart.complete,
-                            },
-                          }),
-                    }),
-                    ...(resetOptions !== undefined || pendingStart === undefined
-                      ? {}
-                      : { afterApply: pendingStart.complete }),
-                    prepareGpgHome,
-                    provider,
-                    plan: readinessPlan,
-                    services,
-                  });
-                }),
-              });
-              yield* publishApplyOutcomeNotices(events, launch.applied.services, { created: false });
-              const ready = yield* completeStartup({
+              const launch = yield* activateUserServices({
                 policy: "selected-start",
+                waves: admitted.waves,
                 routeUrls,
-                selectedPlan: runtimePlan,
-                routePlan: record,
-                builds,
-                router,
-                events,
                 provider,
-                plan: readinessPlan,
-                services: services.map((service) => service.name),
-                initial: launch.initial,
-                credentialUnready: launch.applied.credentialUnready,
+                plan: runtimePlan,
+                previousPlan: appliedPlan,
+                certificates,
+                reconcile: resetOptions === undefined && resolvedOptions.reconcile === true,
+                readinessPlan,
+                record,
+                pendingStart,
+                prepareUpgrade: admitted.prepareUpgrade,
+                prepareGpgHome,
+                notices: { created: false },
+                ...(resetOptions === undefined ? {} : { reset: resetOptions }),
+                ...(environment === undefined ? {} : { environment }),
                 ...(resolvedOptions.signal === undefined ? {} : { signal: resolvedOptions.signal }),
                 ...(landofileRouter === undefined ? {} : { landofileRouter }),
               });
               yield* publishAppLaunchComplete({ target, plan, services: serviceNames });
               const servicesStarted = startedServices(
-                yield* collectPlanConnections(readinessPlan, ready),
-                launch.applied.services,
+                yield* collectPlanConnections(readinessPlan, launch.ready),
+                launch.services,
                 artifacts,
               );
               // Only a sibling the runtime reports as down counts; running or unanswered ones are omitted.
@@ -200,9 +166,9 @@ const launchSelectedStart = Effect.fnUntraced(function* (
               return {
                 app: target.plan.name,
                 servicesStarted,
-                ...(launch.applied.credentialChanges === undefined
+                ...(launch.credentialChanges === undefined
                   ? {}
-                  : { credentialChanges: launch.applied.credentialChanges }),
+                  : { credentialChanges: launch.credentialChanges }),
                 ...(checks === undefined ? {} : { checks }),
                 ...(stayedDown.length === 0 ? {} : { servicesStayedDown: stayedDown }),
                 ...(admitted.removedByResume.length === 0

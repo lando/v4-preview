@@ -60,7 +60,7 @@ const fixture = async () => {
       },
       ctx,
       join(root, "data"),
-    );
+    ).pipe(Effect.map((prepared) => prepared.plan));
   const preparedService = (prepared: AppPlanBase) => {
     const value = prepared.services[service.name];
     if (value === undefined) throw new TypeError("Missing fixture service");
@@ -131,7 +131,7 @@ describe("planned config binds", () => {
     expect(f.copy(prepared)).not.toBe(f.source);
     expect((await stat(f.copy(prepared))).mode & 0o7777).toBe(0o440);
     expect((await stat(f.source)).mode & 0o777).toBe(0o600);
-    expect((await stat(join(f.root, "data", "file-mode-mounts"))).mode & 0o777).toBe(0o700);
+    expect((await stat(join(f.root, "data", "private-mounts"))).mode & 0o777).toBe(0o700);
   });
 
   test("refuses synchronous file-mode lowering before provider preparation", async () => {
@@ -221,7 +221,9 @@ describe("planned config binds", () => {
     await using f = await fixture();
     const first = await Effect.runPromise(f.prepare());
     // When
-    const second = await Effect.runPromise(preparePrivateFileMounts(f.plan, ctx, join(f.root, "other-data")));
+    const { plan: second } = await Effect.runPromise(
+      preparePrivateFileMounts(f.plan, ctx, join(f.root, "other-data")),
+    );
     // Then
     expect(f.copy(second)).not.toBe(f.copy(first));
     expect(f.fingerprint(second)).toBe(f.fingerprint(first));

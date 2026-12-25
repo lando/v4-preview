@@ -1,24 +1,18 @@
-import { concatenateEnvironmentValues, encodeEnvironmentComponent } from "@lando/sdk/expressions";
-import {
-  type EnvironmentValue,
-  PortablePath,
-  type ServiceConfig,
-  type ServiceCreds,
-  ServiceName,
-} from "@lando/sdk/schema";
+import { databaseClientEnvironment } from "@lando/sdk/database-creds";
+import { PortablePath, type ServiceConfig, type ServiceCreds, ServiceName } from "@lando/sdk/schema";
 import { DEFAULT_PASSWORD } from "@lando/sdk/secrets";
 import type { ServiceFeatureContext, ServiceFeatureDefinition, ServiceType } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import { dataNameFor } from "../app-name.ts";
 import { connectionFor } from "./_connection-helpers.ts";
 import { claimsCreds, familyEnvFor, landoDbEnvFor, resolveServiceCreds } from "./_creds-helpers.ts";
-import { MONGO_DATA as DATA_TARGET, applyDatabaseVersion, databaseVersionFeature } from "./_data-version.ts";
 import {
-  RESERVED_LONG_PORT,
-  catalogDbExtraArgsRemediation,
-  extraArgsCommandOptions,
-  isNonCatalogArtifact,
-} from "./_extra-args.ts";
+  MONGO_DATA as DATA_TARGET,
+  applyDatabaseVersion,
+  databaseVersionFeature,
+  hasKnownLauncher,
+} from "./_data-version.ts";
+import { RESERVED_LONG_PORT, databaseExtraArgsRemediation, extraArgsCommandOptions } from "./_extra-args.ts";
 import { addEnvRecord, rootIdentity, serviceFeatureApply, serviceTypeResolve } from "./_feature-helpers.ts";
 import {
   assertListenerConfig,
@@ -62,17 +56,6 @@ const credsFor = (
   });
 };
 
-const mongoUri = (creds: ServiceCreds, port: number): EnvironmentValue =>
-  concatenateEnvironmentValues([
-    "mongodb://",
-    encodeEnvironmentComponent(creds.user),
-    ":",
-    encodeEnvironmentComponent(creds.password),
-    `@127.0.0.1:${port}/`,
-    encodeEnvironmentComponent(creds.database),
-    "?authSource=admin",
-  ]);
-
 const connectMongo =
   '(async () => { try { db=await connect(process.env.MONGO_URI); } catch (error) { if (error.code === 18 || error.codeName === "AuthenticationFailed") { error.message += " MongoDB rejected the configured credentials. Existing volumes retain their original users; restore the matching credentials or update the user with an authorized administrator. Your data has been retained."; } throw error; } })()';
 
@@ -91,8 +74,7 @@ const applyMongodbFeature = (ctx: ServiceFeatureContext): void => {
     readOnly: false,
   });
 
-  const catalogImages = Object.values(ARTIFACTS);
-  const custom = isNonCatalogArtifact(service, catalogImages);
+  const custom = !hasKnownLauncher(service, "mongo");
   const serverConfig = addServerConfigMount(ctx, MONGODB_CONFIG_TARGET);
   const hasExtraArgs = (service.extraArgs?.length ?? 0) > 0;
   const processOwned = service.command !== undefined || service.entrypoint !== undefined;
@@ -163,7 +145,7 @@ const mongodbToolingForConnection: NonNullable<ServiceType["toolingForConnection
             "mongosh",
           ],
           wrapper: true,
-          env: { MONGO_URI: mongoUri(connection.creds, connection.port) },
+          env: databaseClientEnvironment("mongodb", { ...connection.creds, port: connection.port }),
         },
       };
 
@@ -172,8 +154,8 @@ export const mongodbServiceType: ServiceType = {
   name: "mongodb",
   base: "lando",
   plannedPort: selectPort,
-  extraArgsRemediation: catalogDbExtraArgsRemediation(
-    Object.values(ARTIFACTS),
+  extraArgsRemediation: databaseExtraArgsRemediation(
+    "mongo",
     "Put MongoDB flags in command:, set config.server or port: so Lando owns the launcher, or remove extraArgs.",
   ),
   versions: VERSIONS,

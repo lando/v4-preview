@@ -76,6 +76,7 @@ export const volumeArchiveFakeStart = (input: {
     case "export":
       return input.state.archives.get(input.volume) ?? new Uint8Array();
     case "snapshot-capture":
+    case "reconcile":
       return new Uint8Array();
     case "extract":
       // The archive arrives on stdin; attach records it under the same id.

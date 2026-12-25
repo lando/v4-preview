@@ -89,7 +89,7 @@ The `stopped:` and `destroyed:` lines repeat how the runtime said each container
 
 ### Start one service
 
-`lando start --service web` (or `-s`, repeatable) starts the services you name plus their prerequisites and sidecars. Lando leaves the other services and their published routes alone. A service that isn't running gets no published route, so its hostname answers 404 until it starts, instead of a 502 from a route to a missing container. If an earlier start with a different selection was interrupted, Lando finishes that start first and tells you which command it finished. `lando info` still lists planned services with no container as `stopped` when the runtime confirms they're absent. Run bare `lando start` to bring up the rest of the app.
+`lando start --service web` (or `-s`, repeatable) starts the services you name plus their prerequisites and sidecars. Lando leaves the other services and their published routes alone. A service that isn't running gets no published route, so its hostname answers 404 until it starts, instead of a 502 from a route to a missing container. If an earlier start with a different selection was interrupted, Lando finishes that start first and tells you which command it finished. With [accelerated file sync](../setup/file-sync-mutagen.mdx), Lando refuses the new selection if services in the unfinished start were waiting for a build. Finish it with `lando start`, or run `lando destroy --keep-data` before changing the selection. `lando info` still lists planned services with no container as `stopped` when the runtime confirms they're absent. Run bare `lando start` to bring up the rest of the app.
 
 The app's pre-start and post-start hooks still run. Lando skips a hook step that directly targets an unselected service it verifies is not running. Tooling tasks and Lando commands still run as authored.
 
@@ -129,7 +129,7 @@ lando logs -s <service>
 lando start
 ```
 
-A failed or interrupted `lando start` keeps what it built: created containers (started or not), networks, volumes, published routes, agent relays, and file-sync sessions. Creating a container is not the same as it being ready. After the error, the human report prints one warning that starts with `Start did not complete. Resources were left in place.` It lists `Running`, `created/stopped`, and `unverified` services, and says agent forwarding and file sync remain active where established. It tells you to inspect `lando info` and `lando logs`, fix the reported error, then run `lando start`. A service Lando could not observe within one second is unverified, never stopped. A failure before any app resource changed says `Start did not complete. No app resources changed.` instead of that inventory. When the error itself tells you to run a different command, such as `lando start`, the warning stops there instead of telling you to rerun the command that failed. `lando restart` and `lando rebuild` use the same warning with `Restart` or `Rebuild` in place of `Start`, and they tell you to rerun that command. `lando rebuild -s web` says to run `lando rebuild -s web`, not a whole-app rebuild and not `lando start`. JSON and YAML output don't carry the warning; use `lando info --format=json`.
+A failed or interrupted `lando start` keeps what it built: created containers (started or not), networks, volumes, published routes, agent relays, and file-sync sessions. Creating a container is not the same as it being ready. After the error, the human report prints one warning that starts with `Start did not complete. Resources were left in place.` It lists `Running`, `created/stopped`, and `unverified` services, and says agent forwarding and file sync remain active where established. It tells you to inspect `lando info` and `lando logs`, fix the reported error, then run `lando start`. A service Lando could not observe within one second is unverified, never stopped. A failure before any app resource changed says `Start did not complete. No app resources changed.` instead of that inventory. If an [event step with `ephemeral: true`](../landofile/events.mdx#run-a-container-command-before-start-or-after-stop) had already created volumes for the app, either warning names them, and the next start uses them again. When the error itself tells you to run a different command, such as `lando start`, the warning stops there instead of telling you to rerun the command that failed. `lando restart` and `lando rebuild` use the same warning with `Restart` or `Rebuild` in place of `Start`, and they tell you to rerun that command. `lando rebuild -s web` says to run `lando rebuild -s web`, not a whole-app rebuild and not `lando start`. JSON and YAML output don't carry the warning; use `lando info --format=json`.
 
 Fix the reported error, then run `lando start`. It converges rather than starting over: containers that match the plan are started as they are, only a container whose create config changed is recreated, an unfinished accelerated file-sync attempt resumes with its sessions, and healthy agent relays and host-proxy workers are reused. SSH and GPG forwarding stay enabled from the failed attempt until `lando stop` or `lando destroy`. Init steps and lifecycle hooks run again on every invocation, so write them to tolerate a rerun. `lando restart` and `lando rebuild` still stop first. If the start that follows fails, that failure does not remove routes.
 
@@ -200,6 +200,18 @@ User apps share a mutation lock by canonical (realpath) app root, so changing `n
 
 A `lando` command that a running mutation starts for the same app, such as a child `lando` launched from an [event step](../landofile/events.mdx), fails right away instead of waiting on its parent, which can't finish until the child does. Run that mutation after the parent finishes. In-process `command:` steps and SDK calls run inside the parent command and reuse its lock.
 
+## Fix a runtime that stops answering
+
+A command can take a while when your container runtime is busy, for example while it deletes a large volume. Lando waits as long as the runtime still responds. If it goes silent, the command fails after about a minute and says what it was doing:
+
+```text
+Podman stopped answering: no reply for 60 seconds while listing containers.
+```
+
+Follow the advice printed with the message. Docker or a Podman you installed yourself has to be restarted the way you normally start it. If you use the runtime Lando manages, the advice names the commands that restart it. Then run `lando doctor` to confirm it responds, and run your command again. If the runtime is still silent, `lando doctor` says it `did not answer within 5 seconds` and repeats the advice. A very busy computer can cause that too, so run it once more before you restart anything. If the message adds `The change may still have happened`, check your app with `lando info` first, because the runtime may have finished the work without telling Lando.
+
+If a command waits longer than that with no message, the runtime itself still responds. One of its containers may be stuck.
+
 ## Tear down
 
 **`lando destroy` deletes the named data volumes owned by the app and its services, including databases**, along with the containers and app-owned networks. Back up anything you need first. `--volumes` explicitly requests the same deletion. `-y` skips confirmation, not deletion.
@@ -225,6 +237,10 @@ The destroy summary tells you what happened to the built images, with lines like
 
 With `--format=json`, read `result.builtImages`. `removed` counts the images removed and `released` counts the ones kept for reuse. Each `inUse` entry has the image's `ref`, the `containers` that use it, and the runtime's `reason`.
 
+`destroy` keeps the app's `lando shell` history, app caches, worker logs, and any unfinished config update while its folder exists. Once you've deleted the folder, `lando destroy --root <path>` or `lando apps:gc --prune` removes them. With `--provider`, both commands keep them, because another provider may still run the app.
+
+If Lando can't remove one of these files, the command still succeeds and prints a `LANDO_APP_RECORD_NOT_REMOVED` warning that names the path and what to do about it.
+
 Snapshots stay with plain `destroy` and `--volumes`. **`--purge` also deletes this folder's catalogued snapshots and their provider-stored data**, even when an earlier destroy left only ownership inventory. Selection uses the volume owner's canonical app root, not the app name, so another worktree's snapshots stay untouched. Native data is removed through the provider that recorded each snapshot; a failed deletion leaves its catalog entry available for retry.
 
 Cache cleanup is independent of data and snapshot deletion. To remove caches and built images during teardown while keeping your database, run:
@@ -238,14 +254,29 @@ lando destroy --keep-data --purge-caches
 If a `post-stop` or `post-destroy` step fails after cleanup, `lando destroy` still exits zero. Lando warns with remediation, and `--format=json` reports the failures under [`result.landofileEvents`](../landofile/events.mdx#change-stop-and-destroy-hooks).
 
 If you've deleted or moved app folders before tearing them down, inspect their
-leftovers with `lando apps:gc`. `lando apps:gc --prune` asks once before cleaning
-up all reported roots, and doesn't ask when it found nothing to delete. The prompt lists observed containers and volumes for each
-root, marks which categories are kept or deleted, and includes the completed
-start-journal sweep. Before the prompt, Lando starts any idle runtime that holds
-reported resources, so the prompt lists its containers and volumes; reporting
-without `--prune` never starts a runtime. Snapshots are not inventoried in this
-preview. Lando revalidates roots and ownership before
-deleting anything; changed evidence is retained for another review.
+leftovers with `lando apps:gc`. It reports a missing folder even when all that
+remains is an ownership record, a host worker, the app's command cache, or a
+record of its data identity. A cache that apps share doesn't count as a leftover.
+Lando reports and keeps unreadable worker and data-identity records, as well as
+older records that name no folder. By themselves, these records don't make a
+prune fail. Listing never starts a runtime.
+
+Run `lando apps:gc --prune` to review what Lando will delete or keep. It asks
+once for all reported roots, and doesn't ask when it found nothing to delete.
+Before asking, Lando starts any idle runtime that holds reported resources so it
+can list their containers and volumes. The confirmation also
+includes completed start journals, but doesn't inventory snapshots. If a root
+or its ownership changes after confirmation, Lando keeps it for another review.
+
+Pruning retires recorded host workers and deletes the app's shell history, app
+caches, worker logs, and any unfinished config update. It keeps ownership records
+for retained volumes, and keeps the app's data identity unless you request
+`--volumes` and Lando can verify that no owned data volumes remain.
+
+With `--provider`, Lando keeps those files and the data-identity records. It also
+skips roots whose only records are data identities, command caches, or workers
+that don't name the selected provider.
+
 If the report says Lando cannot remove a provider's file-sync copies of a deleted
 app yet, run `lando apps:gc --prune` without `--volumes`. It removes everything
 else selected by your flags and keeps data volumes, file-sync copies, and their
@@ -362,6 +393,8 @@ lando poweroff -y
 | `active` | At least one container for this app is running. This does not mean every service is healthy. |
 | `stopped` | The app's provider answered discovery with no running containers, or its managed runtime is positively identified as idle. |
 | `unknown` | Lando could not observe the provider or establish that it runs no workloads. Read failures and an unresponsive live runtime remain unknown. |
+
+If Lando can't observe a provider that has recorded apps, `lando list` still succeeds and prints one warning that names the provider and the reason. With `--format=json`, the warning is in `warnings`.
 
 Use `lando list --format=json` for the same `status` on each entry in `result.apps`.
 `--status` keeps only matching rows after that one discovery pass. Repeat it to

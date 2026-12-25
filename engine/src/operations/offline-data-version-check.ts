@@ -1,12 +1,9 @@
-import {
-  type DataVersionRead,
-  prepareSnapshotHelper,
-  readOfflineVersion,
-} from "@lando/container-runtime/data-version-records";
-import type { EventError, ServiceDataVersionError } from "@lando/sdk/errors";
-import type { AppPlanBase, ServiceName } from "@lando/sdk/schema";
-import type { EventService } from "@lando/sdk/services";
+import { type DataVersionRead, prepareSnapshotHelper } from "@lando/container-runtime/data-version-records";
+import type { EventError, ServiceDataVersionError, VolumeOperationError } from "@lando/sdk/errors";
+import { type AppPlanBase, type ServiceName, planDataId } from "@lando/sdk/schema";
+import type { EventService, StateStoreShape } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
+import { type ReturningServices, readSettledVersion } from "../lifecycle/interrupted-restores.ts";
 import { coordinatedVolume } from "../lifecycle/volume-coordination.ts";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
 import { judgeDataVersion } from "./data-version-judgment.ts";
@@ -22,10 +19,16 @@ import { refuseDataVersion, warnDatabaseVersionUnverified } from "./upgrade-rest
 const resolveOneOfflineCheck = Effect.fnUntraced(function* (input: {
   readonly plan: AppPlanBase;
   readonly provider: PreparedRuntimeProvider;
+  readonly stateStore: StateStoreShape;
+  readonly returning: ReturningServices;
   readonly check: OfflineDataVersionCheck;
   readonly warnedUnverified: Set<ServiceName>;
-}): Effect.fn.Return<DataUpgrade | undefined, EventError | ServiceDataVersionError, EventService> {
-  const { plan, provider, check, warnedUnverified } = input;
+}): Effect.fn.Return<
+  DataUpgrade | undefined,
+  EventError | ServiceDataVersionError | VolumeOperationError,
+  EventService
+> {
+  const { plan, provider, stateStore, returning, check, warnedUnverified } = input;
   const { appliedPlan, contract, series, service, target, store } = check;
   const volumePlan = appliedPlan ?? plan;
   const expected = yield* coordinatedVolume(volumePlan, store);
@@ -105,7 +108,17 @@ const resolveOneOfflineCheck = Effect.fnUntraced(function* (input: {
   const prepared = yield* Effect.result(prepareSnapshotHelper(provider));
   if (Result.isFailure(prepared))
     return yield* unreadable("the storage helper image could not be acquired", containerState, generation);
-  const read = yield* readOfflineVersion({ provider, plan: volumePlan, mount, contract });
+  const scope = volumePlan.stores.find(({ name }) => name === store)?.scope;
+  const read = yield* readSettledVersion(
+    { provider, stateStore, returning, plans: [plan, volumePlan] },
+    {
+      plan: volumePlan,
+      mount,
+      contract,
+      ref: { app: planDataId(volumePlan), store, ...(scope === undefined ? {} : { scope }) },
+      coordinationKey: expected.coordinationKey,
+    },
+  );
   if (read.kind === "verified" || read.kind === "floor") {
     const reproved = yield* proof.reprove;
     if (reproved === "absent") return undefined;
@@ -124,7 +137,11 @@ export const resolveOfflineDataVersions = Effect.fn("AppActivation.resolveOfflin
   ...shared
 }: Omit<Parameters<typeof resolveOneOfflineCheck>[0], "check"> & {
   readonly checks: readonly OfflineDataVersionCheck[];
-}): Effect.fn.Return<readonly DataUpgrade[], EventError | ServiceDataVersionError, EventService> {
+}): Effect.fn.Return<
+  readonly DataUpgrade[],
+  EventError | ServiceDataVersionError | VolumeOperationError,
+  EventService
+> {
   const resolved: DataUpgrade[] = [];
   for (const check of checks) {
     const upgrade = yield* resolveOneOfflineCheck({ ...shared, check });

@@ -194,7 +194,7 @@ const scriptEnv = (sb: Sandbox, temp: string, extra: Readonly<Record<string, str
 interface Invocation {
   readonly dir: string;
   readonly temp: string;
-  readonly mode: "prepare" | "check" | "publish";
+  readonly mode: "prepare" | "check" | "apply" | "publish";
   readonly env: Readonly<Record<string, string>>;
 }
 
@@ -240,12 +240,23 @@ export const prepareAndCheck = async (sb: Sandbox, hooks: Hooks, report: string)
   return bump;
 };
 
-export const publish = async (sb: Sandbox, bump: Bump, fresh = false) => {
-  const dir = await mkdtemp(join(sb.root, "publish-"));
-  const temp = await mkdtemp(join(sb.root, "publish-temp-"));
+// A later job: a fresh clone of the start commit with the bump job's artifact downloaded.
+const receiveProposal = async (sb: Sandbox, bump: Bump, job: string) => {
+  const dir = await mkdtemp(join(sb.root, `${job}-`));
+  const temp = await mkdtemp(join(sb.root, `${job}-temp-`));
   git(sb, sb.root, ["clone", "-q", sb.origin, dir]);
   git(sb, dir, ["checkout", "-q", "--detach", bump.outputs["start-revision"] ?? ""]);
   await cp(join(bump.temp, "maintenance-proposal"), join(temp, "maintenance-proposal"), { recursive: true });
+  return { dir, temp };
+};
+
+export const apply = async (sb: Sandbox, bump: Bump) => {
+  const job = await receiveProposal(sb, bump, "verify");
+  return { ...runMode(sb, { ...job, mode: "apply", env: {} }), dir: job.dir };
+};
+
+export const publish = async (sb: Sandbox, bump: Bump, fresh = false) => {
+  const { dir, temp } = await receiveProposal(sb, bump, "publish");
   const callsBefore = (await ghCalls(sb)).length;
   const result = runMode(sb, {
     dir,

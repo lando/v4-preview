@@ -1,7 +1,6 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import type { VolumeNotFoundError } from "@lando/sdk/errors";
 import {
-  AbsolutePath,
   AppId,
   type DataEndpoint,
   type DataTransferResult,
@@ -29,10 +28,10 @@ import { checkedSqlExecution } from "./checked-execution.ts";
 import { normalizeCommandFailure } from "./command-failure.ts";
 
 import type { DumpCompression } from "./compression.ts";
-import { compressDumpStream, withHostDumpCompression } from "./compression.ts";
 import type { SqlCreds } from "./creds.ts";
 import type { MysqlDumpTarget } from "./dump-adjustments.ts";
 import { rejectedDumpError } from "./dump-incompatible.ts";
+import { type ExportDestination, publishDump } from "./dump-publication.ts";
 import {
   type SqlCredentialSecrets,
   type SqlEnvironmentSession,
@@ -45,9 +44,9 @@ import {
   mssqlPrepareBackupCommand,
   mssqlRestoreCommand,
 } from "./mssql.ts";
+import { packetLimitError } from "./packet-limit.ts";
 import type { SqlPlan, SqlPlanService } from "./views.ts";
-import { sqlPlanDataId } from "./views.ts";
-import { requireDatabaseMount } from "./volume-target.ts";
+import { requireDatabaseMount, volumeRefForMount } from "./volume-target.ts";
 
 export type SqlExec = (
   service: string,
@@ -69,7 +68,10 @@ export type SqlMover = {
   readonly restore: (
     handle: SnapshotHandle,
     store: VolumeRef,
-    opts?: SnapshotRestoreOptions,
+    opts?: SnapshotRestoreOptions & {
+      readonly beforeCommit?: Effect.Effect<void, unknown>;
+      readonly onCommit?: () => void;
+    },
   ) => Effect.Effect<void, unknown>;
   readonly listSnapshots: (filter: SnapshotFilter) => Effect.Effect<ReadonlyArray<SnapshotInfo>, unknown>;
   readonly resolveSnapshot: (
@@ -85,13 +87,7 @@ export const requireVolume = (
   service: SqlPlanService,
   _name: string,
 ): Effect.Effect<VolumeRef, VolumeNotFoundError> =>
-  requireDatabaseMount(service, plan.id).pipe(
-    Effect.map((mount) => ({ app: sqlPlanDataId(plan), store: mount.store })),
-  );
-
-export type ExportDestination =
-  | { readonly _tag: "file"; readonly path: string }
-  | { readonly _tag: "stdout"; readonly write: (chunk: Uint8Array) => Effect.Effect<void> };
+  requireDatabaseMount(service, plan.id).pipe(Effect.map((mount) => volumeRefForMount(plan, mount.store)));
 
 export const runExport = Effect.fn("Sql.export")(function* (
   mover: SqlMover,
@@ -142,36 +138,11 @@ export const runExport = Effect.fn("Sql.export")(function* (
       secrets: input.secrets(),
     } satisfies DataEndpoint;
   });
-  const destination = input.destination;
-  if (destination._tag === "stdout") {
-    const source = mover.read(yield* dumpSource());
-    const body =
-      input.compression === "none"
-        ? source
-        : compressDumpStream(source, input.compression, input.compressionLevel);
-    let sizeBytes = 0;
-    yield* Stream.runForEach(body, (chunk) =>
-      Effect.suspend(() => {
-        sizeBytes += chunk.byteLength;
-        return destination.write(chunk);
-      }),
-    );
-    return { accelerated: false, sizeBytes } satisfies DataTransferResult;
-  }
-  return yield* withHostDumpCompression({
-    path: destination.path,
+  return yield* publishDump({
+    source: Stream.unwrap(Effect.map(dumpSource(), (from) => mover.read(from))),
+    destination: input.destination,
     compression: input.compression,
     ...(input.compressionLevel === undefined ? {} : { compressionLevel: input.compressionLevel }),
-    transfer: (workingPath) =>
-      dumpSource().pipe(
-        Effect.flatMap((from) =>
-          mover.transfer({
-            from,
-            to: { _tag: "hostPath", path: AbsolutePath.make(workingPath) },
-            overwrite: true,
-          }),
-        ),
-      ),
   });
 });
 
@@ -227,7 +198,9 @@ export const runImport = Effect.fn("Sql.import")(function* (
         return failure?._tag === "DataTransferError" &&
           failure.operation === "exec" &&
           failure.reason === "exit"
-          ? (rejectedDumpError(input.service, family, failure, input.dumpTarget?.server) ?? error)
+          ? (rejectedDumpError(input.service, family, failure, input.dumpTarget?.server) ??
+              packetLimitError(input.service, failure) ??
+              error)
           : error;
       }),
     );

@@ -96,6 +96,10 @@ export const CONFIG_LINT_RULES = {
         id: "build.dockerfile-conflict",
         summary: "The build object sets both `dockerfile` and `dockerfile_inline`.",
       },
+      {
+        id: "build.dockerfile-missing-from",
+        summary: "The resolved inline Dockerfile has no `FROM` instruction.",
+      },
       { id: "build.empty", summary: "The build object has no keys." },
       {
         id: "build.git-locator",
@@ -120,12 +124,13 @@ export const CONFIG_LINT_RULES = {
       },
       {
         id: "settings.key",
-        summary: "A settings map such as `ini` has a key that is not a directive name of the target file.",
+        summary:
+          "A settings map (`ini`, `cnf`, or `conf`) has a key that is not a setting name of the target program.",
       },
       {
         id: "settings.nested-map",
         summary:
-          "A settings map such as `ini` nests a map under a key. Directive names are flat: write `date.timezone` as one key.",
+          "A settings map (`ini`, `cnf`, or `conf`) nests a map under a key. Names are flat: write `date.timezone` as one key, and write MySQL options directly under `cnf` without a `[mysqld]` section.",
       },
     ],
   },
@@ -152,12 +157,13 @@ export const CONFIG_LINT_RULES = {
     stages: ["resolve", "planning"],
     severities: ["error"],
     summary:
-      "Service configuration: an unknown app primary service, native port variables, reserved ports, unsupported versions, storage scopes, duplicate log source ids, `appMount`, `webroot` or `ini` on a type without support, settings a service type cannot render, and endpoint declarations.",
+      "Service configuration: an unknown app primary service, native port variables, reserved ports, unsupported versions, storage scopes, duplicate log source ids, `appMount`, `webroot`, `ini`, `cnf`, `conf`, `extensions`, or `xhprof` on a type without support, settings a service type cannot render, and endpoint declarations.",
     examplePaths: [
       "services.db.environment.PGPORT",
       "services.web.endpoints",
       "primary",
       "services.appserver.ini",
+      "services.appserver.extensions[1]",
     ],
     reasons: [
       {
@@ -181,12 +187,12 @@ export const CONFIG_LINT_RULES = {
       {
         id: "settings.not-repeatable",
         summary:
-          "A list for a directive that takes one value; for PHP only `extension` and `zend_extension` repeat.",
+          "A list for a directive that takes one value (for PHP only `extension` and `zend_extension` repeat), or one database setting under two spellings: a `cnf` option with `-` and with `_`, or a `conf` setting in two letter cases.",
       },
       {
         id: "settings.managed-key",
         summary:
-          "A settings key Lando manages through another field, such as `xdebug.mode` while `xdebug:` is enabled.",
+          "A settings key Lando manages through another field, such as `xdebug.mode` while `xdebug:` is enabled or `auto_prepend_file` while `xhprof:` is.",
       },
       {
         id: "settings.reserved-mount",
@@ -196,6 +202,33 @@ export const CONFIG_LINT_RULES = {
         id: "settings.unproven-runtime",
         summary:
           "Settings on a custom image or build whose layout Lando cannot prove, so it does not know where the runtime reads them.",
+      },
+      {
+        id: "extensions.unknown",
+        summary: "An `extensions` entry is not a PHP extension Lando can install or its image already loads.",
+      },
+      {
+        id: "extensions.unsupported-version",
+        summary: "An `extensions` entry Lando knows cannot be installed on the service's PHP version.",
+      },
+      {
+        id: "extensions.managed",
+        summary: "An `extensions` entry names Xdebug, which Lando installs through `xdebug:`.",
+      },
+      {
+        id: "extensions.author-owned-runtime",
+        summary:
+          "`extensions` on a service with its own image or build. Lando installs PHP extensions only in its own PHP image.",
+      },
+      {
+        id: "xhprof.author-owned-runtime",
+        summary:
+          "`xhprof:` on a service with its own image or build. Lando sets up XHProf only in its own PHP image.",
+      },
+      {
+        id: "xhprof.open-basedir",
+        summary:
+          "`ini.open_basedir` leaves out a directory PHP must read while `xhprof:` is set, so every web request would fail.",
       },
     ],
   },
@@ -215,10 +248,24 @@ export const CONFIG_LINT_RULES = {
   },
   "landofile.route": {
     stages: ["resolve", "planning"],
+    severities: ["error", "warning"],
+    summary:
+      "Route syntax, final generated hostnames, authored HTTP endpoint selection, app and host router provider alignment, and HTTPS routes with a wildcard below the leftmost label or over a single-label domain, which no certificate can cover. A warning flags two wildcard routes that match the same host with no rule to pick one.",
+    examplePaths: ["services.web.routes[1]", "services.web.routes[0].hostname", "proxy.web[0]"],
+    reasons: [
+      {
+        id: "wildcard-tie",
+        summary:
+          "Two wildcard routes with the same scheme and path prefix match some of the same hosts but send them to different backends or through different filters, so which one answers is undefined. `related` names the other route. Change a hostname so they stop overlapping, or give one route a longer path prefix.",
+      },
+    ],
+  },
+  "landofile.secret": {
+    stages: ["resolve", "planning"],
     severities: ["error"],
     summary:
-      "Route syntax, final generated hostnames, authored HTTP endpoint selection, app and host router provider alignment, and HTTPS routes with a wildcard below the leftmost label or over a single-label domain, which no certificate can cover.",
-    examplePaths: ["services.web.routes[1]", "services.web.routes[0].hostname", "proxy.web[0]"],
+      "A top-level `secrets:` entry has a usable name, is not `external`, sets exactly one of `content`, `file`, and `environment`, and has no literal `content`.",
+    examplePaths: ["secrets.api_key", "secrets.api_key.content"],
   },
   "landofile.network": {
     stages: ["resolve", "planning"],
@@ -249,6 +296,11 @@ export const CONFIG_LINT_RULES = {
       {
         id: "settings.post-exceeds-memory",
         summary: "PHP `memory_limit` is below `post_max_size`, so a large request can exhaust memory.",
+      },
+      {
+        id: "settings.fixed-at-creation",
+        summary:
+          "A `cnf` option such as `lower_case_table_names` must keep the value the database was created with.",
       },
       {
         id: "upload-dirs.repeats-webroot",
@@ -357,9 +409,37 @@ export const CONFIG_LINT_RULES = {
     stages: ["resolve", "planning"],
     severities: ["error", "warning"],
     summary:
-      "Each key under `events:` is a lifecycle event or the `pre-` or `post-` bracket of a tooling task. An `ephemeral: true` step cannot target `:host` or run in `post-destroy`. A lint-only warning flags a container step in an event that runs while its service is down.",
-    examplePaths: ["events.pre-buidl", "events.pre-start[0]"],
+      "Each key under `events:` is a lifecycle event or the `pre-` or `post-` bracket of a tooling task. An `ephemeral: true` step cannot target `:host` or run in `post-destroy`. A lint-only warning flags a container step in an event that runs while its service is down. Lint-only target checks report a step whose service, task, or command does not exist or would be refused; planning does not fail on them, and one is a warning when `ignoreError` hides the failure.",
+    examplePaths: ["events.pre-buidl", "events.pre-start[0]", "events.post-start[0].service"],
     reasons: [
+      {
+        id: "unknown-service",
+        summary:
+          "A step's `service` names no service in the app. This is a warning when final planning did not run, because services that plugins add could not be checked.",
+      },
+      {
+        id: "unknown-task",
+        summary: "A step's `task` names no tooling task and no `.bun.sh` script in the app.",
+      },
+      {
+        id: "unknown-command",
+        summary:
+          "A step's `command` is not the full id of a built-in command, plugin command, tooling task, or script. Aliases such as `start` are not accepted; write `app:start`.",
+      },
+      {
+        id: "disabled-task",
+        summary: "A step runs a task or script that is disabled, which Lando refuses.",
+      },
+      {
+        id: "needs-yes",
+        summary:
+          "A step runs a destructive task, script, or command without `flags.yes` set to `true`, so Lando refuses it.",
+      },
+      {
+        id: "refused-command",
+        summary:
+          "A `command` step names a command that exists but that Lando refuses here: one no event step can run, such as `db:creds:apply`, or one that would start the event it runs in again, such as `app:start` or `app:restart` in `post-start`.",
+      },
       {
         id: "container-step-unavailable",
         summary:
@@ -374,6 +454,11 @@ export const CONFIG_LINT_RULES = {
       "No enabled tooling task takes `run`, `scratch`, a `scratch:*` name, `init`, or `create`, which belong to built-in commands, or a name whose `pre-` or `post-` events Lando reserves, such as `start` or `pull`; no `commandAliases` entry remaps or disables one of those built-in names or a fixed alias such as `start`, which always runs `app:start`. A task that does not answer to one of its spellings is a warning naming what runs instead and the spelling that still reaches the task. Lint-only declaration checks require valid flag aliases, defaults, positional ordering, wrappers, service selectors, and environments without reserved runtime keys. Lint-only invocation checks require declared flags/args references, safe raw argument placement, and var definitions and task placement independent of shell-computed vars.",
     examplePaths: ["tooling.run", "tooling.info"],
     reasons: [
+      {
+        id: "unknown-service",
+        summary:
+          "A task's `service`, a `cmds` entry's `service`, a computed var's `service`, or an inherited `toolingDefaults.service` names no service in the app, or a command reads a public URL value of a service that does not exist. For a `service` value this is a warning when final planning did not run, because services that plugins add could not be checked.",
+      },
       {
         id: "built-in-command-id",
         summary:
@@ -422,12 +507,23 @@ export const CONFIG_LINT_RULES = {
     ],
   },
   "landofile.host-access": {
-    stages: ["script"],
+    stages: ["fragment", "resolve", "script"],
     severities: ["info"],
     summary:
-      "A project declares a host script under .lando/scripts. This finding reports its presence, not whether it will run.",
-    examplePaths: [".lando/scripts/example.bun.sh"],
-    reasons: [{ id: "script", summary: "Lando discovered a project Bun Shell script." }],
+      "The project reaches the host, so it needs approval with `lando app:trust`. Lint lists each entry that needs approval, whether or not you already approved it, and never whether it will run.",
+    examplePaths: ["tooling.deploy.cmd", "events.post-start[0]", ".lando/scripts/example.bun.sh"],
+    reasons: [
+      { id: "tooling-command", summary: "A tooling command runs on the host, or a run can send it there." },
+      {
+        id: "event-command",
+        summary:
+          "An event step reaches the host, another app's data, or a file outside the project, directly or through a link.",
+      },
+      { id: "script", summary: "Lando discovered a project Bun Shell script." },
+      { id: "typescript", summary: "A Landofile layer is TypeScript, which runs on the host." },
+      { id: "bind-mount", summary: "A mount's source is outside the project." },
+      { id: "secret-file", summary: "A secret reads a file outside the project." },
+    ],
   },
   "landofile.host-shell": {
     stages: ["resolve", "planning", "global-config"],

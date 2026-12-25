@@ -1,103 +1,32 @@
 ---
 id: xhprof-xhgui
 provider: test
-tags: [docs, php, tooling, profiling, xhprof, xhgui, postgres]
+tags: [docs, php, tooling, profiling, xhprof, xhgui]
 ---
 
 # Profile PHP requests with XHProf and XHGui
 
-Install the XHProf extension in your PHP service, send each web request's profile to an XHGui service, and read the call graph in your browser.
+Set `xhprof: true` on your PHP service and add a service of `type: xhgui`. Lando then profiles every web request and stores the result in XHGui. Read which functions took the time there, or [from the terminal](#find-the-slow-function-from-the-terminal). You can also profile [only the requests you choose](#profile-only-the-requests-you-choose), and [scripts](#profile-a-script) such as `drush` or `artisan`.
 
-You need Lando 4 with a ready provider. The default provider is `lando` (managed Podman). Run the host commands from a new app directory for this demo. In an existing app, merge the services, `ini:` entry, and tooling into your Landofile rather than replacing it.
+You need Lando 4 with a ready provider. The default provider is `lando` (managed Podman). Run the commands below from your app directory on your host.
 
-Use this only for local development. Profiles can contain query parameters, selected server fields, and PHP environment values. This example uses demo database credentials and leaves XHGui's UI and upload endpoint unauthenticated. Don't expose it through a public tunnel or profile requests carrying real credentials or customer data.
+Keep this local. XHGui has no login, so anyone who can open its URL can read every profile. Don't share it through a public tunnel.
 
-## Configure PHP, XHGui, and Postgres
+## Turn on profiling
 
-Save this as `.lando.yml` in your app directory:
+Add `xhprof` to the PHP service that serves your site, and add an XHGui service next to it. This Landofile is a complete demo app. Save it as `.lando.yml` in a new directory:
 
 ```yaml fixture="xhprof-demo/.lando.yml"
 name: xhprof-demo
-primary: app
 services:
   app:
     type: "php:8.3"
-    build:
-      artifact:
-        - "pecl install xhprof"
-        - "docker-php-ext-enable xhprof"
-    ini:
-      auto_prepend_file: /app/xhgui-header.php
-  xhgui:
-    type: compose
-    image: ghcr.io/perftools/xhgui:0.26
-    appMount: false
-    mounts:
-      - source: "./xhgui-php.ini"
-        target: "/etc/php83/conf.d/zz-xhgui.ini"
-        readOnly: true
-    environment:
-      XHGUI_SAVE_HANDLER: pdo
-      XHGUI_PDO_DSN: "pgsql:host=profiles;dbname=xhgui"
-      XHGUI_PDO_USER: xhgui
-      XHGUI_PDO_PASS: xhgui
-    endpoints:
-      - ui=http:80
-    depends_on:
-      profiles:
-        condition: service_healthy
-  profiles:
-    type: postgres
-    creds:
-      user: xhgui
-      password: xhgui
-      database: xhgui
-tooling:
-  composer:
-    service: app
-    cmd: [composer]
-    dir: /app
-    wrapper: true
+    xhprof: true
+  profiler:
+    type: xhgui
 ```
 
-- `app` runs PHP 8.3 under Apache. The two `build.artifact` steps compile and enable XHProf when Lando builds the image, and `ini:` sets `auto_prepend_file` in Lando's managed PHP ini file.
-- `xhgui` runs the upstream XHGui image, which serves its UI on port 80 and forwards PHP requests to `xhgui:9000`, so keep the service key `xhgui`. `appMount: false` keeps your source out of it, and Lando plans no home store for this Landofile-supplied image. Keep `endpoints: [ui=http:80]` so Lando can proxy port 80 and give the UI its own `*.lndo.site` URL. The read-only `xhgui-php.ini` mount removes Alpine PHP's `128M` memory cap so XHGui can decode large profiles without failing on import.
-- `profiles` is the Postgres store. XHGui creates its `results` and `watches` tables on first use. `depends_on` holds XHGui until Postgres is ready.
-- `composer` runs Composer inside `app`, with `wrapper: true` so flags like `--version` and `--help` reach Composer instead of Lando. The PHP service ships Composer, so there is nothing else to install.
-
-Save this as `xhgui-php.ini` next to the Landofile:
-
-```ini fixture="xhprof-demo/xhgui-php.ini"
-memory_limit = -1
-```
-
-`-1` removes PHP's memory limit inside `xhgui`, not container or host memory limits; use this only for local profiling.
-
-Save this as `xhgui-header.php` next to the Landofile:
-
-```php fixture="xhprof-demo/xhgui-header.php"
-<?php
-$autoload = '/app/vendor/perftools/php-profiler/autoload.php';
-if (PHP_SAPI === 'cli' || !is_file($autoload)) {
-    return;
-}
-require_once $autoload;
-
-try {
-    $profiler = new \Xhgui\Profiler\Profiler([
-        'save.handler' => \Xhgui\Profiler\Profiler::SAVER_UPLOAD,
-        'save.handler.upload' => [
-            'url' => 'http://xhgui/run/import',
-            'timeout' => 30,
-        ],
-    ]);
-    $profiler->start();
-} catch (\Throwable $e) {
-    error_log('xhgui: ' . $e->getMessage());
-}
-```
-
-PHP runs this file before every script. It skips the CLI, so `lando composer` and other commands aren't profiled, and it does nothing until the profiler package is installed. Web requests upload their profile to `http://xhgui/run/import` when they finish; `xhgui` is the service key on the app network, and `timeout => 30` overrides the profiler's 3-second default so large uploads don't time out.
+The XHGui service can have any name. An app takes one, and it shows the profiles of every PHP service in the app that sets `xhprof`.
 
 Save this as `index.php` so there is something worth measuring:
 
@@ -111,64 +40,263 @@ function fib(int $n): int
 echo 'fib(25) = ' . fib(25) . "\n";
 ```
 
-## Start and install the profiler
+Start the app, then ask Lando whether profiling works:
 
 ```sh
 lando start
-lando exec app -- php -m
-lando composer require perftools/php-profiler:1.4.2
+lando xhprof status
 ```
 
-Check that `xhprof` and `curl` appear in the module list. The profiler uses PHP's cURL extension to upload runs. Composer writes `composer.json` and `composer.lock` to your app directory; commit both so the next `lando composer install` gets the same profiler release. `vendor` lands in your app directory too. Keep it out of git.
+The first start after you add `xhprof` compiles the XHProf extension into the PHP image, which takes from a few seconds to about a minute. Later starts reuse that image.
 
-## Profile a request
+`status` reports the XHProf version, `is on: every web request is profiled`, and three checks:
+
+- `Collector: loaded in web requests` means a test request to your web server ran Lando's profiling code.
+- `Upload:` is the address PHP sends profiles to, here `http://profiler:80`.
+- `XHGui: reachable` means that address answered.
+
+Lando adds nothing to your repository. You don't install a Composer package or edit `php.ini`, and `composer.json` stays as it was.
+
+## Read a profile
 
 Run `lando info` and open the `app` URL in your browser. The page prints `fib(25) = 75025`.
 
-Open the `xhgui` URL from `lando info`. Check that the run list shows a run for `/`, then open it and check that its function table lists `fib`. Every page load adds a run, so reload a few times to compare.
+Then open the `profiler` URL from `lando info`. The run list has a run for `/`. Open it and find `fib` in the function table, with its call count and the time spent in it. Each page load adds a run, so reload the app a few times to compare.
 
-If no run appears, check that `xhprof` and `curl` are in `lando exec app -- php -m` and that `lando exec app -- ls /app/vendor/perftools/php-profiler` lists the package. Check `lando logs -s app` for `xhgui:` setup errors.
+Lando's own check of your app's URLs, during `lando start` and `lando check`, is not profiled.
 
-The profiler suppresses upload exceptions during shutdown, so an empty app log doesn't prove that a profile was saved. Check `lando logs -s xhgui` and `lando logs -s profiles` for import or database errors. After correcting an error, reload the app page and look for a new run containing `fib`.
+## Find the slow function from the terminal
 
-## Verify large profile uploads
-
-A request that calls many distinct functions can produce a profile of several megabytes, and XHGui decodes the whole profile in memory. The XHGui image accepts uploads up to `100M` in nginx and PHP `post_max_size`, but its stock Alpine PHP `memory_limit` is `128M`, which is why the setup above mounts `xhgui-php.ini` (`memory_limit = -1`) and sets `timeout => 30`.
-
-To test a large profile, save this as `big.php` next to the Landofile. It defines and calls `n` small functions. Start with `n=120000`; the serialized size depends on the profiler and extension versions, so this count doesn't guarantee a particular upload size:
-
-```php fixture="xhprof-demo/big.php"
-<?php
-ini_set('memory_limit', '1G');
-$n = (int) ($_GET['n'] ?? 20000);
-for ($i = 0; $i < $n; $i++) {
-    eval("function profile_padding_function_$i() { return $i; }");
-    ("profile_padding_function_$i")();
-}
-echo "called $n functions\n";
-```
-
-Check PHP-FPM's loaded configuration inside `xhgui`, trigger `big.php` from inside `app`, and read the XHGui log:
+You can read the same profiles without a browser. List the stored runs, newest first:
 
 ```sh
-lando exec xhgui -- php-fpm -i
-lando exec app -- curl -s "http://localhost/big.php?n=120000"
-lando logs -s xhgui
+lando profile:list
 ```
 
-The image provides `php-fpm` as a symlink to `php-fpm83`; `php-fpm -i` prints text, not HTML. Check its parsed ini files for `/etc/php83/conf.d/zz-xhgui.ini` and its settings for `memory_limit => -1`. This inspects the configuration available to new processes, not the state of an already-running worker. The curl command requests Apache inside `app`; it does not send the profile itself.
+```text
+Profiles
 
-After the request, check that `lando logs -s xhgui` shows a `200` for `POST /run/import`, then open the `xhgui` URL and check that a new run shows `/big.php?n=120000`. The saved run is the end-to-end check.
+ID                        AGE     WALL      CPU       PEAK  REQUEST OR SCRIPT
+6b2d73907675b6ffeaed3649   2s  90.3 ms  95.3 ms  19.23 KiB  GET /
 
-If a large profile doesn't appear, check `lando logs -s xhgui`:
+Next:
+  lando profile:show <id>
 
-- `Allowed memory size` and `exhausted` in `ImportController.php` with a `500` for `POST /run/import`: `xhgui-php.ini` wasn't applied. Verify the mount in `.lando.yml` and run `lando restart` (a bare restart applies changed mounts without a rebuild).
-- `client intended to send too large body` with a `413` for `POST /run/import`: the profile is larger than XHGui's `100M` upload limit. Profile a request that calls fewer functions.
-- No import error in `xhgui`: check `lando logs -s profiles` for database errors, or raise `timeout` in `xhgui-header.php` if uploads take longer than 30 seconds.
+1 of 1 run, newest first
+```
 
-## Check the Lando configuration
+Your ids and times differ. `REQUEST OR SCRIPT` shows the name of each query parameter, without its value. `PEAK` is how far the run raised PHP's peak memory use, so a small script can show `0 B`.
 
-These checks exercise the declared services, `ini:` setting, mount, and tooling. They don't build XHProf or upload a profile; use the steps above for that:
+Then see where the newest run spent its time:
+
+```sh
+lando profile:show --limit 5
+```
+
+```text
+Profile 6b2d73907675b6ffeaed3649
+
+Request: GET /
+Started: 2026-12-24T19:33:36.474Z (3s ago)
+Wall time: 90.3 ms
+CPU time: 95.3 ms
+Peak memory: 19.23 KiB
+Calls: 242786 to 2 functions
+
+   SELF     WALL  SELF CPU   SELF MEM   CALLS  FUNCTION
+90.1 ms  90.1 ms   95.3 ms  15.25 KiB  242785  fib
+ 189 µs  90.3 ms      0 µs   3.98 KiB       1  main()
+
+Next:
+  lando profile:show 6b2d73907675b6ffeaed3649 --function '<name>'
+
+2 of 2 functions, by self wall time
+```
+
+`SELF` is the time spent in the function itself. `WALL` also counts everything it called. A recursive function such as `fib` is one row, and its nested calls are not counted twice. `main()` is the script itself, outside any function.
+
+Most slow pages wait for something else, and then a PHP function comes out on top. Save this as `orders.php` and open `/orders.php` on your `app` URL:
+
+```php fixture="xhprof-demo/orders.php"
+<?php
+function fetch_orders(): array
+{
+    usleep(100_000); // Stands in for a slow API.
+    return ['A-1', 'A-2'];
+}
+
+function render_page(): void
+{
+    echo implode(', ', fetch_orders()) . "\n";
+}
+
+render_page();
+```
+
+`lando profile:show` now lists `usleep` first. Ask who calls it:
+
+```sh
+lando profile:show --function usleep
+```
+
+```text
+Profile 6b2d73953f55ff52ba98a2d3
+
+Request: GET /orders.php
+Started: 2026-12-24T19:33:41.060Z (4s ago)
+Wall time: 101 ms
+CPU time: 1.83 ms
+Peak memory: 68.2 KiB
+Calls: 6 to 6 functions
+
+  SELF    WALL  SELF CPU  SELF MEM  CALLS  FUNCTION
+100 ms  100 ms    333 µs     520 B      1  usleep
+
+Called by:
+    WALL  CALLS  FUNCTION
+  100 ms      1  fetch_orders
+
+Calls to:
+  No other function.
+
+1 of 1 callers and 0 of 0 called functions, by wall time
+```
+
+`fetch_orders` is the function to fix. In a real app the first row is more often `PDOStatement::execute` or `curl_exec`, and `Called by` names your code that runs the query or the request. Put a name with a namespace in quotes, as in `--function 'App\Repository\Orders::find'`.
+
+`lando profile:show` shows the newest run unless you pass an id from the list, as in `lando profile:show <id>`. `--limit` changes how many rows either command prints, and `--sort` changes the order of the functions:
+
+| `--sort` | Largest first |
+| --- | --- |
+| `self` (default) | Time in the function itself |
+| `wall` | Time in the function and everything it called |
+| `cpu` | CPU time in the function itself. A function that waits for a database or an API has little. |
+| `memory` | Memory the function itself kept. Negative means it freed more than it allocated. |
+| `calls` | Number of calls |
+
+A coding agent that can run commands, or a script, adds `--format=json`: times are in microseconds, memory is in bytes, and each field name says which. An agent connected through [`lando mcp`](../agent-native/mcp.mdx) needs both commands allowed, so make this the command that your MCP client starts, for example in a client configuration file you commit with the project:
+
+```sh
+lando mcp --allow profile:list --allow profile:show
+```
+
+If XHGui is stopped, both commands print the `lando start` command that brings it back. They read XHGui's default SQLite storage only.
+
+## Profile only the requests you choose
+
+Profiling adds work to every request. On Apache, the browser also waits while PHP sends the profile to XHGui, usually tens of milliseconds. With `via: fpm`, PHP finishes the response first, unless your app leaves an output buffer with its own callback open. To leave the other requests alone, set `xhprof: trigger` and run `lando start`:
+
+```yaml
+services:
+  app:
+    type: "php:8.3"
+    xhprof: trigger
+```
+
+Now a request is profiled only when it carries `XHPROF_TRIGGER` as a query parameter, a POST field, or a cookie. Any value works. Replace the URL with yours from `lando info`:
+
+```sh
+curl "https://app.xhprof-demo.lndo.site/?XHPROF_TRIGGER=1"
+curl -d XHPROF_TRIGGER=1 https://app.xhprof-demo.lndo.site/
+curl -b XHPROF_TRIGGER=1 https://app.xhprof-demo.lndo.site/
+```
+
+A cookie set in your browser profiles every page you visit until you delete it. XHGui leaves the trigger out of the URL it shows, so triggered runs of a page are listed with its other runs.
+
+## Switch without a restart
+
+XHProf is always in one of two states:
+
+| State | Profiled web requests | Starts there with |
+| --- | --- | --- |
+| on | all of them | `xhprof: true` |
+| off | only those with `XHPROF_TRIGGER` | `xhprof: trigger` |
+
+Change the state of the running container with:
+
+```sh
+lando xhprof on
+lando xhprof off
+```
+
+Both take effect on the next request and print the report of `lando xhprof status` without its XHGui check. When Lando recreates the container, for example on `lando rebuild`, it is back in the state your Landofile names.
+
+With `xhprof` on more than one PHP service, name the service: `lando xhprof:app off` switches `app` only. Plain `lando xhprof` acts on one of them, and `status` prints which.
+
+To stop profiling for good, remove `xhprof` and the XHGui service, then run `lando start`.
+
+## Profile a script
+
+A PHP script is profiled when its environment sets `XHPROF_TRIGGER`, whether XHProf is on or off. Every other script runs untouched, including `lando composer`. Put `env XHPROF_TRIGGER=1` in front of the command:
+
+```sh
+lando exec app -- env XHPROF_TRIGGER=1 php index.php
+```
+
+On a Drupal site, that is `lando exec app -- env XHPROF_TRIGGER=1 vendor/bin/drush cache:rebuild`.
+
+The script's output and exit code stay the same. In XHGui the run has the method `CLI` and the script's name in place of a URL, such as `index.php`. A first argument made only of lowercase letters, `:`, `-`, and `_`, such as `cache:rebuild`, is taken for a command name and shown too: `drush cache:rebuild`. Don't put a secret there. Other arguments are never sent.
+
+When the script has ended, `lando profile:show` shows where it spent its time, and `lando profile:list` lists it by the same name.
+
+The profile is sent when the script ends, so a worker that runs forever sends nothing. Profile one job instead, as with Laravel's queue:
+
+{/* lando-lint: not-e2e the demo app has no Laravel queue to work on */}
+```sh
+lando exec app -- env XHPROF_TRIGGER=1 php artisan queue:work --once
+```
+
+PHP processes that the script starts inherit the variable, and each one adds its own run. A fork made with `pcntl_fork` does not. Code from `php -r` or standard input isn't profiled.
+
+A `via: cli` service takes `xhprof` too, and is profiled the same way.
+
+## Know what a profile contains
+
+A profile holds the functions your request called, with call counts, time, and memory. It also holds:
+
+- the URL path, and the names of query parameters with each value replaced by `*`
+- the request method, server name, request time, document root, and script name
+
+For a script, it holds the script's path, the command name described above, and the start time instead.
+
+Query values, cookies, other request headers, environment variables, other script arguments, and request bodies never leave the PHP container. The path and the server name do, so a secret in a path such as `/reset/<token>` ends up in XHGui.
+
+XHGui accepts profiles only from the app's own services. An upload that arrives through its public URL is refused.
+
+## Keep or clear the profiles
+
+Nothing deletes old profiles. With `xhprof: true`, every web request adds one, so XHGui's database keeps growing. A trivial page takes less than a kilobyte, a Laravel command about half a megabyte, and a request that calls tens of thousands of functions more than a megabyte. `xhprof: trigger` keeps the growth down to the requests you choose.
+
+Profiles live in a volume that belongs to the XHGui service. `lando restart` and `lando rebuild` keep them. To delete every profile and start with an empty list, reset that volume. Replace `profiler` with your XHGui service name:
+
+```sh
+lando storage:reset -s profiler -y
+```
+
+`lando destroy` deletes them along with the app's other data unless you pass `--keep-data`.
+
+## Fix a request that isn't profiled
+
+Run `lando xhprof status` first. It names the usual causes:
+
+| `status` prints | Fix |
+| --- | --- |
+| `XHProf <version> is off` | Add `XHPROF_TRIGGER` to the request, or run `lando xhprof on`. |
+| `Collector: not running`, with a file and a setting | Your app sets PHP's `auto_prepend_file` itself, in `.user.ini`, `.htaccess`, or its PHP configuration, and that replaces Lando's. Remove the setting, or add the `require_once` line that `status` prints to your own prepend file. |
+| `XHGui: not reachable` | Start it with `lando start -s profiler`, or read `lando logs -s profiler`. Your site keeps working while XHGui is down. The profiles of those requests are lost. |
+| `XHProf not installed` | Run `lando rebuild`. |
+
+If `status` is clean and a run is still missing, read `lando logs -s app`. When PHP can't store a profile, it logs one line that starts with `Lando did not save this profile`. A script prints that line on its error output.
+
+Lando refuses these Landofiles before it starts anything, and `lando app:config:lint` shows the same messages:
+
+| Message | Fix |
+| --- | --- |
+| `xhprof: needs an XHGui service to send profiles to, and this app has none.` | Add a service with `type: xhgui`. |
+| `xhprof: cannot choose between this app's XHGui services` | Keep one XHGui service. |
+| `ini sets auto_prepend_file, which Lando manages while xhprof: is set.` | Remove `auto_prepend_file` from `ini:` and load that file at the top of your app's `index.php`. |
+| `ini sets open_basedir without /usr/local/etc/php/conf.d` | Set `open_basedir` to the value the message gives. PHP has to read Lando's profiling file from that directory. |
+| `This PHP service sets its own image, so Lando cannot set up XHProf in it.` | Remove `image:` to use Lando's PHP image, or remove `xhprof:` and install a profiler in your image. The same applies to a service that builds its own Dockerfile. |
 
 <Guide>
   <Scenario id="happy-path" render>
@@ -176,26 +304,12 @@ These checks exercise the declared services, `ini:` setting, mount, and tooling.
       <UseFixture name="xhprof-demo" />
     </Step>
     <Step name="lint">
-      <Run command="lando app:config:lint" />
+      <Run command="lando app:config:lint --format=json" />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
     </Step>
     <Step name="start">
       <Run command="lando start" />
       <Verify event="post-start" />
-    </Step>
-    <Step name="inspect">
-      <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"app\":\\s*\\{[^}]*\"type\":\\s*\"php:8.3\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "pecl install xhprof" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"auto_prepend_file\":\\s*\"/app/xhgui-header\\.php\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"image\":\\s*\"ghcr[.]io/perftools/xhgui:[^\"]+\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "/etc/php83/conf.d/zz-xhgui.ini" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"profiles\":\\s*\\{[^}]*\"type\":\\s*\"postgres\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"composer\":\\s*\\{[^}]*\"service\":\\s*\"app\"[^}]*\"wrapper\":\\s*true" } }} />
-    </Step>
-    <Step name="plan">
-      <Run command="lando app:cache:refresh --format=json" />
-      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true" } }} />
-      <Verify command="lando app:cache:refresh --format=json" expect={{ stdout: { regex: "\"app\":\\s*\"xhprof-demo\"" } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
@@ -203,57 +317,160 @@ These checks exercise the declared services, `ini:` setting, mount, and tooling.
     </Step>
   </Scenario>
 
-  <Scenario id="profile-and-import" layer="e2e" timeout={600000} render={false} reason="Profile real requests, prove the stock image exhausts its 128M memory limit without the ini mount, and verify the mounted fix saves large profiles">
+  <Scenario id="command-targets" render={false} reason="lando xhprof and lando xhprof:<service> must both run in the profiled service">
     <Step name="scaffold">
       <UseFixture name="xhprof-demo" />
     </Step>
-    <Step name="profile">
-      <Run command="lando app:config:unset services.xhgui.mounts" />
+    <Step name="inspect">
+      <Run runtime="library" code={`lastRun = yield* context.runCli("lando help xhprof --format=json");
+expect(JSON.parse(lastRun.stdout).result.target.runs.targets).toEqual([{ kind: "service", name: "app" }]);`} displayCode={`lando help xhprof --format=json`} />
+      <Run runtime="library" code={`lastRun = yield* context.runCli("lando help xhprof:app --format=json");
+expect(JSON.parse(lastRun.stdout).result.target.runs.targets).toEqual([{ kind: "service", name: "app" }]);`} displayCode={`lando help xhprof:app --format=json`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="profile-a-request" layer="e2e" timeout={900000} render={false} reason="Profile real requests and a script, read the runs in XHGui, use the trigger, switch between on and off, and keep then clear the stored profiles">
+    <Step name="scaffold">
+      <UseFixture name="xhprof-demo" />
+    </Step>
+    <Step name="start">
       <Run command="lando start" />
-      <Verify command="lando exec app -- php -m" expect={{ stdout: { regex: "\\bcurl\\b[\\s\\S]*\\bxhprof\\b" } }} />
-      <Verify command={`lando exec app -- php -r 'echo ini_get("auto_prepend_file"), PHP_EOL;'`} expect={{ stdout: { regex: "^/app/xhgui-header\\.php\\r?\\n?$" } }} />
-      <Verify command="lando composer --version" expect={{ stdout: { regex: "Composer version" } }} />
-      <Run command="lando composer require perftools/php-profiler:1.4.2" />
-      <Fetch url="{{route:app}}/" expect={{ status: 200, body: { regex: "fib[(]25[)] = 75025" } }} />
-      <Fetch url="{{route:xhgui}}/" expect={{ status: 200, body: { regex: "XHGui" } }} />
-      <Verify command="lando exec app -- curl -fsS http://localhost/" expect={{ stdout: { regex: "fib[(]25[)] = 75025" } }} />
-      <Verify command={`lando exec xhgui -- sh -c 'wget -qO- "http://127.0.0.1/$(wget -qO- http://127.0.0.1/ | grep -o "run/view?id=[0-9a-f]*" | head -n 1)"'`} expect={{ stdout: { regex: "\\bfib\\b" } }} />
+      <Verify command="lando exec app -- php -m" expect={{ stdout: { regex: "\\bxhprof\\b" } }} />
+      <Verify command="lando exec app -- ls /app" expect={{ stdout: { not: { regex: "composer|vendor" } } }} />
+      <Verify command="lando xhprof status" expect={{ stdout: { regex: "XHProf [0-9.]+ is on: every web request is profiled\\.\\r?\\nService: app\\r?\\nCollector: loaded in web requests\\r?\\nUpload: http://profiler:80\\r?\\nXHGui: reachable" } }} />
+      <Verify command="lando check --format=json" expect={{ stdout: { regex: "\"verdict\":\\s*\"ready\"" } }} />
+      <Verify command="lando exec profiler -- wget -qO- http://127.0.0.1/" expect={{ stdout: { regex: "you haven't done any profiling" } }} />
     </Step>
-    <Step name="stock-limits">
-      <Run command={`lando exec app -- curl -s "http://localhost/big.php?n=120000"`} />
-      <Verify command="lando exec xhgui -- wget -qO- http://127.0.0.1/" expect={{ stdout: { not: { regex: "big[.]php" } } }} />
-      <Verify command="lando logs -s xhgui" expect={{ stdout: { regex: "Allowed memory size[^\\n]*exhausted[^\\n]*ImportController[.]php" } }} />
-      <Verify command="lando logs -s xhgui" expect={{ stdout: { regex: "\"POST /run/import HTTP/1[.]1\" 500" } }} />
+    <Step name="profile">
+      <Fetch url="{{route:app}}/?token=s3cret-value" expect={{ status: 200, body: { regex: "^fib[(]25[)] = 75025\\n$" } }} />
+      <Fetch url="{{route:profiler}}/" expect={{ status: 200, body: { regex: "XHGui" } }} />
+      <Verify command="lando exec profiler -- wget -qO- http://127.0.0.1/" expect={{ stdout: { regex: "token=[*]" } }} />
+      <Verify command="lando exec profiler -- wget -qO- http://127.0.0.1/" expect={{ stdout: { not: { regex: "s3cret-value" } } }} />
+      <Verify command={`lando exec profiler -- sh -c 'wget -qO- "http://127.0.0.1/$(wget -qO- http://127.0.0.1/ | grep -o "run/view?id=[0-9a-f]*" | head -n 1)"'`} expect={{ stdout: { regex: "\\bfib\\b" } }} />
+      <Verify command={`lando exec profiler -- sh -c 'wget -qO- "http://127.0.0.1/$(wget -qO- http://127.0.0.1/ | grep -o "run/view?id=[0-9a-f]*" | head -n 1)"'`} expect={{ stdout: { not: { regex: "s3cret-value" } } }} />
     </Step>
-    <Step name="raised-memory">
-      <Run command={`lando app:config:set services.xhgui.mounts '[{"source":"./xhgui-php.ini","target":"/etc/php83/conf.d/zz-xhgui.ini","readOnly":true}]' --type json`} />
-      <Run command="lando restart" />
-      <Verify command="lando exec xhgui -- php-fpm -i" expect={{ stdout: { regex: "zz-xhgui[.]ini[\\s\\S]*memory_limit => -1" } }} />
-      <Run command={`lando exec app -- curl -s "http://localhost/big.php?n=120000"`} />
-      <Verify command="lando exec xhgui -- wget -qO- http://127.0.0.1/" expect={{ stdout: { regex: "big[.]php[?]n=120000" } }} />
-      <Verify command="lando logs -s xhgui" expect={{ stdout: { regex: "\"POST /run/import HTTP/1[.]1\" 200" } }} />
+    <Step name="terminal">
+      <Verify command="lando profile:list" expect={{ stdout: { regex: "GET /[?]token=" } }} />
+      <Verify command="lando profile:list --format=json" expect={{ stdout: { regex: "\"method\":\\s*\"GET\",\\s*\"url\":\\s*\"/[?]token=" } }} />
+      <Verify command="lando profile:list --format=json" expect={{ stdout: { not: { regex: "s3cret-value" } } }} />
+      <Verify command="lando profile:show --limit 5" expect={{ stdout: { regex: "FUNCTION\\r?\\n[^\\n]* 242785  fib\\r?\\n" } }} />
+      <Verify command="lando profile:show --format=json" expect={{ stdout: { not: { regex: "fib@" } } }} />
+      <Fetch url="{{route:app}}/orders.php" expect={{ status: 200, body: { regex: "^A-1, A-2\\n$" } }} />
+      <Verify command="lando profile:show" expect={{ stdout: { regex: "FUNCTION\\r?\\n[^\\n]*  usleep\\r?\\n" } }} />
+      <Verify command="lando profile:show --function usleep" expect={{ stdout: { regex: "Called by[\\s\\S]*  fetch_orders\\r?\\n[\\s\\S]*Calls to" } }} />
+      <Verify command="lando profile:show --function FETCH_ORDERS --format=json" expect={{ stdout: { regex: "\"callers\":\\s*\\[\\s*[{]\\s*\"name\":\\s*\"render_page\"[\\s\\S]*\"callees\":\\s*\\[\\s*[{]\\s*\"name\":\\s*\"usleep\"" } }} />
+      <Verify command="lando profile:show --function orders --format=json" expectExit={1} expect={{ stdout: { regex: "ProfileFunctionNotFoundError[\\s\\S]*fetch_orders" } }} />
+      <Verify command="lando profile:show --function usleep --sort wall --format=json" expectExit={2} expect={{ stdout: { regex: "CommandInputValidationError" } }} />
+      <Verify command="lando profile:show no-such-run --format=json" expectExit={1} expect={{ stdout: { regex: "ProfileNotFoundError[\\s\\S]*lando profile:list" } }} />
+      <Run command="lando stop -s profiler" />
+      <Verify command="lando profile:list --format=json" expectExit={1} expect={{ stdout: { regex: "ProfilerNotRunningError[\\s\\S]*lando start -s profiler" } }} />
+      <Run command="lando start -s profiler" />
+      <Verify command="lando profile:list --format=json" expect={{ stdout: { regex: "/orders[.]php" } }} />
+    </Step>
+    <Step name="switch">
+      <Verify command="lando xhprof off" expect={{ stdout: { regex: "XHProf [0-9.]+ is off: only web requests with XHPROF_TRIGGER are profiled\\.\\r?\\nService: app[\\s\\S]*Profile every web request with lando xhprof on\\.\\r?\\nXHProf is on again after Lando recreates this container\\." } }} />
+      <Verify command="lando xhprof status" expect={{ stdout: { regex: "XHProf [0-9.]+ is off" } }} />
+      <Fetch url="{{route:app}}/?paused=1" expect={{ status: 200, body: { regex: "fib[(]25[)] = 75025" } }} />
+      <Verify command="lando exec profiler -- wget -qO- http://127.0.0.1/" expect={{ stdout: { not: { regex: "paused=" } } }} />
+      <Fetch url="{{route:app}}/?chosen=1&XHPROF_TRIGGER=1" expect={{ status: 200, body: { regex: "fib[(]25[)] = 75025" } }} />
+      <Verify command="lando exec profiler -- wget -qO- http://127.0.0.1/" expect={{ stdout: { regex: "chosen=[*]" } }} />
+      <Verify command="lando exec profiler -- wget -qO- http://127.0.0.1/" expect={{ stdout: { not: { regex: "XHPROF_TRIGGER" } } }} />
+      <Verify command="lando exec app -- env XHPROF_TRIGGER=1 php index.php" expect={{ stdout: { regex: "^fib[(]25[)] = 75025\\r?\\n$" } }} />
+      <Verify command="lando exec profiler -- wget -qO- http://127.0.0.1/" expect={{ stdout: { regex: "CLI[\\s\\S]*index[.]php" } }} />
+      <Verify command="lando profile:list" expect={{ stdout: { regex: "SCRIPT\\r?\\n[^\\n]* B  index[.]php\\r?\\n" } }} />
+      <Verify command="lando profile:show" expect={{ stdout: { regex: "Script: index[.]php\\r?\\n[\\s\\S]* 242785  fib\\r?\\n" } }} />
+      <Verify command="lando profile:list --format=json" expect={{ stdout: { regex: "\"method\":\\s*\"CLI\",\\s*\"url\":\\s*\"index[.]php\"" } }} />
+      <Verify command="lando xhprof on" expect={{ stdout: { regex: "XHProf [0-9.]+ is on" } }} />
+      <Fetch url="{{route:app}}/?resumed=1" expect={{ status: 200, body: { regex: "fib[(]25[)] = 75025" } }} />
+      <Verify command="lando exec profiler -- wget -qO- http://127.0.0.1/" expect={{ stdout: { regex: "resumed=[*]" } }} />
+      <Verify command="lando xhprof:app off" expect={{ stdout: { regex: "XHProf [0-9.]+ is off[\\s\\S]*Service: app[\\s\\S]*Profile every web request with lando xhprof:app on\\." } }} />
+    </Step>
+    <Step name="rebuild-keeps-profiles">
+      <Run command="lando rebuild -y" />
+      <Verify command="lando xhprof status" expect={{ stdout: { regex: "XHProf [0-9.]+ is on: every web request is profiled\\.\\r?\\nService: app\\r?\\nCollector: loaded in web requests" } }} />
+      <Verify command="lando exec profiler -- wget -qO- http://127.0.0.1/" expect={{ stdout: { regex: "resumed=[*]" } }} />
+    </Step>
+    <Step name="start-with-the-trigger">
+      <Run command="lando app:config:set services.app.xhprof trigger" />
+      <Run command="lando start" />
+      <Verify command="lando xhprof status" expect={{ stdout: { regex: "XHProf [0-9.]+ is off[\\s\\S]*Collector: loaded in web requests" } }} />
+      <Verify command="lando xhprof status" expect={{ stdout: { not: { regex: "recreates" } } }} />
+      <Fetch url="{{route:app}}/?quiet=1" expect={{ status: 200, body: { regex: "fib[(]25[)] = 75025" } }} />
+      <Verify command="lando exec profiler -- wget -qO- http://127.0.0.1/" expect={{ stdout: { not: { regex: "quiet=" } } }} />
+    </Step>
+    <Step name="clear">
+      <Run command="lando storage:reset -s profiler -y" />
+      <Verify command="lando exec profiler -- wget -qO- http://127.0.0.1/" expect={{ stdout: { not: { regex: "resumed=" } } }} />
+      <Verify command="lando logs -s app" />
+      <Verify command="lando logs -s profiler" />
+      <Verify command="lando start -s profiler" />
     </Step>
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
+
+  <Scenario id="profiles-without-a-running-xhgui" render={false} reason="profile:list and profile:show name the next step when the app never started or has no XHGui service, and MCP offers them only when allowed">
+    <Step name="scaffold">
+      <UseFixture name="xhprof-demo" />
+    </Step>
+    <Step name="never-started">
+      <Verify command="lando profile:list --format=json" expectExit={1} expect={{ stdout: { regex: "AppNotRunningError[\\s\\S]*lando start" } }} />
+      <Verify command="lando profile:show --limit 0 --format=json" expectExit={2} expect={{ stdout: { regex: "whole number from 1 to 1000" } }} />
+      <Verify command="lando profile:show --format=json" expectExit={1} expect={{ stdout: { regex: "AppNotRunningError[\\s\\S]*lando start" } }} />
+    </Step>
+    <Step name="agents-need-both-allowed">
+      <Verify command="lando mcp --list --format=json" expect={{ stdout: { not: { regex: "\"profile:" } } }} />
+      <Verify command="lando mcp --list --allow profile:list --allow profile:show --format=json" expect={{ stdout: { regex: "\"id\":\"profile:list\"[^}]*\"source\":\"allow\"[\\s\\S]*\"id\":\"profile:show\"[^}]*\"source\":\"allow\"" } }} />
+    </Step>
+    <Step name="no-xhgui">
+      <Run command="lando app:config:unset services.profiler" />
+      <Verify command="lando profile:list --format=json" expectExit={1} expect={{ stdout: { regex: "ProfilerServiceError[\\s\\S]*type: xhgui" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="no-xhgui-service" render={false} reason="xhprof: true without an XHGui service must fail lint and planning with the service to add">
+    <Step name="scaffold">
+      <UseFixture name="xhprof-demo" />
+    </Step>
+    <Step name="reject">
+      <Run command="lando app:config:unset services.profiler" />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\\[\"services\",\\s*\"app\",\\s*\"xhprof\"\\],\\s*\"message\":\\s*\"xhprof: needs an XHGui service to send profiles to, and this app has none\\.\"" } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "type: xhgui" } }} />
+      <Run command="lando start" expectExit={1} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "needs an XHGui service" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="own-image-and-cli" render={false} reason="A PHP service with its own image cannot be profiled, and a via: cli service is accepted for its scripts">
+    <Step name="scaffold">
+      <UseFixture name="xhprof-demo" />
+    </Step>
+    <Step name="cli-is-accepted">
+      <Run command="lando app:config:set services.app.via cli" />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { not: { regex: "\"reason\":\\s*\"xhprof\\." } } }} />
+    </Step>
+    <Step name="own-image-fails">
+      <Run command="lando app:config:set services.app.image php:8.3-cli-bookworm" />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"xhprof\\.author-owned-runtime\"[^}]*\"message\":\\s*\"This PHP service sets its own image, so Lando cannot set up XHProf in it\\.\"" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
 </Guide>
-
-## Keep or remove the profiles
-
-`lando destroy --keep-data` removes the app's containers and networks but keeps its data volumes, including the `profiles` database. Saved runs and the installed profiler are still there after the next start:
-
-```sh
-lando destroy --keep-data
-```
-
-Omit `--keep-data` only when you want to delete the app's data volumes, including every saved profile. Your source files stay on the host.
 
 ## Next
 
 - [Debug PHP with Xdebug in PhpStorm](./xdebug-phpstorm.mdx) to step through the slow function
-- [Change PHP settings](../services/php-settings.mdx) for more `ini:` options
-- [Customize PHP](../services/php-customization.mdx) for other `build.artifact` and ini patterns
-- [Add a Compose service](../services/compose-passthrough.mdx) for the keys `type: compose` accepts
-- [Choose a catalog service's endpoints](../proxy/route-shorthand.mdx#choose-a-catalog-services-endpoints) for named endpoints and routes
+- [Add a PHP extension](../services/php-customization.mdx#add-a-php-extension) for the other extensions Lando installs by name
+- [Change PHP settings](../services/php-settings.mdx) for `ini:`
+- [Reset a service's storage](../cli/storage.mdx)

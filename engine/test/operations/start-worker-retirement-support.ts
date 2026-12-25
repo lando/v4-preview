@@ -26,7 +26,11 @@ const harnessPaths = (harness: Harness) =>
 const harnessPrivateFileAccess = (harness: Harness) =>
   Effect.runPromise(Effect.service(PrivateFileAccessService).pipe(Effect.provide(harness.layer)));
 
-export const writeHostProxyWorker = async (harness: Harness, app: AppRef) => {
+export const writeHostProxyWorker = async (
+  harness: Harness,
+  app: AppRef,
+  recorded: Partial<HostProxyWorkerRecord> = {},
+) => {
   const paths = await harnessPaths(harness);
   const roots = { ...paths.roots, platform: paths.platform };
   const runDir = paths.hostProxyRunDir(app.id, app.root);
@@ -44,6 +48,7 @@ export const writeHostProxyWorker = async (harness: Harness, app: AppRef) => {
     sessionId: "host-proxy-session",
     token: "token",
     configDigest: "config-digest",
+    ...recorded,
   };
   await Effect.runPromise(writeWorkerRecord(app, roots, record, await harnessPrivateFileAccess(harness)));
   return workerStatePath(app, roots);

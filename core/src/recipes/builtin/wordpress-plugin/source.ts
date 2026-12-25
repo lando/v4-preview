@@ -1,6 +1,6 @@
 import type { RecipeSource } from "@lando/sdk/schema";
 import { mysqlFamilyOption } from "../source-database.ts";
-import { composerOption, composerTool, phpAppserver, phpOption, phpWebVariantsFor } from "../source-php.ts";
+import { composerOption, phpAppserver, phpOption, phpWebVariantsFor } from "../source-php.ts";
 import { wordpressPluginMountTarget, wordpressPluginSyncArgv } from "./stack.ts";
 
 const pluginDir = "/app";
@@ -90,10 +90,6 @@ export const source = {
         cmds: ["wp"],
         wrapper: true,
         ...pluginToolingDir,
-      },
-      composer: {
-        ...composerTool,
-        description: "Run Composer from your current directory using the checkout's composer.json.",
       },
       "wordpress-plugin-sync": {
         service: "appserver",

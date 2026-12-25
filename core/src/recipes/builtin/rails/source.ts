@@ -30,7 +30,7 @@ export const source = {
         port: 3000,
         environment: {
           RAILS_LOG_TO_STDOUT: "true",
-          REDIS_URL: "redis://cache:6379",
+          REDIS_URL: "{{ services.cache.connectionUrl }}",
         },
         build: {
           artifact: [

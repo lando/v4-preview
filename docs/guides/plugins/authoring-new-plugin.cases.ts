@@ -9,6 +9,68 @@ const secret = "terminal-canary-4738";
 
 export const cases: readonly GuideCase[] = [
   {
+    id: "app-local-service-feature",
+    reason: "Plan the environment contributed by an app-local service feature (#2124).",
+    tags: ["plugins", "authoring"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const plugins = join(context.testDir, ".lando", "plugins");
+        const path = join(plugins, "demo");
+        const name = "@acme/lando-plugin-demo";
+        const version = "1.0.0";
+        yield* Effect.promise(async () => {
+          await mkdir(path, { recursive: true });
+          await Promise.all([
+            Bun.write(
+              join(context.testDir, ".lando.yml"),
+              "name: acme-demo\nservices:\n  web:\n    type: acme-example\n    image: alpine:3.22\n",
+            ),
+            Bun.write(join(plugins, "registry.json"), JSON.stringify({ [name]: { name, version, path } })),
+            Bun.write(
+              join(path, "package.json"),
+              JSON.stringify({
+                landoPlugin: {
+                  name,
+                  version,
+                  api: 4,
+                  entry: "index.ts",
+                  contributes: { serviceTypes: ["acme-example"], serviceFeatures: ["acme.env"] },
+                },
+              }),
+            ),
+            Bun.write(
+              join(path, "index.ts"),
+              `import { Effect, Schema } from "effect";
+const feature = {
+  id: "acme.env",
+  priority: 100,
+  apply: (ctx) => Effect.sync(() => ctx.addEnv("ACME_MODE", "demo")),
+};
+export const serviceFeatures = new Map([[feature.id, feature]]);
+export const serviceTypes = new Map([["acme-example", {
+  id: "acme-example", name: "Acme Example", base: "lando", schema: Schema.Unknown,
+  resolve: ({ service }) => Effect.succeed({
+    base: "lando",
+    normalizedConfig: service,
+    features: [{ id: "service-lando.lando" }, { id: "acme.env" }],
+  }),
+}]]);
+`,
+            ),
+          ]);
+        });
+        const result = yield* context.runCli([
+          "info",
+          "--create-config",
+          "--jq",
+          '[.result.services[] | select(.service == "web") | .createConfig.environment[] | select(.name == "ACME_MODE") | .kind]',
+        ]);
+        expect(result.exitCode, `${result.stdout}\n${result.stderr}`).toBe(0);
+        expect(JSON.parse(result.stdout)).toEqual(["literal"]);
+      }),
+  },
+  {
     id: "command-run-output-shared-terminal",
     reason: "Mask a sensitive command flag split across stdout and stderr on a shared terminal.",
     tags: ["plugins"],

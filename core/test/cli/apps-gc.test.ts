@@ -1,4 +1,7 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import * as BunDataMover from "@lando/data-mover/service";
 import { AppsGcReport } from "@lando/engine/operations/apps-gc";
 import * as BunFileSystem from "@lando/engine/services/file-system";
@@ -21,6 +24,8 @@ const report: AppsGcReport = {
   roots: [],
   completedJournalsRemoved: 0,
   unreadableJournals: [],
+  unreadableRecords: [],
+  unattributableRecords: 0,
   orphanedDataRoots: [],
   orphanScans: [],
   orphans: [],
@@ -38,6 +43,10 @@ const report: AppsGcReport = {
     services: ["app-web"],
     dataVolumes: ["app-database"],
     cacheVolumes: ["app-cache"],
+    ownershipMembers: [],
+    workerState: false,
+    appCaches: false,
+    dataIdentity: false,
     journals: [
       {
         attemptId: "attempt",
@@ -80,10 +89,13 @@ test("GC text renders aggregate image cleanup facts", () => {
     "Kept image busy: used by container web.",
   ]);
 });
+// Its own cache root: a prune removes the app caches of every deleted folder it finds there.
+const cacheRoot = mkdtempSync(join(tmpdir(), "lando-apps-gc-cache-"));
+afterAll(() => rmSync(cacheRoot, { recursive: true, force: true }));
 const baseLayer = Layer.mergeAll(
   makeTestRuntime({ bootstrap: "app" }).layer,
   Layer.succeed(RedactionService, makeRedactionService()),
-  Layer.succeed(PathsService, makeLandoPaths()),
+  Layer.succeed(PathsService, makeLandoPaths({ userCacheRoot: cacheRoot })),
   BunFileSystem.layer,
   makeTestStateStore().layer,
   Layer.succeed(RuntimeProviderRegistry, registry),
@@ -281,6 +293,14 @@ test.each<{ readonly name: string; readonly found: Partial<AppsGcReport>; readon
     asks: true,
   },
   {
+    name: "only records it keeps",
+    found: {
+      unreadableRecords: [{ path: "/w.json", kind: "worker-state", message: "Bad.", remediation: "Fix." }],
+      unattributableRecords: 1,
+    },
+    asks: false,
+  },
+  {
     name: "an unreadable journal",
     found: {
       unreadableJournals: [
@@ -298,17 +318,81 @@ test("the steps of apps:gc name what each missing root loses under the given fla
   const stepsFor = (options: Parameters<typeof appsGcQuestion>[1], candidates = first) =>
     asked({ ...report, candidates }, options).steps;
   const sweep = "Remove records of finished accelerated starts.";
-  expect(stepsFor({})).toEqual([sweep, "Delete the containers left by /missing/first."]);
+  expect(stepsFor({})).toEqual([
+    sweep,
+    "Delete the containers, shell history, app caches, worker logs, and unfinished config update left by /missing/first.",
+  ]);
   expect(stepsFor({ volumes: true, purgeCaches: true, purgeSnapshots: true })).toEqual([
     sweep,
-    "Delete the containers, data volumes, file-sync copies, cache volumes, built images, and snapshots left by /missing/first.",
+    "Delete the containers, data volumes, file-sync copies, cache volumes, built images, snapshots, shell history, app caches, worker logs, and unfinished config update left by /missing/first.",
   ]);
   const unsupported = first.map((root) => ({ ...root, fileSyncCopiesRemovable: false }));
   expect(stepsFor({ volumes: true }, unsupported)).toEqual([
     sweep,
-    "Leave /missing/first unchanged, because Lando cannot remove its file-sync copies.",
+    "Leave /missing/first unchanged, because Lando cannot remove its file-sync copies. Rerun without --volumes to remove everything else.",
   ]);
   expect(stepsFor({}, unsupported)).toEqual(stepsFor({}));
+});
+
+test("the steps of apps:gc claim only what a root known from host records loses", () => {
+  const hostOnly = report.candidates.slice(0, 1).map((root) => ({
+    ...root,
+    appliedState: false,
+    services: [],
+    dataVolumes: [],
+    cacheVolumes: [],
+    journals: [],
+    workerState: true,
+    dataIdentity: true,
+  }));
+  const stepFor = (options: Parameters<typeof appsGcQuestion>[1], candidates = hostOnly) =>
+    asked({ ...report, candidates }, options).steps[1];
+  expect(stepFor({})).toBe(
+    "Delete the shell history, app caches, worker logs, unfinished config update, and host workers left by /missing/first.",
+  );
+  expect(stepFor({ volumes: true })).toBe(
+    "Delete the shell history, app caches, worker logs, unfinished config update, host workers, and data-identity record left by /missing/first.",
+  );
+  expect(stepFor({ volumes: true, providerId: ProviderId.make("lando") })).toBe(
+    "Delete the host workers left by /missing/first.",
+  );
+  const identityOnly = hostOnly.map((root) => ({ ...root, workerState: false }));
+  expect(stepFor({}, identityOnly)).toBe(
+    "Delete the shell history, app caches, worker logs, and unfinished config update left by /missing/first.",
+  );
+  const recordedOnly = identityOnly.map((root) => ({
+    ...root,
+    dataIdentity: false,
+    ownershipMembers: ["volume:app-database"],
+  }));
+  expect(stepFor({ volumes: true }, recordedOnly)).toContain("data volumes");
+});
+
+test.each<{ readonly name: string; readonly kept: Partial<AppsGcReport["candidates"][number]> }>([
+  {
+    name: "recorded on another engine",
+    kept: {
+      foreignEngines: [
+        {
+          providerId: ProviderId.make("lando"),
+          recorded: { fingerprint: "old-engine", endpoint: "unix:///old.sock" },
+        },
+      ],
+    },
+  },
+  { name: "with file-sync copies Lando cannot remove", kept: { fileSyncCopiesRemovable: false } },
+])("apps:gc says it leaves a root $name unchanged", ({ kept }) => {
+  const candidates = report.candidates
+    .slice(0, 1)
+    .map((root) => ({ ...root, workerState: true, dataIdentity: true, ...kept }));
+  const question = asked({ ...report, candidates }, { volumes: true, purgeCaches: true });
+  expect(question.steps[1]).toMatch(/^Leave \/missing\/first unchanged/u);
+  const [, ...root] = question.message.slice(question.message.indexOf("\n/missing/first")).trim().split("\n");
+  expect(root[0]).toMatch(/^ {2}Leave unchanged, because/u);
+  const lines = root.filter((line) => line.startsWith("  "));
+  expect(lines).toContain("  Keep data volumes: app-database");
+  expect(lines).toContain("  Keep file-sync copies: app-code-copy");
+  expect(lines.join("\n")).not.toMatch(/Delete|Retire|delete/u);
 });
 
 test.each([false, true])(
@@ -334,6 +418,26 @@ test.each([false, true])(
     expect(message).toContain("live holdings are unknown");
   },
 );
+
+test.each([false, true])(
+  "the confirmation names every folder record that goes, command cache found: %s",
+  (appCaches) => {
+    const found = { ...report, candidates: report.candidates.map((root) => ({ ...root, appCaches })) };
+    const deletes = /Delete shell history, app caches, worker logs, and any unfinished config update/u;
+    expect(asked(found).message).toMatch(deletes);
+    const scoped = asked(found, { providerId: ProviderId.make("lando") });
+    expect(scoped.message).not.toMatch(deletes);
+    expect(scoped.steps.join()).not.toContain("shell history");
+    const unsupported = found.candidates.map((root) => ({ ...root, fileSyncCopiesRemovable: false }));
+    expect(asked({ ...found, candidates: unsupported }, { volumes: true }).message).not.toMatch(deletes);
+  },
+);
+
+test("the report names app caches only for a root that has them", () => {
+  const cached = { ...report, candidates: report.candidates.map((root) => ({ ...root, appCaches: true })) };
+  expect(renderAppsGcReport(cached)).toContain("app caches");
+  expect(renderAppsGcReport(report)).not.toContain("app caches");
+});
 
 test("apps:gc retains its batch result and exits nonzero when a confirmed root did not complete", () => {
   for (const outcome of ["failed", "retained"] as const) {
@@ -621,4 +725,20 @@ test("GC completion reports private runtime storage outcomes and incomplete remo
   };
   expect(appsGcSpec.completion?.(changed, undefined)).toEqual({ ok: false, exitCode: 1 });
   expect(buildAppsGcDocument(changed).tone).toBe("error");
+});
+
+test("unreadable root records do not fail an otherwise successful prune", () => {
+  const result: AppsGcReport = {
+    ...report,
+    prune: true,
+    unreadableRecords: [
+      {
+        kind: "worker-state",
+        path: "/worker.json",
+        message: "Unreadable",
+        remediation: "Inspect the record",
+      },
+    ],
+  };
+  expect(appsGcSpec.completion?.(result, undefined)).toEqual({ ok: true, exitCode: 0 });
 });

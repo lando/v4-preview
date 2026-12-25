@@ -21,22 +21,6 @@ const STORE_WIRE_FIXTURES: Readonly<Record<string, unknown>> = {
     },
   ],
   "host-approvals": [{ canonicalRoot: "/tmp/app", scope: "runtime", digest: SHA256_HEX }],
-  "template-run": {
-    runId: UUID,
-    revision: 0,
-    destination: "/tmp/app",
-    inputs: {
-      templateDigest: SHA256_HEX,
-      planDigest: SHA256_HEX,
-      answerDigest: SHA256_HEX,
-      mode: "new",
-    },
-    steps: [],
-    state: { phase: "planned" },
-    completed: [],
-    ownedResources: [],
-    notRestored: [],
-  },
   "runtime-shutdown": {
     generation: "gen-1",
     bootId: "boot-1",
@@ -59,6 +43,7 @@ const STORE_WIRE_FIXTURES: Readonly<Record<string, unknown>> = {
   },
   "app-data-identity": {
     name: "demo",
+    appRoot: "/tmp/app",
   },
   "credential-convergence-failures": {
     services: ["database"],
@@ -108,6 +93,18 @@ const STORE_WIRE_FIXTURES: Readonly<Record<string, unknown>> = {
     appDrains: [],
   },
   "volume-initialization": null,
+  "volume-publication": {
+    state: "publishing",
+    coordinationKey: '["endpoint:unix:///run/podman.sock","lando-demo--database--data"]',
+    nativeName: "lando-demo--database--data",
+    generation: "gen-1",
+    ownerRoot: "/tmp/app",
+    providerId: "lando",
+    transactionId: UUID,
+    operation: "restore-archive",
+    snapshotId: "snap-1",
+    startedAt: ISO_TIMESTAMP,
+  },
   "windows-sync-helper-receipt": {
     specDigest: SHA256_HEX,
     volumeNonce: "nonce-1",

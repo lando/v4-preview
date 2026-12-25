@@ -50,7 +50,12 @@ export const materializeServicePort = Effect.fnUntraced(function* (input: {
   });
   return yield* Schema.decodeUnknownEffect(Schema.toType(ServiceConfig))(document).pipe(
     mapFailures((cause) =>
-      compiledValueError(cause, { filePath: landofilePath, pendingSites: sites, pathPrefix }),
+      compiledValueError(cause, {
+        filePath: landofilePath,
+        value: document,
+        pendingSites: sites,
+        pathPrefix,
+      }),
     ),
   );
 });

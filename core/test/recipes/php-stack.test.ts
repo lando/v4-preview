@@ -69,7 +69,6 @@ describe("compiled PHP source behavior", () => {
   test("retains typed false composer after the generated Landofile reloads", async () => {
     const loaded = await loadBuiltinRecipe("lamp", { composer: false });
     expect(loaded.document.services?.[ServiceName.make("appserver")]?.composer).toBe(false);
-    expect(loaded.document.tooling?.composer).toBeUndefined();
   });
   test("keeps each framework's database default", () => {
     expect(bundledRecipe("laravel").snapshot.defaults.database).toBe("mariadb:11.4");
@@ -101,13 +100,14 @@ describe("PHP database choices", () => {
     for (const recipe of ["lamp", "joomla", "backdrop", "craft", "wordpress-plugin"]) {
       check(recipe, [...maria, ...mysql]);
     }
-    check("laravel", [...maria, ...postgres, "sqlite"]);
-    check("symfony", [...maria, ...postgres]);
+    check("laravel", [...maria, ...postgres, "sqlite", ...mysql]);
+    check("symfony", [...maria, ...postgres, ...mysql]);
   });
 
   test.each([
     ["postgres:19", "pgsql"],
     ["mariadb:11.8", "mysql"],
+    ["mysql:8.4", "mysql"],
   ])("connects Laravel and its worker to %s", async (database, connection) => {
     const { document } = await loadBuiltinRecipe("laravel", { database, worker: true, scheduler: true });
     expect(document.services?.[ServiceName.make("database")]?.type).toBe(database);
@@ -119,7 +119,7 @@ describe("PHP database choices", () => {
     }
   });
 
-  test.each(["postgres:20", "mariadb:10.6", "mysql:8.4"])(
+  test.each(["postgres:20", "mariadb:10.6", "mysql:5.7"])(
     "rejects unsupported Laravel database %s",
     async (database) => {
       await expect(loadBuiltinRecipe("laravel", { database })).rejects.toMatchObject({

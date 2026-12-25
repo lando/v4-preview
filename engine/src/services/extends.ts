@@ -160,6 +160,7 @@ export const mergeResolutionOverParent = (
   const logSources = mergeLogSources(parent.logSources, child.logSources);
   const launchers = mergeLaunchers(parent.launchers, child.launchers);
   const generatedCertificateEndpoint = mergeGeneratedCertificateEndpoint(parent, child, launchers);
+  const keyValueEndpoint = child.keyValueEndpoint ?? parent.keyValueEndpoint;
   const source = child.connection !== undefined || child.nonSqlCreds !== undefined ? child : parent;
   return {
     base: child.base,
@@ -168,6 +169,7 @@ export const mergeResolutionOverParent = (
     ...(launchers === undefined ? {} : { launchers }),
     ...(source.connection === undefined ? {} : { connection: source.connection }),
     ...(source.nonSqlCreds === undefined ? {} : { nonSqlCreds: source.nonSqlCreds }),
+    ...(keyValueEndpoint === undefined ? {} : { keyValueEndpoint }),
     ...(logSources === undefined ? {} : { logSources }),
     ...(tooling === undefined ? {} : { tooling }),
     ...(metadata === undefined ? {} : { metadata }),

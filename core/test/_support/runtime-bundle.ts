@@ -30,7 +30,7 @@ export const buildRuntimeTarGz = (
   return gzipSync(Buffer.concat(chunks));
 };
 
-export const nativeInitBridgeFixture = () => {
+export const nativeInitHelperFixture = () => {
   const elf = Buffer.alloc(120);
   elf.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]);
   elf.writeUInt16LE(2, 16);
@@ -40,42 +40,16 @@ export const nativeInitBridgeFixture = () => {
   elf.writeUInt16LE(56, 54);
   elf.writeUInt16LE(1, 56);
   elf.writeUInt32LE(1, 64);
-  const data = buildRuntimeTarGz([{ path: "./usr/bin/catatonit", bytes: elf }]);
-  const ar = Buffer.from(
-    `${"data.tar.gz".padEnd(16)}${"0".padEnd(12)}${"0".padEnd(6)}${"0".padEnd(6)}${"100644".padEnd(8)}${String(data.length).padEnd(10)}\`\n`,
-  );
-  const bytes = Buffer.concat([Buffer.from("!<arch>\n"), ar, data, Buffer.alloc(data.length % 2, 10)]);
   const licenseBytes = new TextEncoder().encode("fixture-catatonit-license\n");
   const pkg: NonNullable<ProviderLayerOptions["_catatonitPackage"]> = {
-    source: { url: "https://example.invalid/source.tar.gz", sha256: sha256Hex(data), sizeBytes: data.length },
-    url: "https://example.invalid/catatonit.deb",
-    filename: "catatonit.deb",
-    sha256: sha256Hex(bytes),
-    sizeBytes: bytes.length,
     binarySha256: sha256Hex(elf),
     binarySizeBytes: elf.length,
     elfMachine: 62,
-    member: "./usr/bin/catatonit",
-    version: "0.2.1-fixture",
     license: {
-      spdx: "GPL-2.0-or-later",
-      source: "https://example.invalid/source.tar.gz",
-      texts: [{ file: "COPYING", url: "https://example.invalid/COPYING", sha256: sha256Hex(licenseBytes) }],
+      texts: [{ file: "COPYING", sha256: sha256Hex(licenseBytes) }],
     },
   };
-  const download: ArtifactDownload = (request) => {
-    switch (request.url) {
-      case pkg.url:
-        return Effect.succeed({ bytes, sha256: pkg.sha256, path: "/fixture.deb" });
-      case "https://example.invalid/COPYING":
-        return Effect.succeed({
-          bytes: licenseBytes,
-          sha256: sha256Hex(licenseBytes),
-          path: "/fixture-COPYING",
-        });
-      default:
-        return Effect.die(new Error(`Unexpected native init fixture download: ${request.url}`));
-    }
-  };
-  return { version: "0.1.7", elf, licenseBytes, pkg, download };
+  const download: ArtifactDownload = (request) =>
+    Effect.die(new Error(`Native init helper ships in the bundle; unexpected download: ${request.url}`));
+  return { version: "0.1.8", elf, licenseBytes, pkg, download };
 };

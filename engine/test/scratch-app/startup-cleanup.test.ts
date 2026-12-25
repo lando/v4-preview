@@ -9,9 +9,14 @@ import {
   ServiceNotReadyError,
   ServiceStartError,
 } from "@lando/sdk/errors";
-import { ProviderId } from "@lando/sdk/schema";
-import { type RuntimeProviderShape, ScratchAppService, type ServiceRuntimeInfo } from "@lando/sdk/services";
-import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Scope } from "effect";
+import { ProviderId, SecretReference } from "@lando/sdk/schema";
+import {
+  BuildOrchestrator,
+  type RuntimeProviderShape,
+  ScratchAppService,
+  type ServiceRuntimeInfo,
+} from "@lando/sdk/services";
+import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Layer, Scope } from "effect";
 import { ScratchRegistry } from "../../src/scratch-app/registry.ts";
 import { failureOf } from "../subsystems/healthcheck/support.ts";
 import { withStartupFixture } from "./startup-fixture.ts";
@@ -474,3 +479,52 @@ test.skipIf(process.platform === "win32")(
     });
   },
 );
+
+test("a scratch start names every missing secret before it builds or applies", async () => {
+  const built: string[] = [];
+  const builder = Layer.succeed(
+    BuildOrchestrator,
+    BuildOrchestrator.of({
+      build: (plan) =>
+        Effect.sync(() => {
+          built.push(plan.id);
+          return { plan, artifacts: new Map() };
+        }),
+      buildApp: () => Effect.void,
+    }),
+  );
+  await withStartupFixture(
+    {
+      previewApply: (plan) =>
+        Effect.succeed(
+          Object.fromEntries(
+            Object.keys(plan.services).map((name) => [name, { change: { action: "create" } as const }]),
+          ),
+        ),
+    },
+    async (fixture) => {
+      const failure = failureOf(
+        await Effect.runPromiseExit(
+          acquire().pipe(Effect.scoped, Effect.provide(fixture.layer.pipe(Layer.provide(builder)))),
+        ),
+      );
+      if (!(failure instanceof ScratchAppError)) throw new TypeError("Expected a scratch failure");
+      expect(failure.cause).toMatchObject({
+        _tag: "SecretsUnavailableError",
+        failures: [
+          { _tag: "SecretNotFoundError", id: "SCRATCH_A", services: ["web"] },
+          { _tag: "SecretNotFoundError", id: "SCRATCH_B", services: ["web"] },
+        ],
+      });
+      expect({ built, applied: fixture.applied }).toEqual({ built: [], applied: [] });
+    },
+    {
+      web: {
+        environment: {
+          A: { _tag: "SecretRef", reference: SecretReference.make("SCRATCH_A") },
+          B: { _tag: "SecretRef", reference: SecretReference.make("SCRATCH_B") },
+        },
+      },
+    },
+  );
+});

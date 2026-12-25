@@ -86,6 +86,7 @@ services: { authored: { type: "compose", image: "authored:" + (++evaluations) } 
   installEngineComposition({
     bundledPluginModules: [],
     builtInCommands: { ids: [], aliases: [], topics: [] },
+    builtInEventCommands: { refused: new Map(), asks: new Set() },
     landofileRuntimeInputs: inputs,
     landofileSourcePorts: () => ({ sources: inputs.ports.sources }),
     hostProxyWorkerEntry: () => ({
@@ -93,6 +94,7 @@ services: { authored: { type: "compose", image: "authored:" + (++evaluations) } 
       entryPath: undefined,
       bunSourceEntryPath: "unused",
     }),
+    locateContainerHelper: () => Effect.die("Unused container helper"),
     resolveContainerHelper: () => Effect.die("Unused helper"),
   });
 });

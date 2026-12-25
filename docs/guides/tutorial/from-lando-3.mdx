@@ -48,7 +48,7 @@ If default setup fails and you have working system Docker, run `lando setup --pr
 
 ## lando shellenv
 
-`lando shellenv` prints the profile snippet that puts the Lando 4 install directory on PATH. It exports `LANDO_USER_DATA_ROOT` and uses the verified install record for installer-managed copies. Without a record, a compiled manual install uses its current executable directory. Applying the snippet can change which `lando` your shell finds first, so keep using an explicit executable path for Lando 3.
+`lando shellenv` prints the profile snippet that puts the Lando 4 install directory on PATH. It exports `LANDO_USER_DATA_ROOT` and uses the verified install record for installer-managed copies. Without a record, a compiled manual install uses its current executable directory. Applying the snippet can change which `lando` your shell finds first, so keep using an explicit executable path for Lando 3. The snippet also registers [Tab completion](../cli/shell-completion.mdx) for bash, zsh, fish, and PowerShell. Completion asks the `lando` on PATH for its script, so in a terminal where that's still Lando 3 it turns itself off.
 
 ```sh
 lando shellenv

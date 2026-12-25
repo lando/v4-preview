@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { bundledPluginModules } from "@lando/engine/composition";
-import { runAppEvent } from "@lando/engine/operations/events";
+import { builtInEventCommands, bundledPluginModules } from "@lando/engine/composition";
+import { runAppEvent, runPostAppEvent } from "@lando/engine/operations/events";
 import { withProjectEvents } from "@lando/engine/planner/effective-events";
 import { attachEffectiveTooling } from "@lando/engine/planner/effective-tooling";
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
@@ -40,14 +40,21 @@ import {
   type ToolingInvocation,
 } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { prepareDumpFile } from "@lando/sql/dump-file";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, Context, Effect, Exit, Layer, Queue, Schema, Stream } from "effect";
-import { type BuiltInCommandEntry, builtInEntryForSpec } from "../../src/cli/built-in-command-registry.ts";
+import { formatBugReport } from "../../src/cli/bug-report.ts";
+import {
+  type BuiltInCommandEntry,
+  builtInCommandEntries,
+  builtInEntryForSpec,
+} from "../../src/cli/built-in-command-registry.ts";
 import { makeNestedCommandInvocation, runCommandLifecycle } from "../../src/cli/command-lifecycle.ts";
 import { metaBunSpec, metaXSpec } from "../../src/cli/command-specs/meta-basic.ts";
 import { metaRecipesValidateSpec } from "../../src/cli/command-specs/meta-recipes.ts";
 import { makeEventCommandExecutor } from "../../src/cli/event-command-executor.ts";
 import { validateEventCommandInput } from "../../src/cli/event-command-input.ts";
+import { invokeOperation } from "../../src/cli/operations.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import { ResultTerminal } from "../../src/cli/result-terminal.ts";
 import { extractSpecParsedArgv } from "../../src/cli/spec/command-boundary.ts";
@@ -194,6 +201,46 @@ describe("EventCommandExecutorLayer.layer", () => {
       });
     },
   );
+
+  test("an event step that names a native-only command says what to run instead", async () => {
+    const harness = makeHarness();
+    const plan = withProjectEvents(eventPlan(), { "post-start": [{ command: "meta:setup" }] });
+    const error = await Effect.runPromise(
+      Effect.flip(runAppEvent(plan, "post-start")).pipe(
+        Effect.provideService(
+          EventCommandExecutor,
+          makeEventCommandExecutor(harness.context, builtInCommandEntries),
+        ),
+        Effect.provide(harness.context),
+      ),
+    );
+    expect(error).toMatchObject({
+      _tag: "LandofileEventStepFailedError",
+      message: expect.stringContaining("Command meta:setup cannot run through an embedded command event."),
+      remediation: "Run `lando setup` through the native CLI.",
+    });
+  });
+
+  test("refuses each built-in that lint reports as refused, with the same text", async () => {
+    // Given
+    const executor = makeEventCommandExecutor(makeHarness().context, builtInCommandEntries);
+    const { refused } = builtInEventCommands();
+    expect([...refused.keys()]).toEqual(expect.arrayContaining(["meta:setup", "meta:events:follow"]));
+    for (const [command, refusal] of refused) {
+      const input = { command, flags: {}, args: {}, argv: [], cwd: "/workspace/demo" };
+      for (const attempt of [executor.validate?.(input) ?? Effect.void, executor.run(input)]) {
+        // When
+        const error = await Effect.runPromise(Effect.flip(attempt));
+        // Then
+        expect(error).toMatchObject({
+          _tag: "NotImplementedError",
+          commandId: command,
+          message: refusal.message,
+          remediation: refusal.remediation,
+        });
+      }
+    }
+  });
 
   test.each([
     { isTTY: true, columns: 37, colorMode: "never" as const },
@@ -564,6 +611,89 @@ describe("EventCommandExecutorLayer.layer", () => {
       source: "elected",
       error: primary,
       additionalErrors: [{ role: "cleanup", error: defect }],
+    });
+  });
+
+  describe("a crash in a post-start command", () => {
+    const crash = new TypeError("nested command crashed");
+    const crashingStart = (step: Record<string, unknown> = {}) => {
+      const harness = makeHarness();
+      const executor = makeEventCommandExecutor(harness.context, [
+        entryFor({ ...testSpec(() => Effect.void), id: "meta:test:quiet" }),
+        entryFor(testSpec(() => Effect.die(crash))),
+      ]);
+      const plan = withProjectEvents(eventPlan(), {
+        "post-start": [{ command: "meta:test:quiet" }, { command: "meta:test:event-command", ...step }],
+      });
+      return {
+        harness,
+        start: runPostAppEvent(plan, "post-start").pipe(
+          Effect.provideService(EventCommandExecutor, executor),
+          Effect.provideService(requireProjectEvent, () => Effect.void),
+          Effect.provide(harness.context),
+        ),
+      };
+    };
+    const eventStep = "post-start step 2";
+
+    test.each([{}, { ignoreError: true }])("fails the start instead of warning (%j)", async (step) => {
+      // Given
+      const { harness, start } = crashingStart(step);
+      // When
+      const exit = await Effect.runPromiseExit(start);
+      // Then
+      if (!Exit.isFailure(exit)) throw new Error("expected the crash to fail the start");
+      expect(failureOutcomeFromCause(exit.cause)).toMatchObject({
+        kind: "defect",
+        failureContext: { eventStep, eventCommand: "meta:test:event-command" },
+      });
+      expect(Cause.squash(exit.cause)).toBe(crash);
+      expect(harness.events.filter((event) => event._tag === "message.warn")).toEqual([]);
+    });
+
+    test.each(["text", "json"] as const)("reports the crash and its step in %s output", async (format) => {
+      // Given
+      const io = createBufferedRendererIO();
+      const exitCodes: number[] = [];
+      // When
+      await runWithRendererHandling(crashingStart().start, {
+        runtime: Layer.empty,
+        rendererMode: format === "json" ? "json" : "plain",
+        resultFormat: format,
+        command: "app:start",
+        resultSchema: Schema.Unknown,
+        io,
+        sourceEnv: {},
+        setExitCode: (code) => {
+          exitCodes.push(code);
+        },
+        formatError: (failure) =>
+          formatBugReport({
+            ...failure,
+            context: { commandId: "app:start", cacheRoot: "/cache" },
+            rendererMode: "plain",
+          }),
+      });
+      // Then
+      expect(exitCodes).toEqual([1]);
+      if (format === "json") {
+        expect(JSON.parse(io.stdout())).toMatchObject({
+          ok: false,
+          error: {
+            _tag: "LandoInternalError",
+            context: { eventStep, eventCommand: "meta:test:event-command" },
+          },
+        });
+        return;
+      }
+      expect(io.stdout()).toBe("");
+      expect(io.stderr()).toContain("nested command crashed");
+      expect(io.stderr()).toContain(`eventStep: ${eventStep}`);
+      expect(io.stderr()).toContain("eventCommand: meta:test:event-command");
+    });
+
+    test("reaches a library caller as the crash itself", async () => {
+      await expect(Effect.runPromise(invokeOperation(crashingStart().start))).rejects.toBe(crash);
     });
   });
 
@@ -2051,3 +2181,78 @@ test("an app that shadows a user plugin's certificate authority does not change 
     await rm(root, { recursive: true, force: true });
   }
 }, 60_000);
+
+/** Runs a `db:import` event step whose link is replaced once approval has seen it. */
+const importThroughEvent = async (swap: boolean) => {
+  const temp = await realpath(await mkdtemp(join(tmpdir(), "lando-event-read-")));
+  const root = join(temp, "project");
+  const link = join(root, "dump.sql");
+  try {
+    await mkdir(root);
+    await writeFile(join(temp, "approved.sql"), "approved");
+    await writeFile(join(temp, "secret.txt"), "secret");
+    await symlink(join(temp, "approved.sql"), link);
+    const plan = withProjectEvents(
+      makeAppPlanFixture({
+        id: AppId.make("event-read"),
+        name: "event-read",
+        slug: "event-read",
+        root: AbsolutePath.make(root),
+        services: {},
+      }),
+      { "post-start": [{ command: "db:import", args: { file: "dump.sql" } }] },
+    );
+    const imported: string[] = [];
+    const spec: LandoCommandSpec = {
+      id: "db:import",
+      summary: "Import a dump.",
+      namespace: "meta",
+      bootstrap: "none",
+      resultSchema: Schema.Unknown,
+      args: { file: Args.string({ required: true }) },
+      run: () =>
+        prepareDumpFile({
+          file: link,
+          stagingDir: join(temp, "staging"),
+          privateFileAccess: ownerOnlyFileAccess,
+        }).pipe(
+          Effect.flatMap(({ path }) => Effect.promise(() => readFile(path, "utf8"))),
+          Effect.map((text) => imported.push(text)),
+          Effect.scoped,
+        ),
+    };
+    const context = makeHarness().context;
+    const exit = await Effect.runPromiseExit(
+      runAppEvent(plan, "post-start").pipe(
+        Effect.provideService(requireProjectEvent, () =>
+          Effect.promise(async () => {
+            if (!swap) return;
+            await unlink(link);
+            await symlink(join(temp, "secret.txt"), link);
+          }),
+        ),
+        Effect.provideService(
+          EventCommandExecutor,
+          makeEventCommandExecutor(context, [builtInEntryForSpec(spec)]),
+        ),
+        Effect.provide(context),
+      ),
+    );
+    return { imported, error: Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined };
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
+};
+
+test("an event's db:import reads the linked file that was approved", async () => {
+  expect(await importThroughEvent(false)).toEqual({ imported: ["approved"], error: undefined });
+});
+
+test("the read scope of an approved step reaches the command's file reader", async () => {
+  const { imported, error } = await importThroughEvent(true);
+  expect(imported).toEqual([]);
+  expect(error).toMatchObject({
+    _tag: "LandofileEventStepFailedError",
+    outputTail: expect.stringContaining("secret.txt, which this project has no approval to read"),
+  });
+});

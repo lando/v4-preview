@@ -164,6 +164,7 @@ const deleteCandidate = Effect.fnUntraced(function* (
 
 export const skippedVolume = (volume: VolumeDeletion, reason: string): SkippedVolume => ({
   appId: volume.appId,
+  kind: "volume",
   resource: volume.name,
   reason,
 });

@@ -8,12 +8,18 @@ import type {
   EngineHttpResponse,
   PodmanApiClient,
 } from "@lando/container-runtime/engine-api";
+import { installBuildSecretSteps } from "@lando/container-runtime/testing/build-secret-steps";
 import {
   installSupervisedExecFixture,
   profileSnapshotPutResponse,
 } from "@lando/container-runtime/testing/exec-supervision";
 import { missingContainerStream } from "@lando/container-runtime/testing/missing-container";
-import { createsParkHolder } from "@lando/container-runtime/testing/park-holder";
+import {
+  createsParkHolder,
+  createsUnavailableImage,
+  settleContainerWait,
+} from "@lando/container-runtime/testing/park-holder";
+import { installSecretFileArchives } from "@lando/container-runtime/testing/secret-file-archives";
 import {
   type VolumeArchiveSnapshot,
   inspectNamedVolumeBinds,
@@ -285,6 +291,8 @@ const makeFakeApi = (
         }
         if (request.path.startsWith("/containers/create")) {
           const name = new URLSearchParams(request.path.slice(request.path.indexOf("?") + 1)).get("name");
+          if (createsUnavailableImage(request.body))
+            return { status: 500, body: JSON.stringify({ message: "image is unavailable" }) };
           if (name !== null && name.length > 0) {
             existing.add(name);
             configs.set(name, request.body);
@@ -344,9 +352,14 @@ const makeFakeApi = (
             status: 200,
             body: JSON.stringify({
               Id: containerIds.get(name) ?? `${name}-id`,
+              HostConfig: { RestartPolicy: { Name: "no" } },
               Config: configs.get(name),
               Mounts: inspectNamedVolumeBinds(configs.get(name), createdVolumes),
-              State: { Running: running.has(name), Status: running.has(name) ? "running" : "stopped" },
+              State: {
+                Running: running.has(name),
+                Status: running.has(name) ? "running" : "stopped",
+                ExitCode: 0,
+              },
             }),
           };
         }
@@ -376,7 +389,7 @@ const makeFakeApi = (
           status: 500,
           body: JSON.stringify({ error: `unhandled ${request.method} ${request.path}` }),
         };
-      }),
+      }).pipe(Effect.tap(() => settleContainerWait(request.path, { configs, running }))),
     stream: (request) => {
       calls.push(request);
       const pulled = pulledImageReference(request);
@@ -411,6 +424,8 @@ const makeFakeApi = (
   };
 
   installSupervisedExecFixture(api);
+  installSecretFileArchives(api);
+  installBuildSecretSteps(api);
   return { api, calls, reclaimableVolumes };
 };
 
@@ -866,6 +881,7 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
   };
 
   installSupervisedExecFixture(api);
+  installSecretFileArchives(api);
   return { api, calls };
 };
 
@@ -928,7 +944,7 @@ describe("provider-lando RuntimeProvider contract", () => {
       ),
     );
     expect(fake.calls.some((call) => call.path === "/networks/create")).toBe(true);
-    expect(fake.calls.some((call) => call.path === "/networks/lando-myapp")).toBe(true);
+    expect(fake.calls.some((call) => /^\/networks\/lando-contract-[0-9a-f]{8}$/u.test(call.path))).toBe(true);
   });
 
   test("passes the SDK provider contract on a verified managed Linux socket", async () => {

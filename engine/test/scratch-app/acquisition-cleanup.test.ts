@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { makeLandoPaths, privateMountsContainerDir, privateMountsOwnerDir } from "@lando/paths";
 import { failureOutcomeFromCause } from "@lando/sdk/command-result";
 import {
   EventError,
@@ -8,6 +9,7 @@ import {
   ProviderUnavailableError,
   ScratchAppError,
 } from "@lando/sdk/errors";
+import { planAppIdentity } from "@lando/sdk/schema";
 import { type ScratchAcquireInput, ScratchAppService } from "@lando/sdk/services";
 import { Cause, Deferred, Effect, Exit, Fiber } from "effect";
 import { withStartupFixture } from "./startup-fixture.ts";
@@ -176,6 +178,37 @@ test("scope-close event failure warns with the scratch id after successful remov
         message: "Subscriber rejected the removal notification",
         remediation: "Repair the scratch destroy subscriber.",
       }),
+    },
+  );
+});
+
+test("failed scratch acquisition removes private mounts published during start", async () => {
+  let ownerKey: string | undefined;
+  await withStartupFixture(
+    {
+      apply: (appliedPlan) =>
+        Effect.gen(function* () {
+          const userDataRoot = makeLandoPaths().roots.userDataRoot;
+          ownerKey = planAppIdentity(appliedPlan).ownerKey;
+          const copy = join(privateMountsContainerDir(userDataRoot, ownerKey, "lando", "web"), "copy-c");
+          yield* Effect.promise(() => Bun.write(copy, "failed-scratch-secret"));
+          return yield* Effect.fail(
+            new ProviderUnavailableError({
+              providerId: "lando",
+              operation: "apply",
+              message: "Simulated start failure.",
+              remediation: "Retry.",
+            }),
+          );
+        }),
+    },
+    async ({ layer, root }) => {
+      const result = await Effect.runPromise(
+        acquire().pipe(Effect.scoped, Effect.result, Effect.provide(layer)),
+      );
+      expect(result._tag).toBe("Failure");
+      expect(ownerKey).toBeDefined();
+      expect(existsSync(privateMountsOwnerDir(root, ownerKey ?? ""))).toBe(false);
     },
   );
 });

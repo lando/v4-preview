@@ -33,13 +33,116 @@ services:
 
 From that directory, run `lando start`, then `lando info` to inspect the services and their connection details.
 
-`configs:` grants are realized as read-only binds. Declare the file at the top level, grant it onto a service with `source` / `target` / `mode`, and the bundled providers mount it. Use this for a file such as a custom `php.ini`. With `mode`, Lando mounts a private copy of the file with those permissions, and editing the file gives the container a new copy on the next `lando start`. A grant takes a path like any other mount: two grants, or a grant and a `volumes:` entry, at the same container path fail `lando app:config:lint`, and a `mounts:` entry at that path wins. `uid` and `gid` are not supported, because Lando cannot change the owner of a host file it mounts; use `mode` so the service user can read it.
+`configs:` grants are realized as read-only files. Declare the config at the top level with `file:` or [`content:`](#write-a-small-file-in-the-landofile), grant it onto a service with `source` / `target` / `mode`, and the bundled providers mount it. Use this for a file such as a custom `php.ini`. With `mode`, Lando mounts a private copy of the file with those permissions, and editing the file gives the container a new copy on the next `lando start`. Lando removes superseded copies when the service starts and removes the app's copies on `lando destroy`. A grant takes a path like any other mount: two grants, or a grant and a `volumes:` entry, at the same container path fail `lando app:config:lint`, and a `mounts:` entry at that path wins. `uid` and `gid` are not supported, because Lando cannot change the owner of the file it mounts; use `mode` so the service user can read it. A [`secrets:` file](#paste-compose-secrets) takes all three.
 
-Use `mode: 0440` for read permission for the owner and group. An unquoted mode with a leading zero and only digits `0` through `7` is octal in `configs:` and `secrets:` grants and in `volumes:` entries with `tmpfs.mode`. Without a leading zero, `mode: 440` is decimal and means octal `0670`, which sets the group write bit. Config and secret grants also accept `"0440"`; a tmpfs mode must be a number.
+Use `mode: 0440` for read permission for the owner and group. An unquoted mode with a leading zero and only digits `0` through `7` is octal in `configs:` and `secrets:` grants, in inline `mounts:` entries, and in `volumes:` entries with `tmpfs.mode`. Without a leading zero, `mode: 440` is decimal and means octal `0670`, which sets the group write bit. Grants and inline mounts also accept `"0440"`; a tmpfs mode must be a number.
 
 A string `command:` or `entrypoint:` on a `type: compose` service splits into argv the way Compose does: whitespace separates, quotes group, no shell runs. Neither a string nor a list starts a shell on its own; put `sh -c '<script>'` in the argv yourself when you need pipes, `&&`, or variable expansion. See [Add a Compose service](../services/compose-passthrough.mdx) for the details.
 
 A service-level `networks:` key works too, with one difference from Compose: it adds networks and never takes the service off the app network. Declare each network under top-level `networks:` first. If you'd rather not paste at all, top-level `include:` pulls a whole compose file in as services. See [Reach another project's services](./networks.mdx) for both, plus external networks, app-owned networks, and the names you get on them.
+
+## Write a small file in the Landofile
+
+When a service needs a config file of a few lines, write its text in the Landofile instead of committing a file next to it. This example writes one file each way:
+
+```yaml fixture="compose-inline-files/.lando.yml"
+name: compose-inline-files
+configs:
+  greeting:
+    content: |
+      Hello from {{ app.name }}
+services:
+  worker:
+    type: compose
+    image: alpine:3.20
+    user: nobody
+    appMount: false
+    command: sleep infinity
+    mounts:
+      - type: inline
+        target: /etc/demo/settings.ini
+        content: |
+          memory_limit = 1G
+    configs:
+      - source: greeting
+        target: /etc/demo/greeting
+        mode: 0444
+```
+
+- `mounts:` with `type: inline` writes a file for one service.
+- `configs.<name>.content` is the Compose spelling. Use it when several services need the same text, or when you paste a Compose file that already has it.
+
+After `lando start`, read both files as the service's user:
+
+```sh
+lando exec worker -- cat /etc/demo/settings.ini /etc/demo/greeting
+```
+
+The output is:
+
+```text
+memory_limit = 1G
+Hello from compose-inline-files
+```
+
+Both work on every service type. Lando writes the text to a read-only file with mode `0444`, so any service user can read it. Set `mode:` to change that, from `0400` to `0555`; use `0555` for a script the service runs. After you edit the text, `lando start` gives the container the new file.
+
+[Expressions](../landofile/expressions.mdx) work in the text. To keep a literal `${NAME}`, write `$${NAME}`. A `configs:` entry that reads a host variable with `environment:` is rejected; write `content: "{{ env.NAME }}"` instead.
+
+The text can be up to 64 KiB, but keep a file on the host, with `source:` or `file:`, when you edit it often, share it with production, or want your editor or a linter to check it. Don't put passwords or tokens in `content`: Lando stores the text in its plan and in a copy on your host, and lint rejects `${secret:...}` there. Declare them under [`secrets:`](#paste-compose-secrets) instead.
+
+A config takes either `file:` or `content:`. When `.lando.local.yml` sets a `configs:` entry that your Landofile already has, it replaces the whole entry, so you can swap `content:` for a `file:` of your own.
+
+## Paste Compose secrets
+
+Top-level `secrets:` and a service's `secrets:` list work as they do in Compose. Each secret becomes a file in the service's container, at `/run/secrets/<name>` unless you set `target`. Save this as `.lando.yml`:
+
+```yaml fixture="compose-secrets/.lando.yml"
+name: compose-secrets
+secrets:
+  db_password:
+    file: ./db_password.txt
+  api_token:
+    environment: API_TOKEN
+services:
+  db:
+    type: compose
+    image: postgres:17-alpine
+    appMount: false
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets:
+      - db_password
+  worker:
+    type: compose
+    image: alpine:3.20
+    appMount: false
+    command: sleep infinity
+    secrets:
+      - source: api_token
+        target: /etc/worker/token
+        mode: 0400
+```
+
+Put a password in `db_password.txt` beside it, keep that file out of git, and set `API_TOKEN` in your shell. After `lando start`, `lando info` lists `/run/secrets/db_password` and `/etc/worker/token` as `secret file` rows and names where each came from, never the value.
+
+These carry over from a Compose file unchanged:
+
+- `file:` and `environment:` sources
+- the short form, a name, and the long form with `source`, `target`, `uid`, `gid`, and `mode`
+- the default path `/run/secrets/<name>` and the default mode `0444`
+- `<NAME>_FILE` variables on `type: compose` services, as `db` uses above
+- `build.secrets`, on the `lando` and `podman` providers
+
+These differ:
+
+- `external: true` fails lint. Lando doesn't read secrets from the container engine, so give the entry a `file`, an `environment`, or a `content`.
+- `content:` must hold a `${secret:...}` reference. Lando refuses plain text there, because it would have to store it. A service can also list the reference itself, without a top-level entry.
+- Lando copies the value into the container before the container first starts. It doesn't mount the host file, so run `lando restart` after you change it, and Lando replaces the container.
+- A secret holds at most 64 KiB, and its `target` can't be inside the app mount or a volume.
+- On the `docker` provider, a service with `read_only: true` can't have secret files.
+
+[Give a service a secret as a file](./secret-files.mdx) has the full rules, including how to read a value from 1Password.
 
 ## Limit memory, CPU, and processes
 
@@ -257,6 +360,69 @@ the Lando feature stack entirely.
     </Step>
     <Step name="cleanup-log-size">
       <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="inline-files-lint" render>
+    <Step name="lint-inline-files">
+      <UseFixture name="compose-inline-files" />
+      <Run command="lando app:config:lint --format=json" />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+    </Step>
+    <Step name="plan-inline-files">
+      <Run command="lando app:cache:refresh" />
+      <Verify command={`lando info --create-config --jq '[.result.services[0].createConfig.mounts[] | [.target, .delivery] | join(" ")] | sort | join(", ")'`} expect={{ stdout: "/etc/demo/greeting staged-copy, /etc/demo/settings.ini staged-copy\n" }} />
+    </Step>
+    <Step name="reject-refused-text">
+      <UseFixture name="compose-inline-files-refused" />
+      <Run command="lando app:config:lint --format=json" expectExit={1} />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | .path | join(".")] | sort | join(" ")'`} expectExit={1} expect={{ stdout: "configs.fromenv.environment configs.token.content services.worker.mounts.0.source\n" }} />
+    </Step>
+    <Step name="cleanup-inline-files">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="compose-secrets-lint" render>
+    <Step name="lint-compose-secrets">
+      <UseFixture name="compose-secrets" />
+      <Run command="lando app:config:lint --format=json" />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+    </Step>
+    <Step name="plan-compose-secrets">
+      <Run command="lando app:cache:refresh" />
+      <Verify command={`lando info --jq '[.result.services[] | .secretFiles[] | [.target, .name, .source] | join(" ")] | sort | join(", ")'`} expect={{ stdout: "/etc/worker/token api_token environment, /run/secrets/db_password db_password file\n" }} />
+    </Step>
+    <Hidden reason="An external secret is refused at its own path">
+      <Step name="reject-external-secret">
+        <Run command="lando app:config:set secrets.db_password '{external: true}' --type yaml" />
+        <Verify command={`lando app:config:lint --jq '[.result.violations[] | .path | join(".")] | join(" ")'`} expectExit={1} expect={{ stdout: "secrets.db_password.external\n" }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup-compose-secrets">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="inline-files-live" layer="e2e" timeout={300000} render={false} reason="A non-root service reads an inline mount and a config's text, cannot change either, and sees edited text after the next start">
+    <Step name="start">
+      <UseFixture name="compose-inline-files" />
+      <Run command="lando start" />
+    </Step>
+    <Step name="read">
+      <Verify command="lando exec worker -- id -un" expect={{ stdout: "nobody\n" }} />
+      <Verify command="lando exec worker -- cat /etc/demo/settings.ini /etc/demo/greeting" expect={{ stdout: "memory_limit = 1G\nHello from compose-inline-files\n" }} />
+      <Verify command="lando exec worker -- stat -c %a /etc/demo/settings.ini /etc/demo/greeting" expect={{ stdout: "444\n444\n" }} />
+      <Verify command="lando exec worker --user root -- sh -c 'echo changed > /etc/demo/greeting'" expectExit={1} expect={{ stderr: { regex: "Read-only file system" } }} />
+    </Step>
+    <Step name="edit">
+      <Run command="lando app:config:set configs.greeting.content edited" />
+      <Run command="lando start" />
+      <Verify command="lando exec worker -- cat /etc/demo/greeting" expect={{ stdout: "edited" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
 

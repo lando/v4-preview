@@ -12,7 +12,8 @@ import {
 } from "@lando/sdk/schema";
 import type { ServiceRuntimeInfo } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
-import { Effect } from "effect";
+import { type Duration, Effect, Fiber } from "effect";
+import { TestClock } from "effect/testing";
 import { APP_LABEL, STORE_LABEL, VOLUME_INSTANCE_LABEL } from "../src/labels.ts";
 import {
   type QuietVolumeHolder,
@@ -46,6 +47,16 @@ const makePlan = (): AppPlan =>
     primaryService: service,
   });
 
+/** Run a proof and let `elapsed` pass on the test clock. */
+const proveWithin = <A>(elapsed: Duration.Input, proof: Effect.Effect<A>) =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(proof);
+      yield* TestClock.adjust(elapsed);
+      return yield* Fiber.join(fiber);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
 const makeFixture = (
   overrides: {
     readonly presence?: "present" | "absent";
@@ -77,6 +88,16 @@ const makeFixture = (
     [VOLUME_INSTANCE_LABEL]: generation,
     ...volumeOwnershipLabels(plan, store),
   });
+
+  const observedVolume = () =>
+    Effect.sync(() => {
+      calls.push("observeBoundVolume");
+      return {
+        ref: { app: planDataId(plan), store: store.name, scope: store.scope },
+        identity: identity(),
+        labels: labels(),
+      };
+    });
 
   const provider: QuietVolumeProvider = {
     id: plan.provider,
@@ -119,15 +140,7 @@ const makeFixture = (
               labels: labels(),
             };
       }),
-    observeBoundVolume: () =>
-      Effect.sync(() => {
-        calls.push("observeBoundVolume");
-        return {
-          ref: { app: planDataId(plan), store: store.name, scope: store.scope },
-          identity: identity(),
-          labels: labels(),
-        };
-      }),
+    observeBoundVolume: () => observedVolume(),
     volumeHolders: (_ref, options) =>
       Effect.sync(() => {
         calls.push("volumeHolders");
@@ -137,8 +150,13 @@ const makeFixture = (
   };
 
   return {
-    prove: (occupant: QuietVolumeOccupant, replaced: Partial<QuietVolumeProvider> = {}) =>
-      Effect.runPromise(
+    prove: (
+      occupant: QuietVolumeOccupant,
+      replaced: Partial<QuietVolumeProvider> = {},
+      elapsed: Duration.Input = 0,
+    ) =>
+      proveWithin(
+        elapsed,
         proveQuietVolume({
           provider: { ...provider, ...replaced },
           plan,
@@ -149,6 +167,7 @@ const makeFixture = (
           purpose: "read",
         }),
       ),
+    observedVolume,
     calls,
     reclaimFlags,
     setGeneration: (next: string) => {
@@ -250,3 +269,50 @@ test("returns structured refusals for generation change, container drift, and ob
   const failProof = await f.prove({ kind: "none" }, { volumeHolders: () => Effect.fail(error) });
   expect(failProof).toEqual({ kind: "refused", reason: "observation-failed", step: "holders", cause: error });
 });
+
+test("a volume observation that takes 5 seconds on a busy host still proves the volume quiet", async () => {
+  const f = makeFixture({ containerStatus: "exited" });
+  const proof = await f.prove(
+    stopped,
+    {
+      observeBoundVolume: () => f.observedVolume().pipe(Effect.delay("5 seconds")),
+    },
+    "5 seconds",
+  );
+  expect(proof.kind).toBe("quiet");
+});
+
+test("a timed-out volume observation is asked again", async () => {
+  const f = makeFixture({ containerStatus: "exited" });
+  let attempts = 0;
+  const proof = await f.prove(
+    stopped,
+    {
+      observeBoundVolume: () => Effect.suspend(() => (++attempts < 3 ? Effect.never : f.observedVolume())),
+    },
+    "20 seconds",
+  );
+  expect(proof.kind).toBe("quiet");
+  expect(attempts).toBe(3);
+});
+
+test.each(["volume", "container"] as const)(
+  "a %s observation that never answers is refused after 30 seconds with a plain message",
+  async (step) => {
+    const f = makeFixture({ containerStatus: "exited" });
+    const proof = await f.prove(
+      stopped,
+      step === "volume" ? { observeBoundVolume: () => Effect.never } : { inspect: () => Effect.never },
+      "30 seconds",
+    );
+    expect(proof).toMatchObject({
+      kind: "refused",
+      reason: "observation-failed",
+      step,
+      cause: {
+        _tag: "ProviderUnavailableError",
+        message: `The container runtime did not finish reading the database ${step} within 30 seconds.`,
+      },
+    });
+  },
+);

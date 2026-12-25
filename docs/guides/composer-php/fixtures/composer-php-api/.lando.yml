@@ -1,0 +1,13 @@
+name: composer-php-api
+primary: web
+services:
+  web:
+    type: php:8.3
+  api:
+    type: php:8.3
+tooling:
+  composer:
+    service: api
+    cmd: [composer]
+    dir: /app/api
+    wrapper: true

@@ -26,6 +26,7 @@ describe("landofile network trust wiring", () => {
     const composition: EngineCompositionInputs = {
       bundledPluginModules: [],
       builtInCommands: { ids: [], aliases: [], topics: [] },
+      builtInEventCommands: { refused: new Map(), asks: new Set() },
       landofileRuntimeInputs: {
         ports: {
           resolveUserCacheRoot: () => "/tmp/cache",
@@ -51,6 +52,7 @@ describe("landofile network trust wiring", () => {
         entryPath: undefined,
         bunSourceEntryPath: "/tmp/lando.ts",
       }),
+      locateContainerHelper: () => Effect.die("Unused container helper"),
       resolveContainerHelper: () => Effect.die("resolveContainerHelper should not run in this unit test"),
     };
     installEngineComposition(composition);
@@ -89,6 +91,7 @@ describe("landofile network trust wiring", () => {
     installEngineComposition({
       bundledPluginModules: [],
       builtInCommands: { ids: [], aliases: [], topics: [] },
+      builtInEventCommands: { refused: new Map(), asks: new Set() },
       landofileRuntimeInputs: {
         ports: {
           resolveUserCacheRoot: () => "/tmp/cache",
@@ -106,6 +109,7 @@ describe("landofile network trust wiring", () => {
         entryPath: undefined,
         bunSourceEntryPath: "/tmp/lando.ts",
       }),
+      locateContainerHelper: () => Effect.die("Unused container helper"),
       resolveContainerHelper: () => Effect.die("unused"),
     });
 

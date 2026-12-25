@@ -1,6 +1,12 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { AppPlacementError, type GlobalAppError, ScratchAppError } from "@lando/sdk/errors";
-import { type AppPlanBase, type RouterConfig, type ServicePlan, isDownRunStatus } from "@lando/sdk/schema";
+import {
+  type AppPlanBase,
+  type RouterConfig,
+  type ServiceContainerChange,
+  type ServicePlan,
+  isDownRunStatus,
+} from "@lando/sdk/schema";
 import type { BuildOrchestrator, RouterServiceShape } from "@lando/sdk/services";
 import type { ProgressEmitter } from "@lando/sdk/task-progress";
 import { Effect } from "effect";
@@ -8,6 +14,7 @@ import { routerEnabled } from "../config/router-config.ts";
 import { verifyGlobalConsumerAdmission } from "../operations/global-consumer-lease.ts";
 import { observeServices } from "../operations/service-observation.ts";
 import { waitForServiceReadiness } from "../operations/service-readiness.ts";
+import { filteredPlan } from "../operations/service-selection.ts";
 import { flushPreparedFileSyncSessions, startFileSyncSessions } from "../operations/start-file-sync.ts";
 import { withRoutesStartProgress } from "../operations/start-progress-phases.ts";
 import { withActivationObservations } from "../services/build-app-observation.ts";
@@ -21,17 +28,17 @@ import { applyAppRoutes, publishAppRoutes } from "./routes.ts";
 import { completeGlobalGroups } from "./startup-completion-groups.ts";
 
 type Readiness = Parameters<typeof waitForServiceReadiness>[0];
-type UserStart = Readiness & {
+type UserCompletion = Readiness & {
   readonly routeUrls?: PreparedRouteUrls | undefined;
-  readonly policy: "user-start";
+  readonly wave?: { readonly plan: AppPlanBase; readonly index: number };
   readonly builds: typeof BuildOrchestrator.Service;
   readonly router: RouterServiceShape;
   readonly events: ProgressEmitter;
   readonly landofileRouter?: RouterConfig;
   readonly forceAppBuild?: boolean;
 };
-type Selected = Readiness & {
-  readonly routeUrls?: PreparedRouteUrls | undefined;
+type UserStart = UserCompletion & { readonly policy: "user-start" };
+type Selected = UserCompletion & {
   readonly policy: "selected" | "selected-start";
   readonly selectedPlan: AppPlanBase;
   /**
@@ -39,12 +46,8 @@ type Selected = Readiness & {
    * routes of services that are up; the applied record keeps the whole table.
    */
   readonly routePlan: AppPlanBase;
-  readonly builds: typeof BuildOrchestrator.Service;
-  readonly router: RouterServiceShape;
-  readonly events: ProgressEmitter;
-  readonly landofileRouter?: RouterConfig;
-  readonly forceAppBuild?: boolean;
 };
+type Intermediate = { readonly policy: "user-wave"; readonly request: UserStart | Selected };
 type EnsureGlobal = Readiness & { readonly policy: "ensure-global" };
 type Scratch = Readiness & {
   readonly routeUrls?: PreparedRouteUrls | undefined;
@@ -62,24 +65,41 @@ export type GlobalGroups<E> = {
   readonly outcome: {
     readonly builtPlan: AppPlanBase;
     readonly services: ReadonlyArray<ServicePlan>;
+    readonly changes: Readonly<Record<string, ServiceContainerChange>>;
     readonly credentialUnready?: Readiness["credentialUnready"];
     readonly failures: ReadonlyArray<{ readonly names: ReadonlyArray<string>; readonly error: E }>;
   };
   readonly signal?: AbortSignal;
 };
 
-const userStart = Effect.fn("StartupCompletion.userStart")(function* (request: UserStart) {
-  yield* flushPreparedFileSyncSessions(request.plan);
+const completeAppBuild = Effect.fn("StartupCompletion.appBuild")(function* (request: UserStart | Selected) {
+  const selected = request.policy === "user-start" ? request.plan : request.selectedPlan;
+  const plan = request.wave?.plan ?? selected;
+  // A relaunch resumes all selected sessions once. Later prepare jobs may have written again.
+  if (request.policy === "selected" && !request.wave?.index)
+    yield* startFileSyncSessions(selected, request.events);
+  else yield* flushPreparedFileSyncSessions(plan);
   yield* withBuildProvider(
     withActivationObservations(
-      request.builds.buildApp(request.plan, {
+      request.builds.buildApp(plan, {
         ...(request.forceAppBuild === true ? { force: true } : {}),
         ...(request.signal === undefined ? {} : { signal: request.signal }),
       }),
       request.initial,
+      request.wave === undefined
+        ? undefined
+        : {
+            plan:
+              request.initial === undefined ? selected : filteredPlan(selected, [...request.initial.keys()]),
+            index: request.wave.index,
+          },
     ),
     request.provider,
   );
+});
+
+const userStart = Effect.fn("StartupCompletion.userStart")(function* (request: UserStart) {
+  yield* completeAppBuild(request);
   yield* verifyGlobalConsumerAdmission;
   const routes = applyAppRoutes(request.router, request.plan, request.events, request.landofileRouter).pipe(
     Effect.flatMap(({ authorities }) => verifyPublishedRouteUrls(request.routeUrls, authorities)),
@@ -123,20 +143,7 @@ const publishedRoutePlan = Effect.fnUntraced(function* (request: Selected) {
 });
 
 const selected = Effect.fn("StartupCompletion.selected")(function* (request: Selected) {
-  // A selected relaunch resumes and flushes every selected session; a selected start already
-  // established them before apply and flushes only what a prepare job may have written.
-  if (request.policy === "selected") yield* startFileSyncSessions(request.selectedPlan, request.events);
-  else yield* flushPreparedFileSyncSessions(request.selectedPlan);
-  yield* withBuildProvider(
-    withActivationObservations(
-      request.builds.buildApp(request.selectedPlan, {
-        ...(request.forceAppBuild === true ? { force: true } : {}),
-        ...(request.signal === undefined ? {} : { signal: request.signal }),
-      }),
-      request.initial,
-    ),
-    request.provider,
-  );
+  yield* completeAppBuild(request);
   yield* verifyGlobalConsumerAdmission;
   const routePlan = yield* publishedRoutePlan(request);
   const selectedServices = new Set(Object.keys(request.selectedPlan.services));
@@ -198,13 +205,19 @@ const scratch = Effect.fn("StartupCompletion.scratch")(function* (request: Scrat
   return yield* waitForServiceReadiness(request);
 });
 
-export function completeStartup(request: UserStart): ReturnType<typeof userStart>;
-export function completeStartup(request: Selected): ReturnType<typeof selected>;
+export function completeStartup(request: Intermediate): ReturnType<typeof completeAppBuild>;
+export function completeStartup(
+  request: UserStart | Selected,
+): ReturnType<typeof userStart> | ReturnType<typeof selected>;
 export function completeStartup(request: EnsureGlobal): ReturnType<typeof waitForServiceReadiness>;
 export function completeStartup(request: Scratch): ReturnType<typeof scratch>;
 export function completeStartup<E>(request: GlobalGroups<E>): ReturnType<typeof completeGlobalGroups<E>>;
-export function completeStartup<E>(request: UserStart | Selected | EnsureGlobal | Scratch | GlobalGroups<E>) {
+export function completeStartup<E>(
+  request: Intermediate | UserStart | Selected | EnsureGlobal | Scratch | GlobalGroups<E>,
+) {
   switch (request.policy) {
+    case "user-wave":
+      return completeAppBuild(request.request);
     case "user-start":
       return userStart(request);
     case "selected":

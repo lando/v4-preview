@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { lstat, readFile, rm, rmdir } from "node:fs/promises";
+import { lstat, readFile, realpath, rm, rmdir } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { invalidateAppToolingCaches } from "@lando/engine/cache/command-index-writer";
 import {
@@ -26,6 +26,7 @@ import { uiVerdict } from "@lando/sdk/ui";
 import { parseNpmPackageSpec } from "@lando/source-acquisition/npm";
 import { Effect, Option, Schema } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
+import { forgetPluginCommandInputs } from "../plugin-command-inputs-store";
 import { type RenderContext, renderUiResult } from "../renderer-boundary";
 import { bunSelfRun } from "./bun-self-runner";
 import { redactPluginPackageError } from "./plugin-package-error";
@@ -237,7 +238,7 @@ const inspectRemovablePath = async (
         commandId: PLUGIN_REMOVE_COMMAND_ID,
         pluginName,
         reason: "unsafe-destination",
-        remediation: "Remove the symbolic link manually or use `lando plugin:unlink`, then retry.",
+        remediation: "Remove the symbolic link manually or use `lando meta:plugin:unlink`, then retry.",
       });
     }
   }
@@ -436,6 +437,8 @@ export const pluginRemove = Effect.fn("PluginRemove.remove")(function* (options:
       trustStatus: yield* trustStatusOnRemove(options.name, revokeTrust),
     });
 
+  // Followed before deletion: afterwards a symlinked root no longer resolves.
+  let removedRoots: ReadonlySet<string> = new Set();
   return yield* mutateInstalledPluginRegistry(
     { pluginsRoot, mutation: { operation: "remove", name: options.name } },
     (commit) =>
@@ -450,6 +453,12 @@ export const pluginRemove = Effect.fn("PluginRemove.remove")(function* (options:
             remediation: `Run \`lando plugin:remove ${options.name}\` again to review what is installed now.`,
           });
         const { installed, hasModuleDir, hasVersionedDir, safeRecordedPath } = current;
+        const roots = [moduleDir, versionedDir, ...(current.entry === undefined ? [] : [current.entry.path])];
+        removedRoots = new Set(
+          yield* Effect.promise(() =>
+            Promise.all(roots.map((root) => realpath(root).catch(() => resolve(root)))),
+          ),
+        );
         if (!installed) {
           yield* Effect.tryPromise({
             try: commit,
@@ -519,6 +528,7 @@ export const pluginRemove = Effect.fn("PluginRemove.remove")(function* (options:
           })
         : cause,
     ),
+    Effect.tap(() => Effect.forEach(removedRoots, (root) => forgetPluginCommandInputs(cacheRoot, root))),
   );
 }, Effect.scoped);
 
@@ -533,7 +543,7 @@ const removalFacts = (entry: PluginRemoval["entry"]) => {
     const checkout = entry.linkedPath ?? entry.path;
     return {
       subject: ` ${entry.version}, linked from ${checkout}`,
-      effect: `Your files there are kept. Apps lose what it adds until you run \`lando plugin:link ${checkout}\`.`,
+      effect: `Your files there are kept. Apps lose what it adds until you run \`lando meta:plugin:link ${checkout}\`.`,
     };
   }
   const spec = entry.git?.spec ?? `${entry.name}@${entry.version}`;

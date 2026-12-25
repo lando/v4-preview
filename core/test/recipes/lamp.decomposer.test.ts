@@ -67,12 +67,6 @@ describe("lamp decomposition", () => {
         recipe: provenance,
         services: expectedServices,
         tooling: {
-          composer: {
-            service: "appserver",
-            description: "Run Composer inside the appserver service.",
-            cmds: ["composer"],
-            wrapper: true,
-          },
           "create-project": createProjectTool,
           php: phpTool,
         },

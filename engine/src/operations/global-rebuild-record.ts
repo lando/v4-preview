@@ -13,6 +13,7 @@ import { ownedContainers } from "./owned-containers.ts";
  * Removes the containers and networks of an applied global plan and keeps its named volumes. A failed
  * attempt can leave a container the plan does not name, and one still attached to the plan's networks
  * would block their removal, so those go first. It can also leave a network only `desired` names.
+ * Succeeds with whether any of them was running.
  */
 export const tearDownGlobalRealization = Effect.fn("GlobalApp.tearDownRealization")(function* (
   provider: Pick<RuntimeProviderShape, "list" | "bringDown" | "bringDownObserved">,
@@ -20,8 +21,8 @@ export const tearDownGlobalRealization = Effect.fn("GlobalApp.tearDownRealizatio
   desired: AppPlanBase,
   options: { readonly removeState: boolean },
 ) {
-  const observed = yield* provider.list({ app: plan.id, includeUnplanned: true });
-  for (const row of ownedContainers(plan, observed)) {
+  const observed = ownedContainers(plan, yield* provider.list({ app: plan.id, includeUnplanned: true }));
+  for (const row of observed) {
     if (Object.hasOwn(plan.services, row.service) || !ownsServiceContainer(plan, row)) continue;
     yield* provider.bringDownObserved(row, "remove");
   }
@@ -29,6 +30,7 @@ export const tearDownGlobalRealization = Effect.fn("GlobalApp.tearDownRealizatio
     { app: plan.id, plan: withAuthoredNetworksOf(plan, desired) },
     { containers: "remove", volumes: false, ...options },
   );
+  return observed.some(({ status }) => status === "running");
 });
 
 /**
