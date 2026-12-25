@@ -16,7 +16,7 @@
  * consumer decides how long to suppress and when the bound ends it.
  */
 
-import { bearerTokenEnd, isBearerWord, looksLikeCredential } from "./secret-bearer.ts";
+import { bearerTokenEnd, isBearerWord } from "./secret-bearer.ts";
 import type { OpenSecretConstruct } from "./secret-constructs.ts";
 import {
   SENTINEL,
@@ -30,6 +30,7 @@ import {
   runsIntoSecret,
   singleQuotedEnd,
 } from "./secret-lexeme.ts";
+import { looksLikeCredential } from "./secret-value-mask.ts";
 
 const BACKSLASH = 92;
 const QUOTE_DOUBLE = 34;

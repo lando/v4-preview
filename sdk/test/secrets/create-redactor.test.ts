@@ -487,7 +487,7 @@ describe("transcript profile placeholders", () => {
   test("masks a flag value that holds an assignment on its next line", () => {
     const tr = createRedactor("transcript");
     expect(tr.redactString(`mysql --password "hunter2\ntoken='q'"x db`)).toBe(
-      `mysql --password ${REDACTED}x db`,
+      `mysql --password ${REDACTED} db`,
     );
   });
 
