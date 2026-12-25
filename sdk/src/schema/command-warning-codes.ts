@@ -366,9 +366,9 @@ export const COMMAND_WARNING_CODES = {
       event: "Lifecycle event name.",
       index: "Zero-based step index in the Landofile event.",
       service:
-        "Service the step targets. When Lando can't tell which: the unresolved expression for `unresolved-service`, and empty for `removed`.",
+        "Service the step targets. When Lando can't use the step's `service`: the expression for `unresolved-service`, and empty for `removed`.",
       status:
-        "Observed service state, such as absent or exited; `unknown-service` when the app has no such service; `unresolved-service` when Lando can't tell which service the step runs in; `refused-host` when an expression chose `:host`, which only text may do.",
+        "Observed service state, such as absent or exited; `unknown-service` when the app has no such service; `unresolved-service` when the step's `service` has no value, or an expression chose `:host`, which only text may do.",
     },
     owner: "@lando/engine",
   },

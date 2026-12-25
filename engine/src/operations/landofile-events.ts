@@ -200,7 +200,7 @@ export const landofileEventsGap = (outcome: LandofileEventsOutcome): DestroyStep
       }
     : undefined;
 
-/** The gap left by teardown steps that Lando refuses, or whose services are down, do not exist, or can't be resolved. */
+/** The gap left by teardown steps whose services are down, do not exist, or can't be used. */
 export const unavailableTeardownStepsGap = (
   steps: ReadonlyArray<UnavailableTeardownStep>,
 ): DestroyStepGap | undefined => {
@@ -214,9 +214,7 @@ export const unavailableTeardownStepsGap = (
         const label = `events.${step.event}[${step.index}]`;
         switch (step.cause) {
           case "unresolved-service":
-            return `Lando can't tell which service ${label} runs in: ${step.reason.replace(/\.$/u, "")}`;
-          case "refused-host":
-            return `Lando refuses to run ${label}: ${step.reason.replace(/\.$/u, "")}`;
+            return `Lando can't use the \`service\` of ${label}: ${step.reason.replace(/\.$/u, "")}`;
           case "unknown-service":
             return `${label} needs service ${step.service}, but this app has no such service`;
           case "down":

@@ -1,4 +1,3 @@
-import { HOST_AS_TEXT, HOST_BY_EXPRESSION } from "@lando/landofile/event-host-data";
 import { projectEventStepRefusal } from "@lando/sdk/command-result";
 import {
   AppliedStateVersionError,
@@ -17,7 +16,6 @@ import {
   ToolingStepSelectorUnavailableError,
   causeMessage,
 } from "@lando/sdk/errors";
-import { formatValidationIssuePath } from "@lando/sdk/schema";
 import { Predicate } from "effect";
 import { approveStepAdvice } from "../commands/event-command-policy.ts";
 import { markInvocationRefusal, preserveInvocationRefusal } from "../tooling/event-errors.ts";
@@ -58,16 +56,6 @@ export const rememberEventStepSource = (
 // Canonical command executors can return public step errors with no source recorded here.
 export const eventStepFailureSource = (error: LandofileEventStepFailedError): EventStepSource =>
   sources.get(error) ?? "project";
-
-/** The refusal of a run whose expression picked `:host`, which no approval covers. No `ignoreError` hides it. */
-export const hostByExpressionError = (event: string, index: number) =>
-  markInvocationRefusal(
-    new ToolingCompileError({
-      message: `${formatValidationIssuePath(["events", event, index, "service"])}: ${HOST_BY_EXPRESSION}`,
-      tool: "event step",
-      remediation: HOST_AS_TEXT,
-    }),
-  );
 
 const wrappedRemediation = (error: unknown): string | undefined =>
   Predicate.hasProperty(error, "remediation") &&

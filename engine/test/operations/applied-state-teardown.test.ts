@@ -2257,7 +2257,7 @@ events:
         const { executed, exit, harness } = await destroy(root, false);
         expect(Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined).toMatchObject({
           _tag: "LandofileEventsSkippedError",
-          reason: "Lando can't tell which service events.pre-stop[0] runs in: event.nope is not available",
+          reason: "Lando can't use the `service` of events.pre-stop[0]: event.nope is not available",
           remediation: `Change events.pre-stop[0].service to one of: ${web.name}, ":host", or to an expression Lando can resolve when pre-stop runs. Or rerun with --yes to remove the data without them.`,
         });
         expect(executed).toEqual([]);
@@ -2282,7 +2282,7 @@ events:
         );
         expect(error).toMatchObject({
           _tag: "LandofileEventsSkippedError",
-          reason: expect.stringContaining("Lando can't tell which service events.pre-stop[0] runs in"),
+          reason: expect.stringContaining("Lando can't use the `service` of events.pre-stop[0]"),
         });
         expect(JSON.stringify(error)).not.toContain("hunter2secret");
       });

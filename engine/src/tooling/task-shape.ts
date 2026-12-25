@@ -9,6 +9,7 @@ import {
   replaceSiteValue,
   toolingDataNames,
 } from "@lando/landofile/compiled-sites";
+import { type EventData, firstRefusedRead, isEventVariable } from "@lando/landofile/event-host-data";
 import { normalizeToolingTask } from "@lando/landofile/tooling-normalize";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ConfigExpressionError, ToolingCompileError, ToolingInputError } from "@lando/sdk/errors";
@@ -22,6 +23,7 @@ import type { Environment, EnvironmentValue } from "@lando/sdk/schema";
 import { ToolingTaskShape } from "@lando/sdk/schema";
 import { numberText } from "@lando/sdk/yaml";
 import { Effect, Schema } from "effect";
+import { eventDataError } from "./event-errors.ts";
 
 /** Execution-scoped bindings lowered for the shell command sites of one resolved task. */
 export interface ToolingShellBindings {
@@ -58,8 +60,12 @@ export const resolveToolingTaskShape = Effect.fnUntraced(function* <E = never, R
     readonly register?: (name: string, value: unknown) => Effect.Effect<void>;
     readonly validate?: (task: ToolingTaskShape) => Effect.Effect<void, E, R>;
   },
+  /** From an event step, for a task with host code. `context` has no event then. */
+  eventData?: EventData,
 ) {
   const tool = dynamic?.name ?? "<tooling-task>";
+  const refused = eventData === undefined ? undefined : firstRefusedRead(program, eventData);
+  if (refused !== undefined) return yield* eventDataError(["tooling", tool, ...refused.path]);
   const issue = dynamicToolingReferenceIssues(task, program)[0];
   if (issue !== undefined)
     return yield* Effect.fail(
@@ -110,7 +116,13 @@ export const resolveToolingTaskShape = Effect.fnUntraced(function* <E = never, R
       },
     });
   const evaluate = (site: InvocationProgram[number], values = vars) =>
-    attempt(site, () => evaluateInvocationSite(site, { ...context, vars: values }));
+    attempt(site, () =>
+      evaluateInvocationSite(site, {
+        ...context,
+        ...(isEventVariable(site.path) ? eventData : {}),
+        vars: values,
+      }),
+    );
   const collect = (path: readonly (string | number)[], env: Readonly<Record<string, EnvironmentValue>>) => {
     const key = commandKey(path);
     if (key !== undefined) {

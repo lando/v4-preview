@@ -49,28 +49,34 @@ const execute = (plan: AppPlan, context: ExpressionContext) =>
           ]),
         })),
       );
-      yield* runToolingStepProgram(program, context, {
-        runCmd: (leaf) => Effect.sync(() => commands.push({ command: leaf.command, env: leaf.env })),
-        runCommand: (leaf) =>
-          Effect.sync(() => commands.push({ flags: leaf.flags, args: leaf.args, raw: leaf.raw })),
-        runTask: (leaf, taskContext) =>
-          Effect.gen(function* () {
-            const task = effectiveToolingForPlan(plan)?.[leaf.task];
-            if (task === undefined) return yield* Effect.die("Missing fixture task");
-            const { task: resolved, bindings } = yield* resolveToolingTaskShape(
-              task,
-              taskContext,
-              sitesUnder(sites, ["tooling", leaf.task]),
-            );
-            const bound = bindings.commands.get("cmd") ?? {};
-            const env =
-              resolved.env === undefined && Object.keys(bound).length === 0
-                ? undefined
-                : { ...resolved.env, ...bound };
-            return commands.push({ command: resolved.cmd, env, service: resolved.service });
-          }),
-        present: () => Effect.void,
-      });
+      yield* runToolingStepProgram(
+        program,
+        context,
+        {
+          runCmd: (leaf) => Effect.sync(() => commands.push({ command: leaf.command, env: leaf.env })),
+          runCommand: (leaf) =>
+            Effect.sync(() => commands.push({ flags: leaf.flags, args: leaf.args, raw: leaf.raw })),
+          runTask: (leaf, taskContext) =>
+            Effect.gen(function* () {
+              const task = effectiveToolingForPlan(plan)?.[leaf.task];
+              if (task === undefined) return yield* Effect.die("Missing fixture task");
+              const { task: resolved, bindings } = yield* resolveToolingTaskShape(
+                task,
+                taskContext,
+                sitesUnder(sites, ["tooling", leaf.task]),
+              );
+              const bound = bindings.commands.get("cmd") ?? {};
+              const env =
+                resolved.env === undefined && Object.keys(bound).length === 0
+                  ? undefined
+                  : { ...resolved.env, ...bound };
+              return commands.push({ command: resolved.cmd, env, service: resolved.service });
+            }),
+          present: () => Effect.void,
+        },
+        undefined,
+        effectiveToolingForPlan(plan),
+      );
       return commands;
     }),
   );
