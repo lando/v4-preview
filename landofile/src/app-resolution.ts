@@ -5,7 +5,7 @@ import {
   type LandofileVersionConstraintError,
 } from "@lando/sdk/errors";
 import { containsExpressionOpener } from "@lando/sdk/expressions";
-import { isLandofileOverride } from "@lando/sdk/landofile";
+import { isLandofileOverride, isLandofileReset } from "@lando/sdk/landofile";
 import type {
   AbsolutePath,
   AppPlan,
@@ -141,6 +141,10 @@ export const findReservedAppName = Effect.fnUntraced(function* (
   appRoot: string,
   replaced: ReadonlyMap<LandofileLayer, Readonly<Record<string, unknown>> | undefined>,
 ) {
+  let unnamed: { readonly layer: LandofileLayer; readonly file: string } = {
+    layer: "canonical",
+    file: join(appRoot, ".lando.yml"),
+  };
   for (const { layer, yamlPath, typescriptPath } of landofileLayerPaths(appRoot).toReversed()) {
     const [yaml, typescript] = yield* landofileLayerFormsPresent({ yamlPath, typescriptPath });
     let document = replaced.get(layer);
@@ -154,6 +158,11 @@ export const findReservedAppName = Effect.fnUntraced(function* (
     }
     if (document === undefined) return undefined;
     if (!Object.hasOwn(document, "name")) continue;
+    // A reset also removes the name of every lower layer.
+    if (isLandofileReset(document.name)) {
+      unnamed = { layer, file: yamlPath };
+      break;
+    }
     const name = isLandofileOverride(document.name) ? document.name.value : document.name;
     if (typeof name !== "string" || containsExpressionOpener(name)) return undefined;
     const refusal = reservedAppNameError(name);
@@ -162,14 +171,7 @@ export const findReservedAppName = Effect.fnUntraced(function* (
       : { layer, file: yamlPath, refusal, source: "landofile" as const };
   }
   const refusal = reservedAppNameError(yield* folderAppName(appRoot), "folder");
-  return refusal === undefined
-    ? undefined
-    : {
-        layer: "canonical" as const,
-        file: join(appRoot, ".lando.yml"),
-        refusal,
-        source: "folder" as const,
-      };
+  return refusal === undefined ? undefined : { ...unnamed, refusal, source: "folder" as const };
 });
 
 export const assertUserAppIdNotReserved = (

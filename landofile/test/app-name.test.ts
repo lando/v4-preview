@@ -159,6 +159,24 @@ describe("a folder with a reserved name", () => {
       await writeFile(join(root, ".lando.local.yml"), "name: shop\n");
       expect(await find()).toBeUndefined();
     }));
+
+  test("is found when an override resets the authored name", () =>
+    withFolder(
+      "global",
+      { ".lando.yml": "name: shop\nservices: nonsense\n", ".lando.local.yml": "name: !reset null\n" },
+      async (root) => {
+        const find = () => Effect.runPromise(findReservedAppName(root, new Map()));
+
+        expect(await find()).toMatchObject({
+          source: "folder",
+          layer: "local",
+          file: join(root, ".lando.local.yml"),
+          refusal: { suggested: "app-global" },
+        });
+        await writeFile(join(root, ".lando.user.yml"), "name: mine\n");
+        expect(await find()).toBeUndefined();
+      },
+    ));
 });
 
 test("lint of a Landofile that cannot load names the app like the loader would", () =>
