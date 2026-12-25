@@ -44,7 +44,7 @@ const approved = async (content: string): Promise<Readonly<Record<string, readon
   const items = await Effect.runPromise(
     Effect.gen(function* () {
       const landofile = yield* loadLandofileFile(file);
-      return [...(yield* admitProjectHostCode(landofile)), ...(yield* admitProjectExposures(landofile))];
+      return [...(yield* admitProjectHostCode(landofile)), ...(yield* admitProjectExposures({ landofile }))];
     }).pipe(
       Effect.provide(PluginRegistryLayer.layer),
       Effect.provideService(StateStore, makeTestStateStore().service),

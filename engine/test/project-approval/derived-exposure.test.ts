@@ -95,7 +95,8 @@ const app = async (services: string, file = landofile, store = makeTestStateStor
     review,
     lint,
     findings,
-    trust: async () => (await run(admitProjectExposures(loaded))).map((item) => writeApproval(item)),
+    trust: async () =>
+      (await run(admitProjectExposures({ landofile: loaded }))).map((item) => writeApproval(item)),
   };
 };
 

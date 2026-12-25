@@ -7,7 +7,6 @@ import {
   verifyNativeProjectRootPin,
   withProjectApprovalTransaction,
 } from "@lando/engine/project-approval/authorize";
-import { admitProjectExposures } from "@lando/engine/project-approval/exposure";
 import { projectGitApprovalLayer } from "@lando/engine/project-approval/git";
 import { admitProjectHostCode } from "@lando/engine/project-approval/host-code";
 import { itemsForReport } from "@lando/engine/project-approval/masking";
@@ -88,8 +87,6 @@ const run = Effect.fn("AppTrustCommand.run")(function* (input: unknown) {
           }),
         ),
       );
-      // Before host code: resolving the tasks that service types add reads files a mount can expose.
-      const exposures = yield* admitProjectExposures(authored);
       const hostCode = yield* admitProjectHostCode(authored);
       return {
         appRoot: root,
@@ -98,11 +95,11 @@ const run = Effect.fn("AppTrustCommand.run")(function* (input: unknown) {
           ...files.map(typeScriptApproval),
           ...scriptItems,
           ...gitItems,
-          ...exposures,
           ...hostCode,
         ]),
       };
     }),
+    root,
   ).pipe(Effect.provideService(ProjectApprovalRootPin, pin));
 });
 

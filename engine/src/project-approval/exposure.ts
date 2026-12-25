@@ -147,13 +147,15 @@ export const requireProjectExposures = (
     requireApprovals({ ...request, grants: [...request.grants, ...grants] }, mode),
   );
 
-/** Approve everything the project exposes, and return it. */
-export const admitProjectExposures = Effect.fnUntraced(function* (landofile: LoadScopedLandofile) {
+/** Approve everything the project exposes, and return it. Only a planned project shows what a start covers. */
+export const admitProjectExposures = Effect.fnUntraced(function* (
+  project: Pick<ExposureInput, "landofile" | "services">,
+) {
   const config = yield* Effect.serviceOption(ConfigService);
   const globalConfig = Option.isSome(config) ? yield* config.value.load : undefined;
   const stateStore = yield* StateStore;
   const grants = yield* approveExposures(
-    { landofile, ...(globalConfig === undefined ? {} : { globalConfig }) },
+    { ...project, ...(globalConfig === undefined ? {} : { globalConfig }) },
     (request) => requireProjectApprovals(stateStore, request, () => Effect.succeed(true)),
   );
   return grants.flatMap(({ items }) => items);

@@ -84,7 +84,9 @@ services:
   if (mode === "host") {
     expect((await Effect.runPromise(Effect.flip(wait(plan))))._tag).toBe("HostApprovalRequiredError");
     expect(calls).toEqual([]);
-    await Effect.runPromise(admitProjectExposures(landofile).pipe(Effect.provideService(StateStore, store)));
+    await Effect.runPromise(
+      admitProjectExposures({ landofile }).pipe(Effect.provideService(StateStore, store)),
+    );
     const service = plan.services[web];
     if (service === undefined) throw new Error("Missing readiness test service");
     const changed = {

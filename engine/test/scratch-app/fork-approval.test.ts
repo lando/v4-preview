@@ -150,7 +150,12 @@ ${rest}`;
       ),
     savedBytes: () => readFile(join(makeLandoPaths().roots.userConfRoot, "host-approvals.json"), "utf8"),
     stateStore: makeStateStore({ privateFileAccess: ownerOnlyFileAccess }),
-    trust: () => inStore(Effect.flatMap(loadLandofileLayers(root, landofile), admitProjectExposures)),
+    trust: () =>
+      inStore(
+        Effect.flatMap(loadLandofileLayers(root, landofile), (landofile) =>
+          admitProjectExposures({ landofile }),
+        ),
+      ),
     revoke: () =>
       inStore(
         Effect.gen(function* () {

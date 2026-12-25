@@ -51,7 +51,8 @@ const open = async () => {
     refused: () =>
       run(recheckProjectExposure(plan).pipe(Effect.provide(projectApprovalLayer()), Effect.flip)),
     accepted: () => run(recheckProjectExposure(plan).pipe(Effect.provide(projectApprovalLayer()))),
-    trust: async () => (await run(admitProjectExposures(loaded))).map((item) => writeApproval(item)),
+    trust: async () =>
+      (await run(admitProjectExposures({ landofile: loaded }))).map((item) => writeApproval(item)),
     lint: () => run(lintProjectHostAccess(loaded, file(".lando.yml"))),
     saved: () =>
       run(

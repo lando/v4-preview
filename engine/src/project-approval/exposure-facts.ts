@@ -31,7 +31,7 @@ import { bindSource } from "../planner/authored-mount-entry.ts";
 import { compileAuthoredMounts } from "../planner/authored-mounts.ts";
 import { compileSecretFiles } from "../planner/authored-secret-files.ts";
 import { derivedServiceSource } from "../planner/derived-source.ts";
-import { loadedScopeContext } from "../planner/landofile-scopes.ts";
+import { type ServiceCredsScope, loadedScopeContext } from "../planner/landofile-scopes.ts";
 import { resolveGpgAgentIntent } from "../subsystems/gpg-agent/intent.ts";
 import { gpgAgentEligibleServices } from "../subsystems/gpg-agent/overlay.ts";
 import { resolveSshAgentIntent } from "../subsystems/ssh/intent.ts";
@@ -71,6 +71,8 @@ export interface ExposureInput {
   readonly landofile: LoadScopedLandofile;
   readonly plan?: AppPlanBase;
   readonly scratchOwner?: { readonly id: string; readonly owner: RootPin; readonly project: RootPin };
+  /** What the services of a project without a plan would have, for text only. */
+  readonly services?: ServiceCredsScope;
   readonly globalConfig?: GlobalConfig;
   readonly agent?: "ssh" | "gpg";
   /** Set when the plan is a scratch fork, which uses the approvals of its source app. */

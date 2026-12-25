@@ -42,6 +42,8 @@ import {
   projectRootChanged,
   requireProjectApprovals,
 } from "./authorize.ts";
+import { admitProjectExposures } from "./exposure.ts";
+import { retainGeneratedGlobalDefaults } from "./global-defaults.ts";
 import { reportApprovals } from "./masking.ts";
 import {
   type OutsideApproval,
@@ -281,15 +283,16 @@ const coversPath = (at: ValidationIssuePath, path: ValidationIssuePath): boolean
     : at.every((part, index) => String(part) === String(path[index]));
 
 /**
- * Approve everything a run of the project will ask for, and return it. Host code whose content cannot be resolved is refused by name, and
- * nothing is approved, and so is an event step that Lando would not run. When the problem is elsewhere in
- * the project, the rest is approved and a warning says what the approval may lack.
+ * Approve everything a run of the project will ask for, except for its scripts, and return it. Host code
+ * whose content cannot be resolved is refused by name, and nothing is approved, and so is an event step
+ * that Lando would not run. When the problem is elsewhere in the project, the rest is approved and a
+ * warning says what the approval may lack.
  */
 export const admitProjectHostCode = Effect.fnUntraced(function* (landofile: LoadScopedLandofile) {
   const { appRoot } = landofile.context;
   const provenance = provenanceOf(landofile);
   const scripts = yield* bunShellScriptPaths(appRoot);
-  const { document, refused, unresolved } = yield* resolveHostCode(landofile);
+  const { document, planned, refused, unresolved } = yield* resolveHostCode(landofile);
   const file = provenance?.landofilePath ?? join(appRoot, ".lando.yml");
   if (refused.length > 0) return yield* landofileValidationError(file, refused, { appRoot });
   const grants = projectHostCodeGrants({
@@ -311,6 +314,11 @@ export const admitProjectHostCode = Effect.fnUntraced(function* (landofile: Load
         remediation: RESOLVE_THEN_TRUST,
       });
   }
+  const exposures = yield* admitProjectExposures(
+    planned === undefined
+      ? { landofile }
+      : { ...planned, landofile: retainGeneratedGlobalDefaults(landofile, planned.landofile) },
+  );
   yield* requireProjectApprovals(yield* StateStore, yield* projectRequest(appRoot, grants), () =>
     Effect.succeed(true),
   );
@@ -323,5 +331,5 @@ export const admitProjectHostCode = Effect.fnUntraced(function* (landofile: Load
         context: { appRoot, reason: unresolved.reason },
       },
     ]);
-  return grants.flatMap(({ items }) => items);
+  return [...exposures, ...grants.flatMap(({ items }) => items)];
 });

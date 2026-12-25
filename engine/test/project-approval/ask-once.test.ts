@@ -124,6 +124,37 @@ test("app:trust covers all that a start asks about", async () => {
   expect({ refused, questions }).toEqual({ refused: [], questions: [] });
 });
 
+test("app:trust shows the value it covers, not a reference to it", async () => {
+  const check = (user: string) =>
+    Bun.YAML.stringify(
+      {
+        name: "ask-once",
+        services: {
+          db: { type: "postgres", creds: { user } },
+          web: {
+            type: "compose",
+            image: "alpine",
+            readiness: { kind: "command", target: "host", command: 'test -n "{{ services.db.creds.user }}"' },
+          },
+        },
+      },
+      null,
+      2,
+    );
+  const { questions, decide } = person();
+  const machine = makeMachine(project, { decide });
+  await Bun.write(join(project, ".lando.yml"), check("written"));
+  const [readiness] = await machine.trust();
+  expect(readiness?.detail).toContain('    test -n "written"');
+  await machine.start();
+  expect(questions).toEqual([]);
+
+  await Bun.write(join(project, ".lando.yml"), check("another"));
+  await machine.start();
+  expect(questions.map(({ paths }) => paths)).toEqual([["services.web.readiness.command"]]);
+  expect(questions[0]?.text).toContain('test -n "another"');
+});
+
 test("a task run by hand asks once about itself and the steps around it", async () => {
   await Bun.write(
     join(project, ".lando.yml"),

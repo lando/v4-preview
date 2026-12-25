@@ -213,7 +213,10 @@ test("global activation exempts exact generated defaults and refuses authored ho
       expect(calls).toEqual([]);
 
       await Effect.runPromise(
-        load.pipe(Effect.flatMap(admitProjectExposures), Effect.provideService(StateStore, store)),
+        load.pipe(
+          Effect.flatMap((landofile) => admitProjectExposures({ landofile })),
+          Effect.provideService(StateStore, store),
+        ),
       );
       expect((await activate())._tag).toBe("Success");
       expect(calls.splice(0)).toEqual(["mount", "journal", "apply", "complete"]);
@@ -284,7 +287,7 @@ test("review distinguishes ordinary bind mounts from external sources and privil
     const refusal = await Effect.runPromise(Effect.flip(verify));
     expect(refusal._tag).toBe("HostApprovalRequiredError");
     await Effect.runPromise(
-      Effect.flatMap(loadLandofileFile(file), admitProjectExposures).pipe(
+      Effect.flatMap(loadLandofileFile(file), (landofile) => admitProjectExposures({ landofile })).pipe(
         Effect.provideService(StateStore, syntheticStore),
       ),
     );
@@ -366,9 +369,9 @@ test.each([
         _tag: "HostApprovalRequiredError",
         items: [{ kind: "secret-file", path: ["secrets", "token", "file"] }],
       };
-      const approve = Effect.flatMap(loadLandofileFile(file), admitProjectExposures).pipe(
-        Effect.provideService(StateStore, store),
-      );
+      const approve = Effect.flatMap(loadLandofileFile(file), (landofile) =>
+        admitProjectExposures({ landofile }),
+      ).pipe(Effect.provideService(StateStore, store));
 
       expect(await Effect.runPromise(readApproved)).toBe("project secret");
 
@@ -745,7 +748,7 @@ test("retained activation requires a live exposure receipt before mounting or jo
       expect(calls).toEqual([]);
 
       await Effect.runPromise(
-        admitProjectExposures(landofile).pipe(Effect.provideService(StateStore, store)),
+        admitProjectExposures({ landofile }).pipe(Effect.provideService(StateStore, store)),
       );
       await Effect.runPromise(receive);
       await Effect.runPromise(
@@ -1086,7 +1089,9 @@ test("scratch exposure receipts require continuity of both the project and manag
       Effect.provide(projectApprovalLayer()),
       Effect.provideService(StateStore, store),
     );
-    await Effect.runPromise(admitProjectExposures(landofile).pipe(Effect.provideService(StateStore, store)));
+    await Effect.runPromise(
+      admitProjectExposures({ landofile }).pipe(Effect.provideService(StateStore, store)),
+    );
 
     rememberProjectExposure(plan, { landofile });
     expect((await Effect.runPromise(Effect.flip(recheck))).items[0]?.kind).toBe("project-root");
