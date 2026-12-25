@@ -241,6 +241,9 @@ test("a host without an output boundary gets config text and panels masked", () 
 
   const named = { app: "demo", sources: [], subcommand: "get" as const, key: "x-data.tokens[0].id" };
   expect(renderAppConfigResult({ ...named, source: "resolved", value: 80_000_001 })).toBe("[redacted]");
+  expect(renderAppConfigResult({ ...named, key: "x-data.tokens", source: "resolved", value: 4096 })).toBe(
+    "4096",
+  );
   const layer = { layer: "canonical" as const, file: ".lando.yml", form: "yaml" as const };
   const raw = {
     ...named,

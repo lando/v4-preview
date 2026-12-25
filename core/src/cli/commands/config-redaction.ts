@@ -121,16 +121,19 @@ export const maskNamedField = <A>(name: string, value: A): A => readMasked({ [na
  */
 export const maskSelectionByName = <A extends object>(result: A): A => {
   const path = "key" in result ? result.key : "path" in result ? result.path : undefined;
-  const name = (typeof path === "string" ? parseConfigSelector(path) : undefined)
-    ?.flatMap((segment) => (segment._tag === "Key" ? [segment.key] : []))
-    .find(isSecretFieldName);
-  if (name === undefined) return result;
+  const segments = (typeof path === "string" ? parseConfigSelector(path) : undefined) ?? [];
+  const index = segments.findIndex((segment) => segment._tag === "Key" && isSecretFieldName(segment.key));
+  const named = segments[index];
+  if (named?._tag !== "Key") return result;
+  // A number directly under `tokens` is a count, but one deeper inside it is not.
+  const isBelow = index < segments.length - 1;
+  const mask = (value: unknown): unknown =>
+    isBelow ? readMasked({ [named.key]: [value] }, [named.key, 0]) : maskNamedField(named.key, value);
   const entries = Object.entries(result).map(([field, value]) => {
     if (field !== "value" && field !== "layers") return [field, value];
-    if (!("source" in result && result.source === "raw" && Array.isArray(value)))
-      return [field, maskNamedField(name, value)];
+    if (!("source" in result && result.source === "raw" && Array.isArray(value))) return [field, mask(value)];
     const layers = value.map((layer) =>
-      layer.document === undefined ? layer : { ...layer, document: maskNamedField(name, layer.document) },
+      layer.document === undefined ? layer : { ...layer, document: mask(layer.document) },
     );
     return [field, layers];
   });
