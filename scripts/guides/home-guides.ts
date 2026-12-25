@@ -1176,6 +1176,14 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["plugins/service-lando/src/services/varnish.ts"],
   },
   {
+    feature: "setup-network-offer",
+    guide: "docs/guides/config/corporate-network-trust.mdx",
+    sources: [
+      "core/src/cli/commands/setup/setup-network-ca.ts",
+      "core/src/cli/commands/setup/setup-network-offer.ts",
+    ],
+  },
+  {
     feature: "start-local-overrides",
     guide: "docs/guides/tutorial/app-lifecycle.mdx",
     sources: ["engine/src/operations/start-warnings.ts"],

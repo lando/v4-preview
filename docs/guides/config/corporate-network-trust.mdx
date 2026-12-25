@@ -8,65 +8,70 @@ tags: [docs, config, services, security, ca]
 
 # Trust a corporate CA and proxy
 
-Add a project-specific certificate authority to the service's `tls.ca.certs` list in your Landofile. Get the PEM certificate from your organization's trusted source and save it at `certs/corporate-root.pem` under your app directory before using this fragment:
+Some networks inspect HTTPS traffic: a proxy decrypts each connection and signs it again with your
+company's own certificate authority (CA). Your computer usually trusts that CA already, but
+containers don't, so downloads in your apps and image builds fail with certificate errors. A
+network can also require a proxy that containers don't know about. `lando setup` finds both and
+offers to fix them for every app on this computer.
 
-```yaml
-services:
-  appserver:
-    tls:
-      ca:
-        certs:
-          - ./certs/corporate-root.pem
-        inherit: true
-    outboundProxy:
-      inherit: false
+## Let lando setup find the CA and proxy
+
+Run setup in your terminal, on the network you want to use:
+
+```sh
+lando setup
 ```
 
-From the app directory, run `lando app:config:lint --format=json` to check the configuration, then `lando start` to apply the CA material. A valid configuration is not proof of HTTPS trust: check the outbound HTTPS request your application needs after the service starts.
+When the network re-signs HTTPS and your computer trusts the CA that does it, setup names the CA and
+asks whether your apps and image builds may trust it too:
 
-`tls.ca.inherit` decides whether this service also trusts the CAs in your global config, and
-`outboundProxy.inherit` decides whether it gets the global proxy.
-
-To decide for the whole app, set the same keys once under `serviceDefaults`:
-
-```yaml
-serviceDefaults:
-  tls:
-    ca:
-      inherit: false
-  outboundProxy:
-    inherit: true
+```text
+This network re-signs HTTPS with "Example Corp Root CA". This computer trusts it, but containers don't. Let your apps and image builds trust it too? (Y/n):
 ```
 
-A service's own key wins, then the app's `serviceDefaults`, then `serviceDefaults` in your global
-config. When none of them says, a service gets the global CAs and doesn't get the proxy. These keys
-have no effect on a `type: compose` service.
+Answer yes and Lando saves that CA's certificate in the `certs` folder of
+[your Lando config folder](./global-config.mdx) and adds it to `tls.ca.certs` in your global config.
+Only the public certificate is copied, never a private key.
 
-## Load local CA files
+When your computer uses a proxy, from `outboundProxy` or a variable such as `HTTPS_PROXY`, and you
+haven't chosen yet whether containers get it, setup asks that too:
 
-Use `load()` when a `tls.ca.certs` entry only needs the decoded PEM text. Use `import()` when the CA
-should also keep its authored path, basename, checksum, and Landofile layer for later image packing.
-Write each one as its own list entry:
-
-```yaml
-services:
-  appserver:
-    tls:
-      ca:
-        certs:
-          - "{{ load('./certs/corporate-root.pem') }}"
-          - "{{ import('./certs/team-root.pem') }}"
+```text
+This computer uses the proxy proxy.corp.example:8080. Let your apps' containers use it too? (Y/n):
 ```
 
-Both helpers resolve relative to the Landofile or include fragment where the expression appears. The
-resolved file must stay inside the app root, including after symlink resolution. An outside-root read
-fails with remediation to move the file under the app root or enable the global
-`landofileLoad.allowOutsideRoot` policy; opted-in outside-root reads are logged. Unreadable files and values
-without a complete PEM `CERTIFICATE` block fail before planning with a path-specific correction.
+Setup saves your answer as `serviceDefaults.outboundProxy.inherit`, so it doesn't ask again. If the
+proxy URL includes a username or password, setup says so, and the default answer is no, because
+anything that runs in a container could read them. Image builds use the proxy
+[either way](#use-the-proxy-in-image-builds).
 
-## Resolve host CA paths
+Run `lando start` in each app to apply what you chose. Then check an HTTPS request the app needs.
 
-CAs that every app on this machine should trust go in `tls.ca.certs` in the global config, as
+Setup asks nothing on a network that needs neither. It also stays quiet about:
+
+- a CA your global config or `LANDO_TLS_CA_CERTS` already lists
+- a CA your computer doesn't trust. Get that certificate from your organization and
+  [add it yourself](#trust-a-ca-in-every-app)
+- a proxy on `localhost`, because containers often can't reach it. See
+  [Use a proxy on your own computer](#use-a-proxy-on-your-own-computer)
+
+If you answer no about the CA, nothing changes and the next `lando setup` asks again. To stop the
+question, run `lando config set serviceDefaults.tls.ca.inherit false`. Apps then get no CA from your
+global config.
+
+### Run setup without a terminal
+
+`lando setup --yes` accepts the CA, and the proxy when its URL has no username or password.
+
+Without `--yes`, a run that can't ask changes neither setting. It warns with
+`LANDO_NETWORK_CA_NOT_SHARED` or `LANDO_PROXY_NOT_SHARED` instead, and each warning includes the
+command to run. With `--format=json`, both are in `warnings`. `lando setup --dry-run` doesn't check
+the network.
+
+## Trust a CA in every app
+
+To add a CA yourself, get its PEM certificate from your organization. CAs that every app on this
+computer should trust go in `tls.ca.certs` in the global config, as
 absolute paths your user can read:
 
 ```sh
@@ -77,15 +82,10 @@ lando config set tls.ca.certs '["/etc/corp/corporate-root.pem"]'
 for its own requests, installs them into services, and has
 [its runtime trust them for image pulls](#pull-images-behind-a-proxy-or-through-a-mirror).
 
-This is set-and-forget for `type: lando` services: global CAs inject by default. To opt out, set
-`tls.ca.inherit: false` on one service or under `serviceDefaults`. A service that opts out keeps its
-own `tls.ca.certs` entries. `lando setup` remains the preflight for host trust and
-reports unreadable CA paths before service startup.
-
-Follow the [guided setup workflow](../setup/provider-auto-setup.mdx) before app lifecycle commands,
-use the [doctor walkthrough](../subsystems/doctor-walkthrough.mdx) to diagnose CA and network-trust
-readiness, and give a service its own certificate with `tls.cert` as the
-[certificates with mkcert guide](../subsystems/certificates-mkcert.mdx) shows.
+`type: lando` services get these CAs by default. To opt out, set `tls.ca.inherit: false`
+[on one service or under `serviceDefaults`](#choose-for-one-app-or-service). A service that opts out
+keeps its own `tls.ca.certs` entries. `lando setup` reports a CA path it can't read before any
+service starts.
 
 If a path cannot be read, Lando names that path and the three places it can come from: the global
 `tls.ca.certs`, `LANDO_TLS_CA_CERTS`, and the service's `tls.ca.certs` in the Landofile. A host CA file that
@@ -93,120 +93,11 @@ contains no PEM certificate, such as a DER-encoded `.cer` file or a private key,
 before any request goes out. Convert a DER file with
 `openssl x509 -inform der -in corporate-root.cer -out corporate-root.pem`.
 
-## Read certificate errors
-
-When Lando can't verify a server's certificate, the error says which kind of problem it is:
-
-- **The issuer isn't trusted.** This is what a TLS-inspecting corporate proxy usually causes. Add
-  that proxy's root CA to `tls.ca.certs` or `LANDO_TLS_CA_CERTS`, then retry.
-- **The certificate itself is invalid.** It is expired, not yet valid, issued for a different host,
-  or revoked. Adding a CA doesn't fix this. Check your computer's clock, and whether a captive portal
-  or a proxy is rewriting TLS.
-
-A dropped or refused connection, or a failed TLS handshake, is a network problem, not a trust
-problem, so Lando doesn't suggest a CA for it.
-
-This host-global and per-service CA injection is separate from browser trust of the
-[Traefik reverse proxy's HTTPS certificates](../subsystems/proxy-traefik.mdx): injected corporate
-or service CAs let in-container runtimes trust outbound HTTPS calls, while a browser trusting the
-proxy's own HTTPS certificates depends on the CertificateAuthority root that `lando setup` installs
-into the host trust store.
-
 To change the global default for every app on this machine, run
 `lando config set serviceDefaults.tls.ca.inherit false`. It covers every app Lando runs, including
 the global app and scratch apps. For one invocation, set
 `LANDO_SERVICE_DEFAULTS_TLS_CA_INHERIT` or `LANDO_SERVICE_DEFAULTS_OUTBOUND_PROXY_INHERIT` to `true`
 or `false`. Any other value is rejected as invalid global config.
-
-## Runtime CA environment
-
-When a `type: lando` service receives injected CAs, Lando mounts each host PEM read-only under
-`/usr/local/share/ca-certificates` and sets these variables. The paths stay the same after a rebuild:
-
-```text
-NODE_EXTRA_CA_CERTS=/etc/lando/certs/ca-bundle.pem
-SSL_CERT_FILE=/etc/lando/certs/ca-bundle.pem
-SSL_CERT_DIR=/etc/lando/certs
-LANDO_CA_CERT=/etc/lando/certs/ca-bundle.pem
-LANDO_CA_BUNDLE=/etc/lando/certs/ca-bundle.pem
-LANDO_CA_DIR=/etc/lando/certs
-```
-
-Injected CAs add to the public roots the image already trusts. They don't replace them. Building
-the service image installs each injected CA into the image's system trust store, then writes
-`/etc/lando/certs/ca-bundle.pem` with the public roots the image ships and each injected CA, once
-each. `SSL_CERT_FILE` and `REQUESTS_CA_BUNDLE` make a tool read that file instead of its default
-roots, so curl, Python, PHP, Ruby, and Go in the service still verify public hosts such as
-`github.com` and also trust your CA.
-
-That build step needs a shell and `awk`. It reads the image's public roots from
-`/etc/ssl/certs/ca-certificates.crt` (Debian, Ubuntu, Alpine),
-`/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem` (Fedora, RHEL), or `/etc/ssl/ca-bundle.pem`
-(openSUSE). An image with none of those files ships no public roots, so its bundle holds only the
-injected CAs. If one of those files is present but can't be read, the build fails instead of dropping
-trust the image had.
-
-Lando installs the CAs before any step it adds to the image that downloads something, and sets the
-variables above for those steps. Downloads such as a PHP service's database client packages or your Composer global
-packages therefore verify through a TLS-inspecting proxy. If a later step installs the
-`ca-certificates` package on Debian, Ubuntu, or Alpine, Lando rebuilds the bundle so it gains the public
-roots too.
-
-If you write your own `build.dockerfile`, all of it runs before Lando's steps, so it can't use the CAs
-Lando installs. A download in that Dockerfile that needs your CA has to `COPY` the certificate in and
-trust it first.
-
-An image with neither `update-ca-certificates` nor `update-ca-trust`, such as `postgres`, has no
-system trust store to update. Its tools trust your CA when they read `SSL_CERT_FILE`.
-
-The bundled language service types consume that trust material as follows:
-
-| Runtime | Effective CA behavior when CA material injects |
-| --- | --- |
-| Python | `REQUESTS_CA_BUNDLE` points to `/etc/lando/certs/ca-bundle.pem`. `SSL_CERT_FILE` uses that path unless the service already authored a value, which Lando preserves. |
-| Node.js | `NODE_EXTRA_CA_CERTS` points to `/etc/lando/certs/ca-bundle.pem`. |
-| PHP | `SSL_CERT_FILE` and `SSL_CERT_DIR` provide the OpenSSL trust paths. |
-| Ruby | `SSL_CERT_FILE` and `SSL_CERT_DIR` provide the OpenSSL trust paths. |
-| Go | The derived service artifact installs the injected CAs into the system trust store; no Go-specific environment variable is required. |
-
-These runtime variables are absent when the service receives no injected CA material.
-
-When the app also trusts the [local Lando CA](../subsystems/certificates-mkcert.mdx#trust-the-local-ca-inside-services),
-because it has HTTPS routes or a service with `tls.cert: true`, Lando adds that CA to
-`/etc/lando/certs/ca-bundle.pem` inside the running container, right after the container starts.
-The bundle then holds the image's public roots, your injected CAs, and the local CA, so
-`SSL_CERT_FILE` and `REQUESTS_CA_BUNDLE` cover all three once that step has run. The local CA never
-becomes part of the image.
-
-Node.js reads `NODE_EXTRA_CA_CERTS` only when it starts, which can be before that step. In such an
-app, `NODE_EXTRA_CA_CERTS` points to `/etc/lando/certs/lando-node-extra-ca.pem` instead, a file
-Lando writes on the host before the container starts with your injected CAs and the local CA.
-Node.js adds them to its own public roots.
-
-Run `lando start` after CA material changes so the service artifact registers the updated trust
-store. The bundle and directory paths do not change across that start.
-
-## Confirm injection during setup
-
-When `lando setup` resolves at least one readable host CA file and CA injection is enabled, it
-reports that configured host CAs are set to inject into eligible `type: lando` services:
-
-```text
-Configured host certificate authorities are set to inject into eligible type: lando services on the next plan or rebuild.
-```
-
-The note is informational and never fails setup. It is omitted when no host CA files are configured
-or when the global `serviceDefaults.tls.ca.inherit` is `false`. Machine consumers read the boolean `caInheritConfigured` from
-`lando setup --format json`; it is `true` only when both conditions hold, and `false` both when no
-host CAs are configured and when injection is disabled. Human-facing setup text is renderer output
-and must not be parsed as machine state.
-
-Setup reports host-global configuration, not the CA set of any particular service, and it
-deliberately publishes no certificate count. Setup runs before any app plan, so it cannot know the
-CAs a service actually receives: the planner collapses duplicates by content digest, a single file
-may carry several certificate authorities, and `tls.ca.inherit: false` can opt an app or a single
-service out. Read the CAs a service receives from its plan, and everything it trusts, public roots
-included, from `/etc/lando/certs/ca-bundle.pem` inside the running service, not from setup output.
 
 ## Configure a global proxy
 
@@ -301,7 +192,8 @@ services:
 
 `lando doctor` reports proxy state through `proxyConfigured` (whether an `http` or `https` value
 resolved), `proxyInherit` (the global default for services), and `noProxyCount`. It does not print the resolved proxy URL
-or any embedded credential. `lando setup` does not publish those proxy fields; proxy failures still
+or any embedded credential. `lando setup` adds none of those fields to its result; its questions and
+warnings about the proxy show only the host and port, and proxy failures still
 run through the command redaction boundary before they reach a human or a `--format json` consumer.
 
 A proxy URL you inject can still show up in a service's own output, for example when a build step
@@ -309,6 +201,64 @@ prints its environment. Lando masks the username and password inside proxy URLs 
 command output, events, and saved build output. That covers `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`,
 and `FTP_PROXY` in service environment and build args, and your host's own proxy variables. The host
 and port stay readable. See [What is masked](../services/php-build-failures.mdx#what-is-masked).
+
+## Choose for one app or service
+
+To trust a CA in one service only, add it to the service's `tls.ca.certs` list in your Landofile. Get the PEM certificate from your organization's trusted source and save it at `certs/corporate-root.pem` under your app directory before using this fragment:
+
+```yaml
+services:
+  appserver:
+    tls:
+      ca:
+        certs:
+          - ./certs/corporate-root.pem
+        inherit: true
+    outboundProxy:
+      inherit: false
+```
+
+From the app directory, run `lando app:config:lint --format=json` to check the configuration, then `lando start` to apply the CA material. A valid configuration is not proof of HTTPS trust: check the outbound HTTPS request your application needs after the service starts.
+
+`tls.ca.inherit` decides whether this service also trusts the CAs in your global config, and
+`outboundProxy.inherit` decides whether it gets the global proxy.
+
+To decide for the whole app, set the same keys once under `serviceDefaults`:
+
+```yaml
+serviceDefaults:
+  tls:
+    ca:
+      inherit: false
+  outboundProxy:
+    inherit: true
+```
+
+A service's own key wins, then the app's `serviceDefaults`, then `serviceDefaults` in your global
+config. When none of them says, a service gets the global CAs and doesn't get the proxy. These keys
+have no effect on a `type: compose` service.
+
+### Load local CA files
+
+Use `load()` when a `tls.ca.certs` entry only needs the decoded PEM text. Use `import()` when the CA
+should also keep its authored path, basename, checksum, and Landofile layer for later image packing.
+Write each one as its own list entry:
+
+```yaml
+services:
+  appserver:
+    tls:
+      ca:
+        certs:
+          - "{{ load('./certs/corporate-root.pem') }}"
+          - "{{ import('./certs/team-root.pem') }}"
+```
+
+Both helpers resolve relative to the Landofile or include fragment where the expression appears. The
+resolved file must stay inside the app root, including after symlink resolution. An outside-root read
+fails with remediation to move the file under the app root or enable the global
+`landofileLoad.allowOutsideRoot` policy; opted-in outside-root reads are logged. Unreadable files and values
+without a complete PEM `CERTIFICATE` block fail before planning with a path-specific correction.
 
 ## Use the proxy in image builds
 
@@ -424,6 +374,115 @@ serviceDefaults:
 Lando and image builds use the address as you wrote it. If your computer's address changes, update the
 setting, then run `lando start`.
 
+## Runtime CA environment
+
+When a `type: lando` service receives injected CAs, Lando mounts each host PEM read-only under
+`/usr/local/share/ca-certificates` and sets these variables. The paths stay the same after a rebuild:
+
+```text
+NODE_EXTRA_CA_CERTS=/etc/lando/certs/ca-bundle.pem
+SSL_CERT_FILE=/etc/lando/certs/ca-bundle.pem
+SSL_CERT_DIR=/etc/lando/certs
+LANDO_CA_CERT=/etc/lando/certs/ca-bundle.pem
+LANDO_CA_BUNDLE=/etc/lando/certs/ca-bundle.pem
+LANDO_CA_DIR=/etc/lando/certs
+```
+
+Injected CAs add to the public roots the image already trusts. They don't replace them. Building
+the service image installs each injected CA into the image's system trust store, then writes
+`/etc/lando/certs/ca-bundle.pem` with the public roots the image ships and each injected CA, once
+each. `SSL_CERT_FILE` and `REQUESTS_CA_BUNDLE` make a tool read that file instead of its default
+roots, so curl, Python, PHP, Ruby, and Go in the service still verify public hosts such as
+`github.com` and also trust your CA.
+
+That build step needs a shell and `awk`. It reads the image's public roots from
+`/etc/ssl/certs/ca-certificates.crt` (Debian, Ubuntu, Alpine),
+`/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem` (Fedora, RHEL), or `/etc/ssl/ca-bundle.pem`
+(openSUSE). An image with none of those files ships no public roots, so its bundle holds only the
+injected CAs. If one of those files is present but can't be read, the build fails instead of dropping
+trust the image had.
+
+Lando installs the CAs before any step it adds to the image that downloads something, and sets the
+variables above for those steps. Downloads such as a PHP service's database client packages or your Composer global
+packages therefore verify through a TLS-inspecting proxy. If a later step installs the
+`ca-certificates` package on Debian, Ubuntu, or Alpine, Lando rebuilds the bundle so it gains the public
+roots too.
+
+If you write your own `build.dockerfile`, all of it runs before Lando's steps, so it can't use the CAs
+Lando installs. A download in that Dockerfile that needs your CA has to `COPY` the certificate in and
+trust it first.
+
+An image with neither `update-ca-certificates` nor `update-ca-trust`, such as `postgres`, has no
+system trust store to update. Its tools trust your CA when they read `SSL_CERT_FILE`.
+
+The bundled language service types consume that trust material as follows:
+
+| Runtime | Effective CA behavior when CA material injects |
+| --- | --- |
+| Python | `REQUESTS_CA_BUNDLE` points to `/etc/lando/certs/ca-bundle.pem`. `SSL_CERT_FILE` uses that path unless the service already authored a value, which Lando preserves. |
+| Node.js | `NODE_EXTRA_CA_CERTS` points to `/etc/lando/certs/ca-bundle.pem`. |
+| PHP | `SSL_CERT_FILE` and `SSL_CERT_DIR` provide the OpenSSL trust paths. |
+| Ruby | `SSL_CERT_FILE` and `SSL_CERT_DIR` provide the OpenSSL trust paths. |
+| Go | The derived service artifact installs the injected CAs into the system trust store; no Go-specific environment variable is required. |
+
+These runtime variables are absent when the service receives no injected CA material.
+
+When the app also trusts the [local Lando CA](../subsystems/certificates-mkcert.mdx#trust-the-local-ca-inside-services),
+because it has HTTPS routes or a service with `tls.cert: true`, Lando adds that CA to
+`/etc/lando/certs/ca-bundle.pem` inside the running container, right after the container starts.
+The bundle then holds the image's public roots, your injected CAs, and the local CA, so
+`SSL_CERT_FILE` and `REQUESTS_CA_BUNDLE` cover all three once that step has run. The local CA never
+becomes part of the image.
+
+Node.js reads `NODE_EXTRA_CA_CERTS` only when it starts, which can be before that step. In such an
+app, `NODE_EXTRA_CA_CERTS` points to `/etc/lando/certs/lando-node-extra-ca.pem` instead, a file
+Lando writes on the host before the container starts with your injected CAs and the local CA.
+Node.js adds them to its own public roots.
+
+Run `lando start` after CA material changes so the service artifact registers the updated trust
+store. The bundle and directory paths do not change across that start.
+
+## Check what setup reports
+
+When `lando setup` resolves at least one readable host CA file and CA injection is enabled, it
+reports that configured host CAs are set to inject into eligible `type: lando` services:
+
+```text
+Configured host certificate authorities are set to inject into eligible type: lando services on the next plan or rebuild.
+```
+
+The note is informational and never fails setup. It is omitted when no host CA files are configured
+or when the global `serviceDefaults.tls.ca.inherit` is `false`. Machine consumers read the boolean `caInheritConfigured` from
+`lando setup --format json`; it is `true` only when both conditions hold, and `false` both when no
+host CAs are configured and when injection is disabled. Human-facing setup text is renderer output
+and must not be parsed as machine state.
+
+Setup reports host-global configuration, not the CA set of any particular service, and it
+deliberately publishes no certificate count. Setup runs before any app plan, so it cannot know the
+CAs a service actually receives: the planner collapses duplicates by content digest, a single file
+may carry several certificate authorities, and `tls.ca.inherit: false` can opt an app or a single
+service out. Read the CAs a service receives from its plan, and everything it trusts, public roots
+included, from `/etc/lando/certs/ca-bundle.pem` inside the running service, not from setup output.
+
+## Read certificate errors
+
+When Lando can't verify a server's certificate, the error says which kind of problem it is:
+
+- **The issuer isn't trusted.** This is what a TLS-inspecting corporate proxy usually causes. Add
+  that proxy's root CA to `tls.ca.certs` or `LANDO_TLS_CA_CERTS`, then retry.
+- **The certificate itself is invalid.** It is expired, not yet valid, issued for a different host,
+  or revoked. Adding a CA doesn't fix this. Check your computer's clock, and whether a captive portal
+  or a proxy is rewriting TLS.
+
+A dropped or refused connection, or a failed TLS handshake, is a network problem, not a trust
+problem, so Lando doesn't suggest a CA for it.
+
+This host-global and per-service CA injection is separate from browser trust of the
+[Traefik reverse proxy's HTTPS certificates](../subsystems/proxy-traefik.mdx): injected corporate
+or service CAs let in-container runtimes trust outbound HTTPS calls, while a browser trusting the
+proxy's own HTTPS certificates depends on the CertificateAuthority root that `lando setup` installs
+into the host trust store.
+
 ## Control outbound redirects and download retries
 
 Lando's outbound HTTP client checks every followed redirect hop before connecting. Direct requests
@@ -458,6 +517,11 @@ HTTP `511` reports that your network requires portal authentication instead of a
 wait, and non-retried status codes do not suggest waiting. Redirect refusals are never retried, and
 `lando setup` reports the refusal's own message and remediation, which for a private target names
 `outboundRedirects.allowPrivateHosts`.
+
+Follow the [guided setup workflow](../setup/provider-auto-setup.mdx) before app lifecycle commands,
+use the [doctor walkthrough](../subsystems/doctor-walkthrough.mdx) to diagnose CA and network-trust
+readiness, and give a service its own certificate with `tls.cert` as the
+[certificates with mkcert guide](../subsystems/certificates-mkcert.mdx) shows.
 
 Confirm the opt-out is valid config before you start the app.
 
