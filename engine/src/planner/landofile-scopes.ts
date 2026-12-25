@@ -132,14 +132,18 @@ export const serviceScopeContext = (input: {
 /** What a loaded Landofile knows by itself, or with its plan, for text that nothing evaluates again. */
 export const loadedScopeContext = (
   { document, context }: LoadScopedLandofile,
-  known: { readonly plan?: AppPlanBase; readonly globalConfig?: GlobalConfig } = {},
+  known: {
+    readonly plan?: AppPlanBase;
+    readonly services?: ServiceCredsScope;
+    readonly globalConfig?: GlobalConfig;
+  } = {},
 ): ExpressionContext => {
   const { proxy, ...scopes } = serviceScopeContext({
     landofile: document,
     context,
     appSlug: known.plan?.slug ?? normalizeAppSlug(document.name ?? "app", context.appRoot),
     defaultDomain: readProxyDefaultDomain(known.globalConfig ?? {}),
-    services: known.plan === undefined ? {} : serviceCredsScopeForPlan(known.plan),
+    services: known.services ?? (known.plan === undefined ? {} : serviceCredsScopeForPlan(known.plan)),
   });
   // Without the user's config, nobody knows whether the default domain is the usual one.
   return known.globalConfig === undefined ? scopes : { ...scopes, proxy };

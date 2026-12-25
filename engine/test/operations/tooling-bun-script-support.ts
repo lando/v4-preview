@@ -6,7 +6,7 @@ import { EventService, type LandoEvent, StateStore } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect, Layer, Queue, Stream } from "effect";
-import { projectScriptApprovalLayer } from "../../src/project-approval/scripts.ts";
+import { projectApprovalLayer } from "../../src/project-approval/authorize.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
 import * as BunShellRunner from "../../src/services/shell-runner.ts";
 import { admitPublishedEvent } from "../_support/event-service-double.ts";
@@ -22,7 +22,7 @@ export const scriptHostLayer = BunShellRunner.layerWithPrivateFileAccess(nonInte
 
 export const approvedScriptFixture = (root: string) => {
   const canonical = realpathSync(root);
-  return projectScriptApprovalLayer(({ appRoot }) => Effect.succeed(appRoot === canonical)).pipe(
+  return projectApprovalLayer(undefined, ({ appRoot }) => Effect.succeed(appRoot === canonical)).pipe(
     Layer.provide(Layer.succeed(StateStore, makeTestStateStore().service)),
   );
 };

@@ -127,8 +127,10 @@ const fixture = async (
     ...f.deps,
     ...(mode === "retention-failure" ? { pruneSnapshots: () => Effect.fail(new FakeRestoreError()) } : {}),
     inspect,
-    waitForReady: () =>
-      mode === "readiness-failure" ? Effect.fail("service readiness failed") : Effect.void,
+    waitForReady: (...services: readonly string[]) =>
+      mode === "readiness-failure" && services.length > 0
+        ? Effect.fail("service readiness failed")
+        : Effect.void,
     plan: {
       ...f.deps.plan,
       services: {

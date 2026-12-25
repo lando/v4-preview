@@ -224,9 +224,9 @@ export const prepareRuntime = (
       ...(decoded.success.projectHostApproval === undefined
         ? {}
         : { projectHostApproval: decoded.success.projectHostApproval }),
-      ...(invocation.reserveProjectApprovalPrompt === undefined
+      ...(invocation.projectApprovalPrompt === undefined
         ? {}
-        : { reserveProjectApprovalPrompt: invocation.reserveProjectApprovalPrompt }),
+        : { projectApprovalPrompt: invocation.projectApprovalPrompt }),
       ...(invocation.explicitlyTrustedProjectRoot === undefined
         ? {}
         : { explicitlyTrustedProjectRoot: invocation.explicitlyTrustedProjectRoot }),
@@ -234,9 +234,6 @@ export const prepareRuntime = (
       ...(invocation.projectApprovalRootPin === undefined
         ? {}
         : { projectApprovalRootPin: invocation.projectApprovalRootPin }),
-      ...(invocation.observeProjectApprovalWrite === undefined
-        ? {}
-        : { observeProjectApprovalWrite: invocation.observeProjectApprovalWrite }),
       configInputs,
     },
   });

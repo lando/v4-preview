@@ -252,6 +252,7 @@ export const runTooling = Effect.fn("AppOperation.tooling")(function* (
     options: compileOptions,
     sites: client.sites,
     environmentSites: sitesUnder(environmentSites, ["tooling", toolingLookupKey]),
+    bracketed: true,
   });
   const invocations = compiled.invocations;
   const planValues = yield* registerPlanRedaction(
