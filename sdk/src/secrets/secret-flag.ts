@@ -22,6 +22,7 @@ import {
   isAssignmentStop,
   isBlank,
   isQuoteCode,
+  nameRunEnd,
   readQuotedWord,
   readUnquoted,
 } from "./secret-lexeme.ts";
@@ -36,6 +37,8 @@ const DASH = 45;
 const BACKTICK = 96;
 /** A shell word, or the end of the Markdown code around the command. */
 const isFlagStop: StopCode = (code) => isAssignmentStop(code) || code === BACKTICK;
+/** `Bearer S`: the credential is the word after the scheme. */
+const AUTH_SCHEME = /^(?:bearer|basic|token)$/iu;
 /** `docker build --secret id=npm,src=.npmrc` names a secret, it does not hold one. */
 const SECRET_MOUNT = /^(?:id|type)=/u;
 
@@ -48,6 +51,17 @@ const bareWord = (raw: string): string => {
   return raw.slice(start, end);
 };
 
+/** Where the credential after a flag starts, past blanks and one auth scheme. */
+const valueStartAfter = (text: string, at: number): number => {
+  let start = at;
+  while (isBlank(text.charCodeAt(start))) start += 1;
+  const schemeEnd = nameRunEnd(text, start);
+  if (!isBlank(text.charCodeAt(schemeEnd)) || !AUTH_SCHEME.test(text.slice(start, schemeEnd))) return start;
+  start = schemeEnd;
+  while (isBlank(text.charCodeAt(start))) start += 1;
+  return start;
+};
+
 export const matchFlag = (
   text: string,
   runStart: number,
@@ -56,8 +70,7 @@ export const matchFlag = (
   context?: ScanContext,
 ): SecretConstruct | undefined => {
   if (!name.startsWith("--") || !isBlank(text.charCodeAt(runEnd)) || !isStructuralRun(name)) return undefined;
-  let valueStart = runEnd + 1;
-  while (isBlank(text.charCodeAt(valueStart))) valueStart += 1;
+  const valueStart = valueStartAfter(text, runEnd);
   const isQuoted = isQuoteCode(text.charCodeAt(valueStart + countBackslashes(text, valueStart)));
   const enclosing = isQuoted ? enclosingQuoteAt(context, runStart) : undefined;
   const value = isQuoted
