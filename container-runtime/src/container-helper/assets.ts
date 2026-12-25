@@ -285,7 +285,8 @@ const unavailable = (target: ContainerHelperTarget, cause: unknown, standalone: 
     ...(cause instanceof HelperResolveFailure ? {} : { cause }),
   });
 
-interface ContainerHelperInput {
+/** @public The declaration emit of `withContainerHelper` in `@lando/provider-lando` names this type. */
+export interface ContainerHelperInput {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly standalone?: boolean;
   readonly embeddedFiles?: ReadonlyArray<EmbeddedHelperFile>;
