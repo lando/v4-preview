@@ -91,15 +91,12 @@ export const makeHostApprovalStore = Effect.fnUntraced(function* (store: StateSt
   const commit = <E = never>(
     added: readonly Approval[],
     verify?: Effect.Effect<void, E>,
-    replaces?: string,
+    replaced: readonly Approval[] = [],
   ) =>
     change(
       "approve",
       (entries) => {
-        // A cached include never asks for its credentials again, so nothing here can speak for them.
-        const kept = entries.filter(
-          (entry) => entry.canonicalRoot !== replaces || entry.scope.startsWith("git:"),
-        );
+        const kept = entries.filter((entry) => !replaced.some((old) => same(old, entry)));
         const all = [...kept, ...added.filter((approval) => !kept.some((entry) => same(entry, approval)))];
         const newest = new Map<string, number>();
         return all
@@ -114,6 +111,16 @@ export const makeHostApprovalStore = Effect.fnUntraced(function* (store: StateSt
       verify,
     );
   return {
+    /**
+     * What a new review of the project takes the place of. A cached include never asks for its credentials
+     * again, so a review can't speak for those.
+     */
+    replaceable: (canonicalRoot: string) =>
+      Effect.map(bucket.get, (stored) =>
+        (stored ?? []).filter(
+          (entry) => entry.canonicalRoot === canonicalRoot && !entry.scope.startsWith("git:"),
+        ),
+      ),
     /** Those that still need an approval. */
     missing: Effect.fnUntraced(function* <Grant extends Covered>(
       canonicalRoot: string,

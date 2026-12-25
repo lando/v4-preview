@@ -7,7 +7,11 @@ import {
   requireProjectApprovals,
   withProjectApprovalTransaction,
 } from "../../src/project-approval/authorize.ts";
-import { coveredContentDigest, makeHostApprovalStore } from "../../src/project-approval/store.ts";
+import {
+  PendingProjectApprovals,
+  coveredContentDigest,
+  makeHostApprovalStore,
+} from "../../src/project-approval/store.ts";
 
 type Grant = { readonly scope: string; readonly digest: string };
 
@@ -84,6 +88,27 @@ test("replacing a project's approvals keeps those that are asked for again and i
       );
       expect(yield* store.missing("/app", [old, kept, git, added])).toEqual([old]);
       expect(yield* store.missing("/other", [old])).toEqual([]);
+    }).pipe(Effect.provideService(StateStore, state)),
+  );
+});
+
+test("replacing a project's approvals keeps one that another command saved meanwhile", async () => {
+  const state = makeTestStateStore().service;
+  const [old, meanwhile] = ["event:pre-start", "event:post-start"].map((scope) => ({
+    scope,
+    digest: digest(scope),
+  })) as [Grant, Grant];
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const store = yield* makeHostApprovalStore(state);
+      yield* store.approve("/app", [old], verified);
+      const another = Effect.provideService(
+        store.approve("/app", [meanwhile], verified),
+        PendingProjectApprovals,
+        undefined,
+      );
+      yield* withProjectApprovalTransaction(another, "/app");
+      expect(yield* store.missing("/app", [old, meanwhile])).toEqual([old]);
     }).pipe(Effect.provideService(StateStore, state)),
   );
 });

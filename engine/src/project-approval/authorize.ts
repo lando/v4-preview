@@ -53,7 +53,10 @@ export const ProjectApprovalRootPin = Context.Reference<RootPin | undefined>(
   { defaultValue: () => undefined },
 );
 
-/** Save all that `work` approves in one change, once it is done. The project `replaces` keeps nothing else. */
+/**
+ * Save all that `work` approves in one change, once it is done. It takes the place of what the project
+ * `replaces` had when `work` began, so an approval that another command saves meanwhile stays.
+ */
 export const withProjectApprovalTransaction = Effect.fnUntraced(function* <A, E, R>(
   work: Effect.Effect<A, E, R>,
   replaces: string,
@@ -63,12 +66,13 @@ export const withProjectApprovalTransaction = Effect.fnUntraced(function* <A, E,
     checks: [],
     replaces,
   };
-  const result = yield* work.pipe(Effect.provideService(PendingProjectApprovals, pending));
   const store = yield* makeHostApprovalStore(yield* StateStore);
+  const replaced = yield* store.replaceable(replaces);
+  const result = yield* work.pipe(Effect.provideService(PendingProjectApprovals, pending));
   yield* store.commit(
     pending.entries,
     Effect.forEach(pending.checks, (check) => check, { discard: true }),
-    replaces,
+    replaced,
   );
   return result;
 });
