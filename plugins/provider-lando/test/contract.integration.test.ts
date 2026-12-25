@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { withLiveDataRoot } from "@lando/container-runtime/testing/live-data-root";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
 import { makePodmanApiClient } from "@lando/provider-lando";
@@ -14,22 +15,27 @@ describe("provider-lando RuntimeProvider contract", () => {
       const socketPath = resolveLiveProviderSocket()?.socketPath;
       expect(socketPath).toBeTruthy();
 
+      const api = makePodmanApiClient(socketPath ?? "");
       const provider = await Effect.runPromise(
         RuntimeProvider.pipe(
           Effect.provide(
             makeProviderLayer({
               sanitizeAppliedPlan: stripHostProxyRunLando,
               platform: "linux",
-              podmanApi: makePodmanApiClient(socketPath ?? ""),
+              podmanApi: api,
             }),
           ),
         ),
       );
 
-      await Effect.runPromise(
-        runProviderContract(provider).pipe(Effect.provideService(References.MinimumLogLevel, "Debug")),
+      await withLiveDataRoot({ api, prefix: "lando-contract-live-" }, (root) =>
+        Effect.runPromise(
+          runProviderContract(provider, undefined, { identity: root.identityFor() }).pipe(
+            Effect.provideService(References.MinimumLogLevel, "Debug"),
+          ),
+        ),
       );
     },
-    60_000,
+    180_000,
   );
 });

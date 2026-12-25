@@ -42,6 +42,7 @@ import {
   type MountPlan,
   type NetworkingPlan,
   type ProviderCapabilities,
+  isLandoScratchSlug,
   landoNetworkingPlan,
 } from "@lando/sdk/schema";
 import {
@@ -75,7 +76,7 @@ import {
 import { Context, DateTime, Effect, Layer, Option, Predicate, Schema, type Scope } from "effect";
 import { routerEnabled } from "../config/router-config.ts";
 import { globalCreateProviderId } from "../global-app/placement.ts";
-import { loadUserLandofileFile, makeEngineUserAppResolution } from "../landofile/app-resolution.ts";
+import { loadScratchLandofileFile, makeEngineUserAppResolution } from "../landofile/app-resolution.ts";
 import { routeOwnerFromPlan } from "../lifecycle/route-owner.ts";
 import { routeUrlRouterError } from "../lifecycle/route-url-bindings.ts";
 import { prepareServiceCertificates } from "../lifecycle/service-certificates.ts";
@@ -124,7 +125,6 @@ import { applyScratchHostnames } from "./hostnames.ts";
 import {
   SCRATCH_EXTENSION_KEY,
   decodeScratchExtension,
-  isCanonicalScratchId,
   isUnsafeScratchId,
   projectIdentity,
   scratchNamedLandofile,
@@ -164,6 +164,8 @@ export interface ScratchInitAppInput {
   readonly destination: string;
   readonly recipe: string;
   readonly name: string;
+  /** Holds `destination`, which is how init recognizes the scratch id in `name` as its owner's. */
+  readonly userDataRoot: string;
   readonly answers?: Readonly<Record<string, string>>;
   readonly yes?: boolean;
   readonly nonInteractive?: boolean;
@@ -583,7 +585,7 @@ interface RetainedScratch {
 }
 
 const makeScratchRuntime = Effect.fnUntraced(function* (
-  resolution: Pick<UserAppResolution, "loadUserLandofileFile"> & {
+  resolution: Pick<UserAppResolution, "loadScratchLandofileFile"> & {
     readonly inputs: Effect.Effect<LandofileRuntimeInputs>;
   },
 ) {
@@ -677,7 +679,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
     });
 
   const paths = (id: string) =>
-    isUnsafeScratchId(id) || !isCanonicalScratchId(id)
+    isUnsafeScratchId(id) || !isLandoScratchSlug(id)
       ? Effect.fail(
           scratchAppError("paths", `Refusing to resolve scratch paths for unsafe id "${id}".`, undefined),
         )
@@ -1221,6 +1223,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
               destination: scratchPaths.root,
               recipe: ref,
               name: scratchId,
+              userDataRoot: configuredPaths.roots.userDataRoot,
               ...(input.answers === undefined ? {} : { answers: input.answers }),
               ...(input.yes === undefined ? {} : { yes: input.yes }),
               ...(input.nonInteractive === undefined ? {} : { nonInteractive: input.nonInteractive }),
@@ -1232,7 +1235,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
 
         const landofilePath = join(scratchPaths.root, ".lando.yml");
         const landofile = yield* resolution
-          .loadUserLandofileFile(landofilePath)
+          .loadScratchLandofileFile(landofilePath, scratchId)
           .pipe(
             mapFailures((cause) =>
               scratchAppError(
@@ -1336,7 +1339,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
   ) {
     // Poweroff reaps discovered ids exactly, including ones whose registry entry is gone.
     const id = options.reason === "poweroff" ? reference : (yield* resolveEntry(reference)).id;
-    if (options.reason !== "poweroff" && (isUnsafeScratchId(id) || !isCanonicalScratchId(id)))
+    if (options.reason !== "poweroff" && (isUnsafeScratchId(id) || !isLandoScratchSlug(id)))
       return yield* Effect.fail(scratchAppNotFoundError(id));
     const scratchPaths = yield* paths(id);
     return yield* withLifecycleLock(
@@ -1404,7 +1407,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
 /** Only the SDK service is installed in ordinary runtimes. Prepared acquisition stays engine-private. */
 export const scratchRuntime = makeScratchRuntime({
   inputs: scopedLandofileRuntimeInputs,
-  loadUserLandofileFile,
+  loadScratchLandofileFile,
 });
 
 const scratchService = (runtime: Effect.Success<typeof scratchRuntime>) => runtime.service;

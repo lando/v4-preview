@@ -256,6 +256,7 @@
     "./runtime/runtime-options": "./src/runtime/runtime-options.ts",
     "./runtime/source-git-http": "./src/runtime/source-git-http.ts",
     "./scratch-app/fork-source": "./src/scratch-app/fork-source.ts",
+    "./scratch-app/identity": "./src/scratch-app/identity.ts",
     "./scratch-app/isolation-options": "./src/scratch-app/isolation-options.ts",
     "./scratch-app/leftovers": "./src/scratch-app/leftovers.ts",
     "./scratch-app/plan": "./src/scratch-app/plan.ts",

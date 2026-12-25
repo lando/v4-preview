@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { AbsolutePath, PortablePath, ProviderId, type ServicePlan } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
+import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
 import { appBuildKeyForStep, buildKeyForService } from "../../src/services/build-key.ts";
 
 const providerId = ProviderId.make("test");
@@ -87,8 +87,8 @@ describe("buildKeyForService", () => {
   });
 
   test("invalidates on recipe and service artifact inputs", async () => {
-    const context = await mkdtemp(join(tmpdir(), "lando-build-key-input-a-"));
-    const otherContext = await mkdtemp(join(tmpdir(), "lando-build-key-input-b-"));
+    const context = makeProcessTestDir("lando-build-key-input-a-");
+    const otherContext = makeProcessTestDir("lando-build-key-input-b-");
     await writeFile(join(context, "Containerfile"), "FROM alpine\n");
     await writeFile(join(otherContext, "Containerfile"), "FROM busybox\n");
     const baseArtifact = {
@@ -194,7 +194,7 @@ describe("buildKeyForService", () => {
   });
 
   test("invalidates on base image, build args, and provider identity", async () => {
-    const context = await mkdtemp(join(tmpdir(), "lando-build-key-args-"));
+    const context = makeProcessTestDir("lando-build-key-args-");
     await writeFile(join(context, "Dockerfile"), "FROM alpine\n");
     const base = service({
       artifact: { kind: "ref", ref: "debian:12.11-slim" },
@@ -280,8 +280,8 @@ describe("buildKeyForService", () => {
   });
 
   test("hashes the realized build context instead of the host root", async () => {
-    const first = await mkdtemp(join(tmpdir(), "lando-build-key-a-"));
-    const second = await mkdtemp(join(tmpdir(), "lando-build-key-b-"));
+    const first = makeProcessTestDir("lando-build-key-a-");
+    const second = makeProcessTestDir("lando-build-key-b-");
     await writeFile(join(first, "Dockerfile"), "FROM alpine\n");
     await writeFile(join(second, "Dockerfile"), "FROM alpine\n");
     const base = service({
@@ -300,7 +300,7 @@ describe("buildKeyForService", () => {
 
   test("changing only specInline changes the build key", async () => {
     // Given: two plans identical except artifact.specInline
-    const context = await mkdtemp(join(tmpdir(), "lando-build-key-spec-inline-"));
+    const context = makeProcessTestDir("lando-build-key-spec-inline-");
     await writeFile(join(context, "Dockerfile"), "FROM alpine\n");
     const baseArtifact = {
       kind: "build" as const,

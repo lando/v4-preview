@@ -77,19 +77,39 @@ describe("initApp destination", () => {
           cwd,
           destination,
           recipe: "empty",
-          name: "scratch-empty-abc123",
+          name: "my-empty-app",
           nonInteractive: true,
         });
 
         expect(result.directory).toBe(destination);
         expect(await fileExists(join(destination, ".lando.yml"))).toBe(true);
-        expect(await fileExists(join(cwd, "scratch-empty-abc123", ".lando.yml"))).toBe(false);
+        expect(await fileExists(join(cwd, "my-empty-app", ".lando.yml"))).toBe(false);
         const rendered = await readFile(join(destination, ".lando.yml"), "utf8");
         expect(rendered.startsWith(`# yaml-language-server: $schema=${LANDOFILE_EDITOR_SCHEMA_URL}\n`)).toBe(
           true,
         );
-        expect(rendered).toContain("name: scratch-empty-abc123");
+        expect(rendered).toContain("name: my-empty-app");
       });
+    });
+  });
+
+  test("accepts a scratch id only in that scratch app's managed root", async () => {
+    await withTempDir("lando-init-scratch-root-", async (cwd) => {
+      const id = "scratch-empty-abc123";
+      const scratchDir = join(cwd, "lando-data", "scratch");
+      const init = (destination: string, name: string) =>
+        initApp({ cwd, destination, recipe: "empty", name, nonInteractive: true });
+
+      for (const [destination, name] of [
+        [join(cwd, id, "root"), id],
+        [join(scratchDir, "scratch-other-abc123", "root"), id],
+        [join(cwd, "site"), "global"],
+      ] as const) {
+        await expect(init(destination, name)).rejects.toMatchObject({ _tag: "AppIdReservedError" });
+        expect(await fileExists(join(destination, ".lando.yml"))).toBe(false);
+      }
+
+      expect((await init(join(scratchDir, id, "root"), id)).appName).toBe(id);
     });
   });
 
