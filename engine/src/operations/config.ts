@@ -13,7 +13,13 @@ import {
   NotImplementedError,
   StateStoreError,
 } from "@lando/sdk/errors";
-import { ConfigAffectedPaths, GlobalConfigView, selectedValue, validationIssue } from "@lando/sdk/schema";
+import {
+  ConfigAffectedPaths,
+  GlobalConfigView,
+  SchemaDeclarationInputAnnotationId,
+  selectedValue,
+  validationIssue,
+} from "@lando/sdk/schema";
 import { withAdvisoryLockUsing } from "@lando/state-store/lock";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Result, Schema } from "effect";
@@ -120,10 +126,12 @@ const ConfigViewFields = {
   value: Schema.optionalKey(Schema.Never),
   format: ConfigValueResultSchema.fields.format,
 };
+/** config.yml as written, valid or not; redaction reads the config schema where the data fits. */
+const RawConfig = Schema.Unknown.annotate({ [SchemaDeclarationInputAnnotationId]: GlobalConfigView.ast });
 const ConfigReadResultSchema = Schema.Union([
   ConfigProjectionResultSchema,
   Schema.Struct({ ...ConfigViewFields, config: GlobalConfigView, raw: Schema.optionalKey(Schema.Never) }),
-  Schema.Struct({ ...ConfigViewFields, raw: Schema.Unknown, config: Schema.optionalKey(Schema.Never) }),
+  Schema.Struct({ ...ConfigViewFields, raw: RawConfig, config: Schema.optionalKey(Schema.Never) }),
 ]);
 const ConfigMutationResultSchema = Schema.Struct({
   ...ConfigValueResultSchema.fields,
@@ -253,6 +261,8 @@ const hostEventsWriteError = (key: string, file: string): LandofileWriteValidati
     remediation: HOST_EVENTS_HAND_EDIT,
   });
 
+export const configMasking: ConfigMasking = { policy: structuralRedaction(GlobalConfigView) };
+
 const metaConfigSet = Effect.fnUntraced(function* (
   options: ConfigOptions,
 ): Effect.fn.Return<
@@ -292,7 +302,7 @@ const metaConfigSet = Effect.fnUntraced(function* (
       raw,
       type: options.type,
       dryRun,
-      masking: { policy: structuralRedaction(GlobalConfigView) },
+      masking: configMasking,
     }),
   );
   return {
@@ -520,7 +530,7 @@ export const config = Effect.fn("AppOperation.config")(function* (
     const raw = yield* inputs.sources.user
       ? readRawConfig(options.configPath, yield* configSourceStack(options.configPath, "invocation"))
       : Effect.succeed({});
-    return key === undefined ? { raw, format } : yield* select(raw, key);
+    return key === undefined ? { raw, format } : yield* select(raw, key, configMasking);
   }
   const stack = yield* configSourceStack(options.configPath, "invocation");
   const decoded = yield* decodeConfigStack(stack, "warn");
@@ -537,9 +547,7 @@ export const config = Effect.fn("AppOperation.config")(function* (
     ),
   );
 
-  return key === undefined
-    ? { config: merged, format }
-    : yield* select(merged, key, { policy: structuralRedaction(GlobalConfigView) });
+  return key === undefined ? { config: merged, format } : yield* select(merged, key, configMasking);
 });
 
 /** Every `meta:config` subcommand, including the schema-only `describe`. */

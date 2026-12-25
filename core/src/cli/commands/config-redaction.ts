@@ -1,5 +1,6 @@
 import { getAtPath } from "@lando/engine/config-write/dot-path";
 import { type ConfigMasking, type ConfigReader, SelectionReader } from "@lando/engine/config-write/selector";
+import { configMasking } from "@lando/engine/operations/config";
 import { collectSecretEnvValues, collectSecretStructuralValues } from "@lando/redaction/service";
 import { redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-result";
 import { decodeLandofileSourceValue, encodeLandofileSourceValue } from "@lando/sdk/landofile";
@@ -42,6 +43,18 @@ const collectConfigValues = (
   return tokens;
 };
 
+/** Applies the secret-named-field rule to a whole document; the output boundary masks secrets inside text. */
+const maskDocument = (
+  document: unknown,
+  { policy = structuralRedaction(Schema.Unknown), native = false }: ConfigMasking = {},
+): unknown => {
+  const mask = (value: unknown) => redactValueWithPolicy({ redactString: (text) => text }, policy, value);
+  return native ? decodeLandofileSourceValue(mask(encodeLandofileSourceValue(document))) : mask(document);
+};
+
+const collectDocument = (config: unknown) =>
+  collectConfigValues(config, [], false, maskDocument(config, configMasking));
+
 export const configRedactionTokens = (result: unknown, shown?: unknown): readonly string[] => {
   if (typeof result !== "object" || result === null) return [];
   if ("redactionTokens" in result && Array.isArray(result.redactionTokens))
@@ -54,8 +67,8 @@ export const configRedactionTokens = (result: unknown, shown?: unknown): readonl
       if (typeof selector === "string" && selector !== ("key" in result ? result.key : undefined))
         paths.push(parseValidationIssuePath(selector));
   return [
-    ...collectConfigValues("config" in result ? result.config : undefined),
-    ...collectConfigValues("raw" in result ? result.raw : undefined),
+    ...collectDocument("config" in result ? result.config : undefined),
+    ...collectDocument("raw" in result ? result.raw : undefined),
     ...paths.flatMap((path) =>
       collectConfigValues(
         "value" in result ? result.value : undefined,
@@ -65,15 +78,6 @@ export const configRedactionTokens = (result: unknown, shown?: unknown): readonl
       ),
     ),
   ];
-};
-
-/** Applies the secret-named-field rule to a whole document; the output boundary masks secrets inside text. */
-const maskDocument = (
-  document: unknown,
-  { policy = structuralRedaction(Schema.Unknown), native = false }: ConfigMasking = {},
-): unknown => {
-  const mask = (value: unknown) => redactValueWithPolicy({ redactString: (text) => text }, policy, value);
-  return native ? decodeLandofileSourceValue(mask(encodeLandofileSourceValue(document))) : mask(document);
 };
 
 /**

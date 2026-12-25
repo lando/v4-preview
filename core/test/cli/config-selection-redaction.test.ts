@@ -9,7 +9,7 @@ import { stripAnsi } from "@lando/renderer/console-layout";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-result";
 import { emitLandofileYaml } from "@lando/sdk/landofile";
-import { formatValidationIssuePath } from "@lando/sdk/schema";
+import { SchemaMaskedSelectionsAnnotationId, formatValidationIssuePath } from "@lando/sdk/schema";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Arbitrary, Effect, Layer, Schema } from "effect";
 import {
@@ -19,11 +19,17 @@ import {
 } from "../../src/cli/command-specs/app-config.ts";
 import { metaConfigSpec } from "../../src/cli/command-specs/meta-basic.ts";
 import { metaGlobalConfigSetSpec, metaGlobalConfigSpec } from "../../src/cli/command-specs/meta-global.ts";
-import { appConfig, renderAppConfigResult } from "../../src/cli/commands/app-config.ts";
+import {
+  AppConfigResultSchema,
+  appConfig,
+  renderAppConfigResult,
+} from "../../src/cli/commands/app-config.ts";
+import { mcpRegistryFromBuiltIns } from "../../src/cli/commands/meta/mcp-registry.ts";
 import { renderBuiltInHumanResult } from "../../src/cli/human-result-render.ts";
 import { type RenderContext, renderUiResult } from "../../src/cli/renderer-boundary.ts";
 import type { LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
 import { CliInvocation } from "../../src/runtime/invocation-context.ts";
+import { loadedBuiltIns } from "../_support/built-in-specs.ts";
 import { globalConfigLayer } from "../_support/global-config-layer.ts";
 import { layer as landofileLayer, testStateStoreLayer } from "../_support/landofile-layer.ts";
 import { withCwd } from "../_support/temp-cwd.ts";
@@ -614,5 +620,77 @@ test.each([
     }
     const task = { args: { key: "tooling.reset-password", value: "drush upwd admin" }, flags: {} };
     expect(await envelope(root, service, spec, task)).toMatchObject({ value: "drush upwd admin" });
+  });
+});
+
+const selectedSecret = { plain: "kept", api_token: 80_000_001 };
+
+test("every command whose schema says its selections were masked masks them", async () => {
+  const specs: ReadonlyArray<LandoCommandSpec> = [
+    ...loadedBuiltIns.map(({ spec }) => spec),
+    ...mcpRegistryFromBuiltIns(loadedBuiltIns).commandEntries.map(({ spec }) => spec as LandoCommandSpec),
+  ].filter(({ resultSchema }) => resultSchema.ast.annotations?.[SchemaMaskedSelectionsAnnotationId] === true);
+  const selecting = new Set<string>();
+  await withRoot(async (root) => {
+    for (const spec of specs) {
+      await writeDocument(root, { "x-data": selectedSecret });
+      const get = { subcommand: "get", key: "x-data", value: JSON.stringify(selectedSecret) };
+      const service = makeRedactionService();
+      for (const input of [
+        { args: get, flags: { type: "json", editor: "true" } },
+        { args: get, flags: { type: "json", editor: "true", source: "raw" } },
+        { flags: { path: "x-data", editor: "true" } },
+      ]) {
+        if (input.args === undefined && /:(?:set|unset|get)$/u.test(spec.id)) continue;
+        const shown = JSON.stringify(await envelope(root, service, spec, input));
+        expect(shown, spec.id).not.toContain("80000001");
+        if (shown.includes("[redacted]")) selecting.add(spec.id);
+      }
+    }
+  });
+  expect([...selecting].sort()).toEqual([
+    "app:config",
+    "app:config:get",
+    "app:config:set",
+    "app:config:view",
+    "meta:config",
+    "meta:global:config",
+    "meta:global:config:set",
+  ]);
+});
+
+test("a command or host that encodes an unmasked selection gets the name rule", async () => {
+  await withRoot(async (root) => {
+    await writeDocument(root, { "x-data": selectedSecret });
+    for (const source of ["raw", "merged"] as const) {
+      const spec: LandoCommandSpec = {
+        ...appConfigSpec,
+        resultSchema: AppConfigResultSchema,
+        run: () => appConfig({ subcommand: "get", key: "x-data", source }),
+      };
+      const shown = JSON.stringify(await envelope(root, makeRedactionService(), spec, {}));
+      expect(shown).toContain('"plain":"kept"');
+      expect(shown).toContain('"api_token":"[redacted]"');
+    }
+  });
+});
+
+test("config.yml as written shows settings whose names look secret and masks everything else", async () => {
+  await withRoot(async (root) => {
+    const settings = { defaultSecretStore: "env", commandAliases: { custom: { "auth-token": "app:info" } } };
+    await writeFile(
+      join(root, "conf/config.yml"),
+      emitLandofileYaml({ ...settings, api_token: "literalsecret80", telemetry: { token: 80_000_005 } }),
+    );
+    const flags = { source: "raw" };
+    const service = makeRedactionService();
+    const { config } = await envelope(root, service, metaConfigSpec, {});
+    expect(config).toMatchObject(settings);
+    const { raw } = await envelope(root, service, metaConfigSpec, { flags });
+    expect(raw).toEqual({ ...settings, api_token: "[redacted]", telemetry: { token: "[redacted]" } });
+    for (const [key, value] of Object.entries(raw as Record<string, unknown>))
+      expect(
+        await envelope(root, service, metaConfigSpec, { args: { subcommand: "get", key }, flags }),
+      ).toMatchObject({ value });
   });
 });
