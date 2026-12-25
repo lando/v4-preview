@@ -33,6 +33,7 @@ import type {
   AppSelector,
   ExecChunk,
   LogChunk,
+  ProviderArtifactRef,
   ResolvedSecretFile,
   RuntimeProviderShape,
 } from "../services/index.ts";
@@ -578,6 +579,8 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
   >();
   const testServicePathBytes = new Map<string, Uint8Array>();
   const testArtifactBytes = new Map<string, Uint8Array>();
+  // Images the runtime has: pulled, or used by an applied container.
+  const testImages = new Map<string, ProviderArtifactRef>();
   const testBuiltArtifacts = new Map<string, Readonly<Record<string, string>>>();
   let testArtifactImportCount = 0;
   // Variable names whose values a reference supplied, as the real providers' creation label records.
@@ -615,12 +618,24 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
       }),
     pullArtifact: (spec) => {
       const digest = spec.ref.includes("@") ? spec.ref.slice(spec.ref.lastIndexOf("@") + 1) : undefined;
-      return Effect.succeed({
+      const image = {
         providerId: TEST_PROVIDER_ID,
         ref: spec.ref,
         ...(digest === undefined ? {} : { digest }),
+      };
+      return Effect.sync(() => {
+        testImages.set(spec.ref, image);
+        return image;
       });
     },
+    findArtifact: (ref) =>
+      Effect.sync(
+        () =>
+          testImages.get(ref) ??
+          (testBuiltArtifacts.has(ref) || testArtifactBytes.has(ref)
+            ? { providerId: TEST_PROVIDER_ID, ref }
+            : undefined),
+      ),
     listArtifacts: (selector) =>
       Effect.sync(() =>
         [...testBuiltArtifacts.entries()]
@@ -633,7 +648,8 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
       Effect.sync(() => {
         const built = testBuiltArtifacts.delete(ref.ref);
         const imported = testArtifactBytes.delete(ref.ref);
-        return built || imported ? { kind: "removed" as const } : { kind: "absent" as const };
+        const pulled = testImages.delete(ref.ref);
+        return built || imported || pulled ? { kind: "removed" as const } : { kind: "absent" as const };
       }),
 
     apply: (plan, options) =>
@@ -674,6 +690,9 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
             testSecretFiles.set(plan.id, new Map(services.map(([name, , files]) => [name, files] as const)));
             testAppliedEnvironments.set(plan.id, resolved);
             for (const service of Object.values(plan.services)) {
+              const { artifact } = service;
+              if (artifact?.kind === "ref" && !testImages.has(artifact.ref))
+                testImages.set(artifact.ref, { providerId: TEST_PROVIDER_ID, ref: artifact.ref });
               testSecretNames.set(
                 `${plan.id}:${service.name}`,
                 new Set(

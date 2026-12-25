@@ -50,6 +50,7 @@ import { checkBuildSecrets } from "./provider-build-secrets.ts";
 import { checkContainerSecrets } from "./provider-container-secrets.ts";
 import { removingContractFixture } from "./provider-contract-cleanup.ts";
 import { providerContractStep } from "./provider-contract-step.ts";
+import { checkFindArtifact } from "./provider-find-artifact.ts";
 import { checkProviderFixtureLogs, waitForProviderFixture } from "./provider-fixture-logs.ts";
 import { checkHealthyDependencyContinuation } from "./provider-healthy-continuation.ts";
 import { checkHostChangeProposals } from "./provider-host-changes.ts";
@@ -421,20 +422,6 @@ export const runProviderContract = Effect.fnUntraced(function* (
       reference: digestQualifiedRef,
       artifact,
     });
-    if (provider.findArtifact !== undefined) {
-      const found = yield* provider
-        .findArtifact(digestQualifiedRef)
-        .pipe(providerContractStep("findArtifact succeeds for a pulled image"));
-      yield* requireContract(found?.digest === digest, "findArtifact finds a pulled image", { found });
-      const missing = yield* provider
-        .findArtifact("localhost/lando-contract-missing:absent")
-        .pipe(providerContractStep("findArtifact succeeds for an image the runtime does not have"));
-      yield* requireContract(
-        missing === undefined,
-        "findArtifact reports nothing for an image the runtime does not have",
-        { missing },
-      );
-    }
   }
 
   yield* checkAppliedFixture(provider, testAppPlan, store, options).pipe(
@@ -502,6 +489,7 @@ const checkAppliedFixture = Effect.fnUntraced(function* (
     applyResult,
   );
 
+  yield* checkFindArtifact(provider, testAppPlan);
   yield* checkContainerSecrets(provider, testAppPlan);
 
   // Reconcile can stop and replace the first container, so read its startup logs first.

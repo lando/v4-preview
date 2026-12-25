@@ -170,7 +170,7 @@ export const localSourceArtifact = Effect.fnUntraced(function* (
     });
     if (action !== "reuse-local") return undefined;
   }
-  const source = yield* provider.findArtifact?.(artifact.ref) ?? Effect.succeed(undefined);
+  const source = yield* provider.findArtifact(artifact.ref);
   return source === undefined ? undefined : { source };
 });
 

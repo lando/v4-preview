@@ -458,7 +458,7 @@
       "locateVolume:(ref:VolumeRef,options?:{ readonly metadataOnly?:boolean }) => Effect.Effect<VolumeLocator,ProviderError>",
       "volumeHolders:(ref:VolumeRef,options?:{ readonly reclaimStaleHelpers?:true }) => Effect.Effect<ReadonlyArray<{ readonly id:string; readonly name:string; readonly helper?:true; readonly idle?:true;}>,ProviderError>",
       "adoptDataRoot?:(plan:AppPlanBase,volumeWitness:(coordinationKey:string) => Effect.Effect<string|undefined,ProviderError>) => Effect.Effect<void,ProviderError>",
-      "findArtifact?:(ref:string) => Effect.Effect<ProviderArtifactRef|undefined,ProviderError>",
+      "findArtifact:(ref:string) => Effect.Effect<ProviderArtifactRef|undefined,ProviderError>",
       "logs:(target:LogTarget,options:LogOptions) => Stream.Stream<LogChunk,ProviderError>",
       "matchingPublishPorts?:(containerId:string,ports:ReadonlyArray<PortNumber>) => Effect.Effect<ReadonlyArray<PortNumber>,ProviderError>",
       "observeBoundVolume?:(target:ServiceSelector & { expectedContainerId:string },destination:PortablePath) => Effect.Effect<VolumeInfo,ProviderError>",

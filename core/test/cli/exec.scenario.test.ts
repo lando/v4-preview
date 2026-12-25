@@ -127,6 +127,7 @@ const makeProvider = (
             "Install or start the selected runtime provider and confirm it can perform `pullArtifact`.",
         }),
       ),
+    findArtifact: () => Effect.succeed(undefined),
     removeArtifact: () => Effect.succeed({ kind: "absent" as const }),
     listArtifacts: () => Effect.succeed([]),
     apply: () => Effect.succeed({ changed: false }),

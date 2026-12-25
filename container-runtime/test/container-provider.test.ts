@@ -238,8 +238,7 @@ describe("assembleContainerRuntimeProvider", () => {
       },
       { lifecycle: { beforeArtifactWrite: () => Effect.die("a lookup must not prepare the runtime") } },
     );
-    const find = operations.findArtifact;
-    if (find === undefined) throw new TypeError("the shared provider has no findArtifact");
+    const { findArtifact: find } = operations;
 
     expect(await Effect.runPromise(find(reference))).toEqual({
       providerId,

@@ -32,7 +32,6 @@ export const withProviderErrorRedaction = (
     prepareFileSyncTargets,
     quiesceRetainedFileSync,
     disposeFileSyncTargets,
-    findArtifact,
     previewApply,
     reconcileAppNetworks,
     resume,
@@ -95,7 +94,7 @@ export const withProviderErrorRedaction = (
       : { openAgentSocketBridge: (input) => effect(openAgentSocketBridge.call(runtime, input)) }),
     buildArtifact: (spec) => effect(runtime.buildArtifact(spec)),
     pullArtifact: (spec) => effect(runtime.pullArtifact(spec)),
-    ...(findArtifact === undefined ? {} : { findArtifact: (ref) => effect(findArtifact.call(runtime, ref)) }),
+    findArtifact: (ref) => effect(runtime.findArtifact(ref)),
     removeArtifact: (ref) => effect(runtime.removeArtifact(ref)),
     listArtifacts: (selector) => effect(runtime.listArtifacts(selector)),
     ...(inspectAppliedFileSync === undefined
