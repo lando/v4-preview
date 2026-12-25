@@ -97,8 +97,6 @@ const capabilities = {
   composeKnobs: { supported: ["cap_add", "devices", "privileged"] },
 } as const;
 
-const config = Schema.decodeUnknownSync(GlobalConfig)({});
-
 export interface MachineOptions {
   readonly broken?: "data identity" | "plugin list" | undefined;
   /** The folder the user runs Lando from. */
@@ -111,6 +109,8 @@ export interface MachineOptions {
   readonly trustsProject?: boolean;
   /** Happens after the question, before anything runs. */
   readonly meanwhile?: () => Promise<void>;
+  /** The user's own steps, from their config. */
+  readonly hostEvents?: GlobalConfig["hostEvents"];
   /** Really runs a host command. Without it, every command succeeds and prints nothing. */
   readonly runs?: boolean;
 }
@@ -123,8 +123,18 @@ interface StartOptions {
 /** One user's machine with a project on it: the approvals it stored, and what it ran on the host. */
 export const makeMachine = (
   project: string,
-  { broken, from = project, decide, skipsGate, trustsProject, meanwhile, runs = false }: MachineOptions = {},
+  {
+    broken,
+    from = project,
+    decide,
+    skipsGate,
+    trustsProject,
+    meanwhile,
+    runs = false,
+    hostEvents,
+  }: MachineOptions = {},
 ) => {
+  const config = Schema.decodeUnknownSync(GlobalConfig)(hostEvents === undefined ? {} : { hostEvents });
   const working = makeTestStateStore().service;
   const store: typeof working =
     broken === "data identity"

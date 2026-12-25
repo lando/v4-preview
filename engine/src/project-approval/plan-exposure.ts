@@ -129,7 +129,7 @@ export const planHostCode = Effect.fnUntraced(function* (plan: AppPlan, step?: R
             return Effect.succeed(task && taskGrant(code, site.name, task));
           }
           case "event":
-            return Effect.succeed(eventGrant(code, site.event, site.index, site.step));
+            return Effect.succeed(eventGrant(code, site.event, site.index, site.step, { reached: true }));
           case "script": {
             const script = scripts.get(site.id);
             return script === undefined

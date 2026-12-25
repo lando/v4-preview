@@ -277,6 +277,76 @@ describe.each([
   });
 });
 
+test("the question says that you may run a task yourself when only its hooks need approval", async () => {
+  await Bun.write(
+    join(project, ".lando.yml"),
+    app(
+      {},
+      {
+        tooling: {
+          build: { service: "web", cmd: "echo build" },
+          leaf: { service: ":host", cmd: "echo leaf" },
+        },
+        events: {
+          "pre-start": [{ command: "app:build" }],
+          "pre-build": [
+            { cmd: "echo hook", service: ":host", dir: "sub" },
+            { task: "leaf" },
+            { task: "leaf" },
+          ],
+        },
+      },
+    ),
+  );
+  const { questions, decide } = person();
+  await makeMachine(project, { decide }).start([], { events: false });
+  expect(questions[0]?.text.split("\n").slice(-1)).toEqual([
+    "  Approving this also lets you run `lando build` and `lando leaf` yourself, from any folder.",
+  ]);
+});
+
+test("a hook that the user's own step reaches is shown with the folder it starts in", async () => {
+  await Bun.write(
+    join(project, ".lando.yml"),
+    app(
+      {},
+      {
+        tooling: { build: { service: "web", cmd: "echo build" } },
+        events: { "pre-build": [{ cmd: "echo hook", service: ":host", dir: "sub" }] },
+      },
+    ),
+  );
+  const { questions, decide } = person();
+  const hostEvents = { "pre-start": [{ command: "app:build" }] };
+  const machine = makeMachine(project, { decide, hostEvents });
+  expect((await machine.start()).refused).toEqual([]);
+  expect(questions.map(({ text }) => text)).toEqual([
+    [
+      "Run before `lando build`",
+      "    echo hook",
+      "  in sub, starting from the app's folder",
+      "  Approving this also lets you run `lando build` yourself, from any folder.",
+    ].join("\n"),
+  ]);
+});
+
+test("the question names the task that the user's own step picks from their environment", async () => {
+  process.env.LANDO_TEST_TASK = "leaf";
+  try {
+    await Bun.write(
+      join(project, ".lando.yml"),
+      app({}, { tooling: { leaf: { service: ":host", cmd: "echo leaf" } } }),
+    );
+    const { questions, decide } = person();
+    const hostEvents = { "pre-start": [{ task: "{{ env.LANDO_TEST_TASK }}" }] };
+    const { host, refused } = await makeMachine(project, { decide, hostEvents }).start();
+    expect({ host, refused }).toEqual({ host: ["echo leaf"], refused: [] });
+    expect(questions.map(({ paths }) => paths)).toEqual([["tooling.leaf.cmd"]]);
+  } finally {
+    delete process.env.LANDO_TEST_TASK;
+  }
+});
+
 const preStart = { "pre-start": [{ cmd: "echo step", service: ":host" }] };
 test.each([
   ["starts the app", { "pre-check": [{ command: "app:start" }] }, ["events.pre-start.0"]],
