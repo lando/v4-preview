@@ -204,6 +204,56 @@ test("app:trust shows the value it covers, not a reference to it", async () => {
   expect(questions[0]?.text).toContain('test -n "another"');
 });
 
+test.each(["in.sql", "{{ default(env.LANDO_TEST_FILE, 'in.sql') }}"])(
+  "the question says where the file of a step's hook leads when it is written as %s",
+  async (file) => {
+    await Bun.write(join(temp, "outside/dump.sql"), "x");
+    await symlink(join(temp, "outside/dump.sql"), join(project, "in.sql"));
+    await Bun.write(
+      join(project, ".lando.yml"),
+      app(
+        {},
+        {
+          tooling: { build: { service: ":host", cmd: "echo build" } },
+          events: {
+            "post-start": [{ command: "app:build" }],
+            "post-build": [{ command: "db:import", args: { file }, flags: { yes: true } }],
+          },
+        },
+      ),
+    );
+    const { questions, decide } = person();
+    await makeMachine(project, { decide }).start([], { events: false });
+    const [question] = questions;
+    expect(question?.paths).toEqual(["events.post-start.0"]);
+    const lines = question?.text.split("\n") ?? [];
+    const hook = lines.findIndex((line) => line.includes("db:import"));
+    const outside = lines.findIndex((line) => /outside the project/u.test(line));
+    expect(hook).toBeGreaterThan(0);
+    expect(outside).toBeGreaterThan(hook);
+    expect(lines[outside]).toContain(file.startsWith("{") ? "in.sql" : join(temp, "outside/dump.sql"));
+  },
+);
+
+test("the question says where a variable's command runs when you run its task yourself", async () => {
+  await mkdir(join(project, "sub"));
+  await Bun.write(
+    join(project, ".lando.yml"),
+    app(
+      {},
+      {
+        tooling: {
+          build: { service: ":host", dir: "sub", vars: { v: { sh: "echo v" } }, cmd: "echo {{ vars.v }}" },
+        },
+        events: { "post-start": [{ command: "app:build" }] },
+      },
+    ),
+  );
+  const { questions, decide } = person();
+  await makeMachine(project, { decide }).start([], { events: false });
+  expect(questions[0]?.text).toContain("  in the app's folder\n  or in sub when you run the task yourself");
+});
+
 test("a task run by hand asks once about itself and the steps around it", async () => {
   await Bun.write(
     join(project, ".lando.yml"),

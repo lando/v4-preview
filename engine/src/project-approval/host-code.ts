@@ -1,6 +1,6 @@
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
-import type { PendingApproval } from "@lando/landofile/approval-text";
+import type { ApprovalText, PendingApproval } from "@lando/landofile/approval-text";
 import { bunShellScriptPaths } from "@lando/landofile/bun-sh-discovery";
 import { type InvocationProgram, sitesUnder } from "@lando/landofile/compiled-sites";
 import {
@@ -153,6 +153,10 @@ export const eventGrant = (
 ): ApprovalGrant => {
   const own = sitesUnder(targets.sites ?? [], ["events", event, index]);
   const outside = stepOutsidePaths(declared, targets.outsideFiles);
+  const outsideLines = (text: ApprovalText, named: EventStep) =>
+    stepOutsidePaths(named, targets.outsideFiles).map(
+      ({ path, leadsTo }) => `  ${describeOutsideFile(path, leadsTo, text.quoted)}`,
+    );
   const [first, ...rest] = outside;
   return {
     // Without its place in the list, so that adding or moving a step does not ask about the others.
@@ -175,8 +179,8 @@ export const eventGrant = (
                 event,
                 step,
                 sitesUnder(shownSites, ["events", event, index]),
-                outside.map(({ path, leadsTo }) => `  ${describeOutsideFile(path, leadsTo, text.quoted)}`),
-                reachedHostCode(step, targets, shownSites, own),
+                outsideLines(text, step),
+                reachedHostCode(step, targets, shownSites, own, outsideLines),
               ),
         ...(first === undefined ? {} : { outside: [first, ...rest] }),
       },

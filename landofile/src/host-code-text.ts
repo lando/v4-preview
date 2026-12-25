@@ -192,9 +192,12 @@ const toolingSiteLines = (
   const read = consumedToolingInputs(task, sites);
   const isLast = !isVar && (task.cmds === undefined || site.path[1] === task.cmds.length - 1);
   const readsInputs = /\b(?:vars|flags|args)\b/u.test(JSON.stringify([command, dir, env, service]));
+  const byHand =
+    isVar && start === "app" && step.text("service") === undefined ? whole.text("dir") : undefined;
   return [
     ...text.lines(command),
     folderLine(text, dir, start),
+    ...(byHand === undefined ? [] : [`  or in ${text.quoted(byHand)} when you run the task yourself`]),
     ...environmentLines(text, env),
     ...(readsInputs ? inputLines(text, task, sites, read) : []),
     ...(isLast ? addedLines(text, task, sites, read) : []),
@@ -346,13 +349,14 @@ export type ReachedText = (text: ApprovalText) => Lines;
 
 /**
  * Each task is described as if somebody runs it by hand: the step that runs it lists what it gives. `own`
- * are the sites of the step itself, relative to it.
+ * are the sites of the step itself, relative to it, and `outside` says where the paths of a hook lead.
  */
 export const reachedHostCode = (
   step: Parameters<typeof eventStepHostSites>[0],
   targets: EventHostTargets,
   shownSites: InvocationProgram,
-  own: InvocationProgram = [],
+  own: InvocationProgram,
+  outside: (text: ApprovalText, step: EventStep) => Lines,
 ): ReachedText => {
   const start =
     typeof step !== "string" && "command" in step && step.command !== undefined ? "app" : "caller";
@@ -383,6 +387,7 @@ export const reachedHostCode = (
           return [
             `  A step runs ${stepHeadline(text, site.step, hook, phase(text, site.event))}:`,
             ...stepLines(text, site.step, hook, start),
+            ...outside(text, site.step),
           ];
         }
         default:
