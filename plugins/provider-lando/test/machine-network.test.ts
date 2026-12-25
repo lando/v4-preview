@@ -7,7 +7,7 @@ import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { AbsolutePath, type HostPlatform } from "@lando/sdk/schema";
 import type { ProcessSpawnOptions, RuntimeNetworkSettingsShape } from "@lando/sdk/services";
-import { Effect, Option, Stream } from "effect";
+import { Duration, Effect, Option, Stream } from "effect";
 import { ensureRuntime } from "../src/ensure-runtime.ts";
 import { guestNetworkScript, makeMachineNetworkSync } from "../src/machine-network.ts";
 import { type PodmanMachineRunner, providerStatePath } from "../src/setup.ts";
@@ -110,6 +110,7 @@ const makeMachine = async (options: {
           terminate: () => Effect.die("must not terminate"),
         },
         machineRunner,
+        readinessPolicy: { maxAttempts: 2, delay: Duration.millis(1), timeout: Duration.seconds(1) },
         machineNetwork: makeMachineNetworkSync({
           platform,
           podmanBin: "podman",
@@ -318,21 +319,11 @@ describe("a machine that was deleted and that an ordinary command makes again", 
   test("is not touched when it does not answer and someone else made it", async () => {
     await using foreign = await makeMachine({ platform: "win32", createdByLando: false });
     foreign.stopAnswering();
-    expect(
-      await foreign.ensure().then(
-        () => "ready",
-        (cause) => cause.message,
-      ),
-    ).not.toBe("ready");
+    await expect(foreign.ensure()).rejects.toThrow("did not become reachable");
     await using replaced = await makeMachine({ platform: "win32" });
     replaced.replaceBehindLando("2026-12-27T10:00:00Z");
     replaced.stopAnswering();
-    expect(
-      await replaced.ensure().then(
-        () => "ready",
-        (cause) => cause.message,
-      ),
-    ).not.toBe("ready");
+    await expect(replaced.ensure()).rejects.toThrow("did not become reachable");
     expect([...foreign.calls, ...replaced.calls]).not.toContain("activate");
   });
 });
