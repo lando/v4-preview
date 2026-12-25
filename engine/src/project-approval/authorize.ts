@@ -171,7 +171,7 @@ interface ApprovalPrompt {
   readonly dryRun?: "routing" | "preview";
   /**
    * The scripts that routing found under `--trust-project`, with the digest of each. The flag approves no
-   * other content of theirs, so one that changes before it runs is refused.
+   * other script or content, so one that is added or changes before it runs is refused.
    */
   trustedScripts?: ReadonlyMap<string, string>;
 }
@@ -271,9 +271,12 @@ export const requireProjectApprovals = Effect.fnUntraced(function* (
   };
   const prompt = yield* ProjectApprovalPrompt;
   const mayPrompt = prompt?.allowed;
-  const changed = missing.some(
-    ({ scope, digest }) => (prompt?.trustedScripts?.get(scope) ?? digest) !== digest,
-  );
+  const trusted = prompt?.trustedScripts;
+  const changed =
+    trusted !== undefined &&
+    missing.some(
+      ({ scope, digest, items: [{ kind }] }) => kind === "script" && trusted.get(scope) !== digest,
+    );
   const approved =
     decide !== "check" &&
     prompt?.dryRun !== "preview" &&

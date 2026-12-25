@@ -75,9 +75,11 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
   const split = staticDispatcherSplit(argv, head);
   const globals = input.dispatcherGlobals ?? head.headGlobals;
   const explicit = globals.includes("--trust-project");
-  // Routing doesn't know the command yet, and any of the scripts can be it.
+  // Routing doesn't know the command yet. Any of the scripts can be it, and the flag can follow it.
+  const separator = argv.indexOf("--");
+  const trusts = argv.slice(0, separator === -1 ? undefined : separator).includes("--trust-project");
   const trustedScripts =
-    explicit && context.heldProjectApprovals !== undefined ? yield* projectScriptDigests(root) : undefined;
+    trusts && context.heldProjectApprovals !== undefined ? yield* projectScriptDigests(root) : undefined;
   const reviewed = { pin, root, explicit, trustedScripts };
   if (files.length === 0) return reviewed;
   const output = preCommandOutputMode({
