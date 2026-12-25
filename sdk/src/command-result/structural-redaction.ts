@@ -96,6 +96,10 @@ const isNotCredentialAst = (ast: AST.AST, value: unknown): boolean =>
     return mark === true || (mark instanceof RegExp && typeof value === "string" && mark.test(value));
   });
 
+/** An encoded `!override`. A mapping that only looks like one is escaped as `LandofileLiteral`. */
+const isOverride = (value: object): boolean =>
+  Object.getOwnPropertyDescriptor(value, "_tag")?.value === "LandofileOverride";
+
 /** An expression stands in for the value beside it, so on its own it says nothing about the position. */
 const isExpressionSlotAst = (ast: AST.AST): boolean =>
   ast.annotations?.[SchemaExpressionSlotAnnotationId] === true;
@@ -341,18 +345,48 @@ const makeNode = (
     return live.length > 0 && live.every((candidate) => isNotCredentialAst(candidate, value));
   };
 
+  const element = (index: number, length: number): StructuralRedactionNode | undefined => {
+    const live = arrays();
+    if (live.length === 0) return undefined;
+    const slot = elementSlot(live, index, length);
+    elementNodes ??= new Map();
+    if (elementNodes.has(slot)) return elementNodes.get(slot);
+    const children: AST.AST[] = [];
+    for (const candidate of live) {
+      if (!AST.isArrays(candidate)) {
+        elementNodes.set(slot, undefined);
+        return undefined;
+      }
+      const member = arrayElement(candidate, index, length);
+      if (member === undefined) {
+        elementNodes.set(slot, undefined);
+        return undefined;
+      }
+      children.push(member);
+    }
+    const node = makeNode(children, side, selectionsMasked);
+    elementNodes.set(slot, node);
+    return node;
+  };
+
   /**
    * Whether a definition can take this shape. Any object can, since its own fields are judged one by one, but a
-   * merge directive only if what it carries can. A scalar or a list, whose elements have no field name to judge,
-   * must be of a kind the schema accepts here.
+   * merge directive only if what it carries can. A scalar must be of a kind the schema accepts here, and so must a
+   * list and everything in it, because list elements have no field name to judge.
    */
   const accepts = (value: unknown): boolean => {
     if (value === null) return true;
     if (typeof value === "object") {
-      if (Array.isArray(value)) return arrays().some((candidate) => !isOpaqueAst(candidate));
+      if (Array.isArray(value))
+        return Array.from(value.keys()).every((index) => {
+          const item: unknown = Object.getOwnPropertyDescriptor(value, index)?.value;
+          return element(index, value.length)?.accepts(item) === true;
+        });
       const live = forObject(value);
-      if (live.length === 0 || !live.every(isMergeDirectiveMemberAst)) return true;
       const payload = Object.getOwnPropertyDescriptor(value, "value");
+      if (live.length === 0 || !live.every(isMergeDirectiveMemberAst))
+        // The schema has no override inside an override, so the inner one stands for the same position.
+        return !isOverride(value) || accepts(payload?.value);
       return payload === undefined || childEntry("value", value).child?.accepts(payload.value) === true;
     }
     return candidates().some(
@@ -384,29 +418,7 @@ const makeNode = (
     holdsNoCredential,
     numberIsExempt,
     takesText,
-    element: (index, length) => {
-      const live = arrays();
-      if (live.length === 0) return undefined;
-      const slot = elementSlot(live, index, length);
-      elementNodes ??= new Map();
-      if (elementNodes.has(slot)) return elementNodes.get(slot);
-      const children: AST.AST[] = [];
-      for (const candidate of live) {
-        if (!AST.isArrays(candidate)) {
-          elementNodes.set(slot, undefined);
-          return undefined;
-        }
-        const element = arrayElement(candidate, index, length);
-        if (element === undefined) {
-          elementNodes.set(slot, undefined);
-          return undefined;
-        }
-        children.push(element);
-      }
-      const node = makeNode(children, side, selectionsMasked);
-      elementNodes.set(slot, node);
-      return node;
-    },
+    element,
     stringIsExempt: (value) => stringValues()?.has(value) === true,
   };
 };

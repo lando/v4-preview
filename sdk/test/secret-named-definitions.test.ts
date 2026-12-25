@@ -377,6 +377,21 @@ describe("values directly under a name the user chose", () => {
       encodeLandofileSourceValue({ services: { password: override(["hunter2"]) } }),
       encodeLandofileSourceValue({ services: { password: override([REDACTED]) } }),
     ],
+    [
+      "an override inside an override",
+      encodeLandofileSourceValue({ services: { password: override(override(["hunter2"])) } }),
+      { services: { password: { _tag: "LandofileOverride", value: REDACTED } } },
+    ],
+    [
+      "a list inside a list of routes",
+      { proxy: { password: ["tokens.lndo.site", ["hunter2"]] } },
+      { proxy: { password: [REDACTED, [REDACTED]] } },
+    ],
+    [
+      "a number in a list of routes",
+      { proxy: { password: ["tokens.lndo.site", 78_124_321] } },
+      { proxy: { password: [REDACTED, REDACTED] } },
+    ],
   ])("masks %s, which the schema does not take", (_label, written, shown) => {
     expect(show(written)).toEqual(shown);
   });
