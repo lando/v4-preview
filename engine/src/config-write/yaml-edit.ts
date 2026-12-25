@@ -1,5 +1,5 @@
 import type { ValidationIssuePath } from "@lando/sdk/schema";
-import { type YamlDocument, yamlLine } from "@lando/sdk/yaml";
+import { type YamlDocument, type YamlEntry, type YamlReadPolicy, yamlChild, yamlLine } from "@lando/sdk/yaml";
 import { Result } from "effect";
 import { getAtPath } from "./dot-path";
 import { type UnsupportedEdit, unsupported } from "./unsupported-edit";
@@ -12,6 +12,7 @@ import {
   listAppendSite,
   locateYamlEdit,
   nextLineComment,
+  readEditDocument,
 } from "./yaml-locate";
 
 export interface YamlEdit {
@@ -26,6 +27,7 @@ export interface YamlEdit {
 export const spliceYamlEdit = (
   doc: YamlDocument,
   input: YamlEdit,
+  policy: YamlReadPolicy,
 ): Result.Result<string, UnsupportedEdit> => {
   const segments = input.path;
   const unrepresentable = (message: string) => unsupported("unrepresentable-value", message, segments);
@@ -63,6 +65,12 @@ export const spliceYamlEdit = (
       `${suffix}${ending}${children}${newline}`,
     );
   };
+  const mappingUnder = (holder: LocatedEntry, children: string, indent: number) => {
+    if (!("marker" in holder.member) || holder.member.value.anchor) return blockUnder(holder, children);
+    const [first = "", ...rest] = children.slice(indent).split(ending);
+    const comment = source.slice(holder.valueEnd, holder.line.contentEnd);
+    return splice(holder.valueStart, holder.line.contentEnd, [first + comment, ...rest].join(ending));
+  };
   const flowChange = (target: FlowListTarget, value: unknown) =>
     Result.flatMap(editFlowList(doc, target, { ...input, value, ending }), (change) =>
       "children" in change
@@ -70,19 +78,37 @@ export const spliceYamlEdit = (
         : splice(change.start, change.end, change.text),
     );
   if ("flow" in located.success) return flowChange(located.success, getAtPath(input.next, segments));
+  if ("mapping" in located.success) {
+    const { mapping, path, holder, indent } = located.success;
+    const expand = (entries: readonly YamlEntry[]) => {
+      const children = entries.map(({ keySpan, value }) => {
+        const key = source.slice(keySpan.start, keySpan.end);
+        return `${" ".repeat(indent)}${key}: ${source.slice(value.start, value.end)}`;
+      });
+      return mappingUnder(holder, children.join(ending), indent);
+    };
+    const edited = expand(mapping.entries).pipe(
+      Result.flatMap((text) => readEditDocument(text, policy)),
+      Result.flatMap((expanded) => spliceYamlEdit(expanded, input, policy)),
+    );
+    if (Result.isFailure(edited) || input.operation !== "unset" || segments.length > path.length + 1)
+      return edited;
+    // The expansion puts the mapping's comment on its first entry, so expand without the removed one.
+    const removed = yamlChild(mapping, segments.at(-1) ?? "");
+    const kept = mapping.entries.filter((entry) => entry !== removed);
+    return kept.length > 0
+      ? expand(kept)
+      : splice(mapping.anchor?.valueStart ?? mapping.start, mapping.end, "{}");
+  }
   const { entry } = located.success;
   if (entry === undefined) {
     if (input.operation === "unset") return Result.succeed(source);
     const { key, prefix, indent, insert } = located.success;
     const emitted = fragment(key, getAtPath(input.next, prefix), indent, ending);
     if (Result.isFailure(emitted)) return unrepresentable(emitted.failure);
-    if (typeof insert === "number") return insertLine(insert, emitted.success);
-    if ("marker" in insert.member && !insert.member.value.anchor) {
-      const [firstLine = "", ...rest] = emitted.success.slice(indent).split(ending);
-      const comment = source.slice(insert.valueEnd, insert.line.contentEnd);
-      return splice(insert.valueStart, insert.line.contentEnd, [firstLine + comment, ...rest].join(ending));
-    }
-    return blockUnder(insert, emitted.success);
+    return typeof insert === "number"
+      ? insertLine(insert, emitted.success)
+      : mappingUnder(insert, emitted.success, indent);
   }
   const { soleChildOf: parent, path, followingField } = located.success;
   const { indent } = entry;

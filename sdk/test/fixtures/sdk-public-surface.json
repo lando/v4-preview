@@ -1298,7 +1298,6 @@
     "./landofile": [
       "ComposeDispositionMatrixError",
       "EnvironmentAssignment",
-      "GENERIC_FLOW_MAPPING_REMEDIATION",
       "LANDOFILE_LAYER_ORDER",
       "LANDOFILE_LEADING_COMMENT_BLOCKS",
       "LANDOFILE_MERGE_DIRECTIVE",
@@ -1325,7 +1324,6 @@
       "emitLandofileYamlEither",
       "encodeLandofileSourceValue",
       "expandRouteSchemes",
-      "flowMappingRemediation",
       "inertLandofilePath",
       "isLandofileOverride",
       "isLandofileReset",
@@ -1397,7 +1395,6 @@
       "toolingShellDialect",
       "unsupportedSecretReference"
     ],
-    "./landofile/flow-mapping-remediation": ["GENERIC_FLOW_MAPPING_REMEDIATION", "flowMappingRemediation"],
     "./log-follow": [
       "DEFAULT_MAX_LINE_BYTES",
       "DEFAULT_MAX_READ_BYTES",
@@ -2862,6 +2859,7 @@
       "resolveYamlPlainScalar",
       "yamlChild",
       "yamlDocumentValue",
+      "yamlFlowProblemText",
       "yamlLine",
       "yamlMappingKeyText",
       "yamlScalarText"

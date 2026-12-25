@@ -4,6 +4,7 @@ import {
   type YamlDocument,
   type YamlEntry,
   type YamlLine,
+  type YamlMapping,
   type YamlNode,
   YamlReadError,
   type YamlReadPolicy,
@@ -32,6 +33,13 @@ export interface FlowListTarget {
   readonly flow: Extract<YamlSequence, { style: "flow" }>;
   readonly holder: LocatedEntry;
   readonly index: number;
+}
+/** A populated single-line mapping on the edited path, to rewrite as block children before the edit. */
+export interface FlowMappingTarget {
+  readonly mapping: YamlMapping;
+  readonly path: ValidationIssuePath;
+  readonly holder: LocatedEntry;
+  readonly indent: number;
 }
 export interface LocatedEntry {
   readonly member: Member;
@@ -93,6 +101,7 @@ const geometry = (doc: YamlDocument, member: Member, marker?: YamlSpan): Located
 };
 
 type LocatedEdit =
+  | FlowMappingTarget
   | {
       readonly entry: LocatedEntry;
       readonly path: ValidationIssuePath;
@@ -115,6 +124,7 @@ export const locateYamlEdit = (
 ): Result.Result<LocatedEdit | FlowListTarget, UnsupportedEdit> => {
   let scope: YamlNode = doc.root;
   let parent: Member | undefined;
+  let flowMapping: FlowMappingTarget | undefined;
   for (const [i, segment] of segments.entries()) {
     const at = segments.slice(0, i);
     const child = yamlChild(scope, segment);
@@ -163,6 +173,7 @@ export const locateYamlEdit = (
           ...at,
           segment,
         ]);
+      if (flowMapping && operation !== "unset") return Result.succeed(flowMapping);
       const last = members.at(-1);
       const basis = first ?? parent;
       const start = basis && memberStart(basis);
@@ -182,6 +193,7 @@ export const locateYamlEdit = (
       return unsupported("anchor-or-alias", "Anchors or aliases on the edited path.", path);
     if (node.kind === "tagged") return unsupported("tag-or-merge-key", "Tags on the edited path.", path);
     if (i + 1 === segments.length || (operation === "set" && node.kind === "scalar" && node.value === null)) {
+      if (flowMapping) return Result.succeed(flowMapping);
       const marker = first === member && parent && "marker" in parent ? parent.marker : undefined;
       const entry = geometry(doc, member, marker);
       const following = operation === "unset" && entry.marker !== undefined ? members[1] : undefined;
@@ -193,7 +205,6 @@ export const locateYamlEdit = (
         followingField: following && "keySpan" in following ? following : undefined,
       });
     }
-    const flowMapping = node.kind === "mapping" && node.style === "flow";
     const nextKey = segments[i + 1];
     if (node.kind === "sequence" && node.style === "flow" && typeof nextKey === "number") {
       const item = node.items[nextKey]?.value;
@@ -202,25 +213,24 @@ export const locateYamlEdit = (
       if (item?.anchor && (!definition || operation !== "set"))
         return unsupported("anchor-or-alias", "An anchor is defined on the edited item.", [...path, nextKey]);
       if (i + 2 === segments.length && item?.kind === "scalar" && "keySpan" in member)
-        return Result.succeed({ flow: node, holder: geometry(doc, member), index: nextKey });
+        return flowMapping
+          ? Result.succeed(flowMapping)
+          : Result.succeed({ flow: node, holder: geometry(doc, member), index: nextKey });
       return unsupported("flow-collection", "Cannot edit a nested flow collection.", path);
     }
-    // Unset writes exactly `{}` when it removes the last key. Expand that placeholder, not arbitrary flow YAML.
-    if (
-      flowMapping &&
-      doc.text.slice(node.anchor?.end ?? node.start, node.end).trimStart() === "{}" &&
-      typeof nextKey === "string"
-    ) {
-      const insert = geometry(doc, member);
-      return Result.succeed({
-        entry: undefined,
-        insert,
-        key: nextKey,
-        prefix: [...path, nextKey],
-        indent: "marker" in member ? insert.valueStart - insert.line.start : insert.indent + 2,
-      });
+    if (node.kind === "mapping" && node.style === "flow" && !flowMapping) {
+      const holder = geometry(doc, member);
+      const indent = "marker" in member ? holder.valueStart - holder.line.start : holder.indent + 2;
+      if (node.entries.length > 0) flowMapping = { mapping: node, path, holder, indent };
+      else if (typeof nextKey === "string")
+        return Result.succeed({
+          entry: undefined,
+          insert: holder,
+          key: nextKey,
+          prefix: [...path, nextKey],
+          indent,
+        });
     }
-    if (flowMapping) return unsupported("flow-collection", "Flow collections on the edited path.", path);
     parent = member;
     scope = node;
   }

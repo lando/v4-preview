@@ -135,7 +135,7 @@ describe("app config set", () => {
 
   test.each([false, true])("refuses unsafe authored edits without writing (dryRun=%s)", async (dryRun) => {
     // Given
-    const source = "# keep\nname: myapp\nruntime: 4\nrouter: { }\n";
+    const source = "# keep\nname: myapp\nruntime: 4\nx-router: &shared {}\nrouter: *shared\n";
     await seed(source);
     // When
     const result = await runExit(appConfigSet({ key: "router.httpPort", value: "8080", cwd: dir, dryRun }));
