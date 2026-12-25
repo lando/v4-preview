@@ -174,6 +174,7 @@ export const publishedFactsFromPodman = (input: {
 export interface WindowsPublishedRecoveryDeps {
   readonly stateStore: PluginStateStore;
   readonly facts: (containerId: string) => Effect.Effect<WindowsPublishedFacts, unknown>;
+  readonly containerExists: (containerId: string) => Effect.Effect<boolean, unknown>;
   readonly machineCreated: Effect.Effect<string, unknown>;
   readonly guestSnapshot: Effect.Effect<{ readonly kernelBootId: string; readonly nftJson: string }, unknown>;
   readonly hostPortOwners: (
@@ -392,15 +393,15 @@ export const makeWindowsPublishedRecovery = (deps: WindowsPublishedRecoveryDeps)
         ),
       );
 
-  /** Drops the receipt of a removed container, and leaves one that a replacement has written since. */
-  const forgetRemoved = (appId: string, serviceId: string, containerId: string) =>
+  /** Drops the receipt of a container that is gone, and leaves one that a replacement has written since. */
+  const forgetRemoved = (appId: string, serviceId: string) =>
     deps.stateStore
       .withLock(
         "windows-published-container-recovery",
         Effect.gen(function* () {
           const bucket = yield* openPublishedContainerReceipt(deps.stateStore, appId, serviceId);
           const receipt = yield* bucket.get;
-          if (receipt === null || receipt.containerId === containerId) yield* bucket.remove;
+          if (receipt === null || !(yield* deps.containerExists(receipt.containerId))) yield* bucket.remove;
         }),
       )
       .pipe(
