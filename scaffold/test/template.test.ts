@@ -478,7 +478,7 @@ test("reports YAML syntax errors with line numbers and construct-specific fixes 
   const flow = Result.getOrThrow(
     Result.flip(
       compileTemplateSource(
-        `${base}\nmerges:\n  - path: data.json\n    format: json\n    set: { a: secret-val }\n`,
+        `${base}\nmerges:\n  - path: data.json\n    format: json\n    set: { a: secret-val\n`,
         false,
       ),
     ),
