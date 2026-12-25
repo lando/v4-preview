@@ -154,7 +154,7 @@ export const ReserveProjectApprovalPrompt = Context.Reference<(() => boolean) | 
   { defaultValue: () => undefined },
 );
 
-/** Marks a preview: it never asks, and it takes no `--trust-project`. */
+/** Marks a preview: whoever decides, it asks nothing and approves nothing. */
 export const refusePreviewApproval = (): boolean => false;
 
 /** The commands that approve a project from this invocation, for an error's remediation. */
@@ -199,12 +199,14 @@ export const requireProjectApproval = Effect.fnUntraced(function* <E>(
     return;
   }
   yield* verify;
+  const previewing = (yield* ReserveProjectApprovalPrompt) === refusePreviewApproval;
   const scratchFork = yield* ScratchForkApproval;
   const fork = scratchFork !== undefined && forkCovers(scratchFork, canonicalRoot) ? scratchFork : undefined;
   const subject = { appRoot: canonicalRoot, items };
   if (
-    fork?.trusted !== true &&
-    (decide === undefined || !(yield* decide(fork === undefined ? subject : forkSubject(fork, subject))))
+    previewing ||
+    (fork?.trusted !== true &&
+      (decide === undefined || !(yield* decide(fork === undefined ? subject : forkSubject(fork, subject)))))
   ) {
     if (fork !== undefined) return yield* forkRefusal(fork, subject);
     return yield* new HostApprovalRequiredError({
