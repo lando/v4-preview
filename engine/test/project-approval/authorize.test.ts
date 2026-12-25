@@ -175,6 +175,23 @@ const answering = (answers: boolean[], asked: ConfirmSpec[]) =>
       }),
   });
 
+test("a no for one project says nothing about the same content in another", async () => {
+  const state = makeTestStateStore().service;
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const prompt = { allowed: true };
+      const ask = (canonicalRoot: string) =>
+        require(state, { ...first, canonicalRoot }, () =>
+          Effect.sync(() => {
+            prompt.allowed = false;
+            return false;
+          })).pipe(Effect.provideService(ProjectApprovalPrompt, prompt), Effect.flip);
+      expect(yield* ask("/one")).toMatchObject({ message: expect.stringContaining("didn't approve") });
+      expect(yield* ask("/two")).toMatchObject({ message: expect.stringContaining("needs your approval") });
+    }),
+  );
+});
+
 test("a no ends the asking, and everything after it is refused without a question", async () => {
   const state = makeTestStateStore().service;
   const scoped = (scope: string) => ({ ...first, scope });

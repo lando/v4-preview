@@ -245,6 +245,7 @@ export const requireProjectApprovals = Effect.fnUntraced(function* (
   if (missing.length === 0) return;
   const scratchFork = yield* ScratchForkApproval;
   const fork = scratchFork !== undefined && forkCovers(scratchFork, canonicalRoot) ? scratchFork : undefined;
+  const askedAs = (grant: ApprovalGrant) => `${canonicalRoot} ${grantKey(grant)}`;
   const unapproved = new Set(missing);
   const subject = {
     appRoot: canonicalRoot,
@@ -263,9 +264,9 @@ export const requireProjectApprovals = Effect.fnUntraced(function* (
       (yield* decide?.(fork === undefined ? subject : forkSubject(fork, subject)) ?? Effect.succeed(false)));
   if (!approved) {
     if (prompt !== undefined && mayPrompt === true && !prompt.allowed)
-      prompt.declined = new Set(missing.map(grantKey));
+      prompt.declined = new Set(missing.map(askedAs));
     const refused = { appRoot: canonicalRoot, items: items() };
-    if (missing.every((grant) => prompt?.declined?.has(grantKey(grant)))) {
+    if (missing.every((grant) => prompt?.declined?.has(askedAs(grant)))) {
       const refusal = new HostApprovalRequiredError({
         ...(fork === undefined ? refused : forkSubject(fork, refused)),
         message: "You didn't approve this, so Lando didn't do it.",
