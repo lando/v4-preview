@@ -6,6 +6,7 @@ import type { ScenarioContext } from "@lando/core/testing";
 import { PreviewAppResult } from "@lando/sdk/schema";
 import { Duration, Effect, Schema } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
+import { podman } from "../config/secret-case-support.ts";
 
 const reports = (cache: string) =>
   Effect.promise(async () =>
@@ -56,19 +57,34 @@ const destroyAfter = (context: ScenarioContext) =>
     ),
   );
 
+const decodeContainers = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Array(Schema.Struct({ Id: Schema.String, State: Schema.String, StartedAt: Schema.Number })),
+  ),
+);
 const PreviewEnvelope = Schema.Struct({ result: PreviewAppResult });
 
-/** The preview of `command`, checked to leave the app's own status as it was. */
+/** The id, state, and start time of every container of the app, straight from the engine. */
+const containers = podman(
+  `/v5.0.0/libpod/containers/json?all=true&filters=${encodeURIComponent('{"label":["dev.lando.app=app-lifecycle-demo"]}')}`,
+).pipe(
+  Effect.map((body) =>
+    decodeContainers(body.toString())
+      .map(({ Id, State, StartedAt }) => `${Id} ${State} ${StartedAt}`)
+      .sort(),
+  ),
+);
+
+/** The preview of `command`, checked to leave every container as it was. */
 const preview = Effect.fnUntraced(function* (
   context: ScenarioContext,
   command: string,
   env: Record<string, string> = {},
 ) {
-  const status = () => context.runCli("lando info --format=json", { env });
-  const before = yield* status();
+  const before = yield* containers;
   const run = yield* context.runCli(`${command} --dry-run --format=json`, { env });
   expect(run.exitCode, run.stderr).toBe(0);
-  expect((yield* status()).stdout).toBe(before.stdout);
+  expect(yield* containers).toEqual(before);
   const last = decodeFrame(run.stdout.trimEnd().split("\n").at(-1) ?? "");
   return Schema.decodeUnknownSync(PreviewEnvelope)(last.envelope ?? last).result;
 });
@@ -449,6 +465,7 @@ services:
         });
         const env = { LANDO_SECRET_API_TOKEN: "dry-run-secret-5521" };
         yield* compare("lando start");
+        expect(yield* containers).toHaveLength(2);
         expect(promised(yield* compare("lando start"))).toEqual({ app: "kept", db: "kept" });
         expect(promised(yield* compare("lando restart"))).toEqual({ app: "started", db: "started" });
 
