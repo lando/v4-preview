@@ -12,7 +12,19 @@ import {
 } from "../execution/contracts.ts";
 import { PreviewAppResult, PreviewedSecret } from "./app-change-preview.ts";
 import { AppPlan } from "./app-plan.ts";
-import { ExecAppResult, InfoAppResult, LandofileEventsOutcome } from "./app-results.ts";
+import {
+  CheckAppResult,
+  DestroyAppResult,
+  ExecAppResult,
+  InfoAppResult,
+  LandofileEventsOutcome,
+  RebuildAppResult,
+  RestartAppResult,
+  StartAppResult,
+  StopAppResult,
+  StorageResetAppResult,
+  ToolingResult,
+} from "./app-results.ts";
 import { CommandWarningCode } from "./command-warning-codes.ts";
 import { GlobalConfig, TelemetryConfig } from "./config.ts";
 import { CreateResult } from "./create-result.ts";
@@ -181,10 +193,18 @@ const rawPublicSchemaRegistry = schemaRegistry({
   ReclaimableStorageItemOutcome,
   ReclaimableStorageInventory,
   ReclaimableStorageRemoval,
+  StartAppResult,
+  StopAppResult,
+  RestartAppResult,
+  RebuildAppResult,
+  DestroyAppResult,
+  StorageResetAppResult,
   InfoAppResult,
+  CheckAppResult,
   PreviewAppResult,
   PreviewedSecret,
   ExecAppResult,
+  ToolingResult,
   ShareStopAppResult,
 });
 
